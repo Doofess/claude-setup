@@ -1,6 +1,7 @@
 param([Parameter(Mandatory)][string]$Out, [int]$Columns = 120, [int]$Rows = 30, [string]$Prompt = '',
       [string]$Worktree = '', [string]$Mode = 'bypassPermissions', [int]$Wait = 20, [string]$PluginDir = '', [switch]$Keep)
-# Starts a demo claude.exe in its own Windows Terminal window, captures it with PrintWindow, kills only that claude.exe.
+# Starts a demo claude.exe in its own Windows Terminal window, captures it with PrintWindow, then stops only that
+# claude.exe through stop-demo.ps1 (with -Keep, prints the stop command instead).
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
@@ -12,7 +13,6 @@ public static class LiveW {
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
-  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
   public static IntPtr Find(string t) { IntPtr found = IntPtr.Zero;
     EnumWindows((h, l) => { var s = new StringBuilder(256); GetWindowText(h, s, 256); if (s.ToString() == t) { found = h; return false; } return true; }, IntPtr.Zero);
@@ -56,12 +56,6 @@ for ($i = 0; $i -lt $Wait -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Secon
 # strike, and two strikes turn fullscreen off on this machine until /tui fullscreen or an update (2.1.310).
 Start-Sleep -Seconds ([Math]::Max(15, [Math]::Min($Wait, 60)))
 
-function Stop-Demo {
-  # Only claude.exe processes whose command line carries this run's settings file name.
-  Get-CimInstance Win32_Process -Filter "Name='claude.exe'" |
-    Where-Object { $_.CommandLine -and $_.CommandLine.Contains("livecheck-$token") } |
-    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-}
 try {
   if ($h -eq [IntPtr]::Zero) { Write-Output 'window not found'; exit 1 }
   [void][LiveW]::ShowWindow($h, 4)   # SW_SHOWNOACTIVATE
@@ -72,10 +66,7 @@ try {
   $bmp.Save($Out); $bmp.Dispose()
   Write-Output "saved $Out $($r.R - $r.L)x$($r.B - $r.T)"
 } finally {
-  if (-not $Keep) {
-    Stop-Demo
-    Start-Sleep -Milliseconds 500
-    if ($h -ne [IntPtr]::Zero) { [void][LiveW]::SendMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) }   # WM_CLOSE to the demo window only
-    Remove-Item $settings -ErrorAction SilentlyContinue
-  }
+  # One stop for the demo, the script's: only the claude.exe carrying this token, then WM_CLOSE to its window.
+  if ($Keep) { Write-Output "kept: stop it with pwsh -NoProfile -File .claude/skills/live-check/stop-demo.ps1 -Token livecheck-$token" }
+  else { & (Join-Path $PSScriptRoot 'stop-demo.ps1') -Token "livecheck-$token" }
 }

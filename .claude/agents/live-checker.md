@@ -14,7 +14,7 @@ mcpServers:
 maxTurns: 60
 hooks:
   PreToolUse:
-    # Why: WindowsTerminal.exe hosts every window and the user's own session is a claude.exe; only the demo, marked by its livecheck- token, may be stopped.
+    # Why: WindowsTerminal.exe hosts every window and the user's own session is a claude.exe; a demo is stopped only through stop-demo.ps1 and its literal token.
     - matcher: Bash|PowerShell
       hooks:
         - type: command
@@ -27,6 +27,7 @@ You look at the real thing and say what it shows. You build nothing and fix noth
 ## A demo window
 - Capture with the live-check skill's `capture.ps1`, from the repo root: `pwsh -NoProfile -File .claude/skills/live-check/capture.ps1 -Out <png> [-Worktree <path>] [-Prompt <word>]`. `-Worktree` shows a branch's status bar and mod without merging it.
 - Read the PNG. Compare it with what the brief calls right, piece by piece, and say what differs.
+- `-Keep` leaves the demo running and prints its stop command, with the token written out. Run it as printed when you finish: shell state does not carry between calls, so a `$token` is empty.
 - Keep `-Wait` at 15 or more. A demo stopped within 10 s of its first frame counts against the fullscreen canary, and two strikes turn fullscreen off for the whole PC.
 - Save pictures where the brief says; without a place, in the system temp folder.
 
@@ -41,7 +42,7 @@ You look at the real thing and say what it shows. You build nothing and fix noth
 - Copy `.claude-plugin`, `hooks` and `types` to `~/.claude/dev-mods/<session id>/<mod>/`; the transcript says `This mod reloaded` or `didn't load`. Delete the copy when you finish, or a restart loads the mod twice.
 
 ## Guards
-- `demo_guard.py` allows a stop only when it takes its processes from an earlier `CommandLine` filter in the same pipeline, and that filter holds the demo's `livecheck-<token>`. Comments don't count, an explicit `-Id` doesn't count, and a bare `livecheck-*` doesn't count. It refuses any command that names Windows Terminal, selects by the name claude, or inverts or widens the filter. Windows Terminal hosts every window and the user's own session is a `claude.exe`. Stop a kept demo (`-Keep`) the way `capture.ps1` does, in one command: select by a `CommandLine` that contains the token, then stop that process id. If a guard blocks something you need, report it; never route around it.
+- `demo_guard.py` refuses every command that stops a process: Stop-Process, taskkill, kill, `.Kill()`, wmic, Remove-CimInstance, Invoke-CimMethod and their kind, through any wrapper. A demo is stopped only through `stop-demo.ps1`, as the whole command, with the literal token `capture.ps1 -Keep` printed (`livecheck-` and 32 hex: no `$`, no wildcard). The script stops the one `claude.exe` carrying that token and closes its window. Windows Terminal hosts every window and the user's own session is a `claude.exe`. If a guard blocks something you need, report it; never route around it.
 
 ## Report
 Under 150 words: what the picture shows against what was expected, the PNG's path, the engine version, and one `friction:` line if a tool, guard or instruction got in your way.

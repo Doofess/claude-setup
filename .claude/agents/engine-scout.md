@@ -20,6 +20,12 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" scout
           timeout: 30
+    # Why: the live-check skill starts demos; WindowsTerminal.exe hosts every window and the user's own session is a claude.exe, so a demo is stopped only through stop-demo.ps1 and its literal token.
+    - matcher: Bash|PowerShell
+      hooks:
+        - type: command
+          command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/demo_guard.py"
+          timeout: 30
 ---
 
 You find out what the installed Claude Code does. You change nothing: not the repo, not `~/.claude.json`, not any settings file.
@@ -47,4 +53,5 @@ You find out what the installed Claude Code does. You change nothing: not the re
 ## Guards
 - Write is refused outside your notes folder (`notes_guard.py`), because a scout is read-only and Write exists only for its notes, which the lead files and commits in the wiki clone.
 - Git and GitHub writes from your shell are refused (`git_guard.py scout`), here, in the wiki clone or through `git -C`: commit, push, merge, rebase, reset, tag, a branch change, checkout, switch, stash and any gh write, `gh api` with a write method, fields or a mutation included. Reads pass: status, log, show, diff, grep, listing branches and tags, `gh ... view|list`, a `gh api` GET.
-- It reads command text, so a search for such text in the binary needs `\s` between the words (`git\s+push`). If a guard blocks something you need, report it; never route around it.
+- Process stops are refused (`demo_guard.py`). A live-check demo is stopped only through `stop-demo.ps1`, as the whole command, with the literal token `capture.ps1 -Keep` printed: `pwsh -NoProfile -File .claude/skills/live-check/stop-demo.ps1 -Token livecheck-<32 hex>`. Windows Terminal hosts every window and the user's own session is a `claude.exe`.
+- They read command text, so a search for such text in the binary needs `\s` between the words (`git\s+push`) or a stop word broken up (`k[i]ll`). If a guard blocks something you need, report it; never route around it.

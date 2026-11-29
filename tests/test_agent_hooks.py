@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -811,10 +812,54 @@ class ScoutGitGuardTest(GuardCase):
         self.fails_closed()
 
 
-class DemoGuardTest(GuardCase):
-    script = DEMO_GUARD
+LIVE_CHECK = os.path.join(ROOT, ".claude", "skills", "live-check")
+STOP_DEMO = os.path.join(LIVE_CHECK, "stop-demo.ps1")
+CAPTURE = os.path.join(LIVE_CHECK, "capture.ps1")
+HEX = "0123456789abcdef0123456789abcdef"
+STOP_SCRIPT = ".claude/skills/live-check/stop-demo.ps1"
 
-    def test_a_stop_without_the_demos_token_is_refused(self):
+
+class DemoGuardTest(GuardCase):
+    """An allowlist: no process-stopping verb anywhere, and one way to stop a demo, stop-demo.ps1 with a literal token.
+    Review r3: parsing pipelines kept leaking (R3-1 the demo's parent, R3-2 a regex alternation, R3-3 an empty $token)."""
+
+    script = DEMO_GUARD
+    FILTERED = "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*livecheck-ab12*' } | "
+
+    def refused_in_both(self, command):
+        err = self.refused(command, tool="PowerShell")
+        self.refused(command)
+        return err
+
+    def test_the_stop_script_with_a_literal_token_passes(self):
+        for command in (
+            "pwsh -NoProfile -File %s -Token livecheck-%s" % (STOP_SCRIPT, HEX),
+            "powershell.exe -NoProfile -ExecutionPolicy Bypass -File .claude\\skills\\live-check\\stop-demo.ps1 -Token 'livecheck-%s'" % HEX,
+            '& ./%s -Token "livecheck-%s"' % (STOP_SCRIPT, HEX),
+            "%s -Token livecheck-%s 2>&1" % (STOP_SCRIPT, HEX),
+        ):
+            self.allowed(command, tool="PowerShell")
+            self.allowed(command)
+
+    def test_the_stop_script_needs_the_whole_token_written_out(self):
+        # Shell state does not carry between tool calls: a $token is empty there, and livecheck- alone matches every demo.
+        call = "pwsh -NoProfile -File %s -Token " % STOP_SCRIPT
+        for token in ("$token", "livecheck-$token", '"livecheck-$t"', "livecheck-*", "'livecheck-%s*'" % HEX[:8], "livecheck-ab12",
+                      "livecheck-" + HEX.upper(), "livecheck-" + HEX + "0", HEX, "$(cat token.txt)"):
+            err = self.refused_in_both(call + token)
+            self.assertIn("stop-demo.ps1", err)
+            self.assertIn("livecheck-<32 hex>", err)
+
+    def test_the_stop_script_run_any_other_way_is_refused(self):
+        for command in (
+            "pwsh -NoProfile -File %s -Token livecheck-%s; Get-Process" % (STOP_SCRIPT, HEX),
+            "pwsh -NoProfile -File C:/temp/stop-demo.ps1 -Token livecheck-" + HEX,
+            'pwsh -c "& %s -Token livecheck-%s"' % (STOP_SCRIPT, HEX),
+            "Start-Process pwsh -ArgumentList '-File %s -Token livecheck-%s'" % (STOP_SCRIPT, HEX),
+        ):
+            self.refused_in_both(command)
+
+    def test_every_stop_verb_is_refused_wherever_it_stands(self):
         for command in (
             "Stop-Process -Id 1234 -Force",
             "Stop-Process -Name claude",
@@ -825,79 +870,18 @@ class DemoGuardTest(GuardCase):
             "pkill -f claude",
             "killall node",
             "taskkill /PID 1234 /F",
-            "taskkill.exe /im claude.exe /f",
+            "C:\\Windows\\System32\\taskkill.exe /im claude.exe /f",
             "tskill 1234",
             "(Get-Process -Id 1234).Kill()",
             "$p.CloseMainWindow()",
-            "wmic process where name='claude.exe' call terminate",
-            "Get-CimInstance Win32_Process | Invoke-CimMethod -MethodName Terminate",
-            "stop-process -id 1234",
-        ):
-            self.refused(command, tool="PowerShell")
-            self.refused(command)
-
-    def test_stopping_the_demo_by_its_token_passes(self):
-        self.allowed(
-            "Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | "
-            "Where-Object { $_.CommandLine -and $_.CommandLine.Contains('livecheck-ab12') } | "
-            "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }", tool="PowerShell")
-
-    def test_windows_terminal_is_never_stopped_even_beside_the_token(self):
-        for name in ("WindowsTerminal", "windowsterminal.exe", "wt.exe", "OpenConsole", "conhost"):
-            self.refused("Get-Process %s | Stop-Process # livecheck-ab12" % name, tool="PowerShell")
-            self.refused("taskkill /im %s /f; echo livecheck-ab12" % name)
-
-    def test_a_stop_by_the_name_claude_is_refused_even_beside_the_token(self):
-        for command in (
-            "Stop-Process -Name claude -Force # livecheck-ab12",
-            "Stop-Process -Name 'claude.exe' # livecheck-ab12",
-            "Get-Process claude | Stop-Process # livecheck-ab12",
-            "Get-Process -Name claude* | Stop-Process # livecheck-ab12",
-            "taskkill /f /im claude.exe & echo livecheck-ab12",
-            "pkill claude; echo livecheck-ab12",
-            "killall claude.exe; echo livecheck-ab12",
-        ):
-            self.refused(command, tool="PowerShell")
-
-    def test_the_capture_and_ordinary_commands_pass(self):
-        for command in (
-            "pwsh -NoProfile -File .claude/skills/live-check/capture.ps1 -Out C:/t/a.png -Worktree C:/dev/x -Keep",
-            "pwsh -NoProfile -File .claude/skills/live-check/engine.ps1 -Pattern skillOverrides",
-            "timeout 120 python -m http.server 8123",
-            "Get-Process claude | Select-Object Id, StartTime",
-            "Get-CimInstance Win32_Process -Filter \"Name='WindowsTerminal.exe'\" | Select-Object ProcessId",
-            "cat .claude/skills/live-check/SKILL.md",
-            "ls ~/.claude/skills",
-            "Remove-Item -Recurse .playwright-mcp",
-        ):
-            self.allowed(command, tool="PowerShell")
-            self.allowed(command)
-
-    def test_it_fails_closed(self):
-        self.fails_closed()
-
-
-class DemoGuardSelectionTest(GuardCase):
-    """A stop passes only when its process selection holds the demo's token: a CommandLine filter or match."""
-
-    script = DEMO_GUARD
-    BY_TOKEN = "Where-Object { $_.CommandLine -and $_.CommandLine.Contains('livecheck-ab12') }"
-
-    def refused_in_both(self, command):
-        self.refused(command, tool="PowerShell")
-        self.refused(command)
-
-    def test_every_process_stopping_verb_is_a_stop(self):
-        # Review r1 finding 1: CIM and WMI removals, wmic delete and any CIM or WMI method passed unseen.
-        for command in (
-            "Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | Remove-CimInstance",
-            "Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | rcim",
-            "Get-WmiObject Win32_Process -Filter \"Name='claude.exe'\" | Remove-WmiObject",
-            'wmic process where name="claude.exe" delete',
-            "wmic process where (name='claude.exe') call terminate",
-            "Get-WmiObject Win32_Process -Filter \"Name='claude.exe'\" | Invoke-WmiMethod -Name Terminate",
-            "Invoke-CimMethod -Query \"SELECT * FROM Win32_Process WHERE Name='claude.exe'\" -MethodName Terminate",
             "(Get-WmiObject Win32_Process -Filter \"Name='claude.exe'\").Terminate()",
+            "wmic process where name='claude.exe' call terminate",
+            'wmic process where name="claude.exe" delete',
+            "Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | Remove-CimInstance",
+            "Get-CimInstance Win32_Process | rcim",
+            "Get-WmiObject Win32_Process | Remove-WmiObject",
+            "Get-CimInstance Win32_Process | Invoke-CimMethod -MethodName Terminate",
+            "Get-WmiObject Win32_Process | Invoke-WmiMethod -Name Terminate",
             "Stop-Service -Name Spooler",
             "Get-Process claude | % Kill",
             "Get-Process | ForEach-Object -MemberName Kill",
@@ -905,163 +889,123 @@ class DemoGuardSelectionTest(GuardCase):
             'pwsh -NoProfile -Command "Stop-Process -Name claude"',
             "bash -c 'kill 1234'",
             "Start-Process taskkill -ArgumentList '/f /im claude.exe'",
-            "sudo kill 1234",
-            "timeout 5 kill 1234",
-            "FOO=1 kill 1234",
-            "xargs -n 1 kill < pids.txt",
-            "C:\\Windows\\System32\\taskkill.exe /pid 1 /f",
-            "& 'taskkill.exe' /pid 1",
+            "echo 1234 | xargs kill",
+            "Stop-Process -Id 4242 # $_.CommandLine -like '*livecheck-ab12*'",
+            "<# $_.CommandLine -like '*livecheck-ab12*' #> Stop-Process -Id 4242",
         ):
-            self.refused_in_both(command)
-            self.refused_in_both(command + " # livecheck-ab12")
+            err = self.refused_in_both(command)
+            self.assertIn("stop-demo.ps1", err)  # the refusal names the one way that works
 
-    def test_a_stop_after_any_separator_is_seen(self):
-        for command in ("cd x; kill 1234", "cd x && taskkill /pid 1 /f", "cd x || Stop-Process -Id 1", "cd x\nkill 1234",
-                        "cd x\r\nkill 1234", "Get-Process | Stop-Process", "$(kill 1234)", "`kill 1234`",
-                        "for p in 1 2; do kill $p; done", "if true; then kill 1234; fi", "& { kill 1234 }"):
-            self.refused_in_both(command)
-
-    def test_a_selection_by_name_is_refused_even_beside_the_token(self):
-        # Review r1 finding 2: the token anywhere in the text let a CIM selection by name through.
+    def test_the_review_findings_are_refused(self):
         for command in (
-            ("$t='livecheck-ab12'; Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | "
-             "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"),
-            "Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | Remove-CimInstance # livecheck-ab12",
-            "$t='livecheck-ab12'; Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like \"*$t*\" } | Remove-CimInstance",
-            "Stop-Process -Id 1234 -Force # livecheck-ab12",
-            "Get-Process claude | Where-Object { $_.CommandLine -like '*livecheck-ab12*' } | Stop-Process",
-            # The token filter has to select what the stop stops, not sit in a statement beside it.
-            "Stop-Process -Id 4242; Get-CimInstance Win32_Process -Filter \"CommandLine LIKE '%livecheck-ab12%'\"",
-            "Get-CimInstance Win32_Process -Filter \"CommandLine LIKE '%livecheck-ab12%'\"\nStop-Process -Id 4242",
-            "Get-CimInstance Win32_Process | Where-Object CommandLine -like '*livecheck-ab12*' && kill 4242",
+            # R3-1: past the token filter, the demo's parent (Windows Terminal), another process or any name.
+            self.FILTERED + "% ParentProcessId | % { Stop-Process -Id $_ }",
+            self.FILTERED + "ForEach-Object { Get-Process -Id $_.ParentProcessId } | Stop-Process",
+            self.FILTERED + "Get-Process -Name explorer | Stop-Process",
+            # R3-2: a regex alternation that also takes the user's own claude.exe.
+            "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'livecheck-ab12|claude' } | Stop-Process",
+            # R3-3: an empty $token, and a one-letter token.
+            "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like \"*livecheck-$token*\" } | Remove-CimInstance",
+            "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*livecheck-a*' } | Remove-CimInstance",
+            # The old allowed form is a stop like any other now.
+            ("Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | Where-Object { $_.CommandLine -and "
+             "$_.CommandLine.Contains('livecheck-%s') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }" % HEX),
         ):
             self.refused_in_both(command)
 
-    def test_an_inverted_or_widened_filter_is_refused(self):
-        pick = "Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | "
-        stop = " | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"
-        for command in (
-            pick + "Where-Object { $_.CommandLine -notlike '*livecheck-*' }" + stop,
-            pick + "Where-Object { $_.CommandLine -notmatch 'livecheck-' }" + stop,
-            pick + "Where-Object { -not $_.CommandLine.Contains('livecheck-ab12') }" + stop,
-            pick + "Where-Object { !$_.CommandLine.Contains('livecheck-ab12') }" + stop,
-            pick + "Where-Object { $_.CommandLine -like '*livecheck-ab12*' -or $_.Name -eq 'claude.exe' }" + stop,
-            "Get-CimInstance Win32_Process -Filter \"NOT CommandLine LIKE '%livecheck-%'\" | Remove-CimInstance",
-            "Get-CimInstance Win32_Process -Filter \"Name='claude.exe' OR CommandLine LIKE '%livecheck-ab12%'\" | Remove-CimInstance",
-        ):
+    def test_a_command_the_guard_cannot_read_is_refused(self):
+        for command in ("pwsh -EncodedCommand UwB0AG8AcAAtAFAAcgBvAGMAZQBzAHMA", "powershell -enc UwB0AG8AcAA=", "pwsh -NoProfile -ec UwB0AG8AcAA="):
             self.refused_in_both(command)
 
-    def test_a_selection_by_the_tokens_command_line_passes(self):
-        pick = "Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\""
+    def test_the_capture_and_ordinary_commands_pass(self):
         for command in (
-            pick + " |\n  " + self.BY_TOKEN + " |\n  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
-            pick + " | Where-Object { $_.CommandLine -match 'livecheck-ab12' } | ForEach-Object { Stop-Process -Id $_.ProcessId }",
-            "Get-CimInstance Win32_Process -Filter \"CommandLine LIKE '%livecheck-ab12%'\" | Remove-CimInstance",
-            "Get-CimInstance Win32_Process | Where-Object CommandLine -like '*livecheck-ab12*' | Invoke-CimMethod -MethodName Terminate",
-            "wmic process where \"commandline like '%livecheck-ab12%'\" call terminate",
-            # A pipeline run over lines, by a trailing pipe, a leading pipe or an open block, is one statement.
-            "Get-CimInstance Win32_Process\n  | Where-Object CommandLine -like '*livecheck-ab12*'\n  | Remove-CimInstance",
-            ("Get-CimInstance Win32_Process | Where-Object {\n  $_.CommandLine -like '*livecheck-ab12*'\n} | ForEach-Object {\n"
-             "  Stop-Process -Id $_.ProcessId -Force; Write-Output 'stopped'\n}"),
-            "Start-Sleep 1; " + pick + " | " + self.BY_TOKEN + " | ForEach-Object { Stop-Process -Id $_.ProcessId }",
-        ):
-            self.allowed(command, tool="PowerShell")
-
-    def test_a_stop_word_in_a_search_or_a_path_is_not_a_stop(self):
-        # Review r1 finding 10: the bare words terminate and kill were refused anywhere.
-        for command in (
-            "rg -n terminate statusbar.py",
+            "pwsh -NoProfile -File .claude/skills/live-check/capture.ps1 -Out C:/t/a.png -Worktree C:/dev/x -Keep",
             ("pwsh -NoProfile -File .claude/skills/live-check/capture.ps1 -Out C:/t/a.png "
-             "-Worktree C:/dev/claude-setup/.claude/worktrees/kill-switch -Keep"),
-            'rg -n "Stop-Process" .claude/hooks',
-            "grep -rn taskkill .claude",
-            "cat .claude/worktrees/kill-switch/notes.md",
-            "git log --grep kill --oneline",
-            "Get-Content .claude/hooks/demo_guard.py | Select-String -Pattern kill",
-            ".claude/worktrees/kill-switch/run.ps1 -Out a.png",
+             "-Worktree C:/dev/claude-setup/.claude/worktrees/kill-switch"),
+            "pwsh -NoProfile -File .claude/skills/live-check/engine.ps1 -Pattern skillOverrides",
+            "pwsh -NoProfile -ExecutionPolicy Bypass -File .claude/skills/live-check/engine.ps1 -Types",
+            "timeout 120 python -m http.server 8123",
+            "Get-Process claude | Select-Object Id, StartTime",
+            "Get-CimInstance Win32_Process -Filter \"Name='WindowsTerminal.exe'\" | Select-Object ProcessId",
+            "cat %s" % STOP_SCRIPT,
+            "rg -n Token %s" % STOP_SCRIPT,
+            "rg -n terminate statusbar.py",
+            "ls ~/.claude/skills",
+            "Remove-Item -Recurse .playwright-mcp",
         ):
             self.allowed(command, tool="PowerShell")
             self.allowed(command)
 
+    def test_a_non_shell_call_passes(self):
+        self.assertEqual(run_hook(DEMO_GUARD, {"tool_name": "Read", "tool_input": {"file_path": "x"}}), (0, ""))
 
-class DemoGuardPipelineTest(GuardCase):
-    """Review r2 finding 3: the token filter must pick the processes being stopped. It sits before the stop in the
-    same pipeline, and the stop takes the pipeline's objects (| Stop-Process) or $_ (-Id $_.ProcessId, $_.Kill())."""
+    def test_it_fails_closed(self):
+        self.fails_closed()
 
-    script = DEMO_GUARD
-    PICK = "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*livecheck-ab12*' } | "
 
-    def refused_in_both(self, command):
-        self.refused(command, tool="PowerShell")
-        self.refused(command)
+@unittest.skipUnless(HAS_PS, "needs powershell.exe")
+class StopDemoScriptTest(unittest.TestCase):
+    """stop-demo.ps1 stops one kept demo: the claude.exe whose command line carries its literal token. The fake demos
+    here are cmd.exe copies named claude.exe, waiting on stdin, each with a fresh token, so nothing else can match."""
 
-    def capture_stop(self):
-        """capture.ps1's own Stop-Demo body, read from the file, comment line included."""
-        with open(os.path.join(ROOT, ".claude", "skills", "live-check", "capture.ps1"), encoding="utf-8") as f:
-            lines = f.read().splitlines()
-        start = lines.index("function Stop-Demo {") + 1
-        return "\n".join(lines[start:lines.index("}", start)])
+    def stop_demo(self, token):
+        p = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-File", STOP_DEMO, "-Token", token],
+                           capture_output=True, text=True, timeout=120)
+        return p.returncode, p.stdout + p.stderr
 
-    def test_the_token_in_a_comment_selects_nothing(self):
-        for command in (
-            "Stop-Process -Id 4242 # $_.CommandLine -like '*livecheck-x*'",
-            "<# $_.CommandLine -like '*livecheck-ab12*' #> Stop-Process -Id 4242",
-            "Get-CimInstance Win32_Process | # Where-Object { $_.CommandLine -like '*livecheck-ab12*' }\n  Remove-CimInstance",
-        ):
-            self.refused_in_both(command)
+    def fake_demo(self, token):
+        if not hasattr(self, "fake"):
+            folder = tempfile.mkdtemp(prefix="fake demo ")
+            self.addCleanup(shutil.rmtree, folder, True)
+            self.fake = os.path.join(folder, "claude.exe")
+            shutil.copy(os.path.join(os.environ["SystemRoot"], "System32", "cmd.exe"), self.fake)
+        p = subprocess.Popen([self.fake, "/d", "/k", "rem --settings livecheck-%s.json" % token], stdin=subprocess.PIPE,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+        self.addCleanup(p.wait, 30)
+        self.addCleanup(p.kill)
+        self.addCleanup(p.stdin.close)
+        return p
 
-    def test_a_stop_must_take_its_ids_from_the_filtered_pipeline(self):
-        for command in (
-            "Get-CimInstance Win32_Process | ? { $_.CommandLine -like '*livecheck-x*' } | % { Stop-Process -Id $ids }",
-            self.PICK + "ForEach-Object { Stop-Process -Id 4242 }",
-            self.PICK + "Stop-Process -Id 4242",
-            self.PICK + "ForEach-Object { (Get-Process -Id 4242).Kill() }",
-            # A pipeline inside the block has its own objects, which no filter picked.
-            self.PICK + "ForEach-Object { Get-CimInstance Win32_Process | ForEach-Object { Stop-Process -Id $_.ProcessId } }",
-            # The filter comes after the stop.
-            "Get-CimInstance Win32_Process | Stop-Process -PassThru | Where-Object { $_.CommandLine -like '*livecheck-ab12*' }",
-            # The filter feeds an -Id subexpression, not a pipeline ahead of the stop.
-            "Stop-Process -Id (Get-CimInstance Win32_Process -Filter \"CommandLine LIKE '%livecheck-ab12%'\").ProcessId -Force",
-            "& { Stop-Process -Id $_.ProcessId }",
-        ):
-            self.refused_in_both(command)
+    def test_both_live_check_scripts_parse_under_windows_powershell_51(self):
+        for path in (STOP_DEMO, CAPTURE):
+            p = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", CHECK.PS_SCRIPT],
+                               env=dict(os.environ, CHECK_EDIT_FILE=path), capture_output=True, text=True, timeout=120)
+            self.assertEqual((p.returncode, p.stdout.strip()), (0, ""), path + "\n" + p.stderr)
 
-    def test_a_bare_token_is_refused(self):
-        # livecheck-* matches every demo, other sessions' included.
-        for command in (
-            "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*livecheck-*' } | Remove-CimInstance",
-            "Get-CimInstance Win32_Process -Filter \"CommandLine LIKE '%livecheck-%'\" | Remove-CimInstance",
-            "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'livecheck-.*' } | Remove-CimInstance",
-        ):
-            self.refused_in_both(command)
+    def test_only_the_literal_capture_token_is_accepted(self):
+        for token in ("$token", "livecheck-", "livecheck-*", "livecheck-%", "livecheck-ab12", HEX, "livecheck-" + HEX.upper(),
+                      "livecheck-" + HEX + "0", "livecheck-" + HEX[:-1] + "*", "livecheck-" + HEX + "|claude", "LIVECHK" + HEX[:8]):
+            code, out = self.stop_demo(token)
+            self.assertEqual(code, 1, token)
+            self.assertIn("refused", out, token)
 
-    def test_a_stop_after_an_assignment_is_seen(self):
-        for command in ("$r = Stop-Process -Id 4242 -PassThru", "$null = kill 4242"):
-            self.refused(command, tool="PowerShell")
-        self.allowed(self.PICK + "ForEach-Object { $null = Stop-Process -Id $_.ProcessId -PassThru }", tool="PowerShell")
+    def test_no_running_demo_is_reported_and_is_not_an_error(self):
+        code, out = self.stop_demo("livecheck-" + uuid.uuid4().hex)
+        self.assertEqual(code, 0, out)
+        self.assertIn("no demo", out)
 
-    def test_a_stop_that_only_a_comment_strip_would_hide_is_refused(self):
-        # The guard reads \" as the end of the string, so it takes the # for a comment; bash runs the kill.
-        self.refused('echo "a\\" #"; kill 1234')
+    def test_the_one_demo_is_stopped_and_named(self):
+        token = uuid.uuid4().hex
+        demo = self.fake_demo(token)
+        code, out = self.stop_demo("livecheck-" + token)
+        self.assertEqual(code, 0, out)
+        self.assertIn("stopped claude.exe %d" % demo.pid, out)
+        self.assertIsNotNone(demo.wait(30))
 
-    def test_the_filtered_pipeline_forms_pass(self):
-        for command in (
-            self.PICK + "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }",
-            self.PICK + "Stop-Process -Force",
-            self.PICK + "ForEach-Object { $_.Kill() }",
-            self.PICK + "% Kill",
-            self.PICK + "ForEach-Object { $_ | Remove-CimInstance }",
-            self.PICK + "ForEach-Object { Stop-Process -InputObject $_ -Confirm:$false -ErrorAction:SilentlyContinue }",
-            self.PICK + "Select-Object ProcessId | ForEach-Object { Stop-Process -Id $_.ProcessId }",
-            self.PICK + "ForEach-Object { Stop-Process -Id $_.ProcessId } # stops the demo, not the user's session",
-        ):
-            self.allowed(command, tool="PowerShell")
+    def test_two_processes_with_the_token_are_both_left_alone(self):
+        token = uuid.uuid4().hex
+        demos = [self.fake_demo(token), self.fake_demo(token)]
+        code, out = self.stop_demo("livecheck-" + token)
+        self.assertEqual(code, 1, out)
+        self.assertIn("refused", out)
+        self.assertEqual([d.poll() for d in demos], [None, None])
 
-    def test_capture_ps1s_own_stop_passes(self):
-        body = self.capture_stop()
-        self.assertIn("Stop-Process", body)
-        self.allowed(body, tool="PowerShell")
-        self.allowed(body.replace("$token", "0123456789abcdef0123456789abcdef"), tool="PowerShell")
+    def test_capture_stops_its_demo_through_the_script_and_prints_the_command_when_kept(self):
+        with open(CAPTURE, encoding="utf-8") as f:
+            text = f.read()
+        self.assertNotRegex(text, r"(?i)stop-process|\.kill\(")  # one implementation: the stop is the script's
+        self.assertIn("stop-demo.ps1') -Token \"livecheck-$token\"", text)
+        self.assertIn("pwsh -NoProfile -File %s -Token livecheck-$token" % STOP_SCRIPT, text)
 
 
 class CheckEditTypesTest(unittest.TestCase):
@@ -1122,7 +1066,7 @@ class HookInputEncodingTest(unittest.TestCase):
         err = io.StringIO()
         with self.on_cp1252(stop), mock.patch.object(sys, "stderr", err):
             self.assertEqual(load(DEMO_GUARD, "demo_guard_enc").main(), 2)
-        self.assertIn("by the name claude", err.getvalue())
+        self.assertIn("stop-demo.ps1", err.getvalue())
 
     def test_notes_guard_reads_utf8_whatever_the_code_page(self):
         payload = {"tool_name": "Write", "tool_input": {"file_path": os.path.join(self.notes, "שלום.md"), "content": self.TEXT}}

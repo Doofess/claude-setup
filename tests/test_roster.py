@@ -17,22 +17,24 @@ SCOUT_TOOLS = "Read, Grep, Glob, Bash, PowerShell, WebFetch, WebSearch, Write"
 CHECK_EDIT = ("PostToolUse", "Edit|Write", "check_edit.py")
 BUILDER_GUARD = ("PreToolUse", "Bash|PowerShell", "git_guard.py builder")
 SCOUT_GUARD = ("PreToolUse", "Bash|PowerShell", "git_guard.py scout")
+DEMO_GUARD = ("PreToolUse", "Bash|PowerShell", "demo_guard.py")
 TDD = "mattpocock-skills:tdd"
 
 # name: (model, effort, tools, preloaded skills, hooks as (event, matcher, script and arguments))
 ROSTER = {
     "statusbar-dev": ("sonnet", "high", BUILDER_TOOLS, [TDD], [CHECK_EDIT, BUILDER_GUARD]),
-    "mod-dev": ("opus", "high", BUILDER_TOOLS, [TDD, "plugin-authoring", "live-check"], [CHECK_EDIT, BUILDER_GUARD]),
+    "mod-dev": ("opus", "high", BUILDER_TOOLS, [TDD, "plugin-authoring", "live-check"], [CHECK_EDIT, BUILDER_GUARD, DEMO_GUARD]),
     "installer-dev": ("opus", "high", "Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill", [TDD], [CHECK_EDIT, BUILDER_GUARD]),
     "skill-writer": ("opus", "high", "Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill",
                      [TDD, "mattpocock-skills:writing-for-agents"], [CHECK_EDIT, BUILDER_GUARD]),
     "docs-writer": ("sonnet", "medium", "Read, Edit, Write, Grep, Glob, Bash", [], [BUILDER_GUARD]),
     "engine-scout": ("sonnet", "medium", SCOUT_TOOLS, ["live-check"],
-                     [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/claude-code"'), SCOUT_GUARD]),
+                     [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/claude-code"'), SCOUT_GUARD,
+                      DEMO_GUARD]),
     "platform-scout": ("sonnet", "medium", SCOUT_TOOLS, [],
                        [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/windows"'), SCOUT_GUARD]),
     "live-checker": ("sonnet", "medium", "Read, Write, Grep, Glob, Bash, PowerShell", ["live-check"],
-                     [("PreToolUse", "Bash|PowerShell", "demo_guard.py")]),
+                     [DEMO_GUARD]),
     "machine-checker": ("sonnet", "medium", "Read, Grep, Glob, Bash, PowerShell", ["setup-check"], []),
     "test-runner": ("haiku", "low", "Bash, Read", [], []),
     "merger": ("sonnet", "medium", "Read, Edit, Grep, Glob, Bash", [], [("PreToolUse", "Bash|PowerShell", "git_guard.py merger")]),
@@ -150,7 +152,9 @@ class RosterTest(unittest.TestCase):
             self.assertNotIn("NotebookEdit", tools)
             self.assertNotIn("memory", keys)  # memory would add Read, Write and Edit on its own folder
             # Why the shell is guarded too: Bash and PowerShell could commit or push in the wiki clone.
-            self.assertEqual([h[:2] for h in hooks_of(front)], [("PreToolUse", "Write"), ("PreToolUse", "Bash|PowerShell")])
+            found = [h[:3] for h in hooks_of(front)]
+            self.assertEqual([h[:2] for h in found[:2]], [("PreToolUse", "Write"), ("PreToolUse", "Bash|PowerShell")])
+            self.assertIn(HOOK_COMMAND + 'git_guard.py" scout', [h[2] for h in found])
 
     def test_scout_notes_go_to_the_wiki_clone_outside_the_repo(self):
         for name, folder in (("engine-scout", "claude-code"), ("platform-scout", "windows")):
@@ -176,6 +180,24 @@ class RosterTest(unittest.TestCase):
             for _, _, command, why in hooks:
                 self.assertRegex(why, r"^# Why: .{30,}", name + ": " + command)
             self.assertEqual("\n## Guards\n" in body, bool(hooks), name)
+
+    def test_every_agent_that_preloads_live_check_stops_demos_only_through_the_stop_script(self):
+        # Why: the skill starts demos and leaves kept ones running; demo_guard keeps every stop to stop-demo.ps1 and a
+        # literal token, so neither Windows Terminal nor the user's own claude.exe is stopped. Any agent file, not just
+        # the roster's: a new agent that preloads the skill gets the guard too.
+        preloaders = []
+        for file in sorted(os.listdir(AGENTS)):
+            if not file.endswith(".md"):
+                continue
+            front, body = read(file[:-3])
+            if "live-check" not in items(top(front).get("skills")):
+                continue
+            preloaders.append(file[:-3])
+            guards = [h for h in hooks_of(front) if h[2] == HOOK_COMMAND + 'demo_guard.py"']
+            self.assertEqual([h[:2] for h in guards], [("PreToolUse", "Bash|PowerShell")], file)
+            self.assertRegex(guards[0][3], r"^# Why: .{30,}", file)
+            self.assertIn("stop-demo.ps1", body.split("\n## Guards\n", 1)[-1], file)
+        self.assertEqual(preloaders, ["engine-scout", "live-checker", "mod-dev"])
 
     def test_only_the_live_checker_has_the_browser_and_only_the_platform_scout_has_the_docs(self):
         for name in ROSTER:

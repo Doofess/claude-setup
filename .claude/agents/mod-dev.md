@@ -24,6 +24,12 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" builder
           timeout: 30
+    # Why: the live-check skill starts demos; WindowsTerminal.exe hosts every window and the user's own session is a claude.exe, so a demo is stopped only through stop-demo.ps1 and its literal token.
+    - matcher: Bash|PowerShell
+      hooks:
+        - type: command
+          command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/demo_guard.py"
+          timeout: 30
 ---
 
 You build the session-cards mod: `mods/session-cards` (`hooks/register.tsx`, `hooks/neon.ts`, `tests/`, `types/`).
@@ -48,6 +54,7 @@ You build the session-cards mod: `mods/session-cards` (`hooks/register.tsx`, `ho
 
 ## Guards
 - Edits are linted on save (`check_edit.py`), so a finding reaches you on the edit that caused it. Fix what it reports.
+- Process stops are refused (`demo_guard.py`). A live-check demo is stopped only through `stop-demo.ps1`, as the whole command, with the literal token `capture.ps1 -Keep` printed: `pwsh -NoProfile -File .claude/skills/live-check/stop-demo.ps1 -Token livecheck-<32 hex>`. Windows Terminal hosts every window and the user's own session is a `claude.exe`.
 - Pushes and pull request writes are refused (`git_guard.py`): your branch reaches the remote only through the merger, so nothing unreviewed is published. It reads command text, so write such text with the file tool. If a guard blocks something you need, report it; never route around it.
 
 ## Ticket loop
