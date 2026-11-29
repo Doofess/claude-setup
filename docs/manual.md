@@ -94,8 +94,9 @@ Nothing to look at here, but it shapes every session:
   summary as a PR comment, writes the record in `~/.claude/pre-merge-review/`) and the merge names that head with
   `--match-head-commit`, and refuses any `git push` from a branch whose open PR has auto-merge on. The installer does
   not register it (the template has no hooks); a project that wants the enforcement adds
-  `python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit 0` as a `PreToolUse` hook on `Bash|PowerShell`.
-  Without it the procedure is a rule Claude follows, not a check on what commands run.
+  `python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit 0` as a `PreToolUse` hook on `Bash|PowerShell`,
+  as claude-setup's own `.claude/settings.json` does. Without it the procedure is a rule Claude follows, not a check on
+  what commands run.
 - **`setup-check`**: `/setup-check` proves every shell shows the same setup and repairs drift (see
   [Check a machine](#check-a-machine)).
 
@@ -280,6 +281,9 @@ Entries are compared ignoring slash style, trailing slash and case.
   global rules are added in the project (or session) that uses them, so a session loads only what it needs.
 - To get a built-in tool back that Claude Code ships on, or to turn one off, use that project's `.claude/settings.json`
   or `/config`; the installer sets none of them.
+- claude-setup itself is such a project: its `.claude/settings.json` turns off the skills it never uses and the claude.ai
+  connectors and wires the pre-merge gate, and its `.mcp.json` adds the Playwright MCP server (headless Edge) for a
+  browser. Neither is installed anywhere else.
 - Changing a machine back to a fuller setup is a change to the template and `install.ps1`, not a leftover on the PC:
   the merge keeps machine keys the template does not name.
 

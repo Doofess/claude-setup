@@ -10,8 +10,9 @@ each of its findings has been checked against the code. Auto-merge counts as mer
 moment CI passes, whatever review is still running.
 
 `gate.py check` can run as a PreToolUse hook on Bash and PowerShell: it then refuses `gh pr merge` until a review of the
-PR's current head commit is recorded, and refuses a `git push` to a PR whose auto-merge is on. This setup no longer
-installs that hook, so the steps below are the whole procedure; the gate rows further down apply only where it is wired.
+PR's current head commit is recorded, and refuses a `git push` to a PR whose auto-merge is on. The installer does not
+register that hook; a project wires it in its own `.claude/settings.json` (claude-setup does). Elsewhere the steps below
+are the whole procedure; the gate rows further down apply only where it is wired.
 
 ## Steps
 
