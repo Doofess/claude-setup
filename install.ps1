@@ -18,7 +18,9 @@
      is missing or differs (after step 2, which deletes the old one once per PC), and clones Doofess/agent-wiki to
      C:\dev\agent-wiki, whatever folder this clone is in, when it is missing or fast-forwards it when it is clean and
      behind, through git with gh's credentials. A wiki with local changes or unpushed commits is reported and left as it is
-  4. Merges settings.json keys into the existing file (env and skillOverrides per key; machine-local keys survive)
+  4. Merges settings.json keys into the existing file (env and skillOverrides per key; machine-local keys survive). The
+     skill overrides it wrote are recorded in the state file (`skillOverrides`), and one the template later drops is
+     removed while the machine still holds the recorded value
   5. Removes the retired visual setup (custom theme, status line, readable-session mod, keybinding, Windows Terminal
      Readable scheme) from the machine
   6. Installs a Nerd Font through winget when the machine has none, and sets terminal/profile.json's font (face and
@@ -69,6 +71,7 @@ $ErrorActionPreference = 'Stop'
 $repo = $PSScriptRoot
 $claudeDir = Join-Path $HOME '.claude'
 $settingsPath = Join-Path $claudeDir 'settings.json'
+$stateFile = Join-Path $claudeDir 'claude-setup-state.json'
 $rulesSource = Join-Path $repo 'global\CLAUDE.md'   # the one user-level rules file
 $rulesPath = Join-Path $claudeDir 'CLAUDE.md'
 $workflowsSource = Join-Path $repo 'workflows'   # the saved workflows, one *.js each
@@ -153,7 +156,8 @@ function Merge-PluginDirs([string]$current, [string]$ours) {
 
 # Merges the repo's settings.json (template) into the machine's (current). Keys:
 #   env             per variable (repo wins)
-#   skillOverrides  per skill (repo wins), so a machine's own overrides survive
+#   skillOverrides  per skill (repo wins), so a machine's own overrides survive; one the template drops is taken back
+#                   by Remove-DroppedSkillOverrides, from the record Save-SkillOverrides keeps
 #   permissions     arrays unioned, scalars repo
 #   everything else replaced wholesale by the repo's value
 # CLAUDE_CODE_PLUGIN_DIRS inside env is a union (see Merge-PluginDirs), so a machine's own mod folders survive.
@@ -192,6 +196,38 @@ function Merge-ClaudeSettings($current, $template, [string]$repoDir) {
     }
   }
   return $current
+}
+
+# skillOverrides merges per key, so a key the template drops would stay on every machine. $written is the record of the
+# overrides an earlier run wrote (the state file's `skillOverrides`, see Save-SkillOverrides). A recorded key the
+# template no longer holds is taken out of $current's skillOverrides, but only while the machine still has the value
+# the installer wrote: a value the user changed is theirs and stays, and so does every key the record lacks (the
+# machine's own, or one from an install before the record). Returns the names it removed.
+function Remove-DroppedSkillOverrides($current, $template, $written) {
+  $removed = @()
+  $cur = $current.PSObject.Properties['skillOverrides']
+  if (-not (Test-IsObject $written) -or -not $cur -or -not (Test-IsObject $cur.Value)) { return $removed }
+  $tpl = $template.PSObject.Properties['skillOverrides']
+  $still = if ($tpl -and (Test-IsObject $tpl.Value)) { @($tpl.Value.PSObject.Properties | ForEach-Object { $_.Name }) } else { @() }
+  foreach ($w in @($written.PSObject.Properties)) {
+    if ($still -ccontains $w.Name) { continue }
+    $have = $cur.Value.PSObject.Properties[$w.Name]
+    if ($have -and (ConvertTo-Json -InputObject $have.Value -Depth 5 -Compress) -ceq (ConvertTo-Json -InputObject $w.Value -Depth 5 -Compress)) {
+      $cur.Value.PSObject.Properties.Remove($w.Name)
+      $removed += $w.Name
+    }
+  }
+  return $removed
+}
+
+# Records in the state file, as `skillOverrides`, the overrides this run wrote: the template's, which win on their keys.
+# Writes only when the record changes, so a second run leaves the file as it is.
+function Save-SkillOverrides([string]$statePath, $template) {
+  $tpl = $template.PSObject.Properties['skillOverrides']
+  $ours = if ($tpl -and (Test-IsObject $tpl.Value)) { $tpl.Value } else { [pscustomobject]@{} }
+  $had = Get-StateValue $statePath 'skillOverrides'
+  if ($null -ne $had -and (ConvertTo-Json -InputObject $had -Depth 5 -Compress) -ceq (ConvertTo-Json -InputObject $ours -Depth 5 -Compress)) { return }
+  Set-StateValue $statePath 'skillOverrides' $ours
 }
 
 # ---- Nerd Font (kept for a later visual rebuild) ----
@@ -1271,12 +1307,15 @@ function Get-WorkflowsRow([object[]]$states) {
 
 # ---- git ----
 # Runs $git (a scriptblock that gets the arguments, so the tests pass their own) with $gitArgs. Returns Code (the exit
-# code), Lines (stdout and stderr) and Text (the lines joined); never throws.
+# code), Lines and Text (stdout's lines, and joined: the only output any caller parses), and Message (stdout and stderr
+# joined in order, for a failure's reason); never throws. Git for Windows writes warnings to stderr on a clean clone
+# (an LF/CRLF notice), so stderr is never read as output: one such line once made a clean wiki read as dirty.
 function Invoke-Git([scriptblock]$git, [string[]]$gitArgs) {
   $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
   $global:LASTEXITCODE = 0
-  $lines = @(& $git @gitArgs 2>&1 | ForEach-Object { "$_" })
-  [pscustomobject]@{ Code = $LASTEXITCODE; Lines = $lines; Text = ($lines -join ' ').Trim() }
+  $all = @(& $git @gitArgs 2>&1)   # a native command's stderr lines arrive as ErrorRecords, stdout's as strings
+  $lines = @($all | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
+  [pscustomobject]@{ Code = $LASTEXITCODE; Lines = $lines; Text = ($lines -join ' ').Trim(); Message = (@($all | ForEach-Object { "$_" }) -join ' ').Trim() }
 }
 
 # The checkout that owns $repoDir's .git folder: for a worktree (its .git is a file) the main checkout, found through
@@ -1415,7 +1454,7 @@ function Get-WikiState([string]$dir, [scriptblock]$git = { & git @args }) {
   if (-not (Test-Path -LiteralPath $dir)) { $s.State = 'missing'; $s.Detail = "no folder at $dir"; return $s }
   if (-not (Test-Path -LiteralPath (Join-Path $dir '.git'))) { $s.State = 'not a clone'; $s.Detail = "$dir is not a git clone"; return $s }
   $status = & $at @('--no-optional-locks', 'status', '--porcelain')
-  if ($status.Code -ne 0) { $s.State = 'not a clone'; $s.Detail = "git status failed: $($status.Text)"; return $s }
+  if ($status.Code -ne 0) { $s.State = 'not a clone'; $s.Detail = "git status failed: $($status.Message)"; return $s }
   $changes = @($status.Lines | Where-Object { $_.Trim() }).Count
   if ($changes -gt 0) { $s.State = 'dirty'; $s.Detail = "$changes uncommitted or untracked file(s)"; return $s }
   $b = & $at @('symbolic-ref', '-q', '--short', 'HEAD')
@@ -1429,7 +1468,7 @@ function Get-WikiState([string]$dir, [scriptblock]$git = { & git @args }) {
   $short = $merge -replace '^refs/heads/', ''
   $s.Ref = "refs/remotes/$($s.Remote)/$short"
   $ls = & $at @('ls-remote', $s.Remote, $merge)
-  if ($ls.Code -ne 0) { $s.State = 'unreachable'; $s.Detail = "git ls-remote $($s.Remote) failed: $($ls.Text)"; return $s }
+  if ($ls.Code -ne 0) { $s.State = 'unreachable'; $s.Detail = "git ls-remote $($s.Remote) failed: $($ls.Message)"; return $s }
   $tip = ''
   foreach ($l in $ls.Lines) { if ($l -match '^([0-9a-f]{40,64})\s+(\S+)$' -and $Matches[2] -eq $merge) { $tip = $Matches[1] } }
   $h = & $at @('rev-parse', '-q', '--verify', 'HEAD')
@@ -1465,12 +1504,12 @@ function Update-Wiki([string]$dir, [string]$url, [scriptblock]$git = { & git @ar
   $r = [pscustomobject]@{ State = $s.State; Detail = $s.Detail; Action = 'none'; Error = '' }
   if ($s.State -eq 'missing') {
     $c = Invoke-Git $git @('clone', '--quiet', $url, $dir)
-    if ($c.Code -eq 0) { $r.Action = 'cloned' } else { $r.Action = 'failed'; $r.Error = "git clone $url failed: $($c.Text)" }
+    if ($c.Code -eq 0) { $r.Action = 'cloned' } else { $r.Action = 'failed'; $r.Error = "git clone $url failed: $($c.Message)" }
   } elseif ($s.State -eq 'behind') {
     # --ff-only: a merge that is not a fast-forward is refused, so nothing local is ever rewritten.
     foreach ($step in @(@('fetch', '--quiet', $s.Remote), @('merge', '--ff-only', '--quiet', $s.Ref))) {
       $g = Invoke-Git $git (@('-C', $dir) + $step)
-      if ($g.Code -ne 0) { $r.Action = 'failed'; $r.Error = "git $($step[0]) in $dir failed: $($g.Text)"; return $r }
+      if ($g.Code -ne 0) { $r.Action = 'failed'; $r.Error = "git $($step[0]) in $dir failed: $($g.Message)"; return $r }
     }
     $r.Action = 'fast-forwarded'
   }
@@ -1595,8 +1634,11 @@ if (-not $Check) {
   Write-Step 'Merging settings.json'
   $current = if (Test-Path $settingsPath) { Read-Utf8 $settingsPath | ConvertFrom-Json } else { [pscustomobject]@{} }
 
-  # Per-key rules (env and permissions merge; the rest is replaced) live in Merge-ClaudeSettings.
+  # Per-key rules (env and permissions merge; the rest is replaced) live in Merge-ClaudeSettings. A skill override the
+  # template has dropped since the last run is taken back while it still holds the value that run wrote.
+  $writtenOverrides = Get-StateValue $stateFile 'skillOverrides'
   $current = Merge-ClaudeSettings $current $template $repo
+  foreach ($n in @(Remove-DroppedSkillOverrides $current $template $writtenOverrides)) { Write-Host "    removed from settings.json: skillOverrides.$n (the template no longer sets it)" }
   foreach ($d in @(Remove-UserAdvisor $current)) { Write-Host "    removed from settings.json: $d (the advisor is per project: advisor-switch skill)" }
   # The status bar draws Nerd Font icons; on a machine without a Nerd Font the installed command gets --labels
   # (short words instead of glyphs), so the bar reads in whatever font the terminal uses.
@@ -1606,6 +1648,7 @@ if (-not $Check) {
     if ($cmd -notmatch '--labels') { $slProp.Value | Add-Member -NotePropertyName command -NotePropertyValue "$cmd --labels" -Force }
   }
   Write-Utf8NoBom $settingsPath (($current | ConvertTo-Json -Depth 20) + "`n")
+  Save-SkillOverrides $stateFile $template   # only once settings.json holds them
 
   # 4. The visual setup (theme, status line, readable-session mod, Windows Terminal Readable scheme) is retired. The
   # settings merge keeps machine keys the repo no longer has, so an earlier install is undone here, after the merge.

@@ -392,6 +392,12 @@ machine's other entries stay, so a skill a machine turned off itself stays off),
 every other key replaced by the repo's value. A key removed from
 the repo stays on the machine, so retiring one needs an explicit step in `install.ps1`.
 
+`skillOverrides` is the exception: its overrides retire themselves. Each run records the overrides it wrote (the
+template's) as `skillOverrides` in `~/.claude/claude-setup-state.json`, rewriting the record only when it changes. On
+the next run, a recorded override the template no longer holds is removed from the machine's `settings.json`, but only
+while the machine still has the value the installer wrote: a value you changed is yours and stays, and so does an
+override the record never held (your own, or one written before the record existed). A second run removes nothing.
+
 `env.CLAUDE_CODE_PLUGIN_DIRS` (`;`-separated) is the one `env` entry that is unioned rather than replaced: the
 machine's own folders stay, ours (`<repo>/mods/session-cards`, with `<repo>` being this clone in forward slashes) is
 added once, and an existing entry ending in `/mods/session-cards` (from an older clone or worktree) is replaced by it.
