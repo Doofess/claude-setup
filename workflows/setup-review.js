@@ -1,11 +1,11 @@
 export const meta = {
   "name": "setup-review",
-  "description": "Read-only review of one project's whole Claude Code setup (the global layer plus the project's rules, roster, guards and settings) on 8 factors: 8 fresh factor reviewers, each piped into its own adversarial verifier, then one report writer, at most 17 agents.",
+  "description": "Read-only review of one project's whole Claude Code setup (the global layer plus the project's rules, roster, guards and settings) on 8 factors: 8 fresh Opus factor reviewers, each piped into its own Sonnet adversarial verifier, then one report writer. No reviewer or verifier has Edit, Write or NotebookEdit, and git snapshots of the target before and after (2 Sonnet agents) catch any change: at most 19 agents.",
   "whenToUse": "To review a project's agent setup end to end. Args: {project: absolute path (default: the session's working directory), spec: issue number or URL (optional), round: review round number (optional)}.",
   "phases": [
-    {"title": "Review", "detail": "8 fresh read-only factor reviewers, every finding with evidence"},
-    {"title": "Verify", "detail": "each factor's findings go to its own adversarial verifier as soon as its review is done"},
-    {"title": "Report", "detail": "confirmed findings by factor with counts and a summary, written as markdown to the OS temp folder"}
+    {"title": "Review", "detail": "git snapshot of the target, then 8 fresh read-only Opus factor reviewers, every finding with evidence", "model": "opus"},
+    {"title": "Verify", "detail": "each factor's findings go to its own Sonnet adversarial verifier as soon as its review is done, then a second git snapshot", "model": "sonnet"},
+    {"title": "Report", "detail": "confirmed findings by factor, workflow integrity, counts and a summary, written as markdown to the OS temp folder"}
   ]
 }
 
@@ -13,6 +13,19 @@ export const meta = {
 // Fixing is out of scope: the lead triages the report and the project's roster does the fixes.
 
 const SEVERITIES = ['important', 'nit']
+
+// Finding problems needs depth; checking a stated finding against the code is narrower.
+const REVIEW_MODEL = 'opus'
+const VERIFY_MODEL = 'sonnet'
+const SNAPSHOT_MODEL = 'sonnet'
+
+// Read-only is enforced, not only asked for: agent() takes a per-spawn deny list, and the engine refuses
+// the spawn rather than run it un-narrowed when an entry is malformed. The shell stays for read-only commands, tests
+// and probes in a temp folder; the before/after git snapshots catch what the shell could still change.
+const NO_EDIT_TOOLS = ['Edit', 'Write', 'NotebookEdit']
+const WRITER_DENIED_TOOLS = ['Edit', 'NotebookEdit']
+const INTEGRITY = 'Workflow integrity'
+const MAX_ENTRIES = 500
 
 const FINDING = {
   type: 'object',
@@ -73,6 +86,21 @@ const REPORT_SCHEMA = {
     summary: { type: 'string' },
   },
   required: ['path', 'target', 'summary'],
+}
+
+const SNAPSHOT_SCHEMA = {
+  type: 'object',
+  properties: {
+    is_repo: { type: 'boolean' },
+    root: { type: 'string' },
+    head: { type: 'string' },
+    branch: { type: 'string' },
+    entries: { type: 'array', items: { type: 'string' } },
+    truncated: { type: 'boolean' },
+    fingerprint: { type: 'string' },
+    error: { type: 'string' },
+  },
+  required: ['is_repo', 'root', 'head', 'branch', 'entries', 'truncated', 'fingerprint', 'error'],
 }
 
 // ---- args: {project, spec, round}. A slash command hands the text after it over as one string, so a string is
@@ -177,6 +205,8 @@ const READ_ONLY = [
   '- Never send the target\'s file contents, secrets or personal details to a web service or MCP tool. Read-only lookups (docs, package versions) are fine.',
   '- Do the work yourself: spawn no agents and run no workflows. Fix nothing; report.',
 ].join('\n')
+
+const NO_EDIT_LINE = '- You have no Edit, Write or NotebookEdit tool. Make scratch files with shell commands, inside your temp folder only. The target is snapshotted with git before and after this review, and any change to it is reported against the review.'
 
 const EVIDENCE = [
   'EVIDENCE RULES:',
@@ -308,6 +338,7 @@ function reviewPrompt(f) {
     ROUND_LINE,
     '',
     READ_ONLY,
+    NO_EDIT_LINE,
     '',
     EVIDENCE,
     '',
@@ -326,6 +357,7 @@ function verifyPrompt(f, findings) {
     SPEC_LINE,
     '',
     READ_ONLY,
+    NO_EDIT_LINE,
     '',
     EVIDENCE,
     '',
@@ -344,13 +376,119 @@ function verifyPrompt(f, findings) {
   ].join('\n')
 }
 
+// ---- workflow integrity: git snapshots of the target before the Review phase and after the Verify phase
+
+function snapshotPrompt(when) {
+  const root = project ? `git -C "${project}" rev-parse --show-toplevel` : 'git rev-parse --show-toplevel'
+  const status = 'git -C "<root>" --no-optional-locks status --porcelain=v1 --untracked-files=all'
+  return [
+    `You take the "${when}" git snapshot of the target project of a read-only review, so the workflow can tell whether the review changed it. Use the Bash tool, run exactly these commands, copy their output verbatim, and do nothing else.`,
+    '',
+    `TARGET PROJECT: ${TARGET}.`,
+    '',
+    READ_ONLY,
+    NO_EDIT_LINE,
+    '',
+    `1. root: the path \`${root}\` prints. If it fails, the target is not a git repository: return is_repo false, its message in error, and empty values for the rest.`,
+    '2. head: `git -C "<root>" rev-parse HEAD`. branch: `git -C "<root>" rev-parse --abbrev-ref HEAD`.',
+    `3. entries: each line of \`${status}\`, verbatim and in order; none when it prints nothing. Return at most ${MAX_ENTRIES} lines, and set truncated when there are more.`,
+    `4. fingerprint: the one line that \`{ ${status}; git -C "<root>" --no-optional-locks diff HEAD --binary; } | git hash-object --stdin\` prints.`,
+    '5. error: empty, unless a command failed; then its message.',
+  ].join('\n')
+}
+
+// A porcelain entry is `XY path` (or `XY old -> new`). The agents copy the lines, so a dropped leading space is
+// tolerated: entries compare on their whitespace-collapsed form, and only to name paths. Whether anything changed
+// rests on HEAD, the branch and the fingerprint, which git computes.
+function entryPath(entry) {
+  return entry.replace(/^[ MTADRCU?!]{1,2}\s/, '').split(' -> ').pop().trim().replace(/^"(.*)"$/, '$1')
+}
+
+function entryKey(entry) {
+  return entry.trim().replace(/\s+/g, ' ')
+}
+
+function plural(n, one, many) {
+  return `${n} ${n === 1 ? one : many}`
+}
+
+function compareSnapshots(before, after) {
+  const base = { checked: false, reason: '', dirtyAtStart: false, changed: false, startEntries: [], appeared: [], vanished: [], findings: [] }
+  if (!before || !after) return { ...base, reason: `the ${before ? '"after"' : '"before"'} snapshot returned nothing` }
+  for (const [when, s] of [['before', before], ['after', after]]) {
+    if (!s.is_repo) return { ...base, reason: `the target is not a git repository (${when}: ${s.error || 'no message'})` }
+    if (!s.head || !s.fingerprint) return { ...base, reason: `the "${when}" snapshot is incomplete${s.error ? ` (${s.error})` : ''}` }
+  }
+  const headMoved = before.head !== after.head
+  const branchMoved = before.branch !== after.branch
+  const contentMoved = before.fingerprint !== after.fingerprint
+  const dirtyAtStart = before.entries.length > 0
+  const out = { ...base, checked: true, dirtyAtStart, startEntries: before.entries }
+  out.changed = headMoved || branchMoved || contentMoved
+  if (!out.changed) return out
+
+  const was = new Set(before.entries.map(entryKey))
+  const now = new Set(after.entries.map(entryKey))
+  const appeared = after.entries.filter(e => !was.has(entryKey(e)))
+  const vanished = before.entries.filter(e => !now.has(entryKey(e)))
+  out.appeared = appeared
+  out.vanished = vanished
+
+  const parts = []
+  if (headMoved) parts.push(`HEAD moved from ${before.head} to ${after.head}`)
+  if (branchMoved) parts.push(`the branch changed from ${before.branch} to ${after.branch}`)
+  if (appeared.length) parts.push(`${plural(appeared.length, 'status entry', 'status entries')} appeared`)
+  if (vanished.length) parts.push(`${plural(vanished.length, 'status entry', 'status entries')} vanished`)
+  if (contentMoved && !appeared.length && !vanished.length && !headMoved) {
+    parts.push(dirtyAtStart ? 'the content of files already changed at the start differs' : 'the working tree content differs')
+  }
+  const changedPaths = [...new Set([...appeared, ...vanished].map(entryPath))]
+  const paths = changedPaths.length ? changedPaths : contentMoved && dirtyAtStart ? [...new Set(before.entries.map(entryPath))] : []
+  const truncated = before.truncated || after.truncated
+  const side = (when, s) => `${when}: HEAD ${s.head} on ${s.branch}, ${plural(s.entries.length, 'status entry', 'status entries')}${s.truncated ? ' (truncated)' : ''}, fingerprint ${s.fingerprint}`
+  const evidence = [
+    side('before', before),
+    side('after ', after),
+    ...(dirtyAtStart ? ['dirty at the start, so only changes against that state count'] : []),
+    ...(truncated ? [`a listing was cut at ${MAX_ENTRIES} entries, so the entry lists are partial; the fingerprint covers everything`] : []),
+    ...(appeared.length ? ['appeared:', ...appeared.map(e => `  ${e}`)] : []),
+    ...(vanished.length ? ['vanished:', ...vanished.map(e => `  ${e}`)] : []),
+  ].join('\n')
+  out.findings.push({
+    factor: INTEGRITY,
+    severity: 'important',
+    file: paths.length ? paths.join(', ') : '(HEAD)',
+    line: 0,
+    claim: `The target project changed while the review ran: ${parts.join('; ')}.`,
+    evidence,
+    failure_scenario: "A reviewer or verifier wrote to the target despite the read-only rules and its removed edit tools (most likely through the shell), or other work (the user, another session) changed it during the run. Findings may describe a tree that is no longer the one reviewed, and the change may overwrite or hide the user's own work.",
+    proposed_fix: "Inspect the named paths with git diff and git log before keeping or discarding anything; find the agent that made the change in the workflow's transcripts, then narrow that agent's rules or tools.",
+    verification: 'Observed by the workflow itself: the git snapshots taken before the Review phase and after the Verify phase differ.',
+  })
+  return out
+}
+
+function integrityResult(check) {
+  const counts = emptyCounts()
+  counts.raised = counts.confirmed = counts.important = check.findings.length
+  return {
+    factor: INTEGRITY,
+    key: 'workflow-integrity',
+    counts,
+    confirmed: check.findings,
+    refuted: [],
+    unverified: [],
+    not_checked: check.checked ? [] : [{ item: 'the before and after git snapshots', reason: check.reason }],
+  }
+}
+
 // ---- the report
 
 function fence(text) {
   const runs = String(text).match(/`+/g) || []
   const longest = runs.reduce((n, r) => Math.max(n, r.length), 0)
   const ticks = '`'.repeat(Math.max(3, longest + 1))
-  return `${ticks}\n${String(text).trim()}\n${ticks}`
+  return `${ticks}\n${String(text).replace(/^\n+|\s+$/g, '')}\n${ticks}`
 }
 
 function where(x) {
@@ -383,12 +521,19 @@ function bySeverity(a, b) {
 const SUMMARY_SLOT = '<<<SUMMARY>>>'
 const TARGET_SLOT = '<<<TARGET>>>'
 
-function reportMarkdown(results, totals) {
+function treeAtStart(check) {
+  if (!check.checked) return `not checked (${check.reason})`
+  if (!check.dirtyAtStart) return 'clean'
+  return `already dirty (${plural(check.startEntries.length, 'status entry', 'status entries')}), so the integrity check counts only changes against that state`
+}
+
+function reportMarkdown(results, totals, check, integrity) {
   const lines = [
     `# Setup review: ${project || TARGET_SLOT}`,
     '',
     `- Round: ${round ?? 1}`,
     `- Spec: ${spec === undefined ? 'none' : typeof spec === 'number' ? `#${spec}` : spec}`,
+    `- Target tree at the start: ${treeAtStart(check)}.`,
     `- Confirmed: ${totals.confirmed} (${totals.important} important, ${totals.nit} nit) of ${totals.raised} raised; ${totals.refuted} refuted, ${totals.unverified} unverified.`,
     '',
     '## Summary',
@@ -399,9 +544,19 @@ function reportMarkdown(results, totals) {
     '',
     '| Factor | Raised | Confirmed | Important | Nit | Refuted | Unverified |',
     '|---|---|---|---|---|---|---|',
-    ...results.map(r => `| ${r.factor} | ${r.counts.raised} | ${r.counts.confirmed} | ${r.counts.important} | ${r.counts.nit} | ${r.counts.refuted} | ${r.counts.unverified} |`),
+    ...[integrity, ...results].map(r => `| ${r.factor} | ${r.counts.raised} | ${r.counts.confirmed} | ${r.counts.important} | ${r.counts.nit} | ${r.counts.refuted} | ${r.counts.unverified} |`),
+    '',
+    `## ${INTEGRITY}`,
     '',
   ]
+  if (!check.checked) lines.push(`_Not checked: ${check.reason}._`, '')
+  else {
+    if (check.dirtyAtStart) {
+      lines.push('The tree was already dirty when the review started:', '', fence(check.startEntries.join('\n')), '')
+    }
+    if (!check.changed) lines.push('No change: HEAD, the branch and the working tree matched before and after the review.', '')
+    for (const x of integrity.confirmed) lines.push(findingMarkdown(x))
+  }
   results.forEach((r, i) => {
     lines.push(`## ${i + 1}. ${r.factor}`, '')
     if (r.failed) lines.push(`_${r.failed}_`, '')
@@ -430,7 +585,7 @@ function writerPrompt(doc) {
     '',
     READ_ONLY,
     '',
-    `1. Write a summary of at most five sentences: the confirmed findings that matter most and the themes across factors, important ones first. Make no claim the report does not make.`,
+    `1. Write a summary of at most five sentences: the confirmed findings that matter most and the themes across factors, important ones first. When the ${INTEGRITY} section reports a change, say so first. Make no claim the report does not make.`,
     `2. Find the OS temp folder ([System.IO.Path]::GetTempPath() in PowerShell), create its \`setup-review\` subfolder if missing, and name the file \`${name}\`, the time being local time from the shell.`,
     `3. Write the report there with the Write tool: exactly the text between the markers, with the line ${SUMMARY_SLOT} replaced by your summary${project ? '' : ` and ${TARGET_SLOT} by the target's absolute path`}. Change nothing else.`,
     "4. Return the file's absolute path, the target's absolute path and the summary.",
@@ -485,7 +640,13 @@ function settle(f, review, verdicts) {
 }
 
 async function review(f) {
-  const r = await agent(reviewPrompt(f), { label: `review: ${f.title}`, phase: 'Review', schema: FINDINGS_SCHEMA })
+  const r = await agent(reviewPrompt(f), {
+    label: `review: ${f.title}`,
+    phase: 'Review',
+    schema: FINDINGS_SCHEMA,
+    model: REVIEW_MODEL,
+    disallowedTools: NO_EDIT_TOOLS,
+  })
   if (!r) log(`${f.title}: the reviewer returned nothing`)
   else log(`${f.title}: ${r.findings.length} finding(s) raised`)
   return r
@@ -499,7 +660,13 @@ async function verify(r, f) {
     log(`${f.title}: no findings, so no verifier`)
     return settle(f, r, { verdicts: [] })
   }
-  const v = await agent(verifyPrompt(f, r.findings), { label: `verify: ${f.title}`, phase: 'Verify', schema: VERDICTS_SCHEMA })
+  const v = await agent(verifyPrompt(f, r.findings), {
+    label: `verify: ${f.title}`,
+    phase: 'Verify',
+    schema: VERDICTS_SCHEMA,
+    model: VERIFY_MODEL,
+    disallowedTools: NO_EDIT_TOOLS,
+  })
   const s = settle(f, r, v)
   if (!v) log(`${f.title}: the verifier returned nothing; its ${r.findings.length} finding(s) stay unverified`)
   else log(`${f.title}: ${s.counts.confirmed} confirmed, ${s.counts.refuted} refuted, ${s.counts.unverified} without a verdict`)
@@ -508,9 +675,30 @@ async function verify(r, f) {
 
 // ---- run
 
+function snapshot(when, phase) {
+  return agent(snapshotPrompt(when), {
+    label: `integrity: ${when}`,
+    phase,
+    schema: SNAPSHOT_SCHEMA,
+    model: SNAPSHOT_MODEL,
+    disallowedTools: NO_EDIT_TOOLS,
+  })
+}
+
 log(`setup-review: target ${project || "the session's working directory"}${spec === undefined ? '' : `, spec ${spec}`}${round === undefined ? '' : `, round ${round}`}`)
 
+const before = await snapshot('before', 'Review')
+if (before && before.is_repo && before.entries.length) {
+  log(`setup-review: the target was already dirty at the start (${plural(before.entries.length, 'entry', 'entries')}); only changes against that state count`)
+}
+
 const settled = await pipeline(FACTORS, review, verify)
+
+const after = await snapshot('after', 'Verify')
+const check = compareSnapshots(before, after)
+const integrity = integrityResult(check)
+if (!check.checked) log(`${INTEGRITY}: not checked, ${check.reason}`)
+else log(`${INTEGRITY}: ${check.changed ? 'the target CHANGED during the review' : 'no change to the target'}`)
 
 const results = settled.map((s, i) => s || {
   factor: FACTORS[i].title,
@@ -523,18 +711,24 @@ const results = settled.map((s, i) => s || {
   failed: 'This factor failed inside the workflow, so it has no result.',
 })
 
-const totals = results.reduce((t, r) => {
+const totals = [integrity, ...results].reduce((t, r) => {
   for (const k of Object.keys(t)) t[k] += r.counts[k]
   return t
 }, emptyCounts())
 
-const doc = reportMarkdown(results, totals)
-const written = await agent(writerPrompt(doc), { label: 'report', phase: 'Report', schema: REPORT_SCHEMA, effort: 'low' })
+const doc = reportMarkdown(results, totals, check, integrity)
+const written = await agent(writerPrompt(doc), {
+  label: 'report',
+  phase: 'Report',
+  schema: REPORT_SCHEMA,
+  effort: 'low',
+  disallowedTools: WRITER_DENIED_TOOLS,
+})
 if (!written) log('setup-review: the report writer returned nothing; the report is in the result as markdown')
 
 const confirmed = {}
 const counts = {}
-for (const r of results) {
+for (const r of [integrity, ...results]) {
   confirmed[r.factor] = r.confirmed
   counts[r.factor] = r.counts
 }
@@ -547,6 +741,15 @@ return {
   summary: written ? written.summary : `${totals.confirmed} confirmed (${totals.important} important, ${totals.nit} nit) of ${totals.raised} raised.`,
   totals,
   counts,
+  integrity: {
+    checked: check.checked,
+    reason: check.reason || undefined,
+    dirtyAtStart: check.dirtyAtStart,
+    changed: check.changed,
+    startEntries: check.startEntries,
+    appeared: check.appeared,
+    vanished: check.vanished,
+  },
   confirmed,
   unverified: results.filter(r => r.unverified.length).map(r => ({ factor: r.factor, findings: r.unverified })),
   failed: results.filter(r => r.failed).map(r => ({ factor: r.factor, reason: r.failed })),

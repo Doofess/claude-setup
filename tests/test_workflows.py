@@ -8,8 +8,9 @@ string `args`.
 
 The script runs here under a Node harness that stands in for the engine: the body is wrapped in a strict async
 function, agent(), pipeline() and parallel() are stubs that record each call, and Date.now(), argless new Date() and
-Math.random() throw, as they do in a workflow. The tests pin contracts (the factors, the phases, the read-only rule,
-what counts as confirmed), not prompt wording."""
+Math.random() throw, as they do in a workflow. The tests pin contracts (the factors, the phases, the model per role,
+the read-only rule and the removed edit tools, what counts as confirmed, the before/after git integrity check), not
+prompt wording."""
 import json
 import os
 import re
@@ -31,6 +32,7 @@ FACTORS = [
 ]
 READ_ONLY_ANCHOR = "READ-ONLY RULES"
 EVIDENCE_RULE = "Facts with evidence; no style nits; no findings about wording alone."
+INTEGRITY = "Workflow integrity"
 
 # Names that belong to one project, and must be discovered from the target's files instead of written into the script.
 PROJECT_NAMES = ("claude-setup", "marshell", "omnichannel", "inwire", "doofess", "agent-wiki")
@@ -58,8 +60,13 @@ const has = (list, f) => (input[list] || []).includes(f)
 async function agent(prompt, opts = {}) {
   const props = opts.schema ? opts.schema.properties : {}
   calls.push({ prompt, label: opts.label, phase: opts.phase, effort: opts.effort, model: opts.model,
-               schema: Object.keys(props) })
+               disallowedTools: opts.disallowedTools, schema: Object.keys(props) })
   const f = factorOf(opts.label)
+  if ('fingerprint' in props) {
+    const snaps = input.snapshots || {}
+    return f in snaps ? snaps[f] : { is_repo: true, root: 'ROOT', head: 'h1', branch: 'main', entries: [],
+                                     truncated: false, fingerprint: 'f1', error: '' }
+  }
   if ('findings' in props) {
     if (has('reviewNull', f)) return null
     if (has('reviewEmpty', f)) return { findings: [], not_checked: [] }
@@ -147,6 +154,14 @@ def meta():
     return json.loads(meta_source(read(SETUP_REVIEW)))
 
 
+def snap(**changes):
+    """A git snapshot of the target as the integrity agents return it: a clean tree at h1 on main by default."""
+    s = {"is_repo": True, "root": "ROOT", "head": "h1", "branch": "main", "entries": [], "truncated": False,
+         "fingerprint": "f1", "error": ""}
+    s.update(changes)
+    return s
+
+
 class SetupReviewFileTest(unittest.TestCase):
     def test_it_is_a_js_file_the_engine_loads(self):
         self.assertTrue(os.path.isfile(SETUP_REVIEW))
@@ -203,6 +218,10 @@ class SetupReviewRunTest(unittest.TestCase):
     def by_phase(self, out, phase):
         return [c for c in out["calls"] if c["phase"] == phase]
 
+    def by_role(self, out, role):
+        """The calls whose label starts with the role: review, verify, integrity or report."""
+        return [c for c in out["calls"] if c["label"].split(":")[0] == role]
+
     def test_it_parses_as_the_engine_runs_it(self):
         text = read(SETUP_REVIEW)
         body = re.sub(r"^\s*export\s+const\s+meta\s*=", "const meta =", text, count=1)
@@ -215,8 +234,10 @@ class SetupReviewRunTest(unittest.TestCase):
 
     def test_eight_factors_each_reviewed_then_verified_in_a_pipeline(self):
         out = self.ok()
-        reviews = self.by_phase(out, "Review")
-        verifies = self.by_phase(out, "Verify")
+        reviews = self.by_role(out, "review")
+        verifies = self.by_role(out, "verify")
+        self.assertTrue(all(c["phase"] == "Review" for c in reviews))
+        self.assertTrue(all(c["phase"] == "Verify" for c in verifies))
         self.assertEqual(sorted(c["label"] for c in reviews), sorted("review: " + f for f in FACTORS))
         self.assertEqual(sorted(c["label"] for c in verifies), sorted("verify: " + f for f in FACTORS))
         for f in FACTORS:
@@ -239,17 +260,118 @@ class SetupReviewRunTest(unittest.TestCase):
             self.assertIn(READ_ONLY_ANCHOR, c["prompt"], c["label"])
             self.assertIn("OS temp folder", c["prompt"], c["label"])
             self.assertIn("D:\\work\\some project", c["prompt"], c["label"])
-        for c in self.by_phase(out, "Review") + self.by_phase(out, "Verify"):
+        for c in self.by_role(out, "review") + self.by_role(out, "verify"):
             self.assertIn(EVIDENCE_RULE, c["prompt"], c["label"])
+
+    def test_reviewers_run_on_opus_verifiers_and_snapshots_on_sonnet_and_no_effort_is_set(self):
+        out = self.ok()
+        roles = {"review": "opus", "verify": "sonnet", "integrity": "sonnet"}
+        for role, model in roles.items():
+            calls = self.by_role(out, role)
+            self.assertTrue(calls, role)
+            for c in calls:
+                self.assertEqual((c.get("model"), c.get("effort")), (model, None), c["label"])
+        # The report writer inherits the session's model and runs at low effort.
+        [writer] = self.by_role(out, "report")
+        self.assertEqual((writer.get("model"), writer.get("effort")), (None, "low"))
+        phase_models = {p["title"]: p.get("model") for p in meta()["phases"]}
+        self.assertEqual(phase_models, {"Review": "opus", "Verify": "sonnet", "Report": None})
+        self.assertIn("Opus", meta()["description"])
+        self.assertIn("Sonnet", meta()["description"])
+
+    def test_no_reviewer_verifier_or_snapshot_has_an_edit_tool(self):
+        out = self.ok()
+        for c in out["calls"]:
+            denied = c["disallowedTools"]
+            # The engine refuses a spawn whose deny list holds a non-string, empty or space-padded entry (2.1.332).
+            self.assertTrue(denied and all(isinstance(t, str) and t and t == t.strip() for t in denied), c["label"])
+            self.assertFalse({"Bash", "PowerShell", "StructuredOutput", "Read"} & set(denied), c["label"])
+            if c["label"] == "report":
+                self.assertEqual(sorted(denied), ["Edit", "NotebookEdit"])   # it writes the report with Write
+            else:
+                self.assertTrue({"Edit", "Write", "NotebookEdit"} <= set(denied), c["label"])
+
+    def test_the_integrity_snapshots_bracket_the_review_and_verify_phases(self):
+        out = self.ok()
+        labels = [c["label"] for c in out["calls"]]
+        self.assertEqual(labels[0], "integrity: before")
+        after = labels.index("integrity: after")
+        last_verify = max(i for i, label in enumerate(labels) if label.startswith(("review:", "verify:")))
+        self.assertGreater(after, last_verify)
+        self.assertLess(after, labels.index("report"))
+        r = out["result"]
+        self.assertEqual((r["integrity"]["checked"], r["integrity"]["changed"], r["integrity"]["dirtyAtStart"]),
+                         (True, False, False))
+        self.assertEqual(r["confirmed"][INTEGRITY], [])
+        [writer] = self.by_role(out, "report")
+        self.assertIn("## %s" % INTEGRITY, writer["prompt"])
+        self.assertIn("Target tree at the start: clean.", writer["prompt"])
+        self.assertIn("No change:", writer["prompt"])
+
+    def integrity_findings(self, before, after):
+        out = self.ok(snapshots={"before": before, "after": after})
+        return out, out["result"]["confirmed"][INTEGRITY]
+
+    def test_a_new_file_becomes_an_important_integrity_finding_naming_it(self):
+        out, [x] = self.integrity_findings(snap(), snap(entries=["?? notes.txt"], fingerprint="f2"))
+        self.assertEqual((x["severity"], x["file"]), ("important", "notes.txt"))
+        self.assertIn("?? notes.txt", x["evidence"])
+        r = out["result"]
+        self.assertTrue(r["integrity"]["changed"])
+        self.assertEqual(r["counts"][INTEGRITY]["important"], 1)
+        self.assertEqual(r["totals"]["important"], 1)   # every factor finding in this run is a verified nit
+        [writer] = self.by_role(out, "report")
+        self.assertIn("notes.txt", writer["prompt"].split("## %s" % INTEGRITY, 1)[1].split("## 1.", 1)[0])
+
+    def test_a_moved_head_or_branch_becomes_an_integrity_finding(self):
+        _, [x] = self.integrity_findings(snap(), snap(head="h2"))
+        self.assertIn("h1", x["claim"])
+        self.assertIn("h2", x["claim"])
+        _, [x] = self.integrity_findings(snap(), snap(branch="other"))
+        self.assertIn("other", x["claim"])
+
+    def test_a_tree_dirty_at_the_start_is_reported_and_only_the_difference_counts(self):
+        dirty = snap(entries=[" M kept.txt"], fingerprint="f9")
+        out, [x] = self.integrity_findings(dirty, snap(entries=[" M kept.txt", "?? added.txt"], fingerprint="fa"))
+        self.assertEqual(x["file"], "added.txt")
+        self.assertNotIn("kept.txt", x["claim"])
+        self.assertTrue(out["result"]["integrity"]["dirtyAtStart"])
+        [writer] = self.by_role(out, "report")
+        header = writer["prompt"].split("## Summary", 1)[0]
+        self.assertIn("already dirty", header)
+        self.assertIn("\n M kept.txt\n", writer["prompt"])   # the porcelain status column survives the report
+        # Unchanged since the start: no finding, and the report still says the tree was dirty.
+        out, found = self.integrity_findings(dirty, dirty)
+        self.assertEqual(found, [])
+        self.assertIn("already dirty", self.by_role(out, "report")[0]["prompt"])
+        # Same entries, different content: the files already changed at the start are the suspects.
+        _, [x] = self.integrity_findings(dirty, snap(entries=[" M kept.txt"], fingerprint="fb"))
+        self.assertEqual(x["file"], "kept.txt")
+        # A file restored or committed away counts too.
+        _, [x] = self.integrity_findings(dirty, snap(fingerprint="fc"))
+        self.assertEqual(x["file"], "kept.txt")
+        self.assertIn("vanished", x["claim"])
+        # An agent that copies a line without its leading space changes nothing while git's fingerprint matches.
+        _, found = self.integrity_findings(dirty, snap(entries=["M kept.txt"], fingerprint="f9"))
+        self.assertEqual(found, [])
+
+    def test_without_both_snapshots_the_integrity_check_says_it_was_not_checked(self):
+        for before, after in ((None, snap()), (snap(), None), (snap(is_repo=False, error="not a git repository"), snap())):
+            with self.subTest(before=before, after=after):
+                out, found = self.integrity_findings(before, after)
+                self.assertEqual(found, [])
+                self.assertFalse(out["result"]["integrity"]["checked"])
+                self.assertIn("Not checked", self.by_role(out, "report")[0]["prompt"])
+                self.assertTrue(any(INTEGRITY in line and "not checked" in line for line in out["logs"]))
 
     def test_only_verified_findings_are_confirmed(self):
         out = self.ok(reviewEmpty=["Drift, docs and rollout"], reviewNull=["Speed and cost"], verifyNull=["Toolset load"])
         # No verifier for a factor with nothing to verify or no review.
-        self.assertEqual(sorted(c["label"] for c in self.by_phase(out, "Verify")),
+        self.assertEqual(sorted(c["label"] for c in self.by_role(out, "verify")),
                          sorted("verify: " + f for f in FACTORS[:6]))
         r = out["result"]
         self.assertEqual(r["totals"], {"raised": 12, "confirmed": 5, "important": 0, "nit": 5, "refuted": 5, "unverified": 2})
-        self.assertEqual(list(r["confirmed"]), FACTORS)
+        self.assertEqual(list(r["confirmed"]), [INTEGRITY, *FACTORS])
         for f in ("Context focus", "Correctness", "Safety and guards"):
             [x] = r["confirmed"][f]
             self.assertEqual((x["claim"], x["severity"], x["reported_severity"]), (f + " claim 0", "nit", "important"))
@@ -287,7 +409,7 @@ class SetupReviewRunTest(unittest.TestCase):
 
     def test_args_as_an_object(self):
         out = self.ok(args={"project": "D:/work/proj", "spec": 12, "round": 2})
-        for c in self.by_phase(out, "Review"):
+        for c in self.by_role(out, "review"):
             self.assertIn("`D:/work/proj`", c["prompt"])
             self.assertIn("issue #12", c["prompt"])
             self.assertIn("ROUND: 2", c["prompt"])
@@ -306,7 +428,7 @@ class SetupReviewRunTest(unittest.TestCase):
         for text, (project, spec, round_) in cases.items():
             with self.subTest(text=text):
                 out = self.ok(args=text)
-                prompt = self.by_phase(out, "Review")[0]["prompt"]
+                prompt = self.by_role(out, "review")[0]["prompt"]
                 if project:
                     self.assertIn("TARGET PROJECT: `%s`." % project, prompt)
                 else:
