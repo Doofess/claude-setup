@@ -1,19 +1,37 @@
 # claude-setup
 
-A coding-agent setup kept as code: one installer makes every Windows PC look and behave the same, on top of Claude Code's own defaults: no plugins, agents, hooks, MCP servers or language servers.
+A coding-agent setup kept as code: one installer makes every Windows PC look and behave the same. Every session's main agent works as a team lead: it agrees the plan with the user, hands the building to subagents and keeps a wiki of what they found. At user level there are no plugins, agents, hooks, MCP servers or language servers; a project adds the ones it uses.
 
 ![Claude Code's status bar: repo, branch and its pull request, model and effort, a context meter, 5-hour and 7-day plan meters with reset times, session cost and session time](docs/images/statusbar.png)
 
 ## What is in it
 
 - `install.ps1`: one re-runnable command for all of it, plus the terminal's font and colours. The first run on a PC resets it to a clean slate (below).
+- `global/CLAUDE.md`: the global rules every session loads, which make the main agent a team lead.
 - `statusbar.py`: the line in the picture.
 - `mods/session-cards`: a Claude Code mod that restyles the conversation view.
 - `themes/clear.json`: the Claude Code theme.
-- `skills/`: `pre-merge-review` (a pull request review procedure and `gate.py`), `advisor-switch` and `setup-check`.
+- `skills/`: `pre-merge-review` (a pull request review procedure and `gate.py`), `chief-of-staff` (the team lead's procedures and the wiki's conventions), `advisor-switch` and `setup-check`.
 - `shell_matrix.py`: checks that four Windows shells end up the same.
+- `.claude/`, `.mcp.json`, `docs/agents/` and `GLOSSARY.md`: claude-setup's own toolset, used in this repo only.
 
 Setting up a new PC in full and daily use: [docs/manual.md](docs/manual.md).
+
+## Two layers
+
+**The global layer**, on every PC for every project:
+
+- The template: Opus at `xhigh` effort, and the 11 skills no project uses turned off.
+- The global rules: the team lead, an always-on adaptation of Matt Pocock's `chief-of-staff`. It aligns with the user first (grilling asks through Claude Code's question dialog), then hands the building to fresh subagents, three to four at once when the work splits. Plans are extremely concise and end with the open questions, GitHub goes through `gh`, and inside Matt's skills `code-review` means his own review, not the built-in one.
+- The `chief-of-staff` skill: the procedures the lead runs and the wiki's conventions.
+- The wiki: the private repo `Doofess/agent-wiki`, cloned to `C:\dev\agent-wiki` on every PC, with a folder per project and shared pages, where the lead keeps dated decisions, findings and lessons. Auto-memory keeps only the user's preferences.
+- The look and the other skills: the status bar, the session-cards mod, the theme, `pre-merge-review`, `advisor-switch` and `setup-check` (see below and the manual).
+
+**claude-setup's own toolset**, installed nowhere else:
+
+- Matt Pocock's skills plugin at project scope, with his per-repo setup: GitHub Issues as the tracker, the five default triage labels, and single-context domain docs (`docs/agents/`, `GLOSSARY.md`).
+- An 11-agent roster in `.claude/agents/`: five builders, two scouts, three verifiers and a merger. CLAUDE.md says when the lead uses each.
+- Three project trims (`built-in-browser`, `chrome-browser`, `claude-api`), claude.ai connectors off, the Playwright browser and the pre-merge gate.
 
 ## The engineered parts
 

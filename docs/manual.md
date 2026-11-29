@@ -1,9 +1,9 @@
 # claude-setup
 
 My Claude Code setup, kept in git so every PC I use looks and behaves the same. One script, `install.ps1`, sets up a fresh
-Windows machine: a custom status bar, a mod that tidies the conversation view, a theme, three skills and the terminal's
-font and colours. Everything else is Claude Code's own default: no plugins, agents, hooks, MCP servers, language servers
-or global CLAUDE.md.
+Windows machine: a custom status bar, a mod that tidies the conversation view, a theme, four skills, the global rules
+that make every session's main agent a team lead, the wiki that lead keeps, and the terminal's font and colours. At user
+level there are no plugins, agents, hooks, MCP servers or language servers: a project adds the ones it uses.
 
 ![The status bar: repo, branch, model and effort, context meter, 5-hour and 7-day plan meters, cost, session time](images/statusbar.png)
 
@@ -88,7 +88,7 @@ Nothing to look at here, but it shapes every session:
   its `.claude/settings.local.json`. Claude runs it itself before and after a plan with workers; the installer removes a
   user-level `advisorModel`, so the advisor is never on in every project at once.
 - **`pre-merge-review`**: the review a pull request gets before it is merged: the built-in `/code-review` at `high`, Claude
-  triages the findings and fixes the real ones, new commits are reviewed again, then it merges with
+  checks every finding against the code and fixes the real ones, new commits are reviewed again, then it merges with
   `gh pr merge <PR url> --squash --delete-branch`. The skill also holds `gate.py`, a `PreToolUse` hook script that
   refuses `gh pr merge` until the review is recorded for the PR's current head (`gate.py record`, which also posts the
   summary as a PR comment, writes the record in `~/.claude/pre-merge-review/`) and the merge names that head with
@@ -99,6 +99,78 @@ Nothing to look at here, but it shapes every session:
   what commands run.
 - **`setup-check`**: `/setup-check` proves every shell shows the same setup and repairs drift (see
   [Check a machine](#check-a-machine)).
+- **`chief-of-staff`**: the team lead's procedures and the wiki's conventions (see [The team lead](#the-team-lead)).
+
+## The team lead
+
+Every session in every project loads the global rules: `global/CLAUDE.md` here, installed as `~/.claude/CLAUDE.md`, the
+only user-level rules file. They hold only what the model can't work out by itself, and they make the main agent a team
+lead, an always-on adaptation of Matt Pocock's `chief-of-staff` skill:
+
+- **It delegates.** Building goes to fresh subagents, so the lead's own context stays free for you, for planning and for
+  memory. Whenever the work splits into independent parts (research beside building beside verifying), it keeps three to
+  four agents running at once in the background; the rules say so outright, since Claude Code's own guidance leans
+  against spawning agents. A lookup or a one-line doc fix it still does itself.
+- **It briefs with pointers.** A brief gives the goal, what is ruled out and the scope, and points at files, issues,
+  commits and wiki pages instead of retyping them. A result comes back to you outcome first, with anything you must
+  decide.
+- **It grills through the dialog.** Wherever grilling runs (`grilling`, `grill-me`, `grill-with-docs`, and inside
+  `triage`, `wayfinder` and `improve-codebase-architecture`), the questions come through Claude Code's question dialog:
+  the whole frontier each round, in back-to-back dialogs of up to four, none dropped, merged or shortened to fit. Each
+  question stands on its own with the recommended answer first, and open questions keep "Other". Facts are looked up by
+  agents; only decisions come to you, and nothing is acted on until you confirm you share the understanding.
+- **Plans are short**: extremely concise, ending with the unresolved questions.
+- **GitHub goes through `gh`**, in every project.
+- **Two reviews.** Inside Matt's skills, `code-review` means his `/mattpocock-skills:code-review` (the spec and the
+  standards); the pre-merge review keeps Claude Code's `/code-review high` (correctness).
+- **It improves the setup with you.** After friction it offers an environment fix, and it never changes its own setup
+  without offering first. When a task recurs it offers a recurring job (`/loop` or `/schedule`). About one subagent
+  session in five gets a retro, worst problems first.
+- **Guards say why.** Every hook, gate or refusal it writes carries a one-line reason, so a later agent doesn't "fix" a
+  guard it thinks is broken.
+
+Only the main session is the lead. A subagent reads the same file, but it does its brief itself: it doesn't delegate
+again, write the wiki or run a retro unless the brief says so.
+
+The `chief-of-staff` skill (`skills/chief-of-staff/`, adapted from Matt's, with the source commit and his licence in its
+folder) holds the procedures the lead runs and the wiki's conventions. The lead loads it before a session's first brief
+or wiki read.
+
+### The wiki
+
+The wiki is a private repo, `Doofess/agent-wiki`, that the installer clones to `C:\dev\agent-wiki` on every PC and
+fast-forwards when it is clean; it never discards local changes or unpushed commits. `index.md` leads to a folder per
+project, named after its repo, and `shared/` holds what holds across projects (Claude Code engine facts, say). The lead
+writes dated decisions, findings and lessons there, citing commits, and commits and pushes them itself: notes have no
+pull request. A session started after `/clear`, or on the other PC, reads it to pick up the thread. It records history,
+not how things are now, so it never quietly goes stale. Lessons about the setup itself are SIM records: one page per
+root-cause problem, holding every attempt at it with its prediction (written before the change) and what was observed
+at the next retro. Claude Code's auto-memory keeps only who you are and how you want the agent to work.
+
+### In claude-setup itself
+
+This repo is a project like any other, with a toolset of its own that is installed nowhere else:
+
+- **Matt Pocock's skills.** `.claude/settings.json` enables `mattpocock-skills@claude-plugins-official` at project
+  scope, so only projects on his workflow load his skills. His per-repo setup is done as his `setup-matt-pocock-skills`
+  would do it, and CLAUDE.md's `## Agent skills` block points at its three files:
+  - `docs/agents/issue-tracker.md`: GitHub Issues on `Doofess/claude-setup`; pull requests are not a request surface.
+  - `docs/agents/triage-labels.md`: the five default triage labels, all present on GitHub.
+  - `docs/agents/domain.md`: single-context domain docs, one `GLOSSARY.md` at the root and `docs/adr/` once the first
+    decision is recorded.
+
+  With them, `/mattpocock-skills:to-spec`, `to-tickets` and `triage` work here.
+- **The glossary.** `GLOSSARY.md` names this repo's own things (the template, the clean slate, the status bar's second
+  row, the gate, a live check, the roster and the rest), so agents and you use the same words.
+- **The roster.** Eleven agents in `.claude/agents/`, sized from the repo's merged pull requests: five builders, two
+  scouts, three verifiers and a merger. CLAUDE.md's Agents section says what each does and when the lead uses it.
+  Claude Code's built-in agents (Explore, Plan, general-purpose) stay.
+- **Project trims.** On top of the 11 skills the template turns off everywhere, this repo turns off
+  `built-in-browser` and `chrome-browser` (its browser is Playwright) and `claude-api` (nothing here calls the Claude
+  API).
+- **A browser**: the Playwright MCP server (headless Edge), in `.mcp.json`.
+- **The gate**: the pre-merge gate hook, wired in `.claude/settings.json`.
+- **No claude.ai connectors** in this repo's sessions.
 
 ## Set up a new machine (Windows)
 
@@ -253,15 +325,19 @@ Not versioned on purpose: `~/.claude.json` (login state; the reset edits two tog
 
 ### User level vs project level
 
-The user level (`settings.json` here, written into `~/.claude/settings.json`) holds only:
+The user level (written into `~/.claude/` on every PC) holds only:
 
-- the status line, the `custom:clear` theme, the session-cards mod, permissions (`bypassPermissions`), the model (`opus`)
-  and a few preferences (`autoCompactWindow`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run);
-- skills: `advisor-switch`, `setup-check` and `pre-merge-review`.
+- the template (`settings.json` here, written into `~/.claude/settings.json`): the status line, the `custom:clear`
+  theme, the session-cards mod, permissions (`bypassPermissions`), the model (`opus`) at `xhigh` effort, the 11 skills
+  no project uses turned off, and a few preferences (`autoCompactWindow`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run);
+- the global rules (`global/CLAUDE.md` here, written as `~/.claude/CLAUDE.md`; see [The team lead](#the-team-lead));
+- skills: `advisor-switch`, `chief-of-staff`, `setup-check` and `pre-merge-review`.
 
-It sets no plugin, marketplace, hook, MCP rule, skill override, model setting, agent or global CLAUDE.md: all of those
-are Claude Code's defaults. A project that needs one adds it in its own `.claude/settings.json` (MCP servers in
-`.mcp.json`).
+Beside it, on every PC, the wiki clone in `C:\dev\agent-wiki`.
+
+It sets no plugin, marketplace, hook, MCP rule, model setting or agent: all of those are Claude Code's defaults. A
+project that needs one adds it in its own `.claude/settings.json` (MCP servers in `.mcp.json`, agents in
+`.claude/agents/`).
 
 ### Settings merge rules
 
@@ -277,13 +353,16 @@ Entries are compared ignoring slash style, trailing slash and case.
 
 ### Tool policy
 
-- The rule: nothing is switched on or off at user level. Plugins, MCP servers, language servers, hooks, agents and
-  global rules are added in the project (or session) that uses them, so a session loads only what it needs.
+- The rule: the user level holds only what every project needs. Plugins, MCP servers, language servers, hooks and
+  agents are added in the project (or session) that uses them, so a session loads only what it needs.
+- Skills are trimmed the other way round. The template turns off the 11 that no project uses (`docx`, `pdf`, `pptx`,
+  `xlsx`, `docs`, `dataviz`, `computer-use`, `anthropic-skills:deep-research`, `claude-approvals`,
+  `fewer-permission-prompts`, `app-icon`), and a project turns off more in its own `skillOverrides`. Claude Code applies
+  both, key by key, so a project never repeats a template key. The installer's merge keeps a machine's own overrides.
 - To get a built-in tool back that Claude Code ships on, or to turn one off, use that project's `.claude/settings.json`
-  or `/config`; the installer sets none of them.
-- claude-setup itself is such a project: its `.claude/settings.json` turns off the skills it never uses and the claude.ai
-  connectors and wires the pre-merge gate, and its `.mcp.json` adds the Playwright MCP server (headless Edge) for a
-  browser. Neither is installed anywhere else.
+  or `/config`.
+- claude-setup itself is such a project: see [In claude-setup itself](#in-claude-setup-itself). Nothing in its
+  `.claude/` or `.mcp.json` is installed anywhere else.
 - Changing a machine back to a fuller setup is a change to the template and `install.ps1`, not a leftover on the PC:
   the merge keeps machine keys the template does not name.
 
@@ -297,3 +376,7 @@ The clean slate on 2026-11-28 removed every plugin, marketplace, custom agent, h
 setup installed, and the global `CLAUDE.md`. The photo-edit plugin (the `underwater-photoshop` skill) and its
 marketplace are gone from the repo; the git history before that commit holds them. Everything the reset deletes is in
 the backup the run made.
+
+The agent-workflow overhaul (spec #75, 2026-11-29) built the global layer on the clean slate: the global rules that
+make every main agent a team lead, the `chief-of-staff` skill and the wiki. claude-setup got Matt Pocock's skills at
+project scope, his per-repo setup, the glossary and its roster.

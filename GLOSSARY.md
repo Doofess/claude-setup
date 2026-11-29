@@ -1,0 +1,236 @@
+# claude-setup
+
+A Claude Code setup kept as code, so that every Windows PC the user works on looks and behaves the same, and every project's main agent works the same way.
+
+## Language
+
+### The setup on a PC
+
+**Template**:
+The user-level settings every PC gets from this repo, the starting point for each machine's own.
+_Avoid_: base config, defaults (Claude Code's defaults are what the template leaves unset)
+
+**User level**:
+What applies to every session in every project on a PC.
+_Avoid_: machine level, global settings
+
+**Project level**:
+What one project adds or turns off for its own sessions, kept in that project's repo.
+_Avoid_: local (Claude Code's local scope is the personal, untracked one)
+
+**Clean slate**:
+The one-time reset of a PC's user level to Claude Code's defaults, before the template is written fresh.
+_Avoid_: wipe, factory reset
+
+**Settings merge**:
+How every install after a PC's first brings the template into the machine's settings while keeping the keys the template does not name.
+_Avoid_: sync, overwrite
+
+**Clone**:
+A PC's main checkout of this repo, the only one an install runs from.
+_Avoid_: worktree (a worktree is never installed from)
+
+**Install check**:
+An install run that reports how the PC differs from the repo and changes nothing.
+_Avoid_: dry run
+
+**Drift**:
+A difference between what the repo says a PC should have and what the PC has.
+
+**Keep flags**:
+The install options that keep a PC's own terminal font or colour scheme; every later check and repair honours them.
+
+**Same-experience table**:
+The table every install ends with: one row for each thing that decides what the screen looks like, each with what was expected, what was found, and whether they match.
+
+**Shell matrix**:
+The proof that every Windows shell on a PC (Windows PowerShell, PowerShell 7, Git Bash and cmd) sees the same setup.
+
+### The screen
+
+**Status bar**:
+The line along the bottom of Claude Code that shows where you are, who is working, how full the context is, how much plan is left, and what the session has cost and how long it has run.
+_Avoid_: status line (Claude Code's name for the slot the status bar fills), statusline
+
+**Piece**:
+One item on the status bar, such as the repo, the branch, the model with its effort, a meter or the cost.
+
+**Meter**:
+A gauge on the status bar that fills, and turns from green through yellow and orange to red, as its quantity grows.
+_Avoid_: bar, progress bar
+
+**Context meter**:
+The meter for how full the session's context is, full at the auto-compact point rather than at the end of the window.
+_Avoid_: ctx bar
+
+**Auto-compact point**:
+The context size at which Claude Code compacts the conversation by itself; the context meter's 100%.
+
+**Plan meters**:
+The 5-hour and 7-day meters: how much of the subscription's two usage windows is used.
+_Avoid_: usage bars, rate limits
+
+**Reset time**:
+How long until a plan meter's window starts again.
+
+**Top row**:
+The status bar's own line, before anything is dropped onto the second row.
+
+**Second row**:
+The pieces a narrow window dropped from the top row, drawn on the hint line and lined up under the top row where they can be.
+_Avoid_: overflow row
+
+**Hint line**:
+Claude Code's own row under the status bar, with the permission mode, hints such as `? for shortcuts`, and the pills.
+
+**Pill**:
+A clickable label on the hint line for background work, such as `1 shell`, that opens the background-tasks list.
+
+**Theme**:
+The Claude Code theme this setup installs, `clear`: Claude Code's dark theme with the prompt's grey background cleared.
+_Avoid_: colour scheme (that is the terminal's), palette
+
+**Colour scheme**:
+The terminal's 16 colours, which the status bar and the session-cards mod mostly draw in.
+_Avoid_: theme (that is Claude Code's)
+
+### Session cards
+
+**Mod**:
+An add-on that changes Claude Code's own interface through its mod API.
+_Avoid_: plugin (a mod is loaded as one, but most plugins change no interface)
+
+**Session-cards mod**:
+The mod that makes a long session easier to scan: prompt cards, command cards, tool rows, agent rows, turn-end lines and the second row.
+_Avoid_: session mod, readable-session (its retired predecessor)
+
+**Prompt card**:
+One of the user's prompts, drawn as a coloured card headed with the time it was sent.
+
+**Command card**:
+A slash command's output, drawn as a violet card of its own.
+
+**Tool row**:
+A tool call shrunk to one short row: an icon and a few words.
+
+**Agent row**:
+A subagent's row: its type, model and effort, what it is doing now, how long it has run and the tokens it has used.
+
+**Turn-end line**:
+The coloured line that closes each turn, with how long the turn took and when it finished.
+
+### Review and checks
+
+**Pre-merge review**:
+The review every pull request gets before it merges: Claude Code's built-in code review at high effort, on the exact commit that merges, with every finding checked against the code.
+_Avoid_: PR review, code review (Matt's skill of that name is a different review)
+
+**Reviewed head**:
+The pull-request commit a pre-merge review saw, and the only one that may merge on that review.
+
+**Gate**:
+The check that refuses a pull request's merge until a pre-merge review of its current head is recorded, and refuses a push to a pull request whose auto-merge is on.
+_Avoid_: merge guard, pre-merge hook
+
+**Live check**:
+Proof in a real Claude Code window, started for the purpose, that a change looks and works as intended.
+_Avoid_: smoke test, manual test
+
+**Demo window**:
+The separate Claude Code window a live check starts, captures and closes; never the user's own session.
+
+**Engine**:
+Claude Code itself, as the program this setup builds on and probes.
+_Avoid_: harness, client
+
+**Engine fact**:
+A claim about how the engine behaves, settled from its installed binary or its mod API types, and tied to the version it was found in.
+
+### The global layer
+
+**Global layer**:
+Everything this repo installs at user level, on every PC for every project: the template, the look, the global rules, the skills and the wiki.
+_Avoid_: global config
+
+**Global rules**:
+The user-level rules file every session loads: the team-lead role and the few rules the model can't infer.
+_Avoid_: global CLAUDE.md (that names the file, not what it holds), system prompt
+
+**Team lead**:
+The main agent of a session, which aligns with the user, plans, hands the building to subagents and remembers what each one taught it. Short form: the lead.
+_Avoid_: orchestrator, coordinator, chief of staff (the skill it loads)
+
+**Brief**:
+The message that starts a subagent: the goal, what is ruled out, the scope, and pointers to files, issues, commits and wiki pages instead of their content.
+_Avoid_: prompt, instructions (an agent's instructions are its definition, not its brief)
+
+**Grilling**:
+Questioning the user, round by round, until the lead and the user share one understanding of a plan; here every question goes through Claude Code's question dialog.
+_Avoid_: interview, Q&A
+
+**Frontier**:
+Every question in a grilling whose prerequisites are settled: what can be asked now without guessing at answers not yet heard.
+
+**Plan lines**:
+The two rules every plan follows: extremely concise, and ending with the questions still unresolved.
+
+**Environment fix**:
+A change to the setup itself (a rule, a skill, a hook, an agent) that removes friction a session hit, made only after the lead offers it and the user agrees.
+_Avoid_: workaround
+
+**Retro**:
+A look back at a finished subagent session, worst problems first, to improve the setup; about one session in five gets one.
+
+**SIM record**:
+The wiki's record of one root-cause problem with the setup, holding every attempt at fixing it: what was predicted before the change and what was observed after.
+_Avoid_: lesson, postmortem
+
+**Wiki**:
+The private repo of dated decisions, findings and lessons the lead keeps, with a folder per project and shared pages for what holds across projects; it records history, not how things are now.
+_Avoid_: memory, notes, docs
+
+**Advisor**:
+A second model a session can consult before it reports done, switched on for one project only while the work needs it.
+
+**Auto-memory**:
+Claude Code's own memory across sessions, kept here for who the user is and how they want the agent to work.
+_Avoid_: wiki (project history goes there)
+
+### The project toolset
+
+**Project toolset**:
+Everything claude-setup turns on or off for its own sessions only: Matt's plugin, the project trims, the browser, the gate and the roster.
+
+**Matt's plugin**:
+Matt Pocock's skills, enabled per project for the projects that follow his workflow.
+
+**Project trims**:
+The skills a project turns off for its own sessions, on top of the ones the template turns off everywhere.
+
+**Spec**:
+An issue that describes a whole piece of work (the problem, the solution, the user stories and the decisions) and is split into tickets.
+_Avoid_: PRD, plan
+
+**Ticket**:
+An issue under a spec, small enough for one agent to build; tickets with no open blocker can run at the same time.
+_Avoid_: task, story
+
+**Integration branch**:
+The branch a spec's tickets merge into, so that work built in parallel comes together before one pull request takes it to main.
+_Avoid_: feature branch
+
+**Roster**:
+The subagents made for one project, each defined for a job that recurs in its history.
+_Avoid_: team, agent pool
+
+**Builder**:
+A roster agent that changes the repo for one ticket, test first, in a worktree of its own.
+
+**Scout**:
+A read-only roster agent that finds facts about the engine or the platform and keeps its notes outside the repo.
+
+**Verifier**:
+A roster agent that checks work rather than writing it: live checks, install checks, the shell matrix and test runs.
+
+**Merger**:
+The roster agent that brings finished tickets into the integration branch.

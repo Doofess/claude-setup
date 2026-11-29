@@ -64,11 +64,48 @@ class ProjectConfigTest(unittest.TestCase):
         self.assertEqual(s["enabledPlugins"], {"mattpocock-skills@claude-plugins-official": True})
 
     def test_the_skill_overrides_are_exactly_these(self):
-        # deep-research's bare name is reserved in 2.1.332: an override stored under it is ignored.
+        # Only what this repo alone turns off: its browser is Playwright, and nothing here calls the Claude API.
         self.assertEqual(load(".claude", "settings.json")["skillOverrides"], dict.fromkeys([
-            "docx", "pdf", "pptx", "xlsx", "docs", "dataviz", "computer-use", "anthropic-skills:deep-research",
-            "built-in-browser", "chrome-browser", "claude-api", "claude-approvals", "fewer-permission-prompts", "app-icon",
+            "built-in-browser", "chrome-browser", "claude-api",
         ], "off"))
+
+    def test_no_skill_is_turned_off_in_both_the_template_and_the_project(self):
+        # Overrides from both scopes apply here, key by key (2.1.332), so a skill the template turns off stays off.
+        project = load(".claude", "settings.json")["skillOverrides"]
+        self.assertEqual(set(project) & set(template().get("skillOverrides", {})), set())
+
+    def test_matts_per_repo_setup_is_in_place(self):
+        # What his setup-matt-pocock-skills writes: the Agent skills block in CLAUDE.md points at each docs/agents file.
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            claude_md = f.read()
+        self.assertIn("\n## Agent skills\n", claude_md)
+        block = claude_md.split("\n## Agent skills\n", 1)[1].split("\n## ", 1)[0]
+        for name in ("issue-tracker.md", "triage-labels.md", "domain.md"):
+            self.assertIn("docs/agents/" + name, block)
+            self.assertTrue(os.path.isfile(os.path.join(ROOT, "docs", "agents", name)), name)
+        self.assertTrue(os.path.isfile(os.path.join(ROOT, "GLOSSARY.md")))  # single-context: one root glossary
+
+    def test_the_tracker_is_github_without_prs_as_requests(self):
+        with open(os.path.join(ROOT, "docs", "agents", "issue-tracker.md"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("# Issue tracker: GitHub", text)
+        self.assertIn("**PRs as a request surface: no.**", text)  # the flag /triage reads
+
+    def test_the_five_triage_roles_map_to_labels(self):
+        with open(os.path.join(ROOT, "docs", "agents", "triage-labels.md"), encoding="utf-8") as f:
+            rows = [r.split("|") for r in f.read().splitlines() if r.startswith("| `")]
+        mapping = {cells[1].strip().strip("`"): cells[2].strip().strip("`") for cells in rows}
+        self.assertEqual(mapping, {
+            role: role for role in ("needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix")})
+
+    def test_no_retired_superpowers_plan_or_skill_is_left(self):
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "docs", "superpowers")))
+        for folder in (os.path.join(ROOT, "skills"), os.path.join(ROOT, ".claude", "skills")):
+            for dirpath, _, files in os.walk(folder):
+                for name in files:
+                    if name.endswith(".md"):
+                        with open(os.path.join(dirpath, name), encoding="utf-8") as f:
+                            self.assertNotIn("superpowers:", f.read(), os.path.join(dirpath, name))
 
     def test_the_gate_is_the_one_hook(self):
         hooks = load(".claude", "settings.json")["hooks"]
