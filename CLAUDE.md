@@ -64,7 +64,7 @@ The roster: 11 agents in `.claude/agents/`, each made for a job that recurs in t
 | `merger` | Sonnet, medium | each time a builder reports done: it merges the branch into the integration branch, runs both suites, and pushes or tidies only when told |
 
 - **Builders** (the first five) run in a worktree of their own, fresh per ticket: one ticket, one spawn. `worktree.baseRef: "head"` in `.claude/settings.json` starts that worktree at your HEAD (without it, at the default branch; 2.1.332), and each builder still checks its base first. The four code builders preload Matt's `tdd` and test at their file's standing seams; a seam outside them comes back to you to agree with the user. They commit, merge the integration tip and report; they never push.
-- **Scouts** change nothing. Their one file tool, Write, reaches only `C:\dev\agent-wiki\shared\notes\claude-code\` (`engine-scout`) or `...\notes\windows\` (`platform-scout`). You file the durable parts in the wiki and commit.
+- **Scouts** change nothing. Their one file tool, Write, reaches only `C:\dev\agent-wiki\shared\notes\claude-code\` (`engine-scout`) or `...\notes\windows\` (`platform-scout`), and their git and gh calls are read-only. Their shells could still write a file; their instructions forbid it, and no guard does. You file the durable parts in the wiki and commit.
 - **The merger** works in your checkout, where the integration branch is checked out, so run one merger at a time and keep the tree clean while it runs.
 - An agent's own hooks and MCP servers load only when the repo folder is trusted on that PC.
 - No agent can spawn agents, and none has memory of its own: the wiki is the memory.
