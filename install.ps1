@@ -13,8 +13,11 @@
      server (%LOCALAPPDATA%\Programs\kotlin-lsp and its user Path entry), drops claudeInChromeDefaultEnabled and every
      project's disabledMcpServers from ~/.claude.json (clean_slate.py), and writes ~/.claude/settings.json fresh from
      the template. The key is written only when nothing failed
-  3. Copies statusbar.py, themes/ and skills/ into ~/.claude
-  4. Merges settings.json keys into the existing file (machine-local keys survive)
+  3. Copies statusbar.py, themes/ and skills/ into ~/.claude, writes global/CLAUDE.md as ~/.claude/CLAUDE.md when that
+     is missing or differs (after step 2, which deletes the old one once per PC), and clones Doofess/agent-wiki beside
+     the main checkout (C:\dev\agent-wiki) when it is missing or fast-forwards it when it is clean and behind, through
+     git with gh's credentials. A wiki with local changes or unpushed commits is reported and left as it is
+  4. Merges settings.json keys into the existing file (env and skillOverrides per key; machine-local keys survive)
   5. Removes the retired visual setup (custom theme, status line, readable-session mod, keybinding, Windows Terminal
      Readable scheme) from the machine
   6. Installs a Nerd Font through winget when the machine has none, and sets terminal/profile.json's font (face and
@@ -33,7 +36,7 @@
  11. Runs the status bar command from the installed settings.json on sample data and fails when its line is wrong
  12. Checks the session-cards mod is in CLAUDE_CODE_PLUGIN_DIRS and passes `claude plugin validate`
  13. Prints the `Same experience` table (font, colour scheme, Claude Code theme, status line, mod folder, tool
-     versions) and fails when a row is FAIL
+     versions, the global rules file, the agent-wiki clone, the pre-merge gate script) and fails when a row is FAIL
 
 .PARAMETER SkipFont
   Do not install a Nerd Font or touch the Windows Terminal font (the font rows of the check read `kept`).
@@ -45,8 +48,8 @@
   Keep the machine's own Windows Terminal colour scheme and VS Code terminal colours instead of Campbell (its check row reads `kept`).
 
 .PARAMETER Check
-  Run only the checks (status bar, session cards mod, `Same experience`): nothing is backed up, copied, merged or
-  installed, and no file changes. Exits 1 when a check fails.
+  Run only the checks (status bar, session cards mod, `Same experience`): nothing is backed up, copied, merged,
+  cloned, fetched or installed, and no file changes. Exits 1 when a check fails.
 
 .PARAMETER Json
   With -Check, print one JSON document {rows: [{name, expected, actual, status}], failures: [...]} to stdout and
@@ -60,6 +63,8 @@ $ErrorActionPreference = 'Stop'
 $repo = $PSScriptRoot
 $claudeDir = Join-Path $HOME '.claude'
 $settingsPath = Join-Path $claudeDir 'settings.json'
+$rulesSource = Join-Path $repo 'global\CLAUDE.md'   # the one user-level rules file
+$rulesPath = Join-Path $claudeDir 'CLAUDE.md'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $backup = Join-Path $claudeDir "backups\claude-setup-$stamp"
 $failures = @()
@@ -139,8 +144,9 @@ function Merge-PluginDirs([string]$current, [string]$ours) {
 }
 
 # Merges the repo's settings.json (template) into the machine's (current). Keys:
-#   env          per variable (repo wins)
-#   permissions  arrays unioned, scalars repo
+#   env             per variable (repo wins)
+#   skillOverrides  per skill (repo wins), so a machine's own overrides survive
+#   permissions     arrays unioned, scalars repo
 #   everything else replaced wholesale by the repo's value
 # CLAUDE_CODE_PLUGIN_DIRS inside env is a union (see Merge-PluginDirs), so a machine's own mod folders survive.
 # "<repo>" in a template string value stands for this clone's path (forward slashes).
@@ -166,6 +172,10 @@ function Merge-ClaudeSettings($current, $template, [string]$repoDir) {
           $existing.Value | Add-Member -NotePropertyName $v.Name -NotePropertyValue $val -Force
         }
       }
+    } elseif ($prop.Name -eq 'skillOverrides' -and (Test-IsObject $prop.Value)) {
+      $target = if ($hasObj) { $existing.Value } else { [pscustomobject]@{} }   # never the template's own object
+      foreach ($v in $prop.Value.PSObject.Properties) { $target | Add-Member -NotePropertyName $v.Name -NotePropertyValue $v.Value -Force }
+      $current | Add-Member -NotePropertyName 'skillOverrides' -NotePropertyValue $target -Force
     } elseif ($prop.Name -eq 'permissions' -and $hasObj) {
       $merged = Merge-Json $existing.Value $prop.Value
       $current | Add-Member -NotePropertyName 'permissions' -NotePropertyValue $merged -Force
@@ -1174,11 +1184,166 @@ function Invoke-CleanSlate([string]$id, [string]$claudeDir, [string]$claudeJson,
   return $r
 }
 
+# ---- The global rules file ----
+# The repo's global/CLAUDE.md is the one user-level rules file, written to ~/.claude/CLAUDE.md on every run after the clean
+# slate (whose step 3 deletes the old one, once per PC). The installer copies whatever the source holds.
+
+# $dest (~/.claude/CLAUDE.md) against $source (the repo's global/CLAUDE.md), byte for byte: 'same', 'missing' (no $dest),
+# 'differs', or 'no source' (the clone has no global/CLAUDE.md). Reads only, so -Check uses it.
+function Get-GlobalRulesState([string]$source, [string]$dest) {
+  if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { return 'no source' }
+  if (-not (Test-Path -LiteralPath $dest -PathType Leaf)) { return 'missing' }
+  $want = [Convert]::ToBase64String([IO.File]::ReadAllBytes($source))
+  $have = [Convert]::ToBase64String([IO.File]::ReadAllBytes($dest))
+  if ($want -ceq $have) { return 'same' }
+  return 'differs'
+}
+
+# Copies $source over $dest when $dest is missing or differs. The file it replaces goes to $backupDir\CLAUDE.md first (the
+# run's backup folder; step 1's copy, when there is one, is the same file and is kept). Returns the state it found (see
+# Get-GlobalRulesState): 'same' and 'no source' write nothing.
+function Install-GlobalRules([string]$source, [string]$dest, [string]$backupDir) {
+  $state = Get-GlobalRulesState $source $dest
+  if ($state -eq 'differs') {
+    $copy = Join-Path $backupDir 'CLAUDE.md'
+    if (-not (Test-Path -LiteralPath $copy)) {
+      New-Item -ItemType Directory -Force $backupDir | Out-Null
+      Copy-Item -LiteralPath $dest -Destination $copy
+    }
+  }
+  if ($state -eq 'missing' -or $state -eq 'differs') {
+    New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+    Copy-Item -LiteralPath $source -Destination $dest -Force
+  }
+  return $state
+}
+
+# ---- agent-wiki ----
+# The private Doofess/agent-wiki repo, cloned beside the main checkout (C:\dev\agent-wiki) on every PC: cloned when it is
+# missing, fast-forwarded when it is clean and behind. Local changes and unpushed commits are never touched, only reported.
+# $git runs git (a scriptblock that gets the arguments), so the tests run these against a scratch bare remote.
+
+# git with GitHub CLI's credentials and no other credential helper, as gh's own git calls run, and never a password
+# prompt: a missing or signed-out gh fails the command instead of waiting.
+function Invoke-GhGit {
+  $savedPrompt = $env:GIT_TERMINAL_PROMPT
+  $env:GIT_TERMINAL_PROMPT = '0'
+  try { & git -c credential.helper= -c 'credential.helper=!gh auth git-credential' @args }
+  finally { $env:GIT_TERMINAL_PROMPT = $savedPrompt }
+}
+
+# Runs $git with $gitArgs. Returns Code (the exit code), Lines (stdout and stderr) and Text (the lines joined); never throws.
+function Invoke-WikiGit([scriptblock]$git, [string[]]$gitArgs) {
+  $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
+  $global:LASTEXITCODE = 0
+  $lines = @(& $git @gitArgs 2>&1 | ForEach-Object { "$_" })
+  [pscustomobject]@{ Code = $LASTEXITCODE; Lines = $lines; Text = ($lines -join ' ').Trim() }
+}
+
+# Where the wiki is cloned: beside the main checkout, so C:\dev\agent-wiki for C:\dev\claude-setup. A worktree of the
+# clone (its .git is a file) is taken back to its main checkout through git's common dir, so its -Check reads the same
+# folder; a folder that is no clone counts as the checkout itself.
+function Get-WikiDir([string]$repoDir, [scriptblock]$git = { & git @args }) {
+  $main = $repoDir
+  if (Test-Path -LiteralPath (Join-Path $repoDir '.git')) {
+    $c = Invoke-WikiGit $git @('-C', $repoDir, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+    if ($c.Code -eq 0 -and $c.Text) {
+      $common = [IO.Path]::GetFullPath($c.Text)
+      if ((Split-Path $common -Leaf) -eq '.git') { $main = Split-Path $common }
+    }
+  }
+  return Join-Path (Split-Path ([IO.Path]::GetFullPath($main))) 'agent-wiki'
+}
+
+# The clone at $dir, read without writing anything (no fetch: the remote's tip comes from ls-remote, and status takes no
+# lock), so -Check uses it. Returns State, Detail, and the Remote and tracking Ref a fast-forward uses. State, in the
+# order it is decided:
+#   missing      no folder at $dir
+#   not a clone  a folder with no .git
+#   dirty        uncommitted changes or untracked files
+#   detached     HEAD is on no branch
+#   unreachable  ls-remote failed (offline, or gh not signed in)
+#   ahead        commits the remote does not have
+#   diverged     commits on both sides
+#   behind       remote commits this clone does not have
+#   clean        the remote's commit (or no commit on either side: an empty wiki)
+function Get-WikiState([string]$dir, [scriptblock]$git = { & git @args }) {
+  $s = [pscustomobject]@{ State = ''; Detail = ''; Remote = 'origin'; Ref = '' }
+  $at = { param([string[]]$a) Invoke-WikiGit $git (@('-C', $dir) + $a) }
+  if (-not (Test-Path -LiteralPath $dir)) { $s.State = 'missing'; $s.Detail = "no folder at $dir"; return $s }
+  if (-not (Test-Path -LiteralPath (Join-Path $dir '.git'))) { $s.State = 'not a clone'; $s.Detail = "$dir is not a git clone"; return $s }
+  $status = & $at @('--no-optional-locks', 'status', '--porcelain')
+  if ($status.Code -ne 0) { $s.State = 'not a clone'; $s.Detail = "git status failed: $($status.Text)"; return $s }
+  $changes = @($status.Lines | Where-Object { $_.Trim() }).Count
+  if ($changes -gt 0) { $s.State = 'dirty'; $s.Detail = "$changes uncommitted or untracked file(s)"; return $s }
+  $b = & $at @('symbolic-ref', '-q', '--short', 'HEAD')
+  if ($b.Code -ne 0 -or -not $b.Text) { $s.State = 'detached'; $s.Detail = 'HEAD is on no branch'; return $s }
+  $branch = $b.Text
+  # The branch's upstream when it has one (a clone sets it), else the remote's branch of the same name.
+  $cfg = & $at @('config', '--get', "branch.$branch.remote")
+  if ($cfg.Code -eq 0 -and $cfg.Text) { $s.Remote = $cfg.Text }
+  $cfg = & $at @('config', '--get', "branch.$branch.merge")
+  $merge = if ($cfg.Code -eq 0 -and $cfg.Text) { $cfg.Text } else { "refs/heads/$branch" }
+  $short = $merge -replace '^refs/heads/', ''
+  $s.Ref = "refs/remotes/$($s.Remote)/$short"
+  $ls = & $at @('ls-remote', $s.Remote, $merge)
+  if ($ls.Code -ne 0) { $s.State = 'unreachable'; $s.Detail = "git ls-remote $($s.Remote) failed: $($ls.Text)"; return $s }
+  $tip = ''
+  foreach ($l in $ls.Lines) { if ($l -match '^([0-9a-f]{40,64})\s+(\S+)$' -and $Matches[2] -eq $merge) { $tip = $Matches[1] } }
+  $h = & $at @('rev-parse', '-q', '--verify', 'HEAD')
+  $head = if ($h.Code -eq 0) { $h.Text } else { '' }   # none: an unborn branch, as in a clone of an empty wiki
+  $count = { param([string]$range) $c = & $at @('rev-list', '--count', $range); $n = 0; if ($c.Code -eq 0 -and [int]::TryParse($c.Text, [ref]$n)) { $n } else { 0 } }
+  if ($tip -eq $head) {
+    $s.State = 'clean'
+    $s.Detail = if ($head) { "on $branch at $($head.Substring(0, 7)), as on $($s.Remote)" } else { "empty: no commit here or on $($s.Remote)" }
+    return $s
+  }
+  if (-not $tip) { $s.State = 'ahead'; $s.Detail = "$(& $count 'HEAD') commit(s) on $branch that $($s.Remote) has no $short for"; return $s }
+  if (-not $head) { $s.State = 'behind'; $s.Detail = "$($s.Remote)/$short has commits and this clone none"; return $s }
+  if ((& $at @('cat-file', '-e', "$tip^{commit}")).Code -eq 0) {
+    $ahead = & $count "$tip..HEAD"
+    $behind = & $count "HEAD..$tip"
+  } else {
+    # The remote's tip is not fetched yet: it is behind, and every commit past the last fetched tip is unpushed.
+    $behind = -1
+    $known = (& $at @('rev-parse', '-q', '--verify', $s.Ref)).Code -eq 0
+    $ahead = if ($known) { & $count "$($s.Ref)..HEAD" } else { & $count 'HEAD' }
+  }
+  $behindText = if ($behind -gt 0) { "$behind commit(s)" } else { 'new commits' }
+  if ($ahead -gt 0 -and $behind -ne 0) { $s.State = 'diverged'; $s.Detail = "$ahead unpushed commit(s), and $($s.Remote)/$short has $behindText" }
+  elseif ($ahead -gt 0) { $s.State = 'ahead'; $s.Detail = "$ahead unpushed commit(s) on $branch" }
+  else { $s.State = 'behind'; $s.Detail = "$($s.Remote)/$short has $behindText this clone has not merged" }
+  return $s
+}
+
+# Clones $url to $dir when the wiki is missing, and fast-forwards it when it is clean and behind; anything else is left as
+# it is. Returns the state it found (State, Detail), Action ('cloned', 'fast-forwarded', 'none' or 'failed') and Error.
+function Update-Wiki([string]$dir, [string]$url, [scriptblock]$git = { & git @args }) {
+  $s = Get-WikiState $dir $git
+  $r = [pscustomobject]@{ State = $s.State; Detail = $s.Detail; Action = 'none'; Error = '' }
+  if ($s.State -eq 'missing') {
+    $c = Invoke-WikiGit $git @('clone', '--quiet', $url, $dir)
+    if ($c.Code -eq 0) { $r.Action = 'cloned' } else { $r.Action = 'failed'; $r.Error = "git clone $url failed: $($c.Text)" }
+  } elseif ($s.State -eq 'behind') {
+    # --ff-only: a merge that is not a fast-forward is refused, so nothing local is ever rewritten.
+    foreach ($step in @(@('fetch', '--quiet', $s.Remote), @('merge', '--ff-only', '--quiet', $s.Ref))) {
+      $g = Invoke-WikiGit $git (@('-C', $dir) + $step)
+      if ($g.Code -ne 0) { $r.Action = 'failed'; $r.Error = "git $($step[0]) in $dir failed: $($g.Text)"; return $r }
+    }
+    $r.Action = 'fast-forwarded'
+  }
+  return $r
+}
+
 foreach ($tool in 'claude', 'git', 'python') {
   if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
     throw "'$tool' not found on PATH. See docs/manual.md, 'Set up a new machine', for the desktop bootstrap list."
   }
 }
+$wikiUrl = 'https://github.com/Doofess/agent-wiki.git'
+$wikiGit = { Invoke-GhGit @args }
+$wikiDir = Get-WikiDir $repo
+$wikiLocalWork = @('dirty', 'ahead', 'diverged', 'detached')   # left as they are, and the agent-wiki row reads kept
 if (-not $Check) {
   # 1. Backup
   Write-Step "Backing up current config to $backup"
@@ -1222,6 +1387,43 @@ if (-not $Check) {
     New-Item -ItemType Directory -Force $dest | Out-Null
     Copy-Item (Join-Path $skill.FullName '*') $dest -Recurse -Force
   }
+
+  # 2b. The global rules file, on every run and after the clean slate: its step 3 deletes the old ~/.claude/CLAUDE.md
+  # once per PC, so a PC's first run deletes the old file and writes the repo's. A missing source fails the
+  # `Global rules file` row below.
+  Write-Step 'Global rules file'
+  try {
+    $rules = Install-GlobalRules $rulesSource $rulesPath $backup
+    switch ($rules) {
+      'missing' { Write-Host '    wrote ~/.claude/CLAUDE.md from global/CLAUDE.md' }
+      'differs' { Write-Host "    replaced ~/.claude/CLAUDE.md with global/CLAUDE.md (the old one is in $backup)" }
+      'same' { Write-Color '    ~/.claude/CLAUDE.md already matches global/CLAUDE.md' 244 }
+      default { Write-Color "    $rulesSource is missing, so ~/.claude/CLAUDE.md was left as it is" 203 }
+    }
+  } catch {
+    $failures += "global rules: could not write ${rulesPath}: $($_.Exception.Message)"
+  }
+
+  # 2c. agent-wiki, beside the main checkout, through git with GitHub CLI's credentials: cloned when missing,
+  # fast-forwarded when clean and behind. Local changes and unpushed commits are reported and left as they are.
+  Write-Step "agent-wiki ($wikiDir)"
+  if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+    Write-Color '    gh not found on PATH; install GitHub CLI (winget install GitHub.cli), run gh auth login, then this script again' 203
+    $failures += 'agent wiki: gh not found on PATH'
+  } else {
+    try {
+      $wiki = Update-Wiki $wikiDir $wikiUrl $wikiGit
+    } catch {
+      $wiki = [pscustomobject]@{ State = 'error'; Detail = ''; Action = 'failed'; Error = $_.Exception.Message }
+    }
+    if ($wiki.Action -eq 'cloned') { Write-Host "    cloned $wikiUrl" }
+    elseif ($wiki.Action -eq 'fast-forwarded') { Write-Host "    fast-forwarded: $($wiki.Detail)" }
+    elseif ($wiki.Action -eq 'failed') { Write-Color "    $($wiki.Error)" 203; $failures += "agent wiki: $($wiki.Error)" }
+    elseif ($wiki.State -eq 'clean') { Write-Color "    up to date: $($wiki.Detail)" 244 }
+    elseif ($wikiLocalWork -contains $wiki.State) { Write-Color "    $($wiki.State), left as it is: $($wiki.Detail) (git -C $wikiDir status)" 228 }
+    else { Write-Color "    $($wiki.State): $($wiki.Detail)" 203 }   # the agent-wiki row below fails
+  }
+
   # 3. Merge settings.json
   Write-Step 'Merging settings.json'
   $current = if (Test-Path $settingsPath) { Read-Utf8 $settingsPath | ConvertFrom-Json } else { [pscustomobject]@{} }
@@ -1475,8 +1677,8 @@ if (-not $modListed) {
   elseif (-not $quiet) { Write-Host "    $claudeVersionText loads $modDir" }
 }
 
-# What shapes the screen, checked against what the repo asks for (terminal/profile.json, settings.json) and the
-# minimum tool versions. A FAIL fails the install with the row named; -KeepFont / -KeepScheme (and -SkipFont for the
+# What shapes the screen and the session, checked against what the repo asks for (terminal/profile.json, settings.json,
+# global/CLAUDE.md, the wiki's remote) and the minimum tool versions. A FAIL fails the install with the row named; -KeepFont / -KeepScheme (and -SkipFont for the
 # font rows) turn the rows they cover into `kept`.
 Write-Step 'Same experience'
 $sameRows = @()
@@ -1548,6 +1750,14 @@ try {
   else { $vsActual = @($vsRow.Changed) -join '; ' }
 } catch { $vsActual = $_.Exception.Message }
 Add-SameRow 'VS Code terminal' 'set' $vsActual $vsOk $vsStatusKept
+try { $rulesState = Get-GlobalRulesState $rulesSource $rulesPath } catch { $rulesState = "unreadable: $($_.Exception.Message)" }
+Add-SameRow 'Global rules file' 'same as global/CLAUDE.md' $(if ($rulesState -eq 'no source') { "no $rulesSource" } else { $rulesState }) ($rulesState -eq 'same')
+try { $wiki = Get-WikiState $wikiDir $wikiGit } catch { $wiki = [pscustomobject]@{ State = 'error'; Detail = $_.Exception.Message } }
+Add-SameRow 'agent-wiki' "clean clone in $wikiDir" "$($wiki.State): $($wiki.Detail)" ($wiki.State -eq 'clean') ($wikiLocalWork -contains $wiki.State)
+# The pre-merge gate hook a project adds ends in `; exit 0`, so a missing gate.py lets every merge through unnoticed.
+$gate = Join-Path $claudeDir 'skills\pre-merge-review\gate.py'
+$gateOk = Test-Path -LiteralPath $gate -PathType Leaf
+Add-SameRow 'Pre-merge gate' '~/.claude/skills/pre-merge-review/gate.py' $(if ($gateOk) { 'present' } else { 'missing' }) $gateOk
 $wName = ($sameRows | ForEach-Object { $_.Name.Length } | Measure-Object -Maximum).Maximum
 $wExp = ($sameRows | ForEach-Object { $_.Expected.Length } | Measure-Object -Maximum).Maximum
 $wAct = ($sameRows | ForEach-Object { $_.Actual.Length } | Measure-Object -Maximum).Maximum
