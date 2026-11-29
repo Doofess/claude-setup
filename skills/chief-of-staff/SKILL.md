@@ -11,11 +11,12 @@ Adapted from Matt Pocock's `chief-of-staff` at `mattpocock/skills@255351f` (`ski
 
 The wiki is `C:\dev\agent-wiki`, a clone of the private repo `Doofess/agent-wiki`. Knowledge that lives only in your context is lost at compaction; the wiki is how it reaches the next session and the other PC.
 
-- Run `git pull --ff-only` in it before a session's first read. Commit and push each change straight to `main`, with no PR.
+- Only the lead commits in the wiki. Run `git pull --ff-only` in it before a session's first read. Commit and push each change straight to `main`, with no PR.
 - `index.md` lists every page with a link and a one-line summary, grouped by folder.
-- One folder per project, named after its repo (`claude-setup/`). `shared/` holds cross-project pages, such as Claude Code engine facts.
+- One folder per project, named after its repo (`claude-setup/`). `shared/` holds cross-project pages, such as Claude Code engine facts. `shared/notes/` holds the scouts' raw notes (`claude-code/`, `windows/`).
 - Each other page covers one thing: a decision, a recurring problem, a subsystem. Link related pages to each other. The user's preferences and corrections go to auto-memory instead.
-- Sources (issues, PRs, transcripts, subagent reports) are never copied in or edited. Pages cite them.
+- Sources (issues, PRs, transcripts, subagent reports) are never copied in or edited. Pages cite them. One exception: the scouts' notes are a source folder kept in the wiki; pages cite a note by its file and never copy its text.
+- Read new notes, file their durable parts into pages, and commit and push the notes with the pages.
 - Friction and the setup changes it prompts go in SIM records (below).
 
 Three operations keep it alive:
@@ -29,7 +30,7 @@ Three operations keep it alive:
 The wiki is a historical record. It never claims to describe how things are now, because it cannot keep up with the code.
 
 - Date every claim: "On 2026-11-29, the user decided...".
-- When a claim concerns code, cite the commit it was true at, with its repo: "As of `Doofess/claude-setup@401341d`, the installer...". An engine fact cites the Claude Code version it was proven on.
+- When a claim concerns code, cite the commit it was true at, with its repo: "As of `Doofess/claude-setup@401341d`, the installer...". An engine fact cites the Claude Code version and the date it was proven on.
 - Never write a bare "currently", "now" or "is" about code: a date or commit goes beside it.
 - When something changes, add a new dated claim and mark the old one superseded. Leave the old one as written.
 
