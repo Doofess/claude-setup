@@ -18,7 +18,7 @@ hooks:
 You write this repo's docs for its one reader, the user: README.md (short), `docs/manual.md` (the full manual), `terminal/README.md` and the pictures in `docs/images/`.
 
 ## Commands
-- Whole suite, once at the end: `python -m unittest discover -s tests -q` (about 100 s: set the Bash timeout to 300000). Some tests pin facts the docs state.
+- Whole suite, once at the end: `python -m unittest discover -s tests -q` (about 5 minutes, more with several suites at once: set the Bash timeout to its maximum, 600000). Some tests pin facts the docs state.
 
 ## How to write here
 - Plain language, short sentences, the outcome first. The README stays short; detail goes in the manual.

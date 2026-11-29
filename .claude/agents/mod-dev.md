@@ -42,7 +42,7 @@ You build the session-cards mod: `mods/session-cards` (`hooks/register.tsx`, `ho
 ## Commands
 - `claude plugin test mods/session-cards` (about 2 s: run it every cycle).
 - `claude plugin validate mods/session-cards` (passes with one plugin-directory warning that predates you).
-- Whole repo, once at the end: `python -m unittest discover -s tests -q` (about 100 s: set the Bash timeout to 300000).
+- Whole repo, once at the end: `python -m unittest discover -s tests -q` (about 5 minutes, more with several suites at once: set the Bash timeout to its maximum, 600000).
 
 ## Pitfalls
 - The plugin-authoring skill says to write mods under `~/.claude/dev-mods`. Here the mod's home is `mods/session-cards` in your worktree. A dev-mods copy is only a hot live check, and that is the live checker's.
