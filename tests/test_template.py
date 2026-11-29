@@ -58,8 +58,10 @@ class ProjectConfigTest(unittest.TestCase):
 
     def test_the_project_settings_keys_are_exactly_these(self):
         s = load(".claude", "settings.json")
-        self.assertEqual(sorted(s), sorted(["$schema", "disableClaudeAiConnectors", "enabledMcpjsonServers", "skillOverrides", "hooks"]))
+        self.assertEqual(sorted(s), sorted(["$schema", "disableClaudeAiConnectors", "enabledMcpjsonServers", "skillOverrides", "hooks", "enabledPlugins"]))
         self.assertIs(s["disableClaudeAiConnectors"], True)
+        # Matt Pocock's skills, at project scope: `claude plugin install ... --scope project` writes this.
+        self.assertEqual(s["enabledPlugins"], {"mattpocock-skills@claude-plugins-official": True})
 
     def test_the_skill_overrides_are_exactly_these(self):
         # deep-research's bare name is reserved in 2.1.332: an override stored under it is ignored.
