@@ -5,20 +5,9 @@
   ],
   "disableClaudeAiConnectors": true,
   "skillOverrides": {
-    "docx": "off",
-    "pdf": "off",
-    "pptx": "off",
-    "xlsx": "off",
-    "docs": "off",
-    "dataviz": "off",
-    "computer-use": "off",
-    "anthropic-skills:deep-research": "off",
     "built-in-browser": "off",
     "chrome-browser": "off",
-    "claude-api": "off",
-    "claude-approvals": "off",
-    "fewer-permission-prompts": "off",
-    "app-icon": "off"
+    "claude-api": "off"
   },
   "hooks": {
     "PreToolUse": [
