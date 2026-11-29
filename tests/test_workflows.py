@@ -157,6 +157,22 @@ def meta():
     return json.loads(meta_source(read(SETUP_REVIEW)))
 
 
+def git_bash():
+    """Git for Windows' bash (never WSL's bash.exe in System32), or bash elsewhere: the shell the snapshot runs in."""
+    if os.name != "nt":
+        return shutil.which("bash")
+    folder = os.path.dirname(os.path.realpath(shutil.which("git") or ""))
+    for _ in range(3):
+        candidate = os.path.join(folder, "bin", "bash.exe")
+        if os.path.isfile(candidate):
+            return candidate
+        folder = os.path.dirname(folder)
+    return None
+
+
+GIT_BASH = git_bash()
+
+
 def snap(fp=None, **changes):
     """A git snapshot of the target as the integrity agents return it: a clean tree at h1 on main by default, with
     no untracked or ignored files. fp overrides some of the three fingerprints."""
@@ -269,6 +285,38 @@ class SetupReviewRunTest(unittest.TestCase):
             self.assertIn("D:\\work\\some project", c["prompt"], c["label"])
         for c in self.by_role(out, "review") + self.by_role(out, "verify"):
             self.assertIn(EVIDENCE_RULE, c["prompt"], c["label"])
+
+    def run_snapshot(self, target, tmp):
+        """Runs the real snapshot script the "before" agent is given, as Bash with TMPDIR set to tmp."""
+        out = self.ok(args={"project": target})
+        [before] = [c for c in out["calls"] if c["label"] == "integrity: before"]
+        script = re.search(r"^```\n(.*?)\n```$", before["prompt"], re.MULTILINE | re.DOTALL).group(1)
+        env = dict(os.environ, TMPDIR=tmp, GIT_CEILING_DIRECTORIES=os.path.dirname(target))
+        p = subprocess.run([GIT_BASH, "-c", script], capture_output=True, text=True, encoding="utf-8", env=env, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout
+
+    @unittest.skipUnless(GIT_BASH and shutil.which("git"), "needs git and Git Bash")
+    def test_the_real_snapshot_script_leaves_no_temp_folder_behind(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            tmp = os.path.join(scratch, "tmp")
+            plain = os.path.join(scratch, "not a repo")
+            repo = os.path.join(scratch, "a repo")
+            for folder in (tmp, plain, repo):
+                os.makedirs(folder)
+            # Not a repository: the script reports the error and exits early.
+            stdout = self.run_snapshot(plain, tmp)
+            self.assertIn("error=", stdout)
+            self.assertNotIn("worktree=", stdout)
+            self.assertEqual(os.listdir(tmp), [])
+            # A repository with an untracked file: the full run, and still nothing left in the temp folder.
+            subprocess.run(["git", "init", "-q", repo], check=True, capture_output=True)
+            with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as f:
+                f.write("x\n")
+            stdout = self.run_snapshot(repo, tmp)
+            for name in ("worktree=", "untracked=", "ignored=", "--- untracked: 1 lines"):
+                self.assertIn(name, stdout)
+            self.assertEqual(os.listdir(tmp), [])
 
     def test_reviewers_run_on_opus_verifiers_and_snapshots_on_sonnet_and_no_effort_is_set(self):
         out = self.ok()

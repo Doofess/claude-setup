@@ -415,9 +415,10 @@ function snapshotScript() {
   const root = project ? `git -C "${project.replace(/\\/g, '/')}" rev-parse --show-toplevel` : 'git rev-parse --show-toplevel'
   return [
     '(',
-    'T=$(mktemp -d)',
     `R=$(${root} 2>&1) || { echo "error=$R"; exit 0; }`,
     'cd "$R" || { echo "error=cannot enter $R"; exit 0; }',
+    'T=$(mktemp -d) || { echo "error=cannot make a temp folder"; exit 0; }',
+    'trap \'rm -rf "$T"\' EXIT',
     'echo "root=$R"',
     'echo "head=$(git rev-parse HEAD 2>&1)"',
     'echo "branch=$(git rev-parse --abbrev-ref HEAD 2>&1)"',
@@ -432,7 +433,6 @@ function snapshotScript() {
     'done > "$T/ignored"',
     'git hash-object --stdin < "$T/ignored" | sed "s/^/ignored=/"',
     `for s in entries untracked ignored; do echo "--- $s: $(wc -l < "$T/$s" | tr -d ' ') lines"; head -n ${MAX_ENTRIES} "$T/$s"; done`,
-    'rm -rf "$T"',
     ')',
   ].join('\n')
 }
