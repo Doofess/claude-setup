@@ -43,7 +43,7 @@ The settings template sets `bypassPermissions` and turns off its warning, so Cla
 
 ### Global rules and the wiki
 
-Every run copies `global/CLAUDE.md` to `~/.claude/CLAUDE.md` when it is missing or differs, after the clean slate, and puts the file it replaces in the run's backup. It clones the private `Doofess/agent-wiki` beside the main checkout (`C:\dev\agent-wiki`) when it is missing, through git with GitHub CLI's credentials, and fast-forwards it when it is clean and behind. A clone with uncommitted changes or unpushed commits is reported and left exactly as it is. `-Check` reads both without writing (the wiki's remote through `git ls-remote`) and has a row for each, plus one that the pre-merge gate script is installed. The functions take their paths and git as parameters; the tests run them on a fixture rules file and a scratch bare remote (an empty one too) under both PowerShell engines, and check that a second run and `-Check` change no byte.
+Every run copies `global/CLAUDE.md` to `~/.claude/CLAUDE.md` when it is missing or differs, after the clean slate, and puts the file it replaces in the run's backup. It clones the private `Doofess/agent-wiki` beside the main checkout (`C:\dev\agent-wiki`) when it is missing, through git with GitHub CLI's credentials, and fast-forwards it when it is clean and behind. A clone with uncommitted changes or unpushed commits is reported and left exactly as it is. `-Check` reads both without writing (the wiki's remote through `git ls-remote`) and has a row for each, plus one that the pre-merge gate script is installed. It also installs the linters the builders' check hooks run, when missing: ruff through winget and the pinned Biome through `npm ci` in the clone, each with its own row. The functions take their paths and git as parameters; the tests run them on a fixture rules file and a scratch bare remote (an empty one too) under both PowerShell engines, and check that a second run and `-Check` change no byte.
 
 ### Pre-merge review gate
 
@@ -72,7 +72,7 @@ claude plugin test mods/session-cards
 
 ## Install
 
-Windows only, built for its owner's PCs. It also changes Windows Terminal, VS Code's terminal, PowerShell profiles and the execution policy, and clones `Doofess/agent-wiki` (private: `gh auth login` first) to `C:\dev\agent-wiki`. It backs up the Claude Code and Terminal settings first; `-Check` changes nothing. A PC that still has the old setup (plugins, agents, the old global `CLAUDE.md`, the Kotlin language server) is reset once on the first run.
+Windows only, built for its owner's PCs. It also changes Windows Terminal, VS Code's terminal, PowerShell profiles and the execution policy, clones `Doofess/agent-wiki` (private: `gh auth login` first) to `C:\dev\agent-wiki`, and installs ruff (winget) and the pinned Biome (`npm ci`, which needs the Node from the line below). It backs up the Claude Code and Terminal settings first; `-Check` changes nothing. A PC that still has the old setup (plugins, agents, the old global `CLAUDE.md`, the Kotlin language server) is reset once on the first run.
 
 ```powershell
 winget install Anthropic.ClaudeCode Git.Git GitHub.cli OpenJS.NodeJS Python.Python.3.14

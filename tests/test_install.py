@@ -149,6 +149,23 @@ class InstallerTest(unittest.TestCase):
         self.assertIn("$gateOk", gate)
         self.assertIn("$gate = Join-Path $claudeDir 'skills\\pre-merge-review\\gate.py'", read("install.ps1"))
 
+    def test_the_lint_tools_are_installed_once_and_checked_read_only(self):
+        text = read("install.ps1")
+        for cli in ("$ruffCli = { & ruff @args }", "$wingetCli = { & winget @args }", "$npmCli = { & npm.cmd @args }",
+                    "$biomeCli = { & (Join-Path $repo 'node_modules\\.bin\\biome.cmd') @args }"):
+            self.assertIn(cli, text)
+        start, tail_at = text.index("if (-not $Check) {"), text.index("Write-Step 'Same experience'")
+        block, tail = text[start:tail_at], text[tail_at:]
+        self.assertEqual(len(re.findall(r"(?m)^\s*\$\w+ = Install-Ruff \$ruffCli \$wingetCli \{", block)), 1)
+        self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Install-Biome (.*)$", block), ["$repo $biomeCli $npmCli"])
+        for fn in ("Install-Ruff", "Install-Biome"):
+            self.assertNotRegex(tail, r"(?<![\w-])%s(?![\w-])" % fn)
+        self.assertIn("Get-RuffVersion $ruffCli", tail)
+        self.assertIn("Get-BiomeState $repo $biomeCli", tail)
+        rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow ")]
+        for name in ("ruff", "Biome"):
+            self.assertEqual(len([l for l in rows if l.startswith("Add-SameRow '%s' " % name)]), 1, name)
+
     def test_the_wiki_is_doofess_agent_wiki_through_gh_beside_the_clone(self):
         text = read("install.ps1")
         self.assertIn("$wikiUrl = 'https://github.com/Doofess/agent-wiki.git'", text)
@@ -1103,6 +1120,159 @@ class GlobalRulesBase:
 
 
 per_engine(GlobalRulesBase, globals())
+
+
+LINT_DRIVER = r"""param([string]$Mode, [string]$Repo)
+$ErrorActionPreference = 'Stop'
+{HELPERS}
+function Write-Log($line) { Add-Content -LiteralPath $env:FAKE_LOG -Value $line }
+$fakeRuff = {
+  Write-Log ('ruff ' + ($args -join ' '))
+  if (Test-Path -LiteralPath $env:FAKE_RUFF_MARK) { Write-Output ('ruff ' + (Get-Content -LiteralPath $env:FAKE_RUFF_MARK)); $global:LASTEXITCODE = 0; return }
+  if ($env:FAKE_RUFF -eq 'exit1') { $global:LASTEXITCODE = 1; return }
+  throw [System.Management.Automation.CommandNotFoundException]::new('ruff')   # as & ruff does when it is not installed
+}
+$fakeWinget = {
+  Write-Log ('winget ' + ($args -join ' '))
+  if ($env:FAKE_WINGET -eq 'missing') { throw [System.Management.Automation.CommandNotFoundException]::new('winget') }
+  if ($env:FAKE_WINGET -eq 'ok') { Set-Content -LiteralPath $env:FAKE_RUFF_MARK -Value '0.17.1'; $global:LASTEXITCODE = 0 } else { Write-Output 'No package found'; $global:LASTEXITCODE = 1 }
+}
+$fakeNpm = {
+  Write-Log ('npm ' + ($args -join ' ') + ' in ' + (Get-Location).Path)
+  if ($env:FAKE_NPM -ne 'ok') { Write-Output 'npm ERR! network'; $global:LASTEXITCODE = 1; return }
+  New-Item -ItemType Directory -Force 'node_modules\.bin' | Out-Null
+  Set-Content -LiteralPath 'node_modules\.bin\biome' -Value '#!/bin/sh'
+  Set-Content -LiteralPath 'node_modules\fake-version' -Value $env:FAKE_NPM_VERSION
+  $global:LASTEXITCODE = 0
+}
+$fakeBiome = {
+  Write-Log ('biome ' + ($args -join ' '))
+  $v = Join-Path $Repo 'node_modules\fake-version'
+  if (-not (Test-Path -LiteralPath $v)) { throw [System.Management.Automation.CommandNotFoundException]::new('biome.cmd') }
+  Write-Output ('Version: ' + (Get-Content -LiteralPath $v)); $global:LASTEXITCODE = 0
+}
+$r = switch ($Mode) {
+  'ruff-version' { [pscustomobject]@{ Version = (Get-RuffVersion $fakeRuff) } }
+  'ruff-install' { Install-Ruff $fakeRuff $fakeWinget { Write-Log 'refresh path' } }
+  'biome-state' { Get-BiomeState $Repo $fakeBiome }
+  'biome-install' { Install-Biome $Repo $fakeBiome $fakeNpm }
+}
+[Console]::Out.Write(($r | ConvertTo-Json -Compress))
+"""
+
+
+class LintToolsBase:
+    """ruff and Biome, which the builders' check hooks run on every PC: installed when missing, left when present."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.script = os.path.join(cls.tmp, "lint.ps1")
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(LINT_DRIVER.replace("{HELPERS}", ps_functions(
+                "Read-Utf8", "Get-RuffVersion", "Install-Ruff", "Get-BiomeState", "Install-Biome")))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.repo = os.path.join(self.work, "claude-setup")   # a fresh clone: the lockfile, no node_modules
+        os.makedirs(self.repo)
+        for name in ("package.json", "package-lock.json"):
+            shutil.copy(os.path.join(ROOT, name), self.repo)
+        self.log = os.path.join(self.work, "calls.log")
+        open(self.log, "w").close()
+        self.env = dict(engine_env(self.engine[0]), FAKE_LOG=self.log, FAKE_RUFF_MARK=os.path.join(self.work, "ruff-installed"),
+                        FAKE_NPM_VERSION=self.pinned())
+
+    def pinned(self):
+        return json.loads(read("package.json"))["devDependencies"]["@biomejs/biome"]
+
+    def run_lint(self, mode, **fakes):
+        env = dict(self.env, **fakes)
+        r = subprocess.run(self.engine[1] + [self.script, mode, self.repo], capture_output=True, text=True, encoding="utf-8", env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return json.loads(r.stdout)
+
+    def calls(self, prefix):
+        with open(self.log, encoding="utf-8") as f:
+            return [l.strip() for l in f if l.startswith(prefix)]
+
+    def test_biome_is_pinned_exactly_and_the_lockfile_agrees(self):
+        # Get-BiomeState compares the installed version with package.json's pin, so the pin is one version, not a range.
+        self.assertRegex(self.pinned(), r"^\d+\.\d+\.\d+$")
+        lock = json.loads(read("package-lock.json"))
+        self.assertEqual(lock["packages"]["node_modules/@biomejs/biome"]["version"], self.pinned())
+        self.assertEqual(lock["packages"][""]["devDependencies"]["@biomejs/biome"], self.pinned())
+
+    def test_ruffs_version_is_read_and_a_missing_or_failing_ruff_has_none(self):
+        self.assertEqual(self.run_lint("ruff-version")["Version"], "")
+        self.assertEqual(self.run_lint("ruff-version", FAKE_RUFF="exit1")["Version"], "")
+        with open(self.env["FAKE_RUFF_MARK"], "w", encoding="utf-8") as f:
+            f.write("0.17.1\n")
+        self.assertEqual(self.run_lint("ruff-version")["Version"], "0.17.1")
+
+    def test_a_missing_ruff_is_installed_through_winget_once(self):
+        out = self.run_lint("ruff-install", FAKE_WINGET="ok")
+        self.assertEqual((out["Action"], out["Version"]), ("installed", "0.17.1"), out)
+        self.assertEqual(self.calls("winget"), [
+            "winget install --id astral-sh.ruff -e --silent --accept-package-agreements --accept-source-agreements"])
+        self.assertEqual(self.calls("refresh"), ["refresh path"])
+        out = self.run_lint("ruff-install", FAKE_WINGET="ok")
+        self.assertEqual(out["Action"], "none", out)
+        self.assertEqual(len(self.calls("winget")), 1)   # the second run calls no winget
+
+    def test_a_failed_or_missing_winget_is_a_failure_with_its_reason(self):
+        for winget in ("fail", "missing"):
+            with self.subTest(winget=winget):
+                out = self.run_lint("ruff-install", FAKE_WINGET=winget)
+                self.assertEqual((out["Action"], out["Version"]), ("failed", ""), out)
+                self.assertTrue(out["Error"], out)
+
+    def test_a_fresh_clone_gets_biome_through_npm_ci_once(self):
+        out = self.run_lint("biome-state")
+        self.assertEqual((out["State"], out["Want"], out["Have"]), ("missing", self.pinned(), ""), out)
+        out = self.run_lint("biome-install", FAKE_NPM="ok")
+        self.assertEqual((out["State"], out["Action"]), ("missing", "installed"), out)
+        [call] = self.calls("npm")
+        args, cwd = call.split(" in ", 1)
+        self.assertEqual(args, "npm ci --no-audit --no-fund")
+        self.assertEqual(os.path.normcase(os.path.realpath(cwd)), os.path.normcase(os.path.realpath(self.repo)))   # in the clone
+        self.assertEqual(self.run_lint("biome-state")["State"], "ok")
+        before = snapshot(self.repo)
+        out = self.run_lint("biome-install", FAKE_NPM="ok")
+        self.assertEqual((out["State"], out["Action"]), ("ok", "none"), out)
+        self.assertEqual(len(self.calls("npm")), 1)   # a second run runs no npm ci
+        self.assertEqual(snapshot(self.repo), before)
+
+    def test_another_biome_version_is_replaced_by_the_pinned_one(self):
+        self.run_lint("biome-install", FAKE_NPM="ok", FAKE_NPM_VERSION="2.5.0")
+        out = self.run_lint("biome-state")
+        self.assertEqual((out["State"], out["Have"]), ("differs", "2.5.0"), out)
+        out = self.run_lint("biome-install", FAKE_NPM="ok")
+        self.assertEqual((out["State"], out["Action"]), ("differs", "installed"), out)
+        self.assertEqual(self.run_lint("biome-state")["State"], "ok")
+
+    def test_biome_without_its_bin_shim_counts_as_missing(self):
+        self.run_lint("biome-install", FAKE_NPM="ok")
+        os.remove(os.path.join(self.repo, "node_modules", ".bin", "biome"))
+        self.assertEqual(self.run_lint("biome-state")["State"], "missing")
+
+    def test_a_failed_npm_ci_is_a_failure_with_its_reason(self):
+        out = self.run_lint("biome-install", FAKE_NPM="fail")
+        self.assertEqual(out["Action"], "failed", out)
+        self.assertIn("npm ERR! network", out["Error"])
+
+    def test_the_check_writes_nothing(self):
+        before = snapshot(self.repo)
+        self.assertEqual(self.run_lint("biome-state")["State"], "missing")
+        self.assertEqual(snapshot(self.repo), before)
+        self.assertEqual(self.calls("npm"), [])
+
+
+per_engine(LintToolsBase, globals())
 
 
 WIKI_FUNCTIONS = ("Invoke-GhGit", "Invoke-WikiGit", "Get-WikiDir", "Get-WikiState", "Update-Wiki")

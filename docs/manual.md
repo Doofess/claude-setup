@@ -180,10 +180,9 @@ This repo is a project like any other, with a toolset of its own that is install
    ```powershell
    winget install Anthropic.ClaudeCode Git.Git GitHub.cli OpenJS.NodeJS Python.Python.3.14
    npm i -g pnpm
-   winget install --id astral-sh.ruff -e
    ```
 
-   Then run `npm install` at the repo root (installs the pinned Biome, which lints the mod).
+   The installer adds the two linters itself: ruff and the repo's pinned Biome (below).
 
 2. Run `claude` once and sign in, then `gh auth login`.
 3. Clone and install:
@@ -210,7 +209,10 @@ font and colour scheme. On a PC that still has the old setup, its first run also
   is clean and behind. Git runs with GitHub CLI's credentials and never asks for a password, so `gh auth login` must
   come first. A wiki with uncommitted changes, untracked files or unpushed commits, or on no branch, is left exactly
   as it is and named in yellow: commit and push it yourself, and the next run follows the remote again. An empty wiki
-  repo clones fine, and is followed once it has a page.
+  repo clones fine, and is followed once it has a page;
+- installs the two linters the builders' check hooks run on every edit, when they are missing: ruff
+  (`winget install --id astral-sh.ruff -e`) and Biome, the version `package.json` pins (`npm ci` in the clone, which
+  puts it in `node_modules`, so Node must be installed). A run that finds both changes nothing.
 
 Options:
 
@@ -282,6 +284,8 @@ claude-setup block in both profile files) and `VS Code terminal` (font, Campbell
 shows `kept`). These rows only read, so they run under `-Check` too. It also runs the status bar on
 sample data and prints it, so a broken bar or a mangled meter glyph stops the install. Rows covered by `-KeepFont`,
 `-KeepScheme` or `-SkipFont` show `kept`.
+Two rows cover the linters: `ruff` (found, with its version) and `Biome` (`node_modules/.bin/biome` runs the version
+`package.json` pins; another version is a FAIL until the next install's `npm ci`).
 Three rows cover the global layer, and read only too: `Global rules file` (`~/.claude/CLAUDE.md` byte for byte the
 same as `global/CLAUDE.md`; `missing` or `differs` is a FAIL, and so is a clone without the source), `agent-wiki`
 (`clean`, or what it is instead: `missing`, `behind`, `not a clone` and `unreachable` are a FAIL; `dirty`, `ahead`,
@@ -322,6 +326,7 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 | `mods/session-cards/` | stays in the repo; `install.ps1` adds its folder to `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json` and checks it with `claude plugin validate` |
 | `terminal/profile.json` | not copied; its font and `colorScheme` are written into Windows Terminal's `profiles.defaults`, and a `colorScheme` on the default profile itself is removed (see [`terminal/README.md`](../terminal/README.md)) |
 | `clean_slate.py` | not copied; the one-time reset runs it to edit `~/.claude.json` and the state file |
+| `package.json`, `package-lock.json` | not copied; `npm ci` installs the pinned Biome into the clone's `node_modules/` when it is missing or another version |
 
 Not versioned on purpose: `~/.claude.json` (login state; the reset edits two toggles in it), `.credentials.json`,
 `history.jsonl`. Synced plugins and claude.ai connectors follow the account, so they need no setup here.

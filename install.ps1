@@ -32,11 +32,13 @@
      its profile is there or PowerShell 7 is installed) and adds a Git Bash profile unless one, or Git for Windows'
      own Windows Terminal fragment, already exists
  10. Sets VS Code's integrated terminal (and VS Code Insiders' when installed) from terminal/vscode.json in the user
-     settings.json: the Nerd Font, Campbell's colours and a minimum contrast ratio of 1; every other key stays
+     settings.json: the Nerd Font, Campbell's colours and a minimum contrast ratio of 1; every other key stays, then
+     installs the linters the builders' check hooks run when missing: ruff (winget) and package.json's Biome (npm ci)
  11. Runs the status bar command from the installed settings.json on sample data and fails when its line is wrong
  12. Checks the session-cards mod is in CLAUDE_CODE_PLUGIN_DIRS and passes `claude plugin validate`
  13. Prints the `Same experience` table (font, colour scheme, Claude Code theme, status line, mod folder, tool
-     versions, the global rules file, the agent-wiki clone, the pre-merge gate script) and fails when a row is FAIL
+     versions, the global rules file, the agent-wiki clone, the pre-merge gate script, ruff and Biome) and fails when a
+     row is FAIL
 
 .PARAMETER SkipFont
   Do not install a Nerd Font or touch the Windows Terminal font (the font rows of the check read `kept`).
@@ -1218,6 +1220,81 @@ function Install-GlobalRules([string]$source, [string]$dest, [string]$backupDir)
   return $state
 }
 
+# ---- Lint tools ----
+# The builders' check hooks lint every edit: ruff for Python and Biome for the mod's TypeScript, so both are on every PC.
+# ruff comes from winget; Biome is the repo's pinned devDependency, installed into <repo>\node_modules by `npm ci`. $ruff,
+# $winget, $npm and $biome run the CLIs (scriptblocks that get the arguments), so the tests pass fakes.
+
+# The version $ruff prints ('ruff 0.17.1' gives '0.17.1'), or '' when ruff is missing or fails.
+function Get-RuffVersion([scriptblock]$ruff) {
+  $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
+  try {
+    $global:LASTEXITCODE = 0
+    $out = (& $ruff --version 2>&1 | Out-String).Trim()
+  } catch { return '' }
+  if ($LASTEXITCODE -ne 0) { return '' }
+  $m = [regex]::Match($out, '^ruff (\d+(\.\d+)+)')
+  if ($m.Success) { return $m.Groups[1].Value }
+  return ''
+}
+
+# Installs ruff through winget when $ruff finds none, then runs $refreshPath (winget's PATH entry is only in the
+# registry) and reads the version again. Returns Action ('none', 'installed' or 'failed'), Version and Error.
+function Install-Ruff([scriptblock]$ruff, [scriptblock]$winget, [scriptblock]$refreshPath = {}) {
+  $r = [pscustomobject]@{ Action = 'none'; Version = (Get-RuffVersion $ruff); Error = '' }
+  if ($r.Version) { return $r }
+  $ErrorActionPreference = 'Continue'
+  try {
+    $global:LASTEXITCODE = 0
+    $out = @(& $winget install --id astral-sh.ruff -e --silent --accept-package-agreements --accept-source-agreements 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+  } catch { $out = @($_.Exception.Message) }
+  & $refreshPath
+  $r.Version = Get-RuffVersion $ruff
+  if ($r.Version) { $r.Action = 'installed' }
+  else { $r.Action = 'failed'; $r.Error = "winget install astral-sh.ruff gave no ruff: $(@($out)[-1])" }
+  return $r
+}
+
+# The Biome version package.json pins exactly (Want; package-lock.json holds the same one, and its "" key is one
+# ConvertFrom-Json refuses), the one node_modules\.bin\biome runs (Have, read from $biome --version), and State: 'ok'
+# (both the same, and the .bin\biome shim the hooks call is there), 'differs' or 'missing'. Reads only, so -Check uses it.
+function Get-BiomeState([string]$repoDir, [scriptblock]$biome) {
+  $s = [pscustomobject]@{ State = 'missing'; Want = ''; Have = '' }
+  $deps = (Read-Utf8 (Join-Path $repoDir 'package.json') | ConvertFrom-Json).devDependencies
+  if ($deps -and $deps.PSObject.Properties['@biomejs/biome']) { $s.Want = [string]$deps.'@biomejs/biome' }
+  $ErrorActionPreference = 'Continue'
+  try {
+    $global:LASTEXITCODE = 0
+    $out = (& $biome --version 2>&1 | Out-String).Trim()
+    $m = [regex]::Match($out, 'Version:\s*(\S+)')
+    if ($LASTEXITCODE -eq 0 -and $m.Success) { $s.Have = $m.Groups[1].Value }
+  } catch { }
+  if (-not $s.Have -or -not (Test-Path -LiteralPath (Join-Path $repoDir 'node_modules\.bin\biome'))) { $s.State = 'missing' }
+  elseif ($s.Have -ne $s.Want) { $s.State = 'differs' }
+  else { $s.State = 'ok' }
+  return $s
+}
+
+# Runs `npm ci` in $repoDir when Biome is not the pinned one (a second run runs nothing). Returns the state it found
+# (State, Want, Have), Action ('none', 'installed' or 'failed') and Error.
+function Install-Biome([string]$repoDir, [scriptblock]$biome, [scriptblock]$npm) {
+  $s = Get-BiomeState $repoDir $biome
+  $r = [pscustomobject]@{ State = $s.State; Want = $s.Want; Have = $s.Have; Action = 'none'; Error = '' }
+  if ($s.State -eq 'ok') { return $r }
+  $ErrorActionPreference = 'Continue'
+  Push-Location -LiteralPath $repoDir
+  try {
+    $global:LASTEXITCODE = 0
+    $out = @(& $npm ci --no-audit --no-fund 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    $code = $LASTEXITCODE
+  } catch { $out = @($_.Exception.Message); $code = 1 }
+  finally { Pop-Location }
+  $after = Get-BiomeState $repoDir $biome
+  if ($code -eq 0 -and $after.State -eq 'ok') { $r.Action = 'installed' }
+  else { $r.Action = 'failed'; $r.Error = "npm ci in $repoDir left Biome $($after.State) (want $($after.Want)): $(@($out)[-1])" }
+  return $r
+}
+
 # ---- agent-wiki ----
 # The private Doofess/agent-wiki repo, cloned beside the main checkout (C:\dev\agent-wiki) on every PC: cloned when it is
 # missing, fast-forwarded when it is clean and behind. Local changes and unpushed commits are never touched, only reported.
@@ -1344,6 +1421,10 @@ $wikiUrl = 'https://github.com/Doofess/agent-wiki.git'
 $wikiGit = { Invoke-GhGit @args }
 $wikiDir = Get-WikiDir $repo
 $wikiLocalWork = @('dirty', 'ahead', 'diverged', 'detached')   # left as they are, and the agent-wiki row reads kept
+$ruffCli = { & ruff @args }
+$wingetCli = { & winget @args }
+$npmCli = { & npm.cmd @args }   # npm.cmd, not npm.ps1, which a strict execution policy blocks
+$biomeCli = { & (Join-Path $repo 'node_modules\.bin\biome.cmd') @args }
 if (-not $Check) {
   # 1. Backup
   Write-Step "Backing up current config to $backup"
@@ -1630,6 +1711,31 @@ if (-not $Check) {
       Write-Color "    could not update ${vsPath}: $($_.Exception.Message)" 228
     }
   }
+
+  # 4h. The lint tools the builders' check hooks run on every edit: ruff (winget, when missing) and the repo's pinned
+  # Biome (`npm ci` in this clone, when node_modules does not hold it). The ruff and Biome rows below fail when either
+  # is still missing.
+  Write-Step 'Lint tools (ruff, Biome)'
+  try {
+    $ruffNow = Install-Ruff $ruffCli $wingetCli { $env:Path = "$env:Path;" + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
+  } catch {
+    $ruffNow = [pscustomobject]@{ Action = 'failed'; Version = ''; Error = $_.Exception.Message }
+  }
+  if ($ruffNow.Action -eq 'installed') { Write-Host "    installed ruff $($ruffNow.Version)" }
+  elseif ($ruffNow.Action -eq 'failed') { Write-Color "    $($ruffNow.Error); install it by hand: winget install --id astral-sh.ruff -e" 203 }
+  else { Write-Color "    ruff $($ruffNow.Version) is already installed" 244 }
+  if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
+    Write-Color '    npm not found on PATH; install Node (winget install OpenJS.NodeJS), then run this script again' 203
+  } else {
+    try {
+      $biomeNow = Install-Biome $repo $biomeCli $npmCli
+    } catch {
+      $biomeNow = [pscustomobject]@{ Action = 'failed'; Error = $_.Exception.Message }
+    }
+    if ($biomeNow.Action -eq 'installed') { Write-Host "    installed Biome $($biomeNow.Want) into $repo\node_modules (npm ci)" }
+    elseif ($biomeNow.Action -eq 'failed') { Write-Color "    $($biomeNow.Error)" 203 }
+    else { Write-Color "    Biome $($biomeNow.Have) is already installed" 244 }
+  }
 }
 
 # 5. Verify
@@ -1758,6 +1864,11 @@ Add-SameRow 'agent-wiki' "clean clone in $wikiDir" "$($wiki.State): $($wiki.Deta
 $gate = Join-Path $claudeDir 'skills\pre-merge-review\gate.py'
 $gateOk = Test-Path -LiteralPath $gate -PathType Leaf
 Add-SameRow 'Pre-merge gate' '~/.claude/skills/pre-merge-review/gate.py' $(if ($gateOk) { 'present' } else { 'missing' }) $gateOk
+# The builders' check hooks lint with these two; without them every edit's check fails.
+$ruffVersion = Get-RuffVersion $ruffCli
+Add-SameRow 'ruff' 'ruff found' $(if ($ruffVersion) { "ruff $ruffVersion" } else { 'not found' }) ([bool]$ruffVersion)
+try { $biome = Get-BiomeState $repo $biomeCli } catch { $biome = [pscustomobject]@{ State = "unreadable: $($_.Exception.Message)"; Want = ''; Have = '' } }
+Add-SameRow 'Biome' "@biomejs/biome $($biome.Want) in node_modules/.bin/biome" $(if ($biome.State -eq 'ok' -or $biome.State -eq 'differs') { "$($biome.Have)" } else { $biome.State }) ($biome.State -eq 'ok')
 $wName = ($sameRows | ForEach-Object { $_.Name.Length } | Measure-Object -Maximum).Maximum
 $wExp = ($sameRows | ForEach-Object { $_.Expected.Length } | Measure-Object -Maximum).Maximum
 $wAct = ($sameRows | ForEach-Object { $_.Actual.Length } | Measure-Object -Maximum).Maximum
