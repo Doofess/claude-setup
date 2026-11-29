@@ -1290,11 +1290,12 @@ $fakeBiome = {
   if (-not (Test-Path -LiteralPath $v)) { throw [System.Management.Automation.CommandNotFoundException]::new('biome.cmd') }
   Write-Output ('Version: ' + (Get-Content -LiteralPath $v)); $global:LASTEXITCODE = 0
 }
+$git = if ($env:FAKE_GIT_WARN) { {WARN_GIT} } else { { & git @args } }
 $r = switch ($Mode) {
   'ruff-version' { [pscustomobject]@{ Version = (Get-RuffVersion $fakeRuff) } }
   'ruff-install' { Install-Ruff $fakeRuff $fakeWinget { Write-Log 'refresh path' } }
-  'biome-state' { Get-BiomeState $Repo $fakeBiome }
-  'biome-install' { Install-Biome $Repo $fakeBiome $fakeNpm }
+  'biome-state' { Get-BiomeState $Repo $fakeBiome $git }
+  'biome-install' { Install-Biome $Repo $fakeBiome $fakeNpm $git }
 }
 [Console]::Out.Write(($r | ConvertTo-Json -Compress))
 """
@@ -1310,7 +1311,7 @@ class LintToolsBase:
         with open(cls.script, "w", encoding="utf-8") as f:
             f.write(LINT_DRIVER.replace("{HELPERS}", ps_functions(
                 "Read-Utf8", "Invoke-Git", "Get-MainCheckout", "Get-RuffVersion", "Install-Ruff", "Get-BiomeDir",
-                "Get-BiomeState", "Install-Biome")))
+                "Get-BiomeState", "Install-Biome")).replace("{WARN_GIT}", WARN_GIT))
         # The machine's git config stays out, as in WikiBase.
         cls.gitconfig = os.path.join(cls.tmp, "gitconfig")
         with open(cls.gitconfig, "w", encoding="utf-8") as f:
@@ -1435,6 +1436,13 @@ class LintToolsBase:
         self.assertEqual(snapshot(tree), before)
         self.assertFalse(os.path.exists(os.path.join(tree, "node_modules")))
 
+    def test_a_stderr_warning_from_git_does_not_lose_the_main_checkout(self):
+        tree = self.worktree()
+        self.run_lint("biome-install", FAKE_NPM="ok")
+        out = self.run_lint("biome-state", repo=tree, FAKE_GIT_WARN="1")
+        self.assertEqual(out["State"], "ok", out)
+        self.assertSamePath(out["Dir"], self.repo)
+
     def test_a_worktree_without_biome_anywhere_gets_it_in_the_main_checkout(self):
         tree = self.worktree()
         out = self.run_lint("biome-state", repo=tree)
@@ -1486,7 +1494,12 @@ $ErrorActionPreference = 'Stop'
 {HELPERS}
 {LOCALWORK}
 # $Gh = '1': the installer's own git, with GitHub CLI's credentials (a local remote never asks for any).
-$git = if ($Gh -eq '1') { { Invoke-GhGit @args } } else { { & git @args } }
+# $Gh = 'warn': git, then a native stderr warning such as Git for Windows prints on a clean clone, git's exit code kept.
+$git = switch ($Gh) {
+  '1' { { Invoke-GhGit @args } }
+  'warn' { {WARN_GIT} }
+  default { { & git @args } }
+}
 $r = switch ($Mode) {
   'state' { Get-WikiState $Dir $git }
   'update' { Update-Wiki $Dir $Url $git }
@@ -1495,6 +1508,12 @@ $r = switch ($Mode) {
 }
 [Console]::Out.Write(($r | ConvertTo-Json -Compress))
 """
+
+
+# git, then a warning on stderr from a native process (as git's own LF/CRLF notice reaches PowerShell), keeping git's exit
+# code. Every call warns, so each parse (status lines, branch, HEAD, counts, the common dir) meets one.
+WARN_GIT = ("{ & git @args; $code = $LASTEXITCODE; & $env:ComSpec /d /c \"echo warning: in the working copy of 'index.md', "
+            "LF will be replaced by CRLF the next time Git touches it 1>&2\"; $global:LASTEXITCODE = $code }")
 
 
 def wiki_local_work():
@@ -1512,7 +1531,8 @@ class WikiBase:
         cls.tmp = tempfile.mkdtemp()
         cls.script = os.path.join(cls.tmp, "wiki.ps1")
         with open(cls.script, "w", encoding="utf-8") as f:
-            f.write(WIKI_DRIVER.replace("{HELPERS}", ps_functions(*WIKI_FUNCTIONS)).replace("{LOCALWORK}", wiki_local_work()))
+            f.write(WIKI_DRIVER.replace("{HELPERS}", ps_functions(*WIKI_FUNCTIONS)).replace("{LOCALWORK}", wiki_local_work())
+                    .replace("{WARN_GIT}", WARN_GIT))
         # The machine's git config stays out (this PC's system config sets init.defaultBranch master and autocrlf).
         gitconfig = os.path.join(cls.tmp, "gitconfig")
         with open(gitconfig, "w", encoding="utf-8") as f:
@@ -1550,8 +1570,8 @@ class WikiBase:
     def head(self, path=None):
         return self.git("rev-parse", "HEAD", cwd=path or self.wiki)
 
-    def run_wiki(self, mode, path=None, gh=False):
-        r = subprocess.run(self.engine[1] + [self.script, mode, path or self.wiki, self.remote, "1" if gh else "0"],
+    def run_wiki(self, mode, path=None, gh=False, warn=False):
+        r = subprocess.run(self.engine[1] + [self.script, mode, path or self.wiki, self.remote, "warn" if warn else "1" if gh else "0"],
                            capture_output=True, text=True, encoding="utf-8", env=self.env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout)
@@ -1691,10 +1711,37 @@ class WikiBase:
         self.assertEqual(self.head(), tip)
         self.assertEqual(self.run_wiki("state", gh=True)["State"], "clean")
 
-    def row_status(self, mode, path=None):
+    def row_status(self, mode, path=None, warn=False):
         """The agent-wiki row's status as Add-SameRow gives it, and its actual text."""
-        row = self.run_wiki(mode, path)
+        row = self.run_wiki(mode, path, warn=warn)
         return ("kept" if row["Kept"] else "ok" if row["Ok"] else "FAIL"), row["Actual"]
+
+    def test_a_stderr_warning_from_git_is_not_read_as_its_output(self):
+        # Git for Windows prints LF/CRLF notices on stderr for a clean clone. Read as output, one made the clean wiki
+        # `dirty: 1 uncommitted or untracked file(s)`, so it was never fast-forwarded and read kept on every run.
+        out = self.run_wiki("update", warn=True)
+        self.assertEqual((out["State"], out["Action"]), ("missing", "cloned"), out)
+        self.assertEqual(self.run_wiki("state", warn=True)["State"], "clean")
+        tip = self.push_page("decisions.md")
+        out = self.run_wiki("state", warn=True)
+        self.assertEqual(out["State"], "behind", out)
+        self.assertNotIn("warning", out["Detail"])
+        out = self.run_wiki("update", warn=True)
+        self.assertEqual((out["State"], out["Action"]), ("behind", "fast-forwarded"), out)
+        self.assertEqual(self.head(), tip)
+        status, actual = self.row_status("check-row", warn=True)
+        self.assertEqual(status, "ok", actual)
+        self.assertTrue(actual.startswith("clean: on main at "), actual)
+        self.local_commit("lesson.md")
+        out = self.run_wiki("state", warn=True)
+        self.assertEqual((out["State"], out["Detail"]), ("ahead", "1 unpushed commit(s) on main"), out)
+
+    def test_a_failing_git_still_reports_what_it_said_on_stderr(self):
+        self.cloned()
+        os.rename(self.remote, self.remote + ".gone")
+        out = self.run_wiki("state")
+        self.assertEqual(out["State"], "unreachable", out)
+        self.assertRegex(out["Detail"], r"failed: .*\S")   # git's own reason, which it writes to stderr
 
     def test_a_wiki_that_is_only_behind_is_kept_under_check_and_fast_forwarded_by_a_full_run(self):
         # The other PC's push must not turn this PC's -Check red: the next full run fast-forwards the clone.

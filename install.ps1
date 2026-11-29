@@ -1271,12 +1271,15 @@ function Get-WorkflowsRow([object[]]$states) {
 
 # ---- git ----
 # Runs $git (a scriptblock that gets the arguments, so the tests pass their own) with $gitArgs. Returns Code (the exit
-# code), Lines (stdout and stderr) and Text (the lines joined); never throws.
+# code), Lines and Text (stdout's lines, and joined: the only output any caller parses), and Message (stdout and stderr
+# joined in order, for a failure's reason); never throws. Git for Windows writes warnings to stderr on a clean clone
+# (an LF/CRLF notice), so stderr is never read as output: one such line once made a clean wiki read as dirty.
 function Invoke-Git([scriptblock]$git, [string[]]$gitArgs) {
   $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
   $global:LASTEXITCODE = 0
-  $lines = @(& $git @gitArgs 2>&1 | ForEach-Object { "$_" })
-  [pscustomobject]@{ Code = $LASTEXITCODE; Lines = $lines; Text = ($lines -join ' ').Trim() }
+  $all = @(& $git @gitArgs 2>&1)   # a native command's stderr lines arrive as ErrorRecords, stdout's as strings
+  $lines = @($all | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
+  [pscustomobject]@{ Code = $LASTEXITCODE; Lines = $lines; Text = ($lines -join ' ').Trim(); Message = (@($all | ForEach-Object { "$_" }) -join ' ').Trim() }
 }
 
 # The checkout that owns $repoDir's .git folder: for a worktree (its .git is a file) the main checkout, found through
@@ -1415,7 +1418,7 @@ function Get-WikiState([string]$dir, [scriptblock]$git = { & git @args }) {
   if (-not (Test-Path -LiteralPath $dir)) { $s.State = 'missing'; $s.Detail = "no folder at $dir"; return $s }
   if (-not (Test-Path -LiteralPath (Join-Path $dir '.git'))) { $s.State = 'not a clone'; $s.Detail = "$dir is not a git clone"; return $s }
   $status = & $at @('--no-optional-locks', 'status', '--porcelain')
-  if ($status.Code -ne 0) { $s.State = 'not a clone'; $s.Detail = "git status failed: $($status.Text)"; return $s }
+  if ($status.Code -ne 0) { $s.State = 'not a clone'; $s.Detail = "git status failed: $($status.Message)"; return $s }
   $changes = @($status.Lines | Where-Object { $_.Trim() }).Count
   if ($changes -gt 0) { $s.State = 'dirty'; $s.Detail = "$changes uncommitted or untracked file(s)"; return $s }
   $b = & $at @('symbolic-ref', '-q', '--short', 'HEAD')
@@ -1429,7 +1432,7 @@ function Get-WikiState([string]$dir, [scriptblock]$git = { & git @args }) {
   $short = $merge -replace '^refs/heads/', ''
   $s.Ref = "refs/remotes/$($s.Remote)/$short"
   $ls = & $at @('ls-remote', $s.Remote, $merge)
-  if ($ls.Code -ne 0) { $s.State = 'unreachable'; $s.Detail = "git ls-remote $($s.Remote) failed: $($ls.Text)"; return $s }
+  if ($ls.Code -ne 0) { $s.State = 'unreachable'; $s.Detail = "git ls-remote $($s.Remote) failed: $($ls.Message)"; return $s }
   $tip = ''
   foreach ($l in $ls.Lines) { if ($l -match '^([0-9a-f]{40,64})\s+(\S+)$' -and $Matches[2] -eq $merge) { $tip = $Matches[1] } }
   $h = & $at @('rev-parse', '-q', '--verify', 'HEAD')
@@ -1465,12 +1468,12 @@ function Update-Wiki([string]$dir, [string]$url, [scriptblock]$git = { & git @ar
   $r = [pscustomobject]@{ State = $s.State; Detail = $s.Detail; Action = 'none'; Error = '' }
   if ($s.State -eq 'missing') {
     $c = Invoke-Git $git @('clone', '--quiet', $url, $dir)
-    if ($c.Code -eq 0) { $r.Action = 'cloned' } else { $r.Action = 'failed'; $r.Error = "git clone $url failed: $($c.Text)" }
+    if ($c.Code -eq 0) { $r.Action = 'cloned' } else { $r.Action = 'failed'; $r.Error = "git clone $url failed: $($c.Message)" }
   } elseif ($s.State -eq 'behind') {
     # --ff-only: a merge that is not a fast-forward is refused, so nothing local is ever rewritten.
     foreach ($step in @(@('fetch', '--quiet', $s.Remote), @('merge', '--ff-only', '--quiet', $s.Ref))) {
       $g = Invoke-Git $git (@('-C', $dir) + $step)
-      if ($g.Code -ne 0) { $r.Action = 'failed'; $r.Error = "git $($step[0]) in $dir failed: $($g.Text)"; return $r }
+      if ($g.Code -ne 0) { $r.Action = 'failed'; $r.Error = "git $($step[0]) in $dir failed: $($g.Message)"; return $r }
     }
     $r.Action = 'fast-forwarded'
   }
