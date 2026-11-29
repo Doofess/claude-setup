@@ -21,7 +21,7 @@ import clean_slate
 PS_FUNCTIONS = (
     "Read-Utf8", "Write-Utf8NoBom", "Test-IsObject", "Test-IsArray", "Merge-Json", "Format-DirKey", "Merge-PluginDirs",
     "Merge-ClaudeSettings", "Get-StateValue", "Set-StateValue", "Remove-StateValue", "Test-CleanSlateStep",
-    "Set-CleanSlateStep", "Remove-AllUserPlugins", "Remove-Marketplaces",
+    "Set-CleanSlateStep", "Remove-AllUserPlugins", "Get-MarketplaceNames", "Remove-Marketplaces",
     "Remove-ClaudeAgentsAndRules", "Remove-NamedFolders", "Remove-PathEntry", "Remove-UserPathEntry", "Remove-KotlinLsp",
     "Clear-ClaudeJson", "Invoke-CleanSlate", "Get-GlobalRulesState", "Install-GlobalRules",
 )

@@ -950,7 +950,7 @@ function Test-StatusBar([string]$command, [string]$sample) {
     [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
     [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
     $OutputEncoding = [Text.UTF8Encoding]::new($false)
-    $out =$sample | & (Get-GitBash) -c $command 2>&1
+    $out = $sample | & (Get-GitBash) -c $command 2>&1
     $ok = ($LASTEXITCODE -eq 0)
   } finally {
     foreach ($n in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($n, $savedEnv[$n]) }
@@ -1019,10 +1019,10 @@ function Remove-AllUserPlugins([scriptblock]$claude = { & claude @args }, $faile
   return $r
 }
 
-# Removes every known plugin marketplace but $keep. The names come from `claude plugin marketplace list --json`; when that
-# prints nothing readable, from the keys of $knownPath (~/.claude/plugins/known_marketplaces.json). Returns the names it
-# removed; a failed removal is added to $failed.
-function Remove-Marketplaces([scriptblock]$claude = { & claude @args }, [string]$knownPath = '', [string]$keep = 'claude-plugins-official', $failed = $null) {
+# The names of the known plugin marketplaces, from `claude plugin marketplace list --json`; when that prints nothing
+# readable, from the keys of $knownPath (~/.claude/plugins/known_marketplaces.json). $null when neither says; an empty
+# list when the CLI lists none.
+function Get-MarketplaceNames([scriptblock]$claude = { & claude @args }, [string]$knownPath = '') {
   $names = $null
   try {
     $global:LASTEXITCODE = 0
@@ -1035,6 +1035,14 @@ function Remove-Marketplaces([scriptblock]$claude = { & claude @args }, [string]
   if ($null -eq $names -and $knownPath -and (Test-Path -LiteralPath $knownPath)) {
     try { $names = @((Read-Utf8 $knownPath | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $_.Name }) } catch { $names = $null }
   }
+  if ($null -eq $names) { return $null }
+  return ,$names   # the comma keeps an empty list from reaching the caller as $null
+}
+
+# Removes every known plugin marketplace but $keep, the names from Get-MarketplaceNames. Returns the names it removed; a
+# failed removal is added to $failed.
+function Remove-Marketplaces([scriptblock]$claude = { & claude @args }, [string]$knownPath = '', [string]$keep = 'claude-plugins-official', $failed = $null) {
+  $names = Get-MarketplaceNames $claude $knownPath
   $removed = @()
   if ($null -eq $names) {
     # Neither the CLI nor the file said which marketplaces exist: not knowing is a failure, so the reset runs again.
@@ -1454,24 +1462,32 @@ function Get-ProjectPluginState([string]$repoDir, [string]$id, [scriptblock]$cla
   } catch { $s.Detail = 'claude plugin list --json printed no readable JSON'; return $s }
   $s.State = 'missing'
   if ($listed.Count -eq 0) { return $s }
-  $p = $listed[0]
-  $errors = @()
-  if ($p.PSObject.Properties['errors']) { $errors = @($p.errors | Where-Object { $_ }) }
-  if ($errors.Count) { $s.Detail = [string]$errors[0] }
-  elseif ($p.scope -ne 'project') { $s.Detail = "installed at $($p.scope) scope" }
-  else { $s.State = 'installed' }
+  # One entry per installation (2.1.332): any clean project entry is this clone's install. Otherwise the Detail is the most
+  # telling entry's: a project entry's error, then any error, then another scope.
+  $rank = 0
+  foreach ($p in $listed) {
+    $errors = @()
+    if ($p.PSObject.Properties['errors']) { $errors = @($p.errors | Where-Object { $_ }) }
+    if ($p.scope -eq 'project' -and $errors.Count -eq 0) { $s.State = 'installed'; $s.Detail = ''; return $s }
+    if ($errors.Count -and $p.scope -eq 'project') { $r = 3; $note = [string]$errors[0] }
+    elseif ($errors.Count) { $r = 2; $note = [string]$errors[0] }
+    else { $r = 1; $note = "installed at $($p.scope) scope" }
+    if ($r -gt $rank) { $rank = $r; $s.Detail = $note }
+  }
   return $s
 }
 
 # Installs plugin $id at project scope from $repoDir when Get-ProjectPluginState does not read 'installed', so a second
 # run installs nothing. A fresh config knows no marketplace and the install then fails ("not found in marketplace";
-# 2.1.332), so marketplace $marketplace is first added from $source when `claude plugin marketplace list --json` lacks it.
-# The install rewrites the clone's tracked .claude/settings.json (key order, line endings) though that file already
+# 2.1.332), so marketplace $marketplace is first added from $source when Get-MarketplaceNames (the CLI's list, else
+# $knownPath) lacks it.
+# The install rewrites the clone's tracked .claude/settings.json (key order and line endings) though that file already
 # enables $id, so its bytes are put back. Returns State (as found), Action ('none', 'installed' or 'failed'), Marketplace
-# ('none' or 'added') and Error.
-function Install-ProjectPlugin([string]$repoDir, [string]$id, [string]$marketplace, [string]$source, [scriptblock]$claude = { & claude @args }) {
+# ('none', 'added' or 'failed'), Error, and ByHand: after a failure, the commands that finish it by hand (the marketplace
+# add only when it failed here, and the restore of .claude/settings.json the by-hand install rewrites), else empty.
+function Install-ProjectPlugin([string]$repoDir, [string]$id, [string]$marketplace, [string]$source, [scriptblock]$claude = { & claude @args }, [string]$knownPath = '') {
   $s = Get-ProjectPluginState $repoDir $id $claude
-  $r = [pscustomobject]@{ State = $s.State; Action = 'none'; Marketplace = 'none'; Error = '' }
+  $r = [pscustomobject]@{ State = $s.State; Action = 'none'; Marketplace = 'none'; Error = ''; ByHand = @() }
   if ($s.State -eq 'installed') { return $r }
   $ErrorActionPreference = 'Continue'
   $projectSettings = Join-Path $repoDir '.claude\settings.json'
@@ -1481,18 +1497,13 @@ function Install-ProjectPlugin([string]$repoDir, [string]$id, [string]$marketpla
   $code = 0
   Push-Location -LiteralPath $repoDir
   try {
-    $names = @()
-    $global:LASTEXITCODE = 0
-    $text = (& $claude plugin marketplace list --json 2>$null | Out-String).Trim()
-    if ($LASTEXITCODE -eq 0 -and $text) {
-      try { $names = @($text | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_ -and $_.name } | ForEach-Object { [string]$_.name }) } catch { $names = @() }
-    }
-    if ($names -notcontains $marketplace) {
+    $names = Get-MarketplaceNames $claude $knownPath
+    if (@($names) -notcontains $marketplace) {
       $global:LASTEXITCODE = 0
       $out = @(& $claude plugin marketplace add $source --scope user 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
       $code = $LASTEXITCODE
       if ($code -eq 0) { $r.Marketplace = 'added' }
-      else { $r.Error = "claude plugin marketplace add $source --scope user failed: $(@($out)[-1])" }
+      else { $r.Marketplace = 'failed'; $r.Error = "claude plugin marketplace add $source --scope user failed: $(@($out)[-1])" }
     }
     if ($code -eq 0) {
       $global:LASTEXITCODE = 0
@@ -1509,10 +1520,15 @@ function Install-ProjectPlugin([string]$repoDir, [string]$id, [string]$marketpla
       if ($null -eq $now -or [Convert]::ToBase64String($now) -ne [Convert]::ToBase64String($saved)) { [IO.File]::WriteAllBytes($projectSettings, $saved) }
     }
   }
-  if ($code -ne 0) { $r.Action = 'failed'; return $r }
-  $after = Get-ProjectPluginState $repoDir $id $claude
-  if ($after.State -eq 'installed') { $r.Action = 'installed' }
-  else { $r.Action = 'failed'; $r.Error = "claude plugin install $id --scope project left it $($after.State): $($after.Detail)" }
+  if ($code -eq 0) {
+    $after = Get-ProjectPluginState $repoDir $id $claude
+    if ($after.State -eq 'installed') { $r.Action = 'installed'; return $r }
+    $r.Error = "claude plugin install $id --scope project left it $($after.State): $($after.Detail)"
+  }
+  $r.Action = 'failed'
+  $hand = @("cd `"$repoDir`"")
+  if ($r.Marketplace -eq 'failed') { $hand += "claude plugin marketplace add $source --scope user" }
+  $r.ByHand = $hand + @("claude plugin install $id --scope project", 'git checkout -- .claude/settings.json')
   return $r
 }
 
@@ -1971,13 +1987,20 @@ if (-not $Check) {
   # it is not installed here.
   Write-Step "Matt Pocock's plugin ($mattPlugin)"
   try {
-    $mattNow = Install-ProjectPlugin $repo $mattPlugin $mattMarketplace $mattMarketplaceSource
+    $mattNow = Install-ProjectPlugin $repo $mattPlugin $mattMarketplace $mattMarketplaceSource -knownPath (Join-Path $claudeDir 'plugins\known_marketplaces.json')
   } catch {
-    $mattNow = [pscustomobject]@{ State = 'unreadable'; Action = 'failed'; Marketplace = 'none'; Error = $_.Exception.Message }
+    $mattNow = [pscustomobject]@{ State = 'unreadable'; Action = 'failed'; Marketplace = 'none'; Error = $_.Exception.Message
+      ByHand = @("cd `"$repo`"", "claude plugin install $mattPlugin --scope project", 'git checkout -- .claude/settings.json') }
   }
   if ($mattNow.Marketplace -eq 'added') { Write-Host "    added the $mattMarketplace marketplace ($mattMarketplaceSource)" }
   if ($mattNow.Action -eq 'installed') { Write-Host "    installed $mattPlugin at project scope for $repo" }
-  elseif ($mattNow.Action -eq 'failed') { Write-Color "    $($mattNow.Error); install it by hand: cd `"$repo`"; claude plugin install $mattPlugin --scope project" 203 }
+  elseif ($mattNow.Action -eq 'failed') {
+    Write-Color "    $($mattNow.Error)" 203
+    if (@($mattNow.ByHand | Where-Object { $_ }).Count) {
+      Write-Color "    install it by hand: $(@($mattNow.ByHand) -join '; ')" 203
+      Write-Color '    (the install rewrites .claude/settings.json and the checkout puts it back, dropping any local edits to that file)' 203
+    }
+  }
   else { Write-Color "    already installed for $repo" 244 }
 }
 
