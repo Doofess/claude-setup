@@ -104,7 +104,10 @@ def check_mod(path, root):
     # Errors only (what makes the exit code), one line each, so the line cap keeps them.
     p = run([node, biome, "lint", "--diagnostic-level=error", "--reporter=concise", path], cwd=root)
     if p and p.returncode != 0 and (p.stdout.strip() or p.stderr.strip()):
-        return 2, findings(p.stdout + p.stderr)
+        text = p.stdout + p.stderr
+        # Keep the findings and drop Biome's own summary lines; if no line names a rule, keep it all.
+        named = "\n".join(ln for ln in text.splitlines() if "lint/" in ln)
+        return 2, findings(named or text)
     return 0, ""
 
 

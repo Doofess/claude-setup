@@ -39,6 +39,7 @@ You build what agents read and run: `skills/` (installed on every PC) with their
 ## Pitfalls
 - Write with the writing-for-agents skill: a description is a pointer that states the trigger; say what to do, not what to avoid; one meaning in one place; cut what the agent would do anyway.
 - `skills/` reaches `~/.claude/skills` only when `install.ps1` runs from main after the merge. Until then the installed copy is the old one, so test the worktree's file by its path.
+- The CLAUDE.md and the skills in your context are the lead checkout's copies (2.1.332). The files you change are your worktree's: read them there before you edit.
 - The merge gate reads the text of every shell command. Put the PR-merge command's text in a file with Write, never in a heredoc, `echo` or commit `-m`; grep for it with a bracket in the pattern.
 - Scripts run as `python -I -S`: standard library only.
 - An agent lever is a claim about the engine. Before you use one, read its probe record (the brief points at the wiki page); if there is none, or it is older than the installed version, ask the lead for an engine-scout probe. A frontmatter typo fails silently (a missing skill only warns in the debug log), which is why the roster test checks every name.

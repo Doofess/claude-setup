@@ -124,6 +124,8 @@ class CheckEditTest(unittest.TestCase):
         self.assertIn("noDebugger", err)
         self.assertIn("noDoubleEquals", err)
         self.assertNotIn("deprecated", err)
+        # Only the findings: Biome's own summary lines would spend the builder's context on nothing.
+        self.assertEqual([ln for ln in err.splitlines() if "lint/" not in ln], [])
 
     @unittest.skipUnless(HAS_BIOME, "needs node and Biome")
     def test_ts_outside_mods_passes(self):
