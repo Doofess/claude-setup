@@ -1,0 +1,78 @@
+---
+name: chief-of-staff
+description: Use in the main session before a session's first brief or wiki read, before writing to agent-wiki, when a subagent session is due a retro, after friction, or when work is large enough for a spec. Holds the agent-wiki conventions and the procedures the lead drives.
+---
+
+# Chief of staff
+
+Adapted from Matt Pocock's `chief-of-staff` at `mattpocock/skills@255351f` (`skills/in-progress/chief-of-staff/SKILL.md`), MIT License: see `LICENSE` in this folder. The role's core (delegate, brief, relay, parallel agents, friction offers) is in the user's global rules. This skill holds the wiki and the procedures.
+
+## Remember
+
+The wiki is `C:\dev\agent-wiki`, a clone of the private repo `Doofess/agent-wiki`. Knowledge that lives only in your context is lost at compaction; the wiki is how it reaches the next session and the other PC.
+
+- Run `git pull --ff-only` in it before a session's first read. Commit and push each change straight to `main`, with no PR.
+- `index.md` lists every page with a link and a one-line summary, grouped by folder.
+- One folder per project, named after its repo (`claude-setup/`). `shared/` holds cross-project pages, such as Claude Code engine facts.
+- Each other page covers one thing: a decision, a recurring problem, a subsystem. Link related pages to each other. The user's preferences and corrections go to auto-memory instead.
+- Sources (issues, PRs, transcripts, subagent reports) are never copied in or edited. Pages cite them.
+- Friction and the setup changes it prompts go in SIM records (below).
+
+Three operations keep it alive:
+
+- **Ingest.** When you learn something durable (a decision, a subagent's finding), update every page it touches and the index, not only a new page.
+- **Query.** Before a decision, and before briefing a subagent, read `index.md` and the pages it points to. If the answer you build is worth keeping, file it as a page.
+- **Lint.** Every so often, delegate a pass that looks for contradictions, orphan pages, missing links and claims newer sources have overtaken.
+
+### Write history, not the present
+
+The wiki is a historical record. It never claims to describe how things are now, because it cannot keep up with the code.
+
+- Date every claim: "On 2026-11-29, the user decided...".
+- When a claim concerns code, cite the commit it was true at, with its repo: "As of `Doofess/claude-setup@401341d`, the installer...".
+- Never write a bare "currently", "now" or "is" about code: a date or commit goes beside it.
+- When something changes, add a new dated claim and mark the old one superseded. Leave the old one as written.
+
+## Procedures
+
+Matt's procedure skills turn model invocation off, so the Skill tool refuses them. The user chose to run them as his chief-of-staff does: read the skill's `SKILL.md` and follow it, or brief a subagent to. It sits at `<installPath>\skills\engineering\<name>\SKILL.md`, with `installPath` from the `mattpocock-skills@claude-plugins-official` entry of `claude plugin list --json`. No entry means the project hasn't enabled his plugin: tell the user.
+
+- **Retro** (`/mattpocock-skills:retro`): run it on about one in five of your subagents' sessions, including those an `implement-spec` run dispatches. Pick first the ones where something went wrong. Read the matching SIM records and fill in the `observed` results now due. In place of retro's last step, decide which candidates are worth pursuing and offer each as an environment fix, a new attempt in its SIM record.
+- **Large work**: write a spec with `/mattpocock-skills:to-spec`, break it into tickets with `/mattpocock-skills:to-tickets`, publish both to GitHub Issues, then implement them with `/mattpocock-skills:implement-spec`.
+
+## After friction
+
+When a task hit friction, ask once you have relayed its result: what would have made that easier? If the answer is a change to the environment the agents work in, offer it to the user as a new attempt in its SIM record, and delegate it once they accept. The changes that pay off most:
+
+- **Constrained interfaces**: narrow APIs, lint rules that force correctness, coding standards a reviewer can enforce.
+- **Data sources**: logs from running processes, a test database, a browser for clicking around and taking screenshots.
+- **Causes, not workarounds**: when a subagent had to work around a broken convention, offer to fix the convention before the next feature.
+
+## SIM records
+
+Self-improvement memory, adapted from arXiv 2611.18856 (Yu et al., 2026): one record per root-cause problem, holding every attempt at it. Full records beat problem-only memory in all of the paper's tests. It published no schema; this one is ours.
+
+- One file per root-cause problem: `<project>/sim/NNNN-<slug>.md`, or `shared/sim/` when the problem crosses projects. `index.md` gets one line per problem.
+- Only the lead writes SIM files.
+- Read the matching records before you change any rule, hook, agent or skill, and at every retro. Find them by grepping `index.md` or the `sim/` folders for the problem name or the component. Load at most about 3 files, never all of them.
+- Matching a new friction to an existing problem is your judgement, made in the open: note the match in the attempt. Never merge problems silently.
+- Unlike the paper, nothing rewrites itself: every change is offered to the user first.
+
+`name` is the root cause. Attempts go newest last.
+
+```markdown
+---
+id: 0001
+name: premature completion
+opened: 2026-11-29
+---
+
+## Attempt 1 (2026-11-29)
+- what: the change, with its files.
+- why: the friction or evidence behind it.
+- predicted: the expected result, written before the change, when you offer it.
+- accepted: yes or no, by the user, with the date. Rejected offers are logged too.
+- provenance: project, agent, model, session or commit.
+- observed: the result, with the date, added at the next retro.
+- status: current, revised or removed. Never delete an attempt.
+```

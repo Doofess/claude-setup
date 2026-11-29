@@ -1,0 +1,245 @@
+"""The user-level rules (global/CLAUDE.md, installed to ~/.claude/CLAUDE.md) and the adapted chief-of-staff skill.
+The tests pin contracts: a section per decision, the names a rule must call by, the source the copy records, the budget.
+Prose may change freely around the anchors."""
+import os
+import re
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RULES = os.path.join(ROOT, "global", "CLAUDE.md")
+SKILL_DIR = os.path.join(ROOT, "skills", "chief-of-staff")
+SKILL = os.path.join(SKILL_DIR, "SKILL.md")
+
+# Every session in every project loads the rules file on every turn (about a thousand tokens at this size), and the
+# lead loads the skill once a session. Growing past a budget means moving text out (rules into the skill, the skill
+# into a file beside it that loads on demand), not raising the number.
+RULES_BUDGET = 4096   # bytes, UTF-8 with LF line ends
+SKILL_BUDGET = 7168
+
+SOURCE_COMMIT = "255351f"   # mattpocock/skills, skills/in-progress/chief-of-staff/SKILL.md
+# The skills in mattpocock-skills@claude-plugins-official 1.3.1 (its plugin.json), the only names a /mattpocock-skills: call may use.
+MATT_SKILLS = {
+    "ask-matt", "diagnosing-bugs", "grill-with-docs", "triage", "improve-codebase-architecture",
+    "setup-matt-pocock-skills", "tdd", "to-spec", "to-tickets", "wayfinder", "implement", "implement-spec",
+    "prototype", "research", "domain-modeling", "codebase-design", "code-review", "pr", "retro", "wizard",
+    "grill-me", "grilling", "handoff", "teach", "to-questionnaire", "wait-what", "writing-for-agents",
+}
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def sections(text):
+    """Maps each `## ` heading to the text under it, up to the next `## ` heading. Headings inside a fenced block
+    (the SIM record template) belong to the section that holds the block."""
+    out, name, fenced = {}, None, False
+    for line in text.splitlines():
+        if line.startswith("```"):
+            fenced = not fenced
+        if line.startswith("## ") and not fenced:
+            name = line[3:].strip()
+            out[name] = ""
+        elif name is not None:
+            out[name] += line + "\n"
+    return out
+
+
+def fenced_blocks(text):
+    return re.findall(r"^```[a-z]*\n(.*?)^```", text, re.M | re.S)
+
+
+def lines_with(text, *words):
+    return [l for l in text.splitlines() if all(w.lower() in l.lower() for w in words)]
+
+
+# Each spec decision (#75) and the tokens its section must carry. A token is a name or a quote, not prose.
+RULE_ANCHORS = {
+    "Scope": ["main session", "subagent", "brief", "re-delegate"],
+    "The lead": [
+        "chief-of-staff", "subagents", "context pointers", "outcome first", "trivial", "recurring job",
+        "three to four", "background", "standing instruction", "When in doubt, don't spawn",
+        "friction", "offer",
+    ],
+    "Grilling": [
+        "AskUserQuestion", "`grilling`", "`grill-me`", "`grill-with-docs`", "`triage`", "`wayfinder`",
+        "`improve-codebase-architecture`", "frontier", "four", "back to back", "no cap", "stands alone",
+        "(Recommended)", "Other", "Facts go to agents", "confirms",
+    ],
+    "Plans": [
+        # Matt Pocock's two plan lines, verbatim from aihero.dev/my-agents-md-file-for-building-plans-you-actually-read
+        "- Make the plan extremely concise. Sacrifice grammar for the sake of concision.",
+        "- At the end of each plan, give me a list of unresolved questions to answer, if any.",
+    ],
+    "GitHub": ["`gh`"],
+    "Matt Pocock's skills": ["`code-review`", "/mattpocock-skills:code-review", "pre-merge-review", "/code-review high"],
+    "Memory": ["Auto-memory", "preferences", "corrections", "wiki", "One fact, one place"],
+}
+
+
+SKILL_ANCHORS = {
+    "Remember": [
+        "Doofess/agent-wiki", "C:\\dev\\agent-wiki", "index.md", "named after its repo", "shared/", "push", "no PR",
+        "one thing", "cite", "auto-memory", "Ingest", "Query", "Lint",
+        "Write history, not the present", "Date every claim", "commit", "superseded",
+    ],
+    "Procedures": [
+        "/mattpocock-skills:retro", "one in five", "went wrong", "/mattpocock-skills:to-spec",
+        "/mattpocock-skills:to-tickets", "/mattpocock-skills:implement-spec", "GitHub Issues",
+        # These four turn model invocation off, so the Skill tool refuses them; the copy says how they run instead.
+        "claude plugin list --json", "installPath",
+    ],
+    "After friction": ["offer"],
+}
+
+
+class RulesAnchorTest(unittest.TestCase):
+    def test_every_decision_has_its_section_and_anchors(self):
+        found = sections(read(RULES))
+        for name, tokens in RULE_ANCHORS.items():
+            self.assertIn(name, found, "missing section: " + name)
+            for token in tokens:
+                self.assertIn(token, found[name], "%s lacks %r" % (name, token))
+
+    def test_every_guard_carries_its_reason_in_every_session(self):
+        # Without a reason beside it, a later agent "fixes" a guard it thinks is broken.
+        guards = sections(read(RULES)).get("Guards", "")
+        self.assertTrue(lines_with(guards, "hook", "gate", "reason"), guards)
+
+    def test_the_lead_reads_the_wiki_and_sim_records_before_changing_its_setup(self):
+        lead = sections(read(RULES))["The lead"]
+        self.assertTrue(lines_with(lead, "before", "rule", "hook", "skill", "agent", "wiki", "SIM"), lead)
+
+    def test_the_scope_comes_first_so_a_subagent_reads_it_before_the_lead_rules(self):
+        names = list(sections(read(RULES)))
+        self.assertEqual(names[0], "Scope")
+        self.assertIn("The lead", names)
+
+
+def frontmatter(text):
+    """The `key: value` lines between the opening and closing `---`. Skill frontmatter here is flat, one line per key."""
+    lines = text.splitlines()
+    if not lines or lines[0] != "---" or "---" not in lines[1:]:
+        return None
+    out = {}
+    for line in lines[1:lines.index("---", 1)]:
+        key, sep, value = line.partition(":")
+        if sep:
+            out[key.strip()] = value.strip()
+    return out
+
+
+def skill_texts():
+    for dirpath, _, files in os.walk(SKILL_DIR):
+        for name in files:
+            yield os.path.join(dirpath, name), read(os.path.join(dirpath, name))
+
+
+class BudgetTest(unittest.TestCase):
+    def test_the_rules_file_stays_under_its_budget(self):
+        self.assertLessEqual(len(read(RULES).encode("utf-8")), RULES_BUDGET)
+
+    def test_the_skill_stays_under_its_budget(self):
+        self.assertLessEqual(len(read(SKILL).encode("utf-8")), SKILL_BUDGET)
+
+
+class SkillCopyTest(unittest.TestCase):
+    def test_the_frontmatter_names_the_folder_and_the_model_may_invoke_it(self):
+        meta = frontmatter(read(SKILL))
+        self.assertIsNotNone(meta, "SKILL.md must open with a --- frontmatter block")
+        self.assertEqual(meta.get("name"), "chief-of-staff")
+        self.assertTrue(meta.get("description"))
+        self.assertLessEqual(len(meta["description"]), 1024)
+        # The lead loads it with the Skill tool, which refuses a skill that turns model invocation off.
+        self.assertNotIn("disable-model-invocation", meta)
+        self.assertNotEqual(meta.get("user-invocable"), "false")
+
+    def test_the_copy_records_its_source_and_licence(self):
+        text = read(SKILL)
+        self.assertIn("mattpocock/skills@" + SOURCE_COMMIT, text)
+        self.assertIn("MIT", text)
+        licence = read(os.path.join(SKILL_DIR, "LICENSE"))
+        self.assertIn("MIT License", licence)
+        self.assertIn("Copyright (c) 2026 Matt Pocock", licence)
+
+    def test_no_file_reaches_a_sibling_skill_by_a_relative_path(self):
+        # Matt's copy read ../retro/SKILL.md and the like: those siblings don't exist beside ~/.claude/skills/chief-of-staff.
+        for path, text in skill_texts():
+            self.assertNotIn("../", text, path)
+            self.assertNotIn("..\\", text, path)
+
+    def test_the_skill_carries_the_wiki_and_the_procedures(self):
+        found = sections(read(SKILL))
+        for name, tokens in SKILL_ANCHORS.items():
+            self.assertIn(name, found, "missing section: " + name)
+            for token in tokens:
+                self.assertIn(token, found[name], "%s lacks %r" % (name, token))
+
+    def test_every_matt_skill_named_exists_in_his_plugin(self):
+        named = set()
+        for text in [read(RULES)] + [t for _, t in skill_texts()]:
+            named |= set(re.findall(r"/mattpocock-skills:([a-z0-9-]+)", text))
+        self.assertTrue(named)
+        self.assertLessEqual(named, MATT_SKILLS)
+
+
+# Self-improvement memory, adapted from arXiv 2611.18856: one file per root-cause problem, one block per attempt.
+SIM_FRONTMATTER = ("id", "name", "opened")
+SIM_ATTEMPT_FIELDS = ("what", "why", "predicted", "accepted", "provenance", "observed", "status")
+
+
+def sim_section():
+    return sections(read(SKILL)).get("SIM records", "")
+
+
+class SimRecordTest(unittest.TestCase):
+    def test_the_record_is_one_section_the_rest_of_the_skill_points_to(self):
+        # The format lives in one place so it can be swapped whole; the other sections name it, never restate it.
+        found = sections(read(SKILL))
+        self.assertIn("SIM records", found)
+        rest = "".join(v for k, v in found.items() if k != "SIM records")
+        self.assertIn("SIM record", rest)
+        for field in SIM_ATTEMPT_FIELDS:
+            self.assertNotIn("- %s:" % field, rest)
+
+    def test_the_template_carries_every_field(self):
+        blocks = [b for b in fenced_blocks(sim_section()) if "## Attempt" in b]
+        self.assertEqual(len(blocks), 1, "one record template")
+        meta = frontmatter(blocks[0])
+        self.assertIsNotNone(meta)
+        self.assertEqual(tuple(meta), SIM_FRONTMATTER)
+        self.assertRegex(blocks[0], r"(?m)^## Attempt \d+ \(")
+        fields = re.findall(r"(?m)^- ([a-z]+):", blocks[0])
+        self.assertEqual(tuple(fields), SIM_ATTEMPT_FIELDS)
+
+    def test_it_lives_in_the_sim_folders_with_an_index_line(self):
+        sim = sim_section()
+        for token in ("<project>/sim/NNNN-<slug>.md", "shared/sim/", "index.md", "2611.18856"):
+            self.assertIn(token, sim)
+
+    def test_only_the_lead_writes_sim_records(self):
+        self.assertTrue(lines_with(sim_section(), "only the lead writes"))
+        self.assertTrue(lines_with(sections(read(RULES))["Memory"], "only the lead", "SIM"))
+
+    def test_the_prediction_is_written_before_the_change(self):
+        template = [b for b in fenced_blocks(sim_section()) if "## Attempt" in b][0]
+        self.assertIn("before", lines_with(template, "- predicted:")[0].lower())
+
+    def test_matching_records_are_read_before_a_setup_change_and_at_every_retro(self):
+        self.assertTrue(lines_with(sim_section(), "before", "rule", "hook", "agent", "skill", "retro"))
+
+    def test_retrieval_is_capped(self):
+        # Loading every record would cost the context the wiki exists to save.
+        capped = lines_with(sim_section(), "at most", "never all")
+        self.assertTrue(capped)
+        self.assertRegex(capped[0], r"\b(3|three)\b")
+
+    def test_nothing_changes_itself_and_problems_never_merge_silently(self):
+        sim = sim_section()
+        self.assertTrue(lines_with(sim, "offered"))
+        self.assertTrue(lines_with(sim, "match", "attempt"))
+
+
+if __name__ == "__main__":
+    unittest.main()
