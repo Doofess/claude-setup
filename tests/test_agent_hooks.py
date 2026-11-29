@@ -1213,6 +1213,18 @@ class DemoGuardTest(GuardCase):
         ):
             self.refused_in_both(command)
 
+    def test_the_member_name_form_of_a_stop_method_is_refused(self):
+        # #85: Terminate and CloseMainWindow by member name, as ForEach-Object takes them, with no `.` or `(`.
+        for command in (
+            "Get-WmiObject Win32_Process -Filter \"Name='claude.exe'\" | ForEach-Object Terminate",
+            "Get-WmiObject Win32_Process -Filter \"Name='claude.exe'\" | % Terminate",
+            "Get-CimInstance Win32_Process | ForEach-Object -MemberName Terminate",
+            "Get-Process | Where-Object MainWindowTitle -like 'LIVECHK*' | ForEach-Object CloseMainWindow",
+            "Get-Process WindowsTerminal | % CloseMainWindow",
+        ):
+            with self.subTest(command=command):
+                self.assertIn("stop-demo.ps1", self.refused_in_both(command))
+
     def test_a_command_the_guard_cannot_read_is_refused(self):
         for command in ("pwsh -EncodedCommand UwB0AG8AcAAtAFAAcgBvAGMAZQBzAHMA", "powershell -enc UwB0AG8AcAA=", "pwsh -NoProfile -ec UwB0AG8AcAA="):
             self.refused_in_both(command)
@@ -1227,7 +1239,7 @@ class DemoGuardTest(GuardCase):
             "timeout 120 python -m http.server 8123",
             "Get-Process claude | Select-Object Id, StartTime",
             "Get-CimInstance Win32_Process -Filter \"Name='WindowsTerminal.exe'\" | Select-Object ProcessId",
-            "rg -n terminate statusbar.py",
+            "rg -n t[e]rminate statusbar.py",  # a stop word anywhere is refused, so a search breaks it up (#85)
             "ls ~/.claude/skills",
             "Remove-Item -Recurse .playwright-mcp",
         ):
