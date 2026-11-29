@@ -120,8 +120,9 @@ def check(path, root):
         return check_ps(path)
     if ext == ".py":
         return check_py(path, root)
-    if ext in (".ts", ".tsx"):
-        mods = os.path.normcase(os.path.join(os.path.abspath(root), "mods")) + os.sep
+    # Why not .d.ts: a mod's types are the engine's, copied in; their lint findings are not the builder's.
+    if ext in (".ts", ".tsx") and not path.lower().endswith(".d.ts"):
+        mods =os.path.normcase(os.path.join(os.path.abspath(root), "mods")) + os.sep
         if os.path.normcase(os.path.abspath(path)).startswith(mods):
             return check_mod(path, root)
     return 0, ""
