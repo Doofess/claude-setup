@@ -139,8 +139,9 @@ function Merge-PluginDirs([string]$current, [string]$ours) {
 }
 
 # Merges the repo's settings.json (template) into the machine's (current). Keys:
-#   env          per variable (repo wins)
-#   permissions  arrays unioned, scalars repo
+#   env             per variable (repo wins)
+#   skillOverrides  per skill (repo wins), so a machine's own overrides survive
+#   permissions     arrays unioned, scalars repo
 #   everything else replaced wholesale by the repo's value
 # CLAUDE_CODE_PLUGIN_DIRS inside env is a union (see Merge-PluginDirs), so a machine's own mod folders survive.
 # "<repo>" in a template string value stands for this clone's path (forward slashes).
@@ -166,6 +167,10 @@ function Merge-ClaudeSettings($current, $template, [string]$repoDir) {
           $existing.Value | Add-Member -NotePropertyName $v.Name -NotePropertyValue $val -Force
         }
       }
+    } elseif ($prop.Name -eq 'skillOverrides' -and (Test-IsObject $prop.Value)) {
+      $target = if ($hasObj) { $existing.Value } else { [pscustomobject]@{} }   # never the template's own object
+      foreach ($v in $prop.Value.PSObject.Properties) { $target | Add-Member -NotePropertyName $v.Name -NotePropertyValue $v.Value -Force }
+      $current | Add-Member -NotePropertyName 'skillOverrides' -NotePropertyValue $target -Force
     } elseif ($prop.Name -eq 'permissions' -and $hasObj) {
       $merged = Merge-Json $existing.Value $prop.Value
       $current | Add-Member -NotePropertyName 'permissions' -NotePropertyValue $merged -Force

@@ -912,6 +912,61 @@ class MergeParityTest(unittest.TestCase):
             self.assertEqual(doc["env"]["MACHINE_ONLY_KEY"], "Home Office ✔", name)
 
 
+OVERRIDES_DRIVER = """param([string]$InFile)
+$ErrorActionPreference = 'Stop'
+{HELPERS}
+$in = [IO.File]::ReadAllText($InFile, [Text.Encoding]::UTF8) | ConvertFrom-Json
+$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json
+$before = $tpl | ConvertTo-Json -Depth 20 -Compress
+$merged = Merge-ClaudeSettings $in.current $tpl 'C:\\r'
+[Console]::Out.Write(([pscustomobject]@{ Merged = $merged; TemplateChanged = (($tpl | ConvertTo-Json -Depth 20 -Compress) -ne $before) } | ConvertTo-Json -Depth 20 -Compress))
+"""
+
+
+class SkillOverridesMergeBase:
+    """skillOverrides merges per key like env: the repo's keys win, the machine's other overrides survive."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.script = os.path.join(cls.tmp, "overrides.ps1")
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(OVERRIDES_DRIVER.replace("{HELPERS}", merge_helpers()))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def merge(self, current):
+        path = os.path.join(self.tmp, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"current": current, "template": os.path.join(ROOT, "settings.json")}, f)
+        r = run_engine(self.engine, self.script, path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = json.loads(r.stdout)
+        self.assertFalse(out["TemplateChanged"])
+        return out["Merged"]
+
+    def template_overrides(self):
+        return json.loads(read("settings.json"))["skillOverrides"]
+
+    def test_a_machine_only_override_survives_and_the_repo_wins_on_its_own_keys(self):
+        merged = self.merge({"skillOverrides": {"docx": "on", "my-own-skill": "off", "claude-api": "name-only"}})
+        want = dict(self.template_overrides(), **{"my-own-skill": "off", "claude-api": "name-only"})
+        self.assertEqual(merged["skillOverrides"], want)
+        self.assertEqual(merged["skillOverrides"]["docx"], "off")
+
+    def test_a_machine_without_overrides_gets_the_templates(self):
+        self.assertEqual(self.merge({"theme": "x"})["skillOverrides"], self.template_overrides())
+
+    def test_a_second_merge_changes_nothing(self):
+        once = self.merge({"skillOverrides": {"mine": "off"}})
+        self.assertEqual(self.merge(once), once)
+
+
+per_engine(SkillOverridesMergeBase, globals())
+
+
 @unittest.skipUnless(PWSH, "pwsh is not on PATH")
 class UserAdvisorTest(unittest.TestCase):
     """The advisor is per project (skills/advisor-switch); the installer takes it out of the user settings."""
