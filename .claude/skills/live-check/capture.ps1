@@ -34,12 +34,6 @@ if ($Worktree) {
   }
   $dir = (Resolve-Path $Worktree).Path
 } else { $cfg = [ordered]@{}; $dir = (Get-Location).Path }
-[IO.File]::WriteAllText($settings, ($cfg | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
-
-$wtArgs = @('-w', 'new', '--size', "$Columns,$Rows", '--title', $title, '--suppressApplicationTitle', '-d', $dir,
-            'claude.exe', '--permission-mode', $Mode, '--settings', $settings)
-if ($PluginDir) { $wtArgs += '--plugin-dir', (Resolve-Path $PluginDir).Path }   # a probe mod, beside the installed ones
-if ($Prompt) { $wtArgs += $Prompt }
 # One verbatim command line: Start-Process would join an array without quoting, and wt treats ';' as its own separator.
 function ConvertTo-WtArg([string]$a) {
   $bs = [string][char]92; $q = [string][char]34
@@ -49,24 +43,41 @@ function ConvertTo-WtArg([string]$a) {
   $a = [regex]::Replace($a, '(\\+)$', { param($m) $bs * (2 * $m.Groups[1].Length) })
   return $q + $a + $q
 }
-Start-Process wt -ArgumentList (($wtArgs | ForEach-Object { ConvertTo-WtArg $_ }) -join ' ')
-$h = [IntPtr]::Zero
-for ($i = 0; $i -lt $Wait -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Seconds 1; $h = [LiveW]::Find($title) }
-# Let the TUI draw, and outlive the fullscreen boot canary: a launch killed within 10 s of its first frame is a
-# strike, and two strikes turn fullscreen off on this machine until /tui fullscreen or an update (2.1.310).
-Start-Sleep -Seconds ([Math]::Max(15, [Math]::Min($Wait, 60)))
-
+$stopScript = Join-Path $PSScriptRoot 'stop-demo.ps1'
+$saved = $false
+# Why one try from the settings file on: whatever fails after it, the demo is stopped and the file removed.
 try {
-  if ($h -eq [IntPtr]::Zero) { Write-Output 'window not found'; exit 1 }
-  [void][LiveW]::ShowWindow($h, 4)   # SW_SHOWNOACTIVATE
-  $r = New-Object LiveW+RECT; [void][LiveW]::GetWindowRect($h, [ref]$r)
-  $bmp = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
-  $g = [System.Drawing.Graphics]::FromImage($bmp); $dc = $g.GetHdc()
-  [void][LiveW]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose()
-  $bmp.Save($Out); $bmp.Dispose()
-  Write-Output "saved $Out $($r.R - $r.L)x$($r.B - $r.T)"
+  [IO.File]::WriteAllText($settings, ($cfg | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
+  $wtArgs = @('-w', 'new', '--size', "$Columns,$Rows", '--title', $title, '--suppressApplicationTitle', '-d', $dir,
+              'claude.exe', '--permission-mode', $Mode, '--settings', $settings)
+  if ($PluginDir) { $wtArgs += '--plugin-dir', (Resolve-Path $PluginDir).Path }   # a probe mod, beside the installed ones
+  if ($Prompt) { $wtArgs += $Prompt }
+  Start-Process wt -ArgumentList (($wtArgs | ForEach-Object { ConvertTo-WtArg $_ }) -join ' ')
+  $h = [IntPtr]::Zero
+  for ($i = 0; $i -lt $Wait -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Seconds 1; $h = [LiveW]::Find($title) }
+  # Let the TUI draw, and outlive the fullscreen boot canary: a launch killed within 10 s of its first frame is a
+  # strike, and two strikes turn fullscreen off on this machine until /tui fullscreen or an update (2.1.310).
+  Start-Sleep -Seconds ([Math]::Max(15, [Math]::Min($Wait, 60)))
+
+  if ($h -eq [IntPtr]::Zero) { Write-Output 'window not found' }
+  else {
+    [void][LiveW]::ShowWindow($h, 4)   # SW_SHOWNOACTIVATE
+    $r = New-Object LiveW+RECT; [void][LiveW]::GetWindowRect($h, [ref]$r)
+    $bmp = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
+    $g = [System.Drawing.Graphics]::FromImage($bmp); $dc = $g.GetHdc()
+    [void][LiveW]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose()
+    $bmp.Save($Out); $bmp.Dispose()
+    $saved = $true
+    Write-Output "saved $Out $($r.R - $r.L)x$($r.B - $r.T)"
+  }
 } finally {
   # One stop for the demo, the script's: only the claude.exe carrying this token, then WM_CLOSE to its window.
-  if ($Keep) { Write-Output "kept: stop it with pwsh -NoProfile -File .claude/skills/live-check/stop-demo.ps1 -Token livecheck-$token" }
-  else { & (Join-Path $PSScriptRoot 'stop-demo.ps1') -Token "livecheck-$token" }
+  # The absolute path, so the kept demo's stop command works from any folder.
+  if ($Keep) { Write-Output "kept: stop it with pwsh -NoProfile -File '$stopScript' -Token livecheck-$token" }
+  else {
+    # Why caught: the PNG is the result. A stop that goes wrong is reported, and the capture still counts.
+    try { & $stopScript -Token "livecheck-$token" } catch { Write-Output "stop-demo.ps1 failed: $($_.Exception.Message)" }
+  }
 }
+if (-not $saved) { exit 1 }
+exit 0
