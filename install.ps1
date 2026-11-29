@@ -13,8 +13,11 @@
      server (%LOCALAPPDATA%\Programs\kotlin-lsp and its user Path entry), drops claudeInChromeDefaultEnabled and every
      project's disabledMcpServers from ~/.claude.json (clean_slate.py), and writes ~/.claude/settings.json fresh from
      the template. The key is written only when nothing failed
-  3. Copies statusbar.py, themes/ and skills/ into ~/.claude
-  4. Merges settings.json keys into the existing file (machine-local keys survive)
+  3. Copies statusbar.py, themes/ and skills/ into ~/.claude, writes global/CLAUDE.md as ~/.claude/CLAUDE.md when that
+     is missing or differs (after step 2, which deletes the old one once per PC), and clones Doofess/agent-wiki beside
+     the main checkout (C:\dev\agent-wiki) when it is missing or fast-forwards it when it is clean and behind, through
+     git with gh's credentials. A wiki with local changes or unpushed commits is reported and left as it is
+  4. Merges settings.json keys into the existing file (env and skillOverrides per key; machine-local keys survive)
   5. Removes the retired visual setup (custom theme, status line, readable-session mod, keybinding, Windows Terminal
      Readable scheme) from the machine
   6. Installs a Nerd Font through winget when the machine has none, and sets terminal/profile.json's font (face and
@@ -33,7 +36,7 @@
  11. Runs the status bar command from the installed settings.json on sample data and fails when its line is wrong
  12. Checks the session-cards mod is in CLAUDE_CODE_PLUGIN_DIRS and passes `claude plugin validate`
  13. Prints the `Same experience` table (font, colour scheme, Claude Code theme, status line, mod folder, tool
-     versions) and fails when a row is FAIL
+     versions, the global rules file, the agent-wiki clone, the pre-merge gate script) and fails when a row is FAIL
 
 .PARAMETER SkipFont
   Do not install a Nerd Font or touch the Windows Terminal font (the font rows of the check read `kept`).
@@ -45,8 +48,8 @@
   Keep the machine's own Windows Terminal colour scheme and VS Code terminal colours instead of Campbell (its check row reads `kept`).
 
 .PARAMETER Check
-  Run only the checks (status bar, session cards mod, `Same experience`): nothing is backed up, copied, merged or
-  installed, and no file changes. Exits 1 when a check fails.
+  Run only the checks (status bar, session cards mod, `Same experience`): nothing is backed up, copied, merged,
+  cloned, fetched or installed, and no file changes. Exits 1 when a check fails.
 
 .PARAMETER Json
   With -Check, print one JSON document {rows: [{name, expected, actual, status}], failures: [...]} to stdout and
@@ -1289,7 +1292,7 @@ function Get-WikiState([string]$dir, [scriptblock]$git = { & git @args }) {
   foreach ($l in $ls.Lines) { if ($l -match '^([0-9a-f]{40,64})\s+(\S+)$' -and $Matches[2] -eq $merge) { $tip = $Matches[1] } }
   $h = & $at @('rev-parse', '-q', '--verify', 'HEAD')
   $head = if ($h.Code -eq 0) { $h.Text } else { '' }   # none: an unborn branch, as in a clone of an empty wiki
-  $count = { param([string]$range) $c = & $at @('rev-list', '--count', $range); if ($c.Code -eq 0) { [int]$c.Text } else { 0 } }
+  $count = { param([string]$range) $c = & $at @('rev-list', '--count', $range); $n = 0; if ($c.Code -eq 0 -and [int]::TryParse($c.Text, [ref]$n)) { $n } else { 0 } }
   if ($tip -eq $head) {
     $s.State = 'clean'
     $s.Detail = if ($head) { "on $branch at $($head.Substring(0, 7)), as on $($s.Remote)" } else { "empty: no commit here or on $($s.Remote)" }
@@ -1408,7 +1411,11 @@ if (-not $Check) {
     Write-Color '    gh not found on PATH; install GitHub CLI (winget install GitHub.cli), run gh auth login, then this script again' 203
     $failures += 'agent wiki: gh not found on PATH'
   } else {
-    $wiki = Update-Wiki $wikiDir $wikiUrl $wikiGit
+    try {
+      $wiki = Update-Wiki $wikiDir $wikiUrl $wikiGit
+    } catch {
+      $wiki = [pscustomobject]@{ State = 'error'; Detail = ''; Action = 'failed'; Error = $_.Exception.Message }
+    }
     if ($wiki.Action -eq 'cloned') { Write-Host "    cloned $wikiUrl" }
     elseif ($wiki.Action -eq 'fast-forwarded') { Write-Host "    fast-forwarded: $($wiki.Detail)" }
     elseif ($wiki.Action -eq 'failed') { Write-Color "    $($wiki.Error)" 203; $failures += "agent wiki: $($wiki.Error)" }
@@ -1670,8 +1677,8 @@ if (-not $modListed) {
   elseif (-not $quiet) { Write-Host "    $claudeVersionText loads $modDir" }
 }
 
-# What shapes the screen, checked against what the repo asks for (terminal/profile.json, settings.json) and the
-# minimum tool versions. A FAIL fails the install with the row named; -KeepFont / -KeepScheme (and -SkipFont for the
+# What shapes the screen and the session, checked against what the repo asks for (terminal/profile.json, settings.json,
+# global/CLAUDE.md, the wiki's remote) and the minimum tool versions. A FAIL fails the install with the row named; -KeepFont / -KeepScheme (and -SkipFont for the
 # font rows) turn the rows they cover into `kept`.
 Write-Step 'Same experience'
 $sameRows = @()
@@ -1743,9 +1750,9 @@ try {
   else { $vsActual = @($vsRow.Changed) -join '; ' }
 } catch { $vsActual = $_.Exception.Message }
 Add-SameRow 'VS Code terminal' 'set' $vsActual $vsOk $vsStatusKept
-$rulesState = Get-GlobalRulesState $rulesSource $rulesPath
+try { $rulesState = Get-GlobalRulesState $rulesSource $rulesPath } catch { $rulesState = "unreadable: $($_.Exception.Message)" }
 Add-SameRow 'Global rules file' 'same as global/CLAUDE.md' $(if ($rulesState -eq 'no source') { "no $rulesSource" } else { $rulesState }) ($rulesState -eq 'same')
-$wiki = Get-WikiState $wikiDir $wikiGit
+try { $wiki = Get-WikiState $wikiDir $wikiGit } catch { $wiki = [pscustomobject]@{ State = 'error'; Detail = $_.Exception.Message } }
 Add-SameRow 'agent-wiki' "clean clone in $wikiDir" "$($wiki.State): $($wiki.Detail)" ($wiki.State -eq 'clean') ($wikiLocalWork -contains $wiki.State)
 # The pre-merge gate hook a project adds ends in `; exit 0`, so a missing gate.py lets every merge through unnoticed.
 $gate = Join-Path $claudeDir 'skills\pre-merge-review\gate.py'

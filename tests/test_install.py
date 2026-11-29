@@ -1444,6 +1444,18 @@ class SetupCheckStaticTest(unittest.TestCase):
         for word in ("flags", "-KeepFont", "-KeepScheme", "-SkipFont"):
             self.assertIn(word, step5)
 
+    def test_the_global_layer_is_expected_not_absent(self):
+        text = read("skills", "setup-check", "SKILL.md")
+        self.assertNotRegex(text, r"CLAUDE\.md` must not\s+exist")   # the clean slate's rule before the global rules file
+        layer = text[text.index("**Global layer.**"):]
+        layer = layer[:layer.index("\n9. ")]
+        for needle in ("<repo>\\global\\CLAUDE.md", "~/.claude/CLAUDE.md", "agent-wiki", "git -C",
+                       "~/.claude/skills/pre-merge-review/gate.py", "; exit 0"):
+            self.assertIn(needle, layer)
+        # Every row the installer adds for the layer is named, so a FAIL in the matrix leads here.
+        for row in ("Global rules file", "agent-wiki", "Pre-merge gate"):
+            self.assertIn("`%s`" % row, layer)
+
     def test_installer_records_repo_inside_the_write_block(self):
         text = read("install.ps1").replace("\r\n", "\n")
         start = text.index("if (-not $Check) {")
