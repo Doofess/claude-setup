@@ -1,4 +1,5 @@
-"""The settings.json template is a clean slate: no plugin, marketplace, hook, MCP rule or skill override (Claude Code's defaults)."""
+"""The settings.json template is a clean slate: no plugin, marketplace, hook, MCP rule or skill override (Claude Code's defaults).
+This repo's own project config (.claude/settings.json, .mcp.json) holds the tools it uses itself."""
 import json
 import os
 import unittest
@@ -44,9 +45,53 @@ class TemplatePolicyTest(unittest.TestCase):
         self.assertEqual(t["env"]["CLAUDE_CODE_PLUGIN_DIRS"], "<repo>/mods/session-cards")
         self.assertEqual(t["feedbackDrafts"], "off")
 
-    def test_the_repo_holds_no_project_settings_or_hooks(self):
-        self.assertFalse(os.path.exists(os.path.join(ROOT, ".claude", "settings.json")))
+def load(*parts):
+    with open(os.path.join(ROOT, *parts), encoding="utf-8") as f:
+        return json.load(f)
+
+
+GATE = "python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit 0"
+
+
+class ProjectConfigTest(unittest.TestCase):
+    """This repo's own .claude/settings.json and .mcp.json, which install.ps1 never copies anywhere."""
+
+    def test_the_project_settings_keys_are_exactly_these(self):
+        s = load(".claude", "settings.json")
+        self.assertEqual(sorted(s), sorted(["$schema", "disableClaudeAiConnectors", "enabledMcpjsonServers", "skillOverrides", "hooks"]))
+        self.assertIs(s["disableClaudeAiConnectors"], True)
+
+    def test_the_skill_overrides_are_exactly_these(self):
+        # deep-research's bare name is reserved in 2.1.332: an override stored under it is ignored.
+        self.assertEqual(load(".claude", "settings.json")["skillOverrides"], dict.fromkeys([
+            "docx", "pdf", "pptx", "xlsx", "docs", "dataviz", "computer-use", "anthropic-skills:deep-research",
+            "built-in-browser", "chrome-browser", "claude-api", "claude-approvals", "fewer-permission-prompts", "app-icon",
+        ], "off"))
+
+    def test_the_gate_is_the_one_hook(self):
+        hooks = load(".claude", "settings.json")["hooks"]
+        self.assertEqual(hooks, {"PreToolUse": [{"matcher": "Bash|PowerShell", "hooks": [
+            {"type": "command", "command": GATE, "timeout": 30}]}]})
+        self.assertTrue(os.path.isfile(os.path.join(ROOT, "skills", "pre-merge-review", "gate.py")))
         self.assertFalse(os.path.exists(os.path.join(ROOT, ".claude", "hooks")))
+
+    def test_every_mcp_server_is_approved_by_its_exact_name(self):
+        servers = load(".mcp.json")["mcpServers"]
+        self.assertEqual(sorted(servers), ["playwright"])
+        self.assertEqual(load(".claude", "settings.json")["enabledMcpjsonServers"], sorted(servers))
+
+    def test_playwright_is_pinned_headless_and_isolated(self):
+        p = load(".mcp.json")["mcpServers"]["playwright"]
+        self.assertEqual(p["command"], "cmd")  # npx needs the cmd /c wrapper on native Windows
+        self.assertEqual(p["args"][:3], ["/c", "npx", "-y"])
+        self.assertRegex(p["args"][3], r"^@playwright/mcp@\d+\.\d+\.\d+$")
+        for flag in ("--headless", "--isolated"):
+            self.assertIn(flag, p["args"])
+        self.assertEqual(p["args"][p["args"].index("--browser") + 1], "msedge")  # on every Windows PC, unlike Chrome
+
+    def test_playwright_output_is_ignored(self):
+        with open(os.path.join(ROOT, ".gitignore"), encoding="utf-8") as f:
+            self.assertIn(".playwright-mcp/", f.read().splitlines())
 
 
 if __name__ == "__main__":

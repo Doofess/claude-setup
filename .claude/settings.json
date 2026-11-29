@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "disableClaudeAiConnectors": true,
+  "enabledMcpjsonServers": ["playwright"],
+  "skillOverrides": {
+    "docx": "off",
+    "pdf": "off",
+    "pptx": "off",
+    "xlsx": "off",
+    "docs": "off",
+    "dataviz": "off",
+    "computer-use": "off",
+    "anthropic-skills:deep-research": "off",
+    "built-in-browser": "off",
+    "chrome-browser": "off",
+    "claude-api": "off",
+    "claude-approvals": "off",
+    "fewer-permission-prompts": "off",
+    "app-icon": "off"
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit 0",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
