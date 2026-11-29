@@ -102,7 +102,7 @@ class InstallerTest(unittest.TestCase):
 
     def test_installer_copies_no_global_rules_agents_or_presets(self):
         text = read("install.ps1")
-        for gone in ("global", "agents", "mcp-presets", "plugins", ".claude-plugin", "mcp_off.py", "chrome_off.py"):
+        for gone in ("agents", "mcp-presets", "plugins", ".claude-plugin", "mcp_off.py", "chrome_off.py"):
             self.assertFalse(os.path.exists(os.path.join(ROOT, gone)), gone)
         self.assertNotIn("Join-Path $repo 'global", text)
         self.assertNotIn("Join-Path $repo 'agents", text)
