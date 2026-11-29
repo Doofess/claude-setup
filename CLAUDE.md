@@ -8,7 +8,22 @@
 - Web: WebSearch, and WebFetch through the `web-fetch` agent.
 - Browser: the `playwright` MCP server (`.mcp.json`: `@playwright/mcp` at a fixed version through `npx`, headless Edge, profile in memory, no sign-ins). Its tools are deferred: load them with ToolSearch. It reads and writes files only inside the repo; a screenshot without a file name lands in `.playwright-mcp/` (gitignored). The first start on a PC downloads it; if that times out, reconnect it in `/mcp`.
 - Claude Code's own window is not a web page: screenshot it with `live-check`, never Playwright.
-- Skills: `skillOverrides` turns off what this repo never uses. A skill takes its bare name (`docx`), except `anthropic-skills:deep-research`, which needs the qualified one (2.1.332). Check a change with `claude -p "list your skill names"` from the repo; print mode leaves out the interactive-only skills (the `artifact-*` ones, kept on here), so check those in an interactive session.
+- Skills: the template turns off the 11 skills no project uses; this repo's `skillOverrides` turns off three more, `built-in-browser` and `chrome-browser` (the browser here is Playwright) and `claude-api`. Both levels' overrides apply here, key by key (2.1.332), so never repeat a template key in the project. A skill takes its bare name (`docx`), except `anthropic-skills:deep-research`, which needs the qualified one (2.1.332). Check a change with `claude -p "list your skill names"` from the repo; print mode leaves out the interactive-only skills (the `artifact-*` ones, kept on here), so check those in an interactive session.
+- Matt Pocock's skills: the `mattpocock-skills@claude-plugins-official` plugin, enabled at project scope in `.claude/settings.json`, so only this repo's sessions load it. Call them by their qualified names (`/mattpocock-skills:to-spec`).
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues on `Doofess/claude-setup`, through `gh`; pull requests are not a request surface. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels, each named after its role: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` at the root, and `docs/adr/` from the first ADR on. See `docs/agents/domain.md`.
 
 ## Tests
 - `python -m unittest discover -s tests -q`
