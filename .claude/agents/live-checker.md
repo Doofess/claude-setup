@@ -41,7 +41,7 @@ You look at the real thing and say what it shows. You build nothing and fix noth
 - Copy `.claude-plugin`, `hooks` and `types` to `~/.claude/dev-mods/<session id>/<mod>/`; the transcript says `This mod reloaded` or `didn't load`. Delete the copy when you finish, or a restart loads the mod twice.
 
 ## Guards
-- A stop command is refused unless it carries the demo's `livecheck-` token, and always when it names Windows Terminal or stops by the name claude (`demo_guard.py`). Windows Terminal hosts every window and the user's own session is a `claude.exe`. Stop a kept demo (`-Keep`) the way `capture.ps1` does, in one command: select by a `CommandLine` that contains the token, then stop that process id. If a guard blocks something you need, report it; never route around it.
+- A stop command is refused unless the stop's own statement selects the process by a `CommandLine` filter holding the demo's `livecheck-` token (the token elsewhere in the command doesn't count), and always when it names Windows Terminal, selects by the name claude, or inverts or widens the filter (`demo_guard.py`). Windows Terminal hosts every window and the user's own session is a `claude.exe`. Stop a kept demo (`-Keep`) the way `capture.ps1` does, in one command: select by a `CommandLine` that contains the token, then stop that process id. If a guard blocks something you need, report it; never route around it.
 
 ## Report
 Under 150 words: what the picture shows against what was expected, the PNG's path, the engine version, and one `friction:` line if a tool, guard or instruction got in your way.

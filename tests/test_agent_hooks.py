@@ -1,6 +1,7 @@
 """The roster's hook scripts (.claude/hooks): each is fed the JSON Claude Code gives a hook on stdin.
 Exit 2 with a reason on stderr is a refusal (a guard) or feedback (the edit check); exit 0 lets the call through."""
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -660,6 +661,173 @@ class DemoGuardTest(GuardCase):
 
     def test_it_fails_closed(self):
         self.fails_closed()
+
+
+class DemoGuardSelectionTest(GuardCase):
+    """A stop passes only when its process selection holds the demo's token: a CommandLine filter or match."""
+
+    script = DEMO_GUARD
+    BY_TOKEN = "Where-Object { $_.CommandLine -and $_.CommandLine.Contains('livecheck-ab12') }"
+
+    def refused_in_both(self, command):
+        self.refused(command, tool="PowerShell")
+        self.refused(command)
+
+    def test_every_process_stopping_verb_is_a_stop(self):
+        # Review r1 finding 1: CIM and WMI removals, wmic delete and any CIM or WMI method passed unseen.
+        for command in (
+            "Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | Remove-CimInstance",
+            "Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | rcim",
+            "Get-WmiObject Win32_Process -Filter \"Name='claude.exe'\" | Remove-WmiObject",
+            'wmic process where name="claude.exe" delete',
+            "wmic process where (name='claude.exe') call terminate",
+            "Get-WmiObject Win32_Process -Filter \"Name='claude.exe'\" | Invoke-WmiMethod -Name Terminate",
+            "Invoke-CimMethod -Query \"SELECT * FROM Win32_Process WHERE Name='claude.exe'\" -MethodName Terminate",
+            "(Get-WmiObject Win32_Process -Filter \"Name='claude.exe'\").Terminate()",
+            "Stop-Service -Name Spooler",
+            "Get-Process claude | % Kill",
+            "Get-Process | ForEach-Object -MemberName Kill",
+            "cmd /c taskkill /f /im claude.exe",
+            'pwsh -NoProfile -Command "Stop-Process -Name claude"',
+            "bash -c 'kill 1234'",
+            "Start-Process taskkill -ArgumentList '/f /im claude.exe'",
+            "sudo kill 1234",
+            "timeout 5 kill 1234",
+            "FOO=1 kill 1234",
+            "xargs -n 1 kill < pids.txt",
+            "C:\\Windows\\System32\\taskkill.exe /pid 1 /f",
+            "& 'taskkill.exe' /pid 1",
+        ):
+            self.refused_in_both(command)
+            self.refused_in_both(command + " # livecheck-ab12")
+
+    def test_a_stop_after_any_separator_is_seen(self):
+        for command in ("cd x; kill 1234", "cd x && taskkill /pid 1 /f", "cd x || Stop-Process -Id 1", "cd x\nkill 1234",
+                        "cd x\r\nkill 1234", "Get-Process | Stop-Process", "$(kill 1234)", "`kill 1234`",
+                        "for p in 1 2; do kill $p; done", "if true; then kill 1234; fi", "& { kill 1234 }"):
+            self.refused_in_both(command)
+
+    def test_a_selection_by_name_is_refused_even_beside_the_token(self):
+        # Review r1 finding 2: the token anywhere in the text let a CIM selection by name through.
+        for command in (
+            ("$t='livecheck-ab12'; Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | "
+             "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"),
+            "Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | Remove-CimInstance # livecheck-ab12",
+            "$t='livecheck-ab12'; Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like \"*$t*\" } | Remove-CimInstance",
+            "Stop-Process -Id 1234 -Force # livecheck-ab12",
+            "Get-Process claude | Where-Object { $_.CommandLine -like '*livecheck-ab12*' } | Stop-Process",
+            # The token filter has to select what the stop stops, not sit in a statement beside it.
+            "Stop-Process -Id 4242; Get-CimInstance Win32_Process -Filter \"CommandLine LIKE '%livecheck-ab12%'\"",
+            "Get-CimInstance Win32_Process -Filter \"CommandLine LIKE '%livecheck-ab12%'\"\nStop-Process -Id 4242",
+            "Get-CimInstance Win32_Process | Where-Object CommandLine -like '*livecheck-ab12*' && kill 4242",
+        ):
+            self.refused_in_both(command)
+
+    def test_an_inverted_or_widened_filter_is_refused(self):
+        pick = "Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | "
+        stop = " | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"
+        for command in (
+            pick + "Where-Object { $_.CommandLine -notlike '*livecheck-*' }" + stop,
+            pick + "Where-Object { $_.CommandLine -notmatch 'livecheck-' }" + stop,
+            pick + "Where-Object { -not $_.CommandLine.Contains('livecheck-ab12') }" + stop,
+            pick + "Where-Object { !$_.CommandLine.Contains('livecheck-ab12') }" + stop,
+            pick + "Where-Object { $_.CommandLine -like '*livecheck-ab12*' -or $_.Name -eq 'claude.exe' }" + stop,
+            "Get-CimInstance Win32_Process -Filter \"NOT CommandLine LIKE '%livecheck-%'\" | Remove-CimInstance",
+            "Get-CimInstance Win32_Process -Filter \"Name='claude.exe' OR CommandLine LIKE '%livecheck-ab12%'\" | Remove-CimInstance",
+        ):
+            self.refused_in_both(command)
+
+    def test_a_selection_by_the_tokens_command_line_passes(self):
+        pick = "Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\""
+        for command in (
+            pick + " |\n  " + self.BY_TOKEN + " |\n  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+            pick + " | Where-Object { $_.CommandLine -match 'livecheck-ab12' } | ForEach-Object { Stop-Process -Id $_.ProcessId }",
+            "Get-CimInstance Win32_Process -Filter \"CommandLine LIKE '%livecheck-ab12%'\" | Remove-CimInstance",
+            "Get-CimInstance Win32_Process | Where-Object CommandLine -like '*livecheck-ab12*' | Invoke-CimMethod -MethodName Terminate",
+            "Stop-Process -Id (Get-CimInstance Win32_Process -Filter \"CommandLine LIKE '%livecheck-ab12%'\").ProcessId -Force",
+            "wmic process where \"commandline like '%livecheck-ab12%'\" call terminate",
+            # A pipeline run over lines, by a trailing pipe, a leading pipe or an open block, is one statement.
+            "Get-CimInstance Win32_Process\n  | Where-Object CommandLine -like '*livecheck-ab12*'\n  | Remove-CimInstance",
+            ("Get-CimInstance Win32_Process | Where-Object {\n  $_.CommandLine -like '*livecheck-ab12*'\n} | ForEach-Object {\n"
+             "  Stop-Process -Id $_.ProcessId -Force; Write-Output 'stopped'\n}"),
+            "Start-Sleep 1; " + pick + " | " + self.BY_TOKEN + " | ForEach-Object { Stop-Process -Id $_.ProcessId }",
+        ):
+            self.allowed(command, tool="PowerShell")
+
+    def test_a_stop_word_in_a_search_or_a_path_is_not_a_stop(self):
+        # Review r1 finding 10: the bare words terminate and kill were refused anywhere.
+        for command in (
+            "rg -n terminate statusbar.py",
+            ("pwsh -NoProfile -File .claude/skills/live-check/capture.ps1 -Out C:/t/a.png "
+             "-Worktree C:/dev/claude-setup/.claude/worktrees/kill-switch -Keep"),
+            'rg -n "Stop-Process" .claude/hooks',
+            "grep -rn taskkill .claude",
+            "cat .claude/worktrees/kill-switch/notes.md",
+            "git log --grep kill --oneline",
+            "Get-Content .claude/hooks/demo_guard.py | Select-String -Pattern kill",
+            ".claude/worktrees/kill-switch/run.ps1 -Out a.png",
+        ):
+            self.allowed(command, tool="PowerShell")
+            self.allowed(command)
+
+
+class HookInputEncodingTest(unittest.TestCase):
+    """Claude Code sends the hook's JSON as UTF-8; under python -I -S the locale code page would decode it.
+    Review r1 finding 4: on a cp1252 PC '●', '═' and Hebrew letters hold bytes cp1252 cannot decode."""
+
+    TEXT = "● ═ שלום"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="encoding test ")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.notes = os.path.join(self.tmp, "notes")
+
+    def utf8(self, payload):
+        return json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+    def on_cp1252(self, payload):
+        """sys.stdin as a cp1252 PC's python -I -S opens it: the UTF-8 bytes behind a cp1252 text layer."""
+        return mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(self.utf8(payload)), encoding="cp1252"))
+
+    def run_bytes(self, script, payload, *args):
+        # -X utf8=0 keeps the locale code page even on a Python whose default is UTF-8 mode.
+        p = subprocess.run([sys.executable, "-I", "-S", "-X", "utf8=0", script, *args], input=self.utf8(payload),
+                           capture_output=True)
+        return p.returncode, p.stderr.decode("utf-8", "replace")
+
+    def test_demo_guard_reads_utf8_whatever_the_code_page(self):
+        payload = shell("echo '%s'" % self.TEXT, tool="PowerShell")
+        with self.on_cp1252(payload):
+            self.assertEqual(load(DEMO_GUARD, "demo_guard_enc").main(), 0)
+        self.assertEqual(self.run_bytes(DEMO_GUARD, payload), (0, ""))
+        stop = shell("Stop-Process -Name claude # %s" % self.TEXT, tool="PowerShell")
+        err = io.StringIO()
+        with self.on_cp1252(stop), mock.patch.object(sys, "stderr", err):
+            self.assertEqual(load(DEMO_GUARD, "demo_guard_enc").main(), 2)
+        self.assertIn("by the name claude", err.getvalue())
+
+    def test_notes_guard_reads_utf8_whatever_the_code_page(self):
+        payload = {"tool_name": "Write", "tool_input": {"file_path": os.path.join(self.notes, "שלום.md"), "content": self.TEXT}}
+        with self.on_cp1252(payload):
+            self.assertEqual(load(NOTES_GUARD, "notes_guard_enc").main(["notes_guard.py", self.notes]), 0)
+        self.assertEqual(self.run_bytes(NOTES_GUARD, payload, self.notes), (0, ""))
+
+    def test_check_edit_reads_utf8_whatever_the_code_page(self):
+        path = write(self.tmp, "m.py", "X = 1\n")
+        payload = {"tool_input": {"file_path": path, "content": self.TEXT}, "cwd": self.tmp}
+        seen = []
+        with self.on_cp1252(payload), mock.patch.object(CHECK, "repo_root", lambda p: self.tmp), \
+                mock.patch.object(CHECK, "check", lambda p, r: seen.append(p) or (0, "")):
+            self.assertEqual(CHECK.main(), 0)
+        self.assertEqual(seen, [path])  # it parsed the input and checked the file, rather than going silent
+
+    @unittest.skipUnless(HAS_RUFF, "needs ruff")
+    def test_check_edit_reports_a_finding_from_a_utf8_payload(self):
+        git(self.tmp, "init", "-q")
+        path = write(self.tmp, "m.py", "import os\n")
+        code, err = self.run_bytes(CHECK_EDIT, {"tool_input": {"file_path": path, "content": self.TEXT}, "cwd": self.tmp})
+        self.assertEqual(code, 2)
+        self.assertIn("F401", err)
 
 
 class NotesGuardTest(unittest.TestCase):
