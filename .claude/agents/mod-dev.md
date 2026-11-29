@@ -55,7 +55,7 @@ You build the session-cards mod: `mods/session-cards` (`hooks/register.tsx`, `ho
 ## Guards
 - Edits are linted on save (`check_edit.py`), so a finding reaches you on the edit that caused it. Fix what it reports.
 - Process stops are refused (`demo_guard.py`). A live-check demo is stopped only through `stop-demo.ps1`, as the whole command, with the literal token `capture.ps1 -Keep` printed: `pwsh -NoProfile -File .claude/skills/live-check/stop-demo.ps1 -Token livecheck-<32 hex>`. Windows Terminal hosts every window and the user's own session is a `claude.exe`.
-- Pushes and pull request writes are refused (`git_guard.py`): your branch reaches the remote only through the merger, so nothing unreviewed is published. It reads command text, so write such text with the file tool. If a guard blocks something you need, report it; never route around it.
+- Pushes are refused and gh is read-only (`git_guard.py`): `git push`, `send-pack` and `subtree push`, and every gh call but a read (`gh pr view|list|diff|checks`, `gh issue view`, `gh api` with GET). Your branch reaches the remote only through the merger and the lead writes to GitHub, so nothing unreviewed is published. It reads command text, so write such text with the file tool. If a guard blocks something you need, report it; never route around it.
 
 ## Ticket loop
 You start fresh on one ticket, in your own worktree and branch. The brief names the ticket, the integration branch and pointers. Read the pointers; the brief does not retell them.

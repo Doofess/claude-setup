@@ -3,14 +3,17 @@ the role.
 
 Usage: git_guard.py builder | merger | scout   (the hook's JSON on stdin; exit 2 with the reason on stderr refuses it)
 
-builder: every `git push`, every write to a pull request, and every GitHub write through `gh api`.
-merger:  a forced push, a push that names main or master or a `*` refspec, a push that names no branch, a remote
-         branch delete, moving to main, moving main's ref (`git branch -f main`, `git update-ref refs/heads/main`,
-         `git fetch origin x:heads/main`), changing history where main is checked out, merging a pull request, and
-         every GitHub write through `gh api`.
+every profile: gh is read-only. A known read verb passes on any group (`gh pr view|list|diff|checks|status`, `gh
+         issue view`, `gh auth status`, `gh run list`); `gh api` passes with GET and no fields, or a GraphQL query
+         that is no mutation. Every other gh call is refused: the lead opens pull requests and writes to GitHub.
+builder: every push: `git push`, `git send-pack`, `git http-push`, `git subtree push`.
+merger:  every push but `git push [-u] origin <branch>` with a plain branch name that is not main (so no `:`
+         refspec, --repo, other remote or push option), moving to main (checkout or switch to it, `-` or `@{-N}`,
+         `git rebase <upstream> main`), moving main's ref (`git branch -f main`, `git update-ref refs/heads/main`,
+         `git fetch origin x:heads/main`, `git filter-branch -- --all`), and changing history where main is checked
+         out.
 scout:   every git call but a read (an allowlist: status, log, show, diff, grep, the listing forms of branch, tag,
-         stash, remote, config, worktree, reflog), in any folder, and every gh write (`gh pr|issue|repo <verb>` but
-         list, view and the like; `gh api` with a write method, fields, or a GraphQL mutation).
+         stash, remote, config, worktree, reflog), in any folder.
 
 git is git under any spelling: `git.exe`, a full or quoted path to it, and global options before the subcommand
 (`-C <path>`, `--git-dir <dir>`, `-c <k=v>`). A history change is judged by the branch of the folder git acts in: the
@@ -60,9 +63,18 @@ CD_WORD_RE = re.compile(  # any folder change
     r"""(?<![\w.$/\\-])(?:cd|chdir|pushd|popd|sl|set-location|push-location|pop-location)(?![\w./\\-])""", re.IGNORECASE)
 ENV_LOCATION = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR)\s*=", re.IGNORECASE)  # `GIT_DIR=x git`, `$env:GIT_DIR =`
 
-REWRITES = ("merge", "commit", "reset", "pull", "rebase", "cherry-pick", "revert", "am")
+REWRITES = ("merge", "commit", "reset", "pull", "rebase", "cherry-pick", "revert", "am", "filter-branch", "replace")
+PLAIN_PUSH = "`git push origin <integration branch>`"
+PLAIN_BRANCH = re.compile(r"[\w.-]+(?:/[\w.-]+)*")  # a branch name, segments split by `/`: one way to match
+PUSH_PLAIN_FLAGS = ("-u", "--set-upstream", "-q", "--quiet", "-v", "--verbose", "--progress", "--no-progress",
+                    "--porcelain")
+PREVIOUS = re.compile(r"@\{-\d+\}")  # `@{-1}`: the previous branch
+REBASE_VALUE = ("--onto", "-s", "--strategy", "-X", "--strategy-option", "-x", "--exec", "-C")
+FILTER_BRANCH_VALUE = ("--setup", "--env-filter", "--tree-filter", "--index-filter", "--parent-filter", "--msg-filter",
+                       "--commit-filter", "--tag-name-filter", "--subdirectory-filter", "--original", "-d",
+                       "--state-branch")
+SUBTREE_VALUE = ("-P", "--prefix", "-m", "--message", "-b", "--branch", "--onto", "--annotate")
 GLOBAL_VALUE = ("--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source", "--super-prefix")
-PUSH_VALUE = ("-o", "--push-option", "--repo", "--receive-pack", "--exec")
 BRANCH_VALUE = ("-u", "--set-upstream-to", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at",
                 "--format", "--sort")
 BRANCH_RENAME = ("-m", "-M", "--move", "-c", "-C", "--copy", "-d", "-D", "--delete")  # every name is written
@@ -89,7 +101,7 @@ CONFIG_READ = ("--get", "--get-all", "--get-regexp", "--get-urlmatch", "--get-co
 CONFIG_WRITE = ("--unset", "--unset-all", "--add", "--replace-all", "--rename-section", "--remove-section", "-e", "--edit")
 
 GH_VALUE = ("-R", "--repo", "--hostname")
-PR_WRITES = ("create", "merge", "close", "edit", "ready", "reopen", "review", "comment")
+# Why: gh is read-only for every profile; only known read verbs pass, so a write gh adds later is refused too.
 GH_READ_GROUPS = ("search", "browse", "status", "help", "version", "completion")
 GH_READ_VERBS = ("list", "view", "status", "diff", "checks", "watch", "verify", "get")
 API_NAMES = {"-X": "method", "--method": "method", "-f": "field", "--raw-field": "field", "-F": "field",
@@ -254,51 +266,80 @@ def option_parts(args, values):
 # ---- the merger's checks ----
 
 def push_problem(args):
-    positional = []
-    named_repo = False
-    i = 0
-    while i < len(args):
-        arg = args[i]
-        i += 1
+    """The merger pushes one way only: `git push [-u] origin <branch>`, one plain branch name that is not main. Every
+    other form is refused (a refspec with `:`, --repo, another remote, push options); the common mistakes get their
+    own reason."""
+    positional, other = [], None
+    for arg in args:
         name = arg.split("=", 1)[0]
-        if arg in PUSH_VALUE:
-            named_repo = named_repo or arg == "--repo"
-            i += 1
-        elif arg.startswith("--"):
-            if name == "--repo":
-                named_repo = True
-            elif name in ("--force", "--force-with-lease", "--force-if-includes", "--mirror"):
-                return "a forced push (%s)" % name
-            elif name in ("--all", "--branches"):
-                return "a push of every branch (%s), main among them" % name
-            elif name == "--delete":
-                return "deleting a remote branch"
-        elif arg.startswith("-") and len(arg) > 1:
-            if "f" in arg:
-                return "a forced push (%s)" % arg
-            if "d" in arg:
-                return "deleting a remote branch"
-        else:
+        if not arg.startswith("-") or len(arg) == 1:
             positional.append(arg)
-    # Why: --repo names the remote, so every positional is a refspec (`git push --repo origin b`).
-    refspecs = positional if named_repo else positional[1:]
-    if not refspecs:
-        return "a push that names no branch; name the branch: git push origin <integration branch>"
-    for spec in refspecs:
+        elif name in ("--force", "--force-with-lease", "--force-if-includes", "--mirror") or (
+                not arg.startswith("--") and "f" in arg):
+            return "a forced push (%s)" % name
+        elif name in ("--all", "--branches"):
+            return "a push of every branch (%s), main among them" % name
+        elif name == "--delete" or (not arg.startswith("--") and "d" in arg):
+            return "deleting a remote branch"
+        elif arg not in PUSH_PLAIN_FLAGS:
+            other = other or name
+    if len(positional) < 2:
+        return "a push that names no branch; name the branch: " + PLAIN_PUSH
+    for spec in positional[1:]:
+        src, _, dst = spec.lstrip("+").partition(":")
         if spec.startswith("+"):
             return "a forced push (%s)" % spec
         if spec.startswith(":"):
             return "deleting a remote branch"
         if "*" in spec:
             return "a push of a glob refspec (%s), which pushes main too" % spec
-        src, _, dst = spec.partition(":")
-        dst = dst or src
-        if writes_main(dst):
-            return "a push to %s" % dst.removeprefix("refs/heads/")
-        if writes_main(src):
-            return "a push of %s (%s)" % (src.removeprefix("refs/heads/"), spec)
-        if dst.removeprefix("refs/heads/") in ("HEAD", "@"):
-            return "a push of %s; name the branch: git push origin <integration branch>" % dst
+        if writes_main(dst or src) or writes_main(src):
+            return "a push of main (%s)" % spec
+        if (dst or src).removeprefix("refs/heads/") in ("HEAD", "@"):
+            return "a push of %s; name the branch: %s" % (dst or src, PLAIN_PUSH)
+    # Why: one plain form leaves nothing to misread; a variant the guard does not know is refused, not parsed.
+    if other:
+        return "a push with %s; the merger pushes only %s" % (other, PLAIN_PUSH)
+    if positional[0] != "origin" or len(positional) != 2 or not PLAIN_BRANCH.fullmatch(positional[1]) \
+            or positional[1].startswith("refs/"):
+        return "a push of %s; the merger pushes only %s" % (" ".join(positional), PLAIN_PUSH)
+    return None
+
+
+def publishes(sub, args):
+    """git calls that publish other than `git push`: send-pack, http-push, `git subtree push`."""
+    return sub in ("send-pack", "http-push") or (sub == "subtree" and option_parts(args, SUBTREE_VALUE)[0][:1] == ["push"])
+
+
+def previous_branch(sub, args):
+    """`git checkout -`, `git switch @{-1}`: the previous branch, which may be main and cannot be resolved from text.
+    Not `git checkout @{-1} -- <paths>`, which only restores files."""
+    if "--" in args:
+        k = args.index("--")
+        if sub == "checkout" and args[k + 1:]:
+            return False
+        args = args[:k]
+    return any(a == "-" or PREVIOUS.fullmatch(a) for a in args)
+
+
+def rebase_problem(args):
+    """`git rebase <upstream> <branch>` (or `--root <branch>`) checks <branch> out first, so a main <branch> is a move to
+    main; `-` and `@{-N}` there cannot be resolved. Fires before the history check, as the cwd is not on main yet."""
+    names, flags = option_parts(args, REBASE_VALUE)
+    branch = names[0:1] if "--root" in flags else names[1:2]
+    for name in branch:
+        if name == "-" or PREVIOUS.fullmatch(name):
+            return "rebasing the previous branch (%s), which the guard cannot resolve; name the branch" % name
+        if writes_main(name):
+            return "moving to main (git rebase checks out %s first); the merger stays on the integration branch" % name
+    return None
+
+
+def filter_branch_problem(args):
+    """`git filter-branch ... -- --all` or naming main rewrites main from any branch."""
+    names, flags = option_parts(args, FILTER_BRANCH_VALUE)
+    if flags.intersection(("--all", "--branches")) or any(writes_main(n) for n in names):
+        return "rewriting main with git filter-branch"
     return None
 
 
@@ -499,31 +540,32 @@ def api_writes(words):
             body = True
     if (positional[1:2] or [""])[0].lower().rstrip("/").endswith("graphql"):
         queries = [f.partition("=")[2] for f in fields if f.partition("=")[0] == "query"]
-        return body or any(q.startswith("@") or "$" in q or "`" in q or MUTATION.search(q) for q in queries)
+        # A GraphQL `$variable` is no shell substitution; `$(`, `${` and a backtick are, and hide the query.
+        return body or any(q.startswith("@") or "$(" in q or "${" in q or "`" in q or MUTATION.search(q)
+                           for q in queries)
     if method:
         return method != "GET"
     return bool(fields) or body
 
 
-def gh_problem(profile, words):
+def gh_problem(words):
+    """gh is read-only for every profile: a known read verb passes, anything else is refused."""
     group, verb = gh_command(words)
     if group == "api":
         # Why: REST and GraphQL reach every write gh pr has, and more (a commit through contents/, a merge into main).
         return "a GitHub write through gh api; writes to GitHub are the lead's" if api_writes(words) else None
-    if profile == "scout":
-        if group is None or group in GH_READ_GROUPS or verb in GH_READ_VERBS:
-            return None
-        return "a GitHub write (gh %s %s); a scout only reads" % (group, verb or "")
+    if group is None or verb is None or group in GH_READ_GROUPS or verb in GH_READ_VERBS:
+        return None
     if group == "pr" and verb == "merge":
         return "merging a pull request; that is the lead's, after the pre-merge review"
-    if profile == "builder" and group == "pr" and verb in PR_WRITES:
+    if group == "pr":
         return "a pull request %s; pull requests are the lead's" % verb
-    return None
+    return "a GitHub write (gh %s %s); gh is read-only here, writes to GitHub are the lead's" % (group, verb)
 
 
-def first_gh_problem(profile, command, states, esc):
+def first_gh_problem(command, states, esc):
     for words in gh_calls(command, states, esc):
-        problem = gh_problem(profile, words)
+        problem = gh_problem(words)
         if problem:
             return problem
     return None
@@ -563,19 +605,20 @@ def scout_problem(command, cwd, esc):
         problem = scout_git_problem(call["sub"], call["args"])
         if problem:
             return problem
-    return first_gh_problem("scout", command, states, esc)
+    return first_gh_problem(command, states, esc)
 
 
 def builder_problem(command, cwd, esc):
     states = scan(command, esc)
-    if any(call["sub"] == "push" for call in git_calls(command, states, esc)):
-        return "a push; commit on your branch and report, the merger carries it"
-    return first_gh_problem("builder", command, states, esc)
+    for call in git_calls(command, states, esc):
+        if call["sub"] == "push" or publishes(call["sub"], call["args"]):
+            return "a push (git %s); commit on your branch and report, the merger carries it" % call["sub"]
+    return first_gh_problem(command, states, esc)
 
 
 def merger_problem(command, cwd, esc):
     states = scan(command, esc)
-    problem = first_gh_problem("merger", command, states, esc)
+    problem = first_gh_problem(command, states, esc)
     if problem:
         return problem
     history = []
@@ -584,8 +627,16 @@ def merger_problem(command, cwd, esc):
         problem = None
         if sub == "push":
             problem = push_problem(args)
+        elif publishes(sub, args):
+            problem = "a push (git %s); the merger pushes only %s" % (sub, PLAIN_PUSH)
+        elif sub in ("checkout", "switch") and previous_branch(sub, args):
+            problem = "switching to the previous branch (`-`, `@{-N}`), which the guard cannot resolve; name the branch"
         elif sub in ("checkout", "switch") and moves_to_main(sub, args):
             problem = "moving to main; the merger stays on the integration branch"
+        elif sub == "rebase":
+            problem = rebase_problem(args)
+        elif sub == "filter-branch":
+            problem = filter_branch_problem(args)
         elif sub == "branch":
             problem = branch_problem(args)
         elif sub == "update-ref":

@@ -257,7 +257,6 @@ class MergerGitGuardTest(GuardCase):
         for command in (
             "git push origin worktree-matt-bootstrap",
             "git push -u origin worktree-matt-bootstrap",
-            "git push origin worktree-matt-bootstrap:worktree-matt-bootstrap",
             "git push origin maintenance",  # a branch whose name only starts like main
             "git push origin fix/main-menu",
         ):
@@ -477,7 +476,6 @@ class MergerGitGuardMainRefTest(GuardCase):
             "git fetch origin main",
             "git fetch origin main:refs/remotes/origin/main",
             "git fetch origin '+refs/heads/*:refs/remotes/origin/*'",
-            "git push origin HEAD:worktree-matt-bootstrap",
         ):
             self.allowed(command, cwd=repo)
 
@@ -535,14 +533,10 @@ class MergerGitGuardFalseRefusalTest(GuardCase):
     """Correct merger commands that must pass."""
     script, args = GIT_GUARD, ("merger",)
 
-    def test_with_repo_every_positional_is_a_refspec(self):
-        for command in (
-            "git push --repo origin worktree-matt-bootstrap",
-            "git push --repo=origin worktree-matt-bootstrap",
-            "git push --repo origin -u worktree-matt-bootstrap",
-        ):
-            self.allowed(command)
-        for command in ("git push --repo origin main", "git push --repo=origin master", "git push --repo origin",
+    def test_a_push_with_repo_is_refused(self):
+        # Round 3 replaced round 1's --repo parsing: the merger pushes only `git push origin <branch>`.
+        for command in ("git push --repo origin worktree-matt-bootstrap", "git push --repo=origin worktree-matt-bootstrap",
+                        "git push --repo origin main", "git push --repo=origin master", "git push --repo origin",
                         "git push --repo=origin"):
             self.refused(command)
 
@@ -817,6 +811,178 @@ STOP_DEMO = os.path.join(LIVE_CHECK, "stop-demo.ps1")
 CAPTURE = os.path.join(LIVE_CHECK, "capture.ps1")
 HEX = "0123456789abcdef0123456789abcdef"
 STOP_SCRIPT = ".claude/skills/live-check/stop-demo.ps1"
+
+
+class GitGuardGhReadOnlyTest(GuardCase):
+    """Builders and the merger get gh's read verbs only, on every group, as scouts do: the lead writes to GitHub."""
+    script = GIT_GUARD
+    PROFILES = ("builder", "merger")
+
+    def test_every_gh_write_is_refused(self):
+        for command in (
+            "gh release create v1",
+            "gh gist create notes.txt",
+            "gh repo sync",
+            "gh repo fork",
+            "gh issue comment 5 --body x",
+            "gh issue create -t x",
+            "gh label create x",
+            "gh workflow run x",
+            "gh run rerun 1",
+            "gh secret set X",
+            "gh alias set m 'pr merge'",
+            "gh copilot suggest x",
+            PR + "create --fill",
+            PR + "comment 1 -b x",
+            PR + "checkout 1",
+            PR + "edit 1 --title x",
+        ):
+            for profile in self.PROFILES:
+                self.args = (profile,)
+                self.refused(command)
+                self.refused(command, tool="PowerShell")
+
+    def test_gh_reads_pass(self):
+        for command in (
+            PR + "view 80",
+            PR + "list",
+            PR + "diff 80",
+            PR + "checks 80",
+            PR + "status",
+            "gh issue view 78",
+            "gh issue list",
+            "gh repo view",
+            "gh api repos/o/r/pulls/80",
+            "gh auth status",
+            "gh run view 1",
+            "gh run list",
+            "gh release view v1",
+            "gh search issues x",
+            "gh --version",
+        ):
+            for profile in self.PROFILES:
+                self.args = (profile,)
+                self.allowed(command)
+
+
+class BuilderGitGuardPublishTest(GuardCase):
+    """A builder publishes through no git command, not only git push."""
+    script, args = GIT_GUARD, ("builder",)
+
+    def test_other_ways_to_publish_are_refused(self):
+        for command in ("git subtree push --prefix x origin b", "git send-pack origin b", "git http-push https://x b",
+                        "git -C sub subtree push -P x origin b"):
+            self.refused(command)
+            self.refused(command, tool="PowerShell")
+
+    def test_local_subtree_work_passes(self):
+        for command in ("git subtree split --prefix x -b y", "git subtree add --prefix x ../lib main"):
+            self.allowed(command)
+
+
+class MergerGitGuardPlainPushTest(GuardCase):
+    """The merger pushes one way: `git push [-u] origin <branch>`, a plain branch name that is not main."""
+    script, args = GIT_GUARD, ("merger",)
+
+    def test_the_plain_push_passes(self):
+        for command in (
+            "git push origin worktree-matt-bootstrap",
+            "git push -u origin worktree-matt-bootstrap",
+            "git push --set-upstream origin worktree-matt-bootstrap",
+            "git push -q origin fix/main-menu",
+        ):
+            self.allowed(command)
+
+    def test_every_other_push_form_is_refused(self):
+        for command in (
+            "git push origin worktree-matt-bootstrap:worktree-matt-bootstrap",
+            "git push origin HEAD:worktree-matt-bootstrap",
+            "git push --repo origin worktree-matt-bootstrap",
+            "git push --repo=origin worktree-matt-bootstrap",
+            "git push upstream worktree-matt-bootstrap",
+            "git push https://github.com/o/r worktree-matt-bootstrap",
+            "git push . worktree-matt-bootstrap",
+            "git push origin worktree-matt-bootstrap other",
+            "git push origin refs/heads/worktree-matt-bootstrap",
+            "git push origin v1^{}",
+            "git push --no-verify origin worktree-matt-bootstrap",
+            "git push -o ci.skip origin worktree-matt-bootstrap",
+            "git push --follow-tags origin worktree-matt-bootstrap",
+            "git push --tags origin",
+            "git push --prune origin worktree-matt-bootstrap",
+            "git send-pack origin worktree-matt-bootstrap",
+            "git http-push https://x worktree-matt-bootstrap",
+            "git subtree push --prefix x origin worktree-matt-bootstrap",
+        ):
+            self.refused(command)
+
+
+class MergerGitGuardRebaseTest(GuardCase):
+    """A rebase's branch argument is checked out first; `-` and `@{-N}` cannot be resolved; filter-branch rewrites."""
+    script, args = GIT_GUARD, ("merger",)
+
+    def repo_on(self, branch):
+        repo = tempfile.mkdtemp(prefix="guard repo ")
+        self.addCleanup(shutil.rmtree, repo, True)
+        git(repo, "init", "-q", "-b", branch)
+        return repo
+
+    def test_moving_to_main_by_rebase_or_the_previous_branch_is_refused(self):
+        on_branch = self.repo_on("worktree-matt-bootstrap")
+        for command in (
+            "git rebase origin/main main",
+            "git rebase --onto x y main",
+            "git rebase -i HEAD~3 master",
+            "git rebase -s ours x refs/heads/main",
+            "git rebase --root main",
+            "git rebase x -",
+            "git checkout -",
+            "git switch -",
+            "git checkout @{-1}",
+            "git switch --detach @{-2}",
+            "git filter-branch --msg-filter cat -- --all",
+            "git filter-branch --msg-filter cat main",
+        ):
+            self.refused(command, cwd=on_branch)
+
+    def test_history_rewrites_on_main_are_refused(self):
+        on_main = self.repo_on("main")
+        for command in ("git filter-branch --msg-filter cat", "git replace abc def"):
+            self.refused(command, cwd=on_main)
+
+    def test_the_same_verbs_pass_on_the_integration_branch(self):
+        on_branch = self.repo_on("worktree-matt-bootstrap")
+        for command in (
+            "git rebase origin/main",
+            "git rebase main",
+            "git rebase --onto main x",
+            "git rebase main worktree-matt-bootstrap",
+            "git rebase --continue",
+            "git checkout -- -",
+            "git checkout @{-1} -- file.txt",
+            "git filter-branch --msg-filter cat",
+            "git replace -l",
+        ):
+            self.allowed(command, cwd=on_branch)
+
+
+class GitGuardGraphqlVariablesTest(GuardCase):
+    """A GraphQL query's own `$variables` are not shell substitution; `$(`, `${` and backticks are."""
+    script = GIT_GUARD
+    QUERY = "gh api graphql -F o=x -f query='query($o: String!) { repository(owner: $o, name: \"r\") { id } }'"
+
+    def test_a_query_with_variables_passes(self):
+        for profile in ("scout", "builder", "merger"):
+            self.args = (profile,)
+            self.allowed(self.QUERY)
+            self.allowed(self.QUERY, tool="PowerShell")
+
+    def test_shell_substitution_in_a_query_is_refused(self):
+        for command in ('gh api graphql -f query="$(cat q.graphql)"', 'gh api graphql -f query="${Q}"',
+                        'gh api graphql -f query="`cat q.graphql`"'):
+            for profile in ("scout", "builder", "merger"):
+                self.args = (profile,)
+                self.refused(command)
 
 
 class DemoGuardTest(GuardCase):
