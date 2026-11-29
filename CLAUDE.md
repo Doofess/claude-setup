@@ -77,9 +77,10 @@ What a guard promises, decided by the user on 2026-11-29: it catches honest mist
 | Script | On | It does | Why |
 |---|---|---|---|
 | `check_edit.py` | the four code builders, after each Edit or Write | hands back a `.ps1` that Windows PowerShell 5.1 cannot parse, ruff findings in a `.py`, Biome errors in the mod's `.ts` and `.tsx`; silent when the tool is missing | the builder hears of a finding on the edit that caused it, not at review |
-| `git_guard.py builder` | every builder's shells | refuses every push and every pull request write | a builder's branch reaches the remote only through the merger, so nothing unreviewed is published |
-| `git_guard.py merger` | the merger's shell | refuses a forced push, a push to main, a push that names no branch, a remote branch delete, a move to main, a history change while on main, and the PR-merge command | main changes only through a reviewed pull request, and a forced push can destroy another agent's commits |
-| `demo_guard.py` | the live checker's shells | refuses a stop command without the demo's `livecheck-` token, and any that names Windows Terminal or stops by the name claude | Windows Terminal hosts every window and the user's own session is a `claude.exe` |
+| `git_guard.py builder` | every builder's shells | refuses every push, every pull request write and every `gh api` write | a builder's branch reaches the remote only through the merger, so nothing unreviewed is published |
+| `git_guard.py merger` | the merger's shell | refuses a forced push, a push to main (any spelling of it), a push that names no branch, a remote branch delete, a move to main, any ref write to main, a history change wherever git acts on main, every `gh api` write, and the PR-merge command | main changes only through a reviewed pull request, and a forced push can destroy another agent's commits |
+| `demo_guard.py` | the live checker's shells | refuses a stop unless its processes come from an earlier `CommandLine` filter in the same pipeline that holds the demo's `livecheck-<token>`; refuses any that names Windows Terminal or selects by the name claude | Windows Terminal hosts every window and the user's own session is a `claude.exe` |
 | `notes_guard.py` | the scouts' Write | refuses a path outside the scout's notes folder | a scout is read-only; Write exists only for its notes |
+| `git_guard.py scout` | the scouts' shells | allows only known git and `gh` reads: no commit, push or other git-state write, no `gh` write | a scout changes nothing; only the lead commits, in the wiki and in the repo |
 
 The edit check needs ruff on PATH and Biome in a checkout's `node_modules` (the worktree's, yours or the main one's); `install.ps1` puts both on every PC, and where one is missing that check is silent.
