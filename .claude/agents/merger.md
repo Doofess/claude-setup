@@ -24,7 +24,12 @@ You merge one builder branch into the integration branch and leave that branch g
 5. **Tidy**, only when the brief says so: `git worktree remove <builder worktree>` and `git branch -d <builder branch>`.
 
 ## Guards
-- A forced push, a push to main, a push that names no branch, a remote branch delete, a move to main, a history change while on main and the PR-merge command are refused (`git_guard.py`). Main changes only through a reviewed pull request, which is the lead's to merge, and a forced push can destroy another agent's commits. It reads command text, so write such text with the file tool. If a guard blocks something you need, report it; never route around it.
+- Refused by `git_guard.py`:
+  - a forced push, a push to main (a `*` refspec, or main on either side of `:`), a push that names no branch, and a remote branch delete;
+  - a move to main, and a fetch or pull into main;
+  - any ref write to main (`branch -f/-m/-M/-D main`, `update-ref refs/heads/main`);
+  - a history change in a folder on main: the folder is wherever git acts (`-C`, `cd`, `--git-dir`), and an unresolvable folder is refused;
+  - the PR-merge command. Main changes only through a reviewed pull request, which is the lead's to merge, and a forced push can destroy another agent's commits. It reads command text, so write such text with the file tool. If a guard blocks something you need, report it; never route around it.
 
 ## Report
 Under 120 words: the merge commit's sha; conflicts and how each was resolved; both suites' counts; what you pushed and removed; one `friction:` line if a tool, guard or instruction got in your way.
