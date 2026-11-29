@@ -1,4 +1,4 @@
-"""The settings.json template is a clean slate: no plugin, marketplace, hook, MCP rule or skill override (Claude Code's defaults).
+"""The settings.json template: no plugin, marketplace, hook or MCP rule (Claude Code's defaults); the skills no project uses are off.
 This repo's own project config (.claude/settings.json) holds the tools it uses itself."""
 import json
 import os
@@ -8,10 +8,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Keys the template once held and no longer may: each is back at Claude Code's default.
 REMOVED_KEYS = (
-    "enabledPlugins", "extraKnownMarketplaces", "hooks", "deniedMcpServers", "skillOverrides", "modelSettings",
+    "enabledPlugins", "extraKnownMarketplaces", "hooks", "deniedMcpServers", "modelSettings",
     "enableArtifact", "enableWorkflows",
 )
 REMOVED_ENV = ("CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_DISABLE_FAST_MODE")
+# The skills no project uses, off for every project. deep-research's bare name is reserved in 2.1.332: an override
+# stored under it is ignored, so it takes the qualified one.
+UNIVERSAL_SKILLS_OFF = (
+    "docx", "pdf", "pptx", "xlsx", "docs", "dataviz", "computer-use", "anthropic-skills:deep-research",
+    "claude-approvals", "fewer-permission-prompts", "app-icon",
+)
 
 
 def template():
@@ -31,9 +37,9 @@ class TemplatePolicyTest(unittest.TestCase):
     def test_the_keys_are_exactly_these(self):
         t = template()
         self.assertEqual(sorted(t), sorted([
-            "permissions", "model", "theme", "env", "statusLine", "autoCompactWindow", "feedbackDrafts",
+            "permissions", "model", "effortLevel", "theme", "env", "statusLine", "autoCompactWindow", "feedbackDrafts",
             "autoUpdatesChannel", "skipDangerousModePermissionPrompt", "switchModelsOnFlag", "agentPushNotifEnabled",
-            "tui", "editorMode", "remoteControlAtStartup",
+            "tui", "editorMode", "remoteControlAtStartup", "skillOverrides",
         ]))
         self.assertEqual(t["permissions"], {"defaultMode": "bypassPermissions"})
         self.assertEqual(sorted(t["env"]), ["CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION", "CLAUDE_CODE_NATIVE_CURSOR", "CLAUDE_CODE_PLUGIN_DIRS"])
@@ -44,6 +50,18 @@ class TemplatePolicyTest(unittest.TestCase):
         self.assertEqual(t["theme"], "custom:clear")
         self.assertEqual(t["env"]["CLAUDE_CODE_PLUGIN_DIRS"], "<repo>/mods/session-cards")
         self.assertEqual(t["feedbackDrafts"], "off")
+
+    def test_the_main_agent_runs_opus_at_xhigh(self):
+        t = template()
+        self.assertEqual(t["model"], "opus")
+        self.assertEqual(t["effortLevel"], "xhigh")
+
+    def test_the_universal_skill_overrides_are_exactly_these_and_all_off(self):
+        overrides = template()["skillOverrides"]
+        self.assertEqual(overrides, dict.fromkeys(UNIVERSAL_SKILLS_OFF, "off"))
+        self.assertEqual(len(overrides), 11)
+        self.assertNotIn("deep-research", overrides)
+
 
 def load(*parts):
     with open(os.path.join(ROOT, *parts), encoding="utf-8") as f:

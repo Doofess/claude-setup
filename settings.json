@@ -1,6 +1,7 @@
 {
   "permissions": { "defaultMode": "bypassPermissions" },
   "model": "opus",
+  "effortLevel": "xhigh",
   "theme": "custom:clear",
   "env": {
     "CLAUDE_CODE_NATIVE_CURSOR": "1",
@@ -16,5 +17,18 @@
   "agentPushNotifEnabled": true,
   "tui": "fullscreen",
   "editorMode": "normal",
-  "remoteControlAtStartup": true
+  "remoteControlAtStartup": true,
+  "skillOverrides": {
+    "docx": "off",
+    "pdf": "off",
+    "pptx": "off",
+    "xlsx": "off",
+    "docs": "off",
+    "dataviz": "off",
+    "computer-use": "off",
+    "anthropic-skills:deep-research": "off",
+    "claude-approvals": "off",
+    "fewer-permission-prompts": "off",
+    "app-icon": "off"
+  }
 }

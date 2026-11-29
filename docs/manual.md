@@ -188,10 +188,9 @@ This repo is a project like any other, with a toolset of its own that is install
    ```powershell
    winget install Anthropic.ClaudeCode Git.Git GitHub.cli OpenJS.NodeJS Python.Python.3.14
    npm i -g pnpm
-   winget install --id astral-sh.ruff -e
    ```
 
-   Then run `npm install` at the repo root (installs the pinned Biome, which lints the mod).
+   The installer adds the two linters itself: ruff and the repo's pinned Biome (below).
 
 2. Run `claude` once and sign in, then `gh auth login`.
 3. Clone and install:
@@ -209,7 +208,21 @@ This repo is a project like any other, with a toolset of its own that is install
 
 The installer installs JetBrainsMono Nerd Font through winget if the machine has no Nerd Font, sets Windows Terminal's
 font and colour scheme. On a PC that still has the old setup, its first run also does the
-[clean-slate reset](#clean-slate-once-per-pc). Options:
+[clean-slate reset](#clean-slate-once-per-pc). On every run it also:
+
+- writes `global/CLAUDE.md` as `~/.claude/CLAUDE.md` when that file is missing or differs (after the clean slate, so a
+  PC's first run deletes the old file and writes the new one);
+- clones the wiki, `Doofess/agent-wiki`, beside the clone (`C:\dev\agent-wiki` for `C:\dev\claude-setup`; a worktree
+  counts as its main checkout) when it is missing, and fast-forwards it (`git fetch`, then `git merge --ff-only`) when it
+  is clean and behind. Git runs with GitHub CLI's credentials and never asks for a password, so `gh auth login` must
+  come first. A wiki with uncommitted changes, untracked files or unpushed commits, or on no branch, is left exactly
+  as it is and named in yellow: commit and push it yourself, and the next run follows the remote again. An empty wiki
+  repo clones fine, and is followed once it has a page;
+- installs the two linters the builders' check hooks run on every edit, when they are missing: ruff
+  (`winget install --id astral-sh.ruff -e`) and Biome, the version `package.json` pins (`npm ci` in the clone, which
+  puts it in `node_modules`, so Node must be installed). A run that finds both changes nothing.
+
+Options:
 
 | Flag | Effect |
 | --- | --- |
@@ -219,7 +232,9 @@ font and colour scheme. On a PC that still has the old setup, its first run also
 
 It backs up the previous files (`CLAUDE.md`, `settings.json`, `statusbar.py`, `keybindings.json`, the state file,
 `agents/`, `~/.claude.json` and the plugin records `known_marketplaces.json` and `installed_plugins.json`, plus the
-terminal settings) to `~/.claude/backups/claude-setup-<timestamp>/` on every run. `-Check` changes nothing.
+terminal settings) to `~/.claude/backups/claude-setup-<timestamp>/` on every run, so the `CLAUDE.md` the rules step
+replaces is in that run's folder. The wiki is never backed up: nothing in it is ever overwritten. `-Check` changes
+nothing.
 
 ### Clean slate (once per PC)
 
@@ -235,7 +250,8 @@ to do. In this order:
    (`cd <folder>; claude plugin uninstall <id> --scope project`).
 2. Removes every plugin marketplace but `claude-plugins-official` (`claude plugin marketplace remove <name>`; the names
    come from `claude plugin marketplace list --json`, or `~/.claude/plugins/known_marketplaces.json`).
-3. Deletes every file in `~/.claude/agents/` and `~/.claude/CLAUDE.md`.
+3. Deletes every file in `~/.claude/agents/` and the old `~/.claude/CLAUDE.md`. The same run's next step writes the new
+   one from `global/CLAUDE.md`.
 4. Deletes the skill folders `~/.claude/skills/underwater-photoshop`, `find-skills` and `codex`, and `~/.claude/photo-edit`.
    Every other skill folder, `synced` included, stays.
 5. Removes the Kotlin language server the old installer put in `%LOCALAPPDATA%\Programs\kotlin-lsp`, and its shim folder's
@@ -256,9 +272,12 @@ the plugin records. Not backed up: the plugins themselves (to get one back, add 
 
 After installing, or on a new PC, run `/setup-check` in Claude Code. It finds the clone through
 `~/.claude/claude-setup-state.json`, checks the clone is up to date, runs `shell_matrix.py` to compare every shell,
-repairs any difference with `install.cmd`, and runs the matrix again. It is done when the matrix exits 0. It asks
-before pulling, and it never edits the repo. What the installer can't do (a group-policy pin, a shell winget couldn't
-install, signing in to `claude` and `gh`) it hands to you with the exact command.
+repairs any difference with `install.cmd`, and runs the matrix again. It is done when the matrix exits 0. It also
+checks the global layer: `~/.claude/CLAUDE.md` matches `global/CLAUDE.md`, the wiki clone is there and has no local
+work waiting, and the installed pre-merge gate script exists (the gate hook ends in `; exit 0`, so without the script
+every merge would go through unchecked). It asks before pulling, and it never edits the repo. What the installer can't
+do (a group-policy pin, a shell winget couldn't install, signing in to `claude` and `gh`, local work in the wiki) it
+hands to you with the exact command.
 
 ### Same screen on every PC
 
@@ -273,6 +292,13 @@ claude-setup block in both profile files) and `VS Code terminal` (font, Campbell
 shows `kept`). These rows only read, so they run under `-Check` too. It also runs the status bar on
 sample data and prints it, so a broken bar or a mangled meter glyph stops the install. Rows covered by `-KeepFont`,
 `-KeepScheme` or `-SkipFont` show `kept`.
+Two rows cover the linters: `ruff` (found, with its version) and `Biome` (`node_modules/.bin/biome` runs the version
+`package.json` pins; another version is a FAIL until the next install's `npm ci`).
+Three rows cover the global layer, and read only too: `Global rules file` (`~/.claude/CLAUDE.md` byte for byte the
+same as `global/CLAUDE.md`; `missing` or `differs` is a FAIL, and so is a clone without the source), `agent-wiki`
+(`clean`, or what it is instead: `missing`, `behind`, `not a clone` and `unreachable` are a FAIL; `dirty`, `ahead`,
+`diverged` and `detached` show `kept`, since that is your work and the installer leaves it; `-Check` reads the remote
+with `git ls-remote` and never fetches) and `Pre-merge gate` (`~/.claude/skills/pre-merge-review/gate.py` present).
 The install records the keep flags it ran with in `~/.claude/claude-setup-state.json` (`flags`); `/setup-check` and
 `shell_matrix.py` pass them to the check and the repair, so a font or scheme you kept is never overwritten.
 
@@ -299,13 +325,16 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 
 | In this repo | On the machine |
 | --- | --- |
-| `settings.json` | written fresh as `~/.claude/settings.json` on a PC's first run, merged into it after (model, theme, status line, `env`, permissions; see the merge rules below) |
+| `settings.json` | written fresh as `~/.claude/settings.json` on a PC's first run, merged into it after (model and effort, theme, status line, `env`, skill overrides, permissions; see the merge rules below) |
+| `global/CLAUDE.md` | `~/.claude/CLAUDE.md`, the global rules, written on every run when missing or different (after the clean slate's one-time deletion of the old file); the file it replaces goes to the run's backup folder |
+| none (`Doofess/agent-wiki`, a private repo of its own) | cloned to `C:\dev\agent-wiki` (beside the claude-setup clone) through `gh`'s credentials, fast-forwarded on every run when clean; local changes and unpushed commits are left alone |
 | `themes/*.json` | `~/.claude/themes/`; `custom:clear` is Claude Code's `dark` with `userMessageBackground` set to Campbell's background `#0c0c0c`, so the sticky prompt line at the top (the last prompt, once it scrolls away) has no grey bar, and `background` set to Campbell's bright white `#F2F2F2`, so background work (the `1 shell` pill under the prompt, the background-tasks dialog) is white instead of cyan. A typed `/command`'s echo row and the selected row in the background-tasks list lose their grey too. Its text stays the dim `subtle` grey and it has no border: Claude Code draws that one-row line itself, with no mod hook |
 | `statusbar.py` | `~/.claude/statusbar.py`, run by `statusLine` in `settings.json` every 60 s so the reset countdowns move |
 | `skills/<name>/` | `~/.claude/skills/<name>/` |
 | `mods/session-cards/` | stays in the repo; `install.ps1` adds its folder to `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json` and checks it with `claude plugin validate` |
 | `terminal/profile.json` | not copied; its font and `colorScheme` are written into Windows Terminal's `profiles.defaults`, and a `colorScheme` on the default profile itself is removed (see [`terminal/README.md`](../terminal/README.md)) |
 | `clean_slate.py` | not copied; the one-time reset runs it to edit `~/.claude.json` and the state file |
+| `package.json`, `package-lock.json` | not copied; `npm ci` installs the pinned Biome into the clone's `node_modules/` when it is missing or another version |
 
 Not versioned on purpose: `~/.claude.json` (login state; the reset edits two toggles in it), `.credentials.json`,
 `history.jsonl`. Synced plugins and claude.ai connectors follow the account, so they need no setup here.
@@ -350,8 +379,9 @@ project that needs one adds it in its own `.claude/settings.json` (MCP servers i
 ### Settings merge rules
 
 On a PC's first run the template is written as `~/.claude/settings.json` (see the clean slate above). After that
-`settings.json` is merged into the machine's: `env` entry by entry (the repo wins a conflict, the machine's other
-entries stay), `permissions` with arrays unioned, and every other key replaced by the repo's value. A key removed from
+`settings.json` is merged into the machine's: `env` and `skillOverrides` entry by entry (the repo wins a conflict, the
+machine's other entries stay, so a skill a machine turned off itself stays off), `permissions` with arrays unioned, and
+every other key replaced by the repo's value. A key removed from
 the repo stays on the machine, so retiring one needs an explicit step in `install.ps1`.
 
 `env.CLAUDE_CODE_PLUGIN_DIRS` (`;`-separated) is the one `env` entry that is unioned rather than replaced: the

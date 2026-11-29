@@ -100,11 +100,12 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(len(row), 1)
         self.assertIn("$themeFileOk", row[0])
 
-    def test_installer_copies_no_global_rules_agents_or_presets(self):
+    def test_installer_copies_the_global_rules_file_and_no_agents_or_presets(self):
         text = read("install.ps1")
         for gone in ("agents", "mcp-presets", "plugins", ".claude-plugin", "mcp_off.py", "chrome_off.py"):
             self.assertFalse(os.path.exists(os.path.join(ROOT, gone)), gone)
-        self.assertNotIn("Join-Path $repo 'global", text)
+        # From global/, only the rules file: the rest of the folder (if any) is not the installer's.
+        self.assertEqual(re.findall(r"Join-Path \$repo 'global[^']*'", text), ["Join-Path $repo 'global\\CLAUDE.md'"])
         self.assertNotIn("Join-Path $repo 'agents", text)
         for flag in ("SkipPlugins", "SkipLsp", "SkipKotlinLsp"):
             self.assertNotIn(flag, text)
@@ -132,6 +133,47 @@ class InstallerTest(unittest.TestCase):
             calls = [l for l in tail.splitlines() if re.search(r"(?<![\w-])%s(?![\w-])" % fn, l)]
             for l in calls:
                 self.assertIn("-DryRun", l, l)
+        # The global layer's rows read only: the writers have no dry run, so they never appear after the install block.
+        for fn in ("Install-GlobalRules", "Update-Wiki"):
+            self.assertNotRegex(tail, r"(?<![\w-])%s(?![\w-])" % fn)
+        self.assertIn("Get-GlobalRulesState $rulesSource $rulesPath", tail)
+        self.assertIn("Get-WikiState $wikiDir $wikiGit", tail)
+
+    def test_the_global_layer_has_its_rows(self):
+        lines = [l for l in read("install.ps1").splitlines() if l.startswith("Add-SameRow ")]
+        for name in ("Global rules file", "agent-wiki", "Pre-merge gate"):
+            self.assertEqual(len([l for l in lines if l.startswith("Add-SameRow '%s' " % name)]), 1, name)
+        wiki = next(l for l in lines if l.startswith("Add-SameRow 'agent-wiki' "))
+        self.assertIn("($wiki.State -eq 'clean') ($wikiLocalWork -contains $wiki.State)", wiki)   # local work reads kept
+        gate = next(l for l in lines if l.startswith("Add-SameRow 'Pre-merge gate' "))
+        self.assertIn("$gateOk", gate)
+        self.assertIn("$gate = Join-Path $claudeDir 'skills\\pre-merge-review\\gate.py'", read("install.ps1"))
+
+    def test_the_lint_tools_are_installed_once_and_checked_read_only(self):
+        text = read("install.ps1")
+        for cli in ("$ruffCli = { & ruff @args }", "$wingetCli = { & winget @args }", "$npmCli = { & npm.cmd @args }",
+                    "$biomeCli = { & (Join-Path $repo 'node_modules\\.bin\\biome.cmd') @args }"):
+            self.assertIn(cli, text)
+        start, tail_at = text.index("if (-not $Check) {"), text.index("Write-Step 'Same experience'")
+        block, tail = text[start:tail_at], text[tail_at:]
+        self.assertEqual(len(re.findall(r"(?m)^\s*\$\w+ = Install-Ruff \$ruffCli \$wingetCli \{", block)), 1)
+        self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Install-Biome (.*)$", block), ["$repo $biomeCli $npmCli"])
+        for fn in ("Install-Ruff", "Install-Biome"):
+            self.assertNotRegex(tail, r"(?<![\w-])%s(?![\w-])" % fn)
+        self.assertIn("Get-RuffVersion $ruffCli", tail)
+        self.assertIn("Get-BiomeState $repo $biomeCli", tail)
+        rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow ")]
+        for name in ("ruff", "Biome"):
+            self.assertEqual(len([l for l in rows if l.startswith("Add-SameRow '%s' " % name)]), 1, name)
+
+    def test_the_wiki_is_doofess_agent_wiki_through_gh_beside_the_clone(self):
+        text = read("install.ps1")
+        self.assertIn("$wikiUrl = 'https://github.com/Doofess/agent-wiki.git'", text)
+        self.assertIn("$wikiGit = { Invoke-GhGit @args }", text)
+        self.assertIn("$wikiDir = Get-WikiDir $repo", text)
+        self.assertIn("$wikiLocalWork = @('dirty', 'ahead', 'diverged', 'detached')", text)
+        block = text[text.index("if (-not $Check) {"):text.index("Write-Step 'Same experience'")]
+        self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Update-Wiki (.*)$", block), ["$wikiDir $wikiUrl $wikiGit"])
 
 
 FIXTURES = os.path.join(ROOT, "tests", "fixtures", "terminal")
@@ -912,6 +954,554 @@ class MergeParityTest(unittest.TestCase):
             self.assertEqual(doc["env"]["MACHINE_ONLY_KEY"], "Home Office ✔", name)
 
 
+OVERRIDES_DRIVER = """param([string]$InFile)
+$ErrorActionPreference = 'Stop'
+{HELPERS}
+$in = [IO.File]::ReadAllText($InFile, [Text.Encoding]::UTF8) | ConvertFrom-Json
+$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json
+$before = $tpl | ConvertTo-Json -Depth 20 -Compress
+$merged = Merge-ClaudeSettings $in.current $tpl 'C:\\r'
+[Console]::Out.Write(([pscustomobject]@{ Merged = $merged; TemplateChanged = (($tpl | ConvertTo-Json -Depth 20 -Compress) -ne $before) } | ConvertTo-Json -Depth 20 -Compress))
+"""
+
+
+class SkillOverridesMergeBase:
+    """skillOverrides merges per key like env: the repo's keys win, the machine's other overrides survive."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.script = os.path.join(cls.tmp, "overrides.ps1")
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(OVERRIDES_DRIVER.replace("{HELPERS}", merge_helpers()))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def merge(self, current):
+        path = os.path.join(self.tmp, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"current": current, "template": os.path.join(ROOT, "settings.json")}, f)
+        r = run_engine(self.engine, self.script, path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = json.loads(r.stdout)
+        self.assertFalse(out["TemplateChanged"])
+        return out["Merged"]
+
+    def template_overrides(self):
+        return json.loads(read("settings.json"))["skillOverrides"]
+
+    def test_a_machine_only_override_survives_and_the_repo_wins_on_its_own_keys(self):
+        merged = self.merge({"skillOverrides": {"docx": "on", "my-own-skill": "off", "claude-api": "name-only"}})
+        want = dict(self.template_overrides(), **{"my-own-skill": "off", "claude-api": "name-only"})
+        self.assertEqual(merged["skillOverrides"], want)
+        self.assertEqual(merged["skillOverrides"]["docx"], "off")
+
+    def test_a_machine_without_overrides_gets_the_templates(self):
+        self.assertEqual(self.merge({"theme": "x"})["skillOverrides"], self.template_overrides())
+
+    def test_a_second_merge_changes_nothing(self):
+        once = self.merge({"skillOverrides": {"mine": "off"}})
+        self.assertEqual(self.merge(once), once)
+
+
+per_engine(SkillOverridesMergeBase, globals())
+
+
+def ps_functions(*names):
+    """The source of each named install.ps1 function (a one-line function, or up to its closing brace at column 0)."""
+    source = read("install.ps1").replace("\r\n", "\n")
+    out = []
+    for name in names:
+        m = re.search(r"^function %s\b.*$" % re.escape(name), source, re.MULTILINE)
+        assert m is not None, name
+        first = m.group(0)
+        if first.count("{") == first.count("}") and first.rstrip().endswith("}"):
+            out.append(first)
+        else:
+            end = re.compile(r"^}", re.MULTILINE).search(source, m.end())
+            out.append(source[m.start():end.end()])
+    return "\n".join(out)
+
+
+def snapshot(root):
+    """Every file and folder under root (root included) with its bytes and mtime: equal snapshots mean nothing was written."""
+    if not os.path.exists(root):
+        return None
+    out = {}
+    for d, dirs, files in os.walk(root):
+        out[os.path.relpath(d, root) + os.sep] = os.stat(d).st_mtime_ns
+        for name in files:
+            p = os.path.join(d, name)
+            with open(p, "rb") as f:
+                out[os.path.relpath(p, root)] = (f.read(), os.stat(p).st_mtime_ns)
+    return out
+
+
+RULES_FIXTURE = os.path.join(ROOT, "tests", "fixtures", "rules", "CLAUDE.md")
+RULES_DRIVER = """param([string]$Mode, [string]$Source, [string]$Dest, [string]$Backup)
+$ErrorActionPreference = 'Stop'
+{HELPERS}
+if ($Mode -eq 'check') { [Console]::Out.Write((Get-GlobalRulesState $Source $Dest)) }
+else { [Console]::Out.Write((Install-GlobalRules $Source $Dest $Backup)) }
+"""
+
+
+class GlobalRulesBase:
+    """~/.claude/CLAUDE.md is the repo's global/CLAUDE.md after every run; the replaced file goes to the run's backup."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.script = os.path.join(cls.tmp, "rules.ps1")
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(RULES_DRIVER.replace("{HELPERS}", ps_functions("Get-GlobalRulesState", "Install-GlobalRules")))
+        with open(RULES_FIXTURE, "rb") as f:
+            cls.rules = f.read()
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.claude = os.path.join(self.work, ".claude")
+        self.dest = os.path.join(self.claude, "CLAUDE.md")
+        self.backup = os.path.join(self.claude, "backups", "claude-setup-1")
+
+    def run_rules(self, mode, source=RULES_FIXTURE):
+        r = run_engine(self.engine, self.script, mode, source, self.dest, self.backup)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r.stdout
+
+    def put(self, path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+
+    def get(self, path):
+        with open(path, "rb") as f:
+            return f.read()
+
+    def test_a_missing_file_is_written_byte_for_byte(self):
+        self.assertEqual(self.run_rules("install"), "missing")
+        self.assertEqual(self.get(self.dest), self.rules)
+        self.assertFalse(os.path.exists(self.backup))   # nothing was replaced
+
+    def test_a_different_file_is_backed_up_then_replaced(self):
+        self.put(self.dest, "old rules ✔\r\n".encode("utf-8"))
+        self.assertEqual(self.run_rules("install"), "differs")
+        self.assertEqual(self.get(self.dest), self.rules)
+        self.assertEqual(self.get(os.path.join(self.backup, "CLAUDE.md")), "old rules ✔\r\n".encode("utf-8"))
+
+    def test_a_second_run_changes_nothing(self):
+        self.run_rules("install")
+        before = snapshot(self.claude)
+        self.assertEqual(self.run_rules("install"), "same")
+        self.assertEqual(snapshot(self.claude), before)
+
+    def test_a_missing_source_writes_nothing_and_says_so(self):
+        self.put(self.dest, b"old")
+        before = snapshot(self.claude)
+        self.assertEqual(self.run_rules("install", os.path.join(self.work, "global", "CLAUDE.md")), "no source")
+        self.assertEqual(snapshot(self.claude), before)
+
+    def test_the_check_reports_and_writes_nothing(self):
+        self.assertEqual(self.run_rules("check"), "missing")
+        self.assertFalse(os.path.exists(self.claude))
+        self.put(self.dest, b"old")
+        before = snapshot(self.claude)
+        self.assertEqual(self.run_rules("check"), "differs")
+        self.assertEqual(snapshot(self.claude), before)
+        self.put(self.dest, self.rules)
+        self.assertEqual(self.run_rules("check"), "same")
+        self.assertEqual(self.run_rules("check", os.path.join(self.work, "nope.md")), "no source")
+
+
+per_engine(GlobalRulesBase, globals())
+
+
+LINT_DRIVER = r"""param([string]$Mode, [string]$Repo)
+$ErrorActionPreference = 'Stop'
+{HELPERS}
+function Write-Log($line) { Add-Content -LiteralPath $env:FAKE_LOG -Value $line }
+$fakeRuff = {
+  Write-Log ('ruff ' + ($args -join ' '))
+  if (Test-Path -LiteralPath $env:FAKE_RUFF_MARK) { Write-Output ('ruff ' + (Get-Content -LiteralPath $env:FAKE_RUFF_MARK)); $global:LASTEXITCODE = 0; return }
+  if ($env:FAKE_RUFF -eq 'exit1') { $global:LASTEXITCODE = 1; return }
+  throw [System.Management.Automation.CommandNotFoundException]::new('ruff')   # as & ruff does when it is not installed
+}
+$fakeWinget = {
+  Write-Log ('winget ' + ($args -join ' '))
+  if ($env:FAKE_WINGET -eq 'missing') { throw [System.Management.Automation.CommandNotFoundException]::new('winget') }
+  if ($env:FAKE_WINGET -eq 'ok') { Set-Content -LiteralPath $env:FAKE_RUFF_MARK -Value '0.17.1'; $global:LASTEXITCODE = 0 } else { Write-Output 'No package found'; $global:LASTEXITCODE = 1 }
+}
+$fakeNpm = {
+  Write-Log ('npm ' + ($args -join ' ') + ' in ' + (Get-Location).Path)
+  if ($env:FAKE_NPM -ne 'ok') { Write-Output 'npm ERR! network'; $global:LASTEXITCODE = 1; return }
+  New-Item -ItemType Directory -Force 'node_modules\.bin' | Out-Null
+  Set-Content -LiteralPath 'node_modules\.bin\biome' -Value '#!/bin/sh'
+  Set-Content -LiteralPath 'node_modules\fake-version' -Value $env:FAKE_NPM_VERSION
+  $global:LASTEXITCODE = 0
+}
+$fakeBiome = {
+  Write-Log ('biome ' + ($args -join ' '))
+  $v = Join-Path $Repo 'node_modules\fake-version'
+  if (-not (Test-Path -LiteralPath $v)) { throw [System.Management.Automation.CommandNotFoundException]::new('biome.cmd') }
+  Write-Output ('Version: ' + (Get-Content -LiteralPath $v)); $global:LASTEXITCODE = 0
+}
+$r = switch ($Mode) {
+  'ruff-version' { [pscustomobject]@{ Version = (Get-RuffVersion $fakeRuff) } }
+  'ruff-install' { Install-Ruff $fakeRuff $fakeWinget { Write-Log 'refresh path' } }
+  'biome-state' { Get-BiomeState $Repo $fakeBiome }
+  'biome-install' { Install-Biome $Repo $fakeBiome $fakeNpm }
+}
+[Console]::Out.Write(($r | ConvertTo-Json -Compress))
+"""
+
+
+class LintToolsBase:
+    """ruff and Biome, which the builders' check hooks run on every PC: installed when missing, left when present."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.script = os.path.join(cls.tmp, "lint.ps1")
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(LINT_DRIVER.replace("{HELPERS}", ps_functions(
+                "Read-Utf8", "Get-RuffVersion", "Install-Ruff", "Get-BiomeState", "Install-Biome")))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.repo = os.path.join(self.work, "claude-setup")   # a fresh clone: the lockfile, no node_modules
+        os.makedirs(self.repo)
+        for name in ("package.json", "package-lock.json"):
+            shutil.copy(os.path.join(ROOT, name), self.repo)
+        self.log = os.path.join(self.work, "calls.log")
+        open(self.log, "w").close()
+        self.env = dict(engine_env(self.engine[0]), FAKE_LOG=self.log, FAKE_RUFF_MARK=os.path.join(self.work, "ruff-installed"),
+                        FAKE_NPM_VERSION=self.pinned())
+
+    def pinned(self):
+        return json.loads(read("package.json"))["devDependencies"]["@biomejs/biome"]
+
+    def run_lint(self, mode, **fakes):
+        env = dict(self.env, **fakes)
+        r = subprocess.run(self.engine[1] + [self.script, mode, self.repo], capture_output=True, text=True, encoding="utf-8", env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return json.loads(r.stdout)
+
+    def calls(self, prefix):
+        with open(self.log, encoding="utf-8") as f:
+            return [l.strip() for l in f if l.startswith(prefix)]
+
+    def test_biome_is_pinned_exactly_and_the_lockfile_agrees(self):
+        # Get-BiomeState compares the installed version with package.json's pin, so the pin is one version, not a range.
+        self.assertRegex(self.pinned(), r"^\d+\.\d+\.\d+$")
+        lock = json.loads(read("package-lock.json"))
+        self.assertEqual(lock["packages"]["node_modules/@biomejs/biome"]["version"], self.pinned())
+        self.assertEqual(lock["packages"][""]["devDependencies"]["@biomejs/biome"], self.pinned())
+
+    def test_ruffs_version_is_read_and_a_missing_or_failing_ruff_has_none(self):
+        self.assertEqual(self.run_lint("ruff-version")["Version"], "")
+        self.assertEqual(self.run_lint("ruff-version", FAKE_RUFF="exit1")["Version"], "")
+        with open(self.env["FAKE_RUFF_MARK"], "w", encoding="utf-8") as f:
+            f.write("0.17.1\n")
+        self.assertEqual(self.run_lint("ruff-version")["Version"], "0.17.1")
+
+    def test_a_missing_ruff_is_installed_through_winget_once(self):
+        out = self.run_lint("ruff-install", FAKE_WINGET="ok")
+        self.assertEqual((out["Action"], out["Version"]), ("installed", "0.17.1"), out)
+        self.assertEqual(self.calls("winget"), [
+            "winget install --id astral-sh.ruff -e --silent --accept-package-agreements --accept-source-agreements"])
+        self.assertEqual(self.calls("refresh"), ["refresh path"])
+        out = self.run_lint("ruff-install", FAKE_WINGET="ok")
+        self.assertEqual(out["Action"], "none", out)
+        self.assertEqual(len(self.calls("winget")), 1)   # the second run calls no winget
+
+    def test_a_failed_or_missing_winget_is_a_failure_with_its_reason(self):
+        for winget in ("fail", "missing"):
+            with self.subTest(winget=winget):
+                out = self.run_lint("ruff-install", FAKE_WINGET=winget)
+                self.assertEqual((out["Action"], out["Version"]), ("failed", ""), out)
+                self.assertTrue(out["Error"], out)
+
+    def test_a_fresh_clone_gets_biome_through_npm_ci_once(self):
+        out = self.run_lint("biome-state")
+        self.assertEqual((out["State"], out["Want"], out["Have"]), ("missing", self.pinned(), ""), out)
+        out = self.run_lint("biome-install", FAKE_NPM="ok")
+        self.assertEqual((out["State"], out["Action"]), ("missing", "installed"), out)
+        [call] = self.calls("npm")
+        args, cwd = call.split(" in ", 1)
+        self.assertEqual(args, "npm ci --no-audit --no-fund")
+        self.assertEqual(os.path.normcase(os.path.realpath(cwd)), os.path.normcase(os.path.realpath(self.repo)))   # in the clone
+        self.assertEqual(self.run_lint("biome-state")["State"], "ok")
+        before = snapshot(self.repo)
+        out = self.run_lint("biome-install", FAKE_NPM="ok")
+        self.assertEqual((out["State"], out["Action"]), ("ok", "none"), out)
+        self.assertEqual(len(self.calls("npm")), 1)   # a second run runs no npm ci
+        self.assertEqual(snapshot(self.repo), before)
+
+    def test_another_biome_version_is_replaced_by_the_pinned_one(self):
+        self.run_lint("biome-install", FAKE_NPM="ok", FAKE_NPM_VERSION="2.5.0")
+        out = self.run_lint("biome-state")
+        self.assertEqual((out["State"], out["Have"]), ("differs", "2.5.0"), out)
+        out = self.run_lint("biome-install", FAKE_NPM="ok")
+        self.assertEqual((out["State"], out["Action"]), ("differs", "installed"), out)
+        self.assertEqual(self.run_lint("biome-state")["State"], "ok")
+
+    def test_biome_without_its_bin_shim_counts_as_missing(self):
+        self.run_lint("biome-install", FAKE_NPM="ok")
+        os.remove(os.path.join(self.repo, "node_modules", ".bin", "biome"))
+        self.assertEqual(self.run_lint("biome-state")["State"], "missing")
+
+    def test_a_failed_npm_ci_is_a_failure_with_its_reason(self):
+        out = self.run_lint("biome-install", FAKE_NPM="fail")
+        self.assertEqual(out["Action"], "failed", out)
+        self.assertIn("npm ERR! network", out["Error"])
+
+    def test_the_check_writes_nothing(self):
+        before = snapshot(self.repo)
+        self.assertEqual(self.run_lint("biome-state")["State"], "missing")
+        self.assertEqual(snapshot(self.repo), before)
+        self.assertEqual(self.calls("npm"), [])
+
+
+per_engine(LintToolsBase, globals())
+
+
+WIKI_FUNCTIONS = ("Invoke-GhGit", "Invoke-WikiGit", "Get-WikiDir", "Get-WikiState", "Update-Wiki")
+WIKI_DRIVER = """param([string]$Mode, [string]$Dir, [string]$Url, [string]$Gh)
+$ErrorActionPreference = 'Stop'
+{HELPERS}
+# $Gh = '1': the installer's own git, with GitHub CLI's credentials (a local remote never asks for any).
+$git = if ($Gh -eq '1') { { Invoke-GhGit @args } } else { { & git @args } }
+$r = switch ($Mode) {
+  'state' { Get-WikiState $Dir $git }
+  'update' { Update-Wiki $Dir $Url $git }
+  'dir' { Get-WikiDir $Dir $git }
+}
+[Console]::Out.Write(($r | ConvertTo-Json -Compress))
+"""
+
+
+class WikiBase:
+    """agent-wiki against a scratch bare remote: cloned when missing, fast-forwarded when clean, local work never touched."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.script = os.path.join(cls.tmp, "wiki.ps1")
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(WIKI_DRIVER.replace("{HELPERS}", ps_functions(*WIKI_FUNCTIONS)))
+        # The machine's git config stays out (this PC's system config sets init.defaultBranch master and autocrlf).
+        gitconfig = os.path.join(cls.tmp, "gitconfig")
+        with open(gitconfig, "w", encoding="utf-8") as f:
+            f.write("[user]\n\tname = Wiki Test\n\temail = wiki@example.invalid\n[init]\n\tdefaultBranch = main\n")
+        cls.env = {k: v for k, v in engine_env(cls.engine[0]).items() if not k.upper().startswith("GIT_")}
+        cls.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=gitconfig)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.remote = os.path.join(self.work, "agent-wiki.git")
+        self.git("init", "-q", "--bare", "-b", "main", self.remote)
+        self.wiki = os.path.join(self.work, "dev", "agent-wiki")
+        self.other = os.path.join(self.work, "laptop", "agent-wiki")   # the other PC's clone
+
+    def git(self, *args, cwd=None):
+        r = subprocess.run(["git", *args], cwd=cwd or self.work, capture_output=True, text=True, encoding="utf-8", env=self.env)
+        self.assertEqual(r.returncode, 0, "git %s: %s%s" % (" ".join(args), r.stdout, r.stderr))
+        return r.stdout.strip()
+
+    def push_page(self, name, text="page\n"):
+        """The other PC writes a page and pushes it."""
+        if not os.path.exists(self.other):
+            self.git("clone", "-q", self.remote, self.other)
+        with open(os.path.join(self.other, name), "w", encoding="utf-8") as f:
+            f.write(text)
+        self.git("add", name, cwd=self.other)
+        self.git("commit", "-q", "-m", "add " + name, cwd=self.other)
+        self.git("push", "-q", "origin", "HEAD:main", cwd=self.other)
+        return self.git("rev-parse", "HEAD", cwd=self.other)
+
+    def head(self, path=None):
+        return self.git("rev-parse", "HEAD", cwd=path or self.wiki)
+
+    def run_wiki(self, mode, path=None, gh=False):
+        r = subprocess.run(self.engine[1] + [self.script, mode, path or self.wiki, self.remote, "1" if gh else "0"],
+                           capture_output=True, text=True, encoding="utf-8", env=self.env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return json.loads(r.stdout)
+
+    def test_a_missing_wiki_is_cloned(self):
+        tip = self.push_page("index.md")
+        out = self.run_wiki("update")
+        self.assertEqual((out["State"], out["Action"]), ("missing", "cloned"), out)
+        self.assertEqual(self.head(), tip)
+        self.assertEqual(self.run_wiki("state")["State"], "clean")
+
+    def test_a_clean_wiki_that_is_behind_is_fast_forwarded(self):
+        self.push_page("index.md")
+        self.run_wiki("update")
+        tip = self.push_page("decisions.md")
+        self.assertEqual(self.run_wiki("state")["State"], "behind")
+        out = self.run_wiki("update")
+        self.assertEqual((out["State"], out["Action"]), ("behind", "fast-forwarded"), out)
+        self.assertEqual(self.head(), tip)
+        self.assertEqual(self.run_wiki("state")["State"], "clean")
+
+    def test_a_second_run_writes_nothing(self):
+        self.push_page("index.md")
+        self.run_wiki("update")
+        before = snapshot(self.wiki)
+        out = self.run_wiki("update")
+        self.assertEqual((out["State"], out["Action"]), ("clean", "none"), out)
+        self.assertEqual(snapshot(self.wiki), before)   # not even FETCH_HEAD
+
+    def test_an_empty_remote_is_cloned_and_followed_once_it_has_a_page(self):
+        out = self.run_wiki("update")
+        self.assertEqual((out["State"], out["Action"]), ("missing", "cloned"), out)
+        self.assertEqual(self.run_wiki("state")["State"], "clean")
+        self.assertEqual(self.run_wiki("update")["Action"], "none")
+        tip = self.push_page("index.md")
+        self.assertEqual(self.run_wiki("state")["State"], "behind")
+        self.assertEqual(self.run_wiki("update")["Action"], "fast-forwarded")
+        self.assertEqual(self.head(), tip)
+
+    def local_commit(self, name):
+        with open(os.path.join(self.wiki, name), "w", encoding="utf-8") as f:
+            f.write("mine\n")
+        self.git("add", name, cwd=self.wiki)
+        self.git("commit", "-q", "-m", "local " + name, cwd=self.wiki)
+        return self.head()
+
+    def assert_left_alone(self, state):
+        """The remote moves on, then the update leaves the clone exactly as it was and names its state."""
+        self.push_page("remote-news.md")
+        before = snapshot(self.wiki)
+        self.assertEqual(self.run_wiki("state")["State"], state)
+        out = self.run_wiki("update")
+        self.assertEqual((out["State"], out["Action"]), (state, "none"), out)
+        self.assertTrue(out["Detail"], out)
+        self.assertEqual(snapshot(self.wiki), before)
+
+    def cloned(self):
+        self.push_page("index.md")
+        self.run_wiki("update")
+
+    def test_uncommitted_changes_are_left_and_reported(self):
+        self.cloned()
+        with open(os.path.join(self.wiki, "index.md"), "w", encoding="utf-8") as f:
+            f.write("my edit\n")
+        self.assert_left_alone("dirty")
+
+    def test_an_untracked_page_is_local_work_too(self):
+        self.cloned()
+        with open(os.path.join(self.wiki, "draft.md"), "w", encoding="utf-8") as f:
+            f.write("draft\n")
+        self.assert_left_alone("dirty")
+
+    def test_unpushed_commits_are_left_and_reported(self):
+        self.cloned()
+        self.local_commit("lesson.md")
+        self.push_page("remote-news.md")   # the remote moves too: ahead and behind
+        before = snapshot(self.wiki)
+        out = self.run_wiki("update")
+        self.assertEqual((out["State"], out["Action"]), ("diverged", "none"), out)
+        self.assertEqual(snapshot(self.wiki), before)
+
+    def test_unpushed_commits_on_an_unchanged_remote_are_ahead(self):
+        self.cloned()
+        mine = self.local_commit("lesson.md")
+        before = snapshot(self.wiki)
+        out = self.run_wiki("update")
+        self.assertEqual((out["State"], out["Action"]), ("ahead", "none"), out)
+        self.assertIn("1", out["Detail"])
+        self.assertEqual(snapshot(self.wiki), before)
+        self.assertEqual(self.head(), mine)
+
+    def test_ahead_of_a_fetched_remote_is_still_diverged(self):
+        # The remote's new commit is already fetched (by hand, say), so the clone knows both sides.
+        self.cloned()
+        self.local_commit("lesson.md")
+        self.push_page("remote-news.md")
+        self.git("fetch", "-q", "origin", cwd=self.wiki)
+        before = snapshot(self.wiki)
+        out = self.run_wiki("update")
+        self.assertEqual((out["State"], out["Action"]), ("diverged", "none"), out)
+        self.assertEqual(snapshot(self.wiki), before)
+
+    def test_a_detached_head_is_left(self):
+        self.cloned()
+        self.git("checkout", "-q", "--detach", cwd=self.wiki)
+        self.assert_left_alone("detached")
+
+    def test_a_folder_that_is_not_a_clone_is_left(self):
+        os.makedirs(self.wiki)
+        with open(os.path.join(self.wiki, "notes.md"), "w", encoding="utf-8") as f:
+            f.write("not git\n")
+        before = snapshot(self.wiki)
+        out = self.run_wiki("update")
+        self.assertEqual((out["State"], out["Action"]), ("not a clone", "none"), out)
+        self.assertEqual(snapshot(self.wiki), before)
+
+    def test_the_check_writes_nothing(self):
+        self.assertEqual(self.run_wiki("state")["State"], "missing")
+        self.assertFalse(os.path.exists(self.wiki))
+        self.cloned()
+        self.push_page("remote-news.md")
+        page = os.path.join(self.wiki, "index.md")
+        later = os.stat(page).st_mtime + 60
+        os.utime(page, (later, later))   # same bytes, new time: a plain `git status` would rewrite the index
+        before = snapshot(self.wiki)
+        self.assertEqual(self.run_wiki("state")["State"], "behind")
+        self.assertEqual(snapshot(self.wiki), before)
+
+    def test_the_installers_gh_git_passes_every_argument_through(self):
+        # Invoke-GhGit adds GitHub CLI's credential helper; a local remote never asks for credentials.
+        tip = self.push_page("index.md")
+        out = self.run_wiki("update", gh=True)
+        self.assertEqual((out["State"], out["Action"]), ("missing", "cloned"), out)
+        self.assertEqual(self.head(), tip)
+        tip = self.push_page("decisions.md")
+        self.assertEqual(self.run_wiki("update", gh=True)["Action"], "fast-forwarded")
+        self.assertEqual(self.head(), tip)
+        self.assertEqual(self.run_wiki("state", gh=True)["State"], "clean")
+
+    def test_the_wiki_sits_beside_the_main_checkout_even_from_a_worktree(self):
+        main = os.path.join(self.work, "dev", "claude-setup")
+        self.git("init", "-q", main)
+        self.git("commit", "-q", "--allow-empty", "-m", "root", cwd=main)
+        tree = os.path.join(main, ".claude", "worktrees", "t2")
+        self.git("worktree", "add", "-q", tree, cwd=main)
+        plain = os.path.join(self.work, "src", "claude-setup")   # a copy that is no git clone
+        os.makedirs(plain)
+        for path, want in ((main, self.wiki), (tree, self.wiki), (plain, os.path.join(self.work, "src", "agent-wiki"))):
+            got = self.run_wiki("dir", path)
+            self.assertEqual(os.path.normcase(os.path.realpath(got)), os.path.normcase(os.path.realpath(want)), path)
+
+    def test_an_unreachable_remote_is_reported_and_nothing_changes(self):
+        self.cloned()
+        os.rename(self.remote, self.remote + ".gone")
+        before = snapshot(self.wiki)
+        out = self.run_wiki("update")
+        self.assertEqual((out["State"], out["Action"]), ("unreachable", "none"), out)
+        self.assertTrue(out["Detail"], out)
+        self.assertEqual(snapshot(self.wiki), before)
+
+
+per_engine(WikiBase, globals())
+
+
 @unittest.skipUnless(PWSH, "pwsh is not on PATH")
 class UserAdvisorTest(unittest.TestCase):
     """The advisor is per project (skills/advisor-switch); the installer takes it out of the user settings."""
@@ -1023,6 +1613,18 @@ class SetupCheckStaticTest(unittest.TestCase):
         step5 = self.steps()[5]
         for word in ("flags", "-KeepFont", "-KeepScheme", "-SkipFont"):
             self.assertIn(word, step5)
+
+    def test_the_global_layer_is_expected_not_absent(self):
+        text = read("skills", "setup-check", "SKILL.md")
+        self.assertNotRegex(text, r"CLAUDE\.md` must not\s+exist")   # the clean slate's rule before the global rules file
+        layer = text[text.index("**Global layer.**"):]
+        layer = layer[:layer.index("\n9. ")]
+        for needle in ("<repo>\\global\\CLAUDE.md", "~/.claude/CLAUDE.md", "agent-wiki", "git -C",
+                       "~/.claude/skills/pre-merge-review/gate.py", "; exit 0"):
+            self.assertIn(needle, layer)
+        # Every row the installer adds for the layer is named, so a FAIL in the matrix leads here.
+        for row in ("Global rules file", "agent-wiki", "Pre-merge gate"):
+            self.assertIn("`%s`" % row, layer)
 
     def test_installer_records_repo_inside_the_write_block(self):
         text = read("install.ps1").replace("\r\n", "\n")

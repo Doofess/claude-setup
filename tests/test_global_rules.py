@@ -56,7 +56,7 @@ def lines_with(text, *words):
 
 # Each spec decision (#75) and the tokens its section must carry. A token is a name or a quote, not prose.
 RULE_ANCHORS = {
-    "Scope": ["main session", "subagent", "brief", "re-delegate"],
+    "Scope": ["main session", "subagent", "brief", "re-delegate", "agent definition"],
     "The lead": [
         "chief-of-staff", "subagents", "context pointers", "outcome first", "trivial", "recurring job",
         "three to four", "background", "standing instruction", "When in doubt, don't spawn",
@@ -177,6 +177,14 @@ class SkillCopyTest(unittest.TestCase):
             self.assertIn(name, found, "missing section: " + name)
             for token in tokens:
                 self.assertIn(token, found[name], "%s lacks %r" % (name, token))
+
+    def test_scout_notes_are_a_cited_source_folder_and_only_the_lead_commits(self):
+        # The scouts write raw notes into shared/notes/ (a guard hook keeps them there) and never run git in the wiki.
+        remember = sections(read(SKILL))["Remember"]
+        self.assertTrue(lines_with(remember, "only the lead commits"))
+        self.assertTrue(lines_with(remember, "shared/notes/", "scouts"))
+        self.assertTrue(lines_with(remember, "notes", "cite", "never copy"))
+        self.assertTrue(lines_with(remember, "notes", "push", "pages"))
 
     def test_the_copy_never_has_the_lead_follow_a_user_only_skill_from_its_file(self):
         # The Skill tool refuses Matt's phase skills and says not to recreate them; reading the SKILL.md went around it.
