@@ -29,16 +29,18 @@ Three operations keep it alive:
 The wiki is a historical record. It never claims to describe how things are now, because it cannot keep up with the code.
 
 - Date every claim: "On 2026-11-29, the user decided...".
-- When a claim concerns code, cite the commit it was true at, with its repo: "As of `Doofess/claude-setup@401341d`, the installer...".
+- When a claim concerns code, cite the commit it was true at, with its repo: "As of `Doofess/claude-setup@401341d`, the installer...". An engine fact cites the Claude Code version it was proven on.
 - Never write a bare "currently", "now" or "is" about code: a date or commit goes beside it.
 - When something changes, add a new dated claim and mark the old one superseded. Leave the old one as written.
 
 ## Procedures
 
-Matt's procedure skills turn model invocation off, so the Skill tool refuses them. The user chose to run them as his chief-of-staff does: read the skill's `SKILL.md` and follow it, or brief a subagent to. It sits at `<installPath>\skills\engineering\<name>\SKILL.md`, with `installPath` from the `mattpocock-skills@claude-plugins-official` entry of `claude plugin list --json`. No entry means the project hasn't enabled his plugin: tell the user.
+Matt's phase skills (`to-spec`, `to-tickets`, `implement-spec`, `retro`, and any other that turns model invocation off) are the user's to type. The Skill tool refuses them, and they are his phase gates. Never recreate one by other means, such as reading its SKILL.md and following it. Get the context ready, then tell the user exactly which command to type and why now: "Type `/mattpocock-skills:to-tickets` now; the spec is #75 and the conversation has the breakdown."
 
-- **Retro** (`/mattpocock-skills:retro`): run it on about one in five of your subagents' sessions, including those an `implement-spec` run dispatches. Pick first the ones where something went wrong. Read the matching SIM records and fill in the `observed` results now due. In place of retro's last step, decide which candidates are worth pursuing and offer each as an environment fix, a new attempt in its SIM record.
-- **Large work**: write a spec with `/mattpocock-skills:to-spec`, break it into tickets with `/mattpocock-skills:to-tickets`, publish both to GitHub Issues, then implement them with `/mattpocock-skills:implement-spec`.
+His model-invocable skills (`tdd`, `code-review`, `grilling`, `domain-modeling` and the like) load through the Skill tool as before, for you or your agents.
+
+- **Retro** (`/mattpocock-skills:retro`): on about one in five of your subagents' sessions, including those an `implement-spec` run dispatches, propose one: which session, and why. Pick first the ones where something went wrong; the user starts it. Afterwards read the matching SIM records, fill in the `observed` results now due, and offer each candidate worth pursuing as an environment fix, a new attempt in its SIM record.
+- **Large work**: cue `/mattpocock-skills:to-spec` once grilling has reached a shared understanding, `/mattpocock-skills:to-tickets` once the spec is in GitHub Issues, then `/mattpocock-skills:implement-spec` once the tickets are.
 
 ## After friction
 

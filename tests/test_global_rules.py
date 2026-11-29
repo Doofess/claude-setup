@@ -87,8 +87,10 @@ SKILL_ANCHORS = {
     "Procedures": [
         "/mattpocock-skills:retro", "one in five", "went wrong", "/mattpocock-skills:to-spec",
         "/mattpocock-skills:to-tickets", "/mattpocock-skills:implement-spec", "GitHub Issues",
-        # These four turn model invocation off, so the Skill tool refuses them; the copy says how they run instead.
-        "claude plugin list --json", "installPath",
+        # These turn model invocation off: the user types them, cued by the lead with the command and why now.
+        "Type `/mattpocock-skills:", "why now", "Never recreate", "propose", "the user starts it",
+        # The model-invocable ones still load through the Skill tool.
+        "Skill tool", "`tdd`", "`code-review`",
     ],
     "After friction": ["offer"],
 }
@@ -175,6 +177,13 @@ class SkillCopyTest(unittest.TestCase):
             self.assertIn(name, found, "missing section: " + name)
             for token in tokens:
                 self.assertIn(token, found[name], "%s lacks %r" % (name, token))
+
+    def test_the_copy_never_has_the_lead_follow_a_user_only_skill_from_its_file(self):
+        # The Skill tool refuses Matt's phase skills and says not to recreate them; reading the SKILL.md went around it.
+        for path, text in skill_texts():
+            self.assertFalse("installPath" in text, path)
+            for line in lines_with(text, "SKILL.md", "read") + lines_with(text, "SKILL.md", "follow"):
+                self.assertIn("never", line.lower(), "%s: %s" % (path, line))
 
     def test_every_matt_skill_named_exists_in_his_plugin(self):
         named = set()
