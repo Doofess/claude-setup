@@ -26,12 +26,15 @@ are the whole procedure; the gate rows further down apply only where it is wired
    second review, while it runs. Check that its findings name files the PR changes (`gh pr diff <n> --name-only`); if
    they don't, it reviewed something else: run it again. If it fails or never reports, run it once more; if that fails
    too, stop and tell the user. Never merge without it.
-4. **Triage.** Check every finding against the code (superpowers:receiving-code-review). Each one ends as **fixed** or
-   **not changed** with the reason you found in the code, never "the reviewer said so" or "probably fine".
+4. **Check the findings.** A finding is a claim to check, not an instruction. For each one, read the lines it names
+   and what they depend on (callers, tests, the spec or issue), and decide from the code whether the claim holds.
+   Accept none on the reviewer's say-so, and dismiss none as "probably fine". Each finding ends as one of:
+   - **fixed**: the code showed the problem; say what changed.
+   - **not changed**: the code shows the finding is wrong or harmless; name the line or test that shows it.
 5. **Fixes.** Commit them, run the project's checks, push. New commits are a new head: back to step 2 for it (note the
    new `headRefOid`), however small the change. Stop when a review leaves nothing that needs a change. If a third round
    still finds something that needs a change, stop and ask the user how to go on.
-6. **Record.** Write the triage to a file outside the repository (the system temp folder) with the file-writing tool,
+6. **Record.** Write the verdicts to a file outside the repository (the system temp folder) with the file-writing tool,
    not a shell heredoc or `echo`: the gate refuses any shell command whose text holds `gh pr merge`, even as data.
    One line per finding (`fixed` or `not changed`, `file:line`, what changed or why not), every round, newest
    round last; for a review with no findings, the line `no findings`. Then, from inside the repository:
@@ -73,7 +76,7 @@ was left and why); when GitHub has merged it, that it merged.
 |---|---|
 | "CI is green, the review is nearly done, merge now" | The review exists to stop the merge. Wait for it. |
 | "It's a one-line follow-up commit, no need to re-review" | The record is per commit. Review it; a small diff is a fast review. |
-| "I'll record now and look at the findings after the merge" | The record posts a comment saying the review was triaged. Record only after step 5. |
+| "I'll record now and look at the findings after the merge" | The record posts a comment saying the findings were checked. Record only after step 5. |
 | "`not changed: fine` will do for this one" | Each reason comes from the code you read: the line that makes the finding wrong or harmless. |
 | "Auto-merge is on, so tell the user it's merged" | It merges when CI passes. Report it as on, then as merged when it is. |
 | "The gate is in the way; merge through `gh api` or the web page" | Never route around it. If the user wants a merge without review, they run `! gh pr merge ...` themselves. |

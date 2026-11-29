@@ -1,14 +1,31 @@
 # claude-setup (this repo)
 
 ## What lives where
-- Installed globally by `install.ps1`: root `settings.json`, `statusbar.py`, `skills/`, `themes/`, `mods/session-cards`. No plugins, agents, hooks, MCP servers, language servers or global CLAUDE.md: the setup is a clean slate.
-- This repo's own project config, never installed: `.claude/settings.json` (skill overrides, claude.ai connectors off, the pre-merge gate hook), `.mcp.json` (Playwright) and the `live-check` skill.
+- The global layer, installed on every PC by `install.ps1`: root `settings.json` (the template), `statusbar.py`, `skills/` (`chief-of-staff` among them), `themes/`, `mods/session-cards`, and `global/CLAUDE.md` as `~/.claude/CLAUDE.md`, the global rules (the team lead, grilling, plans, `gh`, which `code-review`). It also clones the wiki, `Doofess/agent-wiki`, to `C:\dev\agent-wiki`. No plugins, agents, hooks, MCP servers or language servers at user level.
+- This repo's own project config, never installed: `.claude/settings.json` (Matt Pocock's plugin, three skill trims, claude.ai connectors off, the pre-merge gate hook, agent worktrees based on the lead's HEAD), the `live-check` skill, the 11-agent roster in `.claude/agents/` and its hook scripts in `.claude/hooks/` (see Agents). There is no `.mcp.json`: no MCP server starts with a session.
+- Matt's per-repo setup: the Agent skills block below, `docs/agents/` and `GLOSSARY.md`. Use the glossary's terms.
 
 ## Tools in this repo
 - Web: WebSearch, and WebFetch through the `web-fetch` agent.
-- Browser: the `playwright` MCP server (`.mcp.json`: `@playwright/mcp` at a fixed version through `npx`, headless Edge, profile in memory, no sign-ins). Its tools are deferred: load them with ToolSearch. It reads and writes files only inside the repo; a screenshot without a file name lands in `.playwright-mcp/` (gitignored). The first start on a PC downloads it; if that times out, reconnect it in `/mcp`.
-- Claude Code's own window is not a web page: screenshot it with `live-check`, never Playwright.
-- Skills: `skillOverrides` turns off what this repo never uses. A skill takes its bare name (`docx`), except `anthropic-skills:deep-research`, which needs the qualified one (2.1.332). Check a change with `claude -p "list your skill names"` from the repo; print mode leaves out the interactive-only skills (the `artifact-*` ones, kept on here), so check those in an interactive session.
+- Browser: only the `live-checker` agent has one, the Playwright MCP server written into its own file as `browser` (`@playwright/mcp` at a fixed version through `npx`, headless Edge, profile in memory, no sign-ins). It starts with that agent and stops with it; the lead has no browser tool, so dispatch `live-checker` for a web page or a rendered picture. The first start on a PC downloads it.
+- Claude Code's own window is not a web page: `live-checker` screenshots it with the `live-check` skill, never the browser.
+- Microsoft's docs: only the `platform-scout` agent has the Microsoft Learn MCP server (remote, no install, no key), written into its own file.
+- Skills: the template turns off the 11 skills no project uses; this repo's `skillOverrides` turns off three more, `built-in-browser` and `chrome-browser` (the browser here is the live checker's Playwright) and `claude-api`. Both levels' overrides apply here, key by key (2.1.332), so never repeat a template key in the project. A skill takes its bare name (`docx`), except `anthropic-skills:deep-research`, which needs the qualified one (2.1.332). Check a change with `claude -p "list your skill names"` from the repo; print mode leaves out the interactive-only skills (the `artifact-*` ones, kept on here), so check those in an interactive session.
+- Matt Pocock's skills: the `mattpocock-skills@claude-plugins-official` plugin, enabled at project scope in `.claude/settings.json`, so only this repo's sessions load it. Call them by their qualified names (`/mattpocock-skills:to-spec`).
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues on `Doofess/claude-setup`, through `gh`; pull requests are not a request surface. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels, each named after its role: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` at the root, and `docs/adr/` from the first ADR on. See `docs/agents/domain.md`.
 
 ## Tests
 - `python -m unittest discover -s tests -q`
@@ -28,3 +45,42 @@
 - Binary: `$USERPROFILE/.local/share/claude/versions/<version>`, search it with `rg -a`.
 - Mod API types: `$LOCALAPPDATA/Temp/claude/bundled-skills/<version>/*/plugin-authoring/types/claude-code.d.ts`.
 - The `live-check` skill does both, plus the demo-window capture.
+
+## Agents
+The roster: 11 agents in `.claude/agents/`, each made for a job that recurs in this repo's history. Brief one with the ticket, the integration branch and pointers; its file already holds its area's commands, seams and pitfalls. `tests/test_roster.py` pins what follows.
+
+| Agent | Model, effort | The lead uses it |
+|---|---|---|
+| `statusbar-dev` | Sonnet, high | for a ticket on `statusbar.py` |
+| `mod-dev` | Opus, high | for a ticket on `mods/session-cards` |
+| `installer-dev` | Opus, high | for a ticket on `install.ps1`, the launchers, the template, `themes/`, `terminal/`, `clean_slate.py` or `shell_matrix.py` |
+| `skill-writer` | Opus, high | for a ticket on a skill or its script, an agent file, a hook script, `global/CLAUDE.md` or this file |
+| `docs-writer` | Sonnet, medium | when the docs are the ticket (a rewrite, a restructure, pictures); a code ticket's own doc lines belong to its builder |
+| `engine-scout` | Sonnet, medium | before a design leans on something Claude Code does, after an engine update, or when a mod or agent lever misbehaves |
+| `platform-scout` | Sonnet, medium | before the installer leans on Windows Terminal, PowerShell, Git Bash, VS Code or winget behaviour, or when the two PCs differ |
+| `live-checker` | Sonnet, medium | when a builder reports "needs a live check", and for docs pictures |
+| `machine-checker` | Sonnet, medium | after an install, after a merge that touches the installer, or when shells or PCs differ; it repairs only when the brief says "repair" |
+| `test-runner` | Haiku, low | for a suite's result when no builder or merger is already running it |
+| `merger` | Sonnet, medium | each time a builder reports done: it merges the branch into the integration branch, runs both suites, and pushes or tidies only when told |
+
+- **Builders** (the first five) run in a worktree of their own, fresh per ticket: one ticket, one spawn. `worktree.baseRef: "head"` in `.claude/settings.json` starts that worktree at your HEAD (without it, at the default branch; 2.1.332), and each builder still checks its base first. The four code builders preload Matt's `tdd` and test at their file's standing seams; a seam outside them comes back to you to agree with the user. They commit, merge the integration tip and report; they never push.
+- **Scouts** change nothing. Their one file tool, Write, reaches only `C:\dev\agent-wiki\shared\notes\claude-code\` (`engine-scout`) or `...\notes\windows\` (`platform-scout`), and their git and gh calls are read-only. Their shells could still write a file; their instructions forbid it, and no guard does. You file the durable parts in the wiki and commit.
+- **The merger** works in your checkout, where the integration branch is checked out, so run one merger at a time and keep the tree clean while it runs.
+- An agent's own hooks and MCP servers load only when the repo folder is trusted on that PC.
+- No agent can spawn agents, and none has memory of its own: the wiki is the memory.
+
+### Guards
+Each is a script in `.claude/hooks/` wired in the agent's own file, with its reason beside it there and here. They read command text, as the gate does, and a guard turns its own error into a refusal. `tests/test_agent_hooks.py` covers them. Before you change one, read its reason.
+
+What a guard promises, decided by the user on 2026-11-29: it catches honest mistakes and plausible wrong commands, including the obvious workaround after a refusal (`gh api` instead of `gh pr`). It is not a security boundary. A command written to slip past it is out of scope, and a review should judge the guards against this promise. The hard barrier is on GitHub: `main` is protected (pull requests only, no force-push, no deletion, admins included), so nothing unreviewed lands on it whatever an agent types.
+
+| Script | On | It does | Why |
+|---|---|---|---|
+| `check_edit.py` | the four code builders, after each Edit or Write | hands back a `.ps1` that Windows PowerShell 5.1 cannot parse, ruff findings in a `.py`, Biome errors in the mod's `.ts` and `.tsx`; silent when the tool is missing | the builder hears of a finding on the edit that caused it, not at review |
+| `git_guard.py builder` | every builder's shells | refuses every push (`send-pack`, `http-push` and `subtree push` included) and every gh call but a read | a builder's branch reaches the remote only through the merger, so nothing unreviewed is published |
+| `git_guard.py merger` | the merger's shell | allows only `git push [-u] origin <plain branch>` (no refspec, forced push or remote delete); refuses a move to main (checkout or switch to it, `-` or `@{-N}`, `rebase <upstream> main`), any ref write to main, a history change wherever git acts on main, and every gh call but a read, the PR-merge command included | main changes only through a reviewed pull request, and a forced push can destroy another agent's commits |
+| `demo_guard.py` | the shells of every agent that preloads `live-check` (live-checker, engine-scout, mod-dev) | refuses every command that stops a process, through any wrapper. A demo is stopped only by `.claude/skills/live-check/stop-demo.ps1` as the whole command, with the literal `livecheck-<32 hex>` token that `capture.ps1 -Keep` prints. A stop word anywhere is refused, so search for it as `k[i]ll` | Windows Terminal hosts every window and the user's own session is a `claude.exe` |
+| `notes_guard.py` | the scouts' Write | refuses a path outside the scout's notes folder | a scout is read-only; Write exists only for its notes |
+| `git_guard.py scout` | the shells of the two scouts and the three verifiers (live-checker, machine-checker, test-runner) | allows only known git and `gh` reads, plus a `git fetch` that writes no local ref: no commit, push or other git-state write, no `gh` write | they change nothing; only the lead commits, in the wiki and in the repo |
+
+The edit check needs ruff on PATH and Biome in a checkout's `node_modules` (the worktree's, yours or the main one's); `install.ps1` puts both on every PC, and where one is missing that check is silent.

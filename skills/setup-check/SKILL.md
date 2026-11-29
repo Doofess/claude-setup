@@ -35,17 +35,28 @@ the machine is fixed by the installer, not by editing the repo.
    | Windows PowerShell policy pinned stricter than RemoteSigned by group policy | Their IT policy owns it and the installer can't change it. Ask the administrator, or use PowerShell 7. |
    | A shell is missing and winget couldn't install it | `winget install Microsoft.PowerShell`, `winget install Git.Git` or `winget install Microsoft.WindowsTerminal`, then step 5. |
    | Claude Code not signed in | Run `claude` and sign in. |
-   | GitHub CLI not signed in | `gh auth login` |
+   | GitHub CLI not signed in (`agent-wiki` reads `unreachable`) | `gh auth login`, then step 5. |
+   | `agent-wiki` reads `kept` (dirty, ahead, diverged or detached) | Their own work, left alone: commit and push it with `git -C <wiki> ...`. |
+   | `agent-wiki` reads `kept` (behind) | Nothing to do: the other PC pushed, and the next full install fast-forwards it. |
 
 7. **Clean slate.** The `cleanSlate` key in the state file (read it like `repo` in step 1) must equal `$cleanSlateId` in
    the clone's `install.ps1` (another value is an older reset), and `cleanSlateSteps` must be gone (it lists the steps
    of an unfinished reset). Then `claude plugin list --json` must show no user-scope plugin besides the ones the
    installer leaves alone: `@builtin` (Claude Code's own), `@inline` (session) and `@synced` (claude.ai); `~/.claude/skills`
-   must hold `advisor-switch`, `setup-check` and `pre-merge-review` (and claude.ai's `synced`), with no
-   `underwater-photoshop`, `find-skills` or `codex`; `~/.claude/agents` must hold no file; `~/.claude/CLAUDE.md` must not
-   exist; `~/.claude/settings.json` must have no `hooks`, `enabledPlugins` or `deniedMcpServers`. A missing key or a
-   leftover means the one-time reset did not finish: repair with step 5 and read its `Clean slate` lines. A plugin,
-   agent or `CLAUDE.md` the user adds on purpose later is theirs; report it, do not remove it.
-8. **Done only when step 4 exits 0.** Quote its last line verbatim. Restart notes: Windows Terminal picks up profile
+   must hold every folder of `<repo>\skills` (and claude.ai's `synced`), with no `underwater-photoshop`, `find-skills`
+   or `codex`; `~/.claude/agents` must hold no file; `~/.claude/settings.json` must have no `hooks`, `enabledPlugins` or
+   `deniedMcpServers`. A missing key or a leftover means the one-time reset did not finish: repair with step 5 and read
+   its `Clean slate` lines. A plugin or agent the user adds on purpose later is theirs; report it, do not remove it.
+8. **Global layer.** The matrix's `Global rules file`, `Saved workflows`, `agent-wiki` and `Pre-merge gate` rows cover
+   it; confirm by hand:
+   - `~/.claude/CLAUDE.md` exists and is byte for byte `<repo>\global\CLAUDE.md` (the installer writes it every run):
+     `(Get-FileHash "$HOME\.claude\CLAUDE.md").Hash -eq (Get-FileHash "<repo>\global\CLAUDE.md").Hash`.
+   - Each `<repo>\workflows\*.js` is byte for byte the same name in `~/.claude/workflows` (written every run; any
+     other file there is the user's own): a missing or different one is a repair with step 5.
+   - The wiki clone `<wiki>` is `C:\dev\agent-wiki` on every PC, wherever `<repo>` is: `git -C <wiki> status -sb`
+     shows `main...origin/main` with no changes and nothing ahead (behind is fine: the next full install fast-forwards it).
+   - `~/.claude/skills/pre-merge-review/gate.py` exists. A project's gate hook ends in `; exit 0`, so without the
+     script every merge goes through unchecked: repair with step 5.
+9. **Done only when step 4 exits 0.** Quote its last line verbatim. Restart notes: Windows Terminal picks up profile
    changes live (a new tab is enough); Claude Code needs a restart for `settings.json` changes, so tell the user to
    restart it if step 5 ran.

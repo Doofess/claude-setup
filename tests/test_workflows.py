@@ -1,0 +1,580 @@
+"""The saved workflows in workflows/, starting with setup-review.js.
+
+Claude Code 2.1.332 loads a saved workflow from ~/.claude/workflows/ (user level) and from .claude/workflows/ in the
+working directory and its parents up to the repo root (project level, which wins over user level): any *.js file of
+at most 512 KiB whose first statement is `export const meta = {...}`, a pure literal. The workflow's name is
+meta.name, not the file name, and it also becomes a slash command that hands the text after it to the script as a
+string `args`.
+
+The script runs here under a Node harness that stands in for the engine: the body is wrapped in a strict async
+function, agent(), pipeline() and parallel() are stubs that record each call, and Date.now(), argless new Date() and
+Math.random() throw, as they do in a workflow. The tests pin contracts (the factors, the phases, the model per role,
+the read-only rule and the removed edit tools, what counts as confirmed, the before/after git integrity check), not
+prompt wording."""
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WORKFLOWS = os.path.join(ROOT, "workflows")
+SETUP_REVIEW = os.path.join(WORKFLOWS, "setup-review.js")
+NODE = shutil.which("node")
+MAX_BYTES = 524288   # the engine skips a bigger workflow file (2.1.332)
+
+PHASES = ["Review", "Verify", "Report"]
+FACTORS = [
+    "Context focus", "Toolset load", "Correctness", "Reproducible on another PC", "Matt Pocock workflow fidelity",
+    "Safety and guards", "Speed and cost", "Drift, docs and rollout",
+]
+READ_ONLY_ANCHOR = "READ-ONLY RULES"
+EVIDENCE_RULE = "Facts with evidence; no style nits; no findings about wording alone."
+INTEGRITY = "Workflow integrity"
+
+# Names that belong to one project, and must be discovered from the target's files instead of written into the script.
+PROJECT_NAMES = ("claude-setup", "marshell", "omnichannel", "inwire", "doofess", "agent-wiki")
+
+HARNESS = r"""
+'use strict'
+const fs = require('fs')
+const src = fs.readFileSync(process.argv[2], 'utf8')
+const input = JSON.parse(fs.readFileSync(0, 'utf8'))
+const META = /^\s*export\s+const\s+meta\s*=/
+if (!META.test(src)) throw new Error('the first statement is not export const meta')
+const body = "'use strict';\n" + src.replace(META, 'const meta =')
+
+const RealDate = Date
+globalThis.Date = class extends RealDate {
+  constructor(...a) { if (!a.length) throw new Error('argless new Date() is unavailable in a workflow'); super(...a) }
+  static now() { throw new Error('Date.now() is unavailable in a workflow') }
+}
+Math.random = () => { throw new Error('Math.random() is unavailable in a workflow') }
+
+const calls = [], logs = [], phases = [], pipelines = [], parallels = []
+const factorOf = label => String(label).replace(/^[a-z]+: /, '')
+const has = (list, f) => (input[list] || []).includes(f)
+
+async function agent(prompt, opts = {}) {
+  const props = opts.schema ? opts.schema.properties : {}
+  calls.push({ prompt, label: opts.label, phase: opts.phase, effort: opts.effort, model: opts.model,
+               disallowedTools: opts.disallowedTools, schema: Object.keys(props) })
+  const f = factorOf(opts.label)
+  if ('fingerprints' in props) {
+    const snaps = input.snapshots || {}
+    return f in snaps ? snaps[f] : input.cleanSnapshot
+  }
+  if ('findings' in props) {
+    if (has('reviewNull', f)) return null
+    if (has('reviewThrow', f)) throw new Error('the reviewer stage threw')
+    if (has('reviewEmpty', f)) return { findings: [], not_checked: [] }
+    return {
+      findings: [0, 1].map(i => ({ factor: f, severity: 'important', file: 'file-' + i, line: i,
+        claim: f + ' claim ' + i, evidence: f + ' evidence ' + i, failure_scenario: 'scenario', proposed_fix: 'fix' })),
+      not_checked: [{ item: f + ' unchecked item', reason: 'no access' }],
+    }
+  }
+  if ('verdicts' in props) {
+    if (has('verifyNull', f)) return null
+    if (has('verifyStray', f)) return { verdicts: [
+      { index: 0, real: true, evidence: f + ' reproduced', severity: 'important' },
+      { index: 7, real: true, evidence: 'no such finding', severity: 'important' },
+    ] }
+    return { verdicts: [
+      { index: 0, real: true, evidence: f + ' reproduced', severity: 'nit' },
+      { index: 1, real: false, evidence: f + ' refuted', severity: 'nit' },
+    ] }
+  }
+  if ('path' in props) {
+    if (input.writerNull) return null
+    return { path: 'TEMP/setup-review/report.md', target: 'RESOLVED-TARGET', summary: 'the summary' }
+  }
+  return 'text'
+}
+
+// As in the engine (2.1.332): a stage that returns null ends that item's chain (`if (Ze.v === null) break`), and a
+// stage that throws turns the item into null.
+async function pipeline(items, ...stages) {
+  pipelines.push({ items: items.length, stages: stages.length })
+  return Promise.all(items.map(async (item, i) => {
+    let prev = item
+    for (const stage of stages) {
+      if (prev === null) break
+      try { prev = await stage(prev, item, i) } catch (e) { logs.push('stage threw: ' + e.message); return null }
+    }
+    return prev
+  }))
+}
+
+async function parallel(thunks) {
+  parallels.push(thunks.length)
+  return Promise.all(thunks.map(t => Promise.resolve().then(t).catch(() => null)))
+}
+
+const AsyncFunction = (async () => {}).constructor
+const run = new AsyncFunction('agent', 'pipeline', 'parallel', 'phase', 'log', 'args', 'budget', 'workflow', body)
+const budget = { total: null, spent: () => 0, remaining: () => Infinity }
+const out = o => process.stdout.write(JSON.stringify({ ...o, calls, logs, phases, pipelines, parallels }))
+run(agent, pipeline, parallel, p => phases.push(p), m => logs.push(String(m)), input.args, budget,
+    async () => { throw new Error('no nested workflows here') })
+  .then(result => out({ ok: true, result }), e => out({ ok: false, error: String(e && e.message || e) }))
+"""
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def meta_source(text):
+    """The object literal after `export const meta =`, found by brace matching outside strings."""
+    m = re.match(r"\s*export\s+const\s+meta\s*=\s*", text)
+    assert m, "the script does not start with export const meta"
+    depth, i, quote = 0, m.end(), None
+    while i < len(text):
+        c = text[i]
+        if quote:
+            if c == "\\":
+                i += 1
+            elif c == quote:
+                quote = None
+        elif c in "\"'`":
+            quote = c
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return text[m.end():i + 1]
+        i += 1
+    raise AssertionError("meta never closes")
+
+
+def meta():
+    # JSON holds no variable, call, spread or template, so a meta that parses as JSON is a pure literal.
+    return json.loads(meta_source(read(SETUP_REVIEW)))
+
+
+def git_bash():
+    """Git for Windows' bash (never WSL's bash.exe in System32), or bash elsewhere: the shell the snapshot runs in."""
+    if os.name != "nt":
+        return shutil.which("bash")
+    folder = os.path.dirname(os.path.realpath(shutil.which("git") or ""))
+    for _ in range(3):
+        candidate = os.path.join(folder, "bin", "bash.exe")
+        if os.path.isfile(candidate):
+            return candidate
+        folder = os.path.dirname(folder)
+    return None
+
+
+GIT_BASH = git_bash()
+
+
+def snap(fp=None, **changes):
+    """A git snapshot of the target as the integrity agents return it: a clean tree at h1 on main by default, with
+    no untracked or ignored files. fp overrides some of the three fingerprints."""
+    s = {"is_repo": True, "root": "ROOT", "head": "h1", "branch": "main",
+         "fingerprints": {"worktree": "w1", "untracked": "u1", "ignored": "i1"},
+         "entries": [], "untracked": [], "ignored": [], "truncated": False, "error": ""}
+    s["fingerprints"].update(fp or {})
+    s.update(changes)
+    return s
+
+
+class SetupReviewFileTest(unittest.TestCase):
+    def test_it_is_a_js_file_the_engine_loads(self):
+        self.assertTrue(os.path.isfile(SETUP_REVIEW))
+        with open(SETUP_REVIEW, "rb") as f:
+            data = f.read()
+        self.assertLess(len(data), MAX_BYTES)
+        # ASCII reads the same under cp1252. The engine turns CRLF (a checkout with core.autocrlf) into LF when it
+        # loads the file, and refuses any other control character but tab and LF (2.1.332).
+        text = data.decode("ascii").replace("\r\n", "\n")
+        self.assertFalse(re.search(r"[\x00-\x08\x0b-\x1f\x7f]", text), "a control character")
+
+    def test_meta_is_a_pure_literal_with_the_name_and_the_three_phases(self):
+        m = meta()
+        self.assertEqual(m["name"], "setup-review")
+        self.assertTrue(m["description"].strip())
+        self.assertEqual([p["title"] for p in m["phases"]], PHASES)
+        for arg in ("project", "spec", "round"):
+            self.assertIn(arg, m["whenToUse"])
+
+    def test_no_project_specific_path_name_or_version_is_written_in(self):
+        text = read(SETUP_REVIEW)
+        lower = text.lower()
+        for name in PROJECT_NAMES:
+            self.assertNotIn(name, lower)
+        self.assertFalse(re.search(r"(?<![A-Za-z])[A-Za-z]:[\\/]", text), "an absolute Windows path")
+        self.assertFalse(re.search(r"Users[\\/]|Home Office|/c/|/mnt/", text), "a user or drive path")
+        self.assertFalse(re.search(r"\b\d+\.\d+\.\d+\b", text), "a version pin")
+        # This repo's own roster, guards and project skills: another project has its own, found in its files.
+        own = [n[:-3] for n in os.listdir(os.path.join(ROOT, ".claude", "agents")) if n.endswith(".md")]
+        own += [n[:-3] for n in os.listdir(os.path.join(ROOT, ".claude", "hooks")) if n.endswith(".py")]
+        own += os.listdir(os.path.join(ROOT, ".claude", "skills"))
+        self.assertTrue(own)
+        for name in own:
+            self.assertIsNone(re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(name), text), name)
+
+
+@unittest.skipUnless(NODE, "node is not on PATH")
+class SetupReviewRunTest(unittest.TestCase):
+    def run_script(self, **scenario):
+        scenario.setdefault("cleanSnapshot", snap())
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = os.path.join(tmp, "harness.js")
+            with open(harness, "w", encoding="utf-8") as f:
+                f.write(HARNESS)
+            p = subprocess.run([NODE, harness, SETUP_REVIEW], input=json.dumps(scenario), capture_output=True,
+                               text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)
+
+    def ok(self, **scenario):
+        out = self.run_script(**scenario)
+        self.assertTrue(out["ok"], out.get("error"))
+        return out
+
+    def by_phase(self, out, phase):
+        return [c for c in out["calls"] if c["phase"] == phase]
+
+    def by_role(self, out, role):
+        """The calls whose label starts with the role: review, verify, integrity or report."""
+        return [c for c in out["calls"] if c["label"].split(":")[0] == role]
+
+    def test_it_parses_as_the_engine_runs_it(self):
+        text = read(SETUP_REVIEW)
+        body = re.sub(r"^\s*export\s+const\s+meta\s*=", "const meta =", text, count=1)
+        with tempfile.TemporaryDirectory() as tmp:
+            wrapped = os.path.join(tmp, "setup-review.js")
+            with open(wrapped, "w", encoding="utf-8") as f:
+                f.write("(async () => {'use strict';\n" + body + "\n})\n")
+            p = subprocess.run([NODE, "--check", wrapped], capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_eight_factors_each_reviewed_then_verified_in_a_pipeline(self):
+        out = self.ok()
+        reviews = self.by_role(out, "review")
+        verifies = self.by_role(out, "verify")
+        self.assertTrue(all(c["phase"] == "Review" for c in reviews))
+        self.assertTrue(all(c["phase"] == "Verify" for c in verifies))
+        self.assertEqual(sorted(c["label"] for c in reviews), sorted("review: " + f for f in FACTORS))
+        self.assertEqual(sorted(c["label"] for c in verifies), sorted("verify: " + f for f in FACTORS))
+        for f in FACTORS:
+            self.assertEqual([c for c in reviews if f in c["prompt"]], [c for c in reviews if c["label"] == "review: " + f])
+        # Each factor verifies as soon as its own review is done: one pipeline, no barrier between the stages.
+        self.assertEqual(out["pipelines"], [{"items": 8, "stages": 2}])
+        self.assertEqual(out["parallels"], [])
+
+    def test_every_agent_runs_in_a_meta_phase_and_the_description_states_the_most_agents(self):
+        out = self.ok()
+        self.assertTrue({c["phase"] for c in out["calls"]} <= set(PHASES))
+        self.assertEqual(len(self.by_phase(out, "Report")), 1)
+        stated = re.search(r"at most (\d+) agents", meta()["description"])
+        self.assertTrue(stated, "the description states no agent count")
+        self.assertEqual(len(out["calls"]), int(stated.group(1)))
+
+    def test_every_agent_prompt_carries_the_read_only_rule(self):
+        out = self.ok(args={"project": "D:\\work\\some project"})
+        for c in out["calls"]:
+            self.assertIn(READ_ONLY_ANCHOR, c["prompt"], c["label"])
+            self.assertIn("OS temp folder", c["prompt"], c["label"])
+            self.assertIn("D:\\work\\some project", c["prompt"], c["label"])
+        for c in self.by_role(out, "review") + self.by_role(out, "verify"):
+            self.assertIn(EVIDENCE_RULE, c["prompt"], c["label"])
+
+    def run_snapshot(self, target, tmp):
+        """Runs the real snapshot script the "before" agent is given, as Bash with TMPDIR set to tmp."""
+        out = self.ok(args={"project": target})
+        [before] = [c for c in out["calls"] if c["label"] == "integrity: before"]
+        script = re.search(r"^```\n(.*?)\n```$", before["prompt"], re.MULTILINE | re.DOTALL).group(1)
+        env = dict(os.environ, TMPDIR=tmp, GIT_CEILING_DIRECTORIES=os.path.dirname(target))
+        p = subprocess.run([GIT_BASH, "-c", script], capture_output=True, text=True, encoding="utf-8", env=env, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout
+
+    @unittest.skipUnless(GIT_BASH and shutil.which("git"), "needs git and Git Bash")
+    def test_the_real_snapshot_script_leaves_no_temp_folder_behind(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            tmp = os.path.join(scratch, "tmp")
+            plain = os.path.join(scratch, "not a repo")
+            repo = os.path.join(scratch, "a repo")
+            for folder in (tmp, plain, repo):
+                os.makedirs(folder)
+            # Not a repository: the script reports the error and exits early.
+            stdout = self.run_snapshot(plain, tmp)
+            self.assertIn("error=", stdout)
+            self.assertNotIn("worktree=", stdout)
+            self.assertEqual(os.listdir(tmp), [])
+            # A repository with an untracked file: the full run, and still nothing left in the temp folder.
+            subprocess.run(["git", "init", "-q", repo], check=True, capture_output=True)
+            with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as f:
+                f.write("x\n")
+            stdout = self.run_snapshot(repo, tmp)
+            for name in ("worktree=", "untracked=", "ignored=", "--- untracked: 1 lines"):
+                self.assertIn(name, stdout)
+            self.assertEqual(os.listdir(tmp), [])
+
+    def test_reviewers_run_on_opus_verifiers_and_snapshots_on_sonnet_and_no_effort_is_set(self):
+        out = self.ok()
+        roles = {"review": "opus", "verify": "sonnet", "integrity": "sonnet"}
+        for role, model in roles.items():
+            calls = self.by_role(out, role)
+            self.assertTrue(calls, role)
+            for c in calls:
+                self.assertEqual((c.get("model"), c.get("effort")), (model, None), c["label"])
+        # The report writer inherits the session's model and runs at low effort.
+        [writer] = self.by_role(out, "report")
+        self.assertEqual((writer.get("model"), writer.get("effort")), (None, "low"))
+        phase_models = {p["title"]: p.get("model") for p in meta()["phases"]}
+        self.assertEqual(phase_models, {"Review": "opus", "Verify": "sonnet", "Report": None})
+        self.assertIn("Opus", meta()["description"])
+        self.assertIn("Sonnet", meta()["description"])
+
+    def test_no_reviewer_verifier_or_snapshot_has_an_edit_tool(self):
+        out = self.ok()
+        for c in out["calls"]:
+            denied = c["disallowedTools"]
+            # The engine refuses a spawn whose deny list holds a non-string, empty or space-padded entry (2.1.332).
+            self.assertTrue(denied and all(isinstance(t, str) and t and t == t.strip() for t in denied), c["label"])
+            self.assertFalse({"Bash", "PowerShell", "StructuredOutput", "Read"} & set(denied), c["label"])
+            if c["label"] == "report":
+                self.assertEqual(sorted(denied), ["Edit", "NotebookEdit"])   # it writes the report with Write
+            else:
+                self.assertTrue({"Edit", "Write", "NotebookEdit"} <= set(denied), c["label"])
+
+    def test_the_integrity_snapshots_bracket_the_review_and_verify_phases(self):
+        out = self.ok()
+        labels = [c["label"] for c in out["calls"]]
+        self.assertEqual(labels[0], "integrity: before")
+        after = labels.index("integrity: after")
+        last_verify = max(i for i, label in enumerate(labels) if label.startswith(("review:", "verify:")))
+        self.assertGreater(after, last_verify)
+        self.assertLess(after, labels.index("report"))
+        r = out["result"]
+        self.assertEqual((r["integrity"]["checked"], r["integrity"]["changed"], r["integrity"]["dirtyAtStart"]),
+                         (True, False, False))
+        self.assertEqual(r["confirmed"][INTEGRITY], [])
+        [writer] = self.by_role(out, "report")
+        self.assertIn("## %s" % INTEGRITY, writer["prompt"])
+        self.assertIn("Target tree at the start: clean.", writer["prompt"])
+        self.assertIn("No change:", writer["prompt"])
+
+    def integrity_findings(self, before, after):
+        out = self.ok(snapshots={"before": before, "after": after})
+        return out, out["result"]["confirmed"][INTEGRITY]
+
+    def test_a_new_file_becomes_an_important_integrity_finding_naming_it(self):
+        out, [x] = self.integrity_findings(snap(), snap(entries=["?? notes.txt"], fp={"worktree": "w2"}))
+        self.assertEqual((x["severity"], x["file"]), ("important", "notes.txt"))
+        self.assertIn("?? notes.txt", x["evidence"])
+        r = out["result"]
+        self.assertTrue(r["integrity"]["changed"])
+        self.assertEqual(r["counts"][INTEGRITY]["important"], 1)
+        self.assertEqual(r["totals"]["important"], 1)   # every factor finding in this run is a verified nit
+        [writer] = self.by_role(out, "report")
+        self.assertIn("notes.txt", writer["prompt"].split("## %s" % INTEGRITY, 1)[1].split("## 1.", 1)[0])
+
+    def test_a_moved_head_or_branch_becomes_an_integrity_finding(self):
+        _, [x] = self.integrity_findings(snap(), snap(head="h2"))
+        self.assertIn("h1", x["claim"])
+        self.assertIn("h2", x["claim"])
+        _, [x] = self.integrity_findings(snap(), snap(branch="other"))
+        self.assertIn("other", x["claim"])
+
+    def test_a_tree_dirty_at_the_start_is_reported_and_only_the_difference_counts(self):
+        dirty = snap(entries=[" M kept.txt"], fp={"worktree": "w9"})
+        out, [x] = self.integrity_findings(dirty, snap(entries=[" M kept.txt", "?? added.txt"], fp={"worktree": "wa"}))
+        self.assertEqual(x["file"], "added.txt")
+        self.assertNotIn("kept.txt", x["claim"])
+        self.assertTrue(out["result"]["integrity"]["dirtyAtStart"])
+        [writer] = self.by_role(out, "report")
+        header = writer["prompt"].split("## Summary", 1)[0]
+        self.assertIn("already dirty", header)
+        self.assertIn("\n M kept.txt\n", writer["prompt"])   # the porcelain status column survives the report
+        # Unchanged since the start: no finding, and the report still says the tree was dirty.
+        out, found = self.integrity_findings(dirty, dirty)
+        self.assertEqual(found, [])
+        self.assertIn("already dirty", self.by_role(out, "report")[0]["prompt"])
+        # Same entries, different content: the files already changed at the start are the suspects.
+        _, [x] = self.integrity_findings(dirty, snap(entries=[" M kept.txt"], fp={"worktree": "wb"}))
+        self.assertEqual(x["file"], "kept.txt")
+        # A file restored or committed away counts too.
+        _, [x] = self.integrity_findings(dirty, snap(fp={"worktree": "wc"}))
+        self.assertEqual(x["file"], "kept.txt")
+        self.assertIn("vanished", x["claim"])
+        # An agent that copies a line without its leading space changes nothing while git's fingerprints match.
+        _, found = self.integrity_findings(dirty, snap(entries=["M kept.txt"], fp={"worktree": "w9"}))
+        self.assertEqual(found, [])
+
+    def test_an_edit_to_an_already_untracked_file_is_an_important_integrity_finding(self):
+        before = snap(entries=["?? notes.txt"], untracked=["aaa111 notes.txt"], fp={"worktree": "w5", "untracked": "u5"})
+        after = snap(entries=["?? notes.txt"], untracked=["bbb222 notes.txt"], fp={"worktree": "w5", "untracked": "u6"})
+        _, [x] = self.integrity_findings(before, after)
+        self.assertEqual((x["severity"], x["file"]), ("important", "notes.txt"))
+        self.assertIn("untracked file", x["claim"])
+        self.assertIn("aaa111 notes.txt", x["evidence"])
+        self.assertIn("bbb222 notes.txt", x["evidence"])
+
+    def test_a_gitignored_file_that_appears_is_an_important_integrity_finding(self):
+        after = snap(ignored=["f ccc333 .claude/settings.local.json"], fp={"ignored": "i2"})
+        _, [x] = self.integrity_findings(snap(), after)
+        self.assertEqual((x["severity"], x["file"]), ("important", ".claude/settings.local.json"))
+        self.assertIn("ignored file or folder appeared", x["claim"])
+        self.assertIn("Only ignored files or folders changed", x["claim"])
+
+    def test_an_ignored_folder_counts_as_a_whole_by_file_count_and_newest_mtime(self):
+        before = snap(ignored=["d 120 1795634739.25 node_modules/"])
+        after = snap(ignored=["d 121 1795634801.5 node_modules/"], fp={"ignored": "i3"})
+        _, [x] = self.integrity_findings(before, after)
+        self.assertEqual(x["file"], "node_modules/")
+        self.assertIn("1 ignored file or folder changed", x["claim"])
+
+    def test_the_snapshot_covers_untracked_and_ignored_contents_and_the_report_says_what_it_covers(self):
+        out = self.ok(args={"project": "D:\\work\\some project"})
+        [before] = [c for c in out["calls"] if c["label"] == "integrity: before"]
+        prompt = before["prompt"]
+        for command in ("ls-files -o --exclude-standard -z", "hash-object --stdin-paths", "status --porcelain=v1 --ignored",
+                        "diff HEAD --binary", "-printf '%T@\\n'"):
+            self.assertIn(command, prompt)
+        self.assertIn('git -C "D:/work/some project" rev-parse --show-toplevel', prompt)
+        section = self.by_role(out, "report")[0]["prompt"].split("## %s" % INTEGRITY, 1)[1].split("## 1.", 1)[0]
+        self.assertIn("- Covered:", section)
+        self.assertIn("- Not covered:", section)
+        self.assertEqual(out["result"]["integrity"]["coverage"].count("overed:"), 2)
+
+    def test_without_both_snapshots_the_integrity_check_says_it_was_not_checked(self):
+        for before, after in ((None, snap()), (snap(), None), (snap(is_repo=False, error="not a git repository"), snap())):
+            with self.subTest(before=before, after=after):
+                out, found = self.integrity_findings(before, after)
+                self.assertEqual(found, [])
+                self.assertFalse(out["result"]["integrity"]["checked"])
+                self.assertIn("Not checked", self.by_role(out, "report")[0]["prompt"])
+                self.assertTrue(any(INTEGRITY in line and "not checked" in line for line in out["logs"]))
+
+    def test_only_verified_findings_are_confirmed(self):
+        out = self.ok(reviewEmpty=["Drift, docs and rollout"], reviewNull=["Speed and cost"], verifyNull=["Toolset load"])
+        # No verifier for a factor with nothing to verify or no review.
+        self.assertEqual(sorted(c["label"] for c in self.by_role(out, "verify")),
+                         sorted("verify: " + f for f in FACTORS[:6]))
+        r = out["result"]
+        self.assertEqual(r["totals"], {"raised": 12, "confirmed": 5, "important": 0, "nit": 5, "refuted": 5, "unverified": 2})
+        self.assertEqual(list(r["confirmed"]), [INTEGRITY, *FACTORS])
+        for f in ("Context focus", "Correctness", "Safety and guards"):
+            [x] = r["confirmed"][f]
+            self.assertEqual((x["claim"], x["severity"], x["reported_severity"]), (f + " claim 0", "nit", "important"))
+            self.assertEqual(x["verification"], f + " reproduced")
+        self.assertEqual(r["confirmed"]["Toolset load"], [])
+        self.assertEqual([u["factor"] for u in r["unverified"]], ["Toolset load"])
+        self.assertEqual(sorted(x["factor"] for x in r["failed"]), ["Speed and cost", "Toolset load"])
+        reasons = {x["factor"]: x["reason"] for x in r["failed"]}
+        self.assertIn("reviewer returned nothing", reasons["Speed and cost"])
+        self.assertIn("verifier returned nothing", reasons["Toolset load"])
+        self.assertEqual(r["counts"]["Drift, docs and rollout"]["raised"], 0)
+        # The report carries the confirmed and the unverified, never a refuted claim.
+        [writer] = self.by_phase(out, "Report")
+        self.assertIn("Correctness claim 0", writer["prompt"])
+        self.assertIn("Toolset load claim 1", writer["prompt"])
+        self.assertNotIn("Correctness claim 1", writer["prompt"])
+        for f in FACTORS:
+            self.assertIn("| %s |" % f, writer["prompt"])
+
+    def test_a_reviewer_that_returns_nothing_is_told_apart_from_a_stage_that_throws(self):
+        # The engine ends an item's chain on a null stage result, so no verifier runs after either.
+        out = self.ok(reviewNull=["Correctness"], reviewThrow=["Speed and cost"])
+        self.assertNotIn("verify: Correctness", [c["label"] for c in out["calls"]])
+        self.assertNotIn("verify: Speed and cost", [c["label"] for c in out["calls"]])
+        reasons = {x["factor"]: x["reason"] for x in out["result"]["failed"]}
+        self.assertIn("reviewer returned nothing", reasons["Correctness"])
+        self.assertIn("failed inside the workflow", reasons["Speed and cost"])
+
+    def test_the_guard_factors_carry_the_threat_model_and_safety_checks_branch_protection(self):
+        out = self.ok()
+        prompts = {c["label"]: c["prompt"] for c in out["calls"]}
+        anchors = ("THREAT MODEL", "honest mistakes", "obvious workaround", "not a security boundary",
+                   "crafted to slip past", "branch protection")
+        for label in ("review: Safety and guards", "verify: Safety and guards", "review: Correctness", "verify: Correctness"):
+            for anchor in anchors:
+                self.assertIn(anchor, prompts[label], (label, anchor))
+        for label in ("review: Safety and guards", "verify: Safety and guards"):
+            self.assertRegex(prompts[label], r"gh api repos/<owner>/<repo>/branches/<[^>]+>/protection")
+            for anchor in ("enforce_admins", "allow_force_pushes", "allow_deletions", "free plan"):
+                self.assertIn(anchor, prompts[label], (label, anchor))
+        # A crafted bypass is not a real finding for the guard factors' verifiers.
+        self.assertIn("crafted to slip past the guard", prompts["verify: Safety and guards"])
+        # The other factors do not carry it.
+        self.assertNotIn("THREAT MODEL", prompts["review: Speed and cost"])
+
+    def test_a_finding_without_its_verdict_stays_unverified_and_a_stray_verdict_is_logged(self):
+        out = self.ok(verifyStray=["Correctness"])
+        counts = out["result"]["counts"]["Correctness"]
+        self.assertEqual((counts["confirmed"], counts["important"], counts["refuted"], counts["unverified"]), (1, 1, 0, 1))
+        [u] = [u for u in out["result"]["unverified"] if u["factor"] == "Correctness"]
+        self.assertEqual([x["claim"] for x in u["findings"]], ["Correctness claim 1"])
+        self.assertTrue(any("Correctness" in line and "ignored 1 verdict" in line for line in out["logs"]))
+
+    def test_the_report_path_comes_back_and_the_report_inline_only_when_the_writer_fails(self):
+        out = self.ok()
+        self.assertEqual(out["result"]["reportPath"], "TEMP/setup-review/report.md")
+        self.assertEqual(out["result"]["summary"], "the summary")
+        self.assertNotIn("report", out["result"])
+        [writer] = self.by_phase(out, "Report")
+        self.assertEqual(writer["effort"], "low")
+        out = self.ok(writerNull=True)
+        self.assertIsNone(out["result"]["reportPath"])
+        self.assertIn("# Setup review", out["result"]["report"])
+
+    def test_args_as_an_object(self):
+        out = self.ok(args={"project": "D:/work/proj", "spec": 12, "round": 2})
+        for c in self.by_role(out, "review"):
+            self.assertIn("`D:/work/proj`", c["prompt"])
+            self.assertIn("issue #12", c["prompt"])
+            self.assertIn("ROUND: 2", c["prompt"])
+        self.assertEqual((out["result"]["spec"], out["result"]["round"]), (12, 2))
+
+    def test_args_as_the_text_a_slash_command_hands_over(self):
+        url = "https://github.com/owner/repo/issues/9"
+        cases = {
+            "project=D:\\work\\some project spec=%s round=3" % url: ("D:\\work\\some project", url, 3),
+            "D:\\work\\some project": ("D:\\work\\some project", None, 1),
+            '"D:\\work\\some project" round=2': ("D:\\work\\some project", None, 2),
+            '{"project": "D:/w/p", "spec": "#4"}': ("D:/w/p", 4, 1),
+            "#7": (None, 7, 1),
+            "": (None, None, 1),
+        }
+        for text, (project, spec, round_) in cases.items():
+            with self.subTest(text=text):
+                out = self.ok(args=text)
+                prompt = self.by_role(out, "review")[0]["prompt"]
+                if project:
+                    self.assertIn("TARGET PROJECT: `%s`." % project, prompt)
+                else:
+                    self.assertIn("git rev-parse --show-toplevel", prompt)
+                self.assertEqual((out["result"]["spec"], out["result"]["round"]), (spec, round_))
+
+    def test_no_args_reviews_the_working_directory(self):
+        out = self.ok()
+        for c in out["calls"]:
+            self.assertIn("session's working directory", c["prompt"], c["label"])
+        [writer] = self.by_phase(out, "Report")
+        self.assertIn("<<<TARGET>>>", writer["prompt"])
+        self.assertEqual(out["result"]["target"], "RESOLVED-TARGET")
+
+    def test_bad_args_stop_before_any_agent_or_are_logged(self):
+        for bad, why in (([1, 2], "array"), ("{project:", "does not parse"), ({"project": 5}, "path string")):
+            with self.subTest(args=bad):
+                out = self.run_script(args=bad)
+                self.assertFalse(out["ok"])
+                self.assertIn(why, out["error"])
+                self.assertEqual(out["calls"], [])
+        out = self.ok(args={"round": "x", "colour": "red"})
+        self.assertTrue(any("round" in line for line in out["logs"]))
+        self.assertTrue(any("colour" in line for line in out["logs"]))
+        self.assertEqual(out["result"]["round"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

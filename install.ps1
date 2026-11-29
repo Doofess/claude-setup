@@ -13,8 +13,14 @@
      server (%LOCALAPPDATA%\Programs\kotlin-lsp and its user Path entry), drops claudeInChromeDefaultEnabled and every
      project's disabledMcpServers from ~/.claude.json (clean_slate.py), and writes ~/.claude/settings.json fresh from
      the template. The key is written only when nothing failed
-  3. Copies statusbar.py, themes/ and skills/ into ~/.claude
-  4. Merges settings.json keys into the existing file (machine-local keys survive)
+  3. Copies statusbar.py, themes/, skills/ and the saved workflows (workflows/*.js, into ~/.claude/workflows/, where a
+     workflow the user added stays) into ~/.claude, writes global/CLAUDE.md as ~/.claude/CLAUDE.md when that
+     is missing or differs (after step 2, which deletes the old one once per PC), and clones Doofess/agent-wiki to
+     C:\dev\agent-wiki, whatever folder this clone is in, when it is missing or fast-forwards it when it is clean and
+     behind, through git with gh's credentials. A wiki with local changes or unpushed commits is reported and left as it is
+  4. Merges settings.json keys into the existing file (env and skillOverrides per key; machine-local keys survive). The
+     skill overrides it wrote are recorded in the state file (`skillOverrides`), and one the template later drops is
+     removed while the machine still holds the recorded value
   5. Removes the retired visual setup (custom theme, status line, readable-session mod, keybinding, Windows Terminal
      Readable scheme) from the machine
   6. Installs a Nerd Font through winget when the machine has none, and sets terminal/profile.json's font (face and
@@ -29,11 +35,15 @@
      its profile is there or PowerShell 7 is installed) and adds a Git Bash profile unless one, or Git for Windows'
      own Windows Terminal fragment, already exists
  10. Sets VS Code's integrated terminal (and VS Code Insiders' when installed) from terminal/vscode.json in the user
-     settings.json: the Nerd Font, Campbell's colours and a minimum contrast ratio of 1; every other key stays
+     settings.json: the Nerd Font, Campbell's colours and a minimum contrast ratio of 1; every other key stays, then
+     installs the linters the builders' check hooks run when missing: ruff (winget) and package.json's Biome (npm ci,
+     in the main checkout when this clone is a worktree)
  11. Runs the status bar command from the installed settings.json on sample data and fails when its line is wrong
  12. Checks the session-cards mod is in CLAUDE_CODE_PLUGIN_DIRS and passes `claude plugin validate`
  13. Prints the `Same experience` table (font, colour scheme, Claude Code theme, status line, mod folder, tool
-     versions) and fails when a row is FAIL
+     versions, the global rules file, the saved workflows, the agent-wiki clone, the pre-merge gate script, ruff and
+     Biome) and fails when a
+     row is FAIL
 
 .PARAMETER SkipFont
   Do not install a Nerd Font or touch the Windows Terminal font (the font rows of the check read `kept`).
@@ -45,8 +55,9 @@
   Keep the machine's own Windows Terminal colour scheme and VS Code terminal colours instead of Campbell (its check row reads `kept`).
 
 .PARAMETER Check
-  Run only the checks (status bar, session cards mod, `Same experience`): nothing is backed up, copied, merged or
-  installed, and no file changes. Exits 1 when a check fails.
+  Run only the checks (status bar, session cards mod, `Same experience`): nothing is backed up, copied, merged,
+  cloned, fetched or installed, and no file changes. Exits 1 when a check fails. A wiki that is only behind its remote
+  reads `kept`, since the next full run fast-forwards it.
 
 .PARAMETER Json
   With -Check, print one JSON document {rows: [{name, expected, actual, status}], failures: [...]} to stdout and
@@ -60,6 +71,11 @@ $ErrorActionPreference = 'Stop'
 $repo = $PSScriptRoot
 $claudeDir = Join-Path $HOME '.claude'
 $settingsPath = Join-Path $claudeDir 'settings.json'
+$stateFile = Join-Path $claudeDir 'claude-setup-state.json'
+$rulesSource = Join-Path $repo 'global\CLAUDE.md'   # the one user-level rules file
+$rulesPath = Join-Path $claudeDir 'CLAUDE.md'
+$workflowsSource = Join-Path $repo 'workflows'   # the saved workflows, one *.js each
+$workflowsDir = Join-Path $claudeDir 'workflows'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $backup = Join-Path $claudeDir "backups\claude-setup-$stamp"
 $failures = @()
@@ -139,8 +155,10 @@ function Merge-PluginDirs([string]$current, [string]$ours) {
 }
 
 # Merges the repo's settings.json (template) into the machine's (current). Keys:
-#   env          per variable (repo wins)
-#   permissions  arrays unioned, scalars repo
+#   env             per variable (repo wins)
+#   skillOverrides  per skill (repo wins), so a machine's own overrides survive; one the template drops is taken back
+#                   by Remove-DroppedSkillOverrides, from the record Save-SkillOverrides keeps
+#   permissions     arrays unioned, scalars repo
 #   everything else replaced wholesale by the repo's value
 # CLAUDE_CODE_PLUGIN_DIRS inside env is a union (see Merge-PluginDirs), so a machine's own mod folders survive.
 # "<repo>" in a template string value stands for this clone's path (forward slashes).
@@ -166,6 +184,10 @@ function Merge-ClaudeSettings($current, $template, [string]$repoDir) {
           $existing.Value | Add-Member -NotePropertyName $v.Name -NotePropertyValue $val -Force
         }
       }
+    } elseif ($prop.Name -eq 'skillOverrides' -and (Test-IsObject $prop.Value)) {
+      $target = if ($hasObj) { $existing.Value } else { [pscustomobject]@{} }   # never the template's own object
+      foreach ($v in $prop.Value.PSObject.Properties) { $target | Add-Member -NotePropertyName $v.Name -NotePropertyValue $v.Value -Force }
+      $current | Add-Member -NotePropertyName 'skillOverrides' -NotePropertyValue $target -Force
     } elseif ($prop.Name -eq 'permissions' -and $hasObj) {
       $merged = Merge-Json $existing.Value $prop.Value
       $current | Add-Member -NotePropertyName 'permissions' -NotePropertyValue $merged -Force
@@ -174,6 +196,38 @@ function Merge-ClaudeSettings($current, $template, [string]$repoDir) {
     }
   }
   return $current
+}
+
+# skillOverrides merges per key, so a key the template drops would stay on every machine. $written is the record of the
+# overrides an earlier run wrote (the state file's `skillOverrides`, see Save-SkillOverrides). A recorded key the
+# template no longer holds is taken out of $current's skillOverrides, but only while the machine still has the value
+# the installer wrote: a value the user changed is theirs and stays, and so does every key the record lacks (the
+# machine's own, or one from an install before the record). Returns the names it removed.
+function Remove-DroppedSkillOverrides($current, $template, $written) {
+  $removed = @()
+  $cur = $current.PSObject.Properties['skillOverrides']
+  if (-not (Test-IsObject $written) -or -not $cur -or -not (Test-IsObject $cur.Value)) { return $removed }
+  $tpl = $template.PSObject.Properties['skillOverrides']
+  $still = if ($tpl -and (Test-IsObject $tpl.Value)) { @($tpl.Value.PSObject.Properties | ForEach-Object { $_.Name }) } else { @() }
+  foreach ($w in @($written.PSObject.Properties)) {
+    if ($still -ccontains $w.Name) { continue }
+    $have = $cur.Value.PSObject.Properties[$w.Name]
+    if ($have -and (ConvertTo-Json -InputObject $have.Value -Depth 5 -Compress) -ceq (ConvertTo-Json -InputObject $w.Value -Depth 5 -Compress)) {
+      $cur.Value.PSObject.Properties.Remove($w.Name)
+      $removed += $w.Name
+    }
+  }
+  return $removed
+}
+
+# Records in the state file, as `skillOverrides`, the overrides this run wrote: the template's, which win on their keys.
+# Writes only when the record changes, so a second run leaves the file as it is.
+function Save-SkillOverrides([string]$statePath, $template) {
+  $tpl = $template.PSObject.Properties['skillOverrides']
+  $ours = if ($tpl -and (Test-IsObject $tpl.Value)) { $tpl.Value } else { [pscustomobject]@{} }
+  $had = Get-StateValue $statePath 'skillOverrides'
+  if ($null -ne $had -and (ConvertTo-Json -InputObject $had -Depth 5 -Compress) -ceq (ConvertTo-Json -InputObject $ours -Depth 5 -Compress)) { return }
+  Set-StateValue $statePath 'skillOverrides' $ours
 }
 
 # ---- Nerd Font (kept for a later visual rebuild) ----
@@ -1174,11 +1228,318 @@ function Invoke-CleanSlate([string]$id, [string]$claudeDir, [string]$claudeJson,
   return $r
 }
 
+# ---- The global rules file ----
+# The repo's global/CLAUDE.md is the one user-level rules file, written to ~/.claude/CLAUDE.md on every run after the clean
+# slate (whose step 3 deletes the old one, once per PC). The installer copies whatever the source holds.
+
+# $dest (~/.claude/CLAUDE.md) against $source (the repo's global/CLAUDE.md), byte for byte: 'same', 'missing' (no $dest),
+# 'differs', or 'no source' (the clone has no global/CLAUDE.md). Reads only, so -Check uses it.
+function Get-GlobalRulesState([string]$source, [string]$dest) {
+  if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { return 'no source' }
+  if (-not (Test-Path -LiteralPath $dest -PathType Leaf)) { return 'missing' }
+  $want = [Convert]::ToBase64String([IO.File]::ReadAllBytes($source))
+  $have = [Convert]::ToBase64String([IO.File]::ReadAllBytes($dest))
+  if ($want -ceq $have) { return 'same' }
+  return 'differs'
+}
+
+# Copies $source over $dest when $dest is missing or differs. The file it replaces goes to $backupDir\CLAUDE.md first (the
+# run's backup folder; step 1's copy, when there is one, is the same file and is kept). Returns the state it found (see
+# Get-GlobalRulesState): 'same' and 'no source' write nothing.
+function Install-GlobalRules([string]$source, [string]$dest, [string]$backupDir) {
+  $state = Get-GlobalRulesState $source $dest
+  if ($state -eq 'differs') {
+    $copy = Join-Path $backupDir 'CLAUDE.md'
+    if (-not (Test-Path -LiteralPath $copy)) {
+      New-Item -ItemType Directory -Force $backupDir | Out-Null
+      Copy-Item -LiteralPath $dest -Destination $copy
+    }
+  }
+  if ($state -eq 'missing' -or $state -eq 'differs') {
+    New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+    Copy-Item -LiteralPath $source -Destination $dest -Force
+  }
+  return $state
+}
+
+# ---- Saved workflows ----
+# Each workflows/*.js is a saved Claude Code workflow, written to ~/.claude/workflows/ on every run: Claude Code (2.1.332)
+# loads a user-level workflow from ~/.claude/workflows/*.js (only .js, at most 512 KiB, named by its meta.name, CRLF
+# normalised on load), and a project's .claude/workflows/ wins over it. The installer owns only the files named as the
+# repo's: another file there is the user's, and is never changed or deleted.
+
+# Each *.js file at the top of $sourceDir (the repo's workflows/) against $destDir's file of the same name, byte for byte:
+# Name, Source, Dest and State ('same', 'missing' or 'differs'). Nothing for a clone with no workflows/. Reads only, so
+# -Check uses it.
+function Get-WorkflowsState([string]$sourceDir, [string]$destDir) {
+  if (-not (Test-Path -LiteralPath $sourceDir -PathType Container)) { return }
+  foreach ($f in @(Get-ChildItem -LiteralPath $sourceDir -File | Where-Object { $_.Extension -eq '.js' } | Sort-Object Name)) {
+    $dest = Join-Path $destDir $f.Name
+    $state = 'missing'
+    if (Test-Path -LiteralPath $dest -PathType Leaf) {
+      $want = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName))
+      $have = [Convert]::ToBase64String([IO.File]::ReadAllBytes($dest))
+      $state = if ($want -ceq $have) { 'same' } else { 'differs' }
+    }
+    [pscustomobject]@{ Name = $f.Name; Source = $f.FullName; Dest = $dest; State = $state }
+  }
+}
+
+# Copies each of the repo's workflows that is missing or differs into $destDir (overwriting only that file). Returns the
+# states it found (see Get-WorkflowsState): a second run finds them all 'same' and writes nothing.
+function Install-Workflows([string]$sourceDir, [string]$destDir) {
+  $found = @(Get-WorkflowsState $sourceDir $destDir)
+  foreach ($w in $found) {
+    if ($w.State -eq 'same') { continue }
+    New-Item -ItemType Directory -Force $destDir | Out-Null
+    Copy-Item -LiteralPath $w.Source -Destination $w.Dest -Force
+  }
+  return $found
+}
+
+# The `Saved workflows` row from Get-WorkflowsState's list: Actual (each file and its state) and Ok (every one 'same').
+function Get-WorkflowsRow([object[]]$states) {
+  $list = @($states | Where-Object { $_ })
+  if ($list.Count -eq 0) { return [pscustomobject]@{ Actual = 'no workflows/*.js in this clone'; Ok = $true } }
+  $actual = @($list | ForEach-Object { "$($_.Name) $($_.State)" }) -join '; '
+  [pscustomobject]@{ Actual = $actual; Ok = (@($list | Where-Object { $_.State -ne 'same' }).Count -eq 0) }
+}
+
+# ---- git ----
+# Runs $git (a scriptblock that gets the arguments, so the tests pass their own) with $gitArgs. Returns Code (the exit
+# code), Lines and Text (stdout's lines, and joined: the only output any caller parses), and Message (stdout and stderr
+# joined in order, for a failure's reason); never throws. Git for Windows writes warnings to stderr on a clean clone
+# (an LF/CRLF notice), so stderr is never read as output: one such line once made a clean wiki read as dirty.
+function Invoke-Git([scriptblock]$git, [string[]]$gitArgs) {
+  $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
+  $global:LASTEXITCODE = 0
+  $all = @(& $git @gitArgs 2>&1)   # a native command's stderr lines arrive as ErrorRecords, stdout's as strings
+  $lines = @($all | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
+  [pscustomobject]@{ Code = $LASTEXITCODE; Lines = $lines; Text = ($lines -join ' ').Trim(); Message = (@($all | ForEach-Object { "$_" }) -join ' ').Trim() }
+}
+
+# The checkout that owns $repoDir's .git folder: for a worktree (its .git is a file) the main checkout, found through
+# git's common dir; otherwise $repoDir itself, as for a folder that is no clone. Reads only.
+function Get-MainCheckout([string]$repoDir, [scriptblock]$git = { & git @args }) {
+  $main = $repoDir
+  if (Test-Path -LiteralPath (Join-Path $repoDir '.git')) {
+    $c = Invoke-Git $git @('-C', $repoDir, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+    if ($c.Code -eq 0 -and $c.Text) {
+      $common = [IO.Path]::GetFullPath($c.Text)
+      if ((Split-Path $common -Leaf) -eq '.git') { $main = Split-Path $common }
+    }
+  }
+  return [IO.Path]::GetFullPath($main)
+}
+
+# ---- Lint tools ----
+# The builders' check hooks lint every edit: ruff for Python and Biome for the mod's TypeScript, so both are on every PC.
+# ruff comes from winget; Biome is the repo's pinned devDependency, installed into node_modules by `npm ci` (the main
+# checkout's, which every worktree uses). $ruff, $winget, $npm and $biome run the CLIs (scriptblocks that get the
+# arguments; $biome gets the folder whose node_modules it runs first), so the tests pass fakes.
+
+# The version $ruff prints ('ruff 0.17.1' gives '0.17.1'), or '' when ruff is missing or fails.
+function Get-RuffVersion([scriptblock]$ruff) {
+  $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
+  try {
+    $global:LASTEXITCODE = 0
+    $out = (& $ruff --version 2>&1 | Out-String).Trim()
+  } catch { return '' }
+  if ($LASTEXITCODE -ne 0) { return '' }
+  $m = [regex]::Match($out, '^ruff (\d+(\.\d+)+)')
+  if ($m.Success) { return $m.Groups[1].Value }
+  return ''
+}
+
+# Installs ruff through winget when $ruff finds none, then runs $refreshPath (winget's PATH entry is only in the
+# registry) and reads the version again. Returns Action ('none', 'installed' or 'failed'), Version and Error.
+function Install-Ruff([scriptblock]$ruff, [scriptblock]$winget, [scriptblock]$refreshPath = {}) {
+  $r = [pscustomobject]@{ Action = 'none'; Version = (Get-RuffVersion $ruff); Error = '' }
+  if ($r.Version) { return $r }
+  $ErrorActionPreference = 'Continue'
+  try {
+    $global:LASTEXITCODE = 0
+    $out = @(& $winget install --id astral-sh.ruff -e --silent --accept-package-agreements --accept-source-agreements 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+  } catch { $out = @($_.Exception.Message) }
+  & $refreshPath
+  $r.Version = Get-RuffVersion $ruff
+  if ($r.Version) { $r.Action = 'installed' }
+  else { $r.Action = 'failed'; $r.Error = "winget install astral-sh.ruff gave no ruff: $(@($out)[-1])" }
+  return $r
+}
+
+# The folder whose node_modules holds the Biome the edit check runs, found as .claude/hooks/check_edit.py's find_biome
+# finds it: the clone's own node_modules\@biomejs\biome\bin\biome, else (a worktree, whose gitignored node_modules is
+# empty) the main checkout's. With neither, the main checkout, where `npm ci` belongs, so a worktree never gets one.
+function Get-BiomeDir([string]$repoDir, [scriptblock]$git = { & git @args }) {
+  $main = Get-MainCheckout $repoDir $git
+  foreach ($dir in @($repoDir, $main)) {
+    if (Test-Path -LiteralPath (Join-Path $dir 'node_modules\@biomejs\biome\bin\biome') -PathType Leaf) { return $dir }
+  }
+  return $main
+}
+
+# Biome in the folder Get-BiomeDir picks (Dir): the version that folder's package.json pins exactly (Want;
+# package-lock.json holds the same one, and its "" key is one ConvertFrom-Json refuses), the one its node_modules runs
+# (Have, read from $biome <Dir> --version), and State: 'ok' (both the same, and the script check_edit.py runs is there),
+# 'differs' or 'missing'. Reads only, so -Check uses it.
+function Get-BiomeState([string]$repoDir, [scriptblock]$biome, [scriptblock]$git = { & git @args }) {
+  $dir = Get-BiomeDir $repoDir $git
+  $s = [pscustomobject]@{ State = 'missing'; Want = ''; Have = ''; Dir = $dir }
+  $deps = (Read-Utf8 (Join-Path $dir 'package.json') | ConvertFrom-Json).devDependencies
+  if ($deps -and $deps.PSObject.Properties['@biomejs/biome']) { $s.Want = [string]$deps.'@biomejs/biome' }
+  $ErrorActionPreference = 'Continue'
+  try {
+    $global:LASTEXITCODE = 0
+    $out = (& $biome $dir --version 2>&1 | Out-String).Trim()
+    $m = [regex]::Match($out, 'Version:\s*(\S+)')
+    if ($LASTEXITCODE -eq 0 -and $m.Success) { $s.Have = $m.Groups[1].Value }
+  } catch { }
+  if (-not $s.Have -or -not (Test-Path -LiteralPath (Join-Path $dir 'node_modules\@biomejs\biome\bin\biome') -PathType Leaf)) { $s.State = 'missing' }
+  elseif ($s.Have -ne $s.Want) { $s.State = 'differs' }
+  else { $s.State = 'ok' }
+  return $s
+}
+
+# Runs `npm ci` in Get-BiomeState's Dir when Biome is not the pinned one (a second run runs nothing). Returns the state it
+# found (State, Want, Have, Dir), Action ('none', 'installed' or 'failed') and Error.
+function Install-Biome([string]$repoDir, [scriptblock]$biome, [scriptblock]$npm, [scriptblock]$git = { & git @args }) {
+  $s = Get-BiomeState $repoDir $biome $git
+  $r = [pscustomobject]@{ State = $s.State; Want = $s.Want; Have = $s.Have; Dir = $s.Dir; Action = 'none'; Error = '' }
+  if ($s.State -eq 'ok') { return $r }
+  $ErrorActionPreference = 'Continue'
+  Push-Location -LiteralPath $s.Dir
+  try {
+    $global:LASTEXITCODE = 0
+    $out = @(& $npm ci --no-audit --no-fund 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    $code = $LASTEXITCODE
+  } catch { $out = @($_.Exception.Message); $code = 1 }
+  finally { Pop-Location }
+  $after = Get-BiomeState $repoDir $biome $git
+  if ($code -eq 0 -and $after.State -eq 'ok') { $r.Action = 'installed' }
+  else { $r.Action = 'failed'; $r.Error = "npm ci in $($s.Dir) left Biome $($after.State) (want $($after.Want)): $(@($out)[-1])" }
+  return $r
+}
+
+# ---- agent-wiki ----
+# The private Doofess/agent-wiki repo, cloned to C:\dev\agent-wiki on every PC, whatever folder this clone is in: cloned
+# when it is missing, fast-forwarded when it is clean and behind. Local changes and unpushed commits are never touched,
+# only reported. Each function takes the folder as $dir and git as $git (a scriptblock that gets the arguments), so the
+# tests run them on a scratch folder against a scratch bare remote.
+
+# git with GitHub CLI's credentials and no other credential helper, as gh's own git calls run, and never a password
+# prompt: a missing or signed-out gh fails the command instead of waiting.
+function Invoke-GhGit {
+  $savedPrompt = $env:GIT_TERMINAL_PROMPT
+  $env:GIT_TERMINAL_PROMPT = '0'
+  try { & git -c credential.helper= -c 'credential.helper=!gh auth git-credential' @args }
+  finally { $env:GIT_TERMINAL_PROMPT = $savedPrompt }
+}
+
+# The clone at $dir, read without writing anything (no fetch: the remote's tip comes from ls-remote, and status takes no
+# lock), so -Check uses it. Returns State, Detail, and the Remote and tracking Ref a fast-forward uses. State, in the
+# order it is decided:
+#   missing      no folder at $dir
+#   not a clone  a folder with no .git
+#   dirty        uncommitted changes or untracked files
+#   detached     HEAD is on no branch
+#   unreachable  ls-remote failed (offline, or gh not signed in)
+#   ahead        commits the remote does not have
+#   diverged     commits on both sides
+#   behind       remote commits this clone does not have
+#   clean        the remote's commit (or no commit on either side: an empty wiki)
+function Get-WikiState([string]$dir, [scriptblock]$git = { & git @args }) {
+  $s = [pscustomobject]@{ State = ''; Detail = ''; Remote = 'origin'; Ref = '' }
+  $at = { param([string[]]$a) Invoke-Git $git (@('-C', $dir) + $a) }
+  if (-not (Test-Path -LiteralPath $dir)) { $s.State = 'missing'; $s.Detail = "no folder at $dir"; return $s }
+  if (-not (Test-Path -LiteralPath (Join-Path $dir '.git'))) { $s.State = 'not a clone'; $s.Detail = "$dir is not a git clone"; return $s }
+  $status = & $at @('--no-optional-locks', 'status', '--porcelain')
+  if ($status.Code -ne 0) { $s.State = 'not a clone'; $s.Detail = "git status failed: $($status.Message)"; return $s }
+  $changes = @($status.Lines | Where-Object { $_.Trim() }).Count
+  if ($changes -gt 0) { $s.State = 'dirty'; $s.Detail = "$changes uncommitted or untracked file(s)"; return $s }
+  $b = & $at @('symbolic-ref', '-q', '--short', 'HEAD')
+  if ($b.Code -ne 0 -or -not $b.Text) { $s.State = 'detached'; $s.Detail = 'HEAD is on no branch'; return $s }
+  $branch = $b.Text
+  # The branch's upstream when it has one (a clone sets it), else the remote's branch of the same name.
+  $cfg = & $at @('config', '--get', "branch.$branch.remote")
+  if ($cfg.Code -eq 0 -and $cfg.Text) { $s.Remote = $cfg.Text }
+  $cfg = & $at @('config', '--get', "branch.$branch.merge")
+  $merge = if ($cfg.Code -eq 0 -and $cfg.Text) { $cfg.Text } else { "refs/heads/$branch" }
+  $short = $merge -replace '^refs/heads/', ''
+  $s.Ref = "refs/remotes/$($s.Remote)/$short"
+  $ls = & $at @('ls-remote', $s.Remote, $merge)
+  if ($ls.Code -ne 0) { $s.State = 'unreachable'; $s.Detail = "git ls-remote $($s.Remote) failed: $($ls.Message)"; return $s }
+  $tip = ''
+  foreach ($l in $ls.Lines) { if ($l -match '^([0-9a-f]{40,64})\s+(\S+)$' -and $Matches[2] -eq $merge) { $tip = $Matches[1] } }
+  $h = & $at @('rev-parse', '-q', '--verify', 'HEAD')
+  $head = if ($h.Code -eq 0) { $h.Text } else { '' }   # none: an unborn branch, as in a clone of an empty wiki
+  $count = { param([string]$range) $c = & $at @('rev-list', '--count', $range); $n = 0; if ($c.Code -eq 0 -and [int]::TryParse($c.Text, [ref]$n)) { $n } else { 0 } }
+  if ($tip -eq $head) {
+    $s.State = 'clean'
+    $s.Detail = if ($head) { "on $branch at $($head.Substring(0, 7)), as on $($s.Remote)" } else { "empty: no commit here or on $($s.Remote)" }
+    return $s
+  }
+  if (-not $tip) { $s.State = 'ahead'; $s.Detail = "$(& $count 'HEAD') commit(s) on $branch that $($s.Remote) has no $short for"; return $s }
+  if (-not $head) { $s.State = 'behind'; $s.Detail = "$($s.Remote)/$short has commits and this clone none"; return $s }
+  if ((& $at @('cat-file', '-e', "$tip^{commit}")).Code -eq 0) {
+    $ahead = & $count "$tip..HEAD"
+    $behind = & $count "HEAD..$tip"
+  } else {
+    # The remote's tip is not fetched yet: it is behind, and every commit past the last fetched tip is unpushed.
+    $behind = -1
+    $known = (& $at @('rev-parse', '-q', '--verify', $s.Ref)).Code -eq 0
+    $ahead = if ($known) { & $count "$($s.Ref)..HEAD" } else { & $count 'HEAD' }
+  }
+  $behindText = if ($behind -gt 0) { "$behind commit(s)" } else { 'new commits' }
+  if ($ahead -gt 0 -and $behind -ne 0) { $s.State = 'diverged'; $s.Detail = "$ahead unpushed commit(s), and $($s.Remote)/$short has $behindText" }
+  elseif ($ahead -gt 0) { $s.State = 'ahead'; $s.Detail = "$ahead unpushed commit(s) on $branch" }
+  else { $s.State = 'behind'; $s.Detail = "$($s.Remote)/$short has $behindText this clone has not merged" }
+  return $s
+}
+
+# Clones $url to $dir when the wiki is missing, and fast-forwards it when it is clean and behind; anything else is left as
+# it is. Returns the state it found (State, Detail), Action ('cloned', 'fast-forwarded', 'none' or 'failed') and Error.
+function Update-Wiki([string]$dir, [string]$url, [scriptblock]$git = { & git @args }) {
+  $s = Get-WikiState $dir $git
+  $r = [pscustomobject]@{ State = $s.State; Detail = $s.Detail; Action = 'none'; Error = '' }
+  if ($s.State -eq 'missing') {
+    $c = Invoke-Git $git @('clone', '--quiet', $url, $dir)
+    if ($c.Code -eq 0) { $r.Action = 'cloned' } else { $r.Action = 'failed'; $r.Error = "git clone $url failed: $($c.Message)" }
+  } elseif ($s.State -eq 'behind') {
+    # --ff-only: a merge that is not a fast-forward is refused, so nothing local is ever rewritten.
+    foreach ($step in @(@('fetch', '--quiet', $s.Remote), @('merge', '--ff-only', '--quiet', $s.Ref))) {
+      $g = Invoke-Git $git (@('-C', $dir) + $step)
+      if ($g.Code -ne 0) { $r.Action = 'failed'; $r.Error = "git $($step[0]) in $dir failed: $($g.Message)"; return $r }
+    }
+    $r.Action = 'fast-forwarded'
+  }
+  return $r
+}
+
+# The agent-wiki row of the `Same experience` table from Get-WikiState's $wiki: Actual, Ok (clean) and Kept. $localWork
+# (the user's own work, which the installer leaves) is kept. Under -Check ($checkOnly) a wiki that is only behind is
+# kept too, with a note, since the next full run fast-forwards it; after a full run it is a FAIL, as that run's
+# fast-forward did not happen. Anything else (missing, not a clone, unreachable) is a FAIL.
+function Get-WikiRow($wiki, [string[]]$localWork, [bool]$checkOnly) {
+  $behindKept = $checkOnly -and $wiki.State -eq 'behind'
+  $actual = "$($wiki.State): $($wiki.Detail)"
+  if ($behindKept) { $actual += '; the next full run fast-forwards it' }
+  [pscustomobject]@{ Actual = $actual; Ok = ($wiki.State -eq 'clean'); Kept = ($behindKept -or $localWork -contains $wiki.State) }
+}
+
 foreach ($tool in 'claude', 'git', 'python') {
   if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
     throw "'$tool' not found on PATH. See docs/manual.md, 'Set up a new machine', for the desktop bootstrap list."
   }
 }
+$wikiUrl = 'https://github.com/Doofess/agent-wiki.git'
+$wikiGit = { Invoke-GhGit @args }
+$wikiDir = 'C:\dev\agent-wiki'   # the user's choice, on every PC whatever folder this clone is in
+$wikiLocalWork = @('dirty', 'ahead', 'diverged', 'detached')   # left as they are, and the agent-wiki row reads kept
+$ruffCli = { & ruff @args }
+$wingetCli = { & winget @args }
+$npmCli = { & npm.cmd @args }   # npm.cmd, not npm.ps1, which a strict execution policy blocks
+$biomeCli = { param([string]$dir) & (Join-Path $dir 'node_modules\.bin\biome.cmd') @args }   # $dir from Get-BiomeDir
 if (-not $Check) {
   # 1. Backup
   Write-Step "Backing up current config to $backup"
@@ -1210,7 +1571,7 @@ if (-not $Check) {
   foreach ($f in $cs.Failures) { Write-Color "    $f" 203; $failures += $f }
 
   # 2. Copy files
-  Write-Step 'Copying statusbar.py, themes/, skills/'
+  Write-Step 'Copying statusbar.py, themes/, skills/, workflows/'
   Copy-Item (Join-Path $repo 'statusbar.py') $claudeDir -Force
   # Themes: settings.json selects custom:clear, which Claude Code reads from ~/.claude/themes/clear.json.
   $themesDir = Join-Path $claudeDir 'themes'
@@ -1222,12 +1583,62 @@ if (-not $Check) {
     New-Item -ItemType Directory -Force $dest | Out-Null
     Copy-Item (Join-Path $skill.FullName '*') $dest -Recurse -Force
   }
+  # Saved workflows: each workflows/*.js becomes ~/.claude/workflows/<file>; a workflow the user added there stays.
+  try {
+    $workflows = @(Install-Workflows $workflowsSource $workflowsDir)
+    foreach ($w in $workflows) {
+      if ($w.State -eq 'missing') { Write-Host "    wrote ~/.claude/workflows/$($w.Name)" }
+      elseif ($w.State -eq 'differs') { Write-Host "    replaced ~/.claude/workflows/$($w.Name)" }
+    }
+  } catch {
+    $failures += "saved workflows: could not write ${workflowsDir}: $($_.Exception.Message)"
+  }
+
+  # 2b. The global rules file, on every run and after the clean slate: its step 3 deletes the old ~/.claude/CLAUDE.md
+  # once per PC, so a PC's first run deletes the old file and writes the repo's. A missing source fails the
+  # `Global rules file` row below.
+  Write-Step 'Global rules file'
+  try {
+    $rules = Install-GlobalRules $rulesSource $rulesPath $backup
+    switch ($rules) {
+      'missing' { Write-Host '    wrote ~/.claude/CLAUDE.md from global/CLAUDE.md' }
+      'differs' { Write-Host "    replaced ~/.claude/CLAUDE.md with global/CLAUDE.md (the old one is in $backup)" }
+      'same' { Write-Color '    ~/.claude/CLAUDE.md already matches global/CLAUDE.md' 244 }
+      default { Write-Color "    $rulesSource is missing, so ~/.claude/CLAUDE.md was left as it is" 203 }
+    }
+  } catch {
+    $failures += "global rules: could not write ${rulesPath}: $($_.Exception.Message)"
+  }
+
+  # 2c. agent-wiki, in C:\dev\agent-wiki, through git with GitHub CLI's credentials: cloned when missing,
+  # fast-forwarded when clean and behind. Local changes and unpushed commits are reported and left as they are.
+  Write-Step "agent-wiki ($wikiDir)"
+  if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+    Write-Color '    gh not found on PATH; install GitHub CLI (winget install GitHub.cli), run gh auth login, then this script again' 203
+    $failures += 'agent wiki: gh not found on PATH'
+  } else {
+    try {
+      $wiki = Update-Wiki $wikiDir $wikiUrl $wikiGit
+    } catch {
+      $wiki = [pscustomobject]@{ State = 'error'; Detail = ''; Action = 'failed'; Error = $_.Exception.Message }
+    }
+    if ($wiki.Action -eq 'cloned') { Write-Host "    cloned $wikiUrl" }
+    elseif ($wiki.Action -eq 'fast-forwarded') { Write-Host "    fast-forwarded: $($wiki.Detail)" }
+    elseif ($wiki.Action -eq 'failed') { Write-Color "    $($wiki.Error)" 203; $failures += "agent wiki: $($wiki.Error)" }
+    elseif ($wiki.State -eq 'clean') { Write-Color "    up to date: $($wiki.Detail)" 244 }
+    elseif ($wikiLocalWork -contains $wiki.State) { Write-Color "    $($wiki.State), left as it is: $($wiki.Detail) (git -C $wikiDir status)" 228 }
+    else { Write-Color "    $($wiki.State): $($wiki.Detail)" 203 }   # the agent-wiki row below fails
+  }
+
   # 3. Merge settings.json
   Write-Step 'Merging settings.json'
   $current = if (Test-Path $settingsPath) { Read-Utf8 $settingsPath | ConvertFrom-Json } else { [pscustomobject]@{} }
 
-  # Per-key rules (env and permissions merge; the rest is replaced) live in Merge-ClaudeSettings.
+  # Per-key rules (env and permissions merge; the rest is replaced) live in Merge-ClaudeSettings. A skill override the
+  # template has dropped since the last run is taken back while it still holds the value that run wrote.
+  $writtenOverrides = Get-StateValue $stateFile 'skillOverrides'
   $current = Merge-ClaudeSettings $current $template $repo
+  foreach ($n in @(Remove-DroppedSkillOverrides $current $template $writtenOverrides)) { Write-Host "    removed from settings.json: skillOverrides.$n (the template no longer sets it)" }
   foreach ($d in @(Remove-UserAdvisor $current)) { Write-Host "    removed from settings.json: $d (the advisor is per project: advisor-switch skill)" }
   # The status bar draws Nerd Font icons; on a machine without a Nerd Font the installed command gets --labels
   # (short words instead of glyphs), so the bar reads in whatever font the terminal uses.
@@ -1237,6 +1648,7 @@ if (-not $Check) {
     if ($cmd -notmatch '--labels') { $slProp.Value | Add-Member -NotePropertyName command -NotePropertyValue "$cmd --labels" -Force }
   }
   Write-Utf8NoBom $settingsPath (($current | ConvertTo-Json -Depth 20) + "`n")
+  Save-SkillOverrides $stateFile $template   # only once settings.json holds them
 
   # 4. The visual setup (theme, status line, readable-session mod, Windows Terminal Readable scheme) is retired. The
   # settings merge keeps machine keys the repo no longer has, so an earlier install is undone here, after the merge.
@@ -1428,6 +1840,31 @@ if (-not $Check) {
       Write-Color "    could not update ${vsPath}: $($_.Exception.Message)" 228
     }
   }
+
+  # 4h. The lint tools the builders' check hooks run on every edit: ruff (winget, when missing) and the repo's pinned
+  # Biome (`npm ci`, when node_modules does not hold it: this clone's own, or a worktree's main checkout's, as the edit
+  # check finds it). The ruff and Biome rows below fail when either is still missing.
+  Write-Step 'Lint tools (ruff, Biome)'
+  try {
+    $ruffNow = Install-Ruff $ruffCli $wingetCli { $env:Path = "$env:Path;" + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
+  } catch {
+    $ruffNow = [pscustomobject]@{ Action = 'failed'; Version = ''; Error = $_.Exception.Message }
+  }
+  if ($ruffNow.Action -eq 'installed') { Write-Host "    installed ruff $($ruffNow.Version)" }
+  elseif ($ruffNow.Action -eq 'failed') { Write-Color "    $($ruffNow.Error); install it by hand: winget install --id astral-sh.ruff -e" 203 }
+  else { Write-Color "    ruff $($ruffNow.Version) is already installed" 244 }
+  if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
+    Write-Color '    npm not found on PATH; install Node (winget install OpenJS.NodeJS), then run this script again' 203
+  } else {
+    try {
+      $biomeNow = Install-Biome $repo $biomeCli $npmCli
+    } catch {
+      $biomeNow = [pscustomobject]@{ Action = 'failed'; Error = $_.Exception.Message }
+    }
+    if ($biomeNow.Action -eq 'installed') { Write-Host "    installed Biome $($biomeNow.Want) into $($biomeNow.Dir)\node_modules (npm ci)" }
+    elseif ($biomeNow.Action -eq 'failed') { Write-Color "    $($biomeNow.Error)" 203 }
+    else { Write-Color "    Biome $($biomeNow.Have) is already installed" 244 }
+  }
 }
 
 # 5. Verify
@@ -1475,8 +1912,8 @@ if (-not $modListed) {
   elseif (-not $quiet) { Write-Host "    $claudeVersionText loads $modDir" }
 }
 
-# What shapes the screen, checked against what the repo asks for (terminal/profile.json, settings.json) and the
-# minimum tool versions. A FAIL fails the install with the row named; -KeepFont / -KeepScheme (and -SkipFont for the
+# What shapes the screen and the session, checked against what the repo asks for (terminal/profile.json, settings.json,
+# global/CLAUDE.md, the wiki's remote) and the minimum tool versions. A FAIL fails the install with the row named; -KeepFont / -KeepScheme (and -SkipFont for the
 # font rows) turn the rows they cover into `kept`.
 Write-Step 'Same experience'
 $sameRows = @()
@@ -1548,6 +1985,23 @@ try {
   else { $vsActual = @($vsRow.Changed) -join '; ' }
 } catch { $vsActual = $_.Exception.Message }
 Add-SameRow 'VS Code terminal' 'set' $vsActual $vsOk $vsStatusKept
+try { $rulesState = Get-GlobalRulesState $rulesSource $rulesPath } catch { $rulesState = "unreadable: $($_.Exception.Message)" }
+Add-SameRow 'Global rules file' 'same as global/CLAUDE.md' $(if ($rulesState -eq 'no source') { "no $rulesSource" } else { $rulesState }) ($rulesState -eq 'same')
+try { $workflowsRow = Get-WorkflowsRow @(Get-WorkflowsState $workflowsSource $workflowsDir) } catch { $workflowsRow = [pscustomobject]@{ Actual = "unreadable: $($_.Exception.Message)"; Ok = $false } }
+Add-SameRow 'Saved workflows' 'each workflows/*.js the same in ~/.claude/workflows' $workflowsRow.Actual $workflowsRow.Ok
+try { $wiki = Get-WikiState $wikiDir $wikiGit } catch { $wiki = [pscustomobject]@{ State = 'error'; Detail = $_.Exception.Message } }
+$wikiRow = Get-WikiRow $wiki $wikiLocalWork ([bool]$Check)
+Add-SameRow 'agent-wiki' "clean clone in $wikiDir" $wikiRow.Actual $wikiRow.Ok $wikiRow.Kept
+# The pre-merge gate hook a project adds ends in `; exit 0`, so a missing gate.py lets every merge through unnoticed.
+$gate = Join-Path $claudeDir 'skills\pre-merge-review\gate.py'
+$gateOk = Test-Path -LiteralPath $gate -PathType Leaf
+Add-SameRow 'Pre-merge gate' '~/.claude/skills/pre-merge-review/gate.py' $(if ($gateOk) { 'present' } else { 'missing' }) $gateOk
+# The builders' check hooks lint with these two; without them every edit's check fails.
+$ruffVersion = Get-RuffVersion $ruffCli
+Add-SameRow 'ruff' 'ruff found' $(if ($ruffVersion) { "ruff $ruffVersion" } else { 'not found' }) ([bool]$ruffVersion)
+# Biome is read where the edit check finds it, so a worktree's row reads (and names) its main checkout's node_modules.
+try { $biome = Get-BiomeState $repo $biomeCli } catch { $biome = [pscustomobject]@{ State = "unreadable: $($_.Exception.Message)"; Want = ''; Have = ''; Dir = (Get-BiomeDir $repo) } }
+Add-SameRow 'Biome' "@biomejs/biome $($biome.Want) in $($biome.Dir)\node_modules" $(if ($biome.State -eq 'ok' -or $biome.State -eq 'differs') { "$($biome.Have)" } else { $biome.State }) ($biome.State -eq 'ok')
 $wName = ($sameRows | ForEach-Object { $_.Name.Length } | Measure-Object -Maximum).Maximum
 $wExp = ($sameRows | ForEach-Object { $_.Expected.Length } | Measure-Object -Maximum).Maximum
 $wAct = ($sameRows | ForEach-Object { $_.Actual.Length } | Measure-Object -Maximum).Maximum

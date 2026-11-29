@@ -23,8 +23,9 @@ PS_FUNCTIONS = (
     "Merge-ClaudeSettings", "Get-StateValue", "Set-StateValue", "Remove-StateValue", "Test-CleanSlateStep",
     "Set-CleanSlateStep", "Remove-AllUserPlugins", "Remove-Marketplaces",
     "Remove-ClaudeAgentsAndRules", "Remove-NamedFolders", "Remove-PathEntry", "Remove-UserPathEntry", "Remove-KotlinLsp",
-    "Clear-ClaudeJson", "Invoke-CleanSlate",
+    "Clear-ClaudeJson", "Invoke-CleanSlate", "Get-GlobalRulesState", "Install-GlobalRules",
 )
+RULES_FIXTURE = os.path.join(ROOT, "tests", "fixtures", "rules", "CLAUDE.md")
 
 
 def functions_source():
@@ -91,6 +92,14 @@ switch ($in.mode) {
     $r = Invoke-CleanSlate '2026-11-28' $in.claudeDir $in.claudeJson $in.state $in.repo $template $in.root `
       (Join-Path $in.repo 'clean_slate.py') $fakeClaude $fakePython $in.subKey
     $result = [pscustomobject]@{ Skipped = $r.Skipped; Lines = @($r.Lines | ForEach-Object { $_.Kind + ': ' + $_.Text }); Failures = @($r.Failures) }
+  }
+  'firstrun' {
+    # install.ps1's order: the clean slate, then the global rules file.
+    $template = Read-Utf8 (Join-Path $in.repo 'settings.json') | ConvertFrom-Json
+    $r = Invoke-CleanSlate '2026-11-28' $in.claudeDir $in.claudeJson $in.state $in.repo $template $in.root `
+      (Join-Path $in.repo 'clean_slate.py') $fakeClaude $fakePython $in.subKey
+    $rules = Install-GlobalRules $in.rules (Join-Path $in.claudeDir 'CLAUDE.md') $in.backup
+    $result = [pscustomobject]@{ Skipped = $r.Skipped; Lines = @($r.Lines | ForEach-Object { $_.Kind + ': ' + $_.Text }); Failures = @($r.Failures); Rules = $rules }
   }
 }
 [Console]::Out.Write(($result | ConvertTo-Json -Compress -Depth 10))
@@ -432,6 +441,27 @@ class CleanSlateBase:
         self.assertEqual(self.load(".claude", "claude-setup-state.json"), {
             "repo": "C:/clone", "flags": ["-KeepFont"], "cleanSlate": "2026-11-28"})
 
+    def test_a_laptops_first_run_deletes_the_old_rules_then_writes_the_new_ones(self):
+        paths = self.machine()   # still has the old setup's ~/.claude/CLAUDE.md
+        sub = self.scratch_key()
+        self.set_path(sub, r"C:\a")
+        rules = os.path.join(self.work, ".claude", "CLAUDE.md")
+        backup = os.path.join(self.work, ".claude", "backups", "claude-setup-1")
+        with open(RULES_FIXTURE, "rb") as f:
+            want = f.read()
+        out, _ = self.run_driver(mode="firstrun", list="[]", markets="[]", subKey=sub, rules=RULES_FIXTURE, backup=backup, **paths)
+        self.assertEqual(out["Failures"], [])
+        self.assertIn("info: deleted ~/.claude/CLAUDE.md", out["Lines"])
+        self.assertEqual(out["Rules"], "missing")
+        with open(rules, "rb") as f:
+            self.assertEqual(f.read(), want)
+        # The next run skips the reset, so the rules file stays, unchanged.
+        out, _ = self.run_driver(mode="firstrun", list="[]", markets="[]", subKey=sub, rules=RULES_FIXTURE, backup=backup, **paths)
+        self.assertTrue(out["Skipped"])
+        self.assertEqual(out["Rules"], "same")
+        with open(rules, "rb") as f:
+            self.assertEqual(f.read(), want)
+
     def test_a_clean_pc_prints_nothing_to_reset(self):
         claude_dir = os.path.join(self.work, ".claude")
         os.makedirs(claude_dir)
@@ -470,6 +500,17 @@ class InstallerWiringTest(unittest.TestCase):
         self.assertLess(block.index("# 1. Backup"), block.index("Invoke-CleanSlate"))
         self.assertLess(block.index("Invoke-CleanSlate"), block.index("# 2. Copy files"))
         self.assertLess(text.index("function Invoke-CleanSlate"), start)
+
+    def test_the_rules_file_is_written_after_the_reset_from_the_repos_source(self):
+        # The reset deletes the old ~/.claude/CLAUDE.md once per PC; the same run then writes the repo's.
+        text = read("install.ps1")
+        self.assertIn("$rulesSource = Join-Path $repo 'global\\CLAUDE.md'", text)
+        self.assertIn("$rulesPath = Join-Path $claudeDir 'CLAUDE.md'", text)
+        block = text[text.index("if (-not $Check) {"):]
+        calls = re.findall(r"(?m)^\s*\$\w+ = Install-GlobalRules (.*)$", block)
+        self.assertEqual(calls, ["$rulesSource $rulesPath $backup"])
+        self.assertLess(block.index("Invoke-CleanSlate"), block.index("Install-GlobalRules"))
+        self.assertLess(block.index("Install-GlobalRules"), block.index("Write-Step 'Same experience'"))
 
     def test_the_backup_holds_what_the_reset_deletes(self):
         text = read("install.ps1")

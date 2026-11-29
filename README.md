@@ -1,27 +1,51 @@
 # claude-setup
 
-A coding-agent setup kept as code: one installer makes every Windows PC look and behave the same, on top of Claude Code's own defaults: no plugins, agents, hooks, MCP servers or language servers.
+A coding-agent setup kept as code: one installer makes every Windows PC look and behave the same. Every session's main agent works as a team lead: it agrees the plan with the user, hands the building to subagents and keeps a wiki of what they found. At user level there are no plugins, agents, hooks, MCP servers or language servers; a project adds the ones it uses.
 
 ![Claude Code's status bar: repo, branch and its pull request, model and effort, a context meter, 5-hour and 7-day plan meters with reset times, session cost and session time](docs/images/statusbar.png)
 
 ## What is in it
 
 - `install.ps1`: one re-runnable command for all of it, plus the terminal's font and colours. The first run on a PC resets it to a clean slate (below).
+- `global/CLAUDE.md`: the global rules every session loads, which make the main agent a team lead.
 - `statusbar.py`: the line in the picture.
 - `mods/session-cards`: a Claude Code mod that restyles the conversation view.
 - `themes/clear.json`: the Claude Code theme.
-- `skills/`: `pre-merge-review` (a pull request review procedure and `gate.py`), `advisor-switch` and `setup-check`.
+- `skills/`: `pre-merge-review` (a pull request review procedure and `gate.py`), `chief-of-staff` (the team lead's procedures and the wiki's conventions), `advisor-switch` and `setup-check`.
+- `workflows/`: saved Claude Code workflows, so far `setup-review.js` (`/setup-review`, a read-only review of one project's whole agent setup).
 - `shell_matrix.py`: checks that four Windows shells end up the same.
+- `.claude/`, `docs/agents/` and `GLOSSARY.md`: claude-setup's own toolset, used in this repo only.
 
 Setting up a new PC in full and daily use: [docs/manual.md](docs/manual.md).
 
+## Two layers
+
+**The global layer**, on every PC for every project:
+
+- The template: Opus at `xhigh` effort, and the 11 skills no project uses turned off.
+- The global rules: the team lead, an always-on adaptation of Matt Pocock's `chief-of-staff`. It aligns with the user first (grilling asks through Claude Code's question dialog), then hands the building to fresh subagents, three to four at once when the work splits. Plans are extremely concise and end with the open questions, GitHub goes through `gh`, and inside Matt's skills `code-review` means his own review, not the built-in one.
+- The `chief-of-staff` skill: the procedures the lead runs and the wiki's conventions.
+- The wiki: the private repo `Doofess/agent-wiki`, cloned to `C:\dev\agent-wiki` on every PC, with a folder per project and shared pages, where the lead keeps dated decisions, findings and lessons. Auto-memory keeps only the user's preferences.
+- The look and the other skills: the status bar, the session-cards mod, the theme, `pre-merge-review`, `advisor-switch` and `setup-check` (see below and the manual).
+- The saved workflows: `/setup-review`, from `workflows/` into `~/.claude/workflows/`.
+
+**claude-setup's own toolset**, installed nowhere else:
+
+- Matt Pocock's skills plugin at project scope, with his per-repo setup: GitHub Issues as the tracker, the five default triage labels, and single-context domain docs (`docs/agents/`, `GLOSSARY.md`).
+- An 11-agent roster in `.claude/agents/`: five builders, two scouts, three verifiers and a merger. CLAUDE.md says when the lead uses each. Each has only the tools its job needs, and guards with their reasons: builders cannot push, the merger cannot touch main, the live checker can stop only its own demo window, a scout's Write tool reaches only its notes folder, and its git and gh calls are read-only.
+- Three project trims (`built-in-browser`, `chrome-browser`, `claude-api`), claude.ai connectors off, the pre-merge gate, and a Playwright browser that only the live checker starts.
+
 ## The engineered parts
 
-The settings template sets `bypassPermissions` and turns off its warning, so Claude Code runs commands without asking, and `remoteControlAtStartup`, so every session can be driven from claude.ai or the phone. Besides those it holds only the look (status line, theme, session-cards mod) and preferences (model, fullscreen `tui`, `editorMode`, auto-compact window, update channel and a few others); every other setting is Claude Code's default.
+The settings template sets `bypassPermissions` and turns off its warning, so Claude Code runs commands without asking, and `remoteControlAtStartup`, so every session can be driven from claude.ai or the phone. It runs the main agent on Opus at `xhigh` effort and turns off the 11 skills no project uses (`skillOverrides`, `deep-research` under its qualified name `anthropic-skills:deep-research`). Besides those it holds only the look (status line, theme, session-cards mod) and preferences (fullscreen `tui`, `editorMode`, auto-compact window, update channel and a few others); every other setting is Claude Code's default. On every run the installer also writes the global rules file and keeps the wiki clone current (below).
 
 ### Clean slate
 
-`install.ps1` resets a PC once (the `cleanSlate` key in `~/.claude/claude-setup-state.json`, written only when nothing failed; after a failure the next run repeats only the failed steps): it uninstalls every user-scope plugin and every marketplace but `claude-plugins-official`, deletes `~/.claude/agents/*` and `~/.claude/CLAUDE.md`, removes the Kotlin language server and its Path entry, drops two toggles from `~/.claude.json`, and writes `~/.claude/settings.json` fresh from the template. Plugins installed at project scope are listed with the command to run in their project. The run's backup holds the agents, the global CLAUDE.md, `settings.json`, `~/.claude.json`, the state file and the plugin and marketplace records first; the plugins themselves, the retired skill folders, `~/.claude/photo-edit` and the Kotlin server are not backed up. The reset is functions with the `claude` CLI and every path as parameters, tested against a fake CLI, a scratch folder and a scratch registry key under both PowerShell engines.
+`install.ps1` resets a PC once (the `cleanSlate` key in `~/.claude/claude-setup-state.json`, written only when nothing failed; after a failure the next run repeats only the failed steps): it uninstalls every user-scope plugin and every marketplace but `claude-plugins-official`, deletes `~/.claude/agents/*` and the old `~/.claude/CLAUDE.md`, removes the Kotlin language server and its Path entry, drops two toggles from `~/.claude.json`, and writes `~/.claude/settings.json` fresh from the template. The same run then writes the new `~/.claude/CLAUDE.md` from `global/CLAUDE.md`. Plugins installed at project scope are listed with the command to run in their project. The run's backup holds the agents, the old global CLAUDE.md, `settings.json`, `~/.claude.json`, the state file and the plugin and marketplace records first; the plugins themselves, the retired skill folders, `~/.claude/photo-edit` and the Kotlin server are not backed up. The reset is functions with the `claude` CLI and every path as parameters, tested against a fake CLI, a scratch folder and a scratch registry key under both PowerShell engines.
+
+### Global rules and the wiki
+
+Every run copies `global/CLAUDE.md` to `~/.claude/CLAUDE.md` when it is missing or differs, after the clean slate, and puts the file it replaces in the run's backup. It copies each `workflows/*.js` into `~/.claude/workflows/` when it is missing or differs, where Claude Code loads user-level saved workflows (2.1.332), and never touches another file there; `-Check` has a `Saved workflows` row for them. It clones the private `Doofess/agent-wiki` to `C:\dev\agent-wiki`, whatever folder the claude-setup clone is in, when it is missing, through git with GitHub CLI's credentials, and fast-forwards it when it is clean and behind. A clone with uncommitted changes or unpushed commits is reported and left exactly as it is. `-Check` reads both without writing (the wiki's remote through `git ls-remote`) and has a row for each, plus one that the pre-merge gate script is installed; a wiki that is only behind reads `kept` there, since the next full run fast-forwards it. It also installs the linters the builders' check hooks run, when missing: ruff through winget and the pinned Biome through `npm ci` in the clone (a worktree uses its main checkout's, as the edit check does), each with its own row. The functions take their paths and git as parameters; the tests run them on a fixture rules file and a scratch bare remote (an empty one too) under both PowerShell engines, and check that a second run and `-Check` change no byte.
 
 ### Pre-merge review gate
 
@@ -29,7 +53,7 @@ The settings template sets `bypassPermissions` and turns off its warning, so Cla
 
 ### Settings merge
 
-After the first run the installer merges into each machine's own settings: `env` entry by entry (`CLAUDE_CODE_PLUGIN_DIRS` unioned), `permissions` arrays unioned, everything else replaced. The helpers are pure functions, tested under PowerShell 5.1 and 7 for identical output. A hand-written JSONC editor changes Windows Terminal's settings without losing the user's comments (9 test fixtures), and a second run leaves the file unchanged.
+After the first run the installer merges into each machine's own settings: `env` and `skillOverrides` entry by entry (the repo wins on its own keys, the machine's others stay; `CLAUDE_CODE_PLUGIN_DIRS` unioned), `permissions` arrays unioned, everything else replaced. The skill overrides it wrote are recorded in `~/.claude/claude-setup-state.json`, so one the template later drops is removed again, unless the user has changed its value. The helpers are pure functions, tested under PowerShell 5.1 and 7 for identical output. A hand-written JSONC editor changes Windows Terminal's settings without losing the user's comments (9 test fixtures), and a second run leaves the file unchanged.
 
 ### Status bar
 
@@ -50,7 +74,7 @@ claude plugin test mods/session-cards
 
 ## Install
 
-Windows only, built for its owner's PCs. It also changes Windows Terminal, VS Code's terminal, PowerShell profiles and the execution policy. It backs up the Claude Code and Terminal settings first; `-Check` changes nothing. A PC that still has the old setup (plugins, agents, a global `CLAUDE.md`, the Kotlin language server) is reset once on the first run.
+Windows only, built for its owner's PCs. It also changes Windows Terminal, VS Code's terminal, PowerShell profiles and the execution policy, clones `Doofess/agent-wiki` (private: `gh auth login` first) to `C:\dev\agent-wiki`, and installs ruff (winget) and the pinned Biome (`npm ci`, which needs the Node from the line below). It backs up the Claude Code and Terminal settings first; `-Check` changes nothing. A PC that still has the old setup (plugins, agents, the old global `CLAUDE.md`, the Kotlin language server) is reset once on the first run.
 
 ```powershell
 winget install Anthropic.ClaudeCode Git.Git GitHub.cli OpenJS.NodeJS Python.Python.3.14
