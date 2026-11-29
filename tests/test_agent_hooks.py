@@ -347,6 +347,255 @@ class MergerGitGuardTest(GuardCase):
         self.fails_closed()
 
 
+class MergerGitGuardFolderTest(GuardCase):
+    """A history change is judged by the branch of the folder git acts in, not the hook's cwd: the lead's checkout is
+    a worktree on the integration branch while the main checkout beside it sits on main."""
+    script, args = GIT_GUARD, ("merger",)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="guard folders ")
+        cls.main = os.path.join(cls.tmp, "main checkout")
+        os.makedirs(cls.main)
+        git(cls.main, "init", "-q", "-b", "main")
+        git(cls.main, "-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false",
+            "commit", "-q", "--allow-empty", "-m", "init")
+        cls.lead = os.path.join(cls.tmp, "lead worktree")
+        git(cls.main, "worktree", "add", "-q", "-b", "worktree-matt-bootstrap", cls.lead)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, True)
+
+    def test_a_history_change_in_the_main_checkout_from_another_folder_is_refused(self):
+        main, fwd = self.main, self.main.replace("\\", "/")
+        for command, tool in (
+            ('git -C "%s" merge --no-ff b' % main, "PowerShell"),
+            ('git -C "%s" reset --hard HEAD~1' % fwd, "Bash"),
+            ("git -C '%s' commit -m x" % fwd, "Bash"),
+            ('cd "%s"; git reset --hard HEAD~1' % main, "PowerShell"),
+            ('cd "%s" && git rebase b' % fwd, "Bash"),
+            ('Set-Location "%s"; git cherry-pick abc' % main, "PowerShell"),
+            ('Set-Location -Path "%s"; git revert abc' % main, "PowerShell"),
+            ('pushd "%s" && git merge b' % fwd, "Bash"),
+            ('git --git-dir "%s/.git" reset --hard HEAD~1' % fwd, "Bash"),
+            ('git --git-dir="%s/.git" --work-tree="%s" commit -m x' % (fwd, fwd), "Bash"),
+            ('cd "%s"; git -C .. -C "main checkout" merge b' % self.lead, "PowerShell"),  # stacked, relative -C
+            ('git status; cd "%s"; git pull' % main, "PowerShell"),
+        ):
+            err = self.refused(command, tool=tool, cwd=self.lead)
+            self.assertIn("on main", err, command)
+
+    def test_the_same_commands_pass_in_the_leads_checkout(self):
+        lead = self.lead
+        for command, tool in (
+            ("git merge --no-ff b", "Bash"),
+            ('git -C "%s" merge --no-ff b' % lead, "PowerShell"),
+            ('cd "%s"; git reset --hard HEAD~1' % lead, "PowerShell"),
+            ('cd "%s" && git commit -m x' % lead.replace("\\", "/"), "Bash"),
+            ('git -C "%s" status -sb' % self.main, "PowerShell"),  # reads in the main checkout pass
+            ('cd "%s"; git log --oneline -3' % self.main, "PowerShell"),
+        ):
+            self.allowed(command, tool=tool, cwd=lead)
+        self.allowed('git -C "%s" merge --no-ff b' % lead, tool="PowerShell", cwd=self.main)
+
+    def test_a_history_change_in_a_folder_it_cannot_resolve_is_refused(self):
+        for command, tool in (
+            ("cd $repo; git reset --hard HEAD~1", "PowerShell"),
+            ('git -C "$MAIN" merge b', "Bash"),
+            ("cd -; git merge b", "Bash"),
+            ("(cd x && git commit -m y)", "Bash"),
+            ('bash -c "cd x && git reset --hard"', "Bash"),
+            ("popd; git rebase b", "PowerShell"),
+            ("GIT_DIR=/c/x/.git git reset --hard", "Bash"),
+            ("$env:GIT_DIR = 'C:/x/.git'; git commit -m y", "PowerShell"),
+            ('git -C "%s" merge b' % os.path.join(self.tmp, "missing"), "PowerShell"),
+        ):
+            err = self.refused(command, tool=tool, cwd=self.lead)
+            self.assertIn("cannot tell", err, command)
+        for command in ("cd $repo; git status", "git -C $MAIN log --oneline"):  # reads there pass
+            self.allowed(command, tool="PowerShell", cwd=self.lead)
+
+
+class MergerGitGuardMainRefTest(GuardCase):
+    """Main's ref moves without main being checked out: git branch, git update-ref, a fetch into main, a glob push."""
+    script, args = GIT_GUARD, ("merger",)
+
+    def test_moving_mains_ref_from_another_branch_is_refused(self):
+        for command in (
+            "git branch -f main HEAD",
+            "git branch -f master worktree-matt-bootstrap",
+            "git branch --force main HEAD",
+            "git branch -M main",
+            "git branch -m main old-main",
+            "git branch -m worktree-matt-bootstrap main",
+            "git branch -D main",
+            "git -C x branch -f main HEAD",
+            "git update-ref refs/heads/main HEAD",
+            "git update-ref -m x refs/heads/master HEAD",
+            "git update-ref -d refs/heads/main",
+            "git update-ref --stdin",
+            "git fetch origin main:main",
+            "git fetch . HEAD:main",
+            "git pull origin main:main",
+        ):
+            self.refused(command)
+            self.refused(command, tool="PowerShell")
+
+    def test_a_push_by_glob_or_of_main_is_refused(self):
+        for command in (
+            "git push origin 'refs/heads/*:refs/heads/*'",
+            'git push origin "*:*"',
+            "git push origin refs/heads/*",
+            "git push origin main:worktree-matt-bootstrap",
+            "git push origin refs/heads/master:b",
+        ):
+            self.refused(command)
+
+    def test_moving_head_by_update_ref_on_main_is_refused(self):
+        repo = tempfile.mkdtemp(prefix="guard repo ")
+        self.addCleanup(shutil.rmtree, repo, True)
+        git(repo, "init", "-q", "-b", "main")
+        self.refused("git update-ref HEAD abc", cwd=repo)
+
+    def test_branch_and_ref_commands_that_leave_main_alone_pass(self):
+        repo = tempfile.mkdtemp(prefix="guard repo ")
+        self.addCleanup(shutil.rmtree, repo, True)
+        git(repo, "init", "-q", "-b", "worktree-matt-bootstrap")
+        for command in (
+            "git branch -d worktree-agent-1",
+            "git branch -f worktree-agent-1 main",  # the agent branch moves to main's commit; main stays
+            "git branch worktree-agent-2 main",
+            "git branch --merged main",
+            "git branch --contains main",
+            "git branch --list main",
+            "git branch -a",
+            "git update-ref refs/heads/worktree-agent-1 HEAD",
+            "git update-ref HEAD abc",
+            "git fetch origin main",
+            "git fetch origin main:refs/remotes/origin/main",
+            "git fetch origin '+refs/heads/*:refs/remotes/origin/*'",
+            "git push origin HEAD:worktree-matt-bootstrap",
+        ):
+            self.allowed(command, cwd=repo)
+
+
+class BuilderGitGuardSpellingTest(GuardCase):
+    """git is git after global options that take a value, and by any path to it."""
+    script, args = GIT_GUARD, ("builder",)
+
+    def test_a_push_after_global_options_with_a_value_is_refused(self):
+        for command in (
+            "git --git-dir .git push",
+            "git --git-dir=.git push origin b",
+            "git --work-tree . push",
+            "git --namespace x push origin b",
+            "git -c k=v push",
+            'git -c "user.name=a b" push',
+            "git -C C:/dev/x -C sub push origin b",
+            'git -C "C:/a b" --no-pager push',
+            "git --git-dir .git --work-tree . -c k=v push origin b",
+        ):
+            self.refused(command)
+            self.refused(command, tool="PowerShell")
+
+    def test_git_by_a_full_or_quoted_path_is_still_git(self):
+        for command, tool in (
+            ('"C:\\Program Files\\Git\\cmd\\git.exe" push origin x', "Bash"),
+            ('& "C:\\Program Files\\Git\\cmd\\git.exe" push origin x', "PowerShell"),
+            ("& 'C:\\Program Files\\Git\\cmd\\git.exe' push", "PowerShell"),
+            ('"C:/Program Files/Git/cmd/git.exe" --git-dir .git push', "Bash"),
+            ("C:/Git/cmd/git.exe push origin x", "Bash"),
+            ("C:\\Git\\cmd\\git.exe push origin x", "PowerShell"),
+            ("/usr/bin/git push", "Bash"),
+            ("/c/Program\\ Files/Git/cmd/git push", "Bash"),
+            ("git.exe push", "PowerShell"),
+            ("GIT.EXE push origin x", "PowerShell"),
+            ('bash -c "git push origin x"', "Bash"),
+            ("echo $(git push origin x)", "Bash"),
+        ):
+            self.refused(command, tool=tool)
+
+    def test_reads_by_those_spellings_pass(self):
+        for command, tool in (
+            ('"C:\\Program Files\\Git\\cmd\\git.exe" status', "Bash"),
+            ('& "C:\\Program Files\\Git\\cmd\\git.exe" log --oneline -3', "PowerShell"),
+            ("git --git-dir .git log", "Bash"),
+            ("git --work-tree . status", "PowerShell"),
+            ("C:/Git/cmd/git.exe fetch origin", "Bash"),
+            ("cat .git/config", "Bash"),
+            ("ls C:/dev/claude-setup/.git", "PowerShell"),
+        ):
+            self.allowed(command, tool=tool)
+
+
+class MergerGitGuardFalseRefusalTest(GuardCase):
+    """Correct merger commands that must pass."""
+    script, args = GIT_GUARD, ("merger",)
+
+    def test_with_repo_every_positional_is_a_refspec(self):
+        for command in (
+            "git push --repo origin worktree-matt-bootstrap",
+            "git push --repo=origin worktree-matt-bootstrap",
+            "git push --repo origin -u worktree-matt-bootstrap",
+        ):
+            self.allowed(command)
+        for command in ("git push --repo origin main", "git push --repo=origin master", "git push --repo origin",
+                        "git push --repo=origin"):
+            self.refused(command)
+
+    def test_restoring_files_from_main_is_not_moving_to_main(self):
+        for command in (
+            "git checkout main -- file.txt",
+            "git checkout main -- a.txt b/c.txt",
+            "git restore --source main file.txt",
+            "git restore --source=main -- file.txt",
+            "git restore -s main file.txt",
+        ):
+            self.allowed(command)
+        for command in ("git checkout main --", "git checkout main", "git checkout main file.txt", "git switch main --"):
+            self.refused(command)
+
+
+class GitGuardEncodingTest(unittest.TestCase):
+    """Claude Code sends UTF-8; `python -I -S` ignores PYTHONUTF8, so a text stdin would decode it with the code page."""
+    TEXT = "\u25cf \u2550 \u05e9\u05dc\u05d5\u05dd"  # ● ═ and Hebrew: UTF-8 bytes 0x8F, 0x90, 0x9D, which cp1252 lacks
+
+    def payload(self, command):
+        return json.dumps(shell(command), ensure_ascii=False).encode("utf-8")
+
+    def run_bytes(self, profile, command):
+        p = subprocess.run([sys.executable, "-I", "-S", GIT_GUARD, profile], input=self.payload(command),
+                           capture_output=True)
+        return p.returncode, p.stderr.decode("utf-8", "replace")
+
+    def test_the_payload_holds_bytes_cp1252_cannot_decode(self):
+        data = self.payload(self.TEXT)
+        for byte in (0x8F, 0x90, 0x9D):
+            self.assertIn(byte, data)
+        with self.assertRaises(UnicodeDecodeError):
+            data.decode("cp1252")
+
+    def test_utf8_input_passes_under_python_I_S(self):
+        self.assertEqual(self.run_bytes("builder", "git commit -m '%s'" % self.TEXT), (0, ""))
+        self.assertEqual(self.run_bytes("merger", "git status # %s" % self.TEXT), (0, ""))
+        code, err = self.run_bytes("builder", "git push origin x # %s" % self.TEXT)
+        self.assertEqual(code, 2)
+        self.assertIn("Why:", err)
+
+    def test_stdin_is_read_as_utf8_bytes_whatever_its_text_encoding(self):
+        # In process, with a cp1252 text layer over the same bytes: the guard must read the bytes beneath it.
+        guard = load(GIT_GUARD, "git_guard_encoding")
+        tmp = tempfile.mkdtemp(prefix="guard stdin ")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        path = os.path.join(tmp, "in.json")
+        with open(path, "wb") as f:
+            f.write(self.payload("git commit -m '%s'" % self.TEXT))
+        with open(path, encoding="cp1252") as stdin, open(os.path.join(tmp, "err.txt"), "w") as stderr, \
+                mock.patch.object(sys, "stdin", stdin), mock.patch.object(sys, "stderr", stderr):
+            self.assertEqual(guard.main(["git_guard.py", "builder"]), 0)
+
+
 class DemoGuardTest(GuardCase):
     script = DEMO_GUARD
 
