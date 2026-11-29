@@ -934,20 +934,27 @@ function Test-VsCode([string]$folder, [string]$exe, [string]$command) {
 # `-c` (a non-login shell: Claude Code spawns hooks with execa's shell option, which never reads the bash profile,
 # so python must be on the Windows PATH itself), the session JSON on stdin, COLUMNS=160. CLAUDE_CODE_AUTO_COMPACT_WINDOW is pinned to 300000
 # (the environment outranks every settings file) so the context meter reads the same on every machine. The
-# environment and the console encoding (the bar prints UTF-8) are put back afterwards.
+# environment and the console encodings (the bar prints UTF-8) are put back afterwards. The input encoding is UTF-8
+# without a BOM for the pipe: at code page 65001 Windows PowerShell 5.1 writes the console's UTF-8 BOM in front of the
+# sample, and the bar's JSON parse refuses it (#86). 5.1 also encodes the piped text in $OutputEncoding (ASCII), so a
+# local one, UTF-8 without a BOM, carries a non-ASCII character as UTF-8; being local, it ends with the function.
 function Test-StatusBar([string]$command, [string]$sample) {
   $savedEnv = @{}
   foreach ($n in 'COLUMNS', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW') { $savedEnv[$n] = [Environment]::GetEnvironmentVariable($n) }
   $savedEnc = [Console]::OutputEncoding
+  $savedIn = [Console]::InputEncoding
   try {
     $env:COLUMNS = '160'  # wide enough for every piece of the sample, cost included
     $env:CLAUDE_CODE_AUTO_COMPACT_WINDOW = '300000'
     [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-    $out = $sample | & (Get-GitBash) -c $command 2>&1
+    [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+    $OutputEncoding = [Text.UTF8Encoding]::new($false)
+    $out =$sample | & (Get-GitBash) -c $command 2>&1
     $ok = ($LASTEXITCODE -eq 0)
   } finally {
     foreach ($n in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($n, $savedEnv[$n]) }
     [Console]::OutputEncoding = $savedEnc
+    [Console]::InputEncoding = $savedIn
   }
   [pscustomobject]@{ Ok = $ok; Output = (@($out | ForEach-Object { "$_" }) -join "`n") }
 }
