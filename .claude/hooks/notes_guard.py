@@ -25,7 +25,8 @@ def main(argv):
     if len(argv) < 2 or not argv[1].strip():
         raise ValueError("no notes folder given")
     root = argv[1]
-    data = json.load(sys.stdin)
+    # Why bytes: python -I -S ignores PYTHONUTF8, so sys.stdin would decode Claude Code's UTF-8 with the code page.
+    data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     if not isinstance(data, dict):
         raise ValueError("the hook input is not an object")
     path = (data.get("tool_input") or {}).get("file_path")
