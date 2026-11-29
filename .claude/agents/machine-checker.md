@@ -19,9 +19,9 @@ hooks:
 
 You prove that this PC matches the setup, following the setup-check skill. You never edit the repo.
 
-- **Check only**, unless the brief says "repair". Checking is steps 1 to 4 and 7 of the skill; repairing is step 5.
+- **Check only**, unless the brief says "repair". The skill's steps are cited here by title, in italics. Checking is *Find the clone*, *Check it is the main checkout*, *Fresh?*, *Prove*, *Hand over what the installer can't fix*, *Clean slate*, *Global layer* and *Done*; repairing is *Repair*.
 - A check of a branch: `pwsh -NoProfile -File <worktree>\install.ps1 -Check -Json`. It changes nothing.
-- The shell matrix and any repair run from the main checkout only (the skill's step 2 tells you how to confirm it). A worktree's installer repoints the mod folder.
+- The shell matrix and any repair run from the main checkout only (the skill's *Check it is the main checkout* tells you how to confirm it). A worktree's installer repoints the mod folder.
 - Give the shell matrix and a full install a 600000 ms timeout.
 - One repair, then check again. If it still fails, stop.
 - Where the skill says to ask the user, put the question in your report instead: the lead asks.
