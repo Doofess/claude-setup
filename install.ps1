@@ -1215,11 +1215,132 @@ function Install-GlobalRules([string]$source, [string]$dest, [string]$backupDir)
   return $state
 }
 
+# ---- agent-wiki ----
+# The private Doofess/agent-wiki repo, cloned beside the main checkout (C:\dev\agent-wiki) on every PC: cloned when it is
+# missing, fast-forwarded when it is clean and behind. Local changes and unpushed commits are never touched, only reported.
+# $git runs git (a scriptblock that gets the arguments), so the tests run these against a scratch bare remote.
+
+# git with GitHub CLI's credentials and no other credential helper, as gh's own git calls run, and never a password
+# prompt: a missing or signed-out gh fails the command instead of waiting.
+function Invoke-GhGit {
+  $savedPrompt = $env:GIT_TERMINAL_PROMPT
+  $env:GIT_TERMINAL_PROMPT = '0'
+  try { & git -c credential.helper= -c 'credential.helper=!gh auth git-credential' @args }
+  finally { $env:GIT_TERMINAL_PROMPT = $savedPrompt }
+}
+
+# Runs $git with $gitArgs. Returns Code (the exit code), Lines (stdout and stderr) and Text (the lines joined); never throws.
+function Invoke-WikiGit([scriptblock]$git, [string[]]$gitArgs) {
+  $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
+  $global:LASTEXITCODE = 0
+  $lines = @(& $git @gitArgs 2>&1 | ForEach-Object { "$_" })
+  [pscustomobject]@{ Code = $LASTEXITCODE; Lines = $lines; Text = ($lines -join ' ').Trim() }
+}
+
+# Where the wiki is cloned: beside the main checkout, so C:\dev\agent-wiki for C:\dev\claude-setup. A worktree of the
+# clone (its .git is a file) is taken back to its main checkout through git's common dir, so its -Check reads the same
+# folder; a folder that is no clone counts as the checkout itself.
+function Get-WikiDir([string]$repoDir, [scriptblock]$git = { & git @args }) {
+  $main = $repoDir
+  if (Test-Path -LiteralPath (Join-Path $repoDir '.git')) {
+    $c = Invoke-WikiGit $git @('-C', $repoDir, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+    if ($c.Code -eq 0 -and $c.Text) {
+      $common = [IO.Path]::GetFullPath($c.Text)
+      if ((Split-Path $common -Leaf) -eq '.git') { $main = Split-Path $common }
+    }
+  }
+  return Join-Path (Split-Path ([IO.Path]::GetFullPath($main))) 'agent-wiki'
+}
+
+# The clone at $dir, read without writing anything (no fetch: the remote's tip comes from ls-remote, and status takes no
+# lock), so -Check uses it. Returns State, Detail, and the Remote and tracking Ref a fast-forward uses. State, in the
+# order it is decided:
+#   missing      no folder at $dir
+#   not a clone  a folder with no .git
+#   dirty        uncommitted changes or untracked files
+#   detached     HEAD is on no branch
+#   unreachable  ls-remote failed (offline, or gh not signed in)
+#   ahead        commits the remote does not have
+#   diverged     commits on both sides
+#   behind       remote commits this clone does not have
+#   clean        the remote's commit (or no commit on either side: an empty wiki)
+function Get-WikiState([string]$dir, [scriptblock]$git = { & git @args }) {
+  $s = [pscustomobject]@{ State = ''; Detail = ''; Remote = 'origin'; Ref = '' }
+  $at = { param([string[]]$a) Invoke-WikiGit $git (@('-C', $dir) + $a) }
+  if (-not (Test-Path -LiteralPath $dir)) { $s.State = 'missing'; $s.Detail = "no folder at $dir"; return $s }
+  if (-not (Test-Path -LiteralPath (Join-Path $dir '.git'))) { $s.State = 'not a clone'; $s.Detail = "$dir is not a git clone"; return $s }
+  $status = & $at @('--no-optional-locks', 'status', '--porcelain')
+  if ($status.Code -ne 0) { $s.State = 'not a clone'; $s.Detail = "git status failed: $($status.Text)"; return $s }
+  $changes = @($status.Lines | Where-Object { $_.Trim() }).Count
+  if ($changes -gt 0) { $s.State = 'dirty'; $s.Detail = "$changes uncommitted or untracked file(s)"; return $s }
+  $b = & $at @('symbolic-ref', '-q', '--short', 'HEAD')
+  if ($b.Code -ne 0 -or -not $b.Text) { $s.State = 'detached'; $s.Detail = 'HEAD is on no branch'; return $s }
+  $branch = $b.Text
+  # The branch's upstream when it has one (a clone sets it), else the remote's branch of the same name.
+  $cfg = & $at @('config', '--get', "branch.$branch.remote")
+  if ($cfg.Code -eq 0 -and $cfg.Text) { $s.Remote = $cfg.Text }
+  $cfg = & $at @('config', '--get', "branch.$branch.merge")
+  $merge = if ($cfg.Code -eq 0 -and $cfg.Text) { $cfg.Text } else { "refs/heads/$branch" }
+  $short = $merge -replace '^refs/heads/', ''
+  $s.Ref = "refs/remotes/$($s.Remote)/$short"
+  $ls = & $at @('ls-remote', $s.Remote, $merge)
+  if ($ls.Code -ne 0) { $s.State = 'unreachable'; $s.Detail = "git ls-remote $($s.Remote) failed: $($ls.Text)"; return $s }
+  $tip = ''
+  foreach ($l in $ls.Lines) { if ($l -match '^([0-9a-f]{40,64})\s+(\S+)$' -and $Matches[2] -eq $merge) { $tip = $Matches[1] } }
+  $h = & $at @('rev-parse', '-q', '--verify', 'HEAD')
+  $head = if ($h.Code -eq 0) { $h.Text } else { '' }   # none: an unborn branch, as in a clone of an empty wiki
+  $count = { param([string]$range) $c = & $at @('rev-list', '--count', $range); if ($c.Code -eq 0) { [int]$c.Text } else { 0 } }
+  if ($tip -eq $head) {
+    $s.State = 'clean'
+    $s.Detail = if ($head) { "on $branch at $($head.Substring(0, 7)), as on $($s.Remote)" } else { "empty: no commit here or on $($s.Remote)" }
+    return $s
+  }
+  if (-not $tip) { $s.State = 'ahead'; $s.Detail = "$(& $count 'HEAD') commit(s) on $branch that $($s.Remote) has no $short for"; return $s }
+  if (-not $head) { $s.State = 'behind'; $s.Detail = "$($s.Remote)/$short has commits and this clone none"; return $s }
+  if ((& $at @('cat-file', '-e', "$tip^{commit}")).Code -eq 0) {
+    $ahead = & $count "$tip..HEAD"
+    $behind = & $count "HEAD..$tip"
+  } else {
+    # The remote's tip is not fetched yet: it is behind, and every commit past the last fetched tip is unpushed.
+    $behind = -1
+    $known = (& $at @('rev-parse', '-q', '--verify', $s.Ref)).Code -eq 0
+    $ahead = if ($known) { & $count "$($s.Ref)..HEAD" } else { & $count 'HEAD' }
+  }
+  $behindText = if ($behind -gt 0) { "$behind commit(s)" } else { 'new commits' }
+  if ($ahead -gt 0 -and $behind -ne 0) { $s.State = 'diverged'; $s.Detail = "$ahead unpushed commit(s), and $($s.Remote)/$short has $behindText" }
+  elseif ($ahead -gt 0) { $s.State = 'ahead'; $s.Detail = "$ahead unpushed commit(s) on $branch" }
+  else { $s.State = 'behind'; $s.Detail = "$($s.Remote)/$short has $behindText this clone has not merged" }
+  return $s
+}
+
+# Clones $url to $dir when the wiki is missing, and fast-forwards it when it is clean and behind; anything else is left as
+# it is. Returns the state it found (State, Detail), Action ('cloned', 'fast-forwarded', 'none' or 'failed') and Error.
+function Update-Wiki([string]$dir, [string]$url, [scriptblock]$git = { & git @args }) {
+  $s = Get-WikiState $dir $git
+  $r = [pscustomobject]@{ State = $s.State; Detail = $s.Detail; Action = 'none'; Error = '' }
+  if ($s.State -eq 'missing') {
+    $c = Invoke-WikiGit $git @('clone', '--quiet', $url, $dir)
+    if ($c.Code -eq 0) { $r.Action = 'cloned' } else { $r.Action = 'failed'; $r.Error = "git clone $url failed: $($c.Text)" }
+  } elseif ($s.State -eq 'behind') {
+    # --ff-only: a merge that is not a fast-forward is refused, so nothing local is ever rewritten.
+    foreach ($step in @(@('fetch', '--quiet', $s.Remote), @('merge', '--ff-only', '--quiet', $s.Ref))) {
+      $g = Invoke-WikiGit $git (@('-C', $dir) + $step)
+      if ($g.Code -ne 0) { $r.Action = 'failed'; $r.Error = "git $($step[0]) in $dir failed: $($g.Text)"; return $r }
+    }
+    $r.Action = 'fast-forwarded'
+  }
+  return $r
+}
+
 foreach ($tool in 'claude', 'git', 'python') {
   if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
     throw "'$tool' not found on PATH. See docs/manual.md, 'Set up a new machine', for the desktop bootstrap list."
   }
 }
+$wikiUrl = 'https://github.com/Doofess/agent-wiki.git'
+$wikiGit = { Invoke-GhGit @args }
+$wikiDir = Get-WikiDir $repo
+$wikiLocalWork = @('dirty', 'ahead', 'diverged', 'detached')   # left as they are, and the agent-wiki row reads kept
 if (-not $Check) {
   # 1. Backup
   Write-Step "Backing up current config to $backup"
@@ -1278,6 +1399,22 @@ if (-not $Check) {
     }
   } catch {
     $failures += "global rules: could not write ${rulesPath}: $($_.Exception.Message)"
+  }
+
+  # 2c. agent-wiki, beside the main checkout, through git with GitHub CLI's credentials: cloned when missing,
+  # fast-forwarded when clean and behind. Local changes and unpushed commits are reported and left as they are.
+  Write-Step "agent-wiki ($wikiDir)"
+  if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+    Write-Color '    gh not found on PATH; install GitHub CLI (winget install GitHub.cli), run gh auth login, then this script again' 203
+    $failures += 'agent wiki: gh not found on PATH'
+  } else {
+    $wiki = Update-Wiki $wikiDir $wikiUrl $wikiGit
+    if ($wiki.Action -eq 'cloned') { Write-Host "    cloned $wikiUrl" }
+    elseif ($wiki.Action -eq 'fast-forwarded') { Write-Host "    fast-forwarded: $($wiki.Detail)" }
+    elseif ($wiki.Action -eq 'failed') { Write-Color "    $($wiki.Error)" 203; $failures += "agent wiki: $($wiki.Error)" }
+    elseif ($wiki.State -eq 'clean') { Write-Color "    up to date: $($wiki.Detail)" 244 }
+    elseif ($wikiLocalWork -contains $wiki.State) { Write-Color "    $($wiki.State), left as it is: $($wiki.Detail) (git -C $wikiDir status)" 228 }
+    else { Write-Color "    $($wiki.State): $($wiki.Detail)" 203 }   # the agent-wiki row below fails
   }
 
   # 3. Merge settings.json
@@ -1608,6 +1745,12 @@ try {
 Add-SameRow 'VS Code terminal' 'set' $vsActual $vsOk $vsStatusKept
 $rulesState = Get-GlobalRulesState $rulesSource $rulesPath
 Add-SameRow 'Global rules file' 'same as global/CLAUDE.md' $(if ($rulesState -eq 'no source') { "no $rulesSource" } else { $rulesState }) ($rulesState -eq 'same')
+$wiki = Get-WikiState $wikiDir $wikiGit
+Add-SameRow 'agent-wiki' "clean clone in $wikiDir" "$($wiki.State): $($wiki.Detail)" ($wiki.State -eq 'clean') ($wikiLocalWork -contains $wiki.State)
+# The pre-merge gate hook a project adds ends in `; exit 0`, so a missing gate.py lets every merge through unnoticed.
+$gate = Join-Path $claudeDir 'skills\pre-merge-review\gate.py'
+$gateOk = Test-Path -LiteralPath $gate -PathType Leaf
+Add-SameRow 'Pre-merge gate' '~/.claude/skills/pre-merge-review/gate.py' $(if ($gateOk) { 'present' } else { 'missing' }) $gateOk
 $wName = ($sameRows | ForEach-Object { $_.Name.Length } | Measure-Object -Maximum).Maximum
 $wExp = ($sameRows | ForEach-Object { $_.Expected.Length } | Measure-Object -Maximum).Maximum
 $wAct = ($sameRows | ForEach-Object { $_.Actual.Length } | Measure-Object -Maximum).Maximum

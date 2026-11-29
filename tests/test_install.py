@@ -134,9 +134,29 @@ class InstallerTest(unittest.TestCase):
             for l in calls:
                 self.assertIn("-DryRun", l, l)
         # The global layer's rows read only: the writers have no dry run, so they never appear after the install block.
-        for fn in ("Install-GlobalRules",):
+        for fn in ("Install-GlobalRules", "Update-Wiki"):
             self.assertNotRegex(tail, r"(?<![\w-])%s(?![\w-])" % fn)
         self.assertIn("Get-GlobalRulesState $rulesSource $rulesPath", tail)
+        self.assertIn("Get-WikiState $wikiDir $wikiGit", tail)
+
+    def test_the_global_layer_has_its_rows(self):
+        lines = [l for l in read("install.ps1").splitlines() if l.startswith("Add-SameRow ")]
+        for name in ("Global rules file", "agent-wiki", "Pre-merge gate"):
+            self.assertEqual(len([l for l in lines if l.startswith("Add-SameRow '%s' " % name)]), 1, name)
+        wiki = next(l for l in lines if l.startswith("Add-SameRow 'agent-wiki' "))
+        self.assertIn("($wiki.State -eq 'clean') ($wikiLocalWork -contains $wiki.State)", wiki)   # local work reads kept
+        gate = next(l for l in lines if l.startswith("Add-SameRow 'Pre-merge gate' "))
+        self.assertIn("$gateOk", gate)
+        self.assertIn("$gate = Join-Path $claudeDir 'skills\\pre-merge-review\\gate.py'", read("install.ps1"))
+
+    def test_the_wiki_is_doofess_agent_wiki_through_gh_beside_the_clone(self):
+        text = read("install.ps1")
+        self.assertIn("$wikiUrl = 'https://github.com/Doofess/agent-wiki.git'", text)
+        self.assertIn("$wikiGit = { Invoke-GhGit @args }", text)
+        self.assertIn("$wikiDir = Get-WikiDir $repo", text)
+        self.assertIn("$wikiLocalWork = @('dirty', 'ahead', 'diverged', 'detached')", text)
+        block = text[text.index("if (-not $Check) {"):text.index("Write-Step 'Same experience'")]
+        self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Update-Wiki (.*)$", block), ["$wikiDir $wikiUrl $wikiGit"])
 
 
 FIXTURES = os.path.join(ROOT, "tests", "fixtures", "terminal")
@@ -1083,6 +1103,233 @@ class GlobalRulesBase:
 
 
 per_engine(GlobalRulesBase, globals())
+
+
+WIKI_FUNCTIONS = ("Invoke-GhGit", "Invoke-WikiGit", "Get-WikiDir", "Get-WikiState", "Update-Wiki")
+WIKI_DRIVER = """param([string]$Mode, [string]$Dir, [string]$Url, [string]$Gh)
+$ErrorActionPreference = 'Stop'
+{HELPERS}
+# $Gh = '1': the installer's own git, with GitHub CLI's credentials (a local remote never asks for any).
+$git = if ($Gh -eq '1') { { Invoke-GhGit @args } } else { { & git @args } }
+$r = switch ($Mode) {
+  'state' { Get-WikiState $Dir $git }
+  'update' { Update-Wiki $Dir $Url $git }
+  'dir' { Get-WikiDir $Dir $git }
+}
+[Console]::Out.Write(($r | ConvertTo-Json -Compress))
+"""
+
+
+class WikiBase:
+    """agent-wiki against a scratch bare remote: cloned when missing, fast-forwarded when clean, local work never touched."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.script = os.path.join(cls.tmp, "wiki.ps1")
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(WIKI_DRIVER.replace("{HELPERS}", ps_functions(*WIKI_FUNCTIONS)))
+        # The machine's git config stays out (this PC's system config sets init.defaultBranch master and autocrlf).
+        gitconfig = os.path.join(cls.tmp, "gitconfig")
+        with open(gitconfig, "w", encoding="utf-8") as f:
+            f.write("[user]\n\tname = Wiki Test\n\temail = wiki@example.invalid\n[init]\n\tdefaultBranch = main\n")
+        cls.env = {k: v for k, v in engine_env(cls.engine[0]).items() if not k.upper().startswith("GIT_")}
+        cls.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=gitconfig)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.remote = os.path.join(self.work, "agent-wiki.git")
+        self.git("init", "-q", "--bare", "-b", "main", self.remote)
+        self.wiki = os.path.join(self.work, "dev", "agent-wiki")
+        self.other = os.path.join(self.work, "laptop", "agent-wiki")   # the other PC's clone
+
+    def git(self, *args, cwd=None):
+        r = subprocess.run(["git", *args], cwd=cwd or self.work, capture_output=True, text=True, encoding="utf-8", env=self.env)
+        self.assertEqual(r.returncode, 0, "git %s: %s%s" % (" ".join(args), r.stdout, r.stderr))
+        return r.stdout.strip()
+
+    def push_page(self, name, text="page\n"):
+        """The other PC writes a page and pushes it."""
+        if not os.path.exists(self.other):
+            self.git("clone", "-q", self.remote, self.other)
+        with open(os.path.join(self.other, name), "w", encoding="utf-8") as f:
+            f.write(text)
+        self.git("add", name, cwd=self.other)
+        self.git("commit", "-q", "-m", "add " + name, cwd=self.other)
+        self.git("push", "-q", "origin", "HEAD:main", cwd=self.other)
+        return self.git("rev-parse", "HEAD", cwd=self.other)
+
+    def head(self, path=None):
+        return self.git("rev-parse", "HEAD", cwd=path or self.wiki)
+
+    def run_wiki(self, mode, path=None, gh=False):
+        r = subprocess.run(self.engine[1] + [self.script, mode, path or self.wiki, self.remote, "1" if gh else "0"],
+                           capture_output=True, text=True, encoding="utf-8", env=self.env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return json.loads(r.stdout)
+
+    def test_a_missing_wiki_is_cloned(self):
+        tip = self.push_page("index.md")
+        out = self.run_wiki("update")
+        self.assertEqual((out["State"], out["Action"]), ("missing", "cloned"), out)
+        self.assertEqual(self.head(), tip)
+        self.assertEqual(self.run_wiki("state")["State"], "clean")
+
+    def test_a_clean_wiki_that_is_behind_is_fast_forwarded(self):
+        self.push_page("index.md")
+        self.run_wiki("update")
+        tip = self.push_page("decisions.md")
+        self.assertEqual(self.run_wiki("state")["State"], "behind")
+        out = self.run_wiki("update")
+        self.assertEqual((out["State"], out["Action"]), ("behind", "fast-forwarded"), out)
+        self.assertEqual(self.head(), tip)
+        self.assertEqual(self.run_wiki("state")["State"], "clean")
+
+    def test_a_second_run_writes_nothing(self):
+        self.push_page("index.md")
+        self.run_wiki("update")
+        before = snapshot(self.wiki)
+        out = self.run_wiki("update")
+        self.assertEqual((out["State"], out["Action"]), ("clean", "none"), out)
+        self.assertEqual(snapshot(self.wiki), before)   # not even FETCH_HEAD
+
+    def test_an_empty_remote_is_cloned_and_followed_once_it_has_a_page(self):
+        out = self.run_wiki("update")
+        self.assertEqual((out["State"], out["Action"]), ("missing", "cloned"), out)
+        self.assertEqual(self.run_wiki("state")["State"], "clean")
+        self.assertEqual(self.run_wiki("update")["Action"], "none")
+        tip = self.push_page("index.md")
+        self.assertEqual(self.run_wiki("state")["State"], "behind")
+        self.assertEqual(self.run_wiki("update")["Action"], "fast-forwarded")
+        self.assertEqual(self.head(), tip)
+
+    def local_commit(self, name):
+        with open(os.path.join(self.wiki, name), "w", encoding="utf-8") as f:
+            f.write("mine\n")
+        self.git("add", name, cwd=self.wiki)
+        self.git("commit", "-q", "-m", "local " + name, cwd=self.wiki)
+        return self.head()
+
+    def assert_left_alone(self, state):
+        """The remote moves on, then the update leaves the clone exactly as it was and names its state."""
+        self.push_page("remote-news.md")
+        before = snapshot(self.wiki)
+        self.assertEqual(self.run_wiki("state")["State"], state)
+        out = self.run_wiki("update")
+        self.assertEqual((out["State"], out["Action"]), (state, "none"), out)
+        self.assertTrue(out["Detail"], out)
+        self.assertEqual(snapshot(self.wiki), before)
+
+    def cloned(self):
+        self.push_page("index.md")
+        self.run_wiki("update")
+
+    def test_uncommitted_changes_are_left_and_reported(self):
+        self.cloned()
+        with open(os.path.join(self.wiki, "index.md"), "w", encoding="utf-8") as f:
+            f.write("my edit\n")
+        self.assert_left_alone("dirty")
+
+    def test_an_untracked_page_is_local_work_too(self):
+        self.cloned()
+        with open(os.path.join(self.wiki, "draft.md"), "w", encoding="utf-8") as f:
+            f.write("draft\n")
+        self.assert_left_alone("dirty")
+
+    def test_unpushed_commits_are_left_and_reported(self):
+        self.cloned()
+        self.local_commit("lesson.md")
+        self.push_page("remote-news.md")   # the remote moves too: ahead and behind
+        before = snapshot(self.wiki)
+        out = self.run_wiki("update")
+        self.assertEqual((out["State"], out["Action"]), ("diverged", "none"), out)
+        self.assertEqual(snapshot(self.wiki), before)
+
+    def test_unpushed_commits_on_an_unchanged_remote_are_ahead(self):
+        self.cloned()
+        mine = self.local_commit("lesson.md")
+        before = snapshot(self.wiki)
+        out = self.run_wiki("update")
+        self.assertEqual((out["State"], out["Action"]), ("ahead", "none"), out)
+        self.assertIn("1", out["Detail"])
+        self.assertEqual(snapshot(self.wiki), before)
+        self.assertEqual(self.head(), mine)
+
+    def test_ahead_of_a_fetched_remote_is_still_diverged(self):
+        # The remote's new commit is already fetched (by hand, say), so the clone knows both sides.
+        self.cloned()
+        self.local_commit("lesson.md")
+        self.push_page("remote-news.md")
+        self.git("fetch", "-q", "origin", cwd=self.wiki)
+        before = snapshot(self.wiki)
+        out = self.run_wiki("update")
+        self.assertEqual((out["State"], out["Action"]), ("diverged", "none"), out)
+        self.assertEqual(snapshot(self.wiki), before)
+
+    def test_a_detached_head_is_left(self):
+        self.cloned()
+        self.git("checkout", "-q", "--detach", cwd=self.wiki)
+        self.assert_left_alone("detached")
+
+    def test_a_folder_that_is_not_a_clone_is_left(self):
+        os.makedirs(self.wiki)
+        with open(os.path.join(self.wiki, "notes.md"), "w", encoding="utf-8") as f:
+            f.write("not git\n")
+        before = snapshot(self.wiki)
+        out = self.run_wiki("update")
+        self.assertEqual((out["State"], out["Action"]), ("not a clone", "none"), out)
+        self.assertEqual(snapshot(self.wiki), before)
+
+    def test_the_check_writes_nothing(self):
+        self.assertEqual(self.run_wiki("state")["State"], "missing")
+        self.assertFalse(os.path.exists(self.wiki))
+        self.cloned()
+        self.push_page("remote-news.md")
+        page = os.path.join(self.wiki, "index.md")
+        later = os.stat(page).st_mtime + 60
+        os.utime(page, (later, later))   # same bytes, new time: a plain `git status` would rewrite the index
+        before = snapshot(self.wiki)
+        self.assertEqual(self.run_wiki("state")["State"], "behind")
+        self.assertEqual(snapshot(self.wiki), before)
+
+    def test_the_installers_gh_git_passes_every_argument_through(self):
+        # Invoke-GhGit adds GitHub CLI's credential helper; a local remote never asks for credentials.
+        tip = self.push_page("index.md")
+        out = self.run_wiki("update", gh=True)
+        self.assertEqual((out["State"], out["Action"]), ("missing", "cloned"), out)
+        self.assertEqual(self.head(), tip)
+        tip = self.push_page("decisions.md")
+        self.assertEqual(self.run_wiki("update", gh=True)["Action"], "fast-forwarded")
+        self.assertEqual(self.head(), tip)
+        self.assertEqual(self.run_wiki("state", gh=True)["State"], "clean")
+
+    def test_the_wiki_sits_beside_the_main_checkout_even_from_a_worktree(self):
+        main = os.path.join(self.work, "dev", "claude-setup")
+        self.git("init", "-q", main)
+        self.git("commit", "-q", "--allow-empty", "-m", "root", cwd=main)
+        tree = os.path.join(main, ".claude", "worktrees", "t2")
+        self.git("worktree", "add", "-q", tree, cwd=main)
+        plain = os.path.join(self.work, "src", "claude-setup")   # a copy that is no git clone
+        os.makedirs(plain)
+        for path, want in ((main, self.wiki), (tree, self.wiki), (plain, os.path.join(self.work, "src", "agent-wiki"))):
+            got = self.run_wiki("dir", path)
+            self.assertEqual(os.path.normcase(os.path.realpath(got)), os.path.normcase(os.path.realpath(want)), path)
+
+    def test_an_unreachable_remote_is_reported_and_nothing_changes(self):
+        self.cloned()
+        os.rename(self.remote, self.remote + ".gone")
+        before = snapshot(self.wiki)
+        out = self.run_wiki("update")
+        self.assertEqual((out["State"], out["Action"]), ("unreachable", "none"), out)
+        self.assertTrue(out["Detail"], out)
+        self.assertEqual(snapshot(self.wiki), before)
+
+
+per_engine(WikiBase, globals())
 
 
 @unittest.skipUnless(PWSH, "pwsh is not on PATH")
