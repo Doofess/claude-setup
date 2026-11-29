@@ -47,7 +47,7 @@ def sections(text):
 
 
 def fenced_blocks(text):
-    return re.findall(r"^```[a-z]*\n(.*?)^```", text, re.M | re.S)
+    return re.findall(r"^```[a-z]*\n(.*?)^```", text, re.MULTILINE | re.DOTALL)
 
 
 def lines_with(text, *words):
@@ -240,7 +240,7 @@ class SimRecordTest(unittest.TestCase):
         self.assertTrue(lines_with(sections(read(RULES))["Memory"], "only the lead", "SIM"))
 
     def test_the_prediction_is_written_before_the_change(self):
-        template = [b for b in fenced_blocks(sim_section()) if "## Attempt" in b][0]
+        template = next(b for b in fenced_blocks(sim_section()) if "## Attempt" in b)
         self.assertIn("before", lines_with(template, "- predicted:")[0].lower())
 
     def test_matching_records_are_read_before_a_setup_change_and_at_every_retro(self):

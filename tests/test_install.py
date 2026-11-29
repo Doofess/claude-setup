@@ -1090,10 +1090,10 @@ class GlobalRulesBase:
         self.assertFalse(os.path.exists(self.backup))   # nothing was replaced
 
     def test_a_different_file_is_backed_up_then_replaced(self):
-        self.put(self.dest, "old rules ✔\r\n".encode("utf-8"))
+        self.put(self.dest, "old rules ✔\r\n".encode())
         self.assertEqual(self.run_rules("install"), "differs")
         self.assertEqual(self.get(self.dest), self.rules)
-        self.assertEqual(self.get(os.path.join(self.backup, "CLAUDE.md")), "old rules ✔\r\n".encode("utf-8"))
+        self.assertEqual(self.get(os.path.join(self.backup, "CLAUDE.md")), "old rules ✔\r\n".encode())
 
     def test_a_second_run_changes_nothing(self):
         self.run_rules("install")
