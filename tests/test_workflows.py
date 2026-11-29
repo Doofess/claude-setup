@@ -1,0 +1,338 @@
+"""The saved workflows in workflows/, starting with setup-review.js.
+
+Claude Code 2.1.332 loads a saved workflow from ~/.claude/workflows/ (user level) and from .claude/workflows/ in the
+working directory and its parents up to the repo root (project level, which wins over user level): any *.js file of
+at most 512 KiB whose first statement is `export const meta = {...}`, a pure literal. The workflow's name is
+meta.name, not the file name, and it also becomes a slash command that hands the text after it to the script as a
+string `args`.
+
+The script runs here under a Node harness that stands in for the engine: the body is wrapped in a strict async
+function, agent(), pipeline() and parallel() are stubs that record each call, and Date.now(), argless new Date() and
+Math.random() throw, as they do in a workflow. The tests pin contracts (the factors, the phases, the read-only rule,
+what counts as confirmed), not prompt wording."""
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WORKFLOWS = os.path.join(ROOT, "workflows")
+SETUP_REVIEW = os.path.join(WORKFLOWS, "setup-review.js")
+NODE = shutil.which("node")
+MAX_BYTES = 524288   # the engine skips a bigger workflow file (2.1.332)
+
+PHASES = ["Review", "Verify", "Report"]
+FACTORS = [
+    "Context focus", "Toolset load", "Correctness", "Reproducible on another PC", "Matt Pocock workflow fidelity",
+    "Safety and guards", "Speed and cost", "Drift, docs and rollout",
+]
+READ_ONLY_ANCHOR = "READ-ONLY RULES"
+EVIDENCE_RULE = "Facts with evidence; no style nits; no findings about wording alone."
+
+# Names that belong to one project, and must be discovered from the target's files instead of written into the script.
+PROJECT_NAMES = ("claude-setup", "marshell", "omnichannel", "inwire", "doofess", "agent-wiki")
+
+HARNESS = r"""
+'use strict'
+const fs = require('fs')
+const src = fs.readFileSync(process.argv[2], 'utf8')
+const input = JSON.parse(fs.readFileSync(0, 'utf8'))
+const META = /^\s*export\s+const\s+meta\s*=/
+if (!META.test(src)) throw new Error('the first statement is not export const meta')
+const body = "'use strict';\n" + src.replace(META, 'const meta =')
+
+const RealDate = Date
+globalThis.Date = class extends RealDate {
+  constructor(...a) { if (!a.length) throw new Error('argless new Date() is unavailable in a workflow'); super(...a) }
+  static now() { throw new Error('Date.now() is unavailable in a workflow') }
+}
+Math.random = () => { throw new Error('Math.random() is unavailable in a workflow') }
+
+const calls = [], logs = [], phases = [], pipelines = [], parallels = []
+const factorOf = label => String(label).replace(/^[a-z]+: /, '')
+const has = (list, f) => (input[list] || []).includes(f)
+
+async function agent(prompt, opts = {}) {
+  const props = opts.schema ? opts.schema.properties : {}
+  calls.push({ prompt, label: opts.label, phase: opts.phase, effort: opts.effort, model: opts.model,
+               schema: Object.keys(props) })
+  const f = factorOf(opts.label)
+  if ('findings' in props) {
+    if (has('reviewNull', f)) return null
+    if (has('reviewEmpty', f)) return { findings: [], not_checked: [] }
+    return {
+      findings: [0, 1].map(i => ({ factor: f, severity: 'important', file: 'file-' + i, line: i,
+        claim: f + ' claim ' + i, evidence: f + ' evidence ' + i, failure_scenario: 'scenario', proposed_fix: 'fix' })),
+      not_checked: [{ item: f + ' unchecked item', reason: 'no access' }],
+    }
+  }
+  if ('verdicts' in props) {
+    if (has('verifyNull', f)) return null
+    if (has('verifyStray', f)) return { verdicts: [
+      { index: 0, real: true, evidence: f + ' reproduced', severity: 'important' },
+      { index: 7, real: true, evidence: 'no such finding', severity: 'important' },
+    ] }
+    return { verdicts: [
+      { index: 0, real: true, evidence: f + ' reproduced', severity: 'nit' },
+      { index: 1, real: false, evidence: f + ' refuted', severity: 'nit' },
+    ] }
+  }
+  if ('path' in props) {
+    if (input.writerNull) return null
+    return { path: 'TEMP/setup-review/report.md', target: 'RESOLVED-TARGET', summary: 'the summary' }
+  }
+  return 'text'
+}
+
+async function pipeline(items, ...stages) {
+  pipelines.push({ items: items.length, stages: stages.length })
+  return Promise.all(items.map(async (item, i) => {
+    let prev = item
+    for (const stage of stages) {
+      try { prev = await stage(prev, item, i) } catch (e) { logs.push('stage threw: ' + e.message); return null }
+    }
+    return prev
+  }))
+}
+
+async function parallel(thunks) {
+  parallels.push(thunks.length)
+  return Promise.all(thunks.map(t => Promise.resolve().then(t).catch(() => null)))
+}
+
+const AsyncFunction = (async () => {}).constructor
+const run = new AsyncFunction('agent', 'pipeline', 'parallel', 'phase', 'log', 'args', 'budget', 'workflow', body)
+const budget = { total: null, spent: () => 0, remaining: () => Infinity }
+const out = o => process.stdout.write(JSON.stringify({ ...o, calls, logs, phases, pipelines, parallels }))
+run(agent, pipeline, parallel, p => phases.push(p), m => logs.push(String(m)), input.args, budget,
+    async () => { throw new Error('no nested workflows here') })
+  .then(result => out({ ok: true, result }), e => out({ ok: false, error: String(e && e.message || e) }))
+"""
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def meta_source(text):
+    """The object literal after `export const meta =`, found by brace matching outside strings."""
+    m = re.match(r"\s*export\s+const\s+meta\s*=\s*", text)
+    assert m, "the script does not start with export const meta"
+    depth, i, quote = 0, m.end(), None
+    while i < len(text):
+        c = text[i]
+        if quote:
+            if c == "\\":
+                i += 1
+            elif c == quote:
+                quote = None
+        elif c in "\"'`":
+            quote = c
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return text[m.end():i + 1]
+        i += 1
+    raise AssertionError("meta never closes")
+
+
+def meta():
+    # JSON holds no variable, call, spread or template, so a meta that parses as JSON is a pure literal.
+    return json.loads(meta_source(read(SETUP_REVIEW)))
+
+
+class SetupReviewFileTest(unittest.TestCase):
+    def test_it_is_a_js_file_the_engine_loads(self):
+        self.assertTrue(os.path.isfile(SETUP_REVIEW))
+        with open(SETUP_REVIEW, "rb") as f:
+            data = f.read()
+        self.assertLess(len(data), MAX_BYTES)
+        # ASCII reads the same under cp1252. The engine turns CRLF (a checkout with core.autocrlf) into LF when it
+        # loads the file, and refuses any other control character but tab and LF (2.1.332).
+        text = data.decode("ascii").replace("\r\n", "\n")
+        self.assertFalse(re.search(r"[\x00-\x08\x0b-\x1f\x7f]", text), "a control character")
+
+    def test_meta_is_a_pure_literal_with_the_name_and_the_three_phases(self):
+        m = meta()
+        self.assertEqual(m["name"], "setup-review")
+        self.assertTrue(m["description"].strip())
+        self.assertEqual([p["title"] for p in m["phases"]], PHASES)
+        for arg in ("project", "spec", "round"):
+            self.assertIn(arg, m["whenToUse"])
+
+    def test_no_project_specific_path_name_or_version_is_written_in(self):
+        text = read(SETUP_REVIEW)
+        lower = text.lower()
+        for name in PROJECT_NAMES:
+            self.assertNotIn(name, lower)
+        self.assertFalse(re.search(r"(?<![A-Za-z])[A-Za-z]:[\\/]", text), "an absolute Windows path")
+        self.assertFalse(re.search(r"Users[\\/]|Home Office|/c/|/mnt/", text), "a user or drive path")
+        self.assertFalse(re.search(r"\b\d+\.\d+\.\d+\b", text), "a version pin")
+        # This repo's own roster, guards and project skills: another project has its own, found in its files.
+        own = [n[:-3] for n in os.listdir(os.path.join(ROOT, ".claude", "agents")) if n.endswith(".md")]
+        own += [n[:-3] for n in os.listdir(os.path.join(ROOT, ".claude", "hooks")) if n.endswith(".py")]
+        own += os.listdir(os.path.join(ROOT, ".claude", "skills"))
+        self.assertTrue(own)
+        for name in own:
+            self.assertIsNone(re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(name), text), name)
+
+
+@unittest.skipUnless(NODE, "node is not on PATH")
+class SetupReviewRunTest(unittest.TestCase):
+    def run_script(self, **scenario):
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = os.path.join(tmp, "harness.js")
+            with open(harness, "w", encoding="utf-8") as f:
+                f.write(HARNESS)
+            p = subprocess.run([NODE, harness, SETUP_REVIEW], input=json.dumps(scenario), capture_output=True,
+                               text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)
+
+    def ok(self, **scenario):
+        out = self.run_script(**scenario)
+        self.assertTrue(out["ok"], out.get("error"))
+        return out
+
+    def by_phase(self, out, phase):
+        return [c for c in out["calls"] if c["phase"] == phase]
+
+    def test_it_parses_as_the_engine_runs_it(self):
+        text = read(SETUP_REVIEW)
+        body = re.sub(r"^\s*export\s+const\s+meta\s*=", "const meta =", text, count=1)
+        with tempfile.TemporaryDirectory() as tmp:
+            wrapped = os.path.join(tmp, "setup-review.js")
+            with open(wrapped, "w", encoding="utf-8") as f:
+                f.write("(async () => {'use strict';\n" + body + "\n})\n")
+            p = subprocess.run([NODE, "--check", wrapped], capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_eight_factors_each_reviewed_then_verified_in_a_pipeline(self):
+        out = self.ok()
+        reviews = self.by_phase(out, "Review")
+        verifies = self.by_phase(out, "Verify")
+        self.assertEqual(sorted(c["label"] for c in reviews), sorted("review: " + f for f in FACTORS))
+        self.assertEqual(sorted(c["label"] for c in verifies), sorted("verify: " + f for f in FACTORS))
+        for f in FACTORS:
+            self.assertEqual([c for c in reviews if f in c["prompt"]], [c for c in reviews if c["label"] == "review: " + f])
+        # Each factor verifies as soon as its own review is done: one pipeline, no barrier between the stages.
+        self.assertEqual(out["pipelines"], [{"items": 8, "stages": 2}])
+        self.assertEqual(out["parallels"], [])
+
+    def test_every_agent_runs_in_a_meta_phase_and_the_description_states_the_most_agents(self):
+        out = self.ok()
+        self.assertTrue({c["phase"] for c in out["calls"]} <= set(PHASES))
+        self.assertEqual(len(self.by_phase(out, "Report")), 1)
+        stated = re.search(r"at most (\d+) agents", meta()["description"])
+        self.assertTrue(stated, "the description states no agent count")
+        self.assertEqual(len(out["calls"]), int(stated.group(1)))
+
+    def test_every_agent_prompt_carries_the_read_only_rule(self):
+        out = self.ok(args={"project": "D:\\work\\some project"})
+        for c in out["calls"]:
+            self.assertIn(READ_ONLY_ANCHOR, c["prompt"], c["label"])
+            self.assertIn("OS temp folder", c["prompt"], c["label"])
+            self.assertIn("D:\\work\\some project", c["prompt"], c["label"])
+        for c in self.by_phase(out, "Review") + self.by_phase(out, "Verify"):
+            self.assertIn(EVIDENCE_RULE, c["prompt"], c["label"])
+
+    def test_only_verified_findings_are_confirmed(self):
+        out = self.ok(reviewEmpty=["Drift, docs and rollout"], reviewNull=["Speed and cost"], verifyNull=["Toolset load"])
+        # No verifier for a factor with nothing to verify or no review.
+        self.assertEqual(sorted(c["label"] for c in self.by_phase(out, "Verify")),
+                         sorted("verify: " + f for f in FACTORS[:6]))
+        r = out["result"]
+        self.assertEqual(r["totals"], {"raised": 12, "confirmed": 5, "important": 0, "nit": 5, "refuted": 5, "unverified": 2})
+        self.assertEqual(list(r["confirmed"]), FACTORS)
+        for f in ("Context focus", "Correctness", "Safety and guards"):
+            [x] = r["confirmed"][f]
+            self.assertEqual((x["claim"], x["severity"], x["reported_severity"]), (f + " claim 0", "nit", "important"))
+            self.assertEqual(x["verification"], f + " reproduced")
+        self.assertEqual(r["confirmed"]["Toolset load"], [])
+        self.assertEqual([u["factor"] for u in r["unverified"]], ["Toolset load"])
+        self.assertEqual(sorted(x["factor"] for x in r["failed"]), ["Speed and cost", "Toolset load"])
+        self.assertEqual(r["counts"]["Drift, docs and rollout"]["raised"], 0)
+        # The report carries the confirmed and the unverified, never a refuted claim.
+        [writer] = self.by_phase(out, "Report")
+        self.assertIn("Correctness claim 0", writer["prompt"])
+        self.assertIn("Toolset load claim 1", writer["prompt"])
+        self.assertNotIn("Correctness claim 1", writer["prompt"])
+        for f in FACTORS:
+            self.assertIn("| %s |" % f, writer["prompt"])
+
+    def test_a_finding_without_its_verdict_stays_unverified_and_a_stray_verdict_is_logged(self):
+        out = self.ok(verifyStray=["Correctness"])
+        counts = out["result"]["counts"]["Correctness"]
+        self.assertEqual((counts["confirmed"], counts["important"], counts["refuted"], counts["unverified"]), (1, 1, 0, 1))
+        [u] = [u for u in out["result"]["unverified"] if u["factor"] == "Correctness"]
+        self.assertEqual([x["claim"] for x in u["findings"]], ["Correctness claim 1"])
+        self.assertTrue(any("Correctness" in line and "ignored 1 verdict" in line for line in out["logs"]))
+
+    def test_the_report_path_comes_back_and_the_report_inline_only_when_the_writer_fails(self):
+        out = self.ok()
+        self.assertEqual(out["result"]["reportPath"], "TEMP/setup-review/report.md")
+        self.assertEqual(out["result"]["summary"], "the summary")
+        self.assertNotIn("report", out["result"])
+        [writer] = self.by_phase(out, "Report")
+        self.assertEqual(writer["effort"], "low")
+        out = self.ok(writerNull=True)
+        self.assertIsNone(out["result"]["reportPath"])
+        self.assertIn("# Setup review", out["result"]["report"])
+
+    def test_args_as_an_object(self):
+        out = self.ok(args={"project": "D:/work/proj", "spec": 12, "round": 2})
+        for c in self.by_phase(out, "Review"):
+            self.assertIn("`D:/work/proj`", c["prompt"])
+            self.assertIn("issue #12", c["prompt"])
+            self.assertIn("ROUND: 2", c["prompt"])
+        self.assertEqual((out["result"]["spec"], out["result"]["round"]), (12, 2))
+
+    def test_args_as_the_text_a_slash_command_hands_over(self):
+        url = "https://github.com/owner/repo/issues/9"
+        cases = {
+            "project=D:\\work\\some project spec=%s round=3" % url: ("D:\\work\\some project", url, 3),
+            "D:\\work\\some project": ("D:\\work\\some project", None, 1),
+            '"D:\\work\\some project" round=2': ("D:\\work\\some project", None, 2),
+            '{"project": "D:/w/p", "spec": "#4"}': ("D:/w/p", 4, 1),
+            "#7": (None, 7, 1),
+            "": (None, None, 1),
+        }
+        for text, (project, spec, round_) in cases.items():
+            with self.subTest(text=text):
+                out = self.ok(args=text)
+                prompt = self.by_phase(out, "Review")[0]["prompt"]
+                if project:
+                    self.assertIn("TARGET PROJECT: `%s`." % project, prompt)
+                else:
+                    self.assertIn("git rev-parse --show-toplevel", prompt)
+                self.assertEqual((out["result"]["spec"], out["result"]["round"]), (spec, round_))
+
+    def test_no_args_reviews_the_working_directory(self):
+        out = self.ok()
+        for c in out["calls"]:
+            self.assertIn("session's working directory", c["prompt"], c["label"])
+        [writer] = self.by_phase(out, "Report")
+        self.assertIn("<<<TARGET>>>", writer["prompt"])
+        self.assertEqual(out["result"]["target"], "RESOLVED-TARGET")
+
+    def test_bad_args_stop_before_any_agent_or_are_logged(self):
+        for bad, why in (([1, 2], "array"), ("{project:", "does not parse"), ({"project": 5}, "path string")):
+            with self.subTest(args=bad):
+                out = self.run_script(args=bad)
+                self.assertFalse(out["ok"])
+                self.assertIn(why, out["error"])
+                self.assertEqual(out["calls"], [])
+        out = self.ok(args={"round": "x", "colour": "red"})
+        self.assertTrue(any("round" in line for line in out["logs"]))
+        self.assertTrue(any("colour" in line for line in out["logs"]))
+        self.assertEqual(out["result"]["round"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
