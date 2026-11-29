@@ -26,8 +26,13 @@ are the whole procedure; the gate rows further down apply only where it is wired
    second review, while it runs. Check that its findings name files the PR changes (`gh pr diff <n> --name-only`); if
    they don't, it reviewed something else: run it again. If it fails or never reports, run it once more; if that fails
    too, stop and tell the user. Never merge without it.
-4. **Triage.** Check every finding against the code (superpowers:receiving-code-review). Each one ends as **fixed** or
-   **not changed** with the reason you found in the code, never "the reviewer said so" or "probably fine".
+4. **Triage.** A finding is a claim to check, not an instruction. For each one, read the lines it names and what they
+   depend on (callers, tests, the spec or issue), and decide from the code whether the claim holds. Accept none on the
+   reviewer's say-so, and dismiss none as "probably fine". Each finding ends as one of:
+   - **fixed**: the code showed the problem; say what changed.
+   - **not changed**: the code shows it is wrong or harmless; name the line or test that shows it.
+
+   When the code cannot settle a finding (it hinges on what the user wants), ask the user before you fix or dismiss it.
 5. **Fixes.** Commit them, run the project's checks, push. New commits are a new head: back to step 2 for it (note the
    new `headRefOid`), however small the change. Stop when a review leaves nothing that needs a change. If a third round
    still finds something that needs a change, stop and ask the user how to go on.
