@@ -37,6 +37,7 @@ the machine is fixed by the installer, not by editing the repo.
    | Claude Code not signed in | Run `claude` and sign in. |
    | GitHub CLI not signed in (`agent-wiki` reads `unreachable`) | `gh auth login`, then step 5. |
    | `agent-wiki` reads `kept` (dirty, ahead, diverged or detached) | Their own work, left alone: commit and push it with `git -C <wiki> ...`. |
+   | `agent-wiki` reads `kept` (behind) | Nothing to do: the other PC pushed, and the next full install fast-forwards it. |
 
 7. **Clean slate.** The `cleanSlate` key in the state file (read it like `repo` in step 1) must equal `$cleanSlateId` in
    the clone's `install.ps1` (another value is an older reset), and `cleanSlateSteps` must be gone (it lists the steps
@@ -49,8 +50,8 @@ the machine is fixed by the installer, not by editing the repo.
 8. **Global layer.** The matrix's `Global rules file`, `agent-wiki` and `Pre-merge gate` rows cover it; confirm by hand:
    - `~/.claude/CLAUDE.md` exists and is byte for byte `<repo>\global\CLAUDE.md` (the installer writes it every run):
      `(Get-FileHash "$HOME\.claude\CLAUDE.md").Hash -eq (Get-FileHash "<repo>\global\CLAUDE.md").Hash`.
-   - The wiki clone `<wiki>` is `agent-wiki` beside the main checkout (`Split-Path <repo>`, so `C:\dev\agent-wiki`):
-     `git -C <wiki> status -sb` shows `main...origin/main` with no changes, ahead or behind.
+   - The wiki clone `<wiki>` is `C:\dev\agent-wiki` on every PC, wherever `<repo>` is: `git -C <wiki> status -sb`
+     shows `main...origin/main` with no changes and nothing ahead (behind is fine: the next full install fast-forwards it).
    - `~/.claude/skills/pre-merge-review/gate.py` exists. A project's gate hook ends in `; exit 0`, so without the
      script every merge goes through unchecked: repair with step 5.
 9. **Done only when step 4 exits 0.** Quote its last line verbatim. Restart notes: Windows Terminal picks up profile
