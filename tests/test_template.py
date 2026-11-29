@@ -60,7 +60,13 @@ class ProjectConfigTest(unittest.TestCase):
         s = load(".claude", "settings.json")
         self.assertEqual(sorted(s), sorted(["$schema", "disableClaudeAiConnectors", "enabledMcpjsonServers", "skillOverrides", "hooks"]))
         self.assertIs(s["disableClaudeAiConnectors"], True)
-        self.assertEqual(set(s["skillOverrides"].values()), {"off"})
+
+    def test_the_skill_overrides_are_exactly_these(self):
+        # deep-research's bare name is reserved in 2.1.332: an override stored under it is ignored.
+        self.assertEqual(load(".claude", "settings.json")["skillOverrides"], dict.fromkeys([
+            "docx", "pdf", "pptx", "xlsx", "docs", "dataviz", "computer-use", "anthropic-skills:deep-research",
+            "built-in-browser", "chrome-browser", "claude-api", "claude-approvals", "fewer-permission-prompts", "app-icon",
+        ], "off"))
 
     def test_the_gate_is_the_one_hook(self):
         hooks = load(".claude", "settings.json")["hooks"]
