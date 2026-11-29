@@ -936,7 +936,8 @@ function Test-VsCode([string]$folder, [string]$exe, [string]$command) {
 # (the environment outranks every settings file) so the context meter reads the same on every machine. The
 # environment and the console encodings (the bar prints UTF-8) are put back afterwards. The input encoding is UTF-8
 # without a BOM for the pipe: at code page 65001 Windows PowerShell 5.1 writes the console's UTF-8 BOM in front of the
-# sample, and the bar's JSON parse refuses it (#86).
+# sample, and the bar's JSON parse refuses it (#86). 5.1 also encodes the piped text in $OutputEncoding (ASCII), so a
+# local one, UTF-8 without a BOM, carries a non-ASCII character as UTF-8; being local, it ends with the function.
 function Test-StatusBar([string]$command, [string]$sample) {
   $savedEnv = @{}
   foreach ($n in 'COLUMNS', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW') { $savedEnv[$n] = [Environment]::GetEnvironmentVariable($n) }
@@ -947,7 +948,8 @@ function Test-StatusBar([string]$command, [string]$sample) {
     $env:CLAUDE_CODE_AUTO_COMPACT_WINDOW = '300000'
     [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
     [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
-    $out = $sample | & (Get-GitBash) -c $command 2>&1
+    $OutputEncoding = [Text.UTF8Encoding]::new($false)
+    $out =$sample | & (Get-GitBash) -c $command 2>&1
     $ok = ($LASTEXITCODE -eq 0)
   } finally {
     foreach ($n in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($n, $savedEnv[$n]) }
