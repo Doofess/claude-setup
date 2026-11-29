@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1007,6 +1008,19 @@ class DemoGuardTest(GuardCase):
             self.allowed(command, tool="PowerShell")
             self.allowed(command)
 
+    def test_the_stop_script_by_an_absolute_path_passes(self):
+        # Review r4 finding 6: an agent whose shell is not at the repo root runs it by its absolute path.
+        for path in (
+            STOP_DEMO,
+            "C:\\dev\\claude-setup\\.claude\\skills\\live-check\\stop-demo.ps1",
+            "'C:\\Users\\Home Office\\src\\claude-setup\\.claude\\worktrees\\b\\.claude\\skills\\live-check\\stop-demo.ps1'",
+            '"d:/Repos/x/.CLAUDE/Skills/Live-Check/Stop-Demo.ps1"',
+            "/c/dev/claude-setup/.claude/skills/live-check/stop-demo.ps1",
+        ):
+            for command in ("pwsh -NoProfile -File %s -Token livecheck-%s" % (path, HEX), "& %s -Token 'livecheck-%s'" % (path, HEX)):
+                self.allowed(command, tool="PowerShell")
+                self.allowed(command)
+
     def test_the_stop_script_needs_the_whole_token_written_out(self):
         # Shell state does not carry between tool calls: a $token is empty there, and livecheck- alone matches every demo.
         call = "pwsh -NoProfile -File %s -Token " % STOP_SCRIPT
@@ -1022,6 +1036,14 @@ class DemoGuardTest(GuardCase):
             "pwsh -NoProfile -File C:/temp/stop-demo.ps1 -Token livecheck-" + HEX,
             'pwsh -c "& %s -Token livecheck-%s"' % (STOP_SCRIPT, HEX),
             "Start-Process pwsh -ArgumentList '-File %s -Token livecheck-%s'" % (STOP_SCRIPT, HEX),
+            "cd C:/dev/claude-setup && pwsh -NoProfile -File %s -Token livecheck-%s" % (STOP_SCRIPT, HEX),
+            "pwsh -NoProfile -File $env:CLAUDE_PROJECT_DIR/%s -Token livecheck-%s" % (STOP_SCRIPT, HEX),
+            "pwsh -NoProfile -File C:/Users/Home Office/x/%s -Token livecheck-%s" % (STOP_SCRIPT, HEX),  # unquoted space
+            "pwsh -NoProfile -File 'C:/Users/Home Office/x/%s' -Token $t" % STOP_SCRIPT,
+            "pwsh -NoProfile -File C:/x/%s livecheck-%s" % (STOP_SCRIPT, HEX),  # the token by position
+            # Any other mention is refused too; read the script with the Read tool.
+            "cat %s" % STOP_SCRIPT,
+            "rg -n Token %s" % STOP_SCRIPT,
         ):
             self.refused_in_both(command)
 
@@ -1093,8 +1115,6 @@ class DemoGuardTest(GuardCase):
             "timeout 120 python -m http.server 8123",
             "Get-Process claude | Select-Object Id, StartTime",
             "Get-CimInstance Win32_Process -Filter \"Name='WindowsTerminal.exe'\" | Select-Object ProcessId",
-            "cat %s" % STOP_SCRIPT,
-            "rg -n Token %s" % STOP_SCRIPT,
             "rg -n terminate statusbar.py",
             "ls ~/.claude/skills",
             "Remove-Item -Recurse .playwright-mcp",
@@ -1114,10 +1134,33 @@ class StopDemoScriptTest(unittest.TestCase):
     """stop-demo.ps1 stops one kept demo: the claude.exe whose command line carries its literal token. The fake demos
     here are cmd.exe copies named claude.exe, waiting on stdin, each with a fresh token, so nothing else can match."""
 
-    def stop_demo(self, token):
-        p = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-File", STOP_DEMO, "-Token", token],
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = cls.temp_path()
+
+    @staticmethod
+    def temp_path():
+        """Where capture.ps1 writes the demo's settings file, as PowerShell sees it."""
+        p = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "[IO.Path]::GetTempPath()"],
                            capture_output=True, text=True, timeout=120)
+        return p.stdout.strip()
+
+    def stop_demo(self, token, stop_process=None):
+        """Run the script; stop_process, if given, is a PowerShell body that stands in for Stop-Process."""
+        if stop_process is None:
+            command = ["-File", STOP_DEMO, "-Token", token]
+        else:
+            command = ["-Command", "function Stop-Process { [CmdletBinding()] param([int]$Id, [switch]$Force) %s }; "
+                       "& '%s' -Token '%s'; exit $LASTEXITCODE" % (stop_process, STOP_DEMO, token)]
+        p = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", *command], capture_output=True, text=True, timeout=120)
         return p.returncode, p.stdout + p.stderr
+
+    def settings_file(self, token):
+        path = os.path.join(self.temp, "livecheck-%s.json" % token)
+        with open(path, "w") as f:
+            f.write("{}")
+        self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
+        return path
 
     def fake_demo(self, token):
         if not hasattr(self, "fake"):
@@ -1145,33 +1188,126 @@ class StopDemoScriptTest(unittest.TestCase):
             self.assertEqual(code, 1, token)
             self.assertIn("refused", out, token)
 
-    def test_no_running_demo_is_reported_and_is_not_an_error(self):
-        code, out = self.stop_demo("livecheck-" + uuid.uuid4().hex)
-        self.assertEqual(code, 0, out)
-        self.assertIn("no demo", out)
-
-    def test_the_one_demo_is_stopped_and_named(self):
+    def test_a_demo_that_exited_before_the_stop_is_cleaned_up(self):
+        # Review r4 finding 3: the demo can exit on its own; its settings file still goes.
         token = uuid.uuid4().hex
         demo = self.fake_demo(token)
+        demo.stdin.close()  # cmd /k ends at the end of its input
+        self.assertIsNotNone(demo.wait(30))
+        settings = self.settings_file(token)
+        code, out = self.stop_demo("livecheck-" + token)
+        self.assertEqual(code, 0, out)
+        self.assertIn("no demo running", out)
+        self.assertFalse(os.path.exists(settings))
+
+    def test_the_one_demo_is_stopped_named_and_cleaned_up(self):
+        token = uuid.uuid4().hex
+        demo, settings = self.fake_demo(token), self.settings_file(token)
         code, out = self.stop_demo("livecheck-" + token)
         self.assertEqual(code, 0, out)
         self.assertIn("stopped claude.exe %d" % demo.pid, out)
         self.assertIsNotNone(demo.wait(30))
+        self.assertFalse(os.path.exists(settings))
+
+    def test_a_demo_gone_by_the_time_of_the_stop_is_reported_and_cleaned_up(self):
+        # Found alive, gone when stopped: the stand-in ends it, then fails as Stop-Process does on a missing id.
+        token = uuid.uuid4().hex
+        demo, settings = self.fake_demo(token), self.settings_file(token)
+        code, out = self.stop_demo("livecheck-" + token, "[Diagnostics.Process]::GetProcessById($Id).Kill(); "
+                                   "Microsoft.PowerShell.Utility\\Start-Sleep -Milliseconds 300; "
+                                   "throw ('Cannot find a process with the process identifier {0}.' -f $Id)")
+        self.assertEqual(code, 0, out)
+        self.assertIn("claude.exe %d had already exited" % demo.pid, out)
+        self.assertFalse(os.path.exists(settings))
+
+    def test_a_denied_stop_is_reported_and_still_cleaned_up(self):
+        token = uuid.uuid4().hex
+        demo, settings = self.fake_demo(token), self.settings_file(token)
+        code, out = self.stop_demo("livecheck-" + token, "throw 'Access is denied'")
+        self.assertEqual(code, 1, out)
+        self.assertIn("could not stop claude.exe %d: Access is denied" % demo.pid, out)
+        self.assertFalse(os.path.exists(settings))
+        self.assertIsNone(demo.poll())
 
     def test_two_processes_with_the_token_are_both_left_alone(self):
         token = uuid.uuid4().hex
-        demos = [self.fake_demo(token), self.fake_demo(token)]
+        demos, settings = [self.fake_demo(token), self.fake_demo(token)], self.settings_file(token)
         code, out = self.stop_demo("livecheck-" + token)
         self.assertEqual(code, 1, out)
         self.assertIn("refused", out)
         self.assertEqual([d.poll() for d in demos], [None, None])
+        self.assertTrue(os.path.exists(settings))  # it touches nothing: the window would take the processes with it
 
-    def test_capture_stops_its_demo_through_the_script_and_prints_the_command_when_kept(self):
+    def test_capture_has_no_stop_of_its_own(self):
         with open(CAPTURE, encoding="utf-8") as f:
-            text = f.read()
-        self.assertNotRegex(text, r"(?i)stop-process|\.kill\(")  # one implementation: the stop is the script's
-        self.assertIn("stop-demo.ps1') -Token \"livecheck-$token\"", text)
-        self.assertIn("pwsh -NoProfile -File %s -Token livecheck-$token" % STOP_SCRIPT, text)
+            self.assertNotRegex(f.read(), r"(?i)stop-process|\.kill\(")  # one implementation: the stop is the script's
+
+
+@unittest.skipUnless(HAS_PS, "needs powershell.exe")
+class CaptureScriptTest(unittest.TestCase):
+    """capture.ps1 end to end without a real demo: a stand-in Start-Process opens a small off-screen window titled as
+    the demo's would be (no claude.exe, so the demo has already exited), and Start-Sleep returns at once."""
+
+    QUIET_WINDOW = r"""
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -WarningAction SilentlyContinue -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
+public class QuietForm : System.Windows.Forms.Form {
+  protected override bool ShowWithoutActivation { get { return true; } }
+  protected override System.Windows.Forms.CreateParams CreateParams {
+    get { var p = base.CreateParams; p.ExStyle |= 0x08000080; return p; } }  // no activation, no taskbar button
+}
+'@
+function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePath, $ArgumentList)
+  if (-not $env:QUIET_WINDOW) { return }
+  $f = New-Object QuietForm
+  $f.Text = [regex]::Match($ArgumentList, 'LIVECHK[0-9a-f]{8}').Value
+  $f.StartPosition = 'Manual'; $f.Location = New-Object Drawing.Point(-3000, -3000); $f.Size = New-Object Drawing.Size(240, 120)
+  $f.Show() }
+function Start-Sleep { }
+"""
+
+    def capture(self, *args, window=True):
+        folder = tempfile.mkdtemp(prefix="capture test ")
+        self.addCleanup(shutil.rmtree, folder, True)
+        png = os.path.join(folder, "a.png")
+        command = self.QUIET_WINDOW + "& '%s' -Out '%s' -Wait 2 %s; exit $LASTEXITCODE" % (CAPTURE, png, " ".join(args))
+        env = dict(os.environ, QUIET_WINDOW="1" if window else "")
+        p = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command], env=env,
+                           capture_output=True, text=True, timeout=180)
+        token = re.search(r"livecheck-([0-9a-f]{32})", p.stdout)
+        self.assertIsNotNone(token, p.stdout + p.stderr)
+        settings = os.path.join(StopDemoScriptTest.temp_path(), "livecheck-%s.json" % token.group(1))
+        self.addCleanup(lambda: os.path.exists(settings) and os.remove(settings))
+        return p.returncode, p.stdout + p.stderr, png, settings
+
+    def test_a_saved_png_exits_0_and_cleans_up_though_the_demo_had_exited(self):
+        # Review r4 finding 3: a stop that found no demo used to throw, so capture exited 1 with the PNG saved.
+        code, out, png, settings = self.capture()
+        self.assertEqual(code, 0, out)
+        self.assertIn("saved " + png, out)
+        self.assertTrue(os.path.isfile(png))
+        self.assertIn("no demo running", out)
+        self.assertIn("closed its window, LIVECHK", out)
+        self.assertFalse(os.path.exists(settings))
+
+    def test_no_window_exits_1_and_still_cleans_up(self):
+        code, out, png, settings = self.capture(window=False)
+        self.assertEqual(code, 1, out)
+        self.assertIn("window not found", out)
+        self.assertFalse(os.path.exists(png))
+        self.assertFalse(os.path.exists(settings))
+
+    def test_a_kept_demo_gets_a_stop_command_by_absolute_path_that_the_guard_allows(self):
+        # Review r4 finding 6: the printed command works from any folder.
+        code, out, png, settings = self.capture("-Keep")
+        self.assertEqual(code, 0, out)
+        line = re.search(r"kept: stop it with (.+)", out)
+        self.assertIsNotNone(line, out)
+        command = line.group(1).strip()
+        self.assertIn(os.path.normcase(STOP_DEMO), os.path.normcase(command))
+        self.assertTrue(os.path.exists(settings))  # kept: the demo still needs it
+        for tool in ("PowerShell", "Bash"):
+            self.assertEqual(run_hook(DEMO_GUARD, shell(command, tool)), (0, ""), command)
 
 
 class CheckEditTypesTest(unittest.TestCase):
