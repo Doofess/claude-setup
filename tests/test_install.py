@@ -1271,6 +1271,57 @@ class GlobalRulesBase:
 per_engine(GlobalRulesBase, globals())
 
 
+# The console's input encoding is the PC's state the installer meets: at code page 65001 Windows PowerShell 5.1 pipes
+# to a native command in [Console]::InputEncoding, whose UTF-8 writes a BOM first. The driver sets it (a BOM-writing
+# UTF-8, or 437) instead of relying on this PC's code page, and puts the console's own back afterwards.
+STATUSBAR_DRIVER = """param([string]$Mode)
+$ErrorActionPreference = 'Stop'
+{HELPERS}
+$saved = [Console]::InputEncoding
+try {
+  if ($Mode -eq 'bom') { [Console]::InputEncoding = New-Object Text.UTF8Encoding $true }
+  else { [Console]::InputEncoding = [Text.Encoding]::GetEncoding(437) }
+  $set = [Console]::InputEncoding
+  $bar = Test-StatusBar 'od -An -tx1 -v' '{"x":1}'
+  $now = [Console]::InputEncoding
+  $restored = ($now.CodePage -eq $set.CodePage) -and ((@($now.GetPreamble()) -join ',') -eq (@($set.GetPreamble()) -join ','))
+  [Console]::Out.Write((ConvertTo-Json -InputObject ([pscustomobject]@{ Ok = $bar.Ok; Output = $bar.Output; Restored = $restored }) -Compress))
+} finally { [Console]::InputEncoding = $saved }
+"""
+
+
+class StatusBarPipeBase:
+    """Test-StatusBar hands the bar its sample with no BOM in front, whatever the console's input encoding (#86)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.script = os.path.join(cls.tmp, "statusbar.ps1")
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(STATUSBAR_DRIVER.replace("{HELPERS}", ps_functions("Get-GitBash", "Test-StatusBar")))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def run_bar(self, mode):
+        r = run_engine(self.engine, self.script, mode)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        result = json.loads(r.stdout)
+        self.assertTrue(result["Ok"], result)
+        self.assertTrue(result["Restored"], "the console's input encoding was not put back")
+        return bytes.fromhex("".join(result["Output"].split()))
+
+    def test_a_bom_writing_input_encoding_puts_no_bom_in_front_of_the_sample(self):
+        self.assertEqual(self.run_bar("bom"), b'{"x":1}\r\n')
+
+    def test_code_page_437_sends_the_sample_as_it_is(self):
+        self.assertEqual(self.run_bar("437"), b'{"x":1}\r\n')
+
+
+per_engine(StatusBarPipeBase, globals())
+
+
 WORKFLOWS_DRIVER = """param([string]$Mode, [string]$Source, [string]$Dest)
 $ErrorActionPreference = 'Stop'
 {HELPERS}
