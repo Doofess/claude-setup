@@ -247,6 +247,18 @@ class RosterTest(unittest.TestCase):
         for name in ROSTER:
             self.assertEqual(self.agents[name][0].get("maxTurns"), MAX_TURNS.get(name), name)
 
+    def test_every_whole_suite_run_gets_the_bash_tools_maximum_timeout(self):
+        # The whole suite takes about 5 minutes, more with several at once (#83); a shorter timeout kills it with no counts.
+        runs = 0
+        for name in ROSTER:
+            for line in self.agents[name][1].splitlines():
+                if "unittest discover -s tests" in line:
+                    runs += 1
+                    timeouts = [int(n) for n in re.findall(r"\btimeout\D{0,20}?(\d+)", line)]
+                    self.assertTrue(timeouts, "%s names no timeout: %s" % (name, line))
+                    self.assertGreaterEqual(min(timeouts), 600000, "%s: %s" % (name, line))
+        self.assertGreaterEqual(runs, 7)
+
     def test_only_the_test_runner_skips_the_rules_files(self):
         for name in ROSTER:
             self.assertEqual(self.agents[name][0].get("omitClaudeMd"), "true" if name == "test-runner" else None, name)

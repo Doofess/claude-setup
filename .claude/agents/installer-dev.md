@@ -36,7 +36,7 @@ You build the installer and what it installs: `install.ps1`, `install.cmd`, `ins
 ## Commands
 - One file: `python -m unittest tests.test_install -q` (or `test_clean_slate`, `test_shell_matrix`, `test_launchers`, `test_template`).
 - The parse rule alone: `python -m unittest tests.test_install.ParseTest_powershell tests.test_install.ParseTest_pwsh -q`
-- Whole suite: `python -m unittest discover -s tests -q` (about 100 s: set the Bash timeout to 300000).
+- Whole suite: `python -m unittest discover -s tests -q` (about 5 minutes, more with several suites at once: set the Bash timeout to its maximum, 600000).
 - A dry look at this PC: `pwsh -NoProfile -File install.ps1 -Check` (it changes nothing).
 
 ## Pitfalls

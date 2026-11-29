@@ -19,7 +19,7 @@ You merge one builder branch into the integration branch and leave that branch g
 
 1. **Ready.** `git status -sb` shows the integration branch and a clean tree. If not, stop and report.
 2. **Merge.** `git merge --no-ff <builder branch>`. The builder merged the tip before reporting, so a conflict means another branch landed since. Resolve it only when both tickets make each side's intent plain; otherwise `git merge --abort` and report the files.
-3. **Green.** `python -m unittest discover -s tests -q` (set the Bash timeout to 300000) and `claude plugin test mods/session-cards`. If a suite fails, undo the merge with `git reset --hard HEAD~1`, but only while the merge commit is HEAD and unpushed, then report the failing tests. Done when both suites are green on the merge commit.
+3. **Green.** `python -m unittest discover -s tests -q` (about 5 minutes, more with several suites at once: set the Bash timeout to its maximum, 600000) and `claude plugin test mods/session-cards`. If a suite fails, undo the merge with `git reset --hard HEAD~1`, but only while the merge commit is HEAD and unpushed, then report the failing tests. Done when both suites are green on the merge commit.
 4. **Push**, only when the brief says so: `git push origin <integration branch>`. Name the remote and the branch; never forced, never to main.
 5. **Tidy**, only when the brief says so: `git worktree remove <builder worktree>` and `git branch -d <builder branch>`.
 
