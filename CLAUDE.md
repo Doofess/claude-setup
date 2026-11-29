@@ -72,6 +72,8 @@ The roster: 11 agents in `.claude/agents/`, each made for a job that recurs in t
 ### Guards
 Each is a script in `.claude/hooks/` wired in the agent's own file, with its reason beside it there and here. They read command text, as the gate does, and a guard turns its own error into a refusal. `tests/test_agent_hooks.py` covers them. Before you change one, read its reason.
 
+What a guard promises, decided by the user on 2026-11-29: it catches honest mistakes and plausible wrong commands, including the obvious workaround after a refusal (`gh api` instead of `gh pr`). It is not a security boundary. A command written to slip past it is out of scope, and a review should judge the guards against this promise. The hard barrier is on GitHub: `main` is protected (pull requests only, no force-push, no deletion, admins included), so nothing unreviewed lands on it whatever an agent types.
+
 | Script | On | It does | Why |
 |---|---|---|---|
 | `check_edit.py` | the four code builders, after each Edit or Write | hands back a `.ps1` that Windows PowerShell 5.1 cannot parse, ruff findings in a `.py`, Biome errors in the mod's `.ts` and `.tsx`; silent when the tool is missing | the builder hears of a finding on the edit that caused it, not at review |

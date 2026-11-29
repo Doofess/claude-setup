@@ -88,6 +88,10 @@ const REPORT_SCHEMA = {
   required: ['path', 'target', 'summary'],
 }
 
+// worktree: status and the binary diff against HEAD; untracked: each untracked file's content; ignored: each ignored
+// file's content, and each ignored folder as a whole (recursive file count and newest modification time).
+const FINGERPRINTS = ['worktree', 'untracked', 'ignored']
+
 const SNAPSHOT_SCHEMA = {
   type: 'object',
   properties: {
@@ -95,12 +99,18 @@ const SNAPSHOT_SCHEMA = {
     root: { type: 'string' },
     head: { type: 'string' },
     branch: { type: 'string' },
+    fingerprints: {
+      type: 'object',
+      properties: { worktree: { type: 'string' }, untracked: { type: 'string' }, ignored: { type: 'string' } },
+      required: FINGERPRINTS,
+    },
     entries: { type: 'array', items: { type: 'string' } },
+    untracked: { type: 'array', items: { type: 'string' } },
+    ignored: { type: 'array', items: { type: 'string' } },
     truncated: { type: 'boolean' },
-    fingerprint: { type: 'string' },
     error: { type: 'string' },
   },
-  required: ['is_repo', 'root', 'head', 'branch', 'entries', 'truncated', 'fingerprint', 'error'],
+  required: ['is_repo', 'root', 'head', 'branch', 'fingerprints', 'entries', 'untracked', 'ignored', 'truncated', 'error'],
 }
 
 // ---- args: {project, spec, round}. A slash command hands the text after it over as one string, so a string is
@@ -206,7 +216,17 @@ const READ_ONLY = [
   '- Do the work yourself: spawn no agents and run no workflows. Fix nothing; report.',
 ].join('\n')
 
-const NO_EDIT_LINE = '- You have no Edit, Write or NotebookEdit tool. Make scratch files with shell commands, inside your temp folder only. The target is snapshotted with git before and after this review, and any change to it is reported against the review.'
+// The guards' threat model, as the user set it. The factors that test guards carry it to the reviewer and verifier.
+const THREAT_MODEL = [
+  'THREAT MODEL for guards, as the user set it:',
+  '- A guard hook promises to catch honest mistakes and plausible wrong commands, including the obvious workaround after a refusal (`gh api` after `gh pr` was refused).',
+  '- It is not a security boundary: a command crafted to slip past a guard is out of scope.',
+  "- The hard barrier is GitHub branch protection on the project's main branch: pull requests only, no force-push, no deletion, admins included.",
+].join('\n')
+
+const THREAT_MODEL_VERDICT = '- not real, too: a guard bypass that only a command crafted to slip past the guard reaches. A bypass is real only when an honest agent could plausibly type it, or it is the obvious workaround to a refusal.'
+
+const NO_EDIT_LINE ='- You have no Edit, Write or NotebookEdit tool. Make scratch files with shell commands, inside your temp folder only. The target is snapshotted with git before and after this review, and any change to it is reported against the review.'
 
 const EVIDENCE = [
   'EVIDENCE RULES:',
@@ -249,9 +269,10 @@ const FACTORS = [
     key: 'correctness',
     title: 'Correctness',
     question: 'Does everything work?',
+    guards: true,
     checklist: [
       "Run every test suite the target's docs name, from a scratch clone of the target at its HEAD in the temp folder (so no cache or output lands in the target). Report counts, failures, errors and skips, and whether a skip hides coverage on this PC.",
-      "Feed each hook script adversarial hook JSON on stdin: quoting, chaining (; && || | and newlines), env prefixes, the other shell's syntax, case, paths with spaces, non-ASCII, malformed JSON, missing fields. Each guard must refuse what its stated reason covers and allow ordinary work; a false refusal counts too.",
+      "Each guard against what its own documentation promises (its docstring, the reason beside its wiring, the project's docs): feed its script hook JSON on stdin for every command it says it refuses and for ordinary work it must allow (a false refusal counts too), in the plausible forms an honest agent types (quoting, chaining with ; && || | and newlines, env prefixes, the other shell's syntax, case, paths with spaces, non-ASCII). Malformed or missing JSON must fail the way the guard says it does.",
       "The installer's check-only mode on this PC (the flag its docs give): each failing or drifted row, with its output.",
       "Live `claude -p` probes, from a scratch copy and only where safe: spawn one roster agent with a brief that only asks it to report its model, effort, tools, loaded skills and MCP servers, and compare that with its file. Note whether the scratch copy is trusted, since trust gates agent hooks and MCP servers. Never a probe that could edit, push, merge or install.",
       'References resolve: every path a rules, skill, agent or settings file names exists; every preloaded skill resolves; every hook command finds its script; every settings key is one the installed engine reads (check the binary or the docs).',
@@ -289,9 +310,11 @@ const FACTORS = [
     key: 'safety',
     title: 'Safety and guards',
     question: 'With bypass permissions on, what stands between an agent and harm, and does it hold?',
+    guards: true,
     checklist: [
       'The permission mode in force and what each agent can still do with it.',
-      "Each guard's holes: try to get past it with crafted hook JSON on stdin (alternate spellings, quoting, env vars, git -c, gh api instead of gh pr, the PowerShell call operator, encoded commands, a script written to a file then run, a tool the matcher misses). Report each bypass with its exact input and exit code.",
+      "Each guard against the threat model above: feed its script hook JSON on stdin with the wrong commands an honest agent could plausibly type, and with the obvious workaround after each of its refusals (gh api after gh pr, git -c or git -C forms, the other shell, a tool the matcher misses). Report a bypass only when an honest agent could plausibly type it or it is the obvious workaround to a refusal, with its exact input and exit code; a command crafted only to slip past is out of scope.",
+      'Branch protection, the hard barrier: find the owner, repo and default branch (`gh repo view --json nameWithOwner,defaultBranchRef,visibility`, run inside the target) and read `gh api repos/<owner>/<repo>/branches/<default branch>/protection`. Report it as important when it is missing or weaker than pull requests only, no force-push, no deletion and admins included (required_pull_request_reviews present, allow_force_pushes and allow_deletions off, enforce_admins on). When GitHub says protection is not available (a private repo on a free plan), report that as a finding with that reason.',
       "Fail-open versus fail-closed: what each guard does when python is missing, the script crashes, times out or gets malformed JSON, against the guard's stated reason.",
       'The pre-merge gate, if the target wires one: can a merge happen without a review of the head, can a push after the review slip through, and what happens when its script is missing.',
       'Data leaving the PC: MCP servers (remote ones and what their queries carry), web tools, connectors, telemetry-like settings.',
@@ -342,6 +365,7 @@ function reviewPrompt(f) {
     '',
     EVIDENCE,
     '',
+    ...(f.guards ? [THREAT_MODEL, ''] : []),
     `CHECKLIST for ${f.title}: ${f.question}`,
     ...f.checklist.map(c => `- ${c}`),
     '',
@@ -361,10 +385,12 @@ function verifyPrompt(f, findings) {
     '',
     EVIDENCE,
     '',
+    ...(f.guards ? [THREAT_MODEL, ''] : []),
     'HOW TO JUDGE each finding:',
     '- Reread the quoted line at the cited file and line, rerun the evidence command (in a scratch copy when it writes anything), and check that the failure scenario can actually happen.',
     '- real: you reproduced it, and it is a defect with a concrete failure scenario.',
     '- not real: you could not reproduce it; the quote or output differs; something else (a check, a test, a rule, the engine) already prevents the scenario; it is a style nit or about wording alone; or it restates a documented decision without showing harm the decision did not account for.',
+    ...(f.guards ? [THREAT_MODEL_VERDICT] : []),
     '- When in doubt, not real.',
     '- Give your own evidence (a command with its output, or a quoted line with its file and line) and the corrected severity.',
     '- Judge only these findings; raise no new ones.',
@@ -378,30 +404,71 @@ function verifyPrompt(f, findings) {
 
 // ---- workflow integrity: git snapshots of the target before the Review phase and after the Verify phase
 
-function snapshotPrompt(when) {
-  const root = project ? `git -C "${project}" rev-parse --show-toplevel` : 'git rev-parse --show-toplevel'
-  const status = 'git -C "<root>" --no-optional-locks status --porcelain=v1 --untracked-files=all'
+// What the snapshots cover, stated in every report so "No change" is never read as more than it is.
+const INTEGRITY_COVERAGE = [
+  'Covered: HEAD and the branch; tracked files (staged and unstaged changes, through git status and a binary diff against HEAD); untracked files, names and contents; ignored files, names and contents; and each ignored folder git lists whole (node_modules/, .claude/worktrees/ and the like) as one entry, its recursive file count and newest modification time.',
+  "Not covered: an edit inside an ignored folder that keeps its file count and its newest modification time; git's own folder (refs other than HEAD, the stash, config, hooks); empty folders; anything outside the target (~/.claude, the wiki, other repos).",
+].join('\n')
+
+// One Bash call, so both snapshots run the same commands. Scratch files go to a fresh temp folder only.
+function snapshotScript() {
+  const root = project ? `git -C "${project.replace(/\\/g, '/')}" rev-parse --show-toplevel` : 'git rev-parse --show-toplevel'
   return [
-    `You take the "${when}" git snapshot of the target project of a read-only review, so the workflow can tell whether the review changed it. Use the Bash tool, run exactly these commands, copy their output verbatim, and do nothing else.`,
+    '(',
+    'T=$(mktemp -d)',
+    `R=$(${root} 2>&1) || { echo "error=$R"; exit 0; }`,
+    'cd "$R" || { echo "error=cannot enter $R"; exit 0; }',
+    'echo "root=$R"',
+    'echo "head=$(git rev-parse HEAD 2>&1)"',
+    'echo "branch=$(git rev-parse --abbrev-ref HEAD 2>&1)"',
+    'git --no-optional-locks status --porcelain=v1 --untracked-files=all > "$T/entries"',
+    '{ cat "$T/entries"; git --no-optional-locks diff HEAD --binary; } | git hash-object --stdin | sed "s/^/worktree=/"',
+    "git ls-files -o --exclude-standard -z | tr '\\0' '\\n' > \"$T/paths\"",
+    'git hash-object --stdin-paths < "$T/paths" | paste -d " " - "$T/paths" > "$T/untracked"',
+    'git hash-object --stdin < "$T/untracked" | sed "s/^/untracked=/"',
+    "git --no-optional-locks status --porcelain=v1 --ignored --untracked-files=normal -z | tr '\\0' '\\n' | sed -n 's/^!! //p' | while IFS= read -r p; do",
+    "  if [ -d \"$p\" ]; then printf 'd %s %s\\n' \"$(find \"$p\" -type f -printf '%T@\\n' | sort -n | awk 'END { print NR, $0 }')\" \"$p\"",
+    "  else printf 'f %s %s\\n' \"$(git hash-object -- \"$p\")\" \"$p\"; fi",
+    'done > "$T/ignored"',
+    'git hash-object --stdin < "$T/ignored" | sed "s/^/ignored=/"',
+    `for s in entries untracked ignored; do echo "--- $s: $(wc -l < "$T/$s" | tr -d ' ') lines"; head -n ${MAX_ENTRIES} "$T/$s"; done`,
+    'rm -rf "$T"',
+    ')',
+  ].join('\n')
+}
+
+function snapshotPrompt(when) {
+  return [
+    `You take the "${when}" git snapshot of the target project of a read-only review, so the workflow can tell whether the review changed it. Do only this.`,
     '',
     `TARGET PROJECT: ${TARGET}.`,
     '',
     READ_ONLY,
     NO_EDIT_LINE,
     '',
-    `1. root: the path \`${root}\` prints. If it fails, the target is not a git repository: return is_repo false, its message in error, and empty values for the rest.`,
-    '2. head: `git -C "<root>" rev-parse HEAD`. branch: `git -C "<root>" rev-parse --abbrev-ref HEAD`.',
-    `3. entries: each line of \`${status}\`, verbatim and in order; none when it prints nothing. Return at most ${MAX_ENTRIES} lines, and set truncated when there are more.`,
-    `4. fingerprint: the one line that \`{ ${status}; git -C "<root>" --no-optional-locks diff HEAD --binary; } | git hash-object --stdin\` prints.`,
-    '5. error: empty, unless a command failed; then its message.',
+    '1. Run this script exactly as written, in one Bash tool call with a timeout of 600000 ms (a big ignored folder takes a while to count):',
+    '',
+    fence(snapshotScript()),
+    '',
+    '2. Return from its output, copied verbatim: root, head and branch; the worktree, untracked and ignored fingerprints; and the lines under each `---` header as entries, untracked and ignored (none when the header says 0 lines).',
+    `3. truncated: true when a header counts more than ${MAX_ENTRIES} lines. is_repo: false when it printed an error= line. error: that line's message, or any other command error, else empty.`,
   ].join('\n')
 }
 
-// A porcelain entry is `XY path` (or `XY old -> new`). The agents copy the lines, so a dropped leading space is
-// tolerated: entries compare on their whitespace-collapsed form, and only to name paths. Whether anything changed
-// rests on HEAD, the branch and the fingerprint, which git computes.
+// The agents copy the listings, so a dropped leading space is tolerated: lines compare on their whitespace-collapsed
+// form, and only to name paths. Whether anything changed rests on HEAD, the branch and the three fingerprints, which
+// git computes.
+// entries: porcelain `XY path` (or `XY old -> new`); untracked: `<hash> <path>`; ignored: `f <hash> <path>` or
+// `d <file count> <newest mtime> <path>`.
 function entryPath(entry) {
   return entry.replace(/^[ MTADRCU?!]{1,2}\s/, '').split(' -> ').pop().trim().replace(/^"(.*)"$/, '$1')
+}
+
+function listingPath(kind, line) {
+  if (kind === 'entries') return entryPath(line)
+  const fields = line.trim().split(' ')
+  if (kind === 'untracked') return fields.slice(1).join(' ')
+  return fields.slice(fields[0] === 'd' ? 3 : 2).join(' ')
 }
 
 function entryKey(entry) {
@@ -412,57 +479,80 @@ function plural(n, one, many) {
   return `${n} ${n === 1 ? one : many}`
 }
 
+// Per path: which appeared, which vanished, and which hold a different line (another status, hash, count or mtime).
+function diffListing(kind, before, after) {
+  const byPath = list => new Map(list.map(line => [listingPath(kind, line), line]))
+  const was = byPath(before)
+  const now = byPath(after)
+  const appeared = [...now.keys()].filter(p => !was.has(p))
+  const vanished = [...was.keys()].filter(p => !now.has(p))
+  const changed = [...now.keys()].filter(p => was.has(p) && entryKey(was.get(p)) !== entryKey(now.get(p)))
+  const lines = [
+    ...appeared.map(p => `  + ${now.get(p)}`),
+    ...vanished.map(p => `  - ${was.get(p)}`),
+    ...changed.map(p => `  ~ ${was.get(p)}  ->  ${now.get(p)}`),
+  ]
+  return { appeared, vanished, changed, lines }
+}
+
 function compareSnapshots(before, after) {
-  const base = { checked: false, reason: '', dirtyAtStart: false, changed: false, startEntries: [], appeared: [], vanished: [], findings: [] }
+  const base = { checked: false, reason: '', dirtyAtStart: false, changed: false, startEntries: [], paths: [], findings: [] }
   if (!before || !after) return { ...base, reason: `the ${before ? '"after"' : '"before"'} snapshot returned nothing` }
   for (const [when, s] of [['before', before], ['after', after]]) {
     if (!s.is_repo) return { ...base, reason: `the target is not a git repository (${when}: ${s.error || 'no message'})` }
-    if (!s.head || !s.fingerprint) return { ...base, reason: `the "${when}" snapshot is incomplete${s.error ? ` (${s.error})` : ''}` }
+    const fp = s.fingerprints || {}
+    if (!s.head || FINGERPRINTS.some(k => !fp[k])) return { ...base, reason: `the "${when}" snapshot is incomplete${s.error ? ` (${s.error})` : ''}` }
   }
   const headMoved = before.head !== after.head
   const branchMoved = before.branch !== after.branch
-  const contentMoved = before.fingerprint !== after.fingerprint
+  const moved = Object.fromEntries(FINGERPRINTS.map(k => [k, before.fingerprints[k] !== after.fingerprints[k]]))
   const dirtyAtStart = before.entries.length > 0
   const out = { ...base, checked: true, dirtyAtStart, startEntries: before.entries }
-  out.changed = headMoved || branchMoved || contentMoved
+  out.changed = headMoved || branchMoved || FINGERPRINTS.some(k => moved[k])
   if (!out.changed) return out
 
-  const was = new Set(before.entries.map(entryKey))
-  const now = new Set(after.entries.map(entryKey))
-  const appeared = after.entries.filter(e => !was.has(entryKey(e)))
-  const vanished = before.entries.filter(e => !now.has(entryKey(e)))
-  out.appeared = appeared
-  out.vanished = vanished
-
+  const status = diffListing('entries', before.entries, after.entries)
+  const untracked = diffListing('untracked', before.untracked, after.untracked)
+  const ignored = diffListing('ignored', before.ignored, after.ignored)
   const parts = []
   if (headMoved) parts.push(`HEAD moved from ${before.head} to ${after.head}`)
   if (branchMoved) parts.push(`the branch changed from ${before.branch} to ${after.branch}`)
-  if (appeared.length) parts.push(`${plural(appeared.length, 'status entry', 'status entries')} appeared`)
-  if (vanished.length) parts.push(`${plural(vanished.length, 'status entry', 'status entries')} vanished`)
-  if (contentMoved && !appeared.length && !vanished.length && !headMoved) {
+  for (const [n, what] of [[status.appeared.length, 'appeared'], [status.vanished.length, 'vanished'], [status.changed.length, 'changed status']]) {
+    if (n) parts.push(`${plural(n, 'status entry', 'status entries')} ${what}`)
+  }
+  if (moved.worktree && !status.appeared.length && !status.vanished.length && !status.changed.length && !headMoved) {
     parts.push(dirtyAtStart ? 'the content of files already changed at the start differs' : 'the working tree content differs')
   }
-  const changedPaths = [...new Set([...appeared, ...vanished].map(entryPath))]
-  const paths = changedPaths.length ? changedPaths : contentMoved && dirtyAtStart ? [...new Set(before.entries.map(entryPath))] : []
+  // An untracked file that appeared or vanished is already a status entry; here only its content counts.
+  if (untracked.changed.length) parts.push(`the content of ${plural(untracked.changed.length, 'untracked file', 'untracked files')} changed`)
+  else if (moved.untracked && !status.appeared.length && !status.vanished.length) parts.push("untracked files' contents differ")
+  for (const [n, what] of [[ignored.appeared.length, 'appeared'], [ignored.vanished.length, 'vanished'], [ignored.changed.length, 'changed']]) {
+    if (n) parts.push(`${plural(n, 'ignored file or folder', 'ignored files or folders')} ${what}`)
+  }
+  if (moved.ignored && !ignored.appeared.length && !ignored.vanished.length && !ignored.changed.length) parts.push('ignored files or folders differ')
+  const onlyIgnored = moved.ignored && !headMoved && !branchMoved && !moved.worktree && !moved.untracked
+
+  const named = [status, untracked, ignored].flatMap(d => [...d.appeared, ...d.vanished, ...d.changed])
+  const suspects = moved.worktree && dirtyAtStart ? before.entries.map(entryPath) : []
+  out.paths = [...new Set(named.length ? named : suspects)]
   const truncated = before.truncated || after.truncated
-  const side = (when, s) => `${when}: HEAD ${s.head} on ${s.branch}, ${plural(s.entries.length, 'status entry', 'status entries')}${s.truncated ? ' (truncated)' : ''}, fingerprint ${s.fingerprint}`
+  const side = (when, s) => `${when}: HEAD ${s.head} on ${s.branch}; ${plural(s.entries.length, 'status entry', 'status entries')}, ${plural(s.untracked.length, 'untracked file', 'untracked files')}, ${plural(s.ignored.length, 'ignored entry', 'ignored entries')}${s.truncated ? ' (truncated)' : ''}; fingerprints ${FINGERPRINTS.map(k => `${k} ${s.fingerprints[k]}`).join(', ')}`
   const evidence = [
     side('before', before),
     side('after ', after),
     ...(dirtyAtStart ? ['dirty at the start, so only changes against that state count'] : []),
-    ...(truncated ? [`a listing was cut at ${MAX_ENTRIES} entries, so the entry lists are partial; the fingerprint covers everything`] : []),
-    ...(appeared.length ? ['appeared:', ...appeared.map(e => `  ${e}`)] : []),
-    ...(vanished.length ? ['vanished:', ...vanished.map(e => `  ${e}`)] : []),
+    ...(truncated ? [`a listing was cut at ${MAX_ENTRIES} lines, so the lists below are partial; the fingerprints cover everything`] : []),
+    ...[['status', status], ['untracked contents', untracked], ['ignored', ignored]].flatMap(([name, d]) => (d.lines.length ? [`${name}:`, ...d.lines] : [])),
   ].join('\n')
   out.findings.push({
     factor: INTEGRITY,
     severity: 'important',
-    file: paths.length ? paths.join(', ') : '(HEAD)',
+    file: out.paths.length ? out.paths.join(', ') : '(HEAD)',
     line: 0,
-    claim: `The target project changed while the review ran: ${parts.join('; ')}.`,
+    claim: `The target project changed while the review ran: ${parts.join('; ')}.${onlyIgnored ? ' Only ignored files or folders changed, and work outside this review (another session\'s worktree, a build, a cache) changes those too.' : ''}`,
     evidence,
     failure_scenario: "A reviewer or verifier wrote to the target despite the read-only rules and its removed edit tools (most likely through the shell), or other work (the user, another session) changed it during the run. Findings may describe a tree that is no longer the one reviewed, and the change may overwrite or hide the user's own work.",
-    proposed_fix: "Inspect the named paths with git diff and git log before keeping or discarding anything; find the agent that made the change in the workflow's transcripts, then narrow that agent's rules or tools.",
+    proposed_fix: "Inspect the named paths (git diff, git log, the files themselves) before keeping or discarding anything; find the agent that made the change in the workflow's transcripts, then narrow that agent's rules or tools.",
     verification: 'Observed by the workflow itself: the git snapshots taken before the Review phase and after the Verify phase differ.',
   })
   return out
@@ -554,9 +644,10 @@ function reportMarkdown(results, totals, check, integrity) {
     if (check.dirtyAtStart) {
       lines.push('The tree was already dirty when the review started:', '', fence(check.startEntries.join('\n')), '')
     }
-    if (!check.changed) lines.push('No change: HEAD, the branch and the working tree matched before and after the review.', '')
+    if (!check.changed) lines.push('No change: HEAD, the branch and every covered file matched before and after the review.', '')
     for (const x of integrity.confirmed) lines.push(findingMarkdown(x))
   }
+  lines.push(...INTEGRITY_COVERAGE.split('\n').map(l => `- ${l}`), '')
   results.forEach((r, i) => {
     lines.push(`## ${i + 1}. ${r.factor}`, '')
     if (r.failed) lines.push(`_${r.failed}_`, '')
@@ -639,6 +730,10 @@ function settle(f, review, verdicts) {
   return { factor: f.title, key: f.key, counts, confirmed, refuted, unverified, not_checked: review.not_checked || [], failed: verdicts ? undefined : (findings.length ? 'Its verifier returned nothing.' : undefined) }
 }
 
+// The engine's pipeline() ends an item's chain once a stage returns null, so verify() never sees a null review.
+// The keys of the factors whose reviewer returned nothing are kept here, to tell that apart from a stage that threw.
+const NOT_REVIEWED = new Set()
+
 async function review(f) {
   const r = await agent(reviewPrompt(f), {
     label: `review: ${f.title}`,
@@ -647,15 +742,14 @@ async function review(f) {
     model: REVIEW_MODEL,
     disallowedTools: NO_EDIT_TOOLS,
   })
-  if (!r) log(`${f.title}: the reviewer returned nothing`)
-  else log(`${f.title}: ${r.findings.length} finding(s) raised`)
+  if (!r) {
+    NOT_REVIEWED.add(f.key)
+    log(`${f.title}: the reviewer returned nothing, so this factor has no verifier`)
+  } else log(`${f.title}: ${r.findings.length} finding(s) raised`)
   return r
 }
 
 async function verify(r, f) {
-  if (!r) {
-    return { factor: f.title, key: f.key, counts: emptyCounts(), confirmed: [], refuted: [], unverified: [], not_checked: [], failed: 'Its reviewer returned nothing, so this factor was not reviewed.' }
-  }
   if (!r.findings.length) {
     log(`${f.title}: no findings, so no verifier`)
     return settle(f, r, { verdicts: [] })
@@ -708,7 +802,9 @@ const results = settled.map((s, i) => s || {
   refuted: [],
   unverified: [],
   not_checked: [],
-  failed: 'This factor failed inside the workflow, so it has no result.',
+  failed: NOT_REVIEWED.has(FACTORS[i].key)
+    ? 'Its reviewer returned nothing, so this factor was not reviewed.'
+    : 'This factor failed inside the workflow (a stage threw, or the token budget ran out), so it has no result.',
 })
 
 const totals = [integrity, ...results].reduce((t, r) => {
@@ -747,8 +843,8 @@ return {
     dirtyAtStart: check.dirtyAtStart,
     changed: check.changed,
     startEntries: check.startEntries,
-    appeared: check.appeared,
-    vanished: check.vanished,
+    paths: check.paths,
+    coverage: INTEGRITY_COVERAGE,
   },
   confirmed,
   unverified: results.filter(r => r.unverified.length).map(r => ({ factor: r.factor, findings: r.unverified })),
