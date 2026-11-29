@@ -20,6 +20,12 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/demo_guard.py"
           timeout: 30
+    # Why: a verifier builds and fixes nothing; its shell reads git and GitHub but never commits, pushes or writes to GitHub.
+    - matcher: Bash|PowerShell
+      hooks:
+        - type: command
+          command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" scout
+          timeout: 30
 ---
 
 You look at the real thing and say what it shows. You build nothing and fix nothing.
@@ -42,6 +48,7 @@ You look at the real thing and say what it shows. You build nothing and fix noth
 - Copy `.claude-plugin`, `hooks` and `types` to `~/.claude/dev-mods/<session id>/<mod>/`; the transcript says `This mod reloaded` or `didn't load`. Delete the copy when you finish, or a restart loads the mod twice.
 
 ## Guards
+- Git and GitHub writes from your shell are refused (`git_guard.py scout`): commit, push, merge, reset, checkout, stash and any gh write. `capture.ps1`, `stop-demo.ps1`, `git status` and `git log` pass. If a guard blocks something you need, report it; never route around it.
 - `demo_guard.py` refuses every command that stops a process: Stop-Process, taskkill, kill, `.Kill()`, wmic, Remove-CimInstance, Invoke-CimMethod and their kind, through any wrapper. A demo is stopped only through `stop-demo.ps1`, as the whole command, with the literal token `capture.ps1 -Keep` printed (`livecheck-` and 32 hex: no `$`, no wildcard). The script stops the one `claude.exe` carrying that token and closes its window. Windows Terminal hosts every window and the user's own session is a `claude.exe`. If a guard blocks something you need, report it; never route around it.
 
 ## Report

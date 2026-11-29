@@ -10,10 +10,11 @@ builder: every push: `git push`, `git send-pack`, `git http-push`, `git subtree 
 merger:  every push but `git push [-u] origin <branch>` with a plain branch name that is not main (so no `:`
          refspec, --repo, other remote or push option), moving to main (checkout or switch to it, `-` or `@{-N}`,
          `git rebase <upstream> main`), moving main's ref (`git branch -f main`, `git update-ref refs/heads/main`,
-         `git fetch origin x:heads/main`, `git filter-branch -- --all`), and changing history where main is checked
-         out.
-scout:   every git call but a read (an allowlist: status, log, show, diff, grep, the listing forms of branch, tag,
-         stash, remote, config, worktree, reflog), in any folder.
+         `git fetch origin x:heads/main`, `git filter-branch -- --all`, `git symbolic-ref HEAD refs/heads/main`),
+         changing history where main is checked out, and changing history in a command that also moves HEAD.
+scout:   (the scouts and the verifiers) every git call but a read (an allowlist: status, log, show, diff, grep, a
+         fetch into remote-tracking refs, the listing forms of branch, tag, stash, remote, config, worktree, reflog),
+         in any folder.
 
 git is git under any spelling: `git.exe`, a full or quoted path to it, and global options before the subcommand
 (`-C <path>`, `--git-dir <dir>`, `-c <k=v>`). A history change is judged by the branch of the folder git acts in: the
@@ -65,6 +66,9 @@ ENV_LOCATION = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR)\s*=", re.IGNORECA
 
 REWRITES = ("merge", "commit", "reset", "pull", "rebase", "cherry-pick", "revert", "am", "filter-branch", "replace")
 PLAIN_PUSH = "`git push origin <integration branch>`"
+UNKNOWN_BRANCH = ("changing history where the guard cannot tell the branch (a folder from a variable, `cd -`, a "
+                  "subshell, a quoted command, GIT_DIR, a folder git cannot read, or a HEAD move in the same command); "
+                  "run it on its own in the integration branch's checkout, with a plain path")
 PLAIN_BRANCH = re.compile(r"[\w.-]+(?:/[\w.-]+)*")  # a branch name, segments split by `/`: one way to match
 PUSH_PLAIN_FLAGS = ("-u", "--set-upstream", "-q", "--quiet", "-v", "--verbose", "--progress", "--no-progress",
                     "--porcelain")
@@ -190,23 +194,57 @@ def call_words(text, start, limit, esc, outer):
             yield w, begin, end
 
 
-def git_calls(command, states, esc):
-    """Each git call: {sub, args, pos, cds (its -C paths in order), locs ([(--git-dir | --work-tree, path)])}.
+def program_calls(command, states, esc, pattern, head_values=None):
+    """Each call of the program `pattern` finds, as (its match, its words).
 
-    A call's arguments stop at the next git word, so each part of the text is read once (a long command stays inside
-    the hook's timeout); a git word among a call's options is a path in them (`git -C C:/src/git reset`), not a call."""
-    matches = list(GIT_WORD.finditer(command))
+    A program word inside an earlier call's word, at the same quoting and nesting as that call, is part of that word
+    when a path character comes before it (`gh api repos/cli/gh`, `git -C C:/src/git reset`), or anywhere among git's
+    head words (its global options and subcommand, `head_values` naming the options that take a value). Any other in
+    the same statement starts a call of its own and ends the earlier one (`git push git push`). One inside a quoted
+    or nested part (`git commit -m "$(git push)"`) is a call of its own too, and the earlier call keeps that word.
+    So each part of the text is read about once, and a long command stays inside the hook's timeout."""
+    matches = list(pattern.finditer(command))
     starts = [m.start() for m in matches]
+    skip = [False] * len(matches)
     calls = []
-    taken = 0
     for k, m in enumerate(matches):
-        if m.start() < taken:
+        if skip[k]:
             continue
-        outer = states[m.end()][0]
+        state = states[m.start()]
+        words, head, value_next = [], head_values is not None, False
+        for w, begin, end in call_words(command, m.end(), len(command), esc, states[m.end()][0]):
+            j = bisect.bisect_left(starts, begin, k + 1)
+            cut = False
+            while j < len(starts) and starts[j] < end:
+                if states[starts[j]] == state:
+                    if head or command[starts[j] - 1] in "/\\:":
+                        skip[j] = True
+                    else:
+                        cut = True
+                j += 1
+            if cut:
+                break
+            words.append(w)
+            if head:
+                if value_next:
+                    value_next = False
+                elif w in ("-C", "-c") or (w.partition("=")[0] in head_values and "=" not in w):
+                    value_next = True
+                elif not w.startswith("-"):
+                    head = False  # that was the subcommand
+        calls.append((m, words))
+    return calls
+
+
+def git_calls(command, states, esc):
+    """Each git call: {sub, args, pos, cds (its -C paths in order), locs ([(--git-dir | --work-tree, path)])}."""
+    calls = []
+    for m, words in program_calls(command, states, esc, GIT_WORD, GLOBAL_VALUE):
         cds, locs, sub, value_of = [], [], None, None
-        taken = sub_end = m.end()
-        for w, begin, end in call_words(command, m.end(), len(command), esc, outer):
-            taken = end
+        i = 0
+        while i < len(words):
+            w = words[i]
+            i += 1
             if value_of:
                 if value_of == "-C":
                     cds.append(w)
@@ -220,14 +258,10 @@ def git_calls(command, states, esc):
             elif name in ("--git-dir", "--work-tree"):
                 locs.append((name, value))
             elif not w.startswith("-"):
-                sub, taken, sub_end = w.lower(), begin, end
+                sub = w.lower()
                 break
-        if sub is None:
-            continue
-        j = bisect.bisect_left(starts, taken, k + 1)
-        limit = starts[j] if j < len(starts) else len(command)
-        args = [w for w, _, _ in call_words(command, sub_end, limit, esc, outer)]
-        calls.append({"sub": sub, "args": args, "pos": m.start(), "cds": cds, "locs": locs})
+        if sub is not None:
+            calls.append({"sub": sub, "args": words[i:], "pos": m.start(), "cds": cds, "locs": locs})
     return calls
 
 
@@ -333,6 +367,21 @@ def rebase_problem(args):
         if writes_main(name):
             return "moving to main (git rebase checks out %s first); the merger stays on the integration branch" % name
     return None
+
+
+def moves_head(sub, args):
+    """A call that moves HEAD to another branch or commit: switch, checkout (but a restore of paths), a symbolic-ref
+    write, a rebase of a named branch, bisect, `update-ref --no-deref HEAD`."""
+    if sub == "checkout":
+        return not ("--" in args and args[args.index("--") + 1:])
+    if sub == "symbolic-ref":
+        return len(option_parts(args, ("-m",))[0]) >= 2
+    if sub == "rebase":
+        names, flags = option_parts(args, REBASE_VALUE)
+        return len(names) >= (1 if "--root" in flags else 2)
+    if sub == "update-ref":
+        return "--no-deref" in args
+    return sub in ("switch", "bisect")
 
 
 def filter_branch_problem(args):
@@ -476,9 +525,7 @@ def history_problem(command, cwd, states, calls):
             seen[(d, locs)] = branch_at(d, locs, deadline)
         branch = seen[(d, locs)]
         if branch == UNKNOWN:
-            return ("changing history where the guard cannot tell the branch (a folder from a variable, `cd -`, a "
-                    "subshell, a quoted command, GIT_DIR, or a folder git cannot read); run it in the integration "
-                    "branch's checkout, with a plain path")
+            return UNKNOWN_BRANCH
         if branch and is_main(branch):
             return "changing history on main, the branch git acts on from %s; work in the integration branch's checkout" % d
     return None
@@ -487,13 +534,8 @@ def history_problem(command, cwd, states, calls):
 # ---- gh ----
 
 def gh_calls(command, states, esc):
-    """Each gh call as its words, up to the next gh word (so each part of the text is read once)."""
-    matches = list(GH_WORD.finditer(command))
-    calls = []
-    for k, m in enumerate(matches):
-        limit = matches[k + 1].start() if k + 1 < len(matches) else len(command)
-        calls.append([w for w, _, _ in call_words(command, m.end(), limit, esc, states[m.end()][0])])
-    return calls
+    """Each gh call as its words (program_calls: `gh api repos/cli/gh -X DELETE` is one call)."""
+    return [words for _, words in program_calls(command, states, esc, GH_WORD)]
 
 
 def gh_command(words):
@@ -592,6 +634,9 @@ def scout_git_problem(sub, args):
     elif sub == "symbolic-ref":
         names, flags = option_parts(args, ("-m",))
         reads = len(names) == 1 and not flags.intersection(("-d", "--delete"))
+    elif sub == "fetch":
+        # Why: a fetch updates only remote-tracking refs, unless a refspec names a local ref (`main:main`).
+        reads = not any(":" in a for a in args) and not {"-u", "--update-head-ok"}.intersection(args)
     else:
         reads = {"stash": first in ("list", "show"), "worktree": first == "list",
                  "remote": first in (None, "show", "get-url"),
@@ -621,7 +666,7 @@ def merger_problem(command, cwd, esc):
     problem = first_gh_problem(command, states, esc)
     if problem:
         return problem
-    history = []
+    history, movers = [], []
     for call in git_calls(command, states, esc):
         sub, args = call["sub"], call["args"]
         problem = None
@@ -637,6 +682,10 @@ def merger_problem(command, cwd, esc):
             problem = rebase_problem(args)
         elif sub == "filter-branch":
             problem = filter_branch_problem(args)
+        elif sub == "symbolic-ref":
+            names = option_parts(args, ("-m",))[0]
+            if len(names) >= 2 and writes_main(names[1]):
+                problem = "moving to main (git symbolic-ref %s); the merger stays on the integration branch" % names[1]
         elif sub == "branch":
             problem = branch_problem(args)
         elif sub == "update-ref":
@@ -653,6 +702,13 @@ def merger_problem(command, cwd, esc):
             return problem
         if sub in REWRITES:
             history.append(call)
+        if moves_head(sub, args):
+            movers.append(call)
+    # Why: the branch is read before the command runs, so after a HEAD move in it (`git checkout $b && git commit`)
+    # the guard cannot tell where a history change lands. Anywhere in the command, as a nested move runs first; a
+    # rebase's own checkout of its named branch (never main, refused above) does not count against itself.
+    if any(m is not h for m in movers for h in history):
+        return UNKNOWN_BRANCH
     return history_problem(command, cwd, states, history)
 
 

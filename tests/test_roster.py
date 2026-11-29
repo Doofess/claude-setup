@@ -34,9 +34,9 @@ ROSTER = {
     "platform-scout": ("sonnet", "medium", SCOUT_TOOLS, [],
                        [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/windows"'), SCOUT_GUARD]),
     "live-checker": ("sonnet", "medium", "Read, Write, Grep, Glob, Bash, PowerShell", ["live-check"],
-                     [DEMO_GUARD]),
-    "machine-checker": ("sonnet", "medium", "Read, Grep, Glob, Bash, PowerShell", ["setup-check"], []),
-    "test-runner": ("haiku", "low", "Bash, Read", [], []),
+                     [DEMO_GUARD, SCOUT_GUARD]),
+    "machine-checker": ("sonnet", "medium", "Read, Grep, Glob, Bash, PowerShell", ["setup-check"], [SCOUT_GUARD]),
+    "test-runner": ("haiku", "low", "Bash, Read", [], [SCOUT_GUARD]),
     "merger": ("sonnet", "medium", "Read, Edit, Grep, Glob, Bash", [], [("PreToolUse", "Bash|PowerShell", "git_guard.py merger")]),
 }
 BUILDERS = ("statusbar-dev", "mod-dev", "installer-dev", "skill-writer", "docs-writer")
@@ -155,6 +155,19 @@ class RosterTest(unittest.TestCase):
             found = [h[:3] for h in hooks_of(front)]
             self.assertEqual([h[:2] for h in found[:2]], [("PreToolUse", "Write"), ("PreToolUse", "Bash|PowerShell")])
             self.assertIn(HOOK_COMMAND + 'git_guard.py" scout', [h[2] for h in found])
+
+    def test_every_agent_with_a_shell_carries_a_git_guard(self):
+        # Why: a shell can push or write to GitHub; each role's profile (builder, merger, scout) says what it may do.
+        # Any agent file, not just the roster's: a new agent with a shell gets a profile too.
+        for file in sorted(os.listdir(AGENTS)):
+            if not file.endswith(".md"):
+                continue
+            front, _ = read(file[:-3])
+            if not {"Bash", "PowerShell"}.intersection(top(front)["tools"].split(", ")):
+                continue
+            guards = [h for h in hooks_of(front) if h[2].startswith(HOOK_COMMAND + 'git_guard.py" ')]
+            self.assertEqual([h[1] for h in guards], ["Bash|PowerShell"], file)
+            self.assertIn(guards[0][2].rsplit(" ", 1)[1], ("builder", "merger", "scout"), file)
 
     def test_scout_notes_go_to_the_wiki_clone_outside_the_repo(self):
         for name, folder in (("engine-scout", "claude-code"), ("platform-scout", "windows")):

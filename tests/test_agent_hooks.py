@@ -723,7 +723,8 @@ class ScoutGitGuardTest(GuardCase):
             "git stash pop",
             "git add notes.md",
             "git pull",
-            "git fetch",
+            "git fetch origin main:main",  # a plain fetch passes (round 4: the machine checker's setup-check step 3)
+            "git fetch -u origin x",
             "git restore notes.md",
             "git clean -fd",
             "git cherry-pick abc",
@@ -983,6 +984,117 @@ class GitGuardGraphqlVariablesTest(GuardCase):
             for profile in ("scout", "builder", "merger"):
                 self.args = (profile,)
                 self.refused(command)
+
+
+class GitGuardPathWordTest(GuardCase):
+    """A git or gh word at the end of a path among a call's arguments is part of that argument, not a new call."""
+    script = GIT_GUARD
+
+    def test_a_write_with_a_path_ending_in_gh_or_git_is_refused(self):
+        for command in ("gh api repos/cli/gh -X DELETE", "gh api repos/cli/gh --method PATCH -f x=y",
+                        "gh api C:/x/gh -XPUT"):
+            for profile in ("builder", "merger", "scout"):
+                self.args = (profile,)
+                self.refused(command)
+        self.args = ("merger",)
+        for command in ("git branch -m x/git main", "git branch -f main x/git", "git push origin x/git main"):
+            self.refused(command)
+
+    def test_a_read_with_such_a_path_passes(self):
+        for profile in ("builder", "merger", "scout"):
+            self.args = (profile,)
+            self.allowed("gh api repos/cli/gh")
+            self.allowed("git log --oneline -3 -- tools/git")
+
+    def test_a_long_command_stays_far_inside_the_hooks_timeout(self):
+        # A killed hook lets the command run, so the guard must stay linear in the command's length.
+        for command in ("git -c a=b " * 4000, "gh api x/gh " * 4000, 'git commit -m "%s"' % ("git " * 10000),
+                        "git -C \"a/git\" " * 4000 + "status"):
+            p = subprocess.run([sys.executable, "-I", "-S", GIT_GUARD, "merger"], input=json.dumps(shell(command)),
+                               capture_output=True, text=True, timeout=5)  # TimeoutExpired fails the test
+            self.assertIn(p.returncode, (0, 2), command[:40])
+
+
+class MergerGitGuardHeadMoveTest(GuardCase):
+    """HEAD moves without a checkout, and a move earlier in a command decides where a later history change lands."""
+    script, args = GIT_GUARD, ("merger",)
+
+    def repo_on(self, branch):
+        repo = tempfile.mkdtemp(prefix="guard repo ")
+        self.addCleanup(shutil.rmtree, repo, True)
+        git(repo, "init", "-q", "-b", branch)
+        return repo
+
+    def test_moving_head_to_main_by_symbolic_ref_is_refused(self):
+        for command in ("git symbolic-ref HEAD refs/heads/main", "git symbolic-ref -m x HEAD refs/heads/master"):
+            self.refused(command)
+
+    def test_a_history_change_beside_a_head_move_is_refused(self):
+        on_branch = self.repo_on("worktree-matt-bootstrap")
+        self.refused("git symbolic-ref HEAD refs/heads/main && git commit -m x", cwd=on_branch)
+        for command in (
+            "git symbolic-ref HEAD refs/heads/feature && git commit -m x",
+            "git checkout $b && git commit -m x",
+            "git checkout feature && git commit -m x",
+            "git switch feature; git merge b",
+            "git bisect start; git reset --hard abc",
+            "git update-ref --no-deref HEAD abc && git commit -m x",
+            "git rebase up feature && git commit -m x",
+            'git commit -m "$(git checkout feature)"',  # the nested move runs first
+            "git commit -m x && git checkout feature",  # anywhere in the command: fail closed
+        ):
+            err = self.refused(command, cwd=on_branch)
+            self.assertIn("cannot tell", err, command)
+
+    def test_reads_and_moves_without_a_history_change_pass(self):
+        on_branch = self.repo_on("worktree-matt-bootstrap")
+        for command in (
+            "git symbolic-ref HEAD",
+            "git symbolic-ref --short HEAD",
+            "git symbolic-ref HEAD refs/heads/feature",
+            "git checkout -- file.txt && git commit -m x",
+            "git rebase main worktree-matt-bootstrap",  # its own checkout of a named branch, never main
+            "git checkout feature && git status",
+        ):
+            self.allowed(command, cwd=on_branch)
+
+
+class VerifierGitGuardJobsTest(GuardCase):
+    """The test runner, the machine checker and the live checker run under the scout profile; their own jobs pass."""
+    script, args = GIT_GUARD, ("scout",)
+
+    def test_each_verifiers_job_passes(self):
+        for command, tool in (
+            ("python -m unittest discover -s tests -q", "Bash"),
+            ("python -m unittest tests.test_agent_hooks.BuilderGitGuardTest.test_every_push_is_refused -q", "Bash"),
+            ("claude plugin test mods/session-cards", "Bash"),
+            ("claude plugin validate mods/session-cards", "Bash"),
+            ("git rev-parse --short HEAD", "Bash"),
+            ("pwsh -NoProfile -File C:\\dev\\claude-setup\\.claude\\worktrees\\x\\install.ps1 -Check -Json", "PowerShell"),
+            ("pwsh -NoProfile -File install.ps1", "PowerShell"),
+            ('python -I "C:\\dev\\claude-setup\\shell_matrix.py"', "PowerShell"),
+            ("git -C C:\\dev\\claude-setup rev-parse --git-dir", "PowerShell"),
+            ("git -C C:\\dev\\claude-setup rev-parse --git-common-dir", "PowerShell"),
+            ("git -C C:\\dev\\claude-setup branch --show-current", "PowerShell"),
+            ("git -C C:\\dev\\claude-setup fetch -q", "PowerShell"),
+            ("git -C C:\\dev\\claude-setup status -sb", "PowerShell"),
+            ("git -C C:\\dev\\agent-wiki status -sb", "PowerShell"),
+            ("claude plugin list --json", "PowerShell"),
+            ("gh auth status", "PowerShell"),
+            ("pwsh -NoProfile -File .claude/skills/live-check/capture.ps1 -Out C:/t/a.png -Worktree C:/dev/x -Keep",
+             "PowerShell"),
+            ("pwsh -NoProfile -File .claude/skills/live-check/stop-demo.ps1 -Token livecheck-0123456789abcdef0123456789abcdef",
+             "PowerShell"),
+            ("timeout 120 python -m http.server 8123", "Bash"),
+            ("git status", "Bash"),
+            ("git log --oneline -3", "Bash"),
+        ):
+            self.allowed(command, tool=tool)
+
+    def test_their_writes_are_refused(self):
+        for command in ("git push origin x", "git -C C:/dev/agent-wiki commit -am x",
+                        "git -C C:/dev/claude-setup pull --ff-only", "git fetch origin main:main", PR + "create --fill"):
+            self.refused(command)
 
 
 class DemoGuardTest(GuardCase):
