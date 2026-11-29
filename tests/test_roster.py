@@ -16,6 +16,7 @@ BUILDER_TOOLS = "Read, Edit, Write, Grep, Glob, Bash, Skill"
 SCOUT_TOOLS = "Read, Grep, Glob, Bash, PowerShell, WebFetch, WebSearch, Write"
 CHECK_EDIT = ("PostToolUse", "Edit|Write", "check_edit.py")
 BUILDER_GUARD = ("PreToolUse", "Bash|PowerShell", "git_guard.py builder")
+SCOUT_GUARD = ("PreToolUse", "Bash|PowerShell", "git_guard.py scout")
 TDD = "mattpocock-skills:tdd"
 
 # name: (model, effort, tools, preloaded skills, hooks as (event, matcher, script and arguments))
@@ -27,9 +28,9 @@ ROSTER = {
                      [TDD, "mattpocock-skills:writing-for-agents"], [CHECK_EDIT, BUILDER_GUARD]),
     "docs-writer": ("sonnet", "medium", "Read, Edit, Write, Grep, Glob, Bash", [], [BUILDER_GUARD]),
     "engine-scout": ("sonnet", "medium", SCOUT_TOOLS, ["live-check"],
-                     [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/claude-code"')]),
+                     [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/claude-code"'), SCOUT_GUARD]),
     "platform-scout": ("sonnet", "medium", SCOUT_TOOLS, [],
-                       [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/windows"')]),
+                       [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/windows"'), SCOUT_GUARD]),
     "live-checker": ("sonnet", "medium", "Read, Write, Grep, Glob, Bash, PowerShell", ["live-check"],
                      [("PreToolUse", "Bash|PowerShell", "demo_guard.py")]),
     "machine-checker": ("sonnet", "medium", "Read, Grep, Glob, Bash, PowerShell", ["setup-check"], []),
@@ -141,14 +142,15 @@ class RosterTest(unittest.TestCase):
         with open(os.path.join(ROOT, ".claude", "settings.json"), encoding="utf-8") as f:
             self.assertIs(json.load(f)["enabledPlugins"]["mattpocock-skills@claude-plugins-official"], True)
 
-    def test_scouts_cannot_edit_and_write_only_behind_the_notes_guard(self):
+    def test_scouts_cannot_edit_and_write_only_behind_the_notes_and_git_guards(self):
         for name in SCOUTS:
             keys, _, front = self.agents[name]
             tools = keys["tools"].split(", ")
             self.assertNotIn("Edit", tools)
             self.assertNotIn("NotebookEdit", tools)
             self.assertNotIn("memory", keys)  # memory would add Read, Write and Edit on its own folder
-            self.assertEqual([h[:2] for h in hooks_of(front)], [("PreToolUse", "Write")])
+            # Why the shell is guarded too: Bash and PowerShell could commit or push in the wiki clone.
+            self.assertEqual([h[:2] for h in hooks_of(front)], [("PreToolUse", "Write"), ("PreToolUse", "Bash|PowerShell")])
 
     def test_scout_notes_go_to_the_wiki_clone_outside_the_repo(self):
         for name, folder in (("engine-scout", "claude-code"), ("platform-scout", "windows")):
