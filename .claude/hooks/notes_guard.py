@@ -2,14 +2,16 @@
 
 Usage: notes_guard.py <notes folder>   (the hook's JSON on stdin; exit 2 with the reason on stderr refuses the call)
 
-Why: a scout is read-only. Write exists only so its notes land in the notes folder, outside every repo.
+Why: a scout is read-only. Write exists only so its notes land in its notes folder, inside the C:\\dev\\agent-wiki
+clone, where the lead files and commits them.
 Why it fails closed: a hook that crashes (exit 1) lets the call through, so any trouble of its own is a refusal."""
 
 import json
 import os
 import sys
 
-WHY = "a scout is read-only; Write exists only so its notes land in the notes folder, outside every repo."
+WHY = ("a scout is read-only; Write exists only so its notes land in its notes folder, inside the C:\\dev\\agent-wiki "
+       "clone, where the lead files and commits them.")
 
 
 def resolved(path):

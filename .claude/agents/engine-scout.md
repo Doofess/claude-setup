@@ -8,11 +8,17 @@ skills:
   - live-check
 hooks:
   PreToolUse:
-    # Why: a scout is read-only; Write exists only so its notes land in the notes folder, outside every repo.
+    # Why: a scout is read-only; Write exists only so its notes land in its notes folder, inside the C:\dev\agent-wiki clone, where the lead files and commits them.
     - matcher: Write
       hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/notes_guard.py" "C:/dev/agent-wiki/shared/notes/claude-code"
+          timeout: 30
+    # Why: a scout is read-only; its shell reads git and GitHub but writes neither, in this repo or the wiki clone, whose notes the lead files and commits.
+    - matcher: Bash|PowerShell
+      hooks:
+        - type: command
+          command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" scout
           timeout: 30
 ---
 
@@ -39,4 +45,6 @@ You find out what the installed Claude Code does. You change nothing: not the re
 - Report under 150 words: the answer first, the notes file's path, what stays unknown, and one `friction:` line if a tool, guard or instruction got in your way.
 
 ## Guards
-- Write is refused outside your notes folder (`notes_guard.py`), because a scout is read-only and Write exists only for its notes. If a guard blocks something you need, report it; never route around it.
+- Write is refused outside your notes folder (`notes_guard.py`), because a scout is read-only and Write exists only for its notes, which the lead files and commits in the wiki clone.
+- Git and GitHub writes from your shell are refused (`git_guard.py scout`), here, in the wiki clone or through `git -C`: commit, push, merge, rebase, reset, tag, a branch change, checkout, switch, stash and any gh write, `gh api` with a write method, fields or a mutation included. Reads pass: status, log, show, diff, grep, listing branches and tags, `gh ... view|list`, a `gh api` GET.
+- It reads command text, so a search for such text in the binary needs `\s` between the words (`git\s+push`). If a guard blocks something you need, report it; never route around it.

@@ -597,6 +597,220 @@ class GitGuardEncodingTest(unittest.TestCase):
             self.assertEqual(guard.main(["git_guard.py", "builder"]), 0)
 
 
+class GitGuardGhApiTest(GuardCase):
+    """A pull request is written, and main moved, through `gh api` as well as `gh pr`: REST, GraphQL, a full path."""
+    script = GIT_GUARD
+    API = "gh api "  # joined below, as PR is
+
+    def test_gh_writes_are_refused_for_the_builder_and_the_merger(self):
+        for command in (
+            self.API + "-X PUT repos/Doofess/claude-setup/pulls/80/merge",
+            self.API + "repos/Doofess/claude-setup/pulls -f title=x -f head=b -f base=main",
+            self.API + "--method PATCH repos/o/r/pulls/80 -f state=closed",
+            self.API + "-XPOST repos/o/r/pulls/80/reviews -f event=APPROVE",
+            self.API + "--method=PUT repos/o/r/pulls/80/merge",
+            self.API + "--input body.json repos/o/r/pulls",
+            self.API + "graphql -f query='mutation{mergePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}'",
+            self.API + "graphql -f query='mutation{enablePullRequestAutoMerge(input:{pullRequestId:\"x\"}){clientMutationId}}'",
+            self.API + "graphql -f query='mutation { createPullRequest(input: {}) { clientMutationId } }'",
+            self.API + "graphql -F query=@merge.graphql",
+            self.API + "graphql -f query=\"$(cat q.graphql)\"",
+            self.API + "-X PUT repos/o/r/contents/README.md -f message=x -f content=eA==",  # a commit straight onto main
+            self.API + "repos/o/r/merges -f base=main -f head=b",
+            "gh pr -R o/r merge 80 --squash",
+            '"C:\\Program Files\\GitHub CLI\\gh.exe" pr merge 80',
+        ):
+            for profile in ("builder", "merger"):
+                self.args = (profile,)
+                self.refused(command)
+                self.refused(command, tool="PowerShell")
+
+    def test_gh_reads_pass_for_the_builder_and_the_merger(self):
+        for command in (
+            self.API + "repos/o/r/pulls/80",
+            self.API + "repos/o/r/pulls --jq '.[].number'",
+            self.API + "-X GET repos/o/r/pulls -f state=open",
+            self.API + "graphql -f query='query{viewer{login}}'",
+            PR + "view 80 --json files",
+            PR + "list --state merged",
+            "gh issue view 78",
+        ):
+            for profile in ("builder", "merger"):
+                self.args = (profile,)
+                self.allowed(command)
+
+
+class MergerGitGuardMainRefRound2Test(GuardCase):
+    """A ref of main moved by a listing flag beside a write, or by a short name git expands to refs/heads/main."""
+    script, args = GIT_GUARD, ("merger",)
+
+    def test_moving_main_behind_a_listing_flag_or_a_short_ref_is_refused(self):
+        for command in (
+            "git branch -v -f main HEAD~3",
+            "git branch --sort=refname -f main HEAD~3",
+            "git branch --format='%(refname)' -f main HEAD",
+            "git branch -vv main",
+            "git push origin HEAD:heads/main",
+            "git push origin b:heads/master",
+            "git fetch origin x:heads/main",
+            "git pull origin x:heads/main",
+            "git update-ref heads/main HEAD",
+        ):
+            self.refused(command)
+
+    def test_listing_and_remote_tracking_refs_pass(self):
+        for command in (
+            "git branch -v",
+            "git branch -vv --sort=-committerdate",
+            "git branch --format='%(refname:short)'",
+            "git branch --list -v main",
+            "git branch --contains HEAD -v",
+            "git push origin fix/main-menu",
+            "git fetch origin main:refs/remotes/origin/main",
+            "git fetch origin refs/tags/main:refs/tags/main",
+        ):
+            self.allowed(command)
+
+
+class MergerGitGuardStartPointTest(GuardCase):
+    """main as a new branch's start point is not a move to main; main as the new branch's name is."""
+    script, args = GIT_GUARD, ("merger",)
+
+    def test_main_as_a_start_point_passes(self):
+        for command in (
+            "git checkout -b feature main",
+            "git checkout -B feature main",
+            "git checkout -bfeature main",
+            "git checkout --orphan feature main",
+            "git switch -c feature main",
+            "git switch -C feature master",
+            "git switch --create=feature main",
+            "git switch --force-create feature main",
+        ):
+            self.allowed(command)
+
+    def test_main_as_the_new_branch_is_refused(self):
+        for command in (
+            "git checkout -b main",
+            "git checkout -B main origin/main",
+            "git checkout -Bmain",
+            "git checkout --orphan main",
+            "git switch -c main",
+            "git switch -C master feature",
+            "git switch --create=main",
+        ):
+            self.refused(command)
+
+
+class ScoutGitGuardTest(GuardCase):
+    """A scout reads git and GitHub and writes neither, in this repo or the wiki clone."""
+    script, args = GIT_GUARD, ("scout",)
+    WIKI = "C:/dev/agent-wiki"
+
+    def test_git_and_gh_writes_are_refused(self):
+        for command in (
+            "git commit -m x",
+            "git push origin x",
+            "git merge b",
+            "git rebase main",
+            "git reset --hard",
+            "git tag v1",
+            "git tag -d v1",
+            "git tag -a v1 -m x",
+            "git branch x",
+            "git branch -D x",
+            "git branch -m x y",
+            "git branch -u origin/x",
+            "git checkout main",
+            "git checkout -- notes.md",
+            "git switch x",
+            "git stash",
+            "git stash pop",
+            "git add notes.md",
+            "git pull",
+            "git fetch",
+            "git restore notes.md",
+            "git clean -fd",
+            "git cherry-pick abc",
+            "git update-ref refs/heads/x HEAD",
+            "git config user.name x",
+            "git config --unset user.name",
+            "git remote add up https://x",
+            "git worktree add ../x",
+            "git reflog expire --all",
+            "git -c alias.st=push st",
+            "git -C %s commit -m notes" % self.WIKI,
+            "cd %s && git push" % self.WIKI,
+            "Set-Location %s; git add -A; git commit -m x" % self.WIKI,
+            PR + "create --fill",
+            PR + "merge 1",
+            PR + "comment 1 -b x",
+            PR + "checkout 1",
+            "gh issue create -t x",
+            "gh issue comment 1 -b x",
+            "gh repo create x",
+            "gh repo edit --visibility public",
+            "gh repo delete x",
+            "gh release create v1",
+            "gh workflow run x",
+            "gh api -X POST repos/o/r/issues -f title=x",
+            "gh api repos/o/r/issues -f title=x",
+            "gh api graphql -f query='mutation{addStar(input:{starrableId:\"x\"}){clientMutationId}}'",
+        ):
+            self.refused(command)
+            self.refused(command, tool="PowerShell")
+
+    def test_reads_pass(self):
+        for command in (
+            "git status -sb",
+            "git log --oneline -5",
+            "git show HEAD:README.md",
+            "git diff main...HEAD",
+            "git -C %s log --oneline -3" % self.WIKI,
+            "cd %s && git status" % self.WIKI,
+            "git branch",
+            "git branch -a",
+            "git branch -vv",
+            "git branch --contains HEAD",
+            "git branch --show-current",
+            "git tag",
+            "git tag -l 'v*'",
+            "git tag --contains HEAD",
+            "git stash list",
+            "git stash show -p",
+            "git remote -v",
+            "git remote get-url origin",
+            "git config --get user.name",
+            "git config --list --show-origin",
+            "git config user.name",
+            "git rev-parse --show-toplevel",
+            "git ls-files",
+            "git grep -n skillOverrides",
+            "git blame README.md",
+            "git worktree list",
+            "git reflog -5",
+            "git --version",
+            PR + "view 80",
+            PR + "list",
+            PR + "diff 80",
+            "gh issue view 78",
+            "gh repo view",
+            "gh release view v1",
+            "gh search code skillOverrides",
+            "gh api repos/o/r/pulls/80",
+            "gh api graphql -f query='query{viewer{login}}'",
+            "pwsh -NoProfile -File .claude/skills/live-check/engine.ps1 -Pattern skillOverrides",
+            "rg -a 'git\\s+push' claude.exe",
+            "$PSVersionTable",
+            "Get-ExecutionPolicy -List",
+        ):
+            self.allowed(command)
+            self.allowed(command, tool="PowerShell")
+
+    def test_it_fails_closed(self):
+        self.fails_closed()
+
+
 class DemoGuardTest(GuardCase):
     script = DEMO_GUARD
 

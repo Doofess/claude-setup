@@ -1,11 +1,16 @@
-"""PreToolUse hook on the shell tools of the roster's builders and merger: refuse git and gh commands outside the role.
+"""PreToolUse hook on the shell tools of the roster's builders, merger and scouts: refuse git and gh commands outside
+the role.
 
-Usage: git_guard.py builder | merger   (the hook's JSON on stdin; exit 2 with the reason on stderr refuses the call)
+Usage: git_guard.py builder | merger | scout   (the hook's JSON on stdin; exit 2 with the reason on stderr refuses it)
 
-builder: every `git push` and every write to a pull request.
+builder: every `git push`, every write to a pull request, and every GitHub write through `gh api`.
 merger:  a forced push, a push that names main or master or a `*` refspec, a push that names no branch, a remote
          branch delete, moving to main, moving main's ref (`git branch -f main`, `git update-ref refs/heads/main`,
-         `git fetch origin x:main`), changing history where main is checked out, and merging a pull request.
+         `git fetch origin x:heads/main`), changing history where main is checked out, merging a pull request, and
+         every GitHub write through `gh api`.
+scout:   every git call but a read (an allowlist: status, log, show, diff, grep, the listing forms of branch, tag,
+         stash, remote, config, worktree, reflog), in any folder, and every gh write (`gh pr|issue|repo <verb>` but
+         list, view and the like; `gh api` with a write method, fields, or a GraphQL mutation).
 
 git is git under any spelling: `git.exe`, a full or quoted path to it, and global options before the subcommand
 (`-C <path>`, `--git-dir <dir>`, `-c <k=v>`). A history change is judged by the branch of the folder git acts in: the
@@ -29,6 +34,8 @@ import time
 WHY = {
     "builder": "a builder's branch reaches the remote only through the merger, so nothing unreviewed is published.",
     "merger": "main changes only through a reviewed pull request, and a forced push can destroy another agent's commits.",
+    "scout": "a scout is read-only: it reads git and GitHub and writes neither, in this repo or the wiki clone, whose "
+             "notes the lead files and commits.",
 }
 MAIN = ("main", "master")
 UNKNOWN = "?"  # a folder the guard cannot resolve
@@ -39,9 +46,8 @@ GIT_BUDGET = 20  # all of one check's git calls, under the hook's own 30 s timeo
 # The git program: `git`, `git.exe`, the end of a path to it (`C:/x/git.exe`, `/usr/bin/git`), and the quote that
 # closes a quoted path, escaped inside a quoted command too (`"C:\Program Files\Git\cmd\git.exe" push`, `\"`, `` `" ``).
 GIT_WORD = re.compile(r"""(?<![\w.$-])git(?:\.exe)?(?:[\\`]?["'])?(?=\s)""", re.IGNORECASE)
-GH = r"""\bgh(?:\.exe)?["']?\s+"""
-PR_WRITE = re.compile(GH + r"pr\s+(create|merge|close|edit|ready|reopen|review|comment)\b", re.IGNORECASE)
-PR_MERGE = re.compile(GH + r"pr\s+merge\b|" + GH + r"api\b[^\n]*pulls/\d+/merge", re.IGNORECASE)
+GH_WORD = re.compile(r"""(?<![\w.$-])gh(?:\.exe)?(?:[\\`]?["'])?(?=\s)""", re.IGNORECASE)  # gh, as git above
+MUTATION = re.compile(r"\bmutation\b")
 REDIRECT = re.compile(r"""(?:[0-9]*|&)(?:>>?|<)&?""")  # matched at a word's start
 CONTINUATION = re.compile(r"(?:\\|`)\r?\n")  # Bash `\` and PowerShell backtick line continuations
 CD_ARG = r"""(?:"[^"]*"|'[^']*'|[^\s;&|)]+)"""  # stops at a separator: `cd sub; x`
@@ -60,8 +66,36 @@ PUSH_VALUE = ("-o", "--push-option", "--repo", "--receive-pack", "--exec")
 BRANCH_VALUE = ("-u", "--set-upstream-to", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at",
                 "--format", "--sort")
 BRANCH_RENAME = ("-m", "-M", "--move", "-c", "-C", "--copy", "-d", "-D", "--delete")  # every name is written
-BRANCH_LIST = ("-l", "--list", "-a", "--all", "-r", "--remotes", "-v", "--verbose", "--show-current",
-               "--unset-upstream", "--edit-description") + BRANCH_VALUE  # names are patterns or config, not writes
+# Why: git lists only for these, or when no name is given; -v, --sort and --format beside a name still write it.
+BRANCH_LIST = ("-l", "--list", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--show-current")
+BRANCH_WRITE = BRANCH_RENAME + ("-f", "--force", "-u", "--set-upstream-to", "--unset-upstream", "--edit-description")
+CHECKOUT_CREATE = ("-b", "-B", "--orphan")  # take the new branch's name; a word after it is only the start point
+SWITCH_CREATE = ("-c", "-C", "--create", "--force-create", "--orphan")
+
+# A scout's git reads. Every other subcommand is refused, but for the read forms of the few below them.
+SCOUT_READS = frozenset((
+    "status", "log", "show", "diff", "blame", "annotate", "grep", "ls-files", "ls-tree", "ls-remote", "rev-parse",
+    "rev-list", "cat-file", "describe", "shortlog", "merge-base", "for-each-ref", "show-ref", "show-branch", "name-rev",
+    "count-objects", "check-ignore", "check-attr", "whatchanged", "range-diff", "cherry", "var", "help", "version",
+    "verify-commit", "verify-tag", "diff-tree", "diff-files", "diff-index",
+))
+TAG_VALUE = ("--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--sort", "--format", "-m",
+             "--message", "-F", "--file", "-u", "--local-user")
+TAG_LIST = ("-l", "--list", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "-n", "-v", "--verify")
+TAG_WRITE = ("-d", "--delete", "-a", "--annotate", "-s", "--sign", "-u", "--local-user", "-f", "--force", "-m",
+             "--message", "-F", "--file", "-e", "--edit")
+CONFIG_VALUE = ("-f", "--file", "--blob", "--type", "--default", "--comment", "--value")
+CONFIG_READ = ("--get", "--get-all", "--get-regexp", "--get-urlmatch", "--get-color", "--get-colorbool", "--list", "-l")
+CONFIG_WRITE = ("--unset", "--unset-all", "--add", "--replace-all", "--rename-section", "--remove-section", "-e", "--edit")
+
+GH_VALUE = ("-R", "--repo", "--hostname")
+PR_WRITES = ("create", "merge", "close", "edit", "ready", "reopen", "review", "comment")
+GH_READ_GROUPS = ("search", "browse", "status", "help", "version", "completion")
+GH_READ_VERBS = ("list", "view", "status", "diff", "checks", "watch", "verify", "get")
+API_NAMES = {"-X": "method", "--method": "method", "-f": "field", "--raw-field": "field", "-F": "field",
+             "--field": "field", "--input": "input", "-H": "other", "--header": "other", "-q": "other", "--jq": "other",
+             "-t": "other", "--template": "other", "--hostname": "other", "-p": "other", "--preview": "other",
+             "--cache": "other"}  # gh api's options that take a value
 
 
 # ---- reading the command ----
@@ -189,6 +223,34 @@ def is_main(ref):
     return ref.lower().removeprefix("refs/heads/") in MAIN
 
 
+def writes_main(ref):
+    """A ref that git may write as main: its last segment is main or master (`heads/main` matches refs/heads/main),
+    unless it is a remote-tracking ref or a tag."""
+    ref = ref.lower()
+    return not ref.startswith(("refs/remotes/", "refs/tags/")) and ref.rsplit("/", 1)[-1] in MAIN
+
+
+def option_parts(args, values):
+    """(names, flags) of a subcommand's arguments: `values` take the next word (or `--x=v`, or `-mv` attached); a short
+    cluster (`-vf`) gives one flag per letter."""
+    names, flags = [], set()
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        i += 1
+        if arg.startswith("--"):
+            flags.add(arg.split("=", 1)[0])
+            if arg in values:
+                i += 1
+        elif arg.startswith("-") and len(arg) > 1:
+            flags.update("-" + c for c in arg[1:])
+            if arg in values:
+                i += 1
+        else:
+            names.append(arg)
+    return names, flags
+
+
 # ---- the merger's checks ----
 
 def push_problem(args):
@@ -231,9 +293,9 @@ def push_problem(args):
             return "a push of a glob refspec (%s), which pushes main too" % spec
         src, _, dst = spec.partition(":")
         dst = dst or src
-        if is_main(dst):
+        if writes_main(dst):
             return "a push to %s" % dst.removeprefix("refs/heads/")
-        if is_main(src):
+        if writes_main(src):
             return "a push of %s (%s)" % (src.removeprefix("refs/heads/"), spec)
         if dst.removeprefix("refs/heads/") in ("HEAD", "@"):
             return "a push of %s; name the branch: git push origin <integration branch>" % dst
@@ -241,32 +303,28 @@ def push_problem(args):
 
 
 def moves_to_main(sub, args):
-    """`git checkout main`, `git switch -C master`; not `git checkout main -- <paths>`, which only restores files."""
+    """`git checkout main`, `git switch -C master`, `git checkout -b main`; not `git checkout main -- <paths>`, which
+    only restores files, nor main as a new branch's start point (`git checkout -b feature main`)."""
     if "--" in args:
         k = args.index("--")
         if sub == "checkout" and args[k + 1:]:
             return False
         args = args[:k]
+    create = CHECKOUT_CREATE if sub == "checkout" else SWITCH_CREATE
+    for k, arg in enumerate(args):
+        name, eq, value = arg.partition("=")
+        if arg in create:
+            return is_main(args[k + 1]) if k + 1 < len(args) else False
+        if name in create and eq and name.startswith("--"):
+            return is_main(value)
+        if not arg.startswith("--") and arg[:2] in create and len(arg) > 2:  # `-bfeature`
+            return is_main(arg[2:])
     return any(is_main(a) for a in args)
 
 
 def branch_problem(args):
     """`git branch -f main x`, `-m`/`-M`/`-c`/`-C` either side, `-d`/`-D`, or creating main; not listing or a start point."""
-    names, flags = [], set()
-    i = 0
-    while i < len(args):
-        arg = args[i]
-        i += 1
-        if arg.startswith("--"):
-            flags.add(arg.split("=", 1)[0])
-            if arg in BRANCH_VALUE:
-                i += 1
-        elif arg.startswith("-") and len(arg) > 1:
-            flags.update("-" + c for c in arg[1:])
-            if arg == "-u":
-                i += 1
-        else:
-            names.append(arg)
+    names, flags = option_parts(args, BRANCH_VALUE)
     if flags.intersection(BRANCH_RENAME):
         written = names
     elif flags.intersection(BRANCH_LIST):
@@ -297,7 +355,7 @@ def fetch_problem(args):
         if arg.startswith("-") or ":" not in arg:
             continue
         dst = arg.rsplit(":", 1)[1]
-        if is_main(dst) or ("*" in dst and not dst.startswith(("refs/remotes/", "refs/tags/"))):
+        if writes_main(dst) or ("*" in dst and not dst.startswith(("refs/remotes/", "refs/tags/"))):
             return "fetching into main (%s)" % arg
     return None
 
@@ -385,19 +443,141 @@ def history_problem(command, cwd, states, calls):
     return None
 
 
-def builder_problem(command, cwd, esc):
-    if any(call["sub"] == "push" for call in git_calls(command, scan(command, esc), esc)):
-        return "a push; commit on your branch and report, the merger carries it"
-    m = PR_WRITE.search(command)
-    if m:
-        return "a pull request %s; pull requests are the lead's" % m.group(1).lower()
+# ---- gh ----
+
+def gh_calls(command, states, esc):
+    """Each gh call as its words, up to the next gh word (so each part of the text is read once)."""
+    matches = list(GH_WORD.finditer(command))
+    calls = []
+    for k, m in enumerate(matches):
+        limit = matches[k + 1].start() if k + 1 < len(matches) else len(command)
+        calls.append([w for w, _, _ in call_words(command, m.end(), limit, esc, states[m.end()][0])])
+    return calls
+
+
+def gh_command(words):
+    """(group, verb): gh's first two positionals (`pr merge`, `api <endpoint>`), past -R/--repo and its value."""
+    found = []
+    i = 0
+    while i < len(words) and len(found) < 2:
+        w = words[i]
+        i += 1
+        if w in GH_VALUE:
+            i += 1
+        elif not w.startswith("-"):
+            found.append(w.lower())
+    return (found + [None, None])[:2]
+
+
+def api_writes(words):
+    """Whether `gh api` writes: a method other than GET, else fields or --input (gh then sends POST). For graphql, which
+    is always POST: a mutation, or a query the guard cannot read (`-F query=@file`, `$(...)`, --input)."""
+    method, fields, body, positional = None, [], False, []
+    i = 0
+    while i < len(words):
+        w = words[i]
+        i += 1
+        if w.startswith("--"):
+            name, eq, value = w.partition("=")
+        elif w.startswith("-") and len(w) > 1:
+            name, value = w[:2], w[2:].removeprefix("=")
+            eq = bool(value)
+        else:
+            positional.append(w)
+            continue
+        name = API_NAMES.get(name)
+        if name is None:
+            continue
+        if not eq:
+            value = words[i] if i < len(words) else ""
+            i += 1
+        if name == "method":
+            method = value.upper()
+        elif name == "field":
+            fields.append(value)
+        elif name == "input":
+            body = True
+    if (positional[1:2] or [""])[0].lower().rstrip("/").endswith("graphql"):
+        queries = [f.partition("=")[2] for f in fields if f.partition("=")[0] == "query"]
+        return body or any(q.startswith("@") or "$" in q or "`" in q or MUTATION.search(q) for q in queries)
+    if method:
+        return method != "GET"
+    return bool(fields) or body
+
+
+def gh_problem(profile, words):
+    group, verb = gh_command(words)
+    if group == "api":
+        # Why: REST and GraphQL reach every write gh pr has, and more (a commit through contents/, a merge into main).
+        return "a GitHub write through gh api; writes to GitHub are the lead's" if api_writes(words) else None
+    if profile == "scout":
+        if group is None or group in GH_READ_GROUPS or verb in GH_READ_VERBS:
+            return None
+        return "a GitHub write (gh %s %s); a scout only reads" % (group, verb or "")
+    if group == "pr" and verb == "merge":
+        return "merging a pull request; that is the lead's, after the pre-merge review"
+    if profile == "builder" and group == "pr" and verb in PR_WRITES:
+        return "a pull request %s; pull requests are the lead's" % verb
     return None
 
 
-def merger_problem(command, cwd, esc):
-    if PR_MERGE.search(command):
-        return "merging a pull request; that is the lead's, after the pre-merge review"
+def first_gh_problem(profile, command, states, esc):
+    for words in gh_calls(command, states, esc):
+        problem = gh_problem(profile, words)
+        if problem:
+            return problem
+    return None
+
+
+# ---- the profiles ----
+
+def scout_git_problem(sub, args):
+    """None when a git call only reads: an allowlist, so an alias or a subcommand the guard does not know is refused."""
+    if sub in SCOUT_READS:
+        return None
+    first = next((a for a in args if not a.startswith("-")), None)
+    if sub == "branch":
+        names, flags = option_parts(args, BRANCH_VALUE)
+        reads = bool(flags.intersection(BRANCH_LIST)) or not (names or flags.intersection(BRANCH_WRITE))
+    elif sub == "tag":
+        names, flags = option_parts(args, TAG_VALUE)
+        reads = not flags.intersection(TAG_WRITE) and (not names or bool(flags.intersection(TAG_LIST)))
+    elif sub == "config":
+        names, flags = option_parts(args, CONFIG_VALUE)
+        reads = not flags.intersection(CONFIG_WRITE) and (
+            bool(flags.intersection(CONFIG_READ)) or names[:1] in (["get"], ["list"])
+            or (len(names) == 1 and names[0] not in ("set", "unset", "edit", "rename-section", "remove-section")))
+    elif sub == "symbolic-ref":
+        names, flags = option_parts(args, ("-m",))
+        reads = len(names) == 1 and not flags.intersection(("-d", "--delete"))
+    else:
+        reads = {"stash": first in ("list", "show"), "worktree": first == "list",
+                 "remote": first in (None, "show", "get-url"),
+                 "reflog": first not in ("expire", "delete", "drop", "write")}.get(sub, False)
+    return None if reads else "a git write (git %s); a scout changes no repository, here or in the wiki clone" % sub
+
+
+def scout_problem(command, cwd, esc):
     states = scan(command, esc)
+    for call in git_calls(command, states, esc):
+        problem = scout_git_problem(call["sub"], call["args"])
+        if problem:
+            return problem
+    return first_gh_problem("scout", command, states, esc)
+
+
+def builder_problem(command, cwd, esc):
+    states = scan(command, esc)
+    if any(call["sub"] == "push" for call in git_calls(command, states, esc)):
+        return "a push; commit on your branch and report, the merger carries it"
+    return first_gh_problem("builder", command, states, esc)
+
+
+def merger_problem(command, cwd, esc):
+    states = scan(command, esc)
+    problem = first_gh_problem("merger", command, states, esc)
+    if problem:
+        return problem
     history = []
     for call in git_calls(command, states, esc):
         sub, args = call["sub"], call["args"]
@@ -412,7 +592,7 @@ def merger_problem(command, cwd, esc):
             target = update_ref_target(args)
             if target is None:
                 problem = "git update-ref --stdin, whose refs the guard cannot see"
-            elif is_main(target):
+            elif writes_main(target):
                 problem = "moving main's ref (git update-ref %s)" % target
             elif target.upper() == "HEAD":
                 history.append(call)  # moves whichever branch is checked out there
@@ -425,13 +605,14 @@ def merger_problem(command, cwd, esc):
     return history_problem(command, cwd, states, history)
 
 
-PROFILES = {"builder": builder_problem, "merger": merger_problem}
+PROFILES = {"builder": builder_problem, "merger": merger_problem, "scout": scout_problem}
 
 
 def main(argv):
     profile = argv[1] if len(argv) > 1 else ""
     if profile not in PROFILES:
-        print("git_guard: guard error: unknown profile %r (builder or merger). Refusing, to stay safe." % profile, file=sys.stderr)
+        print("git_guard: guard error: unknown profile %r (builder, merger or scout). Refusing, to stay safe." % profile,
+              file=sys.stderr)
         return 2
     # Why: Claude Code sends UTF-8, and `python -I -S` ignores PYTHONUTF8, so a text stdin decodes with the code page.
     data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
