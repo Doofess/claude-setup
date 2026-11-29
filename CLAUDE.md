@@ -80,4 +80,4 @@ Each is a script in `.claude/hooks/` wired in the agent's own file, with its rea
 | `demo_guard.py` | the live checker's shells | refuses a stop command without the demo's `livecheck-` token, and any that names Windows Terminal or stops by the name claude | Windows Terminal hosts every window and the user's own session is a `claude.exe` |
 | `notes_guard.py` | the scouts' Write | refuses a path outside the scout's notes folder | a scout is read-only; Write exists only for its notes |
 
-The edit check needs ruff on PATH and Biome in a checkout's `node_modules` (the worktree's, yours or the main one's); where one is missing, that check is silent.
+The edit check needs ruff on PATH and Biome in a checkout's `node_modules` (the worktree's, yours or the main one's); `install.ps1` puts both on every PC, and where one is missing that check is silent.
