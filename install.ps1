@@ -14,9 +14,9 @@
      project's disabledMcpServers from ~/.claude.json (clean_slate.py), and writes ~/.claude/settings.json fresh from
      the template. The key is written only when nothing failed
   3. Copies statusbar.py, themes/ and skills/ into ~/.claude, writes global/CLAUDE.md as ~/.claude/CLAUDE.md when that
-     is missing or differs (after step 2, which deletes the old one once per PC), and clones Doofess/agent-wiki beside
-     the main checkout (C:\dev\agent-wiki) when it is missing or fast-forwards it when it is clean and behind, through
-     git with gh's credentials. A wiki with local changes or unpushed commits is reported and left as it is
+     is missing or differs (after step 2, which deletes the old one once per PC), and clones Doofess/agent-wiki to
+     C:\dev\agent-wiki, whatever folder this clone is in, when it is missing or fast-forwards it when it is clean and
+     behind, through git with gh's credentials. A wiki with local changes or unpushed commits is reported and left as it is
   4. Merges settings.json keys into the existing file (env and skillOverrides per key; machine-local keys survive)
   5. Removes the retired visual setup (custom theme, status line, readable-session mod, keybinding, Windows Terminal
      Readable scheme) from the machine
@@ -33,7 +33,8 @@
      own Windows Terminal fragment, already exists
  10. Sets VS Code's integrated terminal (and VS Code Insiders' when installed) from terminal/vscode.json in the user
      settings.json: the Nerd Font, Campbell's colours and a minimum contrast ratio of 1; every other key stays, then
-     installs the linters the builders' check hooks run when missing: ruff (winget) and package.json's Biome (npm ci)
+     installs the linters the builders' check hooks run when missing: ruff (winget) and package.json's Biome (npm ci,
+     in the main checkout when this clone is a worktree)
  11. Runs the status bar command from the installed settings.json on sample data and fails when its line is wrong
  12. Checks the session-cards mod is in CLAUDE_CODE_PLUGIN_DIRS and passes `claude plugin validate`
  13. Prints the `Same experience` table (font, colour scheme, Claude Code theme, status line, mod folder, tool
@@ -51,7 +52,8 @@
 
 .PARAMETER Check
   Run only the checks (status bar, session cards mod, `Same experience`): nothing is backed up, copied, merged,
-  cloned, fetched or installed, and no file changes. Exits 1 when a check fails.
+  cloned, fetched or installed, and no file changes. Exits 1 when a check fails. A wiki that is only behind its remote
+  reads `kept`, since the next full run fast-forwards it.
 
 .PARAMETER Json
   With -Check, print one JSON document {rows: [{name, expected, actual, status}], failures: [...]} to stdout and
@@ -1220,10 +1222,35 @@ function Install-GlobalRules([string]$source, [string]$dest, [string]$backupDir)
   return $state
 }
 
+# ---- git ----
+# Runs $git (a scriptblock that gets the arguments, so the tests pass their own) with $gitArgs. Returns Code (the exit
+# code), Lines (stdout and stderr) and Text (the lines joined); never throws.
+function Invoke-Git([scriptblock]$git, [string[]]$gitArgs) {
+  $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
+  $global:LASTEXITCODE = 0
+  $lines = @(& $git @gitArgs 2>&1 | ForEach-Object { "$_" })
+  [pscustomobject]@{ Code = $LASTEXITCODE; Lines = $lines; Text = ($lines -join ' ').Trim() }
+}
+
+# The checkout that owns $repoDir's .git folder: for a worktree (its .git is a file) the main checkout, found through
+# git's common dir; otherwise $repoDir itself, as for a folder that is no clone. Reads only.
+function Get-MainCheckout([string]$repoDir, [scriptblock]$git = { & git @args }) {
+  $main = $repoDir
+  if (Test-Path -LiteralPath (Join-Path $repoDir '.git')) {
+    $c = Invoke-Git $git @('-C', $repoDir, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+    if ($c.Code -eq 0 -and $c.Text) {
+      $common = [IO.Path]::GetFullPath($c.Text)
+      if ((Split-Path $common -Leaf) -eq '.git') { $main = Split-Path $common }
+    }
+  }
+  return [IO.Path]::GetFullPath($main)
+}
+
 # ---- Lint tools ----
 # The builders' check hooks lint every edit: ruff for Python and Biome for the mod's TypeScript, so both are on every PC.
-# ruff comes from winget; Biome is the repo's pinned devDependency, installed into <repo>\node_modules by `npm ci`. $ruff,
-# $winget, $npm and $biome run the CLIs (scriptblocks that get the arguments), so the tests pass fakes.
+# ruff comes from winget; Biome is the repo's pinned devDependency, installed into node_modules by `npm ci` (the main
+# checkout's, which every worktree uses). $ruff, $winget, $npm and $biome run the CLIs (scriptblocks that get the
+# arguments; $biome gets the folder whose node_modules it runs first), so the tests pass fakes.
 
 # The version $ruff prints ('ruff 0.17.1' gives '0.17.1'), or '' when ruff is missing or fails.
 function Get-RuffVersion([scriptblock]$ruff) {
@@ -1255,50 +1282,64 @@ function Install-Ruff([scriptblock]$ruff, [scriptblock]$winget, [scriptblock]$re
   return $r
 }
 
-# The Biome version package.json pins exactly (Want; package-lock.json holds the same one, and its "" key is one
-# ConvertFrom-Json refuses), the one node_modules\.bin\biome runs (Have, read from $biome --version), and State: 'ok'
-# (both the same, and the .bin\biome shim the hooks call is there), 'differs' or 'missing'. Reads only, so -Check uses it.
-function Get-BiomeState([string]$repoDir, [scriptblock]$biome) {
-  $s = [pscustomobject]@{ State = 'missing'; Want = ''; Have = '' }
-  $deps = (Read-Utf8 (Join-Path $repoDir 'package.json') | ConvertFrom-Json).devDependencies
+# The folder whose node_modules holds the Biome the edit check runs, found as .claude/hooks/check_edit.py's find_biome
+# finds it: the clone's own node_modules\@biomejs\biome\bin\biome, else (a worktree, whose gitignored node_modules is
+# empty) the main checkout's. With neither, the main checkout, where `npm ci` belongs, so a worktree never gets one.
+function Get-BiomeDir([string]$repoDir, [scriptblock]$git = { & git @args }) {
+  $main = Get-MainCheckout $repoDir $git
+  foreach ($dir in @($repoDir, $main)) {
+    if (Test-Path -LiteralPath (Join-Path $dir 'node_modules\@biomejs\biome\bin\biome') -PathType Leaf) { return $dir }
+  }
+  return $main
+}
+
+# Biome in the folder Get-BiomeDir picks (Dir): the version that folder's package.json pins exactly (Want;
+# package-lock.json holds the same one, and its "" key is one ConvertFrom-Json refuses), the one its node_modules runs
+# (Have, read from $biome <Dir> --version), and State: 'ok' (both the same, and the script check_edit.py runs is there),
+# 'differs' or 'missing'. Reads only, so -Check uses it.
+function Get-BiomeState([string]$repoDir, [scriptblock]$biome, [scriptblock]$git = { & git @args }) {
+  $dir = Get-BiomeDir $repoDir $git
+  $s = [pscustomobject]@{ State = 'missing'; Want = ''; Have = ''; Dir = $dir }
+  $deps = (Read-Utf8 (Join-Path $dir 'package.json') | ConvertFrom-Json).devDependencies
   if ($deps -and $deps.PSObject.Properties['@biomejs/biome']) { $s.Want = [string]$deps.'@biomejs/biome' }
   $ErrorActionPreference = 'Continue'
   try {
     $global:LASTEXITCODE = 0
-    $out = (& $biome --version 2>&1 | Out-String).Trim()
+    $out = (& $biome $dir --version 2>&1 | Out-String).Trim()
     $m = [regex]::Match($out, 'Version:\s*(\S+)')
     if ($LASTEXITCODE -eq 0 -and $m.Success) { $s.Have = $m.Groups[1].Value }
   } catch { }
-  if (-not $s.Have -or -not (Test-Path -LiteralPath (Join-Path $repoDir 'node_modules\.bin\biome'))) { $s.State = 'missing' }
+  if (-not $s.Have -or -not (Test-Path -LiteralPath (Join-Path $dir 'node_modules\@biomejs\biome\bin\biome') -PathType Leaf)) { $s.State = 'missing' }
   elseif ($s.Have -ne $s.Want) { $s.State = 'differs' }
   else { $s.State = 'ok' }
   return $s
 }
 
-# Runs `npm ci` in $repoDir when Biome is not the pinned one (a second run runs nothing). Returns the state it found
-# (State, Want, Have), Action ('none', 'installed' or 'failed') and Error.
-function Install-Biome([string]$repoDir, [scriptblock]$biome, [scriptblock]$npm) {
-  $s = Get-BiomeState $repoDir $biome
-  $r = [pscustomobject]@{ State = $s.State; Want = $s.Want; Have = $s.Have; Action = 'none'; Error = '' }
+# Runs `npm ci` in Get-BiomeState's Dir when Biome is not the pinned one (a second run runs nothing). Returns the state it
+# found (State, Want, Have, Dir), Action ('none', 'installed' or 'failed') and Error.
+function Install-Biome([string]$repoDir, [scriptblock]$biome, [scriptblock]$npm, [scriptblock]$git = { & git @args }) {
+  $s = Get-BiomeState $repoDir $biome $git
+  $r = [pscustomobject]@{ State = $s.State; Want = $s.Want; Have = $s.Have; Dir = $s.Dir; Action = 'none'; Error = '' }
   if ($s.State -eq 'ok') { return $r }
   $ErrorActionPreference = 'Continue'
-  Push-Location -LiteralPath $repoDir
+  Push-Location -LiteralPath $s.Dir
   try {
     $global:LASTEXITCODE = 0
     $out = @(& $npm ci --no-audit --no-fund 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
     $code = $LASTEXITCODE
   } catch { $out = @($_.Exception.Message); $code = 1 }
   finally { Pop-Location }
-  $after = Get-BiomeState $repoDir $biome
+  $after = Get-BiomeState $repoDir $biome $git
   if ($code -eq 0 -and $after.State -eq 'ok') { $r.Action = 'installed' }
-  else { $r.Action = 'failed'; $r.Error = "npm ci in $repoDir left Biome $($after.State) (want $($after.Want)): $(@($out)[-1])" }
+  else { $r.Action = 'failed'; $r.Error = "npm ci in $($s.Dir) left Biome $($after.State) (want $($after.Want)): $(@($out)[-1])" }
   return $r
 }
 
 # ---- agent-wiki ----
-# The private Doofess/agent-wiki repo, cloned beside the main checkout (C:\dev\agent-wiki) on every PC: cloned when it is
-# missing, fast-forwarded when it is clean and behind. Local changes and unpushed commits are never touched, only reported.
-# $git runs git (a scriptblock that gets the arguments), so the tests run these against a scratch bare remote.
+# The private Doofess/agent-wiki repo, cloned to C:\dev\agent-wiki on every PC, whatever folder this clone is in: cloned
+# when it is missing, fast-forwarded when it is clean and behind. Local changes and unpushed commits are never touched,
+# only reported. Each function takes the folder as $dir and git as $git (a scriptblock that gets the arguments), so the
+# tests run them on a scratch folder against a scratch bare remote.
 
 # git with GitHub CLI's credentials and no other credential helper, as gh's own git calls run, and never a password
 # prompt: a missing or signed-out gh fails the command instead of waiting.
@@ -1307,29 +1348,6 @@ function Invoke-GhGit {
   $env:GIT_TERMINAL_PROMPT = '0'
   try { & git -c credential.helper= -c 'credential.helper=!gh auth git-credential' @args }
   finally { $env:GIT_TERMINAL_PROMPT = $savedPrompt }
-}
-
-# Runs $git with $gitArgs. Returns Code (the exit code), Lines (stdout and stderr) and Text (the lines joined); never throws.
-function Invoke-WikiGit([scriptblock]$git, [string[]]$gitArgs) {
-  $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
-  $global:LASTEXITCODE = 0
-  $lines = @(& $git @gitArgs 2>&1 | ForEach-Object { "$_" })
-  [pscustomobject]@{ Code = $LASTEXITCODE; Lines = $lines; Text = ($lines -join ' ').Trim() }
-}
-
-# Where the wiki is cloned: beside the main checkout, so C:\dev\agent-wiki for C:\dev\claude-setup. A worktree of the
-# clone (its .git is a file) is taken back to its main checkout through git's common dir, so its -Check reads the same
-# folder; a folder that is no clone counts as the checkout itself.
-function Get-WikiDir([string]$repoDir, [scriptblock]$git = { & git @args }) {
-  $main = $repoDir
-  if (Test-Path -LiteralPath (Join-Path $repoDir '.git')) {
-    $c = Invoke-WikiGit $git @('-C', $repoDir, 'rev-parse', '--path-format=absolute', '--git-common-dir')
-    if ($c.Code -eq 0 -and $c.Text) {
-      $common = [IO.Path]::GetFullPath($c.Text)
-      if ((Split-Path $common -Leaf) -eq '.git') { $main = Split-Path $common }
-    }
-  }
-  return Join-Path (Split-Path ([IO.Path]::GetFullPath($main))) 'agent-wiki'
 }
 
 # The clone at $dir, read without writing anything (no fetch: the remote's tip comes from ls-remote, and status takes no
@@ -1346,7 +1364,7 @@ function Get-WikiDir([string]$repoDir, [scriptblock]$git = { & git @args }) {
 #   clean        the remote's commit (or no commit on either side: an empty wiki)
 function Get-WikiState([string]$dir, [scriptblock]$git = { & git @args }) {
   $s = [pscustomobject]@{ State = ''; Detail = ''; Remote = 'origin'; Ref = '' }
-  $at = { param([string[]]$a) Invoke-WikiGit $git (@('-C', $dir) + $a) }
+  $at = { param([string[]]$a) Invoke-Git $git (@('-C', $dir) + $a) }
   if (-not (Test-Path -LiteralPath $dir)) { $s.State = 'missing'; $s.Detail = "no folder at $dir"; return $s }
   if (-not (Test-Path -LiteralPath (Join-Path $dir '.git'))) { $s.State = 'not a clone'; $s.Detail = "$dir is not a git clone"; return $s }
   $status = & $at @('--no-optional-locks', 'status', '--porcelain')
@@ -1399,17 +1417,28 @@ function Update-Wiki([string]$dir, [string]$url, [scriptblock]$git = { & git @ar
   $s = Get-WikiState $dir $git
   $r = [pscustomobject]@{ State = $s.State; Detail = $s.Detail; Action = 'none'; Error = '' }
   if ($s.State -eq 'missing') {
-    $c = Invoke-WikiGit $git @('clone', '--quiet', $url, $dir)
+    $c = Invoke-Git $git @('clone', '--quiet', $url, $dir)
     if ($c.Code -eq 0) { $r.Action = 'cloned' } else { $r.Action = 'failed'; $r.Error = "git clone $url failed: $($c.Text)" }
   } elseif ($s.State -eq 'behind') {
     # --ff-only: a merge that is not a fast-forward is refused, so nothing local is ever rewritten.
     foreach ($step in @(@('fetch', '--quiet', $s.Remote), @('merge', '--ff-only', '--quiet', $s.Ref))) {
-      $g = Invoke-WikiGit $git (@('-C', $dir) + $step)
+      $g = Invoke-Git $git (@('-C', $dir) + $step)
       if ($g.Code -ne 0) { $r.Action = 'failed'; $r.Error = "git $($step[0]) in $dir failed: $($g.Text)"; return $r }
     }
     $r.Action = 'fast-forwarded'
   }
   return $r
+}
+
+# The agent-wiki row of the `Same experience` table from Get-WikiState's $wiki: Actual, Ok (clean) and Kept. $localWork
+# (the user's own work, which the installer leaves) is kept. Under -Check ($checkOnly) a wiki that is only behind is
+# kept too, with a note, since the next full run fast-forwards it; after a full run it is a FAIL, as that run's
+# fast-forward did not happen. Anything else (missing, not a clone, unreachable) is a FAIL.
+function Get-WikiRow($wiki, [string[]]$localWork, [bool]$checkOnly) {
+  $behindKept = $checkOnly -and $wiki.State -eq 'behind'
+  $actual = "$($wiki.State): $($wiki.Detail)"
+  if ($behindKept) { $actual += '; the next full run fast-forwards it' }
+  [pscustomobject]@{ Actual = $actual; Ok = ($wiki.State -eq 'clean'); Kept = ($behindKept -or $localWork -contains $wiki.State) }
 }
 
 foreach ($tool in 'claude', 'git', 'python') {
@@ -1419,12 +1448,12 @@ foreach ($tool in 'claude', 'git', 'python') {
 }
 $wikiUrl = 'https://github.com/Doofess/agent-wiki.git'
 $wikiGit = { Invoke-GhGit @args }
-$wikiDir = Get-WikiDir $repo
+$wikiDir = 'C:\dev\agent-wiki'   # the user's choice, on every PC whatever folder this clone is in
 $wikiLocalWork = @('dirty', 'ahead', 'diverged', 'detached')   # left as they are, and the agent-wiki row reads kept
 $ruffCli = { & ruff @args }
 $wingetCli = { & winget @args }
 $npmCli = { & npm.cmd @args }   # npm.cmd, not npm.ps1, which a strict execution policy blocks
-$biomeCli = { & (Join-Path $repo 'node_modules\.bin\biome.cmd') @args }
+$biomeCli = { param([string]$dir) & (Join-Path $dir 'node_modules\.bin\biome.cmd') @args }   # $dir from Get-BiomeDir
 if (-not $Check) {
   # 1. Backup
   Write-Step "Backing up current config to $backup"
@@ -1485,7 +1514,7 @@ if (-not $Check) {
     $failures += "global rules: could not write ${rulesPath}: $($_.Exception.Message)"
   }
 
-  # 2c. agent-wiki, beside the main checkout, through git with GitHub CLI's credentials: cloned when missing,
+  # 2c. agent-wiki, in C:\dev\agent-wiki, through git with GitHub CLI's credentials: cloned when missing,
   # fast-forwarded when clean and behind. Local changes and unpushed commits are reported and left as they are.
   Write-Step "agent-wiki ($wikiDir)"
   if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
@@ -1713,8 +1742,8 @@ if (-not $Check) {
   }
 
   # 4h. The lint tools the builders' check hooks run on every edit: ruff (winget, when missing) and the repo's pinned
-  # Biome (`npm ci` in this clone, when node_modules does not hold it). The ruff and Biome rows below fail when either
-  # is still missing.
+  # Biome (`npm ci`, when node_modules does not hold it: this clone's own, or a worktree's main checkout's, as the edit
+  # check finds it). The ruff and Biome rows below fail when either is still missing.
   Write-Step 'Lint tools (ruff, Biome)'
   try {
     $ruffNow = Install-Ruff $ruffCli $wingetCli { $env:Path = "$env:Path;" + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
@@ -1732,7 +1761,7 @@ if (-not $Check) {
     } catch {
       $biomeNow = [pscustomobject]@{ Action = 'failed'; Error = $_.Exception.Message }
     }
-    if ($biomeNow.Action -eq 'installed') { Write-Host "    installed Biome $($biomeNow.Want) into $repo\node_modules (npm ci)" }
+    if ($biomeNow.Action -eq 'installed') { Write-Host "    installed Biome $($biomeNow.Want) into $($biomeNow.Dir)\node_modules (npm ci)" }
     elseif ($biomeNow.Action -eq 'failed') { Write-Color "    $($biomeNow.Error)" 203 }
     else { Write-Color "    Biome $($biomeNow.Have) is already installed" 244 }
   }
@@ -1859,7 +1888,8 @@ Add-SameRow 'VS Code terminal' 'set' $vsActual $vsOk $vsStatusKept
 try { $rulesState = Get-GlobalRulesState $rulesSource $rulesPath } catch { $rulesState = "unreadable: $($_.Exception.Message)" }
 Add-SameRow 'Global rules file' 'same as global/CLAUDE.md' $(if ($rulesState -eq 'no source') { "no $rulesSource" } else { $rulesState }) ($rulesState -eq 'same')
 try { $wiki = Get-WikiState $wikiDir $wikiGit } catch { $wiki = [pscustomobject]@{ State = 'error'; Detail = $_.Exception.Message } }
-Add-SameRow 'agent-wiki' "clean clone in $wikiDir" "$($wiki.State): $($wiki.Detail)" ($wiki.State -eq 'clean') ($wikiLocalWork -contains $wiki.State)
+$wikiRow = Get-WikiRow $wiki $wikiLocalWork ([bool]$Check)
+Add-SameRow 'agent-wiki' "clean clone in $wikiDir" $wikiRow.Actual $wikiRow.Ok $wikiRow.Kept
 # The pre-merge gate hook a project adds ends in `; exit 0`, so a missing gate.py lets every merge through unnoticed.
 $gate = Join-Path $claudeDir 'skills\pre-merge-review\gate.py'
 $gateOk = Test-Path -LiteralPath $gate -PathType Leaf
@@ -1867,8 +1897,9 @@ Add-SameRow 'Pre-merge gate' '~/.claude/skills/pre-merge-review/gate.py' $(if ($
 # The builders' check hooks lint with these two; without them every edit's check fails.
 $ruffVersion = Get-RuffVersion $ruffCli
 Add-SameRow 'ruff' 'ruff found' $(if ($ruffVersion) { "ruff $ruffVersion" } else { 'not found' }) ([bool]$ruffVersion)
-try { $biome = Get-BiomeState $repo $biomeCli } catch { $biome = [pscustomobject]@{ State = "unreadable: $($_.Exception.Message)"; Want = ''; Have = '' } }
-Add-SameRow 'Biome' "@biomejs/biome $($biome.Want) in node_modules/.bin/biome" $(if ($biome.State -eq 'ok' -or $biome.State -eq 'differs') { "$($biome.Have)" } else { $biome.State }) ($biome.State -eq 'ok')
+# Biome is read where the edit check finds it, so a worktree's row reads (and names) its main checkout's node_modules.
+try { $biome = Get-BiomeState $repo $biomeCli } catch { $biome = [pscustomobject]@{ State = "unreadable: $($_.Exception.Message)"; Want = ''; Have = ''; Dir = (Get-BiomeDir $repo) } }
+Add-SameRow 'Biome' "@biomejs/biome $($biome.Want) in $($biome.Dir)\node_modules" $(if ($biome.State -eq 'ok' -or $biome.State -eq 'differs') { "$($biome.Have)" } else { $biome.State }) ($biome.State -eq 'ok')
 $wName = ($sameRows | ForEach-Object { $_.Name.Length } | Measure-Object -Maximum).Maximum
 $wExp = ($sameRows | ForEach-Object { $_.Expected.Length } | Measure-Object -Maximum).Maximum
 $wAct = ($sameRows | ForEach-Object { $_.Actual.Length } | Measure-Object -Maximum).Maximum

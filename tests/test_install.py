@@ -144,7 +144,8 @@ class InstallerTest(unittest.TestCase):
         for name in ("Global rules file", "agent-wiki", "Pre-merge gate"):
             self.assertEqual(len([l for l in lines if l.startswith("Add-SameRow '%s' " % name)]), 1, name)
         wiki = next(l for l in lines if l.startswith("Add-SameRow 'agent-wiki' "))
-        self.assertIn("($wiki.State -eq 'clean') ($wikiLocalWork -contains $wiki.State)", wiki)   # local work reads kept
+        self.assertIn("$wikiRow.Actual $wikiRow.Ok $wikiRow.Kept", wiki)   # local work reads kept, and behind under -Check
+        self.assertIn("$wikiRow = Get-WikiRow $wiki $wikiLocalWork ([bool]$Check)", read("install.ps1"))
         gate = next(l for l in lines if l.startswith("Add-SameRow 'Pre-merge gate' "))
         self.assertIn("$gateOk", gate)
         self.assertIn("$gate = Join-Path $claudeDir 'skills\\pre-merge-review\\gate.py'", read("install.ps1"))
@@ -152,8 +153,11 @@ class InstallerTest(unittest.TestCase):
     def test_the_lint_tools_are_installed_once_and_checked_read_only(self):
         text = read("install.ps1")
         for cli in ("$ruffCli = { & ruff @args }", "$wingetCli = { & winget @args }", "$npmCli = { & npm.cmd @args }",
-                    "$biomeCli = { & (Join-Path $repo 'node_modules\\.bin\\biome.cmd') @args }"):
+                    "$biomeCli = { param([string]$dir) & (Join-Path $dir 'node_modules\\.bin\\biome.cmd') @args }"):
             self.assertIn(cli, text)
+        # Biome's folder comes from Get-BiomeDir (the clone's own, else the main checkout's), never a fixed $repo.
+        self.assertNotRegex(text, r"Join-Path \$repo 'node_modules")
+        self.assertNotIn("$repo\\node_modules", text)
         start, tail_at = text.index("if (-not $Check) {"), text.index("Write-Step 'Same experience'")
         block, tail = text[start:tail_at], text[tail_at:]
         self.assertEqual(len(re.findall(r"(?m)^\s*\$\w+ = Install-Ruff \$ruffCli \$wingetCli \{", block)), 1)
@@ -165,12 +169,21 @@ class InstallerTest(unittest.TestCase):
         rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow ")]
         for name in ("ruff", "Biome"):
             self.assertEqual(len([l for l in rows if l.startswith("Add-SameRow '%s' " % name)]), 1, name)
+        # The row names the folder it read, so a worktree's FAIL points at the main checkout, not at an npm ci in the worktree.
+        biome = next(l for l in rows if l.startswith("Add-SameRow 'Biome' "))
+        self.assertIn("in $($biome.Dir)\\node_modules", biome)
+        self.assertIn("Dir = (Get-BiomeDir $repo)", tail)   # the unreadable case names it too
 
-    def test_the_wiki_is_doofess_agent_wiki_through_gh_beside_the_clone(self):
+    def test_the_wiki_is_doofess_agent_wiki_through_gh_in_c_dev_wherever_the_clone_is(self):
+        # The user chose C:\dev\agent-wiki: one value, whatever folder the claude-setup clone is in. Every function takes
+        # it as its $dir parameter, so the tests pass a scratch folder.
         text = read("install.ps1")
         self.assertIn("$wikiUrl = 'https://github.com/Doofess/agent-wiki.git'", text)
         self.assertIn("$wikiGit = { Invoke-GhGit @args }", text)
-        self.assertIn("$wikiDir = Get-WikiDir $repo", text)
+        self.assertIn("$wikiDir = 'C:\\dev\\agent-wiki'", text)
+        self.assertEqual(text.count("'C:\\dev\\agent-wiki'"), 1)
+        self.assertNotIn("Get-WikiDir", text)
+        self.assertNotRegex(text, r"(?i)wiki[^\n]*beside|beside[^\n]*(clone|checkout)[^\n]*wiki")
         self.assertIn("$wikiLocalWork = @('dirty', 'ahead', 'diverged', 'detached')", text)
         block = text[text.index("if (-not $Check) {"):text.index("Write-Step 'Same experience'")]
         self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Update-Wiki (.*)$", block), ["$wikiDir $wikiUrl $wikiGit"])
@@ -1140,14 +1153,16 @@ $fakeWinget = {
 $fakeNpm = {
   Write-Log ('npm ' + ($args -join ' ') + ' in ' + (Get-Location).Path)
   if ($env:FAKE_NPM -ne 'ok') { Write-Output 'npm ERR! network'; $global:LASTEXITCODE = 1; return }
-  New-Item -ItemType Directory -Force 'node_modules\.bin' | Out-Null
+  New-Item -ItemType Directory -Force 'node_modules\.bin', 'node_modules\@biomejs\biome\bin' | Out-Null
   Set-Content -LiteralPath 'node_modules\.bin\biome' -Value '#!/bin/sh'
+  Set-Content -LiteralPath 'node_modules\@biomejs\biome\bin\biome' -Value '#!/usr/bin/env node'   # what check_edit.py runs
   Set-Content -LiteralPath 'node_modules\fake-version' -Value $env:FAKE_NPM_VERSION
   $global:LASTEXITCODE = 0
 }
 $fakeBiome = {
-  Write-Log ('biome ' + ($args -join ' '))
-  $v = Join-Path $Repo 'node_modules\fake-version'
+  param([string]$dir)   # the folder whose node_modules Get-BiomeState chose, as $biomeCli gets it
+  Write-Log ('biome ' + ($args -join ' ') + ' in ' + $dir)
+  $v = Join-Path $dir 'node_modules\fake-version'
   if (-not (Test-Path -LiteralPath $v)) { throw [System.Management.Automation.CommandNotFoundException]::new('biome.cmd') }
   Write-Output ('Version: ' + (Get-Content -LiteralPath $v)); $global:LASTEXITCODE = 0
 }
@@ -1170,7 +1185,12 @@ class LintToolsBase:
         cls.script = os.path.join(cls.tmp, "lint.ps1")
         with open(cls.script, "w", encoding="utf-8") as f:
             f.write(LINT_DRIVER.replace("{HELPERS}", ps_functions(
-                "Read-Utf8", "Get-RuffVersion", "Install-Ruff", "Get-BiomeState", "Install-Biome")))
+                "Read-Utf8", "Invoke-Git", "Get-MainCheckout", "Get-RuffVersion", "Install-Ruff", "Get-BiomeDir",
+                "Get-BiomeState", "Install-Biome")))
+        # The machine's git config stays out, as in WikiBase.
+        cls.gitconfig = os.path.join(cls.tmp, "gitconfig")
+        with open(cls.gitconfig, "w", encoding="utf-8") as f:
+            f.write("[user]\n\tname = Lint Test\n\temail = lint@example.invalid\n[init]\n\tdefaultBranch = main\n")
 
     @classmethod
     def tearDownClass(cls):
@@ -1184,21 +1204,39 @@ class LintToolsBase:
             shutil.copy(os.path.join(ROOT, name), self.repo)
         self.log = os.path.join(self.work, "calls.log")
         open(self.log, "w").close()
-        self.env = dict(engine_env(self.engine[0]), FAKE_LOG=self.log, FAKE_RUFF_MARK=os.path.join(self.work, "ruff-installed"),
-                        FAKE_NPM_VERSION=self.pinned())
+        env = {k: v for k, v in engine_env(self.engine[0]).items() if not k.upper().startswith("GIT_")}
+        self.env = dict(env, FAKE_LOG=self.log, FAKE_RUFF_MARK=os.path.join(self.work, "ruff-installed"),
+                        FAKE_NPM_VERSION=self.pinned(), GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=self.gitconfig)
 
     def pinned(self):
         return json.loads(read("package.json"))["devDependencies"]["@biomejs/biome"]
 
-    def run_lint(self, mode, **fakes):
+    def run_lint(self, mode, repo=None, **fakes):
         env = dict(self.env, **fakes)
-        r = subprocess.run(self.engine[1] + [self.script, mode, self.repo], capture_output=True, text=True, encoding="utf-8", env=env)
+        r = subprocess.run(self.engine[1] + [self.script, mode, repo or self.repo], capture_output=True, text=True,
+                           encoding="utf-8", env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout)
 
     def calls(self, prefix):
         with open(self.log, encoding="utf-8") as f:
             return [l.strip() for l in f if l.startswith(prefix)]
+
+    def git(self, *args, cwd=None):
+        r = subprocess.run(["git", *args], cwd=cwd or self.work, capture_output=True, text=True, encoding="utf-8", env=self.env)
+        self.assertEqual(r.returncode, 0, "git %s: %s%s" % (" ".join(args), r.stdout, r.stderr))
+
+    def worktree(self):
+        """self.repo as a git main checkout, and a worktree of it where the builders' sit: package.json, no node_modules."""
+        self.git("init", "-q", self.repo)
+        self.git("add", "package.json", "package-lock.json", cwd=self.repo)
+        self.git("commit", "-q", "-m", "root", cwd=self.repo)
+        tree = os.path.join(self.repo, ".claude", "worktrees", "t1")
+        self.git("worktree", "add", "-q", tree, cwd=self.repo)
+        return tree
+
+    def assertSamePath(self, got, want):
+        self.assertEqual(os.path.normcase(os.path.realpath(got)), os.path.normcase(os.path.realpath(want)))
 
     def test_biome_is_pinned_exactly_and_the_lockfile_agrees(self):
         # Get-BiomeState compares the installed version with package.json's pin, so the pin is one version, not a range.
@@ -1255,10 +1293,53 @@ class LintToolsBase:
         self.assertEqual((out["State"], out["Action"]), ("differs", "installed"), out)
         self.assertEqual(self.run_lint("biome-state")["State"], "ok")
 
-    def test_biome_without_its_bin_shim_counts_as_missing(self):
+    def test_biome_without_the_script_the_edit_check_runs_counts_as_missing(self):
+        # check_edit.py's find_biome looks for node_modules\@biomejs\biome\bin\biome and runs it with node.
         self.run_lint("biome-install", FAKE_NPM="ok")
-        os.remove(os.path.join(self.repo, "node_modules", ".bin", "biome"))
+        os.remove(os.path.join(self.repo, "node_modules", "@biomejs", "biome", "bin", "biome"))
         self.assertEqual(self.run_lint("biome-state")["State"], "missing")
+
+    def test_a_worktree_reads_the_main_checkouts_biome(self):
+        # node_modules is gitignored, so a worktree has none: the edit check runs the main checkout's, and so does -Check.
+        tree = self.worktree()
+        self.run_lint("biome-install", FAKE_NPM="ok")   # the main checkout's npm ci
+        before = snapshot(tree)
+        out = self.run_lint("biome-state", repo=tree)
+        self.assertEqual((out["State"], out["Have"]), ("ok", self.pinned()), out)
+        self.assertSamePath(out["Dir"], self.repo)
+        self.assertSamePath(self.calls("biome")[-1].split(" in ", 1)[1], self.repo)
+        self.assertEqual(snapshot(tree), before)
+        self.assertFalse(os.path.exists(os.path.join(tree, "node_modules")))
+
+    def test_a_worktree_without_biome_anywhere_gets_it_in_the_main_checkout(self):
+        tree = self.worktree()
+        out = self.run_lint("biome-state", repo=tree)
+        self.assertEqual(out["State"], "missing", out)
+        self.assertSamePath(out["Dir"], self.repo)   # what the row names: the main checkout's node_modules
+        out = self.run_lint("biome-install", repo=tree, FAKE_NPM="ok")
+        self.assertEqual(out["Action"], "installed", out)
+        self.assertSamePath(out["Dir"], self.repo)
+        [call] = self.calls("npm")
+        self.assertSamePath(call.split(" in ", 1)[1], self.repo)   # never an npm ci inside the worktree
+        self.assertFalse(os.path.exists(os.path.join(tree, "node_modules")))
+        self.assertEqual(self.run_lint("biome-state", repo=tree)["State"], "ok")
+        self.assertEqual(self.run_lint("biome-install", repo=tree, FAKE_NPM="ok")["Action"], "none")
+        self.assertEqual(len(self.calls("npm")), 1)
+
+    def test_a_worktrees_own_biome_comes_first(self):
+        # find_biome's order: the worktree's own node_modules (an npm ci run there by hand), then the main checkout's.
+        tree = self.worktree()
+        self.run_lint("biome-install", FAKE_NPM="ok")
+        shutil.copytree(os.path.join(self.repo, "node_modules"), os.path.join(tree, "node_modules"))
+        with open(os.path.join(tree, "node_modules", "fake-version"), "w", encoding="utf-8") as f:
+            f.write("2.5.0\n")
+        out = self.run_lint("biome-state", repo=tree)
+        self.assertEqual((out["State"], out["Have"]), ("differs", "2.5.0"), out)
+        self.assertSamePath(out["Dir"], tree)
+
+    def test_a_folder_that_is_no_git_clone_reads_its_own_biome(self):
+        out = self.run_lint("biome-state")
+        self.assertSamePath(out["Dir"], self.repo)
 
     def test_a_failed_npm_ci_is_a_failure_with_its_reason(self):
         out = self.run_lint("biome-install", FAKE_NPM="fail")
@@ -1275,19 +1356,28 @@ class LintToolsBase:
 per_engine(LintToolsBase, globals())
 
 
-WIKI_FUNCTIONS = ("Invoke-GhGit", "Invoke-WikiGit", "Get-WikiDir", "Get-WikiState", "Update-Wiki")
+WIKI_FUNCTIONS = ("Invoke-GhGit", "Invoke-Git", "Get-WikiState", "Update-Wiki", "Get-WikiRow")
 WIKI_DRIVER = """param([string]$Mode, [string]$Dir, [string]$Url, [string]$Gh)
 $ErrorActionPreference = 'Stop'
 {HELPERS}
+{LOCALWORK}
 # $Gh = '1': the installer's own git, with GitHub CLI's credentials (a local remote never asks for any).
 $git = if ($Gh -eq '1') { { Invoke-GhGit @args } } else { { & git @args } }
 $r = switch ($Mode) {
   'state' { Get-WikiState $Dir $git }
   'update' { Update-Wiki $Dir $Url $git }
-  'dir' { Get-WikiDir $Dir $git }
+  'row' { Get-WikiRow (Get-WikiState $Dir $git) $wikiLocalWork $false }   # the table after a full run
+  'check-row' { Get-WikiRow (Get-WikiState $Dir $git) $wikiLocalWork $true }   # the table under -Check
 }
 [Console]::Out.Write(($r | ConvertTo-Json -Compress))
 """
+
+
+def wiki_local_work():
+    """install.ps1's own $wikiLocalWork line, so the row tests use the installer's list."""
+    m = re.search(r"(?m)^\$wikiLocalWork = .*$", read("install.ps1"))
+    assert m is not None, "$wikiLocalWork"
+    return m.group(0)
 
 
 class WikiBase:
@@ -1298,7 +1388,7 @@ class WikiBase:
         cls.tmp = tempfile.mkdtemp()
         cls.script = os.path.join(cls.tmp, "wiki.ps1")
         with open(cls.script, "w", encoding="utf-8") as f:
-            f.write(WIKI_DRIVER.replace("{HELPERS}", ps_functions(*WIKI_FUNCTIONS)))
+            f.write(WIKI_DRIVER.replace("{HELPERS}", ps_functions(*WIKI_FUNCTIONS)).replace("{LOCALWORK}", wiki_local_work()))
         # The machine's git config stays out (this PC's system config sets init.defaultBranch master and autocrlf).
         gitconfig = os.path.join(cls.tmp, "gitconfig")
         with open(gitconfig, "w", encoding="utf-8") as f:
@@ -1477,17 +1567,53 @@ class WikiBase:
         self.assertEqual(self.head(), tip)
         self.assertEqual(self.run_wiki("state", gh=True)["State"], "clean")
 
-    def test_the_wiki_sits_beside_the_main_checkout_even_from_a_worktree(self):
-        main = os.path.join(self.work, "dev", "claude-setup")
-        self.git("init", "-q", main)
-        self.git("commit", "-q", "--allow-empty", "-m", "root", cwd=main)
-        tree = os.path.join(main, ".claude", "worktrees", "t2")
-        self.git("worktree", "add", "-q", tree, cwd=main)
-        plain = os.path.join(self.work, "src", "claude-setup")   # a copy that is no git clone
+    def row_status(self, mode, path=None):
+        """The agent-wiki row's status as Add-SameRow gives it, and its actual text."""
+        row = self.run_wiki(mode, path)
+        return ("kept" if row["Kept"] else "ok" if row["Ok"] else "FAIL"), row["Actual"]
+
+    def test_a_wiki_that_is_only_behind_is_kept_under_check_and_fast_forwarded_by_a_full_run(self):
+        # The other PC's push must not turn this PC's -Check red: the next full run fast-forwards the clone.
+        self.cloned()
+        tip = self.push_page("decisions.md")
+        before = snapshot(self.wiki)
+        status, actual = self.row_status("check-row")
+        self.assertEqual(status, "kept", actual)
+        self.assertTrue(actual.startswith("behind: "), actual)
+        self.assertIn("the next full run fast-forwards it", actual)
+        self.assertEqual(snapshot(self.wiki), before)
+        # After a full run the table reads the wiki again: still behind there means the fast-forward failed.
+        self.assertEqual(self.row_status("row")[0], "FAIL")
+        self.assertEqual(self.run_wiki("update")["Action"], "fast-forwarded")
+        self.assertEqual(self.head(), tip)
+        self.assertEqual(self.row_status("check-row"), ("ok", self.row_status("row")[1]))
+
+    def test_missing_not_a_clone_and_unreachable_fail_the_check(self):
+        status, actual = self.row_status("check-row")
+        self.assertEqual(status, "FAIL", actual)
+        self.assertTrue(actual.startswith("missing: "), actual)
+        plain = os.path.join(self.work, "plain", "agent-wiki")
         os.makedirs(plain)
-        for path, want in ((main, self.wiki), (tree, self.wiki), (plain, os.path.join(self.work, "src", "agent-wiki"))):
-            got = self.run_wiki("dir", path)
-            self.assertEqual(os.path.normcase(os.path.realpath(got)), os.path.normcase(os.path.realpath(want)), path)
+        status, actual = self.row_status("check-row", plain)
+        self.assertEqual(status, "FAIL", actual)
+        self.assertTrue(actual.startswith("not a clone: "), actual)
+        self.cloned()
+        os.rename(self.remote, self.remote + ".gone")
+        status, actual = self.row_status("check-row")
+        self.assertEqual(status, "FAIL", actual)
+        self.assertTrue(actual.startswith("unreachable: "), actual)
+        self.assertNotIn("fast-forwards", actual)
+
+    def test_local_work_is_kept_in_both_tables(self):
+        self.cloned()
+        self.assertEqual(self.row_status("check-row")[0], "ok")
+        self.local_commit("lesson.md")
+        self.push_page("remote-news.md")   # diverged: behind too, but the clone holds work of its own
+        for mode in ("row", "check-row"):
+            status, actual = self.row_status(mode)
+            self.assertEqual(status, "kept", actual)
+            self.assertTrue(actual.startswith("diverged: "), actual)
+            self.assertNotIn("fast-forwards", actual)
 
     def test_an_unreachable_remote_is_reported_and_nothing_changes(self):
         self.cloned()
