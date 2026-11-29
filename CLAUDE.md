@@ -1,8 +1,9 @@
 # claude-setup (this repo)
 
 ## What lives where
-- Installed globally by `install.ps1`: root `settings.json`, `statusbar.py`, `skills/`, `themes/`, `mods/session-cards`. No plugins, agents, hooks, MCP servers, language servers or global CLAUDE.md: the setup is a clean slate.
-- This repo's own project config, never installed: `.claude/settings.json` (skill overrides, claude.ai connectors off, the pre-merge gate hook), `.mcp.json` (Playwright) and the `live-check` skill.
+- The global layer, installed on every PC by `install.ps1`: root `settings.json` (the template), `statusbar.py`, `skills/` (`chief-of-staff` among them), `themes/`, `mods/session-cards`, and `global/CLAUDE.md` as `~/.claude/CLAUDE.md`, the global rules (the team lead, grilling, plans, `gh`, which `code-review`). It also clones the wiki, `Doofess/agent-wiki`, to `C:\dev\agent-wiki`. No plugins, agents, hooks, MCP servers or language servers at user level.
+- This repo's own project config, never installed: `.claude/settings.json` (Matt Pocock's plugin, three skill trims, claude.ai connectors off, the pre-merge gate hook), `.mcp.json` (Playwright), the `live-check` skill, and the 11-agent roster in `.claude/agents/` (see Agents).
+- Matt's per-repo setup: the Agent skills block below, `docs/agents/` and `GLOSSARY.md`. Use the glossary's terms.
 
 ## Tools in this repo
 - Web: WebSearch, and WebFetch through the `web-fetch` agent.

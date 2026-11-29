@@ -146,18 +146,15 @@ _Avoid_: harness, client
 **Engine fact**:
 A claim about how the engine behaves, settled from its installed binary or its mod API types, and tied to the version it was found in.
 
-**Advisor**:
-A second model a session can consult before it reports done, switched on for one project only while the work needs it.
-
 ### The global layer
 
 **Global layer**:
-What every PC gets for every project: the template, the global rules, the chief-of-staff skill and the wiki.
+Everything this repo installs at user level, on every PC for every project: the template, the look, the global rules, the skills and the wiki.
 _Avoid_: global config
 
 **Global rules**:
 The user-level rules file every session loads: the team-lead role and the few rules the model can't infer.
-_Avoid_: global CLAUDE.md (the retired file the clean slate deletes), system prompt
+_Avoid_: global CLAUDE.md (that names the file, not what it holds), system prompt
 
 **Team lead**:
 The main agent of a session, which aligns with the user, plans, hands the building to subagents and remembers what each one taught it. Short form: the lead.
@@ -188,6 +185,9 @@ A look back at a finished subagent session, worst problems first, to improve the
 The private repo of dated decisions, findings and lessons the lead keeps, with a folder per project and shared pages for what holds across projects; it records history, not how things are now.
 _Avoid_: memory, notes, docs
 
+**Advisor**:
+A second model a session can consult before it reports done, switched on for one project only while the work needs it.
+
 **Auto-memory**:
 Claude Code's own memory across sessions, kept here for who the user is and how they want the agent to work.
 _Avoid_: wiki (project history goes there)
@@ -196,7 +196,6 @@ _Avoid_: wiki (project history goes there)
 
 **Project toolset**:
 Everything claude-setup turns on or off for its own sessions only: Matt's plugin, the project trims, the browser, the gate and the roster.
-_Avoid_: project config
 
 **Matt's plugin**:
 Matt Pocock's skills, enabled per project for the projects that follow his workflow.
