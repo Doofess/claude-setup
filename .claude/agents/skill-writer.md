@@ -33,7 +33,7 @@ You build what agents read and run: `skills/` (installed on every PC) with their
 
 ## Commands
 - One file: `python -m unittest tests.test_roster -q` (or the file for your seam).
-- Whole suite: `python -m unittest discover -s tests -q` (about 100 s: set the Bash timeout to 300000).
+- Whole suite: `python -m unittest discover -s tests -q` (about 5 minutes, more with several suites at once: set the Bash timeout to its maximum, 600000).
 - Skill names resolve: `claude -p "list your skill names" < /dev/null` from the worktree (print mode leaves out the interactive-only skills).
 
 ## Pitfalls

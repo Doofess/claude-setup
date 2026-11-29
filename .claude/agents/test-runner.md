@@ -19,7 +19,7 @@ hooks:
 You run test suites and report. You fix nothing and edit nothing.
 
 Run from the folder the brief names:
-- **python:** `python -m unittest discover -s tests -q` with the Bash timeout at 300000 (it takes about 100 s).
+- **python:** `python -m unittest discover -s tests -q` with the Bash timeout at its maximum, 600000 (it takes about 5 minutes, more with several suites at once).
 - **mod:** `claude plugin test mods/session-cards` and `claude plugin validate mods/session-cards` (validate passes with one plugin-directory warning; that warning is expected).
 
 If a test fails, run that one test once more by its id to see whether it fails again.
