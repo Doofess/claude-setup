@@ -87,7 +87,7 @@ class InstallerTest(unittest.TestCase):
         start, tail_at = text.index("if (-not $Check) {"), text.index("Write-Step 'Same experience'")
         block, tail = text[start:tail_at], text[tail_at:]
         self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Install-ProjectPlugin (.*)$", block),
-                         ["$repo $mattPlugin $mattMarketplace $mattMarketplaceSource"])
+                         ["$repo $mattPlugin $mattMarketplace $mattMarketplaceSource -knownPath (Join-Path $claudeDir 'plugins\\known_marketplaces.json')"])
         self.assertNotIn("Install-ProjectPlugin", tail)   # -Check only reads
         self.assertIn("Get-ProjectPluginState $repo $mattPlugin", tail)
         rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow 'Matt Pocock plugin' ")]
@@ -1714,10 +1714,12 @@ $fakeClaude = {
   if ($cmd -eq 'plugin list --json') {
     if ($env:FAKE_LIST -eq 'fail') { $global:LASTEXITCODE = 1; return }
     $b = '{"id":"cc-plugin-privacy@builtin","version":"unknown","scope":"user","enabled":true}'
-    if (Test-Path -LiteralPath $installed) { Write-Output ('[{"id":"' + $env:FAKE_ID + '","version":"1.3.1","scope":"project","enabled":true,"projectEnabled":true},' + $b + ']') }
+    if ($env:FAKE_LIST -eq 'userfirst') { Write-Output ('[{"id":"' + $env:FAKE_ID + '","version":"1.3.1","scope":"user","enabled":true},{"id":"' + $env:FAKE_ID + '","version":"1.3.1","scope":"project","enabled":true,"projectEnabled":true},' + $b + ']') }
+    elseif (Test-Path -LiteralPath $installed) { Write-Output ('[{"id":"' + $env:FAKE_ID + '","version":"1.3.1","scope":"project","enabled":true,"projectEnabled":true},' + $b + ']') }
     elseif ($env:FAKE_LIST -eq 'elsewhere') { Write-Output ('[{"id":"' + $env:FAKE_ID + '","version":"1.3.1","scope":"project","enabled":true,"errors":["Plugin is enabled in project settings but isn''t installed"],"errorDetails":[{"type":"plugin-not-installed"}],"projectEnabled":true},' + $b + ']') }
     else { Write-Output "[$b]" }
   } elseif ($cmd -eq 'plugin marketplace list --json') {
+    if ($env:FAKE_MLIST -eq 'garbage') { Write-Output 'Loading marketplaces...'; return }
     if (Test-Path -LiteralPath $market) { Write-Output '[{"name":"claude-plugins-official","source":"github","repo":"anthropics/claude-plugins-official"}]' } else { Write-Output '[]' }
   } elseif ($cmd -eq 'plugin marketplace add anthropics/claude-plugins-official --scope user') {
     if ($env:FAKE_ADD -eq 'fail') { Write-Output 'clone failed: network'; $global:LASTEXITCODE = 1; return }
@@ -1730,7 +1732,7 @@ $fakeClaude = {
 }
 $r = switch ($Mode) {
   'state' { Get-ProjectPluginState $Repo $env:FAKE_ID $fakeClaude }
-  'install' { Install-ProjectPlugin $Repo $env:FAKE_ID 'claude-plugins-official' 'anthropics/claude-plugins-official' $fakeClaude }
+  'install' { Install-ProjectPlugin $Repo $env:FAKE_ID 'claude-plugins-official' 'anthropics/claude-plugins-official' $fakeClaude $env:FAKE_KNOWN }
 }
 [Console]::Out.Write(($r | ConvertTo-Json -Compress))
 """
@@ -1744,7 +1746,7 @@ class ProjectPluginBase:
         cls.tmp = tempfile.mkdtemp()
         cls.script = os.path.join(cls.tmp, "plugin.ps1")
         with open(cls.script, "w", encoding="utf-8") as f:
-            f.write(PLUGIN_DRIVER.replace("{HELPERS}", ps_functions("Get-ProjectPluginState", "Install-ProjectPlugin")))
+            f.write(PLUGIN_DRIVER.replace("{HELPERS}", ps_functions("Read-Utf8", "Get-MarketplaceNames", "Get-ProjectPluginState", "Install-ProjectPlugin")))
 
     @classmethod
     def tearDownClass(cls):
@@ -1803,6 +1805,24 @@ class ProjectPluginBase:
         self.assertEqual((out["Action"], out["Marketplace"]), ("installed", "none"), out)
         self.assertNotIn("claude plugin marketplace add anthropics/claude-plugins-official --scope user", self.calls())
 
+    def test_an_unreadable_marketplace_list_falls_back_to_known_marketplaces_json(self):
+        # As the clean slate's Remove-Marketplaces does: the file's keys name the marketplaces the CLI would have listed.
+        open(os.path.join(self.state, "marketplace"), "w").close()
+        known = os.path.join(self.work, "known_marketplaces.json")
+        with open(known, "w", encoding="utf-8") as f:
+            json.dump({"claude-plugins-official": {"source": {"source": "github", "repo": "anthropics/claude-plugins-official"}}}, f)
+        out = self.run_plugin("install", FAKE_MLIST="garbage", FAKE_KNOWN=known)
+        self.assertEqual((out["Action"], out["Marketplace"]), ("installed", "none"), out)
+        self.assertNotIn("claude plugin marketplace add anthropics/claude-plugins-official --scope user", self.calls())
+
+    def test_a_project_entry_counts_whichever_entry_is_listed_first(self):
+        # plugin list --json prints one entry per installation (2.1.332): a user-scope one may come before the project's.
+        open(os.path.join(self.state, "installed"), "w").close()
+        out = self.run_plugin("state", FAKE_LIST="userfirst")
+        self.assertEqual(out["State"], "installed", out)
+        out = self.run_plugin("install", FAKE_LIST="userfirst")
+        self.assertEqual((out["State"], out["Action"]), ("installed", "none"), out)
+
     def test_an_install_for_another_clone_counts_as_missing_here(self):
         # The record of a clone at another path lists the plugin with "enabled in project settings but isn't installed".
         out = self.run_plugin("state", FAKE_LIST="elsewhere")
@@ -1820,6 +1840,23 @@ class ProjectPluginBase:
         out = self.run_plugin("install", FAKE_LIST="fail")   # the list never reads it installed
         self.assertEqual(out["Action"], "failed", out)
         self.assertTrue(out["Error"], out)
+
+    def test_a_failure_hands_back_the_commands_that_finish_it_by_hand(self):
+        # The by-hand install rewrites the tracked .claude/settings.json as the installer's own does, so the restore is
+        # part of it; the marketplace add only when the installer could not add it.
+        restore = "git checkout -- .claude/settings.json"
+        out = self.run_plugin("install", FAKE_ADD="fail")
+        self.assertEqual(out["Marketplace"], "failed", out)
+        self.assertEqual(out["ByHand"], [
+            'cd "%s"' % self.repo,
+            "claude plugin marketplace add anthropics/claude-plugins-official --scope user",
+            "claude plugin install %s --scope project" % MATT,
+            restore], out)
+        open(os.path.join(self.state, "marketplace"), "w").close()
+        out = self.run_plugin("install", FAKE_LIST="fail")
+        self.assertEqual(out["ByHand"], ['cd "%s"' % self.repo, "claude plugin install %s --scope project" % MATT, restore], out)
+        os.remove(os.path.join(self.state, "installed"))
+        self.assertEqual(self.run_plugin("install")["ByHand"], [])
 
     def test_the_check_reads_only(self):
         for fakes, want in (({}, "missing"), ({"FAKE_LIST": "fail"}, "unreadable")):

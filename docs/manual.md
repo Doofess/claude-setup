@@ -154,11 +154,11 @@ This repo is a project like any other, with a toolset of its own that is install
 - **Matt Pocock's skills.** `.claude/settings.json` enables `mattpocock-skills@claude-plugins-official` at project
   scope, so only projects on his workflow load his skills. Enabling does not download it: `install.ps1` installs it
   once per clone (`claude plugin install ... --scope project`, run in the clone), first adding the
-  `claude-plugins-official` marketplace when Claude Code has none, as on a fresh PC (2.1.332). One install covers the
+  `claude-plugins-official` marketplace whenever Claude Code's marketplaces lack it, as on a fresh PC (2.1.332). One install covers the
   clone and its worktrees under `.claude/worktrees/`, whichever of them it ran in; a clone at another path needs its
   own. The `Matt Pocock plugin` row of `-Check` fails while it is missing, since a missing plugin shows only as a
   debug-log warning (the builders' preloaded `tdd` is skipped). The install rewrites the tracked
-  `.claude/settings.json` (it moves keys), so the installer puts its bytes back. His per-repo setup is done as his `setup-matt-pocock-skills`
+  `.claude/settings.json` (key order and line endings), so the installer puts its bytes back. His per-repo setup is done as his `setup-matt-pocock-skills`
   would do it, and CLAUDE.md's `## Agent skills` block points at its three files:
   - `docs/agents/issue-tracker.md`: GitHub Issues on `Doofess/claude-setup`; pull requests are not a request surface.
   - `docs/agents/triage-labels.md`: the five default triage labels, all present on GitHub.
@@ -395,7 +395,7 @@ Outside `~/.claude`, every PC also has the wiki clone in `C:\dev\agent-wiki`.
 
 It sets no plugin, hook, MCP rule, model setting or agent: all of those are Claude Code's defaults. The one marketplace
 entry is `claude-plugins-official`, which Claude Code writes into `extraKnownMarketplaces` when the installer adds it
-for this repo's project-scope plugin (on a PC that had none). A
+for this repo's project-scope plugin (on a PC whose marketplaces lacked it). A
 project that needs one adds it in its own `.claude/settings.json` (MCP servers in `.mcp.json`, agents in
 `.claude/agents/`).
 
