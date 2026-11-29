@@ -744,7 +744,6 @@ class DemoGuardSelectionTest(GuardCase):
             pick + " | Where-Object { $_.CommandLine -match 'livecheck-ab12' } | ForEach-Object { Stop-Process -Id $_.ProcessId }",
             "Get-CimInstance Win32_Process -Filter \"CommandLine LIKE '%livecheck-ab12%'\" | Remove-CimInstance",
             "Get-CimInstance Win32_Process | Where-Object CommandLine -like '*livecheck-ab12*' | Invoke-CimMethod -MethodName Terminate",
-            "Stop-Process -Id (Get-CimInstance Win32_Process -Filter \"CommandLine LIKE '%livecheck-ab12%'\").ProcessId -Force",
             "wmic process where \"commandline like '%livecheck-ab12%'\" call terminate",
             # A pipeline run over lines, by a trailing pipe, a leading pipe or an open block, is one statement.
             "Get-CimInstance Win32_Process\n  | Where-Object CommandLine -like '*livecheck-ab12*'\n  | Remove-CimInstance",
@@ -769,6 +768,111 @@ class DemoGuardSelectionTest(GuardCase):
         ):
             self.allowed(command, tool="PowerShell")
             self.allowed(command)
+
+
+class DemoGuardPipelineTest(GuardCase):
+    """Review r2 finding 3: the token filter must pick the processes being stopped. It sits before the stop in the
+    same pipeline, and the stop takes the pipeline's objects (| Stop-Process) or $_ (-Id $_.ProcessId, $_.Kill())."""
+
+    script = DEMO_GUARD
+    PICK = "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*livecheck-ab12*' } | "
+
+    def refused_in_both(self, command):
+        self.refused(command, tool="PowerShell")
+        self.refused(command)
+
+    def capture_stop(self):
+        """capture.ps1's own Stop-Demo body, read from the file, comment line included."""
+        with open(os.path.join(ROOT, ".claude", "skills", "live-check", "capture.ps1"), encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        start = lines.index("function Stop-Demo {") + 1
+        return "\n".join(lines[start:lines.index("}", start)])
+
+    def test_the_token_in_a_comment_selects_nothing(self):
+        for command in (
+            "Stop-Process -Id 4242 # $_.CommandLine -like '*livecheck-x*'",
+            "<# $_.CommandLine -like '*livecheck-ab12*' #> Stop-Process -Id 4242",
+            "Get-CimInstance Win32_Process | # Where-Object { $_.CommandLine -like '*livecheck-ab12*' }\n  Remove-CimInstance",
+        ):
+            self.refused_in_both(command)
+
+    def test_a_stop_must_take_its_ids_from_the_filtered_pipeline(self):
+        for command in (
+            "Get-CimInstance Win32_Process | ? { $_.CommandLine -like '*livecheck-x*' } | % { Stop-Process -Id $ids }",
+            self.PICK + "ForEach-Object { Stop-Process -Id 4242 }",
+            self.PICK + "Stop-Process -Id 4242",
+            self.PICK + "ForEach-Object { (Get-Process -Id 4242).Kill() }",
+            # A pipeline inside the block has its own objects, which no filter picked.
+            self.PICK + "ForEach-Object { Get-CimInstance Win32_Process | ForEach-Object { Stop-Process -Id $_.ProcessId } }",
+            # The filter comes after the stop.
+            "Get-CimInstance Win32_Process | Stop-Process -PassThru | Where-Object { $_.CommandLine -like '*livecheck-ab12*' }",
+            # The filter feeds an -Id subexpression, not a pipeline ahead of the stop.
+            "Stop-Process -Id (Get-CimInstance Win32_Process -Filter \"CommandLine LIKE '%livecheck-ab12%'\").ProcessId -Force",
+            "& { Stop-Process -Id $_.ProcessId }",
+        ):
+            self.refused_in_both(command)
+
+    def test_a_bare_token_is_refused(self):
+        # livecheck-* matches every demo, other sessions' included.
+        for command in (
+            "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*livecheck-*' } | Remove-CimInstance",
+            "Get-CimInstance Win32_Process -Filter \"CommandLine LIKE '%livecheck-%'\" | Remove-CimInstance",
+            "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'livecheck-.*' } | Remove-CimInstance",
+        ):
+            self.refused_in_both(command)
+
+    def test_a_stop_after_an_assignment_is_seen(self):
+        for command in ("$r = Stop-Process -Id 4242 -PassThru", "$null = kill 4242"):
+            self.refused(command, tool="PowerShell")
+        self.allowed(self.PICK + "ForEach-Object { $null = Stop-Process -Id $_.ProcessId -PassThru }", tool="PowerShell")
+
+    def test_a_stop_that_only_a_comment_strip_would_hide_is_refused(self):
+        # The guard reads \" as the end of the string, so it takes the # for a comment; bash runs the kill.
+        self.refused('echo "a\\" #"; kill 1234')
+
+    def test_the_filtered_pipeline_forms_pass(self):
+        for command in (
+            self.PICK + "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }",
+            self.PICK + "Stop-Process -Force",
+            self.PICK + "ForEach-Object { $_.Kill() }",
+            self.PICK + "% Kill",
+            self.PICK + "ForEach-Object { $_ | Remove-CimInstance }",
+            self.PICK + "ForEach-Object { Stop-Process -InputObject $_ -Confirm:$false -ErrorAction:SilentlyContinue }",
+            self.PICK + "Select-Object ProcessId | ForEach-Object { Stop-Process -Id $_.ProcessId }",
+            self.PICK + "ForEach-Object { Stop-Process -Id $_.ProcessId } # stops the demo, not the user's session",
+        ):
+            self.allowed(command, tool="PowerShell")
+
+    def test_capture_ps1s_own_stop_passes(self):
+        body = self.capture_stop()
+        self.assertIn("Stop-Process", body)
+        self.allowed(body, tool="PowerShell")
+        self.allowed(body.replace("$token", "0123456789abcdef0123456789abcdef"), tool="PowerShell")
+
+
+class CheckEditTypesTest(unittest.TestCase):
+    """Review r2 finding 8: the mod's copied engine types (.d.ts) are not the builder's code."""
+
+    def test_a_d_ts_file_is_not_linted(self):
+        root = tempfile.mkdtemp(prefix="types test ")
+        self.addCleanup(shutil.rmtree, root, True)
+        types = write(root, "mods/m/types/index.d.ts", "declare const x: number;\n")
+        code = write(root, "mods/m/hooks/a.ts", "export const y = 1;\n")
+        seen = []
+        with mock.patch.object(CHECK, "check_mod", lambda p, r: seen.append(p) or (0, "")):
+            self.assertEqual(CHECK.check(types, root), (0, ""))
+            self.assertEqual(CHECK.check(types.replace(".d.ts", ".D.TS"), root), (0, ""))
+            CHECK.check(code, root)
+        self.assertEqual(seen, [code])
+
+    @unittest.skipUnless(HAS_BIOME, "needs node and Biome")
+    def test_copied_engine_types_pass(self):
+        # The engine's index.d.ts declares vec2 as both a type and a function, which Biome calls noRedeclare.
+        folder = tempfile.mkdtemp(prefix="_hook_test_", dir=os.path.join(ROOT, "mods"))
+        self.addCleanup(shutil.rmtree, folder, True)
+        types = write(folder, ".claude-plugin/types/claude-code/index.d.ts",
+                      "export type vec2 = number\nexport function vec2(...parts: number[]): vec2\n")
+        self.assertEqual(run_hook(CHECK_EDIT, {"tool_input": {"file_path": types}, "cwd": ROOT}), (0, ""))
 
 
 class HookInputEncodingTest(unittest.TestCase):
