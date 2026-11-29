@@ -37,13 +37,14 @@
  10. Sets VS Code's integrated terminal (and VS Code Insiders' when installed) from terminal/vscode.json in the user
      settings.json: the Nerd Font, Campbell's colours and a minimum contrast ratio of 1; every other key stays, then
      installs the linters the builders' check hooks run when missing: ruff (winget) and package.json's Biome (npm ci,
-     in the main checkout when this clone is a worktree)
+     in the main checkout when this clone is a worktree), and installs Matt Pocock's plugin
+     (mattpocock-skills@claude-plugins-official, which this repo's .claude/settings.json enables) at project scope from
+     this clone when it is not installed for it, adding the claude-plugins-official marketplace first when it is missing
  11. Runs the status bar command from the installed settings.json on sample data and fails when its line is wrong
  12. Checks the session-cards mod is in CLAUDE_CODE_PLUGIN_DIRS and passes `claude plugin validate`
  13. Prints the `Same experience` table (font, colour scheme, Claude Code theme, status line, mod folder, tool
-     versions, the global rules file, the saved workflows, the agent-wiki clone, the pre-merge gate script, ruff and
-     Biome) and fails when a
-     row is FAIL
+     versions, the global rules file, the saved workflows, the agent-wiki clone, the pre-merge gate script, ruff,
+     Biome and Matt Pocock's plugin) and fails when a row is FAIL
 
 .PARAMETER SkipFont
   Do not install a Nerd Font or touch the Windows Terminal font (the font rows of the check read `kept`).
@@ -1421,6 +1422,93 @@ function Install-Biome([string]$repoDir, [scriptblock]$biome, [scriptblock]$npm,
   return $r
 }
 
+# ---- Matt Pocock's plugin ----
+# This repo's .claude/settings.json turns mattpocock-skills@claude-plugins-official on at project scope, but Claude Code
+# does not download a plugin that only project settings enable: each clone installs it once, at project scope, from the
+# clone. One install covers the clone and every worktree of it, whichever of them it ran in (2.1.332). $claude runs the
+# CLI (a scriptblock that gets the arguments), so the tests pass a fake.
+
+# Plugin $id as `claude plugin list --json`, run in $repoDir, shows it. State: 'installed' (at project scope, with no
+# error), 'missing' (not listed, or listed with an error such as "enabled in project settings but isn't installed": an
+# install for another clone) or 'unreadable'; Detail holds the error. Reads only, so -Check uses it.
+function Get-ProjectPluginState([string]$repoDir, [string]$id, [scriptblock]$claude = { & claude @args }) {
+  $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
+  $s = [pscustomobject]@{ State = 'unreadable'; Detail = '' }
+  Push-Location -LiteralPath $repoDir
+  try {
+    $global:LASTEXITCODE = 0
+    $text = (& $claude plugin list --json 2>$null | Out-String).Trim()
+    $code = $LASTEXITCODE
+  } catch { $text = ''; $code = 1 }
+  finally { Pop-Location }
+  if ($code -ne 0 -or -not $text) { $s.Detail = 'claude plugin list --json printed no readable JSON'; return $s }
+  try {
+    $listed = @($text | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_ -and $_.id -eq $id })   # 5.1 returns a JSON array as one object
+  } catch { $s.Detail = 'claude plugin list --json printed no readable JSON'; return $s }
+  $s.State = 'missing'
+  if ($listed.Count -eq 0) { return $s }
+  $p = $listed[0]
+  $errors = @()
+  if ($p.PSObject.Properties['errors']) { $errors = @($p.errors | Where-Object { $_ }) }
+  if ($errors.Count) { $s.Detail = [string]$errors[0] }
+  elseif ($p.scope -ne 'project') { $s.Detail = "installed at $($p.scope) scope" }
+  else { $s.State = 'installed' }
+  return $s
+}
+
+# Installs plugin $id at project scope from $repoDir when Get-ProjectPluginState does not read 'installed', so a second
+# run installs nothing. A fresh config knows no marketplace and the install then fails ("not found in marketplace";
+# 2.1.332), so marketplace $marketplace is first added from $source when `claude plugin marketplace list --json` lacks it.
+# The install rewrites the clone's tracked .claude/settings.json (key order, line endings) though that file already
+# enables $id, so its bytes are put back. Returns State (as found), Action ('none', 'installed' or 'failed'), Marketplace
+# ('none' or 'added') and Error.
+function Install-ProjectPlugin([string]$repoDir, [string]$id, [string]$marketplace, [string]$source, [scriptblock]$claude = { & claude @args }) {
+  $s = Get-ProjectPluginState $repoDir $id $claude
+  $r = [pscustomobject]@{ State = $s.State; Action = 'none'; Marketplace = 'none'; Error = '' }
+  if ($s.State -eq 'installed') { return $r }
+  $ErrorActionPreference = 'Continue'
+  $projectSettings = Join-Path $repoDir '.claude\settings.json'
+  $saved = $null
+  if (Test-Path -LiteralPath $projectSettings -PathType Leaf) { $saved = [IO.File]::ReadAllBytes($projectSettings) }
+  $out = @()
+  $code = 0
+  Push-Location -LiteralPath $repoDir
+  try {
+    $names = @()
+    $global:LASTEXITCODE = 0
+    $text = (& $claude plugin marketplace list --json 2>$null | Out-String).Trim()
+    if ($LASTEXITCODE -eq 0 -and $text) {
+      try { $names = @($text | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_ -and $_.name } | ForEach-Object { [string]$_.name }) } catch { $names = @() }
+    }
+    if ($names -notcontains $marketplace) {
+      $global:LASTEXITCODE = 0
+      $out = @(& $claude plugin marketplace add $source --scope user 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+      $code = $LASTEXITCODE
+      if ($code -eq 0) { $r.Marketplace = 'added' }
+      else { $r.Error = "claude plugin marketplace add $source --scope user failed: $(@($out)[-1])" }
+    }
+    if ($code -eq 0) {
+      $global:LASTEXITCODE = 0
+      $out = @(& $claude plugin install $id --scope project 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+      $code = $LASTEXITCODE
+      if ($code -ne 0) { $r.Error = "claude plugin install $id --scope project failed: $(@($out)[-1])" }
+    }
+  } catch { $code = 1; $r.Error = $_.Exception.Message }
+  finally {
+    Pop-Location
+    if ($null -ne $saved) {
+      $now = $null
+      if (Test-Path -LiteralPath $projectSettings -PathType Leaf) { $now = [IO.File]::ReadAllBytes($projectSettings) }
+      if ($null -eq $now -or [Convert]::ToBase64String($now) -ne [Convert]::ToBase64String($saved)) { [IO.File]::WriteAllBytes($projectSettings, $saved) }
+    }
+  }
+  if ($code -ne 0) { $r.Action = 'failed'; return $r }
+  $after = Get-ProjectPluginState $repoDir $id $claude
+  if ($after.State -eq 'installed') { $r.Action = 'installed' }
+  else { $r.Action = 'failed'; $r.Error = "claude plugin install $id --scope project left it $($after.State): $($after.Detail)" }
+  return $r
+}
+
 # ---- agent-wiki ----
 # The private Doofess/agent-wiki repo, cloned to C:\dev\agent-wiki on every PC, whatever folder this clone is in: cloned
 # when it is missing, fast-forwarded when it is clean and behind. Local changes and unpushed commits are never touched,
@@ -1540,6 +1628,11 @@ $ruffCli = { & ruff @args }
 $wingetCli = { & winget @args }
 $npmCli = { & npm.cmd @args }   # npm.cmd, not npm.ps1, which a strict execution policy blocks
 $biomeCli = { param([string]$dir) & (Join-Path $dir 'node_modules\.bin\biome.cmd') @args }   # $dir from Get-BiomeDir
+# The one plugin the setup installs (the user's decision, 2026-11-30): Matt Pocock's, which this repo's
+# .claude/settings.json turns on at project scope, from the marketplace it comes from.
+$mattPlugin = 'mattpocock-skills@claude-plugins-official'
+$mattMarketplace = 'claude-plugins-official'
+$mattMarketplaceSource = 'anthropics/claude-plugins-official'
 if (-not $Check) {
   # 1. Backup
   Write-Step "Backing up current config to $backup"
@@ -1865,6 +1958,20 @@ if (-not $Check) {
     elseif ($biomeNow.Action -eq 'failed') { Write-Color "    $($biomeNow.Error)" 203 }
     else { Write-Color "    Biome $($biomeNow.Have) is already installed" 244 }
   }
+
+  # 4i. Matt Pocock's plugin, at project scope from this clone (one install covers its worktrees too), after every
+  # settings.json write above: adding the marketplace declares it in ~/.claude/settings.json. The row below fails while
+  # it is not installed here.
+  Write-Step "Matt Pocock's plugin ($mattPlugin)"
+  try {
+    $mattNow = Install-ProjectPlugin $repo $mattPlugin $mattMarketplace $mattMarketplaceSource
+  } catch {
+    $mattNow = [pscustomobject]@{ State = 'unreadable'; Action = 'failed'; Marketplace = 'none'; Error = $_.Exception.Message }
+  }
+  if ($mattNow.Marketplace -eq 'added') { Write-Host "    added the $mattMarketplace marketplace ($mattMarketplaceSource)" }
+  if ($mattNow.Action -eq 'installed') { Write-Host "    installed $mattPlugin at project scope for $repo" }
+  elseif ($mattNow.Action -eq 'failed') { Write-Color "    $($mattNow.Error); install it by hand: cd `"$repo`"; claude plugin install $mattPlugin --scope project" 203 }
+  else { Write-Color "    already installed for $repo" 244 }
 }
 
 # 5. Verify
@@ -2002,6 +2109,10 @@ Add-SameRow 'ruff' 'ruff found' $(if ($ruffVersion) { "ruff $ruffVersion" } else
 # Biome is read where the edit check finds it, so a worktree's row reads (and names) its main checkout's node_modules.
 try { $biome = Get-BiomeState $repo $biomeCli } catch { $biome = [pscustomobject]@{ State = "unreadable: $($_.Exception.Message)"; Want = ''; Have = ''; Dir = (Get-BiomeDir $repo) } }
 Add-SameRow 'Biome' "@biomejs/biome $($biome.Want) in $($biome.Dir)\node_modules" $(if ($biome.State -eq 'ok' -or $biome.State -eq 'differs') { "$($biome.Have)" } else { $biome.State }) ($biome.State -eq 'ok')
+# Matt Pocock's plugin, as `claude plugin list --json` run in this clone shows it: without it the builders lose their
+# preloaded tdd and the lead its /mattpocock-skills:* commands, with only a debug-log warning.
+try { $matt = Get-ProjectPluginState $repo $mattPlugin } catch { $matt = [pscustomobject]@{ State = 'unreadable'; Detail = $_.Exception.Message } }
+Add-SameRow 'Matt Pocock plugin' "$mattPlugin at project scope" $(if ($matt.Detail) { "$($matt.State): $($matt.Detail)" } else { $matt.State }) ($matt.State -eq 'installed')
 $wName = ($sameRows | ForEach-Object { $_.Name.Length } | Measure-Object -Maximum).Maximum
 $wExp = ($sameRows | ForEach-Object { $_.Expected.Length } | Measure-Object -Maximum).Maximum
 $wAct = ($sameRows | ForEach-Object { $_.Actual.Length } | Measure-Object -Maximum).Maximum

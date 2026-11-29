@@ -152,7 +152,13 @@ at the next retro. Claude Code's auto-memory keeps only who you are and how you 
 This repo is a project like any other, with a toolset of its own that is installed nowhere else:
 
 - **Matt Pocock's skills.** `.claude/settings.json` enables `mattpocock-skills@claude-plugins-official` at project
-  scope, so only projects on his workflow load his skills. His per-repo setup is done as his `setup-matt-pocock-skills`
+  scope, so only projects on his workflow load his skills. Enabling does not download it: `install.ps1` installs it
+  once per clone (`claude plugin install ... --scope project`, run in the clone), first adding the
+  `claude-plugins-official` marketplace when Claude Code has none, as on a fresh PC (2.1.332). One install covers the
+  clone and its worktrees under `.claude/worktrees/`, whichever of them it ran in; a clone at another path needs its
+  own. The `Matt Pocock plugin` row of `-Check` fails while it is missing, since a missing plugin shows only as a
+  debug-log warning (the builders' preloaded `tdd` is skipped). The install rewrites the tracked
+  `.claude/settings.json` (it moves keys), so the installer puts its bytes back. His per-repo setup is done as his `setup-matt-pocock-skills`
   would do it, and CLAUDE.md's `## Agent skills` block points at its three files:
   - `docs/agents/issue-tracker.md`: GitHub Issues on `Doofess/claude-setup`; pull requests are not a request surface.
   - `docs/agents/triage-labels.md`: the five default triage labels, all present on GitHub.
@@ -223,7 +229,11 @@ font and colour scheme. On a PC that still has the old setup, its first run also
 - installs the two linters the builders' check hooks run on every edit, when they are missing: ruff
   (`winget install --id astral-sh.ruff -e`) and Biome, the version `package.json` pins (`npm ci` in the clone, which
   puts it in `node_modules`, so Node must be installed; a worktree has no `node_modules` of its own, so like the edit
-  check it uses the main checkout's, and its `npm ci` runs there). A run that finds both changes nothing.
+  check it uses the main checkout's, and its `npm ci` runs there). A run that finds both changes nothing;
+- installs Matt Pocock's plugin, `mattpocock-skills@claude-plugins-official`, at project scope for the clone it runs
+  from, when `claude plugin list --json` there does not show it installed, after adding the `claude-plugins-official`
+  marketplace (`claude plugin marketplace add anthropics/claude-plugins-official --scope user`) when Claude Code knows
+  none. It is the one plugin the installer installs; see [In claude-setup itself](#in-claude-setup-itself).
 
 Options:
 
@@ -278,7 +288,7 @@ After installing, or on a new PC, run `/setup-check` in Claude Code. It finds th
 repairs any difference with `install.cmd`, and runs the matrix again. It is done when the matrix exits 0. It also
 checks the global layer: `~/.claude/CLAUDE.md` matches `global/CLAUDE.md`, the wiki clone is there and has no local
 work waiting, and the installed pre-merge gate script exists (the gate hook ends in `; exit 0`, so without the script
-every merge would go through unchecked). It asks before pulling, and it never edits the repo. What the installer can't
+every merge would go through unchecked), and Matt Pocock's plugin is installed for the clone. It asks before pulling, and it never edits the repo. What the installer can't
 do (a group-policy pin, a shell winget couldn't install, signing in to `claude` and `gh`, local work in the wiki) it
 hands to you with the exact command.
 
@@ -305,6 +315,9 @@ same as `global/CLAUDE.md`; `missing` or `differs` is a FAIL, and so is a clone 
 `diverged` and `detached` show `kept`, since that is your work and the installer leaves it; `behind` shows `kept`
 under `-Check`, with a note that the next full run fast-forwards it, and is a FAIL after a full run, whose
 fast-forward then failed; `-Check` reads the remote with `git ls-remote` and never fetches) and `Pre-merge gate` (`~/.claude/skills/pre-merge-review/gate.py` present).
+One row covers this repo's own plugin: `Matt Pocock plugin` (`claude plugin list --json`, run in the clone, shows
+`mattpocock-skills@claude-plugins-official` at project scope with no error; `missing`, with the CLI's error when it
+has one, is a FAIL until the next full install).
 The install records the keep flags it ran with in `~/.claude/claude-setup-state.json` (`flags`); `/setup-check` and
 `shell_matrix.py` pass them to the check and the repair, so a font or scheme you kept is never overwritten.
 
@@ -380,7 +393,9 @@ The user level (written into `~/.claude/` on every PC) holds only:
 
 Outside `~/.claude`, every PC also has the wiki clone in `C:\dev\agent-wiki`.
 
-It sets no plugin, marketplace, hook, MCP rule, model setting or agent: all of those are Claude Code's defaults. A
+It sets no plugin, hook, MCP rule, model setting or agent: all of those are Claude Code's defaults. The one marketplace
+entry is `claude-plugins-official`, which Claude Code writes into `extraKnownMarketplaces` when the installer adds it
+for this repo's project-scope plugin (on a PC that had none). A
 project that needs one adds it in its own `.claude/settings.json` (MCP servers in `.mcp.json`, agents in
 `.claude/agents/`).
 
