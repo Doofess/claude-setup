@@ -12,6 +12,7 @@ A coding-agent setup kept as code: one installer makes every Windows PC look and
 - `mods/session-cards`: a Claude Code mod that restyles the conversation view.
 - `themes/clear.json`: the Claude Code theme.
 - `skills/`: `pre-merge-review` (a pull request review procedure and `gate.py`), `chief-of-staff` (the team lead's procedures and the wiki's conventions), `advisor-switch` and `setup-check`.
+- `workflows/`: saved Claude Code workflows, so far `setup-review.js` (`/setup-review`, a read-only review of one project's whole agent setup).
 - `shell_matrix.py`: checks that four Windows shells end up the same.
 - `.claude/`, `docs/agents/` and `GLOSSARY.md`: claude-setup's own toolset, used in this repo only.
 
@@ -26,6 +27,7 @@ Setting up a new PC in full and daily use: [docs/manual.md](docs/manual.md).
 - The `chief-of-staff` skill: the procedures the lead runs and the wiki's conventions.
 - The wiki: the private repo `Doofess/agent-wiki`, cloned to `C:\dev\agent-wiki` on every PC, with a folder per project and shared pages, where the lead keeps dated decisions, findings and lessons. Auto-memory keeps only the user's preferences.
 - The look and the other skills: the status bar, the session-cards mod, the theme, `pre-merge-review`, `advisor-switch` and `setup-check` (see below and the manual).
+- The saved workflows: `/setup-review`, from `workflows/` into `~/.claude/workflows/`.
 
 **claude-setup's own toolset**, installed nowhere else:
 
@@ -43,7 +45,7 @@ The settings template sets `bypassPermissions` and turns off its warning, so Cla
 
 ### Global rules and the wiki
 
-Every run copies `global/CLAUDE.md` to `~/.claude/CLAUDE.md` when it is missing or differs, after the clean slate, and puts the file it replaces in the run's backup. It clones the private `Doofess/agent-wiki` to `C:\dev\agent-wiki`, whatever folder the claude-setup clone is in, when it is missing, through git with GitHub CLI's credentials, and fast-forwards it when it is clean and behind. A clone with uncommitted changes or unpushed commits is reported and left exactly as it is. `-Check` reads both without writing (the wiki's remote through `git ls-remote`) and has a row for each, plus one that the pre-merge gate script is installed; a wiki that is only behind reads `kept` there, since the next full run fast-forwards it. It also installs the linters the builders' check hooks run, when missing: ruff through winget and the pinned Biome through `npm ci` in the clone (a worktree uses its main checkout's, as the edit check does), each with its own row. The functions take their paths and git as parameters; the tests run them on a fixture rules file and a scratch bare remote (an empty one too) under both PowerShell engines, and check that a second run and `-Check` change no byte.
+Every run copies `global/CLAUDE.md` to `~/.claude/CLAUDE.md` when it is missing or differs, after the clean slate, and puts the file it replaces in the run's backup. It copies each `workflows/*.js` into `~/.claude/workflows/` when it is missing or differs, where Claude Code loads user-level saved workflows (2.1.332), and never touches another file there; `-Check` has a `Saved workflows` row for them. It clones the private `Doofess/agent-wiki` to `C:\dev\agent-wiki`, whatever folder the claude-setup clone is in, when it is missing, through git with GitHub CLI's credentials, and fast-forwards it when it is clean and behind. A clone with uncommitted changes or unpushed commits is reported and left exactly as it is. `-Check` reads both without writing (the wiki's remote through `git ls-remote`) and has a row for each, plus one that the pre-merge gate script is installed; a wiki that is only behind reads `kept` there, since the next full run fast-forwards it. It also installs the linters the builders' check hooks run, when missing: ruff through winget and the pinned Biome through `npm ci` in the clone (a worktree uses its main checkout's, as the edit check does), each with its own row. The functions take their paths and git as parameters; the tests run them on a fixture rules file and a scratch bare remote (an empty one too) under both PowerShell engines, and check that a second run and `-Check` change no byte.
 
 ### Pre-merge review gate
 

@@ -134,14 +134,25 @@ class InstallerTest(unittest.TestCase):
             for l in calls:
                 self.assertIn("-DryRun", l, l)
         # The global layer's rows read only: the writers have no dry run, so they never appear after the install block.
-        for fn in ("Install-GlobalRules", "Update-Wiki"):
+        for fn in ("Install-GlobalRules", "Update-Wiki", "Install-Workflows"):
             self.assertNotRegex(tail, r"(?<![\w-])%s(?![\w-])" % fn)
         self.assertIn("Get-GlobalRulesState $rulesSource $rulesPath", tail)
         self.assertIn("Get-WikiState $wikiDir $wikiGit", tail)
+        self.assertIn("Get-WorkflowsState $workflowsSource $workflowsDir", tail)
+
+    def test_the_saved_workflows_are_copied_on_every_run_from_workflows(self):
+        # Claude Code 2.1.332 loads user-level saved workflows from ~/.claude/workflows/*.js.
+        text = read("install.ps1")
+        self.assertIn("$workflowsSource = Join-Path $repo 'workflows'", text)
+        self.assertIn("$workflowsDir = Join-Path $claudeDir 'workflows'", text)
+        block = text[text.index("if (-not $Check) {"):text.index("Write-Step 'Same experience'")]
+        self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = @\(Install-Workflows (.*)\)$", block), ["$workflowsSource $workflowsDir"])
+        row = next(l for l in text.splitlines() if l.startswith("Add-SameRow 'Saved workflows' "))
+        self.assertIn("$workflowsRow.Actual $workflowsRow.Ok", row)
 
     def test_the_global_layer_has_its_rows(self):
         lines = [l for l in read("install.ps1").splitlines() if l.startswith("Add-SameRow ")]
-        for name in ("Global rules file", "agent-wiki", "Pre-merge gate"):
+        for name in ("Global rules file", "Saved workflows", "agent-wiki", "Pre-merge gate"):
             self.assertEqual(len([l for l in lines if l.startswith("Add-SameRow '%s' " % name)]), 1, name)
         wiki = next(l for l in lines if l.startswith("Add-SameRow 'agent-wiki' "))
         self.assertIn("$wikiRow.Actual $wikiRow.Ok $wikiRow.Kept", wiki)   # local work reads kept, and behind under -Check
@@ -1135,6 +1146,119 @@ class GlobalRulesBase:
 per_engine(GlobalRulesBase, globals())
 
 
+WORKFLOWS_DRIVER = """param([string]$Mode, [string]$Source, [string]$Dest)
+$ErrorActionPreference = 'Stop'
+{HELPERS}
+$files = if ($Mode -eq 'check') { @(Get-WorkflowsState $Source $Dest) } else { @(Install-Workflows $Source $Dest) }
+$row = Get-WorkflowsRow (Get-WorkflowsState $Source $Dest)   # the table reads again after the install, as the installer's
+[Console]::Out.Write((ConvertTo-Json -InputObject ([pscustomobject]@{ Files = @($files | ForEach-Object { [pscustomobject]@{ Name = $_.Name; State = $_.State } }); Row = $row }) -Compress -Depth 5))
+"""
+
+
+class WorkflowsBase:
+    """Each workflows/*.js is in ~/.claude/workflows/ after every run, byte for byte; a workflow the user added there stays."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.script = os.path.join(cls.tmp, "workflows.ps1")
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(WORKFLOWS_DRIVER.replace("{HELPERS}", ps_functions("Get-WorkflowsState", "Install-Workflows", "Get-WorkflowsRow")))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.source = os.path.join(self.work, "claude-setup", "workflows")
+        self.dest = os.path.join(self.work, ".claude", "workflows")
+        self.a = "export const meta = {\"name\": \"a\"}\r\n// ✔ CRLF and UTF-8 stay as they are\r\n".encode()
+        self.b = b"export const meta = {\"name\": \"b\"}\n"
+        self.put(os.path.join(self.source, "a.js"), self.a)
+        self.put(os.path.join(self.source, "b.js"), self.b)
+
+    def run_workflows(self, mode, source=None):
+        r = run_engine(self.engine, self.script, mode, source or self.source, self.dest)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return json.loads(r.stdout)
+
+    def states(self, out):
+        return {f["Name"]: f["State"] for f in out["Files"]}
+
+    def put(self, path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+
+    def get(self, path):
+        with open(path, "rb") as f:
+            return f.read()
+
+    def test_each_workflow_is_copied_byte_for_byte(self):
+        out = self.run_workflows("install")
+        self.assertEqual(self.states(out), {"a.js": "missing", "b.js": "missing"})
+        self.assertEqual(self.get(os.path.join(self.dest, "a.js")), self.a)
+        self.assertEqual(self.get(os.path.join(self.dest, "b.js")), self.b)
+        self.assertEqual(out["Row"], {"Actual": "a.js same; b.js same", "Ok": True})
+
+    def test_a_second_run_changes_nothing(self):
+        self.run_workflows("install")
+        before = snapshot(self.dest)
+        out = self.run_workflows("install")
+        self.assertEqual(self.states(out), {"a.js": "same", "b.js": "same"})
+        self.assertEqual(snapshot(self.dest), before)
+
+    def test_a_changed_workflow_is_overwritten_and_the_users_own_files_stay(self):
+        self.put(os.path.join(self.dest, "a.js"), b"// an older a.js\n")
+        mine = os.path.join(self.dest, "mine.js")
+        self.put(mine, b"export const meta = {\"name\": \"mine\"}\n")
+        self.put(os.path.join(self.dest, "notes.txt"), b"mine too\n")
+        out = self.run_workflows("install")
+        self.assertEqual(self.states(out), {"a.js": "differs", "b.js": "missing"})   # only ours are reported
+        self.assertEqual(self.get(os.path.join(self.dest, "a.js")), self.a)
+        self.assertEqual(self.get(mine), b"export const meta = {\"name\": \"mine\"}\n")
+        self.assertEqual(sorted(os.listdir(self.dest)), ["a.js", "b.js", "mine.js", "notes.txt"])
+        self.assertEqual(out["Row"]["Ok"], True)
+
+    def test_only_the_js_files_at_the_top_of_workflows_are_ours(self):
+        # The engine loads only *.js from the folder itself.
+        self.put(os.path.join(self.source, "README.md"), b"about\n")
+        self.put(os.path.join(self.source, "a.json"), b"{}\n")
+        self.put(os.path.join(self.source, "lib", "c.js"), b"// a helper\n")
+        out = self.run_workflows("install")
+        self.assertEqual(sorted(self.states(out)), ["a.js", "b.js"])
+        self.assertEqual(sorted(os.listdir(self.dest)), ["a.js", "b.js"])
+
+    def test_the_check_reports_missing_and_different_files_and_writes_nothing(self):
+        out = self.run_workflows("check")
+        self.assertEqual(self.states(out), {"a.js": "missing", "b.js": "missing"})
+        self.assertEqual(out["Row"], {"Actual": "a.js missing; b.js missing", "Ok": False})
+        self.assertFalse(os.path.exists(self.dest))
+        self.put(os.path.join(self.dest, "a.js"), self.a.replace(b"\r\n", b"\n"))   # the same text, other line ends
+        self.put(os.path.join(self.dest, "b.js"), self.b)
+        before = snapshot(self.dest)
+        out = self.run_workflows("check")
+        self.assertEqual(out["Row"], {"Actual": "a.js differs; b.js same", "Ok": False})
+        self.assertEqual(snapshot(self.dest), before)
+
+    def test_a_clone_without_workflows_copies_nothing(self):
+        out = self.run_workflows("install", os.path.join(self.work, "nope"))
+        self.assertEqual(out["Files"], [])
+        self.assertEqual(out["Row"]["Ok"], True)
+        self.assertFalse(os.path.exists(self.dest))
+
+    def test_the_repos_workflows_are_what_ships(self):
+        out = self.run_workflows("check", os.path.join(ROOT, "workflows"))
+        ours = sorted(n for n in os.listdir(os.path.join(ROOT, "workflows")) if n.endswith(".js"))
+        self.assertIn("setup-review.js", ours)
+        self.assertEqual(sorted(self.states(out)), ours)
+        self.assertFalse(os.path.exists(self.dest))
+
+
+per_engine(WorkflowsBase, globals())
+
+
 LINT_DRIVER = r"""param([string]$Mode, [string]$Repo)
 $ErrorActionPreference = 'Stop'
 {HELPERS}
@@ -1746,10 +1870,10 @@ class SetupCheckStaticTest(unittest.TestCase):
         layer = text[text.index("**Global layer.**"):]
         layer = layer[:layer.index("\n9. ")]
         for needle in ("<repo>\\global\\CLAUDE.md", "~/.claude/CLAUDE.md", "agent-wiki", "git -C",
-                       "~/.claude/skills/pre-merge-review/gate.py", "; exit 0"):
+                       "~/.claude/skills/pre-merge-review/gate.py", "; exit 0", "<repo>\\workflows", "~/.claude/workflows"):
             self.assertIn(needle, layer)
         # Every row the installer adds for the layer is named, so a FAIL in the matrix leads here.
-        for row in ("Global rules file", "agent-wiki", "Pre-merge gate"):
+        for row in ("Global rules file", "Saved workflows", "agent-wiki", "Pre-merge gate"):
             self.assertIn("`%s`" % row, layer)
 
     def test_installer_records_repo_inside_the_write_block(self):

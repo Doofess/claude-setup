@@ -13,7 +13,8 @@
      server (%LOCALAPPDATA%\Programs\kotlin-lsp and its user Path entry), drops claudeInChromeDefaultEnabled and every
      project's disabledMcpServers from ~/.claude.json (clean_slate.py), and writes ~/.claude/settings.json fresh from
      the template. The key is written only when nothing failed
-  3. Copies statusbar.py, themes/ and skills/ into ~/.claude, writes global/CLAUDE.md as ~/.claude/CLAUDE.md when that
+  3. Copies statusbar.py, themes/, skills/ and the saved workflows (workflows/*.js, into ~/.claude/workflows/, where a
+     workflow the user added stays) into ~/.claude, writes global/CLAUDE.md as ~/.claude/CLAUDE.md when that
      is missing or differs (after step 2, which deletes the old one once per PC), and clones Doofess/agent-wiki to
      C:\dev\agent-wiki, whatever folder this clone is in, when it is missing or fast-forwards it when it is clean and
      behind, through git with gh's credentials. A wiki with local changes or unpushed commits is reported and left as it is
@@ -38,7 +39,8 @@
  11. Runs the status bar command from the installed settings.json on sample data and fails when its line is wrong
  12. Checks the session-cards mod is in CLAUDE_CODE_PLUGIN_DIRS and passes `claude plugin validate`
  13. Prints the `Same experience` table (font, colour scheme, Claude Code theme, status line, mod folder, tool
-     versions, the global rules file, the agent-wiki clone, the pre-merge gate script, ruff and Biome) and fails when a
+     versions, the global rules file, the saved workflows, the agent-wiki clone, the pre-merge gate script, ruff and
+     Biome) and fails when a
      row is FAIL
 
 .PARAMETER SkipFont
@@ -69,6 +71,8 @@ $claudeDir = Join-Path $HOME '.claude'
 $settingsPath = Join-Path $claudeDir 'settings.json'
 $rulesSource = Join-Path $repo 'global\CLAUDE.md'   # the one user-level rules file
 $rulesPath = Join-Path $claudeDir 'CLAUDE.md'
+$workflowsSource = Join-Path $repo 'workflows'   # the saved workflows, one *.js each
+$workflowsDir = Join-Path $claudeDir 'workflows'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $backup = Join-Path $claudeDir "backups\claude-setup-$stamp"
 $failures = @()
@@ -1222,6 +1226,49 @@ function Install-GlobalRules([string]$source, [string]$dest, [string]$backupDir)
   return $state
 }
 
+# ---- Saved workflows ----
+# Each workflows/*.js is a saved Claude Code workflow, written to ~/.claude/workflows/ on every run: Claude Code (2.1.332)
+# loads a user-level workflow from ~/.claude/workflows/*.js (only .js, at most 512 KiB, named by its meta.name, CRLF
+# normalised on load), and a project's .claude/workflows/ wins over it. The installer owns only the files named as the
+# repo's: another file there is the user's, and is never changed or deleted.
+
+# Each *.js file at the top of $sourceDir (the repo's workflows/) against $destDir's file of the same name, byte for byte:
+# Name, Source, Dest and State ('same', 'missing' or 'differs'). Nothing for a clone with no workflows/. Reads only, so
+# -Check uses it.
+function Get-WorkflowsState([string]$sourceDir, [string]$destDir) {
+  if (-not (Test-Path -LiteralPath $sourceDir -PathType Container)) { return }
+  foreach ($f in @(Get-ChildItem -LiteralPath $sourceDir -File | Where-Object { $_.Extension -eq '.js' } | Sort-Object Name)) {
+    $dest = Join-Path $destDir $f.Name
+    $state = 'missing'
+    if (Test-Path -LiteralPath $dest -PathType Leaf) {
+      $want = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName))
+      $have = [Convert]::ToBase64String([IO.File]::ReadAllBytes($dest))
+      $state = if ($want -ceq $have) { 'same' } else { 'differs' }
+    }
+    [pscustomobject]@{ Name = $f.Name; Source = $f.FullName; Dest = $dest; State = $state }
+  }
+}
+
+# Copies each of the repo's workflows that is missing or differs into $destDir (overwriting only that file). Returns the
+# states it found (see Get-WorkflowsState): a second run finds them all 'same' and writes nothing.
+function Install-Workflows([string]$sourceDir, [string]$destDir) {
+  $found = @(Get-WorkflowsState $sourceDir $destDir)
+  foreach ($w in $found) {
+    if ($w.State -eq 'same') { continue }
+    New-Item -ItemType Directory -Force $destDir | Out-Null
+    Copy-Item -LiteralPath $w.Source -Destination $w.Dest -Force
+  }
+  return $found
+}
+
+# The `Saved workflows` row from Get-WorkflowsState's list: Actual (each file and its state) and Ok (every one 'same').
+function Get-WorkflowsRow([object[]]$states) {
+  $list = @($states | Where-Object { $_ })
+  if ($list.Count -eq 0) { return [pscustomobject]@{ Actual = 'no workflows/*.js in this clone'; Ok = $true } }
+  $actual = @($list | ForEach-Object { "$($_.Name) $($_.State)" }) -join '; '
+  [pscustomobject]@{ Actual = $actual; Ok = (@($list | Where-Object { $_.State -ne 'same' }).Count -eq 0) }
+}
+
 # ---- git ----
 # Runs $git (a scriptblock that gets the arguments, so the tests pass their own) with $gitArgs. Returns Code (the exit
 # code), Lines (stdout and stderr) and Text (the lines joined); never throws.
@@ -1485,7 +1532,7 @@ if (-not $Check) {
   foreach ($f in $cs.Failures) { Write-Color "    $f" 203; $failures += $f }
 
   # 2. Copy files
-  Write-Step 'Copying statusbar.py, themes/, skills/'
+  Write-Step 'Copying statusbar.py, themes/, skills/, workflows/'
   Copy-Item (Join-Path $repo 'statusbar.py') $claudeDir -Force
   # Themes: settings.json selects custom:clear, which Claude Code reads from ~/.claude/themes/clear.json.
   $themesDir = Join-Path $claudeDir 'themes'
@@ -1496,6 +1543,16 @@ if (-not $Check) {
     $dest = Join-Path $claudeDir "skills\$($skill.Name)"
     New-Item -ItemType Directory -Force $dest | Out-Null
     Copy-Item (Join-Path $skill.FullName '*') $dest -Recurse -Force
+  }
+  # Saved workflows: each workflows/*.js becomes ~/.claude/workflows/<file>; a workflow the user added there stays.
+  try {
+    $workflows = @(Install-Workflows $workflowsSource $workflowsDir)
+    foreach ($w in $workflows) {
+      if ($w.State -eq 'missing') { Write-Host "    wrote ~/.claude/workflows/$($w.Name)" }
+      elseif ($w.State -eq 'differs') { Write-Host "    replaced ~/.claude/workflows/$($w.Name)" }
+    }
+  } catch {
+    $failures += "saved workflows: could not write ${workflowsDir}: $($_.Exception.Message)"
   }
 
   # 2b. The global rules file, on every run and after the clean slate: its step 3 deletes the old ~/.claude/CLAUDE.md
@@ -1887,6 +1944,8 @@ try {
 Add-SameRow 'VS Code terminal' 'set' $vsActual $vsOk $vsStatusKept
 try { $rulesState = Get-GlobalRulesState $rulesSource $rulesPath } catch { $rulesState = "unreadable: $($_.Exception.Message)" }
 Add-SameRow 'Global rules file' 'same as global/CLAUDE.md' $(if ($rulesState -eq 'no source') { "no $rulesSource" } else { $rulesState }) ($rulesState -eq 'same')
+try { $workflowsRow = Get-WorkflowsRow @(Get-WorkflowsState $workflowsSource $workflowsDir) } catch { $workflowsRow = [pscustomobject]@{ Actual = "unreadable: $($_.Exception.Message)"; Ok = $false } }
+Add-SameRow 'Saved workflows' 'each workflows/*.js the same in ~/.claude/workflows' $workflowsRow.Actual $workflowsRow.Ok
 try { $wiki = Get-WikiState $wikiDir $wikiGit } catch { $wiki = [pscustomobject]@{ State = 'error'; Detail = $_.Exception.Message } }
 $wikiRow = Get-WikiRow $wiki $wikiLocalWork ([bool]$Check)
 Add-SameRow 'agent-wiki' "clean clone in $wikiDir" $wikiRow.Actual $wikiRow.Ok $wikiRow.Kept
