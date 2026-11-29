@@ -47,9 +47,12 @@ the machine is fixed by the installer, not by editing the repo.
    or `codex`; `~/.claude/agents` must hold no file; `~/.claude/settings.json` must have no `hooks`, `enabledPlugins` or
    `deniedMcpServers`. A missing key or a leftover means the one-time reset did not finish: repair with step 5 and read
    its `Clean slate` lines. A plugin or agent the user adds on purpose later is theirs; report it, do not remove it.
-8. **Global layer.** The matrix's `Global rules file`, `agent-wiki` and `Pre-merge gate` rows cover it; confirm by hand:
+8. **Global layer.** The matrix's `Global rules file`, `Saved workflows`, `agent-wiki` and `Pre-merge gate` rows cover
+   it; confirm by hand:
    - `~/.claude/CLAUDE.md` exists and is byte for byte `<repo>\global\CLAUDE.md` (the installer writes it every run):
      `(Get-FileHash "$HOME\.claude\CLAUDE.md").Hash -eq (Get-FileHash "<repo>\global\CLAUDE.md").Hash`.
+   - Each `<repo>\workflows\*.js` is byte for byte the same name in `~/.claude/workflows` (written every run; any
+     other file there is the user's own): a missing or different one is a repair with step 5.
    - The wiki clone `<wiki>` is `C:\dev\agent-wiki` on every PC, wherever `<repo>` is: `git -C <wiki> status -sb`
      shows `main...origin/main` with no changes and nothing ahead (behind is fine: the next full install fast-forwards it).
    - `~/.claude/skills/pre-merge-review/gate.py` exists. A project's gate hook ends in `; exit 0`, so without the
