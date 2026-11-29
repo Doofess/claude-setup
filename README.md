@@ -53,7 +53,7 @@ Every run copies `global/CLAUDE.md` to `~/.claude/CLAUDE.md` when it is missing 
 
 ### Settings merge
 
-After the first run the installer merges into each machine's own settings: `env` and `skillOverrides` entry by entry (the repo wins on its own keys, the machine's others stay; `CLAUDE_CODE_PLUGIN_DIRS` unioned), `permissions` arrays unioned, everything else replaced. The helpers are pure functions, tested under PowerShell 5.1 and 7 for identical output. A hand-written JSONC editor changes Windows Terminal's settings without losing the user's comments (9 test fixtures), and a second run leaves the file unchanged.
+After the first run the installer merges into each machine's own settings: `env` and `skillOverrides` entry by entry (the repo wins on its own keys, the machine's others stay; `CLAUDE_CODE_PLUGIN_DIRS` unioned), `permissions` arrays unioned, everything else replaced. The skill overrides it wrote are recorded in `~/.claude/claude-setup-state.json`, so one the template later drops is removed again, unless the user has changed its value. The helpers are pure functions, tested under PowerShell 5.1 and 7 for identical output. A hand-written JSONC editor changes Windows Terminal's settings without losing the user's comments (9 test fixtures), and a second run leaves the file unchanged.
 
 ### Status bar
 

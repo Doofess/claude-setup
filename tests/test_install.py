@@ -161,6 +161,23 @@ class InstallerTest(unittest.TestCase):
         self.assertIn("$gateOk", gate)
         self.assertIn("$gate = Join-Path $claudeDir 'skills\\pre-merge-review\\gate.py'", read("install.ps1"))
 
+    def test_the_settings_merge_takes_back_dropped_skill_overrides_and_records_its_own(self):
+        # The record is read before the merge, the take-back runs after it, and the record is written only once
+        # settings.json is, all in the install block (so -Check never writes either).
+        text = read("install.ps1")
+        block = text[text.index("if (-not $Check) {"):text.index("Write-Step 'Same experience'")]
+        self.assertIn("$stateFile = Join-Path $claudeDir 'claude-setup-state.json'", text)
+        steps = ["$writtenOverrides = Get-StateValue $stateFile 'skillOverrides'",
+                 "$current = Merge-ClaudeSettings $current $template $repo",
+                 "@(Remove-DroppedSkillOverrides $current $template $writtenOverrides)",
+                 "Write-Utf8NoBom $settingsPath (($current | ConvertTo-Json -Depth 20) + \"`n\")",
+                 "Save-SkillOverrides $stateFile $template"]
+        at = [block.index(s) for s in steps]
+        self.assertEqual(at, sorted(at))
+        tail = text[text.index("Write-Step 'Same experience'"):]
+        for fn in ("Remove-DroppedSkillOverrides", "Save-SkillOverrides"):
+            self.assertNotIn(fn, tail)
+
     def test_the_lint_tools_are_installed_once_and_checked_read_only(self):
         text = read("install.ps1")
         for cli in ("$ruffCli = { & ruff @args }", "$wingetCli = { & winget @args }", "$npmCli = { & npm.cmd @args }",
@@ -1031,6 +1048,114 @@ class SkillOverridesMergeBase:
 
 
 per_engine(SkillOverridesMergeBase, globals())
+
+
+RETRACT_DRIVER = """param([string]$SettingsFile, [string]$TemplateFile, [string]$StateFile)
+$ErrorActionPreference = 'Stop'
+{HELPERS}
+# install.ps1's step 3, as far as skillOverrides go: read the record, merge, take back, write, record.
+$writtenOverrides = Get-StateValue $StateFile 'skillOverrides'
+$current = if (Test-Path $SettingsFile) { Read-Utf8 $SettingsFile | ConvertFrom-Json } else { [pscustomobject]@{} }
+$template = Read-Utf8 $TemplateFile | ConvertFrom-Json
+$current = Merge-ClaudeSettings $current $template 'C:\\r'
+$removed = @(Remove-DroppedSkillOverrides $current $template $writtenOverrides)
+Write-Utf8NoBom $SettingsFile (($current | ConvertTo-Json -Depth 20) + "`n")
+Save-SkillOverrides $StateFile $template
+[Console]::Out.Write((ConvertTo-Json -InputObject $removed -Compress))
+"""
+
+
+class SkillOverridesRetractBase:
+    """A skill override the template drops is taken back from the machine, unless the user has changed its value."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.script = os.path.join(cls.tmp, "retract.ps1")
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(RETRACT_DRIVER.replace("{HELPERS}", merge_helpers() + "\n" + ps_functions(
+                "Read-Utf8", "Write-Utf8NoBom", "Get-StateValue", "Set-StateValue", "Remove-DroppedSkillOverrides",
+                "Save-SkillOverrides")))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.settings = os.path.join(self.work, "settings.json")
+        self.state = os.path.join(self.work, "claude-setup-state.json")
+        self.write_state({"repo": "C:\\dev\\claude-setup", "flags": []})   # another key the record must keep
+
+    def write_json(self, path, data):
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+
+    def read_json(self, path):
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+
+    def write_state(self, data):
+        self.write_json(self.state, data)
+
+    def install(self, overrides):
+        """One run of the installer whose template holds these skillOverrides; the overrides it took back."""
+        template = os.path.join(self.work, "template.json")
+        self.write_json(template, {"theme": "dark", "skillOverrides": overrides})
+        r = run_engine(self.engine, self.script, self.settings, template, self.state)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return json.loads(r.stdout)
+
+    def overrides(self):
+        return self.read_json(self.settings)["skillOverrides"]
+
+    def test_a_key_the_template_drops_is_taken_back_and_the_record_follows(self):
+        self.assertEqual(self.install({"docx": "off", "pdf": "off"}), [])
+        self.assertEqual(self.read_json(self.state)["skillOverrides"], {"docx": "off", "pdf": "off"})
+        self.assertEqual(self.install({"docx": "off"}), ["pdf"])
+        self.assertEqual(self.overrides(), {"docx": "off"})
+        state = self.read_json(self.state)
+        self.assertEqual(state["skillOverrides"], {"docx": "off"})
+        self.assertEqual(state["repo"], "C:\\dev\\claude-setup")
+
+    def test_a_value_the_user_changed_stays(self):
+        self.install({"docx": "off", "pdf": "off"})
+        settings = self.read_json(self.settings)
+        settings["skillOverrides"]["pdf"] = "on"
+        self.write_json(self.settings, settings)
+        self.assertEqual(self.install({"docx": "off"}), [])
+        self.assertEqual(self.overrides(), {"docx": "off", "pdf": "on"})
+        self.assertEqual(self.install({"docx": "off"}), [])   # no longer the installer's: never taken back later
+        self.assertEqual(self.overrides()["pdf"], "on")
+
+    def test_the_machines_own_overrides_and_unrecorded_keys_stay(self):
+        # Without a record (an install from before it), nothing tells the installer's keys from the user's.
+        self.write_json(self.settings, {"skillOverrides": {"mine": "off", "pdf": "off"}})
+        self.assertEqual(self.install({"docx": "off"}), [])
+        self.assertEqual(self.overrides(), {"mine": "off", "pdf": "off", "docx": "off"})
+        self.assertEqual(self.install({}), ["docx"])
+        self.assertEqual(self.overrides(), {"mine": "off", "pdf": "off"})
+
+    def test_a_second_run_changes_nothing(self):
+        self.install({"docx": "off", "pdf": "off"})
+        self.install({"docx": "off"})
+        with open(self.settings, "rb") as f:
+            settings = f.read()
+        before = snapshot(self.work)
+        self.assertEqual(self.install({"docx": "off"}), [])
+        with open(self.settings, "rb") as f:
+            self.assertEqual(f.read(), settings)
+        # The state file is not even rewritten (bytes and time); settings.json is rewritten by every run, byte for byte.
+        self.assertEqual(snapshot(self.work)["claude-setup-state.json"], before["claude-setup-state.json"])
+
+    def test_the_repos_template_is_what_gets_recorded(self):
+        template = json.loads(read("settings.json"))
+        r = run_engine(self.engine, self.script, self.settings, os.path.join(ROOT, "settings.json"), self.state)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.read_json(self.state)["skillOverrides"], template["skillOverrides"])
+
+
+per_engine(SkillOverridesRetractBase, globals())
 
 
 def ps_functions(*names):
