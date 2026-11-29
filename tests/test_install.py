@@ -100,11 +100,12 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(len(row), 1)
         self.assertIn("$themeFileOk", row[0])
 
-    def test_installer_copies_no_global_rules_agents_or_presets(self):
+    def test_installer_copies_the_global_rules_file_and_no_agents_or_presets(self):
         text = read("install.ps1")
-        for gone in ("global", "agents", "mcp-presets", "plugins", ".claude-plugin", "mcp_off.py", "chrome_off.py"):
+        for gone in ("agents", "mcp-presets", "plugins", ".claude-plugin", "mcp_off.py", "chrome_off.py"):
             self.assertFalse(os.path.exists(os.path.join(ROOT, gone)), gone)
-        self.assertNotIn("Join-Path $repo 'global", text)
+        # From global/, only the rules file: the rest of the folder (if any) is not the installer's.
+        self.assertEqual(re.findall(r"Join-Path \$repo 'global[^']*'", text), ["Join-Path $repo 'global\\CLAUDE.md'"])
         self.assertNotIn("Join-Path $repo 'agents", text)
         for flag in ("SkipPlugins", "SkipLsp", "SkipKotlinLsp"):
             self.assertNotIn(flag, text)
@@ -132,6 +133,10 @@ class InstallerTest(unittest.TestCase):
             calls = [l for l in tail.splitlines() if re.search(r"(?<![\w-])%s(?![\w-])" % fn, l)]
             for l in calls:
                 self.assertIn("-DryRun", l, l)
+        # The global layer's rows read only: the writers have no dry run, so they never appear after the install block.
+        for fn in ("Install-GlobalRules",):
+            self.assertNotRegex(tail, r"(?<![\w-])%s(?![\w-])" % fn)
+        self.assertIn("Get-GlobalRulesState $rulesSource $rulesPath", tail)
 
 
 FIXTURES = os.path.join(ROOT, "tests", "fixtures", "terminal")
@@ -965,6 +970,119 @@ class SkillOverridesMergeBase:
 
 
 per_engine(SkillOverridesMergeBase, globals())
+
+
+def ps_functions(*names):
+    """The source of each named install.ps1 function (a one-line function, or up to its closing brace at column 0)."""
+    source = read("install.ps1").replace("\r\n", "\n")
+    out = []
+    for name in names:
+        m = re.search(r"^function %s\b.*$" % re.escape(name), source, re.MULTILINE)
+        assert m is not None, name
+        first = m.group(0)
+        if first.count("{") == first.count("}") and first.rstrip().endswith("}"):
+            out.append(first)
+        else:
+            end = re.compile(r"^}", re.MULTILINE).search(source, m.end())
+            out.append(source[m.start():end.end()])
+    return "\n".join(out)
+
+
+def snapshot(root):
+    """Every file and folder under root (root included) with its bytes and mtime: equal snapshots mean nothing was written."""
+    if not os.path.exists(root):
+        return None
+    out = {}
+    for d, dirs, files in os.walk(root):
+        out[os.path.relpath(d, root) + os.sep] = os.stat(d).st_mtime_ns
+        for name in files:
+            p = os.path.join(d, name)
+            with open(p, "rb") as f:
+                out[os.path.relpath(p, root)] = (f.read(), os.stat(p).st_mtime_ns)
+    return out
+
+
+RULES_FIXTURE = os.path.join(ROOT, "tests", "fixtures", "rules", "CLAUDE.md")
+RULES_DRIVER = """param([string]$Mode, [string]$Source, [string]$Dest, [string]$Backup)
+$ErrorActionPreference = 'Stop'
+{HELPERS}
+if ($Mode -eq 'check') { [Console]::Out.Write((Get-GlobalRulesState $Source $Dest)) }
+else { [Console]::Out.Write((Install-GlobalRules $Source $Dest $Backup)) }
+"""
+
+
+class GlobalRulesBase:
+    """~/.claude/CLAUDE.md is the repo's global/CLAUDE.md after every run; the replaced file goes to the run's backup."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.script = os.path.join(cls.tmp, "rules.ps1")
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(RULES_DRIVER.replace("{HELPERS}", ps_functions("Get-GlobalRulesState", "Install-GlobalRules")))
+        with open(RULES_FIXTURE, "rb") as f:
+            cls.rules = f.read()
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.claude = os.path.join(self.work, ".claude")
+        self.dest = os.path.join(self.claude, "CLAUDE.md")
+        self.backup = os.path.join(self.claude, "backups", "claude-setup-1")
+
+    def run_rules(self, mode, source=RULES_FIXTURE):
+        r = run_engine(self.engine, self.script, mode, source, self.dest, self.backup)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r.stdout
+
+    def put(self, path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+
+    def get(self, path):
+        with open(path, "rb") as f:
+            return f.read()
+
+    def test_a_missing_file_is_written_byte_for_byte(self):
+        self.assertEqual(self.run_rules("install"), "missing")
+        self.assertEqual(self.get(self.dest), self.rules)
+        self.assertFalse(os.path.exists(self.backup))   # nothing was replaced
+
+    def test_a_different_file_is_backed_up_then_replaced(self):
+        self.put(self.dest, "old rules ✔\r\n".encode("utf-8"))
+        self.assertEqual(self.run_rules("install"), "differs")
+        self.assertEqual(self.get(self.dest), self.rules)
+        self.assertEqual(self.get(os.path.join(self.backup, "CLAUDE.md")), "old rules ✔\r\n".encode("utf-8"))
+
+    def test_a_second_run_changes_nothing(self):
+        self.run_rules("install")
+        before = snapshot(self.claude)
+        self.assertEqual(self.run_rules("install"), "same")
+        self.assertEqual(snapshot(self.claude), before)
+
+    def test_a_missing_source_writes_nothing_and_says_so(self):
+        self.put(self.dest, b"old")
+        before = snapshot(self.claude)
+        self.assertEqual(self.run_rules("install", os.path.join(self.work, "global", "CLAUDE.md")), "no source")
+        self.assertEqual(snapshot(self.claude), before)
+
+    def test_the_check_reports_and_writes_nothing(self):
+        self.assertEqual(self.run_rules("check"), "missing")
+        self.assertFalse(os.path.exists(self.claude))
+        self.put(self.dest, b"old")
+        before = snapshot(self.claude)
+        self.assertEqual(self.run_rules("check"), "differs")
+        self.assertEqual(snapshot(self.claude), before)
+        self.put(self.dest, self.rules)
+        self.assertEqual(self.run_rules("check"), "same")
+        self.assertEqual(self.run_rules("check", os.path.join(self.work, "nope.md")), "no source")
+
+
+per_engine(GlobalRulesBase, globals())
 
 
 @unittest.skipUnless(PWSH, "pwsh is not on PATH")

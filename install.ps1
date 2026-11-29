@@ -60,6 +60,8 @@ $ErrorActionPreference = 'Stop'
 $repo = $PSScriptRoot
 $claudeDir = Join-Path $HOME '.claude'
 $settingsPath = Join-Path $claudeDir 'settings.json'
+$rulesSource = Join-Path $repo 'global\CLAUDE.md'   # the one user-level rules file
+$rulesPath = Join-Path $claudeDir 'CLAUDE.md'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $backup = Join-Path $claudeDir "backups\claude-setup-$stamp"
 $failures = @()
@@ -1179,6 +1181,40 @@ function Invoke-CleanSlate([string]$id, [string]$claudeDir, [string]$claudeJson,
   return $r
 }
 
+# ---- The global rules file ----
+# The repo's global/CLAUDE.md is the one user-level rules file, written to ~/.claude/CLAUDE.md on every run after the clean
+# slate (whose step 3 deletes the old one, once per PC). The installer copies whatever the source holds.
+
+# $dest (~/.claude/CLAUDE.md) against $source (the repo's global/CLAUDE.md), byte for byte: 'same', 'missing' (no $dest),
+# 'differs', or 'no source' (the clone has no global/CLAUDE.md). Reads only, so -Check uses it.
+function Get-GlobalRulesState([string]$source, [string]$dest) {
+  if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { return 'no source' }
+  if (-not (Test-Path -LiteralPath $dest -PathType Leaf)) { return 'missing' }
+  $want = [Convert]::ToBase64String([IO.File]::ReadAllBytes($source))
+  $have = [Convert]::ToBase64String([IO.File]::ReadAllBytes($dest))
+  if ($want -ceq $have) { return 'same' }
+  return 'differs'
+}
+
+# Copies $source over $dest when $dest is missing or differs. The file it replaces goes to $backupDir\CLAUDE.md first (the
+# run's backup folder; step 1's copy, when there is one, is the same file and is kept). Returns the state it found (see
+# Get-GlobalRulesState): 'same' and 'no source' write nothing.
+function Install-GlobalRules([string]$source, [string]$dest, [string]$backupDir) {
+  $state = Get-GlobalRulesState $source $dest
+  if ($state -eq 'differs') {
+    $copy = Join-Path $backupDir 'CLAUDE.md'
+    if (-not (Test-Path -LiteralPath $copy)) {
+      New-Item -ItemType Directory -Force $backupDir | Out-Null
+      Copy-Item -LiteralPath $dest -Destination $copy
+    }
+  }
+  if ($state -eq 'missing' -or $state -eq 'differs') {
+    New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+    Copy-Item -LiteralPath $source -Destination $dest -Force
+  }
+  return $state
+}
+
 foreach ($tool in 'claude', 'git', 'python') {
   if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
     throw "'$tool' not found on PATH. See docs/manual.md, 'Set up a new machine', for the desktop bootstrap list."
@@ -1227,6 +1263,23 @@ if (-not $Check) {
     New-Item -ItemType Directory -Force $dest | Out-Null
     Copy-Item (Join-Path $skill.FullName '*') $dest -Recurse -Force
   }
+
+  # 2b. The global rules file, on every run and after the clean slate: its step 3 deletes the old ~/.claude/CLAUDE.md
+  # once per PC, so a PC's first run deletes the old file and writes the repo's. A missing source fails the
+  # `Global rules file` row below.
+  Write-Step 'Global rules file'
+  try {
+    $rules = Install-GlobalRules $rulesSource $rulesPath $backup
+    switch ($rules) {
+      'missing' { Write-Host '    wrote ~/.claude/CLAUDE.md from global/CLAUDE.md' }
+      'differs' { Write-Host "    replaced ~/.claude/CLAUDE.md with global/CLAUDE.md (the old one is in $backup)" }
+      'same' { Write-Color '    ~/.claude/CLAUDE.md already matches global/CLAUDE.md' 244 }
+      default { Write-Color "    $rulesSource is missing, so ~/.claude/CLAUDE.md was left as it is" 203 }
+    }
+  } catch {
+    $failures += "global rules: could not write ${rulesPath}: $($_.Exception.Message)"
+  }
+
   # 3. Merge settings.json
   Write-Step 'Merging settings.json'
   $current = if (Test-Path $settingsPath) { Read-Utf8 $settingsPath | ConvertFrom-Json } else { [pscustomobject]@{} }
@@ -1553,6 +1606,8 @@ try {
   else { $vsActual = @($vsRow.Changed) -join '; ' }
 } catch { $vsActual = $_.Exception.Message }
 Add-SameRow 'VS Code terminal' 'set' $vsActual $vsOk $vsStatusKept
+$rulesState = Get-GlobalRulesState $rulesSource $rulesPath
+Add-SameRow 'Global rules file' 'same as global/CLAUDE.md' $(if ($rulesState -eq 'no source') { "no $rulesSource" } else { $rulesState }) ($rulesState -eq 'same')
 $wName = ($sameRows | ForEach-Object { $_.Name.Length } | Measure-Object -Maximum).Maximum
 $wExp = ($sameRows | ForEach-Object { $_.Expected.Length } | Measure-Object -Maximum).Maximum
 $wAct = ($sameRows | ForEach-Object { $_.Actual.Length } | Measure-Object -Maximum).Maximum
