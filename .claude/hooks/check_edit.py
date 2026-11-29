@@ -129,7 +129,8 @@ def check(path, root):
 
 def main():
     try:
-        data = json.load(sys.stdin)
+        # Why bytes: python -I -S ignores PYTHONUTF8, so sys.stdin would decode Claude Code's UTF-8 with the code page.
+        data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
         path = (data.get("tool_input") or {}).get("file_path") or ""
     except (ValueError, AttributeError):
         return 0
