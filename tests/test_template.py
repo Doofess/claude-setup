@@ -1,5 +1,5 @@
 """The settings.json template is a clean slate: no plugin, marketplace, hook, MCP rule or skill override (Claude Code's defaults).
-This repo's own project config (.claude/settings.json, .mcp.json) holds the tools it uses itself."""
+This repo's own project config (.claude/settings.json) holds the tools it uses itself."""
 import json
 import os
 import unittest
@@ -54,11 +54,11 @@ GATE = "python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit 0"
 
 
 class ProjectConfigTest(unittest.TestCase):
-    """This repo's own .claude/settings.json and .mcp.json, which install.ps1 never copies anywhere."""
+    """This repo's own .claude/settings.json, which install.ps1 never copies anywhere."""
 
     def test_the_project_settings_keys_are_exactly_these(self):
         s = load(".claude", "settings.json")
-        self.assertEqual(sorted(s), sorted(["$schema", "disableClaudeAiConnectors", "enabledMcpjsonServers", "skillOverrides", "hooks", "enabledPlugins"]))
+        self.assertEqual(sorted(s), sorted(["$schema", "disableClaudeAiConnectors", "worktree", "skillOverrides", "hooks", "enabledPlugins"]))
         self.assertIs(s["disableClaudeAiConnectors"], True)
         # Matt Pocock's skills, at project scope: `claude plugin install ... --scope project` writes this.
         self.assertEqual(s["enabledPlugins"], {"mattpocock-skills@claude-plugins-official": True})
@@ -107,30 +107,21 @@ class ProjectConfigTest(unittest.TestCase):
                         with open(os.path.join(dirpath, name), encoding="utf-8") as f:
                             self.assertNotIn("superpowers:", f.read(), os.path.join(dirpath, name))
 
-    def test_the_gate_is_the_one_hook(self):
+    def test_the_gate_is_the_one_session_hook(self):
         hooks = load(".claude", "settings.json")["hooks"]
         self.assertEqual(hooks, {"PreToolUse": [{"matcher": "Bash|PowerShell", "hooks": [
             {"type": "command", "command": GATE, "timeout": 30}]}]})
         self.assertTrue(os.path.isfile(os.path.join(ROOT, "skills", "pre-merge-review", "gate.py")))
-        self.assertFalse(os.path.exists(os.path.join(ROOT, ".claude", "hooks")))
+        # .claude/hooks holds the roster's scripts, wired in each agent's own file and never here (tests/test_roster.py).
 
-    def test_every_mcp_server_is_approved_by_its_exact_name(self):
-        servers = load(".mcp.json")["mcpServers"]
-        self.assertEqual(sorted(servers), ["playwright"])
-        self.assertEqual(load(".claude", "settings.json")["enabledMcpjsonServers"], sorted(servers))
+    def test_no_mcp_server_starts_with_a_session(self):
+        # The browser is the live checker's own server and the docs server the platform scout's (tests/test_roster.py).
+        self.assertFalse(os.path.exists(os.path.join(ROOT, ".mcp.json")))
+        self.assertNotIn("enabledMcpjsonServers", load(".claude", "settings.json"))
 
-    def test_playwright_is_pinned_headless_and_isolated(self):
-        p = load(".mcp.json")["mcpServers"]["playwright"]
-        self.assertEqual(p["command"], "cmd")  # npx needs the cmd /c wrapper on native Windows
-        self.assertEqual(p["args"][:3], ["/c", "npx", "-y"])
-        self.assertRegex(p["args"][3], r"^@playwright/mcp@\d+\.\d+\.\d+$")
-        for flag in ("--headless", "--isolated"):
-            self.assertIn(flag, p["args"])
-        self.assertEqual(p["args"][p["args"].index("--browser") + 1], "msedge")  # on every Windows PC, unlike Chrome
-
-    def test_playwright_output_is_ignored(self):
-        with open(os.path.join(ROOT, ".gitignore"), encoding="utf-8") as f:
-            self.assertIn(".playwright-mcp/", f.read().splitlines())
+    def test_an_agents_worktree_starts_at_the_leads_head(self):
+        # Without it an isolated agent's worktree starts at the default branch, not the integration tip (2.1.332).
+        self.assertEqual(load(".claude", "settings.json")["worktree"], {"baseRef": "head"})
 
 
 if __name__ == "__main__":

@@ -168,7 +168,15 @@ This repo is a project like any other, with a toolset of its own that is install
 - **Project trims.** On top of the 11 skills the template turns off everywhere, this repo turns off
   `built-in-browser` and `chrome-browser` (its browser is Playwright) and `claude-api` (nothing here calls the Claude
   API).
-- **A browser**: the Playwright MCP server (headless Edge), in `.mcp.json`.
+- **A browser, for one agent**: the Playwright MCP server (headless Edge) is written into the live checker's own file,
+  so it starts only while that agent runs. The platform scout has Microsoft Learn's docs server the same way. No
+  `.mcp.json`: no MCP server starts with a session.
+- **Guards on the agents**: small hook scripts in `.claude/hooks/`, each wired in the agent's own file with its reason
+  beside it. Code builders get their edits checked (the 5.1 parse, ruff, Biome); builders cannot push; the merger
+  cannot force-push or touch main; the live checker can stop only its own demo window; a scout can write only its
+  notes, in the wiki clone.
+- **Agent worktrees start at the lead's HEAD** (`worktree.baseRef` in `.claude/settings.json`), so a builder begins on
+  the integration branch.
 - **The gate**: the pre-merge gate hook, wired in `.claude/settings.json`.
 - **No claude.ai connectors** in this repo's sessions.
 
@@ -362,7 +370,7 @@ Entries are compared ignoring slash style, trailing slash and case.
 - To get a built-in tool back that Claude Code ships on, or to turn one off, use that project's `.claude/settings.json`
   or `/config`.
 - claude-setup itself is such a project: see [In claude-setup itself](#in-claude-setup-itself). Nothing in its
-  `.claude/` or `.mcp.json` is installed anywhere else.
+  `.claude/` is installed anywhere else.
 - Changing a machine back to a fuller setup is a change to the template and `install.ps1`, not a leftover on the PC:
   the merge keeps machine keys the template does not name.
 

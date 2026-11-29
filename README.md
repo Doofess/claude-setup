@@ -13,7 +13,7 @@ A coding-agent setup kept as code: one installer makes every Windows PC look and
 - `themes/clear.json`: the Claude Code theme.
 - `skills/`: `pre-merge-review` (a pull request review procedure and `gate.py`), `chief-of-staff` (the team lead's procedures and the wiki's conventions), `advisor-switch` and `setup-check`.
 - `shell_matrix.py`: checks that four Windows shells end up the same.
-- `.claude/`, `.mcp.json`, `docs/agents/` and `GLOSSARY.md`: claude-setup's own toolset, used in this repo only.
+- `.claude/`, `docs/agents/` and `GLOSSARY.md`: claude-setup's own toolset, used in this repo only.
 
 Setting up a new PC in full and daily use: [docs/manual.md](docs/manual.md).
 
@@ -30,8 +30,8 @@ Setting up a new PC in full and daily use: [docs/manual.md](docs/manual.md).
 **claude-setup's own toolset**, installed nowhere else:
 
 - Matt Pocock's skills plugin at project scope, with his per-repo setup: GitHub Issues as the tracker, the five default triage labels, and single-context domain docs (`docs/agents/`, `GLOSSARY.md`).
-- An 11-agent roster in `.claude/agents/`: five builders, two scouts, three verifiers and a merger. CLAUDE.md says when the lead uses each.
-- Three project trims (`built-in-browser`, `chrome-browser`, `claude-api`), claude.ai connectors off, the Playwright browser and the pre-merge gate.
+- An 11-agent roster in `.claude/agents/`: five builders, two scouts, three verifiers and a merger. CLAUDE.md says when the lead uses each. Each has only the tools its job needs, and guards with their reasons: builders cannot push, the merger cannot touch main, the live checker can stop only its own demo window, a scout writes only its notes.
+- Three project trims (`built-in-browser`, `chrome-browser`, `claude-api`), claude.ai connectors off, the pre-merge gate, and a Playwright browser that only the live checker starts.
 
 ## The engineered parts
 

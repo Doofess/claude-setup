@@ -199,7 +199,7 @@ _Avoid_: wiki (project history goes there)
 ### The project toolset
 
 **Project toolset**:
-Everything claude-setup turns on or off for its own sessions only: Matt's plugin, the project trims, the browser, the gate and the roster.
+Everything claude-setup turns on or off for its own sessions only: Matt's plugin, the project trims, the gate and the roster.
 
 **Matt's plugin**:
 Matt Pocock's skills, enabled per project for the projects that follow his workflow.

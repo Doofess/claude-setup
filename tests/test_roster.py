@@ -1,0 +1,261 @@
+"""The roster contract: the 11 agent files in .claude/agents, as the user approved them on 2026-11-29 (ticket #78).
+
+It pins promises, not wording: a name, a model, an allowlist, a preloaded skill that resolves, a guard that is wired
+and carries its reason. What each lever does on the engine was proven by live probes; this test keeps the files from
+drifting away from what was proven."""
+import json
+import os
+import re
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+AGENTS = os.path.join(ROOT, ".claude", "agents")
+HOOKS = os.path.join(ROOT, ".claude", "hooks")
+
+BUILDER_TOOLS = "Read, Edit, Write, Grep, Glob, Bash, Skill"
+SCOUT_TOOLS = "Read, Grep, Glob, Bash, PowerShell, WebFetch, WebSearch, Write"
+CHECK_EDIT = ("PostToolUse", "Edit|Write", "check_edit.py")
+BUILDER_GUARD = ("PreToolUse", "Bash|PowerShell", "git_guard.py builder")
+TDD = "mattpocock-skills:tdd"
+
+# name: (model, effort, tools, preloaded skills, hooks as (event, matcher, script and arguments))
+ROSTER = {
+    "statusbar-dev": ("sonnet", "high", BUILDER_TOOLS, [TDD], [CHECK_EDIT, BUILDER_GUARD]),
+    "mod-dev": ("opus", "high", BUILDER_TOOLS, [TDD, "plugin-authoring", "live-check"], [CHECK_EDIT, BUILDER_GUARD]),
+    "installer-dev": ("opus", "high", "Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill", [TDD], [CHECK_EDIT, BUILDER_GUARD]),
+    "skill-writer": ("opus", "high", "Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill",
+                     [TDD, "mattpocock-skills:writing-for-agents"], [CHECK_EDIT, BUILDER_GUARD]),
+    "docs-writer": ("sonnet", "medium", "Read, Edit, Write, Grep, Glob, Bash", [], [BUILDER_GUARD]),
+    "engine-scout": ("sonnet", "medium", SCOUT_TOOLS, ["live-check"],
+                     [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/claude-code"')]),
+    "platform-scout": ("sonnet", "medium", SCOUT_TOOLS, [],
+                       [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/windows"')]),
+    "live-checker": ("sonnet", "medium", "Read, Write, Grep, Glob, Bash, PowerShell", ["live-check"],
+                     [("PreToolUse", "Bash|PowerShell", "demo_guard.py")]),
+    "machine-checker": ("sonnet", "medium", "Read, Grep, Glob, Bash, PowerShell", ["setup-check"], []),
+    "test-runner": ("haiku", "low", "Bash, Read", [], []),
+    "merger": ("sonnet", "medium", "Read, Edit, Grep, Glob, Bash", [], [("PreToolUse", "Bash|PowerShell", "git_guard.py merger")]),
+}
+BUILDERS = ("statusbar-dev", "mod-dev", "installer-dev", "skill-writer", "docs-writer")
+CODE_BUILDERS = BUILDERS[:4]
+SCOUTS = ("engine-scout", "platform-scout")
+MAX_TURNS = {"live-checker": "60", "machine-checker": "40", "test-runner": "15", "merger": "40"}
+# Skills that live outside this repo: Claude Code's built-in one, and Matt Pocock's plugin under its qualified names.
+OUTSIDE_SKILLS = {"plugin-authoring", TDD, "mattpocock-skills:writing-for-agents"}
+# Every key a roster file may use. permissionMode, background and initialPrompt do nothing for a subagent here
+# (2.1.332); memory would hand a scout Write and Edit and keep a second memory beside the wiki.
+KEYS = {"name", "description", "model", "effort", "tools", "disallowedTools", "skills", "mcpServers", "hooks",
+        "isolation", "maxTurns", "omitClaudeMd"}
+HOOK_COMMAND = 'python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/'
+
+
+def read(name):
+    with open(os.path.join(AGENTS, name + ".md"), encoding="utf-8") as f:
+        text = f.read()
+    assert text.startswith("---\n"), name
+    front, body = text[4:].split("\n---\n", 1)
+    return front, body
+
+
+def top(front):
+    """The frontmatter's top-level keys. A scalar keeps its text; a block (list or map) keeps its lines."""
+    keys, current = {}, None
+    for line in front.splitlines():
+        m = re.match(r"^([A-Za-z]\w*):(?: (.*))?$", line)
+        if m:
+            current = m.group(1)
+            keys[current] = m.group(2) if m.group(2) is not None else []
+        elif line.strip() and not line.lstrip().startswith("#"):
+            keys[current].append(line)
+    return keys
+
+
+def items(block):
+    return [line.strip()[2:] for line in block] if isinstance(block, list) else []
+
+
+def hooks_of(front):
+    """Each hook as (event, matcher, script and arguments, the comment right above its matcher)."""
+    found, event, matcher, why = [], None, None, None
+    lines = front.splitlines()
+    for i, line in enumerate(lines):
+        m = re.match(r"^  (\w+):$", line)
+        if m:
+            event = m.group(1)
+        m = re.match(r"^    - matcher: (.+)$", line)
+        if m:
+            matcher, why = m.group(1), lines[i - 1].strip()
+        m = re.match(r"^          command: (.+)$", line)
+        if m:
+            found.append((event, matcher, m.group(1), why))
+    return found
+
+
+class RosterTest(unittest.TestCase):
+    def setUp(self):
+        self.agents = {name: (top(read(name)[0]), read(name)[1], read(name)[0]) for name in ROSTER}
+
+    def test_the_roster_is_exactly_these_11_files(self):
+        self.assertEqual(len(ROSTER), 11)
+        self.assertEqual(sorted(os.listdir(AGENTS)), sorted(name + ".md" for name in ROSTER))
+
+    def test_each_agent_has_its_name_description_model_effort_and_allowlist(self):
+        for name, (model, effort, tools, _, _) in ROSTER.items():
+            keys = self.agents[name][0]
+            self.assertEqual(keys["name"], name)
+            self.assertEqual((keys["model"], keys["effort"]), (model, effort), name)
+            self.assertEqual(keys["tools"], tools, name)
+            self.assertGreater(len(keys["description"]), 60, name)
+            self.assertNotIn(": ", keys["description"], name)  # an unquoted `: ` would break the YAML
+
+    def test_no_agent_can_spawn_agents_or_uses_an_unproven_key(self):
+        for name in ROSTER:
+            keys = self.agents[name][0]
+            self.assertEqual(set(keys) - KEYS, set(), name)
+            self.assertNotIn("Agent", keys["tools"].split(", "), name)
+
+    def test_builders_are_isolated_and_nobody_else_is(self):
+        for name in ROSTER:
+            self.assertEqual(self.agents[name][0].get("isolation"), "worktree" if name in BUILDERS else None, name)
+
+    def test_the_project_bases_a_worktree_on_the_leads_head(self):
+        # Without it an isolated agent starts at the default branch, not at the integration tip (2.1.332).
+        with open(os.path.join(ROOT, ".claude", "settings.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["worktree"], {"baseRef": "head"})
+
+    def test_preloaded_skills_are_as_approved_and_every_one_resolves(self):
+        for name, (_, _, _, skills, _) in ROSTER.items():
+            self.assertEqual(items(self.agents[name][0].get("skills")), skills, name)
+            for skill in skills:
+                in_repo = any(os.path.isfile(os.path.join(ROOT, folder, skill, "SKILL.md")) for folder in ("skills", os.path.join(".claude", "skills")))
+                self.assertTrue(in_repo or skill in OUTSIDE_SKILLS, skill)
+
+    def test_every_code_builder_preloads_tdd_and_can_follow_its_pointers(self):
+        for name in CODE_BUILDERS:
+            keys = self.agents[name][0]
+            self.assertIn(TDD, items(keys["skills"]), name)
+            self.assertIn("Skill", keys["tools"].split(", "), name)  # tdd points at other skills by name
+        self.assertNotIn("skills", self.agents["docs-writer"][0])  # prose has no red-green loop
+
+    def test_matts_plugin_is_enabled_for_the_skills_that_come_from_it(self):
+        with open(os.path.join(ROOT, ".claude", "settings.json"), encoding="utf-8") as f:
+            self.assertIs(json.load(f)["enabledPlugins"]["mattpocock-skills@claude-plugins-official"], True)
+
+    def test_scouts_cannot_edit_and_write_only_behind_the_notes_guard(self):
+        for name in SCOUTS:
+            keys, _, front = self.agents[name]
+            tools = keys["tools"].split(", ")
+            self.assertNotIn("Edit", tools)
+            self.assertNotIn("NotebookEdit", tools)
+            self.assertNotIn("memory", keys)  # memory would add Read, Write and Edit on its own folder
+            self.assertEqual([h[:2] for h in hooks_of(front)], [("PreToolUse", "Write")])
+
+    def test_scout_notes_go_to_the_wiki_clone_outside_the_repo(self):
+        for name, folder in (("engine-scout", "claude-code"), ("platform-scout", "windows")):
+            _, body, front = self.agents[name]
+            self.assertIn('notes_guard.py" "C:/dev/agent-wiki/shared/notes/%s"' % folder, front)
+            self.assertIn("C:\\dev\\agent-wiki\\shared\\notes\\%s\\" % folder, body)
+
+    def test_hooks_are_as_approved_and_their_scripts_exist(self):
+        for name, (_, _, _, _, hooks) in ROSTER.items():
+            found = hooks_of(self.agents[name][2])
+            self.assertEqual("hooks" in self.agents[name][0], bool(hooks), name)
+            self.assertEqual(len(found), len(hooks), name)
+            for (event, matcher, command, _), (want_event, want_matcher, want_script) in zip(found, hooks):
+                self.assertEqual((event, matcher), (want_event, want_matcher), name)
+                # The lead's copy of the script, by its full path: a hook's cwd is the agent's own worktree.
+                self.assertEqual(command, HOOK_COMMAND + want_script.replace(".py", '.py"', 1), name)
+                self.assertTrue(os.path.isfile(os.path.join(HOOKS, want_script.split()[0])), want_script)
+
+    def test_every_hook_carries_its_reason_beside_it_and_in_the_body(self):
+        for name in ROSTER:
+            _, body, front = self.agents[name]
+            hooks = hooks_of(front)
+            for _, _, command, why in hooks:
+                self.assertRegex(why, r"^# Why: .{30,}", name + ": " + command)
+            self.assertEqual("\n## Guards\n" in body, bool(hooks), name)
+
+    def test_only_the_live_checker_has_the_browser_and_only_the_platform_scout_has_the_docs(self):
+        for name in ROSTER:
+            keys = self.agents[name][0]
+            servers = [line.strip()[2:].rstrip(":") for line in keys.get("mcpServers", []) if line.startswith("  - ")]
+            self.assertEqual(servers, {"live-checker": ["browser"], "platform-scout": ["microsoft-learn"]}.get(name, []), name)
+            self.assertNotIn("mcp__", keys["tools"], name)  # an agent's own server brings its tools with it
+        self.assertFalse(os.path.exists(os.path.join(ROOT, ".mcp.json")))  # no server starts with every session
+
+    def test_the_browser_is_pinned_headless_and_isolated(self):
+        keys = self.agents["live-checker"][0]
+        block = "\n".join(keys["mcpServers"])
+        self.assertIn("command: cmd", block)  # npx needs the cmd /c wrapper on native Windows
+        args = json.loads(re.search(r"args: (\[.*\])", block).group(1))
+        self.assertEqual(args[:3], ["/c", "npx", "-y"])
+        self.assertRegex(args[3], r"^@playwright/mcp@\d+\.\d+\.\d+$")
+        for flag in ("--headless", "--isolated"):
+            self.assertIn(flag, args)
+        self.assertEqual(args[args.index("--browser") + 1], "msedge")  # on every Windows PC, unlike Chrome
+        # Arbitrary code in the browser process is not needed for a screenshot.
+        self.assertEqual(keys["disallowedTools"], "mcp__browser__browser_run_code_unsafe")
+
+    def test_the_docs_server_is_microsoft_learn_over_http(self):
+        block = "\n".join(self.agents["platform-scout"][0]["mcpServers"])
+        self.assertIn("type: http", block)
+        self.assertIn("url: https://learn.microsoft.com/api/mcp", block)
+
+    def test_the_browsers_output_is_ignored(self):
+        with open(os.path.join(ROOT, ".gitignore"), encoding="utf-8") as f:
+            self.assertIn(".playwright-mcp/", f.read().splitlines())
+
+    def test_turn_limits_are_only_on_the_bounded_jobs(self):
+        # A turn limit ends an agent without a report, so a builder's or a scout's open-ended loop has none.
+        for name in ROSTER:
+            self.assertEqual(self.agents[name][0].get("maxTurns"), MAX_TURNS.get(name), name)
+
+    def test_only_the_test_runner_skips_the_rules_files(self):
+        for name in ROSTER:
+            self.assertEqual(self.agents[name][0].get("omitClaudeMd"), "true" if name == "test-runner" else None, name)
+
+    def test_the_code_builders_share_one_ticket_loop(self):
+        loops = {name: self.agents[name][1].split("\n## Ticket loop\n", 1)[1] for name in CODE_BUILDERS}
+        for name in CODE_BUILDERS:
+            self.assertEqual(loops[name], loops["statusbar-dev"], name)
+
+    def test_every_builders_loop_checks_its_base_and_merges_the_integration_tip(self):
+        for name in BUILDERS:
+            loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
+            self.assertIn("git merge-base --is-ancestor <integration branch> HEAD", loop, name)
+            self.assertIn("git reset --hard <integration branch>", loop, name)
+            self.assertIn("git merge <integration branch>", loop, name)
+            self.assertLess(loop.index("**Commit**"), loop.index("git merge <integration branch>"), name)
+            self.assertLess(loop.index("git merge <integration branch>"), loop.index("**Report**"), name)
+
+    def test_each_area_names_its_commands(self):
+        suite = "python -m unittest discover -s tests -q"
+        mod = "claude plugin test mods/session-cards"
+        for name, commands in {
+            "statusbar-dev": [suite, "python -m unittest tests.test_statusbar -q"],
+            "mod-dev": [suite, mod, "claude plugin validate mods/session-cards"],
+            "installer-dev": [suite, "tests.test_install.ParseTest_powershell", "install.ps1 -Check"],
+            "skill-writer": [suite],
+            "docs-writer": [suite],
+            "test-runner": [suite, mod, "claude plugin validate mods/session-cards"],
+            "merger": [suite, mod],
+            "live-checker": [".claude/skills/live-check/capture.ps1"],
+            "engine-scout": [".claude/skills/live-check/engine.ps1"],
+            "machine-checker": ["install.ps1 -Check -Json"],
+        }.items():
+            for command in commands:
+                self.assertIn(command, self.agents[name][1], name)
+
+    def test_claude_md_lists_every_agent_and_every_guard(self):
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            section = f.read().split("\n## Agents\n", 1)[1]
+        self.assertNotIn("\n## ", section)  # the last section of the file
+        for name in ROSTER:
+            self.assertIn("`%s`" % name, section)
+        for script in sorted(os.listdir(HOOKS)):
+            if script.endswith(".py"):
+                self.assertIn("`" + script, section)
+
+
+if __name__ == "__main__":
+    unittest.main()
