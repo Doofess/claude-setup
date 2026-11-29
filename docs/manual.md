@@ -100,7 +100,6 @@ Nothing to look at here, but it shapes every session:
 - **`setup-check`**: `/setup-check` proves every shell shows the same setup and repairs drift (see
   [Check a machine](#check-a-machine)).
 - **`chief-of-staff`**: the team lead's procedures and the wiki's conventions (see [The team lead](#the-team-lead)).
-  The lead loads it itself when it needs them.
 
 ## The team lead
 
@@ -115,7 +114,7 @@ lead, an always-on adaptation of Matt Pocock's `chief-of-staff` skill:
 - **It briefs with pointers.** A brief gives the goal, what is ruled out and the scope, and points at files, issues,
   commits and wiki pages instead of retyping them. A result comes back to you outcome first, with anything you must
   decide.
-- **It grills through the dialog.** Wherever grilling runs (`grill-me`, `grill-with-docs`, and the grilling inside
+- **It grills through the dialog.** Wherever grilling runs (`grilling`, `grill-me`, `grill-with-docs`, and inside
   `triage`, `wayfinder` and `improve-codebase-architecture`), the questions come through Claude Code's question dialog:
   the whole frontier each round, in back-to-back dialogs of up to four, none dropped, merged or shortened to fit. Each
   question stands on its own with the recommended answer first, and open questions keep "Other". Facts are looked up by
@@ -125,10 +124,17 @@ lead, an always-on adaptation of Matt Pocock's `chief-of-staff` skill:
 - **Two reviews.** Inside Matt's skills, `code-review` means his `/mattpocock-skills:code-review` (the spec and the
   standards); the pre-merge review keeps Claude Code's `/code-review high` (correctness).
 - **It improves the setup with you.** After friction it offers an environment fix, and it never changes its own setup
-  without offering first. About one subagent session in five gets a retro, worst problems first.
+  without offering first. When a task recurs it offers a recurring job (`/loop` or `/schedule`). About one subagent
+  session in five gets a retro, worst problems first.
+- **Guards say why.** Every hook, gate or refusal it writes carries a one-line reason, so a later agent doesn't "fix" a
+  guard it thinks is broken.
 
-The `chief-of-staff` skill (`skills/chief-of-staff/`, adapted from Matt's, with the source commit recorded in it) holds
-the procedures the lead runs and the wiki's conventions.
+Only the main session is the lead. A subagent reads the same file, but it does its brief itself: it doesn't delegate
+again, write the wiki or run a retro unless the brief says so.
+
+The `chief-of-staff` skill (`skills/chief-of-staff/`, adapted from Matt's, with the source commit and his licence in its
+folder) holds the procedures the lead runs and the wiki's conventions. The lead loads it before a session's first brief
+or wiki read.
 
 ### The wiki
 
@@ -137,8 +143,9 @@ fast-forwards when it is clean; it never discards local changes or unpushed comm
 project, named after its repo, and `shared/` holds what holds across projects (Claude Code engine facts, say). The lead
 writes dated decisions, findings and lessons there, citing commits, and commits and pushes them itself: notes have no
 pull request. A session started after `/clear`, or on the other PC, reads it to pick up the thread. It records history,
-not how things are now, so it never quietly goes stale. Claude Code's auto-memory keeps only who you are and how you
-want the agent to work.
+not how things are now, so it never quietly goes stale. Lessons about the setup itself are SIM records: one page per
+root-cause problem, holding every attempt at it with its prediction (written before the change) and what was observed
+at the next retro. Claude Code's auto-memory keeps only who you are and how you want the agent to work.
 
 ### In claude-setup itself
 
