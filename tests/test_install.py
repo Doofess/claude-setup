@@ -72,10 +72,10 @@ class InstallerTest(unittest.TestCase):
         text = read("install.ps1")
         self.assertNotRegex(text, r"claude plugin (enable|disable|update)\b")
         lines = text.splitlines()
-        # Every plugin command runs through a $claude scriptblock, but validate, which changes nothing.
-        self.assertEqual(re.findall(r"& claude plugin (\w+)", text), ["validate"])
+        # Every plugin command runs through a $claude scriptblock.
+        self.assertEqual(re.findall(r"& claude plugin (\w+)", text), [])
         self.assertEqual(sorted(set(re.findall(r"& \$claude plugin ((?:marketplace )?\w+)", text))),
-                         ["install", "list", "marketplace add", "marketplace list", "marketplace remove", "uninstall"])
+                         ["install", "list", "marketplace add", "marketplace list", "marketplace remove", "uninstall", "validate"])
         uninstalls = [l for l in lines if re.search(r"\$claude plugin uninstall ", l)]
         self.assertEqual(len(uninstalls), 1)
         self.assertIn("--scope user", uninstalls[0])
@@ -129,7 +129,7 @@ class InstallerTest(unittest.TestCase):
 
     def test_the_mod_is_validated_strictly(self):
         # Since #107 the mod passes `claude plugin validate --strict`, which also fails on warnings.
-        self.assertIn("& claude plugin validate --strict $modDir 2>&1", read("install.ps1"))
+        self.assertIn("& $claude plugin validate --strict $r.Validated 2>&1", ps_functions("Test-SessionCardsMod"))
 
     def test_json_files_are_read_as_utf8(self):
         # Windows PowerShell 5.1's Get-Content reads a BOM-less file in the ANSI code page, so on a PC whose code
@@ -2127,9 +2127,10 @@ $fakeClaude = {
     }
     Write-Output (ConvertTo-Json -InputObject $list -Compress)
   } elseif ($cmd -eq 'plugin marketplace list --json') {
-    Write-Output (ConvertTo-Json -InputObject @($known | ForEach-Object { [pscustomobject]@{ name = $_ } }) -Compress)
+    # [string]: 5.1's ConvertTo-Json writes Get-Content's note properties (PSPath and the rest) into a line it is given.
+    Write-Output (ConvertTo-Json -InputObject @($known | ForEach-Object { [pscustomobject]@{ name = [string]$_ } }) -Compress)
   } elseif ($args.Count -eq 6 -and $cmd -like 'plugin marketplace add * --scope user' -and $args[3]) {
-    Add-Content -LiteralPath $markets -Value ($args[3] -split '/')[-1]
+    Add-Content -LiteralPath $markets -Value ((($args[3] -split '#')[0] -split '/')[-1] -replace '\.git$', '')
   } elseif ($args.Count -eq 5 -and $cmd -like 'plugin install * --scope project') {
     $id = $args[2]
     $m = ($id -split '@')[-1]
@@ -2267,6 +2268,57 @@ class ProjectSwitchBase:
         [hand] = [t for t in texts if "by hand" in t]
         self.assertNotIn("marketplace add", hand)
         self.assertIn("claude plugin install %s --scope project" % BETA, hand)
+
+    def forget(self):
+        """A fresh config again: no marketplace known, nothing installed, no calls logged."""
+        for name in ("marketplaces", "installs"):
+            if os.path.exists(os.path.join(self.state, name)):
+                os.remove(os.path.join(self.state, name))
+        open(self.log, "w").close()
+
+    def team_tools(self, source):
+        self.write_settings(json.dumps({"enabledPlugins": {BETA: True},
+                                        "extraKnownMarketplaces": {"team-tools": {"source": source}}}).encode("utf-8"))
+        out = self.run_project("install")
+        return out, [c for c, _ in self.calls() if "marketplace add" in c]
+
+    def test_a_pinned_ref_goes_to_the_add_after_a_hash(self):
+        # PR #108 review round 2: the add took the default branch. 2.1.332's add reads owner/repo#ref and <git url>#ref.
+        for source, add in (({"source": "github", "repo": "someone/team-tools", "ref": "v2"}, "someone/team-tools#v2"),
+                            ({"source": "git", "url": "https://example.com/team-tools.git", "ref": "stable"},
+                             "https://example.com/team-tools.git#stable"),
+                            ({"source": "git", "url": "git@example.com:someone/team-tools.git", "ref": "stable"},
+                             "git@example.com:someone/team-tools.git#stable")):
+            with self.subTest(source=source):
+                self.forget()
+                out, adds = self.team_tools(source)
+                self.assertEqual(adds, ["claude plugin marketplace add %s --scope user" % add])
+                self.assertEqual(self.rows(out), {BETA: ("ok", "installed")}, out)
+
+    def test_a_pin_the_add_cannot_take_is_added_without_it_and_the_row_says_so(self):
+        # The add has no form for a sub-path (path, the marketplace.json in the repo), nor for a ref after a URL the CLI
+        # does not read as git (2.1.332), so the row fails and names what was dropped rather than reading ok.
+        for source, add, dropped in (
+                ({"source": "github", "repo": "someone/team-tools", "path": "alt/marketplace.json"}, "someone/team-tools",
+                 "path alt/marketplace.json"),
+                ({"source": "git", "url": "https://example.com/team-tools", "ref": "stable"}, "https://example.com/team-tools",
+                 "ref stable")):
+            with self.subTest(source=source):
+                self.forget()
+                out, adds = self.team_tools(source)
+                self.assertEqual(adds, ["claude plugin marketplace add %s --scope user" % add])
+                status, actual = self.rows(out)[BETA]
+                self.assertEqual(status, "FAIL", out)
+                self.assertIn("installed", actual)
+                self.assertIn(dropped, actual)
+                self.assertTrue(any(dropped in l["Text"] for l in out["Lines"]), out)
+
+    def test_a_pinned_path_is_not_flagged_when_the_marketplace_was_known(self):
+        with open(os.path.join(self.state, "marketplaces"), "w", encoding="utf-8") as f:
+            f.write("team-tools\n")
+        out, adds = self.team_tools({"source": "github", "repo": "someone/team-tools", "path": "alt/marketplace.json"})
+        self.assertEqual(adds, [])
+        self.assertEqual(self.rows(out), {BETA: ("ok", "installed")}, out)
 
 
 per_engine(ProjectSwitchBase, globals())
@@ -3314,16 +3366,29 @@ class SessionCardsDirBase:
                      ("-C", cls.main, "worktree", "add", "-q", cls.tree)):
             r = subprocess.run(["git", *args], capture_output=True, text=True, env=cls.env)
             assert r.returncode == 0, r.stderr
+        # The branch's mod differs from main's: the worktree's has a type error, which the fake validate reports.
+        for root, name in ((cls.main, "fine.ts"), (cls.tree, "broken.ts")):
+            os.makedirs(os.path.join(root, "mods", "session-cards"))
+            with open(os.path.join(root, "mods", "session-cards", name), "w", encoding="utf-8") as f:
+                f.write("export {}\n")
+        cls.check = os.path.join(cls.tmp, "check.ps1")
+        fake = ("$fake = { $global:LASTEXITCODE = 0; $dir = [string]$args[-1]; "
+                "if (Test-Path -LiteralPath (Join-Path $dir 'broken.ts')) { \"broken.ts: type error in $dir\"; $global:LASTEXITCODE = 1 } "
+                "else { \"validated $dir\" } }; ")
+        with open(cls.check, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions("Invoke-Git", "Get-MainCheckout", "Format-DirKey", "Get-SessionCardsDir",
+                                                                   "Test-SessionCardsMod"))
+                    .replace("{BODY}", fake + "Test-SessionCardsMod $in.repo $in.dirs $fake"))
 
     @classmethod
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def cards(self, repo, dirs):
+    def cards(self, repo, dirs, script=None):
         path = os.path.join(tempfile.mkdtemp(dir=self.tmp), "in.json")
         with open(path, "w", encoding="utf-8") as f:
             json.dump({"repo": repo, "dirs": dirs}, f)
-        r = subprocess.run(self.engine[1] + [self.script, path], capture_output=True, text=True, encoding="utf-8", env=self.env)
+        r = subprocess.run(self.engine[1] + [script or self.script, path], capture_output=True, text=True, encoding="utf-8", env=self.env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout)
 
@@ -3347,6 +3412,24 @@ class SessionCardsDirBase:
         for dirs in ("", "D:/other/plugin;D:/elsewhere/claude-setup/mods/session-cards"):
             with self.subTest(dirs=dirs):
                 self.assertRow(self.cards(self.tree, dirs), False, self.mod(self.tree))
+
+    def same_dir(self, got, folder):
+        self.assertEqual(os.path.normcase(os.path.normpath(got)), os.path.normcase(os.path.normpath(folder)))
+
+    def test_a_worktree_validates_its_own_mod_though_main_s_folder_is_the_one_listed(self):
+        # PR #108 review round 2: the branch's -Check must catch the branch's type errors, not pass on main's mod.
+        got = self.cards(self.tree, "D:/other/plugin;" + self.mod(self.main), self.check)
+        self.assertTrue(got["Listed"], got)
+        self.same_dir(got["Validated"], self.mod(self.tree))
+        self.assertIn("broken.ts: type error", got["Failure"])
+        got = self.cards(self.main, self.mod(self.main), self.check)
+        self.same_dir(got["Validated"], self.mod(self.main))
+        self.assertEqual(got["Failure"], "", got)
+
+    def test_an_unlisted_folder_fails_without_a_validate(self):
+        got = self.cards(self.tree, "D:/other/plugin", self.check)
+        self.assertEqual((got["Listed"], got["Validated"]), (False, ""), got)
+        self.assertIn("env.CLAUDE_CODE_PLUGIN_DIRS does not contain", got["Failure"])
 
 
 per_engine(SessionCardsDirBase, globals())
@@ -3400,6 +3483,7 @@ class NewPcStaticTest(unittest.TestCase):
 
     def test_the_session_cards_row_and_its_validate_take_the_folder_get_session_cards_dir_finds(self):
         tail = verify_tail()
-        self.assertEqual(re.findall(r"(?m)^\$cards = Get-SessionCardsDir (\S+) ", tail), ["$repo"])
+        self.assertEqual(re.findall(r"(?m)^\$cards = Test-SessionCardsMod (\S+) ", tail), ["$repo"])
         self.assertEqual(re.findall(r"(?m)^\$mod(Dir|Listed) = (.*)$", tail), [("Dir", "$cards.Dir"), ("Listed", "$cards.Listed")])
-        self.assertIn("claude plugin validate $modDir", tail)
+        self.assertIn("if ($cards.Failure) { $failures += $cards.Failure }", tail)
+        self.assertNotIn("plugin validate", tail)   # only Test-SessionCardsMod validates, and its own folder

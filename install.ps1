@@ -46,7 +46,7 @@
      this clone when it is not installed for it, adding the claude-plugins-official marketplace first when it is missing
  11. Runs the status bar command from the installed settings.json on sample data and fails when its line is wrong
  12. Checks the session-cards mod is in CLAUDE_CODE_PLUGIN_DIRS (this clone's, or a worktree's main checkout's) and
-     passes `claude plugin validate --strict`
+     that this clone's own mods/session-cards (a worktree's, not main's) passes `claude plugin validate --strict`
  13. Prints the `Same experience` table (font, colour scheme, the settings file, Claude Code theme, status line, Opus
      5.5's auto-compact window, mod folder, tool versions and the native Claude Code install, the global rules file,
      the saved workflows, the agent-wiki clone, this clone's and the wiki's commit identities, the pre-merge gate
@@ -74,8 +74,9 @@
   A clone of any project (a path). Does only that clone's plugin step, none of the PC's: each plugin its tracked
   .claude/settings.json enables (true in enabledPlugins) and `claude plugin list --json` does not show installed at
   project scope for that clone is installed at project scope from it, its marketplace added first when Claude Code's
-  marketplaces lack it (from the clone's extraKnownMarketplaces, or anthropics/claude-plugins-official for that
-  marketplace), and the settings file's bytes put back after the install rewrites it. Then one row per enabled plugin.
+  marketplaces lack it (from the clone's extraKnownMarketplaces, its pinned ref as source#ref, or
+  anthropics/claude-plugins-official for that marketplace), and the settings file's bytes put back after the install
+  rewrites it. Then one row per enabled plugin, a FAIL when the add had to drop a pin (a sub-path, sparsePaths).
   It first makes step 1's backup, since adding a marketplace and installing rewrite the plugin records.
   Run it once per PC in every clone that enables a plugin. With -Check it backs up and installs nothing and prints only the rows.
 
@@ -1691,8 +1692,10 @@ function Get-ProjectPluginReport($r, [string]$repoDir, [string]$id, [string]$mar
 # The plugins $projectDir's .claude/settings.json turns on (an enabledPlugins value of true), each with Id, Marketplace
 # (the part after the last '@') and Source, what `claude plugin marketplace add` takes for it: the github repo, git or
 # url URL, or local path its extraKnownMarketplaces entry gives, else anthropics/claude-plugins-official for that
-# marketplace, else ''. Settings is the file's path; Error is set when the folder is missing or the file unreadable (no
-# file is no plugins). Reads only.
+# marketplace, else ''. A pinned ref follows after a '#', which 2.1.332's add reads on owner/repo and on a URL it takes
+# for git (ending .git, with /_git/, user@host:path, or on github.com). Dropped lists what the entry pins that the add
+# cannot take: a ref after any other URL, a repo's sub-path (path) or sparsePaths. Settings is the file's path; Error is
+# set when the folder is missing or the file unreadable (no file is no plugins). Reads only.
 function Get-ProjectPlugins([string]$projectDir) {
   $path = Join-Path $projectDir '.claude\settings.json'
   $r = [pscustomobject]@{ Settings = $path; Error = ''; Plugins = @() }
@@ -1710,6 +1713,7 @@ function Get-ProjectPlugins([string]$projectDir) {
     if (-not ($p.Value -is [bool] -and $p.Value)) { continue }
     $market = ($p.Name -split '@')[-1]
     $source = ''
+    $dropped = @()
     $entry = $null
     if ($markets -and $markets.Value -is [System.Management.Automation.PSCustomObject]) { $entry = $markets.Value.PSObject.Properties[$market] }
     if ($entry -and $entry.Value -and $entry.Value.PSObject.Properties['source']) {
@@ -1717,9 +1721,16 @@ function Get-ProjectPlugins([string]$projectDir) {
       foreach ($key in 'repo', 'url', 'path') {
         if (-not $source -and $src -and $src.PSObject.Properties[$key]) { $source = [string]$src.$key }
       }
+      $remote = [bool]($src -and ($src.PSObject.Properties['repo'] -or $src.PSObject.Properties['url']))
+      if ($remote -and $src.PSObject.Properties['ref'] -and $src.ref) {
+        if ($src.PSObject.Properties['repo'] -or $source -match '^[\w.-]+@[^:/]+:|\.git$|/_git/|^https?://(www\.)?github\.com/') { $source += "#$($src.ref)" }
+        else { $dropped += "ref $($src.ref)" }
+      }
+      if ($remote -and $src.PSObject.Properties['path'] -and $src.path) { $dropped += "path $($src.path)" }
+      if ($remote -and $src.PSObject.Properties['sparsePaths'] -and @($src.sparsePaths).Count) { $dropped += "sparsePaths $(@($src.sparsePaths) -join ' ')" }
     }
     if (-not $source -and $market -eq 'claude-plugins-official') { $source = 'anthropics/claude-plugins-official' }
-    $r.Plugins += [pscustomobject]@{ Id = $p.Name; Marketplace = $market; Source = $source }
+    $r.Plugins += [pscustomobject]@{ Id = $p.Name; Marketplace = $market; Source = $source; Dropped = $dropped }
   }
   return $r
 }
@@ -1737,17 +1748,24 @@ function Invoke-ProjectPlugins([string]$projectDir, [scriptblock]$claude = { & c
   if ($found.Error) { $rows += [pscustomobject]@{ Name = 'Project plugins'; Expected = $want; Actual = $found.Error; Status = 'FAIL' } }
   elseif ($found.Plugins.Count -eq 0) { $rows += [pscustomobject]@{ Name = 'Project plugins'; Expected = $want; Actual = "none enabled in $($found.Settings)"; Status = 'ok' } }
   foreach ($p in $found.Plugins) {
+    $unpinned = ''
     if (-not $DryRun) {
       $lines += [pscustomobject]@{ Text = "==> Plugin $($p.Id)"; Color = 208 }
       try { $res = Install-ProjectPlugin $projectDir $p.Id $p.Marketplace $p.Source $claude $knownPath $git }
       catch { $res = New-ProjectPluginFailure $projectDir $p.Id $p.Marketplace $p.Source $_.Exception.Message }
       $lines += @(Get-ProjectPluginReport $res $projectDir $p.Id $p.Marketplace $p.Source)
+      # A marketplace added here without what the project pins for it fails the row, so the drop is never a silent ok.
+      if ($res.Marketplace -eq 'added' -and @($p.Dropped).Count) {
+        $unpinned = "the $($p.Marketplace) marketplace was added without its pinned $(@($p.Dropped) -join ', '), which claude plugin marketplace add cannot take"
+        $lines += [pscustomobject]@{ Text = "    $unpinned"; Color = 203 }
+      }
     }
     try { $s = Get-ProjectPluginState $projectDir $p.Id $claude $git } catch { $s = [pscustomobject]@{ State = 'unreadable'; Detail = $_.Exception.Message } }
     $actual = $s.State
     if ($s.Detail) { $actual = "$($s.State): $($s.Detail)" }
     $status = 'FAIL'
     if ($s.State -eq 'installed') { $status = 'ok' }
+    if ($unpinned) { $actual = "$actual; $unpinned"; $status = 'FAIL' }
     $rows += [pscustomobject]@{ Name = $p.Id; Expected = 'at project scope'; Actual = $actual; Status = $status }
   }
   return [pscustomobject]@{ Lines = $lines; Rows = $rows }
@@ -2072,6 +2090,24 @@ function Get-SessionCardsDir([string]$repoDir, [string]$pluginDirs, [scriptblock
     if ($listed -contains (Format-DirKey $dir)) { return [pscustomobject]@{ Dir = $dir; Listed = $true } }
   }
   [pscustomobject]@{ Dir = $own; Listed = $false }
+}
+
+# The Session cards mod check: Get-SessionCardsDir's folder must be listed in $pluginDirs, and Claude Code ($claude) must
+# accept this clone's own mods/session-cards. A worktree's -Check accepts its main checkout's folder as listed but
+# validates its own, so the branch's type errors fail it (PR #108 review). Returns Dir and Listed (Get-SessionCardsDir's),
+# Validated (the folder validated, '' when unlisted) and Failure ('' when it passed). Reads only.
+function Test-SessionCardsMod([string]$repoDir, [string]$pluginDirs, [scriptblock]$claude = { & claude @args }, [scriptblock]$git = { & git @args }) {
+  $cards = Get-SessionCardsDir $repoDir $pluginDirs $git
+  $r = [pscustomobject]@{ Dir = $cards.Dir; Listed = $cards.Listed; Validated = ''; Failure = '' }
+  if (-not $cards.Listed) {
+    $r.Failure = "session cards mod: ~/.claude/settings.json env.CLAUDE_CODE_PLUGIN_DIRS does not contain $($cards.Dir)"
+    return $r
+  }
+  $r.Validated = ($repoDir -replace '\\', '/') + '/mods/session-cards'
+  $global:LASTEXITCODE = 0
+  $out = & $claude plugin validate --strict $r.Validated 2>&1
+  if ($LASTEXITCODE -ne 0) { $r.Failure = "session cards mod: claude plugin validate $($r.Validated) failed: $(($out | Out-String).Trim())" }
+  return $r
 }
 
 # The end of every run: the table of $rows (Name, Expected, Actual, Status), each FAIL row added to $failures under
@@ -2527,20 +2563,15 @@ if (("$py").Trim() -ne 'True') {
 }
 # The session-cards mod loads through CLAUDE_CODE_PLUGIN_DIRS in the installed settings.json (the settings merge put
 # <repo>/mods/session-cards there). Prove the variable names this clone's folder (a worktree's main checkout's will do)
-# and that Claude Code accepts the folder.
+# and that Claude Code accepts this clone's own folder (a worktree's, so a branch's -Check checks the branch's mod).
 Write-Step 'Session cards mod'
 $pdEnv = if ($installed.PSObject.Properties['env'] -and $installed.env) { $installed.env.PSObject.Properties['CLAUDE_CODE_PLUGIN_DIRS'] } else { $null }
-$cards = Get-SessionCardsDir $repo $(if ($pdEnv) { [string]$pdEnv.Value } else { '' })
+$cards = Test-SessionCardsMod $repo $(if ($pdEnv) { [string]$pdEnv.Value } else { '' })
 $modDir = $cards.Dir
 $modListed = $cards.Listed
 $claudeVersionText = (& claude --version 2>&1 | Out-String).Trim()
-if (-not $modListed) {
-  $failures += "session cards mod: ~/.claude/settings.json env.CLAUDE_CODE_PLUGIN_DIRS does not contain $modDir"
-} else {
-  $out = & claude plugin validate --strict $modDir 2>&1
-  if ($LASTEXITCODE -ne 0) { $failures += "session cards mod: claude plugin validate $modDir failed: $(($out | Out-String).Trim())" }
-  elseif (-not $quiet) { Write-Host "    $claudeVersionText loads $modDir" }
-}
+if ($cards.Failure) { $failures += $cards.Failure }
+elseif (-not $quiet) { Write-Host "    $claudeVersionText loads $modDir and accepts $($cards.Validated)" }
 
 # What shapes the screen and the session, checked against what the repo asks for (terminal/profile.json, settings.json,
 # global/CLAUDE.md, the wiki's remote) and the minimum tool versions. A FAIL fails the install with the row named; -KeepFont / -KeepScheme (and -SkipFont for the
