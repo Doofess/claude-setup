@@ -2220,7 +2220,8 @@ class ProjectSwitchBase:
             f.write(PROJECT_DRIVER.replace("{HELPERS}", ps_functions(
                 "Read-Utf8", "Invoke-Git", "Get-MainCheckout", "Test-UnderFolder", "Get-MarketplaceNames",
                 "Get-ProjectPluginState", "Get-PluginByHand", "Install-ProjectPlugin", "New-ProjectPluginFailure",
-                "Get-ProjectPluginReport", "Get-ProjectPlugins", "Get-MarketplacePins", "Get-MarketplaceSourceName", "Get-MarketplaceGap",
+                "Get-ProjectPluginReport", "Get-ProjectPlugins", "Get-MarketplacePins", "Get-MarketplaceSourceName", "Resolve-LinkedPath", "Test-SameMarketplacePlace",
+                "Get-MarketplaceGap",
                 "Invoke-ProjectPlugins")))
 
     @classmethod
@@ -2474,6 +2475,42 @@ class ProjectSwitchBase:
                 self.know({"source": "directory", "path": known})
                 out, adds = self.team_tools({"source": "directory", "path": "./team-tools"})
                 self.assertEqual(adds, [])
+                for run in (out, self.run_project("check")):
+                    self.assertEqual(self.rows(run)[BETA][0], status, run)
+
+    def test_a_local_marketplace_is_the_same_place_in_another_case(self):
+        # #132 (#119 item 1): `-Check -Project c:\dev\proj` failed a marketplace recorded as C:\dev\proj\team-tools, as
+        # the places were compared case-sensitively; Windows paths are not.
+        here = os.path.join(self.project, "team-tools")
+        for kind, declared, known, status in (
+                ("directory", "./team-tools", here.swapcase(), "ok"),
+                ("file", "./team-tools/marketplace.json", os.path.join(here, "marketplace.json").swapcase(), "ok"),
+                ("directory", "./team-tools", os.path.join(self.work, "team-tools").swapcase(), "FAIL")):
+            with self.subTest(kind=kind, known=known):
+                self.forget()
+                self.know({"source": kind, "path": known})
+                out, _ = self.team_tools({"source": kind, "path": declared})
+                for run in (out, self.run_project("check")):
+                    self.assertEqual(self.rows(run)[BETA][0], status, run)
+
+    def test_a_local_marketplace_is_the_same_place_through_a_junction(self):
+        # #132: a project reached through a junction (C:\dev\a pointing to C:\dev\b) against a record of the target path,
+        # and the other way round; a junction to another folder is still another place.
+        real = self.project
+        link, elsewhere = os.path.join(self.work, "link"), os.path.join(self.work, "elsewhere")
+        os.makedirs(os.path.join(elsewhere, "team-tools"))
+        for name, target in ((link, real), (os.path.join(self.work, "other-link"), elsewhere)):
+            subprocess.run(["cmd", "/c", "mklink", "/J", name, target], check=True, capture_output=True)
+            self.addCleanup(os.rmdir, name)   # the junction only, never its target
+        for project, known, status in (
+                (link, os.path.join(real, "team-tools"), "ok"),
+                (real, os.path.join(link, "team-tools"), "ok"),
+                (link, os.path.join(self.work, "other-link", "team-tools"), "FAIL")):
+            with self.subTest(project=project, known=known):
+                self.project = project
+                self.forget()
+                self.know({"source": "directory", "path": known})
+                out, _ = self.team_tools({"source": "directory", "path": "./team-tools"})
                 for run in (out, self.run_project("check")):
                     self.assertEqual(self.rows(run)[BETA][0], status, run)
 

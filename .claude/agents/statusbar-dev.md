@@ -53,7 +53,7 @@ You build the status bar: `statusbar.py`, one stdlib-only file that Claude Code 
 - The overflow record is a contract with the session mod (`mods/session-cards/tests/overflow.test.tsx`). If a ticket changes its shape, report it so the mod side gets its own ticket.
 - The installer checks the bar on sample data (`Test-StatusBar`), which is why the whole suite runs at the end.
 - Tests judge colours by hue family and glyphs by escape code. Write glyphs as `\uXXXX` escapes.
-- A picture of the bar is the live checker's job: mark it in your report (step 9).
+- A picture of the bar is the live checker's job: mark each change to how the bar looks, a criterion or not, in your report (step 9).
 - You have no Skill tool. Where tdd sends you to `codebase-design` (an interface's shape is in question), report the question with a one-line case, as step 3 does a new seam.
 
 ## Guards

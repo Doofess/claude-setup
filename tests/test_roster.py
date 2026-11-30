@@ -557,6 +557,30 @@ class RosterTest(unittest.TestCase):
             self.assertIn("worktree", report, name)
             self.assertEqual(body.count("needs a live check"), 1, name)
             self.assertNotIn("real window", report, name)  # the term's meaning lives in GLOSSARY.md (PR #125 review 2)
+        # #127 item 3 (the user, 2026-11-30): a change to how the bar or the mod looks gets the mark, a criterion or not,
+        # and the lead's Flow rule takes whatever carries it.
+        for name in ("statusbar-dev", "mod-dev"):
+            pitfalls = self.agents[name][1].split("\n## Pitfalls\n", 1)[1].split("\n## ", 1)[0]
+            mark = lines_with_text(pitfalls, "(step 9)")
+            self.assertEqual(len(mark), 1, name)
+            self.assertIn("a criterion or not", mark[0], name)
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            rule = lines_with_text(f.read(), '"needs a live check":')
+        self.assertEqual(len(rule), 1)
+        self.assertNotIn("criterion", rule[0])
+
+    def test_the_glossary_neighbours_of_live_check_read_it_in_its_widened_sense(self):
+        # #127 item 4 (the user, 2026-11-30): PR #125 widened "Live check" to a Windows Terminal window and this PC after
+        # an install; a demo window belongs to a live check of Claude Code, and a verifier's install checks are live checks.
+        with open(os.path.join(ROOT, "GLOSSARY.md"), encoding="utf-8") as f:
+            text = f.read()
+
+        def entry(term):
+            return text.split(f"\n**{term}**:\n", 1)[1].split("\n\n", 1)[0]
+
+        self.assertIn("after an install", entry("Live check"))
+        self.assertIn("live check of Claude Code", entry("Demo window"))
+        self.assertNotIn("install check", entry("Verifier"))
 
     def test_the_merger_reruns_nothing_on_the_tree_a_builder_ran_green(self):
         # Why (#91): when the merge commit's tree is the builder's head's, the suite would run on the same files again.
@@ -709,7 +733,7 @@ class RosterTest(unittest.TestCase):
         # Work goes to a fresh builder on two routes only, both the lead's, in Flow: a builder that cannot be resumed,
         # and a check that fails after the merge (#129, PR #130 review round 3). Every clause naming one is one of them.
         routes = set()
-        for clause in re.split(r"; |\. ", text):
+        for clause in re.split(r"[;.] |\n", text):
             if "fresh builder" in clause:
                 self.assertIn(clause, flow, clause)
                 route = [r for r in ("cannot be resumed", "new integration branch") if r in clause]
@@ -740,6 +764,11 @@ class RosterTest(unittest.TestCase):
                        ("closing lines", "before the pre-merge review"),
                        ("lead closes each", "its check passes", "spec with the last")):
             self.assertTrue(any(all(t in s for t in tokens) for s in sentences), (tokens, closes))
+        # #127 item 2: the Close convention covers a ticket that landed code and closes after its live check, by pointing.
+        close = lines_with_text(tracker_doc(), "- **Close**")
+        self.assertEqual(len(close), 1)
+        self.assertIn("**How work closes**", close[0])
+        self.assertNotIn("no code", close[0])
         # The lead picks the merger by its description, so it waits for the same checks as its row.
         self.assertIn("live check", self.agents["merger"][0]["description"])
         self.assertIn("`## Flow`", self.agents["merger"][0]["description"])
@@ -749,6 +778,9 @@ class RosterTest(unittest.TestCase):
             self.assertIn("`## Flow`", rows[name], name)
             for token in ("Refs #", "fresh builder", "new integration branch"):
                 self.assertNotIn(token, rows[name], name)
+        # #127 item 5: the machine-checker runs after every install, and for a pending live check: two cases, neither
+        # conditional on the other.
+        self.assertTrue(rows["machine-checker"].startswith("after every install, for a pending live check"), rows)
         # The user's decision on PR #123: ticket routing says nothing of live checks.
         routing = text.split("\n### Ticket routing\n", 1)[1].split("\n## ", 1)[0]
         self.assertNotIn("live check", routing.lower())
@@ -768,6 +800,10 @@ class RosterTest(unittest.TestCase):
         # branch unmerged, so only a force delete removes it (PR #130 review, round 1 finding 1, round 2 finding 3).
         self.assertIn("PR merges", rule[0])
         self.assertIn("`git branch -D", rule[0])
+        # #131 item 3: a PR closed unmerged or a dropped ticket ends the wait too, and a worktree holding untracked
+        # scratch files needs a forced remove.
+        for token in ("closes unmerged", "dropped", "`git worktree remove --force"):
+            self.assertIn(token, rule[0])
         self.assertNotIn("merger", rule[0])
         # A builder that cannot be resumed gives way to a fresh one, said there and only there (round 2, findings 4, 5).
         resumed, _, fallback = rule[0].partition("cannot be resumed")
@@ -775,14 +811,19 @@ class RosterTest(unittest.TestCase):
         self.assertNotIn("fresh builder", resumed)
         for token in ("fresh builder", "brief", "branch"):
             self.assertIn(token, fallback)
+        # #131 item 2: a builder whose resume check finds the wrong worktree or branch stops and reports (its ticket
+        # loop's opening), and that report takes the same fallback.
+        self.assertIn("resume check", fallback[:fallback.index("fresh builder")])
         builders = next(line for line in text.splitlines() if line.startswith("- **Builders**"))
         self.assertIn("one ticket, one spawn", builders)
+        # #127 item 1: Flow's two fresh-builder routes give a ticket a second spawn, so the bullet points there.
+        self.assertIn("`## Flow`", builders)
         # The merger removes no worktree: a tidy after its first merge would take the worktree a fix round resumes in.
         merger = self.agents["merger"]
         self.assertNotIn("git worktree remove", merger[1])
-        self.assertNotIn("worktree", merger[0]["description"].split("(CLAUDE.md `## Flow`)", 1)[1])
         rows = {m.group(1): m.group(2) for m in re.finditer(r"^\| `([\w-]+)` \| [^|]+ \| (.+) \|$", text, re.MULTILINE)}
-        self.assertNotIn("tid", rows["merger"])
+        for offer in (merger[0]["description"], rows["merger"]):
+            self.assertNotRegex(offer, r"(?i)\b(tid(y|ies|ied|ying)|remov\w*)\b")
 
     def test_a_resumed_builder_fixes_review_findings_from_its_seams_step_in_the_same_worktree(self):
         # #129 item 2: the loop's opening points a resumed run at its own steps, so the fix is built, run, committed,

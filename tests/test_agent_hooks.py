@@ -350,8 +350,7 @@ class MergerGitGuardTest(GuardCase):
             "git commit -m 'merge'",
             "git reset --hard HEAD~1",
             "git merge --abort",
-            "git worktree remove ../x",
-            "git branch -d worktree-agent-1",
+            "git worktree list",
             "git status -sb",
             "git checkout -- README.md",
             "git diff main...HEAD",
@@ -362,6 +361,24 @@ class MergerGitGuardTest(GuardCase):
             PR + "view 12",
         ):
             self.allowed(command, cwd=on_branch)
+
+    def test_removing_a_builder_worktree_or_branch_is_refused(self):
+        # #131 item 4: a review fix resumes the ticket's builder in its worktree on its branch until the PR merges, and
+        # the lead removes both then (CLAUDE.md `## Flow`); the merger's Tidy step is gone. `update-ref -d` is the
+        # obvious retry after `branch -D` is refused.
+        on_branch = self.repo_on("worktree-matt-bootstrap")
+        for command in (
+            "git worktree remove ../x",
+            "git worktree remove --force ../x",
+            "git worktree prune",
+            "git worktree move ../x ../y",
+            "git branch -d worktree-agent-1",
+            "git branch -D worktree-agent-1",
+            "git branch --delete worktree-agent-1",
+            "git update-ref -d refs/heads/worktree-agent-1",
+        ):
+            err = self.refused(command, cwd=on_branch)
+            self.assertIn("the lead removes", err, command)
 
     def test_reads_pass_on_main(self):
         on_main = self.repo_on("main")
@@ -488,7 +505,6 @@ class MergerGitGuardMainRefTest(GuardCase):
         self.addCleanup(shutil.rmtree, repo, True)
         git(repo, "init", "-q", "-b", "worktree-matt-bootstrap")
         for command in (
-            "git branch -d worktree-agent-1",
             "git branch -f worktree-agent-1 main",  # the agent branch moves to main's commit; main stays
             "git branch worktree-agent-2 main",
             "git branch --merged main",
