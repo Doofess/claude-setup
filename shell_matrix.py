@@ -6,8 +6,8 @@ For each of Windows PowerShell, PowerShell 7, Git Bash and cmd it starts the she
 Terminal does (profiles load, Git Bash as a login shell, plain `cmd /c`) and runs, inside it:
 install.cmd -Check -Json (install.sh in Git Bash), `claude --version`, the python that shell
 resolves, and the installed status line fed the demo session. It prints one column per shell and
-exits 1 when any shell is missing or differs. Run it only from main after install.cmd: the installer's
-check is not meant to run from a worktree.
+exits 1 when any shell is missing or differs. Run it only from main after install.cmd: it proves the
+setup that install put on this PC, and a branch's own check is install.ps1 -Check from its worktree.
 """
 import io
 import json

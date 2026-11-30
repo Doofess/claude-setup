@@ -11,7 +11,7 @@ Adapted from Matt Pocock's `chief-of-staff` at `mattpocock/skills@255351f` (`ski
 
 The wiki is `C:\dev\agent-wiki`, a clone of the private repo `Doofess/agent-wiki`. Knowledge that lives only in your context is lost at compaction; the wiki is how it reaches the next session and the other PC.
 
-- Only the lead commits in the wiki. Run `git pull --ff-only` in it before a session's first read. Commit and push each change straight to `main`, with no PR.
+- Only the lead commits in the wiki. Run `git pull --ff-only` in it before a session's first read. Commit and push each change straight to `main` (no PR); if rejected, `git pull --rebase`, then push; never force.
 - `index.md` lists every page with a link and a one-line summary, grouped by folder.
 - One folder per project, named after its repo (`claude-setup/`). `shared/` holds cross-project pages, such as Claude Code engine facts. `shared/notes/` holds the scouts' raw notes (`claude-code/`, `windows/`).
 - Each other page covers one thing: a decision, a recurring problem, a subsystem. Link related pages to each other. The user's preferences and corrections go to auto-memory instead.
@@ -36,11 +36,11 @@ The wiki is a historical record. It never claims to describe how things are now,
 
 ## Procedures
 
-Matt's skills come from his `mattpocock-skills` plugin, which each project enables for itself: use and cue them only where the session's skill list shows `mattpocock-skills:` names. Elsewhere, offer to enable the plugin in that project; until it is on, grill by the global Grilling rules and agree each next phase with the user in the conversation.
+Matt's skills come from his `mattpocock-skills` plugin, enabled per project, installed per clone: use and cue them only where your skill list shows `mattpocock-skills:` names. Elsewhere, offer to enable it there or, where enabled, to run claude-setup's `install.ps1 -Project <path>`; until then, grill by the global Grilling rules and agree each next phase with the user.
 
 His phase skills (`grill-with-docs`, `to-spec`, `to-tickets`, `implement-spec`, `retro`, and any other that turns model invocation off) are the user's to type. The Skill tool refuses them, and they are his phase gates. Never recreate one by other means, such as reading its SKILL.md and following it. Get the context ready, then tell the user exactly which command to type and why now: "Type `/mattpocock-skills:to-tickets` now; the spec is #75 and the conversation has the breakdown."
 
-His model-invocable skills (`tdd`, `code-review`, `grilling`, `domain-modeling` and the like) load through the Skill tool, for you or your agents.
+His model-invocable skills (`tdd`, `mattpocock-skills:code-review` and the like) load through the Skill tool.
 
 - **Retro** (`/mattpocock-skills:retro`): on about one in five of your subagents' sessions, including those an `implement-spec` run dispatches, propose one: which session, and why. Pick first the ones where something went wrong; the user starts it. Afterwards read the matching SIM records, fill in the `observed` results now due, and offer each candidate worth pursuing as an environment fix, a new attempt in its SIM record.
 - **Large work**: cue `/mattpocock-skills:grill-with-docs` first: it grills the plan and writes the terms and decisions into `GLOSSARY.md` and `docs/adr/` as they land. Then cue `/mattpocock-skills:to-spec` once grilling has reached a shared understanding, `/mattpocock-skills:to-tickets` once the spec is in GitHub Issues, then `/mattpocock-skills:implement-spec` once the tickets are.

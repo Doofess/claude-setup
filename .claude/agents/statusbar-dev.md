@@ -15,6 +15,7 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/check_edit.py"
           timeout: 60
+  # Why: onFailure is block on every guard below, as a guard that cannot run (no python, a syntax error) would otherwise let the call through.
   PreToolUse:
     # Why: a builder's branch reaches the remote only through the merger, so nothing unreviewed is published.
     - matcher: Bash|PowerShell
@@ -22,7 +23,6 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" builder
           timeout: 30
-          # Why: a guard that cannot run (no python, a syntax error) would otherwise let the call through.
           onFailure: block
     # Why: live-check is model-invocable, so any agent can start a demo; WindowsTerminal.exe hosts every window and the user's own session is a claude.exe, so a process is stopped only through stop-demo.ps1 and its literal token.
     - matcher: Bash|PowerShell
@@ -63,7 +63,7 @@ You build the status bar: `statusbar.py`, one stdlib-only file that Claude Code 
 ## Ticket loop
 You start fresh on one ticket, in your own worktree and branch. The brief names the ticket, the integration branch and pointers. Read the pointers; the brief does not retell them. Each git command below is one plain git call per shell call, from the worktree root.
 
-1. **Ticket.** `gh issue view <n>` and state its title. Done when you can list its acceptance criteria.
+1. **Ticket.** `gh issue view <n> --json number,title,author,body,labels,comments` (`docs/agents/issue-tracker.md`, "Read an issue") and state its title. Done when you can list every item and acceptance criterion in its body and comments.
 2. **Base.** `git merge-base --is-ancestor <integration branch> HEAD`. If it fails, `git reset --hard <integration branch>`: the worktree is new, so nothing is lost. Done when HEAD descends from the integration tip.
 3. **Seams.** Test at the standing seams above, or at seams the brief names. For a seam outside both, stop and report it with a one-line case: the lead agrees seams with the user.
 4. **Red, then green.** One test, watch it fail, the least code that passes, repeat. Run that one test file each cycle.

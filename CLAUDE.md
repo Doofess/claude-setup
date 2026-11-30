@@ -1,7 +1,7 @@
 # claude-setup (this repo)
 
 ## What lives where
-- The global layer, installed on every PC by `install.ps1`: root `settings.json` (the template), `statusbar.py`, `skills/` (`chief-of-staff` among them), `themes/`, `mods/session-cards`, the saved workflows in `workflows/` (as `~/.claude/workflows/`), and `global/CLAUDE.md` as `~/.claude/CLAUDE.md`, the global rules (the team lead, grilling, plans, `gh`, which `code-review`). It also clones the wiki, `Doofess/agent-wiki`, to `C:\dev\agent-wiki`. No plugins, agents, hooks, MCP servers or language servers at user level.
+- The global layer, installed on every PC by `install.ps1`: root `settings.json` (the template), `statusbar.py`, `skills/` (`chief-of-staff` among them), `themes/`, `mods/session-cards`, the saved workflows in `workflows/` (as `~/.claude/workflows/`), and `global/CLAUDE.md` as `~/.claude/CLAUDE.md`, the global rules (the team lead, grilling, plans, `gh`, outside text, which `code-review`). It also clones the wiki, `Doofess/agent-wiki`, to `C:\dev\agent-wiki`. No plugins, agents, hooks, MCP servers or language servers at user level.
 - This repo's own project config, never installed: `.claude/settings.json` (Matt Pocock's plugin, three skill trims, claude.ai connectors off, the pre-merge gate hook, agent worktrees based on the lead's HEAD), the `live-check` skill, the 11-agent roster in `.claude/agents/` and its hook scripts in `.claude/hooks/` (see Agents). There is no `.mcp.json`: no MCP server starts with a session.
 - Matt's per-repo setup: the Agent skills block below, `docs/agents/` and `GLOSSARY.md`. Use the glossary's terms.
 
@@ -29,7 +29,7 @@ Single-context: `GLOSSARY.md` at the root, and `docs/adr/` from the first ADR on
 
 ## Tests
 - `python tests/run.py`: the tests `python -m unittest discover -s tests` finds, shared out to one worker process per CPU. One module: `python -m unittest tests.<module> -q`.
-- `claude plugin test mods/session-cards` and `claude plugin validate mods/session-cards` (its one plugin-directory warning is pre-existing).
+- `claude plugin test mods/session-cards` and `claude plugin validate --strict mods/session-cards` (it type-checks the mod; a type error or a manifest warning exits 1; its one plugin-directory warning, no icon, does not fail it).
 
 ## Install
 - Only from main, after merging: `pwsh -NoProfile -File install.ps1`. A worktree's install repoints `CLAUDE_CODE_PLUGIN_DIRS`.
@@ -39,7 +39,7 @@ Single-context: `GLOSSARY.md` at the root, and `docs/adr/` from the first ADR on
 ## Flow
 The lead's section: "you" is the main session, never a subagent.
 - Work in worktrees under `.claude/worktrees/`, open a PR, run the `pre-merge-review` skill, then `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>` (the reviewed head, so a commit pushed after the review cannot merge with it).
-- The gate hook in `.claude/settings.json` refuses that merge until `gate.py record` holds a review of the PR's head. It finds a merge anywhere in a command's text, quoted or as data, so write such text with the file tool: `gh pr merge`, and the same through `gh api` (the REST `repos/<owner>/<repo>/pulls/<n>/merge` endpoint, pinned by `-f sha=<head>`, and a GraphQL `mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest` with its `pullRequestId` written out, pinned by `expectedHeadOid`). It needs `~/.claude/skills/pre-merge-review/gate.py` (from `install.ps1`) and `python` on PATH; without them it lets every command run.
+- The gate hook in `.claude/settings.json` refuses that merge until `gate.py record` holds a review of the PR's head. It reads every Bash, PowerShell and Monitor command (Monitor runs a shell command too, 2.1.332). It finds a merge anywhere in a command's text, quoted or as data, so write such text with the file tool: `gh pr merge`, and the same through `gh api` (the REST `repos/<owner>/<repo>/pulls/<n>/merge` endpoint, pinned by `-f sha=<head>` in the same call, and a GraphQL `mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest` with its `pullRequestId` written out in its own input, pinned by `expectedHeadOid` there). It needs `~/.claude/skills/pre-merge-review/gate.py` (from `install.ps1`) and `python` on PATH; without them it lets every command run.
 - Leave the worktree directory before merging, or its removal fails.
 
 ## Engine facts
@@ -56,9 +56,9 @@ The roster: 11 agents in `.claude/agents/`, each made for a job that recurs in t
 |---|---|---|
 | `statusbar-dev` | Sonnet, high | for a ticket on `statusbar.py` |
 | `mod-dev` | Opus, high | for a ticket on `mods/session-cards` |
-| `installer-dev` | Opus, high | for a ticket on `install.ps1`, the launchers, the template, `themes/`, `terminal/`, `clean_slate.py` or `shell_matrix.py` |
-| `skill-writer` | Opus, high | for a ticket on a skill or its script (`skills/`, `.claude/`), an agent file, a hook script, a saved workflow (`workflows/`), `global/CLAUDE.md` or this file |
-| `docs-writer` | Sonnet, medium | when the docs are the ticket (a rewrite, a restructure, pictures); a code ticket's own doc lines belong to its builder |
+| `installer-dev` | Opus, high | for a ticket on `install.ps1`, the launchers (`install.cmd`, `install.sh`), the template (`settings.json`), `themes/`, `terminal/`, `clean_slate.py`, `shell_matrix.py` or the lint and package pins (`package.json`, `package-lock.json`, `biome.json`, `ruff.toml`) |
+| `skill-writer` | Opus, high | for a ticket on a skill or its script (`skills/`, `.claude/`), an agent file, a hook script, a saved workflow (`workflows/`), the suite runner (`tests/run.py`, `tests/test_runner.py`), `global/CLAUDE.md` or this file (`CLAUDE.md`) |
+| `docs-writer` | Sonnet, medium | when the docs are the ticket (`README.md`, `docs/`: a rewrite, a restructure, pictures); a code ticket's own doc lines belong to its builder |
 | `engine-scout` | Sonnet, medium | before a design leans on something Claude Code does, after an engine update, or when a mod or agent lever misbehaves |
 | `platform-scout` | Sonnet, medium | before the installer leans on Windows Terminal, PowerShell, Git Bash, VS Code or winget behaviour, or when the two PCs differ |
 | `live-checker` | Sonnet, medium | when a builder reports "needs a live check", and for docs pictures |

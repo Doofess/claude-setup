@@ -14,6 +14,7 @@ mcpServers:
       args: ["/c", "cd", "/d", "%TEMP%", "&&", "npx", "-y", "@playwright/mcp@0.0.86", "--browser", "msedge", "--headless", "--isolated", "--output-dir", "live-checker-browser", "--file-paths", "absolute"]
 maxTurns: 60
 hooks:
+  # Why: onFailure is block on every guard below, as a guard that cannot run (no python, a syntax error) would otherwise let the call through.
   PreToolUse:
     # Why: WindowsTerminal.exe hosts every window and the user's own session is a claude.exe; a demo is stopped only through stop-demo.ps1 and its literal token.
     - matcher: Bash|PowerShell
@@ -21,7 +22,6 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/demo_guard.py"
           timeout: 30
-          # Why: a guard that cannot run (no python, a syntax error) would otherwise let the call through.
           onFailure: block
     # Why: a verifier builds and fixes nothing; its shell reads git and GitHub but never commits in this repo or the wiki clone, pushes or writes to GitHub.
     - matcher: Bash|PowerShell
