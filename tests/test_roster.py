@@ -652,12 +652,25 @@ class RosterTest(unittest.TestCase):
         check = [line for line in lines_with_text(rule, "end-to-end") if "acceptance criterion" in line]
         self.assertTrue(check, rule)
         self.assertIn("needs a live check", check[0])
+        # #122 item 1: only statusbar-dev's file said "needs a live check", so the live look rides on what every builder
+        # reports: each criterion met or not. One that needs a live look is not met, and the lead sends the live checker.
+        for token in ("not met", "the lead", "live checker"):
+            self.assertIn(token, check[0])
+        for name in BUILDERS:
+            report = [line for line in self.section(name, "Ticket loop").splitlines() if "**Report**" in line]
+            self.assertEqual(len(report), 1, name)
+            self.assertIn("each acceptance criterion as met or not", report[0], name)
         # Round 2: a file no builder owns routes by NO_BUILDER, pointed at and never copied; research goes to a scout.
         route = [line for line in lines_with_text(rule, "`NO_BUILDER`") if "`tests/test_roster.py`" in line]
         self.assertTrue(route, rule)
         for entry in NO_BUILDER:
             self.assertNotIn(entry, rule.replace("`tests/test_roster.py`", ""))
-        self.assertTrue([line for line in rule.splitlines() if "research" in line.lower() and "scout" in line], rule)
+        # #122 item 2: the scouts cover Claude Code and Windows only and write only their wiki notes, so codebase
+        # exploration stays with the lead, and the lead files what lasts in the wiki.
+        research = [line for line in rule.splitlines() if "research" in line.lower()]
+        self.assertEqual(len(research), 1, rule)
+        for token in ("scout", "Claude Code", "Windows", "codebase", "the lead", "Explore", "wiki"):
+            self.assertIn(token, research[0])
         # Round 2: Matt's setup rewrites the block in place when re-run, so the subsection carries its reason to stay.
         self.assertTrue([line for line in lines_with_text(rule, "Why:") if "setup" in line], rule)
         rows = re.findall(r"^\| `[\w-]+` \| [^|]+ \| (.+) \|$", text, re.MULTILINE)

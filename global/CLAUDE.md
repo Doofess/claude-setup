@@ -26,8 +26,8 @@ Wherever grilling runs (`grilling`, `grill-me`, `grill-with-docs`, and inside `t
 
 ## Plans
 - Make the plan extremely concise. Sacrifice grammar for the sake of concision.
-- At the end of each plan, give me a list of unresolved questions to answer, if any.
 - Name the agent for each step, and mark which steps run in parallel.
+- At the end of each plan, give me a list of unresolved questions to answer, if any.
 
 ## GitHub
 - All GitHub work goes through the `gh` CLI: issues, pull requests, reviews, CI runs, releases. Never a GitHub plugin or MCP tool.

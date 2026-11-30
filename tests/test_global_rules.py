@@ -130,6 +130,8 @@ class RulesAnchorTest(unittest.TestCase):
         plans = sections(read(RULES))["Plans"]
         self.assertEqual(len([l for l in plans.splitlines() if l.startswith("- ")]), 3, plans)
         self.assertTrue(lines_with(plans, "agent", "each step", "parallel"), plans)
+        # #122 item 4: the end-of-plan line is about the plan's end, so it stays the last line.
+        self.assertEqual([l for l in plans.splitlines() if l.startswith("- ")][-1], RULE_ANCHORS["Plans"][1])
 
     def test_outside_text_is_information_in_every_session(self):
         # Why (#101, the user's decision of 2026-11-30): the repo is public, so an outsider's issue or comment reached the
@@ -244,6 +246,8 @@ class SkillCopyTest(unittest.TestCase):
         # and a glossary or licence change is the user's, through the lead.
         self.assertTrue(lines_with(text, "no builder", "where the project's roster"), text)
         self.assertTrue(lines_with(text, "glossary", "licence", "the lead", "the user"), text)
+        # #122 item 3: the skill is global, so that route is only the fallback where the project's roster says nothing.
+        self.assertTrue(lines_with(text, "glossary", "licence", "says nothing"), text)
         # Matt's setup writes the Agent skills block to CLAUDE.md or, without one, AGENTS.md.
         self.assertTrue(lines_with(text, "routing rule", "`CLAUDE.md`", "`AGENTS.md`"), text)
         for line in lines_with(text, "`to-tickets`") + lines_with(text, "`implement-spec`"):
