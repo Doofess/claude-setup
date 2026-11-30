@@ -144,7 +144,8 @@ or wiki read, after friction, and before it changes its own setup. It cues Matt'
 enables his plugin, and starts large work with `/mattpocock-skills:grill-with-docs`, which keeps `GLOSSARY.md` and
 `docs/adr/` current while it grills. In a project with a roster, its `roster-routing.md` has the lead hold
 `to-tickets`' breakdown to the project's ticket routing rule before you approve it, give each ticket to the builder whose
-area it touches, and split `implement-spec`'s review fixes into one builder per area.
+area it touches, and send each of `implement-spec`'s review fixes back to the builder of the ticket whose change it
+touches, resumed, where the project's rules resume builders (elsewhere, one builder per area).
 
 ### The wiki
 
