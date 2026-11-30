@@ -237,7 +237,8 @@ roster: its own `.claude/settings.json` (plugins at project scope, skill trims, 
 history, each with an MCP server only when that one agent needs it, written in its frontmatter. The global layer carries
 only what is the same everywhere. A plugin the project enables is not downloaded by enabling it: on each PC, run
 `install.ps1 -Project <clone>` once in every clone that enables one (see [Set up a new machine](#set-up-a-new-machine-windows));
-`-Check -Project <clone>` shows one row per plugin.
+`-Check -Project <clone>` shows one row per plugin. It covers the plugins from a marketplace (`<name>@<marketplace>`),
+not the ones Claude Code loads itself (`@skills-dir`, from the clone's `.claude/skills/`).
 
 ## Set up a new machine (Windows)
 
@@ -268,9 +269,9 @@ only what is the same everywhere. A plugin the project enables is not downloaded
    ```
 
    `install.cmd` runs `install.ps1` under PowerShell 7 when it is installed, else Windows PowerShell, past 5.1's
-   blocked-scripts policy. From Git Bash, run `./install.sh`, which calls it. `-Check` before the first install
-   changes nothing and shows what the install will fix: with no `~/.claude/settings.json` yet, its `Claude Code
-   settings` row and the rows that read that file fail.
+   blocked-scripts policy. From Git Bash, run `./install.sh`, which picks the engine the same way. `-Check` before
+   the first install changes nothing and shows what the install will fix: with no `~/.claude/settings.json` yet, its
+   `Claude Code settings` row and the rows that read that file fail.
 
 5. Restart Claude Code and open a new terminal tab.
 
@@ -324,10 +325,15 @@ install rewrites them. The marketplace's source is the clone's own `extraKnownMa
 `anthropics/claude-plugins-official` for `claude-plugins-official`; with neither, nothing is added and the failure says
 so. A `ref` the entry pins goes to the add as `owner/repo#ref` (or `<git URL>#ref`), which Claude Code 2.1.332 reads.
 The add has no form for a sub-path (`path`) or `sparsePaths`, nor for a ref after a URL it does not take for git (one
-not ending `.git`, off github.com), so when it adds a marketplace without one of those, that plugin's row is a FAIL
-naming what was dropped. It then prints one row per enabled plugin (`at project scope`, a FAIL while missing), or one `Project plugins`
-row when the file enables none (`ok`), is not JSON or the folder is missing (a FAIL). `-Check -Project <clone>` prints
-only those rows and installs nothing; `-Json` works with it as with `-Check`. A second run installs nothing.
+not ending `.git`, off github.com). On every run, `-Check` too, the `ref`, `path` and `sparsePaths` the entry pins are
+compared with the source `~/.claude/plugins/known_marketplaces.json` records for that marketplace: while the record
+lacks one (the add dropped it, or the marketplace was already known from another source), that plugin's row is a FAIL
+naming it. An entry after one of Claude Code's own suffixes (`@skills-dir`, a plugin it loads from the clone's
+`.claude/skills/`, and `@builtin`, `@inline` and `@synced`) is not from a marketplace, so it is skipped. It then
+prints one row per enabled marketplace plugin (`at project scope`, a FAIL while missing), or one `Project plugins` row
+when the file enables none (`ok`, naming any skipped ones), is not JSON or the folder is missing (a FAIL). `-Check
+-Project <clone>` prints only those rows and installs nothing; `-Json` works with it as with `-Check`. A second run
+installs nothing.
 
 It backs up the previous files (`CLAUDE.md`, `settings.json`, `statusbar.py`, `keybindings.json`, the state file,
 `agents/`, `~/.claude.json` and the plugin records `known_marketplaces.json` and `installed_plugins.json`, plus the

@@ -1042,9 +1042,9 @@ function Remove-AllUserPlugins([scriptblock]$claude = { & claude @args }, $faile
   try {
     # An empty string goes through ConvertFrom-Json without an error, so a CLI that failed and printed nothing would read
     # as "no plugins" and the reset would be recorded as done.
-    $global:LASTEXITCODE = 0
-    $text = (& $claude plugin list --json 2>$null | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or -not $text) { throw 'plugin list failed' }
+    $c = Invoke-Git $claude @('plugin', 'list', '--json')   # UTF-8, as git's output (Invoke-Git)
+    $text = ($c.Lines -join "`n").Trim()
+    if ($c.Code -ne 0 -or -not $text) { throw 'plugin list failed' }
     $parsed = $text | ConvertFrom-Json
     $listed = @($parsed | ForEach-Object { $_ } | Where-Object { $_ -and $_.id })   # Windows PowerShell 5.1 returns a JSON array as one object
   } catch {
@@ -1073,9 +1073,9 @@ function Remove-AllUserPlugins([scriptblock]$claude = { & claude @args }, $faile
 function Get-MarketplaceNames([scriptblock]$claude = { & claude @args }, [string]$knownPath = '') {
   $names = $null
   try {
-    $global:LASTEXITCODE = 0
-    $text = (& $claude plugin marketplace list --json 2>$null | Out-String).Trim()
-    if ($LASTEXITCODE -eq 0 -and $text) {
+    $c = Invoke-Git $claude @('plugin', 'marketplace', 'list', '--json')   # UTF-8, as git's output (Invoke-Git)
+    $text = ($c.Lines -join "`n").Trim()
+    if ($c.Code -eq 0 -and $text) {
       $parsed = $text | ConvertFrom-Json
       $names = @($parsed | ForEach-Object { $_ } | Where-Object { $_ -and $_.name } | ForEach-Object { [string]$_.name })
     }
@@ -1387,6 +1387,8 @@ function Get-WorkflowsRow([object[]]$states) {
 # git and gh write UTF-8, and both engines decode a native command's output in [Console]::OutputEncoding, an OEM code
 # page by default, so the call runs with it at UTF-8 and the console's own is put back after: a non-ASCII GitHub name
 # was mangled before Set-RepoIdentity stored it, for good, and Get-GitIdentity mangled it again on the way to the wiki.
+# The claude CLI's JSON lists are read through it too: under code page 437 a clone path's e-acute came back as two box
+# characters, so an installed plugin read missing (#115).
 function Invoke-Git([scriptblock]$git, [string[]]$gitArgs) {
   $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
   $global:LASTEXITCODE = 0
@@ -1530,9 +1532,9 @@ function Get-ProjectPluginState([string]$repoDir, [string]$id, [scriptblock]$cla
   $s = [pscustomobject]@{ State = 'unreadable'; Detail = '' }
   Push-Location -LiteralPath $repoDir
   try {
-    $global:LASTEXITCODE = 0
-    $text = (& $claude plugin list --json 2>$null | Out-String).Trim()
-    $code = $LASTEXITCODE
+    $c = Invoke-Git $claude @('plugin', 'list', '--json')   # UTF-8, as git's output (Invoke-Git)
+    $text = ($c.Lines -join "`n").Trim()
+    $code = $c.Code
   } catch { $text = ''; $code = 1 }
   finally { Pop-Location }
   if ($code -ne 0 -or -not $text) { $s.Detail = 'claude plugin list --json printed no readable JSON'; return $s }
@@ -1694,11 +1696,15 @@ function Get-ProjectPluginReport($r, [string]$repoDir, [string]$id, [string]$mar
 # url URL, or local path its extraKnownMarketplaces entry gives, else anthropics/claude-plugins-official for that
 # marketplace, else ''. A pinned ref follows after a '#', which 2.1.332's add reads on owner/repo and on a URL it takes
 # for git (ending .git, with /_git/, user@host:path, or on github.com). Dropped lists what the entry pins that the add
-# cannot take: a ref after any other URL, a repo's sub-path (path) or sparsePaths. Settings is the file's path; Error is
-# set when the folder is missing or the file unreadable (no file is no plugins). Reads only.
+# cannot take: a ref after any other URL, a repo's sub-path (path) or sparsePaths; Pins all it pins of those three
+# (Get-MarketplacePins), for Invoke-ProjectPlugins to compare with the marketplace's record. Settings is the file's
+# path; Error is set when the folder is missing or the file unreadable (no file is no plugins). Reads only.
+# An id after one of the engine's own sentinels is no marketplace plugin, so it goes to Skipped, not Plugins: @skills-dir
+# is a plugin loaded from the project's .claude/skills/, @builtin one bundled with Claude Code, @inline one for the
+# session and @synced one from claude.ai (2.1.332). No marketplace of those names exists to add or install from.
 function Get-ProjectPlugins([string]$projectDir) {
   $path = Join-Path $projectDir '.claude\settings.json'
-  $r = [pscustomobject]@{ Settings = $path; Error = ''; Plugins = @() }
+  $r = [pscustomobject]@{ Settings = $path; Error = ''; Plugins = @(); Skipped = @() }
   if (-not (Test-Path -LiteralPath $projectDir -PathType Container)) { $r.Error = "no folder $projectDir"; return $r }
   if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $r }
   try { $s = Read-Utf8 $path | ConvertFrom-Json } catch { $r.Error = "unreadable: $path is not JSON"; return $r }
@@ -1711,9 +1717,11 @@ function Get-ProjectPlugins([string]$projectDir) {
   if (-not $enabled -or $enabled.Value -isnot [System.Management.Automation.PSCustomObject]) { return $r }
   foreach ($p in $enabled.Value.PSObject.Properties) {
     if (-not ($p.Value -is [bool] -and $p.Value)) { continue }
+    if ($p.Name -match '@(skills-dir|builtin|inline|synced)$') { $r.Skipped += $p.Name; continue }
     $market = ($p.Name -split '@')[-1]
     $source = ''
     $dropped = @()
+    $pins = @()
     $entry = $null
     if ($markets -and $markets.Value -is [System.Management.Automation.PSCustomObject]) { $entry = $markets.Value.PSObject.Properties[$market] }
     if ($entry -and $entry.Value -and $entry.Value.PSObject.Properties['source']) {
@@ -1727,26 +1735,61 @@ function Get-ProjectPlugins([string]$projectDir) {
         else { $dropped += "ref $($src.ref)" }
       }
       if ($remote -and $src.PSObject.Properties['path'] -and $src.path) { $dropped += "path $($src.path)" }
-      if ($remote -and $src.PSObject.Properties['sparsePaths'] -and @($src.sparsePaths).Count) { $dropped += "sparsePaths $(@($src.sparsePaths) -join ' ')" }
+      if ($remote -and $src.PSObject.Properties['sparsePaths'] -and @($src.sparsePaths).Count) { $dropped += "sparsePaths $(@(@($src.sparsePaths) | Sort-Object) -join ' ')" }
+      if ($remote) { $pins = @(Get-MarketplacePins $src) }
     }
     if (-not $source -and $market -eq 'claude-plugins-official') { $source = 'anthropics/claude-plugins-official' }
-    $r.Plugins += [pscustomobject]@{ Id = $p.Name; Marketplace = $market; Source = $source; Dropped = $dropped }
+    $r.Plugins += [pscustomobject]@{ Id = $p.Name; Marketplace = $market; Source = $source; Dropped = $dropped; Pins = $pins }
   }
   return $r
+}
+
+# What marketplace source $src (an extraKnownMarketplaces or known_marketplaces.json "source" object) pins: its ref, its
+# sub-path (path) and its sparsePaths, each as Key and Text ('ref v2', 'sparsePaths a b'), the paths sorted.
+function Get-MarketplacePins($src) {
+  $pins = @()
+  if ($null -eq $src) { return $pins }
+  foreach ($key in 'ref', 'path') {
+    if ($src.PSObject.Properties[$key] -and $src.$key) { $pins += [pscustomobject]@{ Key = $key; Text = "$key $($src.$key)" } }
+  }
+  if ($src.PSObject.Properties['sparsePaths'] -and @($src.sparsePaths).Count) {
+    $pins += [pscustomobject]@{ Key = 'sparsePaths'; Text = "sparsePaths $(@(@($src.sparsePaths) | Sort-Object) -join ' ')" }
+  }
+  return $pins
+}
+
+# The pins in $pins (Get-MarketplacePins of what the project pins) that marketplace $marketplace's record in $knownPath
+# (~/.claude/plugins/known_marketplaces.json, where Claude Code keeps the source it was added from) lacks or holds
+# otherwise, as their Text; $null when that record cannot be read (no file, not JSON, no entry for $marketplace).
+# Reads only, so -Check uses it.
+function Get-MarketplacePinGap([string]$knownPath, [string]$marketplace, $pins) {
+  if (-not $knownPath -or -not (Test-Path -LiteralPath $knownPath -PathType Leaf)) { return $null }
+  try { $known = Read-Utf8 $knownPath | ConvertFrom-Json } catch { return $null }
+  if ($known -isnot [System.Management.Automation.PSCustomObject] -or -not $known.PSObject.Properties[$marketplace]) { return $null }
+  $entry = $known.$marketplace
+  $recorded = $null
+  if ($entry -is [System.Management.Automation.PSCustomObject] -and $entry.PSObject.Properties['source']) { $recorded = $entry.source }
+  $has = @(Get-MarketplacePins $recorded | ForEach-Object { $_.Text })
+  $gap = @(@($pins) | Where-Object { $_ -and $has -notcontains $_.Text } | ForEach-Object { $_.Text })
+  return ,$gap   # the comma keeps an empty list from reaching the caller as $null
 }
 
 # install.ps1 -Project $projectDir: each plugin Get-ProjectPlugins finds is installed with Install-ProjectPlugin (so a
 # second run installs nothing, and the tracked settings file keeps its bytes), then read back for its row. -DryRun
 # (under -Check) installs nothing and only reads. Returns Lines (what the run prints, as Get-ProjectPluginReport's) and
 # Rows (Name, Expected, Actual, Status, as the check table's): one per plugin, or one 'Project plugins' row when the
-# file enables none or cannot be read.
+# file enables none (the engine's own, Get-ProjectPlugins' Skipped, are named there) or cannot be read.
 function Invoke-ProjectPlugins([string]$projectDir, [scriptblock]$claude = { & claude @args }, [string]$knownPath = '', [scriptblock]$git = { & git @args }, [switch]$DryRun) {
   $found = Get-ProjectPlugins $projectDir
   $lines = @()
   $rows = @()
   $want = 'each plugin its .claude/settings.json enables, installed'
   if ($found.Error) { $rows += [pscustomobject]@{ Name = 'Project plugins'; Expected = $want; Actual = $found.Error; Status = 'FAIL' } }
-  elseif ($found.Plugins.Count -eq 0) { $rows += [pscustomobject]@{ Name = 'Project plugins'; Expected = $want; Actual = "none enabled in $($found.Settings)"; Status = 'ok' } }
+  elseif ($found.Plugins.Count -eq 0) {
+    $none = "none enabled in $($found.Settings)"
+    if ($found.Skipped.Count) { $none += "; Claude Code loads its own: $($found.Skipped -join ', ')" }
+    $rows += [pscustomobject]@{ Name = 'Project plugins'; Expected = $want; Actual = $none; Status = 'ok' }
+  }
   foreach ($p in $found.Plugins) {
     $unpinned = ''
     if (-not $DryRun) {
@@ -1754,13 +1797,20 @@ function Invoke-ProjectPlugins([string]$projectDir, [scriptblock]$claude = { & c
       try { $res = Install-ProjectPlugin $projectDir $p.Id $p.Marketplace $p.Source $claude $knownPath $git }
       catch { $res = New-ProjectPluginFailure $projectDir $p.Id $p.Marketplace $p.Source $_.Exception.Message }
       $lines += @(Get-ProjectPluginReport $res $projectDir $p.Id $p.Marketplace $p.Source)
-      # A marketplace added here without what the project pins for it fails the row, so the drop is never a silent ok.
-      if ($res.Marketplace -eq 'added' -and @($p.Dropped).Count) {
-        $unpinned = "the $($p.Marketplace) marketplace was added without its pinned $(@($p.Dropped) -join ', '), which claude plugin marketplace add cannot take"
-        $lines += [pscustomobject]@{ Text = "    $unpinned"; Color = 203 }
-      }
     }
     try { $s = Get-ProjectPluginState $projectDir $p.Id $claude $git } catch { $s = [pscustomobject]@{ State = 'unreadable'; Detail = $_.Exception.Message } }
+    # What the project pins for the marketplace is compared with the source it is known from on every run, -Check too,
+    # so a pin the add dropped, or a marketplace known from another source, is never a silent ok once installed (#115).
+    if (@($p.Pins).Count -and $s.State -eq 'installed') {
+      $gap = Get-MarketplacePinGap $knownPath $p.Marketplace $p.Pins
+      if ($null -eq $gap) { $unpinned = "no readable record of the $($p.Marketplace) marketplace in $knownPath to show its pinned $(@($p.Pins | ForEach-Object { $_.Text }) -join ', ')" }
+      elseif ($gap.Count) {
+        $unpinned = "the $($p.Marketplace) marketplace is known here without its pinned $($gap -join ', ')"
+        $cannot = @($gap | Where-Object { @($p.Dropped) -contains $_ })
+        if ($cannot.Count) { $unpinned += " ($($cannot -join ', '): claude plugin marketplace add cannot take it)" }
+      }
+      if ($unpinned -and -not $DryRun) { $lines += [pscustomobject]@{ Text = "    $unpinned"; Color = 203 } }
+    }
     $actual = $s.State
     if ($s.Detail) { $actual = "$($s.State): $($s.Detail)" }
     $status = 'FAIL'
