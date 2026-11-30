@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -8,6 +9,8 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, "skills", "advisor-switch", "advisor.py")
+SKILL = os.path.join(ROOT, "skills", "advisor-switch", "SKILL.md")
+AGENTS = os.path.join(ROOT, ".claude", "agents")
 
 
 class AdvisorSwitchTest(unittest.TestCase):
@@ -82,6 +85,29 @@ class AdvisorSwitchTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0)
         status = subprocess.run(["git", "status", "--porcelain"], cwd=self.project, capture_output=True, text=True).stdout
         self.assertEqual(status, "")
+
+
+class TriggerTest(unittest.TestCase):
+    """The advisor costs an uncached read per call, so its trigger is large work or a stuck Opus, not any plan."""
+
+    def text(self):
+        with open(SKILL, encoding="utf-8") as f:
+            return f.read()
+
+    def description(self):
+        line = next(l for l in self.text().splitlines() if l.startswith("description:"))
+        return line.partition(":")[2]
+
+    def test_it_turns_on_for_large_work_or_a_stuck_opus(self):
+        description = self.description()
+        for token in ("implement-spec", "multi-ticket", "stuck", "Fable", "off"):
+            self.assertIn(token, description)
+
+    def test_every_agent_it_names_is_on_the_roster(self):
+        # The clean slate deleted the user-level `worker`; a trigger naming a gone agent never matches as written.
+        roster = {name[:-3] for name in os.listdir(AGENTS) if name.endswith(".md")}
+        named = set(re.findall(r"`([A-Za-z-]+)` (?:sub)?agents?\b", self.text()))
+        self.assertLessEqual(named, roster)
 
 
 if __name__ == "__main__":
