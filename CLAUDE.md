@@ -1,7 +1,7 @@
 # claude-setup (this repo)
 
 ## What lives where
-- The global layer, installed on every PC by `install.ps1`: root `settings.json` (the template), `statusbar.py`, `skills/` (`chief-of-staff` among them), `themes/`, `mods/session-cards`, the saved workflows in `workflows/` (as `~/.claude/workflows/`), and `global/CLAUDE.md` as `~/.claude/CLAUDE.md`, the global rules (the team lead, grilling, plans, `gh`, which `code-review`). It also clones the wiki, `Doofess/agent-wiki`, to `C:\dev\agent-wiki`. No plugins, agents, hooks, MCP servers or language servers at user level.
+- The global layer, installed on every PC by `install.ps1`: root `settings.json` (the template), `statusbar.py`, `skills/` (`chief-of-staff` among them), `themes/`, `mods/session-cards`, the saved workflows in `workflows/` (as `~/.claude/workflows/`), and `global/CLAUDE.md` as `~/.claude/CLAUDE.md`, the global rules (the team lead, grilling, plans, `gh`, outside text, which `code-review`). It also clones the wiki, `Doofess/agent-wiki`, to `C:\dev\agent-wiki`. No plugins, agents, hooks, MCP servers or language servers at user level.
 - This repo's own project config, never installed: `.claude/settings.json` (Matt Pocock's plugin, three skill trims, claude.ai connectors off, the pre-merge gate hook, agent worktrees based on the lead's HEAD), the `live-check` skill, the 11-agent roster in `.claude/agents/` and its hook scripts in `.claude/hooks/` (see Agents). There is no `.mcp.json`: no MCP server starts with a session.
 - Matt's per-repo setup: the Agent skills block below, `docs/agents/` and `GLOSSARY.md`. Use the glossary's terms.
 
@@ -29,7 +29,7 @@ Single-context: `GLOSSARY.md` at the root, and `docs/adr/` from the first ADR on
 
 ## Tests
 - `python tests/run.py`: the tests `python -m unittest discover -s tests` finds, shared out to one worker process per CPU. One module: `python -m unittest tests.<module> -q`.
-- `claude plugin test mods/session-cards` and `claude plugin validate mods/session-cards` (its one plugin-directory warning is pre-existing).
+- `claude plugin test mods/session-cards` and `claude plugin validate --strict mods/session-cards` (it type-checks the mod; a type error or a manifest warning exits 1; its one plugin-directory warning, no icon, does not fail it).
 
 ## Install
 - Only from main, after merging: `pwsh -NoProfile -File install.ps1`. A worktree's install repoints `CLAUDE_CODE_PLUGIN_DIRS`.
@@ -39,7 +39,7 @@ Single-context: `GLOSSARY.md` at the root, and `docs/adr/` from the first ADR on
 ## Flow
 The lead's section: "you" is the main session, never a subagent.
 - Work in worktrees under `.claude/worktrees/`, open a PR, run the `pre-merge-review` skill, then `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>` (the reviewed head, so a commit pushed after the review cannot merge with it).
-- The gate hook in `.claude/settings.json` refuses that merge until `gate.py record` holds a review of the PR's head. It finds a merge anywhere in a command's text, quoted or as data, so write such text with the file tool: `gh pr merge`, and the same through `gh api` (the REST `repos/<owner>/<repo>/pulls/<n>/merge` endpoint, pinned by `-f sha=<head>`, and a GraphQL `mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest` with its `pullRequestId` written out, pinned by `expectedHeadOid`). It needs `~/.claude/skills/pre-merge-review/gate.py` (from `install.ps1`) and `python` on PATH; without them it lets every command run.
+- The gate hook in `.claude/settings.json` refuses that merge until `gate.py record` holds a review of the PR's head. It reads every Bash, PowerShell and Monitor command (Monitor runs a shell command too, 2.1.332). It finds a merge anywhere in a command's text, quoted or as data, so write such text with the file tool: `gh pr merge`, and the same through `gh api` (the REST `repos/<owner>/<repo>/pulls/<n>/merge` endpoint, pinned by `-f sha=<head>` in the same call, and a GraphQL `mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest` with its `pullRequestId` written out in its own input, pinned by `expectedHeadOid` there). It needs `~/.claude/skills/pre-merge-review/gate.py` (from `install.ps1`) and `python` on PATH; without them it lets every command run.
 - Leave the worktree directory before merging, or its removal fails.
 
 ## Engine facts

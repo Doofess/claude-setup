@@ -318,7 +318,9 @@ export function hintPieces(hint: string): HintPiece[] {
     if (PILL.test(part)) {
       pieces.push({ kind: 'pill', text: part })
     } else if (badge !== null) {
-      pieces.push({ kind: 'badge', word: badge[1], mark: badge[2], number: badge[3] })
+      // The regex's three groups always match; the defaults only satisfy the index type.
+      const [, word = '', mark = '', number = ''] = badge
+      pieces.push({ kind: 'badge', word, mark, number })
     } else {
       text(part)
     }

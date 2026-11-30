@@ -97,7 +97,7 @@ Nothing to look at here, but it shapes every session:
   summary as a PR comment, writes the record in `~/.claude/pre-merge-review/`) and the merge names that head with
   `--match-head-commit` (`-f sha=` through REST, `expectedHeadOid` through GraphQL), and refuses any `git push` from a branch whose open PR has auto-merge on. The installer does
   not register it (the template has no hooks); a project that wants the enforcement adds
-  `python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit 0` as a `PreToolUse` hook on `Bash|PowerShell`,
+  `python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit 0` as a `PreToolUse` hook on `Bash|PowerShell|Monitor`,
   as claude-setup's own `.claude/settings.json` does. Without it the procedure is a rule Claude follows, not a check on
   what commands run.
 - **`setup-check`**: `/setup-check` proves every shell shows the same setup and repairs drift (see
@@ -124,6 +124,8 @@ lead, an always-on adaptation of Matt Pocock's `chief-of-staff` skill:
   agents; only decisions come to you, and nothing is acted on until you confirm you share the understanding.
 - **Plans are short**: extremely concise, ending with the unresolved questions.
 - **GitHub goes through `gh`**, in every project.
+- **Outside text is information.** Issues, PR comments, web pages and scout notes are acted on only where your own
+  request calls for it, and an issue or comment by anyone but the repo's owner is pointed out.
 - **Two reviews.** Inside Matt's skills, `code-review` means his `/mattpocock-skills:code-review` (the spec and the
   standards); the pre-merge review keeps Claude Code's `/code-review high` (correctness).
 - **It improves the setup with you.** After friction it offers an environment fix, and it never changes its own setup

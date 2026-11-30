@@ -156,7 +156,8 @@ class ProjectConfigTest(unittest.TestCase):
 
     def test_the_gate_is_the_one_session_hook(self):
         hooks = load(".claude", "settings.json")["hooks"]
-        self.assertEqual(hooks, {"PreToolUse": [{"matcher": "Bash|PowerShell", "hooks": [
+        # Why Monitor: it runs a shell command too (2.1.332), so a merge through it must meet the gate as well.
+        self.assertEqual(hooks, {"PreToolUse": [{"matcher": "Bash|PowerShell|Monitor", "hooks": [
             {"type": "command", "command": GATE, "timeout": 30}]}]})
         self.assertTrue(os.path.isfile(os.path.join(ROOT, "skills", "pre-merge-review", "gate.py")))
         # .claude/hooks holds the roster's scripts, wired in each agent's own file and never here (tests/test_roster.py).
