@@ -6,9 +6,9 @@ Usage: git_guard.py builder | merger | scout   (the hook's JSON on stdin; exit 2
 every profile: gh is read-only. A known read verb passes on any group (`gh pr view|list|diff|checks|status`, `gh
          issue view`, `gh auth status`, `gh run list`); a REST `gh api` passes with GET and no fields. A group with
          no verb (`gh pr`, a gh alias) is refused, but with a help flag (`gh pr --help`); a call with no group (`gh -R
-         o/r`) passes. Both pass only with no runner word (xargs, parallel, find's -exec) anywhere in the command,
-         quoted or not: a runner can append the verb. Every other gh call is refused: the lead opens pull requests and
-         writes to GitHub.
+         o/r`) passes. Both, and every `gh api` call, pass only with no runner word (xargs, parallel, find's -exec)
+         anywhere in the command, quoted or not: a runner can append the verb, or feed gh api a method or endpoint.
+         Every other gh call is refused: the lead opens pull requests and writes to GitHub.
 builder: every push: `git push`, `git send-pack`, `git http-push`, `git subtree push`, `git lfs push`; every `gh api
          graphql`.
 merger:  every push but `git push [-u] origin <branch>` with a plain branch name that is not main (so no `:`
@@ -81,8 +81,8 @@ MUTATION = re.compile(r"\bmutation\b")
 GRAPHQL_URL = re.compile(r"https?://[^/\s]+/(?:api/)?graphql/?", re.IGNORECASE)  # github.com's, an Enterprise host's
 # A runner that appends words to the command it runs: xargs, GNU parallel, find's -exec/-execdir/-ok/-okdir, fd's
 # --exec/--exec-batch. fd's -x and -X are left out: as words they are too common (`bash -x`, `gh api -X GET`).
-# Why: it decides only whether a verbless gh call's help flag, or a gh call with no group, can pass: a runner can
-# append the group and verb. Matched anywhere, quoted or not, in any case, by the user's ruling (2026-11-30): a
+# Why: it decides only whether a verbless gh call's help flag, a gh call with no group, or a gh api call can pass: a
+# runner can append the group and verb, or gh api's method and endpoint. Matched anywhere, quoted or not, in any case, by the user's ruling (2026-11-30): a
 # reading of where a runner stands was bypassed twice (PR #118 review round 2).
 RUNNER = re.compile(r"\b(?:xargs|parallel)\b|(?<![\w-])--?(?:exec|ok)(?:dir)?\b", re.IGNORECASE)
 REDIRECT = re.compile(r"""(?:[0-9]*|&|\*)(?:>>?|<)&?""")  # matched at a word's start; `*>` is PowerShell's all streams
@@ -720,6 +720,11 @@ def gh_problem(words, raws, graphql, runner):
     runner word (RUNNER) stands anywhere in the command."""
     group, verb = gh_command(words)
     if group == "api":
+        # Why: a runner can feed gh api its method or endpoint (`echo -X PUT | xargs gh api <endpoint>`), out of the
+        # guard's sight, so any gh api call beside a runner word is refused, by the user's ruling on #119 item 2.
+        if runner:
+            return ("a gh api call beside a runner word (xargs, parallel, -exec), which can feed it a method or "
+                    "endpoint; write the call out in full")
         # Why: REST and GraphQL reach every write gh pr has, and more (a commit through contents/, a merge into main).
         return api_problem(words, raws, graphql)
     if group in GH_READ_GROUPS or verb in GH_READ_VERBS:

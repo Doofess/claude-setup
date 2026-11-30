@@ -650,6 +650,9 @@ class SetupReviewRunTest(unittest.TestCase):
             "round 2 of 3": (None, None, 2),
             "spec 75 round 3": (None, 75, 3),
             "round: 2 spec #4 project D:\\work\\some project": ("D:\\work\\some project", 4, 2),
+            # #119 item 5: a quoted value after `spec ` is read as after `spec=`.
+            'spec "%s"' % url: (None, url, 1),
+            "spec '#4' round 2": (None, 4, 2),
         }
         for text, (project, spec, round_) in cases.items():
             with self.subTest(text=text):
@@ -659,6 +662,24 @@ class SetupReviewRunTest(unittest.TestCase):
                     self.assertIn("TARGET PROJECT: `%s`." % project, prompt)
                 else:
                     self.assertIn("git rev-parse --show-toplevel", prompt)
+                self.assertEqual((out["result"]["spec"], out["result"]["round"]), (spec, round_))
+
+    def test_an_unquoted_path_followed_by_a_key_word_stops_and_asks_to_quote_it(self):
+        # #119 item 3, by the user's ruling (wiki SIM 0014: the workflow doesn't guess at args): "setup round 2" could
+        # be the path's own end, so the run stops before any agent rather than split the path.
+        for text in ("D:\\reviews\\setup round 2", "C:\\dev\\issue #3", "round 2 D:\\work\\proj spec 4",
+                     "D:\\work\\proj spec=4"):
+            with self.subTest(text=text):
+                out = self.run_script(args=text)
+                self.assertFalse(out["ok"])
+                self.assertIn("quote", out["error"])
+                self.assertEqual(out["calls"], [])
+        for text, (project, spec, round_) in {'"D:\\reviews\\setup round 2"': ("D:\\reviews\\setup round 2", None, 1),
+                                              '"D:\\reviews\\setup" round 2': ("D:\\reviews\\setup", None, 2),
+                                              "round 2 D:\\work\\proj": ("D:\\work\\proj", None, 2)}.items():
+            with self.subTest(text=text):
+                out = self.ok(args=text)
+                self.assertIn("TARGET PROJECT: `%s`." % project, self.by_role(out, "review")[0]["prompt"])
                 self.assertEqual((out["result"]["spec"], out["result"]["round"]), (spec, round_))
 
     def test_no_args_reviews_the_working_directory(self):
@@ -686,6 +707,11 @@ class SetupReviewRunTest(unittest.TestCase):
             ("spec=foo", "issue URL"), ("spec foo", "issue URL"), ("spec 0", "issue URL"), ("#0", "issue URL"),
             ("spec https://github.com/owner/repo/pull/9", "issue URL"),
             ("spec=https://github.com/owner/repo/issues/0", "issue URL"),
+            # Why: the association read goes to gh's default host, so an issue on another host was read from the
+            # wrong one (#119 item 4, by the user's ruling: github.com only).
+            ({"spec": "https://ghe.example.com/owner/repo/issues/9"}, "github.com"),
+            ("spec https://ghe.example.com/owner/repo/issues/9", "github.com"),
+            ("https://ghe.example.com/owner/repo/issues/9", "github.com"),
             # Why: a round that is no whole number from 1 was only logged, so `round=three` or `round=3, spec=75`
             # ran all 19 agents as a first round (PR #118 review, round 3). Keys are separated by spaces.
             ("round=three", "whole number"), ("round 0", "whole number"), ("round=3,", "whole number"),
