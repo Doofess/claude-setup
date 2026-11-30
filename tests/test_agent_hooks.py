@@ -364,8 +364,9 @@ class MergerGitGuardTest(GuardCase):
 
     def test_removing_a_builder_worktree_or_branch_is_refused(self):
         # #131 item 4: a review fix resumes the ticket's builder in its worktree on its branch until the PR merges, and
-        # the lead removes both then (CLAUDE.md `## Flow`); the merger's Tidy step is gone. `update-ref -d` is the
-        # obvious retry after `branch -D` is refused.
+        # the lead removes both then (CLAUDE.md `## Flow`); the merger's Tidy step is gone. PR #133 review: any
+        # `update-ref` of a branch deletes it (`-d`, the null sha) or moves it from under a resumable worktree, refs are
+        # case-insensitive on NTFS, and the merger's steps write no branch ref that way.
         on_branch = self.repo_on("worktree-matt-bootstrap")
         for command in (
             "git worktree remove ../x",
@@ -376,6 +377,10 @@ class MergerGitGuardTest(GuardCase):
             "git branch -D worktree-agent-1",
             "git branch --delete worktree-agent-1",
             "git update-ref -d refs/heads/worktree-agent-1",
+            "git update-ref refs/heads/worktree-agent-1 0000000000000000000000000000000000000000",
+            "git update-ref refs/heads/worktree-agent-1 HEAD",
+            "git update-ref -m x Refs/Heads/worktree-agent-1 HEAD",
+            "git update-ref -d REFS/HEADS/worktree-agent-1",
         ):
             err = self.refused(command, cwd=on_branch)
             self.assertIn("the lead removes", err, command)
@@ -511,7 +516,6 @@ class MergerGitGuardMainRefTest(GuardCase):
             "git branch --contains main",
             "git branch --list main",
             "git branch -a",
-            "git update-ref refs/heads/worktree-agent-1 HEAD",
             "git update-ref HEAD abc",
             "git fetch origin main",
             "git fetch origin main:refs/remotes/origin/main",

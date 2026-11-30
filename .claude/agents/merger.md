@@ -47,7 +47,7 @@ You merge one builder branch into the integration branch and leave that branch g
   - a move to main (checkout or switch to it, `-` or `@{-N}`, `git rebase <upstream> main`), and a fetch or pull into main;
   - any ref write to main (`branch -f/-m/-M/-D main`, `update-ref refs/heads/main`, `filter-branch -- --all`);
   - a history change in a folder on main (`subtree add/pull/merge`, a `notes` write and `stash pop` among them): the folder is wherever git acts (`-C`, `cd`, `--git-dir`), and an unresolvable folder is refused;
-  - every `git worktree` call but `list`, and a branch delete (`branch -d/-D`, `update-ref -d`): a review fix resumes the builder in its worktree on its branch, and the lead removes both;
+  - every `git worktree` call but `list`, a branch delete (`branch -d/-D`) and every `update-ref` of a branch (`refs/heads/`): a review fix resumes the builder in its worktree on its branch, and the lead removes both;
   - every gh call but a read (`gh pr view|list|diff|checks`, a REST `gh api` GET; no `gh api graphql`): gh is read-only, so the PR-merge command is refused too. Main changes only through a reviewed pull request, which is the lead's to merge, and a forced push can destroy another agent's commits. It counts a `git` or `gh` word anywhere in a command as a call, so change text that holds those words with the Edit tool rather than `sed` or a heredoc. If a guard blocks something you need, report it; never route around it.
 
 ## Report
