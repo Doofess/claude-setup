@@ -3,9 +3,14 @@ param([Parameter(Mandatory)][string]$Out, [int]$Columns = 120, [int]$Rows = 30, 
 # Starts a demo claude.exe in its own Windows Terminal window, captures it with PrintWindow, then stops only that
 # claude.exe through stop-demo.ps1 (with -Keep, prints the stop command instead).
 $ErrorActionPreference = 'Stop'
-# Why dontAsk with a prompt (#113): the prompt runs a turn in a session with none of the calling agent's guards, so it
-# refuses every tool call it would ask about. With no prompt no turn runs, and the demo renders as before.
+# Why dontAsk, and only dontAsk, with a prompt (#113): the prompt runs a turn in a session with none of the calling
+# agent's guards, so it refuses every tool call it would ask about (a plan-mode demo with a prompt acted as the lead in
+# the real checkout on 2026-11-30). With no prompt no turn runs, and -Mode draws any mode's label as before.
 if (-not $Mode) { $Mode = if ($Prompt) { 'dontAsk' } else { 'bypassPermissions' } }
+if ($Prompt -and $Mode -cne 'dontAsk') {
+  Write-Output "refused: a demo with -Prompt runs only in dontAsk, not '$Mode'. Drop -Mode, or drop -Prompt to draw another mode's label."
+  exit 1
+}
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text;

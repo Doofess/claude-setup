@@ -1963,7 +1963,7 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
 function Start-Sleep { }
 """
 
-    def capture(self, *args, window=True):
+    def run_capture(self, *args, window=True):
         folder = tempfile.mkdtemp(prefix="capture test ")
         self.addCleanup(shutil.rmtree, folder, True)
         png = os.path.join(folder, "a.png")
@@ -1971,6 +1971,10 @@ function Start-Sleep { }
         env = dict(os.environ, QUIET_WINDOW="1" if window else "")
         p = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command], env=env,
                            capture_output=True, text=True, timeout=180)
+        return p, png
+
+    def capture(self, *args, window=True):
+        p, png = self.run_capture(*args, window=window)
         token = re.search(r"livecheck-([0-9a-f]{32})", p.stdout)
         self.assertIsNotNone(token, p.stdout + p.stderr)
         settings = os.path.join(StopDemoScriptTest.temp_path(), "livecheck-%s.json" % token.group(1))
@@ -1993,6 +1997,21 @@ function Start-Sleep { }
         code, out, png, settings = self.capture("-Prompt", "hello", window=False)
         self.assertIn(" --permission-mode dontAsk ", out)
         self.assertNotIn("bypassPermissions", out)
+        code, out, png, settings = self.capture("-Prompt", "hello", "-Mode", "dontAsk", window=False)
+        self.assertIn(" --permission-mode dontAsk ", out)
+
+    def test_a_prompted_demo_in_any_other_mode_is_refused_before_a_window_starts(self):
+        # PR #118 review round 2 finding 3: an explicit -Mode ran the prompt's turn in that mode (plan, on
+        # 2026-11-30, acted as the lead in the real checkout).
+        for mode in ("bypassPermissions", "plan", "acceptEdits", "default", "auto"):
+            p, png = self.run_capture("-Prompt", "hello", "-Mode", mode, window=False)
+            out = p.stdout + p.stderr
+            self.assertNotEqual(p.returncode, 0, mode + "\n" + out)
+            self.assertIn("dontAsk", out, mode)
+            self.assertNotIn("started:", out, mode)
+            self.assertNotRegex(out, r"livecheck-[0-9a-f]{32}", mode)  # refused before the settings file
+        code, out, png, settings = self.capture("-Mode", "plan", window=False)
+        self.assertIn(" --permission-mode plan ", out)  # no prompt, no turn: -Mode works as before
 
     def test_every_demo_turns_chrome_off(self):
         # 2026-11-30: outside bypass, a demo stopped on the Chrome dialog, whose answer is written to ~/.claude.json.
