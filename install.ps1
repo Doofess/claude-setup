@@ -942,8 +942,9 @@ function Test-VsCode([string]$folder, [string]$exe, [string]$command) {
 
 # Runs $command (statusLine.command from the installed settings) the way Claude Code does on Windows: Git Bash
 # `-c` (a non-login shell: Claude Code spawns hooks with execa's shell option, which never reads the bash profile,
-# so python must be on the Windows PATH itself), the session JSON on stdin, COLUMNS=160. CLAUDE_CODE_AUTO_COMPACT_WINDOW is pinned to 300000
-# (the environment outranks every settings file) so the context meter reads the same on every machine. The
+# so python must be on the Windows PATH itself), the session JSON on stdin, COLUMNS=160. CLAUDE_CODE_AUTO_COMPACT_WINDOW is pinned to
+# 1000000, Opus 5.5's window and the demo sample's (the environment outranks every settings file), so the context
+# meter reads the same on every machine. The
 # environment and the console encodings (the bar prints UTF-8) are put back afterwards. The input encoding is UTF-8
 # without a BOM for the pipe: at code page 65001 Windows PowerShell 5.1 writes the console's UTF-8 BOM in front of the
 # sample, and the bar's JSON parse refuses it (#86). 5.1 also encodes the piped text in $OutputEncoding (ASCII), so a
@@ -955,7 +956,7 @@ function Test-StatusBar([string]$command, [string]$sample) {
   $savedIn = [Console]::InputEncoding
   try {
     $env:COLUMNS = '160'  # wide enough for every piece of the sample, cost included
-    $env:CLAUDE_CODE_AUTO_COMPACT_WINDOW = '300000'
+    $env:CLAUDE_CODE_AUTO_COMPACT_WINDOW = '1000000'
     [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
     [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
     $OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -2276,7 +2277,7 @@ if (("$py").Trim() -ne 'True') {
     $sample = (& python -I -S (Join-Path $repo 'statusbar.py') --demo-json) -join "`n"
     $bar = Test-StatusBar $barCommand $sample
     $rows = @($bar.Output -split "\r?\n" | Where-Object { $_ -ne '' })
-    $missing = @('Opus', 'main', '42%', '$ ', '1.23', [string][char]0x2588 | Where-Object { -not $bar.Output.Contains($_) })
+    $missing = @('Opus', 'main', '12%', '$ ', '1.23', [string][char]0x2588 | Where-Object { -not $bar.Output.Contains($_) })
     if ($bar.Ok -and $rows.Count -eq 1 -and $missing.Count -eq 0) {
       if (-not $quiet) { foreach ($row in $rows) { Write-Host "    $row" } }
     } else {

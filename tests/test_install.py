@@ -110,9 +110,14 @@ class InstallerTest(unittest.TestCase):
         line = next(l for l in read("install.ps1").splitlines() if l.strip().startswith("$missing = @("))
         needles = re.findall(r"'([^']*)'", line)
         self.assertIn("Opus", needles)
+        # The pinned window is Opus 5.5's 1M (#92), the demo sample's own (#93): 112k of the 967k compact point is 12%.
+        self.assertIn("12%", needles)
+        text = read("install.ps1")
+        self.assertIn("$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW = '1000000'", text)
+        self.assertIn('CLAUDE_CODE_AUTO_COMPACT_WINDOW="1000000"', read("shell_matrix.py"))   # its bar probe, the same pin
         bar = os.path.join(ROOT, "statusbar.py")
         sample = subprocess.run(["python", "-I", "-S", bar, "--demo-json"], capture_output=True, text=True, encoding="utf-8").stdout
-        env = {**os.environ, "COLUMNS": "160", "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"}  # as Test-StatusBar sets them
+        env = {**os.environ, "COLUMNS": "160", "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000"}  # as Test-StatusBar sets them
         out = subprocess.run(["python", "-I", "-S", bar], input=sample, capture_output=True, text=True, encoding="utf-8", env=env).stdout
         for needle in needles:
             self.assertIn(needle, out)
