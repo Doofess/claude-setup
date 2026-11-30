@@ -762,7 +762,7 @@ class RosterTest(unittest.TestCase):
         rule = [line for line in flow.splitlines() if line.startswith("- ") and "SendMessage" in line]
         self.assertEqual(len(rule), 1, flow)
         # On a PR with several tickets, each finding goes to the builder of the ticket whose change it touches (round 2).
-        self.assertIn("each finding", rule[0])
+        self.assertIn("each finding", rule[0].lower())
         # Every builder worktree of the PR outlives every merger run until the PR merges, and the lead removes it then:
         # the squash with --delete-branch takes the integration branch the merger works on, and leaves the builder
         # branch unmerged, so only a force delete removes it (PR #130 review, round 1 finding 1, round 2 finding 3).
