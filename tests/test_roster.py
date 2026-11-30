@@ -803,8 +803,8 @@ class RosterTest(unittest.TestCase):
         self.assertIn("PR merges", rule[0])
         self.assertIn("`git branch -D", rule[0])
         # #131 item 3: a PR closed unmerged or a dropped ticket ends the wait too, and a worktree holding untracked
-        # scratch files needs a forced remove.
-        for token in ("closes unmerged", "dropped", "`git worktree remove --force"):
+        # scratch files needs a forced remove, which only a clean status allows (it drops tracked changes too).
+        for token in ("closes unmerged", "dropped", "`git worktree remove --force", "`git status --porcelain`"):
             self.assertIn(token, rule[0])
         self.assertNotIn("merger", rule[0])
         # A builder that cannot be resumed gives way to a fresh one, said there and only there (round 2, findings 4, 5).

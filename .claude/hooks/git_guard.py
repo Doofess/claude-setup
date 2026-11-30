@@ -930,23 +930,22 @@ def merger_problem(command, cwd, esc):
             names = option_parts(args, ("-m",))[0]
             if len(names) >= 2 and writes_main(names[1]):
                 problem = "moving to main (git symbolic-ref %s); the merger stays on the integration branch" % names[1]
-        # Why: a review fix resumes the ticket's builder in its worktree on its branch until the PR merges (CLAUDE.md
-        # `## Flow`), so the lead removes both then; any update-ref of a branch deletes or moves it (refs are
-        # case-insensitive on NTFS), and the merger's steps write no branch ref that way.
+        # Why (REMOVES, after main's checks): a review fix resumes the ticket's builder in its worktree on its branch
+        # until the PR merges (CLAUDE.md `## Flow`), so the lead removes both then; any update-ref of a branch deletes
+        # or moves it (refs are case-insensitive on NTFS), and the merger's steps write no branch ref that way.
         elif sub == "worktree" and option_parts(args, WORKTREE_VALUE)[0][:1] != ["list"]:
             problem = REMOVES % "worktree"
-        elif sub == "branch" and option_parts(args, BRANCH_VALUE)[1].intersection(("-d", "-D", "--delete")):
-            problem = REMOVES % "branch -d"
-        elif sub == "update-ref" and (update_ref_target(args) or "").lower().startswith("refs/heads/"):
-            problem = REMOVES % "update-ref"
         elif sub == "branch":
-            problem = branch_problem(args)
+            deletes = option_parts(args, BRANCH_VALUE)[1].intersection(("-d", "-D", "--delete"))
+            problem = branch_problem(args) or (REMOVES % "branch -d" if deletes else None)
         elif sub == "update-ref":
             target = update_ref_target(args)
             if target is None:
                 problem = "git update-ref --stdin, whose refs the guard cannot see"
             elif writes_main(target):
                 problem = "moving main's ref (git update-ref %s)" % target
+            elif target.lower().startswith("refs/heads/"):
+                problem = REMOVES % "update-ref"
             elif target.upper() == "HEAD":
                 history.append(call)  # moves whichever branch is checked out there
         if sub in ("fetch", "pull"):
