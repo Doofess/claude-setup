@@ -282,8 +282,23 @@ const SHIELD = '\u{F0BC5}'
  */
 const isPlainHint = (hint: string) => hint.startsWith('? for shortcuts') || hint.startsWith('(shift+tab to cycle)')
 
-/** The background-tasks pill as the engine labels it (2.1.310): shells and monitors, agents, or a count of tasks. */
-const PILL = /^(?:\d+ shells?(?:, \d+ monitors?)?|\d+ (?:monitors?|local agents?|MCP tasks?|background tasks?))$/
+/**
+ * The background-tasks pill as the engine labels it: shells and monitors, agents, workflows, teams, MCP tasks, a
+ * count of tasks, cloud sessions and ultraplan behind a ◇ or ◆, or a lone task with no count (`dreaming`). Read from
+ * 2.1.332's label switch on 2026-11-30; `local agents` is 2.1.310's.
+ */
+const PILL = new RegExp(
+  '^(?:' +
+    [
+      String.raw`\d+ shells?(?:, \d+ monitors?)?`,
+      String.raw`\d+ (?:(?:Artifact comment )?monitors?|teams?|(?:local|background) agents?|background dynamic workflows?|MCP tasks?|(?:background|scheduled) tasks?)`,
+      String.raw`◇ \d+ cloud (?:sessions?|dynamic workflows?)`,
+      String.raw`◇ ultraplan(?: needs your input)?|◆ ultraplan ready`,
+      'dreaming|auto-mode scan|saving memories',
+    ].join('|') +
+    ')$',
+  'u',
+)
 
 /** The PR badge as the hint line reads it: `PR #12`, or GitLab's `MR !12`. */
 const PR_BADGE = /^([PM]R) ([#!])(\d+)$/
