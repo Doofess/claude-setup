@@ -59,15 +59,46 @@ class SettingsTest(unittest.TestCase):
 
 
 class InstallerTest(unittest.TestCase):
-    def test_the_installer_installs_no_plugin_and_uninstalls_only_at_user_scope(self):
-        # The setup holds no plugin: the one-time reset uninstalls user-scope ones, and nothing installs, enables or
-        # updates one. Without --scope, the CLI would pick a project's scope when run inside a repo that has one.
+    def test_the_installer_installs_only_matts_plugin_at_project_scope_and_uninstalls_only_at_user_scope(self):
+        # The user's decision (2026-11-30): the one plugin the setup installs is Matt Pocock's, at project scope from the
+        # clone, plus the official marketplace it comes from when the config lacks it. The one-time reset uninstalls
+        # user-scope plugins, and nothing enables, disables or updates one. Without --scope, the CLI would pick a
+        # project's scope when run inside a repo that has one.
         text = read("install.ps1")
-        self.assertNotRegex(text, r"claude plugin (install|enable|disable|update)\b")
-        self.assertNotRegex(text, r"\$claude plugin (install|enable|disable|update)\b")
-        uninstalls = [l for l in text.splitlines() if re.search(r"\$claude plugin uninstall ", l)]
+        self.assertNotRegex(text, r"claude plugin (enable|disable|update)\b")
+        lines = text.splitlines()
+        # Every plugin command runs through a $claude scriptblock, but validate, which changes nothing.
+        self.assertEqual(re.findall(r"& claude plugin (\w+)", text), ["validate"])
+        self.assertEqual(sorted(set(re.findall(r"& \$claude plugin ((?:marketplace )?\w+)", text))),
+                         ["install", "list", "marketplace add", "marketplace list", "marketplace remove", "uninstall"])
+        uninstalls = [l for l in lines if re.search(r"\$claude plugin uninstall ", l)]
         self.assertEqual(len(uninstalls), 1)
         self.assertIn("--scope user", uninstalls[0])
+        [install] = [l for l in lines if re.search(r"& \$claude plugin install ", l)]
+        self.assertIn("& $claude plugin install $id --scope project 2>&1", install)
+        [add] = [l for l in lines if re.search(r"& \$claude plugin marketplace add ", l)]
+        self.assertIn("& $claude plugin marketplace add $source --scope user 2>&1", add)
+        # The id is the one plugin the repo's own settings turn on, and only the full run installs it.
+        project = json.loads(read(".claude", "settings.json"))
+        self.assertEqual(list(project["enabledPlugins"]), [MATT])
+        self.assertIn("$mattPlugin = '%s'" % MATT, text)
+        self.assertIn("$mattMarketplace = 'claude-plugins-official'", text)
+        self.assertIn("$mattMarketplaceSource = 'anthropics/claude-plugins-official'", text)
+        start, tail_at = text.index("if (-not $Check) {"), text.index("Write-Step 'Same experience'")
+        block, tail = text[start:tail_at], text[tail_at:]
+        self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Install-ProjectPlugin (.*)$", block),
+                         ["$repo $mattPlugin $mattMarketplace $mattMarketplaceSource -knownPath (Join-Path $claudeDir 'plugins\\known_marketplaces.json')"])
+        self.assertNotIn("Install-ProjectPlugin", tail)   # -Check only reads
+        self.assertIn("Get-ProjectPluginState $repo $mattPlugin", tail)
+        rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow 'Matt Pocock plugin' ")]
+        self.assertEqual(len(rows), 1)
+        # When Install-ProjectPlugin throws, nothing says whether the marketplace is there, so the by-hand steps start
+        # with its add, for a fresh PC.
+        [fallback] = re.findall(r"(?m)^\s*ByHand = @\((.*)\) \}$", block)
+        self.assertTrue(fallback.startswith(
+            '"when ``claude plugin marketplace list`` lacks ${mattMarketplace}: '
+            'claude plugin marketplace add $mattMarketplaceSource --scope user", "cd `"$repo`"", '
+            '"claude plugin install $mattPlugin --scope project"'), fallback)
 
     def test_json_files_are_read_as_utf8(self):
         # Windows PowerShell 5.1's Get-Content reads a BOM-less file in the ANSI code page, so on a PC whose code
@@ -1271,6 +1302,67 @@ class GlobalRulesBase:
 per_engine(GlobalRulesBase, globals())
 
 
+# The console's input encoding is the PC's state the installer meets: at code page 65001 Windows PowerShell 5.1 pipes
+# to a native command in [Console]::InputEncoding, whose UTF-8 writes a BOM first, and encodes the text in
+# $OutputEncoding (ASCII by default, so a non-ASCII character becomes '?'). The driver sets the input encoding (a
+# BOM-writing UTF-8, or 437) instead of relying on this PC's code page, and puts the console's own back afterwards.
+# $Text 'accent' ends the sample in e-acute, written as a [char] code: 5.1 reads this BOM-less file as ANSI.
+STATUSBAR_DRIVER = """param([string]$Mode, [string]$Text)
+$ErrorActionPreference = 'Stop'
+{HELPERS}
+function Get-EncodingKey($e) { '{0}:{1}' -f $e.CodePage, (@($e.GetPreamble()) -join ',') }
+$saved = [Console]::InputEncoding
+try {
+  if ($Mode -eq 'bom') { [Console]::InputEncoding = New-Object Text.UTF8Encoding $true }
+  else { [Console]::InputEncoding = [Text.Encoding]::GetEncoding(437) }
+  $set = Get-EncodingKey ([Console]::InputEncoding)
+  $pipeOut = Get-EncodingKey $OutputEncoding
+  $sample = '{"x":1}'
+  if ($Text -eq 'accent') { $sample = '{"x":"' + [char]0x00e9 + '"}' }
+  $bar = Test-StatusBar 'od -An -tx1 -v' $sample
+  $restored = ((Get-EncodingKey ([Console]::InputEncoding)) -eq $set) -and ((Get-EncodingKey $OutputEncoding) -eq $pipeOut)
+  [Console]::Out.Write((ConvertTo-Json -InputObject ([pscustomobject]@{ Ok = $bar.Ok; Output = $bar.Output; Restored = $restored }) -Compress))
+} finally { [Console]::InputEncoding = $saved }
+"""
+
+
+class StatusBarPipeBase:
+    """Test-StatusBar hands the bar its sample as UTF-8 with no BOM in front, whatever the console's input encoding (#86)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.script = os.path.join(cls.tmp, "statusbar.ps1")
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(STATUSBAR_DRIVER.replace("{HELPERS}", ps_functions("Get-GitBash", "Test-StatusBar")))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def run_bar(self, mode, text="ascii"):
+        r = run_engine(self.engine, self.script, mode, text)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        result = json.loads(r.stdout)
+        self.assertTrue(result["Ok"], result)
+        self.assertTrue(result["Restored"], "the console's input encoding or the caller's $OutputEncoding changed")
+        return bytes.fromhex("".join(result["Output"].split()))
+
+    def test_a_bom_writing_input_encoding_puts_no_bom_in_front_of_the_sample(self):
+        self.assertEqual(self.run_bar("bom"), b'{"x":1}\r\n')
+
+    def test_code_page_437_sends_the_sample_as_it_is(self):
+        self.assertEqual(self.run_bar("437"), b'{"x":1}\r\n')
+
+    def test_a_non_ascii_character_reaches_the_bar_as_utf8(self):
+        for mode in ("bom", "437"):
+            with self.subTest(mode=mode):
+                self.assertEqual(self.run_bar(mode, "accent"), b'{"x":"\xc3\xa9"}\r\n')
+
+
+per_engine(StatusBarPipeBase, globals())
+
+
 WORKFLOWS_DRIVER = """param([string]$Mode, [string]$Source, [string]$Dest)
 $ErrorActionPreference = 'Stop'
 {HELPERS}
@@ -1611,6 +1703,232 @@ class LintToolsBase:
 
 
 per_engine(LintToolsBase, globals())
+
+
+MATT = "mattpocock-skills@claude-plugins-official"
+# A fake claude CLI with 2.1.332's output shapes: a fresh config lists no marketplace and no plugin, and an install without
+# the marketplace fails. FAKE_STATE holds 'marketplace' and 'installed' marks; the install rewrites the clone's
+# .claude/settings.json, as the real CLI does (key order, LF).
+PLUGIN_DRIVER = r"""param([string]$Mode, [string]$Repo)
+$ErrorActionPreference = 'Stop'
+{HELPERS}
+# Each project entry names the checkout it was installed from (projectPath), as 2.1.332 prints it.
+$here = ',"projectPath":' + ($(if ($env:FAKE_PROJECT) { $env:FAKE_PROJECT } else { $Repo }) | ConvertTo-Json)
+$gone = ',"projectPath":' + ((Join-Path $Repo '.claude\worktrees\gone') | ConvertTo-Json)
+$other = ',"projectPath":"C:\\elsewhere\\claude-setup"'
+$notHere = ',"errors":["Plugin is enabled in project settings but isn''t installed"],"errorDetails":[{"type":"plugin-not-installed"}]'
+$fakeClaude = {
+  Add-Content -LiteralPath $env:FAKE_LOG -Value ('claude ' + ($args -join ' ') + ' in ' + (Get-Location).Path)
+  $market = Join-Path $env:FAKE_STATE 'marketplace'
+  $installed = Join-Path $env:FAKE_STATE 'installed'
+  $cmd = $args -join ' '
+  $global:LASTEXITCODE = 0
+  if ($cmd -eq 'plugin list --json') {
+    if ($env:FAKE_LIST -eq 'fail') { $global:LASTEXITCODE = 1; return }
+    $b = '{"id":"cc-plugin-privacy@builtin","version":"unknown","scope":"user","enabled":true}'
+    $p = '{"id":"' + $env:FAKE_ID + '","version":"1.3.1","scope":"project","enabled":true,"projectEnabled":true'
+    if ($env:FAKE_LIST -eq 'userfirst') { Write-Output ('[{"id":"' + $env:FAKE_ID + '","version":"1.3.1","scope":"user","enabled":true},' + $p + $here + '},' + $b + ']') }
+    elseif ($env:FAKE_LIST -eq 'otherclone') { Write-Output ('[' + $p + $other + '},' + $p + $here + $notHere + '},' + $b + ']') }
+    elseif ($env:FAKE_LIST -eq 'goneworktree') { Write-Output ('[' + $p + $gone + '},' + $b + ']') }
+    elseif (Test-Path -LiteralPath $installed) { Write-Output ('[' + $p + $here + '},' + $b + ']') }
+    elseif ($env:FAKE_LIST -eq 'elsewhere') { Write-Output ('[' + $p + $other + $notHere + '},' + $b + ']') }
+    else { Write-Output "[$b]" }
+  } elseif ($cmd -eq 'plugin marketplace list --json') {
+    if ($env:FAKE_MLIST -eq 'garbage') { Write-Output 'Loading marketplaces...'; return }
+    if (Test-Path -LiteralPath $market) { Write-Output '[{"name":"claude-plugins-official","source":"github","repo":"anthropics/claude-plugins-official"}]' } else { Write-Output '[]' }
+  } elseif ($cmd -eq 'plugin marketplace add anthropics/claude-plugins-official --scope user') {
+    if ($env:FAKE_ADD -eq 'fail') { Write-Output 'clone failed: network'; $global:LASTEXITCODE = 1; return }
+    Set-Content -LiteralPath $market -Value 'x'
+  } elseif ($cmd -eq "plugin install $env:FAKE_ID --scope project") {
+    if (-not (Test-Path -LiteralPath $market)) { Write-Output "Failed to install plugin: not found in marketplace"; $global:LASTEXITCODE = 1; return }
+    Set-Content -LiteralPath $installed -Value 'x'
+    [IO.File]::WriteAllText((Join-Path (Get-Location).Path '.claude\settings.json'), "{`n  `"enabledPlugins`": {}`n}`n")
+  } else { Write-Output "unknown command: $cmd"; $global:LASTEXITCODE = 2 }
+}
+$r = switch ($Mode) {
+  'state' { Get-ProjectPluginState $Repo $env:FAKE_ID $fakeClaude }
+  'install' { Install-ProjectPlugin $Repo $env:FAKE_ID 'claude-plugins-official' 'anthropics/claude-plugins-official' $fakeClaude $env:FAKE_KNOWN }
+}
+[Console]::Out.Write(($r | ConvertTo-Json -Compress))
+"""
+
+
+class ProjectPluginBase:
+    """Matt Pocock's plugin, installed once per clone at project scope from the clone, and read by -Check."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.script = os.path.join(cls.tmp, "plugin.ps1")
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(PLUGIN_DRIVER.replace("{HELPERS}", ps_functions(
+                "Read-Utf8", "Invoke-Git", "Get-MainCheckout", "Test-UnderFolder", "Get-MarketplaceNames",
+                "Get-ProjectPluginState", "Install-ProjectPlugin")))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.repo = os.path.join(self.work, "claude-setup")
+        os.makedirs(os.path.join(self.repo, ".claude"))
+        shutil.copy(os.path.join(ROOT, ".claude", "settings.json"), os.path.join(self.repo, ".claude"))
+        self.state = os.path.join(self.work, "state")
+        os.makedirs(self.state)
+        self.log = os.path.join(self.work, "calls.log")
+        open(self.log, "w").close()
+        self.env = dict(engine_env(self.engine[0]), FAKE_LOG=self.log, FAKE_STATE=self.state, FAKE_ID=MATT)
+
+    def run_plugin(self, mode, repo=None, **fakes):
+        r = subprocess.run(self.engine[1] + [self.script, mode, repo or self.repo], capture_output=True, text=True,
+                           encoding="utf-8", env=dict(self.env, **fakes))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return json.loads(r.stdout)
+
+    def calls(self):
+        with open(self.log, encoding="utf-8") as f:
+            return [l.strip().split(" in ", 1)[0] for l in f if l.strip()]
+
+    def test_a_fresh_config_gets_the_marketplace_then_the_plugin_once(self):
+        out = self.run_plugin("install")
+        self.assertEqual((out["State"], out["Action"], out["Marketplace"]), ("missing", "installed", "added"), out)
+        self.assertEqual(self.calls(), [
+            "claude plugin list --json",
+            "claude plugin marketplace list --json",
+            "claude plugin marketplace add anthropics/claude-plugins-official --scope user",
+            "claude plugin install %s --scope project" % MATT,
+            "claude plugin list --json"])
+        open(self.log, "w").close()
+        out = self.run_plugin("install")
+        self.assertEqual((out["State"], out["Action"], out["Marketplace"]), ("installed", "none", "none"), out)
+        self.assertEqual(self.calls(), ["claude plugin list --json"])   # the second run installs nothing
+
+    def test_the_install_runs_in_the_clone_and_leaves_its_tracked_settings_as_they_were(self):
+        # The real CLI rewrites .claude/settings.json on install (2.1.332), which would leave the main checkout dirty.
+        before = snapshot(os.path.join(self.repo, ".claude"))
+        self.run_plugin("install")
+        with open(self.log, encoding="utf-8") as f:
+            cwds = [l.strip().split(" in ", 1)[1] for l in f if l.strip()]
+        for cwd in cwds:
+            self.assertEqual(os.path.normcase(os.path.realpath(cwd)), os.path.normcase(os.path.realpath(self.repo)))
+        after = snapshot(os.path.join(self.repo, ".claude"))
+        self.assertEqual({k: v[0] for k, v in after.items() if isinstance(v, tuple)},
+                         {k: v[0] for k, v in before.items() if isinstance(v, tuple)})
+
+    def test_a_known_marketplace_is_not_added_again(self):
+        open(os.path.join(self.state, "marketplace"), "w").close()
+        out = self.run_plugin("install")
+        self.assertEqual((out["Action"], out["Marketplace"]), ("installed", "none"), out)
+        self.assertNotIn("claude plugin marketplace add anthropics/claude-plugins-official --scope user", self.calls())
+
+    def test_an_unreadable_marketplace_list_falls_back_to_known_marketplaces_json(self):
+        # As the clean slate's Remove-Marketplaces does: the file's keys name the marketplaces the CLI would have listed.
+        open(os.path.join(self.state, "marketplace"), "w").close()
+        known = os.path.join(self.work, "known_marketplaces.json")
+        with open(known, "w", encoding="utf-8") as f:
+            json.dump({"claude-plugins-official": {"source": {"source": "github", "repo": "anthropics/claude-plugins-official"}}}, f)
+        out = self.run_plugin("install", FAKE_MLIST="garbage", FAKE_KNOWN=known)
+        self.assertEqual((out["Action"], out["Marketplace"]), ("installed", "none"), out)
+        self.assertNotIn("claude plugin marketplace add anthropics/claude-plugins-official --scope user", self.calls())
+
+    def test_unknown_marketplaces_try_the_install_first_and_add_only_when_it_lacks_the_marketplace(self):
+        # No readable list and no known_marketplaces.json: the install itself says whether the marketplace is there.
+        install = "claude plugin install %s --scope project" % MATT
+        add = "claude plugin marketplace add anthropics/claude-plugins-official --scope user"
+        open(os.path.join(self.state, "marketplace"), "w").close()
+        out = self.run_plugin("install", FAKE_MLIST="garbage")
+        self.assertEqual((out["Action"], out["Marketplace"]), ("installed", "none"), out)
+        self.assertEqual(self.calls(), ["claude plugin list --json", "claude plugin marketplace list --json", install,
+                                        "claude plugin list --json"])
+        os.remove(os.path.join(self.state, "marketplace"))
+        os.remove(os.path.join(self.state, "installed"))
+        open(self.log, "w").close()
+        out = self.run_plugin("install", FAKE_MLIST="garbage")
+        self.assertEqual((out["Action"], out["Marketplace"]), ("installed", "added"), out)
+        self.assertEqual(self.calls(), ["claude plugin list --json", "claude plugin marketplace list --json", install, add,
+                                        install, "claude plugin list --json"])
+
+    def test_a_project_entry_counts_whichever_entry_is_listed_first(self):
+        # plugin list --json prints one entry per installation (2.1.332): a user-scope one may come before the project's.
+        open(os.path.join(self.state, "installed"), "w").close()
+        out = self.run_plugin("state", FAKE_LIST="userfirst")
+        self.assertEqual(out["State"], "installed", out)
+        out = self.run_plugin("install", FAKE_LIST="userfirst")
+        self.assertEqual((out["State"], out["Action"]), ("installed", "none"), out)
+
+    def test_an_install_for_another_clone_counts_as_missing_here(self):
+        # The record of a clone at another path lists the plugin with "enabled in project settings but isn't installed".
+        out = self.run_plugin("state", FAKE_LIST="elsewhere")
+        self.assertEqual(out["State"], "missing", out)
+        self.assertIn("isn't installed", out["Detail"])
+        out = self.run_plugin("install", FAKE_LIST="elsewhere")
+        self.assertEqual(out["Action"], "installed", out)
+
+    def test_a_clean_install_for_another_path_does_not_count_here(self):
+        # The list prints one entry per installation (2.1.332), so another clone's clean entry sits beside this one's.
+        out = self.run_plugin("state", FAKE_LIST="otherclone")
+        self.assertEqual(out["State"], "missing", out)
+        self.assertIn("isn't installed", out["Detail"])
+
+    def test_an_install_from_a_worktree_since_removed_still_counts(self):
+        # The desktop's record names C:\dev\claude-setup\.claude\worktrees\matt-bootstrap, gone, and it covers the clone.
+        self.assertEqual(self.run_plugin("state", FAKE_LIST="goneworktree")["State"], "installed")
+
+    def test_a_worktree_reads_the_main_checkouts_install_whatever_its_case_or_slashes(self):
+        for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"],
+                     ["worktree", "add", "-q", os.path.join(".claude", "worktrees", "wt")]):
+            subprocess.run(["git", "-C", self.repo] + args, check=True, capture_output=True)
+        wt = os.path.join(self.repo, ".claude", "worktrees", "wt")
+        os.makedirs(os.path.join(wt, ".claude"))
+        shutil.copy(os.path.join(ROOT, ".claude", "settings.json"), os.path.join(wt, ".claude"))
+        open(os.path.join(self.state, "installed"), "w").close()
+        out = self.run_plugin("state", repo=wt, FAKE_PROJECT=self.repo.upper().replace("\\", "/") + "/")
+        self.assertEqual(out["State"], "installed", out)
+        out = self.run_plugin("state", repo=wt, FAKE_PROJECT=self.repo + "-other")   # a sibling folder is not under it
+        self.assertEqual(out["State"], "missing", out)
+
+    def test_a_failed_marketplace_add_or_install_is_a_failure_with_its_reason(self):
+        out = self.run_plugin("install", FAKE_ADD="fail")
+        self.assertEqual(out["Action"], "failed", out)
+        self.assertIn("clone failed: network", out["Error"])
+        self.assertFalse([c for c in self.calls() if c.startswith("claude plugin install")])   # no install after a failed add
+        open(os.path.join(self.state, "marketplace"), "w").close()
+        out = self.run_plugin("install", FAKE_LIST="fail")   # the list never reads it installed
+        self.assertEqual(out["Action"], "failed", out)
+        self.assertTrue(out["Error"], out)
+
+    def test_a_failure_hands_back_the_commands_that_finish_it_by_hand(self):
+        # The by-hand install rewrites the tracked .claude/settings.json as the installer's own does, so the restore is
+        # part of it; the marketplace add only when the installer could not add it.
+        restore = "git checkout -- .claude/settings.json"
+        out = self.run_plugin("install", FAKE_ADD="fail")
+        self.assertEqual(out["Marketplace"], "failed", out)
+        self.assertEqual(out["ByHand"], [
+            'cd "%s"' % self.repo,
+            "claude plugin marketplace add anthropics/claude-plugins-official --scope user",
+            "claude plugin install %s --scope project" % MATT,
+            restore], out)
+        open(os.path.join(self.state, "marketplace"), "w").close()
+        out = self.run_plugin("install", FAKE_LIST="fail")
+        self.assertEqual(out["ByHand"], ['cd "%s"' % self.repo, "claude plugin install %s --scope project" % MATT, restore], out)
+        os.remove(os.path.join(self.state, "installed"))
+        self.assertEqual(self.run_plugin("install")["ByHand"], [])
+
+    def test_the_check_reads_only(self):
+        for fakes, want in (({}, "missing"), ({"FAKE_LIST": "fail"}, "unreadable")):
+            with self.subTest(fakes=fakes):
+                before = snapshot(self.work)
+                self.assertEqual(self.run_plugin("state", **fakes)["State"], want)
+                self.assertEqual(self.calls(), ["claude plugin list --json"])
+                open(self.log, "w").close()
+                self.assertEqual({k: v for k, v in snapshot(self.work).items() if k != "calls.log"},
+                                 {k: v for k, v in before.items() if k != "calls.log"})
+        open(os.path.join(self.state, "installed"), "w").close()
+        self.assertEqual(self.run_plugin("state")["State"], "installed")
+
+
+per_engine(ProjectPluginBase, globals())
 
 
 WIKI_FUNCTIONS = ("Invoke-GhGit", "Invoke-Git", "Get-WikiState", "Update-Wiki", "Get-WikiRow")
@@ -2045,8 +2363,13 @@ class SetupCheckStaticTest(unittest.TestCase):
                        "~/.claude/skills/pre-merge-review/gate.py", "; exit 0", "<repo>\\workflows", "~/.claude/workflows"):
             self.assertIn(needle, layer)
         # Every row the installer adds for the layer is named, so a FAIL in the matrix leads here.
-        for row in ("Global rules file", "Saved workflows", "agent-wiki", "Pre-merge gate"):
+        for row in ("Global rules file", "Saved workflows", "agent-wiki", "Pre-merge gate", "Matt Pocock plugin"):
             self.assertIn("`%s`" % row, layer)
+        # The plugin row is repaired only by the installer, which puts back the tracked .claude/settings.json an install
+        # rewrites: the skill never edits the repo, so it hands the user no install of its own.
+        self.assertIn("mattpocock-skills@claude-plugins-official", layer)
+        self.assertNotIn("claude plugin install", layer)
+        self.assertNotIn("checkout --", layer)
 
     def test_installer_records_repo_inside_the_write_block(self):
         text = read("install.ps1").replace("\r\n", "\n")

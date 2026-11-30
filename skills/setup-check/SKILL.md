@@ -47,8 +47,8 @@ the machine is fixed by the installer, not by editing the repo.
    or `codex`; `~/.claude/agents` must hold no file; `~/.claude/settings.json` must have no `hooks`, `enabledPlugins` or
    `deniedMcpServers`. A missing key or a leftover means the one-time reset did not finish: repair with step 5 and read
    its `Clean slate` lines. A plugin or agent the user adds on purpose later is theirs; report it, do not remove it.
-8. **Global layer.** The matrix's `Global rules file`, `Saved workflows`, `agent-wiki` and `Pre-merge gate` rows cover
-   it; confirm by hand:
+8. **Global layer.** The matrix's `Global rules file`, `Saved workflows`, `agent-wiki`, `Pre-merge gate` and
+   `Matt Pocock plugin` rows cover it; confirm by hand:
    - `~/.claude/CLAUDE.md` exists and is byte for byte `<repo>\global\CLAUDE.md` (the installer writes it every run):
      `(Get-FileHash "$HOME\.claude\CLAUDE.md").Hash -eq (Get-FileHash "<repo>\global\CLAUDE.md").Hash`.
    - Each `<repo>\workflows\*.js` is byte for byte the same name in `~/.claude/workflows` (written every run; any
@@ -57,6 +57,12 @@ the machine is fixed by the installer, not by editing the repo.
      shows `main...origin/main` with no changes and nothing ahead (behind is fine: the next full install fast-forwards it).
    - `~/.claude/skills/pre-merge-review/gate.py` exists. A project's gate hook ends in `; exit 0`, so without the
      script every merge goes through unchecked: repair with step 5.
+   - `claude plugin list --json`, run in `<repo>`, lists `mattpocock-skills@claude-plugins-official` at `project`
+     scope with no `errors` and a `projectPath` that is `<repo>` or under it (an install from a worktree covers the
+     clone, even once that worktree is gone; a clone at another path needs its own). Without it the builders lose
+     their preloaded `tdd`, with only a debug-log warning. Repair only with step 5: the plugin's install rewrites the
+     tracked `.claude/settings.json`, and the installer puts its bytes back. If the row still fails, report it with
+     the installer's own `install it by hand` line, for the user; run none of it from this skill.
 9. **Done only when step 4 exits 0.** Quote its last line verbatim. Restart notes: Windows Terminal picks up profile
    changes live (a new tab is enough); Claude Code needs a restart for `settings.json` changes, so tell the user to
    restart it if step 5 ran.

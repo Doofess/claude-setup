@@ -247,6 +247,18 @@ class RosterTest(unittest.TestCase):
         for name in ROSTER:
             self.assertEqual(self.agents[name][0].get("maxTurns"), MAX_TURNS.get(name), name)
 
+    def test_every_whole_suite_run_gets_the_bash_tools_maximum_timeout(self):
+        # The whole suite takes about 5 minutes, more with several at once (#83); a shorter timeout kills it with no counts.
+        runs = 0
+        for name in ROSTER:
+            for line in self.agents[name][1].splitlines():
+                if "unittest discover -s tests" in line:
+                    runs += 1
+                    timeouts = [int(n) for n in re.findall(r"\btimeout\D{0,20}?(\d+)", line)]
+                    self.assertTrue(timeouts, "%s names no timeout: %s" % (name, line))
+                    self.assertGreaterEqual(min(timeouts), 600000, "%s: %s" % (name, line))
+        self.assertGreaterEqual(runs, 7)
+
     def test_only_the_test_runner_skips_the_rules_files(self):
         for name in ROSTER:
             self.assertEqual(self.agents[name][0].get("omitClaudeMd"), "true" if name == "test-runner" else None, name)
@@ -292,6 +304,36 @@ class RosterTest(unittest.TestCase):
         for script in sorted(os.listdir(HOOKS)):
             if script.endswith(".py"):
                 self.assertIn("`" + script, section)
+
+
+def setup_check_steps():
+    """setup-check's step titles, in order: the bold lead of each numbered step, its final full stop dropped."""
+    with open(os.path.join(ROOT, "skills", "setup-check", "SKILL.md"), encoding="utf-8") as f:
+        return [re.sub(r"\.$", "", t) for t in re.findall(r"^\d+\. \*\*(.+?)\*\*", f.read(), re.MULTILINE)]
+
+
+class MachineCheckerStepsTest(unittest.TestCase):
+    """The machine-checker cites setup-check's steps by title, in italics (`*Global layer*`), never by number: #80
+    renumbered the steps and a cited "steps 1 to 4 and 7" silently dropped the new Global layer (ticket #84)."""
+
+    def setUp(self):
+        self.body = read("machine-checker")[1]
+        self.steps = setup_check_steps()
+        self.cited = re.findall(r"(?<![*\w])\*([^*\n]+)\*(?![*\w])", self.body)
+
+    def resolve(self, name):
+        # A citation is a title or its leading words (`Done` for "Done only when step 4 exits 0"), matching one step.
+        return [step for step in self.steps if step == name or step.startswith(name + " ")]
+
+    def test_every_step_the_file_cites_is_one_setup_check_step(self):
+        self.assertGreater(len(self.steps), 0)
+        for name in self.cited:
+            self.assertEqual(len(self.resolve(name)), 1, name)
+
+    def test_the_file_cites_every_step_and_no_step_by_number(self):
+        cited = {step for name in self.cited for step in self.resolve(name)}
+        self.assertEqual(set(self.steps) - cited, set())
+        self.assertNotRegex(self.body, r"(?i)\bsteps? \d")
 
 
 if __name__ == "__main__":

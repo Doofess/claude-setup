@@ -37,13 +37,14 @@
  10. Sets VS Code's integrated terminal (and VS Code Insiders' when installed) from terminal/vscode.json in the user
      settings.json: the Nerd Font, Campbell's colours and a minimum contrast ratio of 1; every other key stays, then
      installs the linters the builders' check hooks run when missing: ruff (winget) and package.json's Biome (npm ci,
-     in the main checkout when this clone is a worktree)
+     in the main checkout when this clone is a worktree), and installs Matt Pocock's plugin
+     (mattpocock-skills@claude-plugins-official, which this repo's .claude/settings.json enables) at project scope from
+     this clone when it is not installed for it, adding the claude-plugins-official marketplace first when it is missing
  11. Runs the status bar command from the installed settings.json on sample data and fails when its line is wrong
  12. Checks the session-cards mod is in CLAUDE_CODE_PLUGIN_DIRS and passes `claude plugin validate`
  13. Prints the `Same experience` table (font, colour scheme, Claude Code theme, status line, mod folder, tool
-     versions, the global rules file, the saved workflows, the agent-wiki clone, the pre-merge gate script, ruff and
-     Biome) and fails when a
-     row is FAIL
+     versions, the global rules file, the saved workflows, the agent-wiki clone, the pre-merge gate script, ruff,
+     Biome and Matt Pocock's plugin) and fails when a row is FAIL
 
 .PARAMETER SkipFont
   Do not install a Nerd Font or touch the Windows Terminal font (the font rows of the check read `kept`).
@@ -934,20 +935,27 @@ function Test-VsCode([string]$folder, [string]$exe, [string]$command) {
 # `-c` (a non-login shell: Claude Code spawns hooks with execa's shell option, which never reads the bash profile,
 # so python must be on the Windows PATH itself), the session JSON on stdin, COLUMNS=160. CLAUDE_CODE_AUTO_COMPACT_WINDOW is pinned to 300000
 # (the environment outranks every settings file) so the context meter reads the same on every machine. The
-# environment and the console encoding (the bar prints UTF-8) are put back afterwards.
+# environment and the console encodings (the bar prints UTF-8) are put back afterwards. The input encoding is UTF-8
+# without a BOM for the pipe: at code page 65001 Windows PowerShell 5.1 writes the console's UTF-8 BOM in front of the
+# sample, and the bar's JSON parse refuses it (#86). 5.1 also encodes the piped text in $OutputEncoding (ASCII), so a
+# local one, UTF-8 without a BOM, carries a non-ASCII character as UTF-8; being local, it ends with the function.
 function Test-StatusBar([string]$command, [string]$sample) {
   $savedEnv = @{}
   foreach ($n in 'COLUMNS', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW') { $savedEnv[$n] = [Environment]::GetEnvironmentVariable($n) }
   $savedEnc = [Console]::OutputEncoding
+  $savedIn = [Console]::InputEncoding
   try {
     $env:COLUMNS = '160'  # wide enough for every piece of the sample, cost included
     $env:CLAUDE_CODE_AUTO_COMPACT_WINDOW = '300000'
     [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+    $OutputEncoding = [Text.UTF8Encoding]::new($false)
     $out = $sample | & (Get-GitBash) -c $command 2>&1
     $ok = ($LASTEXITCODE -eq 0)
   } finally {
     foreach ($n in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($n, $savedEnv[$n]) }
     [Console]::OutputEncoding = $savedEnc
+    [Console]::InputEncoding = $savedIn
   }
   [pscustomobject]@{ Ok = $ok; Output = (@($out | ForEach-Object { "$_" }) -join "`n") }
 }
@@ -1011,10 +1019,10 @@ function Remove-AllUserPlugins([scriptblock]$claude = { & claude @args }, $faile
   return $r
 }
 
-# Removes every known plugin marketplace but $keep. The names come from `claude plugin marketplace list --json`; when that
-# prints nothing readable, from the keys of $knownPath (~/.claude/plugins/known_marketplaces.json). Returns the names it
-# removed; a failed removal is added to $failed.
-function Remove-Marketplaces([scriptblock]$claude = { & claude @args }, [string]$knownPath = '', [string]$keep = 'claude-plugins-official', $failed = $null) {
+# The names of the known plugin marketplaces, from `claude plugin marketplace list --json`; when that prints nothing
+# readable, from the keys of $knownPath (~/.claude/plugins/known_marketplaces.json). $null when neither says; an empty
+# list when the CLI lists none.
+function Get-MarketplaceNames([scriptblock]$claude = { & claude @args }, [string]$knownPath = '') {
   $names = $null
   try {
     $global:LASTEXITCODE = 0
@@ -1027,6 +1035,14 @@ function Remove-Marketplaces([scriptblock]$claude = { & claude @args }, [string]
   if ($null -eq $names -and $knownPath -and (Test-Path -LiteralPath $knownPath)) {
     try { $names = @((Read-Utf8 $knownPath | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $_.Name }) } catch { $names = $null }
   }
+  if ($null -eq $names) { return $null }
+  return ,$names   # the comma keeps an empty list from reaching the caller as $null
+}
+
+# Removes every known plugin marketplace but $keep, the names from Get-MarketplaceNames. Returns the names it removed; a
+# failed removal is added to $failed.
+function Remove-Marketplaces([scriptblock]$claude = { & claude @args }, [string]$knownPath = '', [string]$keep = 'claude-plugins-official', $failed = $null) {
+  $names = Get-MarketplaceNames $claude $knownPath
   $removed = @()
   if ($null -eq $names) {
     # Neither the CLI nor the file said which marketplaces exist: not knowing is a failure, so the reset runs again.
@@ -1145,7 +1161,8 @@ function Remove-StateValue([string]$statePath, [string]$name) {
 # not run again (Set-CleanSlateStep); "cleanSlate" is written once every step is done.
 function Invoke-CleanSlate([string]$id, [string]$claudeDir, [string]$claudeJson, [string]$statePath, [string]$repoDir, $template,
                            [string]$kotlinRoot, [string]$pyScript, [scriptblock]$claude = { & claude @args },
-                           [scriptblock]$python = { & python -S @args }, [string]$pathSubKey = 'Environment') {
+                           [scriptblock]$python = { & python -S @args }, [string]$pathSubKey = 'Environment',
+                           [string]$setupPlugin = '', [scriptblock]$git = { & git @args }) {
   $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
   $cleanSlateSkills = @('underwater-photoshop', 'find-skills', 'codex')   # folders under ~/.claude/skills; photo-edit is a folder of ~/.claude itself
   $keepMarketplace = 'claude-plugins-official'
@@ -1163,12 +1180,19 @@ function Invoke-CleanSlate([string]$id, [string]$claudeDir, [string]$claudeJson,
     }
   }
 
-  # 1. Plugins at user scope; the others are listed with the command to run in their project.
+  # 1. Plugins at user scope; the others are listed with the command to run in their project, but $setupPlugin at project
+  # scope for this clone (Test-UnderFolder of its main checkout, as Get-ProjectPluginState reads it): the setup installs
+  # that one itself.
   & $step 'plugins' 'plugins' {
     $failed = New-Object 'System.Collections.Generic.List[string]'
     $pl = Remove-AllUserPlugins $claude $failed
     foreach ($p in $pl.Removed) { & $line "uninstalled plugin $p" }
+    $root = Get-MainCheckout $repoDir $git
     foreach ($e in $pl.Elsewhere) {
+      if ($setupPlugin -and $e.Id -eq $setupPlugin -and $e.Scope -eq 'project' -and (Test-UnderFolder $e.Path $root)) {
+        & $line "plugin $($e.Id) is the setup's own, installed at project scope for this clone; kept" 'none'
+        continue
+      }
       & $line "plugin $($e.Id) is installed at $($e.Scope) scope in $($e.Path); not touched, though step 2 removes its marketplace. To remove it: cd `"$($e.Path)`"; claude plugin uninstall $($e.Id) --scope $($e.Scope)" 'warn'
     }
     foreach ($f in $failed) { $r.Failures.Add("clean slate: $f"); & $line "failed: $f" 'warn' }
@@ -1332,6 +1356,17 @@ function Get-MainCheckout([string]$repoDir, [scriptblock]$git = { & git @args })
   return [IO.Path]::GetFullPath($main)
 }
 
+# True when $path is $root or a path under it, whatever its case, slashes or trailing slash. Reads nothing on disk, so a
+# path that no longer exists (a removed worktree) still matches.
+function Test-UnderFolder([string]$path, [string]$root) {
+  if (-not $path -or -not $root) { return $false }
+  try {
+    $p = [IO.Path]::GetFullPath(($path -replace '/', '\')).TrimEnd('\')
+    $f = [IO.Path]::GetFullPath(($root -replace '/', '\')).TrimEnd('\')
+  } catch { return $false }
+  return ($p -ieq $f) -or $p.StartsWith($f + '\', [StringComparison]::OrdinalIgnoreCase)
+}
+
 # ---- Lint tools ----
 # The builders' check hooks lint every edit: ruff for Python and Biome for the mod's TypeScript, so both are on every PC.
 # ruff comes from winget; Biome is the repo's pinned devDependency, installed into node_modules by `npm ci` (the main
@@ -1418,6 +1453,124 @@ function Install-Biome([string]$repoDir, [scriptblock]$biome, [scriptblock]$npm,
   $after = Get-BiomeState $repoDir $biome $git
   if ($code -eq 0 -and $after.State -eq 'ok') { $r.Action = 'installed' }
   else { $r.Action = 'failed'; $r.Error = "npm ci in $($s.Dir) left Biome $($after.State) (want $($after.Want)): $(@($out)[-1])" }
+  return $r
+}
+
+# ---- Matt Pocock's plugin ----
+# This repo's .claude/settings.json turns mattpocock-skills@claude-plugins-official on at project scope, but Claude Code
+# does not download a plugin that only project settings enable: each clone installs it once, at project scope, from the
+# clone. One install covers the clone and every worktree of it, whichever of them it ran in (2.1.332). $claude runs the
+# CLI (a scriptblock that gets the arguments), so the tests pass a fake.
+
+# Plugin $id as `claude plugin list --json`, run in $repoDir, shows it. State: 'installed' (at project scope for this
+# clone, with no error), 'missing' (not listed, listed for another clone, or listed with an error such as "enabled in
+# project settings but isn't installed") or 'unreadable'; Detail holds the reason. Reads only, so -Check uses it.
+# The list prints one entry per installation (2.1.332), each with the projectPath it was installed from, so an entry is
+# this clone's when that path is its main checkout (Get-MainCheckout) or under it: an install from a worktree covers the
+# clone, and still does once that worktree is gone. $git runs git (a scriptblock), for the main checkout.
+function Get-ProjectPluginState([string]$repoDir, [string]$id, [scriptblock]$claude = { & claude @args }, [scriptblock]$git = { & git @args }) {
+  $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
+  $s = [pscustomobject]@{ State = 'unreadable'; Detail = '' }
+  Push-Location -LiteralPath $repoDir
+  try {
+    $global:LASTEXITCODE = 0
+    $text = (& $claude plugin list --json 2>$null | Out-String).Trim()
+    $code = $LASTEXITCODE
+  } catch { $text = ''; $code = 1 }
+  finally { Pop-Location }
+  if ($code -ne 0 -or -not $text) { $s.Detail = 'claude plugin list --json printed no readable JSON'; return $s }
+  try {
+    $listed = @($text | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_ -and $_.id -eq $id })   # 5.1 returns a JSON array as one object
+  } catch { $s.Detail = 'claude plugin list --json printed no readable JSON'; return $s }
+  $s.State = 'missing'
+  if ($listed.Count -eq 0) { return $s }
+  # A clean project entry for this clone is its install. Otherwise the Detail is the most telling entry's: this clone's
+  # error, then any error, then another clone's install, then another scope.
+  $root = Get-MainCheckout $repoDir $git
+  $rank = 0
+  foreach ($p in $listed) {
+    $errors = @()
+    if ($p.PSObject.Properties['errors']) { $errors = @($p.errors | Where-Object { $_ }) }
+    $path = ''
+    if ($p.PSObject.Properties['projectPath']) { $path = [string]$p.projectPath }
+    $mine = ($p.scope -eq 'project') -and (Test-UnderFolder $path $root)
+    if ($mine -and $errors.Count -eq 0) { $s.State = 'installed'; $s.Detail = ''; return $s }
+    if ($errors.Count -and $mine) { $r = 4; $note = [string]$errors[0] }
+    elseif ($errors.Count) { $r = 3; $note = [string]$errors[0] }
+    elseif ($p.scope -eq 'project') { $r = 2; $note = "installed at project scope for $path, not for $root" }
+    else { $r = 1; $note = "installed at $($p.scope) scope" }
+    if ($r -gt $rank) { $rank = $r; $s.Detail = $note }
+  }
+  return $s
+}
+
+# Installs plugin $id at project scope from $repoDir when Get-ProjectPluginState does not read 'installed', so a second
+# run installs nothing. A fresh config knows no marketplace and the install then fails ("not found in marketplace";
+# 2.1.332), so marketplace $marketplace is first added from $source when Get-MarketplaceNames (the CLI's list, else
+# $knownPath) lacks it. When neither names any, the install runs first, and the add (then the install once more) only
+# when it fails for that reason. Adding a marketplace the config has already exits 0 (2.1.332).
+# The install rewrites the clone's tracked .claude/settings.json (key order and line endings) though that file already
+# enables $id, so its bytes are put back. Returns State (as found), Action ('none', 'installed' or 'failed'), Marketplace
+# ('none', 'added' or 'failed'), Error, and ByHand: after a failure, the commands that finish it by hand (the marketplace
+# add only when it failed here, and the restore of .claude/settings.json the by-hand install rewrites), else empty.
+function Install-ProjectPlugin([string]$repoDir, [string]$id, [string]$marketplace, [string]$source, [scriptblock]$claude = { & claude @args }, [string]$knownPath = '', [scriptblock]$git = { & git @args }) {
+  $s = Get-ProjectPluginState $repoDir $id $claude $git
+  $r = [pscustomobject]@{ State = $s.State; Action = 'none'; Marketplace = 'none'; Error = ''; ByHand = @() }
+  if ($s.State -eq 'installed') { return $r }
+  $ErrorActionPreference = 'Continue'
+  $projectSettings = Join-Path $repoDir '.claude\settings.json'
+  $saved = $null
+  if (Test-Path -LiteralPath $projectSettings -PathType Leaf) { $saved = [IO.File]::ReadAllBytes($projectSettings) }
+  $code = 0
+  $said = @{ Out = @() }   # the last CLI call's output lines
+  Push-Location -LiteralPath $repoDir
+  # Each returns the CLI's exit code, and on a failure sets $r.Error to its last line.
+  $addMarket = {
+    $global:LASTEXITCODE = 0
+    $o = @(& $claude plugin marketplace add $source --scope user 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    $c = $LASTEXITCODE
+    if ($c -eq 0) { $r.Marketplace = 'added' }
+    else { $r.Marketplace = 'failed'; $r.Error = "claude plugin marketplace add $source --scope user failed: $(@($o)[-1])" }
+    $c
+  }
+  $install = {
+    $global:LASTEXITCODE = 0
+    $o = @(& $claude plugin install $id --scope project 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    $c = $LASTEXITCODE
+    $said.Out = $o
+    if ($c -ne 0) { $r.Error = "claude plugin install $id --scope project failed: $(@($o)[-1])" } else { $r.Error = '' }
+    $c
+  }
+  try {
+    $names = Get-MarketplaceNames $claude $knownPath
+    if ($null -ne $names -and @($names) -notcontains $marketplace) { $code = & $addMarket }
+    if ($code -eq 0) {
+      $code = & $install
+      # Names unknown: the install says whether the marketplace is there ("not found in marketplace"; 2.1.332), so it is
+      # added only then, and the install tried once more.
+      if ($code -ne 0 -and $null -eq $names -and (@($said.Out) -join ' ') -match 'not found in marketplace') {
+        $code = & $addMarket
+        if ($code -eq 0) { $code = & $install }
+      }
+    }
+  } catch { $code = 1; $r.Error = $_.Exception.Message }
+  finally {
+    Pop-Location
+    if ($null -ne $saved) {
+      $now = $null
+      if (Test-Path -LiteralPath $projectSettings -PathType Leaf) { $now = [IO.File]::ReadAllBytes($projectSettings) }
+      if ($null -eq $now -or [Convert]::ToBase64String($now) -ne [Convert]::ToBase64String($saved)) { [IO.File]::WriteAllBytes($projectSettings, $saved) }
+    }
+  }
+  if ($code -eq 0) {
+    $after = Get-ProjectPluginState $repoDir $id $claude $git
+    if ($after.State -eq 'installed') { $r.Action = 'installed'; return $r }
+    $r.Error = "claude plugin install $id --scope project left it $($after.State): $($after.Detail)"
+  }
+  $r.Action = 'failed'
+  $hand = @("cd `"$repoDir`"")
+  if ($r.Marketplace -eq 'failed') { $hand += "claude plugin marketplace add $source --scope user" }
+  $r.ByHand = $hand + @("claude plugin install $id --scope project", 'git checkout -- .claude/settings.json')
   return $r
 }
 
@@ -1540,6 +1693,11 @@ $ruffCli = { & ruff @args }
 $wingetCli = { & winget @args }
 $npmCli = { & npm.cmd @args }   # npm.cmd, not npm.ps1, which a strict execution policy blocks
 $biomeCli = { param([string]$dir) & (Join-Path $dir 'node_modules\.bin\biome.cmd') @args }   # $dir from Get-BiomeDir
+# The one plugin the setup installs (the user's decision, 2026-11-30): Matt Pocock's, which this repo's
+# .claude/settings.json turns on at project scope, from the marketplace it comes from.
+$mattPlugin = 'mattpocock-skills@claude-plugins-official'
+$mattMarketplace = 'claude-plugins-official'
+$mattMarketplaceSource = 'anthropics/claude-plugins-official'
 if (-not $Check) {
   # 1. Backup
   Write-Step "Backing up current config to $backup"
@@ -1561,7 +1719,7 @@ if (-not $Check) {
   # language server and the ~/.claude.json toggles this setup once installed go; settings.json is written fresh.
   Write-Step 'Clean slate (once per PC)'
   $cs = Invoke-CleanSlate $cleanSlateId $claudeDir $claudeJson (Join-Path $claudeDir 'claude-setup-state.json') $repo $template `
-    (Join-Path $env:LOCALAPPDATA 'Programs\kotlin-lsp') (Join-Path $repo 'clean_slate.py')
+    (Join-Path $env:LOCALAPPDATA 'Programs\kotlin-lsp') (Join-Path $repo 'clean_slate.py') -setupPlugin $mattPlugin
   if ($cs.Skipped) { Write-Color "    already done on this PC ($cleanSlateId)" 244 }
   foreach ($l in $cs.Lines) {
     if ($l.Kind -eq 'none') { Write-Color "    $($l.Text)" 244 }
@@ -1865,6 +2023,28 @@ if (-not $Check) {
     elseif ($biomeNow.Action -eq 'failed') { Write-Color "    $($biomeNow.Error)" 203 }
     else { Write-Color "    Biome $($biomeNow.Have) is already installed" 244 }
   }
+
+  # 4i. Matt Pocock's plugin, at project scope from this clone (one install covers its worktrees too), after every
+  # settings.json write above: adding the marketplace declares it in ~/.claude/settings.json. The row below fails while
+  # it is not installed here.
+  Write-Step "Matt Pocock's plugin ($mattPlugin)"
+  try {
+    $mattNow = Install-ProjectPlugin $repo $mattPlugin $mattMarketplace $mattMarketplaceSource -knownPath (Join-Path $claudeDir 'plugins\known_marketplaces.json')
+  } catch {
+    # Nothing here says whether the marketplace is there, so the by-hand steps start with its add, for a fresh PC.
+    $mattNow = [pscustomobject]@{ State = 'unreadable'; Action = 'failed'; Marketplace = 'none'; Error = $_.Exception.Message
+      ByHand = @("when ``claude plugin marketplace list`` lacks ${mattMarketplace}: claude plugin marketplace add $mattMarketplaceSource --scope user", "cd `"$repo`"", "claude plugin install $mattPlugin --scope project", 'git checkout -- .claude/settings.json') }
+  }
+  if ($mattNow.Marketplace -eq 'added') { Write-Host "    added the $mattMarketplace marketplace ($mattMarketplaceSource)" }
+  if ($mattNow.Action -eq 'installed') { Write-Host "    installed $mattPlugin at project scope for $repo" }
+  elseif ($mattNow.Action -eq 'failed') {
+    Write-Color "    $($mattNow.Error)" 203
+    if (@($mattNow.ByHand | Where-Object { $_ }).Count) {
+      Write-Color "    install it by hand: $(@($mattNow.ByHand) -join '; ')" 203
+      Write-Color '    (the install rewrites .claude/settings.json and the checkout puts it back, dropping any local edits to that file)' 203
+    }
+  }
+  else { Write-Color "    already installed for $repo" 244 }
 }
 
 # 5. Verify
@@ -2002,6 +2182,10 @@ Add-SameRow 'ruff' 'ruff found' $(if ($ruffVersion) { "ruff $ruffVersion" } else
 # Biome is read where the edit check finds it, so a worktree's row reads (and names) its main checkout's node_modules.
 try { $biome = Get-BiomeState $repo $biomeCli } catch { $biome = [pscustomobject]@{ State = "unreadable: $($_.Exception.Message)"; Want = ''; Have = ''; Dir = (Get-BiomeDir $repo) } }
 Add-SameRow 'Biome' "@biomejs/biome $($biome.Want) in $($biome.Dir)\node_modules" $(if ($biome.State -eq 'ok' -or $biome.State -eq 'differs') { "$($biome.Have)" } else { $biome.State }) ($biome.State -eq 'ok')
+# Matt Pocock's plugin, as `claude plugin list --json` run in this clone shows it: without it the builders lose their
+# preloaded tdd and the lead its /mattpocock-skills:* commands, with only a debug-log warning.
+try { $matt = Get-ProjectPluginState $repo $mattPlugin } catch { $matt = [pscustomobject]@{ State = 'unreadable'; Detail = $_.Exception.Message } }
+Add-SameRow 'Matt Pocock plugin' "$mattPlugin at project scope" $(if ($matt.Detail) { "$($matt.State): $($matt.Detail)" } else { $matt.State }) ($matt.State -eq 'installed')
 $wName = ($sameRows | ForEach-Object { $_.Name.Length } | Measure-Object -Maximum).Maximum
 $wExp = ($sameRows | ForEach-Object { $_.Expected.Length } | Measure-Object -Maximum).Maximum
 $wAct = ($sameRows | ForEach-Object { $_.Actual.Length } | Measure-Object -Maximum).Maximum

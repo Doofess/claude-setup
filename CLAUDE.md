@@ -11,7 +11,7 @@
 - Claude Code's own window is not a web page: `live-checker` screenshots it with the `live-check` skill, never the browser.
 - Microsoft's docs: only the `platform-scout` agent has the Microsoft Learn MCP server (remote, no install, no key), written into its own file.
 - Skills: the template turns off the 11 skills no project uses; this repo's `skillOverrides` turns off three more, `built-in-browser` and `chrome-browser` (the browser here is the live checker's Playwright) and `claude-api`. Both levels' overrides apply here, key by key (2.1.332), so never repeat a template key in the project. A skill takes its bare name (`docx`), except `anthropic-skills:deep-research`, which needs the qualified one (2.1.332). Check a change with `claude -p "list your skill names"` from the repo; print mode leaves out the interactive-only skills (the `artifact-*` ones, kept on here), so check those in an interactive session.
-- Matt Pocock's skills: the `mattpocock-skills@claude-plugins-official` plugin, enabled at project scope in `.claude/settings.json`, so only this repo's sessions load it. Call them by their qualified names (`/mattpocock-skills:to-spec`).
+- Matt Pocock's skills: the `mattpocock-skills@claude-plugins-official` plugin, enabled at project scope in `.claude/settings.json`, so only this repo's sessions load it. Enabling does not download it: `install.ps1` installs it at project scope once per clone (one install covers the clone's worktrees), and `-Check`'s `Matt Pocock plugin` row fails while it is missing. Call them by their qualified names (`/mattpocock-skills:to-spec`).
 
 ## Agent skills
 

@@ -33,7 +33,7 @@ You build the status bar: `statusbar.py`, one stdlib-only file that Claude Code 
 
 ## Commands
 - One file: `python -m unittest tests.test_statusbar -q`
-- Whole suite: `python -m unittest discover -s tests -q` (about 100 s: set the Bash timeout to 300000).
+- Whole suite: `python -m unittest discover -s tests -q` (about 5 minutes, more with several suites at once: set the Bash timeout to its maximum, 600000).
 
 ## Pitfalls
 - `-I -S` means no site packages: import the standard library only.
