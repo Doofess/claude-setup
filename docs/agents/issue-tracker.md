@@ -16,7 +16,7 @@ Infer the repo from `git remote -v`; `gh` does this automatically when run insid
 
 ## How work closes
 
-This repo closes work through pull requests (PRs). Each PR into `main` closes what it lands, one `Closes #<n>` line per issue in its body: a spec's integration branch reaches `main` in one PR that closes the spec and its tickets. A ticket still waiting on a live check (`CLAUDE.md`'s Flow) gets a `Refs #<n>` line instead, and so does its spec. Once the check passes, the lead closes both. The merge follows `CLAUDE.md`'s Flow (the `pre-merge-review` skill, then the gated merge).
+This repo closes work through pull requests (PRs). Each PR into `main` closes what it lands, one `Closes #<n>` line per issue in its body: a spec's integration branch reaches `main` in one PR that closes the spec and its tickets. A ticket stays open while its work waits on the integration branch. A ticket still waiting on a live check (`CLAUDE.md`'s Flow) gets a `Refs #<n>` line instead, and so does its spec: the lead sets the PR body's closing lines to match before the pre-merge review. The lead closes each such ticket once its check passes, and the spec with the last. The merge follows `CLAUDE.md`'s Flow (the `pre-merge-review` skill, then the gated merge).
 
 ## Pull requests as a triage surface
 

@@ -710,17 +710,25 @@ class RosterTest(unittest.TestCase):
         # A builder's worktree starts at the lead's HEAD, so its Base step takes in the branch its brief names.
         for name in BUILDERS:
             loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
-            self.assertIn("git merge <", loop[loop.index("2. **Base.**"):loop.index("3. **")], name)
+            base = loop[loop.index("2. **Base.**"):loop.index("3. **")]
+            self.assertIn("git merge <", base, name)
+            # Review round 3 on PR #125: a conflict there resolves as the step that merges the integration tip does.
+            tip = re.search(r"^(\d+)\. \*\*Merge the integration tip:\*\*", loop, re.MULTILINE).group(1)
+            self.assertIn(f"step {tip}", base, name)
         # The gate bullet's "that merge" is the PR merge of the bullet just before it.
         bullets = [line for line in flow.splitlines() if line.startswith("- ")]
         merge = next(i for i, line in enumerate(bullets) if "gh pr merge <PR url>" in line)
         self.assertIn("refuses that merge", bullets[merge + 1])
-        # The closing rule's one home: a PR refers to a ticket waiting on a live check and to its spec, and the lead
-        # closes both once the check passes.
+        # The closing rule's one home: a ticket stays open while its work waits on the integration branch (implement-spec
+        # step 8 closes tickets as the tracker does); a PR refers to a ticket waiting on a live check and to its spec,
+        # the lead fixes the closing lines implement-spec's early draft PR wrote before the review, and closes each
+        # such ticket once its own check passes, the spec with the last (review round 3 on PR #125).
         closes = tracker_doc().split("\n## How work closes\n", 1)[1].split("\n## ", 1)[0]
         sentences = closes.split(". ")
-        self.assertTrue(any(all(t in s for t in ("`Refs #<n>`", "live check", "spec")) for s in sentences), closes)
-        self.assertTrue(any(all(t in s for t in ("lead closes", "both", "passes")) for s in sentences), closes)
+        for tokens in (("stays open", "integration branch"), ("`Refs #<n>`", "live check", "spec"),
+                       ("closing lines", "before the pre-merge review"),
+                       ("lead closes each", "its check passes", "spec with the last")):
+            self.assertTrue(any(all(t in s for t in tokens) for s in sentences), (tokens, closes))
         # The lead picks the merger by its description, so it waits for the same checks as its row.
         self.assertIn("live check", self.agents["merger"][0]["description"])
         self.assertIn("`## Flow`", self.agents["merger"][0]["description"])
