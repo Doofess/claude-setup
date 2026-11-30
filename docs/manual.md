@@ -257,7 +257,7 @@ only what is the same everywhere. A plugin the project enables is not downloaded
 
 2. Open a new terminal. Both installs change the PATH, and the shell that ran them keeps its old one, so `claude`,
    `gh` and `npm` are not found there.
-3. In the new terminal: `npm i -g pnpm`, run `claude` once and sign in, then `gh auth login`.
+3. In the new terminal: run `claude` once and sign in, then `gh auth login`.
 4. Clone, check and install:
 
    ```powershell
