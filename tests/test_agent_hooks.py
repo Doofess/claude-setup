@@ -1225,6 +1225,18 @@ class DemoGuardTest(GuardCase):
             with self.subTest(command=command):
                 self.assertIn("stop-demo.ps1", self.refused_in_both(command))
 
+    def test_the_other_stop_programs_are_refused(self):
+        # PR #87 review r2: Sysinternals' pskill (and pskill64), and Git Bash's coreutils gkill, hold `kill` inside a word.
+        for command in (
+            "pskill claude",
+            "pskill -t WindowsTerminal",
+            "pskill64 -t 1234",
+            "C:\\Tools\\Sysinternals\\pskill.exe claude",
+            "gkill -9 1234",
+        ):
+            with self.subTest(command=command):
+                self.assertIn("stop-demo.ps1", self.refused_in_both(command))
+
     def test_a_command_the_guard_cannot_read_is_refused(self):
         for command in ("pwsh -EncodedCommand UwB0AG8AcAAtAFAAcgBvAGMAZQBzAHMA", "powershell -enc UwB0AG8AcAA=", "pwsh -NoProfile -ec UwB0AG8AcAA="):
             self.refused_in_both(command)
