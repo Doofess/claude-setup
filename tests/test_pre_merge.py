@@ -582,6 +582,20 @@ class GraphqlMergeTest(GateCase):
                                                 "pullRequestId: \"PR_kw7\", commitBody: \"(\"}) { x } " + other
                                                 + " expectedHeadOid: \"%s\" }'" % SHA_A))
 
+    def test_a_powershell_doubled_quote_is_one_quote_in_the_query(self):
+        # PR #118 review round 2 item 8: in PowerShell `""` inside "..." (and `''` inside '...') is one literal quote,
+        # so the GraphQL strings still hold the `)` of commitBody and the merge keeps its pin.
+        self.record()
+        merge = ('mergePullRequest(input: {pullRequestId: "PR_kw7", commitBody: "it\'s 1) a", expectedHeadOid: "%s"})'
+                 ' { clientMutationId }' % SHA_A)
+        body = "mutation { " + merge + " }"
+        for cmd in (API + 'graphql -f query="' + body.replace('"', '""') + '"',
+                    API + "graphql -f query='" + body.replace("'", "''") + "'"):
+            self.assertIsNone(self.check(cmd, tool="PowerShell"), cmd)
+        unpinned = body.replace(', expectedHeadOid: "%s"' % SHA_A, "")
+        self.assertIn("is missing", self.denial(API + 'graphql -f query="' + unpinned.replace('"', '""') + '"',
+                                                tool="PowerShell"))
+
     def test_other_mutations_and_queries_pass(self):
         for cmd in (API + "graphql -f query='query { viewer { login } }'",
                     API + "graphql -f query='mutation { addComment(input: {subjectId: \"PR_kw7\", body: \"x\"}) { clientMutationId } }'"):
