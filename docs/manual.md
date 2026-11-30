@@ -182,7 +182,8 @@ This repo is a project like any other, with a toolset of its own that is install
   row, the gate, a live check, the roster and the rest), so agents and you use the same words.
 - **The roster.** Eleven agents in `.claude/agents/`, sized from the repo's merged pull requests: five builders, two
   scouts, three verifiers and a merger. CLAUDE.md's Agents section says what each does and when the lead uses it.
-  Claude Code's built-in agents (Explore, Plan, general-purpose) stay.
+  Claude Code's built-in agents (Explore, Plan, general-purpose) stay. [The roster](#the-roster) below has each agent's
+  toolset.
 - **Project trims.** On top of the 11 skills the template turns off everywhere, this repo turns off
   `built-in-browser` and `chrome-browser` (its browser is Playwright) and `claude-api` (nothing here calls the Claude
   API).
@@ -199,6 +200,36 @@ This repo is a project like any other, with a toolset of its own that is install
   the integration branch.
 - **The gate**: the pre-merge gate hook, wired in `.claude/settings.json`.
 - **No claude.ai connectors** in this repo's sessions.
+
+### The roster
+
+The lead and each roster agent load different things, and the two never mix. The lead loads the global rules, the
+`chief-of-staff` skill, and this repo's project toolset (the list above). It has Claude Code's own tools, including web
+search, but no browser and no Microsoft Learn. An agent loads what its own file in `.claude/agents/` declares: its tool
+list, model and effort, preloaded skills, an MCP server of its own that starts and stops with it, and its guard hooks.
+Nothing it declares reaches the lead or another agent. The agent file holds that agent's commands, seams and pitfalls, so
+a brief only names the ticket, the integration branch and pointers.
+
+| Agent | Tools | Skills it preloads | MCP server | Guards (`.claude/hooks/`) |
+|---|---|---|---|---|
+| `statusbar-dev` (Sonnet, high) | Read, Edit, Write, Grep, Glob, Bash, Skill | `tdd` | none | edit check, builder git guard, demo guard |
+| `mod-dev` (Opus, high) | same | `tdd`, `plugin-authoring` | none | edit check, builder git guard, demo guard |
+| `installer-dev` (Opus, high) | those plus PowerShell | `tdd` | none | edit check, builder git guard, demo guard |
+| `skill-writer` (Opus, high) | those plus PowerShell | `tdd`, `writing-for-agents` | none | edit check, builder git guard, demo guard |
+| `docs-writer` (Sonnet, medium) | Read, Edit, Write, Grep, Glob, Bash | none | none | builder git guard, demo guard |
+| `engine-scout` (Sonnet, medium) | Read, Grep, Glob, Bash, PowerShell, WebFetch, WebSearch, Write | `live-check` | none | notes guard (its Write reaches only `shared/notes/claude-code` in the wiki clone), scout git guard, demo guard |
+| `platform-scout` (Sonnet, medium) | same as `engine-scout` | none | Microsoft Learn (remote) | notes guard (`shared/notes/windows`), scout git guard, demo guard |
+| `live-checker` (Sonnet, medium) | Read, Write, Grep, Glob, Bash, PowerShell | `live-check` | Playwright browser, 19 of its tools disallowed | scout git guard, demo guard |
+| `machine-checker` (Sonnet, medium) | Read, Grep, Glob, Bash, PowerShell | `setup-check` | none | scout git guard, demo guard |
+| `test-runner` (Haiku, low) | Bash, Read | none (it also skips CLAUDE.md) | none | scout git guard, demo guard |
+| `merger` (Sonnet, medium) | Read, Edit, Grep, Glob, Bash | none | none | merger git guard, demo guard |
+
+The builders (the first five rows) run in a worktree of their own, fresh per ticket. The three verifiers and the merger
+have a turn limit (`maxTurns`), the scouts and builders none.
+
+Other projects get the same shape, not the same roster: each gets its own lead toolset and agents sized from its own
+history, in the order claude-setup, marshell, omnichannel-platform, Inwire. The global layer carries only what is the
+same everywhere.
 
 ## Set up a new machine (Windows)
 

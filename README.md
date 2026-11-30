@@ -35,6 +35,30 @@ Setting up a new PC in full and daily use: [docs/manual.md](docs/manual.md).
 - An 11-agent roster in `.claude/agents/`: five builders, two scouts, three verifiers and a merger. CLAUDE.md says when the lead uses each. Each has only the tools its job needs, and guards with their reasons: builders cannot push, the merger cannot touch main, no agent can stop a process but a live-check demo window, a scout's Write tool reaches only its notes folder, and its git and gh calls are read-only outside a probe's scratch repo in the temp folder. A guard that cannot run refuses the call.
 - Three project trims (`built-in-browser`, `chrome-browser`, `claude-api`), claude.ai connectors off, the pre-merge gate, and a Playwright browser that only the live checker starts.
 
+## The lead and the roster
+
+The main session is the team lead. Its toolset is its project's own, chosen to make it that project's chief of staff: it grills, plans with Matt Pocock's skills, briefs and relays, and leaves the building to others. In claude-setup that toolset is Matt's plugin at project scope, three skill trims, claude.ai connectors off, the pre-merge gate and agent worktrees that start at the lead's HEAD (`.claude/settings.json`). It deliberately has no browser and no Microsoft Learn: those belong to agents.
+
+The roster is the 11 agents in `.claude/agents/`, each made for a job that recurs in this repo's history. Each loads only what its own file declares (tools, model and effort, preloaded skills, its own MCP server, its own guards), and none of it reaches the lead or the other agents.
+
+| Agent | Job | Model, effort | Loads with it |
+|---|---|---|---|
+| `statusbar-dev` | builds a status bar ticket | Sonnet, high | `tdd`, edit check, builder guard |
+| `mod-dev` | builds a session-cards mod ticket | Opus, high | `tdd`, `plugin-authoring`, edit check, builder guard |
+| `installer-dev` | builds an installer ticket | Opus, high | `tdd`, edit check, builder guard |
+| `skill-writer` | builds a skill, agent file, hook or rules ticket | Opus, high | `tdd`, `writing-for-agents`, edit check, builder guard |
+| `docs-writer` | builds a docs ticket | Sonnet, medium | builder guard |
+| `engine-scout` | reads Claude Code's facts, read-only | Sonnet, medium | web tools, `live-check`, notes-only Write, read-only git guard |
+| `platform-scout` | reads the Windows side, read-only | Sonnet, medium | web tools, Microsoft Learn server, notes-only Write, read-only git guard |
+| `live-checker` | looks at a real window or page | Sonnet, medium | `live-check`, Playwright browser (six tools), read-only git guard |
+| `machine-checker` | checks this PC's setup | Sonnet, medium | `setup-check`, read-only git guard |
+| `test-runner` | runs the suites | Haiku, low | `Bash` and `Read` only, read-only git guard |
+| `merger` | merges finished tickets | Sonnet, medium | merger git guard |
+
+Every agent also loads the guard that stops no process but a live-check demo window. A guard that cannot run refuses the call. The manual has the detail: [the roster](docs/manual.md#the-roster).
+
+Per project: the global layer puts the lead's rules, the `chief-of-staff` skill and the wiki on every PC. Each project then adds its own lead toolset and a roster sized from its own history. The rollout order is claude-setup, marshell, omnichannel-platform, then Inwire.
+
 ## The engineered parts
 
 The settings template sets `bypassPermissions` and turns off its warning, so Claude Code runs commands without asking, and `remoteControlAtStartup`, so every session can be driven from claude.ai or the phone. It runs the main agent on Opus at `xhigh` effort and turns off the 11 skills no project uses (`skillOverrides`, `deep-research` under its qualified name `anthropic-skills:deep-research`). Besides those it holds only the look (status line, theme, session-cards mod) and preferences (fullscreen `tui`, `editorMode`, the auto-compact window, 1M tokens for Opus 5.5 and 300k for other models, update channel and a few others); every other setting is Claude Code's default. On every run the installer also writes the global rules file and keeps the wiki clone current (below).
