@@ -937,9 +937,14 @@ class FixStepTest(unittest.TestCase):
         # SIM 0016 (#126): on prose rules, each clause added to answer a finding drew new findings the next round;
         # removing text, pointing at what already says it, and asking the user a hidden process question converged.
         fixes = self.step(5)
-        for anchor in ("prose", "remov", "point", "before adding", "process question", "user"):
+        for anchor in ("prose", "remov", "point", "before adding"):
             self.assertIn(anchor, fixes)
         self.assertLess(fixes.index("remov"), fixes.index("before adding"))
+        # The user settles a process question as one of step 4's verdicts, so step 6 has a line for it.
+        question = [s for s in fixes.split(". ") if "process question" in s]
+        self.assertEqual(len(question), 1, fixes)
+        for anchor in ("user", "step 4"):
+            self.assertIn(anchor, question[0])
 
 
 if __name__ == "__main__":
