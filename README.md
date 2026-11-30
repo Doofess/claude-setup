@@ -81,11 +81,11 @@ After the first run the installer merges into each machine's own settings: `env`
 
 ### Status bar
 
-Claude Code runs `statusbar.py` every 60 s: session JSON in, one line out. The context meter reaches 100% at the auto-compact point. On a narrow terminal the least important pieces drop, any that still fit come back, and the dropped ones go through a per-session file to the mod, which draws them on the hint line. `tests/test_statusbar.py` has 83 cases, from layout at several widths to remote URL parsing.
+Claude Code runs `statusbar.py` every 60 s: session JSON in, one line out. The context meter reaches 100% at the auto-compact point. On a narrow terminal the least important pieces drop, any that still fit come back, and the dropped ones go through a per-session file to the mod, which draws them on the hint line. `tests/test_statusbar.py` covers it, from layout at several widths to remote URL parsing.
 
 ### Session-cards mod
 
-`register.tsx` (1,109 lines of TypeScript) uses Claude Code's mod API for prompt cards, one-row tool calls and agent rows with model, effort, time and tokens. Its 91 cases in 5 files cover those rows and the hint-line placement.
+`register.tsx` uses Claude Code's mod API for prompt cards, one-row tool calls and agent rows with model, effort, time and tokens. Its tests cover those rows and the hint-line placement.
 
 ## Testing
 
