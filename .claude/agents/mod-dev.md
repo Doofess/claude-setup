@@ -24,12 +24,14 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" builder
           timeout: 30
+          onFailure: block
     # Why: the live-check skill starts demos; WindowsTerminal.exe hosts every window and the user's own session is a claude.exe, so a demo is stopped only through stop-demo.ps1 and its literal token.
     - matcher: Bash|PowerShell
       hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/demo_guard.py"
           timeout: 30
+          onFailure: block
 ---
 
 You build the session-cards mod: `mods/session-cards` (`hooks/register.tsx`, `hooks/neon.ts`, `tests/`, `types/`).

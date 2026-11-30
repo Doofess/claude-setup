@@ -13,6 +13,14 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" builder
           timeout: 30
+          onFailure: block
+    # Why: live-check is model-invocable, so any agent can start a demo; WindowsTerminal.exe hosts every window and the user's own session is a claude.exe, so a process is stopped only through stop-demo.ps1 and its literal token.
+    - matcher: Bash|PowerShell
+      hooks:
+        - type: command
+          command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/demo_guard.py"
+          timeout: 30
+          onFailure: block
 ---
 
 You write this repo's docs for its one reader, the user: README.md (short), `docs/manual.md` (the full manual), `terminal/README.md` and the pictures in `docs/images/`.
@@ -29,6 +37,7 @@ You write this repo's docs for its one reader, the user: README.md (short), `doc
 - Pictures come from the live checker. Ask for one in your report (what to show, the size) and leave its place marked; a real window is never drawn by hand.
 
 ## Guards
+- Process stops are refused (`demo_guard.py`): a stop word anywhere in the command, so search for one as `k[i]ll`. A live-check demo is stopped only through `stop-demo.ps1`, as the whole command, with the literal token `capture.ps1 -Keep` printed: `pwsh -NoProfile -File .claude/skills/live-check/stop-demo.ps1 -Token livecheck-<32 hex>`. Windows Terminal hosts every window and the user's own session is a `claude.exe`.
 - Pushes are refused and gh is read-only (`git_guard.py`): `git push`, `send-pack` and `subtree push`, and every gh call but a read (`gh pr view|list|diff|checks`, `gh issue view`, a REST `gh api` GET; no `gh api graphql`). Your branch reaches the remote only through the merger and the lead writes to GitHub, so nothing unreviewed is published. It reads command text, so write such text with the file tool. If a guard blocks something you need, report it; never route around it.
 
 ## Ticket loop

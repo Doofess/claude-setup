@@ -90,9 +90,10 @@ Nothing to look at here, but it shapes every session:
 - **`pre-merge-review`**: the review a pull request gets before it is merged: the built-in `/code-review` at `high`, Claude
   checks every finding against the code and fixes the real ones, new commits are reviewed again, then it merges with
   `gh pr merge <PR url> --squash --delete-branch`. The skill also holds `gate.py`, a `PreToolUse` hook script that
-  refuses `gh pr merge` until the review is recorded for the PR's current head (`gate.py record`, which also posts the
+  refuses `gh pr merge`, and the same merge through `gh api` (the REST merge endpoint, a GraphQL merge or auto-merge
+  mutation), until the review is recorded for the PR's current head (`gate.py record`, which also posts the
   summary as a PR comment, writes the record in `~/.claude/pre-merge-review/`) and the merge names that head with
-  `--match-head-commit`, and refuses any `git push` from a branch whose open PR has auto-merge on. The installer does
+  `--match-head-commit` (`-f sha=` through REST, `expectedHeadOid` through GraphQL), and refuses any `git push` from a branch whose open PR has auto-merge on. The installer does
   not register it (the template has no hooks); a project that wants the enforcement adds
   `python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit 0` as a `PreToolUse` hook on `Bash|PowerShell`,
   as claude-setup's own `.claude/settings.json` does. Without it the procedure is a rule Claude follows, not a check on
@@ -185,8 +186,9 @@ This repo is a project like any other, with a toolset of its own that is install
   `.mcp.json`: no MCP server starts with a session.
 - **Guards on the agents**: small hook scripts in `.claude/hooks/`, each wired in the agent's own file with its reason
   beside it. Code builders get their edits checked (the 5.1 parse, ruff, Biome); builders cannot push; the merger
-  cannot force-push or touch main; the live checker can stop only its own demo window; a scout can write only its
-  notes, in the wiki clone.
+  cannot force-push or touch main; no agent can stop a process but a live-check demo window, through its stop script;
+  a scout can write only its notes, in the wiki clone, and a probe's scratch repo in the temp folder. A guard that
+  cannot run (no python, a broken script) refuses the call.
 - **Agent worktrees start at the lead's HEAD** (`worktree.baseRef` in `.claude/settings.json`), so a builder begins on
   the integration branch.
 - **The gate**: the pre-merge gate hook, wired in `.claude/settings.json`.
