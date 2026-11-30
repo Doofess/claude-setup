@@ -383,7 +383,7 @@ class MergerGitGuardTest(GuardCase):
             "git update-ref -d REFS/HEADS/worktree-agent-1",
         ):
             err = self.refused(command, cwd=on_branch)
-            self.assertIn("the lead removes", err, command)
+            self.assertIn("on a worktree or branch;", err, command)
 
     def test_reads_pass_on_main(self):
         on_main = self.repo_on("main")
@@ -486,7 +486,9 @@ class MergerGitGuardMainRefTest(GuardCase):
             "git fetch . HEAD:main",
             "git pull origin main:main",
         ):
-            self.refused(command)
+            # PR #133 review round 2: main's own reason, never the builder-worktree one (#131 item 4).
+            err = self.refused(command)
+            self.assertNotIn("on a worktree or branch;", err, command)
             self.refused(command, tool="PowerShell")
 
     def test_a_push_by_glob_or_of_main_is_refused(self):
