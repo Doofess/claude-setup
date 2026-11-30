@@ -24,9 +24,11 @@ scout:   (the scouts and the verifiers) every git call but a read (an allowlist:
          mutation.
 
 git is git under any spelling: `git.exe`, a full or quoted path to it, and global options before the subcommand
-(`-C <path>`, `--git-dir <dir>`, `-c <k=v>`). A git or gh word followed by a space is a call wherever it stands, in
-every profile, a search's pattern too: a scout searches for such text as `g[i]t` or `g[h]`. The one exception is a
-quoted path to git or gh that a locator looks up (`which "C:/Program Files/Git/cmd/git.exe" -a`).
+(`-C <path>`, `--git-dir <dir>`, `-c <k=v>`); `git-lfs` is `git lfs`. A git or gh word followed by a space is a call
+wherever it stands, in every profile, a search's pattern too: a scout searches for such text as `g[i]t` or `g[h]`.
+The one exception is a quoted path to git or gh that a locator looks up in a plain statement of its own
+(`which "C:/Program Files/Git/cmd/git.exe" -a`); a locator inside `(...)` or `$(...)` may have its result run, so the
+words after the `)` are that call's (`$(which "C:/x/git.exe") push`).
 
 A history change is judged by the branch of the folder git acts in: the hook's cwd, moved by each `cd`/`Set-Location`/
 `pushd` before it in the command, then by git's own -C, --git-dir and --work-tree (git itself is asked, with those
@@ -62,8 +64,10 @@ GIT_BUDGET = 20  # all of one check's git calls, under the hook's own 30 s timeo
 # Each pattern matches a word in one way only, so a failed search cannot backtrack exponentially (as in gate.py).
 # The git program: `git`, `git.exe`, the end of a path to it (`C:/x/git.exe`, `/usr/bin/git`), and the quote that
 # closes a quoted path, escaped inside a quoted command too (`"C:\Program Files\Git\cmd\git.exe" push`, `\"`, `` `" ``).
-GIT_WORD = re.compile(r"""(?<![\w.$-])git(?:\.exe)?(?:[\\`]?["'])?(?=\s)""", re.IGNORECASE)
-GH_WORD = re.compile(r"""(?<![\w.$-])gh(?:\.exe)?(?:[\\`]?["'])?(?=\s)""", re.IGNORECASE)  # gh, as git above
+# The git-lfs program is `git lfs` by its own name (on PATH in Git Bash).
+# Before a `)` too, for a located path whose result is run (`$(which "C:/x/git.exe") push`, see call_start).
+GIT_WORD = re.compile(r"""(?<![\w.$-])git(?P<lfs>-lfs)?(?:\.exe)?(?:[\\`]?["'])?(?=[\s)])""", re.IGNORECASE)
+GH_WORD = re.compile(r"""(?<![\w.$-])gh(?:\.exe)?(?:[\\`]?["'])?(?=[\s)])""", re.IGNORECASE)  # gh, as git above
 # A locator and its arguments up to a quoted path's opening quote, from the start of a statement: the quoted path to
 # git or gh it looks up is data (`which "C:/Program Files/Git/cmd/git.exe"`). Bare `command` runs its argument.
 LOCATOR = re.compile(r"""\s*(?:which|where(?:\.exe)?|get-command|gcm|command\s+-[vV]|type|test-path)"""
@@ -225,22 +229,35 @@ def call_words(text, start, limit, esc, outer):
             yield w, begin, end
 
 
-def located(command, m, states):
-    """Whether a program word is a quoted path a locator looks up: the word closes a quoted string that sits among the
-    arguments of a locator (which, where.exe, Get-Command, command -v, type, Test-Path) at a statement's start."""
+def call_start(command, m, states):
+    """Where a program word's call words start: right after the word, or None when the word is data, a quoted path
+    that a locator (which, where.exe, Get-Command, command -v, type, Test-Path) looks up in a plain statement of its
+    own (after `;`, `|`, `&&`, `||`, a newline or the text's start, outside any parentheses). A locator that opens a
+    `(...)` or `$(...)` hands the path it finds to be run with the words after the `)`, so the call's words start
+    there (`$(which "C:/x/git.exe") push`)."""
     quote = states[m.start()][0]
     if quote is None or command[m.end() - 1] != quote or command[m.end() - 2] in "\\`":
-        return False
+        return m.end()
     opening = command.rfind(quote, max(0, m.start() - LOOKBACK), m.start())
     if opening < 0:
-        return False
+        return m.end()
     low = max(0, opening - LOOKBACK)
-    start = max(command.rfind(c, low, opening) for c in SEPARATORS) + 1
-    if start == 0 and low > 0:
-        return False  # no statement start within reach
-    if start > 0 and states[start - 1][0]:
-        return False  # a separator inside quotes: the guard cannot tell where the statement starts
-    return LOCATOR.fullmatch(command, start, opening + 1) is not None
+    sep = max(command.rfind(c, low, opening) for c in SEPARATORS)
+    if sep < 0 and low > 0:
+        return m.end()  # no statement start within reach
+    if sep >= 0 and states[sep][0]:
+        return m.end()  # a separator inside quotes: the guard cannot tell where the statement starts
+    if not LOCATOR.fullmatch(command, sep + 1, opening + 1):
+        return m.end()
+    # Why: only a locator standing alone just looks a path up; inside `(...)` or behind `&` the path may be run
+    if sep < 0 or (states[sep][1] == 0 and (command[sep] in ";|\n\r" or command[sep - 1:sep + 1] == "&&")):
+        return None
+    if command[sep] == "(":
+        inner = (None, states[sep][1] + 1)
+        for i in range(m.end(), min(len(command), m.end() + LOOKBACK)):
+            if command[i] == ")" and states[i] == inner:
+                return i + 1
+    return m.end()
 
 
 def program_calls(command, states, esc, pattern, head_values=None):
@@ -257,11 +274,12 @@ def program_calls(command, states, esc, pattern, head_values=None):
     skip = [False] * len(matches)
     calls = []
     for k, m in enumerate(matches):
-        if skip[k] or located(command, m, states):  # Why: a locator only looks a path up; it runs nothing
+        at = None if skip[k] else call_start(command, m, states)
+        if at is None:  # Why: a locator standing alone only looks a path up; it runs nothing
             continue
         state = states[m.start()]
         words, raws, head, value_next = [], [], head_values is not None, False
-        for w, begin, end in call_words(command, m.end(), len(command), esc, states[m.end()][0]):
+        for w, begin, end in call_words(command, at, len(command), esc, states[at][0]):
             j = bisect.bisect_left(starts, begin, k + 1)
             cut = False
             while j < len(starts) and starts[j] < end:
@@ -291,6 +309,10 @@ def git_calls(command, states, esc):
     (its -c and --config-env values)}."""
     calls = []
     for m, words, _ in program_calls(command, states, esc, GIT_WORD, GLOBAL_VALUE):
+        if m.group("lfs"):
+            # Why: `git-lfs push` is `git lfs push`, the obvious retry after that is refused
+            calls.append({"sub": "lfs", "args": words, "pos": m.start(), "cds": [], "locs": [], "configs": []})
+            continue
         cds, locs, configs, sub, value_of = [], [], [], None, None
         i = 0
         while i < len(words):
@@ -400,6 +422,7 @@ def publishes(sub, args):
     """git calls that publish other than `git push`: send-pack, http-push, `git subtree push`, `git lfs push` and
     `git lfs pre-push` (each uploads to a remote)."""
     if sub == "lfs":
+        # Why: `lfs push` uploads LFS objects to the remote, and `lfs pre-push` is the hook that does it for a push
         return next((a for a in args if not a.startswith("-")), None) in ("push", "pre-push")
     return sub in ("send-pack", "http-push") or (sub == "subtree" and option_parts(args, SUBTREE_VALUE)[0][:1] == ["push"])
 
@@ -669,6 +692,7 @@ def api_problem(words, raws, graphql):
     # Why: only the graphql endpoint itself is GraphQL; a REST path ending in it (`git/refs/heads/graphql`) is REST.
     if (positional[1:2] or [""])[0].lower().strip("/") == "graphql":
         if method not in (None, "POST"):
+            # Why: gh sends a GraphQL query as POST; another method is a request the read checks below never judged
             return "gh api graphql with -X %s; GraphQL is sent as POST, with the query written out" % method
         # Why: a builder or the merger has no use for GraphQL, and a mutation hides in a shell variable (`query=$q`).
         if not graphql:

@@ -1383,6 +1383,7 @@ class ScoutScratchRepoTest(GuardCase):
     def test_in_a_scratch_repo_a_push_and_a_global_write_are_still_refused(self):
         for command in ("git push origin main", "git push", "git send-pack C:/dev/x main", "git subtree push -P x o b",
                         "git lfs push origin main", "git lfs push --all origin", "git lfs pre-push origin x",  # #100 item 9
+                        "git-lfs push origin main",  # PR #108 round 2 item 1
                         "git config --global user.name x", "git config --system core.x y",
                         "git config --file C:/Users/x/.gitconfig user.name x",
                         "git clone C:/dev/claude-setup copy", PR + "create --fill"):
@@ -2116,6 +2117,57 @@ class GitGuardStrictReadingTest(GuardCase):
         for command in ('rg -n "g[h] pr create" docs', 'rg -n "G[i]t Bash" docs', "Select-String -Pattern 'G[H] pr' x.md"):
             self.allowed(command)
             self.allowed(command, tool="PowerShell")
+
+
+class GitGuardLfsProgramTest(GuardCase):
+    """PR #108 review round 2 item 1: the git-lfs program (on PATH in Git Bash) is `git lfs`, so its push is refused
+    wherever `git lfs push` is."""
+    script = GIT_GUARD
+
+    def test_git_lfs_push_is_refused_in_every_profile(self):
+        for profile in ("builder", "merger", "scout"):
+            self.args = (profile,)
+            for command in ("git-lfs push origin feature", "git-lfs.exe push --all origin", "git-lfs pre-push origin x",
+                            '"C:/Program Files/Git/mingw64/bin/git-lfs.exe" push origin x',
+                            "git status && git-lfs push origin feature"):
+                self.refused(command)
+                self.refused(command, tool="PowerShell")
+
+    def test_a_builders_other_git_lfs_calls_pass(self):
+        self.args = ("builder",)
+        for command in ("git-lfs pull", "git-lfs ls-files", "git-lfs version"):
+            self.allowed(command)
+
+
+class GitGuardLocatorResultTest(GuardCase):
+    """PR #108 review round 2 item 2: a locator inside `(...)`, `$(...)` or behind `&` is no plain statement, so the
+    path it finds may be run, with the words after the `)`: those are the call's."""
+    script = GIT_GUARD
+    GIT_EXE, GH_EXE = '"C:/Program Files/Git/cmd/git.exe"', '"/c/Program Files/GitHub CLI/gh.exe"'
+
+    def test_a_scouts_run_locator_result_is_a_git_call(self):
+        self.args = ("scout",)
+        for command in ("$(which %s) commit -am x" % self.GIT_EXE,
+                        "& (Get-Command %s -CommandType Application) commit -am x" % self.GIT_EXE,
+                        "& (gcm %s) commit -am x" % self.GIT_EXE, "$(which %s) pr merge 1" % self.GH_EXE):
+            self.refused(command)
+            self.refused(command, tool="PowerShell")
+
+    def test_a_builders_run_locator_result_cannot_push(self):
+        self.args = ("builder",)
+        for command in ("$(which %s) push origin x" % self.GIT_EXE, "& (Get-Command %s) push origin x" % self.GIT_EXE,
+                        "& (Get-Command %s -CommandType Application) push origin x" % self.GIT_EXE,
+                        "git status; & (Get-Command %s) push origin x" % self.GIT_EXE):
+            self.refused(command)
+            self.refused(command, tool="PowerShell")
+
+    def test_a_plain_locator_statement_still_passes(self):
+        for profile in ("scout", "builder"):
+            self.args = (profile,)
+            for command in ("which %s" % self.GIT_EXE, "git status && which -a %s" % self.GIT_EXE,
+                            "git log -1 | where.exe %s" % self.GIT_EXE):
+                self.allowed(command)
+                self.allowed(command, tool="PowerShell")
 
 
 if __name__ == "__main__":
