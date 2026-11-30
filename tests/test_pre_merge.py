@@ -283,6 +283,9 @@ class MergeTest(GateCase):
                           ('"C:\\Program Files\\GitHub CLI\\gh.exe" pr merge 7', "Bash"),
                           ("pwsh -Command 'gh pr merge 7'", "PowerShell"),
                           ("& 'C:\\Program Files\\GitHub CLI\\gh.exe' pr merge 7", "PowerShell"),
+                          # a quoted path inside a quoted command, its quotes escaped
+                          ('bash -c "\\"C:/Program Files/GitHub CLI/gh.exe\\" pr merge 7"', "Bash"),
+                          ('pwsh -Command "& `"C:/Program Files/GitHub CLI/gh.exe`" pr merge 7"', "PowerShell"),
                           ('Invoke-Expression "gh pr merge 7"', "PowerShell"),
                           ('echo "now gh pr merge 7"', "Bash"), ('echo "$(true && gh pr merge 7 --squash)"', "Bash"),
                           # an apostrophe in a heredoc, here-string or comment must not hide what follows
@@ -473,6 +476,19 @@ class RestMergeTest(GateCase):
                     "echo sha=%s; curl -X PUT https://api.github.com/repos/o/r/pulls/7/merge" % SHA_A):
             self.assertIn("is missing", self.denial(cmd), cmd)
 
+    def test_a_quoted_gh_path_keeps_its_own_sha_field(self):
+        self.record()
+        tail = "api -X PUT repos/o/r/pulls/7/merge -f sha=" + SHA_A
+        for cmd, tool in (('"C:/Program Files/GitHub CLI/gh.exe" ' + tail, "Bash"),
+                          ("& 'C:/Program Files/GitHub CLI/gh.exe' " + tail, "PowerShell"),
+                          ('bash -c "\'C:/Program Files/GitHub CLI/gh.exe\' ' + tail + '"', "Bash"),
+                          ('bash -c "\\"C:/Program Files/GitHub CLI/gh.exe\\" ' + tail + '"', "Bash")):
+            self.assertIsNone(self.check(cmd, tool=tool), cmd)
+        quoted = '"C:/Program Files/GitHub CLI/gh.exe" api '
+        for cmd in (quoted + "-X GET repos/o/r/commits -f sha=%s; %s" % (SHA_A, quoted + REST[len(API):]),
+                    quoted + REST[len(API):] + " && " + quoted + "repos/o/r/commits -f sha=" + SHA_A):
+            self.assertIn("is missing", self.denial(cmd), cmd)
+
     def test_an_endpoint_it_cannot_read_is_refused(self):
         for cmd in (API + "-X PUT repos/o/r/pulls/$n/merge", API + "-X PUT $base/pulls/7/merge",
                     API + "-X PUT repos/$o/r/pulls/7/merge", API + "-X PUT repos/{owner}/r/pulls/7/merge"):
@@ -632,7 +648,8 @@ class PushTest(GateCase):
     def test_a_quoted_push_or_one_after_a_here_string_is_checked(self):
         self.set_state([pr(auto={"mergeMethod": "MERGE"})])
         for cmd, tool in (("bash -c 'git push'", "Bash"), ("git commit -m @'\nit's fixed\n'@; git push", "PowerShell"),
-                          ("git commit -F - <<'EOF'\nit's done\nEOF\ngit push", "Bash")):
+                          ("git commit -F - <<'EOF'\nit's done\nEOF\ngit push", "Bash"),
+                          ('bash -c "\\"C:/Program Files/Git/cmd/git.exe\\" push"', "Bash")):
             self.assertIn("--disable-auto", self.denial(cmd, tool=tool), cmd)
 
     def test_a_push_in_quoted_text_still_joins_a_merge(self):

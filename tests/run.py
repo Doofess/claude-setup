@@ -10,6 +10,7 @@ class shared out to a pool of worker processes, and unittest's own report and ex
 import argparse
 import os
 import sys
+import tempfile
 import unittest
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
@@ -20,7 +21,11 @@ WINDOWS_MAX_WORKERS = 61 if sys.platform == "win32" else 1 << 16
 # Why: one class of a few slow tests (the installer's, each a PowerShell run) set the floor of a whole run, so a class
 # is shared out in slices of this many tests, each slice with its own class fixture.
 SLICE = 4
+# Why: a pool that breaks before any worker starts a unit (a worker that dies on loading the tests) makes no progress,
+# and a fresh one would break the same way forever, so the run gives up after this many in a row.
+RETRIES = 3
 _units = []
+_marks = None  # this worker's folder for the files that say which units it started
 
 
 def units(suite):
@@ -63,12 +68,17 @@ def stand(test):
     return str(test), test.shortDescription()
 
 
-def start(folder, pattern):
+def start(folder, pattern, marks):
+    global _marks
+    _marks = marks
     _units.extend(units(unittest.defaultTestLoader.discover(folder, pattern)))
 
 
 def work(index):
     """Run one unit in this worker and hand back what its result holds, as plain data."""
+    # Why a file per started unit: a broken pool fails every unit it holds, queued or running, alike; the parent reads
+    # these to tell the units a dead worker was running from those it never started. A file outlives an os._exit.
+    open(os.path.join(_marks, str(index)), "w").close()
     result = unittest.TestResult()
     result.startTestRun()
     unit = _units[index]
@@ -95,6 +105,17 @@ def lost(unit, error):
             "expectedFailures": [], "unexpectedSuccesses": [], "fixtures": []}
 
 
+def not_run(units, error):
+    """What the units left count once the retries are spent: a skip for each test, and one error so the run fails."""
+    tests = list(cases(units))
+    text = "%s: %d tests not run: %d pools in a row broke before a worker started any of them (a worker died on " \
+           "loading the tests, or between two). `python -m unittest discover` runs them in one process.\n" \
+           % (type(error).__name__, len(tests), RETRIES)
+    return {"run": len(tests), "failures": [], "errors": [("tests not run", None, text)],
+            "skipped": [(*stand(t), "not run") for t in tests], "expectedFailures": [], "unexpectedSuccesses": [],
+            "fixtures": []}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("-s", "--start", default=HERE, help="the folder to discover tests in (default: tests)")
@@ -112,24 +133,44 @@ def main(argv=None):
 
     def merge(result):
         # Called by TextTestRunner as the "test", so its report (errors, counts line, status) is unittest's own.
-        jobs = max(1, min(args.jobs, len(found), WINDOWS_MAX_WORKERS))
         fixtures = set()
-        # Why an executor, not multiprocessing.Pool: a Pool replaces a worker that dies (os._exit, a native crash, an OOM
-        # kill) but never reports its task, so the run waited forever and printed no counts (#98 item 3).
-        with ProcessPoolExecutor(jobs, initializer=start, initargs=(folder, args.pattern)) as pool:
-            futures = {pool.submit(work, index): index for index in range(len(found))}
-            for future in as_completed(futures):
-                try:
-                    part = future.result()
-                except BrokenProcessPool as e:
-                    part = lost(found[futures[future]], e)
-                result.testsRun += part["run"]
-                for key in ("errors", "skipped"):  # a fixture's is reported once, as discover does
-                    part[key] = [e for e in part[key] if e[0] not in fixtures]
-                fixtures.update(part["fixtures"])
-                for key in ("failures", "errors", "skipped", "expectedFailures"):
-                    getattr(result, key).extend((Stand(name, doc), text) for name, doc, text in part[key])
-                result.unexpectedSuccesses.extend(Stand(name, doc) for name, doc in part["unexpectedSuccesses"])
+
+        def add(part):
+            result.testsRun += part["run"]
+            for key in ("errors", "skipped"):  # a fixture's is reported once, as discover does
+                part[key] = [e for e in part[key] if e[0] not in fixtures]
+            fixtures.update(part["fixtures"])
+            for key in ("failures", "errors", "skipped", "expectedFailures"):
+                getattr(result, key).extend((Stand(name, doc), text) for name, doc, text in part[key])
+            result.unexpectedSuccesses.extend(Stand(name, doc) for name, doc in part["unexpectedSuccesses"])
+
+        pending, fruitless = list(range(len(found))), 0
+        while pending:
+            jobs = max(1, min(args.jobs, len(pending), WINDOWS_MAX_WORKERS))
+            broken = []
+            # Why an executor, not multiprocessing.Pool: a Pool replaces a worker that dies (os._exit, a native crash,
+            # an OOM kill) but never reports its task, so the run waited forever and printed no counts (#98 item 3).
+            with tempfile.TemporaryDirectory(prefix="run_py_", ignore_cleanup_errors=True) as marks:
+                with ProcessPoolExecutor(jobs, initializer=start, initargs=(folder, args.pattern, marks)) as pool:
+                    futures = {pool.submit(work, index): index for index in pending}
+                    for future in as_completed(futures):
+                        try:
+                            add(future.result())
+                        except BrokenProcessPool as e:
+                            broken.append(futures[future])
+                            error = e
+                started = set(os.listdir(marks))
+            # Only the units a worker was running when the pool broke are lost; the ones it never started run again
+            # in a fresh pool, so one crash costs its own unit and those beside it, not the rest of the suite.
+            for index in sorted(broken):
+                if str(index) in started:
+                    add(lost(found[index], error))
+            again = sorted(i for i in broken if str(i) not in started)
+            fruitless = fruitless + 1 if len(again) == len(pending) else 0
+            pending = again
+            if pending and fruitless == RETRIES:
+                add(not_run([found[i] for i in pending], error))
+                break
         for key in ("failures", "errors"):  # workers finish in any order; the report keeps one
             getattr(result, key).sort(key=lambda pair: str(pair[0]))
 
