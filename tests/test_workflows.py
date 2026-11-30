@@ -547,6 +547,19 @@ class SetupReviewRunTest(unittest.TestCase):
         # The other factors do not carry it.
         self.assertNotIn("THREAT MODEL", prompts["review: Speed and cost"])
 
+    def test_a_dontask_probe_lists_the_tools_it_uses_with_an_option_before_its_prompt(self):
+        # Why: dontAsk refuses the tools --allowedTools leaves out, and the list takes every word up to the next
+        # option (.claude/agents/engine-scout.md); the probe line gave no list (PR #118 review, round 3).
+        out = self.ok()
+        probes = [(c["label"], m) for c in out["calls"]
+                  for m in re.findall(r"`(claude -p [^`]*--permission-mode dontAsk[^`]*)`", c["prompt"])]
+        self.assertIn("review: Correctness", [label for label, _ in probes])
+        for label, command in probes:
+            m = re.search(r'--allowedTools "([^"]+)" (\S+)', command)
+            self.assertIsNotNone(m, (label, command))
+            self.assertIn("Agent", m.group(1).split(","), (label, command))
+            self.assertTrue(m.group(2).startswith("--"), (label, command))
+
     def test_a_finding_without_its_verdict_stays_unverified_and_a_stray_verdict_is_logged(self):
         out = self.ok(verifyStray=["Correctness"])
         counts = out["result"]["counts"]["Correctness"]
@@ -673,6 +686,11 @@ class SetupReviewRunTest(unittest.TestCase):
             ("spec=foo", "issue URL"), ("spec foo", "issue URL"), ("spec 0", "issue URL"), ("#0", "issue URL"),
             ("spec https://github.com/owner/repo/pull/9", "issue URL"),
             ("spec=https://github.com/owner/repo/issues/0", "issue URL"),
+            # Why: a round that is no whole number from 1 was only logged, so `round=three` or `round=3, spec=75`
+            # ran all 19 agents as a first round (PR #118 review, round 3). Keys are separated by spaces.
+            ("round=three", "whole number"), ("round 0", "whole number"), ("round=3,", "whole number"),
+            ("round=3, spec=75", "round N"), ({"round": 1.5}, "whole number"), ({"round": "3,"}, "whole number"),
+            ({"round": 0}, "whole number"), ({"round": True}, "whole number"), ({"round": "x"}, "whole number"),
         )
         for bad, why in bad_args:
             with self.subTest(args=bad):
@@ -680,10 +698,9 @@ class SetupReviewRunTest(unittest.TestCase):
                 self.assertFalse(out["ok"])
                 self.assertIn(why, out["error"])
                 self.assertEqual(out["calls"], [])
-        out = self.ok(args={"round": "x", "colour": "red"})
-        self.assertTrue(any("round" in line for line in out["logs"]))
+        out = self.ok(args={"round": "4", "colour": "red"})
         self.assertTrue(any("colour" in line for line in out["logs"]))
-        self.assertEqual(out["result"]["round"], 1)
+        self.assertEqual(out["result"]["round"], 4)
 
 
 class NoPersonalProjectNameTest(unittest.TestCase):
