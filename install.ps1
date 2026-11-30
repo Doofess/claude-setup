@@ -163,7 +163,8 @@ function Merge-PluginDirs([string]$current, [string]$ours) {
 #   skillOverrides  per skill (repo wins), so a machine's own overrides survive; one the template drops is taken back
 #                   by Remove-DroppedSkillOverrides, from the record Save-SkillOverrides keeps
 #   permissions     arrays unioned, scalars repo
-#   modelSettings   per model and per key (repo wins), so the per-model keys /effort and /autocompact write survive
+#   modelSettings   per model and per key (repo wins): other models and the keys the template doesn't set survive;
+#                   a key it sets (claude-opus-5-5's autoCompactWindow) is put back on every install
 #   everything else replaced wholesale by the repo's value
 # CLAUDE_CODE_PLUGIN_DIRS inside env is a union (see Merge-PluginDirs), so a machine's own mod folders survive.
 # "<repo>" in a template string value stands for this clone's path (forward slashes).
@@ -195,7 +196,7 @@ function Merge-ClaudeSettings($current, $template, [string]$repoDir) {
       $current | Add-Member -NotePropertyName 'skillOverrides' -NotePropertyValue $target -Force
     } elseif ($prop.Name -eq 'modelSettings' -and $hasObj -and (Test-IsObject $prop.Value)) {
       # A copy of the template's, so its objects never end up in $current; Merge-Json then goes model by model and key
-      # by key, so the per-model keys /effort and /autocompact write (and other models) stay.
+      # by key: other models and the keys the template doesn't set stay, and the template's own keys win.
       $ours = $prop.Value | ConvertTo-Json -Depth 20 | ConvertFrom-Json
       $current | Add-Member -NotePropertyName 'modelSettings' -NotePropertyValue (Merge-Json $existing.Value $ours) -Force
     } elseif ($prop.Name -eq 'permissions' -and $hasObj) {
