@@ -4,8 +4,10 @@ the role.
 Usage: git_guard.py builder | merger | scout   (the hook's JSON on stdin; exit 2 with the reason on stderr refuses it)
 
 every profile: gh is read-only. A known read verb passes on any group (`gh pr view|list|diff|checks|status`, `gh
-         issue view`, `gh auth status`, `gh run list`); a REST `gh api` passes with GET and no fields. Every other gh
-         call is refused: the lead opens pull requests and writes to GitHub.
+         issue view`, `gh auth status`, `gh run list`); a REST `gh api` passes with GET and no fields. A gh call with
+         no verb (`gh pr`, `gh -R o/r`) only prints help, so it passes, unless a runner word (xargs, parallel, find's
+         -exec) stands anywhere in the command, quoted or not: a runner can append the verb. Every other gh call is
+         refused: the lead opens pull requests and writes to GitHub.
 builder: every push: `git push`, `git send-pack`, `git http-push`, `git subtree push`, `git lfs push`; every `gh api
          graphql`.
 merger:  every push but `git push [-u] origin <branch>` with a plain branch name that is not main (so no `:`
@@ -25,7 +27,8 @@ scout:   (the scouts and the verifiers) every git call but a read (an allowlist:
 
 git is git under any spelling: `git.exe`, a full or quoted path to it, and global options before the subcommand
 (`-C <path>`, `--git-dir <dir>`, `-c <k=v>`); `git-lfs` is `git lfs`. A git or gh word followed by a space is a call
-wherever it stands, in every profile, a search's pattern too: a scout searches for such text as `g[i]t` or `g[h]`.
+wherever it stands, in every profile, a search's pattern too: a scout searches for such text as `g[i]t` or `g[h]` (a
+gh call with no verb passes but beside a runner word, as above).
 The one exception is a quoted path to git or gh that a locator looks up in a plain statement of its own
 (`which "C:/Program Files/Git/cmd/git.exe" -a`); a locator inside `(...)` or `$(...)` may have its result run, so the
 words after the `)` are that call's (`$(which "C:/x/git.exe") push`).
@@ -76,7 +79,11 @@ SEPARATORS = ";&|(){}\n\r"
 LOOKBACK = 2048  # how far back a locator is looked for, so a long command stays inside the hook's timeout
 MUTATION = re.compile(r"\bmutation\b")
 GRAPHQL_URL = re.compile(r"https?://[^/\s]+/(?:api/)?graphql/?", re.IGNORECASE)  # github.com's, an Enterprise host's
-XARGS = re.compile(r"(?<![\w.$-])xargs(?:\.exe)?(?![\w.-])", re.IGNORECASE)
+# A runner that appends words to the command it runs: xargs, GNU parallel, find's -exec/-execdir/-ok/-okdir, fd's
+# --exec/--exec-batch. fd's -x and -X are left out: as words they are too common (`bash -x`, `gh api -X GET`).
+# Why: matched anywhere, quoted or not, in any case, by the user's ruling (2026-11-30): a reading of where a runner
+# stands was bypassed twice (PR #118 review round 2), and a verbless gh call only prints help without one.
+RUNNER = re.compile(r"\b(?:xargs|parallel)\b|(?<![\w-])--?(?:exec|ok)(?:dir)?\b", re.IGNORECASE)
 REDIRECT = re.compile(r"""(?:[0-9]*|&|\*)(?:>>?|<)&?""")  # matched at a word's start; `*>` is PowerShell's all streams
 CONTINUATION = re.compile(r"(?:\\|`)\r?\n")  # Bash `\` and PowerShell backtick line continuations
 CD_ARG = r"""(?:"[^"]*"|'[^']*'|[^\s;&|)]+)"""  # stops at a separator: `cd sub; x`
@@ -707,54 +714,22 @@ def api_problem(words, raws, graphql):
     return None
 
 
-def gh_runners(command, states):
-    """A function telling how the gh word at a match stands: "xargs" when xargs runs it (`echo merge 1 | xargs gh pr`),
-    "statement" when it starts a statement unquoted (`gh pr`), else None: a phrase in text (`git commit -m "Read it
-    with gh issue"`, an echo, a heredoc line). Separators and xargs words are found once, so a long command stays
-    inside the hook's timeout."""
-    last_sep, sep = [], -1
-    for i, c in enumerate(command):
-        last_sep.append(sep)
-        if c in SEPARATORS:
-            sep = i
-    # Why: an xargs in quotes is text (`git commit -m "Batch it with xargs, not gh pr"`), and so is a gh word inside
-    # xargs's quoted argument (`xargs echo "see gh pr"`); xargs runs gh unquoted or quoted as a word of its own (`"gh"`).
-    xargs = [x.start() for x in XARGS.finditer(command) if states[x.start()][0] is None]
-
-    def runner(m):
-        start = m.start()
-        sep = last_sep[start]
-        j = bisect.bisect_right(xargs, sep)
-        quote = states[start][0]
-        if j < len(xargs) and xargs[j] < start and (quote is None or (
-                command[start - 1] == quote and states[start - 1][0] is None)):
-            return "xargs"
-        k = start - 1
-        while k > sep and command[k].isspace():
-            k -= 1
-        return "statement" if k == sep and states[start][0] is None else None
-    return runner
-
-
 def gh_problem(words, raws, graphql, runner):
-    """gh is read-only for every profile: a known read verb passes, anything else is refused. `runner`: how the gh word
-    stands (gh_runners)."""
+    """gh is read-only for every profile: a known read verb passes, anything else is refused. `runner`: whether a
+    runner word (RUNNER) stands anywhere in the command."""
     group, verb = gh_command(words)
     if group == "api":
         # Why: REST and GraphQL reach every write gh pr has, and more (a commit through contents/, a merge into main).
         return api_problem(words, raws, graphql)
     if group in GH_READ_GROUPS or verb in GH_READ_VERBS:
         return None
-    # Why: a help flag shows help only where it is no flag's value: pflag takes the next word as a string flag's value
-    # (`gh pr comment 5 --body --help` posts), so it counts only in a call with no verb, and one xargs adds no words to
-    # (`xargs gh pr -R -h` gets `merge 1` after it).
-    if verb is None and runner != "xargs" and ("--help" in words or "-h" in words):
-        return None
-    # Why: a call with no verb run by xargs, or a verbless group run as a statement, gets the rest from elsewhere
-    # (`echo merge 1 | xargs gh pr`), out of the guard's sight; the same words in text are no call (#112 item 3).
-    if verb is None and (runner == "xargs" or (runner == "statement" and group is not None)):
-        return "a gh %s call with no verb, which the guard cannot read as a read; write the verb out" % (group or "")
-    if group is None or verb is None:
+    if verb is None:
+        # Why: a runner appends the verb out of the guard's sight (`echo merge 1 | xargs gh pr`); without one a call
+        # with no verb only prints help, and the same words in text are no call (#112 item 3). A help flag earns
+        # nothing: pflag takes it as a string flag's value (`gh pr comment 5 --body --help` posts, and has a verb).
+        if runner:
+            return ("a gh %scall with no verb beside a runner (xargs, parallel, find -exec), which can add the verb out "
+                    "of the guard's sight; write the verb out, or in text spell gh as g[h]" % (group + " " if group else ""))
         return None
     if group == "pr" and verb == "merge":
         return "merging a pull request; that is the lead's, after the pre-merge review"
@@ -764,9 +739,9 @@ def gh_problem(words, raws, graphql, runner):
 
 
 def first_gh_problem(command, states, esc, graphql=False):
-    runner = gh_runners(command, states)
-    for m, words, raws in program_calls(command, states, esc, GH_WORD):
-        problem = gh_problem(words, raws, graphql, runner(m))
+    runner = RUNNER.search(command) is not None
+    for _m, words, raws in program_calls(command, states, esc, GH_WORD):
+        problem = gh_problem(words, raws, graphql, runner)
         if problem:
             return problem
     return None
