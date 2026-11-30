@@ -248,6 +248,13 @@ class BuilderGitGuardTest(GuardCase):
         ):
             self.allowed(command)
 
+    def test_the_ticket_loops_step_one_reads_pass_in_both_shells(self):
+        # PR #118 review: the issue's author read is quoted for PowerShell; the guard must still read it as a GET.
+        for command in ("gh issue view 118 --json number,title,author,body,labels,comments",
+                        "gh api 'repos/{owner}/{repo}/issues/118' --jq .author_association"):
+            self.allowed(command)
+            self.allowed(command, tool="PowerShell")
+
     def test_a_non_shell_call_passes(self):
         self.assertEqual(run_hook(GIT_GUARD, {"tool_name": "Read", "tool_input": {"file_path": "x"}}, "builder"), (0, ""))
 
@@ -1967,6 +1974,21 @@ function Start-Sleep { }
         code, out, png, settings = self.capture("-Prompt", "hello", window=False)
         self.assertIn(" --permission-mode dontAsk ", out)
         self.assertNotIn("bypassPermissions", out)
+
+    def test_every_demo_turns_chrome_off(self):
+        # 2026-11-30: outside bypass, a demo stopped on the Chrome dialog, whose answer is written to ~/.claude.json.
+        for args in ((), ("-Prompt", "hello")):
+            code, out, png, settings = self.capture(*args, window=False)
+            self.assertIn(" --no-chrome ", out, args)
+
+    def test_a_prompted_demo_is_told_it_is_a_demo_and_keeps_its_prompt_last(self):
+        # 2026-11-30: a prompted demo loaded the lead's rules and started on the lead's work.
+        code, out, png, settings = self.capture("-Prompt", "hello", window=False)
+        line = re.search(r"started: (.*)", out).group(1)
+        self.assertRegex(line, r' --append-system-prompt "[^"]+" ')
+        self.assertTrue(line.endswith(" hello"), line)
+        code, out, png, settings = self.capture(window=False)
+        self.assertNotIn("--append-system-prompt", out)  # no prompt, no turn to steer
 
     def test_no_window_exits_1_and_still_cleans_up(self):
         code, out, png, settings = self.capture(window=False)
