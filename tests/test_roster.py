@@ -487,13 +487,14 @@ class RosterTest(unittest.TestCase):
     def test_each_area_names_its_commands(self):
         suite = SUITE
         mod = "claude plugin test mods/session-cards"
+        validate = "claude plugin validate --strict mods/session-cards"  # #107: --strict fails on a type error
         for name, commands in {
             "statusbar-dev": [suite, "python -m unittest tests.test_statusbar -q"],
-            "mod-dev": [suite, mod, "claude plugin validate mods/session-cards"],
+            "mod-dev": [suite, mod, validate],
             "installer-dev": [suite, "tests.test_install.ParseTest_powershell", "install.ps1 -Check"],
             "skill-writer": [suite],
             "docs-writer": [suite],
-            "test-runner": [suite, mod, "claude plugin validate mods/session-cards"],
+            "test-runner": [suite, mod, validate],
             "merger": [suite, mod],
             "live-checker": ["capture.ps1", "python statusbar.py --demo"],  # the docs picture's sample (#94)
             "engine-scout": [".claude/skills/live-check/engine.ps1"],

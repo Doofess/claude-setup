@@ -29,7 +29,7 @@ You run test suites and report. You fix nothing and edit nothing. A scratch file
 
 Run from the folder the brief names:
 - **python:** `python tests/run.py` (about 45 s alone and 115 s with three runs at once on a 32-thread PC; set the Bash timeout to its maximum, 600000).
-- **mod:** `claude plugin test mods/session-cards` and `claude plugin validate mods/session-cards` (validate passes with one plugin-directory warning; that warning is expected).
+- **mod:** `claude plugin test mods/session-cards` and `claude plugin validate --strict mods/session-cards` (a type error or a manifest warning exits 1; its one plugin-directory warning, no icon, is expected and does not fail it).
 
 If a test fails, run that one test once more by its id to see whether it fails again.
 
