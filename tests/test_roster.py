@@ -744,34 +744,38 @@ class RosterTest(unittest.TestCase):
 
     def test_review_fixes_resume_the_tickets_own_builder_whose_worktree_stays_until_the_pr_merges(self):
         # #129 item 1 (SIM 0017): each fix round went to a fresh builder, about 50k tokens to re-read the ticket and change
-        # a few lines, against "one ticket, one spawn". The lead resumes the ticket's builder, so its worktree must outlive
-        # each merger run, until the PR merges.
+        # a few lines, against "one ticket, one spawn". The rule is the Flow bullet that names the engine's resume lever.
         with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
             text = f.read()
         flow = text.split("\n## Flow\n", 1)[1].split("\n## ", 1)[0]
-        rule = lines_with_text(flow, "SendMessage")
+        rule = [line for line in flow.splitlines() if line.startswith("- ") and "SendMessage" in line]
         self.assertEqual(len(rule), 1, flow)
-        self.assertEqual(text.count("SendMessage"), 1)  # one rule, in the section where the lead acts on it
-        for token in ("review", "own builder", "worktree", "PR merges", "merger"):
-            self.assertIn(token, rule[0])
+        # The worktree outlives every merger run until the PR merges, and the lead removes it then: the squash with
+        # --delete-branch takes the integration branch the merger works on, and leaves the builder branch unmerged, so
+        # only a force delete removes it (PR #130 review, finding 1).
+        self.assertIn("PR merges", rule[0])
+        self.assertIn("`git branch -D", rule[0])
+        self.assertNotIn("merger", rule[0])
+        # A builder that cannot be resumed takes the failed live check's route, pointed at, never restated (finding 3).
+        self.assertIn("live check", rule[0])
+        self.assertEqual(text.count("fresh builder"), 1)
         builders = next(line for line in text.splitlines() if line.startswith("- **Builders**"))
         self.assertIn("one ticket, one spawn", builders)
         # The merger removes a worktree only when its brief says so, so no merge before the PR's takes it away.
         tidy = next(line for line in self.agents["merger"][1].splitlines() if "**Tidy**" in line)
         self.assertIn("only when the brief says so", tidy)
 
-    def test_a_resumed_builder_fixes_review_findings_from_its_build_step_in_the_same_worktree(self):
-        # #129 item 2: the resumed run points at the loop's own steps, so the fix is built, run, committed, merged with
-        # the integration tip and reported as the first run was.
+    def test_a_resumed_builder_fixes_review_findings_from_its_seams_step_in_the_same_worktree(self):
+        # #129 item 2: the loop's opening points a resumed run at its own steps, so the fix is built, run, committed,
+        # merged with the integration tip and reported as the first run was. A code builder starts at Seams, which
+        # reports a seam outside the standing ones (PR #130 review, finding 2); docs-writer, with no seams, at Write.
         for name in BUILDERS:
             loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
-            lines = [line for line in loop.splitlines() if "review findings" in line]
-            self.assertEqual(len(lines), 1, name)
-            self.assertIn("resume", lines[0], name)
-            self.assertIn("worktree", lines[0], name)
-            step = re.search(r"\bstep (\d+)", lines[0]).group(1)
-            heading = re.search(r"^%s\. \*\*([^*]+)\*\*" % step, loop, re.MULTILINE).group(1)
-            self.assertIn(heading, ("Red, then green.", "Write"), name)
+            opening = loop[:loop.index("1. **Ticket.**")]
+            steps = re.findall(r"\bstep (\d+)", opening)
+            self.assertEqual(len(steps), 1, name)
+            heading = re.search(r"^%s\. \*\*([^*]+)\*\*" % steps[0], loop, re.MULTILINE).group(1)
+            self.assertEqual(heading, "Seams." if name in CODE_BUILDERS else "Write", name)
 
     def test_claude_md_lists_every_agent_and_every_guard(self):
         with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
