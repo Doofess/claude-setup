@@ -22,22 +22,25 @@ TDD = "mattpocock-skills:tdd"
 
 # name: (model, effort, tools, preloaded skills, hooks as (event, matcher, script and arguments))
 ROSTER = {
-    "statusbar-dev": ("sonnet", "high", BUILDER_TOOLS, [TDD], [CHECK_EDIT, BUILDER_GUARD]),
+    "statusbar-dev": ("sonnet", "high", BUILDER_TOOLS, [TDD], [CHECK_EDIT, BUILDER_GUARD, DEMO_GUARD]),
     "mod-dev": ("opus", "high", BUILDER_TOOLS, [TDD, "plugin-authoring", "live-check"], [CHECK_EDIT, BUILDER_GUARD, DEMO_GUARD]),
-    "installer-dev": ("opus", "high", "Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill", [TDD], [CHECK_EDIT, BUILDER_GUARD]),
+    "installer-dev": ("opus", "high", "Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill", [TDD],
+                      [CHECK_EDIT, BUILDER_GUARD, DEMO_GUARD]),
     "skill-writer": ("opus", "high", "Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill",
-                     [TDD, "mattpocock-skills:writing-for-agents"], [CHECK_EDIT, BUILDER_GUARD]),
-    "docs-writer": ("sonnet", "medium", "Read, Edit, Write, Grep, Glob, Bash", [], [BUILDER_GUARD]),
+                     [TDD, "mattpocock-skills:writing-for-agents"], [CHECK_EDIT, BUILDER_GUARD, DEMO_GUARD]),
+    "docs-writer": ("sonnet", "medium", "Read, Edit, Write, Grep, Glob, Bash", [], [BUILDER_GUARD, DEMO_GUARD]),
     "engine-scout": ("sonnet", "medium", SCOUT_TOOLS, ["live-check"],
                      [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/claude-code"'), SCOUT_GUARD,
                       DEMO_GUARD]),
     "platform-scout": ("sonnet", "medium", SCOUT_TOOLS, [],
-                       [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/windows"'), SCOUT_GUARD]),
+                       [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/windows"'), SCOUT_GUARD,
+                        DEMO_GUARD]),
     "live-checker": ("sonnet", "medium", "Read, Write, Grep, Glob, Bash, PowerShell", ["live-check"],
                      [DEMO_GUARD, SCOUT_GUARD]),
-    "machine-checker": ("sonnet", "medium", "Read, Grep, Glob, Bash, PowerShell", ["setup-check"], [SCOUT_GUARD]),
-    "test-runner": ("haiku", "low", "Bash, Read", [], [SCOUT_GUARD]),
-    "merger": ("sonnet", "medium", "Read, Edit, Grep, Glob, Bash", [], [("PreToolUse", "Bash|PowerShell", "git_guard.py merger")]),
+    "machine-checker": ("sonnet", "medium", "Read, Grep, Glob, Bash, PowerShell", ["setup-check"], [SCOUT_GUARD, DEMO_GUARD]),
+    "test-runner": ("haiku", "low", "Bash, Read", [], [SCOUT_GUARD, DEMO_GUARD]),
+    "merger": ("sonnet", "medium", "Read, Edit, Grep, Glob, Bash", [],
+               [("PreToolUse", "Bash|PowerShell", "git_guard.py merger"), DEMO_GUARD]),
 }
 BUILDERS = ("statusbar-dev", "mod-dev", "installer-dev", "skill-writer", "docs-writer")
 CODE_BUILDERS = BUILDERS[:4]
@@ -189,6 +192,27 @@ class RosterTest(unittest.TestCase):
                 self.assertEqual(command, HOOK_COMMAND + want_script.replace(".py", '.py"', 1), name)
                 self.assertTrue(os.path.isfile(os.path.join(HOOKS, want_script.split()[0])), want_script)
 
+    def test_every_guard_fails_closed(self):
+        # Why: a PreToolUse hook that cannot run (exit 127 with no python, exit 1 on a syntax error) lets the call run;
+        # onFailure: block turns that into a refusal (2.1.332, probed in agent frontmatter on 2026-11-30, #95). The
+        # PostToolUse edit check is advice, so it has none. Any agent file, not just the roster's.
+        for file in sorted(os.listdir(AGENTS)):
+            if not file.endswith(".md"):
+                continue
+            front, _ = read(file[:-3])
+            event, guards = None, []
+            for line in front.splitlines():
+                m = re.match(r"^  (\w+):$", line)
+                if m:
+                    event = m.group(1)
+                elif line.startswith("        - type: "):
+                    guards.append([event, line.split(": ", 1)[1], None])
+                elif line.startswith("          onFailure: "):
+                    guards[-1][2] = line.split(": ", 1)[1]
+            self.assertTrue(guards, file)
+            for event, kind, on_failure in guards:
+                self.assertEqual((kind, on_failure), ("command", "block" if event == "PreToolUse" else None), file)
+
     def test_every_hook_carries_its_reason_beside_it_and_in_the_body(self):
         for name in ROSTER:
             _, body, front = self.agents[name]
@@ -197,23 +221,18 @@ class RosterTest(unittest.TestCase):
                 self.assertRegex(why, r"^# Why: .{30,}", name + ": " + command)
             self.assertEqual("\n## Guards\n" in body, bool(hooks), name)
 
-    def test_every_agent_that_preloads_live_check_stops_demos_only_through_the_stop_script(self):
-        # Why: the skill starts demos and leaves kept ones running; demo_guard keeps every stop to stop-demo.ps1 and a
-        # literal token, so neither Windows Terminal nor the user's own claude.exe is stopped. Any agent file, not just
-        # the roster's: a new agent that preloads the skill gets the guard too.
-        preloaders = []
-        for file in sorted(os.listdir(AGENTS)):
-            if not file.endswith(".md"):
-                continue
+    def test_every_agent_stops_demos_only_through_the_stop_script(self):
+        # Why: live-check is model-invocable, so any agent can load it and start a demo; demo_guard keeps every stop to
+        # stop-demo.ps1 and a literal token, so neither Windows Terminal nor the user's own claude.exe is stopped. Any
+        # agent file, not just the roster's: a new agent gets the guard too. The lead and the built-in agents have none.
+        files = [file for file in sorted(os.listdir(AGENTS)) if file.endswith(".md")]
+        self.assertEqual(len(files), 11)
+        for file in files:
             front, body = read(file[:-3])
-            if "live-check" not in items(top(front).get("skills")):
-                continue
-            preloaders.append(file[:-3])
             guards = [h for h in hooks_of(front) if h[2] == HOOK_COMMAND + 'demo_guard.py"']
             self.assertEqual([h[:2] for h in guards], [("PreToolUse", "Bash|PowerShell")], file)
             self.assertRegex(guards[0][3], r"^# Why: .{30,}", file)
             self.assertIn("stop-demo.ps1", body.split("\n## Guards\n", 1)[-1], file)
-        self.assertEqual(preloaders, ["engine-scout", "live-checker", "mod-dev"])
 
     def test_only_the_live_checker_has_the_browser_and_only_the_platform_scout_has_the_docs(self):
         for name in ROSTER:

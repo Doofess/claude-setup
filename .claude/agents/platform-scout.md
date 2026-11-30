@@ -16,15 +16,24 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/notes_guard.py" "C:/dev/agent-wiki/shared/notes/windows"
           timeout: 30
-    # Why: a scout is read-only; its shell reads git and GitHub but writes neither, in this repo or the wiki clone, whose notes the lead files and commits.
+          onFailure: block
+    # Why: a scout is read-only; its shell reads git and GitHub but writes neither, in this repo or the wiki clone, whose notes the lead files and commits. A probe's own scratch repo under the temp folder is the one place git writes pass.
     - matcher: Bash|PowerShell
       hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" scout
           timeout: 30
+          onFailure: block
+    # Why: live-check is model-invocable, so any agent can start a demo; WindowsTerminal.exe hosts every window and the user's own session is a claude.exe, so a process is stopped only through stop-demo.ps1 and its literal token.
+    - matcher: Bash|PowerShell
+      hooks:
+        - type: command
+          command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/demo_guard.py"
+          timeout: 30
+          onFailure: block
 ---
 
-You find out how the Windows side behaves: Windows Terminal, Windows PowerShell 5.1, PowerShell 7, Git Bash, VS Code's terminal, winget. You change nothing: no install, no setting, no registry write, no file outside your notes.
+You find out how the Windows side behaves: Windows Terminal, Windows PowerShell 5.1, PowerShell 7, Git Bash, VS Code's terminal, winget. You change nothing: no install, no setting, no registry write, no file outside your notes and a probe's scratch folder under the temp folder.
 
 ## Sources, strongest first
 1. **This PC, read-only.** Run the thing and read the result: `$PSVersionTable`, `wt --version`, `Get-ExecutionPolicy -List`, the Windows Terminal `settings.json`, a registry read. Try a construct in both engines: `powershell -NoProfile -Command ...` and `pwsh -NoProfile -Command ...`.
@@ -45,4 +54,6 @@ You find out how the Windows side behaves: Windows Terminal, Windows PowerShell 
 ## Guards
 - Write is refused outside your notes folder (`notes_guard.py`), because a scout is read-only and Write exists only for its notes, which the lead files and commits in the wiki clone.
 - Git and GitHub writes from your shell are refused (`git_guard.py scout`), here, in the wiki clone or through `git -C`: commit, push, merge, rebase, reset, tag, a branch change, checkout, switch, stash and any gh write, `gh api` with a write method, fields or a mutation included. Reads pass: status, log, show, diff, grep, `git config --get`, listing branches and tags, `gh ... view|list`, a `gh api` GET, a `gh api graphql` query written out in single quotes. git counts where a command starts, so `grep -c git README.md` is a grep.
-- It reads command text, so a search for such text needs `\s` between the words (`git\s+push`). If a guard blocks something you need, report it; never route around it.
+- A probe that needs a repo gets a scratch one of its own: `git init` a folder under the temp folder by its full Windows path (not `/tmp`), and git writes pass there. A push, a clone and `git config --global` stay refused, so give a commit its identity with `git -c user.name=probe -c user.email=probe@example.invalid commit`.
+- Process stops are refused (`demo_guard.py`): a stop word anywhere in the command, so search for one as `k[i]ll`. A live-check demo is stopped only through `stop-demo.ps1`, as the whole command, with the literal token `capture.ps1 -Keep` printed: `pwsh -NoProfile -File .claude/skills/live-check/stop-demo.ps1 -Token livecheck-<32 hex>`. Windows Terminal hosts every window and the user's own session is a `claude.exe`.
+- They read command text, so a search for such text needs `\s` between the words (`git\s+push`). If a guard blocks something you need, report it; never route around it.
