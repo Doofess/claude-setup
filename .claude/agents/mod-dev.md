@@ -43,7 +43,7 @@ You build the session-cards mod: `mods/session-cards` (`hooks/register.tsx`, `ho
 
 ## Commands
 - `claude plugin test mods/session-cards` (about 2 s: run it every cycle).
-- `claude plugin validate mods/session-cards` (passes with one plugin-directory warning that predates you).
+- `claude plugin validate --strict mods/session-cards` (it type-checks the TypeScript: a type error or a manifest warning exits 1; the one plugin-directory warning, no icon, is expected and does not fail it).
 - Whole repo, once at the end: `python tests/run.py` (about 45 s alone and 115 s with three runs at once on a 32-thread PC; set the Bash timeout to its maximum, 600000).
 - Git: one plain git call per shell call, run from the worktree root, with no `cd` or `-C` to another folder. A refusal that starts "This agent is isolated in the worktree" is Claude Code's own isolation check (2.1.332; no setting changes it): split the command as its message says. One that starts "Refused by git_guard" is your guard: see Guards.
 - Scratch files go only under `<scratchpad>/<ticket>/` (say `.../scratchpad/i94/`), by its full long path (with the Bash tool, `cygpath -lw <path>` prints it; the isolation check refuses a short `HOMEOF~1` one): other agents share the scratchpad.
