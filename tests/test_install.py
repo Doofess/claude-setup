@@ -2502,15 +2502,19 @@ class ProjectSwitchBase:
         for name, target in ((link, real), (os.path.join(self.work, "other-link"), elsewhere)):
             subprocess.run(["cmd", "/c", "mklink", "/J", name, target], check=True, capture_output=True)
             self.addCleanup(os.rmdir, name)   # the junction only, never its target
-        for project, known, status in (
-                (link, os.path.join(real, "team-tools"), "ok"),
-                (real, os.path.join(link, "team-tools"), "ok"),
-                (link, os.path.join(self.work, "other-link", "team-tools"), "FAIL")):
-            with self.subTest(project=project, known=known):
+        # PR #133 review: a trailing separator, kept when no link is on the path, is still the same folder.
+        for project, declared, known, status in (
+                (link, "./team-tools", os.path.join(real, "team-tools"), "ok"),
+                (real, "./team-tools", os.path.join(link, "team-tools"), "ok"),
+                (link, "./team-tools/", os.path.join(real, "team-tools"), "ok"),
+                (real, "./team-tools/", os.path.join(real, "team-tools"), "ok"),
+                (real, "./team-tools", os.path.join(link, "team-tools") + "\\", "ok"),
+                (link, "./team-tools", os.path.join(self.work, "other-link", "team-tools"), "FAIL")):
+            with self.subTest(project=project, declared=declared, known=known):
                 self.project = project
                 self.forget()
                 self.know({"source": "directory", "path": known})
-                out, _ = self.team_tools({"source": "directory", "path": "./team-tools"})
+                out, _ = self.team_tools({"source": "directory", "path": declared})
                 for run in (out, self.run_project("check")):
                     self.assertEqual(self.rows(run)[BETA][0], status, run)
 

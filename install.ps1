@@ -1823,14 +1823,21 @@ function Resolve-LinkedPath([string]$path) {
 }
 
 # Whether $a and $b, two Get-MarketplaceSourceName lines, name the same place. Two directory or two file places are
-# Windows paths, the same in any case and through a junction or symbolic link (#132); every other place (a repo, a
-# url) is compared case-sensitively.
+# Windows paths, the same in any case, through a junction or symbolic link, and with or without a trailing separator
+# (#132); every other place (a repo, a url) is compared case-sensitively.
 function Test-SameMarketplacePlace([string]$a, [string]$b) {
   if ($a -cmatch '^(directory|file) (.+)$') {
     $kind = $Matches[1]
-    $pathA = $Matches[2]
     if ($b.StartsWith("$kind ", [StringComparison]::Ordinal)) {
-      return (Resolve-LinkedPath $pathA) -ieq (Resolve-LinkedPath $b.Substring($kind.Length + 1))
+      $paths = @()
+      foreach ($p in $Matches[2], $b.Substring($kind.Length + 1)) {
+        $p = Resolve-LinkedPath $p
+        $root = ''
+        try { $root = [IO.Path]::GetPathRoot($p) } catch { }
+        if ($p.Length -gt "$root".Length) { $p = $p.TrimEnd([char[]]@('\', '/')) }   # C:\ keeps its own
+        $paths += $p
+      }
+      return $paths[0] -ieq $paths[1]
     }
   }
   return $a -ceq $b
