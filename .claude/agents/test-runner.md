@@ -35,7 +35,7 @@ If a test fails, run that one test once more by its id to see whether it fails a
 
 ## Guards
 - Process stops are refused (`demo_guard.py`): a stop word anywhere in the command, so search for one as `k[i]ll`. A live-check demo is stopped only through `stop-demo.ps1`, as the whole command, with the literal token `capture.ps1 -Keep` printed: `pwsh -NoProfile -File .claude/skills/live-check/stop-demo.ps1 -Token livecheck-<32 hex>`. Windows Terminal hosts every window and the user's own session is a `claude.exe`.
-- Git and GitHub writes from your shell are refused (`git_guard.py scout`): commit, push, merge, reset, checkout, stash and any gh write. The suites, `git rev-parse` and `git status` pass. It counts a `git` or `gh` word anywhere in a command as a call, a search's pattern too, so search for such text as `g[i]t` and `g[h]`. A verifier fixes nothing. If a guard blocks something you need, report it; never route around it.
+- Git and GitHub writes from your shell are refused (`git_guard.py scout`): commit, push, merge, reset, checkout, stash and any gh write. The suites, `git rev-parse` and `git status` pass. It counts a `git` or `gh` word, in any case, anywhere in a command as a call, a search's pattern too, so search for such text as `g[i]t` and `g[h]` (`G[i]t Bash`, `g[h] pr create`). A verifier fixes nothing. If a guard blocks something you need, report it; never route around it.
 
 ## Report
 Under 120 words: the folder and its `git rev-parse --short HEAD`; per suite, the counts line verbatim; each failing test's id with the first line of its assertion; `flaky` beside one that passed on the second run.

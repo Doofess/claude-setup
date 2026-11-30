@@ -6,12 +6,14 @@ Usage: git_guard.py builder | merger | scout   (the hook's JSON on stdin; exit 2
 every profile: gh is read-only. A known read verb passes on any group (`gh pr view|list|diff|checks|status`, `gh
          issue view`, `gh auth status`, `gh run list`); a REST `gh api` passes with GET and no fields. Every other gh
          call is refused: the lead opens pull requests and writes to GitHub.
-builder: every push: `git push`, `git send-pack`, `git http-push`, `git subtree push`; every `gh api graphql`.
+builder: every push: `git push`, `git send-pack`, `git http-push`, `git subtree push`, `git lfs push`; every `gh api
+         graphql`.
 merger:  every push but `git push [-u] origin <branch>` with a plain branch name that is not main (so no `:`
          refspec, --repo, other remote or push option), moving to main (checkout or switch to it, `-` or `@{-N}`,
          `git rebase <upstream> main`), moving main's ref (`git branch -f main`, `git update-ref refs/heads/main`,
          `git fetch origin x:heads/main`, `git filter-branch -- --all`, `git symbolic-ref HEAD refs/heads/main`),
-         changing history where main is checked out (`subtree add/pull/merge`, a `notes` write and `stash pop` too),
+         changing history where main is checked out (`subtree add/pull/merge`, `subtree split --rejoin`, a `notes`
+         write and `stash pop` too),
          changing history in a command that also moves HEAD, and every `gh api graphql`.
 scout:   (the scouts and the verifiers) every git call but a read (an allowlist: status, log, show, diff, grep, a
          fetch into remote-tracking refs, the listing forms of branch, tag, stash, remote, config, worktree, reflog),
@@ -23,7 +25,8 @@ scout:   (the scouts and the verifiers) every git call but a read (an allowlist:
 
 git is git under any spelling: `git.exe`, a full or quoted path to it, and global options before the subcommand
 (`-C <path>`, `--git-dir <dir>`, `-c <k=v>`). A git or gh word followed by a space is a call wherever it stands, in
-every profile, a search's pattern too: a scout searches for such text as `g[i]t` or `g[h]`.
+every profile, a search's pattern too: a scout searches for such text as `g[i]t` or `g[h]`. The one exception is a
+quoted path to git or gh that a locator looks up (`which "C:/Program Files/Git/cmd/git.exe" -a`).
 
 A history change is judged by the branch of the folder git acts in: the hook's cwd, moved by each `cd`/`Set-Location`/
 `pushd` before it in the command, then by git's own -C, --git-dir and --work-tree (git itself is asked, with those
@@ -61,6 +64,12 @@ GIT_BUDGET = 20  # all of one check's git calls, under the hook's own 30 s timeo
 # closes a quoted path, escaped inside a quoted command too (`"C:\Program Files\Git\cmd\git.exe" push`, `\"`, `` `" ``).
 GIT_WORD = re.compile(r"""(?<![\w.$-])git(?:\.exe)?(?:[\\`]?["'])?(?=\s)""", re.IGNORECASE)
 GH_WORD = re.compile(r"""(?<![\w.$-])gh(?:\.exe)?(?:[\\`]?["'])?(?=\s)""", re.IGNORECASE)  # gh, as git above
+# A locator and its arguments up to a quoted path's opening quote, from the start of a statement: the quoted path to
+# git or gh it looks up is data (`which "C:/Program Files/Git/cmd/git.exe"`). Bare `command` runs its argument.
+LOCATOR = re.compile(r"""\s*(?:which|where(?:\.exe)?|get-command|gcm|command\s+-[vV]|type|test-path)"""
+                     r"""(?:\s+(?:-[\w-]+|"[^"\n]*",?|'[^'\n]*',?))*\s+["']""", re.IGNORECASE)
+SEPARATORS = ";&|(){}\n\r"
+LOOKBACK = 2048  # how far back a locator is looked for, so a long command stays inside the hook's timeout
 MUTATION = re.compile(r"\bmutation\b")
 REDIRECT = re.compile(r"""(?:[0-9]*|&|\*)(?:>>?|<)&?""")  # matched at a word's start; `*>` is PowerShell's all streams
 CONTINUATION = re.compile(r"(?:\\|`)\r?\n")  # Bash `\` and PowerShell backtick line continuations
@@ -216,6 +225,24 @@ def call_words(text, start, limit, esc, outer):
             yield w, begin, end
 
 
+def located(command, m, states):
+    """Whether a program word is a quoted path a locator looks up: the word closes a quoted string that sits among the
+    arguments of a locator (which, where.exe, Get-Command, command -v, type, Test-Path) at a statement's start."""
+    quote = states[m.start()][0]
+    if quote is None or command[m.end() - 1] != quote or command[m.end() - 2] in "\\`":
+        return False
+    opening = command.rfind(quote, max(0, m.start() - LOOKBACK), m.start())
+    if opening < 0:
+        return False
+    low = max(0, opening - LOOKBACK)
+    start = max(command.rfind(c, low, opening) for c in SEPARATORS) + 1
+    if start == 0 and low > 0:
+        return False  # no statement start within reach
+    if start > 0 and states[start - 1][0]:
+        return False  # a separator inside quotes: the guard cannot tell where the statement starts
+    return LOCATOR.fullmatch(command, start, opening + 1) is not None
+
+
 def program_calls(command, states, esc, pattern, head_values=None):
     """Each call of the program `pattern` finds, as (its match, its words, each word's raw text with its quotes).
 
@@ -230,7 +257,7 @@ def program_calls(command, states, esc, pattern, head_values=None):
     skip = [False] * len(matches)
     calls = []
     for k, m in enumerate(matches):
-        if skip[k]:
+        if skip[k] or located(command, m, states):  # Why: a locator only looks a path up; it runs nothing
             continue
         state = states[m.start()]
         words, raws, head, value_next = [], [], head_values is not None, False
@@ -370,7 +397,10 @@ def push_problem(args):
 
 
 def publishes(sub, args):
-    """git calls that publish other than `git push`: send-pack, http-push, `git subtree push`."""
+    """git calls that publish other than `git push`: send-pack, http-push, `git subtree push`, `git lfs push` and
+    `git lfs pre-push` (each uploads to a remote)."""
+    if sub == "lfs":
+        return next((a for a in args if not a.startswith("-")), None) in ("push", "pre-push")
     return sub in ("send-pack", "http-push") or (sub == "subtree" and option_parts(args, SUBTREE_VALUE)[0][:1] == ["push"])
 
 
@@ -378,7 +408,10 @@ def rewrites(sub, args):
     """A call that changes the history of the branch checked out where it acts."""
     if sub in REWRITE_FORMS:
         values, forms = REWRITE_FORMS[sub]
-        return option_parts(args, values)[0][:1] in [[form] for form in forms]
+        names, flags = option_parts(args, values)
+        # Why: `subtree split --rejoin` merges the split history back into the checked-out branch
+        return names[:1] in [[form] for form in forms] or (sub == "subtree" and names[:1] == ["split"]
+                                                            and "--rejoin" in flags)
     return sub in REWRITES
 
 
@@ -633,7 +666,10 @@ def api_problem(words, raws, graphql):
             fields.append((value, raw))
         elif name == "input":
             body = True
-    if (positional[1:2] or [""])[0].lower().rstrip("/").endswith("graphql"):
+    # Why: only the graphql endpoint itself is GraphQL; a REST path ending in it (`git/refs/heads/graphql`) is REST.
+    if (positional[1:2] or [""])[0].lower().strip("/") == "graphql":
+        if method not in (None, "POST"):
+            return "gh api graphql with -X %s; GraphQL is sent as POST, with the query written out" % method
         # Why: a builder or the merger has no use for GraphQL, and a mutation hides in a shell variable (`query=$q`).
         if not graphql:
             return "gh api graphql; a builder or the merger reads GitHub through gh pr, gh issue and a REST GET"
@@ -654,8 +690,13 @@ def gh_problem(words, raws, graphql):
     if group == "api":
         # Why: REST and GraphQL reach every write gh pr has, and more (a commit through contents/, a merge into main).
         return api_problem(words, raws, graphql)
-    if group is None or verb is None or group in GH_READ_GROUPS or verb in GH_READ_VERBS:
+    if group is None or group in GH_READ_GROUPS or verb in GH_READ_VERBS:
         return None
+    if verb is None:
+        if "--help" in words or "-h" in words:
+            return None
+        # Why: a group with no verb gets it from elsewhere (`echo merge 1 | xargs gh pr`), out of the guard's sight
+        return "a gh %s call with no verb, which the guard cannot read as a read; write the verb out" % group
     if group == "pr" and verb == "merge":
         return "merging a pull request; that is the lead's, after the pre-merge review"
     if group == "pr":
