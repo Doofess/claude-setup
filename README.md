@@ -2,7 +2,7 @@
 
 A coding-agent setup kept as code: one installer makes every Windows PC look and behave the same. Every session's main agent works as a team lead: it agrees the plan with the user, hands the building to subagents and keeps a wiki of what they found. At user level there are no plugins, agents, hooks, MCP servers or language servers; a project adds the ones it uses.
 
-![Claude Code's status bar: repo, branch and its pull request, model and effort, a context meter, 5-hour and 7-day plan meters with reset times, session cost and session time](docs/images/statusbar.png)
+![Claude Code's status bar: repo, branch, model and effort, a context meter, 5-hour and 7-day plan meters with reset times, session cost and session time](docs/images/statusbar.png)
 
 ## What is in it
 
