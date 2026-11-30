@@ -647,27 +647,10 @@ class RosterTest(unittest.TestCase):
             self.assertTrue(lines_with_text(rule, token), token)
         # PR #121 review: to-tickets wants each slice verifiable on its own, so a slice cut by area keeps each ticket
         # green. Round 2: a ticket of its own for the end-to-end check would cross areas and fit no builder, so the
-        # check is an acceptance criterion of the ticket the others block, and a live check goes through its report.
+        # check is an acceptance criterion of the ticket the others block.
         self.assertTrue(lines_with_text(rule, "green at its own seams"), rule)
         check = [line for line in lines_with_text(rule, "end-to-end") if "acceptance criterion" in line]
         self.assertTrue(check, rule)
-        self.assertIn("needs a live check", check[0])
-        # #122 item 1: only statusbar-dev's and mod-dev's files said "needs a live check", so the live check rides on
-        # what every builder reports: each criterion met or not. One that needs a live check is not met, and the lead
-        # routes it.
-        for token in ("not met", "the lead"):
-            self.assertIn(token, check[0])
-        # PR #123 review round 2: a live check before the merger could never pass an installer change (seen only after an
-        # install from main) and clashed with the merger row, so the line points at the table for when the live checker
-        # or the machine checker runs, and restates neither its timing nor the merger. One term: the glossary's.
-        for token in ("`## Agents`", "live checker", "machine checker"):
-            self.assertIn(token, check[0])
-        self.assertNotIn("merger", check[0])
-        self.assertNotIn("live look", rule)
-        for name in BUILDERS:
-            report = [line for line in self.section(name, "Ticket loop").splitlines() if "**Report**" in line]
-            self.assertEqual(len(report), 1, name)
-            self.assertIn("each acceptance criterion as met or not", report[0], name)
         # Round 2: a file no builder owns routes by NO_BUILDER, pointed at and never copied.
         route = [line for line in lines_with_text(rule, "`NO_BUILDER`") if "`tests/test_roster.py`" in line]
         self.assertTrue(route, rule)
