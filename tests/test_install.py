@@ -92,13 +92,11 @@ class InstallerTest(unittest.TestCase):
         self.assertIn("Get-ProjectPluginState $repo $mattPlugin", tail)
         rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow 'Matt Pocock plugin' ")]
         self.assertEqual(len(rows), 1)
-        # When Install-ProjectPlugin throws, nothing says whether the marketplace is there, so the by-hand steps start
-        # with its add, for a fresh PC.
-        [fallback] = re.findall(r"(?m)^\s*ByHand = @\((.*)\) \}$", block)
-        self.assertTrue(fallback.startswith(
-            '"when ``claude plugin marketplace list`` lacks ${mattMarketplace}: '
-            'claude plugin marketplace add $mattMarketplaceSource --scope user", "cd `"$repo`"", '
-            '"claude plugin install $mattPlugin --scope project"'), fallback)
+        # When Install-ProjectPlugin throws, New-ProjectPluginFailure stands in for its result (ProjectPluginTest covers
+        # its by-hand steps), and Get-ProjectPluginReport's lines are what step 4i prints either way.
+        self.assertEqual(re.findall(r"(?m)^\s*\$mattNow = New-ProjectPluginFailure (.*)$", block),
+                         ["$repo $mattPlugin $mattMarketplace $mattMarketplaceSource $_.Exception.Message"])
+        self.assertIn("Get-ProjectPluginReport $mattNow $repo $mattPlugin", block)
 
     def test_json_files_are_read_as_utf8(self):
         # Windows PowerShell 5.1's Get-Content reads a BOM-less file in the ANSI code page, so on a PC whose code
@@ -1740,7 +1738,13 @@ $fakeClaude = {
     if ($env:FAKE_ADD -eq 'fail') { Write-Output 'clone failed: network'; $global:LASTEXITCODE = 1; return }
     Set-Content -LiteralPath $market -Value 'x'
   } elseif ($cmd -eq "plugin install $env:FAKE_ID --scope project") {
-    if (-not (Test-Path -LiteralPath $market)) { Write-Output "Failed to install plugin: not found in marketplace"; $global:LASTEXITCODE = 1; return }
+    if ($env:FAKE_INSTALL -eq 'fail') { Write-Output 'Failed to install plugin: request timed out'; $global:LASTEXITCODE = 1; return }
+    if (-not (Test-Path -LiteralPath $market)) {
+      # 2.1.332 has both wordings: the plugin not found in a marketplace, and the marketplace itself not found.
+      if ($env:FAKE_INSTALL -eq 'nomarket') { Write-Output "Marketplace 'claude-plugins-official' not found. Available marketplaces: " }
+      else { Write-Output "Failed to install plugin: not found in marketplace" }
+      $global:LASTEXITCODE = 1; return
+    }
     Set-Content -LiteralPath $installed -Value 'x'
     [IO.File]::WriteAllText((Join-Path (Get-Location).Path '.claude\settings.json'), "{`n  `"enabledPlugins`": {}`n}`n")
   } else { Write-Output "unknown command: $cmd"; $global:LASTEXITCODE = 2 }
@@ -1748,6 +1752,15 @@ $fakeClaude = {
 $r = switch ($Mode) {
   'state' { Get-ProjectPluginState $Repo $env:FAKE_ID $fakeClaude }
   'install' { Install-ProjectPlugin $Repo $env:FAKE_ID 'claude-plugins-official' 'anthropics/claude-plugins-official' $fakeClaude $env:FAKE_KNOWN }
+  # What step 4i prints: for the install's result, or for the fallback when Install-ProjectPlugin throws.
+  'report' {
+    $res = Install-ProjectPlugin $Repo $env:FAKE_ID 'claude-plugins-official' 'anthropics/claude-plugins-official' $fakeClaude $env:FAKE_KNOWN
+    ,@(Get-ProjectPluginReport $res $Repo $env:FAKE_ID 'claude-plugins-official' 'anthropics/claude-plugins-official')
+  }
+  'thrown' {
+    $res = New-ProjectPluginFailure $Repo $env:FAKE_ID 'claude-plugins-official' 'anthropics/claude-plugins-official' 'boom'
+    ,@(Get-ProjectPluginReport $res $Repo $env:FAKE_ID 'claude-plugins-official' 'anthropics/claude-plugins-official')
+  }
 }
 [Console]::Out.Write(($r | ConvertTo-Json -Compress))
 """
@@ -1763,7 +1776,8 @@ class ProjectPluginBase:
         with open(cls.script, "w", encoding="utf-8") as f:
             f.write(PLUGIN_DRIVER.replace("{HELPERS}", ps_functions(
                 "Read-Utf8", "Invoke-Git", "Get-MainCheckout", "Test-UnderFolder", "Get-MarketplaceNames",
-                "Get-ProjectPluginState", "Install-ProjectPlugin")))
+                "Get-ProjectPluginState", "Get-PluginByHand", "Install-ProjectPlugin", "New-ProjectPluginFailure",
+                "Get-ProjectPluginReport")))
 
     @classmethod
     def tearDownClass(cls):
@@ -1914,6 +1928,55 @@ class ProjectPluginBase:
         self.assertEqual(out["ByHand"], ['cd "%s"' % self.repo, "claude plugin install %s --scope project" % MATT, restore], out)
         os.remove(os.path.join(self.state, "installed"))
         self.assertEqual(self.run_plugin("install")["ByHand"], [])
+
+    def test_unknown_marketplaces_and_an_install_that_fails_otherwise_hand_back_the_add_with_its_condition(self):
+        # Nothing said whether the marketplace is there and no add was tried, so a fresh config needs it by hand; adding
+        # a marketplace the config has already exits 0 (2.1.332), so the add sits in the commands and the note says when.
+        out = self.run_plugin("install", FAKE_MLIST="garbage", FAKE_INSTALL="fail")
+        self.assertEqual((out["Action"], out["Marketplace"]), ("failed", "none"), out)
+        self.assertEqual(out["ByHand"], [
+            'cd "%s"' % self.repo,
+            "claude plugin marketplace add anthropics/claude-plugins-official --scope user",
+            "claude plugin install %s --scope project" % MATT,
+            "git checkout -- .claude/settings.json"], out)
+        self.assertIn("claude-plugins-official", out["Note"])
+        self.assertIn("claude plugin marketplace list", out["Note"])
+
+    def test_a_known_marketplace_or_a_failed_add_needs_no_condition(self):
+        out = self.run_plugin("install", FAKE_ADD="fail")
+        self.assertEqual(out["Note"], "", out)
+        open(os.path.join(self.state, "marketplace"), "w").close()
+        out = self.run_plugin("install", FAKE_INSTALL="fail")
+        self.assertEqual((out["Action"], out["Note"]), ("failed", ""), out)
+        self.assertNotIn("claude plugin marketplace add anthropics/claude-plugins-official --scope user", out["ByHand"])
+
+    def report(self, mode, **fakes):
+        out = self.run_plugin(mode, **fakes)
+        return [l["Text"] for l in (out if isinstance(out, list) else [out])]
+
+    def assert_by_hand_line(self, lines, want):
+        # The one "install it by hand:" line is commands only, joined so it pastes as one line.
+        [hand] = [l for l in lines if "by hand" in l]
+        self.assertEqual(hand, "    install it by hand: " + "; ".join(want), lines)
+
+    def test_the_printed_by_hand_line_is_commands_only_with_the_condition_on_its_own_line(self):
+        add = "claude plugin marketplace add anthropics/claude-plugins-official --scope user"
+        cmds = ['cd "%s"' % self.repo, add, "claude plugin install %s --scope project" % MATT,
+                "git checkout -- .claude/settings.json"]
+        for mode, fakes in (("thrown", {}), ("report", {"FAKE_MLIST": "garbage", "FAKE_INSTALL": "fail"})):
+            with self.subTest(mode=mode):
+                lines = self.report(mode, **fakes)
+                self.assert_by_hand_line(lines, cmds)
+                [note] = [l for l in lines if "marketplace list" in l]
+                self.assertNotIn("by hand", note)
+                self.assertIn("claude-plugins-official", note)
+        lines = self.report("report", FAKE_ADD="fail")   # the add failed: no condition to state
+        self.assert_by_hand_line(lines, cmds)
+        self.assertEqual([l for l in lines if "marketplace list" in l], [], lines)
+
+    def test_unknown_marketplaces_and_the_marketplace_not_found_wording_add_it(self):
+        out = self.run_plugin("install", FAKE_MLIST="garbage", FAKE_INSTALL="nomarket")
+        self.assertEqual((out["Action"], out["Marketplace"]), ("installed", "added"), out)
 
     def test_the_check_reads_only(self):
         for fakes, want in (({}, "missing"), ({"FAKE_LIST": "fail"}, "unreadable")):
