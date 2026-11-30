@@ -25,14 +25,14 @@ The line along the bottom of Claude Code, read left to right:
 The meters change colour as they fill: green below 50%, yellow from 50%, orange from 70% and red from 90%. The same
 session late in a busy day:
 
-![The same bar with the context meter orange at 75%, the 5-hour meter red at 93% and the 7-day meter yellow at 57%](images/statusbar-busy.png)
+![The same bar with the context meter orange at 75% (725k/967k), the 5-hour meter red at 93% and the 7-day meter yellow at 57%](images/statusbar-busy.png)
 
 When the window is narrow, the least important pieces drop first: session time, cost, then reset times and
 the plan meters. Repo, branch, model with its effort, and context always stay; on a very narrow window the repo loses its owner, then
 letters of its name. Once the line fits, any dropped piece that still fits comes back, so
 no room is wasted:
 
-<img src="images/statusbar-narrow.png" width="380" alt="The bar at 60 columns: the repo cut to claude-s…, then branch, model and context">
+<img src="images/statusbar-narrow.png" width="380" alt="The bar on a very narrow window: the repo cut to c…, then branch, model with its effort and context">
 
 Dropped pieces aren't lost. The session-cards mod (below) moves them onto Claude Code's hint line, beside the
 permissions text:
