@@ -37,6 +37,7 @@ Single-context: `GLOSSARY.md` at the root, and `docs/adr/` from the first ADR on
 - The first run on a PC does the one-time clean-slate reset (`cleanSlate` key in `~/.claude/claude-setup-state.json`); `-Check` never changes anything.
 
 ## Flow
+The lead's section: "you" is the main session, never a subagent.
 - Work in worktrees under `.claude/worktrees/`, open a PR, run the `pre-merge-review` skill, then `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>` (the reviewed head, so a commit pushed after the review cannot merge with it).
 - The gate hook in `.claude/settings.json` refuses that merge until `gate.py record` holds a review of the PR's head. It finds `gh pr merge` anywhere in a command's text, quoted or as data, so write such text with the file tool. It needs `~/.claude/skills/pre-merge-review/gate.py` (from `install.ps1`) and `python` on PATH; without them it lets every command run.
 - Leave the worktree directory before merging, or its removal fails.
@@ -47,6 +48,8 @@ Single-context: `GLOSSARY.md` at the root, and `docs/adr/` from the first ADR on
 - The `live-check` skill does both, plus the demo-window capture.
 
 ## Agents
+The lead's section: "you" is the main session, never a subagent.
+
 The roster: 11 agents in `.claude/agents/`, each made for a job that recurs in this repo's history. Brief one with the ticket, the integration branch and pointers; its file already holds its area's commands, seams and pitfalls. `tests/test_roster.py` pins what follows.
 
 | Agent | Model, effort | The lead uses it |
