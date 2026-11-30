@@ -172,7 +172,7 @@ _Avoid_: interview, Q&A
 Every question in a grilling whose prerequisites are settled: what can be asked now without guessing at answers not yet heard.
 
 **Plan lines**:
-The three rules every plan follows: extremely concise, naming the agent for each step and which steps run in parallel, and ending with the questions still unresolved.
+The three rules every plan follows, in the order of the global rules' Plans section: extremely concise, naming the agent for each step and which steps run in parallel, and ending with the questions still unresolved. The first and last are Matt Pocock's two, kept verbatim; the agent rule is this setup's own.
 
 **Environment fix**:
 A change to the setup itself (a rule, a skill, a hook, an agent) that removes friction a session hit, made only after the lead offers it and the user agrees.

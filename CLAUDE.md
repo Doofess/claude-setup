@@ -31,10 +31,10 @@ Single-context: `GLOSSARY.md` at the root, and `docs/adr/` from the first ADR on
 <!-- Why: added for the roster, outside Matt's setup, which rewrites this block in place when re-run: keep this subsection. -->
 
 Each ticket stays inside one builder's area, as the roster table under `## Agents` draws the areas, so one spawn builds it. Its title starts with that area ("Installer:", "session-cards:", "Docs:"). Slice vertically within an area; a slice that crosses areas becomes one ticket per area, each green at its own seams on the integration branch, joined by "Blocked by" edges.
-- The slice's end-to-end check is an acceptance criterion of its last ticket, the one the others block, checked at that builder's seams; a check that needs a live look comes back in that builder's "needs a live check" report.
+- The slice's end-to-end check is an acceptance criterion of its last ticket, the one the others block, checked at that builder's seams.
 - A code ticket's own doc lines stay in that ticket, with its builder.
 - A file no builder owns goes where `NO_BUILDER` in `tests/test_roster.py` sends it, by the reason beside it.
-- Research is no ticket: a scout does it, as `implement-spec`'s exploration subagent.
+- Research is no ticket: the lead does it or has it done (a scout for a Claude Code or Windows fact, an Explore agent for the codebase, WebSearch or the `web-fetch` agent for the web), and files what lasts in the wiki.
 
 ## Tests
 - `python tests/run.py`: the tests `python -m unittest discover -s tests` finds, shared out to one worker process per CPU. One module: `python -m unittest tests.<module> -q`.
