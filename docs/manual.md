@@ -325,10 +325,13 @@ install rewrites them. The marketplace's source is the clone's own `extraKnownMa
 `anthropics/claude-plugins-official` for `claude-plugins-official`; with neither, nothing is added and the failure says
 so. A `ref` the entry pins goes to the add as `owner/repo#ref` (or `<git URL>#ref`), which Claude Code 2.1.332 reads.
 The add has no form for a sub-path (`path`) or `sparsePaths`, nor for a ref after a URL it does not take for git (one
-not ending `.git`, off github.com). On every run, `-Check` too, the `ref`, `path` and `sparsePaths` the entry pins are
-compared with the source `~/.claude/plugins/known_marketplaces.json` records for that marketplace: while the record
-lacks one (the add dropped it, or the marketplace was already known from another source), that plugin's row is a FAIL
-naming it. An entry after one of Claude Code's own suffixes (`@skills-dir`, a plugin it loads from the clone's
+not ending `.git`, off github.com). On every run, `-Check` too, once the plugin is installed, a marketplace the entry
+gives a source for is compared with the source `~/.claude/plugins/known_marketplaces.json` records for it: where it
+points (its kind and its repo, URL or path, a relative path taken from the clone) and each `ref`, `path` and
+`sparsePaths` the entry pins, case-sensitively. A GitHub `owner/repo` and a github.com git URL for it count as the same
+repo, in any case, as Claude Code takes them. While the record points elsewhere (the marketplace was already known from
+another source), lacks a pin or holds it otherwise (the add dropped it), or cannot be read, that plugin's row is a FAIL
+naming the difference. An entry after one of Claude Code's own suffixes (`@skills-dir`, a plugin it loads from the clone's
 `.claude/skills/`, and `@builtin`, `@inline` and `@synced`) is not from a marketplace, so it is skipped. It then
 prints one row per enabled marketplace plugin (`at project scope`, a FAIL while missing), or one `Project plugins` row
 when the file enables none (`ok`, naming any skipped ones), is not JSON or the folder is missing (a FAIL). `-Check

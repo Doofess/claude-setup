@@ -76,7 +76,8 @@
   project scope for that clone is installed at project scope from it, its marketplace added first when Claude Code's
   marketplaces lack it (from the clone's extraKnownMarketplaces, its pinned ref as source#ref, or
   anthropics/claude-plugins-official for that marketplace), and the settings file's bytes put back after the install
-  rewrites it. Then one row per enabled plugin, a FAIL when the add had to drop a pin (a sub-path, sparsePaths).
+  rewrites it. Then one row per enabled plugin, a FAIL when its marketplace is known here from another source than
+  extraKnownMarketplaces gives, or without a pin it gives (the add cannot take a sub-path or sparsePaths).
   It first makes step 1's backup, since adding a marketplace and installing rewrite the plugin records.
   Run it once per PC in every clone that enables a plugin. With -Check it backs up and installs nothing and prints only the rows.
 
@@ -1694,7 +1695,7 @@ function Get-ProjectPluginReport($r, [string]$repoDir, [string]$id, [string]$mar
 # The plugins $projectDir's .claude/settings.json turns on (an enabledPlugins value of true), each with Id, Marketplace
 # (the part after the last '@') and Source, what `claude plugin marketplace add` takes for it: the github repo, git or
 # url URL, or local path its extraKnownMarketplaces entry gives, else anthropics/claude-plugins-official for that
-# marketplace, else ''. A pinned ref follows after a '#', which 2.1.332's add reads on owner/repo and on a URL it takes
+# marketplace, else ''; Declared, that entry's source object itself, else $null. A pinned ref follows after a '#', which 2.1.332's add reads on owner/repo and on a URL it takes
 # for git (ending .git, with /_git/, user@host:path, or on github.com). Dropped lists what the entry pins that the add
 # cannot take: a ref after any other URL, a repo's sub-path (path) or sparsePaths; Pins all it pins of those three
 # (Get-MarketplacePins), for Invoke-ProjectPlugins to compare with the marketplace's record. Settings is the file's
@@ -1722,10 +1723,12 @@ function Get-ProjectPlugins([string]$projectDir) {
     $source = ''
     $dropped = @()
     $pins = @()
+    $declared = $null
     $entry = $null
     if ($markets -and $markets.Value -is [System.Management.Automation.PSCustomObject]) { $entry = $markets.Value.PSObject.Properties[$market] }
     if ($entry -and $entry.Value -and $entry.Value.PSObject.Properties['source']) {
       $src = $entry.Value.source
+      $declared = $src
       foreach ($key in 'repo', 'url', 'path') {
         if (-not $source -and $src -and $src.PSObject.Properties[$key]) { $source = [string]$src.$key }
       }
@@ -1739,7 +1742,7 @@ function Get-ProjectPlugins([string]$projectDir) {
       if ($remote) { $pins = @(Get-MarketplacePins $src) }
     }
     if (-not $source -and $market -eq 'claude-plugins-official') { $source = 'anthropics/claude-plugins-official' }
-    $r.Plugins += [pscustomobject]@{ Id = $p.Name; Marketplace = $market; Source = $source; Dropped = $dropped; Pins = $pins }
+    $r.Plugins += [pscustomobject]@{ Id = $p.Name; Marketplace = $market; Source = $source; Dropped = $dropped; Pins = $pins; Declared = $declared }
   }
   return $r
 }
@@ -1758,20 +1761,57 @@ function Get-MarketplacePins($src) {
   return $pins
 }
 
-# The pins in $pins (Get-MarketplacePins of what the project pins) that marketplace $marketplace's record in $knownPath
-# (~/.claude/plugins/known_marketplaces.json, where Claude Code keeps the source it was added from) lacks or holds
-# otherwise, as their Text; $null when that record cannot be read (no file, not JSON, no entry for $marketplace).
-# Reads only, so -Check uses it.
-function Get-MarketplacePinGap([string]$knownPath, [string]$marketplace, $pins) {
+# Where marketplace source $src (an extraKnownMarketplaces or known_marketplaces.json "source" object) points, as one
+# line: its kind and its repo, url or path ('github someone/team-tools'); '' when it names neither. A github repo, or a
+# git url on github.com (https://, ssh:// and the like, or git@github.com:owner/repo), is 'github owner/repo' in lower
+# case, with no .git: Claude Code takes each of those for the same repo when it compares two sources, though it records
+# the one it was added from (2.1.332). A directory or file path is made full, one that is not rooted taken from folder
+# $base, as the add run there records it (resolved, 2.1.332). Any other place is kept as written.
+function Get-MarketplaceSourceName($src, [string]$base = '') {
+  if ($src -isnot [System.Management.Automation.PSCustomObject]) { return '' }
+  $kind = ''
+  if ($src.PSObject.Properties['source']) { $kind = [string]$src.source }
+  $at = ''
+  foreach ($key in 'repo', 'url', 'path') {
+    if (-not $at -and $src.PSObject.Properties[$key] -and $src.$key) { $at = [string]$src.$key }
+  }
+  if ($kind -ceq 'github' -or $kind -ceq 'git') {
+    $rest = $null
+    if ($at -match '^(?:https?|git|git\+https?|git\+ssh|ssh)://(?:[^@/?#]*@)?(?:www\.|ssh\.)?github\.com(?::\d+)?/([^?#]*)') { $rest = $Matches[1] }
+    elseif ($at -match '^(?:[^/:@]+@)?(?:www\.|ssh\.)?github\.com:/?([^?#]*)$') { $rest = $Matches[1] }
+    elseif ($at -notmatch ':') { $rest = $at }
+    if ($null -ne $rest) {
+      $rest = $rest -replace '/$', '' -replace '(?i)\.git$', ''
+      if ($rest -cmatch '^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9._-]+$' -and $rest -notmatch '/\.\.?$') { return "github $($rest.ToLowerInvariant())" }
+    }
+  }
+  if (($kind -ceq 'directory' -or $kind -ceq 'file') -and $at) {
+    if ($base -and -not [IO.Path]::IsPathRooted($at)) { $at = Join-Path $base $at }
+    try { $at = [IO.Path]::GetFullPath($at) } catch { }   # on both sides, as it also expands an 8.3 short name
+  }
+  return "$kind $at".Trim()
+}
+
+# How marketplace $marketplace's record in $knownPath (~/.claude/plugins/known_marketplaces.json, where Claude Code keeps
+# the source it was added from) differs from $declared, the source the project $projectDir's extraKnownMarketplaces
+# gives for it: Source, the record's Get-MarketplaceSourceName when it names another place than $declared's (its local
+# path taken from $projectDir), else ''; and Pins, the
+# pins in $pins (Get-MarketplacePins of what the project pins) the record lacks or holds otherwise, as their Text. Both
+# compare case-sensitively, as refs, urls and paths are. $null when that record cannot be read (no file, not JSON, no
+# entry for $marketplace). Reads only, so -Check uses it.
+function Get-MarketplaceGap([string]$knownPath, [string]$marketplace, $declared, $pins, [string]$projectDir = '') {
   if (-not $knownPath -or -not (Test-Path -LiteralPath $knownPath -PathType Leaf)) { return $null }
   try { $known = Read-Utf8 $knownPath | ConvertFrom-Json } catch { return $null }
   if ($known -isnot [System.Management.Automation.PSCustomObject] -or -not $known.PSObject.Properties[$marketplace]) { return $null }
   $entry = $known.$marketplace
   $recorded = $null
   if ($entry -is [System.Management.Automation.PSCustomObject] -and $entry.PSObject.Properties['source']) { $recorded = $entry.source }
+  $from = Get-MarketplaceSourceName $recorded
+  $source = ''
+  if ($from -cne (Get-MarketplaceSourceName $declared $projectDir)) { $source = $from }
   $has = @(Get-MarketplacePins $recorded | ForEach-Object { $_.Text })
-  $gap = @(@($pins) | Where-Object { $_ -and $has -notcontains $_.Text } | ForEach-Object { $_.Text })
-  return ,$gap   # the comma keeps an empty list from reaching the caller as $null
+  $gap = @(@($pins) | Where-Object { $_ -and $has -cnotcontains $_.Text } | ForEach-Object { $_.Text })
+  return [pscustomobject]@{ Source = $source; Pins = $gap }
 }
 
 # install.ps1 -Project $projectDir: each plugin Get-ProjectPlugins finds is installed with Install-ProjectPlugin (so a
@@ -1799,15 +1839,28 @@ function Invoke-ProjectPlugins([string]$projectDir, [scriptblock]$claude = { & c
       $lines += @(Get-ProjectPluginReport $res $projectDir $p.Id $p.Marketplace $p.Source)
     }
     try { $s = Get-ProjectPluginState $projectDir $p.Id $claude $git } catch { $s = [pscustomobject]@{ State = 'unreadable'; Detail = $_.Exception.Message } }
-    # What the project pins for the marketplace is compared with the source it is known from on every run, -Check too,
-    # so a pin the add dropped, or a marketplace known from another source, is never a silent ok once installed (#115).
-    if (@($p.Pins).Count -and $s.State -eq 'installed') {
-      $gap = Get-MarketplacePinGap $knownPath $p.Marketplace $p.Pins
-      if ($null -eq $gap) { $unpinned = "no readable record of the $($p.Marketplace) marketplace in $knownPath to show its pinned $(@($p.Pins | ForEach-Object { $_.Text }) -join ', ')" }
-      elseif ($gap.Count) {
-        $unpinned = "the $($p.Marketplace) marketplace is known here without its pinned $($gap -join ', ')"
-        $cannot = @($gap | Where-Object { @($p.Dropped) -contains $_ })
-        if ($cannot.Count) { $unpinned += " ($($cannot -join ', '): claude plugin marketplace add cannot take it)" }
+    # Once the plugin is installed, on every run and under -Check, a marketplace the project gives a source for in
+    # extraKnownMarketplaces is compared with the source this PC knows it from (Get-MarketplaceGap): the place it points
+    # to, and each ref, path and sparsePaths the project pins. Another place, a pin missing or different, or no readable
+    # record fails the row, so neither a pin the add dropped nor a marketplace known from elsewhere is a silent ok (#115).
+    # A marketplace the project gives no source for is not compared.
+    if ($p.Declared -and $s.State -eq 'installed') {
+      $declaredName = Get-MarketplaceSourceName $p.Declared $projectDir
+      $pinTexts = @(@($p.Pins) | ForEach-Object { $_.Text })
+      $gap = Get-MarketplaceGap $knownPath $p.Marketplace $p.Declared $p.Pins $projectDir
+      if ($null -eq $gap) {
+        $unpinned = "no readable record of the $($p.Marketplace) marketplace in $knownPath to show it comes from $declaredName"
+        if ($pinTexts.Count) { $unpinned += " with its pinned $($pinTexts -join ', ')" }
+      }
+      else {
+        $parts = @()
+        if ($gap.Source) { $parts += "from $($gap.Source), not the project's $declaredName" }
+        if (@($gap.Pins).Count) {
+          $parts += "without its pinned $(@($gap.Pins) -join ', ')"
+          $cannot = @(@($gap.Pins) | Where-Object { @($p.Dropped) -ccontains $_ })
+          if ($cannot.Count) { $parts[-1] += " ($($cannot -join ', '): claude plugin marketplace add cannot take it)" }
+        }
+        if ($parts.Count) { $unpinned = "the $($p.Marketplace) marketplace is known here $($parts -join ', and ')" }
       }
       if ($unpinned -and -not $DryRun) { $lines += [pscustomobject]@{ Text = "    $unpinned"; Color = 203 } }
     }

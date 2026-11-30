@@ -2220,7 +2220,7 @@ class ProjectSwitchBase:
             f.write(PROJECT_DRIVER.replace("{HELPERS}", ps_functions(
                 "Read-Utf8", "Invoke-Git", "Get-MainCheckout", "Test-UnderFolder", "Get-MarketplaceNames",
                 "Get-ProjectPluginState", "Get-PluginByHand", "Install-ProjectPlugin", "New-ProjectPluginFailure",
-                "Get-ProjectPluginReport", "Get-ProjectPlugins", "Get-MarketplacePins", "Get-MarketplacePinGap",
+                "Get-ProjectPluginReport", "Get-ProjectPlugins", "Get-MarketplacePins", "Get-MarketplaceSourceName", "Get-MarketplaceGap",
                 "Invoke-ProjectPlugins")))
 
     @classmethod
@@ -2422,6 +2422,60 @@ class ProjectSwitchBase:
             status, actual = self.rows(run)[BETA]
             self.assertEqual(status, "FAIL", run)
             self.assertIn("path alt/marketplace.json", actual)
+
+    def test_a_marketplace_known_from_another_repo_fails_the_row_though_nothing_is_pinned(self):
+        # PR #118 review round 3, finding 4: only the pins were compared, and only when the project pinned something.
+        self.know({"source": "github", "repo": "other/team-tools"})
+        out, adds = self.team_tools({"source": "github", "repo": "someone/team-tools"})
+        self.assertEqual(adds, [])
+        for run in (out, self.run_project("install"), self.run_project("check")):
+            status, actual = self.rows(run)[BETA]
+            self.assertEqual(status, "FAIL", run)
+            self.assertTrue(actual.startswith("installed; "), actual)
+            self.assertIn("other/team-tools", actual)
+            self.assertIn("someone/team-tools", actual)
+
+    def test_a_marketplace_known_from_the_same_repo_is_ok_in_any_form_the_engine_takes_for_it(self):
+        # 2.1.332 records the source as added (`owner/repo` as github, a github.com URL as git), and takes a github.com
+        # git URL, with or without .git, for its owner/repo, the owner and repo in any case, when it compares two sources.
+        for known in ({"source": "github", "repo": "someone/team-tools"},
+                      {"source": "github", "repo": "Someone/Team-Tools"},
+                      {"source": "git", "url": "https://github.com/someone/team-tools.git"},
+                      {"source": "git", "url": "https://github.com/Someone/team-tools"},
+                      {"source": "git", "url": "git@github.com:someone/team-tools.git"}):
+            with self.subTest(known=known):
+                self.forget()
+                self.know(known)
+                out, adds = self.team_tools({"source": "github", "repo": "someone/team-tools"})
+                self.assertEqual(adds, [])
+                self.assertEqual(self.rows(out), {BETA: ("ok", "installed")}, out)
+                self.assertEqual(self.rows(self.run_project("check")), {BETA: ("ok", "installed")})
+
+    def test_a_pin_known_in_another_case_is_a_gap(self):
+        # PR #118 review round 3, finding 7: refs and paths are case-sensitive, so V2 is not v2.
+        for known, pinned, gap in (({"ref": "V2"}, {"ref": "v2"}, "ref v2"),
+                                   ({"path": "Alt/marketplace.json"}, {"path": "alt/marketplace.json"},
+                                    "path alt/marketplace.json")):
+            with self.subTest(pinned=pinned):
+                self.forget()
+                self.know(dict({"source": "github", "repo": "someone/team-tools"}, **known))
+                out, _ = self.team_tools(dict({"source": "github", "repo": "someone/team-tools"}, **pinned))
+                for run in (out, self.run_project("check")):
+                    status, actual = self.rows(run)[BETA]
+                    self.assertEqual(status, "FAIL", run)
+                    self.assertIn(gap, actual)
+
+    def test_a_local_marketplace_is_compared_by_its_full_path_from_the_project(self):
+        # The add runs in the clone and 2.1.332 records a local path resolved, so ./team-tools there is that full path.
+        here = os.path.join(self.project, "team-tools")
+        for known, status in ((here, "ok"), (os.path.join(self.work, "team-tools"), "FAIL")):
+            with self.subTest(known=known):
+                self.forget()
+                self.know({"source": "directory", "path": known})
+                out, adds = self.team_tools({"source": "directory", "path": "./team-tools"})
+                self.assertEqual(adds, [])
+                for run in (out, self.run_project("check")):
+                    self.assertEqual(self.rows(run)[BETA][0], status, run)
 
 
 per_engine(ProjectSwitchBase, globals())
