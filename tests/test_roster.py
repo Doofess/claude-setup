@@ -547,6 +547,17 @@ class RosterTest(unittest.TestCase):
             step = loop[loop.index("**Merge the integration tip:**"):loop.index("**Report**")]
             self.assertIn("`git rev-parse HEAD`", step, name)
 
+    def test_every_builder_marks_a_live_check_in_its_report_and_names_its_worktree(self):
+        # #124 decision 4 (the user, 2026-11-30): all five builders mark such a criterion with one phrase, the lead's
+        # trigger for the live checker, said once in each file, in the step the builder acts on (SIM 0006).
+        for name in BUILDERS:
+            body = self.agents[name][1]
+            report = body.split("\n## Ticket loop\n", 1)[1].split("**Report**", 1)[1]
+            self.assertIn('"needs a live check"', report, name)
+            self.assertIn("worktree", report, name)
+            self.assertEqual(body.count("needs a live check"), 1, name)
+            self.assertNotIn("real window", report, name)  # the term's meaning lives in GLOSSARY.md (PR #125 review 2)
+
     def test_the_merger_reruns_nothing_on_the_tree_a_builder_ran_green(self):
         # Why (#91): when the merge commit's tree is the builder's head's, the suite would run on the same files again.
         body = self.agents["merger"][1]
@@ -675,6 +686,61 @@ class RosterTest(unittest.TestCase):
                 self.assertNotIn(area, rule)
         for name in BUILDERS:
             self.assertNotIn(name, rule)
+
+    def test_the_flow_says_once_where_a_live_check_runs_what_stays_open_and_where_a_failure_goes(self):
+        # #124 decisions 1 to 3 (the user, 2026-11-30): one rule in `## Flow`, where the lead acts on it (SIM 0006).
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            text = f.read()
+        flow = text.split("\n## Flow\n", 1)[1].split("\n## ", 1)[0]
+        rule = lines_with_text(flow, '"needs a live check"')
+        self.assertEqual(len(rule), 1, flow)
+        # 1: on the builder's worktree before the merger takes the branch, else after the PR merges and install runs.
+        # 2: what the PR closes while a check is pending lives in the tracker doc, which Matt's skills read (review
+        # round 2 on PR #125); the rule points there and says none of it.
+        # 3: a failure goes to a fresh builder of that area, whose brief names the failed builder's branch (git will not
+        # check out a branch the old worktree still holds), or, after the merge, to a new integration branch from main
+        # (`--delete-branch` removed the old one and the merger's guard refuses work on main); then it rechecks.
+        for token in ("`live-checker`", "worktree", "merger", "`install.ps1`", "`machine-checker`",
+                      "`docs/agents/issue-tracker.md`", "How work closes", "fresh builder", "same ticket", "brief",
+                      "failed builder's branch", "new integration branch", "from main"):
+            self.assertIn(token, rule[0])
+        for token in ("Refs #", "Closes #"):
+            self.assertNotIn(token, text)
+        self.assertEqual(text.count("fresh builder"), 1)
+        # A builder's worktree starts at the lead's HEAD, so its Base step takes in the branch its brief names.
+        for name in BUILDERS:
+            loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
+            base = loop[loop.index("2. **Base.**"):loop.index("3. **")]
+            self.assertIn("git merge <", base, name)
+            # Review round 3 on PR #125: a conflict there resolves as the step that merges the integration tip does.
+            tip = re.search(r"^(\d+)\. \*\*Merge the integration tip:\*\*", loop, re.MULTILINE).group(1)
+            self.assertIn(f"step {tip}", base, name)
+        # The gate bullet's "that merge" is the PR merge of the bullet just before it.
+        bullets = [line for line in flow.splitlines() if line.startswith("- ")]
+        merge = next(i for i, line in enumerate(bullets) if "gh pr merge <PR url>" in line)
+        self.assertIn("refuses that merge", bullets[merge + 1])
+        # The closing rule's one home: a ticket stays open while its work waits on the integration branch (implement-spec
+        # step 8 closes tickets as the tracker does); a PR refers to a ticket waiting on a live check and to its spec,
+        # the lead fixes the closing lines implement-spec's early draft PR wrote before the review, and closes each
+        # such ticket once its own check passes, the spec with the last (review round 3 on PR #125).
+        closes = tracker_doc().split("\n## How work closes\n", 1)[1].split("\n## ", 1)[0]
+        sentences = closes.split(". ")
+        for tokens in (("stays open", "integration branch"), ("`Refs #<n>`", "live check", "spec"),
+                       ("closing lines", "before the pre-merge review"),
+                       ("lead closes each", "its check passes", "spec with the last")):
+            self.assertTrue(any(all(t in s for t in tokens) for s in sentences), (tokens, closes))
+        # The lead picks the merger by its description, so it waits for the same checks as its row.
+        self.assertIn("live check", self.agents["merger"][0]["description"])
+        self.assertIn("`## Flow`", self.agents["merger"][0]["description"])
+        # The three rows the rule sends or holds point at it, and copy none of it.
+        rows = {m.group(1): m.group(2) for m in re.finditer(r"^\| `([\w-]+)` \| [^|]+ \| (.+) \|$", text, re.MULTILINE)}
+        for name in ("live-checker", "machine-checker", "merger"):
+            self.assertIn("`## Flow`", rows[name], name)
+            for token in ("Refs #", "fresh builder", "new integration branch"):
+                self.assertNotIn(token, rows[name], name)
+        # The user's decision on PR #123: ticket routing says nothing of live checks.
+        routing = text.split("\n### Ticket routing\n", 1)[1].split("\n## ", 1)[0]
+        self.assertNotIn("live check", routing.lower())
 
     def test_claude_md_lists_every_agent_and_every_guard(self):
         with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:

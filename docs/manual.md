@@ -177,7 +177,7 @@ This repo is a project like any other, with a toolset of its own that is install
   `.claude/settings.json` (key order and line endings), so the installer puts its bytes back. His per-repo setup is done as his `setup-matt-pocock-skills`
   would do it, and CLAUDE.md's `## Agent skills` block points at its three files:
   - `docs/agents/issue-tracker.md`: GitHub Issues on `Doofess/claude-setup`; pull requests are not a request surface,
-    and work closes through them: one pull request per spec closes the spec and its tickets.
+    and its "How work closes" says what each pull request closes.
   - `docs/agents/triage-labels.md`: the five default triage labels, all present on GitHub.
   - `docs/agents/domain.md`: single-context domain docs, one `GLOSSARY.md` at the root and `docs/adr/` once the first
     decision is recorded.
