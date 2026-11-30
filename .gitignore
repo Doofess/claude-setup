@@ -1,6 +1,6 @@
 backups/
-.playwright-mcp/
 __pycache__/
 .claude/worktrees/
 mods/session-cards/tsconfig.json
 node_modules/
+.playwright-mcp/

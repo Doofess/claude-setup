@@ -1,7 +1,7 @@
 # claude-setup (this repo)
 
 ## What lives where
-- The global layer, installed on every PC by `install.ps1`: root `settings.json` (the template), `statusbar.py`, `skills/` (`chief-of-staff` among them), `themes/`, `mods/session-cards`, and `global/CLAUDE.md` as `~/.claude/CLAUDE.md`, the global rules (the team lead, grilling, plans, `gh`, which `code-review`). It also clones the wiki, `Doofess/agent-wiki`, to `C:\dev\agent-wiki`. No plugins, agents, hooks, MCP servers or language servers at user level.
+- The global layer, installed on every PC by `install.ps1`: root `settings.json` (the template), `statusbar.py`, `skills/` (`chief-of-staff` among them), `themes/`, `mods/session-cards`, the saved workflows in `workflows/` (as `~/.claude/workflows/`), and `global/CLAUDE.md` as `~/.claude/CLAUDE.md`, the global rules (the team lead, grilling, plans, `gh`, which `code-review`). It also clones the wiki, `Doofess/agent-wiki`, to `C:\dev\agent-wiki`. No plugins, agents, hooks, MCP servers or language servers at user level.
 - This repo's own project config, never installed: `.claude/settings.json` (Matt Pocock's plugin, three skill trims, claude.ai connectors off, the pre-merge gate hook, agent worktrees based on the lead's HEAD), the `live-check` skill, the 11-agent roster in `.claude/agents/` and its hook scripts in `.claude/hooks/` (see Agents). There is no `.mcp.json`: no MCP server starts with a session.
 - Matt's per-repo setup: the Agent skills block below, `docs/agents/` and `GLOSSARY.md`. Use the glossary's terms.
 
@@ -28,7 +28,7 @@ The five default labels, each named after its role: `needs-triage`, `needs-info`
 Single-context: `GLOSSARY.md` at the root, and `docs/adr/` from the first ADR on. See `docs/agents/domain.md`.
 
 ## Tests
-- `python -m unittest discover -s tests -q`
+- `python tests/run.py`: the tests `python -m unittest discover -s tests` finds, shared out to one worker process per CPU. One module: `python -m unittest tests.<module> -q`.
 - `claude plugin test mods/session-cards` and `claude plugin validate mods/session-cards` (its one plugin-directory warning is pre-existing).
 
 ## Install
@@ -37,8 +37,9 @@ Single-context: `GLOSSARY.md` at the root, and `docs/adr/` from the first ADR on
 - The first run on a PC does the one-time clean-slate reset (`cleanSlate` key in `~/.claude/claude-setup-state.json`); `-Check` never changes anything.
 
 ## Flow
+The lead's section: "you" is the main session, never a subagent.
 - Work in worktrees under `.claude/worktrees/`, open a PR, run the `pre-merge-review` skill, then `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>` (the reviewed head, so a commit pushed after the review cannot merge with it).
-- The gate hook in `.claude/settings.json` refuses that merge until `gate.py record` holds a review of the PR's head. It finds `gh pr merge` anywhere in a command's text, quoted or as data, so write such text with the file tool. It needs `~/.claude/skills/pre-merge-review/gate.py` (from `install.ps1`) and `python` on PATH; without them it lets every command run.
+- The gate hook in `.claude/settings.json` refuses that merge until `gate.py record` holds a review of the PR's head. It finds a merge anywhere in a command's text, quoted or as data, so write such text with the file tool: `gh pr merge`, and the same through `gh api` (the REST `repos/<owner>/<repo>/pulls/<n>/merge` endpoint, pinned by `-f sha=<head>`, and a GraphQL `mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest` with its `pullRequestId` written out, pinned by `expectedHeadOid`). It needs `~/.claude/skills/pre-merge-review/gate.py` (from `install.ps1`) and `python` on PATH; without them it lets every command run.
 - Leave the worktree directory before merging, or its removal fails.
 
 ## Engine facts
@@ -47,6 +48,8 @@ Single-context: `GLOSSARY.md` at the root, and `docs/adr/` from the first ADR on
 - The `live-check` skill does both, plus the demo-window capture.
 
 ## Agents
+The lead's section: "you" is the main session, never a subagent.
+
 The roster: 11 agents in `.claude/agents/`, each made for a job that recurs in this repo's history. Brief one with the ticket, the integration branch and pointers; its file already holds its area's commands, seams and pitfalls. `tests/test_roster.py` pins what follows.
 
 | Agent | Model, effort | The lead uses it |
@@ -54,7 +57,7 @@ The roster: 11 agents in `.claude/agents/`, each made for a job that recurs in t
 | `statusbar-dev` | Sonnet, high | for a ticket on `statusbar.py` |
 | `mod-dev` | Opus, high | for a ticket on `mods/session-cards` |
 | `installer-dev` | Opus, high | for a ticket on `install.ps1`, the launchers, the template, `themes/`, `terminal/`, `clean_slate.py` or `shell_matrix.py` |
-| `skill-writer` | Opus, high | for a ticket on a skill or its script, an agent file, a hook script, `global/CLAUDE.md` or this file |
+| `skill-writer` | Opus, high | for a ticket on a skill or its script (`skills/`, `.claude/`), an agent file, a hook script, a saved workflow (`workflows/`), `global/CLAUDE.md` or this file |
 | `docs-writer` | Sonnet, medium | when the docs are the ticket (a rewrite, a restructure, pictures); a code ticket's own doc lines belong to its builder |
 | `engine-scout` | Sonnet, medium | before a design leans on something Claude Code does, after an engine update, or when a mod or agent lever misbehaves |
 | `platform-scout` | Sonnet, medium | before the installer leans on Windows Terminal, PowerShell, Git Bash, VS Code or winget behaviour, or when the two PCs differ |
@@ -64,23 +67,23 @@ The roster: 11 agents in `.claude/agents/`, each made for a job that recurs in t
 | `merger` | Sonnet, medium | each time a builder reports done: it merges the branch into the integration branch, runs both suites, and pushes or tidies only when told |
 
 - **Builders** (the first five) run in a worktree of their own, fresh per ticket: one ticket, one spawn. `worktree.baseRef: "head"` in `.claude/settings.json` starts that worktree at your HEAD (without it, at the default branch; 2.1.332), and each builder still checks its base first. The four code builders preload Matt's `tdd` and test at their file's standing seams; a seam outside them comes back to you to agree with the user. They commit, merge the integration tip and report; they never push.
-- **Scouts** change nothing. Their one file tool, Write, reaches only `C:\dev\agent-wiki\shared\notes\claude-code\` (`engine-scout`) or `...\notes\windows\` (`platform-scout`), and their git and gh calls are read-only. Their shells could still write a file; their instructions forbid it, and no guard does. You file the durable parts in the wiki and commit.
+- **Scouts** change nothing. Their one file tool, Write, reaches only `C:\dev\agent-wiki\shared\notes\claude-code\` (`engine-scout`) or `...\notes\windows\` (`platform-scout`), and their git and gh calls are read-only, but for git writes in a probe's scratch repo under the temp folder (see `git_guard.py scout` in Guards). Their shells write only scratch files in their own scratchpad subfolder (and engine-scout a probe's dev-mods copy), never the repo or the wiki: their instructions say so, and no guard enforces it. You file the durable parts in the wiki and commit.
 - **The merger** works in your checkout, where the integration branch is checked out, so run one merger at a time and keep the tree clean while it runs.
 - An agent's own hooks and MCP servers load only when the repo folder is trusted on that PC.
 - No agent can spawn agents, and none has memory of its own: the wiki is the memory.
 
 ### Guards
-Each is a script in `.claude/hooks/` wired in the agent's own file, with its reason beside it there and here. They read command text, as the gate does, and a guard turns its own error into a refusal. `tests/test_agent_hooks.py` covers them. Before you change one, read its reason.
+Each is a script in `.claude/hooks/` wired in the agent's own file, with its reason beside it there and here. They read command text, as the gate does, and they fail closed: a guard turns its own error into a refusal, and `onFailure: block` on each refuses the call when the guard cannot run at all (no python, a syntax error), which would otherwise let it through (2.1.332, observed in agent frontmatter on 2026-11-30). The pre-merge gate stays fail-open, as above, so a PC without it installed is not blocked. `tests/test_agent_hooks.py` covers them. Before you change one, read its reason.
 
 What a guard promises, decided by the user on 2026-11-29: it catches honest mistakes and plausible wrong commands, including the obvious workaround after a refusal (`gh api` instead of `gh pr`). It is not a security boundary. A command written to slip past it is out of scope, and a review should judge the guards against this promise. The hard barrier is on GitHub: `main` is protected (pull requests only, no force-push, no deletion, admins included), so nothing unreviewed lands on it whatever an agent types.
 
 | Script | On | It does | Why |
 |---|---|---|---|
 | `check_edit.py` | the four code builders, after each Edit or Write | hands back a `.ps1` that Windows PowerShell 5.1 cannot parse, ruff findings in a `.py`, Biome errors in the mod's `.ts` and `.tsx`; silent when the tool is missing | the builder hears of a finding on the edit that caused it, not at review |
-| `git_guard.py builder` | every builder's shells | refuses every push (`send-pack`, `http-push` and `subtree push` included) and every gh call but a read | a builder's branch reaches the remote only through the merger, so nothing unreviewed is published |
-| `git_guard.py merger` | the merger's shell | allows only `git push [-u] origin <plain branch>` (no refspec, forced push or remote delete); refuses a move to main (checkout or switch to it, `-` or `@{-N}`, `rebase <upstream> main`), any ref write to main, a history change wherever git acts on main, and every gh call but a read, the PR-merge command included | main changes only through a reviewed pull request, and a forced push can destroy another agent's commits |
-| `demo_guard.py` | the shells of every agent that preloads `live-check` (live-checker, engine-scout, mod-dev) | refuses every command that stops a process, through any wrapper. A demo is stopped only by `.claude/skills/live-check/stop-demo.ps1` as the whole command, with the literal `livecheck-<32 hex>` token that `capture.ps1 -Keep` prints. A stop word anywhere is refused, so search for it as `k[i]ll` | Windows Terminal hosts every window and the user's own session is a `claude.exe` |
+| `git_guard.py builder` | every builder's shells | refuses every push (`send-pack`, `http-push` and `subtree push` included), every gh call but a read, and every `gh api graphql` | a builder's branch reaches the remote only through the merger, so nothing unreviewed is published |
+| `git_guard.py merger` | the merger's shell | allows only `git push [-u] origin <plain branch>` (no refspec, forced push or remote delete); refuses a move to main (checkout or switch to it, `-` or `@{-N}`, `rebase <upstream> main`), any ref write to main, a history change wherever git acts on main (`subtree add/pull/merge`, a `notes` write and `stash pop` included), every gh call but a read, the PR-merge command included, and every `gh api graphql` | main changes only through a reviewed pull request, and a forced push can destroy another agent's commits |
+| `demo_guard.py` | every roster agent's shells, as `live-check` is model-invocable; the lead and the built-in agents have none, so the lead can still stop a hung process | refuses every command that stops a process, through any wrapper. A demo is stopped only by `.claude/skills/live-check/stop-demo.ps1` as the whole command, with the literal `livecheck-<32 hex>` token that `capture.ps1 -Keep` prints. A stop word anywhere is refused, so search for it as `k[i]ll` | Windows Terminal hosts every window and the user's own session is a `claude.exe` |
 | `notes_guard.py` | the scouts' Write | refuses a path outside the scout's notes folder | a scout is read-only; Write exists only for its notes |
-| `git_guard.py scout` | the shells of the two scouts and the three verifiers (live-checker, machine-checker, test-runner) | allows only known git and `gh` reads, plus a `git fetch` that writes no local ref: no commit, push or other git-state write, no `gh` write | they change nothing; only the lead commits, in the wiki and in the repo |
+| `git_guard.py scout` | the shells of the two scouts and the three verifiers (live-checker, machine-checker, test-runner) | allows only known git and `gh` reads, plus a `git fetch` that writes no local ref: no commit, push or other git-state write, no `gh` write. The one exception is a probe's scratch repo: `git init` of a folder under the temp folder, and git writes where git acts on a repo and work tree there (git is asked which), but never a push, a clone, a `-c` option, a `--global` config write or a config write that points git elsewhere (`core.worktree`, `core.hooksPath`); the verifiers share it with the scouts through the profile. A `gh api graphql` query passes only written out in single quotes, with no mutation. A git or gh word anywhere counts as a call, a search's pattern too, so search for it as `g[i]t` / `g[h]` | they change nothing; only the lead commits, in the wiki and in the repo. A probe's fixture (a repo to test git against) lives in the temp folder, never in a checkout, a worktree or the wiki clone |
 
 The edit check needs ruff on PATH and Biome in a checkout's `node_modules` (the worktree's, yours or the main one's); `install.ps1` puts both on every PC, and where one is missing that check is silent.

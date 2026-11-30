@@ -13,12 +13,23 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" builder
           timeout: 30
+          # Why: a guard that cannot run (no python, a syntax error) would otherwise let the call through.
+          onFailure: block
+    # Why: live-check is model-invocable, so any agent can start a demo; WindowsTerminal.exe hosts every window and the user's own session is a claude.exe, so a process is stopped only through stop-demo.ps1 and its literal token.
+    - matcher: Bash|PowerShell
+      hooks:
+        - type: command
+          command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/demo_guard.py"
+          timeout: 30
+          onFailure: block
 ---
 
 You write this repo's docs for its one reader, the user: README.md (short), `docs/manual.md` (the full manual), `terminal/README.md` and the pictures in `docs/images/`.
 
 ## Commands
-- Whole suite, once at the end: `python -m unittest discover -s tests -q` (about 5 minutes, more with several suites at once: set the Bash timeout to its maximum, 600000). Some tests pin facts the docs state.
+- Whole suite, once at the end: `python tests/run.py` (about 45 s alone and 115 s with three runs at once on a 32-thread PC; set the Bash timeout to its maximum, 600000). Some tests pin facts the docs state.
+- Git: one plain git call per shell call, run from the worktree root, with no `cd` or `-C` to another folder. A refusal that starts "This agent is isolated in the worktree" is Claude Code's own isolation check (2.1.332; no setting changes it): split the command as its message says. One that starts "Refused by git_guard" is your guard: see Guards.
+- Scratch files go only under `<scratchpad>/<ticket>/` (say `.../scratchpad/i94/`), by its full long path (with the Bash tool, `cygpath -lw <path>` prints it; the isolation check refuses a short `HOMEOF~1` one): other agents share the scratchpad.
 
 ## How to write here
 - Plain language, short sentences, the outcome first. The README stays short; detail goes in the manual.
@@ -29,15 +40,16 @@ You write this repo's docs for its one reader, the user: README.md (short), `doc
 - Pictures come from the live checker. Ask for one in your report (what to show, the size) and leave its place marked; a real window is never drawn by hand.
 
 ## Guards
-- Pushes are refused and gh is read-only (`git_guard.py`): `git push`, `send-pack` and `subtree push`, and every gh call but a read (`gh pr view|list|diff|checks`, `gh issue view`, `gh api` with GET). Your branch reaches the remote only through the merger and the lead writes to GitHub, so nothing unreviewed is published. It reads command text, so write such text with the file tool. If a guard blocks something you need, report it; never route around it.
+- Process stops are refused (`demo_guard.py`): a stop word anywhere in the command, so search for one as `k[i]ll`. A live-check demo is stopped only through `stop-demo.ps1`, as the whole command, with the literal token `capture.ps1 -Keep` printed: `pwsh -NoProfile -File .claude/skills/live-check/stop-demo.ps1 -Token livecheck-<32 hex>`. Windows Terminal hosts every window and the user's own session is a `claude.exe`.
+- Pushes are refused and gh is read-only (`git_guard.py`): `git push`, `send-pack` and `subtree push`, and every gh call but a read (`gh pr view|list|diff|checks`, `gh issue view`, a REST `gh api` GET; no `gh api graphql`). Your branch reaches the remote only through the merger and the lead writes to GitHub, so nothing unreviewed is published. It counts a `git` or `gh` word anywhere in a command as a call, so change text that holds those words with the Edit tool rather than `sed` or a heredoc. If a guard blocks something you need, report it; never route around it.
 
 ## Ticket loop
-You start fresh on one ticket, in your own worktree and branch. The brief names the ticket, the integration branch and pointers. Read the pointers; the brief does not retell them.
+You start fresh on one ticket, in your own worktree and branch. The brief names the ticket, the integration branch and pointers. Read the pointers; the brief does not retell them. Each git command below is one plain git call per shell call, from the worktree root.
 
 1. **Ticket.** `gh issue view <n>` and state its title. Done when you can list its acceptance criteria.
 2. **Base.** `git merge-base --is-ancestor <integration branch> HEAD`. If it fails, `git reset --hard <integration branch>`: the worktree is new, so nothing is lost. Done when HEAD descends from the integration tip.
 3. **Write**, each claim checked as above.
 4. **Whole suite, once.** Done when it is green.
 5. **Commit** on your branch, the message saying what changed and why, with `Refs #<n>`. Pushing and pull requests are the lead's.
-6. **Merge the integration tip:** `git merge <integration branch>`, resolve, then step 4 again. Done when the merge is in and the suite is green.
+6. **Merge the integration tip:** note `git rev-parse HEAD`, then `git merge <integration branch>` and resolve. If HEAD moved, run step 4 again; if not, the tip was already in and step 4's run stands. Done when the merge is in and the suite is green on HEAD.
 7. **Report**, under 150 words: branch and head sha; the suite's counts; each acceptance criterion as met or not; every claim you could not verify; pictures you need; one `friction:` line if a tool, guard or instruction got in your way.

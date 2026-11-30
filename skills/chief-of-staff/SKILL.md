@@ -5,7 +5,7 @@ description: Use in the main session before a session's first brief or wiki read
 
 # Chief of staff
 
-Adapted from Matt Pocock's `chief-of-staff` at `mattpocock/skills@255351f` (`skills/in-progress/chief-of-staff/SKILL.md`), MIT License: see `LICENSE` in this folder. The role's core (delegate, brief, relay, parallel agents, friction offers) is in the user's global rules. This skill holds the wiki and the procedures.
+Adapted from Matt Pocock's `chief-of-staff` at `mattpocock/skills@255351f` (`skills/in-progress/chief-of-staff/SKILL.md`), MIT License: see `LICENSE` in this folder. The role's core (delegate, brief, relay, parallel agents) is in the user's global rules. This skill holds the wiki and the procedures.
 
 ## Remember
 
@@ -36,12 +36,14 @@ The wiki is a historical record. It never claims to describe how things are now,
 
 ## Procedures
 
-Matt's phase skills (`to-spec`, `to-tickets`, `implement-spec`, `retro`, and any other that turns model invocation off) are the user's to type. The Skill tool refuses them, and they are his phase gates. Never recreate one by other means, such as reading its SKILL.md and following it. Get the context ready, then tell the user exactly which command to type and why now: "Type `/mattpocock-skills:to-tickets` now; the spec is #75 and the conversation has the breakdown."
+Matt's skills come from his `mattpocock-skills` plugin, which each project enables for itself: use and cue them only where the session's skill list shows `mattpocock-skills:` names. Elsewhere, offer to enable the plugin in that project; until it is on, grill by the global Grilling rules and agree each next phase with the user in the conversation.
 
-His model-invocable skills (`tdd`, `code-review`, `grilling`, `domain-modeling` and the like) load through the Skill tool as before, for you or your agents.
+His phase skills (`grill-with-docs`, `to-spec`, `to-tickets`, `implement-spec`, `retro`, and any other that turns model invocation off) are the user's to type. The Skill tool refuses them, and they are his phase gates. Never recreate one by other means, such as reading its SKILL.md and following it. Get the context ready, then tell the user exactly which command to type and why now: "Type `/mattpocock-skills:to-tickets` now; the spec is #75 and the conversation has the breakdown."
+
+His model-invocable skills (`tdd`, `code-review`, `grilling`, `domain-modeling` and the like) load through the Skill tool, for you or your agents.
 
 - **Retro** (`/mattpocock-skills:retro`): on about one in five of your subagents' sessions, including those an `implement-spec` run dispatches, propose one: which session, and why. Pick first the ones where something went wrong; the user starts it. Afterwards read the matching SIM records, fill in the `observed` results now due, and offer each candidate worth pursuing as an environment fix, a new attempt in its SIM record.
-- **Large work**: cue `/mattpocock-skills:to-spec` once grilling has reached a shared understanding, `/mattpocock-skills:to-tickets` once the spec is in GitHub Issues, then `/mattpocock-skills:implement-spec` once the tickets are.
+- **Large work**: cue `/mattpocock-skills:grill-with-docs` first: it grills the plan and writes the terms and decisions into `GLOSSARY.md` and `docs/adr/` as they land. Then cue `/mattpocock-skills:to-spec` once grilling has reached a shared understanding, `/mattpocock-skills:to-tickets` once the spec is in GitHub Issues, then `/mattpocock-skills:implement-spec` once the tickets are.
 
 ## After friction
 
@@ -57,7 +59,7 @@ Self-improvement memory, adapted from arXiv 2611.18856 (Yu et al., 2026): one re
 
 - One file per root-cause problem: `<project>/sim/NNNN-<slug>.md`, or `shared/sim/` when the problem crosses projects. `index.md` gets one line per problem.
 - Only the lead writes SIM files.
-- Read the matching records before you change any rule, hook, agent or skill, and at every retro. Find them by grepping `index.md` or the `sim/` folders for the problem name or the component. Load at most about 3 files, never all of them.
+- Read the matching records and the component's wiki pages before you change any rule, hook, agent or skill, and point its brief at them. Read the matching records at every retro too. Find them by grepping `index.md` or the `sim/` folders for the problem name or the component. Load at most about 3 files, never all of them.
 - Matching a new friction to an existing problem is your judgement, made in the open: note the match in the attempt. Never merge problems silently.
 - Unlike the paper, nothing rewrites itself: every change is offered to the user first.
 

@@ -8,7 +8,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Keys the template once held and no longer may: each is back at Claude Code's default.
 REMOVED_KEYS = (
-    "enabledPlugins", "extraKnownMarketplaces", "hooks", "deniedMcpServers", "modelSettings",
+    "enabledPlugins", "extraKnownMarketplaces", "hooks", "deniedMcpServers",
     "enableArtifact", "enableWorkflows",
 )
 REMOVED_ENV = ("CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_DISABLE_FAST_MODE")
@@ -39,7 +39,7 @@ class TemplatePolicyTest(unittest.TestCase):
         self.assertEqual(sorted(t), sorted([
             "permissions", "model", "effortLevel", "theme", "env", "statusLine", "autoCompactWindow", "feedbackDrafts",
             "autoUpdatesChannel", "skipDangerousModePermissionPrompt", "switchModelsOnFlag", "agentPushNotifEnabled",
-            "tui", "editorMode", "remoteControlAtStartup", "skillOverrides",
+            "tui", "editorMode", "remoteControlAtStartup", "skillOverrides", "modelSettings",
         ]))
         self.assertEqual(t["permissions"], {"defaultMode": "bypassPermissions"})
         self.assertEqual(sorted(t["env"]), ["CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION", "CLAUDE_CODE_NATIVE_CURSOR", "CLAUDE_CODE_PLUGIN_DIRS"])
@@ -55,6 +55,14 @@ class TemplatePolicyTest(unittest.TestCase):
         t = template()
         self.assertEqual(t["model"], "opus")
         self.assertEqual(t["effortLevel"], "xhigh")
+
+    def test_opus_5_5_alone_compacts_at_1m(self):
+        # The user's decision (2026-11-30): the lead's Opus 5.5 runs a 1,000,000-token auto-compact window. On 2.1.332 a
+        # top-level 1M gives Sonnet 5.5 and Haiku 5.5 1M too (each has a 1M context; probed with /context), so the 1M is
+        # Opus 5.5's own modelSettings entry, which beats the top level within the file, and the others keep 300k.
+        t = template()
+        self.assertEqual(t["modelSettings"], {"claude-opus-5-5": {"autoCompactWindow": 1000000}})
+        self.assertEqual(t["autoCompactWindow"], 300000)
 
     def test_the_universal_skill_overrides_are_exactly_these_and_all_off(self):
         overrides = template()["skillOverrides"]
@@ -108,6 +116,27 @@ class ProjectConfigTest(unittest.TestCase):
             text = f.read()
         self.assertIn("# Issue tracker: GitHub", text)
         self.assertIn("**PRs as a request surface: no.**", text)  # the flag /triage reads
+
+    def test_the_lead_only_sections_say_whose_they_are(self):
+        # Ten of the 11 agents load this CLAUDE.md, and these sections address the lead as "you". The user chose a
+        # marker in place (2026-11-30) over moving the text out or omitClaudeMd, which drops every CLAUDE.md at once.
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            claude_md = f.read()
+        for heading in ("Flow", "Agents"):
+            marker = "\n## %s\n" % heading
+            self.assertIn(marker, claude_md)
+            first = claude_md.split(marker, 1)[1].splitlines()[0]
+            for token in ("lead", '"you"', "subagent"):
+                self.assertIn(token, first, heading)
+
+    def test_the_tracker_closes_work_through_pull_requests(self):
+        # Matt's implement-spec asks whether "the issue tracker closes work through PRs": yes opens one PR that closes
+        # the spec and its tickets; no closes each ticket with gh issue close and stops on the integration branch.
+        with open(os.path.join(ROOT, "docs", "agents", "issue-tracker.md"), encoding="utf-8") as f:
+            text = f.read()
+        closing = [l for l in text.splitlines() if "closes work through pull requests" in l]
+        self.assertTrue(closing, "the tracker doc never says how work closes")
+        self.assertIn("Closes #", text)
 
     def test_the_five_triage_roles_map_to_labels(self):
         with open(os.path.join(ROOT, "docs", "agents", "triage-labels.md"), encoding="utf-8") as f:

@@ -236,7 +236,7 @@ def bar_child():
         settings = json.loads((Path.home() / ".claude" / "settings.json").read_text(encoding="utf-8-sig"))
         command = settings["statusLine"]["command"]
         bash = find_git_bash() or "bash"
-        env = dict(os.environ, COLUMNS="160", CLAUDE_CODE_AUTO_COMPACT_WINDOW="300000")
+        env = dict(os.environ, COLUMNS="160", CLAUDE_CODE_AUTO_COMPACT_WINDOW="1000000")
         proc = subprocess.run([bash, "-c", command], input=sample, capture_output=True, encoding="utf-8",
                               errors="replace", timeout=TIMEOUT, env=env)
         text = proc.stdout

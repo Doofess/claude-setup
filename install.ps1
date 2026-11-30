@@ -17,15 +17,17 @@
      workflow the user added stays) into ~/.claude, writes global/CLAUDE.md as ~/.claude/CLAUDE.md when that
      is missing or differs (after step 2, which deletes the old one once per PC), and clones Doofess/agent-wiki to
      C:\dev\agent-wiki, whatever folder this clone is in, when it is missing or fast-forwards it when it is clean and
-     behind, through git with gh's credentials. A wiki with local changes or unpushed commits is reported and left as it is
-  4. Merges settings.json keys into the existing file (env and skillOverrides per key; machine-local keys survive). The
-     skill overrides it wrote are recorded in the state file (`skillOverrides`), and one the template later drops is
-     removed while the machine still holds the recorded value
+     behind, through git with gh's credentials. A wiki with local changes or unpushed commits is reported and left as it is.
+     A wiki clone with no user.name or user.email in any config gets this clone's, in its own .git/config
+  4. Merges settings.json keys into the existing file (env and skillOverrides per key, modelSettings per model and key;
+     machine-local keys survive). The skill overrides it wrote are recorded in the state file (`skillOverrides`), and
+     one the template later drops is removed while the machine still holds the recorded value
   5. Removes the retired visual setup (custom theme, status line, readable-session mod, keybinding, Windows Terminal
      Readable scheme) from the machine
   6. Installs a Nerd Font through winget when the machine has none, and sets terminal/profile.json's font (face and
      cellHeight) as the Windows Terminal default font whenever it differs, and drops a font face or cellHeight set
-     on any profile, so every profile looks the same
+     on any profile, so every profile looks the same. Then the status line command ends in --labels exactly when the
+     machine still has no Nerd Font, so the run that installs one gives icons
   7. Sets the Windows Terminal default colour scheme to terminal/profile.json's (Campbell) and drops a colorScheme
      set on any profile, so the default applies
   8. Sets the Windows Terminal start folder, adds a profile block that leaves System32 for C:\dev to both the PowerShell 7
@@ -42,9 +44,10 @@
      this clone when it is not installed for it, adding the claude-plugins-official marketplace first when it is missing
  11. Runs the status bar command from the installed settings.json on sample data and fails when its line is wrong
  12. Checks the session-cards mod is in CLAUDE_CODE_PLUGIN_DIRS and passes `claude plugin validate`
- 13. Prints the `Same experience` table (font, colour scheme, Claude Code theme, status line, mod folder, tool
-     versions, the global rules file, the saved workflows, the agent-wiki clone, the pre-merge gate script, ruff,
-     Biome and Matt Pocock's plugin) and fails when a row is FAIL
+ 13. Prints the `Same experience` table (font, colour scheme, the settings file, Claude Code theme, status line, Opus
+     5.5's auto-compact window, mod folder, tool versions and the native Claude Code install, the global rules file,
+     the saved workflows, the agent-wiki clone and its commit identity, the pre-merge gate script, ruff, Biome and
+     Matt Pocock's plugin) and fails when a row is FAIL
 
 .PARAMETER SkipFont
   Do not install a Nerd Font or touch the Windows Terminal font (the font rows of the check read `kept`).
@@ -160,6 +163,8 @@ function Merge-PluginDirs([string]$current, [string]$ours) {
 #   skillOverrides  per skill (repo wins), so a machine's own overrides survive; one the template drops is taken back
 #                   by Remove-DroppedSkillOverrides, from the record Save-SkillOverrides keeps
 #   permissions     arrays unioned, scalars repo
+#   modelSettings   per model and per key (repo wins): other models and the keys the template doesn't set survive;
+#                   a key it sets (claude-opus-5-5's autoCompactWindow) is put back on every install
 #   everything else replaced wholesale by the repo's value
 # CLAUDE_CODE_PLUGIN_DIRS inside env is a union (see Merge-PluginDirs), so a machine's own mod folders survive.
 # "<repo>" in a template string value stands for this clone's path (forward slashes).
@@ -189,6 +194,11 @@ function Merge-ClaudeSettings($current, $template, [string]$repoDir) {
       $target = if ($hasObj) { $existing.Value } else { [pscustomobject]@{} }   # never the template's own object
       foreach ($v in $prop.Value.PSObject.Properties) { $target | Add-Member -NotePropertyName $v.Name -NotePropertyValue $v.Value -Force }
       $current | Add-Member -NotePropertyName 'skillOverrides' -NotePropertyValue $target -Force
+    } elseif ($prop.Name -eq 'modelSettings' -and $hasObj -and (Test-IsObject $prop.Value)) {
+      # A copy of the template's, so its objects never end up in $current; Merge-Json then goes model by model and key
+      # by key: other models and the keys the template doesn't set stay, and the template's own keys win.
+      $ours = $prop.Value | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+      $current | Add-Member -NotePropertyName 'modelSettings' -NotePropertyValue (Merge-Json $existing.Value $ours) -Force
     } elseif ($prop.Name -eq 'permissions' -and $hasObj) {
       $merged = Merge-Json $existing.Value $prop.Value
       $current | Add-Member -NotePropertyName 'permissions' -NotePropertyValue $merged -Force
@@ -933,8 +943,9 @@ function Test-VsCode([string]$folder, [string]$exe, [string]$command) {
 
 # Runs $command (statusLine.command from the installed settings) the way Claude Code does on Windows: Git Bash
 # `-c` (a non-login shell: Claude Code spawns hooks with execa's shell option, which never reads the bash profile,
-# so python must be on the Windows PATH itself), the session JSON on stdin, COLUMNS=160. CLAUDE_CODE_AUTO_COMPACT_WINDOW is pinned to 300000
-# (the environment outranks every settings file) so the context meter reads the same on every machine. The
+# so python must be on the Windows PATH itself), the session JSON on stdin, COLUMNS=160. CLAUDE_CODE_AUTO_COMPACT_WINDOW is pinned to
+# 1000000, Opus 5.5's window and the demo sample's (the environment outranks every settings file), so the context
+# meter reads the same on every machine. The
 # environment and the console encodings (the bar prints UTF-8) are put back afterwards. The input encoding is UTF-8
 # without a BOM for the pipe: at code page 65001 Windows PowerShell 5.1 writes the console's UTF-8 BOM in front of the
 # sample, and the bar's JSON parse refuses it (#86). 5.1 also encodes the piped text in $OutputEncoding (ASCII), so a
@@ -946,7 +957,7 @@ function Test-StatusBar([string]$command, [string]$sample) {
   $savedIn = [Console]::InputEncoding
   try {
     $env:COLUMNS = '160'  # wide enough for every piece of the sample, cost included
-    $env:CLAUDE_CODE_AUTO_COMPACT_WINDOW = '300000'
+    $env:CLAUDE_CODE_AUTO_COMPACT_WINDOW = '1000000'
     [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
     [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
     $OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -989,8 +1000,9 @@ function Set-StateValue([string]$statePath, [string]$name, $value) {
 
 # Uninstalls every plugin `claude plugin list --json` shows at user scope. Claude Code's own bundled plugins (@builtin) and
 # the session (@inline) and claude.ai (@synced) ones are not the setup's, so they stay. A plugin at project or local scope
-# is not touched: it comes back as Elsewhere (Id, Scope, Path) for the caller to print. $claude runs the CLI: a scriptblock
-# that gets the arguments, so a test can pass a fake. A failed uninstall, or a list that cannot be read, is added to $failed.
+# is not touched: it comes back as Elsewhere (Id, Scope, Path, Errors: the entry's errors, such as "enabled in project
+# settings but isn't installed") for the caller to print. $claude runs the CLI: a scriptblock that gets the arguments,
+# so a test can pass a fake. A failed uninstall, or a list that cannot be read, is added to $failed.
 function Remove-AllUserPlugins([scriptblock]$claude = { & claude @args }, $failed = $null) {
   $r = [pscustomobject]@{ Removed = @(); Elsewhere = @() }
   try {
@@ -1013,7 +1025,9 @@ function Remove-AllUserPlugins([scriptblock]$claude = { & claude @args }, $faile
       & $claude plugin uninstall $id --scope user 2>&1 | Out-Null
       if ($LASTEXITCODE -eq 0) { $r.Removed += $id } elseif ($null -ne $failed) { $failed.Add("uninstall $id") }
     } elseif ($p.scope -eq 'project' -or $p.scope -eq 'local') {
-      $r.Elsewhere += [pscustomobject]@{ Id = $id; Scope = [string]$p.scope; Path = [string]$p.projectPath }
+      $errors = @()
+      if ($p.PSObject.Properties['errors']) { $errors = @($p.errors | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
+      $r.Elsewhere += [pscustomobject]@{ Id = $id; Scope = [string]$p.scope; Path = [string]$p.projectPath; Errors = $errors }
     }
   }
   return $r
@@ -1190,7 +1204,9 @@ function Invoke-CleanSlate([string]$id, [string]$claudeDir, [string]$claudeJson,
     $root = Get-MainCheckout $repoDir $git
     foreach ($e in $pl.Elsewhere) {
       if ($setupPlugin -and $e.Id -eq $setupPlugin -and $e.Scope -eq 'project' -and (Test-UnderFolder $e.Path $root)) {
-        & $line "plugin $($e.Id) is the setup's own, installed at project scope for this clone; kept" 'none'
+        # An entry with an error is one Get-ProjectPluginState reads as missing: it is not an install to keep.
+        if (@($e.Errors).Count -eq 0) { & $line "plugin $($e.Id) is the setup's own, installed at project scope for this clone; kept" 'none' }
+        else { & $line "plugin $($e.Id) is the setup's own, enabled for this clone but not installed ($(@($e.Errors)[0])); the setup installs it" }
         continue
       }
       & $line "plugin $($e.Id) is installed at $($e.Scope) scope in $($e.Path); not touched, though step 2 removes its marketplace. To remove it: cd `"$($e.Path)`"; claude plugin uninstall $($e.Id) --scope $($e.Scope)" 'warn'
@@ -1507,15 +1523,17 @@ function Get-ProjectPluginState([string]$repoDir, [string]$id, [scriptblock]$cla
 # Installs plugin $id at project scope from $repoDir when Get-ProjectPluginState does not read 'installed', so a second
 # run installs nothing. A fresh config knows no marketplace and the install then fails ("not found in marketplace";
 # 2.1.332), so marketplace $marketplace is first added from $source when Get-MarketplaceNames (the CLI's list, else
-# $knownPath) lacks it. When neither names any, the install runs first, and the add (then the install once more) only
-# when it fails for that reason. Adding a marketplace the config has already exits 0 (2.1.332).
+# $knownPath) lacks it; a readable empty list, as on a fresh config, lacks it. When neither can be read, the install runs
+# first, and the add (then the install once more) only when it fails for that reason. Adding a marketplace the config
+# has already exits 0 (2.1.332).
 # The install rewrites the clone's tracked .claude/settings.json (key order and line endings) though that file already
 # enables $id, so its bytes are put back. Returns State (as found), Action ('none', 'installed' or 'failed'), Marketplace
-# ('none', 'added' or 'failed'), Error, and ByHand: after a failure, the commands that finish it by hand (the marketplace
-# add only when it failed here, and the restore of .claude/settings.json the by-hand install rewrites), else empty.
+# ('none', 'added' or 'failed'), Error, and after a failure ByHand and Note from Get-PluginByHand (the marketplace add
+# when it failed here, or, with Note's condition, when neither list could be read and it was not tried), else empty.
 function Install-ProjectPlugin([string]$repoDir, [string]$id, [string]$marketplace, [string]$source, [scriptblock]$claude = { & claude @args }, [string]$knownPath = '', [scriptblock]$git = { & git @args }) {
   $s = Get-ProjectPluginState $repoDir $id $claude $git
-  $r = [pscustomobject]@{ State = $s.State; Action = 'none'; Marketplace = 'none'; Error = ''; ByHand = @() }
+  $r = [pscustomobject]@{ State = $s.State; Action = 'none'; Marketplace = 'none'; Error = ''; ByHand = @(); Note = '' }
+  $names = $null
   if ($s.State -eq 'installed') { return $r }
   $ErrorActionPreference = 'Continue'
   $projectSettings = Join-Path $repoDir '.claude\settings.json'
@@ -1546,9 +1564,9 @@ function Install-ProjectPlugin([string]$repoDir, [string]$id, [string]$marketpla
     if ($null -ne $names -and @($names) -notcontains $marketplace) { $code = & $addMarket }
     if ($code -eq 0) {
       $code = & $install
-      # Names unknown: the install says whether the marketplace is there ("not found in marketplace"; 2.1.332), so it is
-      # added only then, and the install tried once more.
-      if ($code -ne 0 -and $null -eq $names -and (@($said.Out) -join ' ') -match 'not found in marketplace') {
+      # Names unknown: the install says whether the marketplace is there ("Plugin <id> not found in marketplace <name>"
+      # or "Marketplace '<name>' not found"; 2.1.332), so it is added only then, and the install tried once more.
+      if ($code -ne 0 -and $null -eq $names -and (@($said.Out) -join ' ') -match '(?i)not found in marketplace|marketplace \S+ not found') {
         $code = & $addMarket
         if ($code -eq 0) { $code = & $install }
       }
@@ -1568,10 +1586,54 @@ function Install-ProjectPlugin([string]$repoDir, [string]$id, [string]$marketpla
     $r.Error = "claude plugin install $id --scope project left it $($after.State): $($after.Detail)"
   }
   $r.Action = 'failed'
-  $hand = @("cd `"$repoDir`"")
-  if ($r.Marketplace -eq 'failed') { $hand += "claude plugin marketplace add $source --scope user" }
-  $r.ByHand = $hand + @("claude plugin install $id --scope project", 'git checkout -- .claude/settings.json')
+  # The add is needed when it failed here, and may be when nothing said whether the marketplace is there.
+  $add = 'no'
+  if ($r.Marketplace -eq 'failed') { $add = 'yes' } elseif ($null -eq $names -and $r.Marketplace -eq 'none') { $add = 'maybe' }
+  $hand = Get-PluginByHand $repoDir $id $marketplace $source $add
+  $r.ByHand = $hand.ByHand
+  $r.Note = $hand.Note
   return $r
+}
+
+# The commands that finish plugin $id's install by hand, in an order that works on a fresh config: into the clone
+# $repoDir, the add of marketplace $marketplace from $source when $add is 'yes' or 'maybe', the install, and the restore
+# of the tracked .claude/settings.json the install rewrites. Commands only, so they can be pasted. Note: for 'maybe', the
+# condition under which the add is needed, for a line of its own; adding a marketplace the config has already exits 0
+# (2.1.332), so the add stays in the commands either way.
+function Get-PluginByHand([string]$repoDir, [string]$id, [string]$marketplace, [string]$source, [string]$add) {
+  $cmds = @("cd `"$repoDir`"")
+  if ($add -eq 'yes' -or $add -eq 'maybe') { $cmds += "claude plugin marketplace add $source --scope user" }
+  $cmds += @("claude plugin install $id --scope project", 'git checkout -- .claude/settings.json')
+  $note = ''
+  if ($add -eq 'maybe') { $note = "the marketplace add is needed only when ``claude plugin marketplace list`` lacks $marketplace; when it is there, adding it again does no harm" }
+  return [pscustomobject]@{ ByHand = $cmds; Note = $note }
+}
+
+# Stands in for Install-ProjectPlugin's result when it threw ($message): nothing says whether the marketplace is there,
+# so the by-hand steps hold its add, with the condition, for a fresh PC.
+function New-ProjectPluginFailure([string]$repoDir, [string]$id, [string]$marketplace, [string]$source, [string]$message) {
+  $hand = Get-PluginByHand $repoDir $id $marketplace $source 'maybe'
+  return [pscustomobject]@{ State = 'unreadable'; Action = 'failed'; Marketplace = 'none'; Error = $message; ByHand = $hand.ByHand; Note = $hand.Note }
+}
+
+# What step 4i prints for Install-ProjectPlugin's result $r (or New-ProjectPluginFailure's): lines of Text and Color (0:
+# plain, else Write-Color's code). The by-hand commands share one line, joined with '; ' so it pastes as one command
+# line; Note's condition and the warning about .claude/settings.json are lines of their own.
+function Get-ProjectPluginReport($r, [string]$repoDir, [string]$id, [string]$marketplace, [string]$source) {
+  $out = @()
+  if ($r.Marketplace -eq 'added') { $out += [pscustomobject]@{ Text = "    added the $marketplace marketplace ($source)"; Color = 0 } }
+  if ($r.Action -eq 'installed') { $out += [pscustomobject]@{ Text = "    installed $id at project scope for $repoDir"; Color = 0 } }
+  elseif ($r.Action -eq 'failed') {
+    $out += [pscustomobject]@{ Text = "    $($r.Error)"; Color = 203 }
+    $cmds = @($r.ByHand | Where-Object { $_ })
+    if ($cmds.Count) {
+      $out += [pscustomobject]@{ Text = "    install it by hand: $($cmds -join '; ')"; Color = 203 }
+      if ($r.Note) { $out += [pscustomobject]@{ Text = "    ($($r.Note))"; Color = 203 } }
+      $out += [pscustomobject]@{ Text = '    (the install rewrites .claude/settings.json and the checkout puts it back, dropping any local edits to that file)'; Color = 203 }
+    }
+  }
+  else { $out += [pscustomobject]@{ Text = "    already installed for $repoDir"; Color = 244 } }
+  return $out
 }
 
 # ---- agent-wiki ----
@@ -1678,6 +1740,164 @@ function Get-WikiRow($wiki, [string[]]$localWork, [bool]$checkOnly) {
   $actual = "$($wiki.State): $($wiki.Detail)"
   if ($behindKept) { $actual += '; the next full run fast-forwards it' }
   [pscustomobject]@{ Actual = $actual; Ok = ($wiki.State -eq 'clean'); Kept = ($behindKept -or $localWork -contains $wiki.State) }
+}
+
+# The commit identity git uses in the clone at $dir: its effective user.name and user.email (local, global or system
+# config), '' for one that is unset. Reads only.
+function Get-GitIdentity([string]$dir, [scriptblock]$git = { & git @args }) {
+  $id = [ordered]@{}
+  foreach ($key in 'user.name', 'user.email') {
+    $c = Invoke-Git $git @('-C', $dir, 'config', '--get', $key)
+    $id[$key] = if ($c.Code -eq 0) { $c.Text } else { '' }
+  }
+  return [pscustomobject]$id
+}
+
+# The wiki's commit identity. Neither PC has a global user.name or user.email (claude-setup's own .git/config holds
+# them), so the lead's first wiki commit failed with "Author identity unknown". Each key the wiki clone at $dir has no
+# effective value for is copied from the claude-setup clone at $sourceDir into the wiki's local config; a key it already
+# has, from any config, is never overwritten. Returns Set (the keys written), Missing (the keys neither clone has) and
+# Error; a folder that is no clone is left alone with nothing in either list (the agent-wiki row reports it).
+function Set-WikiIdentity([string]$dir, [string]$sourceDir, [scriptblock]$git = { & git @args }) {
+  $r = [pscustomobject]@{ Set = @(); Missing = @(); Error = '' }
+  if (-not (Test-Path -LiteralPath (Join-Path $dir '.git'))) { return $r }
+  $have = Get-GitIdentity $dir $git
+  $from = Get-GitIdentity $sourceDir $git
+  foreach ($key in 'user.name', 'user.email') {
+    if ($have.$key) { continue }
+    if (-not $from.$key) { $r.Missing += $key; continue }
+    $c = Invoke-Git $git @('-C', $dir, 'config', '--local', $key, $from.$key)
+    if ($c.Code -eq 0) { $r.Set += $key } else { $r.Error = "git config $key in $dir failed: $($c.Message)"; return $r }
+  }
+  return $r
+}
+
+# The `Wiki commit identity` row: Actual ("name <email>", or each key that is unset) and Ok (both set). Reads only.
+function Get-WikiIdentityRow([string]$dir, [scriptblock]$git = { & git @args }) {
+  if (-not (Test-Path -LiteralPath (Join-Path $dir '.git'))) { return [pscustomobject]@{ Actual = "no clone at $dir"; Ok = $false } }
+  $id = Get-GitIdentity $dir $git
+  $unset = @('user.name', 'user.email' | Where-Object { -not $id.$_ } | ForEach-Object { "no $_" })
+  if ($unset.Count) { return [pscustomobject]@{ Actual = ($unset -join ', '); Ok = $false } }
+  [pscustomobject]@{ Actual = "$($id.'user.name') <$($id.'user.email')>"; Ok = $true }
+}
+
+# ---- The checks on a new PC ----
+# The installed ~/.claude/settings.json for the checks: Settings (an empty object unless State is ok) and State (ok,
+# missing, or unreadable: why). -Check runs before the first install too, when the file is not there yet.
+function Read-InstalledSettings([string]$path) {
+  $none = [pscustomobject]@{}
+  if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return [pscustomobject]@{ Settings = $none; State = 'missing' } }
+  try {
+    $text = Read-Utf8 $path
+    if (-not $text.Trim()) { return [pscustomobject]@{ Settings = $none; State = 'unreadable: the file is empty' } }
+    $s = $text | ConvertFrom-Json -ErrorAction Stop
+  } catch {
+    return [pscustomobject]@{ Settings = $none; State = "unreadable: $($_.Exception.Message)" }
+  }
+  if (-not (Test-IsObject $s)) { return [pscustomobject]@{ Settings = $none; State = 'unreadable: not a JSON object' } }
+  [pscustomobject]@{ Settings = $s; State = 'ok' }
+}
+
+# The status bar draws Nerd Font icons; on a PC without a Nerd Font its command ends in --labels (short words instead
+# of glyphs), so the bar reads in whatever font the terminal uses. Runs after the font step, so the run that installs
+# the font gives icons. Changes $settings in place; returns 'added', 'removed' or '' (nothing to change).
+function Set-StatusLineLabels($settings, [bool]$hasNerdFont) {
+  $sl = $settings.PSObject.Properties['statusLine']
+  if (-not $sl -or -not $sl.Value -or -not $sl.Value.PSObject.Properties['command']) { return '' }
+  $cmd = [string]$sl.Value.command
+  $has = $cmd -match ' --labels$'
+  if ($hasNerdFont -and $has) { $sl.Value.command = $cmd -replace ' --labels$', ''; return 'removed' }
+  if (-not $hasNerdFont -and -not $has) { $sl.Value.command = "$cmd --labels"; return 'added' }
+  return ''
+}
+
+# The `Claude Code version` row: new enough, and from the native installer, which updates itself (the template's
+# autoUpdatesChannel) and keeps each version's binary in ~/.local/share/claude/versions, where the engine notes search
+# it. A winget or npm install does neither. $claudePath is where `claude` resolves on PATH ('' when it does not).
+function Get-ClaudeVersionRow([string]$versionText, [string]$claudePath, [string]$homeDir, [version]$min) {
+  $have = [regex]::Match($versionText, '\d+\.\d+\.\d+').Value
+  $exe = Join-Path $homeDir '.local\bin\claude.exe'
+  $native = $have -and $claudePath -and (($claudePath -replace '/', '\') -ieq $exe) -and
+    (Test-Path -LiteralPath (Join-Path $homeDir ".local\share\claude\versions\$have"))
+  $how = if ($native) { 'native' }
+    elseif (-not $claudePath) { 'not the native installer: claude not found' }
+    elseif (($claudePath -replace '/', '\') -ieq $exe) { "not the native installer: no ~/.local/share/claude/versions/$have" }
+    else { "not the native installer: $claudePath" }
+  [pscustomobject]@{
+    Expected = ">= $min, native installer"
+    Actual = "$(if ($have) { $have } else { 'unknown' }), $how"
+    Ok = [bool]($native -and [version]$have -ge $min)
+  }
+}
+
+# An auto-compact window setting as tokens (a [long]), 'auto', or $null when it is unusable, as statusbar.py's
+# _parse_window reads it: a positive number, or a string such as 200k, 1M or 1000000.0, where a bare number under 1000
+# means thousands. So 1M, 1000k and 1000000 are the same window.
+function ConvertTo-WindowTokens($value) {
+  if ($null -eq $value -or $value -is [bool]) { return $null }
+  if ($value -is [string]) {
+    $text = $value.Trim().ToLowerInvariant()
+    if ($text -ceq 'auto') { return 'auto' }
+    if ($text -cnotmatch '^([0-9]+(?:\.[0-9]+)?)([km]?)$') { return $null }
+    $number = [double]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture)
+    $scale = if ($Matches[2] -ceq 'k') { 1000 } elseif ($Matches[2] -ceq 'm') { 1000000 } elseif ($number -lt 1000) { 1000 } else { 1 }
+    $value = $number * $scale
+  }
+  if (-not ($value -is [int] -or $value -is [long] -or $value -is [double] -or $value -is [decimal])) { return $null }
+  if ($value -le 0) { return $null }
+  [long][Math]::Truncate([double]$value)
+}
+
+# The `Auto-compact window` row: for each model the template's modelSettings gives a window (Opus 5.5's 1M), the
+# window the user settings give it, in Claude Code 2.1.332's order: CLAUDE_CODE_AUTO_COMPACT_WINDOW (settings.json's
+# env, which Claude Code puts over the shell's $shellEnv), then the model's modelSettings entry (its exact key, else a
+# [1m] or dated spelling), then the top-level autoCompactWindow, else auto. The two windows are compared as token counts
+# (ConvertTo-WindowTokens), so 1M passes for 1000000. A project's or local settings file outranks the user file in a
+# session there; those are not read.
+function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
+  $envName = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'
+  $tplModels = $template.PSObject.Properties['modelSettings']
+  $want = @(); $have = @(); $ok = $true
+  foreach ($m in @(if ($tplModels -and (Test-IsObject $tplModels.Value)) { $tplModels.Value.PSObject.Properties })) {
+    if (-not (Test-IsObject $m.Value) -or -not $m.Value.PSObject.Properties['autoCompactWindow']) { continue }
+    $wantWindow = [string]$m.Value.autoCompactWindow
+    $window = $null; $source = ''
+    $envObj = $settings.PSObject.Properties['env']
+    $envSet = if ($envObj -and (Test-IsObject $envObj.Value)) { $envObj.Value.PSObject.Properties[$envName] } else { $null }
+    if ($envSet -and [string]$envSet.Value) { $window = [string]$envSet.Value; $source = "env.$envName" }
+    elseif ($shellEnv) { $window = $shellEnv; $source = "$envName in the environment" }
+    else {
+      $per = $settings.PSObject.Properties['modelSettings']
+      if ($per -and (Test-IsObject $per.Value)) {
+        foreach ($e in $per.Value.PSObject.Properties) {
+          if (-not (Test-IsObject $e.Value) -or -not $e.Value.PSObject.Properties['autoCompactWindow']) { continue }
+          if ($e.Name -ceq $m.Name) { $window = $e.Value.autoCompactWindow; $source = 'modelSettings'; break }
+          $key = ($e.Name -replace '\[1m\]$', '') -replace '-\d{8}$', ''
+          if ($null -eq $window -and $key -ceq $m.Name) { $window = $e.Value.autoCompactWindow; $source = "modelSettings $($e.Name)" }
+        }
+      }
+      $top = $settings.PSObject.Properties['autoCompactWindow']
+      if ($null -eq $window -and $top) { $window = $top.Value; $source = 'top level' }
+      if ($null -eq $window) { $window = 'auto'; $source = 'unset' }
+    }
+    $want += "$($m.Name): $wantWindow"
+    $have += "$($m.Name): $window ($source)"
+    $haveTokens = ConvertTo-WindowTokens $window; $wantTokens = ConvertTo-WindowTokens $m.Value.autoCompactWindow
+    if ($null -eq $wantTokens -or "$haveTokens" -cne "$wantTokens") { $ok = $false }
+  }
+  [pscustomobject]@{ Expected = ($want -join '; '); Actual = ($have -join '; '); Ok = $ok }
+}
+
+# The `Status line command` row: --labels exactly when the PC has no Nerd Font, as Set-StatusLineLabels leaves it.
+function Get-StatusLineRow($settings, [bool]$hasNerdFont) {
+  $sl = $settings.PSObject.Properties['statusLine']
+  $cmd = if ($sl -and $sl.Value -and $sl.Value.PSObject.Properties['command']) { [string]$sl.Value.command } else { '' }
+  $want = if ($hasNerdFont) { 'statusbar\.py$' } else { 'statusbar\.py --labels$' }
+  [pscustomobject]@{
+    Expected = 'ends with statusbar.py' + $(if ($hasNerdFont) { '' } else { ' --labels' })
+    Actual = $(if ($cmd) { $cmd } else { 'unset' })
+    Ok = [bool]($cmd -match $want)
+  }
 }
 
 foreach ($tool in 'claude', 'git', 'python') {
@@ -1787,6 +2007,19 @@ if (-not $Check) {
     elseif ($wikiLocalWork -contains $wiki.State) { Write-Color "    $($wiki.State), left as it is: $($wiki.Detail) (git -C $wikiDir status)" 228 }
     else { Write-Color "    $($wiki.State): $($wiki.Detail)" 203 }   # the agent-wiki row below fails
   }
+  # 2d. The wiki's commit identity: each of user.name and user.email the wiki clone has no value for, from any config,
+  # is copied from this clone's effective config into the wiki's local config (see Set-WikiIdentity).
+  try {
+    $wikiId = Set-WikiIdentity $wikiDir $repo $wikiGit
+  } catch {
+    $wikiId = [pscustomobject]@{ Set = @(); Missing = @(); Error = $_.Exception.Message }
+  }
+  foreach ($k in @($wikiId.Set)) { Write-Host "    commit identity: copied $k from $repo" }
+  if ($wikiId.Error) { Write-Color "    $($wikiId.Error)" 203; $failures += "wiki commit identity: $($wikiId.Error)" }
+  elseif (@($wikiId.Missing).Count) {
+    # The `Wiki commit identity` row below fails.
+    Write-Color "    commit identity: neither the wiki nor $repo has $(@($wikiId.Missing) -join ' or '); set it with git -C $wikiDir config" 203
+  }
 
   # 3. Merge settings.json
   Write-Step 'Merging settings.json'
@@ -1798,13 +2031,7 @@ if (-not $Check) {
   $current = Merge-ClaudeSettings $current $template $repo
   foreach ($n in @(Remove-DroppedSkillOverrides $current $template $writtenOverrides)) { Write-Host "    removed from settings.json: skillOverrides.$n (the template no longer sets it)" }
   foreach ($d in @(Remove-UserAdvisor $current)) { Write-Host "    removed from settings.json: $d (the advisor is per project: advisor-switch skill)" }
-  # The status bar draws Nerd Font icons; on a machine without a Nerd Font the installed command gets --labels
-  # (short words instead of glyphs), so the bar reads in whatever font the terminal uses.
-  $slProp = $current.PSObject.Properties['statusLine']
-  if ($slProp -and $slProp.Value -and $slProp.Value.PSObject.Properties['command'] -and @(Get-NerdFontFiles).Count -eq 0) {
-    $cmd = [string]$slProp.Value.command
-    if ($cmd -notmatch '--labels') { $slProp.Value | Add-Member -NotePropertyName command -NotePropertyValue "$cmd --labels" -Force }
-  }
+  # The status line gets --labels or not after the font step (4d1), once this run has installed the font or not.
   Write-Utf8NoBom $settingsPath (($current | ConvertTo-Json -Depth 20) + "`n")
   Save-SkillOverrides $stateFile $template   # only once settings.json holds them
 
@@ -1882,6 +2109,16 @@ if (-not $Check) {
       }
       if (@($wtSettings).Count -eq 0) { Write-Color '    Windows Terminal not found; set the terminal font to a Nerd Font by hand' 228 }
     }
+  }
+
+  # 4d1. Status bar icons, after the font step (and under -SkipFont too), so the run that installs the font gives icons.
+  $hasNerdFont = @(Get-NerdFontFiles).Count -gt 0
+  $barSettings = Read-Utf8 $settingsPath | ConvertFrom-Json
+  $barChange = Set-StatusLineLabels $barSettings $hasNerdFont
+  if ($barChange) {
+    Write-Utf8NoBom $settingsPath (($barSettings | ConvertTo-Json -Depth 20) + "`n")
+    if ($barChange -eq 'added') { Write-Color '    no Nerd Font: the status bar shows words (--labels) instead of icons' 228 }
+    else { Write-Host '    a Nerd Font is installed: the status bar shows icons (--labels removed)' }
   }
 
   # 4d2. Colour scheme. The status bar's and the session-cards mod's colours are the terminal's own 16, so every machine
@@ -2031,20 +2268,11 @@ if (-not $Check) {
   try {
     $mattNow = Install-ProjectPlugin $repo $mattPlugin $mattMarketplace $mattMarketplaceSource -knownPath (Join-Path $claudeDir 'plugins\known_marketplaces.json')
   } catch {
-    # Nothing here says whether the marketplace is there, so the by-hand steps start with its add, for a fresh PC.
-    $mattNow = [pscustomobject]@{ State = 'unreadable'; Action = 'failed'; Marketplace = 'none'; Error = $_.Exception.Message
-      ByHand = @("when ``claude plugin marketplace list`` lacks ${mattMarketplace}: claude plugin marketplace add $mattMarketplaceSource --scope user", "cd `"$repo`"", "claude plugin install $mattPlugin --scope project", 'git checkout -- .claude/settings.json') }
+    $mattNow = New-ProjectPluginFailure $repo $mattPlugin $mattMarketplace $mattMarketplaceSource $_.Exception.Message
   }
-  if ($mattNow.Marketplace -eq 'added') { Write-Host "    added the $mattMarketplace marketplace ($mattMarketplaceSource)" }
-  if ($mattNow.Action -eq 'installed') { Write-Host "    installed $mattPlugin at project scope for $repo" }
-  elseif ($mattNow.Action -eq 'failed') {
-    Write-Color "    $($mattNow.Error)" 203
-    if (@($mattNow.ByHand | Where-Object { $_ }).Count) {
-      Write-Color "    install it by hand: $(@($mattNow.ByHand) -join '; ')" 203
-      Write-Color '    (the install rewrites .claude/settings.json and the checkout puts it back, dropping any local edits to that file)' 203
-    }
+  foreach ($l in @(Get-ProjectPluginReport $mattNow $repo $mattPlugin $mattMarketplace $mattMarketplaceSource)) {
+    if ($l.Color -eq 0) { Write-Host $l.Text } else { Write-Color $l.Text $l.Color }
   }
-  else { Write-Color "    already installed for $repo" 244 }
 }
 
 # 5. Verify
@@ -2054,12 +2282,14 @@ $ErrorActionPreference = 'Continue'
 # require one row with the sample's model, branch, context percentage and cost, plus the meter glyph (so the
 # UTF-8 round trip through Git Bash is proven, not assumed). The bar uses no icon font: its only non-ASCII
 # characters are ones every monospace font has.
+# Before the first install there is no settings.json: the checks then read an empty one, and its row below fails.
+$settingsRead = Read-InstalledSettings $settingsPath
+$installed = $settingsRead.Settings
 Write-Step 'Status bar check'
 $py = & python -c "import sys;print(sys.version_info[:2]>=(3,10))" 2>&1
 if (("$py").Trim() -ne 'True') {
   $failures += "status bar: python is not Python 3.10+ (the Windows Store alias?): $py"
 } else {
-  $installed = Read-Utf8 $settingsPath | ConvertFrom-Json
   $slProp = $installed.PSObject.Properties['statusLine']
   $barCommand = if ($slProp -and $slProp.Value) { [string]$slProp.Value.command } else { '' }
   if (-not $barCommand) {
@@ -2068,7 +2298,7 @@ if (("$py").Trim() -ne 'True') {
     $sample = (& python -I -S (Join-Path $repo 'statusbar.py') --demo-json) -join "`n"
     $bar = Test-StatusBar $barCommand $sample
     $rows = @($bar.Output -split "\r?\n" | Where-Object { $_ -ne '' })
-    $missing = @('Opus', 'main', '42%', '$ ', '1.23', [string][char]0x2588 | Where-Object { -not $bar.Output.Contains($_) })
+    $missing = @('Opus', 'main', '12%', '$ ', '1.23', [string][char]0x2588 | Where-Object { -not $bar.Output.Contains($_) })
     if ($bar.Ok -and $rows.Count -eq 1 -and $missing.Count -eq 0) {
       if (-not $quiet) { foreach ($row in $rows) { Write-Host "    $row" } }
     } else {
@@ -2080,7 +2310,6 @@ if (("$py").Trim() -ne 'True') {
 # <repo>/mods/session-cards there). Prove the variable names this clone's folder and that Claude Code accepts the folder.
 Write-Step 'Session cards mod'
 $modDir = ($repo -replace '\\', '/') + '/mods/session-cards'
-$installed = Read-Utf8 $settingsPath | ConvertFrom-Json
 $pdEnv = if ($installed.PSObject.Properties['env'] -and $installed.env) { $installed.env.PSObject.Properties['CLAUDE_CODE_PLUGIN_DIRS'] } else { $null }
 $modListed = $pdEnv -and (@(([string]$pdEnv.Value).Split(';') | ForEach-Object { Format-DirKey $_ }) -contains (Format-DirKey $modDir))
 $claudeVersionText = (& claude --version 2>&1 | Out-String).Trim()
@@ -2113,18 +2342,21 @@ Add-SameRow 'Terminal font face' "$nerdFontFace, none on the default profile" $f
 Add-SameRow 'Terminal cellHeight' "$wantHeight, none on the default profile" $heightActual ([bool]($wtLook -and $wtLook.CellHeight -eq $wantHeight -and -not $wtLook.ProfileCellHeight)) $fontKept
 $schemeActual = if (-not $wtLook) { 'no Windows Terminal settings' } elseif ($wtLook.ProfileScheme) { "$($wtLook.Scheme); default profile sets $($wtLook.ProfileScheme)" } else { "$($wtLook.Scheme)" }
 Add-SameRow 'Terminal colour scheme' "$wantScheme, none on the default profile" $schemeActual ([bool]($wtLook -and $wtLook.Scheme -eq $wantScheme -and -not $wtLook.ProfileScheme)) ([bool]$KeepScheme)
+Add-SameRow 'Claude Code settings' '~/.claude/settings.json, a JSON object' $settingsRead.State ($settingsRead.State -eq 'ok')
 $themeProp = $installed.PSObject.Properties['theme']
 $wantTheme = [string]$template.theme
 # A custom theme (custom:<slug>) also needs its file, or Claude Code falls back to its default theme.
 $themeFileOk = -not $wantTheme.StartsWith('custom:') -or (Test-Path (Join-Path $claudeDir "themes\$($wantTheme.Substring(7)).json"))
 Add-SameRow 'Claude Code theme' $wantTheme $(if ($themeProp) { [string]$themeProp.Value } else { 'unset' }) ([bool]($themeProp -and $themeProp.Value -eq $wantTheme -and $themeFileOk))
-$slInst = $installed.PSObject.Properties['statusLine']
-$slCmd = if ($slInst -and $slInst.Value) { [string]$slInst.Value.command } else { '' }
-Add-SameRow 'Status line command' 'ends with statusbar.py [--labels]' $(if ($slCmd) { $slCmd } else { 'unset' }) ($slCmd -match 'statusbar\.py( --labels)?$')
+$slRow = Get-StatusLineRow $installed (@(Get-NerdFontFiles).Count -gt 0)
+Add-SameRow 'Status line command' $slRow.Expected $slRow.Actual $slRow.Ok
+$windowRow = Get-AutoCompactRow $installed $template ([string]$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW)
+Add-SameRow 'Auto-compact window' $windowRow.Expected $windowRow.Actual $windowRow.Ok
 Add-SameRow 'Session cards mod' $modDir $(if ($modListed) { 'in CLAUDE_CODE_PLUGIN_DIRS' } else { 'not in CLAUDE_CODE_PLUGIN_DIRS' }) ([bool]$modListed)
-$minClaude = [version]'2.1.308'
-$haveClaude = [regex]::Match($claudeVersionText, '\d+\.\d+\.\d+').Value
-Add-SameRow 'Claude Code version' ">= $minClaude" $(if ($haveClaude) { $haveClaude } else { 'unknown' }) ([bool]($haveClaude -and [version]$haveClaude -ge $minClaude))
+$claudeCmd = Get-Command claude -ErrorAction SilentlyContinue | Select-Object -First 1
+$claudePath = if ($claudeCmd) { [string]$claudeCmd.Source } else { '' }
+$claudeVersionRow = Get-ClaudeVersionRow $claudeVersionText $claudePath $HOME '2.1.308'
+Add-SameRow 'Claude Code version' $claudeVersionRow.Expected $claudeVersionRow.Actual $claudeVersionRow.Ok
 $havePy = [regex]::Match((& python --version 2>&1 | Out-String), '\d+\.\d+(\.\d+)?').Value
 Add-SameRow 'Python version' '>= 3.10' $(if ($havePy) { $havePy } else { 'unknown' }) ([bool]($havePy -and [version]$havePy -ge [version]'3.10'))
 $gitBash = Get-GitBash
@@ -2172,6 +2404,9 @@ Add-SameRow 'Saved workflows' 'each workflows/*.js the same in ~/.claude/workflo
 try { $wiki = Get-WikiState $wikiDir $wikiGit } catch { $wiki = [pscustomobject]@{ State = 'error'; Detail = $_.Exception.Message } }
 $wikiRow = Get-WikiRow $wiki $wikiLocalWork ([bool]$Check)
 Add-SameRow 'agent-wiki' "clean clone in $wikiDir" $wikiRow.Actual $wikiRow.Ok $wikiRow.Kept
+# Without an identity the lead's wiki commits fail with "Author identity unknown" (#89); a full run copies this clone's.
+try { $wikiIdRow = Get-WikiIdentityRow $wikiDir $wikiGit } catch { $wikiIdRow = [pscustomobject]@{ Actual = "unreadable: $($_.Exception.Message)"; Ok = $false } }
+Add-SameRow 'Wiki commit identity' 'user.name and user.email set' $wikiIdRow.Actual $wikiIdRow.Ok
 # The pre-merge gate hook a project adds ends in `; exit 0`, so a missing gate.py lets every merge through unnoticed.
 $gate = Join-Path $claudeDir 'skills\pre-merge-review\gate.py'
 $gateOk = Test-Path -LiteralPath $gate -PathType Leaf

@@ -626,7 +626,6 @@ class GitGuardGhApiTest(GuardCase):
             self.API + "repos/o/r/pulls/80",
             self.API + "repos/o/r/pulls --jq '.[].number'",
             self.API + "-X GET repos/o/r/pulls -f state=open",
-            self.API + "graphql -f query='query{viewer{login}}'",
             PR + "view 80 --json files",
             PR + "list --state merged",
             "gh issue view 78",
@@ -973,11 +972,10 @@ class GitGuardGraphqlVariablesTest(GuardCase):
     script = GIT_GUARD
     QUERY = "gh api graphql -F o=x -f query='query($o: String!) { repository(owner: $o, name: \"r\") { id } }'"
 
-    def test_a_query_with_variables_passes(self):
-        for profile in ("scout", "builder", "merger"):
-            self.args = (profile,)
-            self.allowed(self.QUERY)
-            self.allowed(self.QUERY, tool="PowerShell")
+    def test_a_query_with_variables_passes_for_scouts(self):
+        self.args = ("scout",)  # builders and the merger are refused all GraphQL (#81 item 1)
+        self.allowed(self.QUERY)
+        self.allowed(self.QUERY, tool="PowerShell")
 
     def test_shell_substitution_in_a_query_is_refused(self):
         for command in ('gh api graphql -f query="$(cat q.graphql)"', 'gh api graphql -f query="${Q}"',
@@ -1086,7 +1084,7 @@ class VerifierGitGuardJobsTest(GuardCase):
              "PowerShell"),
             ("pwsh -NoProfile -File .claude/skills/live-check/stop-demo.ps1 -Token livecheck-0123456789abcdef0123456789abcdef",
              "PowerShell"),
-            ("timeout 120 python -m http.server 8123", "Bash"),
+            ("timeout 120 python -m http.server 8123 --bind 127.0.0.1", "Bash"),
             ("git status", "Bash"),
             ("git log --oneline -3", "Bash"),
         ):
@@ -1096,6 +1094,421 @@ class VerifierGitGuardJobsTest(GuardCase):
         for command in ("git push origin x", "git -C C:/dev/agent-wiki commit -am x",
                         "git -C C:/dev/claude-setup pull --ff-only", "git fetch origin main:main", PR + "create --fill"):
             self.refused(command)
+
+
+class GitGuardGraphqlTest(GuardCase):
+    """#81 item 1: a mutation in a shell variable read as a literal query merged a PR. Builders and the merger have no
+    use for GraphQL; scouts and verifiers keep queries written out in single quotes."""
+    script = GIT_GUARD
+    API = "gh api "  # joined below, as PR is
+    HIDDEN = (
+        ("$q = 'mutation { addComment(input: {}) { clientMutationId } }'; " + API + "graphql -f query=$q", "PowerShell"),
+        ("Q='mutation { addComment(input: {}) { clientMutationId } }'; " + API + 'graphql -f query="$Q"', "Bash"),
+        (API + 'graphql -f "query=$Q"', "Bash"),
+        (API + "graphql -fquery=$q", "PowerShell"),
+    )
+
+    def test_builders_and_the_merger_are_refused_every_graphql_call(self):
+        for command in (self.API + "graphql -f query='query{viewer{login}}'", self.API + "graphql",
+                        self.API + "/graphql -f query='{ viewer { login } }'"):
+            for profile in ("builder", "merger"):
+                self.args = (profile,)
+                self.refused(command)
+                self.refused(command, tool="PowerShell")
+
+    def test_a_query_in_a_shell_variable_is_refused_for_every_profile(self):
+        for command, tool in self.HIDDEN:
+            for profile in ("scout", "builder", "merger"):
+                self.args = (profile,)
+                self.refused(command, tool=tool)
+
+    def test_scouts_keep_a_literal_read_query(self):
+        self.args = ("scout",)
+        for command in (self.API + "graphql -f query='query{viewer{login}}'",
+                        self.API + "graphql -F o=x -f query='query($o: String!) { repository(owner: $o, name: \"r\") { id } }'"):
+            self.allowed(command)
+            self.allowed(command, tool="PowerShell")
+
+
+class ScoutGitGuardProgramTest(GuardCase):
+    """#81 item 2 made a scout's git word among a text reader's arguments text; PR #96 review round 4 turned that back
+    (sim 0007 attempt 5): for a scout too, every git word followed by a space is a call, a search's pattern included,
+    so a search spells it g[i]t."""
+    script, args = GIT_GUARD, ("scout",)
+
+    def test_a_search_for_a_git_word_counts_it_as_a_call(self):
+        for command in ("grep -c git README.md", "rg -n git docs/manual.md", "grep -c 'git' README.md",
+                        'rg -n "git" README.md', "Select-String -Pattern git README.md", 'rg -n "git push" docs/manual.md',
+                        "grep -rn git install.ps1 | head -5", "echo git commit is refused"):
+            self.refused(command)
+            self.refused(command, tool="PowerShell")
+
+    def test_a_search_spelled_g_i_t_passes(self):
+        for command in ("grep -c 'g[i]t' README.md", 'rg -n "g[i]t push" docs/manual.md', "grep -rn g[i]t install.ps1",
+                        "Select-String -Pattern 'g[h] pr' README.md", r"rg -a 'git\s+push' claude.exe",
+                        "find . -name '*.md' | xargs -r grep -l git"):
+            self.allowed(command)
+            self.allowed(command, tool="PowerShell")
+
+    def test_a_git_write_where_a_command_starts_is_still_refused(self):
+        for command in (
+            "git commit -m x",
+            "cd x && git commit -m x",
+            "git status; git commit -m x",
+            "git branch --merged | xargs git branch -D",
+            "xargs -n1 git branch -D < b.txt",
+            "command git commit -m x",
+            "timeout 60 git commit -m x",
+            "env GIT_PAGER=cat git commit -m x",
+            "GIT_PAGER=cat git commit -m x",
+            'bash -c "git commit -m x"',
+            "echo $(git commit -m x)",
+            "foreach ($b in $x) { git branch -D $b }",
+            "git.exe commit -m x",
+            '"C:\\Program Files\\Git\\cmd\\git.exe" commit -m x',
+            "C:/Program\\ Files/Git/cmd/git.exe commit -m x",
+            "/usr/bin/git commit -m x",
+        ):
+            self.refused(command)
+        for command in ("& git commit -m x", '& "C:\\Program Files\\Git\\cmd\\git.exe" commit -m x',
+                        "Start-Process git -ArgumentList commit", "pwsh -NoProfile -Command git commit -m x",
+                        "cmd /c git commit -m x"):
+            self.refused(command, tool="PowerShell")
+
+    def test_git_after_a_shell_keyword_or_a_wrapper_option_value_is_a_call(self):
+        # PR #96 review round 1, finding 1: a keyword starts a command as a separator does, and a wrapper's option
+        # takes its value (`sudo -u x`, `env -C dir`) before the command it runs.
+        for command in (
+            "for d in a b; do git -C C:/dev/claude-setup commit -m x; done",
+            "if true; then git commit -m x; fi",
+            "if false; then :; else git commit -m x; fi",
+            "if false; then :; elif git commit -m x; then :; fi",
+            "while git commit -m x; do :; done",
+            "until git commit -m x; do :; done",
+            "! git push origin main",
+            "eval git reset --hard",
+            "time git commit -m x",
+            "exec git commit -m x",
+            "{ git commit -m x; }",
+            "( git commit -m x )",
+            "sudo -u someone git commit -m x",
+            "env -C /tmp/x git commit -m x",
+            "env -u GIT_DIR -C C:/dev/claude-setup git commit -m x",
+            "timeout -s KILL 60 git commit -m x",
+            "xargs -I {} git branch -D {} < b.txt",
+            "pwsh -NoProfile -ExecutionPolicy Bypass -Command git commit -m x",
+        ):
+            self.refused(command)
+        for command in (
+            "for d in a b; do grep -c g[i]t $d; done",
+            "if grep -q g[i]t README.md; then echo yes; fi",
+            "for d in a b; do git -C C:/dev/claude-setup status; done",
+            "if true; then git log -1; fi",
+            "! git diff --quiet",
+            "sudo -u someone git status",
+            "env -C /tmp/x git log -1",
+        ):
+            self.allowed(command)
+
+    def test_git_after_a_head_the_guard_does_not_know_is_a_call(self):
+        # PR #96 review round 2, finding 1: every git word is a call but an argument of a known text reader, so a head
+        # the guard does not know (an assignment, find -exec, nohup after an assignment, parallel) fails closed.
+        for command, tool in (
+            ("$out = git stash", "PowerShell"),
+            ("$null = git commit -m x", "PowerShell"),
+            ("find . -name x -exec git commit -m y \\;", "Bash"),
+            ("LANG=C nohup git commit -m y", "Bash"),
+            ("ls | parallel git -C {} commit -m y", "Bash"),
+            ("echo git commit -m x | bash", "Bash"),
+            ("echo 'git commit -m x' | iex", "PowerShell"),
+            ('echo "$(git commit -m x)"', "Bash"),
+            ('echo "`git commit -m x`"', "Bash"),
+            ('Write-Output "$(git commit -m x)"', "PowerShell"),
+            ("grep -c x $(git commit -m x)", "Bash"),
+            ("cat x | git commit -F -", "Bash"),
+            ("Get-Content x | ForEach-Object { git branch -D $_ }", "PowerShell"),
+            ("watch git commit -m x", "Bash"),
+            ("$(git commit -m x)", "PowerShell"),
+            ("x=1 git commit -m x", "Bash"),
+            ("time -p git commit -m x", "Bash"),
+            ("sudo -u grep git commit -m x", "Bash"),
+        ):
+            self.refused(command, tool=tool)
+
+
+class ScoutScratchRepoTest(GuardCase):
+    """#95 item 5: a scout builds a probe's fixture in a scratch repo of its own: `git init` and git writes in a repo
+    under the temp folder (the session's scratchpad is in it). Never in this repo, a worktree or the wiki clone, and
+    never a push or a write to the user's git config."""
+    script, args = GIT_GUARD, ("scout",)
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="scout scratch ")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.repo = os.path.join(self.tmp, "repo")
+        os.makedirs(self.repo)
+        git(self.repo, "init", "-q")
+
+    def test_git_init_and_writes_in_a_scratch_repo_pass(self):
+        new, repo = os.path.join(self.tmp, "probe"), self.repo
+        for command, tool, cwd in (
+            ('git init "%s"' % new, "Bash", ROOT),
+            ('git init -q -b main "%s"' % new, "PowerShell", ROOT),
+            ('mkdir -p "%s" && cd "%s" && git init -q && git commit --allow-empty -m probe' % (new, new), "Bash", ROOT),
+            ("git init", "Bash", self.tmp),
+            ('git -C "%s" commit --allow-empty -m probe' % repo, "Bash", ROOT),
+            ('Set-Location "%s"; git add -A; git commit -m probe' % repo, "PowerShell", ROOT),
+            ("git checkout -b feature", "Bash", repo),
+            ("git config user.name probe && git config user.email p@example.invalid", "Bash", repo),
+            ("git config core.autocrlf false", "PowerShell", repo),
+            ('git config core.excludesFile "%s"' % os.path.join(self.tmp, "ignore"), "Bash", repo),
+            ('git worktree add "%s"' % os.path.join(self.tmp, "wt"), "Bash", repo),
+            ("git worktree add ../wt2", "Bash", repo),
+            ("git fetch C:/dev/claude-setup main:main", "Bash", repo),
+            ("git merge main && git reset --hard HEAD~1 && git tag v1", "Bash", repo),
+        ):
+            self.allowed(command, tool=tool, cwd=cwd)
+
+    def test_the_same_writes_outside_the_temp_folder_are_refused(self):
+        for command, cwd in (
+            ("git init", ROOT),
+            ("git init probe", ROOT),
+            ("git init C:/dev/probe", self.tmp),
+            ('git init "%s" --separate-git-dir C:/dev/probe.git' % os.path.join(self.tmp, "p"), ROOT),
+            ("git commit --allow-empty -m x", ROOT),
+            ('git -C "%s" commit -m x' % ROOT, self.repo),
+            ("cd C:/dev/agent-wiki && git commit -m x", self.repo),
+            ("git worktree add C:/dev/wt", self.repo),
+            ("cd $d && git init", ROOT),
+            ("GIT_DIR=C:/dev/claude-setup/.git git commit -m x", self.repo),
+        ):
+            self.refused(command, cwd=cwd)
+
+    def test_a_scratch_folder_whose_repo_is_elsewhere_is_refused(self):
+        # A folder under temp can still be a worktree of a repo outside it: git acts on that repo.
+        outside = tempfile.mkdtemp(prefix="_scout_test_", dir=ROOT)
+        self.addCleanup(shutil.rmtree, outside, True)
+        git(outside, "init", "-q")
+        linked = os.path.join(self.tmp, "linked")
+        write(linked, ".git", "gitdir: %s\n" % os.path.join(outside, ".git").replace("\\", "/"))
+        self.refused("git commit --allow-empty -m x", cwd=linked)
+        self.allowed("git status", cwd=linked)
+
+    def test_a_scratch_write_cannot_point_git_outside_the_scratch_folder(self):
+        # PR #96 review round 4: `-c core.worktree=<checkout>` made a scratch repo's checkout write the real checkout.
+        # A scratch write takes no -c option and writes no config that points git elsewhere (the user, 2026-11-30).
+        repo, checkout = self.repo, "C:/dev/claude-setup"
+        for command, cwd in (
+            ('git -C "%s" -c core.worktree=%s checkout .' % (repo, checkout), ROOT),
+            ('git -C "%s" config core.worktree %s' % (repo, checkout), ROOT),
+            ("git -c user.name=probe -c user.email=p@example.invalid commit --allow-empty -m probe", repo),
+            ("git --config-env=core.hooksPath=HOOKS commit --allow-empty -m x", repo),
+            ("git config core.hooksPath hooks", repo),
+            ("git config set core.worktree %s" % checkout, repo),
+            ("git config --add core.worktree %s" % checkout, repo),
+            ("git config --replace-all core.hooksPath C:/dev/hooks", repo),
+            ("git config core.fsmonitor C:/dev/x.exe", repo),
+            ("git config core.excludesFile ../../../x", repo),
+            ("git config include.path C:/Users/x/.gitconfig", repo),
+            ("git config includeIf.gitdir:C:/dev/.path x.cfg", repo),
+            ("git config --rename-section probe core", repo),
+            ("git config --edit", repo),
+            ("git config edit", repo),
+            ("GIT_CONFIG_PARAMETERS=\"'core.worktree'='%s'\" git checkout ." % checkout, repo),
+            ("GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=x git commit -m x", repo),
+        ):
+            self.refused(command, cwd=cwd)
+            self.refused(command, tool="PowerShell", cwd=cwd)
+        self.refused("$env:GIT_CONFIG_PARAMETERS = 'x'; git commit -m x", tool="PowerShell", cwd=repo)
+        for command in ("git config core.worktree", "git config --get core.hooksPath", "git -c core.pager=cat log -1"):
+            self.allowed(command, cwd=repo)  # reads
+
+    def test_a_scratch_repo_whose_work_tree_is_elsewhere_is_refused(self):
+        # However its config came to point outside (a hand-edited file), git's own answer for the work tree is checked.
+        outside = tempfile.mkdtemp(prefix="_scout_test_", dir=ROOT)
+        self.addCleanup(shutil.rmtree, outside, True)
+        git(self.repo, "config", "core.worktree", outside.replace("\\", "/"))
+        for command in ("git checkout .", "git add -A", "git commit --allow-empty -m x"):
+            self.refused(command, cwd=self.repo)
+        self.allowed("git status", cwd=self.repo)
+
+    def test_a_bare_scratch_repo_takes_writes(self):
+        bare = os.path.join(self.tmp, "b.git")
+        git(self.tmp, "init", "-q", "--bare", bare)
+        for command in ("git symbolic-ref HEAD refs/heads/trunk", "git config probe.x y"):
+            self.allowed(command, cwd=bare)
+        self.allowed('git -C "%s" symbolic-ref HEAD refs/heads/trunk' % bare, cwd=ROOT)
+
+    def test_in_a_scratch_repo_a_push_and_a_global_write_are_still_refused(self):
+        for command in ("git push origin main", "git push", "git send-pack C:/dev/x main", "git subtree push -P x o b",
+                        "git config --global user.name x", "git config --system core.x y",
+                        "git config --file C:/Users/x/.gitconfig user.name x",
+                        "git clone C:/dev/claude-setup copy", PR + "create --fill"):
+            self.refused(command, cwd=self.repo)
+            self.refused(command, tool="PowerShell", cwd=self.repo)
+
+
+class BuilderGitGuardCompoundTest(GuardCase):
+    """#81 item 9: ordinary compound commands from the #87 builders pass the builder profile; pushes beside them do not.
+    (The refusals the builders saw read 'too complex to verify that it stays inside the worktree': Claude Code's own
+    check on a worktree-isolated agent, not this guard.)"""
+    script, args = GIT_GUARD, ("builder",)
+    HEREDOC = "cat > notes.md <<'EOF'\nRun git checkout main, then git status.\nEOF"
+    SHORT = "C:\\Users\\HOMEOF~1\\AppData\\Local\\Temp\\x"
+
+    def test_compound_commands_pass(self):
+        for command, tool in (
+            ("cd skills && git status", "Bash"),
+            ("cd skills/pre-merge-review && git log --oneline -3", "Bash"),
+            ("cd skills; git diff --stat", "PowerShell"),
+            (self.HEREDOC, "Bash"),
+            ("git clone C:/dev/claude-setup " + self.SHORT, "Bash"),
+            ("git clone C:\\dev\\claude-setup " + self.SHORT, "PowerShell"),
+            ("git clone -q C:/dev/claude-setup C:/Users/HOMEOF~1/x && cd C:/Users/HOMEOF~1/x && git log -1", "Bash"),
+        ):
+            self.allowed(command, tool=tool)
+
+    def test_a_push_beside_them_is_refused(self):
+        for command in ("cd skills && git push origin b", "git clone C:/dev/x " + self.SHORT + " && git push",
+                        "cd " + self.SHORT + " && git push -u origin b", "cd skills && " + PR + "create --fill"):
+            self.refused(command)
+            self.refused(command, tool="PowerShell")
+
+
+class MergerGitGuardAllStreamsTest(GuardCase):
+    """#81 item 3: PowerShell's all-streams redirect after the merger's push is a redirect, not a glob refspec."""
+    script, args = GIT_GUARD, ("merger",)
+
+    def test_the_plain_push_with_an_all_streams_redirect_passes(self):
+        for command in ("git push origin worktree-matt-bootstrap *>&1", "git push -u origin worktree-matt-bootstrap *> $null",
+                        "git push origin worktree-matt-bootstrap *>> push.log"):
+            self.allowed(command, tool="PowerShell")
+
+    def test_the_refusals_beside_it_hold(self):
+        for command in ("git push origin main *>&1", "git push --force origin worktree-matt-bootstrap *>&1",
+                        "git push origin 'refs/heads/*' *> $null", "git push origin a:main *>&1"):
+            self.refused(command, tool="PowerShell")
+
+
+class DemoGuardParenthesesTest(GuardCase):
+    """#81 item 4: the stop command capture.ps1 -Keep prints passes from a folder whose path has parentheses."""
+    script = DEMO_GUARD
+    TAIL = "\\.claude\\skills\\live-check\\stop-demo.ps1"
+
+    def test_a_quoted_path_with_parentheses_passes(self):
+        for folder in ("C:\\Program Files (x86)\\claude-setup", "C:\\Users\\Home Office\\x (1)", "D:\\a;b&c|d{e}<f>"):
+            for quote in ("'", '"'):
+                command = "pwsh -NoProfile -File %s%s%s%s -Token livecheck-%s" % (quote, folder, self.TAIL, quote, HEX)
+                self.allowed(command, tool="PowerShell")
+                self.allowed(command)
+
+    def test_the_refusals_beside_it_hold(self):
+        for command in (
+            "pwsh -NoProfile -File 'C:\\x (1)%s' -Token livecheck-%s; Stop-Process -Name claude" % (self.TAIL, HEX),
+            'pwsh -NoProfile -File "C:\\x (1)\\$(Stop-Process -Name claude)%s" -Token livecheck-%s' % (self.TAIL, HEX),
+            'pwsh -NoProfile -File "C:\\x (1)\\`$y%s" -Token livecheck-%s' % (self.TAIL, HEX),
+            "pwsh -NoProfile -File C:\\x(1)%s -Token livecheck-%s" % (self.TAIL, HEX),
+            "pwsh -NoProfile -File 'C:\\x (1)%s' -Token $token" % self.TAIL,
+        ):
+            self.refused(command, tool="PowerShell")
+            self.refused(command)
+
+    def test_a_curly_quote_ends_the_quoted_path(self):
+        # PR #96 review round 1, finding 2: PowerShell ends a string at a curly quote (U+2018 to U+201E) as at a
+        # straight one, so a curly quote inside the path would let a command run beside the stop.
+        for close, reopen in (("\u201d", "\u201c"), ("\u201e", "\u201c"), ("\u2019", "\u2018"), ("\u201a", "\u201b")):
+            for quote in ('"', "'"):
+                command = "& %sC:\\a%s;Stop-Process -Name claude;%s%s%s -Token livecheck-%s" % (
+                    quote, close, reopen, self.TAIL, quote, HEX)
+                self.refused(command, tool="PowerShell")
+        self.refused("& C:\\a\u201c\u201d%s -Token livecheck-%s" % (self.TAIL, HEX), tool="PowerShell")  # bare, too
+
+
+class DemoGuardEncodedTest(GuardCase):
+    """#81 item 5 and setup-review round 1: only pwsh's own options before -Command or -File can be an encoded command;
+    a `-e...` parameter inside the command (`-Encoding`, `rg -e`) is the command's text."""
+    script = DEMO_GUARD
+
+    def test_an_e_parameter_inside_the_command_passes(self):
+        for command in (
+            'pwsh -NoProfile -Command "Get-Content x -Encoding utf8"',
+            'pwsh -NoProfile -Command "Get-Content C:/t/x.json -Encoding utf8 | ConvertFrom-Json"',
+            'powershell -NoProfile -Command "Set-Content -Path C:/t/x.txt -Value hi -Encoding ascii"',
+            'pwsh -NoProfile -Command "rg -e foo x"',
+            'pwsh -c "Get-Content x -Encoding utf8"',
+            "pwsh -NoProfile -ExecutionPolicy Bypass -File .claude/skills/live-check/engine.ps1 -e x",
+            "pwsh script.ps1 -Encoding utf8",
+        ):
+            self.allowed(command)
+            self.allowed(command, tool="PowerShell")
+
+    def test_an_encoded_command_among_pwshs_options_is_refused(self):
+        for command in (
+            "pwsh -NoProfile -ExecutionPolicy Bypass -e UwB0AG8AcAA=",
+            "pwsh -NoLogo -NonInteractive -EncodedCommand UwB0AG8AcAA=",
+            "powershell.exe -WindowStyle Hidden -enc UwB0AG8AcAA=",
+            "cmd /c powershell -ec UwB0AG8AcAA=",
+            "pwsh -NoProfile -ec UwB0AG8AcAA= -Command x",
+        ):
+            self.refused(command)
+            self.refused(command, tool="PowerShell")
+
+    def test_a_switch_takes_no_value_and_a_script_ends_pwshs_options(self):
+        # PR #96 review round 1, finding 3: `-NoProfile` read as taking `script.ps1` as its value left the script's own
+        # `-Encoding` among pwsh's options. Only the options that take a value take the next word.
+        for command in (
+            "pwsh -NoProfile script.ps1 -Encoding utf8",
+            "pwsh -NoLogo -NoProfile .\\x.ps1 -e x",
+            "powershell -NoProfile -WindowStyle Hidden script.ps1 -Encoding utf8",
+            "pwsh -NoProfile -ExecutionPolicy Bypass C:/t/x.ps1 -Encoding utf8",
+        ):
+            self.allowed(command)
+            self.allowed(command, tool="PowerShell")
+        for command in (
+            "pwsh -NoProfile -ConfigurationName x -e UwB0AG8AcAA=",
+            "pwsh -wd C:/x -NoLogo -ec UwB0AG8AcAA=",
+            'pwsh -WorkingDirectory "C:/a b" -enc UwB0AG8AcAA=',
+            "pwsh -ExecutionPolicy:Bypass -NoProfile -e UwB0AG8AcAA=",
+        ):
+            self.refused(command)
+            self.refused(command, tool="PowerShell")
+
+    def test_pwsh_by_a_quoted_path_is_still_pwsh(self):
+        # PR #96 review round 3, finding 1: the closing quote of a quoted program path ended the match.
+        for command in (
+            '"C:/Program Files/PowerShell/7/pwsh.exe" -EncodedCommand SQBFAFgA',
+            "& 'pwsh.exe' -enc SQBFAFgA",
+            "& 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe' -NoProfile -ec SQBFAFgA",
+            'bash -c "\\"C:/Program Files/PowerShell/7/pwsh.exe\\" -e SQBFAFgA"',
+            'pwsh -c "& `"C:/Program Files/PowerShell/7/pwsh.exe`" -enc SQBFAFgA"',
+            "& \u2018pwsh.exe\u2019 -enc SQBFAFgA",
+        ):
+            self.refused(command)
+            self.refused(command, tool="PowerShell")
+        for command in (
+            '"C:/Program Files/PowerShell/7/pwsh.exe" -NoProfile script.ps1 -Encoding utf8',
+            "& 'powershell.exe' -NoProfile -Command \"Get-Content x -Encoding utf8\"",
+        ):
+            self.allowed(command)
+            self.allowed(command, tool="PowerShell")
+
+
+class MergerGitGuardMoreHistoryTest(MergerGitGuardFolderTest):
+    """#81 item 6: subtree pull, merge and add (each a commit), a notes write and a stash pop count as history changes
+    for the merger's main check. The folder tests above run here too."""
+    COMMANDS = ("subtree pull --prefix x origin main", "subtree merge -P x abc", "subtree add --prefix x ../lib main",
+                "notes add -m x HEAD", "notes --ref review append -m x", "notes remove HEAD", "stash pop")
+
+    def test_they_are_refused_in_the_main_checkout(self):
+        for sub in self.COMMANDS:
+            self.refused('git -C "%s" %s' % (self.main, sub), tool="PowerShell")
+            self.refused('cd "%s" && git %s' % (self.main.replace("\\", "/"), sub))
+
+    def test_they_pass_in_the_integration_checkout_and_reads_pass_anywhere(self):
+        for sub in self.COMMANDS:
+            self.allowed('git -C "%s" %s' % (self.lead, sub), tool="PowerShell")
+        for sub in ("notes", "notes list", "notes show HEAD", "stash list", "subtree split --prefix x"):
+            self.allowed('git -C "%s" %s' % (self.main, sub), tool="PowerShell")
 
 
 class DemoGuardTest(GuardCase):
@@ -1123,7 +1536,7 @@ class DemoGuardTest(GuardCase):
     def test_the_stop_script_by_an_absolute_path_passes(self):
         # Review r4 finding 6: an agent whose shell is not at the repo root runs it by its absolute path.
         for path in (
-            STOP_DEMO,
+            '"%s"' % STOP_DEMO,  # quoted: this checkout's path may hold a space (#91)
             "C:\\dev\\claude-setup\\.claude\\skills\\live-check\\stop-demo.ps1",
             "'C:\\Users\\Home Office\\src\\claude-setup\\.claude\\worktrees\\b\\.claude\\skills\\live-check\\stop-demo.ps1'",
             '"d:/Repos/x/.CLAUDE/Skills/Live-Check/Stop-Demo.ps1"',
@@ -1248,7 +1661,7 @@ class DemoGuardTest(GuardCase):
              "-Worktree C:/dev/claude-setup/.claude/worktrees/kill-switch"),
             "pwsh -NoProfile -File .claude/skills/live-check/engine.ps1 -Pattern skillOverrides",
             "pwsh -NoProfile -ExecutionPolicy Bypass -File .claude/skills/live-check/engine.ps1 -Types",
-            "timeout 120 python -m http.server 8123",
+            "timeout 120 python -m http.server 8123 --bind 127.0.0.1",
             "Get-Process claude | Select-Object Id, StartTime",
             "Get-CimInstance Win32_Process -Filter \"Name='WindowsTerminal.exe'\" | Select-Object ProcessId",
             "rg -n t[e]rminate statusbar.py",  # a stop word anywhere is refused, so a search breaks it up (#85)
@@ -1578,6 +1991,22 @@ class NotesGuardTest(unittest.TestCase):
         code, err = run_hook(NOTES_GUARD, {"tool_name": "Write", "tool_input": {"file_path": os.path.join(self.root, "a.md")}})
         self.assertEqual(code, 2)  # no notes folder given
         self.assertIn("guard", err)
+
+
+class GitGuardStrictReadingTest(GuardCase):
+    """PR #96 review round 4 (sim 0007 attempt 5): every profile reads git and gh words as main does, a git or gh word
+    followed by a space anywhere is a call, so a word at the end of a command is no call and a scout searches as g[i]t."""
+    script = GIT_GUARD
+
+    def test_a_git_or_gh_word_at_the_end_of_a_command_is_no_call(self):
+        for profile in ("builder", "merger", "scout"):
+            self.args = (profile,)
+            for command in ("python -m unittest tests.test_agent_hooks -k git", "git log --grep git",
+                            'git log -1 --format=%s | grep -c "drop gh"'):
+                self.allowed(command)
+        self.args = ("builder",)
+        self.allowed('git commit -m "Refs #9: drop gh"')
+        self.allowed('git commit -m "Refs #9: drop gh"', tool="PowerShell")
 
 
 if __name__ == "__main__":

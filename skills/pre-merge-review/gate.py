@@ -1,7 +1,10 @@
 """Gate for the pre-merge-review skill. Stdlib only: the hook runs it as `python -I -S gate.py check`.
 
-check   PreToolUse hook (Bash and PowerShell). Refuses `gh pr merge` unless the PR's current head has a review record,
-        and refuses `git push` while the branch's open PR has auto-merge on. Refusal = a deny JSON on stdout, exit 0.
+check   PreToolUse hook (Bash and PowerShell). Refuses a merge unless the PR's current head has a review record and the
+        merge pins that head, and refuses `git push` while the branch's open PR has auto-merge on. A merge is `gh pr
+        merge`, the REST endpoint `repos/<owner>/<repo>/pulls/<n>/merge` (pinned by `-f sha=<head>`), or a GraphQL
+        `mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest` (the merge queue) with its `pullRequestId` written out (pinned by
+        `expectedHeadOid`). Refusal = a deny JSON on stdout, exit 0.
 record  `gate.py record <pr> --head <sha> --summary <file> [-R repo]`: posts the review summary as a PR comment and
         writes the record for the PR's head, provided that head is still the commit the review saw (--head).
 
@@ -48,6 +51,16 @@ PUSH_RE = re.compile(
     r"""\s+push(?![\w-])""" % (ARG, ARG, ARG),
     re.IGNORECASE,
 )
+# A merge through `gh api`, found anywhere in the text as `gh pr merge` is: the REST endpoint (any method: a GET of it
+# is refused too, unless reviewed) and the GraphQL mutations that merge or turn auto-merge on.
+REST_MERGE_RE = re.compile(r"""(?<![\w-])pulls/(?P<number>[^/\s"'`]+)/merge(?![\w-])""", re.IGNORECASE)
+REST_REPO_RE = re.compile(r"""(?<![\w-])repos/(?P<owner>[^/\s"'`]+)/(?P<repo>[^/\s"'`]+)/$""", re.IGNORECASE)
+REST_PIN_RE = re.compile(r"""(?:(?<![\w-])|(?<=-f)|(?<=-F))sha=(?P<sha>[0-9a-fA-F]{7,64})(?![0-9a-fA-F])""")
+GRAPHQL_MERGE_RE = re.compile(r"(?<!\w)(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)(?!\w)", re.IGNORECASE)
+# The pull request's node id and the pinned head, written out in the mutation (a `\"` inside a double-quoted command)
+GRAPHQL_PR_RE = re.compile(r"""(?<!\w)pullRequestId\s*:\s*\\?"(?P<id>[\w-]+)\\?\"""")
+GRAPHQL_PIN_RE = re.compile(r"""(?<!\w)expectedHeadOid\s*:\s*\\?"(?P<sha>[0-9a-fA-F]{7,64})\\?\"""")
+NODE_QUERY = "query($id: ID!) { node(id: $id) { ... on PullRequest { url number headRefOid state } } }"
 CD_ARG = r"""(?:"[^"]*"|'[^']*'|[^\s;&|)]+)"""  # stops at a separator: `cd sub; x`
 CD_WORDS = r"""cd|chdir|pushd|popd|sl|set-location|push-location|pop-location"""
 CD_RE = re.compile(  # a folder change the gate can follow: a plain statement of its own
@@ -183,9 +196,7 @@ def region_end(text, start, limit, esc, outer=None):
             quote = c
         elif c == "&" and (text[i - 1] == ">" or text[i + 1:i + 2] == ">"):
             continue
-        elif c in ";|&\n\r)":
-            return i
-        elif c == "#" and text[i - 1].isspace():
+        elif c in ";|&\n\r)" or (c == "#" and text[i - 1].isspace()):
             return i
     return n
 
@@ -252,7 +263,8 @@ def parse_merge(region):
                     break
         elif selector is None:
             selector = t
-    return {"selector": selector, "repo": repo, "disable_only": disable_auto and not merges, "match_head": match_head}
+    return {"selector": selector, "repo": repo, "disable_only": disable_auto and not merges,
+            "pins": [match_head] if match_head else [], "pin": "gh"}
 
 
 def find_merges(command, states, esc):
@@ -272,6 +284,41 @@ def find_merges(command, states, esc):
         merge["pos"] = m.start()
         out.append(merge)
     return out
+
+
+def find_rest_merges(command):
+    """One dict per REST merge endpoint (`repos/<owner>/<repo>/pulls/<n>/merge`), as find_merges gives, pinned by any
+    `sha=<head>` field in the command. `{owner}/{repo}` is gh's current repository, found where gh runs. `unreadable`
+    is set when the gate cannot read the endpoint (a variable in it, no `repos/<owner>/<repo>/` before it)."""
+    pins = [m.group("sha") for m in REST_PIN_RE.finditer(command)]
+    out = []
+    for m in REST_MERGE_RE.finditer(command):
+        owner_repo = REST_REPO_RE.search(command, 0, m.start())
+        owner, repo = owner_repo.group("owner", "repo") if owner_repo else (None, None)
+        placeholders = (owner, repo) in (("{owner}", "{repo}"), (":owner", ":repo"))
+        plain = all(re.fullmatch(r"[\w.-]+", part or "") for part in (owner, repo))
+        out.append({"selector": m.group("number"), "repo": None if placeholders else "%s/%s" % (owner, repo),
+                    "pins": pins, "pin": "rest", "pos": m.start(),
+                    "unreadable": not m.group("number").isdigit() or not (placeholders or plain)})
+    return out
+
+
+def find_graphql_merges(command):
+    """One dict per GraphQL merge or auto-merge mutation: the `pullRequestId` written out after it (None when there is
+    none to read, as with a `$variable`) and its `expectedHeadOid` pins, up to the next such mutation."""
+    matches = list(GRAPHQL_MERGE_RE.finditer(command))
+    out = []
+    for k, m in enumerate(matches):
+        end = matches[k + 1].start() if k + 1 < len(matches) else len(command)
+        node = GRAPHQL_PR_RE.search(command, m.end(), end)
+        out.append({"node": node.group("id") if node else None, "pin": "graphql", "pos": m.start(),
+                    "pins": [p.group("sha") for p in GRAPHQL_PIN_RE.finditer(command, m.end(), end)]})
+    return out
+
+
+def mentions_merge(command):
+    """Whether the text holds any merge the gate checks: the crash path refuses on this alone."""
+    return any(r.search(command) for r in (MERGE_RE, REST_MERGE_RE, GRAPHQL_MERGE_RE))
 
 
 def norm_dir(path, cwd):
@@ -370,8 +417,28 @@ def deny(reason):
     }}))
 
 
+PINS = {  # how each spelling names the reviewed head, so GitHub refuses the merge if the head moves after the check
+    "gh": ("--match-head-commit %s", "--match-head-commit", "to the merge"),
+    "rest": ("-f sha=%s", "the `sha` field", "to the call"),
+    "graphql": ('expectedHeadOid: "%s"', "expectedHeadOid", "to the mutation's input"),
+}
+
+
+def pin_problem(pin, pins, sha):
+    """Why the merge's pins do not name the reviewed head `sha` in full, or None."""
+    if sha.lower() in (p.strip().lower() for p in pins):
+        return None
+    form, name, where = PINS[pin]
+    found = "names %s, not" % pins[0][:7] if pins else "is missing; it must name"
+    return ("Merge refused: %s %s the reviewed head. Add `%s` %s, so GitHub refuses it if the head moves after this "
+            "check." % (name, found, form % sha, where))
+
+
 def check_merge(merge, directory, cwd, sets_gh_repo):
-    selector, repo, match_head = merge["selector"], merge["repo"], merge["match_head"]
+    if merge.get("unreadable"):
+        return ("Merge refused: the gate cannot read which pull request this `gh api` call merges. Merge with "
+                "`gh pr merge <PR url> --match-head-commit <head>` after %s." % SKILL)
+    selector, repo = merge["selector"], merge["repo"]
     by_url = bool(selector) and selector.lower().startswith(("http://", "https://"))
     where = "PR %s" % selector if selector else "this branch's PR"
     if not by_url and not repo:
@@ -383,6 +450,29 @@ def check_merge(merge, directory, cwd, sets_gh_repo):
                     "subshell or a quoted command), so it cannot tell which repository's PR this is. Name the PR by its "
                     "URL, and use %s before merging." % SKILL)
     pr, err = view_pr(selector, repo, VIEW_MERGE, cwd if directory == UNKNOWN else directory)
+    return review_problem(pr, err, where, merge)
+
+
+def check_graphql_merge(merge, cwd):
+    """A GraphQL merge (or auto-merge) of the pull request whose node id the mutation names."""
+    if not merge["node"]:
+        return ("Merge refused: the gate cannot read which pull request this GraphQL mutation merges: write its "
+                "`pullRequestId` out in the mutation, or merge with `gh pr merge <PR url> --match-head-commit <head>`, "
+                "after %s." % SKILL)
+    code, out, err = run_gh(["api", "graphql", "-f", "query=" + NODE_QUERY, "-f", "id=" + merge["node"]], cwd)
+    pr = None
+    if code == 0:
+        try:
+            pr = (json.loads(out).get("data") or {}).get("node")
+        except (ValueError, AttributeError):
+            pass
+        err = "gh printed no pull request"
+    return review_problem(pr if isinstance(pr, dict) else None, err, "pull request %s" % merge["node"], merge)
+
+
+def review_problem(pr, err, where, merge):
+    """Why the pull request gh gave (`pr`, or None and `err`) may not merge: no review recorded at its head, or the
+    merge does not pin that head. None when it may."""
     if pr is None:
         return ("Merge refused: could not read %s (%s). Fix that or name the PR explicitly, then use %s before merging."
                 % (where, err, SKILL))
@@ -393,11 +483,7 @@ def check_merge(merge, directory, cwd, sets_gh_repo):
         return ("Merge refused: PR #%s (%s) has no pre-merge review at head %s. Use %s: review this head, fix the real "
                 "findings, record the review, then merge. If the head changes, the review has to be done again."
                 % (pr.get("number"), url, sha[:7], SKILL))
-    if (match_head or "").strip().lower() != sha.lower():
-        found = "names %s, not" % match_head[:7] if match_head else "is missing; it must name"
-        return ("Merge refused: --match-head-commit %s the reviewed head. Add `--match-head-commit %s` to the merge, so "
-                "GitHub refuses it if the head moves after this check." % (found, sha))
-    return None
+    return pin_problem(merge["pin"], merge["pins"], sha)
 
 
 def check_push(directory):
@@ -417,8 +503,9 @@ def check_command(command, cwd, esc="\\"):
     command = CONTINUATION_RE.sub(" ", command)
     states = scan(command, esc)
     reasons = []
-    merges = [m for m in find_merges(command, states, esc) if not m["disable_only"]]
-    if merges and PUSH_RE.search(command):
+    merges = [m for m in find_merges(command, states, esc) if not m["disable_only"]] + find_rest_merges(command)
+    graphql = find_graphql_merges(command)
+    if (merges or graphql) and PUSH_RE.search(command):
         reasons.append("Merge refused: a command that pushes and merges together would merge unreviewed commits. "
                        "Push in one command, use %s, then merge in another." % SKILL)
     else:
@@ -426,11 +513,20 @@ def check_command(command, cwd, esc="\\"):
         seen = set()
         for merge in merges:
             directory = dir_at(command, merge["pos"], cwd, states)
-            key = (merge["selector"], merge["repo"], merge["match_head"], directory)
+            key = (merge["selector"], merge["repo"], merge["pin"], tuple(merge["pins"]), merge.get("unreadable"),
+                   directory)
             if key in seen:
                 continue
             seen.add(key)
             reason = check_merge(merge, directory, cwd, sets_gh_repo)
+            if reason:
+                reasons.append(reason)
+        for merge in graphql:
+            key = (merge["node"], tuple(merge["pins"]))
+            if key in seen:
+                continue
+            seen.add(key)
+            reason = check_graphql_merge(merge, cwd)
             if reason:
                 reasons.append(reason)
     for directory in find_push_dirs(command, cwd, states):
@@ -457,7 +553,7 @@ def check(stdin_bytes):
         reasons = check_command(command, cwd, "`" if tool == "PowerShell" else "\\")
     except Exception as e:  # a crash would exit 1, which Claude Code takes as allow: never for a merge
         reasons = []
-        if MERGE_RE.search(command):
+        if mentions_merge(command):
             reasons.append("Merge refused: the pre-merge gate failed (%s: %s). Fix gate.py, or merge after %s with "
                            "the gate working." % (type(e).__name__, e, SKILL))
     if reasons:

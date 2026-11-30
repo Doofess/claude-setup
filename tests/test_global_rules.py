@@ -109,9 +109,21 @@ class RulesAnchorTest(unittest.TestCase):
         guards = sections(read(RULES)).get("Guards", "")
         self.assertTrue(lines_with(guards, "hook", "gate", "reason"), guards)
 
-    def test_the_lead_reads_the_wiki_and_sim_records_before_changing_its_setup(self):
+    def test_the_lead_loads_chief_of_staff_after_friction_and_before_changing_its_setup(self):
         lead = sections(read(RULES))["The lead"]
-        self.assertTrue(lines_with(lead, "before", "rule", "hook", "skill", "agent", "wiki", "SIM"), lead)
+        self.assertTrue(lines_with(lead, "`chief-of-staff`", "first brief", "friction", "rule", "hook", "skill", "agent"), lead)
+
+    def test_the_rules_point_at_the_skills_procedures_and_never_restate_them(self):
+        # Spec #75 and SIM 0006: the rules load into every session and 10 of the 11 agents, and a copy drifts.
+        # Outside the Scope section, a line that names friction or SIM records is a pointer to the skill.
+        for name, body in sections(read(RULES)).items():
+            if name == "Scope":
+                continue
+            for line in lines_with(body, "friction") + lines_with(body, "SIM"):
+                self.assertIn("`chief-of-staff`", line, "%s: %s" % (name, line))
+        text = read(RULES).lower()
+        for word in ("root-cause", "predict", "environment fix"):
+            self.assertNotIn(word, text)
 
     def test_the_scope_comes_first_so_a_subagent_reads_it_before_the_lead_rules(self):
         names = list(sections(read(RULES)))
@@ -177,6 +189,25 @@ class SkillCopyTest(unittest.TestCase):
             self.assertIn(name, found, "missing section: " + name)
             for token in tokens:
                 self.assertIn(token, found[name], "%s lacks %r" % (name, token))
+
+    def test_matts_skills_are_used_only_where_a_project_enables_his_plugin(self):
+        # The skill loads in every project's main session; his plugin is enabled per project, so elsewhere a cue names
+        # a command that does not exist. The condition comes first, with what the lead does without the plugin.
+        procedures = sections(read(SKILL))["Procedures"]
+        first = next(l for l in procedures.splitlines() if l.strip())
+        for token in ("`mattpocock-skills`", "plugin", "project", "skill list"):
+            self.assertIn(token, first)
+        self.assertTrue(lines_with(first, "offer", "enable"), first)
+
+    def test_large_work_starts_by_cueing_grill_with_docs(self):
+        # SIM 0002 attempt 2: Matt's flow grills with grill-with-docs (user-only), which keeps the glossary and ADRs
+        # current; cueing to-spec first leaves the lead to grill bare or to rebuild grill-with-docs from its parts.
+        large = lines_with(sections(read(SKILL))["Procedures"], "Large work")
+        self.assertEqual(len(large), 1, large)
+        cues = re.findall(r"/mattpocock-skills:([a-z-]+)", large[0])
+        self.assertEqual(cues, ["grill-with-docs", "to-spec", "to-tickets", "implement-spec"])
+        for token in ("GLOSSARY.md", "docs/adr/"):
+            self.assertIn(token, large[0])
 
     def test_scout_notes_are_a_cited_source_folder_and_only_the_lead_commits(self):
         # The scouts write raw notes into shared/notes/ (a guard hook keeps them there) and never run git in the wiki.
@@ -245,6 +276,8 @@ class SimRecordTest(unittest.TestCase):
 
     def test_matching_records_are_read_before_a_setup_change_and_at_every_retro(self):
         self.assertTrue(lines_with(sim_section(), "before", "rule", "hook", "agent", "skill", "retro"))
+        # With the wiki pages, and the change's brief points at both (the rules only point here).
+        self.assertTrue(lines_with(sim_section(), "before", "rule", "wiki pages", "brief"))
 
     def test_retrieval_is_capped(self):
         # Loading every record would cost the context the wiki exists to save.

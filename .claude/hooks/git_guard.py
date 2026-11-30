@@ -4,28 +4,37 @@ the role.
 Usage: git_guard.py builder | merger | scout   (the hook's JSON on stdin; exit 2 with the reason on stderr refuses it)
 
 every profile: gh is read-only. A known read verb passes on any group (`gh pr view|list|diff|checks|status`, `gh
-         issue view`, `gh auth status`, `gh run list`); `gh api` passes with GET and no fields, or a GraphQL query
-         that is no mutation. Every other gh call is refused: the lead opens pull requests and writes to GitHub.
-builder: every push: `git push`, `git send-pack`, `git http-push`, `git subtree push`.
+         issue view`, `gh auth status`, `gh run list`); a REST `gh api` passes with GET and no fields. Every other gh
+         call is refused: the lead opens pull requests and writes to GitHub.
+builder: every push: `git push`, `git send-pack`, `git http-push`, `git subtree push`; every `gh api graphql`.
 merger:  every push but `git push [-u] origin <branch>` with a plain branch name that is not main (so no `:`
          refspec, --repo, other remote or push option), moving to main (checkout or switch to it, `-` or `@{-N}`,
          `git rebase <upstream> main`), moving main's ref (`git branch -f main`, `git update-ref refs/heads/main`,
          `git fetch origin x:heads/main`, `git filter-branch -- --all`, `git symbolic-ref HEAD refs/heads/main`),
-         changing history where main is checked out, and changing history in a command that also moves HEAD.
+         changing history where main is checked out (`subtree add/pull/merge`, a `notes` write and `stash pop` too),
+         changing history in a command that also moves HEAD, and every `gh api graphql`.
 scout:   (the scouts and the verifiers) every git call but a read (an allowlist: status, log, show, diff, grep, a
          fetch into remote-tracking refs, the listing forms of branch, tag, stash, remote, config, worktree, reflog),
-         in any folder.
+         in any folder but a scratch repo: `git init` of a folder under the temp folder, and git writes where git acts
+         in such a folder on a repo there (asked of git), pass; a push, a clone, a `-c` option, a --global or --system
+         config write and a config write that points git outside the folder (core.worktree, core.hooksPath) never do.
+         A `gh api graphql` query passes only written out in single quotes (its own `$variables` allowed), with no
+         mutation.
 
 git is git under any spelling: `git.exe`, a full or quoted path to it, and global options before the subcommand
-(`-C <path>`, `--git-dir <dir>`, `-c <k=v>`). A history change is judged by the branch of the folder git acts in: the
-hook's cwd, moved by each `cd`/`Set-Location`/`pushd` before it in the command, then by git's own -C, --git-dir and
---work-tree (git itself is asked, with those options). When that folder cannot be resolved (`cd -`, a variable, a
-subshell, a quoted command, GIT_DIR set), the history change is refused rather than guessed.
+(`-C <path>`, `--git-dir <dir>`, `-c <k=v>`). A git or gh word followed by a space is a call wherever it stands, in
+every profile, a search's pattern too: a scout searches for such text as `g[i]t` or `g[h]`.
+
+A history change is judged by the branch of the folder git acts in: the hook's cwd, moved by each `cd`/`Set-Location`/
+`pushd` before it in the command, then by git's own -C, --git-dir and --work-tree (git itself is asked, with those
+options). When that folder cannot be resolved (`cd -`, a variable, a subshell, a quoted command, GIT_DIR set), the
+history change is refused rather than guessed.
 
 It reads the command's text, as the pre-merge gate does, so it also refuses such text inside quotes: write that text
 with the file tool. It stops mistakes, not an agent set on getting round it.
 
-Why it fails closed: a hook that crashes (exit 1) lets the call through, so any trouble of its own is a refusal."""
+Why it fails closed: a hook that crashes (exit 1) lets the call through, so any trouble of its own is a refusal.
+What it cannot catch (no python, a syntax error) the agent file's `onFailure: block` refuses."""
 
 import bisect
 import json
@@ -33,13 +42,14 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 WHY = {
     "builder": "a builder's branch reaches the remote only through the merger, so nothing unreviewed is published.",
     "merger": "main changes only through a reviewed pull request, and a forced push can destroy another agent's commits.",
     "scout": "a scout is read-only: it reads git and GitHub and writes neither, in this repo or the wiki clone, whose "
-             "notes the lead files and commits.",
+             "notes the lead files and commits. Its probes' fixtures go in scratch repos under the temp folder.",
 }
 MAIN = ("main", "master")
 UNKNOWN = "?"  # a folder the guard cannot resolve
@@ -52,7 +62,7 @@ GIT_BUDGET = 20  # all of one check's git calls, under the hook's own 30 s timeo
 GIT_WORD = re.compile(r"""(?<![\w.$-])git(?:\.exe)?(?:[\\`]?["'])?(?=\s)""", re.IGNORECASE)
 GH_WORD = re.compile(r"""(?<![\w.$-])gh(?:\.exe)?(?:[\\`]?["'])?(?=\s)""", re.IGNORECASE)  # gh, as git above
 MUTATION = re.compile(r"\bmutation\b")
-REDIRECT = re.compile(r"""(?:[0-9]*|&)(?:>>?|<)&?""")  # matched at a word's start
+REDIRECT = re.compile(r"""(?:[0-9]*|&|\*)(?:>>?|<)&?""")  # matched at a word's start; `*>` is PowerShell's all streams
 CONTINUATION = re.compile(r"(?:\\|`)\r?\n")  # Bash `\` and PowerShell backtick line continuations
 CD_ARG = r"""(?:"[^"]*"|'[^']*'|[^\s;&|)]+)"""  # stops at a separator: `cd sub; x`
 CD_RE = re.compile(  # a folder change the guard can follow: a plain statement of its own
@@ -63,6 +73,8 @@ CD_RE = re.compile(  # a folder change the guard can follow: a plain statement o
 CD_WORD_RE = re.compile(  # any folder change
     r"""(?<![\w.$/\\-])(?:cd|chdir|pushd|popd|sl|set-location|push-location|pop-location)(?![\w./\\-])""", re.IGNORECASE)
 ENV_LOCATION = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR)\s*=", re.IGNORECASE)  # `GIT_DIR=x git`, `$env:GIT_DIR =`
+# Why: for a scout's scratch write, config from the environment (GIT_CONFIG_PARAMETERS, GIT_CONFIG_KEY_0) is a -c option
+SCRATCH_ENV = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR|CONFIG\w*)\s*=", re.IGNORECASE)
 
 REWRITES = ("merge", "commit", "reset", "pull", "rebase", "cherry-pick", "revert", "am", "filter-branch", "replace")
 PLAIN_PUSH = "`git push origin <integration branch>`"
@@ -78,6 +90,13 @@ FILTER_BRANCH_VALUE = ("--setup", "--env-filter", "--tree-filter", "--index-filt
                        "--commit-filter", "--tag-name-filter", "--subdirectory-filter", "--original", "-d",
                        "--state-branch")
 SUBTREE_VALUE = ("-P", "--prefix", "-m", "--message", "-b", "--branch", "--onto", "--annotate")
+# A history change in these forms only, as REWRITES are in every form: subtree's commits, a notes write, a stash pop.
+REWRITE_FORMS = {
+    "subtree": (SUBTREE_VALUE, ("add", "pull", "merge")),
+    "notes": (("--ref", "-m", "--message", "-F", "--file", "-c", "-C"),
+              ("add", "append", "copy", "edit", "merge", "remove", "prune")),
+    "stash": ((), ("pop",)),
+}
 GLOBAL_VALUE = ("--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source", "--super-prefix")
 BRANCH_VALUE = ("-u", "--set-upstream-to", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at",
                 "--format", "--sort")
@@ -103,6 +122,9 @@ TAG_WRITE = ("-d", "--delete", "-a", "--annotate", "-s", "--sign", "-u", "--loca
 CONFIG_VALUE = ("-f", "--file", "--blob", "--type", "--default", "--comment", "--value")
 CONFIG_READ = ("--get", "--get-all", "--get-regexp", "--get-urlmatch", "--get-color", "--get-colorbool", "--list", "-l")
 CONFIG_WRITE = ("--unset", "--unset-all", "--add", "--replace-all", "--rename-section", "--remove-section", "-e", "--edit")
+CONFIG_OUTSIDE = ("--global", "--system", "-f", "--file", "--blob")  # a config file outside the repo
+INIT_VALUE = ("-b", "--initial-branch", "--template", "--separate-git-dir", "--object-format", "--ref-format")
+WORKTREE_VALUE = ("-b", "-B", "--reason")
 
 GH_VALUE = ("-R", "--repo", "--hostname")
 # Why: gh is read-only for every profile; only known read verbs pass, so a write gh adds later is refused too.
@@ -195,7 +217,7 @@ def call_words(text, start, limit, esc, outer):
 
 
 def program_calls(command, states, esc, pattern, head_values=None):
-    """Each call of the program `pattern` finds, as (its match, its words).
+    """Each call of the program `pattern` finds, as (its match, its words, each word's raw text with its quotes).
 
     A program word inside an earlier call's word, at the same quoting and nesting as that call, is part of that word
     when a path character comes before it (`gh api repos/cli/gh`, `git -C C:/src/git reset`), or anywhere among git's
@@ -211,7 +233,7 @@ def program_calls(command, states, esc, pattern, head_values=None):
         if skip[k]:
             continue
         state = states[m.start()]
-        words, head, value_next = [], head_values is not None, False
+        words, raws, head, value_next = [], [], head_values is not None, False
         for w, begin, end in call_words(command, m.end(), len(command), esc, states[m.end()][0]):
             j = bisect.bisect_left(starts, begin, k + 1)
             cut = False
@@ -225,6 +247,7 @@ def program_calls(command, states, esc, pattern, head_values=None):
             if cut:
                 break
             words.append(w)
+            raws.append(command[begin:end])
             if head:
                 if value_next:
                     value_next = False
@@ -232,15 +255,16 @@ def program_calls(command, states, esc, pattern, head_values=None):
                     value_next = True
                 elif not w.startswith("-"):
                     head = False  # that was the subcommand
-        calls.append((m, words))
+        calls.append((m, words, raws))
     return calls
 
 
 def git_calls(command, states, esc):
-    """Each git call: {sub, args, pos, cds (its -C paths in order), locs ([(--git-dir | --work-tree, path)])}."""
+    """Each git call: {sub, args, pos, cds (its -C paths in order), locs ([(--git-dir | --work-tree, path)]), configs
+    (its -c and --config-env values)}."""
     calls = []
-    for m, words in program_calls(command, states, esc, GIT_WORD, GLOBAL_VALUE):
-        cds, locs, sub, value_of = [], [], None, None
+    for m, words, _ in program_calls(command, states, esc, GIT_WORD, GLOBAL_VALUE):
+        cds, locs, configs, sub, value_of = [], [], [], None, None
         i = 0
         while i < len(words):
             w = words[i]
@@ -250,6 +274,8 @@ def git_calls(command, states, esc):
                     cds.append(w)
                 elif value_of in ("--git-dir", "--work-tree"):
                     locs.append((value_of, w))
+                elif value_of in ("-c", "--config-env"):
+                    configs.append(w)
                 value_of = None
                 continue
             name, eq, value = w.partition("=")
@@ -257,11 +283,14 @@ def git_calls(command, states, esc):
                 value_of = w  # Why: its value is the next word, not the subcommand (`git --git-dir .git push`)
             elif name in ("--git-dir", "--work-tree"):
                 locs.append((name, value))
+            elif name == "--config-env":
+                configs.append(value)
             elif not w.startswith("-"):
                 sub = w.lower()
                 break
         if sub is not None:
-            calls.append({"sub": sub, "args": words[i:], "pos": m.start(), "cds": cds, "locs": locs})
+            calls.append({"sub": sub, "args": words[i:], "pos": m.start(), "cds": cds, "locs": locs,
+                          "configs": configs})
     return calls
 
 
@@ -343,6 +372,14 @@ def push_problem(args):
 def publishes(sub, args):
     """git calls that publish other than `git push`: send-pack, http-push, `git subtree push`."""
     return sub in ("send-pack", "http-push") or (sub == "subtree" and option_parts(args, SUBTREE_VALUE)[0][:1] == ["push"])
+
+
+def rewrites(sub, args):
+    """A call that changes the history of the branch checked out where it acts."""
+    if sub in REWRITE_FORMS:
+        values, forms = REWRITE_FORMS[sub]
+        return option_parts(args, values)[0][:1] in [[form] for form in forms]
+    return sub in REWRITES
 
 
 def previous_branch(sub, args):
@@ -534,8 +571,23 @@ def history_problem(command, cwd, states, calls):
 # ---- gh ----
 
 def gh_calls(command, states, esc):
-    """Each gh call as its words (program_calls: `gh api repos/cli/gh -X DELETE` is one call)."""
-    return [words for _, words in program_calls(command, states, esc, GH_WORD)]
+    """Each gh call as (its words, their raw text) (program_calls: `gh api repos/cli/gh -X DELETE` is one call)."""
+    return [(words, raws) for _, words, raws in program_calls(command, states, esc, GH_WORD)]
+
+
+def shell_fills(raw):
+    """Whether the shell fills in part of a word: a `$` or backtick outside single quotes (`$Q`, `"$Q"`, `$(...)`)."""
+    quote = None
+    for c in raw:
+        if quote == "'":
+            quote = None if c == "'" else quote
+        elif c in "$`":
+            return True
+        elif c == quote:
+            quote = None
+        elif quote is None and c in "\"'":
+            quote = c
+    return False
 
 
 def gh_command(words):
@@ -552,13 +604,14 @@ def gh_command(words):
     return (found + [None, None])[:2]
 
 
-def api_writes(words):
-    """Whether `gh api` writes: a method other than GET, else fields or --input (gh then sends POST). For graphql, which
-    is always POST: a mutation, or a query the guard cannot read (`-F query=@file`, `$(...)`, --input)."""
+def api_problem(words, raws, graphql):
+    """Why a `gh api` call is refused, or None for a read. REST writes with a method other than GET, else with fields or
+    --input (gh then sends POST). GraphQL, always POST, passes only where `graphql` allows it, with every query written
+    out: no mutation, no part the shell fills in (`$Q`, `$(...)`), no `-F query=@file` or --input."""
     method, fields, body, positional = None, [], False, []
     i = 0
     while i < len(words):
-        w = words[i]
+        w, raw = words[i], raws[i]
         i += 1
         if w.startswith("--"):
             name, eq, value = w.partition("=")
@@ -572,30 +625,35 @@ def api_writes(words):
         if name is None:
             continue
         if not eq:
-            value = words[i] if i < len(words) else ""
+            value, raw = (words[i], raws[i]) if i < len(words) else ("", "")
             i += 1
         if name == "method":
             method = value.upper()
         elif name == "field":
-            fields.append(value)
+            fields.append((value, raw))
         elif name == "input":
             body = True
     if (positional[1:2] or [""])[0].lower().rstrip("/").endswith("graphql"):
-        queries = [f.partition("=")[2] for f in fields if f.partition("=")[0] == "query"]
-        # A GraphQL `$variable` is no shell substitution; `$(`, `${` and a backtick are, and hide the query.
-        return body or any(q.startswith("@") or "$(" in q or "${" in q or "`" in q or MUTATION.search(q)
-                           for q in queries)
-    if method:
-        return method != "GET"
-    return bool(fields) or body
+        # Why: a builder or the merger has no use for GraphQL, and a mutation hides in a shell variable (`query=$q`).
+        if not graphql:
+            return "gh api graphql; a builder or the merger reads GitHub through gh pr, gh issue and a REST GET"
+        queries = [(f.partition("=")[2], raw) for f, raw in fields if f.partition("=")[0] == "query"]
+        # Why: a GraphQL `$variable` in single quotes is the query's own; anywhere else the shell fills it in.
+        if body or any(q.startswith("@") or shell_fills(raw) or MUTATION.search(q) for q, raw in queries):
+            return ("a GraphQL query the guard cannot read as a read (a mutation, a shell variable, a file); write the "
+                    "query out in single quotes")
+        return None
+    if (method != "GET") if method else (bool(fields) or body):
+        return "a GitHub write through gh api; writes to GitHub are the lead's"
+    return None
 
 
-def gh_problem(words):
+def gh_problem(words, raws, graphql):
     """gh is read-only for every profile: a known read verb passes, anything else is refused."""
     group, verb = gh_command(words)
     if group == "api":
         # Why: REST and GraphQL reach every write gh pr has, and more (a commit through contents/, a merge into main).
-        return "a GitHub write through gh api; writes to GitHub are the lead's" if api_writes(words) else None
+        return api_problem(words, raws, graphql)
     if group is None or verb is None or group in GH_READ_GROUPS or verb in GH_READ_VERBS:
         return None
     if group == "pr" and verb == "merge":
@@ -605,9 +663,9 @@ def gh_problem(words):
     return "a GitHub write (gh %s %s); gh is read-only here, writes to GitHub are the lead's" % (group, verb)
 
 
-def first_gh_problem(command, states, esc):
-    for words in gh_calls(command, states, esc):
-        problem = gh_problem(words)
+def first_gh_problem(command, states, esc, graphql=False):
+    for words, raws in gh_calls(command, states, esc):
+        problem = gh_problem(words, raws, graphql)
         if problem:
             return problem
     return None
@@ -641,16 +699,114 @@ def scout_git_problem(sub, args):
         reads = {"stash": first in ("list", "show"), "worktree": first == "list",
                  "remote": first in (None, "show", "get-url"),
                  "reflog": first not in ("expire", "delete", "drop", "write")}.get(sub, False)
-    return None if reads else "a git write (git %s); a scout changes no repository, here or in the wiki clone" % sub
+    return None if reads else ("a git write (git %s); a scout changes no repository but a scratch one of its own: "
+                               "`git init` it under %s by its full path, and never push" % (sub, scratch_root()))
+
+
+def scratch_root():
+    """The temp folder, the one place a scout's own repos live (the session's scratchpad is inside it)."""
+    return os.path.normcase(os.path.realpath(tempfile.gettempdir()))
+
+
+def in_scratch(path):
+    """Whether a folder lies inside the temp folder (not the folder itself), links and 8.3 short names resolved."""
+    if not path or path == UNKNOWN:
+        return False
+    root, real = scratch_root(), os.path.normcase(os.path.realpath(path))
+    try:
+        return real != root and os.path.commonpath([real, root]) == root
+    except ValueError:  # another drive
+        return False
+
+
+def repo_dirs_at(d, locs, deadline):
+    """The folders a git call in folder `d` acts on (git itself is asked, from the nearest folder that exists): its git
+    dir and its work tree (none in a bare repo), None when there is no repo yet, UNKNOWN when git gives no clear answer."""
+    while not os.path.isdir(d) and os.path.dirname(d) != d:
+        d = os.path.dirname(d)
+    timeout = min(GIT_TIMEOUT, deadline - time.monotonic())
+    if timeout < 1:
+        return UNKNOWN
+    try:
+        p = subprocess.run(["git", *("%s=%s" % loc for loc in locs), "rev-parse", "--absolute-git-dir",
+                            "--show-toplevel"], cwd=d, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8",
+                           errors="replace", timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return UNKNOWN
+    found = p.stdout.splitlines()
+    if p.returncode == 0 and len(found) == 2:
+        return found
+    if len(found) == 1 and "must be run in a work tree" in p.stderr:
+        return found  # a bare repo, or a folder inside a git dir
+    return None if "not a git repository" in p.stderr else UNKNOWN
+
+
+def config_leaves_scratch(args, d):
+    """Whether a scout's `git config` in a scratch repo could point git outside the scratch folder: core.worktree,
+    core.hooksPath, an include, a `core` section by rename, any other core.* value that is a path outside, or an editor
+    whose writes the guard cannot read."""
+    names, flags = option_parts(args, CONFIG_VALUE)
+    if flags.intersection(("-e", "--edit")) or names[:1] == ["edit"]:
+        return True
+    if names[:1] in (["set"], ["unset"], ["rename-section"], ["remove-section"]):
+        names = names[1:]
+    for name in names:
+        low = name.lower()
+        if low in ("core", "core.worktree", "core.hookspath", "include") or low.startswith(("include.", "includeif")):
+            return True
+    if len(names) >= 2 and names[0].lower().startswith("core.") and any(c in names[1] for c in "/\\:~"):
+        return not in_scratch(norm_dir(names[1], d))
+    return False
+
+
+def scratch_problem(call, d, deadline, problem):
+    """None when a scout's git write stays inside a scratch repo of its own under the temp folder: the folder git acts
+    in (with -C, --git-dir, --work-tree), the repository and work tree it finds there, and a new repo's or worktree's
+    folder. Else why not: `problem`, the scout's own reason, when no narrower one fits."""
+    sub, args = call["sub"], call["args"]
+    if sub in ("push", "send-pack", "http-push", "clone") or publishes(sub, args):
+        return problem  # Why: a scratch repo's remote can be GitHub; a scout publishes nothing
+    if call["configs"]:
+        # Why: `-c core.worktree=<checkout>` turns a scratch repo's checkout into a write to that checkout
+        return "a git write with a -c or --config-env option; in a scratch repo, set it with `git config` there"
+    if sub == "config" and option_parts(args, CONFIG_VALUE)[1].intersection(CONFIG_OUTSIDE):
+        return problem  # Why: --global and --system write the user's or the PC's git config, outside any scratch repo
+    for path in call["cds"]:
+        d = norm_dir(path, d)
+    locs = tuple((name, norm_dir(value, d)) for name, value in call["locs"])
+    if sub == "init":  # the new repo's folder, wherever git starts
+        names, flags = option_parts(args, INIT_VALUE)
+        inside = not locs and "--separate-git-dir" not in flags and in_scratch(norm_dir(names[0], d) if names else d)
+        return None if inside else problem
+    if not in_scratch(d) or not all(in_scratch(value) for _, value in locs):
+        return problem
+    if sub == "config" and config_leaves_scratch(args, d):
+        # Why: core.worktree or core.hooksPath set in a scratch repo sends its later writes or hooks to another folder
+        return ("a git config write that could point git outside the scratch folder (core.worktree, core.hooksPath, "
+                "an include, a core.* path outside it, an editor)")
+    if sub == "worktree" and option_parts(args, WORKTREE_VALUE)[0][:1] == ["add"]:
+        names = option_parts(args, WORKTREE_VALUE)[0]
+        if len(names) < 2 or not in_scratch(norm_dir(names[1], d)):
+            return problem
+    found = repo_dirs_at(d, locs, deadline)
+    # Why: a folder under temp may still belong to a repo elsewhere (a worktree, a parent folder's repo), and a repo
+    # under temp may still check out elsewhere (core.worktree, however it was set)
+    return None if found is None or (found != UNKNOWN and all(in_scratch(f) for f in found)) else problem
 
 
 def scout_problem(command, cwd, esc):
     states = scan(command, esc)
-    for call in git_calls(command, states, esc):
+    calls = git_calls(command, states, esc)
+    dirs = dirs_at(command, [call["pos"] for call in calls], cwd, states)
+    env_moved = SCRATCH_ENV.search(command)
+    deadline = time.monotonic() + GIT_BUDGET
+    for call, d in zip(calls, dirs):
         problem = scout_git_problem(call["sub"], call["args"])
         if problem:
+            problem = problem if env_moved else scratch_problem(call, d, deadline, problem)
+        if problem:
             return problem
-    return first_gh_problem(command, states, esc)
+    return first_gh_problem(command, states, esc, graphql=True)
 
 
 def builder_problem(command, cwd, esc):
@@ -700,7 +856,7 @@ def merger_problem(command, cwd, esc):
             problem = problem or fetch_problem(args)
         if problem:
             return problem
-        if sub in REWRITES:
+        if rewrites(sub, args):
             history.append(call)
         if moves_head(sub, args):
             movers.append(call)

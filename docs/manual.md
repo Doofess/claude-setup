@@ -16,8 +16,8 @@ The line along the bottom of Claude Code, read left to right:
 - **Where you are**: the repo (GitHub in violet, GitLab in its orange with its own icon, read from the origin remote) and the branch (Claude Code shows the PR badge itself; on the hint line the mod draws its `#` yellow and the number white and underlined, still a link to the PR).
 - **Who is working**: the model and the effort level. Each model and each effort level has its own colour, so you can
   tell at a glance whether you're on Opus (Claude orange) or Sonnet, at high or medium. Fable's name is a gold gradient, and a running Fable subagent's row pulses.
-- **How full the context is**: a meter that reaches 100% at the auto-compact point (about 267k of the 300k window), not
-  at the end of the window. When it's full, it's time to `/clear`.
+- **How full the context is**: a meter that reaches 100% at the auto-compact point (about 967k of Opus 5.5's 1M window,
+  267k of the 300k window other models get), not at the end of the window. When it's full, it's time to `/clear`.
 - **How much plan is left**: the 5-hour and 7-day usage meters, each with the time until it resets.
 - **What the session has cost**, in green.
 - **How long the session has run**, beside a clock, both in the repo name's violet.
@@ -25,14 +25,14 @@ The line along the bottom of Claude Code, read left to right:
 The meters change colour as they fill: green below 50%, yellow from 50%, orange from 70% and red from 90%. The same
 session late in a busy day:
 
-![The same bar with the context meter orange at 75%, the 5-hour meter red at 93% and the 7-day meter yellow at 57%](images/statusbar-busy.png)
+![The same bar with the context meter orange at 75% (725k/967k), the 5-hour meter red at 93% and the 7-day meter yellow at 57%](images/statusbar-busy.png)
 
 When the window is narrow, the least important pieces drop first: session time, cost, then reset times and
 the plan meters. Repo, branch, model with its effort, and context always stay; on a very narrow window the repo loses its owner, then
 letters of its name. Once the line fits, any dropped piece that still fits comes back, so
 no room is wasted:
 
-<img src="images/statusbar-narrow.png" width="380" alt="The bar at 60 columns: the repo cut to claude-s…, then branch, model and context">
+<img src="images/statusbar-narrow.png" width="380" alt="The bar on a very narrow window: the repo cut to c…, then branch, model with its effort and context">
 
 Dropped pieces aren't lost. The session-cards mod (below) moves them onto Claude Code's hint line, beside the
 permissions text:
@@ -52,7 +52,8 @@ permissions text:
 ![At 104 columns the bar keeps repo, branch, model, effort, context and the 5-hour meter; the 7-day meter moves onto the hint line with its reset time, right-aligned](images/hint-overflow.png)
 
 The icons come from a Nerd Font. On a machine without one, the installer switches the bar to short words instead
-(`ctx`, `5H`, `7D`), so it reads fine in any monospace font. To see the bar without starting Claude Code, run
+(`ctx`, `5H`, `7D`), so it reads fine in any monospace font. It decides after its font step, so the run that installs
+the Nerd Font gives icons, and a later run that finds one takes the words away. To see the bar without starting Claude Code, run
 `python statusbar.py --demo`.
 
 ### Session cards
@@ -85,14 +86,16 @@ The icons come from a Nerd Font. On a machine without one, the installer switche
 Nothing to look at here, but it shapes every session:
 
 - **`advisor-switch`**: turns Claude Code's advisor on (Opus, or Fable when Opus is stuck) and off for one project, in
-  its `.claude/settings.local.json`. Claude runs it itself before and after a plan with workers; the installer removes a
-  user-level `advisorModel`, so the advisor is never on in every project at once.
+  its `.claude/settings.local.json`. Claude runs it itself before and after large work (an `implement-spec` run or a
+  multi-ticket batch); the installer removes a user-level `advisorModel`, so the advisor is never on in every project at
+  once.
 - **`pre-merge-review`**: the review a pull request gets before it is merged: the built-in `/code-review` at `high`, Claude
   checks every finding against the code and fixes the real ones, new commits are reviewed again, then it merges with
   `gh pr merge <PR url> --squash --delete-branch`. The skill also holds `gate.py`, a `PreToolUse` hook script that
-  refuses `gh pr merge` until the review is recorded for the PR's current head (`gate.py record`, which also posts the
+  refuses `gh pr merge`, and the same merge through `gh api` (the REST merge endpoint, a GraphQL merge or auto-merge
+  mutation), until the review is recorded for the PR's current head (`gate.py record`, which also posts the
   summary as a PR comment, writes the record in `~/.claude/pre-merge-review/`) and the merge names that head with
-  `--match-head-commit`, and refuses any `git push` from a branch whose open PR has auto-merge on. The installer does
+  `--match-head-commit` (`-f sha=` through REST, `expectedHeadOid` through GraphQL), and refuses any `git push` from a branch whose open PR has auto-merge on. The installer does
   not register it (the template has no hooks); a project that wants the enforcement adds
   `python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit 0` as a `PreToolUse` hook on `Bash|PowerShell`,
   as claude-setup's own `.claude/settings.json` does. Without it the procedure is a rule Claude follows, not a check on
@@ -134,7 +137,9 @@ again, write the wiki or run a retro unless the brief says so.
 
 The `chief-of-staff` skill (`skills/chief-of-staff/`, adapted from Matt's, with the source commit and his licence in its
 folder) holds the procedures the lead runs and the wiki's conventions. The lead loads it before a session's first brief
-or wiki read.
+or wiki read, after friction, and before it changes its own setup. It cues Matt's commands only in a project that
+enables his plugin, and starts large work with `/mattpocock-skills:grill-with-docs`, which keeps `GLOSSARY.md` and
+`docs/adr/` current while it grills.
 
 ### The wiki
 
@@ -154,16 +159,20 @@ This repo is a project like any other, with a toolset of its own that is install
 - **Matt Pocock's skills.** `.claude/settings.json` enables `mattpocock-skills@claude-plugins-official` at project
   scope, so only projects on his workflow load his skills. Enabling does not download it: `install.ps1` installs it
   once per clone (`claude plugin install ... --scope project`, run in the clone), first adding the
-  `claude-plugins-official` marketplace whenever Claude Code's marketplaces lack it, as on a fresh PC (2.1.332); when
-  neither `claude plugin marketplace list` nor `known_marketplaces.json` names any, it tries the install first and adds
-  the marketplace only when the install reports it `not found in marketplace`. One install covers the clone and its
+  `claude-plugins-official` marketplace whenever Claude Code's marketplaces lack it, as on a fresh PC (2.1.332, where
+  the list is empty); when neither `claude plugin marketplace list` nor `known_marketplaces.json` can be read, it tries
+  the install first and adds the marketplace only when the install reports it not found (`not found in marketplace`,
+  or `Marketplace '<name>' not found`). A failed install prints the commands that finish it by hand on one line, in an
+  order that works on a fresh PC; when nothing said whether the marketplace is there, they include its add (harmless
+  when it is), and a note on its own line says when it is needed. One install covers the clone and its
   worktrees under `.claude/worktrees/`, whichever of them it ran in, and still does once that worktree is gone: the
   list prints one entry per installation with the `projectPath` it ran in, and an entry counts for this clone when that
   path is its main checkout or under it. A clone at another path needs its own. The `Matt Pocock plugin` row of `-Check` fails while it is missing, since a missing plugin shows only as a
   debug-log warning (the builders' preloaded `tdd` is skipped). The install rewrites the tracked
   `.claude/settings.json` (key order and line endings), so the installer puts its bytes back. His per-repo setup is done as his `setup-matt-pocock-skills`
   would do it, and CLAUDE.md's `## Agent skills` block points at its three files:
-  - `docs/agents/issue-tracker.md`: GitHub Issues on `Doofess/claude-setup`; pull requests are not a request surface.
+  - `docs/agents/issue-tracker.md`: GitHub Issues on `Doofess/claude-setup`; pull requests are not a request surface,
+    and work closes through them: one pull request per spec closes the spec and its tickets.
   - `docs/agents/triage-labels.md`: the five default triage labels, all present on GitHub.
   - `docs/agents/domain.md`: single-context domain docs, one `GLOSSARY.md` at the root and `docs/adr/` once the first
     decision is recorded.
@@ -173,47 +182,90 @@ This repo is a project like any other, with a toolset of its own that is install
   row, the gate, a live check, the roster and the rest), so agents and you use the same words.
 - **The roster.** Eleven agents in `.claude/agents/`, sized from the repo's merged pull requests: five builders, two
   scouts, three verifiers and a merger. CLAUDE.md's Agents section says what each does and when the lead uses it.
-  Claude Code's built-in agents (Explore, Plan, general-purpose) stay.
+  Claude Code's built-in agents (Explore, Plan, general-purpose) stay. [The roster](#the-roster) below has each agent's
+  toolset.
 - **Project trims.** On top of the 11 skills the template turns off everywhere, this repo turns off
   `built-in-browser` and `chrome-browser` (its browser is Playwright) and `claude-api` (nothing here calls the Claude
   API).
 - **A browser, for one agent**: the Playwright MCP server (headless Edge) is written into the live checker's own file,
-  so it starts only while that agent runs. The platform scout has Microsoft Learn's docs server the same way. No
+  so it starts only while that agent runs. It brings only the six tools the agent's jobs use and saves its files in
+  `%TEMP%\live-checker-browser`, outside every checkout. The platform scout has Microsoft Learn's docs server the same way. No
   `.mcp.json`: no MCP server starts with a session.
 - **Guards on the agents**: small hook scripts in `.claude/hooks/`, each wired in the agent's own file with its reason
   beside it. Code builders get their edits checked (the 5.1 parse, ruff, Biome); builders cannot push; the merger
-  cannot force-push or touch main; the live checker can stop only its own demo window; a scout can write only its
-  notes, in the wiki clone.
+  cannot force-push or touch main; no agent can stop a process but a live-check demo window, through its stop script;
+  a scout can write only its notes, in the wiki clone, and a probe's scratch repo in the temp folder. A guard that
+  cannot run (no python, a broken script) refuses the call.
 - **Agent worktrees start at the lead's HEAD** (`worktree.baseRef` in `.claude/settings.json`), so a builder begins on
   the integration branch.
 - **The gate**: the pre-merge gate hook, wired in `.claude/settings.json`.
 - **No claude.ai connectors** in this repo's sessions.
 
+### The roster
+
+The lead and each roster agent load different things, and the two never mix. The lead loads the global rules, the
+`chief-of-staff` skill, and this repo's project toolset (the list above). It has Claude Code's own tools, including web
+search, but no browser and no Microsoft Learn. An agent loads what its own file in `.claude/agents/` declares: its tool
+list, model and effort, preloaded skills, an MCP server of its own that starts and stops with it, and its guard hooks.
+Nothing it declares reaches the lead or another agent. The agent file holds that agent's commands, seams and pitfalls, so
+a brief only names the ticket, the integration branch and pointers.
+
+| Agent | Tools | Skills it preloads | MCP server | Guards (`.claude/hooks/`) |
+|---|---|---|---|---|
+| `statusbar-dev` (Sonnet, high) | Read, Edit, Write, Grep, Glob, Bash, Skill | `tdd` | none | edit check, builder git guard, demo guard |
+| `mod-dev` (Opus, high) | same | `tdd`, `plugin-authoring` | none | edit check, builder git guard, demo guard |
+| `installer-dev` (Opus, high) | those plus PowerShell | `tdd` | none | edit check, builder git guard, demo guard |
+| `skill-writer` (Opus, high) | those plus PowerShell | `tdd`, `writing-for-agents` | none | edit check, builder git guard, demo guard |
+| `docs-writer` (Sonnet, medium) | Read, Edit, Write, Grep, Glob, Bash | none | none | builder git guard, demo guard |
+| `engine-scout` (Sonnet, medium) | Read, Grep, Glob, Bash, PowerShell, WebFetch, WebSearch, Write | `live-check` | none | notes guard (its Write reaches only `shared/notes/claude-code` in the wiki clone), scout git guard, demo guard |
+| `platform-scout` (Sonnet, medium) | same as `engine-scout` | none | Microsoft Learn (remote) | notes guard (`shared/notes/windows`), scout git guard, demo guard |
+| `live-checker` (Sonnet, medium) | Read, Write, Grep, Glob, Bash, PowerShell | `live-check` | Playwright browser, 19 of its tools disallowed | scout git guard, demo guard |
+| `machine-checker` (Sonnet, medium) | Read, Grep, Glob, Bash, PowerShell | `setup-check` | none | scout git guard, demo guard |
+| `test-runner` (Haiku, low) | Bash, Read | none (it also skips CLAUDE.md) | none | scout git guard, demo guard |
+| `merger` (Sonnet, medium) | Read, Edit, Grep, Glob, Bash | none | none | merger git guard, demo guard |
+
+The builders (the first five rows) run in a worktree of their own, fresh per ticket. The three verifiers and the merger
+have a turn limit (`maxTurns`), the scouts and builders none.
+
+This repo's own lead toolset and roster are the worked example. Another project gets the same shape, not the same
+roster: its own `.claude/settings.json` (plugins at project scope, skill trims, gate hooks), and agents sized from its own
+history, each with an MCP server only when that one agent needs it, written in its frontmatter. The global layer carries
+only what is the same everywhere.
+
 ## Set up a new machine (Windows)
 
-1. Install [Claude Code](https://code.claude.com), [Git for Windows](https://git-scm.com) (it brings Git Bash),
-   [GitHub CLI](https://cli.github.com), [Node](https://nodejs.org) 26+ and [Python](https://python.org) 3.10+. With winget:
+1. Install [Git for Windows](https://git-scm.com) (it brings Git Bash), [GitHub CLI](https://cli.github.com),
+   [Node](https://nodejs.org) 26+ and [Python](https://python.org) 3.10+ with winget, and
+   [Claude Code](https://code.claude.com) with its native installer:
 
    ```powershell
-   winget install Anthropic.ClaudeCode Git.Git GitHub.cli OpenJS.NodeJS Python.Python.3.14
-   npm i -g pnpm
+   winget install Git.Git GitHub.cli OpenJS.NodeJS Python.Python.3.14
+   irm https://claude.ai/install.ps1 | iex
    ```
 
-   The installer adds the two linters itself: ruff and the repo's pinned Biome (below).
+   The native installer puts `claude` in `~/.local/bin`, keeps each version under `~/.local/share/claude/versions` (where
+   the engine notes search the binary) and updates itself, so the template's `autoUpdatesChannel: latest` works. A
+   winget or npm install does none of that, and `-Check`'s `Claude Code version` row fails on it. The installer adds
+   the two linters itself: ruff and the repo's pinned Biome (below).
 
-2. Run `claude` once and sign in, then `gh auth login`.
-3. Clone and install:
+2. Open a new terminal. Both installs change the PATH, and the shell that ran them keeps its old one, so `claude`,
+   `gh` and `npm` are not found there.
+3. In the new terminal: `npm i -g pnpm`, run `claude` once and sign in, then `gh auth login`.
+4. Clone, check and install:
 
    ```powershell
    git clone https://github.com/Doofess/claude-setup C:\dev\claude-setup
    cd C:\dev\claude-setup
+   .\install.cmd -Check
    .\install.cmd
    ```
 
    `install.cmd` runs `install.ps1` under PowerShell 7 when it is installed, else Windows PowerShell, past 5.1's
-   blocked-scripts policy. From Git Bash, run `./install.sh`, which calls it.
+   blocked-scripts policy. From Git Bash, run `./install.sh`, which calls it. `-Check` before the first install
+   changes nothing and shows what the install will fix: with no `~/.claude/settings.json` yet, its `Claude Code
+   settings` row and the rows that read that file fail.
 
-4. Restart Claude Code and open a new terminal tab.
+5. Restart Claude Code and open a new terminal tab.
 
 The installer installs JetBrainsMono Nerd Font through winget if the machine has no Nerd Font, sets Windows Terminal's
 font and colour scheme. On a PC that still has the old setup, its first run also does the
@@ -229,6 +281,10 @@ font and colour scheme. On a PC that still has the old setup, its first run also
   come first. A wiki with uncommitted changes, untracked files or unpushed commits, or on no branch, is left exactly
   as it is and named in yellow: commit and push it yourself, and the next run follows the remote again. An empty wiki
   repo clones fine, and is followed once it has a page;
+- gives the wiki clone a commit identity: each of `user.name` and `user.email` it has no value for, in any git config,
+  is copied from the claude-setup clone's effective config into the wiki's own `.git/config`. Neither PC has a global
+  git identity, so without it the lead's first wiki commit fails with "Author identity unknown". A value the wiki
+  already has is never overwritten;
 - installs the two linters the builders' check hooks run on every edit, when they are missing: ruff
   (`winget install --id astral-sh.ruff -e`) and Biome, the version `package.json` pins (`npm ci` in the clone, which
   puts it in `node_modules`, so Node must be installed; a worktree has no `node_modules` of its own, so like the edit
@@ -263,8 +319,9 @@ to do. In this order:
 1. Uninstalls every plugin that `claude plugin list --json` shows at user scope (`claude plugin uninstall <id> --scope
    user`); Claude Code's own `@builtin` plugins, session plugins and claude.ai's synced ones are not touched. A plugin at
    project or local scope is not uninstalled: it is printed with its project folder and the command to run there
-   (`cd <folder>; claude plugin uninstall <id> --scope project`), except Matt Pocock's plugin installed for this clone,
-   the setup's own, which is printed as kept.
+   (`cd <folder>; claude plugin uninstall <id> --scope project`), except Matt Pocock's plugin for this clone, the
+   setup's own: printed as kept when its entry is clean, and as enabled but not installed when the entry carries an
+   error (the same run installs it).
 2. Removes every plugin marketplace but `claude-plugins-official` (`claude plugin marketplace remove <name>`; the names
    come from `claude plugin marketplace list --json`, or `~/.claude/plugins/known_marketplaces.json`).
 3. Deletes every file in `~/.claude/agents/` and the old `~/.claude/CLAUDE.md`. The same run's next step writes the new
@@ -300,8 +357,14 @@ hands to you with the exact command.
 
 After installing, the installer prints a `Same experience` table (`name  expected  actual  ok|FAIL`) and fails if any
 row is wrong. It checks everything that decides what the screen looks like: the Nerd Font and Windows Terminal's font
-face and `cellHeight`, the `Campbell` colour scheme, Claude Code's theme (`custom:clear` with its file), the status line command, the
-session-cards mod being loaded, and Claude Code 2.1.308+, Python 3.10+ and Git Bash. The shell rows cover the rest:
+face and `cellHeight`, the `Campbell` colour scheme, `Claude Code settings` (`~/.claude/settings.json` there and a
+JSON object; before the first install it reads `missing`, a FAIL, and the rows that read the file fail with it, with
+no raw error), Claude Code's theme (`custom:clear` with its file), the status line command (ending in `--labels`
+exactly when the PC has no Nerd Font), `Auto-compact window` (the window `~/.claude/settings.json` gives Opus 5.5, in
+Claude Code's order: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in its `env` or the shell's, then the model's `modelSettings`
+entry, then the top-level `autoCompactWindow`; compared as a token count, so `1M` or `1000k` passes for the template's 1000000 and any other window is a FAIL), the session-cards mod
+being loaded, and Claude Code 2.1.308+ from the native installer (`claude` resolving to `~/.local/bin/claude.exe`,
+with its version in `~/.local/share/claude/versions`), Python 3.10+ and Git Bash. The shell rows cover the rest:
 `Terminal profile overrides` (no profile sets its own font or colour scheme; `-KeepFont` / `-SkipFont` excuse font overrides and `-KeepScheme` colour scheme ones, and the row shows `kept`), `Terminal default profile` (PowerShell 7),
 `Git Bash profile` (present in Windows Terminal), `PowerShell 7` (pwsh found), `Windows PowerShell policy`
 (RemoteSigned or looser; a group-policy pin that is stricter is a FAIL and named), `PowerShell profiles` (the
@@ -312,13 +375,15 @@ sample data and prints it, so a broken bar or a mangled meter glyph stops the in
 Two rows cover the linters: `ruff` (found, with its version) and `Biome` (the Biome the edit check runs, from the
 clone's `node_modules` or, in a worktree, the main checkout's, is the version that folder's `package.json` pins; the
 row names the folder, and another version is a FAIL until the next install's `npm ci` there).
-Four rows cover the global layer, and read only too: `Global rules file` (`~/.claude/CLAUDE.md` byte for byte the
+Five rows cover the global layer, and read only too: `Global rules file` (`~/.claude/CLAUDE.md` byte for byte the
 same as `global/CLAUDE.md`; `missing` or `differs` is a FAIL, and so is a clone without the source), `Saved workflows`
 (each `workflows/*.js` and its state in `~/.claude/workflows/`; one `missing` or `differs` is a FAIL), `agent-wiki`
 (`clean`, or what it is instead: `missing`, `not a clone` and `unreachable` are a FAIL; `dirty`, `ahead`,
 `diverged` and `detached` show `kept`, since that is your work and the installer leaves it; `behind` shows `kept`
 under `-Check`, with a note that the next full run fast-forwards it, and is a FAIL after a full run, whose
-fast-forward then failed; `-Check` reads the remote with `git ls-remote` and never fetches) and `Pre-merge gate` (`~/.claude/skills/pre-merge-review/gate.py` present).
+fast-forward then failed; `-Check` reads the remote with `git ls-remote` and never fetches), `Wiki commit identity`
+(the `user.name <user.email>` the wiki clone commits as; an unset one, or no clone, is a FAIL until the next full run
+copies the claude-setup clone's) and `Pre-merge gate` (`~/.claude/skills/pre-merge-review/gate.py` present).
 One row covers this repo's own plugin: `Matt Pocock plugin` (`claude plugin list --json`, run in the clone, shows
 `mattpocock-skills@claude-plugins-official` at project scope for this clone (a `projectPath` that is its main checkout
 or under it) with no error; `missing`, with the CLI's error when it
@@ -328,9 +393,18 @@ The install records the keep flags it ran with in `~/.claude/claude-setup-state.
 
 ## Changing something
 
-Edit the files here, run `.\install.ps1`, commit and push. On the other machine: `git pull`, then `.\install.ps1`.
+`main` is protected: a change reaches it only through a reviewed pull request, as CLAUDE.md's Flow says.
 
-From Claude Code's `!` prompt (Git Bash, so use forward slashes):
+1. Work in a worktree under `.claude/worktrees/`, on a branch of its own, and commit there.
+2. Push the branch and open a pull request.
+3. Run the `pre-merge-review` skill on it, then merge the reviewed head:
+   `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`. Leave the worktree directory
+   first, or its removal fails.
+4. Install from `main`, never from a worktree (a worktree's install points `CLAUDE_CODE_PLUGIN_DIRS` at the worktree):
+   `git pull` in `C:\dev\claude-setup`, then `pwsh -NoProfile -File install.ps1`.
+
+On the other machine: `git pull` on `main`, then the same install. From Claude Code's `!` prompt (Git Bash, so use
+forward slashes):
 
 ```bash
 git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/dev/claude-setup/install.ps1
@@ -338,7 +412,8 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 
 ## Daily habits
 
-- `/clear` when the context meter nears 100% (the auto-compact point), or when `/context` shows usage near 267k.
+- `/clear` when the context meter nears 100% (the auto-compact point), or when `/context` shows usage near 967k on
+  Opus 5.5 (267k on a model with the 300k window).
 - `/usage` weekly; `/context` when a session feels heavy; `/skill-doctor` monthly to spot skills that load but never run.
 - Start sessions from the repo folder, not `C:\Windows\System32`. Windows Terminal opens in `C:\dev`, and the
   PowerShell 7 profile moves a shell started in System32 (Start menu, taskbar) to `C:\dev`.
@@ -349,7 +424,7 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 
 | In this repo | On the machine |
 | --- | --- |
-| `settings.json` | written fresh as `~/.claude/settings.json` on a PC's first run, merged into it after (model and effort, theme, status line, `env`, skill overrides, permissions; see the merge rules below) |
+| `settings.json` | written fresh as `~/.claude/settings.json` on a PC's first run, merged into it after (model and effort, theme, status line, `env`, skill overrides, Opus 5.5's window in `modelSettings`, permissions; see the merge rules below) |
 | `global/CLAUDE.md` | `~/.claude/CLAUDE.md`, the global rules, written on every run when missing or different (after the clean slate's one-time deletion of the old file); the file it replaces goes to the run's backup folder |
 | none (`Doofess/agent-wiki`, a private repo of its own) | cloned to `C:\dev\agent-wiki`, whatever folder the claude-setup clone is in, through `gh`'s credentials, fast-forwarded on every run when clean; local changes and unpushed commits are left alone |
 | `themes/*.json` | `~/.claude/themes/`; `custom:clear` is Claude Code's `dark` with `userMessageBackground` set to Campbell's background `#0c0c0c`, so the sticky prompt line at the top (the last prompt, once it scrolls away) has no grey bar, and `background` set to Campbell's bright white `#F2F2F2`, so background work (the `1 shell` pill under the prompt, the background-tasks dialog) is white instead of cyan. A typed `/command`'s echo row and the selected row in the background-tasks list lose their grey too. Its text stays the dim `subtle` grey and it has no border: Claude Code draws that one-row line itself, with no mod hook |
@@ -391,7 +466,8 @@ The user level (written into `~/.claude/` on every PC) holds only:
 
 - the template (`settings.json` here, written into `~/.claude/settings.json`): the status line, the `custom:clear`
   theme, the session-cards mod, permissions (`bypassPermissions`), the model (`opus`) at `xhigh` effort, the 11 skills
-  no project uses turned off, and a few preferences (`autoCompactWindow`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run);
+  no project uses turned off, and a few preferences (`autoCompactWindow` at 300k, with Opus 5.5's own 1M in
+  `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run);
 - the global rules (`global/CLAUDE.md` here, written as `~/.claude/CLAUDE.md`; see [The team lead](#the-team-lead));
 - skills: `advisor-switch`, `chief-of-staff`, `setup-check` and `pre-merge-review`;
 - saved workflows: `setup-review` (`workflows/setup-review.js` here, written into `~/.claude/workflows/`).
@@ -408,9 +484,16 @@ project that needs one adds it in its own `.claude/settings.json` (MCP servers i
 
 On a PC's first run the template is written as `~/.claude/settings.json` (see the clean slate above). After that
 `settings.json` is merged into the machine's: `env` and `skillOverrides` entry by entry (the repo wins a conflict, the
-machine's other entries stay, so a skill a machine turned off itself stays off), `permissions` with arrays unioned, and
-every other key replaced by the repo's value. A key removed from
-the repo stays on the machine, so retiring one needs an explicit step in `install.ps1`.
+machine's other entries stay, so a skill a machine turned off itself stays off), `modelSettings` model by model and key
+by key (the template's `claude-opus-5-5.autoCompactWindow` wins; the per-model `effortLevel`, `maxEffortLevel` and
+windows that `/effort` and `/autocompact` save, and every other model's entry, stay), `permissions` with arrays
+unioned, and every other key replaced by the repo's value. A key removed from the repo stays on the machine, so
+retiring one needs an explicit step in `install.ps1`.
+
+Within one settings file Claude Code (2.1.332) takes a model's `modelSettings` window over the top-level
+`autoCompactWindow`, and clamps either to the model's context. Sonnet 5.5 and Haiku 5.5 have a 1M context too, so a
+top-level 1M would give them 1M as well (probed with `/context`, 2026-11-30); the 1M is Opus 5.5's own entry, and the
+other models keep the top-level 300k.
 
 `skillOverrides` is the exception: its overrides retire themselves. Each run records the overrides it wrote (the
 template's) as `skillOverrides` in `~/.claude/claude-setup-state.json`, rewriting the record only when it changes. On

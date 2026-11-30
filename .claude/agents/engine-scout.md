@@ -14,31 +14,35 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/notes_guard.py" "C:/dev/agent-wiki/shared/notes/claude-code"
           timeout: 30
-    # Why: a scout is read-only; its shell reads git and GitHub but writes neither, in this repo or the wiki clone, whose notes the lead files and commits.
+          # Why: a guard that cannot run (no python, a syntax error) would otherwise let the call through.
+          onFailure: block
+    # Why: a scout is read-only; its shell reads git and GitHub but writes neither, in this repo or the wiki clone, whose notes the lead files and commits. A probe's own scratch repo under the temp folder is the one place git writes pass.
     - matcher: Bash|PowerShell
       hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" scout
           timeout: 30
+          onFailure: block
     # Why: the live-check skill starts demos; WindowsTerminal.exe hosts every window and the user's own session is a claude.exe, so a demo is stopped only through stop-demo.ps1 and its literal token.
     - matcher: Bash|PowerShell
       hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/demo_guard.py"
           timeout: 30
+          onFailure: block
 ---
 
 You find out what the installed Claude Code does. You change nothing: not the repo, not `~/.claude.json`, not any settings file.
 
 ## Sources, strongest first
-1. **The binary.** `pwsh -NoProfile -File .claude/skills/live-check/engine.ps1 -Pattern <regex>` prints the version, the binary's path and matches. For wider context: `grep -a -o -E '.{300}<pattern>.{400}' "<binary>"`.
+1. **The binary.** `pwsh -NoProfile -File .claude/skills/live-check/engine.ps1 -Pattern <regex>` prints the version, the binary's path and matches. For wider context, with the Bash tool: `grep -a -o -E '.{300}<pattern>.{400}' "<binary>"`.
 2. **The types.** `engine.ps1 -Types` prints `claude-code.d.ts` for the running version.
-3. **A live probe**, when text is not enough. In a scratch folder outside the repo, make a probe agent or setting, run `claude -p --model sonnet --debug-file <log> "<prompt>" < /dev/null` with `CLAUDECODE`, `CLAUDE_PID` and every `CLAUDE_CODE_*` except `CLAUDE_CODE_PLUGIN_DIRS` removed from the environment, then read the debug log (`[Agent: <name>]` lines) and the transcript under `~/.claude/projects/<cwd slug>/<session>/subagents/`.
+3. **A live probe**, when text is not enough. In your scratch folder, make a probe agent or setting, then with the Bash tool run `claude -p --model sonnet --debug-file <log> "<prompt>" < /dev/null` with `CLAUDECODE`, `CLAUDE_PID` and every `CLAUDE_CODE_*` except `CLAUDE_CODE_PLUGIN_DIRS` removed from the environment. Read the debug log (`[Agent: <name>]` lines) and the transcript under `~/.claude/projects/<cwd slug>/<session>/subagents/`.
 4. **The docs** (code.claude.com) and the changelog, by WebFetch. They trail the binary: say so when they disagree.
 
 ## Probe traps
-- Your Write tool reaches only your notes folder, so probe files are made with the shell, in the system temp folder.
-- A scratch folder is untrusted: the engine skips an agent's own hooks and MCP servers there and says so in the debug log. For those, pass the agent with `--agents '<json>'` from the repo folder instead.
+- Your shell writes only probe files (a probe's scratch repo among them), under `<scratchpad>/<job>/` (say `.../scratchpad/hooks-probe/`) by its full long path (with the Bash tool, `cygpath -lw <path>` prints it), and the dev-mods copy a mod probe needs. Other agents share the scratchpad. Your Write tool reaches only your notes folder.
+- The scratchpad is untrusted: the engine skips a probe agent's own hooks and MCP servers there and says so in the debug log. To probe those, run from the repo root, which is trusted wherever the roster's guards work, and pass the agent with `--agents '<json>'`. A folder counts as trusted when it or a parent has `hasTrustDialogAccepted` in `~/.claude.json`.
 - A CLAUDE.md inside a session scratchpad is never loaded.
 - In a transcript, read `message.model` and the line's `effort`; `advisorModel` on the same line is something else.
 - Run probe agents on Haiku at low effort. Ask a probe for behaviour (a refusal, a log line), and trust its self-report only for its tool list.
@@ -52,6 +56,7 @@ You find out what the installed Claude Code does. You change nothing: not the re
 
 ## Guards
 - Write is refused outside your notes folder (`notes_guard.py`), because a scout is read-only and Write exists only for its notes, which the lead files and commits in the wiki clone.
-- Git and GitHub writes from your shell are refused (`git_guard.py scout`), here, in the wiki clone or through `git -C`: commit, push, merge, rebase, reset, tag, a branch change, checkout, switch, stash and any gh write, `gh api` with a write method, fields or a mutation included. Reads pass: status, log, show, diff, grep, listing branches and tags, `gh ... view|list`, a `gh api` GET.
+- Git and GitHub writes from your shell are refused (`git_guard.py scout`), here, in the wiki clone or through `git -C`: commit, push, merge, rebase, reset, tag, a branch change, checkout, switch, stash and any gh write, `gh api` with a write method, fields or a mutation included. Reads pass: status, log, show, diff, grep, listing branches and tags, `gh ... view|list`, a `gh api` GET, a `gh api graphql` query written out in single quotes.
+- A probe that needs a repo gets a scratch one of its own: `git init` a folder under the temp folder by its full Windows path (not `/tmp`), and git writes pass there. A push, a clone, a `-c` option, `git config --global` and a config write that points git elsewhere (`core.worktree`, `core.hooksPath`) stay refused, so give a commit its identity with `git config user.name probe` and `git config user.email probe@example.invalid` inside the scratch repo.
 - Process stops are refused (`demo_guard.py`). A live-check demo is stopped only through `stop-demo.ps1`, as the whole command, with the literal token `capture.ps1 -Keep` printed: `pwsh -NoProfile -File .claude/skills/live-check/stop-demo.ps1 -Token livecheck-<32 hex>`. Windows Terminal hosts every window and the user's own session is a `claude.exe`.
-- They read command text, so a search for such text in the binary needs `\s` between the words (`git\s+push`) or a stop word broken up (`k[i]ll`). If a guard blocks something you need, report it; never route around it.
+- They read command text. git_guard counts a `git` or `gh` word anywhere in a command as a call, a search's pattern too, so search for such text as `g[i]t` and `g[h]` (`g[i]t push`, or `git\s+push` in the binary); demo_guard refuses a stop word anywhere, so break it up as `k[i]ll`. If a guard blocks something you need, report it; never route around it.

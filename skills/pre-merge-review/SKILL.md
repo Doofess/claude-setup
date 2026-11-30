@@ -9,8 +9,10 @@ A pull request merges only after the built-in `/code-review` at `high` has revie
 each of its findings has been checked against the code. Auto-merge counts as merging: once it is on, GitHub merges the
 moment CI passes, whatever review is still running.
 
-`gate.py check` can run as a PreToolUse hook on Bash and PowerShell: it then refuses `gh pr merge` until a review of the
-PR's current head commit is recorded, and refuses a `git push` to a PR whose auto-merge is on. The installer does not
+`gate.py check` can run as a PreToolUse hook on Bash and PowerShell: it then refuses a merge until a review of the PR's
+current head commit is recorded, and refuses a `git push` to a PR whose auto-merge is on. A merge is `gh pr merge`, or
+the same through `gh api`: the REST `repos/<owner>/<repo>/pulls/<n>/merge` endpoint (any method), or a GraphQL
+`mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest`. The installer does not
 register that hook; a project wires it in its own `.claude/settings.json` (claude-setup does). Elsewhere the steps below
 are the whole procedure; the gate rows further down apply only where it is wired.
 
@@ -35,7 +37,7 @@ are the whole procedure; the gate rows further down apply only where it is wired
    new `headRefOid`), however small the change. Stop when a review leaves nothing that needs a change. If a third round
    still finds something that needs a change, stop and ask the user how to go on.
 6. **Record.** Write the verdicts to a file outside the repository (the system temp folder) with the file-writing tool,
-   not a shell heredoc or `echo`: the gate refuses any shell command whose text holds `gh pr merge`, even as data.
+   not a shell heredoc or `echo`: the gate refuses any shell command whose text holds a merge, even as data.
    One line per finding (`fixed` or `not changed`, `file:line`, what changed or why not), every round, newest
    round last; for a review with no findings, the line `no findings`. Then, from inside the repository:
 
@@ -67,8 +69,9 @@ was left and why); when GitHub has merged it, that it merged.
 | push refused: auto-merge is on | step 8 |
 | the PR could not be read (`gh` failed) | fix `gh` (auth, network, the selector); do not merge another way |
 | it cannot tell which repository (`GH_REPO`, `cd -`, a variable, a subshell) | name the PR by its URL |
-| `--match-head-commit` is missing or names another commit | add the full `headRefOid` the refusal names (the recorded head) |
-| the command only mentions `gh pr merge` or `git push` (a grep, a commit message, a heredoc) | write text with the file-writing tool, commit with `git commit -F <file>`, grep for `'gh pr merg[e]'` or `'git pus[h]'` |
+| `--match-head-commit` (or `-f sha=`, `expectedHeadOid`) is missing or names another commit | add the full `headRefOid` the refusal names (the recorded head) |
+| it cannot read which PR a `gh api` call merges (a variable, a file) | merge with `gh pr merge` as in step 7 |
+| the command only mentions a merge or `git push` (a grep, a commit message, a heredoc) | write text with the file-writing tool, commit with `git commit -F <file>`, grep for `'gh pr merg[e]'`, `'/merg[e]'`, `'mergePullReques[t]'` or `'git pus[h]'` |
 
 ## Red flags
 
@@ -83,5 +86,5 @@ was left and why); when GitHub has merged it, that it merged.
 | "Turn auto-merge on at PR creation, as usual" | Not any more: auto-merge goes on in step 7, after the record. |
 | "The review is slow; record `no findings` and merge" | The gate checks the record, not the review, so it can't stop this. The PR comment would tell the user a review ran that didn't. |
 
-Not covered by the gate: merges through `gh api` or the browser, a push of a branch other than the current one, `gh`
-aliases, and the user's own `!` commands. The steps still apply to all but the last.
+Not covered by the gate: merges through the browser, a `gh api` merge whose endpoint or mutation is assembled at run time
+or read from a file, a push of a branch other than the current one, `gh` aliases, and the user's own `!` commands. The steps still apply to all but the last.

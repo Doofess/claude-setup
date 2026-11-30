@@ -149,7 +149,7 @@ A claim about how the engine behaves, settled from its installed binary or its m
 ### The global layer
 
 **Global layer**:
-Everything this repo installs at user level, on every PC for every project: the template, the look, the global rules, the skills and the wiki.
+Everything this repo installs at user level, on every PC for every project: the template, the look, the global rules, the skills, the saved workflows and the wiki.
 _Avoid_: global config
 
 **Global rules**:
