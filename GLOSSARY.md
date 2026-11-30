@@ -137,7 +137,7 @@ Proof on the real thing, a Claude Code or Windows Terminal window or this PC aft
 _Avoid_: smoke test, manual test
 
 **Demo window**:
-The separate Claude Code window a live check starts, captures and closes; never the user's own session.
+The separate Claude Code window a live check of Claude Code starts, captures and closes; never the user's own session.
 
 **Engine**:
 Claude Code itself, as the program this setup builds on and probes.
@@ -230,7 +230,7 @@ A roster agent that changes the repo for one ticket, test first, in a worktree o
 A read-only roster agent that finds facts about the engine or the platform and keeps its notes outside the repo.
 
 **Verifier**:
-A roster agent that checks work rather than writing it: live checks, install checks, the shell matrix and test runs.
+A roster agent that checks work rather than writing it: live checks, the shell matrix and test runs.
 
 **Merger**:
 The roster agent that brings finished tickets into the integration branch.
