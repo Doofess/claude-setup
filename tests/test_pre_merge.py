@@ -473,8 +473,16 @@ class RestMergeTest(GateCase):
         for cmd in (API + "-X GET repos/o/r/commits -f sha=%s; %s" % (SHA_A, REST),
                     REST + " && " + API + "repos/o/r/commits -f sha=" + SHA_A,
                     'bash -c "' + REST + '" -f sha=' + SHA_A,
+                    API + "-X GET repos/o/r/commits -f m=$(cat msg.txt) -f sha=%s; %s" % (SHA_A, REST),
+                    REST + " -f commit_message=$(" + API + "repos/o/r/commits -f sha=" + SHA_A + ")",
+                    REST + " -f commit_message=$(" + API + "repos/o/r/commits -f sha=" + SHA_A,
                     "echo sha=%s; curl -X PUT https://api.github.com/repos/o/r/pulls/7/merge" % SHA_A):
             self.assertIn("is missing", self.denial(cmd), cmd)
+
+    def test_a_command_substitution_in_an_earlier_field_keeps_the_sha_field(self):
+        self.record()
+        for field in (" -f commit_message=$(cat msg.txt)", " -f commit_message=$(cat $(ls msg*.txt))"):
+            self.assertIsNone(self.check(REST + field + " -f sha=" + SHA_A), field)
 
     def test_a_quoted_gh_path_keeps_its_own_sha_field(self):
         self.record()

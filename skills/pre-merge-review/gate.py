@@ -181,12 +181,15 @@ def scan(text, esc):
     return states
 
 
-def region_end(text, start, limit, esc, outer=None):
+def region_end(text, start, limit, esc, outer=None, groups=None):
     """End of a command's arguments: the first separator, `)` (`"$(gh pr merge 3)"`) or `#` comment outside quotes,
     the closing `outer` quote when the command sits inside a quoted string (`bash -c "gh pr merge 3"`), or `limit`.
-    The `&` of a redirect (`2>&1`, `&>file`) is not a separator."""
+    The `&` of a redirect (`2>&1`, `&>file`) is not a separator. With a `groups` list, an unquoted `(...)` or `$(...)`
+    opened inside the arguments is one argument (`-f body=$(cat a; cat b)`): its span goes into `groups`, an
+    unclosed one running to the end."""
     quote = None
     skip = False
+    opens = []
     n = min(len(text), limit)
     for i in range(start, n):
         c = text[i]
@@ -198,14 +201,24 @@ def region_end(text, start, limit, esc, outer=None):
             if c == quote:
                 quote = None
         elif c == outer:
-            return i
+            break
         elif c in "\"'":
             quote = c
         elif c == "&" and (text[i - 1] == ">" or text[i + 1:i + 2] == ">"):
             continue
+        elif groups is not None and c == "(":
+            opens.append(i)
+        elif opens and c == ")":
+            groups.append((opens.pop(), i + 1))
+        elif opens and c in ";|&\n\r#":
+            continue
         elif c in ";|&\n\r)" or (c == "#" and text[i - 1].isspace()):
-            return i
-    return n
+            break
+    else:
+        i = n
+    if groups is not None:
+        groups.extend((o, i) for o in opens)
+    return i
 
 
 TOKEN_RE = re.compile(r"""(?:[^\s"']|"[^"]*"|'[^']*')+""")
@@ -295,17 +308,20 @@ def find_merges(command, states, esc):
 
 def api_call_pins(command, endpoint, states, esc):
     """The `sha=<head>` fields of the `gh api` call that holds the endpoint at `endpoint`: from its `gh api` to the
-    call's end, as region_end finds it. Why: a `sha=` of another call (`gh api .../commits -f sha=<head>; gh api -X PUT
-    .../merge`) does not pin the merge. None found (no `gh api` before the endpoint, as with curl) = no pins."""
+    call's end, as region_end finds it, past any `$(...)` in a field (`-f commit_message=$(cat msg.txt)`). Why: a
+    `sha=` of another call (`gh api .../commits -f sha=<head>; gh api -X PUT .../merge`, or one inside a `$(...)`)
+    does not pin the merge. None found (no `gh api` before the endpoint, as with curl) = no pins."""
     calls = list(GH_API_RE.finditer(command, 0, endpoint))
     if not calls:
         return []
     start = calls[-1].end()
+    groups = []
     # the quote open after `api`: a quoted command's (`bash -c "gh api ..."`), not a quoted gh.exe path's
-    end = region_end(command, start, len(command), esc, states[start][0])
-    if end < endpoint:  # that call ended before the endpoint: the endpoint is not a gh api argument
+    end = region_end(command, start, len(command), esc, states[start][0], groups)
+    if end < endpoint or any(o < endpoint < c for o, c in groups):  # the endpoint is not this call's argument
         return []
-    return [m.group("sha") for m in REST_PIN_RE.finditer(command, start, end)]
+    return [m.group("sha") for m in REST_PIN_RE.finditer(command, start, end)
+            if not any(o < m.start() < c for o, c in groups)]
 
 
 def find_rest_merges(command, states, esc):
