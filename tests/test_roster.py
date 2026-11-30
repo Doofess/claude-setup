@@ -423,12 +423,16 @@ class RosterTest(unittest.TestCase):
     def test_an_agent_with_both_shells_is_told_which_runs_each_shell_only_command(self):
         # #94: `< /dev/null` or `timeout 120` fails in PowerShell, `$PSVersionTable` in Bash. In an agent that holds both,
         # the line (or the document, for every command) names the tool; its preloaded skills from this repo count too.
-        only = {"Bash": (r"/dev/null", r"`timeout \d", r"`grep ", r"`sed ", r"`cygpath "),
+        # PR #118 review: PowerShell reads an unquoted `{owner}` in an argument as a script block and splits the argv.
+        unquoted_braces = r"`[^`]*\s[^\s'\"`]*\{\w+\}[^`]*`"
+        only = {"Bash": (r"/dev/null", r"`timeout \d", r"`grep ", r"`sed ", r"`cygpath ", unquoted_braces),
                 "PowerShell": (r"\$PSVersionTable", r"`\(?Get-[A-Z]\w+")}
         for name, (_, _, tools, skills, _) in ROSTER.items():
             if not {"Bash", "PowerShell"} <= set(tools.split(", ")):
                 continue
-            docs = {name: self.agents[name][1].split("\n## Guards\n", 1)[0]}  # Guards quote what a guard reads
+            # Guards quote what a guard reads; the sections after it (the Ticket loop) are commands to run.
+            head, guards = self.agents[name][1].split("\n## Guards\n", 1)
+            docs = {name: head + guards.partition("\n## ")[2]}
             for skill in skills:
                 for folder in ("skills", os.path.join(".claude", "skills")):
                     path = os.path.join(ROOT, folder, skill, "SKILL.md")
@@ -516,7 +520,7 @@ class RosterTest(unittest.TestCase):
                 self.assertIn(association, step, name)
             self.assertIn('"outside text, not built"', step, name)
             # The issue's own association is not among gh issue view's fields; the REST issue carries it.
-            self.assertIn("`gh api repos/{owner}/{repo}/issues/<n> --jq .author_association`", step, name)
+            self.assertIn("`gh api 'repos/{owner}/{repo}/issues/<n>' --jq .author_association`", step, name)
             self.assertIn("stop and report", step, name)
 
     def test_the_tracker_docs_list_keeps_who_wrote_each_issue_and_comment(self):

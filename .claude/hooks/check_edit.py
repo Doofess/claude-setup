@@ -1,9 +1,9 @@
-"""PostToolUse hook for the roster's code builders: check the file the agent just edited.
+"""PostToolUse hook for the roster's code builders and the merger: check the file the agent just edited.
 
 .ps1 must parse under Windows PowerShell 5.1, .py must pass ruff, the mods' .ts and .tsx must pass Biome (errors only).
 Exit 2 with the findings on stderr hands them to the agent; a missing tool, or a file outside a git repo, is silent.
 
-Why: the builder hears about a finding on the edit that caused it, not at review. It is advice and never a refusal,
+Why: the agent hears about a finding on the edit that caused it, not at review. It is advice and never a refusal,
 so, unlike the guards beside it, this script lets the edit stand whenever it cannot check it."""
 
 import json
