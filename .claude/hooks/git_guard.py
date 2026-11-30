@@ -717,13 +717,17 @@ def gh_runners(command, states):
         last_sep.append(sep)
         if c in SEPARATORS:
             sep = i
-    xargs = [x.start() for x in XARGS.finditer(command)]
+    # Why: an xargs in quotes is text (`git commit -m "Batch it with xargs, not gh pr"`), and so is a gh word inside
+    # xargs's quoted argument (`xargs echo "see gh pr"`); xargs runs gh unquoted or quoted as a word of its own (`"gh"`).
+    xargs = [x.start() for x in XARGS.finditer(command) if states[x.start()][0] is None]
 
     def runner(m):
         start = m.start()
         sep = last_sep[start]
         j = bisect.bisect_right(xargs, sep)
-        if j < len(xargs) and xargs[j] < start:
+        quote = states[start][0]
+        if j < len(xargs) and xargs[j] < start and (quote is None or (
+                command[start - 1] == quote and states[start - 1][0] is None)):
             return "xargs"
         k = start - 1
         while k > sep and command[k].isspace():
@@ -739,7 +743,12 @@ def gh_problem(words, raws, graphql, runner):
     if group == "api":
         # Why: REST and GraphQL reach every write gh pr has, and more (a commit through contents/, a merge into main).
         return api_problem(words, raws, graphql)
-    if group in GH_READ_GROUPS or verb in GH_READ_VERBS or "--help" in words or "-h" in words:
+    if group in GH_READ_GROUPS or verb in GH_READ_VERBS:
+        return None
+    # Why: a help flag shows help only where it is no flag's value: pflag takes the next word as a string flag's value
+    # (`gh pr comment 5 --body --help` posts), so it counts only in a call with no verb, and one xargs adds no words to
+    # (`xargs gh pr -R -h` gets `merge 1` after it).
+    if verb is None and runner != "xargs" and ("--help" in words or "-h" in words):
         return None
     # Why: a call with no verb run by xargs, or a verbless group run as a statement, gets the rest from elsewhere
     # (`echo merge 1 | xargs gh pr`), out of the guard's sight; the same words in text are no call (#112 item 3).
