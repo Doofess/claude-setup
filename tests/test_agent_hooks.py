@@ -1991,6 +1991,29 @@ class GitGuardNoSubcommandTest(GuardCase):
                 self.allowed(command)
             self.allowed("Get-Content README.md | Select-String git", tool="PowerShell")
 
+    def test_a_gh_call_with_no_subcommand_is_refused_for_every_profile(self):
+        for profile in ("builder", "merger", "scout"):
+            self.args = (profile,)
+            for command in ("echo pr merge 1 | xargs gh", "echo pr merge 1 | xargs gh -R o/r",
+                            'bash -c "echo pr merge 1 | xargs gh.exe"'):
+                self.refused(command)
+            for command in ("gh --version", "gh --help", "grep -c gh", "gh pr list | grep -c gh", "gh issue view 78"):
+                self.allowed(command)
+
+    def test_a_program_locator_takes_git_and_gh_as_names(self):
+        # A machine-checker comparing shells asks where each program is; the locator prints a path, never runs it.
+        for profile in ("builder", "merger", "scout"):
+            self.args = (profile,)
+            for command in ("which git", "which -a gh", "command -v git", "command -V gh", "whereis git",
+                            "which git; which gh", 'bash -lc "which git"', 'bash -lc "command -v gh"'):
+                self.allowed(command)
+            for command in ("Get-Command git", "gcm gh", "where.exe git", "where gh", "Get-Command -Name git",
+                            'pwsh -NoProfile -Command "Get-Command git"',
+                            'powershell -NoProfile -Command "(Get-Command gh).Source"'):
+                self.allowed(command, tool="PowerShell")
+            for command in ("which git && echo push | xargs git", "command -v gh; echo pr merge 1 | xargs gh"):
+                self.refused(command)
+
 
 if __name__ == "__main__":
     unittest.main()

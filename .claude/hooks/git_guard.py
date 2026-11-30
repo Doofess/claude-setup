@@ -5,8 +5,9 @@ Usage: git_guard.py builder | merger | scout   (the hook's JSON on stdin; exit 2
 
 every profile: gh is read-only. A known read verb passes on any group (`gh pr view|list|diff|checks|status`, `gh
          issue view`, `gh auth status`, `gh run list`); a REST `gh api` passes with GET and no fields. Every other gh
-         call is refused: the lead opens pull requests and writes to GitHub. A git call with no subcommand after it
-         (`xargs git`, whose subcommand comes at run time) is refused; `git --version` and `git --help` pass.
+         call is refused: the lead opens pull requests and writes to GitHub. A git or gh call with no subcommand
+         after it (`xargs git`, whose subcommand comes at run time) is refused; `git --version`, `gh --help`, a text
+         reader's argument (`grep -c gh`) and a locator's program name (`which git`, `Get-Command gh`) pass.
 builder: every push: `git push`, `git send-pack`, `git http-push`, `git subtree push`; every `gh api graphql`.
 merger:  every push but `git push [-u] origin <branch>` with a plain branch name that is not main (so no `:`
          refspec, --repo, other remote or push option), moving to main (checkout or switch to it, `-` or `@{-N}`,
@@ -84,7 +85,12 @@ SHELL_WORD = re.compile(r"\S+")
 # Why: a shell or eval anywhere runs text as code (`echo git commit | bash`), so no git word in that command is data.
 RUNNER = re.compile(r"(?<![\w.$-])(?:bash|sh|zsh|dash|ksh|fish|pwsh|powershell|cmd|iex|invoke-expression|eval|source|"
                     r"parallel)(?:\.exe)?(?![\w.-])", re.IGNORECASE)
-GH_WORD = re.compile(r"""(?<![\w.$-])gh(?:\.exe)?(?:[\\`]?["'])?(?=\s)""", re.IGNORECASE)  # gh, as git above
+GH_WORD = re.compile(r"""(?<![\w.$-])gh(?:\.exe)?(?:[\\`]?["'])?(?=\s|$)""", re.IGNORECASE)  # gh, as git above
+# A program locator and its options before a git or gh word, which it takes as a name (`which git`, `command -v gh`,
+# `Get-Command -Name git`). Why in a runner's command too (`pwsh -Command "Get-Command git"`): it prints a path and
+# never runs the program.
+LOCATOR = re.compile(r"""(?<![\w.$-])(?:which|whereis|where(?:\.exe)?|get-command|gcm|command\s+-v)(?:\s+-\w+)*\s+"""
+                     r"""(?:[\\`]?["'])?(?=(?:git|gh)\b)""", re.IGNORECASE)
 MUTATION = re.compile(r"\bmutation\b")
 REDIRECT = re.compile(r"""(?:[0-9]*|&|\*)(?:>>?|<)&?""")  # matched at a word's start; `*>` is PowerShell's all streams
 CONTINUATION = re.compile(r"(?:\\|`)\r?\n")  # Bash `\` and PowerShell backtick line continuations
@@ -104,8 +110,9 @@ UNKNOWN_BRANCH = ("changing history where the guard cannot tell the branch (a fo
                   "subshell, a quoted command, GIT_DIR, a folder git cannot read, or a HEAD move in the same command); "
                   "run it on its own in the integration branch's checkout, with a plain path")
 GIT_ASKS = {"--version": "version", "-v": "version", "--help": "help", "-h": "help"}  # Why: git runs them as these
-NO_SUBCOMMAND = ("a git call with no subcommand after it (`xargs git`), which gets one at run time where the guard cannot "
+NO_SUBCOMMAND = ("a %s call with no subcommand after it (`xargs %s`), which gets one at run time where the guard cannot "
                  "read it; write the subcommand out")
+GH_ASKS = ("--version", "--help", "-h")  # gh's options that run on their own
 PLAIN_BRANCH = re.compile(r"[\w.-]+(?:/[\w.-]+)*")  # a branch name, segments split by `/`: one way to match
 PUSH_PLAIN_FLAGS = ("-u", "--set-upstream", "-q", "--quiet", "-v", "--verbose", "--progress", "--no-progress",
                     "--porcelain")
@@ -319,7 +326,7 @@ def read_calls(command, calls, esc, data=None):
     word as text (`grep -c git`; `data`, the scout's data words, when already read)."""
     bare = {call["pos"] for call in calls if call["sub"] is None}
     if bare and not bare <= (data_words(command, esc) if data is None else data):
-        return NO_SUBCOMMAND, []
+        return NO_SUBCOMMAND % ("git", "git"), []
     return None, [call for call in calls if call["sub"] is not None]
 
 
@@ -600,8 +607,9 @@ def history_problem(command, cwd, states, calls):
 # ---- gh ----
 
 def gh_calls(command, states, esc):
-    """Each gh call as (its words, their raw text) (program_calls: `gh api repos/cli/gh -X DELETE` is one call)."""
-    return [(words, raws) for _, words, raws in program_calls(command, states, esc, GH_WORD)]
+    """Each gh call as (its start, its words, their raw text) (program_calls: `gh api repos/cli/gh -X DELETE` is one
+    call)."""
+    return [(m.start(), words, raws) for m, words, raws in program_calls(command, states, esc, GH_WORD)]
 
 
 def shell_fills(raw):
@@ -693,10 +701,16 @@ def gh_problem(words, raws, graphql):
 
 
 def first_gh_problem(command, states, esc, graphql=False):
-    for words, raws in gh_calls(command, states, esc):
+    bare = set()
+    for pos, words, raws in gh_calls(command, states, esc):
+        if gh_command(words)[0] is None and not set(GH_ASKS).intersection(words):
+            bare.add(pos)  # Why: as a git call with no subcommand (read_calls), gh's comes at run time (`xargs gh`)
+            continue
         problem = gh_problem(words, raws, graphql)
         if problem:
             return problem
+    if bare and not bare <= data_words(command, esc):
+        return NO_SUBCOMMAND % ("gh", "gh")
     return None
 
 
@@ -820,12 +834,14 @@ def reader_head(command, start, end, heads):
 
 
 def data_words(command, esc):
-    """The starts of the git words that are plainly data: arguments of a known text reader, in its quotes too, but not
-    in a command nested inside them (`echo "$(git commit)"`). None in a command that runs text as code."""
+    """The starts of the git and gh words that are plainly data: a locator's program name (LOCATOR), and arguments of
+    a known text reader, in its quotes too, but not in a command nested inside them (`echo "$(git commit)"`) nor in a
+    command that runs text as code."""
+    located = {m.end() for m in LOCATOR.finditer(command)}
     if RUNNER.search(command):
-        return set()
-    marks = {m.start() for m in GIT_WORD.finditer(command)}
-    data, heads, stack = set(), {}, []
+        return located
+    marks = {m.start() for pattern in (GIT_WORD, GH_WORD) for m in pattern.finditer(command)}
+    data, heads, stack = located, {}, []
     start, nested, quote, skip = 0, False, None, False
     for i, c in enumerate(command):
         if i in marks and not nested and reader_head(command, start, i, heads):
