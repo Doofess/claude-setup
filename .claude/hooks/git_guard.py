@@ -4,10 +4,11 @@ the role.
 Usage: git_guard.py builder | merger | scout   (the hook's JSON on stdin; exit 2 with the reason on stderr refuses it)
 
 every profile: gh is read-only. A known read verb passes on any group (`gh pr view|list|diff|checks|status`, `gh
-         issue view`, `gh auth status`, `gh run list`); a REST `gh api` passes with GET and no fields. A gh call with
-         no verb (`gh pr`, `gh -R o/r`) only prints help, so it passes, unless a runner word (xargs, parallel, find's
-         -exec) stands anywhere in the command, quoted or not: a runner can append the verb. Every other gh call is
-         refused: the lead opens pull requests and writes to GitHub.
+         issue view`, `gh auth status`, `gh run list`); a REST `gh api` passes with GET and no fields. A group with
+         no verb (`gh pr`, a gh alias) is refused, but with a help flag (`gh pr --help`); a call with no group (`gh -R
+         o/r`) passes. Both pass only with no runner word (xargs, parallel, find's -exec) anywhere in the command,
+         quoted or not: a runner can append the verb. Every other gh call is refused: the lead opens pull requests and
+         writes to GitHub.
 builder: every push: `git push`, `git send-pack`, `git http-push`, `git subtree push`, `git lfs push`; every `gh api
          graphql`.
 merger:  every push but `git push [-u] origin <branch>` with a plain branch name that is not main (so no `:`
@@ -27,8 +28,7 @@ scout:   (the scouts and the verifiers) every git call but a read (an allowlist:
 
 git is git under any spelling: `git.exe`, a full or quoted path to it, and global options before the subcommand
 (`-C <path>`, `--git-dir <dir>`, `-c <k=v>`); `git-lfs` is `git lfs`. A git or gh word followed by a space is a call
-wherever it stands, in every profile, a search's pattern too: a scout searches for such text as `g[i]t` or `g[h]` (a
-gh call with no verb passes but beside a runner word, as above).
+wherever it stands, in every profile, a search's pattern too: a scout searches for such text as `g[i]t` or `g[h]`.
 The one exception is a quoted path to git or gh that a locator looks up in a plain statement of its own
 (`which "C:/Program Files/Git/cmd/git.exe" -a`); a locator inside `(...)` or `$(...)` may have its result run, so the
 words after the `)` are that call's (`$(which "C:/x/git.exe") push`).
@@ -81,8 +81,9 @@ MUTATION = re.compile(r"\bmutation\b")
 GRAPHQL_URL = re.compile(r"https?://[^/\s]+/(?:api/)?graphql/?", re.IGNORECASE)  # github.com's, an Enterprise host's
 # A runner that appends words to the command it runs: xargs, GNU parallel, find's -exec/-execdir/-ok/-okdir, fd's
 # --exec/--exec-batch. fd's -x and -X are left out: as words they are too common (`bash -x`, `gh api -X GET`).
-# Why: matched anywhere, quoted or not, in any case, by the user's ruling (2026-11-30): a reading of where a runner
-# stands was bypassed twice (PR #118 review round 2), and a verbless gh call only prints help without one.
+# Why: it decides only whether a verbless gh call's help flag, or a gh call with no group, can pass: a runner can
+# append the group and verb. Matched anywhere, quoted or not, in any case, by the user's ruling (2026-11-30): a
+# reading of where a runner stands was bypassed twice (PR #118 review round 2).
 RUNNER = re.compile(r"\b(?:xargs|parallel)\b|(?<![\w-])--?(?:exec|ok)(?:dir)?\b", re.IGNORECASE)
 REDIRECT = re.compile(r"""(?:[0-9]*|&|\*)(?:>>?|<)&?""")  # matched at a word's start; `*>` is PowerShell's all streams
 CONTINUATION = re.compile(r"(?:\\|`)\r?\n")  # Bash `\` and PowerShell backtick line continuations
@@ -724,13 +725,16 @@ def gh_problem(words, raws, graphql, runner):
     if group in GH_READ_GROUPS or verb in GH_READ_VERBS:
         return None
     if verb is None:
-        # Why: a runner appends the verb out of the guard's sight (`echo merge 1 | xargs gh pr`); without one a call
-        # with no verb only prints help, and the same words in text are no call (#112 item 3). A help flag earns
-        # nothing: pflag takes it as a string flag's value (`gh pr comment 5 --body --help` posts, and has a verb).
-        if runner:
-            return ("a gh %scall with no verb beside a runner (xargs, parallel, find -exec), which can add the verb out "
-                    "of the guard's sight; write the verb out, or in text spell gh as g[h]" % (group + " " if group else ""))
-        return None
+        if group is None and not runner:  # `gh -R o/r` prints help, as on main
+            return None
+        # Why: a group with no verb gets it from elsewhere: a runner (`echo merge 1 | xargs gh pr`), a quoted argument
+        # list (`Start-Process gh 'pr merge 1'`), an eval (`eval "gh pr" merge 1`) or a gh alias (`gh pm`), all out
+        # of the guard's sight. A help flag passes only with no runner word anywhere, which can append the verb after
+        # the flag's value (`xargs gh pr -R -h`).
+        if group is not None and not runner and ("--help" in words or "-h" in words):
+            return None
+        return ("a gh %scall with no verb, which the guard cannot read as a read; write the verb out, or in text spell "
+                "gh as g[h]" % (group + " " if group else ""))
     if group == "pr" and verb == "merge":
         return "merging a pull request; that is the lead's, after the pre-merge review"
     if group == "pr":

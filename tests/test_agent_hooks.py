@@ -890,8 +890,8 @@ class GitGuardGhReadOnlyTest(GuardCase):
 
     def test_a_gh_call_with_no_verb_beside_a_runner_word_is_refused(self):
         # #100 item 4 and PR #118 review round 2 items 1, 2 and 4: a runner appends the verb out of the guard's sight,
-        # so by the user's ruling (2026-11-30) a runner word anywhere, quoted or not, in any case, refuses a verbless
-        # gh call. No reading of where the runner or the gh word stands.
+        # so a verbless gh call is refused beside a runner word anywhere, quoted or not, in any case, help flag or no
+        # group included. No reading of where the runner or the gh word stands.
         for profile in self.PROFILES + ("scout",):
             self.args = (profile,)
             for command in ("echo merge 1 | xargs gh pr", "echo create -t x | xargs -n3 gh issue",
@@ -913,19 +913,40 @@ class GitGuardGhReadOnlyTest(GuardCase):
         self.assertIn("a gh call with no verb", self.refused("echo pr merge 1 | xargs gh -R o/r"))
         self.assertIn("a gh pr call with no verb", self.refused("echo merge 1 | xargs gh pr"))
 
-    def test_a_gh_call_with_no_verb_and_no_runner_word_passes(self):
-        # Without a runner a verbless gh call only prints help, and a verbless gh phrase in text is no call (#112 item 3).
+    def test_a_gh_call_with_a_group_and_no_verb_is_refused_wherever_it_stands(self):
+        # PR #118 review round 3 items 1 to 3 (sim 0007 attempt 8): the verb can come from a quoted argument list, an
+        # eval of a string or variable, or a gh alias, so a group with no verb is refused, quoted or not, as on main.
         for profile in self.PROFILES + ("scout",):
             self.args = (profile,)
-            for command in ("gh pr", "gh pr --help", "gh help pr", "gh status", "gh --version", "(gh pr)",
-                            "git status; gh issue", "echo Read it with gh issue", "echo 'see gh pr'",
-                            'cat <<EOF\nRead it with gh issue\nEOF'):
+            for command in ("Start-Process gh -ArgumentList 'pr merge 1'", "Start-Process gh 'pr merge 1' -Wait",
+                            "Start-Process -FilePath gh -ArgumentList 'pr','merge','1'", "gh pm", "gh pr", "(gh pr)",
+                            'eval "gh pr" merge 1', "iex ('gh pr ' + 'merge 1')",
+                            "Invoke-Expression ('gh pr ' + 'merge 1')", 'cmd="gh pr"; $cmd merge 1',
+                            "git status; gh issue", "echo 'see gh pr'", 'git commit -m "Read it with gh issue"'):
+                self.refused(command)
+                self.refused(command, tool="PowerShell")
+
+    def test_a_help_flag_passes_a_verbless_call_only_with_no_runner_word(self):
+        # PR #118 review round 1: a runner appends the verb after the help flag's value (`xargs gh pr -R -h`).
+        for profile in self.PROFILES + ("scout",):
+            self.args = (profile,)
+            for command in ("gh pr --help", "gh issue -h", "gh help pr", "gh status", "gh --version", "gh pr list",
+                            "gh issue view 5"):
                 self.allowed(command)
                 self.allowed(command, tool="PowerShell")
-        self.args = ("builder",)
-        for command in ('git commit -m "Read it with gh issue"', 'git commit -m "Read the ticket with gh issue"'):
-            self.allowed(command)
-            self.allowed(command, tool="PowerShell")
+            for command in ("xargs gh pr -R -h", "echo merge 1 | xargs gh pr --help"):
+                self.refused(command)
+                self.refused(command, tool="PowerShell")
+
+    def test_a_gh_call_with_no_group_passes_unless_a_runner_word_stands_anywhere(self):
+        # As on main, but PR #118 review round 2: `echo pr merge 1 | xargs gh -R o/r` gets its group and verb appended.
+        for profile in self.PROFILES + ("scout",):
+            self.args = (profile,)
+            self.allowed("gh -R o/r")
+            self.allowed("gh -R o/r", tool="PowerShell")
+            for command in ("echo pr merge 1 | xargs gh -R o/r", "echo 'xargs' gh -R o/r"):
+                self.refused(command)
+                self.refused(command, tool="PowerShell")
 
     def test_a_gh_call_with_a_write_verb_is_refused_with_or_without_a_runner(self):
         for profile in self.PROFILES + ("scout",):
@@ -2236,16 +2257,15 @@ class GitGuardStrictReadingTest(GuardCase):
                 self.allowed(command, tool="PowerShell")
 
     def test_a_scouts_search_for_git_or_gh_text_passes_spelled_g_i_t(self):
-        # #100 item 3 (sim 0007 attempt 5): the strict reading stays, in any case, so the scouts' and verifiers' files
-        # say to spell such a search g[i]t / g[h]. A gh phrase with no verb is the exception (PR #118 review round 2
-        # item 5): it passes unless a runner word stands anywhere in the command.
+        # #100 item 3 (sim 0007 attempts 5 and 8): the strict reading stays, in any case, a gh phrase with no verb
+        # included, so the scouts' and verifiers' files say to spell such a search g[i]t / g[h].
         self.args = ("scout",)
         for command in ('rg -n "gh pr create" docs', 'rg -n "Git Bash" docs', "Select-String -Pattern 'GH pr create' x.md",
-                        'rg -l "gh pr" docs | xargs wc -l', "Select-String -Pattern 'GH pr' x.md | parallel echo"):
+                        'rg -l "gh pr" docs | xargs wc -l', "Select-String -Pattern 'GH pr' x.md | parallel echo",
+                        "Select-String -Pattern 'GH pr' x.md", 'rg -n "gh issue" docs'):
             self.refused(command)
             self.refused(command, tool="PowerShell")
         for command in ('rg -n "g[h] pr create" docs', 'rg -n "G[i]t Bash" docs', "Select-String -Pattern 'G[H] pr' x.md",
-                        "Select-String -Pattern 'GH pr' x.md", 'rg -n "gh issue" docs',
                         'rg -l "g[h] pr" docs | xargs wc -l'):
             self.allowed(command)
             self.allowed(command, tool="PowerShell")
