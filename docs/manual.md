@@ -85,8 +85,9 @@ The icons come from a Nerd Font. On a machine without one, the installer switche
 Nothing to look at here, but it shapes every session:
 
 - **`advisor-switch`**: turns Claude Code's advisor on (Opus, or Fable when Opus is stuck) and off for one project, in
-  its `.claude/settings.local.json`. Claude runs it itself before and after a plan with workers; the installer removes a
-  user-level `advisorModel`, so the advisor is never on in every project at once.
+  its `.claude/settings.local.json`. Claude runs it itself before and after large work (an `implement-spec` run or a
+  multi-ticket batch); the installer removes a user-level `advisorModel`, so the advisor is never on in every project at
+  once.
 - **`pre-merge-review`**: the review a pull request gets before it is merged: the built-in `/code-review` at `high`, Claude
   checks every finding against the code and fixes the real ones, new commits are reviewed again, then it merges with
   `gh pr merge <PR url> --squash --delete-branch`. The skill also holds `gate.py`, a `PreToolUse` hook script that
@@ -135,7 +136,9 @@ again, write the wiki or run a retro unless the brief says so.
 
 The `chief-of-staff` skill (`skills/chief-of-staff/`, adapted from Matt's, with the source commit and his licence in its
 folder) holds the procedures the lead runs and the wiki's conventions. The lead loads it before a session's first brief
-or wiki read.
+or wiki read, after friction, and before it changes its own setup. It cues Matt's commands only in a project that
+enables his plugin, and starts large work with `/mattpocock-skills:grill-with-docs`, which keeps `GLOSSARY.md` and
+`docs/adr/` current while it grills.
 
 ### The wiki
 
@@ -167,7 +170,8 @@ This repo is a project like any other, with a toolset of its own that is install
   debug-log warning (the builders' preloaded `tdd` is skipped). The install rewrites the tracked
   `.claude/settings.json` (key order and line endings), so the installer puts its bytes back. His per-repo setup is done as his `setup-matt-pocock-skills`
   would do it, and CLAUDE.md's `## Agent skills` block points at its three files:
-  - `docs/agents/issue-tracker.md`: GitHub Issues on `Doofess/claude-setup`; pull requests are not a request surface.
+  - `docs/agents/issue-tracker.md`: GitHub Issues on `Doofess/claude-setup`; pull requests are not a request surface,
+    and work closes through them: one pull request per spec closes the spec and its tickets.
   - `docs/agents/triage-labels.md`: the five default triage labels, all present on GitHub.
   - `docs/agents/domain.md`: single-context domain docs, one `GLOSSARY.md` at the root and `docs/adr/` once the first
     decision is recorded.

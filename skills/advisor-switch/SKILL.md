@@ -1,6 +1,6 @@
 ---
 name: advisor-switch
-description: Use when about to execute a multi-step plan with subagent workers (advisor on, Opus), when Opus at xhigh is stuck on a problem (advisor Fable), or when that plan or problem is done (advisor off). Switches Claude Code's advisor for the current project only.
+description: Use when about to start large work, an implement-spec run or a multi-ticket batch (advisor on, Opus), when Opus at xhigh is stuck on a problem (advisor Fable), or when that work or problem is done (advisor off). Switches Claude Code's advisor for the current project only.
 ---
 
 # Advisor, per project
@@ -14,12 +14,12 @@ in this project: the setting lives in the project's `.claude/settings.local.json
 
 | Situation | Run |
 |---|---|
-| About to execute a multi-step plan whose tasks go to Sonnet `worker` subagents | `opus` |
+| About to start large work: an `implement-spec` run, or a batch of several tickets for subagents | `opus` |
 | Opus at `xhigh` is stuck on the same problem after real attempts | `fable` (its own weekly cap; ask the user for `/model fable` only if that is not enough) |
-| The plan is finished, or the stuck problem is solved | `off` |
+| The large work is finished, or the stuck problem is solved | `off` |
 | Unsure what is set | `status` |
 
-Small inline work, questions and single-file fixes do not need it. Don't ask the user to type `/advisor`: it writes
+A single ticket, a question or a plan the lead runs itself does without it. Don't ask the user to type `/advisor`: it writes
 the user-level file.
 
 ## How
