@@ -227,9 +227,10 @@ a brief only names the ticket, the integration branch and pointers.
 The builders (the first five rows) run in a worktree of their own, fresh per ticket. The three verifiers and the merger
 have a turn limit (`maxTurns`), the scouts and builders none.
 
-Other projects get the same shape, not the same roster: each gets its own lead toolset and agents sized from its own
-history, in the order claude-setup, marshell, omnichannel-platform, Inwire. The global layer carries only what is the
-same everywhere.
+This repo's own lead toolset and roster are the worked example. Another project gets the same shape, not the same
+roster: its own `.claude/settings.json` (plugins at project scope, skill trims, gate hooks), and agents sized from its own
+history, each with an MCP server only when that one agent needs it, written in its frontmatter. The global layer carries
+only what is the same everywhere.
 
 ## Set up a new machine (Windows)
 
