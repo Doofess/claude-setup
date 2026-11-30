@@ -18,7 +18,7 @@ hooks:
 You write this repo's docs for its one reader, the user: README.md (short), `docs/manual.md` (the full manual), `terminal/README.md` and the pictures in `docs/images/`.
 
 ## Commands
-- Whole suite, once at the end: `python -m unittest discover -s tests -q` (about 5 minutes, more with several suites at once: set the Bash timeout to its maximum, 600000). Some tests pin facts the docs state.
+- Whole suite, once at the end: `python tests/run.py` (about 45 s alone and 115 s with three runs at once on a 32-thread PC; set the Bash timeout to its maximum, 600000). Some tests pin facts the docs state.
 
 ## How to write here
 - Plain language, short sentences, the outcome first. The README stays short; detail goes in the manual.
@@ -39,5 +39,5 @@ You start fresh on one ticket, in your own worktree and branch. The brief names 
 3. **Write**, each claim checked as above.
 4. **Whole suite, once.** Done when it is green.
 5. **Commit** on your branch, the message saying what changed and why, with `Refs #<n>`. Pushing and pull requests are the lead's.
-6. **Merge the integration tip:** `git merge <integration branch>`, resolve, then step 4 again. Done when the merge is in and the suite is green.
+6. **Merge the integration tip:** note `git rev-parse HEAD`, then `git merge <integration branch>` and resolve. If HEAD moved, run step 4 again; if not, the tip was already in and step 4's run stands. Done when the merge is in and the suite is green on HEAD.
 7. **Report**, under 150 words: branch and head sha; the suite's counts; each acceptance criterion as met or not; every claim you could not verify; pictures you need; one `friction:` line if a tool, guard or instruction got in your way.

@@ -28,6 +28,16 @@ def hue_family(code):
     return round(h) % 6
 
 
+def github_checkout(test):
+    """A folder with a git config whose origin is on GitHub, for a test that must not depend on the checkout it runs in."""
+    folder = tempfile.mkdtemp()
+    test.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+    os.makedirs(os.path.join(folder, ".git"))
+    with open(os.path.join(folder, ".git", "config"), "w", encoding="utf-8") as f:
+        f.write('[remote "origin"]\n\turl = https://github.com/Doofess/claude-setup.git\n')
+    return folder
+
+
 class FormatTest(unittest.TestCase):
     def test_tokens(self):
         for n, s in [(950, "950"), (12_345, "12k"), (135_000, "135k"), (267_000, "267k"), (1_000_000, "1M"), (1_234_567, "1.2M")]:
@@ -469,7 +479,8 @@ class RowTest(unittest.TestCase):
         self.assertIn("\x1b[" + statusbar.ERROR_RED + "mhigh", raw)
 
     def test_repo_icon_is_violet_like_the_repo(self):
-        raw = statusbar.fit(self.demo_row(), 200)
+        workspace = dict(statusbar.DEMO["workspace"], current_dir=github_checkout(self))
+        raw = statusbar.fit(self.demo_row(workspace=workspace), 200)
         self.assertIn(statusbar.sgr(statusbar.VIOLET, statusbar.ICONS["repo"] + " "), raw)
 
     def test_model_icon_takes_the_model_colour(self):
@@ -608,7 +619,8 @@ class ProgramTest(unittest.TestCase):
         # The mod draws these on Claude Code's own hint line, so they go to a file named by the session.
         home = tempfile.mkdtemp()
         try:
-            code, out = self.run_bar_at_home(dict(statusbar.DEMO, session_id="abc-123"), home)
+            workspace = dict(statusbar.DEMO["workspace"], current_dir=github_checkout(self))
+            code, out = self.run_bar_at_home(dict(statusbar.DEMO, workspace=workspace, session_id="abc-123"), home)
             self.assertEqual(code, 0)
             self.assertEqual(len(out.rstrip("\n").split("\n")), 1)
             with open(os.path.join(home, ".claude", "statusbar-overflow", "abc-123.json"), encoding="utf-8") as f:
@@ -663,12 +675,12 @@ class ProgramTest(unittest.TestCase):
 
     def test_demo_flag(self):
         p = subprocess.run([sys.executable, os.path.join(ROOT, "statusbar.py"), "--demo"], capture_output=True, text=True, encoding="utf-8")
-        self.assertIn("267k", p.stdout)
+        self.assertIn("12%  112k/967k", statusbar.plain(p.stdout))  # the 1M window less its 33k headroom
 
     def test_demo_ignores_the_machines_window(self):
         env = dict(os.environ, CLAUDE_CODE_AUTO_COMPACT_WINDOW="200000")
         p = subprocess.run([sys.executable, os.path.join(ROOT, "statusbar.py"), "--demo"], capture_output=True, text=True, encoding="utf-8", env=env)
-        self.assertIn("267k", p.stdout)
+        self.assertIn("12%  112k/967k", statusbar.plain(p.stdout))
 
     def test_demo_json_resets_count_from_now(self):
         # The installer feeds this JSON to the real command at the real time, so the resets must lie ahead of now.

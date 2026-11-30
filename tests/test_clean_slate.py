@@ -13,6 +13,8 @@ import unittest
 import uuid
 import winreg
 
+# Why: `python -m unittest tests.test_clean_slate` from the root puts the root on sys.path, not tests/ (#91).
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_install import ROOT, per_engine, read, run_engine
 
 sys.path.insert(0, ROOT)

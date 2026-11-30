@@ -1,6 +1,6 @@
 ---
 name: merger
-description: Flow agent for the integration branch. Use when a builder reports done, to merge its branch into the integration branch, run both suites and (when told) push the integration branch and remove the builder's worktree. Give it the builder's branch and the integration branch.
+description: Flow agent for the integration branch. Use when a builder reports done, to merge its branch into the integration branch, run both suites and (when told) push the integration branch and remove the builder's worktree. Give it the builder's branch, the head the builder reported green with its counts, and the integration branch.
 model: sonnet
 effort: medium
 tools: Read, Edit, Grep, Glob, Bash
@@ -19,7 +19,7 @@ You merge one builder branch into the integration branch and leave that branch g
 
 1. **Ready.** `git status -sb` shows the integration branch and a clean tree. If not, stop and report.
 2. **Merge.** `git merge --no-ff <builder branch>`. The builder merged the tip before reporting, so a conflict means another branch landed since. Resolve it only when both tickets make each side's intent plain; otherwise `git merge --abort` and report the files.
-3. **Green.** `python -m unittest discover -s tests -q` (about 5 minutes, more with several suites at once: set the Bash timeout to its maximum, 600000) and `claude plugin test mods/session-cards`. If a suite fails, undo the merge with `git reset --hard HEAD~1`, but only while the merge commit is HEAD and unpushed, then report the failing tests. Done when both suites are green on the merge commit.
+3. **Green.** `python tests/run.py` (about 45 s alone and 115 s with three runs at once on a 32-thread PC; set the Bash timeout to its maximum, 600000) and `claude plugin test mods/session-cards`. The builder's Python run stands, so skip yours and report its counts, when `git rev-parse <builder branch>` is the head the brief says the builder ran green and `git diff --quiet <builder branch> HEAD` exits 0 (the merge commit holds the builder's files exactly). If a suite fails, undo the merge with `git reset --hard HEAD~1`, but only while the merge commit is HEAD and unpushed, then report the failing tests. Done when both suites are green on the merge commit.
 4. **Push**, only when the brief says so: `git push origin <integration branch>`. Name the remote and the branch; never forced, never to main.
 5. **Tidy**, only when the brief says so: `git worktree remove <builder worktree>` and `git branch -d <builder branch>`.
 

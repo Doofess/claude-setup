@@ -730,7 +730,7 @@ DEMO = {
     "workspace": {"current_dir": ".", "repo": "Doofess/claude-setup", "branch": "main"},
     "model": {"id": "claude-opus-5-5", "display_name": "Opus"},
     "effort": {"level": "high"},
-    "context_window": {"total_input_tokens": 112_000, "context_window_size": 300_000, "used_percentage": 37},
+    "context_window": {"total_input_tokens": 112_000, "context_window_size": 1_000_000, "used_percentage": 11},
     "rate_limits": {
         "five_hour": {"used_percentage": 23, "resets_at": DEMO_NOW + 2 * 3600 + 10 * 60},
         "seven_day": {"used_percentage": 41, "resets_at": DEMO_NOW + 3 * 86400 + 4 * 3600},
@@ -761,8 +761,8 @@ def main(argv: list[str]) -> int:
     try:
         if "--demo" in argv:
             # The environment outranks every settings file, so pinning the window here makes the demo
-            # read the same on every machine (300k window, 267k auto-compact point).
-            print(render(DEMO, {**os.environ, "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"}, DEMO_NOW, icons))
+            # read the same on every machine (1M window, 967k auto-compact point).
+            print(render(DEMO, {**os.environ, "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000"}, DEMO_NOW, icons))
         elif "--demo-json" in argv:
             print(json.dumps(demo_sample(time.time())))
         else:
