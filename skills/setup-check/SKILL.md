@@ -58,14 +58,11 @@ the machine is fixed by the installer, not by editing the repo.
    - `~/.claude/skills/pre-merge-review/gate.py` exists. A project's gate hook ends in `; exit 0`, so without the
      script every merge goes through unchecked: repair with step 5.
    - `claude plugin list --json`, run in `<repo>`, lists `mattpocock-skills@claude-plugins-official` at `project`
-     scope with no `errors` (an install for one checkout covers its worktrees; a clone at another path needs its own).
-     Without it the builders lose their preloaded `tdd`, with only a debug-log warning. Repair with step 5, or by hand
-     in `<repo>`: `claude plugin install mattpocock-skills@claude-plugins-official --scope project`, after
-     `claude plugin marketplace add anthropics/claude-plugins-official --scope user` when
-     `claude plugin marketplace list --json` lacks `claude-plugins-official`. That install rewrites the tracked
-     `.claude/settings.json` (key order and line endings); step 5 puts its bytes back itself. After a by-hand install,
-     leave the restore (`git -C <repo> checkout -- .claude/settings.json`) to the user or the lead as a report line,
-     warning that it drops any local edits to that file.
+     scope with no `errors` and a `projectPath` that is `<repo>` or under it (an install from a worktree covers the
+     clone, even once that worktree is gone; a clone at another path needs its own). Without it the builders lose
+     their preloaded `tdd`, with only a debug-log warning. Repair only with step 5: the plugin's install rewrites the
+     tracked `.claude/settings.json`, and the installer puts its bytes back. If the row still fails, report it with
+     the installer's own `install it by hand` line, for the user; run none of it from this skill.
 9. **Done only when step 4 exits 0.** Quote its last line verbatim. Restart notes: Windows Terminal picks up profile
    changes live (a new tab is enough); Claude Code needs a restart for `settings.json` changes, so tell the user to
    restart it if step 5 ran.

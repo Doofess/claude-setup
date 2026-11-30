@@ -92,6 +92,13 @@ class InstallerTest(unittest.TestCase):
         self.assertIn("Get-ProjectPluginState $repo $mattPlugin", tail)
         rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow 'Matt Pocock plugin' ")]
         self.assertEqual(len(rows), 1)
+        # When Install-ProjectPlugin throws, nothing says whether the marketplace is there, so the by-hand steps start
+        # with its add, for a fresh PC.
+        [fallback] = re.findall(r"(?m)^\s*ByHand = @\((.*)\) \}$", block)
+        self.assertTrue(fallback.startswith(
+            '"when ``claude plugin marketplace list`` lacks ${mattMarketplace}: '
+            'claude plugin marketplace add $mattMarketplaceSource --scope user", "cd `"$repo`"", '
+            '"claude plugin install $mattPlugin --scope project"'), fallback)
 
     def test_json_files_are_read_as_utf8(self):
         # Windows PowerShell 5.1's Get-Content reads a BOM-less file in the ANSI code page, so on a PC whose code
@@ -1705,6 +1712,11 @@ MATT = "mattpocock-skills@claude-plugins-official"
 PLUGIN_DRIVER = r"""param([string]$Mode, [string]$Repo)
 $ErrorActionPreference = 'Stop'
 {HELPERS}
+# Each project entry names the checkout it was installed from (projectPath), as 2.1.332 prints it.
+$here = ',"projectPath":' + ($(if ($env:FAKE_PROJECT) { $env:FAKE_PROJECT } else { $Repo }) | ConvertTo-Json)
+$gone = ',"projectPath":' + ((Join-Path $Repo '.claude\worktrees\gone') | ConvertTo-Json)
+$other = ',"projectPath":"C:\\elsewhere\\claude-setup"'
+$notHere = ',"errors":["Plugin is enabled in project settings but isn''t installed"],"errorDetails":[{"type":"plugin-not-installed"}]'
 $fakeClaude = {
   Add-Content -LiteralPath $env:FAKE_LOG -Value ('claude ' + ($args -join ' ') + ' in ' + (Get-Location).Path)
   $market = Join-Path $env:FAKE_STATE 'marketplace'
@@ -1714,9 +1726,12 @@ $fakeClaude = {
   if ($cmd -eq 'plugin list --json') {
     if ($env:FAKE_LIST -eq 'fail') { $global:LASTEXITCODE = 1; return }
     $b = '{"id":"cc-plugin-privacy@builtin","version":"unknown","scope":"user","enabled":true}'
-    if ($env:FAKE_LIST -eq 'userfirst') { Write-Output ('[{"id":"' + $env:FAKE_ID + '","version":"1.3.1","scope":"user","enabled":true},{"id":"' + $env:FAKE_ID + '","version":"1.3.1","scope":"project","enabled":true,"projectEnabled":true},' + $b + ']') }
-    elseif (Test-Path -LiteralPath $installed) { Write-Output ('[{"id":"' + $env:FAKE_ID + '","version":"1.3.1","scope":"project","enabled":true,"projectEnabled":true},' + $b + ']') }
-    elseif ($env:FAKE_LIST -eq 'elsewhere') { Write-Output ('[{"id":"' + $env:FAKE_ID + '","version":"1.3.1","scope":"project","enabled":true,"errors":["Plugin is enabled in project settings but isn''t installed"],"errorDetails":[{"type":"plugin-not-installed"}],"projectEnabled":true},' + $b + ']') }
+    $p = '{"id":"' + $env:FAKE_ID + '","version":"1.3.1","scope":"project","enabled":true,"projectEnabled":true'
+    if ($env:FAKE_LIST -eq 'userfirst') { Write-Output ('[{"id":"' + $env:FAKE_ID + '","version":"1.3.1","scope":"user","enabled":true},' + $p + $here + '},' + $b + ']') }
+    elseif ($env:FAKE_LIST -eq 'otherclone') { Write-Output ('[' + $p + $other + '},' + $p + $here + $notHere + '},' + $b + ']') }
+    elseif ($env:FAKE_LIST -eq 'goneworktree') { Write-Output ('[' + $p + $gone + '},' + $b + ']') }
+    elseif (Test-Path -LiteralPath $installed) { Write-Output ('[' + $p + $here + '},' + $b + ']') }
+    elseif ($env:FAKE_LIST -eq 'elsewhere') { Write-Output ('[' + $p + $other + $notHere + '},' + $b + ']') }
     else { Write-Output "[$b]" }
   } elseif ($cmd -eq 'plugin marketplace list --json') {
     if ($env:FAKE_MLIST -eq 'garbage') { Write-Output 'Loading marketplaces...'; return }
@@ -1746,7 +1761,9 @@ class ProjectPluginBase:
         cls.tmp = tempfile.mkdtemp()
         cls.script = os.path.join(cls.tmp, "plugin.ps1")
         with open(cls.script, "w", encoding="utf-8") as f:
-            f.write(PLUGIN_DRIVER.replace("{HELPERS}", ps_functions("Read-Utf8", "Get-MarketplaceNames", "Get-ProjectPluginState", "Install-ProjectPlugin")))
+            f.write(PLUGIN_DRIVER.replace("{HELPERS}", ps_functions(
+                "Read-Utf8", "Invoke-Git", "Get-MainCheckout", "Test-UnderFolder", "Get-MarketplaceNames",
+                "Get-ProjectPluginState", "Install-ProjectPlugin")))
 
     @classmethod
     def tearDownClass(cls):
@@ -1763,8 +1780,8 @@ class ProjectPluginBase:
         open(self.log, "w").close()
         self.env = dict(engine_env(self.engine[0]), FAKE_LOG=self.log, FAKE_STATE=self.state, FAKE_ID=MATT)
 
-    def run_plugin(self, mode, **fakes):
-        r = subprocess.run(self.engine[1] + [self.script, mode, self.repo], capture_output=True, text=True,
+    def run_plugin(self, mode, repo=None, **fakes):
+        r = subprocess.run(self.engine[1] + [self.script, mode, repo or self.repo], capture_output=True, text=True,
                            encoding="utf-8", env=dict(self.env, **fakes))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout)
@@ -1815,6 +1832,23 @@ class ProjectPluginBase:
         self.assertEqual((out["Action"], out["Marketplace"]), ("installed", "none"), out)
         self.assertNotIn("claude plugin marketplace add anthropics/claude-plugins-official --scope user", self.calls())
 
+    def test_unknown_marketplaces_try_the_install_first_and_add_only_when_it_lacks_the_marketplace(self):
+        # No readable list and no known_marketplaces.json: the install itself says whether the marketplace is there.
+        install = "claude plugin install %s --scope project" % MATT
+        add = "claude plugin marketplace add anthropics/claude-plugins-official --scope user"
+        open(os.path.join(self.state, "marketplace"), "w").close()
+        out = self.run_plugin("install", FAKE_MLIST="garbage")
+        self.assertEqual((out["Action"], out["Marketplace"]), ("installed", "none"), out)
+        self.assertEqual(self.calls(), ["claude plugin list --json", "claude plugin marketplace list --json", install,
+                                        "claude plugin list --json"])
+        os.remove(os.path.join(self.state, "marketplace"))
+        os.remove(os.path.join(self.state, "installed"))
+        open(self.log, "w").close()
+        out = self.run_plugin("install", FAKE_MLIST="garbage")
+        self.assertEqual((out["Action"], out["Marketplace"]), ("installed", "added"), out)
+        self.assertEqual(self.calls(), ["claude plugin list --json", "claude plugin marketplace list --json", install, add,
+                                        install, "claude plugin list --json"])
+
     def test_a_project_entry_counts_whichever_entry_is_listed_first(self):
         # plugin list --json prints one entry per installation (2.1.332): a user-scope one may come before the project's.
         open(os.path.join(self.state, "installed"), "w").close()
@@ -1830,6 +1864,29 @@ class ProjectPluginBase:
         self.assertIn("isn't installed", out["Detail"])
         out = self.run_plugin("install", FAKE_LIST="elsewhere")
         self.assertEqual(out["Action"], "installed", out)
+
+    def test_a_clean_install_for_another_path_does_not_count_here(self):
+        # The list prints one entry per installation (2.1.332), so another clone's clean entry sits beside this one's.
+        out = self.run_plugin("state", FAKE_LIST="otherclone")
+        self.assertEqual(out["State"], "missing", out)
+        self.assertIn("isn't installed", out["Detail"])
+
+    def test_an_install_from_a_worktree_since_removed_still_counts(self):
+        # The desktop's record names C:\dev\claude-setup\.claude\worktrees\matt-bootstrap, gone, and it covers the clone.
+        self.assertEqual(self.run_plugin("state", FAKE_LIST="goneworktree")["State"], "installed")
+
+    def test_a_worktree_reads_the_main_checkouts_install_whatever_its_case_or_slashes(self):
+        for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"],
+                     ["worktree", "add", "-q", os.path.join(".claude", "worktrees", "wt")]):
+            subprocess.run(["git", "-C", self.repo] + args, check=True, capture_output=True)
+        wt = os.path.join(self.repo, ".claude", "worktrees", "wt")
+        os.makedirs(os.path.join(wt, ".claude"))
+        shutil.copy(os.path.join(ROOT, ".claude", "settings.json"), os.path.join(wt, ".claude"))
+        open(os.path.join(self.state, "installed"), "w").close()
+        out = self.run_plugin("state", repo=wt, FAKE_PROJECT=self.repo.upper().replace("\\", "/") + "/")
+        self.assertEqual(out["State"], "installed", out)
+        out = self.run_plugin("state", repo=wt, FAKE_PROJECT=self.repo + "-other")   # a sibling folder is not under it
+        self.assertEqual(out["State"], "missing", out)
 
     def test_a_failed_marketplace_add_or_install_is_a_failure_with_its_reason(self):
         out = self.run_plugin("install", FAKE_ADD="fail")
@@ -2308,7 +2365,11 @@ class SetupCheckStaticTest(unittest.TestCase):
         # Every row the installer adds for the layer is named, so a FAIL in the matrix leads here.
         for row in ("Global rules file", "Saved workflows", "agent-wiki", "Pre-merge gate", "Matt Pocock plugin"):
             self.assertIn("`%s`" % row, layer)
-        self.assertIn("claude plugin install mattpocock-skills@claude-plugins-official --scope project", layer)
+        # The plugin row is repaired only by the installer, which puts back the tracked .claude/settings.json an install
+        # rewrites: the skill never edits the repo, so it hands the user no install of its own.
+        self.assertIn("mattpocock-skills@claude-plugins-official", layer)
+        self.assertNotIn("claude plugin install", layer)
+        self.assertNotIn("checkout --", layer)
 
     def test_installer_records_repo_inside_the_write_block(self):
         text = read("install.ps1").replace("\r\n", "\n")

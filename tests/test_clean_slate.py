@@ -23,7 +23,7 @@ PS_FUNCTIONS = (
     "Merge-ClaudeSettings", "Get-StateValue", "Set-StateValue", "Remove-StateValue", "Test-CleanSlateStep",
     "Set-CleanSlateStep", "Remove-AllUserPlugins", "Get-MarketplaceNames", "Remove-Marketplaces",
     "Remove-ClaudeAgentsAndRules", "Remove-NamedFolders", "Remove-PathEntry", "Remove-UserPathEntry", "Remove-KotlinLsp",
-    "Clear-ClaudeJson", "Invoke-CleanSlate", "Get-GlobalRulesState", "Install-GlobalRules",
+    "Clear-ClaudeJson", "Invoke-Git", "Get-MainCheckout", "Test-UnderFolder", "Invoke-CleanSlate", "Get-GlobalRulesState", "Install-GlobalRules",
 )
 RULES_FIXTURE = os.path.join(ROOT, "tests", "fixtures", "rules", "CLAUDE.md")
 
@@ -90,14 +90,14 @@ switch ($in.mode) {
   'clean' {
     $template = Read-Utf8 (Join-Path $in.repo 'settings.json') | ConvertFrom-Json
     $r = Invoke-CleanSlate '2026-11-28' $in.claudeDir $in.claudeJson $in.state $in.repo $template $in.root `
-      (Join-Path $in.repo 'clean_slate.py') $fakeClaude $fakePython $in.subKey
+      (Join-Path $in.repo 'clean_slate.py') $fakeClaude $fakePython $in.subKey 'mattpocock-skills@claude-plugins-official'
     $result = [pscustomobject]@{ Skipped = $r.Skipped; Lines = @($r.Lines | ForEach-Object { $_.Kind + ': ' + $_.Text }); Failures = @($r.Failures) }
   }
   'firstrun' {
     # install.ps1's order: the clean slate, then the global rules file.
     $template = Read-Utf8 (Join-Path $in.repo 'settings.json') | ConvertFrom-Json
     $r = Invoke-CleanSlate '2026-11-28' $in.claudeDir $in.claudeJson $in.state $in.repo $template $in.root `
-      (Join-Path $in.repo 'clean_slate.py') $fakeClaude $fakePython $in.subKey
+      (Join-Path $in.repo 'clean_slate.py') $fakeClaude $fakePython $in.subKey 'mattpocock-skills@claude-plugins-official'
     $rules = Install-GlobalRules $in.rules (Join-Path $in.claudeDir 'CLAUDE.md') $in.backup
     $result = [pscustomobject]@{ Skipped = $r.Skipped; Lines = @($r.Lines | ForEach-Object { $_.Kind + ': ' + $_.Text }); Failures = @($r.Failures); Rules = $rules }
   }
@@ -390,6 +390,24 @@ class CleanSlateBase:
         self.assertEqual(self.load(".claude", "claude-setup-state.json"), {
             "repo": "C:/clone", "flags": ["-KeepFont"], "cleanSlate": "2026-11-28"})
 
+    def test_the_setups_own_plugin_in_this_clone_is_not_one_to_remove(self):
+        # Step 4i installs Matt Pocock's plugin at project scope for this clone; a rerun of the plugins step (after a failed
+        # step) must not tell the user to uninstall it. The same plugin for another clone, or another project's, still warns.
+        paths = self.machine()
+        sub = self.scratch_key()
+        self.set_path(sub, r"C:\a")
+        matt = "mattpocock-skills@claude-plugins-official"
+        listing = plugin_list((matt, "project", os.path.join(paths["repo"], ".claude", "worktrees", "gone")),
+                              (matt, "project", "C:\\elsewhere\\claude-setup"), ("x@y", "project", "C:\\dev\\x"))
+        out, calls = self.run_driver(mode="clean", list=listing, markets="[]", subKey=sub, **paths)
+        self.assertEqual(out["Failures"], [])
+        self.assertEqual([c for c in calls if "uninstall" in c], [])
+        warns = [l for l in out["Lines"] if l.startswith("warn: plugin ")]
+        self.assertEqual(len(warns), 2, out["Lines"])
+        self.assertTrue(any("C:\\elsewhere\\claude-setup" in l for l in warns), warns)
+        self.assertTrue(any("C:\\dev\\x" in l for l in warns), warns)
+        self.assertIn("none: plugin %s is the setup's own, installed at project scope for this clone; kept" % matt, out["Lines"])
+
     def test_a_second_run_does_nothing(self):
         paths = self.machine()
         sub = self.scratch_key()
@@ -500,6 +518,9 @@ class InstallerWiringTest(unittest.TestCase):
         self.assertLess(block.index("# 1. Backup"), block.index("Invoke-CleanSlate"))
         self.assertLess(block.index("Invoke-CleanSlate"), block.index("# 2. Copy files"))
         self.assertLess(text.index("function Invoke-CleanSlate"), start)
+        # The plugin step keeps the setup's own plugin out of its "to remove it" lines.
+        self.assertIn("(Join-Path $repo 'clean_slate.py') -setupPlugin $mattPlugin", block)
+        self.assertLess(text.index("$mattPlugin = "), text.index("$cs = Invoke-CleanSlate"))
 
     def test_the_rules_file_is_written_after_the_reset_from_the_repos_source(self):
         # The reset deletes the old ~/.claude/CLAUDE.md once per PC; the same run then writes the repo's.
