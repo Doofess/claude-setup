@@ -597,6 +597,18 @@ class SetupReviewRunTest(unittest.TestCase):
         for c in self.by_role(out, "review"):
             self.assertRegex(c["prompt"], r"(?i)outside text[^\n]*not_checked|not_checked[^\n]*outside text", c["label"])
 
+    def test_the_spec_read_fetches_the_issues_own_association(self):
+        # Why: the body counts as spec only from the repo's team, as in the builders' ticket step (#111), and
+        # `gh issue view` has no field for the issue's own association. Single quotes keep {owner} literal in both
+        # shells, for gh to fill from the repo it runs in.
+        cases = {12: "repos/{owner}/{repo}/issues/12", "https://github.com/owner/repo/issues/9": "repos/owner/repo/issues/9"}
+        for spec, path in cases.items():
+            with self.subTest(spec=spec):
+                out = self.ok(args={"spec": spec})
+                for c in self.by_role(out, "review") + self.by_role(out, "verify"):
+                    [line] = [x for x in c["prompt"].splitlines() if x.startswith("SPEC:")]
+                    self.assertIn("gh api '%s' --jq .author_association" % path, line, c["label"])
+
     def test_in_a_later_round_each_reviewer_is_pointed_at_its_own_factors_section_of_the_earlier_reports(self):
         # Why: a whole report is about 100 KB and one factor's section about 9 KB (#102).
         out = self.ok(args={"round": 2})
@@ -650,6 +662,9 @@ class SetupReviewRunTest(unittest.TestCase):
             # Leftover text that is no path is neither guessed at nor reviewed: the error names the forms read.
             ("banana", "round N"), ("for the third round", "round N"),
             ({"project": "some/relative"}, "absolute"), ("project=.", "absolute"),
+            # Why: the snapshot quotes the path for git -C, where Bash never expands a ~, so the before snapshot
+            # found no repository and the run stopped after an agent (PR #118 review).
+            ({"project": "~/work/proj"}, "absolute"), ("project ~/work/proj", "absolute"), ("~", "absolute"),
         )
         for bad, why in bad_args:
             with self.subTest(args=bad):
