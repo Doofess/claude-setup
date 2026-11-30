@@ -51,10 +51,18 @@ $saved = $false
 # Why one try from the settings file on: whatever fails after it, the demo is stopped and the file removed.
 try {
   [IO.File]::WriteAllText($settings, ($cfg | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
+  # Why --no-chrome (2026-11-30): outside bypass, startup stops on the Claude in Chrome dialog, and its answer is
+  # written to the global ~/.claude.json, so a demo could turn Chrome on in the user's own sessions.
   $wtArgs = @('-w', 'new', '--size', "$Columns,$Rows", '--title', $title, '--suppressApplicationTitle', '-d', $dir,
-              'claude.exe', '--permission-mode', $Mode, '--settings', $settings)
+              'claude.exe', '--no-chrome', '--permission-mode', $Mode, '--settings', $settings)
   if ($PluginDir) { $wtArgs += '--plugin-dir', (Resolve-Path $PluginDir).Path }   # a probe mod, beside the installed ones
-  if ($Prompt) { $wtArgs += $Prompt }
+  # Why the appended prompt (2026-11-30): a prompted demo loaded the rules of the folder it ran in and took up that
+  # session's work. It answers in one line, so the screenshot shows the turn and nothing else runs.
+  if ($Prompt) {
+    $wtArgs += '--append-system-prompt', ('This session is a screenshot demo. Answer the user''s prompt in one line ' +
+      'of plain text and end your turn. Call no tool, load no skill and ask no question.')
+    $wtArgs += $Prompt
+  }
   Start-Process wt -ArgumentList (($wtArgs | ForEach-Object { ConvertTo-WtArg $_ }) -join ' ')
   $h = [IntPtr]::Zero
   for ($i = 0; $i -lt $Wait -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Seconds 1; $h = [LiveW]::Find($title) }

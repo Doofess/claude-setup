@@ -39,6 +39,7 @@ Scratch files go only under `<scratchpad>/<job>/` (say `.../scratchpad/docs-bar/
 
 ## A demo window
 - Capture with `capture.ps1`, as the skill says. `-Worktree <path>` shows a branch's status bar and mod without merging it.
+- A `-Prompt` demo runs in `dontAsk` and calls no tool, so it shows neither bypass's mode label nor a tool row. For the hint row's placement, or anything the user's own bypass sessions draw, capture with no `-Prompt`; pass `-Mode` only to draw another mode's label, with no `-Prompt`. Report a check that needs a tool row as unchecked: no demo shows one.
 - Read the PNG. Compare it with what the brief calls right, piece by piece, and say what differs.
 
 ## A status bar picture for the docs
