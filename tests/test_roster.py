@@ -742,6 +742,37 @@ class RosterTest(unittest.TestCase):
         routing = text.split("\n### Ticket routing\n", 1)[1].split("\n## ", 1)[0]
         self.assertNotIn("live check", routing.lower())
 
+    def test_review_fixes_resume_the_tickets_own_builder_whose_worktree_stays_until_the_pr_merges(self):
+        # #129 item 1 (SIM 0017): each fix round went to a fresh builder, about 50k tokens to re-read the ticket and change
+        # a few lines, against "one ticket, one spawn". The lead resumes the ticket's builder, so its worktree must outlive
+        # each merger run, until the PR merges.
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            text = f.read()
+        flow = text.split("\n## Flow\n", 1)[1].split("\n## ", 1)[0]
+        rule = lines_with_text(flow, "SendMessage")
+        self.assertEqual(len(rule), 1, flow)
+        self.assertEqual(text.count("SendMessage"), 1)  # one rule, in the section where the lead acts on it
+        for token in ("review", "own builder", "worktree", "PR merges", "merger"):
+            self.assertIn(token, rule[0])
+        builders = next(line for line in text.splitlines() if line.startswith("- **Builders**"))
+        self.assertIn("one ticket, one spawn", builders)
+        # The merger removes a worktree only when its brief says so, so no merge before the PR's takes it away.
+        tidy = next(line for line in self.agents["merger"][1].splitlines() if "**Tidy**" in line)
+        self.assertIn("only when the brief says so", tidy)
+
+    def test_a_resumed_builder_fixes_review_findings_from_its_build_step_in_the_same_worktree(self):
+        # #129 item 2: the resumed run points at the loop's own steps, so the fix is built, run, committed, merged with
+        # the integration tip and reported as the first run was.
+        for name in BUILDERS:
+            loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
+            lines = [line for line in loop.splitlines() if "review findings" in line]
+            self.assertEqual(len(lines), 1, name)
+            self.assertIn("resume", lines[0], name)
+            self.assertIn("worktree", lines[0], name)
+            step = re.search(r"\bstep (\d+)", lines[0]).group(1)
+            heading = re.search(r"^%s\. \*\*([^*]+)\*\*" % step, loop, re.MULTILINE).group(1)
+            self.assertIn(heading, ("Red, then green.", "Write"), name)
+
     def test_claude_md_lists_every_agent_and_every_guard(self):
         with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
             section = f.read().split("\n## Agents\n", 1)[1]
