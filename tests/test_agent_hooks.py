@@ -1131,14 +1131,22 @@ class GitGuardGraphqlTest(GuardCase):
 
 
 class ScoutGitGuardProgramTest(GuardCase):
-    """#81 item 2 and PR #96 review round 2: for a scout, a git word among a known text reader's arguments is text;
-    every other git word is a call."""
+    """#81 item 2 made a scout's git word among a text reader's arguments text; PR #96 review round 4 turned that back
+    (sim 0007 attempt 5): for a scout too, every git word followed by a space is a call, a search's pattern included,
+    so a search spells it g[i]t."""
     script, args = GIT_GUARD, ("scout",)
 
-    def test_a_read_that_mentions_git_passes(self):
+    def test_a_search_for_a_git_word_counts_it_as_a_call(self):
         for command in ("grep -c git README.md", "rg -n git docs/manual.md", "grep -c 'git' README.md",
-                        'rg -n "git" README.md', "Select-String -Pattern git README.md", "ls ~/.claude/skills git",
-                        "grep -rn git install.ps1 | head -5"):
+                        'rg -n "git" README.md', "Select-String -Pattern git README.md", 'rg -n "git push" docs/manual.md',
+                        "grep -rn git install.ps1 | head -5", "echo git commit is refused"):
+            self.refused(command)
+            self.refused(command, tool="PowerShell")
+
+    def test_a_search_spelled_g_i_t_passes(self):
+        for command in ("grep -c 'g[i]t' README.md", 'rg -n "g[i]t push" docs/manual.md', "grep -rn g[i]t install.ps1",
+                        "Select-String -Pattern 'g[h] pr' README.md", r"rg -a 'git\s+push' claude.exe",
+                        "find . -name '*.md' | xargs -r grep -l git"):
             self.allowed(command)
             self.allowed(command, tool="PowerShell")
 
@@ -1192,16 +1200,13 @@ class ScoutGitGuardProgramTest(GuardCase):
         ):
             self.refused(command)
         for command in (
-            "for d in a b; do grep -c git $d; done",
-            "if grep -q git README.md; then echo yes; fi",
-            "while read l; do echo git $l; done < x",
+            "for d in a b; do grep -c g[i]t $d; done",
+            "if grep -q g[i]t README.md; then echo yes; fi",
             "for d in a b; do git -C C:/dev/claude-setup status; done",
             "if true; then git log -1; fi",
             "! git diff --quiet",
             "sudo -u someone git status",
             "env -C /tmp/x git log -1",
-            "env -u GIT_PAGER grep -c git README.md",
-            "find . -name '*.md' | xargs -r grep -l git",
         ):
             self.allowed(command)
 
@@ -1230,29 +1235,6 @@ class ScoutGitGuardProgramTest(GuardCase):
         ):
             self.refused(command, tool=tool)
 
-    def test_a_git_word_a_reader_takes_as_text_passes(self):
-        for command in (
-            'rg -n "git push" docs/manual.md',
-            "grep -rn 'git commit -m' .claude/agents",
-            "echo git commit is refused",
-            "printf '%s\\n' git",
-            "LANG=C grep -c git README.md",
-            "nohup grep -c git README.md",
-            "time grep -c git README.md",
-            "cat README.md | grep -c git",
-            "head -5 README.md; tail -3 README.md | wc -l; ls git",
-            "echo $(date) git x",
-        ):
-            self.allowed(command)
-        for command in (
-            "Get-Content README.md | Select-String -Pattern 'git push'",
-            "sls git README.md",
-            "Write-Output git",
-            "Get-ChildItem C:/dev | Select-String git",
-            "findstr /n git README.md",
-        ):
-            self.allowed(command, tool="PowerShell")
-
 
 class ScoutScratchRepoTest(GuardCase):
     """#95 item 5: a scout builds a probe's fixture in a scratch repo of its own: `git init` and git writes in a repo
@@ -1277,8 +1259,9 @@ class ScoutScratchRepoTest(GuardCase):
             ('git -C "%s" commit --allow-empty -m probe' % repo, "Bash", ROOT),
             ('Set-Location "%s"; git add -A; git commit -m probe' % repo, "PowerShell", ROOT),
             ("git checkout -b feature", "Bash", repo),
-            ("git -c user.name=probe -c user.email=p@example.invalid commit --allow-empty -m probe", "Bash", repo),
-            ("git config user.name probe", "Bash", repo),
+            ("git config user.name probe && git config user.email p@example.invalid", "Bash", repo),
+            ("git config core.autocrlf false", "PowerShell", repo),
+            ('git config core.excludesFile "%s"' % os.path.join(self.tmp, "ignore"), "Bash", repo),
             ('git worktree add "%s"' % os.path.join(self.tmp, "wt"), "Bash", repo),
             ("git worktree add ../wt2", "Bash", repo),
             ("git fetch C:/dev/claude-setup main:main", "Bash", repo),
@@ -1310,6 +1293,51 @@ class ScoutScratchRepoTest(GuardCase):
         write(linked, ".git", "gitdir: %s\n" % os.path.join(outside, ".git").replace("\\", "/"))
         self.refused("git commit --allow-empty -m x", cwd=linked)
         self.allowed("git status", cwd=linked)
+
+    def test_a_scratch_write_cannot_point_git_outside_the_scratch_folder(self):
+        # PR #96 review round 4: `-c core.worktree=<checkout>` made a scratch repo's checkout write the real checkout.
+        # A scratch write takes no -c option and writes no config that points git elsewhere (the user, 2026-11-30).
+        repo, checkout = self.repo, "C:/dev/claude-setup"
+        for command, cwd in (
+            ('git -C "%s" -c core.worktree=%s checkout .' % (repo, checkout), ROOT),
+            ('git -C "%s" config core.worktree %s' % (repo, checkout), ROOT),
+            ("git -c user.name=probe -c user.email=p@example.invalid commit --allow-empty -m probe", repo),
+            ("git --config-env=core.hooksPath=HOOKS commit --allow-empty -m x", repo),
+            ("git config core.hooksPath hooks", repo),
+            ("git config set core.worktree %s" % checkout, repo),
+            ("git config --add core.worktree %s" % checkout, repo),
+            ("git config --replace-all core.hooksPath C:/dev/hooks", repo),
+            ("git config core.fsmonitor C:/dev/x.exe", repo),
+            ("git config core.excludesFile ../../../x", repo),
+            ("git config include.path C:/Users/x/.gitconfig", repo),
+            ("git config includeIf.gitdir:C:/dev/.path x.cfg", repo),
+            ("git config --rename-section probe core", repo),
+            ("git config --edit", repo),
+            ("git config edit", repo),
+            ("GIT_CONFIG_PARAMETERS=\"'core.worktree'='%s'\" git checkout ." % checkout, repo),
+            ("GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=x git commit -m x", repo),
+        ):
+            self.refused(command, cwd=cwd)
+            self.refused(command, tool="PowerShell", cwd=cwd)
+        self.refused("$env:GIT_CONFIG_PARAMETERS = 'x'; git commit -m x", tool="PowerShell", cwd=repo)
+        for command in ("git config core.worktree", "git config --get core.hooksPath", "git -c core.pager=cat log -1"):
+            self.allowed(command, cwd=repo)  # reads
+
+    def test_a_scratch_repo_whose_work_tree_is_elsewhere_is_refused(self):
+        # However its config came to point outside (a hand-edited file), git's own answer for the work tree is checked.
+        outside = tempfile.mkdtemp(prefix="_scout_test_", dir=ROOT)
+        self.addCleanup(shutil.rmtree, outside, True)
+        git(self.repo, "config", "core.worktree", outside.replace("\\", "/"))
+        for command in ("git checkout .", "git add -A", "git commit --allow-empty -m x"):
+            self.refused(command, cwd=self.repo)
+        self.allowed("git status", cwd=self.repo)
+
+    def test_a_bare_scratch_repo_takes_writes(self):
+        bare = os.path.join(self.tmp, "b.git")
+        git(self.tmp, "init", "-q", "--bare", bare)
+        for command in ("git symbolic-ref HEAD refs/heads/trunk", "git config probe.x y"):
+            self.allowed(command, cwd=bare)
+        self.allowed('git -C "%s" symbolic-ref HEAD refs/heads/trunk' % bare, cwd=ROOT)
 
     def test_in_a_scratch_repo_a_push_and_a_global_write_are_still_refused(self):
         for command in ("git push origin main", "git push", "git send-pack C:/dev/x main", "git subtree push -P x o b",
@@ -1965,54 +1993,20 @@ class NotesGuardTest(unittest.TestCase):
         self.assertIn("guard", err)
 
 
-class GitGuardNoSubcommandTest(GuardCase):
-    """PR #96 review round 3, finding 2: a git word with no subcommand after it is a call the guard cannot read (xargs
-    supplies the subcommand at run time), so every profile refuses it; a text reader's git argument stays text."""
+class GitGuardStrictReadingTest(GuardCase):
+    """PR #96 review round 4 (sim 0007 attempt 5): every profile reads git and gh words as main does, a git or gh word
+    followed by a space anywhere is a call, so a word at the end of a command is no call and a scout searches as g[i]t."""
     script = GIT_GUARD
 
-    def test_a_git_call_with_no_subcommand_is_refused_for_every_profile(self):
+    def test_a_git_or_gh_word_at_the_end_of_a_command_is_no_call(self):
         for profile in ("builder", "merger", "scout"):
             self.args = (profile,)
-            for command in (
-                "echo push origin x | xargs git",
-                "echo push origin x | xargs git --no-pager",
-                "cat b.txt | xargs -n3 git -C C:/dev/x",
-                'echo push | xargs "C:/Program Files/Git/cmd/git.exe"',
-                'bash -c "echo push origin x | xargs git"',
-            ):
-                self.refused(command)
-            self.refused("Get-Content b.txt | xargs git.exe", tool="PowerShell")
-
-    def test_a_reader_with_git_last_and_git_calls_with_a_subcommand_pass(self):
-        for profile in ("builder", "merger", "scout"):
-            self.args = (profile,)
-            for command in ("grep -c git", "git log -1 | grep -c git", "printf '%s\\n' git", "git status -sb",
-                            "git --version", "git -C C:/dev/x --help"):
+            for command in ("python -m unittest tests.test_agent_hooks -k git", "git log --grep git",
+                            'git log -1 --format=%s | grep -c "drop gh"'):
                 self.allowed(command)
-            self.allowed("Get-Content README.md | Select-String git", tool="PowerShell")
-
-    def test_a_gh_call_with_no_subcommand_is_refused_for_every_profile(self):
-        for profile in ("builder", "merger", "scout"):
-            self.args = (profile,)
-            for command in ("echo pr merge 1 | xargs gh", "echo pr merge 1 | xargs gh -R o/r",
-                            'bash -c "echo pr merge 1 | xargs gh.exe"'):
-                self.refused(command)
-            for command in ("gh --version", "gh --help", "grep -c gh", "gh pr list | grep -c gh", "gh issue view 78"):
-                self.allowed(command)
-
-    def test_a_program_locator_takes_git_and_gh_as_names(self):
-        # A machine-checker comparing shells asks where each program is; the locator prints a path, never runs it.
-        for profile in ("builder", "merger", "scout"):
-            self.args = (profile,)
-            for command in ("which git", "which -a gh", "command -v git", "command -V gh", "whereis git",
-                            "which git; which gh", 'bash -lc "which git"', 'bash -lc "command -v gh"'):
-                self.allowed(command)
-            for command in ("Get-Command git", "gcm gh", "where.exe git", "where gh", "Get-Command -Name git",
-                            'pwsh -NoProfile -Command "Get-Command git"',
-                            'powershell -NoProfile -Command "(Get-Command gh).Source"'):
-                self.allowed(command, tool="PowerShell")
-            for command in ("which git && echo push | xargs git", "command -v gh; echo pr merge 1 | xargs gh"):
-                self.refused(command)
+        self.args = ("builder",)
+        self.allowed('git commit -m "Refs #9: drop gh"')
+        self.allowed('git commit -m "Refs #9: drop gh"', tool="PowerShell")
 
 
 if __name__ == "__main__":

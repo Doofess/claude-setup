@@ -226,8 +226,9 @@ class RosterTest(unittest.TestCase):
             if not file.endswith(".md"):
                 continue
             front, _ = read(file[:-3])
-            event, guards = None, []
-            for line in front.splitlines():
+            event, guards, reasons = None, [], []
+            lines = front.splitlines()
+            for i, line in enumerate(lines):
                 m = re.match(r"^  (\w+):$", line)
                 if m:
                     event = m.group(1)
@@ -235,7 +236,10 @@ class RosterTest(unittest.TestCase):
                     guards.append([event, line.split(": ", 1)[1], None])
                 elif line.startswith("          onFailure: "):
                     guards[-1][2] = line.split(": ", 1)[1]
+                    reasons.append(lines[i - 1].strip())
             self.assertTrue(guards, file)
+            # The global Guards rule: a guard carries its reason beside it, so the first onFailure says why.
+            self.assertRegex(reasons[0], r"^# Why: .{30,}", file)
             for event, kind, on_failure in guards:
                 self.assertEqual((kind, on_failure), ("command", "block" if event == "PreToolUse" else None), file)
 
@@ -405,6 +409,17 @@ class RosterTest(unittest.TestCase):
             guards = self.agents[name][1].split("\n## Guards\n", 1)[1].split("\n## ", 1)[0]
             self.assertIn("anywhere in a command", guards, name)
             self.assertIn("Edit tool", guards, name)
+
+    def test_the_scout_profile_agents_say_to_search_for_git_and_gh_as_g_i_t(self):
+        # PR #96 review round 4 (sim 0007 attempt 5): the scout profile counts a git or gh word anywhere too, a
+        # search's pattern included, so a search for such text spells it g[i]t / g[h].
+        for name in ROSTER:
+            if not self.agents[name][2].count('git_guard.py" scout'):
+                continue
+            guards = self.agents[name][1].split("\n## Guards\n", 1)[1].split("\n## ", 1)[0]
+            self.assertIn("anywhere in a command", guards, name)
+            self.assertIn("`g[i]t`", guards, name)
+            self.assertNotIn("-c user.", self.agents[name][1], name)  # a scratch write takes no -c option
 
     def test_only_the_test_runner_skips_the_rules_files(self):
         for name in ROSTER:

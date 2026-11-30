@@ -5,9 +5,7 @@ Usage: git_guard.py builder | merger | scout   (the hook's JSON on stdin; exit 2
 
 every profile: gh is read-only. A known read verb passes on any group (`gh pr view|list|diff|checks|status`, `gh
          issue view`, `gh auth status`, `gh run list`); a REST `gh api` passes with GET and no fields. Every other gh
-         call is refused: the lead opens pull requests and writes to GitHub. A git or gh call with no subcommand
-         after it (`xargs git`, whose subcommand comes at run time) is refused; `git --version`, `gh --help`, a text
-         reader's argument (`grep -c gh`) and a locator's program name (`which git`, `Get-Command gh`) pass.
+         call is refused: the lead opens pull requests and writes to GitHub.
 builder: every push: `git push`, `git send-pack`, `git http-push`, `git subtree push`; every `gh api graphql`.
 merger:  every push but `git push [-u] origin <branch>` with a plain branch name that is not main (so no `:`
          refspec, --repo, other remote or push option), moving to main (checkout or switch to it, `-` or `@{-N}`,
@@ -18,17 +16,19 @@ merger:  every push but `git push [-u] origin <branch>` with a plain branch name
 scout:   (the scouts and the verifiers) every git call but a read (an allowlist: status, log, show, diff, grep, a
          fetch into remote-tracking refs, the listing forms of branch, tag, stash, remote, config, worktree, reflog),
          in any folder but a scratch repo: `git init` of a folder under the temp folder, and git writes where git acts
-         in such a folder on a repo there (asked of git), pass; a push, a clone and a --global or --system config write
-         never do. Every git word is a git call but an argument of a known text reader (grep, rg, echo, cat,
-         Select-String and the like), quoted or not: `grep -c git README.md` is a grep, and git after a head the guard
-         does not know (`$out = git stash`, `find -exec git`) is a call. A `gh api graphql` query passes only written
-         out in single quotes (its own `$variables` allowed), with no mutation.
+         in such a folder on a repo there (asked of git), pass; a push, a clone, a `-c` option, a --global or --system
+         config write and a config write that points git outside the folder (core.worktree, core.hooksPath) never do.
+         A `gh api graphql` query passes only written out in single quotes (its own `$variables` allowed), with no
+         mutation.
 
 git is git under any spelling: `git.exe`, a full or quoted path to it, and global options before the subcommand
-(`-C <path>`, `--git-dir <dir>`, `-c <k=v>`). A history change is judged by the branch of the folder git acts in: the
-hook's cwd, moved by each `cd`/`Set-Location`/`pushd` before it in the command, then by git's own -C, --git-dir and
---work-tree (git itself is asked, with those options). When that folder cannot be resolved (`cd -`, a variable, a
-subshell, a quoted command, GIT_DIR set), the history change is refused rather than guessed.
+(`-C <path>`, `--git-dir <dir>`, `-c <k=v>`). A git or gh word followed by a space is a call wherever it stands, in
+every profile, a search's pattern too: a scout searches for such text as `g[i]t` or `g[h]`.
+
+A history change is judged by the branch of the folder git acts in: the hook's cwd, moved by each `cd`/`Set-Location`/
+`pushd` before it in the command, then by git's own -C, --git-dir and --work-tree (git itself is asked, with those
+options). When that folder cannot be resolved (`cd -`, a variable, a subshell, a quoted command, GIT_DIR set), the
+history change is refused rather than guessed.
 
 It reads the command's text, as the pre-merge gate does, so it also refuses such text inside quotes: write that text
 with the file tool. It stops mistakes, not an agent set on getting round it.
@@ -59,38 +59,8 @@ GIT_BUDGET = 20  # all of one check's git calls, under the hook's own 30 s timeo
 # Each pattern matches a word in one way only, so a failed search cannot backtrack exponentially (as in gate.py).
 # The git program: `git`, `git.exe`, the end of a path to it (`C:/x/git.exe`, `/usr/bin/git`), and the quote that
 # closes a quoted path, escaped inside a quoted command too (`"C:\Program Files\Git\cmd\git.exe" push`, `\"`, `` `" ``).
-# At the end of the text too: `xargs git` takes its subcommand at run time.
-GIT_WORD = re.compile(r"""(?<![\w.$-])git(?:\.exe)?(?:[\\`]?["'])?(?=\s|$)""", re.IGNORECASE)
-# For a scout, a git word is data, not a call, only as an argument of a known text reader, quoted or not
-# (`grep -c git README.md`, `rg -n "git push" x`). Why an allowlist: reading where a command starts let git through
-# after every head the reading missed (`$out = git stash`, `find -exec git`); a reader missing here only refuses a read.
-READERS = frozenset((
-    "grep", "egrep", "fgrep", "rg", "findstr", "select-string", "sls", "echo", "write-output", "write-host", "printf",
-    "cat", "type", "get-content", "gc", "head", "tail", "wc", "ls", "dir", "get-childitem", "gci",
-))
-# Before the reader: shell keywords, assignments (`LANG=C`), and wrappers that run their arguments as one program, with
-# their options that take a value (`env -u X grep -c git x` is a grep). Why: a value read as the program would take a
-# reader's name there; one missing here only makes its value the head, which fails closed.
-HEAD_KEYWORDS = frozenset(("if", "then", "else", "elif", "do", "while", "until", "!"))
-WRAPPERS = {
-    "command": (), "builtin": (), "nohup": (), "exec": ("-a",), "time": ("-f", "-o"),
-    "sudo": ("-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T", "-R"),
-    "env": ("-C", "-u", "-S", "--chdir", "--unset"),
-    "timeout": ("-s", "-k", "--signal", "--kill-after"),
-    "nice": ("-n", "--adjustment"),
-    "xargs": ("-I", "-L", "-n", "-P", "-d", "-E", "-a", "-s"),
-}
-ASSIGNMENT = re.compile(r"\w+=\S*")
-SHELL_WORD = re.compile(r"\S+")
-# Why: a shell or eval anywhere runs text as code (`echo git commit | bash`), so no git word in that command is data.
-RUNNER = re.compile(r"(?<![\w.$-])(?:bash|sh|zsh|dash|ksh|fish|pwsh|powershell|cmd|iex|invoke-expression|eval|source|"
-                    r"parallel)(?:\.exe)?(?![\w.-])", re.IGNORECASE)
-GH_WORD = re.compile(r"""(?<![\w.$-])gh(?:\.exe)?(?:[\\`]?["'])?(?=\s|$)""", re.IGNORECASE)  # gh, as git above
-# A program locator and its options before a git or gh word, which it takes as a name (`which git`, `command -v gh`,
-# `Get-Command -Name git`). Why in a runner's command too (`pwsh -Command "Get-Command git"`): it prints a path and
-# never runs the program.
-LOCATOR = re.compile(r"""(?<![\w.$-])(?:which|whereis|where(?:\.exe)?|get-command|gcm|command\s+-v)(?:\s+-\w+)*\s+"""
-                     r"""(?:[\\`]?["'])?(?=(?:git|gh)\b)""", re.IGNORECASE)
+GIT_WORD = re.compile(r"""(?<![\w.$-])git(?:\.exe)?(?:[\\`]?["'])?(?=\s)""", re.IGNORECASE)
+GH_WORD = re.compile(r"""(?<![\w.$-])gh(?:\.exe)?(?:[\\`]?["'])?(?=\s)""", re.IGNORECASE)  # gh, as git above
 MUTATION = re.compile(r"\bmutation\b")
 REDIRECT = re.compile(r"""(?:[0-9]*|&|\*)(?:>>?|<)&?""")  # matched at a word's start; `*>` is PowerShell's all streams
 CONTINUATION = re.compile(r"(?:\\|`)\r?\n")  # Bash `\` and PowerShell backtick line continuations
@@ -103,16 +73,14 @@ CD_RE = re.compile(  # a folder change the guard can follow: a plain statement o
 CD_WORD_RE = re.compile(  # any folder change
     r"""(?<![\w.$/\\-])(?:cd|chdir|pushd|popd|sl|set-location|push-location|pop-location)(?![\w./\\-])""", re.IGNORECASE)
 ENV_LOCATION = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR)\s*=", re.IGNORECASE)  # `GIT_DIR=x git`, `$env:GIT_DIR =`
+# Why: for a scout's scratch write, config from the environment (GIT_CONFIG_PARAMETERS, GIT_CONFIG_KEY_0) is a -c option
+SCRATCH_ENV = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR|CONFIG\w*)\s*=", re.IGNORECASE)
 
 REWRITES = ("merge", "commit", "reset", "pull", "rebase", "cherry-pick", "revert", "am", "filter-branch", "replace")
 PLAIN_PUSH = "`git push origin <integration branch>`"
 UNKNOWN_BRANCH = ("changing history where the guard cannot tell the branch (a folder from a variable, `cd -`, a "
                   "subshell, a quoted command, GIT_DIR, a folder git cannot read, or a HEAD move in the same command); "
                   "run it on its own in the integration branch's checkout, with a plain path")
-GIT_ASKS = {"--version": "version", "-v": "version", "--help": "help", "-h": "help"}  # Why: git runs them as these
-NO_SUBCOMMAND = ("a %s call with no subcommand after it (`xargs %s`), which gets one at run time where the guard cannot "
-                 "read it; write the subcommand out")
-GH_ASKS = ("--version", "--help", "-h")  # gh's options that run on their own
 PLAIN_BRANCH = re.compile(r"[\w.-]+(?:/[\w.-]+)*")  # a branch name, segments split by `/`: one way to match
 PUSH_PLAIN_FLAGS = ("-u", "--set-upstream", "-q", "--quiet", "-v", "--verbose", "--progress", "--no-progress",
                     "--porcelain")
@@ -292,11 +260,11 @@ def program_calls(command, states, esc, pattern, head_values=None):
 
 
 def git_calls(command, states, esc):
-    """Each git call: {sub (None when no subcommand follows), args, pos, cds (its -C paths in order), locs ([(--git-dir
-    | --work-tree, path)])}."""
+    """Each git call: {sub, args, pos, cds (its -C paths in order), locs ([(--git-dir | --work-tree, path)]), configs
+    (its -c and --config-env values)}."""
     calls = []
     for m, words, _ in program_calls(command, states, esc, GIT_WORD, GLOBAL_VALUE):
-        cds, locs, sub, value_of = [], [], None, None
+        cds, locs, configs, sub, value_of = [], [], [], None, None
         i = 0
         while i < len(words):
             w = words[i]
@@ -306,6 +274,8 @@ def git_calls(command, states, esc):
                     cds.append(w)
                 elif value_of in ("--git-dir", "--work-tree"):
                     locs.append((value_of, w))
+                elif value_of in ("-c", "--config-env"):
+                    configs.append(w)
                 value_of = None
                 continue
             name, eq, value = w.partition("=")
@@ -313,21 +283,15 @@ def git_calls(command, states, esc):
                 value_of = w  # Why: its value is the next word, not the subcommand (`git --git-dir .git push`)
             elif name in ("--git-dir", "--work-tree"):
                 locs.append((name, value))
-            elif w in GIT_ASKS or not w.startswith("-"):
-                sub = GIT_ASKS.get(w) or w.lower()
+            elif name == "--config-env":
+                configs.append(value)
+            elif not w.startswith("-"):
+                sub = w.lower()
                 break
-        calls.append({"sub": sub, "args": words[i:], "pos": m.start(), "end": m.end(), "cds": cds, "locs": locs})
+        if sub is not None:
+            calls.append({"sub": sub, "args": words[i:], "pos": m.start(), "cds": cds, "locs": locs,
+                          "configs": configs})
     return calls
-
-
-def read_calls(command, calls, esc, data=None):
-    """(a refusal or None, the calls with a subcommand). Why: a git call with no subcommand after it gets one at run
-    time (`echo push origin x | xargs git`), past the guard's reading, so it is refused unless a text reader takes the
-    word as text (`grep -c git`; `data`, the scout's data words, when already read)."""
-    bare = {call["pos"] for call in calls if call["sub"] is None}
-    if bare and not bare <= (data_words(command, esc) if data is None else data):
-        return NO_SUBCOMMAND % ("git", "git"), []
-    return None, [call for call in calls if call["sub"] is not None]
 
 
 def is_main(ref):
@@ -607,9 +571,8 @@ def history_problem(command, cwd, states, calls):
 # ---- gh ----
 
 def gh_calls(command, states, esc):
-    """Each gh call as (its start, its words, their raw text) (program_calls: `gh api repos/cli/gh -X DELETE` is one
-    call)."""
-    return [(m.start(), words, raws) for m, words, raws in program_calls(command, states, esc, GH_WORD)]
+    """Each gh call as (its words, their raw text) (program_calls: `gh api repos/cli/gh -X DELETE` is one call)."""
+    return [(words, raws) for _, words, raws in program_calls(command, states, esc, GH_WORD)]
 
 
 def shell_fills(raw):
@@ -701,16 +664,10 @@ def gh_problem(words, raws, graphql):
 
 
 def first_gh_problem(command, states, esc, graphql=False):
-    bare = set()
-    for pos, words, raws in gh_calls(command, states, esc):
-        if gh_command(words)[0] is None and not set(GH_ASKS).intersection(words):
-            bare.add(pos)  # Why: as a git call with no subcommand (read_calls), gh's comes at run time (`xargs gh`)
-            continue
+    for words, raws in gh_calls(command, states, esc):
         problem = gh_problem(words, raws, graphql)
         if problem:
             return problem
-    if bare and not bare <= data_words(command, esc):
-        return NO_SUBCOMMAND % ("gh", "gh")
     return None
 
 
@@ -762,136 +719,99 @@ def in_scratch(path):
         return False
 
 
-def git_dir_at(d, locs, deadline):
-    """The repository a git call in folder `d` acts on (git itself is asked, from the nearest folder that exists):
-    its git dir, None when there is none yet, UNKNOWN when git gives no clear answer."""
+def repo_dirs_at(d, locs, deadline):
+    """The folders a git call in folder `d` acts on (git itself is asked, from the nearest folder that exists): its git
+    dir and its work tree (none in a bare repo), None when there is no repo yet, UNKNOWN when git gives no clear answer."""
     while not os.path.isdir(d) and os.path.dirname(d) != d:
         d = os.path.dirname(d)
     timeout = min(GIT_TIMEOUT, deadline - time.monotonic())
     if timeout < 1:
         return UNKNOWN
     try:
-        p = subprocess.run(["git", *("%s=%s" % loc for loc in locs), "rev-parse", "--absolute-git-dir"], cwd=d,
-                           stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
-                           timeout=timeout)
+        p = subprocess.run(["git", *("%s=%s" % loc for loc in locs), "rev-parse", "--absolute-git-dir",
+                            "--show-toplevel"], cwd=d, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8",
+                           errors="replace", timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return UNKNOWN
-    if p.returncode == 0 and p.stdout.strip():
-        return p.stdout.strip()
+    found = p.stdout.splitlines()
+    if p.returncode == 0 and len(found) == 2:
+        return found
+    if len(found) == 1 and "must be run in a work tree" in p.stderr:
+        return found  # a bare repo, or a folder inside a git dir
     return None if "not a git repository" in p.stderr else UNKNOWN
 
 
-def scratch_write(call, d, deadline):
-    """Whether a scout's git write stays inside a scratch repo of its own under the temp folder: the folder git acts in
-    (with -C, --git-dir, --work-tree), the repository it finds there, and a new repo's or worktree's folder. Never a
-    push or a clone, and never the user's or the system's git config."""
+def config_leaves_scratch(args, d):
+    """Whether a scout's `git config` in a scratch repo could point git outside the scratch folder: core.worktree,
+    core.hooksPath, an include, a `core` section by rename, any other core.* value that is a path outside, or an editor
+    whose writes the guard cannot read."""
+    names, flags = option_parts(args, CONFIG_VALUE)
+    if flags.intersection(("-e", "--edit")) or names[:1] == ["edit"]:
+        return True
+    if names[:1] in (["set"], ["unset"], ["rename-section"], ["remove-section"]):
+        names = names[1:]
+    for name in names:
+        low = name.lower()
+        if low in ("core", "core.worktree", "core.hookspath", "include") or low.startswith(("include.", "includeif")):
+            return True
+    if len(names) >= 2 and names[0].lower().startswith("core.") and any(c in names[1] for c in "/\\:~"):
+        return not in_scratch(norm_dir(names[1], d))
+    return False
+
+
+def scratch_problem(call, d, deadline, problem):
+    """None when a scout's git write stays inside a scratch repo of its own under the temp folder: the folder git acts
+    in (with -C, --git-dir, --work-tree), the repository and work tree it finds there, and a new repo's or worktree's
+    folder. Else why not: `problem`, the scout's own reason, when no narrower one fits."""
     sub, args = call["sub"], call["args"]
     if sub in ("push", "send-pack", "http-push", "clone") or publishes(sub, args):
-        return False  # Why: a scratch repo's remote can be GitHub; a scout publishes nothing
+        return problem  # Why: a scratch repo's remote can be GitHub; a scout publishes nothing
+    if call["configs"]:
+        # Why: `-c core.worktree=<checkout>` turns a scratch repo's checkout into a write to that checkout
+        return "a git write with a -c or --config-env option; in a scratch repo, set it with `git config` there"
     if sub == "config" and option_parts(args, CONFIG_VALUE)[1].intersection(CONFIG_OUTSIDE):
-        return False  # Why: --global and --system write the user's or the PC's git config, outside any scratch repo
+        return problem  # Why: --global and --system write the user's or the PC's git config, outside any scratch repo
     for path in call["cds"]:
         d = norm_dir(path, d)
     locs = tuple((name, norm_dir(value, d)) for name, value in call["locs"])
     if sub == "init":  # the new repo's folder, wherever git starts
         names, flags = option_parts(args, INIT_VALUE)
-        return not locs and "--separate-git-dir" not in flags and in_scratch(norm_dir(names[0], d) if names else d)
+        inside = not locs and "--separate-git-dir" not in flags and in_scratch(norm_dir(names[0], d) if names else d)
+        return None if inside else problem
     if not in_scratch(d) or not all(in_scratch(value) for _, value in locs):
-        return False
+        return problem
+    if sub == "config" and config_leaves_scratch(args, d):
+        # Why: core.worktree or core.hooksPath set in a scratch repo sends its later writes or hooks to another folder
+        return ("a git config write that could point git outside the scratch folder (core.worktree, core.hooksPath, "
+                "an include, a core.* path outside it, an editor)")
     if sub == "worktree" and option_parts(args, WORKTREE_VALUE)[0][:1] == ["add"]:
         names = option_parts(args, WORKTREE_VALUE)[0]
         if len(names) < 2 or not in_scratch(norm_dir(names[1], d)):
-            return False
-    found = git_dir_at(d, locs, deadline)
-    # Why: a folder under temp may still belong to a repo elsewhere (a worktree, a parent folder's repo)
-    return found is None or (found != UNKNOWN and in_scratch(found))
-
-
-def reader_head(command, start, end, heads):
-    """Whether the command that starts at `start` is a known text reader's, from its words before `end`; `heads`
-    caches each found head by its start, so each command's head is read once."""
-    if start in heads:
-        return heads[start]
-    options, value = None, False
-    for m in SHELL_WORD.finditer(command, start, end):
-        w = m.group()
-        if value:
-            value = False
-        elif options is not None and (w.startswith("-") or w[0].isdigit() or w == "{}"):
-            value = w in options
-        else:
-            options = None
-            low = w.lower()
-            name = low.removesuffix(".exe")
-            if low in HEAD_KEYWORDS or ASSIGNMENT.fullmatch(w):
-                continue
-            if name in WRAPPERS:
-                options = WRAPPERS[name]
-                continue
-            heads[start] = name in READERS
-            return heads[start]
-    return False  # no head before the git word: git is the program
-
-
-def data_words(command, esc):
-    """The starts of the git and gh words that are plainly data: a locator's program name (LOCATOR), and arguments of
-    a known text reader, in its quotes too, but not in a command nested inside them (`echo "$(git commit)"`) nor in a
-    command that runs text as code."""
-    located = {m.end() for m in LOCATOR.finditer(command)}
-    if RUNNER.search(command):
-        return located
-    marks = {m.start() for pattern in (GIT_WORD, GH_WORD) for m in pattern.finditer(command)}
-    data, heads, stack = located, {}, []
-    start, nested, quote, skip = 0, False, None, False
-    for i, c in enumerate(command):
-        if i in marks and not nested and reader_head(command, start, i, heads):
-            data.add(i)
-        if skip:
-            skip = False
-        elif c == esc and quote != "'":
-            skip = True
-        elif quote:
-            if c == quote:
-                quote = None
-            elif quote == '"' and (c == "`" or command.startswith("$(", i)):
-                nested = True  # Why: a command substitution in a double-quoted string runs; the guard does not follow it
-        elif c in "\"'":
-            quote = c
-        elif c in "({":
-            stack.append((start, nested))
-            start, nested = i + 1, False
-        elif c in ")}":
-            start, nested = stack.pop() if stack else (i + 1, False)
-        elif c in ";|&\n\r`":
-            start, nested = i + 1, False
-    return data
+            return problem
+    found = repo_dirs_at(d, locs, deadline)
+    # Why: a folder under temp may still belong to a repo elsewhere (a worktree, a parent folder's repo), and a repo
+    # under temp may still check out elsewhere (core.worktree, however it was set)
+    return None if found is None or (found != UNKNOWN and all(in_scratch(f) for f in found)) else problem
 
 
 def scout_problem(command, cwd, esc):
     states = scan(command, esc)
-    # Why: a scout's every git subcommand but a read is refused, so a git word a reader takes as text
-    # (`grep -c git README.md`) read as git would refuse a read. Every other git word is a call.
-    data = data_words(command, esc)
-    problem, calls = read_calls(command, git_calls(command, states, esc), esc, data)
-    if problem:
-        return problem
-    calls = [call for call in calls if call["pos"] not in data]
-    dirs =dirs_at(command, [call["pos"] for call in calls], cwd, states)
-    env_moved = ENV_LOCATION.search(command)
+    calls = git_calls(command, states, esc)
+    dirs = dirs_at(command, [call["pos"] for call in calls], cwd, states)
+    env_moved = SCRATCH_ENV.search(command)
     deadline = time.monotonic() + GIT_BUDGET
     for call, d in zip(calls, dirs):
         problem = scout_git_problem(call["sub"], call["args"])
-        if problem and (env_moved or not scratch_write(call, d, deadline)):
+        if problem:
+            problem = problem if env_moved else scratch_problem(call, d, deadline, problem)
+        if problem:
             return problem
     return first_gh_problem(command, states, esc, graphql=True)
 
 
 def builder_problem(command, cwd, esc):
     states = scan(command, esc)
-    problem, calls = read_calls(command, git_calls(command, states, esc), esc)
-    if problem:
-        return problem
-    for call in calls:
+    for call in git_calls(command, states, esc):
         if call["sub"] == "push" or publishes(call["sub"], call["args"]):
             return "a push (git %s); commit on your branch and report, the merger carries it" % call["sub"]
     return first_gh_problem(command, states, esc)
@@ -900,12 +820,10 @@ def builder_problem(command, cwd, esc):
 def merger_problem(command, cwd, esc):
     states = scan(command, esc)
     problem = first_gh_problem(command, states, esc)
-    if not problem:
-        problem, calls = read_calls(command, git_calls(command, states, esc), esc)
     if problem:
         return problem
     history, movers = [], []
-    for call in calls:
+    for call in git_calls(command, states, esc):
         sub, args = call["sub"], call["args"]
         problem = None
         if sub == "push":
