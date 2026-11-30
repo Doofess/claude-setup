@@ -326,8 +326,9 @@ only those rows and installs nothing; `-Json` works with it as with `-Check`. A 
 It backs up the previous files (`CLAUDE.md`, `settings.json`, `statusbar.py`, `keybindings.json`, the state file,
 `agents/`, `~/.claude.json` and the plugin records `known_marketplaces.json` and `installed_plugins.json`, plus the
 terminal settings) to `~/.claude/backups/claude-setup-<timestamp>/` on every run, so the `CLAUDE.md` the rules step
-replaces is in that run's folder. The wiki is never backed up: nothing in it is ever overwritten. `-Check` changes
-nothing.
+replaces is in that run's folder. A `-Project` run backs up the same files, all but the terminal settings it never
+touches, before it adds a marketplace or installs a plugin. The wiki is never backed up: nothing in it is ever
+overwritten. `-Check` changes nothing, and backs up nothing.
 
 ### Clean slate (once per PC)
 

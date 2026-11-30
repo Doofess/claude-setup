@@ -76,7 +76,8 @@
   project scope for that clone is installed at project scope from it, its marketplace added first when Claude Code's
   marketplaces lack it (from the clone's extraKnownMarketplaces, or anthropics/claude-plugins-official for that
   marketplace), and the settings file's bytes put back after the install rewrites it. Then one row per enabled plugin.
-  Run it once per PC in every clone that enables a plugin. With -Check it installs nothing and prints only the rows.
+  It first makes step 1's backup, since adding a marketplace and installing rewrite the plugin records.
+  Run it once per PC in every clone that enables a plugin. With -Check it backs up and installs nothing and prints only the rows.
 
 #>
 [CmdletBinding()]
@@ -87,6 +88,7 @@ $repo = $PSScriptRoot
 $claudeDir = Join-Path $HOME '.claude'
 $settingsPath = Join-Path $claudeDir 'settings.json'
 $stateFile = Join-Path $claudeDir 'claude-setup-state.json'
+$claudeJson = Join-Path $HOME '.claude.json'
 $rulesSource = Join-Path $repo 'global\CLAUDE.md'   # the one user-level rules file
 $rulesPath = Join-Path $claudeDir 'CLAUDE.md'
 $workflowsSource = Join-Path $repo 'workflows'   # the saved workflows, one *.js each
@@ -982,6 +984,26 @@ function Test-StatusBar([string]$command, [string]$sample) {
   [pscustomobject]@{ Ok = $ok; Output = (@($out | ForEach-Object { "$_" }) -join "`n") }
 }
 
+# ---- Backup ----
+# Step 1's backup, which a run with -Project (not -Check) makes too: the folder $backup, then each of these that exists
+# under $claudeDir (CLAUDE.md, settings.json, statusbar.py, statusline.py, keybindings.json, the state file, agents\ and
+# the plugin and marketplace records, plugins\known_marketplaces.json and installed_plugins.json, so what the reset
+# uninstalls can be looked up and added again) and $claudeJson as claude.json. The plugins themselves are not copied.
+function Backup-ClaudeConfig([string]$claudeDir, [string]$claudeJson, [string]$backup) {
+  New-Item -ItemType Directory -Force $backup | Out-Null
+  foreach ($f in 'CLAUDE.md', 'settings.json', 'statusbar.py', 'statusline.py', 'keybindings.json', 'claude-setup-state.json') {
+    $p = Join-Path $claudeDir $f
+    if (Test-Path -LiteralPath $p) { Copy-Item -LiteralPath $p $backup }
+  }
+  $agents = Join-Path $claudeDir 'agents'
+  if (Test-Path -LiteralPath $agents) { Copy-Item -LiteralPath $agents (Join-Path $backup 'agents') -Recurse -Force }
+  foreach ($f in 'known_marketplaces.json', 'installed_plugins.json') {
+    $p = Join-Path $claudeDir "plugins\$f"
+    if (Test-Path -LiteralPath $p) { New-Item -ItemType Directory -Force (Join-Path $backup 'plugins') | Out-Null; Copy-Item -LiteralPath $p (Join-Path $backup 'plugins') }
+  }
+  if (Test-Path -LiteralPath $claudeJson) { Copy-Item -LiteralPath $claudeJson (Join-Path $backup 'claude.json') }
+}
+
 # ---- One-time clean slate ----
 # Every plugin, marketplace, custom agent, global CLAUDE.md, Kotlin language server and ~/.claude.json toggle this setup once
 # installed is taken off the PC, and settings.json is written fresh from the template. It runs once per PC: a finished run
@@ -1361,10 +1383,17 @@ function Get-WorkflowsRow([object[]]$states) {
 # code), Lines and Text (stdout's lines, and joined: the only output any caller parses), and Message (stdout and stderr
 # joined in order, for a failure's reason); never throws. Git for Windows writes warnings to stderr on a clean clone
 # (an LF/CRLF notice), so stderr is never read as output: one such line once made a clean wiki read as dirty.
+# git and gh write UTF-8, and both engines decode a native command's output in [Console]::OutputEncoding, an OEM code
+# page by default, so the call runs with it at UTF-8 and the console's own is put back after: a non-ASCII GitHub name
+# was mangled before Set-RepoIdentity stored it, for good, and Get-GitIdentity mangled it again on the way to the wiki.
 function Invoke-Git([scriptblock]$git, [string[]]$gitArgs) {
   $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
   $global:LASTEXITCODE = 0
-  $all = @(& $git @gitArgs 2>&1)   # a native command's stderr lines arrive as ErrorRecords, stdout's as strings
+  $savedEnc = [Console]::OutputEncoding
+  try {
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    $all = @(& $git @gitArgs 2>&1)   # a native command's stderr lines arrive as ErrorRecords, stdout's as strings
+  } finally { [Console]::OutputEncoding = $savedEnc }
   $lines = @($all | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
   [pscustomobject]@{ Code = $LASTEXITCODE; Lines = $lines; Text = ($lines -join ' ').Trim(); Message = (@($all | ForEach-Object { "$_" }) -join ' ').Trim() }
 }
@@ -2099,6 +2128,10 @@ $mattMarketplaceSource = 'anthropics/claude-plugins-official'
 # of a run is this PC's, which the run without -Project does; -Check makes it read only.
 if ($Project) {
   $projectDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Project)
+  if (-not $Check) {   # adding a marketplace and installing rewrite the plugin records: back them up as step 1 does
+    Write-Step "Backing up current config to $backup"
+    Backup-ClaudeConfig $claudeDir $claudeJson $backup
+  }
   $projectRun = Invoke-ProjectPlugins $projectDir -knownPath (Join-Path $claudeDir 'plugins\known_marketplaces.json') -DryRun:$Check
   if (@($projectRun.Lines).Count) { Write-Step "Plugins $projectDir\.claude\settings.json enables" }   # none under -Check
   foreach ($l in @($projectRun.Lines)) {
@@ -2110,19 +2143,7 @@ if ($Project) {
 if (-not $Check) {
   # 1. Backup
   Write-Step "Backing up current config to $backup"
-  New-Item -ItemType Directory -Force $backup | Out-Null
-  foreach ($f in 'CLAUDE.md', 'settings.json', 'statusbar.py', 'statusline.py', 'keybindings.json', 'claude-setup-state.json') {
-    $p = Join-Path $claudeDir $f
-    if (Test-Path $p) { Copy-Item $p $backup }
-  }
-  if (Test-Path (Join-Path $claudeDir 'agents')) { Copy-Item (Join-Path $claudeDir 'agents') (Join-Path $backup 'agents') -Recurse -Force }
-  # The plugin and marketplace records, so what the reset uninstalls can be looked up and added again.
-  foreach ($f in 'known_marketplaces.json', 'installed_plugins.json') {
-    $p = Join-Path $claudeDir "plugins\$f"
-    if (Test-Path $p) { New-Item -ItemType Directory -Force (Join-Path $backup 'plugins') | Out-Null; Copy-Item $p (Join-Path $backup 'plugins') }
-  }
-  $claudeJson = Join-Path $HOME '.claude.json'
-  if (Test-Path $claudeJson) { Copy-Item $claudeJson (Join-Path $backup 'claude.json') }
+  Backup-ClaudeConfig $claudeDir $claudeJson $backup
 
   # 1b. Clean slate, once per PC (see Invoke-CleanSlate): plugins, marketplaces, agents, the global CLAUDE.md, the Kotlin
   # language server and the ~/.claude.json toggles this setup once installed go; settings.json is written fresh.

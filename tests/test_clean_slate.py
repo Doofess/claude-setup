@@ -15,7 +15,7 @@ import winreg
 
 # Why: `python -m unittest tests.test_clean_slate` from the root puts the root on sys.path, not tests/ (#91).
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_install import ROOT, per_engine, read, run_engine
+from test_install import INSTALL_BLOCK, ROOT, per_engine, read, run_engine
 
 sys.path.insert(0, ROOT)
 import clean_slate
@@ -533,7 +533,7 @@ per_engine(CleanSlateBase, globals())
 class InstallerWiringTest(unittest.TestCase):
     def test_the_reset_runs_after_the_backup_and_before_the_copy_and_never_in_check_mode(self):
         text = read("install.ps1")
-        start = text.index("if (-not $Check) {")
+        start = text.index(INSTALL_BLOCK)
         block = text[start:]
         self.assertLess(block.index("# 1. Backup"), block.index("Invoke-CleanSlate"))
         self.assertLess(block.index("Invoke-CleanSlate"), block.index("# 2. Copy files"))
@@ -547,7 +547,7 @@ class InstallerWiringTest(unittest.TestCase):
         text = read("install.ps1")
         self.assertIn("$rulesSource = Join-Path $repo 'global\\CLAUDE.md'", text)
         self.assertIn("$rulesPath = Join-Path $claudeDir 'CLAUDE.md'", text)
-        block = text[text.index("if (-not $Check) {"):]
+        block = text[text.index(INSTALL_BLOCK):]
         calls = re.findall(r"(?m)^\s*\$\w+ = Install-GlobalRules (.*)$", block)
         self.assertEqual(calls, ["$rulesSource $rulesPath $backup"])
         self.assertLess(block.index("Invoke-CleanSlate"), block.index("Install-GlobalRules"))
@@ -555,8 +555,13 @@ class InstallerWiringTest(unittest.TestCase):
 
     def test_the_backup_holds_what_the_reset_deletes(self):
         text = read("install.ps1")
-        backup = text[text.index("# 1. Backup"):text.index("# 1b. Clean slate")]
-        for needle in ("'CLAUDE.md'", "'claude-setup-state.json'", "'agents'", "'.claude.json'",
+        # Step 1 is Backup-ClaudeConfig (ClaudeConfigBackupTest in test_install runs it on a scratch ~/.claude).
+        step1 = text[text.index("# 1. Backup"):text.index("# 1b. Clean slate")]
+        self.assertIn("Backup-ClaudeConfig $claudeDir $claudeJson $backup", step1)
+        self.assertIn("$claudeJson = Join-Path $HOME '.claude.json'", text)
+        backup = text[text.index("function Backup-ClaudeConfig"):]
+        backup = backup[:backup.index("\n}")]
+        for needle in ("'CLAUDE.md'", "'claude-setup-state.json'", "'agents'", "$claudeJson",
                        "'known_marketplaces.json'", "'installed_plugins.json'"):
             self.assertIn(needle, backup)
 
