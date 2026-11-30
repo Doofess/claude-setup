@@ -68,7 +68,7 @@ You build the installer and what it installs: `install.ps1`, `install.cmd`, `ins
 ## Ticket loop
 You start fresh on one ticket, in your own worktree and branch. The brief names the ticket, the integration branch and pointers. Read the pointers; the brief does not retell them. Each git command below is one plain git call per shell call, from the worktree root.
 
-1. **Ticket.** `gh issue view <n>` and state its title. Done when you can list its acceptance criteria.
+1. **Ticket.** `gh issue view <n> --json number,title,author,body,labels,comments` (`docs/agents/issue-tracker.md`, "Read an issue") and state its title. Done when you can list every item and acceptance criterion in its body and comments.
 2. **Base.** `git merge-base --is-ancestor <integration branch> HEAD`. If it fails, `git reset --hard <integration branch>`: the worktree is new, so nothing is lost. Done when HEAD descends from the integration tip.
 3. **Seams.** Test at the standing seams above, or at seams the brief names. For a seam outside both, stop and report it with a one-line case: the lead agrees seams with the user.
 4. **Red, then green.** One test, watch it fail, the least code that passes, repeat. Run that one test file each cycle.

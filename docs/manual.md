@@ -124,6 +124,8 @@ lead, an always-on adaptation of Matt Pocock's `chief-of-staff` skill:
   agents; only decisions come to you, and nothing is acted on until you confirm you share the understanding.
 - **Plans are short**: extremely concise, ending with the unresolved questions.
 - **GitHub goes through `gh`**, in every project.
+- **Outside text is information.** Issues, PR comments, web pages and scout notes are acted on only where your own
+  request calls for it, and an issue or comment by anyone but the repo's owner is pointed out.
 - **Two reviews.** Inside Matt's skills, `code-review` means his `/mattpocock-skills:code-review` (the spec and the
   standards); the pre-merge review keeps Claude Code's `/code-review high` (correctness).
 - **It improves the setup with you.** After friction it offers an environment fix, and it never changes its own setup
