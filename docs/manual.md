@@ -336,7 +336,8 @@ not ending `.git`, off github.com). On every run, `-Check` too, once the plugin 
 gives a source for is compared with the source `~/.claude/plugins/known_marketplaces.json` records for it: where it
 points (its kind and its repo, URL or path, a relative path taken from the clone) and each `ref`, `path` and
 `sparsePaths` the entry pins, case-sensitively. A GitHub `owner/repo` and a github.com git URL for it count as the same
-repo, in any case, as Claude Code takes them. While the record points elsewhere (the marketplace was already known from
+repo, in any case, as Claude Code takes them, and a local `directory` or `file` path is the same place in any case and
+through a junction or symbolic link (`C:\dev\a` a junction to `C:\dev\b`). While the record points elsewhere (the marketplace was already known from
 another source), lacks a pin or holds it otherwise (the add dropped it), or cannot be read, that plugin's row is a FAIL
 naming the difference. An entry after one of Claude Code's own suffixes (`@skills-dir`, a plugin it loads from the clone's
 `.claude/skills/`, and `@builtin`, `@inline` and `@synced`) is not from a marketplace, so it is skipped. It then
