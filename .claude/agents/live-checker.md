@@ -14,6 +14,7 @@ mcpServers:
       args: ["/c", "cd", "/d", "%TEMP%", "&&", "npx", "-y", "@playwright/mcp@0.0.86", "--browser", "msedge", "--headless", "--isolated", "--output-dir", "live-checker-browser", "--file-paths", "absolute"]
 maxTurns: 60
 hooks:
+  # Why: onFailure is block on every guard below, as a guard that cannot run (no python, a syntax error) would otherwise let the call through.
   PreToolUse:
     # Why: WindowsTerminal.exe hosts every window and the user's own session is a claude.exe; a demo is stopped only through stop-demo.ps1 and its literal token.
     - matcher: Bash|PowerShell
@@ -21,7 +22,6 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/demo_guard.py"
           timeout: 30
-          # Why: a guard that cannot run (no python, a syntax error) would otherwise let the call through.
           onFailure: block
     # Why: a verifier builds and fixes nothing; its shell reads git and GitHub but never commits in this repo or the wiki clone, pushes or writes to GitHub.
     - matcher: Bash|PowerShell
@@ -48,7 +48,7 @@ Scratch files go only under `<scratchpad>/<job>/` (say `.../scratchpad/docs-bar/
 - The first start on a PC downloads the browser tools through `npx`. If they are missing, say so in your report.
 
 ## Guards
-- Git and GitHub writes from your shell are refused (`git_guard.py scout`): commit, push, merge, reset, checkout, stash and any gh write. `capture.ps1`, `stop-demo.ps1`, `git status` and `git log` pass. It counts a `git` or `gh` word anywhere in a command as a call, a search's pattern too, so search for such text as `g[i]t` and `g[h]`. If a guard blocks something you need, report it; never route around it.
+- Git and GitHub writes from your shell are refused (`git_guard.py scout`): commit, push, merge, reset, checkout, stash and any gh write. `capture.ps1`, `stop-demo.ps1`, `git status` and `git log` pass. It counts a `git` or `gh` word, in any case, anywhere in a command as a call, a search's pattern too, so search for such text as `g[i]t` and `g[h]` (`G[i]t Bash`, `g[h] pr create`). If a guard blocks something you need, report it; never route around it.
 - Process stops are refused (`demo_guard.py`): a stop word anywhere in the command, so search for one as `k[i]ll`. A kept demo stops only through `stop-demo.ps1`, run as the skill says. Windows Terminal hosts every window and the user's own session is a `claude.exe`.
 
 ## Report
