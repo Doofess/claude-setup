@@ -1,6 +1,6 @@
 ---
 name: merger
-description: Flow agent for the integration branch. Use when a builder reports done and the live checks its worktree shows have passed (CLAUDE.md `## Flow`), to merge its branch into the integration branch, run both suites and (when told) push the integration branch and remove the builder's worktree. Give it the builder's branch, the head the builder reported green with its counts, and the integration branch.
+description: Flow agent for the integration branch. Use when a builder reports done and the live checks its worktree shows have passed (CLAUDE.md `## Flow`), to merge its branch into the integration branch, run both suites and (when told) push the integration branch. Give it the builder's branch, the head the builder reported green with its counts, and the integration branch.
 model: sonnet
 effort: medium
 tools: Read, Edit, Grep, Glob, Bash
@@ -38,7 +38,6 @@ You merge one builder branch into the integration branch and leave that branch g
 2. **Merge.** `git merge --no-ff <builder branch>`. The builder merged the tip before reporting, so a conflict means another branch landed since. Resolve it only when both tickets make each side's intent plain, read from each issue's body and the comments whose `authorAssociation` is OWNER, MEMBER or COLLABORATOR; otherwise `git merge --abort` and report the files.
 3. **Green.** `python tests/run.py` (Bash timeout 600000; a run still going at 180 s moves to the background whatever the timeout, and the engine sends a completion notice when it ends: wait for that notice and report only after it), and the mod's: `claude plugin test mods/session-cards`, then `claude plugin validate --strict mods/session-cards` (a type error or a manifest warning exits 1; the one plugin-directory warning, no icon, is expected). The builder's Python run stands, so skip yours and report its counts, when `git rev-parse <builder branch>` is the head the brief says the builder ran green and `git diff --quiet <builder branch> HEAD` exits 0 (the merge commit holds the builder's files exactly). If a suite fails, undo the merge with `git reset --hard HEAD~1`, but only while the merge commit is HEAD and unpushed, then report the failing tests. Done when both suites are green on the merge commit.
 4. **Push**, only when the brief says so: `git push origin <integration branch>`. Name the remote and the branch; never forced, never to main.
-5. **Tidy**, only when the brief says so: `git worktree remove <builder worktree>` and `git branch -d <builder branch>`.
 
 ## Guards
 - Edits are checked on save (`check_edit.py`): `.py` with ruff, `.ps1` for the 5.1 parse, the mod's `.ts` and `.tsx` with Biome, so a finding in a conflict you resolve reaches you on that edit. Fix what it reports.
@@ -51,4 +50,4 @@ You merge one builder branch into the integration branch and leave that branch g
   - every gh call but a read (`gh pr view|list|diff|checks`, a REST `gh api` GET; no `gh api graphql`): gh is read-only, so the PR-merge command is refused too. Main changes only through a reviewed pull request, which is the lead's to merge, and a forced push can destroy another agent's commits. It counts a `git` or `gh` word anywhere in a command as a call, so change text that holds those words with the Edit tool rather than `sed` or a heredoc. If a guard blocks something you need, report it; never route around it.
 
 ## Report
-Under 120 words: the merge commit's sha; conflicts and how each was resolved; both suites' counts; what you pushed and removed; one `friction:` line if a tool, guard or instruction got in your way.
+Under 120 words: the merge commit's sha; conflicts and how each was resolved; both suites' counts; what you pushed; one `friction:` line if a tool, guard or instruction got in your way.
