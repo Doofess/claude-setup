@@ -3,7 +3,7 @@
 check   PreToolUse hook (Bash and PowerShell). Refuses a merge unless the PR's current head has a review record and the
         merge pins that head, and refuses `git push` while the branch's open PR has auto-merge on. A merge is `gh pr
         merge`, the REST endpoint `repos/<owner>/<repo>/pulls/<n>/merge` (pinned by `-f sha=<head>`), or a GraphQL
-        `mergePullRequest` or `enablePullRequestAutoMerge` with its `pullRequestId` written out (pinned by
+        `mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest` (the merge queue) with its `pullRequestId` written out (pinned by
         `expectedHeadOid`). Refusal = a deny JSON on stdout, exit 0.
 record  `gate.py record <pr> --head <sha> --summary <file> [-R repo]`: posts the review summary as a PR comment and
         writes the record for the PR's head, provided that head is still the commit the review saw (--head).
@@ -56,7 +56,7 @@ PUSH_RE = re.compile(
 REST_MERGE_RE = re.compile(r"""(?<![\w-])pulls/(?P<number>[^/\s"'`]+)/merge(?![\w-])""", re.IGNORECASE)
 REST_REPO_RE = re.compile(r"""(?<![\w-])repos/(?P<owner>[^/\s"'`]+)/(?P<repo>[^/\s"'`]+)/$""", re.IGNORECASE)
 REST_PIN_RE = re.compile(r"""(?:(?<![\w-])|(?<=-f)|(?<=-F))sha=(?P<sha>[0-9a-fA-F]{7,64})(?![0-9a-fA-F])""")
-GRAPHQL_MERGE_RE = re.compile(r"(?<!\w)(?:mergePullRequest|enablePullRequestAutoMerge)(?!\w)", re.IGNORECASE)
+GRAPHQL_MERGE_RE = re.compile(r"(?<!\w)(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)(?!\w)", re.IGNORECASE)
 # The pull request's node id and the pinned head, written out in the mutation (a `\"` inside a double-quoted command)
 GRAPHQL_PR_RE = re.compile(r"""(?<!\w)pullRequestId\s*:\s*\\?"(?P<id>[\w-]+)\\?\"""")
 GRAPHQL_PIN_RE = re.compile(r"""(?<!\w)expectedHeadOid\s*:\s*\\?"(?P<sha>[0-9a-fA-F]{7,64})\\?\"""")

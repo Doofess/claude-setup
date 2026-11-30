@@ -17,9 +17,10 @@ scout:   (the scouts and the verifiers) every git call but a read (an allowlist:
          fetch into remote-tracking refs, the listing forms of branch, tag, stash, remote, config, worktree, reflog),
          in any folder but a scratch repo: `git init` of a folder under the temp folder, and git writes where git acts
          in such a folder on a repo there (asked of git), pass; a push, a clone and a --global or --system config write
-         never do. git counts only where a command starts, after a separator, a shell keyword (`do`, `then`, `!`,
-         `eval`) or a wrapper and its options (`sudo -u x`); `grep -c git README.md` is a grep. A `gh api graphql`
-         query passes only written out in single quotes (its own `$variables` allowed), with no mutation.
+         never do. Every git word is a git call but an argument of a known text reader (grep, rg, echo, cat,
+         Select-String and the like), quoted or not: `grep -c git README.md` is a grep, and git after a head the guard
+         does not know (`$out = git stash`, `find -exec git`) is a call. A `gh api graphql` query passes only written
+         out in single quotes (its own `$variables` allowed), with no mutation.
 
 git is git under any spelling: `git.exe`, a full or quoted path to it, and global options before the subcommand
 (`-C <path>`, `--git-dir <dir>`, `-c <k=v>`). A history change is judged by the branch of the folder git acts in: the
@@ -57,50 +58,30 @@ GIT_BUDGET = 20  # all of one check's git calls, under the hook's own 30 s timeo
 # The git program: `git`, `git.exe`, the end of a path to it (`C:/x/git.exe`, `/usr/bin/git`), and the quote that
 # closes a quoted path, escaped inside a quoted command too (`"C:\Program Files\Git\cmd\git.exe" push`, `\"`, `` `" ``).
 GIT_WORD = re.compile(r"""(?<![\w.$-])git(?:\.exe)?(?:[\\`]?["'])?(?=\s)""", re.IGNORECASE)
-# For a scout, git where a command starts: the text's start, a separator, `(`, `{`, a backtick, or a quote that opens a
-# command string (`bash -c "git commit"`, not `rg "git" x`); past shell keywords that start a command (`do`, `then`,
-# `!`), past wrappers that run their arguments as a command, with their options and the values of the options that take
-# one (`sudo -u x`, `env -C dir`), and past variable assignments. `grep -c git README.md` is a grep. The match ends
-# where GIT_WORD's does.
-KEYWORDS = "if then else elif do while until ! eval"
-# Why per wrapper: a flag read as taking a value would take the program (`xargs -r grep -c git x` is a grep).
-WRAPPER_VALUES = {
-    "command builtin nohup call start iex invoke-expression cmd bash sh &": "",
-    "exec": "-a",
-    "sudo": "-u -g -C -D -h -p -r -t -U -T -R",
-    "env": "-C -u -S --chdir --unset",
-    "time": "-f -o",
-    "timeout": "-s -k --signal --kill-after",
-    "nice": "-n --adjustment",
-    "watch": "-n --interval",
-    "xargs": "-I -L -n -P -d -E -a -s",
-    "wsl": "-d -u --cd --distribution --user",
-    "start-process saps": "-FilePath -ArgumentList -WorkingDirectory",
-    "pwsh powershell": "-ExecutionPolicy -ep -WindowStyle -w -W -WorkingDirectory -wd -ConfigurationName -OutputFormat "
-                       "-InputFormat -SettingsFile -Version",
+# For a scout, a git word is data, not a call, only as an argument of a known text reader, quoted or not
+# (`grep -c git README.md`, `rg -n "git push" x`). Why an allowlist: reading where a command starts let git through
+# after every head the reading missed (`$out = git stash`, `find -exec git`); a reader missing here only refuses a read.
+READERS = frozenset((
+    "grep", "egrep", "fgrep", "rg", "findstr", "select-string", "sls", "echo", "write-output", "write-host", "printf",
+    "cat", "type", "get-content", "gc", "head", "tail", "wc", "ls", "dir", "get-childitem", "gci",
+))
+# Before the reader: shell keywords, assignments (`LANG=C`), and wrappers that run their arguments as one program, with
+# their options that take a value (`env -u X grep -c git x` is a grep). Why: a value read as the program would take a
+# reader's name there; one missing here only makes its value the head, which fails closed.
+HEAD_KEYWORDS = frozenset(("if", "then", "else", "elif", "do", "while", "until", "!"))
+WRAPPERS = {
+    "command": (), "builtin": (), "nohup": (), "exec": ("-a",), "time": ("-f", "-o"),
+    "sudo": ("-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T", "-R"),
+    "env": ("-C", "-u", "-S", "--chdir", "--unset"),
+    "timeout": ("-s", "-k", "--signal", "--kill-after"),
+    "nice": ("-n", "--adjustment"),
+    "xargs": ("-I", "-L", "-n", "-P", "-d", "-E", "-a", "-s"),
 }
-# An option's value: one word that nothing else here could read, so each command head is read one way only.
-VALUE = (r"""(?![-\d{&!"'`\\]|/\w+(?:\s|$))(?!(?:%s|%s)(?:\.exe)?(?:\s|$))(?![^\s=]*=)(?!\S*git(?:\.exe)?(?:[\\`]?["'])?(?:\s|$))"""
-         r"\S+" % ("|".join(re.escape(w) for w in KEYWORDS.split()),
-                   "|".join(re.escape(w) for names in WRAPPER_VALUES for w in names.split())))
-
-
-def wrapper(names, valued):
-    options = r"(?:\s+(?:%s\s+%s|-\S+|/\w+|\d\S*|\{\}))*" % (
-        "(?!)" if not valued else "(?:%s)(?=\\s)" % "|".join(
-            ("(?-i:%s)" if len(v) == 2 else "%s") % re.escape(v) for v in valued.split()), VALUE)
-    return r"(?:%s)(?:\.exe)?%s\s+" % ("|".join(re.escape(n) for n in names.split()), options)
-
-
-WRAPPER = "|".join([r"(?:%s)\s+" % "|".join(re.escape(w) for w in KEYWORDS.split())]
-                   + [wrapper(names, valued) for names, valued in WRAPPER_VALUES.items()])
-PROGRAM_HEAD = r"\s*(?:" + WRAPPER + r")*(?:\w+=\S*\s+)*"
-GIT_PROGRAM = re.compile(
-    r"(?:^|(?<=[;|&\n\r({}`]))" + PROGRAM_HEAD
-    + r"""(?:[\\`]?["'][^"'\r\n]*[\\/]|[\\`]?["']|(?:\\\s|\S)*[\\/])?git(?:\.exe)?(?:[\\`]?["'])?(?=\s)"""
-    + r"""|(?<=["'])""" + PROGRAM_HEAD + r"(?:\S*[\\/])?git(?:\.exe)?(?=\s)",
-    re.IGNORECASE,
-)
+ASSIGNMENT = re.compile(r"\w+=\S*")
+SHELL_WORD = re.compile(r"\S+")
+# Why: a shell or eval anywhere runs text as code (`echo git commit | bash`), so no git word in that command is data.
+RUNNER = re.compile(r"(?<![\w.$-])(?:bash|sh|zsh|dash|ksh|fish|pwsh|powershell|cmd|iex|invoke-expression|eval|source|"
+                    r"parallel)(?:\.exe)?(?![\w.-])", re.IGNORECASE)
 GH_WORD = re.compile(r"""(?<![\w.$-])gh(?:\.exe)?(?:[\\`]?["'])?(?=\s)""", re.IGNORECASE)  # gh, as git above
 MUTATION = re.compile(r"\bmutation\b")
 REDIRECT = re.compile(r"""(?:[0-9]*|&|\*)(?:>>?|<)&?""")  # matched at a word's start; `*>` is PowerShell's all streams
@@ -797,12 +778,70 @@ def scratch_write(call, d, deadline):
     return found is None or (found != UNKNOWN and in_scratch(found))
 
 
+def reader_head(command, start, end, heads):
+    """Whether the command that starts at `start` is a known text reader's, from its words before `end`; `heads`
+    caches each found head by its start, so each command's head is read once."""
+    if start in heads:
+        return heads[start]
+    options, value = None, False
+    for m in SHELL_WORD.finditer(command, start, end):
+        w = m.group()
+        if value:
+            value = False
+        elif options is not None and (w.startswith("-") or w[0].isdigit() or w == "{}"):
+            value = w in options
+        else:
+            options = None
+            low = w.lower()
+            name = low.removesuffix(".exe")
+            if low in HEAD_KEYWORDS or ASSIGNMENT.fullmatch(w):
+                continue
+            if name in WRAPPERS:
+                options = WRAPPERS[name]
+                continue
+            heads[start] = name in READERS
+            return heads[start]
+    return False  # no head before the git word: git is the program
+
+
+def data_words(command, esc):
+    """The starts of the git words that are plainly data: arguments of a known text reader, in its quotes too, but not
+    in a command nested inside them (`echo "$(git commit)"`). None in a command that runs text as code."""
+    if RUNNER.search(command):
+        return set()
+    marks = {m.start() for m in GIT_WORD.finditer(command)}
+    data, heads, stack = set(), {}, []
+    start, nested, quote, skip = 0, False, None, False
+    for i, c in enumerate(command):
+        if i in marks and not nested and reader_head(command, start, i, heads):
+            data.add(i)
+        if skip:
+            skip = False
+        elif c == esc and quote != "'":
+            skip = True
+        elif quote:
+            if c == quote:
+                quote = None
+            elif quote == '"' and (c == "`" or command.startswith("$(", i)):
+                nested = True  # Why: a command substitution in a double-quoted string runs; the guard does not follow it
+        elif c in "\"'":
+            quote = c
+        elif c in "({":
+            stack.append((start, nested))
+            start, nested = i + 1, False
+        elif c in ")}":
+            start, nested = stack.pop() if stack else (i + 1, False)
+        elif c in ";|&\n\r`":
+            start, nested = i + 1, False
+    return data
+
+
 def scout_problem(command, cwd, esc):
     states = scan(command, esc)
-    # Why: a scout's every git subcommand but a read is refused, so a git word among another program's arguments
-    # (`grep -c git README.md`) read as git would refuse a read.
-    programs = {m.end() for m in GIT_PROGRAM.finditer(command)}
-    calls = [call for call in git_calls(command, states, esc) if call["end"] in programs]
+    # Why: a scout's every git subcommand but a read is refused, so a git word a reader takes as text
+    # (`grep -c git README.md`) read as git would refuse a read. Every other git word is a call.
+    data = data_words(command, esc)
+    calls = [call for call in git_calls(command, states, esc) if call["pos"] not in data]
     dirs = dirs_at(command, [call["pos"] for call in calls], cwd, states)
     env_moved = ENV_LOCATION.search(command)
     deadline = time.monotonic() + GIT_BUDGET

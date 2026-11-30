@@ -11,6 +11,8 @@ function, agent(), pipeline() and parallel() are stubs that record each call, an
 Math.random() throw, as they do in a workflow. The tests pin contracts (the factors, the phases, the model per role,
 the read-only rule and the removed edit tools, what counts as confirmed, the before/after git integrity check), not
 prompt wording."""
+import functools
+import hashlib
 import json
 import os
 import re
@@ -34,8 +36,29 @@ READ_ONLY_ANCHOR = "READ-ONLY RULES"
 EVIDENCE_RULE = "Facts with evidence; no style nits; no findings about wording alone."
 INTEGRITY = "Workflow integrity"
 
-# Names that belong to one project, and must be discovered from the target's files instead of written into the script.
-PROJECT_NAMES = ("claude-setup", "marshell", "omnichannel", "inwire", "doofess", "agent-wiki")
+# Names that belong to one project, and must be discovered from the target's files instead of written into the script:
+# this repo, its GitHub owner and the wiki (public, part of the setup), and the user's own projects below.
+SETUP_NAMES = ("claude-setup", "doofess", "agent-wiki")
+# The user's own projects, as sha256(NAME_SALT + the lowercase name). Why hashed: this repo is public, so a list of the
+# names in plain text would itself be the leak the tests guard against. Each is one alphanumeric token.
+NAME_SALT = "claude-setup/project-names/1:"
+PRIVATE_NAME_HASHES = frozenset((
+    "7533e16c98fa5fcd5caa7db7f31e83ccff5220acacec979e12b1f67487078658",
+    "6dceff4b7e916dcf438b4a3c997b74bffcae1b0869e31265f6453fbf3367897c",
+    "16e92298d91325c22677a0ff3ff5756905d346bde076f90fb5a6e9b469ddc85d",
+    "55c2e346ff6a5f52ba9761d1bfb7ac505ba294e229e822f94259804711037c0a",
+))
+
+
+@functools.cache
+def private_name(token):
+    return hashlib.sha256((NAME_SALT + token).encode("utf-8")).hexdigest() in PRIVATE_NAME_HASHES
+
+
+def private_name_lines(text):
+    """The line numbers of `text` holding one of the user's project names as a whole alphanumeric token."""
+    return [n for n, line in enumerate(text.lower().splitlines(), 1)
+            if any(private_name(t) for t in re.findall(r"[a-z0-9]+", line))]
 
 HARNESS = r"""
 'use strict'
@@ -206,8 +229,9 @@ class SetupReviewFileTest(unittest.TestCase):
     def test_no_project_specific_path_name_or_version_is_written_in(self):
         text = read(SETUP_REVIEW)
         lower = text.lower()
-        for name in PROJECT_NAMES:
+        for name in SETUP_NAMES:
             self.assertNotIn(name, lower)
+        self.assertEqual(private_name_lines(text), [], "a line naming one of the user's projects")
         self.assertFalse(re.search(r"(?<![A-Za-z])[A-Za-z]:[\\/]", text), "an absolute Windows path")
         self.assertFalse(re.search(r"Users[\\/]|Home Office|/c/|/mnt/", text), "a user or drive path")
         self.assertFalse(re.search(r"\b\d+\.\d+\.\d+\b", text), "a version pin")
@@ -577,14 +601,12 @@ class SetupReviewRunTest(unittest.TestCase):
 
 
 class NoPersonalProjectNameTest(unittest.TestCase):
-    def test_no_tracked_text_file_outside_tests_names_one_of_the_users_projects(self):
+    def test_no_tracked_text_file_names_one_of_the_users_projects(self):
         # Why: this repo describes the global and user setup and the per-project method in general terms; it never
-        # names the user's own projects. The repo, its GitHub owner and the wiki are part of the setup, so they are
-        # not listed.
-        names = ("marshell", "omnichannel", "inwire", "bookandry")
+        # names the user's own projects, this test included. A hit names the file and line, never the name.
         listing = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True).stdout
         paths = [p.decode("utf-8") for p in listing.split(b"\0") if p]
-        paths = [p for p in paths if not p.startswith("tests/") and os.path.isfile(os.path.join(ROOT, p))]
+        paths = [p for p in paths if os.path.isfile(os.path.join(ROOT, p))]
         self.assertTrue(paths)
         hits = []
         for rel in paths:
@@ -592,8 +614,7 @@ class NoPersonalProjectNameTest(unittest.TestCase):
                 data = f.read()
             if b"\0" in data:
                 continue  # a picture or another binary
-            lower = data.decode("utf-8", "replace").lower()
-            hits += ["%s: %s" % (rel, n) for n in names if n in lower]
+            hits += ["%s:%d" % (rel, line) for line in private_name_lines(data.decode("utf-8", "replace"))]
         self.assertEqual(hits, [])
 
 

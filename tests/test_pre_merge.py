@@ -489,7 +489,8 @@ class GraphqlMergeTest(GateCase):
         for cmd, tool in ((API + "graphql -f query='" + mutation() + "'", "Bash"),
                           (API + "graphql -f query='" + mutation() + "'", "PowerShell"),
                           (API + 'graphql -f query="' + mutation().replace('"', '\\"') + '"', "Bash"),
-                          (API + "graphql -f query='" + mutation("enablePullRequestAutoMerge") + "'", "Bash")):
+                          (API + "graphql -f query='" + mutation("enablePullRequestAutoMerge") + "'", "Bash"),
+                          (API + "graphql -f query='" + mutation("enqueuePullRequest") + "'", "Bash")):
             with self.subTest(cmd=cmd, tool=tool):
                 reason = self.denial(cmd, tool=tool)
                 self.assertIn("no pre-merge review", reason)
@@ -498,6 +499,7 @@ class GraphqlMergeTest(GateCase):
     def test_allowed_for_the_recorded_head_named_in_expected_head_oid(self):
         self.record()
         self.assertIsNone(self.check(API + "graphql -f query='" + mutation(head=SHA_A) + "'"))
+        self.assertIsNone(self.check(API + "graphql -f query='" + mutation("enqueuePullRequest", head=SHA_A) + "'"))
         for head, said in ((None, "is missing"), ("bbbbbbb", "names bbbbbbb, not")):
             reason = self.denial(API + "graphql -f query='" + mutation(head=head) + "'")
             self.assertIn(said, reason)

@@ -1131,7 +1131,8 @@ class GitGuardGraphqlTest(GuardCase):
 
 
 class ScoutGitGuardProgramTest(GuardCase):
-    """#81 item 2: for a scout, git is a program only where a command starts, not a word in another one's arguments."""
+    """#81 item 2 and PR #96 review round 2: for a scout, a git word among a known text reader's arguments is text;
+    every other git word is a call."""
     script, args = GIT_GUARD, ("scout",)
 
     def test_a_read_that_mentions_git_passes(self):
@@ -1203,6 +1204,54 @@ class ScoutGitGuardProgramTest(GuardCase):
             "find . -name '*.md' | xargs -r grep -l git",
         ):
             self.allowed(command)
+
+    def test_git_after_a_head_the_guard_does_not_know_is_a_call(self):
+        # PR #96 review round 2, finding 1: every git word is a call but an argument of a known text reader, so a head
+        # the guard does not know (an assignment, find -exec, nohup after an assignment, parallel) fails closed.
+        for command, tool in (
+            ("$out = git stash", "PowerShell"),
+            ("$null = git commit -m x", "PowerShell"),
+            ("find . -name x -exec git commit -m y \\;", "Bash"),
+            ("LANG=C nohup git commit -m y", "Bash"),
+            ("ls | parallel git -C {} commit -m y", "Bash"),
+            ("echo git commit -m x | bash", "Bash"),
+            ("echo 'git commit -m x' | iex", "PowerShell"),
+            ('echo "$(git commit -m x)"', "Bash"),
+            ('echo "`git commit -m x`"', "Bash"),
+            ('Write-Output "$(git commit -m x)"', "PowerShell"),
+            ("grep -c x $(git commit -m x)", "Bash"),
+            ("cat x | git commit -F -", "Bash"),
+            ("Get-Content x | ForEach-Object { git branch -D $_ }", "PowerShell"),
+            ("watch git commit -m x", "Bash"),
+            ("$(git commit -m x)", "PowerShell"),
+            ("x=1 git commit -m x", "Bash"),
+            ("time -p git commit -m x", "Bash"),
+            ("sudo -u grep git commit -m x", "Bash"),
+        ):
+            self.refused(command, tool=tool)
+
+    def test_a_git_word_a_reader_takes_as_text_passes(self):
+        for command in (
+            'rg -n "git push" docs/manual.md',
+            "grep -rn 'git commit -m' .claude/agents",
+            "echo git commit is refused",
+            "printf '%s\\n' git",
+            "LANG=C grep -c git README.md",
+            "nohup grep -c git README.md",
+            "time grep -c git README.md",
+            "cat README.md | grep -c git",
+            "head -5 README.md; tail -3 README.md | wc -l; ls git",
+            "echo $(date) git x",
+        ):
+            self.allowed(command)
+        for command in (
+            "Get-Content README.md | Select-String -Pattern 'git push'",
+            "sls git README.md",
+            "Write-Output git",
+            "Get-ChildItem C:/dev | Select-String git",
+            "findstr /n git README.md",
+        ):
+            self.allowed(command, tool="PowerShell")
 
 
 class ScoutScratchRepoTest(GuardCase):
