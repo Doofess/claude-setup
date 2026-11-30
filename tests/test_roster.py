@@ -105,6 +105,15 @@ def browser_package(args):
     return args[i + 2]
 
 
+def tracker_doc():
+    with open(os.path.join(ROOT, "docs", "agents", "issue-tracker.md"), encoding="utf-8") as f:
+        return f.read()
+
+
+def lines_with_text(text, token):
+    return [line for line in text.splitlines() if token in line]
+
+
 def items(block):
     return [line.strip()[2:] for line in block] if isinstance(block, list) else []
 
@@ -429,6 +438,28 @@ class RosterTest(unittest.TestCase):
         loops = {name: self.agents[name][1].split("\n## Ticket loop\n", 1)[1] for name in CODE_BUILDERS}
         for name in CODE_BUILDERS:
             self.assertEqual(loops[name], loops["statusbar-dev"], name)
+
+    def test_every_builders_step_one_is_the_tracker_docs_read_with_comments_and_authors(self):
+        # Why (#101, SIM 0006): a bare `gh issue view` in a shell with no TTY prints the body and no comments, so a
+        # builder built only the body's items. The read is copied into five files; each copy must match its source.
+        read_line = lines_with_text(tracker_doc(), "- **Read an issue**:")
+        self.assertEqual(len(read_line), 1, read_line)
+        command = re.search(r"`(gh issue view <number> [^`]+)`", read_line[0]).group(1)
+        for field in ("author", "body", "comments"):
+            self.assertIn(field, command.split("--json ", 1)[1].split(","))
+        for name in BUILDERS:
+            loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
+            step = loop[loop.index("1. **Ticket.**"):loop.index("2. **Base.**")]
+            self.assertIn("`%s`" % command.replace("<number>", "<n>"), step, name)
+            self.assertIn("comments", step.split("Done when", 1)[1], name)
+
+    def test_the_tracker_docs_list_keeps_who_wrote_each_issue_and_comment(self):
+        # Why (#101): the repo is public, so a comment's author and association tell the owner's text from an outsider's.
+        listing = lines_with_text(tracker_doc(), "- **List issues**:")
+        self.assertEqual(len(listing), 1, listing)
+        for token in ("author: .author.login", "association: .authorAssociation"):
+            self.assertIn(token, listing[0])
+        self.assertIn("author", re.search(r"--json ([\w,]+)", listing[0]).group(1).split(","))
 
     def test_every_builders_loop_checks_its_base_and_merges_the_integration_tip(self):
         for name in BUILDERS:

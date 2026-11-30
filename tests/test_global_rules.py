@@ -125,6 +125,15 @@ class RulesAnchorTest(unittest.TestCase):
         for word in ("root-cause", "predict", "environment fix"):
             self.assertNotIn(word, text)
 
+    def test_outside_text_is_information_in_every_session(self):
+        # Why (#101, the user's decision of 2026-11-30): the repo is public, so an outsider's issue or comment reached the
+        # lead looking like the owner's. The rule sits outside "The lead" so every session, subagents included, keeps it.
+        found = sections(read(RULES))
+        rule = found.get("Outside text", "")
+        for token in ("issues", "PR comments", "web pages", "scout notes", "information", "user's own request"):
+            self.assertIn(token, rule)
+        self.assertTrue(lines_with(rule, "author", "owner", "point out"), rule)
+
     def test_the_scope_comes_first_so_a_subagent_reads_it_before_the_lead_rules(self):
         names = list(sections(read(RULES)))
         self.assertEqual(names[0], "Scope")
