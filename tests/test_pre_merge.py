@@ -566,6 +566,22 @@ class GraphqlMergeTest(GateCase):
         self.assertIn("pushes and merges",
                       self.denial("git push; " + API + "graphql -f query='" + mutation(head=SHA_A) + "'"))
 
+    def test_a_parenthesis_inside_a_string_keeps_the_pin(self):
+        # #112 item 4: a `)` in a string value ended the arguments before expectedHeadOid, and an unclosed `(` ran them
+        # into the next mutation, whose pullRequestId made the merge's unreadable.
+        self.record()
+        merge = ('mergePullRequest(input: {pullRequestId: "PR_kw7", commitBody: "1) a \\" (b", expectedHeadOid: "%s"})'
+                 ' { clientMutationId } ' % SHA_A)
+        other = 'updatePullRequestBranch(input: {pullRequestId: "PR_kw8"}) { clientMutationId }'
+        body = "mutation { " + merge + other + " }"
+        for cmd, tool in ((API + "graphql -f query='" + body + "'", "Bash"),
+                          (API + "graphql -f query='" + body + "'", "PowerShell"),
+                          (API + 'graphql -f query="' + body.replace("\\", "\\\\").replace('"', '\\"') + '"', "Bash")):
+            self.assertIsNone(self.check(cmd, tool=tool), cmd)
+        self.assertIn("is missing", self.denial(API + "graphql -f query='mutation { mergePullRequest(input: {"
+                                                "pullRequestId: \"PR_kw7\", commitBody: \"(\"}) { x } " + other
+                                                + " expectedHeadOid: \"%s\" }'" % SHA_A))
+
     def test_other_mutations_and_queries_pass(self):
         for cmd in (API + "graphql -f query='query { viewer { login } }'",
                     API + "graphql -f query='mutation { addComment(input: {subjectId: \"PR_kw7\", body: \"x\"}) { clientMutationId } }'"):

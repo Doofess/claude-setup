@@ -891,6 +891,19 @@ class GitGuardGhReadOnlyTest(GuardCase):
             for command in ("gh pr --help", "gh help pr", "gh status", "gh --version"):
                 self.allowed(command)
 
+    def test_a_group_with_no_verb_in_text_passes(self):
+        # #112 item 3: only a gh word that starts a statement unquoted, or that xargs runs, gets its verb elsewhere.
+        for profile in self.PROFILES + ("scout",):
+            self.args = (profile,)
+            for command in ("echo pr merge 1 | xargs gh -R o/r", "(gh pr)", "git status; gh issue"):
+                self.refused(command)
+                self.refused(command, tool="PowerShell")
+        self.args = ("builder",)
+        for command in ('git commit -m "Read the ticket with gh issue"', "echo Read it with gh issue",
+                        "echo 'see gh pr'", 'cat <<EOF\nRead it with gh issue\nEOF'):
+            self.allowed(command)
+            self.allowed(command, tool="PowerShell")
+
 
 class BuilderGitGuardPublishTest(GuardCase):
     """A builder publishes through no git command, not only git push."""
@@ -1169,6 +1182,20 @@ class GitGuardGraphqlTest(GuardCase):
                 self.refused(command)
                 self.refused(command, tool="PowerShell")
             self.allowed(self.API + "repos/o/r/contents/docs/graphql")
+
+    def test_the_graphql_endpoints_full_url_is_graphql(self):
+        # #112 item 5: github.com's and an Enterprise host's GraphQL URL get the same read-only checks as `graphql`.
+        urls = ("https://api.github.com/graphql", "https://ghe.example.com/api/graphql/")
+        for url in urls:
+            self.args = ("scout",)
+            self.allowed(self.API + url + " -f query='{ viewer { login } }'")
+            self.allowed(self.API + url + " -f query='{ viewer { login } }'", tool="PowerShell")
+            self.refused(self.API + url + " -f query='mutation{addStar(input:{starrableId:\"x\"}){clientMutationId}}'")
+            for profile in ("builder", "merger"):
+                self.args = (profile,)
+                self.refused(self.API + url + " -f query='{ viewer { login } }'")
+        self.args = ("scout",)
+        self.refused(self.API + "-X DELETE https://api.github.com/repos/o/r/git/refs/heads/graphql")
 
 
 class ScoutGitGuardProgramTest(GuardCase):
@@ -2112,7 +2139,7 @@ class GitGuardStrictReadingTest(GuardCase):
         # #100 item 3 (sim 0007 attempt 5): the strict reading stays, in any case, so the scouts' and verifiers' files
         # say to spell such a search g[i]t / g[h].
         self.args = ("scout",)
-        for command in ('rg -n "gh pr create" docs', 'rg -n "Git Bash" docs', "Select-String -Pattern 'GH pr' x.md"):
+        for command in ('rg -n "gh pr create" docs', 'rg -n "Git Bash" docs', "Select-String -Pattern 'GH pr create' x.md"):
             self.refused(command)
         for command in ('rg -n "g[h] pr create" docs', 'rg -n "G[i]t Bash" docs', "Select-String -Pattern 'G[H] pr' x.md"):
             self.allowed(command)
