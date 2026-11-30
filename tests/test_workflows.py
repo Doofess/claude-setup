@@ -473,14 +473,25 @@ class SetupReviewRunTest(unittest.TestCase):
         self.assertIn("- Not covered:", section)
         self.assertEqual(out["result"]["integrity"]["coverage"].count("overed:"), 2)
 
-    def test_without_both_snapshots_the_integrity_check_says_it_was_not_checked(self):
-        for before, after in ((None, snap()), (snap(), None), (snap(is_repo=False, error="not a git repository"), snap())):
-            with self.subTest(before=before, after=after):
-                out, found = self.integrity_findings(before, after)
+    def test_without_the_after_snapshot_the_integrity_check_says_it_was_not_checked(self):
+        for after in (None, snap(is_repo=False, error="not a git repository")):
+            with self.subTest(after=after):
+                out, found = self.integrity_findings(snap(), after)
                 self.assertEqual(found, [])
                 self.assertFalse(out["result"]["integrity"]["checked"])
                 self.assertIn("Not checked", self.by_role(out, "report")[0]["prompt"])
                 self.assertTrue(any(INTEGRITY in line and "not checked" in line for line in out["logs"]))
+
+    def test_a_failed_before_snapshot_stops_the_run_before_any_reviewer(self):
+        # Why: the reviewers' and verifiers' shells carry no guard, and the snapshots are what catch a change they
+        # make; round 3 ran all 19 agents with integrity unchecked, the target being no repository (#110).
+        failed = (None, snap(is_repo=False, error="not a git repository"), snap(head="", error="git failed"))
+        for before in failed:
+            with self.subTest(before=before):
+                out = self.run_script(snapshots={"before": before})
+                self.assertFalse(out["ok"])
+                self.assertIn("before", out["error"])
+                self.assertEqual([c["label"] for c in out["calls"]], ["integrity: before"])
 
     def test_only_verified_findings_are_confirmed(self):
         out = self.ok(reviewEmpty=["Drift, docs and rollout"], reviewNull=["Speed and cost"], verifyNull=["Toolset load"])
@@ -572,6 +583,19 @@ class SetupReviewRunTest(unittest.TestCase):
             self.assertTrue(read, c["label"])
             self.assertTrue({"author", "body", "comments"} <= set(read.group(1).strip("`").split(",")), c["label"])
 
+    def test_only_the_body_and_the_repo_teams_comments_are_spec_and_the_reviewer_lists_the_rest(self):
+        # Why: the repo is public, so anyone can comment, and the reviewers' shells carry no guard (#110, wiki SIM 0013).
+        associations = {"OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR",
+                        "MANNEQUIN", "NONE"}
+        out = self.ok(args={"spec": 12})
+        for c in self.by_role(out, "review") + self.by_role(out, "verify"):
+            [line] = [x for x in c["prompt"].splitlines() if x.startswith("SPEC:")]
+            self.assertIn("authorAssociation", line, c["label"])
+            self.assertEqual(set(re.findall(r"\b[A-Z_]{4,}\b", line)) & associations, {"OWNER", "MEMBER", "COLLABORATOR"},
+                             c["label"])
+        for c in self.by_role(out, "review"):
+            self.assertRegex(c["prompt"], r"(?i)outside text[^\n]*not_checked|not_checked[^\n]*outside text", c["label"])
+
     def test_in_a_later_round_each_reviewer_is_pointed_at_its_own_factors_section_of_the_earlier_reports(self):
         # Why: a whole report is about 100 KB and one factor's section about 9 KB (#102).
         out = self.ok(args={"round": 2})
@@ -594,6 +618,12 @@ class SetupReviewRunTest(unittest.TestCase):
             '{"project": "D:/w/p", "spec": "#4"}': ("D:/w/p", 4, 1),
             "#7": (None, 7, 1),
             "": (None, None, 1),
+            # Why: `/setup-review for round 3` reviewed a project named "for round 3" as a first round (#110).
+            "for round 3": (None, None, 3),
+            "round 3": (None, None, 3),
+            "round 2 of 3": (None, None, 2),
+            "spec 75 round 3": (None, 75, 3),
+            "round: 2 spec #4 project D:\\work\\some project": ("D:\\work\\some project", 4, 2),
         }
         for text, (project, spec, round_) in cases.items():
             with self.subTest(text=text):
@@ -614,7 +644,13 @@ class SetupReviewRunTest(unittest.TestCase):
         self.assertEqual(out["result"]["target"], "RESOLVED-TARGET")
 
     def test_bad_args_stop_before_any_agent_or_are_logged(self):
-        for bad, why in (([1, 2], "array"), ("{project:", "does not parse"), ({"project": 5}, "path string")):
+        bad_args = (
+            ([1, 2], "array"), ("{project:", "does not parse"), ({"project": 5}, "path string"),
+            # Leftover text that is no path is neither guessed at nor reviewed: the error names the forms read.
+            ("banana", "round N"), ("for the third round", "round N"),
+            ({"project": "some/relative"}, "absolute"), ("project=.", "absolute"),
+        )
+        for bad, why in bad_args:
             with self.subTest(args=bad):
                 out = self.run_script(args=bad)
                 self.assertFalse(out["ok"])
