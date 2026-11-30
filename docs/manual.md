@@ -524,7 +524,7 @@ The user level (written into `~/.claude/` on every PC) holds only:
   `/setup-review round 3`, `/setup-review round=3 spec=75` or `/setup-review project D:\work\proj`: `round N` (also
   `for round N`, `round N of M`), `spec N`, `#N` or `spec <issue URL>` (a github.com one), and `project <absolute
   path>`, a key taking `=`, `:` or a space and spaces separating the keys. Without a project it reviews the session's
-  working directory. Quote a bare path that has keys after it (`/setup-review "D:\reviews\setup" round 2`): the run
+  working directory. Quote a project path that has keys after it (`/setup-review "D:\reviews\setup" round 2`): the run
   cannot tell where an unquoted one ends. A target that is not a git repo, a spec that is no issue number from 1 or
   github.com issue URL, a round that is no whole number from 1, or text it cannot read, stops the run before any
   reviewer starts.
