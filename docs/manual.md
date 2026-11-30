@@ -362,7 +362,7 @@ JSON object; before the first install it reads `missing`, a FAIL, and the rows t
 no raw error), Claude Code's theme (`custom:clear` with its file), the status line command (ending in `--labels`
 exactly when the PC has no Nerd Font), `Auto-compact window` (the window `~/.claude/settings.json` gives Opus 5.5, in
 Claude Code's order: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in its `env` or the shell's, then the model's `modelSettings`
-entry, then the top-level `autoCompactWindow`; anything but the template's 1000000 is a FAIL), the session-cards mod
+entry, then the top-level `autoCompactWindow`; compared as a token count, so `1M` or `1000k` passes for the template's 1000000 and any other window is a FAIL), the session-cards mod
 being loaded, and Claude Code 2.1.308+ from the native installer (`claude` resolving to `~/.local/bin/claude.exe`,
 with its version in `~/.local/share/claude/versions`), Python 3.10+ and Git Bash. The shell rows cover the rest:
 `Terminal profile overrides` (no profile sets its own font or colour scheme; `-KeepFont` / `-SkipFont` excuse font overrides and `-KeepScheme` colour scheme ones, and the row shows `kept`), `Terminal default profile` (PowerShell 7),
