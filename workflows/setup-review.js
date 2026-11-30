@@ -1,11 +1,11 @@
 export const meta = {
   "name": "setup-review",
-  "description": "Read-only review of one project's whole Claude Code setup (the global layer plus the project's rules, roster, guards and settings) on 8 factors: 8 fresh Opus factor reviewers, each piped into its own Sonnet adversarial verifier, then one report writer. No reviewer or verifier has Edit, Write or NotebookEdit, and git snapshots of the target before and after (2 Sonnet agents) catch any change: at most 19 agents.",
+  "description": "Read-only review of one project's whole Claude Code setup (the global layer plus the project's rules, roster, guards and settings) on 8 factors: 8 fresh Opus factor reviewers, each piped into its own Sonnet adversarial verifier, then one Sonnet report writer at low effort. No reviewer or verifier has Edit, Write or NotebookEdit, and git snapshots of the target before and after (2 Sonnet agents at low effort) catch any change: at most 19 agents.",
   "whenToUse": "To review a project's agent setup end to end. Args: {project: absolute path (default: the session's working directory), spec: issue number or URL (optional), round: review round number (optional)}.",
   "phases": [
     {"title": "Review", "detail": "git snapshot of the target, then 8 fresh read-only Opus factor reviewers, every finding with evidence", "model": "opus"},
     {"title": "Verify", "detail": "each factor's findings go to its own Sonnet adversarial verifier as soon as its review is done, then a second git snapshot", "model": "sonnet"},
-    {"title": "Report", "detail": "confirmed findings by factor, workflow integrity, counts and a summary, written as markdown to the OS temp folder"}
+    {"title": "Report", "detail": "confirmed findings by factor, workflow integrity, counts and a summary, written as markdown to the OS temp folder by one Sonnet writer at low effort", "model": "sonnet"}
   ]
 }
 
@@ -14,10 +14,12 @@ export const meta = {
 
 const SEVERITIES = ['important', 'nit']
 
-// Finding problems needs depth; checking a stated finding against the code is narrower.
+// Finding problems needs depth; checking a stated finding against the code is narrower. Running one script and
+// copying its output, or retyping a finished report, is mechanical: those set a low effort, not the session's.
 const REVIEW_MODEL = 'opus'
 const VERIFY_MODEL = 'sonnet'
-const SNAPSHOT_MODEL = 'sonnet'
+const COPY_MODEL = 'sonnet'
+const COPY_EFFORT = 'low'
 
 // Read-only is enforced, not only asked for: agent() takes a per-spawn deny list, and the engine refuses
 // the spawn rather than run it un-narrowed when an entry is malformed. The shell stays for read-only commands, tests
@@ -189,11 +191,13 @@ const TARGET = project
 
 const SPEC_LINE = spec === undefined
   ? 'SPEC: none given; judge the setup against its own docs and the user rules.'
-  : `SPEC: ${typeof spec === 'number' ? `issue #${spec} of the target's GitHub repo` : spec}. Read it first with \`gh issue view ${spec} --comments\` (run inside the target) and check the setup against the decisions it records where your factor touches them.`
+  : `SPEC: ${typeof spec === 'number' ? `issue #${spec} of the target's GitHub repo` : spec}. Read it first with \`gh issue view ${spec} --json title,author,body,comments\` (run inside the target): the body and the comments together are the spec. Check the setup against the decisions it records where your factor touches them.`
 
-const ROUND_LINE = round !== undefined && round > 1
-  ? `ROUND: ${round}. Earlier rounds' reports may be in the \`setup-review\` folder of the OS temp folder. Read the ones for this target, then re-check each earlier finding from scratch (fixed, still open or regressed) besides looking for new ones. Never trust an earlier verdict.`
-  : 'ROUND: first review of this target.'
+// A report is about 100 KB and one factor's section about 9 KB, so each reviewer reads only its own section.
+function roundLine(f) {
+  if (round === undefined || round <= 1) return 'ROUND: first review of this target.'
+  return `ROUND: ${round}. Earlier rounds' reports may be in the \`setup-review\` folder of the OS temp folder, named for this target. From each, read only your factor's section, headed \`${heading(f)}\` and running to the next \`## \` heading: grep for the heading to find its line, then Read with offset and limit. Re-check each earlier finding there from scratch (fixed, still open or regressed) besides looking for new ones. Never trust an earlier verdict.`
+}
 
 const LAYERS = [
   `TARGET PROJECT: ${TARGET}.`,
@@ -209,6 +213,7 @@ const READ_ONLY = [
   'READ-ONLY RULES, binding for this whole task:',
   '- Never create, edit, move or delete a file in the target project, in ~/.claude, or in any other repo or wiki. No git commit, push, checkout, switch, stash, reset, merge or branch change anywhere. No gh write (create, edit, comment, review, merge, close).',
   '- Scratch work (clones, copies, fake hook inputs, probe output) goes only in a new folder you create under the OS temp folder ($env:TEMP).',
+  "- Run every Python command with bytecode writing off, so no __pycache__ lands beside the target's scripts: start each such shell call with PYTHONDONTWRITEBYTECODE=1 (`PYTHONDONTWRITEBYTECODE=1 python ...` in Bash, `$env:PYTHONDONTWRITEBYTECODE = '1'; python ...` in PowerShell), since shell state does not carry between calls and the variable also reaches the Python processes a test suite starts.",
   '- Never run an installer or setup script except in its documented check-only mode. Never install, uninstall, enable or disable a plugin, MCP server, skill or setting.',
   '- Never stop or signal a process you did not start, and never touch the user\'s windows or their running Claude Code session.',
   '- Test a guard or hook only by piping a crafted hook JSON into its script on stdin, as the engine would; never by running the command it guards.',
@@ -350,6 +355,11 @@ const FACTORS = [
   },
 ]
 
+// A factor's section heading in the report, which a later round's reviewer greps for.
+function heading(f) {
+  return `## ${FACTORS.indexOf(f) + 1}. ${f.title}`
+}
+
 // ---- prompts
 
 function reviewPrompt(f) {
@@ -358,7 +368,7 @@ function reviewPrompt(f) {
     '',
     LAYERS,
     SPEC_LINE,
-    ROUND_LINE,
+    roundLine(f),
     '',
     READ_ONLY,
     NO_EDIT_LINE,
@@ -649,7 +659,7 @@ function reportMarkdown(results, totals, check, integrity) {
   }
   lines.push(...INTEGRITY_COVERAGE.split('\n').map(l => `- ${l}`), '')
   results.forEach((r, i) => {
-    lines.push(`## ${i + 1}. ${r.factor}`, '')
+    lines.push(heading(FACTORS[i]), '')
     if (r.failed) lines.push(`_${r.failed}_`, '')
     if (!r.confirmed.length && !r.failed) lines.push('No confirmed findings.', '')
     for (const x of r.confirmed) lines.push(findingMarkdown(x))
@@ -774,7 +784,8 @@ function snapshot(when, phase) {
     label: `integrity: ${when}`,
     phase,
     schema: SNAPSHOT_SCHEMA,
-    model: SNAPSHOT_MODEL,
+    model: COPY_MODEL,
+    effort: COPY_EFFORT,
     disallowedTools: NO_EDIT_TOOLS,
   })
 }
@@ -817,7 +828,8 @@ const written = await agent(writerPrompt(doc), {
   label: 'report',
   phase: 'Report',
   schema: REPORT_SCHEMA,
-  effort: 'low',
+  model: COPY_MODEL,
+  effort: COPY_EFFORT,
   disallowedTools: WRITER_DENIED_TOOLS,
 })
 if (!written) log('setup-review: the report writer returned nothing; the report is in the result as markdown')

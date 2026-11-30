@@ -283,6 +283,9 @@ class MergeTest(GateCase):
                           ('"C:\\Program Files\\GitHub CLI\\gh.exe" pr merge 7', "Bash"),
                           ("pwsh -Command 'gh pr merge 7'", "PowerShell"),
                           ("& 'C:\\Program Files\\GitHub CLI\\gh.exe' pr merge 7", "PowerShell"),
+                          # a quoted path inside a quoted command, its quotes escaped
+                          ('bash -c "\\"C:/Program Files/GitHub CLI/gh.exe\\" pr merge 7"', "Bash"),
+                          ('pwsh -Command "& `"C:/Program Files/GitHub CLI/gh.exe`" pr merge 7"', "PowerShell"),
                           ('Invoke-Expression "gh pr merge 7"', "PowerShell"),
                           ('echo "now gh pr merge 7"', "Bash"), ('echo "$(true && gh pr merge 7 --squash)"', "Bash"),
                           # an apostrophe in a heredoc, here-string or comment must not hide what follows
@@ -462,6 +465,38 @@ class RestMergeTest(GateCase):
         self.set_state([pr(sha=SHA_B)])
         self.assertIn("bbbbbbb", self.denial(REST + " -f sha=" + SHA_A))
 
+    def test_only_the_merge_calls_own_sha_field_pins_it(self):
+        self.record()
+        for pin_first in (API + "-f sha=%s -X PUT repos/o/r/pulls/7/merge" % SHA_A,
+                          'bash -c "' + REST + ' -f sha=' + SHA_A + '"'):
+            self.assertIsNone(self.check(pin_first), pin_first)
+        for cmd in (API + "-X GET repos/o/r/commits -f sha=%s; %s" % (SHA_A, REST),
+                    REST + " && " + API + "repos/o/r/commits -f sha=" + SHA_A,
+                    'bash -c "' + REST + '" -f sha=' + SHA_A,
+                    API + "-X GET repos/o/r/commits -f m=$(cat msg.txt) -f sha=%s; %s" % (SHA_A, REST),
+                    REST + " -f commit_message=$(" + API + "repos/o/r/commits -f sha=" + SHA_A + ")",
+                    REST + " -f commit_message=$(" + API + "repos/o/r/commits -f sha=" + SHA_A,
+                    "echo sha=%s; curl -X PUT https://api.github.com/repos/o/r/pulls/7/merge" % SHA_A):
+            self.assertIn("is missing", self.denial(cmd), cmd)
+
+    def test_a_command_substitution_in_an_earlier_field_keeps_the_sha_field(self):
+        self.record()
+        for field in (" -f commit_message=$(cat msg.txt)", " -f commit_message=$(cat $(ls msg*.txt))"):
+            self.assertIsNone(self.check(REST + field + " -f sha=" + SHA_A), field)
+
+    def test_a_quoted_gh_path_keeps_its_own_sha_field(self):
+        self.record()
+        tail = "api -X PUT repos/o/r/pulls/7/merge -f sha=" + SHA_A
+        for cmd, tool in (('"C:/Program Files/GitHub CLI/gh.exe" ' + tail, "Bash"),
+                          ("& 'C:/Program Files/GitHub CLI/gh.exe' " + tail, "PowerShell"),
+                          ('bash -c "\'C:/Program Files/GitHub CLI/gh.exe\' ' + tail + '"', "Bash"),
+                          ('bash -c "\\"C:/Program Files/GitHub CLI/gh.exe\\" ' + tail + '"', "Bash")):
+            self.assertIsNone(self.check(cmd, tool=tool), cmd)
+        quoted = '"C:/Program Files/GitHub CLI/gh.exe" api '
+        for cmd in (quoted + "-X GET repos/o/r/commits -f sha=%s; %s" % (SHA_A, quoted + REST[len(API):]),
+                    quoted + REST[len(API):] + " && " + quoted + "repos/o/r/commits -f sha=" + SHA_A):
+            self.assertIn("is missing", self.denial(cmd), cmd)
+
     def test_an_endpoint_it_cannot_read_is_refused(self):
         for cmd in (API + "-X PUT repos/o/r/pulls/$n/merge", API + "-X PUT $base/pulls/7/merge",
                     API + "-X PUT repos/$o/r/pulls/7/merge", API + "-X PUT repos/{owner}/r/pulls/7/merge"):
@@ -512,6 +547,19 @@ class GraphqlMergeTest(GateCase):
                     API + "graphql -f query='mutation($i: MergePullRequestInput!) { mergePullRequest(input: $i) { clientMutationId } }'",
                     API + "graphql -f query='" + mutation(node="PR_kw99") + "'"):
             self.assertIn("Merge refused", self.denial(cmd), cmd)
+
+    def test_only_the_merge_mutations_own_input_names_the_pull_request_and_the_head(self):
+        self.record()
+        other = 'updatePullRequestBranch(input: {pullRequestId: "PR_kw7", expectedHeadOid: "%s"}) { clientMutationId }'
+        cases = (
+            ('mergePullRequest(input: {pullRequestId: $id, expectedHeadOid: "%s"}) { clientMutationId } ' % SHA_A
+             + other % SHA_A, "cannot read which pull request"),
+            ('mergePullRequest(input: $input) { clientMutationId } ' + other % SHA_A, "cannot read which pull request"),
+            ('mergePullRequest(input: {pullRequestId: "PR_kw7"}) { clientMutationId } ' + other % SHA_A, "is missing"),
+        )
+        for body, said in cases:
+            cmd = API + "graphql -f query='mutation($id: ID!) { " + body + " }' -f id=PR_kw7"
+            self.assertIn(said, self.denial(cmd), cmd)
 
     def test_with_a_push_in_the_same_command_it_is_refused(self):
         self.record()
@@ -608,7 +656,8 @@ class PushTest(GateCase):
     def test_a_quoted_push_or_one_after_a_here_string_is_checked(self):
         self.set_state([pr(auto={"mergeMethod": "MERGE"})])
         for cmd, tool in (("bash -c 'git push'", "Bash"), ("git commit -m @'\nit's fixed\n'@; git push", "PowerShell"),
-                          ("git commit -F - <<'EOF'\nit's done\nEOF\ngit push", "Bash")):
+                          ("git commit -F - <<'EOF'\nit's done\nEOF\ngit push", "Bash"),
+                          ('bash -c "\\"C:/Program Files/Git/cmd/git.exe\\" push"', "Bash")):
             self.assertIn("--disable-auto", self.denial(cmd, tool=tool), cmd)
 
     def test_a_push_in_quoted_text_still_joins_a_merge(self):
@@ -626,6 +675,33 @@ class PushTest(GateCase):
             self.assertEqual(gate.norm_dir("\\x", "C:\\cwd"), gate.UNKNOWN)
             self.assertEqual(gate.norm_dir("//server/share", "C:\\cwd"), "//server/share")
         self.assertEqual(gate.norm_dir("sub", gate.UNKNOWN), gate.UNKNOWN)
+
+
+class MonitorTest(GateCase):
+    """Monitor runs a shell command too (`tool_input.command`, the Bash tool's shell, 2.1.332), so the gate reads it."""
+
+    def monitor(self, tool_input):
+        p = self.run_gate(["check"], json.dumps({"tool_name": "Monitor", "tool_input": tool_input, "cwd": self.cwd}))
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        return json.loads(p.stdout)["hookSpecificOutput"]["permissionDecisionReason"] if p.stdout.strip() else None
+
+    def test_a_merge_or_a_push_from_monitor_is_checked(self):
+        watch = {"description": "watch the merge", "persistent": False}
+        self.assertIn("no pre-merge review", self.monitor(dict(watch, command="gh pr merge 7 --squash")))
+        self.assertIn("no pre-merge review", self.monitor(dict(watch, command=REST)))
+        self.record()
+        self.assertIsNone(self.monitor(dict(watch, command="gh pr merge 7 --squash" + PIN)))
+        self.set_state([pr(auto={"mergeMethod": "MERGE"})])
+        self.assertIn("--disable-auto", self.monitor(dict(watch, command="git push; tail -f log")))
+
+    def test_its_command_is_read_with_bash_escapes(self):
+        # a backtick is no escape in Bash: the quoted command ends at the second `"`, so `-R o/r` is not the merge's
+        self.assertIn("no pre-merge review", self.monitor({"command": 'bash -c "gh pr merge 7 `" -R o/r"'}))
+        self.assertNotIn("-R", self.view_calls()[0]["args"])
+
+    def test_a_websocket_monitor_passes(self):
+        self.assertIsNone(self.monitor({"ws": {"url": "wss://example.test/gh pr merge 7"}, "description": "x"}))
+        self.assertEqual(self.calls(), [])
 
 
 class PassThroughTest(GateCase):

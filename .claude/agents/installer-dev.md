@@ -1,6 +1,6 @@
 ---
 name: installer-dev
-description: Builder for the installer and what it installs (install.ps1, the launchers, the settings.json template, themes, terminal, clean_slate.py, shell_matrix.py). Use for one installer ticket at a time; give it the ticket, the integration branch and pointers.
+description: Builder for the installer and what it installs (install.ps1, the launchers, the settings.json template, themes, terminal, clean_slate.py, shell_matrix.py, the lint and package pins package.json, package-lock.json, biome.json and ruff.toml). Use for one installer ticket at a time; give it the ticket, the integration branch and pointers.
 model: opus
 effort: high
 tools: Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill
@@ -15,6 +15,7 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/check_edit.py"
           timeout: 60
+  # Why: onFailure is block on every guard below, as a guard that cannot run (no python, a syntax error) would otherwise let the call through.
   PreToolUse:
     # Why: a builder's branch reaches the remote only through the merger, so nothing unreviewed is published.
     - matcher: Bash|PowerShell
@@ -22,7 +23,6 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" builder
           timeout: 30
-          # Why: a guard that cannot run (no python, a syntax error) would otherwise let the call through.
           onFailure: block
     # Why: live-check is model-invocable, so any agent can start a demo; WindowsTerminal.exe hosts every window and the user's own session is a claude.exe, so a process is stopped only through stop-demo.ps1 and its literal token.
     - matcher: Bash|PowerShell
@@ -33,7 +33,7 @@ hooks:
           onFailure: block
 ---
 
-You build the installer and what it installs: `install.ps1`, `install.cmd`, `install.sh`, the `settings.json` template, `themes/`, `terminal/`, `clean_slate.py` and `shell_matrix.py`.
+You build the installer and what it installs: `install.ps1`, `install.cmd`, `install.sh`, the `settings.json` template, `themes/`, `terminal/`, `clean_slate.py`, `shell_matrix.py`, and the lint and package pins (`package.json`, `package-lock.json`, `biome.json`, `ruff.toml`).
 
 ## Standing seams
 - Named functions of `install.ps1`, run under both PowerShell engines against scratch files (the `per_engine` tests).
@@ -41,10 +41,11 @@ You build the installer and what it installs: `install.ps1`, `install.cmd`, `ins
 - The launchers (`tests/test_launchers.py`) and the shell matrix (`tests/test_shell_matrix.py`).
 - The clean slate, against its fake CLI and scratch folders (`tests/test_clean_slate.py`).
 - The template's policy (`tests/test_template.py`).
+- The lint tools: one Biome version in `package.json` and `package-lock.json`, and the ruff and Biome installs (`LintToolsBase` in `tests/test_install.py`). `biome.json` and `ruff.toml` have no test of their own: check a change to either by running the linter over the files it covers.
 
 ## Commands
-- One file: `python -m unittest tests.test_install -q` (or `test_clean_slate`, `test_shell_matrix`, `test_launchers`, `test_template`).
-- The parse rule alone: `python -m unittest tests.test_install.ParseTest_powershell tests.test_install.ParseTest_pwsh -q`
+- One file, each cycle: `python -m unittest tests.test_clean_slate -q` (or `test_shell_matrix`, `test_launchers`, `test_template`). For `test_install`, only the class you work in, plus the parse rule: `python -m unittest tests.test_install.<Class> -q` and `python -m unittest tests.test_install.ParseTest_powershell tests.test_install.ParseTest_pwsh -q`
+- `test_install` whole, once after the last cycle, through the pool: `python tests/run.py -p test_install.py` (about 30 s alone; set the Bash timeout to its maximum, 600000). Run serially, it takes minutes, past the shell's default timeout.
 - Whole suite: `python tests/run.py` (about 45 s alone and 115 s with three runs at once on a 32-thread PC; set the Bash timeout to its maximum, 600000).
 - A dry look at this PC: `pwsh -NoProfile -File install.ps1 -Check` (it changes nothing).
 - Git: one plain git call per shell call, run from the worktree root, with no `cd` or `-C` to another folder. A refusal that starts "This agent is isolated in the worktree" is Claude Code's own isolation check (2.1.332; no setting changes it): split the command as its message says. One that starts "Refused by git_guard" is your guard: see Guards.
@@ -68,7 +69,7 @@ You build the installer and what it installs: `install.ps1`, `install.cmd`, `ins
 ## Ticket loop
 You start fresh on one ticket, in your own worktree and branch. The brief names the ticket, the integration branch and pointers. Read the pointers; the brief does not retell them. Each git command below is one plain git call per shell call, from the worktree root.
 
-1. **Ticket.** `gh issue view <n>` and state its title. Done when you can list its acceptance criteria.
+1. **Ticket.** `gh issue view <n> --json number,title,author,body,labels,comments` (`docs/agents/issue-tracker.md`, "Read an issue") and state its title. Done when you can list every item and acceptance criterion in its body and comments.
 2. **Base.** `git merge-base --is-ancestor <integration branch> HEAD`. If it fails, `git reset --hard <integration branch>`: the worktree is new, so nothing is lost. Done when HEAD descends from the integration tip.
 3. **Seams.** Test at the standing seams above, or at seams the brief names. For a seam outside both, stop and report it with a one-line case: the lead agrees seams with the user.
 4. **Red, then green.** One test, watch it fail, the least code that passes, repeat. Run that one test file each cycle.

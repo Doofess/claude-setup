@@ -43,7 +43,7 @@ const engine = (
 
     return { value: text }
   })
-  on('ui.render', ($, e) => {
+  on('ui.render', { component: 'PromptHint' }, ($, e) => {
     const { Text } = $.ui.resolve(e)
 
     // As on 2.1.310: the engine draws its own ` · ` before a hook's tail.
@@ -339,14 +339,15 @@ test('right pieces the margin has no room for go in the gap before the piece the
 })
 
 test('moved bar lines up', () => {
-  const bar = { col: 70, rank: 2, spans: [span('7D ████████ 41%  → 3d4h')] }
+  const seven = '7D ████████ 41%  → 3d4h'
+  const bar = { col: 70, rank: 2, spans: [span(seven)] }
   const placed = placedText(placeRow(record({ bars: [bar], right: [{ rank: 6, spans: [span('1h 33m')] }] }), 22, 120))
   expect(placed?.[0]).toEqual({ col: 70 - HINT_X - 27, text: '7D ████████ 41%  → 3d4h' })
   const last = placed?.[placed.length - 1]
   expect(last && last.col + cellsOf(last.text)).toBe(120 - 4 - HINT_X - 27)
 
   // A second bar a separator after the first is drawn with the separator.
-  const second = { col: 70 + cellsOf(bar.spans[0].text) + 3, rank: 1, spans: [span('5H ████████ 23%')] }
+  const second = { col: 70 + cellsOf(seven) + 3, rank: 1, spans: [span('5H ████████ 23%')] }
   expect(placedText(placeRow(record({ bars: [bar, second] }), 22, 140))).toEqual([
     { col: 70 - HINT_X - 27, text: `7D ████████ 41%  → 3d4h │ 5H ████████ 23%` },
   ])

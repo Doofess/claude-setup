@@ -29,10 +29,26 @@ def load(path, name):
     return mod
 
 
+HOOK_TEMP = None  # the hooks' temp folder, the scouts' scratch root: a fresh folder that holds no checkout
+
+
+def setUpModule():
+    # Why: git_guard takes any repo under the temp folder for a scout's scratch repo, so with the checkout itself
+    # under the OS temp folder the writes these tests expect refused would pass (setup-review round 2).
+    global HOOK_TEMP
+    HOOK_TEMP = tempfile.mkdtemp(prefix="hook temp ")
+
+
+def tearDownModule():
+    shutil.rmtree(HOOK_TEMP, True)
+
+
 def run_hook(script, payload, *args, raw=None):
-    """Run a hook the way the agent files do (python -I -S) and return (exit code, stderr)."""
+    """Run a hook the way the agent files do (python -I -S), with HOOK_TEMP as its temp folder, and return (exit code,
+    stderr)."""
     text = raw if raw is not None else json.dumps(payload)
-    p = subprocess.run([sys.executable, "-I", "-S", script, *args], input=text, capture_output=True, text=True)
+    env = dict(os.environ, TEMP=HOOK_TEMP, TMP=HOOK_TEMP, TMPDIR=HOOK_TEMP)
+    p = subprocess.run([sys.executable, "-I", "-S", script, *args], input=text, capture_output=True, text=True, env=env)
     return p.returncode, p.stderr
 
 
@@ -865,6 +881,16 @@ class GitGuardGhReadOnlyTest(GuardCase):
                 self.args = (profile,)
                 self.allowed(command)
 
+    def test_a_group_with_no_verb_is_refused(self):
+        # #100 item 4: xargs supplies the verb from stdin, out of the guard's sight.
+        for profile in self.PROFILES + ("scout",):
+            self.args = (profile,)
+            for command in ("echo merge 1 | xargs gh pr", "echo create -t x | xargs -n3 gh issue", "gh pr"):
+                self.refused(command)
+                self.refused(command, tool="PowerShell")
+            for command in ("gh pr --help", "gh help pr", "gh status", "gh --version"):
+                self.allowed(command)
+
 
 class BuilderGitGuardPublishTest(GuardCase):
     """A builder publishes through no git command, not only git push."""
@@ -872,12 +898,13 @@ class BuilderGitGuardPublishTest(GuardCase):
 
     def test_other_ways_to_publish_are_refused(self):
         for command in ("git subtree push --prefix x origin b", "git send-pack origin b", "git http-push https://x b",
-                        "git -C sub subtree push -P x origin b"):
+                        "git -C sub subtree push -P x origin b", "git lfs push origin b"):
             self.refused(command)
             self.refused(command, tool="PowerShell")
 
     def test_local_subtree_work_passes(self):
-        for command in ("git subtree split --prefix x -b y", "git subtree add --prefix x ../lib main"):
+        for command in ("git subtree split --prefix x -b y", "git subtree add --prefix x ../lib main",
+                        "git lfs pull", "git lfs ls-files"):
             self.allowed(command)
 
 
@@ -1125,9 +1152,23 @@ class GitGuardGraphqlTest(GuardCase):
     def test_scouts_keep_a_literal_read_query(self):
         self.args = ("scout",)
         for command in (self.API + "graphql -f query='query{viewer{login}}'",
-                        self.API + "graphql -F o=x -f query='query($o: String!) { repository(owner: $o, name: \"r\") { id } }'"):
+                        self.API + "graphql -F o=x -f query='query($o: String!) { repository(owner: $o, name: \"r\") { id } }'",
+                        self.API + "-X POST graphql -f query='query{viewer{login}}'"):
             self.allowed(command)
             self.allowed(command, tool="PowerShell")
+
+    def test_a_rest_endpoint_ending_in_graphql_is_rest(self):
+        # #100 item 8: only the graphql endpoint itself, sent as POST, is GraphQL; a REST write to a ref or a file named
+        # graphql is a REST write.
+        for profile in ("scout", "builder", "merger"):
+            self.args = (profile,)
+            for command in (self.API + "-X DELETE repos/o/r/git/refs/heads/graphql",
+                            self.API + "--method PATCH repos/o/r/git/refs/heads/graphql -f sha=abc",
+                            self.API + "repos/o/r/git/refs/heads/graphql -f sha=abc",
+                            self.API + "-X GET graphql -f query='mutation{x}'"):
+                self.refused(command)
+                self.refused(command, tool="PowerShell")
+            self.allowed(self.API + "repos/o/r/contents/docs/graphql")
 
 
 class ScoutGitGuardProgramTest(GuardCase):
@@ -1243,7 +1284,7 @@ class ScoutScratchRepoTest(GuardCase):
     script, args = GIT_GUARD, ("scout",)
 
     def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="scout scratch ")
+        self.tmp = tempfile.mkdtemp(prefix="scout scratch ", dir=HOOK_TEMP)
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.repo = os.path.join(self.tmp, "repo")
         os.makedirs(self.repo)
@@ -1341,6 +1382,8 @@ class ScoutScratchRepoTest(GuardCase):
 
     def test_in_a_scratch_repo_a_push_and_a_global_write_are_still_refused(self):
         for command in ("git push origin main", "git push", "git send-pack C:/dev/x main", "git subtree push -P x o b",
+                        "git lfs push origin main", "git lfs push --all origin", "git lfs pre-push origin x",  # #100 item 9
+                        "git-lfs push origin main",  # PR #108 round 2 item 1
                         "git config --global user.name x", "git config --system core.x y",
                         "git config --file C:/Users/x/.gitconfig user.name x",
                         "git clone C:/dev/claude-setup copy", PR + "create --fill"):
@@ -1453,6 +1496,23 @@ class DemoGuardEncodedTest(GuardCase):
             self.refused(command)
             self.refused(command, tool="PowerShell")
 
+    def test_two_dashes_or_a_slash_before_an_option_name_count(self):
+        # #100 item 6: pwsh takes `--EncodedCommand` and `/enc` as it takes `-EncodedCommand`.
+        for command in (
+            "pwsh --EncodedCommand UwB0AG8AcAA=",
+            "pwsh /enc UwB0AG8AcAA=",
+            "powershell.exe /NoProfile /ec UwB0AG8AcAA=",
+            "pwsh --NoLogo --ExecutionPolicy Bypass --e UwB0AG8AcAA=",
+            "pwsh /WindowStyle Hidden -enc UwB0AG8AcAA=",
+        ):
+            self.refused(command)
+            self.refused(command, tool="PowerShell")
+        for command in ('pwsh --NoProfile --Command "Get-Content x -Encoding utf8"',
+                        'pwsh /NoProfile /c "rg -e foo x"', "pwsh /NoProfile /File script.ps1 -Encoding utf8",
+                        "pwsh /c/Users/x/script.ps1 -Encoding utf8"):
+            self.allowed(command)
+            self.allowed(command, tool="PowerShell")
+
     def test_a_switch_takes_no_value_and_a_script_ends_pwshs_options(self):
         # PR #96 review round 1, finding 3: `-NoProfile` read as taking `script.ps1` as its value left the script's own
         # `-Encoding` among pwsh's options. Only the options that take a value take the next word.
@@ -1495,9 +1555,11 @@ class DemoGuardEncodedTest(GuardCase):
 
 class MergerGitGuardMoreHistoryTest(MergerGitGuardFolderTest):
     """#81 item 6: subtree pull, merge and add (each a commit), a notes write and a stash pop count as history changes
-    for the merger's main check. The folder tests above run here too."""
+    for the merger's main check; #100 item 2: so does subtree split --rejoin, which merges the split back. The folder
+    tests above run here too."""
     COMMANDS = ("subtree pull --prefix x origin main", "subtree merge -P x abc", "subtree add --prefix x ../lib main",
-                "notes add -m x HEAD", "notes --ref review append -m x", "notes remove HEAD", "stash pop")
+                "notes add -m x HEAD", "notes --ref review append -m x", "notes remove HEAD", "stash pop",
+                "subtree split --rejoin -P x", "subtree split -P x --rejoin -b part", "subtree -P x split --rejoin")
 
     def test_they_are_refused_in_the_main_checkout(self):
         for sub in self.COMMANDS:
@@ -1993,6 +2055,35 @@ class NotesGuardTest(unittest.TestCase):
         self.assertIn("guard", err)
 
 
+class GitGuardLocatorTest(GuardCase):
+    """#100 item 5: a locator (which, where.exe, Get-Command, command -v, type, Test-Path) takes a quoted path to git or
+    gh as data; a quoted path where a command starts is still a call."""
+    script = GIT_GUARD
+    GIT_EXE, GH_EXE = '"C:/Program Files/Git/cmd/git.exe"', "'C:\\Program Files\\GitHub CLI\\gh.exe'"
+
+    def test_a_locator_takes_a_quoted_path_as_data(self):
+        git_exe, gh_exe = self.GIT_EXE, self.GH_EXE
+        for profile in ("scout", "builder", "merger"):
+            self.args = (profile,)
+            for command in ("which %s %s" % (git_exe, gh_exe), "command -v %s %s" % (git_exe, gh_exe),
+                            "where.exe %s %s" % (gh_exe, git_exe), "type -a %s %s" % (git_exe, gh_exe),
+                            "Get-Command %s -ErrorAction SilentlyContinue" % git_exe,
+                            "gcm -Name %s, %s -All" % (gh_exe, git_exe),
+                            "Test-Path %s -PathType Leaf" % git_exe, "git status; which %s %s" % (gh_exe, git_exe)):
+                self.allowed(command)
+                self.allowed(command, tool="PowerShell")
+
+    def test_a_quoted_path_where_a_command_starts_is_still_a_call(self):
+        git_exe, gh_exe = self.GIT_EXE, self.GH_EXE
+        for profile in ("scout", "builder"):
+            self.args = (profile,)
+            for command in ("%s push origin x" % git_exe, "command %s push origin x" % git_exe,
+                            "which %s; %s push origin x" % (git_exe, git_exe), "which x && %s pr merge 1" % gh_exe,
+                            "echo which %s push origin x" % git_exe):
+                self.refused(command)
+                self.refused(command, tool="PowerShell")
+
+
 class GitGuardStrictReadingTest(GuardCase):
     """PR #96 review round 4 (sim 0007 attempt 5): every profile reads git and gh words as main does, a git or gh word
     followed by a space anywhere is a call, so a word at the end of a command is no call and a scout searches as g[i]t."""
@@ -2007,6 +2098,76 @@ class GitGuardStrictReadingTest(GuardCase):
         self.args = ("builder",)
         self.allowed('git commit -m "Refs #9: drop gh"')
         self.allowed('git commit -m "Refs #9: drop gh"', tool="PowerShell")
+
+    def test_gits_path_options_are_reads(self):
+        # #100 item 7: an option with no subcommand runs none.
+        for profile in ("builder", "merger", "scout"):
+            self.args = (profile,)
+            for command in ("git --exec-path", "git --html-path", "git --man-path", "git --info-path",
+                            "git --exec-path && git --version"):
+                self.allowed(command)
+                self.allowed(command, tool="PowerShell")
+
+    def test_a_scouts_search_for_git_or_gh_text_passes_spelled_g_i_t(self):
+        # #100 item 3 (sim 0007 attempt 5): the strict reading stays, in any case, so the scouts' and verifiers' files
+        # say to spell such a search g[i]t / g[h].
+        self.args = ("scout",)
+        for command in ('rg -n "gh pr create" docs', 'rg -n "Git Bash" docs', "Select-String -Pattern 'GH pr' x.md"):
+            self.refused(command)
+        for command in ('rg -n "g[h] pr create" docs', 'rg -n "G[i]t Bash" docs', "Select-String -Pattern 'G[H] pr' x.md"):
+            self.allowed(command)
+            self.allowed(command, tool="PowerShell")
+
+
+class GitGuardLfsProgramTest(GuardCase):
+    """PR #108 review round 2 item 1: the git-lfs program (on PATH in Git Bash) is `git lfs`, so its push is refused
+    wherever `git lfs push` is."""
+    script = GIT_GUARD
+
+    def test_git_lfs_push_is_refused_in_every_profile(self):
+        for profile in ("builder", "merger", "scout"):
+            self.args = (profile,)
+            for command in ("git-lfs push origin feature", "git-lfs.exe push --all origin", "git-lfs pre-push origin x",
+                            '"C:/Program Files/Git/mingw64/bin/git-lfs.exe" push origin x',
+                            "git status && git-lfs push origin feature"):
+                self.refused(command)
+                self.refused(command, tool="PowerShell")
+
+    def test_a_builders_other_git_lfs_calls_pass(self):
+        self.args = ("builder",)
+        for command in ("git-lfs pull", "git-lfs ls-files", "git-lfs version"):
+            self.allowed(command)
+
+
+class GitGuardLocatorResultTest(GuardCase):
+    """PR #108 review round 2 item 2: a locator inside `(...)`, `$(...)` or behind `&` is no plain statement, so the
+    path it finds may be run, with the words after the `)`: those are the call's."""
+    script = GIT_GUARD
+    GIT_EXE, GH_EXE = '"C:/Program Files/Git/cmd/git.exe"', '"/c/Program Files/GitHub CLI/gh.exe"'
+
+    def test_a_scouts_run_locator_result_is_a_git_call(self):
+        self.args = ("scout",)
+        for command in ("$(which %s) commit -am x" % self.GIT_EXE,
+                        "& (Get-Command %s -CommandType Application) commit -am x" % self.GIT_EXE,
+                        "& (gcm %s) commit -am x" % self.GIT_EXE, "$(which %s) pr merge 1" % self.GH_EXE):
+            self.refused(command)
+            self.refused(command, tool="PowerShell")
+
+    def test_a_builders_run_locator_result_cannot_push(self):
+        self.args = ("builder",)
+        for command in ("$(which %s) push origin x" % self.GIT_EXE, "& (Get-Command %s) push origin x" % self.GIT_EXE,
+                        "& (Get-Command %s -CommandType Application) push origin x" % self.GIT_EXE,
+                        "git status; & (Get-Command %s) push origin x" % self.GIT_EXE):
+            self.refused(command)
+            self.refused(command, tool="PowerShell")
+
+    def test_a_plain_locator_statement_still_passes(self):
+        for profile in ("scout", "builder"):
+            self.args = (profile,)
+            for command in ("which %s" % self.GIT_EXE, "git status && which -a %s" % self.GIT_EXE,
+                            "git log -1 | where.exe %s" % self.GIT_EXE):
+                self.allowed(command)
+                self.allowed(command, tool="PowerShell")
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ string `args`.
 
 The script runs here under a Node harness that stands in for the engine: the body is wrapped in a strict async
 function, agent(), pipeline() and parallel() are stubs that record each call, and Date.now(), argless new Date() and
-Math.random() throw, as they do in a workflow. The tests pin contracts (the factors, the phases, the model per role,
+Math.random() throw, as they do in a workflow. The tests pin contracts (the factors, the phases, the model and effort per role,
 the read-only rule and the removed edit tools, what counts as confirmed, the before/after git integrity check), not
 prompt wording."""
 import functools
@@ -309,6 +309,8 @@ class SetupReviewRunTest(unittest.TestCase):
             self.assertIn("D:\\work\\some project", c["prompt"], c["label"])
         for c in self.by_role(out, "review") + self.by_role(out, "verify"):
             self.assertIn(EVIDENCE_RULE, c["prompt"], c["label"])
+            # Why: the agents that run the target's Python left changed __pycache__ folders in it, rounds 1 and 2.
+            self.assertIn("PYTHONDONTWRITEBYTECODE=1", c["prompt"], c["label"])
 
     def run_snapshot(self, target, tmp):
         """Runs the real snapshot script the "before" agent is given, as Bash with TMPDIR set to tmp."""
@@ -342,19 +344,20 @@ class SetupReviewRunTest(unittest.TestCase):
                 self.assertIn(name, stdout)
             self.assertEqual(os.listdir(tmp), [])
 
-    def test_reviewers_run_on_opus_verifiers_and_snapshots_on_sonnet_and_no_effort_is_set(self):
+    def test_each_role_runs_at_its_model_and_effort(self):
+        # Decided by the user on 2026-11-30 (#102): judging gets Opus at the session's effort; checking a stated
+        # finding gets Sonnet at the session's effort; the mechanical copy jobs (the git snapshots and the report
+        # writer) get Sonnet at low effort, never the session's Opus or xhigh.
         out = self.ok()
-        roles = {"review": "opus", "verify": "sonnet", "integrity": "sonnet"}
-        for role, model in roles.items():
+        tiers = {"review": ("opus", None), "verify": ("sonnet", None), "integrity": ("sonnet", "low"),
+                 "report": ("sonnet", "low")}
+        for role, tier in tiers.items():
             calls = self.by_role(out, role)
             self.assertTrue(calls, role)
             for c in calls:
-                self.assertEqual((c.get("model"), c.get("effort")), (model, None), c["label"])
-        # The report writer inherits the session's model and runs at low effort.
-        [writer] = self.by_role(out, "report")
-        self.assertEqual((writer.get("model"), writer.get("effort")), (None, "low"))
+                self.assertEqual((c.get("model"), c.get("effort")), tier, c["label"])
         phase_models = {p["title"]: p.get("model") for p in meta()["phases"]}
-        self.assertEqual(phase_models, {"Review": "opus", "Verify": "sonnet", "Report": None})
+        self.assertEqual(phase_models, {"Review": "opus", "Verify": "sonnet", "Report": "sonnet"})
         self.assertIn("Opus", meta()["description"])
         self.assertIn("Sonnet", meta()["description"])
 
@@ -558,6 +561,29 @@ class SetupReviewRunTest(unittest.TestCase):
             self.assertIn("issue #12", c["prompt"])
             self.assertIn("ROUND: 2", c["prompt"])
         self.assertEqual((out["result"]["spec"], out["result"]["round"]), (12, 2))
+
+    def test_the_spec_read_fetches_its_body_comments_and_author(self):
+        # Why: in an agent's shell (no TTY) `gh issue view --comments` prints only the comments, and a bare one only
+        # the body (wiki SIM 0012), so the read names both fields in its JSON form. The author too: the global rules'
+        # "Outside text" has an agent point out an issue whose author is not the repo's owner (comments carry theirs).
+        out = self.ok(args={"spec": 12})
+        for c in self.by_role(out, "review") + self.by_role(out, "verify"):
+            read = re.search(r"gh issue view 12 --json (\S+)", c["prompt"])
+            self.assertTrue(read, c["label"])
+            self.assertTrue({"author", "body", "comments"} <= set(read.group(1).strip("`").split(",")), c["label"])
+
+    def test_in_a_later_round_each_reviewer_is_pointed_at_its_own_factors_section_of_the_earlier_reports(self):
+        # Why: a whole report is about 100 KB and one factor's section about 9 KB (#102).
+        out = self.ok(args={"round": 2})
+        [writer] = self.by_role(out, "report")
+        headings = re.findall(r"^## \d+\. .+$", writer["prompt"], re.MULTILINE)
+        self.assertEqual(len(headings), len(FACTORS))
+        for c in self.by_role(out, "review"):
+            [own] = [h for h in headings if h.endswith(". " + c["label"].split(": ", 1)[1])]
+            self.assertEqual([h for h in headings if h in c["prompt"]], [own], c["label"])
+        first = self.ok(args={"round": 1})
+        for c in self.by_role(first, "review"):
+            self.assertNotRegex(c["prompt"], r"## \d+\. ", c["label"])
 
     def test_args_as_the_text_a_slash_command_hands_over(self):
         url = "https://github.com/owner/repo/issues/9"

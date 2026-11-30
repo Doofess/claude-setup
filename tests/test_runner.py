@@ -85,6 +85,18 @@ FIXTURE = {
         for i in range(12):
             setattr(DeltaTest, "test_%02d" % i, lambda self: self.assertTrue(self.ready))
     """,
+    # A class skipped in its fixture, larger than a slice: discover counts the skip once, for the class.
+    "test_skipclass.py": """
+        import unittest
+
+        class SkippedClassTest(unittest.TestCase):
+            @classmethod
+            def setUpClass(cls):
+                raise unittest.SkipTest("no engine here")
+
+        for i in range(9):
+            setattr(SkippedClassTest, "test_%02d" % i, lambda self: None)
+    """,
     "test_green.py": """
         import unittest
 
@@ -120,10 +132,10 @@ class RunnerTest(unittest.TestCase):
         self.folder = tempfile.mkdtemp(prefix="_runner_test_")
         self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
 
-    def compare_with_discover(self, names):
+    def compare_with_discover(self, names, *args):
         write_fixture(self.folder, names)
-        ours = run(RUNNER, "-s", self.folder)
-        theirs = run("-m", "unittest", "discover", "-s", self.folder)
+        ours = run(RUNNER, "-s", self.folder, *args)
+        theirs = run("-m", "unittest", "discover", "-s", self.folder, *args)
         self.assertEqual(summary(ours.stdout + ours.stderr), summary(theirs.stderr), ours.stdout + ours.stderr)
         self.assertEqual(ours.returncode, theirs.returncode, ours.stdout + ours.stderr)
         return ours.stdout + ours.stderr
@@ -132,14 +144,87 @@ class RunnerTest(unittest.TestCase):
         out = self.compare_with_discover(["test_green.py"])
         self.assertEqual(summary(out), ("2", "OK"))
 
+    def test_a_class_skipped_in_its_fixture_is_one_skip_as_discover_counts_it(self):
+        # #98 item 13: each slice of the class met the same skip, so it was counted once per slice.
+        out = self.compare_with_discover(["test_skipclass.py", "test_green.py"])
+        self.assertEqual(summary(out), ("2", "OK (skipped=1)"))
+
     def test_every_outcome_is_counted_as_discover_counts_it(self):
         out = self.compare_with_discover(sorted(FIXTURE))
-        self.assertEqual(summary(out)[1], "FAILED (failures=2, errors=3, skipped=1, expected failures=1)")
+        self.assertEqual(summary(out)[1], "FAILED (failures=2, errors=3, skipped=2, expected failures=1)")
         # Each failure is reported with its id and its traceback, as unittest reports it.
         for line in ("FAIL: test_fails (test_beta.BetaTest.test_fails)", "ERROR: test_errors (test_beta.BetaTest.test_errors)",
                      "AssertionError: 1 != 2", "RuntimeError: boom", "No module named 'no_such_module_anywhere'", "(i=1)",
                      "ERROR: setUpClass (test_gamma.GammaTest)", "OSError: no fixture"):
             self.assertIn(line, out)
+
+    def test_a_file_pattern_runs_only_that_file_through_the_pool(self):
+        # #104 item 5: one slow file serially outran the shell's timeout; through the pool it takes a fraction.
+        out = self.compare_with_discover(sorted(FIXTURE), "-p", "test_gamma.py")
+        self.assertEqual(summary(out), ("12", "FAILED (errors=1)"))
+        self.assertNotIn("test_beta", out)
+
+    def test_a_worker_that_dies_still_ends_the_run_with_counts_and_a_failure(self):
+        # #98 item 3: a worker gone mid-test (os._exit, a native crash, an OOM kill) left the run waiting forever.
+        with open(os.path.join(self.folder, "test_dies.py"), "w", encoding="utf-8") as f:
+            f.write("import os, unittest\n\nclass DiesTest(unittest.TestCase):\n"
+                    "    def test_worker_dies(self):\n        os._exit(3)\n")
+        write_fixture(self.folder, ["test_green.py"])
+        try:
+            p = subprocess.run([sys.executable, RUNNER, "-s", self.folder, "-j", "2"], cwd=ROOT, capture_output=True,
+                               text=True, encoding="utf-8", timeout=60)
+        except subprocess.TimeoutExpired:
+            self.fail("the run hung on a dead worker")
+        out = p.stdout + p.stderr
+        self.assertEqual(p.returncode, 1, out)
+        self.assertIsNotNone(summary(out)[0], out)
+        self.assertTrue(summary(out)[1].startswith("FAILED (errors="), out)
+        self.assertIn("test_dies.DiesTest.test_worker_dies", out)
+
+    def run_with_a_dying_worker(self, source, *args):
+        with open(os.path.join(self.folder, "test_dies.py"), "w", encoding="utf-8") as f:
+            f.write(textwrap.dedent(source).lstrip())
+        with open(os.path.join(self.folder, "test_many.py"), "w", encoding="utf-8") as f:
+            f.write("import unittest\n\nclass ManyTest(unittest.TestCase):\n    pass\n\n"
+                    "for i in range(12):\n    setattr(ManyTest, 'test_%02d' % i, lambda self: None)\n")
+        write_fixture(self.folder, ["test_green.py"])
+        try:
+            p = subprocess.run([sys.executable, RUNNER, "-s", self.folder, *args], cwd=ROOT, capture_output=True,
+                               text=True, encoding="utf-8", timeout=120)
+        except subprocess.TimeoutExpired:
+            self.fail("the run hung on a dead worker")
+        return p, p.stdout + p.stderr
+
+    def test_a_dead_worker_loses_only_the_unit_it_ran_and_the_rest_still_run(self):
+        # PR #108 review: the broken pool failed every pending unit, so one crash reported most of the suite as errors.
+        # One worker, so no unit runs beside the crash: the units queued behind it never started.
+        p, out = self.run_with_a_dying_worker("""
+            import os, unittest
+
+            class DiesTest(unittest.TestCase):
+                def test_worker_dies(self):
+                    os._exit(3)
+        """, "-j", "1")
+        self.assertEqual(p.returncode, 1, out)
+        self.assertEqual(summary(out), ("15", "FAILED (errors=1)"), out)
+        self.assertIn("ERROR: test_worker_dies (test_dies.DiesTest.test_worker_dies)", out)
+
+    def test_workers_that_die_before_any_test_end_the_run_with_the_tests_not_run_and_a_failure(self):
+        # A worker that dies on loading the tests starts no unit, so every new pool breaks the same way: the retries
+        # stop, and the tests are reported as not run, not each as a failure.
+        p, out = self.run_with_a_dying_worker("""
+            import multiprocessing, os, unittest
+
+            if multiprocessing.parent_process() is not None:
+                os._exit(3)
+
+            class DiesTest(unittest.TestCase):
+                def test_never_runs(self):
+                    pass
+        """, "-j", "2")
+        self.assertEqual(p.returncode, 1, out)
+        self.assertEqual(summary(out), ("15", "FAILED (errors=1, skipped=15)"), out)
+        self.assertIn("15 tests not run", out)
 
     def test_it_finds_exactly_the_tests_discover_finds_in_this_suite(self):
         listed = run(RUNNER, "--list")
@@ -168,6 +253,49 @@ class OneFileCommandTest(unittest.TestCase):
             with self.subTest(module=module):
                 p = run("-c", "import tests.%s" % module)
                 self.assertEqual(p.returncode, 0, p.stderr)
+
+
+class RerunByIdTest(unittest.TestCase):
+    """A failure the runner prints is rerun by its id with `tests.` in front, from the root (test-runner's rerun)."""
+
+    def test_every_id_the_runner_lists_names_the_module_its_test_lives_in(self):
+        # #104 item 4: per_engine() built its classes inside test_install, so 48 clean-slate ids named that module.
+        listed = run(RUNNER, "--list")
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        ids = listed.stdout.split()
+        self.assertGreater(len(ids), 700)
+        load = textwrap.dedent("""
+            import sys, unittest
+            for name in sys.stdin.read().split():
+                tests = unittest.defaultTestLoader.loadTestsFromName("tests." + name)
+                found = [t.id() for t in tests] if isinstance(tests, unittest.TestSuite) else [tests.id()]
+                if found != ["tests." + name]:
+                    print(name, found)
+        """)
+        p = subprocess.run([sys.executable, "-c", load], cwd=ROOT, input="\n".join(ids), capture_output=True, text=True,
+                           encoding="utf-8", timeout=300)
+        self.assertEqual(p.returncode, 0, p.stderr[-3000:])
+        self.assertEqual(p.stdout, "", "ids that do not load from the root:\n" + p.stdout[:3000])
+
+    def test_test_runners_rerun_command_reruns_every_printed_failure_in_one_call(self):
+        # #104 item 3: test-runner reran "by its id", and the id as printed has no `tests.` prefix, so it never imported.
+        with open(os.path.join(ROOT, ".claude", "agents", "test-runner.md"), encoding="utf-8") as f:
+            commands = re.findall(r"`(python -m unittest tests\.<id>[^`]*)`", f.read())
+        self.assertEqual(len(commands), 1, commands)
+        root = tempfile.mkdtemp(prefix="_runner_test_")
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        os.mkdir(os.path.join(root, "tests"))
+        write_fixture(os.path.join(root, "tests"), ["test_beta.py", "test_green.py"])
+        first = run(RUNNER, "-s", "tests", cwd=root)
+        failed = sorted(set(re.findall(r"^(?:FAIL|ERROR): \w+ \(([\w.]+)\)", first.stdout + first.stderr, re.MULTILINE)))
+        self.assertEqual(len(failed), 3, first.stdout + first.stderr)
+        words = commands[0].split()
+        at = words.index("tests.<id>")
+        words = [sys.executable] + words[1:at] + ["tests." + i for i in failed] + \
+            [w for w in words[at:] if w != "tests.<id>"]
+        again = subprocess.run(words, cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=300)
+        self.assertEqual(summary(again.stdout + again.stderr), ("3", "FAILED (failures=2, errors=1)"),
+                         again.stdout + again.stderr)
 
 
 class AnyCheckoutPathTest(unittest.TestCase):

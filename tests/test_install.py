@@ -18,6 +18,11 @@ def read(*parts):
         return f.read()
 
 
+# The start of install.ps1's install block (steps 1 on, all skipped by -Check), in read()'s newlines: -Project's
+# backup opens an `if (-not $Check) {` of its own above it.
+INSTALL_BLOCK = "if (-not $Check) {\n  # 1. Backup"
+
+
 class TerminalProfileTest(unittest.TestCase):
     def setUp(self):
         self.profile = json.loads(read("terminal", "profile.json"))
@@ -67,10 +72,10 @@ class InstallerTest(unittest.TestCase):
         text = read("install.ps1")
         self.assertNotRegex(text, r"claude plugin (enable|disable|update)\b")
         lines = text.splitlines()
-        # Every plugin command runs through a $claude scriptblock, but validate, which changes nothing.
-        self.assertEqual(re.findall(r"& claude plugin (\w+)", text), ["validate"])
+        # Every plugin command runs through a $claude scriptblock.
+        self.assertEqual(re.findall(r"& claude plugin (\w+)", text), [])
         self.assertEqual(sorted(set(re.findall(r"& \$claude plugin ((?:marketplace )?\w+)", text))),
-                         ["install", "list", "marketplace add", "marketplace list", "marketplace remove", "uninstall"])
+                         ["install", "list", "marketplace add", "marketplace list", "marketplace remove", "uninstall", "validate"])
         uninstalls = [l for l in lines if re.search(r"\$claude plugin uninstall ", l)]
         self.assertEqual(len(uninstalls), 1)
         self.assertIn("--scope user", uninstalls[0])
@@ -84,7 +89,7 @@ class InstallerTest(unittest.TestCase):
         self.assertIn("$mattPlugin = '%s'" % MATT, text)
         self.assertIn("$mattMarketplace = 'claude-plugins-official'", text)
         self.assertIn("$mattMarketplaceSource = 'anthropics/claude-plugins-official'", text)
-        start, tail_at = text.index("if (-not $Check) {"), text.index("Write-Step 'Same experience'")
+        start, tail_at = text.index(INSTALL_BLOCK), text.index("Write-Step 'Same experience'")
         block, tail = text[start:tail_at], text[tail_at:]
         self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Install-ProjectPlugin (.*)$", block),
                          ["$repo $mattPlugin $mattMarketplace $mattMarketplaceSource -knownPath (Join-Path $claudeDir 'plugins\\known_marketplaces.json')"])
@@ -97,6 +102,34 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(re.findall(r"(?m)^\s*\$mattNow = New-ProjectPluginFailure (.*)$", block),
                          ["$repo $mattPlugin $mattMarketplace $mattMarketplaceSource $_.Exception.Message"])
         self.assertIn("Get-ProjectPluginReport $mattNow $repo $mattPlugin", block)
+
+    def test_project_runs_only_the_named_clones_plugins_and_their_rows(self):
+        # -Project <path> (the user's decision, 2026-11-30): the per-clone plugin step for any clone, alone; under -Check
+        # it only reads (ProjectSwitchTest runs Invoke-ProjectPlugins against a fake CLI).
+        text = read("install.ps1")
+        self.assertRegex(text, r"(?m)^param\(.*\[string\]\$Project\b.*\)$")
+        self.assertIn(".PARAMETER Project", text)
+        start, main = text.index("if ($Project) {"), text.index(INSTALL_BLOCK)
+        self.assertLess(start, main)
+        branch = text[start:main]
+        self.assertIn("$projectDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Project)", branch)
+        self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Invoke-ProjectPlugins (.*)$", branch),
+                         ["$projectDir -knownPath (Join-Path $claudeDir 'plugins\\known_marketplaces.json') -DryRun:$Check"])
+        self.assertRegex(branch, r"(?m)^\s*exit \(Complete-Check \$\w+\.Rows ")   # nothing of the PC's run follows
+        self.assertNotRegex(branch, r"Install-ProjectPlugin\b")
+        self.assertIn("exit (Complete-Check $sameRows ", text[text.index("Write-Step 'Same experience'"):])
+        # Adding a marketplace and installing rewrite ~/.claude's plugin records, so a run that can install backs up first,
+        # with step 1's own backup (ClaudeConfigBackupTest); -Check writes nothing, not even a backup folder.
+        backup = "Backup-ClaudeConfig $claudeDir $claudeJson $backup"
+        self.assertRegex(branch, r"(?m)^\s*if \(-not \$Check\) \{[^\n]*\n[^\n]*\n\s*%s\n\s*\}$" % re.escape(backup))
+        self.assertLess(branch.index(backup), branch.index("Invoke-ProjectPlugins"))
+        step1 = text[main:text.index("# 1b. Clean slate")]
+        self.assertEqual(re.findall(r"(?m)^\s*Backup-ClaudeConfig .*$", step1), ["  " + backup])
+        self.assertEqual(text.count("Copy-Item -LiteralPath $claudeJson"), 1)   # one backup code, in the function
+
+    def test_the_mod_is_validated_strictly(self):
+        # Since #107 the mod passes `claude plugin validate --strict`, which also fails on warnings.
+        self.assertIn("& $claude plugin validate --strict $r.Validated 2>&1", ps_functions("Test-SessionCardsMod"))
 
     def test_json_files_are_read_as_utf8(self):
         # Windows PowerShell 5.1's Get-Content reads a BOM-less file in the ANSI code page, so on a PC whose code
@@ -168,11 +201,12 @@ class InstallerTest(unittest.TestCase):
             for l in calls:
                 self.assertIn("-DryRun", l, l)
         # The global layer's rows read only: the writers have no dry run, so they never appear after the install block.
-        for fn in ("Install-GlobalRules", "Update-Wiki", "Set-WikiIdentity", "Install-Workflows"):
+        for fn in ("Install-GlobalRules", "Update-Wiki", "Set-RepoIdentity", "Set-WikiIdentity", "Install-Workflows"):
             self.assertNotRegex(tail, r"(?<![\w-])%s(?![\w-])" % fn)
         self.assertIn("Get-GlobalRulesState $rulesSource $rulesPath", tail)
         self.assertIn("Get-WikiState $wikiDir $wikiGit", tail)
-        self.assertIn("Get-WikiIdentityRow $wikiDir $wikiGit", tail)
+        self.assertIn("$repoIdRow = Get-CommitIdentityRow $repo { & git @args } (Get-RepoIdentityFix $repo)", tail)
+        self.assertIn("$wikiIdRow = Get-CommitIdentityRow $wikiDir $wikiGit", tail)
         self.assertIn("Get-WorkflowsState $workflowsSource $workflowsDir", tail)
 
     def test_the_saved_workflows_are_copied_on_every_run_from_workflows(self):
@@ -180,14 +214,15 @@ class InstallerTest(unittest.TestCase):
         text = read("install.ps1")
         self.assertIn("$workflowsSource = Join-Path $repo 'workflows'", text)
         self.assertIn("$workflowsDir = Join-Path $claudeDir 'workflows'", text)
-        block = text[text.index("if (-not $Check) {"):text.index("Write-Step 'Same experience'")]
+        block = text[text.index(INSTALL_BLOCK):text.index("Write-Step 'Same experience'")]
         self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = @\(Install-Workflows (.*)\)$", block), ["$workflowsSource $workflowsDir"])
         row = next(l for l in text.splitlines() if l.startswith("Add-SameRow 'Saved workflows' "))
         self.assertIn("$workflowsRow.Actual $workflowsRow.Ok", row)
 
     def test_the_global_layer_has_its_rows(self):
         lines = [l for l in read("install.ps1").splitlines() if l.startswith("Add-SameRow ")]
-        for name in ("Global rules file", "Saved workflows", "agent-wiki", "Wiki commit identity", "Pre-merge gate"):
+        for name in ("Global rules file", "Saved workflows", "agent-wiki", "Repo commit identity", "Wiki commit identity",
+                     "Pre-merge gate"):
             self.assertEqual(len([l for l in lines if l.startswith("Add-SameRow '%s' " % name)]), 1, name)
         wiki = next(l for l in lines if l.startswith("Add-SameRow 'agent-wiki' "))
         self.assertIn("$wikiRow.Actual $wikiRow.Ok $wikiRow.Kept", wiki)   # local work reads kept, and behind under -Check
@@ -200,7 +235,7 @@ class InstallerTest(unittest.TestCase):
         # The record is read before the merge, the take-back runs after it, and the record is written only once
         # settings.json is, all in the install block (so -Check never writes either).
         text = read("install.ps1")
-        block = text[text.index("if (-not $Check) {"):text.index("Write-Step 'Same experience'")]
+        block = text[text.index(INSTALL_BLOCK):text.index("Write-Step 'Same experience'")]
         self.assertIn("$stateFile = Join-Path $claudeDir 'claude-setup-state.json'", text)
         steps = ["$writtenOverrides = Get-StateValue $stateFile 'skillOverrides'",
                  "$current = Merge-ClaudeSettings $current $template $repo",
@@ -221,7 +256,7 @@ class InstallerTest(unittest.TestCase):
         # Biome's folder comes from Get-BiomeDir (the clone's own, else the main checkout's), never a fixed $repo.
         self.assertNotRegex(text, r"Join-Path \$repo 'node_modules")
         self.assertNotIn("$repo\\node_modules", text)
-        start, tail_at = text.index("if (-not $Check) {"), text.index("Write-Step 'Same experience'")
+        start, tail_at = text.index(INSTALL_BLOCK), text.index("Write-Step 'Same experience'")
         block, tail = text[start:tail_at], text[tail_at:]
         self.assertEqual(len(re.findall(r"(?m)^\s*\$\w+ = Install-Ruff \$ruffCli \$wingetCli \{", block)), 1)
         self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Install-Biome (.*)$", block), ["$repo $biomeCli $npmCli"])
@@ -248,11 +283,15 @@ class InstallerTest(unittest.TestCase):
         self.assertNotIn("Get-WikiDir", text)
         self.assertNotRegex(text, r"(?i)wiki[^\n]*beside|beside[^\n]*(clone|checkout)[^\n]*wiki")
         self.assertIn("$wikiLocalWork = @('dirty', 'ahead', 'diverged', 'detached')", text)
-        block = text[text.index("if (-not $Check) {"):text.index("Write-Step 'Same experience'")]
+        block = text[text.index(INSTALL_BLOCK):text.index("Write-Step 'Same experience'")]
         self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Update-Wiki (.*)$", block), ["$wikiDir $wikiUrl $wikiGit"])
-        # The identity comes from this clone's effective config, after the clone or fast-forward (#89).
+        # The identity comes from this clone's effective config, after the clone or fast-forward (#89), and this clone's
+        # own from gh before that (#105).
         self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Set-WikiIdentity (.*)$", block), ["$wikiDir $repo $wikiGit"])
-        self.assertLess(block.index("= Update-Wiki "), block.index("= Set-WikiIdentity "))
+        self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Set-RepoIdentity (.*)$", block), ["$repo $ghCli"])
+        self.assertIn("$ghCli = { & gh @args }", text)
+        self.assertLess(block.index("= Update-Wiki "), block.index("= Set-RepoIdentity "))
+        self.assertLess(block.index("= Set-RepoIdentity "), block.index("= Set-WikiIdentity "))
 
 
 FIXTURES = os.path.join(ROOT, "tests", "fixtures", "terminal")
@@ -283,7 +322,8 @@ def per_engine(base, module_globals):
     """One TestCase subclass of the mixin `base` per known engine, named <Base>_<engine>; skipped when the engine is missing."""
     for name, path, args in ENGINE_SPECS:
         engine = (name, [str(path)] + args) if path else None
-        cls = type("%s_%s" % (base.__name__.replace("Base", "Test"), name), (base, unittest.TestCase), {"engine": engine})
+        cls = type("%s_%s" % (base.__name__.replace("Base", "Test"), name), (base, unittest.TestCase),
+                   {"engine": engine, "__module__": module_globals["__name__"]})
         module_globals[cls.__name__] = unittest.skipUnless(path, "%s is not on PATH" % name)(cls)
 FACE, HEIGHT, SCHEME = "JetBrainsMono Nerd Font", "1.25", "Campbell"
 VSCODE_JSON = os.path.join(ROOT, "terminal", "vscode.json")
@@ -1309,6 +1349,67 @@ class GlobalRulesBase:
 per_engine(GlobalRulesBase, globals())
 
 
+BACKUP_DRIVER = """param([string]$ClaudeDir, [string]$ClaudeJson, [string]$Backup)
+$ErrorActionPreference = 'Stop'
+{HELPERS}
+Backup-ClaudeConfig $ClaudeDir $ClaudeJson $Backup
+"""
+
+
+class ClaudeConfigBackupBase:
+    """Step 1's backup, which a -Project run makes too: the files a run can change, copied into the run's folder."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.script = os.path.join(cls.tmp, "backup.ps1")
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(BACKUP_DRIVER.replace("{HELPERS}", ps_functions("Backup-ClaudeConfig")))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.claude = os.path.join(self.work, ".claude")
+        self.claude_json = os.path.join(self.work, ".claude.json")
+        self.backup = os.path.join(self.claude, "backups", "claude-setup-1")
+
+    def put(self, path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+
+    def run_backup(self):
+        r = run_engine(self.engine, self.script, self.claude, self.claude_json, self.backup)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def files(self, root):
+        return {k.replace(os.sep, "/"): v[0] for k, v in (snapshot(root) or {}).items() if not k.endswith(os.sep)}
+
+    def test_the_config_the_plugin_records_and_claude_json_are_copied(self):
+        held = {"CLAUDE.md": b"rules", "settings.json": b"{}", "statusbar.py": b"bar", "statusline.py": b"line",
+                "keybindings.json": b"[]", "claude-setup-state.json": b"{}", "agents/old.md": b"agent",
+                "plugins/known_marketplaces.json": b"{\"m\":1}", "plugins/installed_plugins.json": b"{\"p\":1}"}
+        for name, data in held.items():
+            self.put(os.path.join(self.claude, *name.split("/")), data)
+        self.put(os.path.join(self.claude, "plugins", "cache", "big.bin"), b"plugin")   # the plugins themselves stay out
+        self.put(os.path.join(self.claude, "skills", "s", "SKILL.md"), b"skill")
+        self.put(self.claude_json, b"{\"numStartups\":1}")
+        self.run_backup()
+        self.assertEqual(self.files(self.backup), dict(held, **{"claude.json": b"{\"numStartups\":1}"}))
+
+    def test_a_pc_with_none_of_them_gets_an_empty_folder(self):
+        os.makedirs(self.claude)
+        self.run_backup()
+        self.assertEqual(self.files(self.backup), {})
+        self.assertTrue(os.path.isdir(self.backup))
+
+
+per_engine(ClaudeConfigBackupBase, globals())
+
+
 # The console's input encoding is the PC's state the installer meets: at code page 65001 Windows PowerShell 5.1 pipes
 # to a native command in [Console]::InputEncoding, whose UTF-8 writes a BOM first, and encodes the text in
 # $OutputEncoding (ASCII by default, so a non-ASCII character becomes '?'). The driver sets the input encoding (a
@@ -2003,8 +2104,228 @@ class ProjectPluginBase:
 per_engine(ProjectPluginBase, globals())
 
 
+# A fake claude CLI for -Project, with several plugins: FAKE_STATE\marketplaces holds the known marketplace names (one a
+# line) and FAKE_STATE\installs one "<id>|<projectPath>" line per installation. A marketplace added from owner/repo is
+# named after the repo; an install without its marketplace fails with 2.1.332's wording, and one that works rewrites
+# the project's .claude/settings.json (key order, LF), as the real CLI does.
+PROJECT_DRIVER = r"""param([string]$Mode, [string]$Dir)
+$ErrorActionPreference = 'Stop'
+{HELPERS}
+$fakeClaude = {
+  Add-Content -LiteralPath $env:FAKE_LOG -Value ('claude ' + ($args -join ' ') + ' in ' + (Get-Location).Path)
+  $markets = Join-Path $env:FAKE_STATE 'marketplaces'
+  $installs = Join-Path $env:FAKE_STATE 'installs'
+  $known = @(if (Test-Path -LiteralPath $markets) { Get-Content -LiteralPath $markets })
+  $done = @(if (Test-Path -LiteralPath $installs) { Get-Content -LiteralPath $installs })
+  $cmd = $args -join ' '
+  $global:LASTEXITCODE = 0
+  if ($cmd -eq 'plugin list --json') {
+    $list = @([pscustomobject]@{ id = 'cc-plugin-privacy@builtin'; scope = 'user'; enabled = $true })
+    foreach ($d in $done) {
+      $parts = $d -split '\|', 2
+      $list += [pscustomobject]@{ id = $parts[0]; scope = 'project'; enabled = $true; projectPath = $parts[1] }
+    }
+    Write-Output (ConvertTo-Json -InputObject $list -Compress)
+  } elseif ($cmd -eq 'plugin marketplace list --json') {
+    # [string]: 5.1's ConvertTo-Json writes Get-Content's note properties (PSPath and the rest) into a line it is given.
+    Write-Output (ConvertTo-Json -InputObject @($known | ForEach-Object { [pscustomobject]@{ name = [string]$_ } }) -Compress)
+  } elseif ($args.Count -eq 6 -and $cmd -like 'plugin marketplace add * --scope user' -and $args[3]) {
+    Add-Content -LiteralPath $markets -Value ((($args[3] -split '#')[0] -split '/')[-1] -replace '\.git$', '')
+  } elseif ($args.Count -eq 5 -and $cmd -like 'plugin install * --scope project') {
+    $id = $args[2]
+    $m = ($id -split '@')[-1]
+    if ($known -notcontains $m) { Write-Output "Plugin $id not found in marketplace $m"; $global:LASTEXITCODE = 1; return }
+    Add-Content -LiteralPath $installs -Value ($id + '|' + (Get-Location).Path)
+    [IO.File]::WriteAllText((Join-Path (Get-Location).Path '.claude\settings.json'), "{`n  `"enabledPlugins`": {}`n}`n")
+  } else { Write-Output "unknown command: $cmd"; $global:LASTEXITCODE = 2 }
+}
+$r = switch ($Mode) {
+  'install' { Invoke-ProjectPlugins $Dir $fakeClaude }   # install.ps1 -Project <path>
+  'check' { Invoke-ProjectPlugins $Dir $fakeClaude -DryRun }   # install.ps1 -Check -Project <path>
+}
+[Console]::Out.Write(($r | ConvertTo-Json -Compress -Depth 5))
+"""
+
+ALPHA, BETA, GAMMA = "alpha@claude-plugins-official", "beta@team-tools", "gamma@claude-plugins-official"
+# A project's tracked settings: two plugins on, one off, and the source of the one marketplace that is not the official
+# one. CRLF, so a rewrite that keeps the JSON but not the bytes shows.
+PROJECT_SETTINGS = json.dumps({
+    "enabledPlugins": {ALPHA: True, BETA: True, GAMMA: False},
+    "extraKnownMarketplaces": {"team-tools": {"source": {"source": "github", "repo": "someone/team-tools"}}},
+}, indent=2).replace("\n", "\r\n").encode("utf-8") + b"\r\n"
+
+
+class ProjectSwitchBase:
+    """install.ps1 -Project <path>: each plugin a clone's .claude/settings.json enables, installed at project scope from
+    that clone when it is missing there, and one -Check row each."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.script = os.path.join(cls.tmp, "project.ps1")
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(PROJECT_DRIVER.replace("{HELPERS}", ps_functions(
+                "Read-Utf8", "Invoke-Git", "Get-MainCheckout", "Test-UnderFolder", "Get-MarketplaceNames",
+                "Get-ProjectPluginState", "Get-PluginByHand", "Install-ProjectPlugin", "New-ProjectPluginFailure",
+                "Get-ProjectPluginReport", "Get-ProjectPlugins", "Invoke-ProjectPlugins")))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.project = os.path.join(self.work, "some-project")
+        self.settings = os.path.join(self.project, ".claude", "settings.json")
+        self.write_settings(PROJECT_SETTINGS)
+        self.state = os.path.join(self.work, "state")
+        os.makedirs(self.state)
+        self.log = os.path.join(self.work, "calls.log")
+        open(self.log, "w").close()
+        self.env = dict(engine_env(self.engine[0]), FAKE_LOG=self.log, FAKE_STATE=self.state)
+
+    def write_settings(self, data):
+        os.makedirs(os.path.dirname(self.settings), exist_ok=True)
+        with open(self.settings, "wb") as f:
+            f.write(data)
+
+    def run_project(self, mode):
+        r = subprocess.run(self.engine[1] + [self.script, mode, self.project], capture_output=True, text=True,
+                           encoding="utf-8", env=self.env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return json.loads(r.stdout)
+
+    def calls(self):
+        with open(self.log, encoding="utf-8") as f:
+            return [l.strip().split(" in ", 1) for l in f if l.strip()]
+
+    def rows(self, out):
+        return {r["Name"]: (r["Status"], r["Actual"]) for r in out["Rows"]}
+
+    def test_each_enabled_plugin_is_installed_from_the_project_with_its_marketplace_first(self):
+        out = self.run_project("install")
+        self.assertEqual(self.rows(out), {ALPHA: ("ok", "installed"), BETA: ("ok", "installed")}, out)
+        commands = [c for c, _ in self.calls() if "list --json" not in c]
+        self.assertEqual(commands, [
+            "claude plugin marketplace add anthropics/claude-plugins-official --scope user",
+            "claude plugin install %s --scope project" % ALPHA,
+            "claude plugin marketplace add someone/team-tools --scope user",
+            "claude plugin install %s --scope project" % BETA])
+        for _, cwd in self.calls():
+            self.assertEqual(os.path.normcase(os.path.realpath(cwd)), os.path.normcase(os.path.realpath(self.project)))
+        self.assertTrue(any("installed %s at project scope" % ALPHA in l["Text"] for l in out["Lines"]), out)
+
+    def test_a_second_run_installs_nothing(self):
+        self.run_project("install")
+        open(self.log, "w").close()
+        out = self.run_project("install")
+        self.assertEqual(self.rows(out), {ALPHA: ("ok", "installed"), BETA: ("ok", "installed")}, out)
+        self.assertEqual({c for c, _ in self.calls()}, {"claude plugin list --json"})
+        self.assertTrue(any("already installed" in l["Text"] for l in out["Lines"]), out)
+
+    def test_the_projects_tracked_settings_keep_their_bytes(self):
+        # The real CLI rewrites .claude/settings.json on install (2.1.332), which would leave the clone dirty.
+        self.run_project("install")
+        with open(self.settings, "rb") as f:
+            self.assertEqual(f.read(), PROJECT_SETTINGS)
+
+    def test_the_check_has_one_row_per_enabled_plugin_and_writes_nothing(self):
+        before = snapshot(self.work)
+        out = self.run_project("check")
+        self.assertEqual(self.rows(out), {ALPHA: ("FAIL", "missing"), BETA: ("FAIL", "missing")}, out)
+        self.assertEqual(out["Lines"], [], out)
+        self.assertEqual({c for c, _ in self.calls()}, {"claude plugin list --json"})
+        self.assertEqual({k: v for k, v in snapshot(self.work).items() if k != "calls.log"},
+                         {k: v for k, v in before.items() if k != "calls.log"})
+        with open(os.path.join(self.state, "installs"), "w", encoding="utf-8") as f:
+            f.write("%s|%s\n" % (ALPHA, self.project))
+        self.assertEqual(self.rows(self.run_project("check")), {ALPHA: ("ok", "installed"), BETA: ("FAIL", "missing")})
+
+    def test_a_project_that_enables_none_has_one_ok_row_and_an_unreadable_file_a_fail(self):
+        for data, status, actual in ((b'{"enabledPlugins": {"x@claude-plugins-official": false}}', "ok", "none enabled in "),
+                                     (None, "ok", "none enabled in "),
+                                     (b"{ not json", "FAIL", "unreadable: ")):
+            with self.subTest(data=data):
+                if data is None:
+                    os.remove(self.settings)
+                else:
+                    self.write_settings(data)
+                [row] = self.run_project("check")["Rows"]
+                self.assertEqual((row["Name"], row["Status"]), ("Project plugins", status), row)
+                self.assertTrue(row["Actual"].startswith(actual), row)
+        shutil.rmtree(self.project)
+        [row] = self.run_project("check")["Rows"]
+        self.assertEqual((row["Status"], row["Actual"]), ("FAIL", "no folder " + self.project), row)
+
+    def test_a_marketplace_with_no_known_source_is_not_added_and_the_failure_says_so(self):
+        # Nothing says where team-tools comes from, so no add is tried and the by-hand line holds no empty add.
+        self.write_settings(json.dumps({"enabledPlugins": {BETA: True}}).encode("utf-8"))
+        out = self.run_project("install")
+        self.assertEqual(self.rows(out)[BETA][0], "FAIL", out)
+        self.assertFalse([c for c, _ in self.calls() if "marketplace add" in c], self.calls())
+        texts = [l["Text"] for l in out["Lines"]]
+        self.assertTrue(any("team-tools" in t and "extraKnownMarketplaces" in t for t in texts), texts)
+        [hand] = [t for t in texts if "by hand" in t]
+        self.assertNotIn("marketplace add", hand)
+        self.assertIn("claude plugin install %s --scope project" % BETA, hand)
+
+    def forget(self):
+        """A fresh config again: no marketplace known, nothing installed, no calls logged."""
+        for name in ("marketplaces", "installs"):
+            if os.path.exists(os.path.join(self.state, name)):
+                os.remove(os.path.join(self.state, name))
+        open(self.log, "w").close()
+
+    def team_tools(self, source):
+        self.write_settings(json.dumps({"enabledPlugins": {BETA: True},
+                                        "extraKnownMarketplaces": {"team-tools": {"source": source}}}).encode("utf-8"))
+        out = self.run_project("install")
+        return out, [c for c, _ in self.calls() if "marketplace add" in c]
+
+    def test_a_pinned_ref_goes_to_the_add_after_a_hash(self):
+        # PR #108 review round 2: the add took the default branch. 2.1.332's add reads owner/repo#ref and <git url>#ref.
+        for source, add in (({"source": "github", "repo": "someone/team-tools", "ref": "v2"}, "someone/team-tools#v2"),
+                            ({"source": "git", "url": "https://example.com/team-tools.git", "ref": "stable"},
+                             "https://example.com/team-tools.git#stable"),
+                            ({"source": "git", "url": "git@example.com:someone/team-tools.git", "ref": "stable"},
+                             "git@example.com:someone/team-tools.git#stable")):
+            with self.subTest(source=source):
+                self.forget()
+                out, adds = self.team_tools(source)
+                self.assertEqual(adds, ["claude plugin marketplace add %s --scope user" % add])
+                self.assertEqual(self.rows(out), {BETA: ("ok", "installed")}, out)
+
+    def test_a_pin_the_add_cannot_take_is_added_without_it_and_the_row_says_so(self):
+        # The add has no form for a sub-path (path, the marketplace.json in the repo), nor for a ref after a URL the CLI
+        # does not read as git (2.1.332), so the row fails and names what was dropped rather than reading ok.
+        for source, add, dropped in (
+                ({"source": "github", "repo": "someone/team-tools", "path": "alt/marketplace.json"}, "someone/team-tools",
+                 "path alt/marketplace.json"),
+                ({"source": "git", "url": "https://example.com/team-tools", "ref": "stable"}, "https://example.com/team-tools",
+                 "ref stable")):
+            with self.subTest(source=source):
+                self.forget()
+                out, adds = self.team_tools(source)
+                self.assertEqual(adds, ["claude plugin marketplace add %s --scope user" % add])
+                status, actual = self.rows(out)[BETA]
+                self.assertEqual(status, "FAIL", out)
+                self.assertIn("installed", actual)
+                self.assertIn(dropped, actual)
+                self.assertTrue(any(dropped in l["Text"] for l in out["Lines"]), out)
+
+    def test_a_pinned_path_is_not_flagged_when_the_marketplace_was_known(self):
+        with open(os.path.join(self.state, "marketplaces"), "w", encoding="utf-8") as f:
+            f.write("team-tools\n")
+        out, adds = self.team_tools({"source": "github", "repo": "someone/team-tools", "path": "alt/marketplace.json"})
+        self.assertEqual(adds, [])
+        self.assertEqual(self.rows(out), {BETA: ("ok", "installed")}, out)
+
+
+per_engine(ProjectSwitchBase, globals())
+
+
 WIKI_FUNCTIONS = ("Invoke-GhGit", "Invoke-Git", "Get-WikiState", "Update-Wiki", "Get-WikiRow", "Get-GitIdentity",
-                  "Set-WikiIdentity", "Get-WikiIdentityRow")
+                  "Get-RepoIdentityFix", "Set-RepoIdentity", "Set-WikiIdentity", "Get-CommitIdentityRow")
 WIKI_DRIVER = """param([string]$Mode, [string]$Dir, [string]$Url, [string]$Gh, [string]$Source)
 $ErrorActionPreference = 'Stop'
 {HELPERS}
@@ -2016,15 +2337,32 @@ $git = switch ($Gh) {
   'warn' { {WARN_GIT} }
   default { { & git @args } }
 }
-$r = switch ($Mode) {
+# GitHub CLI, stubbed ($ghCli: $Gh above is another variable only by case, which PowerShell ignores): `gh api user`
+# prints the file $env:FAKE_GH names (the account's JSON, UTF-8 bytes from a native process, as gh writes them), or with
+# 'signed-out' fails as gh does when no one is signed in (its advice on stderr, exit 4). Each call is logged to $env:FAKE_GH_LOG.
+$ghCli = {
+  Add-Content -LiteralPath $env:FAKE_GH_LOG -Value ('gh ' + ($args -join ' '))
+  if ($env:FAKE_GH -eq 'signed-out') { & $env:ComSpec /d /c 'echo To get started with GitHub CLI, please run:  gh auth login 1>&2 & exit 4'; return }
+  & $env:ComSpec /d /c type $env:FAKE_GH
+}
+# $env:FAKE_CONSOLE_CP: the console's output code page during the call (an OEM one, as both engines start with), put back after.
+$savedCp = [Console]::OutputEncoding
+if ($env:FAKE_CONSOLE_CP) { [Console]::OutputEncoding = [Text.Encoding]::GetEncoding([int]$env:FAKE_CONSOLE_CP) }
+try { $r = switch ($Mode) {
   'state' { Get-WikiState $Dir $git }
   'update' { Update-Wiki $Dir $Url $git }
   'row' { Get-WikiRow (Get-WikiState $Dir $git) $wikiLocalWork $false }   # the table after a full run
   'check-row' { Get-WikiRow (Get-WikiState $Dir $git) $wikiLocalWork $true }   # the table under -Check
   'identity' { Set-WikiIdentity $Dir $Source $git }   # $Source: the claude-setup clone
-  'identity-row' { Get-WikiIdentityRow $Dir $git }
-}
-[Console]::Out.Write(($r | ConvertTo-Json -Compress))
+  'identity-row' { Get-CommitIdentityRow $Dir $git }
+  'repo-identity' { Set-RepoIdentity $Dir $ghCli $git }   # $Dir: the claude-setup clone
+  'repo-identity-row' { Get-CommitIdentityRow $Dir $git (Get-RepoIdentityFix $Dir) }
+} } finally { [Console]::OutputEncoding = $savedCp }
+# UTF-8 bytes straight to stdout, whatever the console's code page: a row may hold a non-ASCII name.
+$bytes = [Text.Encoding]::UTF8.GetBytes(($r | ConvertTo-Json -Compress))
+$stdout = [Console]::OpenStandardOutput()
+$stdout.Write($bytes, 0, $bytes.Length)
+$stdout.Flush()
 """
 
 
@@ -2062,6 +2400,10 @@ class WikiBase:
         with open(anonymous, "w", encoding="utf-8") as f:
             f.write("[init]\n\tdefaultBranch = main\n")
         cls.anon_env = dict(cls.env, GIT_CONFIG_GLOBAL=anonymous)
+        # A new PC (#105): the global config an empty file, no system config, and no EMAIL for git to fall back on.
+        empty = os.path.join(cls.tmp, "gitconfig-empty")
+        open(empty, "w").close()
+        cls.fresh_env = {k: v for k, v in dict(cls.env, GIT_CONFIG_GLOBAL=empty).items() if k.upper() != "EMAIL"}
 
     @classmethod
     def tearDownClass(cls):
@@ -2073,6 +2415,8 @@ class WikiBase:
         self.git("init", "-q", "--bare", "-b", "main", self.remote)
         self.wiki = os.path.join(self.work, "dev", "agent-wiki")
         self.other = os.path.join(self.work, "laptop", "agent-wiki")   # the other PC's clone
+        self.gh_log = os.path.join(self.work, "gh.log")
+        open(self.gh_log, "w").close()
 
     def git(self, *args, cwd=None):
         r = subprocess.run(["git", *args], cwd=cwd or self.work, capture_output=True, text=True, encoding="utf-8", env=self.env)
@@ -2093,10 +2437,18 @@ class WikiBase:
     def head(self, path=None):
         return self.git("rev-parse", "HEAD", cwd=path or self.wiki)
 
-    def run_wiki(self, mode, path=None, gh=False, warn=False, source="", anon=False):
+    def run_wiki(self, mode, path=None, gh=False, warn=False, source="", anon=False, fresh=False, account="signed-out",
+                 code_page=None):
+        env = self.fresh_env if fresh else self.anon_env if anon else self.env
+        if not isinstance(account, str):
+            gh_out = os.path.join(self.work, "gh-api-user.json")
+            with open(gh_out, "w", encoding="utf-8") as f:
+                f.write(json.dumps(account, ensure_ascii=False))
+            account = gh_out
+        env = dict(env, FAKE_GH_LOG=self.gh_log, FAKE_GH=account, FAKE_CONSOLE_CP=str(code_page or ""))
         r = subprocess.run(self.engine[1] + [self.script, mode, path or self.wiki, self.remote, "warn" if warn else "1" if gh else "0"]
                            + ([source] if source else []),
-                           capture_output=True, text=True, encoding="utf-8", env=self.anon_env if anon else self.env)
+                           capture_output=True, text=True, encoding="utf-8", env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout)
 
@@ -2402,6 +2754,116 @@ class WikiBase:
         self.assertEqual((row["Ok"], row["Actual"]), (True, "Setup User <setup@example.invalid>"), row)
         self.assertEqual(self.run_wiki("identity-row")["Actual"], "Setup User <setup@example.invalid>")   # local wins
 
+    # The claude-setup clone's own identity (#105): a fresh `git clone` writes none and neither PC has a global one, so
+    # builders' commits failed and the wiki had nothing to copy. The installer sets it from the account gh is signed in
+    # to, with GitHub's noreply address. A made-up account: no real name or email goes into this public repo.
+    ACCOUNT = {"login": "octo-test", "id": 4242, "name": "Octo Test"}
+    NOREPLY = "4242+octo-test@users.noreply.github.com"
+
+    def fresh_setup_clone(self):
+        """A fresh `git clone` of claude-setup on a new PC: no global or system config, so no identity anywhere."""
+        origin = os.path.join(self.work, "origin", "claude-setup")
+        self.git("init", "-q", origin)
+        self.git("commit", "-q", "--allow-empty", "-m", "root", cwd=origin)
+        path = os.path.join(self.work, "dev", "claude-setup")
+        r = subprocess.run(["git", "clone", "-q", origin, path], capture_output=True, text=True, env=self.fresh_env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return path
+
+    def commit_on_a_new_pc(self, path):
+        """A builder's commit in the clone on a new PC: git's exit code and what it said."""
+        r = subprocess.run(["git", "-C", path, "commit", "-q", "--allow-empty", "-m", "work"], capture_output=True, text=True,
+                           encoding="utf-8", env=self.fresh_env)
+        return r.returncode, r.stdout + r.stderr
+
+    def local_identity(self, path):
+        return tuple(subprocess.run(["git", "-C", path, "config", "--local", "--get", key], capture_output=True, text=True,
+                                    encoding="utf-8", env=self.fresh_env).stdout.strip() for key in ("user.name", "user.email"))
+
+    def gh_calls(self):
+        with open(self.gh_log, encoding="utf-8") as f:
+            return [l.strip() for l in f if l.strip()]
+
+    def test_a_fresh_clone_with_no_global_identity_takes_one_from_gh_and_hands_it_to_the_wiki(self):
+        setup = self.fresh_setup_clone()
+        code, said = self.commit_on_a_new_pc(setup)
+        self.assertNotEqual(code, 0, said)   # the failure the review found
+        row = self.run_wiki("repo-identity-row", setup, fresh=True)
+        self.assertFalse(row["Ok"], row)
+        out = self.run_wiki("repo-identity", setup, fresh=True, account=self.ACCOUNT)
+        self.assertEqual((out["Set"], out["Error"]), (["user.name", "user.email"], ""), out)
+        self.assertEqual(self.gh_calls(), ["gh api user"])
+        self.assertEqual(self.local_identity(setup), ("Octo Test", self.NOREPLY))
+        code, said = self.commit_on_a_new_pc(setup)
+        self.assertEqual(code, 0, said)
+        row = self.run_wiki("repo-identity-row", setup, fresh=True)
+        self.assertEqual((row["Ok"], row["Actual"]), (True, "Octo Test <%s>" % self.NOREPLY), row)
+        # Step 2d then has an identity to copy into the wiki.
+        self.push_page("index.md")
+        self.assertEqual(self.run_wiki("update", fresh=True)["Action"], "cloned")
+        self.assertEqual(self.run_wiki("identity", source=setup, fresh=True)["Set"], ["user.name", "user.email"])
+        self.assertEqual(self.local_identity(self.wiki), ("Octo Test", self.NOREPLY))
+
+    def test_an_account_with_no_name_commits_as_its_login(self):
+        setup = self.fresh_setup_clone()
+        for name in (None, ""):
+            with self.subTest(name=name):
+                for key in ("user.name", "user.email"):
+                    subprocess.run(["git", "-C", setup, "config", "--local", "--unset", key], env=self.fresh_env)
+                out = self.run_wiki("repo-identity", setup, fresh=True, account=dict(self.ACCOUNT, name=name))
+                self.assertEqual(out["Set"], ["user.name", "user.email"], out)
+                self.assertEqual(self.local_identity(setup), ("octo-test", self.NOREPLY))
+
+    def test_a_non_ascii_name_reaches_the_clone_the_wiki_and_the_row_exactly_at_an_oem_code_page(self):
+        # gh and git write UTF-8; both engines decode a native command's output in [Console]::OutputEncoding, an OEM code
+        # page by default, so the name was mangled before git stored it, and kept for good. A made-up name: accented
+        # Latin and Hebrew.
+        name = "Zoë Tëst בדיקה"
+        setup = self.fresh_setup_clone()
+        out = self.run_wiki("repo-identity", setup, fresh=True, account=dict(self.ACCOUNT, name=name), code_page=437)
+        self.assertEqual((out["Set"], out["Error"]), (["user.name", "user.email"], ""), out)
+        self.assertEqual(self.local_identity(setup), (name, self.NOREPLY))
+        row = self.run_wiki("repo-identity-row", setup, fresh=True, code_page=437)
+        self.assertEqual(row["Actual"], "%s <%s>" % (name, self.NOREPLY), row)
+        self.push_page("index.md")
+        self.run_wiki("update", fresh=True)
+        self.assertEqual(self.run_wiki("identity", source=setup, fresh=True, code_page=437)["Set"], ["user.name", "user.email"])
+        self.assertEqual(self.local_identity(self.wiki), (name, self.NOREPLY))
+
+    def test_a_signed_out_gh_writes_nothing_and_the_row_names_the_commands_to_type(self):
+        setup = self.fresh_setup_clone()
+        before = snapshot(setup)
+        out = self.run_wiki("repo-identity", setup, fresh=True, account="signed-out")
+        self.assertEqual(out["Set"], [], out)
+        fix = 'gh auth login, then & "%s"' % os.path.join(setup, "install.cmd")
+        self.assertIn("gh auth login", out["Error"])   # gh's own advice, from its stderr
+        self.assertTrue(out["Error"].endswith("; type: " + fix), out)
+        self.assertEqual(snapshot(setup), before)
+        row = self.run_wiki("repo-identity-row", setup, fresh=True)
+        self.assertEqual((row["Ok"], row["Actual"]), (False, "no user.name, no user.email; to fix: " + fix), row)
+        # The wiki's row names no fix of its own: it copies the clone's.
+        self.assertEqual(self.run_wiki("identity-row", setup, fresh=True)["Actual"], "no user.name, no user.email")
+
+    def test_an_identity_the_clone_has_is_kept_and_gh_is_asked_only_for_what_is_missing(self):
+        setup = self.fresh_setup_clone()
+        subprocess.run(["git", "-C", setup, "config", "--local", "user.name", "Own Name"], env=self.fresh_env)
+        out = self.run_wiki("repo-identity", setup, fresh=True, account=self.ACCOUNT)
+        self.assertEqual(out["Set"], ["user.email"], out)
+        self.assertEqual(self.local_identity(setup), ("Own Name", self.NOREPLY))
+        before = snapshot(setup)
+        out = self.run_wiki("repo-identity", setup, fresh=True, account=self.ACCOUNT)   # a second run
+        self.assertEqual((out["Set"], out["Error"]), ([], ""), out)
+        self.assertEqual(snapshot(setup), before)
+        self.assertEqual(self.gh_calls(), ["gh api user"])
+
+    def test_a_global_identity_is_the_clones_own_and_gh_is_never_asked(self):
+        setup = self.fresh_setup_clone()
+        before = snapshot(setup)
+        out = self.run_wiki("repo-identity", setup, account=self.ACCOUNT)   # self.env's global config has an identity
+        self.assertEqual((out["Set"], out["Error"]), ([], ""), out)
+        self.assertEqual(snapshot(setup), before)
+        self.assertEqual(self.gh_calls(), [])
+
 
 per_engine(WikiBase, globals())
 
@@ -2478,7 +2940,7 @@ class CheckModeTest(unittest.TestCase):
 
     def test_check_skips_the_install_steps(self):
         text = read("install.ps1")
-        start = text.index("if (-not $Check) {")
+        start = text.index(INSTALL_BLOCK)
         depth, end = 0, None
         for j in range(text.index("{", start), len(text)):
             if text[j] == "{":
@@ -2527,8 +2989,8 @@ class SetupCheckStaticTest(unittest.TestCase):
                        "~/.claude/skills/pre-merge-review/gate.py", "; exit 0", "<repo>\\workflows", "~/.claude/workflows"):
             self.assertIn(needle, layer)
         # Every row the installer adds for the layer is named, so a FAIL in the matrix leads here.
-        for row in ("Global rules file", "Saved workflows", "agent-wiki", "Wiki commit identity", "Pre-merge gate",
-                    "Matt Pocock plugin"):
+        for row in ("Global rules file", "Saved workflows", "agent-wiki", "Repo commit identity", "Wiki commit identity",
+                    "Pre-merge gate", "Matt Pocock plugin"):
             self.assertIn("`%s`" % row, layer)
         # The plugin row is repaired only by the installer, which puts back the tracked .claude/settings.json an install
         # rewrites: the skill never edits the repo, so it hands the user no install of its own.
@@ -2538,7 +3000,7 @@ class SetupCheckStaticTest(unittest.TestCase):
 
     def test_installer_records_repo_inside_the_write_block(self):
         text = read("install.ps1").replace("\r\n", "\n")
-        start = text.index("if (-not $Check) {")
+        start = text.index(INSTALL_BLOCK)
         end = text.index("# 4d.")
         block = text[start:end]
         self.assertRegex(block, r"(?m)^\s*Set-StateRepo\b.*\$repo")
@@ -2865,8 +3327,112 @@ class NewPcBase:
         r = self.window_row(dict(opus, env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"}), "1000000")
         self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 300000 (env.CLAUDE_CODE_AUTO_COMPACT_WINDOW)", False))
 
+    def test_an_env_value_the_status_bar_cannot_parse_is_skipped_for_model_settings(self):
+        # statusbar.py's _parse_window drops "abc" or "0" and reads modelSettings (#98 item 6). A settings.json env value
+        # still hides the shell's, as Claude Code puts it over the shell's, so the bar never sees the shell's either.
+        opus = {"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 1000000}}}
+        for value in ("abc", "0", "-5"):
+            with self.subTest(value=value):
+                for settings, shell in ((dict(opus, env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": value}), ""),
+                                        (dict(opus, env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": value}), "500000"),
+                                        (opus, value)):
+                    r = self.window_row(settings, shell)
+                    self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 1000000 (modelSettings)", True), (settings, shell))
+
 
 per_engine(NewPcBase, globals())
+
+
+class SessionCardsDirBase:
+    """The Session cards row's folder: a worktree's check accepts the main checkout's, which the install from main listed."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.script = os.path.join(cls.tmp, "cards.ps1")
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions("Invoke-Git", "Get-MainCheckout", "Format-DirKey", "Get-SessionCardsDir"))
+                    .replace("{BODY}", "Get-SessionCardsDir $in.repo $in.dirs"))
+        # The machine's git config stays out, as in WikiBase.
+        gitconfig = os.path.join(cls.tmp, "gitconfig")
+        with open(gitconfig, "w", encoding="utf-8") as f:
+            f.write("[user]\n\tname = Cards Test\n\temail = cards@example.invalid\n[init]\n\tdefaultBranch = main\n")
+        env = {k: v for k, v in engine_env(cls.engine[0]).items() if not k.upper().startswith("GIT_")}
+        cls.env = dict(env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=gitconfig)
+        # The long path, as $PSScriptRoot and git give it (the temp folder can come as an 8.3 short one).
+        cls.main = os.path.join(os.path.realpath(cls.tmp), "claude-setup")
+        cls.tree = os.path.join(cls.main, ".claude", "worktrees", "t1")
+        for args in (("init", "-q", cls.main), ("-C", cls.main, "commit", "-q", "--allow-empty", "-m", "root"),
+                     ("-C", cls.main, "worktree", "add", "-q", cls.tree)):
+            r = subprocess.run(["git", *args], capture_output=True, text=True, env=cls.env)
+            assert r.returncode == 0, r.stderr
+        # The branch's mod differs from main's: the worktree's has a type error, which the fake validate reports.
+        for root, name in ((cls.main, "fine.ts"), (cls.tree, "broken.ts")):
+            os.makedirs(os.path.join(root, "mods", "session-cards"))
+            with open(os.path.join(root, "mods", "session-cards", name), "w", encoding="utf-8") as f:
+                f.write("export {}\n")
+        cls.check = os.path.join(cls.tmp, "check.ps1")
+        fake = ("$fake = { $global:LASTEXITCODE = 0; $dir = [string]$args[-1]; "
+                "if (Test-Path -LiteralPath (Join-Path $dir 'broken.ts')) { \"broken.ts: type error in $dir\"; $global:LASTEXITCODE = 1 } "
+                "else { \"validated $dir\" } }; ")
+        with open(cls.check, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions("Invoke-Git", "Get-MainCheckout", "Format-DirKey", "Get-SessionCardsDir",
+                                                                   "Test-SessionCardsMod"))
+                    .replace("{BODY}", fake + "Test-SessionCardsMod $in.repo $in.dirs $fake"))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def cards(self, repo, dirs, script=None):
+        path = os.path.join(tempfile.mkdtemp(dir=self.tmp), "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"repo": repo, "dirs": dirs}, f)
+        r = subprocess.run(self.engine[1] + [script or self.script, path], capture_output=True, text=True, encoding="utf-8", env=self.env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return json.loads(r.stdout)
+
+    def mod(self, root):
+        return (root.replace("\\", "/") + "/mods/session-cards")
+
+    def assertRow(self, got, listed, folder):
+        self.assertEqual(got["Listed"], listed, got)
+        self.assertEqual(os.path.normcase(os.path.normpath(got["Dir"])), os.path.normcase(os.path.normpath(folder)), got)
+
+    def test_the_main_checkout_needs_its_own_folder_whatever_its_case_or_slashes(self):
+        listed = "D:/other/plugin;" + self.mod(self.main).upper().replace("/", "\\") + "\\"
+        self.assertRow(self.cards(self.main, listed), True, self.mod(self.main))
+        self.assertRow(self.cards(self.main, "D:/other/plugin"), False, self.mod(self.main))
+
+    def test_a_worktree_accepts_the_main_checkouts_folder_or_its_own(self):
+        self.assertRow(self.cards(self.tree, "D:/other/plugin;" + self.mod(self.main)), True, self.mod(self.main))
+        self.assertRow(self.cards(self.tree, self.mod(self.tree)), True, self.mod(self.tree))
+
+    def test_a_worktree_with_neither_listed_fails_and_names_its_own_folder(self):
+        for dirs in ("", "D:/other/plugin;D:/elsewhere/claude-setup/mods/session-cards"):
+            with self.subTest(dirs=dirs):
+                self.assertRow(self.cards(self.tree, dirs), False, self.mod(self.tree))
+
+    def same_dir(self, got, folder):
+        self.assertEqual(os.path.normcase(os.path.normpath(got)), os.path.normcase(os.path.normpath(folder)))
+
+    def test_a_worktree_validates_its_own_mod_though_main_s_folder_is_the_one_listed(self):
+        # PR #108 review round 2: the branch's -Check must catch the branch's type errors, not pass on main's mod.
+        got = self.cards(self.tree, "D:/other/plugin;" + self.mod(self.main), self.check)
+        self.assertTrue(got["Listed"], got)
+        self.same_dir(got["Validated"], self.mod(self.tree))
+        self.assertIn("broken.ts: type error", got["Failure"])
+        got = self.cards(self.main, self.mod(self.main), self.check)
+        self.same_dir(got["Validated"], self.mod(self.main))
+        self.assertEqual(got["Failure"], "", got)
+
+    def test_an_unlisted_folder_fails_without_a_validate(self):
+        got = self.cards(self.tree, "D:/other/plugin", self.check)
+        self.assertEqual((got["Listed"], got["Validated"]), (False, ""), got)
+        self.assertIn("env.CLAUDE_CODE_PLUGIN_DIRS does not contain", got["Failure"])
+
+
+per_engine(SessionCardsDirBase, globals())
 
 
 def verify_tail():
@@ -2889,7 +3455,7 @@ class NewPcStaticTest(unittest.TestCase):
         # The merge (step 3) runs before step 4d installs the font, so the choice waits for it (#92), and runs under
         # -SkipFont too (outside the font step's if). The row reads the same font test.
         text = read("install.ps1")
-        block = text[text.index("if (-not $Check) {"):text.index("# 5. Verify")]
+        block = text[text.index(INSTALL_BLOCK):text.index("# 5. Verify")]
         merge = block[block.index("Write-Step 'Merging settings.json'"):block.index("Write-Step 'Removing the retired visual setup'")]
         self.assertNotIn("Get-NerdFontFiles", merge)
         self.assertNotIn("statusLine", merge)
@@ -2914,3 +3480,10 @@ class NewPcStaticTest(unittest.TestCase):
         self.assertIn("$windowRow = Get-AutoCompactRow $installed $template ([string]$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW)", tail)
         rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow 'Auto-compact window' ")]
         self.assertEqual(rows, ["Add-SameRow 'Auto-compact window' $windowRow.Expected $windowRow.Actual $windowRow.Ok"])
+
+    def test_the_session_cards_row_and_its_validate_take_the_folder_get_session_cards_dir_finds(self):
+        tail = verify_tail()
+        self.assertEqual(re.findall(r"(?m)^\$cards = Test-SessionCardsMod (\S+) ", tail), ["$repo"])
+        self.assertEqual(re.findall(r"(?m)^\$mod(Dir|Listed) = (.*)$", tail), [("Dir", "$cards.Dir"), ("Listed", "$cards.Listed")])
+        self.assertIn("if ($cards.Failure) { $failures += $cards.Failure }", tail)
+        self.assertNotIn("plugin validate", tail)   # only Test-SessionCardsMod validates, and its own folder

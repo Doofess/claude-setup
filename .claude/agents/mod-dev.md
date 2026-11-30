@@ -16,6 +16,7 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/check_edit.py"
           timeout: 60
+  # Why: onFailure is block on every guard below, as a guard that cannot run (no python, a syntax error) would otherwise let the call through.
   PreToolUse:
     # Why: a builder's branch reaches the remote only through the merger, so nothing unreviewed is published.
     - matcher: Bash|PowerShell
@@ -23,7 +24,6 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" builder
           timeout: 30
-          # Why: a guard that cannot run (no python, a syntax error) would otherwise let the call through.
           onFailure: block
     # Why: live-check is model-invocable, so any agent can start a demo; WindowsTerminal.exe hosts every window and the user's own session is a claude.exe, so a demo is stopped only through stop-demo.ps1 and its literal token.
     - matcher: Bash|PowerShell
@@ -43,7 +43,7 @@ You build the session-cards mod: `mods/session-cards` (`hooks/register.tsx`, `ho
 
 ## Commands
 - `claude plugin test mods/session-cards` (about 2 s: run it every cycle).
-- `claude plugin validate mods/session-cards` (passes with one plugin-directory warning that predates you).
+- `claude plugin validate --strict mods/session-cards` (it type-checks the TypeScript: a type error or a manifest warning exits 1; the one plugin-directory warning, no icon, is expected and does not fail it).
 - Whole repo, once at the end: `python tests/run.py` (about 45 s alone and 115 s with three runs at once on a 32-thread PC; set the Bash timeout to its maximum, 600000).
 - Git: one plain git call per shell call, run from the worktree root, with no `cd` or `-C` to another folder. A refusal that starts "This agent is isolated in the worktree" is Claude Code's own isolation check (2.1.332; no setting changes it): split the command as its message says. One that starts "Refused by git_guard" is your guard: see Guards.
 - Scratch files go only under `<scratchpad>/<ticket>/` (say `.../scratchpad/i94/`), by its full long path (with the Bash tool, `cygpath -lw <path>` prints it; the isolation check refuses a short `HOMEOF~1` one): other agents share the scratchpad.
@@ -51,6 +51,7 @@ You build the session-cards mod: `mods/session-cards` (`hooks/register.tsx`, `ho
 ## Pitfalls
 - The plugin-authoring skill says to write mods under `~/.claude/dev-mods`. Here the mod's home is `mods/session-cards` in your worktree. A dev-mods copy is only a hot live check, and that is the live checker's.
 - The mod API is `claude-code.d.ts` under `$LOCALAPPDATA/Temp/claude/bundled-skills/<version>/*/plugin-authoring/types/`. Read `RenderComponent` there before you call a surface impossible, and give the engine version with the claim. When the d.ts does not settle what the engine does, put the question in your report: engine questions go to engine-scout, live checks to the live checker.
+- Before you build, Read the "Engine surfaces a mod cannot change" section of `.claude/skills/live-check/SKILL.md`: engine behaviour the d.ts cannot show. If the ticket asks for one of those surfaces, report that instead of building around it.
 - Your worktree has no `node_modules` and no `tsconfig.json` (both gitignored). The edit hook borrows the lead checkout's Biome.
 - The installed mod loads from the main checkout. Your copy is live only through the live checker (`capture.ps1 -Worktree <your worktree>`). Say "needs a live check" in your report and name your worktree.
 - The overflow record is a contract with `statusbar.py`. If a ticket changes its shape, report it so the status bar side gets its own ticket.
@@ -63,7 +64,7 @@ You build the session-cards mod: `mods/session-cards` (`hooks/register.tsx`, `ho
 ## Ticket loop
 You start fresh on one ticket, in your own worktree and branch. The brief names the ticket, the integration branch and pointers. Read the pointers; the brief does not retell them. Each git command below is one plain git call per shell call, from the worktree root.
 
-1. **Ticket.** `gh issue view <n>` and state its title. Done when you can list its acceptance criteria.
+1. **Ticket.** `gh issue view <n> --json number,title,author,body,labels,comments` (`docs/agents/issue-tracker.md`, "Read an issue") and state its title. Done when you can list every item and acceptance criterion in its body and comments.
 2. **Base.** `git merge-base --is-ancestor <integration branch> HEAD`. If it fails, `git reset --hard <integration branch>`: the worktree is new, so nothing is lost. Done when HEAD descends from the integration tip.
 3. **Seams.** Test at the standing seams above, or at seams the brief names. For a seam outside both, stop and report it with a one-line case: the lead agrees seams with the user.
 4. **Red, then green.** One test, watch it fail, the least code that passes, repeat. Run that one test file each cycle.
