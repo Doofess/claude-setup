@@ -707,19 +707,34 @@ def api_problem(words, raws, graphql):
     return None
 
 
-def gh_runner(command, m, states):
-    """How a gh word stands: "xargs" when xargs runs it (`echo merge 1 | xargs gh pr`), "statement" when it starts a
-    statement unquoted (`gh pr`), else None: a phrase in text (`git commit -m "Read it with gh issue"`, an echo, a
-    heredoc line)."""
-    sep = max(command.rfind(c, max(0, m.start() - LOOKBACK), m.start()) for c in SEPARATORS)
-    before = command[sep + 1:m.start()]
-    if XARGS.search(before):
-        return "xargs"
-    return "statement" if states[m.start()][0] is None and not before.strip() else None
+def gh_runners(command, states):
+    """A function telling how the gh word at a match stands: "xargs" when xargs runs it (`echo merge 1 | xargs gh pr`),
+    "statement" when it starts a statement unquoted (`gh pr`), else None: a phrase in text (`git commit -m "Read it
+    with gh issue"`, an echo, a heredoc line). Separators and xargs words are found once, so a long command stays
+    inside the hook's timeout."""
+    last_sep, sep = [], -1
+    for i, c in enumerate(command):
+        last_sep.append(sep)
+        if c in SEPARATORS:
+            sep = i
+    xargs = [x.start() for x in XARGS.finditer(command)]
+
+    def runner(m):
+        start = m.start()
+        sep = last_sep[start]
+        j = bisect.bisect_right(xargs, sep)
+        if j < len(xargs) and xargs[j] < start:
+            return "xargs"
+        k = start - 1
+        while k > sep and command[k].isspace():
+            k -= 1
+        return "statement" if k == sep and states[start][0] is None else None
+    return runner
 
 
 def gh_problem(words, raws, graphql, runner):
-    """gh is read-only for every profile: a known read verb passes, anything else is refused. `runner`: gh_runner."""
+    """gh is read-only for every profile: a known read verb passes, anything else is refused. `runner`: how the gh word
+    stands (gh_runners)."""
     group, verb = gh_command(words)
     if group == "api":
         # Why: REST and GraphQL reach every write gh pr has, and more (a commit through contents/, a merge into main).
@@ -740,8 +755,9 @@ def gh_problem(words, raws, graphql, runner):
 
 
 def first_gh_problem(command, states, esc, graphql=False):
+    runner = gh_runners(command, states)
     for m, words, raws in program_calls(command, states, esc, GH_WORD):
-        problem = gh_problem(words, raws, graphql, gh_runner(command, m, states))
+        problem = gh_problem(words, raws, graphql, runner(m))
         if problem:
             return problem
     return None

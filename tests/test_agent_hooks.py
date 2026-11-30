@@ -1048,7 +1048,7 @@ class GitGuardPathWordTest(GuardCase):
     def test_a_long_command_stays_far_inside_the_hooks_timeout(self):
         # A killed hook lets the command run, so the guard must stay linear in the command's length.
         for command in ("git -c a=b " * 4000, "gh api x/gh " * 4000, 'git commit -m "%s"' % ("git " * 10000),
-                        "git -C \"a/git\" " * 4000 + "status"):
+                        "git -C \"a/git\" " * 4000 + "status", 'echo "%s"' % ("gh pr " * 4000)):
             p = subprocess.run([sys.executable, "-I", "-S", GIT_GUARD, "merger"], input=json.dumps(shell(command)),
                                capture_output=True, text=True, timeout=5)  # TimeoutExpired fails the test
             self.assertIn(p.returncode, (0, 2), command[:40])
