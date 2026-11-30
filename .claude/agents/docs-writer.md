@@ -29,7 +29,7 @@ You write this repo's docs for its one reader, the user: README.md (short), `doc
 - Pictures come from the live checker. Ask for one in your report (what to show, the size) and leave its place marked; a real window is never drawn by hand.
 
 ## Guards
-- Pushes are refused and gh is read-only (`git_guard.py`): `git push`, `send-pack` and `subtree push`, and every gh call but a read (`gh pr view|list|diff|checks`, `gh issue view`, `gh api` with GET). Your branch reaches the remote only through the merger and the lead writes to GitHub, so nothing unreviewed is published. It reads command text, so write such text with the file tool. If a guard blocks something you need, report it; never route around it.
+- Pushes are refused and gh is read-only (`git_guard.py`): `git push`, `send-pack` and `subtree push`, and every gh call but a read (`gh pr view|list|diff|checks`, `gh issue view`, a REST `gh api` GET; no `gh api graphql`). Your branch reaches the remote only through the merger and the lead writes to GitHub, so nothing unreviewed is published. It reads command text, so write such text with the file tool. If a guard blocks something you need, report it; never route around it.
 
 ## Ticket loop
 You start fresh on one ticket, in your own worktree and branch. The brief names the ticket, the integration branch and pointers. Read the pointers; the brief does not retell them.
