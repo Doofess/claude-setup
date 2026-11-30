@@ -57,7 +57,7 @@ The roster is the 11 agents in `.claude/agents/`, each made for a job that recur
 
 Every agent also loads the guard that stops no process but a live-check demo window. A guard that cannot run refuses the call. The manual has the detail: [the roster](docs/manual.md#the-roster).
 
-Per project: the global layer puts the lead's rules, the `chief-of-staff` skill and the wiki on every PC. A project then adds its own lead toolset (its `.claude/settings.json`: plugins at project scope, skill trims, gate hooks) and a roster sized from its own history. An MCP server goes into the frontmatter of the one agent that needs it, not into the project. This repo's own lead toolset and roster are the worked example.
+Per project: the global layer puts the lead's rules, the `chief-of-staff` skill and the wiki on every PC. A project then adds its own lead toolset (its `.claude/settings.json`: plugins at project scope, skill trims, gate hooks) and a roster sized from its own history. An MCP server goes into the frontmatter of the one agent that needs it, not into the project. Enabling a plugin does not download it: on each PC, run `install.ps1 -Project <clone>` once in every clone that enables one. It installs each plugin the clone's `.claude/settings.json` enables at project scope for that clone, and `-Check -Project <clone>` prints one row per plugin. This repo's own lead toolset and roster are the worked example.
 
 ## The engineered parts
 
@@ -94,6 +94,7 @@ Python `unittest` files under `tests/`, and the mod's own test files. `unittest`
 ```powershell
 python tests/run.py
 claude plugin test mods/session-cards
+claude plugin validate --strict mods/session-cards
 ```
 
 ## Install

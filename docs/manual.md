@@ -169,7 +169,7 @@ This repo is a project like any other, with a toolset of its own that is install
   when it is), and a note on its own line says when it is needed. One install covers the clone and its
   worktrees under `.claude/worktrees/`, whichever of them it ran in, and still does once that worktree is gone: the
   list prints one entry per installation with the `projectPath` it ran in, and an entry counts for this clone when that
-  path is its main checkout or under it. A clone at another path needs its own. The `Matt Pocock plugin` row of `-Check` fails while it is missing, since a missing plugin shows only as a
+  path is its main checkout or under it. A clone at another path needs its own (`install.ps1 -Project <clone>` does it for any clone). The `Matt Pocock plugin` row of `-Check` fails while it is missing, since a missing plugin shows only as a
   debug-log warning (the builders' preloaded `tdd` is skipped). The install rewrites the tracked
   `.claude/settings.json` (key order and line endings), so the installer puts its bytes back. His per-repo setup is done as his `setup-matt-pocock-skills`
   would do it, and CLAUDE.md's `## Agent skills` block points at its three files:
@@ -232,7 +232,9 @@ have a turn limit (`maxTurns`), the scouts and builders none.
 This repo's own lead toolset and roster are the worked example. Another project gets the same shape, not the same
 roster: its own `.claude/settings.json` (plugins at project scope, skill trims, gate hooks), and agents sized from its own
 history, each with an MCP server only when that one agent needs it, written in its frontmatter. The global layer carries
-only what is the same everywhere.
+only what is the same everywhere. A plugin the project enables is not downloaded by enabling it: on each PC, run
+`install.ps1 -Project <clone>` once in every clone that enables one (see [Set up a new machine](#set-up-a-new-machine-windows));
+`-Check -Project <clone>` shows one row per plugin.
 
 ## Set up a new machine (Windows)
 
@@ -299,7 +301,7 @@ font and colour scheme. On a PC that still has the old setup, its first run also
 - installs Matt Pocock's plugin, `mattpocock-skills@claude-plugins-official`, at project scope for the clone it runs
   from, when `claude plugin list --json` there does not show it installed, after adding the `claude-plugins-official`
   marketplace (`claude plugin marketplace add anthropics/claude-plugins-official --scope user`) when Claude Code's
-  marketplaces lack it. It is the one plugin the installer installs; see [In claude-setup itself](#in-claude-setup-itself).
+  marketplaces lack it. It is the one plugin a run without `-Project` installs; see [In claude-setup itself](#in-claude-setup-itself).
 
 Options:
 
@@ -308,6 +310,18 @@ Options:
 | `-KeepFont` | keep the machine's own terminal font |
 | `-KeepScheme` | keep the machine's own colour scheme |
 | `-SkipFont` | skip the font install and the font change |
+| `-Project <clone>` | do only that clone's plugins, none of the PC's steps; see below |
+
+`-Project <clone>` is the per-clone step for any project: a plugin its tracked `.claude/settings.json` enables does
+not download, and has to be installed once per clone on each PC. For each plugin with `true` in that file's
+`enabledPlugins` that `claude plugin list --json`, run in the clone, does not show installed at project scope for it,
+it does what the run above does for Matt Pocock's plugin here: the marketplace added first when Claude Code's
+marketplaces lack it, the install at project scope from the clone, and the settings file's bytes put back after the
+install rewrites them. The marketplace's source is the clone's own `extraKnownMarketplaces` entry for it, or
+`anthropics/claude-plugins-official` for `claude-plugins-official`; with neither, nothing is added and the failure says
+so. It then prints one row per enabled plugin (`at project scope`, a FAIL while missing), or one `Project plugins`
+row when the file enables none (`ok`), is not JSON or the folder is missing (a FAIL). `-Check -Project <clone>` prints
+only those rows and installs nothing; `-Json` works with it as with `-Check`. A second run installs nothing.
 
 It backs up the previous files (`CLAUDE.md`, `settings.json`, `statusbar.py`, `keybindings.json`, the state file,
 `agents/`, `~/.claude.json` and the plugin records `known_marketplaces.json` and `installed_plugins.json`, plus the
@@ -442,7 +456,7 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 | `statusbar.py` | `~/.claude/statusbar.py`, run by `statusLine` in `settings.json` every 60 s so the reset countdowns move |
 | `skills/<name>/` | `~/.claude/skills/<name>/` |
 | `workflows/*.js` | `~/.claude/workflows/`, each file written when missing or different (`setup-review.js` is `/setup-review`); a workflow you add there yourself is never changed or deleted |
-| `mods/session-cards/` | stays in the repo; `install.ps1` adds its folder to `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json` and checks it with `claude plugin validate` |
+| `mods/session-cards/` | stays in the repo; `install.ps1` adds its folder to `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json` and checks it with `claude plugin validate --strict` |
 | `terminal/profile.json` | not copied; its font and `colorScheme` are written into Windows Terminal's `profiles.defaults`, and a `colorScheme` on the default profile itself is removed (see [`terminal/README.md`](../terminal/README.md)) |
 | `clean_slate.py` | not copied; the one-time reset runs it to edit `~/.claude.json` and the state file |
 | `package.json`, `package-lock.json` | not copied; `npm ci` installs the pinned Biome into the clone's `node_modules/` (a worktree's main checkout's) when it is missing or another version |
@@ -485,11 +499,13 @@ The user level (written into `~/.claude/` on every PC) holds only:
 
 Outside `~/.claude`, every PC also has the wiki clone in `C:\dev\agent-wiki`.
 
-It sets no plugin, hook, MCP rule, model setting or agent: all of those are Claude Code's defaults. The one marketplace
+It sets no plugin, hook, MCP rule or agent: all of those are Claude Code's defaults. Its model settings are the
+ones above: `model` at `xhigh` effort, and Opus 5.5's window in `modelSettings`. The one marketplace
 entry is `claude-plugins-official`, which Claude Code writes into `extraKnownMarketplaces` when the installer adds it
-for this repo's project-scope plugin (on a PC whose marketplaces lacked it). A
-project that needs one adds it in its own `.claude/settings.json` (MCP servers in `.mcp.json`, agents in
-`.claude/agents/`).
+for this repo's project-scope plugin (on a PC whose marketplaces lacked it). A project adds its own plugins, skill
+trims and hooks in its `.claude/settings.json` (each plugin installed once per clone on each PC with
+`install.ps1 -Project <clone>`) and its agents in `.claude/agents/`. An MCP server goes into the frontmatter of the one
+agent that needs it, and into `.mcp.json` only when the lead itself needs it.
 
 ### Settings merge rules
 

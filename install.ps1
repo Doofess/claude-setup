@@ -46,7 +46,7 @@
      this clone when it is not installed for it, adding the claude-plugins-official marketplace first when it is missing
  11. Runs the status bar command from the installed settings.json on sample data and fails when its line is wrong
  12. Checks the session-cards mod is in CLAUDE_CODE_PLUGIN_DIRS (this clone's, or a worktree's main checkout's) and
-     passes `claude plugin validate`
+     passes `claude plugin validate --strict`
  13. Prints the `Same experience` table (font, colour scheme, the settings file, Claude Code theme, status line, Opus
      5.5's auto-compact window, mod folder, tool versions and the native Claude Code install, the global rules file,
      the saved workflows, the agent-wiki clone, this clone's and the wiki's commit identities, the pre-merge gate
@@ -70,9 +70,17 @@
   With -Check, print one JSON document {rows: [{name, expected, actual, status}], failures: [...]} to stdout and
   nothing else.
 
+.PARAMETER Project
+  A clone of any project (a path). Does only that clone's plugin step, none of the PC's: each plugin its tracked
+  .claude/settings.json enables (true in enabledPlugins) and `claude plugin list --json` does not show installed at
+  project scope for that clone is installed at project scope from it, its marketplace added first when Claude Code's
+  marketplaces lack it (from the clone's extraKnownMarketplaces, or anthropics/claude-plugins-official for that
+  marketplace), and the settings file's bytes put back after the install rewrites it. Then one row per enabled plugin.
+  Run it once per PC in every clone that enables a plugin. With -Check it installs nothing and prints only the rows.
+
 #>
 [CmdletBinding()]
-param([switch]$SkipFont, [switch]$KeepFont, [switch]$KeepScheme, [switch]$Check, [switch]$Json)
+param([switch]$SkipFont, [switch]$KeepFont, [switch]$KeepScheme, [switch]$Check, [switch]$Json, [string]$Project)
 
 $ErrorActionPreference = 'Stop'
 $repo = $PSScriptRoot
@@ -1545,8 +1553,14 @@ function Install-ProjectPlugin([string]$repoDir, [string]$id, [string]$marketpla
   $code = 0
   $said = @{ Out = @() }   # the last CLI call's output lines
   Push-Location -LiteralPath $repoDir
-  # Each returns the CLI's exit code, and on a failure sets $r.Error to its last line.
+  # Each returns the CLI's exit code, and on a failure sets $r.Error to its last line. No $source (a project's
+  # marketplace its settings give no source for) is a failed add that runs nothing.
   $addMarket = {
+    if (-not $source) {
+      $r.Marketplace = 'failed'
+      $r.Error = "the $marketplace marketplace is not known here, and $projectSettings gives no source for it in extraKnownMarketplaces"
+      return 1
+    }
     $global:LASTEXITCODE = 0
     $o = @(& $claude plugin marketplace add $source --scope user 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
     $c = $LASTEXITCODE
@@ -1602,13 +1616,15 @@ function Install-ProjectPlugin([string]$repoDir, [string]$id, [string]$marketpla
 # $repoDir, the add of marketplace $marketplace from $source when $add is 'yes' or 'maybe', the install, and the restore
 # of the tracked .claude/settings.json the install rewrites. Commands only, so they can be pasted. Note: for 'maybe', the
 # condition under which the add is needed, for a line of its own; adding a marketplace the config has already exits 0
-# (2.1.332), so the add stays in the commands either way.
+# (2.1.332), so the add stays in the commands either way. With no $source the add cannot be written out, so Note asks
+# for it instead.
 function Get-PluginByHand([string]$repoDir, [string]$id, [string]$marketplace, [string]$source, [string]$add) {
   $cmds = @("cd `"$repoDir`"")
-  if ($add -eq 'yes' -or $add -eq 'maybe') { $cmds += "claude plugin marketplace add $source --scope user" }
-  $cmds += @("claude plugin install $id --scope project", 'git checkout -- .claude/settings.json')
   $note = ''
-  if ($add -eq 'maybe') { $note = "the marketplace add is needed only when ``claude plugin marketplace list`` lacks $marketplace; when it is there, adding it again does no harm" }
+  if (($add -eq 'yes' -or $add -eq 'maybe') -and $source) { $cmds += "claude plugin marketplace add $source --scope user" }
+  $cmds += @("claude plugin install $id --scope project", 'git checkout -- .claude/settings.json')
+  if ($add -eq 'maybe' -and $source) { $note = "the marketplace add is needed only when ``claude plugin marketplace list`` lacks $marketplace; when it is there, adding it again does no harm" }
+  elseif (($add -eq 'yes' -or $add -eq 'maybe') -and -not $source) { $note = "first add the $marketplace marketplace from wherever it comes from: claude plugin marketplace add <its source> --scope user" }
   return [pscustomobject]@{ ByHand = $cmds; Note = $note }
 }
 
@@ -1637,6 +1653,75 @@ function Get-ProjectPluginReport($r, [string]$repoDir, [string]$id, [string]$mar
   }
   else { $out += [pscustomobject]@{ Text = "    already installed for $repoDir"; Color = 244 } }
   return $out
+}
+
+# ---- -Project <path> ----
+# Any clone that enables a plugin in its tracked .claude/settings.json needs that plugin installed once per clone on each
+# PC, as this one does Matt Pocock's (above); -Project does it for the clone it names.
+
+# The plugins $projectDir's .claude/settings.json turns on (an enabledPlugins value of true), each with Id, Marketplace
+# (the part after the last '@') and Source, what `claude plugin marketplace add` takes for it: the github repo, git or
+# url URL, or local path its extraKnownMarketplaces entry gives, else anthropics/claude-plugins-official for that
+# marketplace, else ''. Settings is the file's path; Error is set when the folder is missing or the file unreadable (no
+# file is no plugins). Reads only.
+function Get-ProjectPlugins([string]$projectDir) {
+  $path = Join-Path $projectDir '.claude\settings.json'
+  $r = [pscustomobject]@{ Settings = $path; Error = ''; Plugins = @() }
+  if (-not (Test-Path -LiteralPath $projectDir -PathType Container)) { $r.Error = "no folder $projectDir"; return $r }
+  if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $r }
+  try { $s = Read-Utf8 $path | ConvertFrom-Json } catch { $r.Error = "unreadable: $path is not JSON"; return $r }
+  $enabled = $null
+  $markets = $null
+  if ($s -is [System.Management.Automation.PSCustomObject]) {
+    $enabled = $s.PSObject.Properties['enabledPlugins']
+    $markets = $s.PSObject.Properties['extraKnownMarketplaces']
+  }
+  if (-not $enabled -or $enabled.Value -isnot [System.Management.Automation.PSCustomObject]) { return $r }
+  foreach ($p in $enabled.Value.PSObject.Properties) {
+    if (-not ($p.Value -is [bool] -and $p.Value)) { continue }
+    $market = ($p.Name -split '@')[-1]
+    $source = ''
+    $entry = $null
+    if ($markets -and $markets.Value -is [System.Management.Automation.PSCustomObject]) { $entry = $markets.Value.PSObject.Properties[$market] }
+    if ($entry -and $entry.Value -and $entry.Value.PSObject.Properties['source']) {
+      $src = $entry.Value.source
+      foreach ($key in 'repo', 'url', 'path') {
+        if (-not $source -and $src -and $src.PSObject.Properties[$key]) { $source = [string]$src.$key }
+      }
+    }
+    if (-not $source -and $market -eq 'claude-plugins-official') { $source = 'anthropics/claude-plugins-official' }
+    $r.Plugins += [pscustomobject]@{ Id = $p.Name; Marketplace = $market; Source = $source }
+  }
+  return $r
+}
+
+# install.ps1 -Project $projectDir: each plugin Get-ProjectPlugins finds is installed with Install-ProjectPlugin (so a
+# second run installs nothing, and the tracked settings file keeps its bytes), then read back for its row. -DryRun
+# (under -Check) installs nothing and only reads. Returns Lines (what the run prints, as Get-ProjectPluginReport's) and
+# Rows (Name, Expected, Actual, Status, as the check table's): one per plugin, or one 'Project plugins' row when the
+# file enables none or cannot be read.
+function Invoke-ProjectPlugins([string]$projectDir, [scriptblock]$claude = { & claude @args }, [string]$knownPath = '', [scriptblock]$git = { & git @args }, [switch]$DryRun) {
+  $found = Get-ProjectPlugins $projectDir
+  $lines = @()
+  $rows = @()
+  $want = 'each plugin its .claude/settings.json enables, installed'
+  if ($found.Error) { $rows += [pscustomobject]@{ Name = 'Project plugins'; Expected = $want; Actual = $found.Error; Status = 'FAIL' } }
+  elseif ($found.Plugins.Count -eq 0) { $rows += [pscustomobject]@{ Name = 'Project plugins'; Expected = $want; Actual = "none enabled in $($found.Settings)"; Status = 'ok' } }
+  foreach ($p in $found.Plugins) {
+    if (-not $DryRun) {
+      $lines += [pscustomobject]@{ Text = "==> Plugin $($p.Id)"; Color = 208 }
+      try { $res = Install-ProjectPlugin $projectDir $p.Id $p.Marketplace $p.Source $claude $knownPath $git }
+      catch { $res = New-ProjectPluginFailure $projectDir $p.Id $p.Marketplace $p.Source $_.Exception.Message }
+      $lines += @(Get-ProjectPluginReport $res $projectDir $p.Id $p.Marketplace $p.Source)
+    }
+    try { $s = Get-ProjectPluginState $projectDir $p.Id $claude $git } catch { $s = [pscustomobject]@{ State = 'unreadable'; Detail = $_.Exception.Message } }
+    $actual = $s.State
+    if ($s.Detail) { $actual = "$($s.State): $($s.Detail)" }
+    $status = 'FAIL'
+    if ($s.State -eq 'installed') { $status = 'ok' }
+    $rows += [pscustomobject]@{ Name = $p.Id; Expected = 'at project scope'; Actual = $actual; Status = $status }
+  }
+  return [pscustomobject]@{ Lines = $lines; Rows = $rows }
 }
 
 # ---- agent-wiki ----
@@ -1960,6 +2045,37 @@ function Get-SessionCardsDir([string]$repoDir, [string]$pluginDirs, [scriptblock
   [pscustomobject]@{ Dir = $own; Listed = $false }
 }
 
+# The end of every run: the table of $rows (Name, Expected, Actual, Status), each FAIL row added to $failures under
+# $label, then the -Json document or the DONE lines. Returns the exit code: 1 when anything failed.
+function Complete-Check([object[]]$rows, [string[]]$failures, [string]$label) {
+  $failures = @($failures | Where-Object { $_ })
+  $wName = ($rows | ForEach-Object { $_.Name.Length } | Measure-Object -Maximum).Maximum
+  $wExp = ($rows | ForEach-Object { $_.Expected.Length } | Measure-Object -Maximum).Maximum
+  $wAct = ($rows | ForEach-Object { $_.Actual.Length } | Measure-Object -Maximum).Maximum
+  Write-Color ("    {0}  {1}  {2}  {3}" -f 'name'.PadRight($wName), 'expected'.PadRight($wExp), 'actual'.PadRight($wAct), 'ok') 244
+  foreach ($row in $rows) {
+    $color = switch ($row.Status) { 'ok' { 223 } 'kept' { 228 } default { 203 } }
+    Write-Color ("    {0}  {1}  {2}  {3}" -f $row.Name.PadRight($wName), $row.Expected.PadRight($wExp), $row.Actual.PadRight($wAct), $row.Status) $color
+    if ($row.Status -eq 'FAIL') { $failures += "${label}: $($row.Name): expected $($row.Expected), got $($row.Actual)" }
+  }
+  if ($Json) {
+    $docRows = @($rows | ForEach-Object { [pscustomobject]@{ name = $_.Name; expected = $_.Expected; actual = $_.Actual; status = $_.Status } })
+    $doc = [pscustomobject]@{ rows = $docRows; failures = @($failures) } | ConvertTo-Json -Depth 5 -Compress
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    [Console]::Out.WriteLine($doc)
+    if ($failures.Count -gt 0) { return 1 }
+    return 0
+  }
+  Write-Host ''
+  if ($failures.Count -eq 0) {
+    Write-Color 'DONE: all checks passed. Restart Claude Code to load the new config.' 223
+    return 0
+  }
+  Write-Color 'DONE WITH FAILURES:' 203
+  $failures | ForEach-Object { Write-Color "  - $_" 203 }
+  return 1
+}
+
 foreach ($tool in 'claude', 'git', 'python') {
   if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
     throw "'$tool' not found on PATH. See docs/manual.md, 'Set up a new machine', for the desktop bootstrap list."
@@ -1974,11 +2090,23 @@ $ruffCli = { & ruff @args }
 $wingetCli = { & winget @args }
 $npmCli = { & npm.cmd @args }   # npm.cmd, not npm.ps1, which a strict execution policy blocks
 $biomeCli = { param([string]$dir) & (Join-Path $dir 'node_modules\.bin\biome.cmd') @args }   # $dir from Get-BiomeDir
-# The one plugin the setup installs (the user's decision, 2026-11-30): Matt Pocock's, which this repo's
+# The one plugin a run without -Project installs (the user's decision, 2026-11-30): Matt Pocock's, which this repo's
 # .claude/settings.json turns on at project scope, from the marketplace it comes from.
 $mattPlugin = 'mattpocock-skills@claude-plugins-official'
 $mattMarketplace = 'claude-plugins-official'
 $mattMarketplaceSource = 'anthropics/claude-plugins-official'
+# -Project <path>: that clone's plugin step alone (see Invoke-ProjectPlugins), then its rows and the exit code. The rest
+# of a run is this PC's, which the run without -Project does; -Check makes it read only.
+if ($Project) {
+  $projectDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Project)
+  $projectRun = Invoke-ProjectPlugins $projectDir -knownPath (Join-Path $claudeDir 'plugins\known_marketplaces.json') -DryRun:$Check
+  if (@($projectRun.Lines).Count) { Write-Step "Plugins $projectDir\.claude\settings.json enables" }   # none under -Check
+  foreach ($l in @($projectRun.Lines)) {
+    if ($l.Color -ne 0) { Write-Color $l.Text $l.Color } elseif (-not $quiet) { Write-Host $l.Text }
+  }
+  Write-Step "Project plugins ($projectDir)"
+  exit (Complete-Check $projectRun.Rows $failures 'project plugins')
+}
 if (-not $Check) {
   # 1. Backup
   Write-Step "Backing up current config to $backup"
@@ -2388,7 +2516,7 @@ $claudeVersionText = (& claude --version 2>&1 | Out-String).Trim()
 if (-not $modListed) {
   $failures += "session cards mod: ~/.claude/settings.json env.CLAUDE_CODE_PLUGIN_DIRS does not contain $modDir"
 } else {
-  $out = & claude plugin validate $modDir 2>&1
+  $out = & claude plugin validate --strict $modDir 2>&1
   if ($LASTEXITCODE -ne 0) { $failures += "session cards mod: claude plugin validate $modDir failed: $(($out | Out-String).Trim())" }
   elseif (-not $quiet) { Write-Host "    $claudeVersionText loads $modDir" }
 }
@@ -2496,29 +2624,4 @@ Add-SameRow 'Biome' "@biomejs/biome $($biome.Want) in $($biome.Dir)\node_modules
 # preloaded tdd and the lead its /mattpocock-skills:* commands, with only a debug-log warning.
 try { $matt = Get-ProjectPluginState $repo $mattPlugin } catch { $matt = [pscustomobject]@{ State = 'unreadable'; Detail = $_.Exception.Message } }
 Add-SameRow 'Matt Pocock plugin' "$mattPlugin at project scope" $(if ($matt.Detail) { "$($matt.State): $($matt.Detail)" } else { $matt.State }) ($matt.State -eq 'installed')
-$wName = ($sameRows | ForEach-Object { $_.Name.Length } | Measure-Object -Maximum).Maximum
-$wExp = ($sameRows | ForEach-Object { $_.Expected.Length } | Measure-Object -Maximum).Maximum
-$wAct = ($sameRows | ForEach-Object { $_.Actual.Length } | Measure-Object -Maximum).Maximum
-Write-Color ("    {0}  {1}  {2}  {3}" -f 'name'.PadRight($wName), 'expected'.PadRight($wExp), 'actual'.PadRight($wAct), 'ok') 244
-foreach ($row in $sameRows) {
-  $color = switch ($row.Status) { 'ok' { 223 } 'kept' { 228 } default { 203 } }
-  Write-Color ("    {0}  {1}  {2}  {3}" -f $row.Name.PadRight($wName), $row.Expected.PadRight($wExp), $row.Actual.PadRight($wAct), $row.Status) $color
-  if ($row.Status -eq 'FAIL') { $failures += "same experience: $($row.Name): expected $($row.Expected), got $($row.Actual)" }
-}
-
-if ($Json) {
-  $docRows = @($sameRows | ForEach-Object { [pscustomobject]@{ name = $_.Name; expected = $_.Expected; actual = $_.Actual; status = $_.Status } })
-  $doc = [pscustomobject]@{ rows = $docRows; failures = @($failures) } | ConvertTo-Json -Depth 5 -Compress
-  [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-  [Console]::Out.WriteLine($doc)
-  if ($failures.Count -gt 0) { exit 1 }
-  exit 0
-}
-Write-Host ''
-if ($failures.Count -eq 0) {
-  Write-Color 'DONE: all checks passed. Restart Claude Code to load the new config.' 223
-} else {
-  Write-Color 'DONE WITH FAILURES:' 203
-  $failures | ForEach-Object { Write-Color "  - $_" 203 }
-  exit 1
-}
+exit (Complete-Check $sameRows $failures 'same experience')
