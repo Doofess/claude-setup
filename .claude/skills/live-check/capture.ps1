@@ -63,7 +63,10 @@ try {
   if ($PluginDir) { $wtArgs += '--plugin-dir', (Resolve-Path $PluginDir).Path }   # a probe mod, beside the installed ones
   # Why the appended prompt (2026-11-30): a prompted demo loaded the rules of the folder it ran in and took up that
   # session's work. It answers in one line, so the screenshot shows the turn and nothing else runs.
+  # Why --disallowedTools Agent (#119): dontAsk let an unlisted Agent call run (2.1.332), its subagent unguarded; the
+  # list takes every word up to the next option, so it stays before --append-system-prompt.
   if ($Prompt) {
+    $wtArgs += '--disallowedTools', 'Agent'
     $wtArgs += '--append-system-prompt', ('This session is a screenshot demo. Answer the user''s prompt in one line ' +
       'of plain text and end your turn. Call no tool, load no skill and ask no question.')
     $wtArgs += $Prompt

@@ -614,12 +614,17 @@ class RosterTest(unittest.TestCase):
     def test_every_claude_session_an_agent_starts_runs_outside_bypass(self):
         # #113 (SIM 0009 attempt 3): a `claude -p` from an agent's shell takes the user's bypass default and none of the
         # agent's guards, so each one names dontAsk, which refuses the unlisted tools engine-scout.md's probe step names.
+        # #119 review: dontAsk let an unlisted Agent call run (2.1.332), so each also drops Agent, before another option
+        # (the list takes every word up to the next one, the prompt too).
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            texts = {"CLAUDE.md": f.read(), **{name: self.agents[name][1] for name in ROSTER}}
         found = 0
-        for name in ROSTER:
-            for command in re.findall(r"`(claude -p [^`]+)`", self.agents[name][1]):
+        for name, text in texts.items():
+            for command in re.findall(r"`(claude -p [^`]+)`", text):
                 found += 1
                 self.assertIn("--permission-mode dontAsk", command, name)
-        self.assertGreaterEqual(found, 2)
+                self.assertRegex(command, r"--disallowedTools Agent --", name)
+        self.assertGreaterEqual(found, 3)
         probe = next(c for c in re.findall(r"`(claude -p [^`]+)`", self.agents["engine-scout"][1]) if "<prompt>" in c)
         # Why the tool list before --debug-file: --allowedTools takes every word up to the next option, the prompt too.
         # Why --disallowedTools Agent: dontAsk let an unlisted Agent call run (2.1.332), and its subagent carries none

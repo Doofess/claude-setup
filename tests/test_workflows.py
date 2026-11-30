@@ -614,7 +614,9 @@ class SetupReviewRunTest(unittest.TestCase):
         # Why: the body counts as spec only from the repo's team, as in the builders' ticket step (#111), and
         # `gh issue view` has no field for the issue's own association. Single quotes keep {owner} literal in both
         # shells, for gh to fill from the repo it runs in.
-        cases = {12: "repos/{owner}/{repo}/issues/12", "https://github.com/owner/repo/issues/9": "repos/owner/repo/issues/9"}
+        cases = {12: "repos/{owner}/{repo}/issues/12", "https://github.com/owner/repo/issues/9": "repos/owner/repo/issues/9",
+                 # #119 review round 2: www.github.com is github.com, in any case.
+                 "https://www.GitHub.com/owner/repo/issues/9": "repos/owner/repo/issues/9"}
         for spec, path in cases.items():
             with self.subTest(spec=spec):
                 out = self.ok(args={"spec": spec})
@@ -674,8 +676,18 @@ class SetupReviewRunTest(unittest.TestCase):
             with self.subTest(text=text):
                 out = self.run_script(args=text)
                 self.assertFalse(out["ok"])
-                self.assertIn("quote", out["error"])
+                self.assertIn("may be part of it", out["error"])
                 self.assertEqual(out["calls"], [])
+        # #119 review round 2: a quoted path with stray text, or a URL, before a key gets its own error, not the ask to
+        # quote it; and the forms the errors list state the quoting rule.
+        for text, why in (('"D:\\w\\p" banana round 2', "absolute"), ('project="D:\\w\\p" banana round 2', "absolute"),
+                          ("https://github.com/o/r/pull/9 round 2", "absolute")):
+            with self.subTest(text=text):
+                out = self.run_script(args=text)
+                self.assertFalse(out["ok"])
+                self.assertIn(why, out["error"])
+                self.assertNotIn("may be part of it", out["error"])
+                self.assertIn("quote", out["error"])
         for text, (project, spec, round_) in {'"D:\\reviews\\setup round 2"': ("D:\\reviews\\setup round 2", None, 1),
                                               '"D:\\reviews\\setup" round 2': ("D:\\reviews\\setup", None, 2),
                                               "round 2 D:\\work\\proj": ("D:\\work\\proj", None, 2)}.items():

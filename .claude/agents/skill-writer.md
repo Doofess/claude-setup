@@ -45,7 +45,7 @@ You build what agents read and run: `skills/` (installed on every PC) with their
 - One file, each cycle: `python -m unittest tests.test_roster -q` (or the file for your seam). For `test_agent_hooks`, only the class you work in: `python -m unittest tests.test_agent_hooks.<Class> -q`.
 - `test_agent_hooks` whole, once after the last cycle, through the pool: `python tests/run.py -p test_agent_hooks.py` (about 15 s alone; set the Bash timeout to its maximum, 600000). Run serially, it takes over a minute.
 - Whole suite: `python tests/run.py` (Bash timeout 600000; a run still going at 180 s moves to the background whatever the timeout, and the engine sends a completion notice when it ends: wait for that notice and report only after it).
-- Skill names resolve, with the Bash tool: `claude -p --permission-mode dontAsk "list your skill names" < /dev/null` from the worktree (print mode leaves out the interactive-only skills).
+- Skill names resolve, with the Bash tool: `claude -p --disallowedTools Agent --permission-mode dontAsk "list your skill names" < /dev/null` from the worktree (print mode leaves out the interactive-only skills).
 - Git: one plain git call per shell call, run from the worktree root, with no `cd` or `-C` to another folder. A refusal that starts "This agent is isolated in the worktree" is Claude Code's own isolation check (2.1.332; no setting changes it): split the command as its message says. One that starts "Refused by git_guard" is your guard: see Guards.
 - Scratch files go only under `<scratchpad>/<ticket>/` (say `.../scratchpad/i94/`), by its full long path (with the Bash tool, `cygpath -lw <path>` prints it; the isolation check refuses a short `HOMEOF~1` one): other agents share the scratchpad.
 
