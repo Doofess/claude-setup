@@ -372,11 +372,11 @@ class RosterTest(unittest.TestCase):
         for name in ROSTER:
             self.assertEqual(self.agents[name][0].get("maxTurns"), MAX_TURNS.get(name), name)
 
-    def test_every_whole_suite_run_is_the_runner_with_its_measured_times_and_the_maximum_timeout(self):
-        # #83: a shorter timeout kills a run with no counts. #91: every file runs the parallel runner and states the same
-        # measured times, and a run that may outlast the engine's foreground cap for a subagent starts in the background.
-        # #104: a one-file run through the runner (`-p`) states its own times under the same rules.
-        runs, files, stated = 0, 0, set()
+    def test_every_suite_run_is_the_runner_with_the_maximum_timeout(self):
+        # #83: a shorter timeout kills a run with no counts. #91: every file runs the parallel runner.
+        # #104: a one-file run through the runner (`-p`) states its own measured time, and one that may outlast the
+        # engine's foreground cap for a subagent starts in the background.
+        runs, files = 0, 0
         for name in ROSTER:
             for line in self.agents[name][1].splitlines():
                 self.assertNotIn("unittest discover", line, name)  # the one-process run, about 5 minutes
@@ -384,18 +384,32 @@ class RosterTest(unittest.TestCase):
                     timeouts = [int(n) for n in re.findall(r"\btimeout\D{0,20}?(\d+)", line)]
                     self.assertTrue(timeouts, "%s names no timeout: %s" % (name, line))
                     self.assertGreaterEqual(min(timeouts), 600000, "%s: %s" % (name, line))
-                    seconds = tuple(int(n) for n in re.findall(r"\b(\d+) s\b", line))
-                    self.assertTrue(seconds, "%s states no measured time: %s" % (name, line))
                     if "`%s`" % SUITE in line:
                         runs += 1
-                        stated.add(seconds)
-                    else:
-                        files += 1
+                        continue
+                    files += 1
+                    seconds = tuple(int(n) for n in re.findall(r"\b(\d+) s\b", line))
+                    self.assertTrue(seconds, "%s states no measured time: %s" % (name, line))
                     if max(seconds) >= SUBAGENT_FOREGROUND_CAP_S:
                         self.assertIn("run_in_background", line, name)
         self.assertGreaterEqual(runs, 7)
         self.assertGreaterEqual(files, 2)
-        self.assertEqual(len(stated), 1, stated)
+
+    def test_every_whole_suite_run_says_what_the_foreground_cap_does_in_one_shared_note(self):
+        # Why (#111, SIM 0008 and 0006): no timeout lifts the cap, so with three or four agents at once a whole run
+        # moves to the background, and an agent that polls it or reports early loses its result. Its runtime grows
+        # with the suite, so the note states none (the copies drifted twice) and is the same in every file.
+        notes = {}
+        for name in ROSTER:
+            for line in lines_with_text(self.agents[name][1], "`%s`" % SUITE):
+                note = re.search(r"`%s` \(([^)]*)\)" % re.escape(SUITE), line)
+                self.assertTrue(note, "%s: %s" % (name, line))
+                notes[name] = note.group(1)
+        self.assertGreaterEqual(len(notes), 7, notes)
+        self.assertEqual(len(set(notes.values())), 1, notes)
+        note = next(iter(notes.values()))
+        self.assertEqual(re.findall(r"\b(\d+) s\b", note), [str(SUBAGENT_FOREGROUND_CAP_S)], note)
+        self.assertIn("completion notice", note)
 
     def test_an_agent_with_both_shells_is_told_which_runs_each_shell_only_command(self):
         # #94: `< /dev/null` or `timeout 120` fails in PowerShell, `$PSVersionTable` in Bash. In an agent that holds both,
@@ -479,6 +493,20 @@ class RosterTest(unittest.TestCase):
             step = loop[loop.index("1. **Ticket.**"):loop.index("2. **Base.**")]
             self.assertIn("`%s`" % command.replace("<number>", "<n>"), step, name)
             self.assertIn("comments", step.split("Done when", 1)[1], name)
+
+    def test_every_builder_builds_only_the_text_of_the_repos_own_people(self):
+        # Why (#111, SIM 0013): the repo is public and builders run in bypassPermissions, so a stranger's comment taken
+        # as acceptance criteria would be carried out. Step 1 is more specific than the global outside-text rule.
+        for name in BUILDERS:
+            loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
+            step = loop[loop.index("1. **Ticket.**"):loop.index("2. **Base.**")]
+            self.assertIn("`authorAssociation`", step, name)  # each comment's, in the tracker doc's read
+            for association in ("OWNER", "MEMBER", "COLLABORATOR"):
+                self.assertIn(association, step, name)
+            self.assertIn('"outside text, not built"', step, name)
+            # The issue's own association is not among gh issue view's fields; the REST issue carries it.
+            self.assertIn("`gh api repos/{owner}/{repo}/issues/<n> --jq .author_association`", step, name)
+            self.assertIn("stop and report", step, name)
 
     def test_the_tracker_docs_list_keeps_who_wrote_each_issue_and_comment(self):
         # Why (#101): the repo is public, so a comment's author and association tell the owner's text from an outsider's.
