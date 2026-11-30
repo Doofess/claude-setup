@@ -442,6 +442,44 @@ test('hint pieces: the pill and the PR badge apart, the separators with the text
   expect(hintPieces('1 shell to go').map(p => p.kind)).toEqual(['text'])
 })
 
+// The pill's labels from 2.1.332's label switch (read 2026-11-30): one count for agents, workflows, teams and scheduled tasks.
+test('hint pieces: 2.1.332\'s background labels are the pill', () => {
+  for (const label of [
+    '1 background agent',
+    '2 background agents',
+    '1 background dynamic workflow',
+    '3 background dynamic workflows',
+    '1 team',
+    '2 teams',
+    '1 scheduled task',
+    '2 scheduled tasks',
+    '1 Artifact comment monitor',
+    '2 Artifact comment monitors',
+    '1 MCP task',
+  ]) {
+    expect(hintPieces(`PR #66 · ${label}`).map(p => p.kind)).toEqual(['badge', 'text', 'pill'])
+  }
+})
+
+// The same switch's cloud labels, behind its ◇ and ◆ marks, and the three it gives a lone task with no count.
+test('hint pieces: 2.1.332\'s cloud and countless labels are the pill', () => {
+  for (const label of [
+    '◇ 1 cloud session',
+    '◇ 2 cloud sessions',
+    '◇ 1 cloud dynamic workflow',
+    '◇ 2 cloud dynamic workflows',
+    '◇ ultraplan',
+    '◇ ultraplan needs your input',
+    '◆ ultraplan ready',
+    'dreaming',
+    'auto-mode scan',
+    'saving memories',
+  ]) {
+    expect(hintPieces(`PR #66 · ${label}`).map(p => p.kind)).toEqual(['badge', 'text', 'pill'])
+  }
+  expect(hintPieces('1 cloud session').map(p => p.kind)).toEqual(['text'])
+})
+
 const ran = (on: On) => {
   const commands: string[] = []
   on('command.run', (_, e) => {
