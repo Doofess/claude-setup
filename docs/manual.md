@@ -522,10 +522,12 @@ The user level (written into `~/.claude/` on every PC) holds only:
 - skills: `advisor-switch`, `chief-of-staff`, `setup-check` and `pre-merge-review`;
 - saved workflows: `setup-review` (`workflows/setup-review.js` here, written into `~/.claude/workflows/`). Run it as
   `/setup-review round 3`, `/setup-review round=3 spec=75` or `/setup-review project D:\work\proj`: `round N` (also
-  `for round N`, `round N of M`), `spec N`, `#N` or `spec <issue URL>`, and `project <absolute path>`, a key taking
-  `=`, `:` or a space and spaces separating the keys. Without a project it reviews the session's working directory. A
-  target that is not a git repo, a spec that is no issue number from 1 or issue URL, a round that is no whole number
-  from 1, or text it cannot read, stops the run before any reviewer starts.
+  `for round N`, `round N of M`), `spec N`, `#N` or `spec <issue URL>` (a github.com one), and `project <absolute
+  path>`, a key taking `=`, `:` or a space and spaces separating the keys. Without a project it reviews the session's
+  working directory. Quote a bare path that has keys after it (`/setup-review "D:\reviews\setup" round 2`): the run
+  cannot tell where an unquoted one ends. A target that is not a git repo, a spec that is no issue number from 1 or
+  github.com issue URL, a round that is no whole number from 1, or text it cannot read, stops the run before any
+  reviewer starts.
 
 Outside `~/.claude`, every PC also has the wiki clone in `C:\dev\agent-wiki`.
 

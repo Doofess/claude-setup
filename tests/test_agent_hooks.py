@@ -971,6 +971,20 @@ class GitGuardGhReadOnlyTest(GuardCase):
                 self.refused(command)
                 self.refused(command, tool="PowerShell")
 
+    def test_a_gh_api_call_beside_a_runner_word_is_refused(self):
+        # #119 item 2, by the user's ruling (sim 0007 attempt 8's strict reading): a runner can feed gh api its method
+        # or endpoint, so every gh api call in a command that names a runner word is refused, a plain GET included.
+        endpoint = "repos/o/r/pulls/1/" + "merge"
+        for profile in self.PROFILES + ("scout",):
+            self.args = (profile,)
+            for command in ("echo -X PUT | xargs gh api " + endpoint, "echo %s -X PUT | xargs gh api" % endpoint,
+                            "printf 'repos/o/r' | parallel gh api", "find . -exec gh api {} ;",
+                            "gh api repos/o/r/pulls/1; echo 'xargs'"):
+                self.refused(command)
+                self.refused(command, tool="PowerShell")
+            self.allowed("gh api repos/o/r/pulls/1")
+            self.allowed("gh api repos/o/r/pulls/1", tool="PowerShell")
+
     def test_a_help_flag_as_a_value_is_no_help(self):
         # PR #118 review: pflag takes the next word as a string flag's value, so these post and merge.
         for profile in self.PROFILES + ("scout",):
