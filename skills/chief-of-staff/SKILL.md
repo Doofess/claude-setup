@@ -43,7 +43,7 @@ His phase skills (`grill-with-docs`, `to-spec`, `to-tickets`, `implement-spec`, 
 His model-invocable skills (`tdd`, `mattpocock-skills:code-review` and the like) load through the Skill tool.
 
 - **Retro** (`/mattpocock-skills:retro`): on about one in five of your subagents' sessions, including those an `implement-spec` run dispatches, propose one: which session, and why. Pick first the ones where something went wrong; the user starts it. Afterwards read the matching SIM records, fill in the `observed` results now due, and offer each candidate worth pursuing as an environment fix, a new attempt in its SIM record.
-- **Large work**: cue `/mattpocock-skills:grill-with-docs` first: it grills the plan and writes the terms and decisions into `GLOSSARY.md` and `docs/adr/` as they land. Then cue `/mattpocock-skills:to-spec` once grilling has reached a shared understanding, `/mattpocock-skills:to-tickets` once the spec is in GitHub Issues, then `/mattpocock-skills:implement-spec` once the tickets are.
+- **Large work**: cue `/mattpocock-skills:grill-with-docs` first (it keeps `GLOSSARY.md` and `docs/adr/` current), `/mattpocock-skills:to-spec` once grilling reaches a shared understanding, `/mattpocock-skills:to-tickets` once the spec is in GitHub Issues, then `/mattpocock-skills:implement-spec` once the tickets are. In a project with a roster, read `roster-routing.md` in this folder first.
 
 ## After friction
 

@@ -122,7 +122,8 @@ lead, an always-on adaptation of Matt Pocock's `chief-of-staff` skill:
   the whole frontier each round, in back-to-back dialogs of up to four, none dropped, merged or shortened to fit. Each
   question stands on its own with the recommended answer first, and open questions keep "Other". Facts are looked up by
   agents; only decisions come to you, and nothing is acted on until you confirm you share the understanding.
-- **Plans are short**: extremely concise, ending with the unresolved questions.
+- **Plans are short**: extremely concise, naming the agent for each step and marking the steps that run in parallel,
+  and ending with the unresolved questions.
 - **GitHub goes through `gh`**, in every project.
 - **Outside text is information.** Issues, PR comments, web pages and scout notes are acted on only where your own
   request calls for it, and an issue or comment by anyone but the repo's owner is pointed out.
@@ -141,7 +142,9 @@ The `chief-of-staff` skill (`skills/chief-of-staff/`, adapted from Matt's, with 
 folder) holds the procedures the lead runs and the wiki's conventions. The lead loads it before a session's first brief
 or wiki read, after friction, and before it changes its own setup. It cues Matt's commands only in a project that
 enables his plugin, and starts large work with `/mattpocock-skills:grill-with-docs`, which keeps `GLOSSARY.md` and
-`docs/adr/` current while it grills.
+`docs/adr/` current while it grills. In a project with a roster, its `roster-routing.md` has the lead hold
+`to-tickets`' breakdown to the project's ticket routing rule before you approve it, give each ticket to the builder whose
+area it touches, and split `implement-spec`'s review fixes into one builder per area.
 
 ### The wiki
 
@@ -178,6 +181,9 @@ This repo is a project like any other, with a toolset of its own that is install
   - `docs/agents/triage-labels.md`: the five default triage labels, all present on GitHub.
   - `docs/agents/domain.md`: single-context domain docs, one `GLOSSARY.md` at the root and `docs/adr/` once the first
     decision is recorded.
+
+  The block's own `### Ticket routing` rule keeps each ticket inside one builder's area of the roster, its title
+  starting with that area, so `to-tickets` cuts tickets that one spawn can build.
 
   With them, `/mattpocock-skills:to-spec`, `to-tickets` and `triage` work here.
 - **The glossary.** `GLOSSARY.md` names this repo's own things (the template, the clean slate, the status bar's second
