@@ -353,21 +353,26 @@ class RosterTest(unittest.TestCase):
     def test_every_whole_suite_run_is_the_runner_with_its_measured_times_and_the_maximum_timeout(self):
         # #83: a shorter timeout kills a run with no counts. #91: every file runs the parallel runner and states the same
         # measured times, and a run that may outlast the engine's foreground cap for a subagent starts in the background.
-        runs, stated = 0, set()
+        # #104: a one-file run through the runner (`-p`) states its own times under the same rules.
+        runs, files, stated = 0, 0, set()
         for name in ROSTER:
             for line in self.agents[name][1].splitlines():
                 self.assertNotIn("unittest discover", line, name)  # the one-process run, about 5 minutes
                 if SUITE in line:
-                    runs += 1
                     timeouts = [int(n) for n in re.findall(r"\btimeout\D{0,20}?(\d+)", line)]
                     self.assertTrue(timeouts, "%s names no timeout: %s" % (name, line))
                     self.assertGreaterEqual(min(timeouts), 600000, "%s: %s" % (name, line))
                     seconds = tuple(int(n) for n in re.findall(r"\b(\d+) s\b", line))
                     self.assertTrue(seconds, "%s states no measured time: %s" % (name, line))
-                    stated.add(seconds)
+                    if "`%s`" % SUITE in line:
+                        runs += 1
+                        stated.add(seconds)
+                    else:
+                        files += 1
                     if max(seconds) >= SUBAGENT_FOREGROUND_CAP_S:
                         self.assertIn("run_in_background", line, name)
         self.assertGreaterEqual(runs, 7)
+        self.assertGreaterEqual(files, 2)
         self.assertEqual(len(stated), 1, stated)
 
     def test_an_agent_with_both_shells_is_told_which_runs_each_shell_only_command(self):
@@ -491,8 +496,11 @@ class RosterTest(unittest.TestCase):
         for name, commands in {
             "statusbar-dev": [suite, "python -m unittest tests.test_statusbar -q"],
             "mod-dev": [suite, mod, validate],
-            "installer-dev": [suite, "tests.test_install.ParseTest_powershell", "install.ps1 -Check"],
-            "skill-writer": [suite],
+            # #104: each cycle runs one class; a slow seam's whole file runs through the runner's pool.
+            "installer-dev": [suite, "tests.test_install.ParseTest_powershell", "install.ps1 -Check",
+                              "python -m unittest tests.test_install.<Class> -q", suite + " -p test_install.py"],
+            "skill-writer": [suite, "python -m unittest tests.test_agent_hooks.<Class> -q",
+                             suite + " -p test_agent_hooks.py"],
             "docs-writer": [suite],
             "test-runner": [suite, mod, validate],
             "merger": [suite, mod],

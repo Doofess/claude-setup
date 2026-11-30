@@ -4,15 +4,19 @@ class shared out to a pool of worker processes, and unittest's own report and ex
     python tests/run.py            the suite, from the repo root
     python tests/run.py -j 8       with 8 workers (default: the CPU count)
     python tests/run.py -s <dir>   another folder's tests
+    python tests/run.py -p test_install.py   one file's tests (a glob, as discover's -p)
     python tests/run.py --list     the test ids, one per line, without running them
 """
 import argparse
-import multiprocessing
 import os
 import sys
 import unittest
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# Why: ProcessPoolExecutor refuses more than 61 workers on Windows (a WaitForMultipleObjects limit).
+WINDOWS_MAX_WORKERS = 61 if sys.platform == "win32" else 1 << 16
 # Why: one class of a few slow tests (the installer's, each a PowerShell run) set the floor of a whole run, so a class
 # is shared out in slices of this many tests, each slice with its own class fixture.
 SLICE = 4
@@ -59,8 +63,8 @@ def stand(test):
     return str(test), test.shortDescription()
 
 
-def start(folder):
-    _units.extend(units(unittest.defaultTestLoader.discover(folder)))
+def start(folder, pattern):
+    _units.extend(units(unittest.defaultTestLoader.discover(folder, pattern)))
 
 
 def work(index):
@@ -77,19 +81,29 @@ def work(index):
         "skipped": [(*stand(t), text) for t, text in result.skipped],
         "expectedFailures": [(*stand(t), text) for t, text in result.expectedFailures],
         "unexpectedSuccesses": [stand(t) for t in result.unexpectedSuccesses],
-        # A class or module fixture's error names no test: each slice of the class meets the same one.
-        "fixtures": [str(t) for t, _ in result.errors if not isinstance(t, unittest.TestCase)],
+        # A class or module fixture's error or skip names no test: each slice of the class meets the same one.
+        "fixtures": [str(t) for t, _ in result.errors + result.skipped if not isinstance(t, unittest.TestCase)],
     }
+
+
+def lost(unit, error):
+    """What a unit counts when the worker running it, or one beside it, died first: an error for each of its tests."""
+    text = "%s: a worker process died before this test reported, so this test or one that ran beside it ended its " \
+           "process. Rerun it alone to tell which.\n" % type(error).__name__
+    tests = list(cases([unit]))
+    return {"run": len(tests), "failures": [], "errors": [(*stand(t), text) for t in tests], "skipped": [],
+            "expectedFailures": [], "unexpectedSuccesses": [], "fixtures": []}
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("-s", "--start", default=HERE, help="the folder to discover tests in (default: tests)")
     parser.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1, help="worker processes")
+    parser.add_argument("-p", "--pattern", default="test*.py", help="the files to run, as discover's -p (default: test*.py)")
     parser.add_argument("--list", action="store_true", help="print the test ids and run nothing")
     args = parser.parse_args(argv)
     folder = os.path.abspath(args.start)
-    found = list(units(unittest.defaultTestLoader.discover(folder)))
+    found = list(units(unittest.defaultTestLoader.discover(folder, args.pattern)))
     if args.list:
         for test in found:
             for case in cases([test]):
@@ -98,12 +112,20 @@ def main(argv=None):
 
     def merge(result):
         # Called by TextTestRunner as the "test", so its report (errors, counts line, status) is unittest's own.
-        jobs = max(1, min(args.jobs, len(found)))
+        jobs = max(1, min(args.jobs, len(found), WINDOWS_MAX_WORKERS))
         fixtures = set()
-        with multiprocessing.Pool(jobs, initializer=start, initargs=(folder,)) as pool:
-            for part in pool.imap_unordered(work, range(len(found))):
+        # Why an executor, not multiprocessing.Pool: a Pool replaces a worker that dies (os._exit, a native crash, an OOM
+        # kill) but never reports its task, so the run waited forever and printed no counts (#98 item 3).
+        with ProcessPoolExecutor(jobs, initializer=start, initargs=(folder, args.pattern)) as pool:
+            futures = {pool.submit(work, index): index for index in range(len(found))}
+            for future in as_completed(futures):
+                try:
+                    part = future.result()
+                except BrokenProcessPool as e:
+                    part = lost(found[futures[future]], e)
                 result.testsRun += part["run"]
-                part["errors"] = [e for e in part["errors"] if e[0] not in fixtures]  # reported once, as discover does
+                for key in ("errors", "skipped"):  # a fixture's is reported once, as discover does
+                    part[key] = [e for e in part[key] if e[0] not in fixtures]
                 fixtures.update(part["fixtures"])
                 for key in ("failures", "errors", "skipped", "expectedFailures"):
                     getattr(result, key).extend((Stand(name, doc), text) for name, doc, text in part[key])

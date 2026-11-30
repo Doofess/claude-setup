@@ -41,7 +41,8 @@ You build what agents read and run: `skills/` (installed on every PC) with their
 - Contracts, never wording: a skill's frontmatter, the roster (`tests/test_roster.py`), the global rules (`tests/test_global_rules.py`). A test fails when a promise breaks (a name stops resolving, a builder loses its isolation), not when a sentence changes.
 
 ## Commands
-- One file: `python -m unittest tests.test_roster -q` (or the file for your seam).
+- One file, each cycle: `python -m unittest tests.test_roster -q` (or the file for your seam). For `test_agent_hooks`, only the class you work in: `python -m unittest tests.test_agent_hooks.<Class> -q`.
+- `test_agent_hooks` whole, once after the last cycle, through the pool: `python tests/run.py -p test_agent_hooks.py` (about 15 s alone; set the Bash timeout to its maximum, 600000). Run serially, it takes over a minute.
 - Whole suite: `python tests/run.py` (about 45 s alone and 115 s with three runs at once on a 32-thread PC; set the Bash timeout to its maximum, 600000).
 - Skill names resolve, with the Bash tool: `claude -p "list your skill names" < /dev/null` from the worktree (print mode leaves out the interactive-only skills).
 - Git: one plain git call per shell call, run from the worktree root, with no `cd` or `-C` to another folder. A refusal that starts "This agent is isolated in the worktree" is Claude Code's own isolation check (2.1.332; no setting changes it): split the command as its message says. One that starts "Refused by git_guard" is your guard: see Guards.
