@@ -6,9 +6,9 @@ Usage: git_guard.py builder | merger | scout   (the hook's JSON on stdin; exit 2
 every profile: gh is read-only. A known read verb passes on any group (`gh pr view|list|diff|checks|status`, `gh
          issue view`, `gh auth status`, `gh run list`); a REST `gh api` passes with GET and no fields. A group with
          no verb (`gh pr`, a gh alias) is refused, but with a help flag (`gh pr --help`); a call with no group (`gh -R
-         o/r`) passes. Both pass only with no runner word (xargs, parallel, find's -exec) anywhere in the command,
-         quoted or not: a runner can append the verb. Every other gh call is refused: the lead opens pull requests and
-         writes to GitHub.
+         o/r`) passes. Both, and every `gh api` call, pass only with no runner word (xargs, parallel, find's -exec)
+         anywhere in the command, quoted or not: a runner can append the verb, or feed gh api a method or endpoint.
+         Every other gh call is refused: the lead opens pull requests and writes to GitHub.
 builder: every push: `git push`, `git send-pack`, `git http-push`, `git subtree push`, `git lfs push`; every `gh api
          graphql`.
 merger:  every push but `git push [-u] origin <branch>` with a plain branch name that is not main (so no `:`
@@ -17,7 +17,8 @@ merger:  every push but `git push [-u] origin <branch>` with a plain branch name
          `git fetch origin x:heads/main`, `git filter-branch -- --all`, `git symbolic-ref HEAD refs/heads/main`),
          changing history where main is checked out (`subtree add/pull/merge`, `subtree split --rejoin`, a `notes`
          write and `stash pop` too),
-         changing history in a command that also moves HEAD, and every `gh api graphql`.
+         changing history in a command that also moves HEAD, every `git worktree` call but `list`, a branch delete
+         (`git branch -d`), every `git update-ref` of a ref under refs/heads/ (in any case), and every `gh api graphql`.
 scout:   (the scouts and the verifiers) every git call but a read (an allowlist: status, log, show, diff, grep, a
          fetch into remote-tracking refs, the listing forms of branch, tag, stash, remote, config, worktree, reflog),
          in any folder but a scratch repo: `git init` of a folder under the temp folder, and git writes where git acts
@@ -55,7 +56,8 @@ import time
 
 WHY = {
     "builder": "a builder's branch reaches the remote only through the merger, so nothing unreviewed is published.",
-    "merger": "main changes only through a reviewed pull request, and a forced push can destroy another agent's commits.",
+    "merger": "main changes only through a reviewed pull request, and a forced push can destroy another agent's commits; "
+              "a review fix resumes the builder in its worktree on its branch, which the lead removes.",
     "scout": "a scout is read-only: it reads git and GitHub and writes neither, in this repo or the wiki clone, whose "
              "notes the lead files and commits. Its probes' fixtures go in scratch repos under the temp folder.",
 }
@@ -81,8 +83,8 @@ MUTATION = re.compile(r"\bmutation\b")
 GRAPHQL_URL = re.compile(r"https?://[^/\s]+/(?:api/)?graphql/?", re.IGNORECASE)  # github.com's, an Enterprise host's
 # A runner that appends words to the command it runs: xargs, GNU parallel, find's -exec/-execdir/-ok/-okdir, fd's
 # --exec/--exec-batch. fd's -x and -X are left out: as words they are too common (`bash -x`, `gh api -X GET`).
-# Why: it decides only whether a verbless gh call's help flag, or a gh call with no group, can pass: a runner can
-# append the group and verb. Matched anywhere, quoted or not, in any case, by the user's ruling (2026-11-30): a
+# Why: it decides only whether a verbless gh call's help flag, a gh call with no group, or a gh api call can pass: a
+# runner can append the group and verb, or gh api's method and endpoint. Matched anywhere, quoted or not, in any case, by the user's ruling (2026-11-30): a
 # reading of where a runner stands was bypassed twice (PR #118 review round 2).
 RUNNER = re.compile(r"\b(?:xargs|parallel)\b|(?<![\w-])--?(?:exec|ok)(?:dir)?\b", re.IGNORECASE)
 REDIRECT = re.compile(r"""(?:[0-9]*|&|\*)(?:>>?|<)&?""")  # matched at a word's start; `*>` is PowerShell's all streams
@@ -104,6 +106,7 @@ PLAIN_PUSH = "`git push origin <integration branch>`"
 UNKNOWN_BRANCH = ("changing history where the guard cannot tell the branch (a folder from a variable, `cd -`, a "
                   "subshell, a quoted command, GIT_DIR, a folder git cannot read, or a HEAD move in the same command); "
                   "run it on its own in the integration branch's checkout, with a plain path")
+REMOVES = "git %s on a worktree or branch; the lead removes a PR's builder worktrees and branches"
 PLAIN_BRANCH = re.compile(r"[\w.-]+(?:/[\w.-]+)*")  # a branch name, segments split by `/`: one way to match
 PUSH_PLAIN_FLAGS = ("-u", "--set-upstream", "-q", "--quiet", "-v", "--verbose", "--progress", "--no-progress",
                     "--porcelain")
@@ -720,6 +723,11 @@ def gh_problem(words, raws, graphql, runner):
     runner word (RUNNER) stands anywhere in the command."""
     group, verb = gh_command(words)
     if group == "api":
+        # Why: a runner can feed gh api its method or endpoint (`echo -X PUT | xargs gh api <endpoint>`), out of the
+        # guard's sight, so any gh api call beside a runner word is refused, by the user's ruling on #119 item 2.
+        if runner:
+            return ("a gh api call beside a runner word (xargs, parallel, -exec), which can feed it a method or "
+                    "endpoint; write the call out in full")
         # Why: REST and GraphQL reach every write gh pr has, and more (a commit through contents/, a merge into main).
         return api_problem(words, raws, graphql)
     if group in GH_READ_GROUPS or verb in GH_READ_VERBS:
@@ -922,14 +930,22 @@ def merger_problem(command, cwd, esc):
             names = option_parts(args, ("-m",))[0]
             if len(names) >= 2 and writes_main(names[1]):
                 problem = "moving to main (git symbolic-ref %s); the merger stays on the integration branch" % names[1]
+        # Why (REMOVES, after main's checks): a review fix resumes the ticket's builder in its worktree on its branch
+        # until the PR merges (CLAUDE.md `## Flow`), so the lead removes both then; any update-ref of a branch deletes
+        # or moves it (refs are case-insensitive on NTFS), and the merger's steps write no branch ref that way.
+        elif sub == "worktree" and option_parts(args, WORKTREE_VALUE)[0][:1] != ["list"]:
+            problem = REMOVES % "worktree"
         elif sub == "branch":
-            problem = branch_problem(args)
+            deletes = option_parts(args, BRANCH_VALUE)[1].intersection(("-d", "-D", "--delete"))
+            problem = branch_problem(args) or (REMOVES % "branch -d" if deletes else None)
         elif sub == "update-ref":
             target = update_ref_target(args)
             if target is None:
                 problem = "git update-ref --stdin, whose refs the guard cannot see"
             elif writes_main(target):
                 problem = "moving main's ref (git update-ref %s)" % target
+            elif target.lower().startswith("refs/heads/"):
+                problem = REMOVES % "update-ref"
             elif target.upper() == "HEAD":
                 history.append(call)  # moves whichever branch is checked out there
         if sub in ("fetch", "pull"):

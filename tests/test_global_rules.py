@@ -240,13 +240,20 @@ class SkillCopyTest(unittest.TestCase):
         # PR #121 review: a builder has no Skill call for tdd (docs-writer has neither), so its own loop does those steps.
         self.assertTrue(lines_with(text, "builder whose area", "ticket loop", "stands in"), text)
         # PR #121 review (SIM 0006): Matt's steps renumber, so the step is named by what it does, never by its number.
-        self.assertTrue(lines_with(text, "`/mattpocock-skills:code-review`", "one implementer", "one builder per area"), text)
         self.assertNotRegex(text, r"(?i)\bsteps? \d", text)
+        sentences = [s for line in text.splitlines() for s in re.split(r"(?<=\.)\s+", line)]
+        # #131 item 1: where the project's rules resume builders for review fixes, each finding goes back to the
+        # builder of the ticket whose change it touches, resumed; the per-area split is only for a project without.
+        fixes = [s for s in sentences if "`/mattpocock-skills:code-review`" in s]
+        self.assertEqual(len(fixes), 1, text)
+        resumed, per_area, _ = fixes[0].partition("one builder per area")
+        self.assertTrue(per_area, fixes[0])
+        for token in ("one implementer", "ticket whose change it touches", "resumed"):
+            self.assertIn(token, resumed)
         # PR #121 review round 2 and #122 item 3: the skill is global, so a file no builder owns goes where the project's
         # roster says. PR #123 review: where the roster says nothing of a file (a CI file), the finding goes back to the
         # lead. Round 3: a glossary or licence change goes to the user whatever the roster says, in a clause of its own.
         self.assertTrue(lines_with(text, "no builder", "where the project's roster"), text)
-        sentences = [s for line in text.splitlines() for s in re.split(r"(?<=\.)\s+", line)]
         fallback = [s for s in sentences if "says nothing" in s]
         self.assertEqual(len(fallback), 1, text)
         self.assertIn("the lead", fallback[0])

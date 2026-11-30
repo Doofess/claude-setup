@@ -27,7 +27,7 @@ Setting up a new PC in full and daily use: [docs/manual.md](docs/manual.md).
 - The `chief-of-staff` skill: the procedures the lead runs and the wiki's conventions.
 - The wiki: the private repo `Doofess/agent-wiki`, cloned to `C:\dev\agent-wiki` on every PC, with a folder per project and shared pages, where the lead keeps dated decisions, findings and lessons. Auto-memory keeps only the user's preferences.
 - The look and the other skills: the status bar, the session-cards mod, the theme, `pre-merge-review`, `advisor-switch` and `setup-check` (see below and the manual).
-- The saved workflows: `/setup-review`, from `workflows/` into `~/.claude/workflows/`. Its args are plain words, all optional: `/setup-review round 3`, `/setup-review round=3 spec=75`, or a project's absolute path (the default is the session's working directory, which must be a git repo).
+- The saved workflows: `/setup-review`, from `workflows/` into `~/.claude/workflows/`. Its args are plain words, all optional: `/setup-review round 3`, `/setup-review round=3 spec=75`, or a project's absolute path (the default is the session's working directory, which must be a git repo), quoted when keys follow it (`/setup-review "D:\reviews\setup" round 2`). A spec URL is a github.com issue.
 
 **claude-setup's own toolset**, installed nowhere else:
 

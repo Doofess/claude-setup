@@ -596,6 +596,15 @@ class GraphqlMergeTest(GateCase):
         self.assertIn("is missing", self.denial(API + 'graphql -f query="' + unpinned.replace('"', '""') + '"',
                                                 tool="PowerShell"))
 
+    def test_a_powershell_backtick_escaped_quote_keeps_the_pin(self):
+        # #119 item 7: inside "..." PowerShell's `" is one literal quote, so a merge pinned that way was refused as
+        # unreadable.
+        self.record()
+        body = mutation(head=SHA_A).replace('"', '`"')
+        self.assertIsNone(self.check(API + 'graphql -f query="' + body + '"', tool="PowerShell"))
+        unpinned = mutation().replace('"', '`"')
+        self.assertIn("is missing", self.denial(API + 'graphql -f query="' + unpinned + '"', tool="PowerShell"))
+
     def test_other_mutations_and_queries_pass(self):
         for cmd in (API + "graphql -f query='query { viewer { login } }'",
                     API + "graphql -f query='mutation { addComment(input: {subjectId: \"PR_kw7\", body: \"x\"}) { clientMutationId } }'"):

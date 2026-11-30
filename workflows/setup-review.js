@@ -118,16 +118,19 @@ const SNAPSHOT_SCHEMA = {
 
 // ---- args: {project, spec, round}. A slash command hands the text after it over as one string, so a string is
 // read too: a JSON object, or the plain forms in ARG_FORMS_HELP. A project value runs to the next key, so a path may
-// hold spaces; quote one that holds a key word. Text left over is the project only when it looks like a path:
-// anything else stops the run before an agent starts, as `/setup-review for round 3` once reviewed "for round 3".
+// hold spaces, and is quoted when a key follows it (projectPath). Text left over is the project only when it looks
+// like a path: anything else stops the run before an agent starts, as `/setup-review for round 3` once reviewed
+// "for round 3".
 
 const ARG_KEYS = ['project', 'spec', 'round']
-const ARG_FORMS_HELP = 'round N (also "for round N" and "round N of M"), spec N or #N (N from 1) or an issue URL, project <absolute path> or the bare path; a key takes "=", ":" or a space (round=3, spec: 75), and spaces separate the keys (round=3 spec=75); or a JSON object {project, spec, round}'
-const ISSUE_URL = /^https?:\/\/[^/\s]+\/([^/\s]+)\/([^/\s]+)\/issues\/(\d+)$/
+const ARG_FORMS_HELP = 'round N (also "for round N" and "round N of M"), spec N or #N (N from 1) or an issue URL, project <absolute path> or the bare path, quoted when keys follow it ("<absolute path>" round 3); a key takes "=", ":" or a space (round=3, spec: 75), and spaces separate the keys (round=3 spec=75); or a JSON object {project, spec, round}'
+// Any host is read, then refused unless it is (www.)github.com: the association read (issueApiPath) goes to gh's
+// default host.
+const ISSUE_URL = /^https?:\/\/([^/\s]+)\/([^/\s]+)\/([^/\s]+)\/issues\/(\d+)$/
 
 // Each form starts the text or follows a space. round and spec read only a value of their own shape; a key written
-// with "=" or ":", and project before something path-like, take the text up to the next form.
-const ARG_FORMS = /(?<=^|\s)(?:(?:for\s+)?round\s*(?:[=:]\s*|\s+)(\d+)(?:\s+of\s+\d+)?(?=\s|$)|spec\s*(?:[=:]\s*|\s+)(#?\d+|https?:\/\/\S+)(?=\s|$)|#(\d+)(?=\s|$)|(project|spec|round)\s*[=:]|(project)\s+(?=["'~./\\]|[A-Za-z]:[\\/]))/gi
+// with "=" or ":", project before something path-like, and spec before a quote, take the text up to the next form.
+const ARG_FORMS = /(?<=^|\s)(?:(?:for\s+)?round\s*(?:[=:]\s*|\s+)(\d+)(?:\s+of\s+\d+)?(?=\s|$)|spec\s*(?:[=:]\s*|\s+)(#?\d+|https?:\/\/\S+)(?=\s|$)|#(\d+)(?=\s|$)|(project|spec|round)\s*[=:]|(project(?=\s+(?:["'~./\\]|[A-Za-z]:[\\/]))|spec(?=\s+["']))\s+)/gi
 
 function unquote(s) {
   return s.trim().replace(/^(["'])([\s\S]*)\1$/, '$2').trim()
@@ -137,22 +140,38 @@ function looksLikePath(s) {
   return /^(?:[A-Za-z]:|\\\\|[/~.])|[\\/]/.test(s)
 }
 
+// A project path, unquoted. One with a key form after it must be quoted: unquoted, it may hold that key word
+// (`<path>\setup round 2`), and the run asks rather than guesses where it ends.
+// A piece with a quote in it, or a URL, is no unquoted path: it gets its own error later.
+function projectPath(piece, next) {
+  const path = unquote(piece)
+  if (next && !/["']/.test(piece) && !/^https?:\/\//i.test(path)) {
+    throw new Error(`setup-review: the path ${path} is followed by "${next[0].trim()}", which may be part of it; quote the whole path, with the keys outside the quotes ("<absolute path>" round 3)`)
+  }
+  return path
+}
+
 function parseArgText(text) {
   const out = {}
   const masked = text.replace(/"[^"]*"|'[^']*'/g, q => q[0] + '_'.repeat(q.length - 2) + q[0])
   const forms = [...masked.matchAll(ARG_FORMS)]
-  const leftover = [text.slice(0, forms.length ? forms[0].index : text.length)]
+  // Each piece of leftover text, with the form that follows it, if any.
+  const leftover = [{ text: text.slice(0, forms.length ? forms[0].index : text.length), next: forms[0] }]
   forms.forEach((m, i) => {
     const end = i + 1 < forms.length ? forms[i + 1].index : text.length
     const rest = text.slice(m.index + m[0].length, end)
     if (m[1] !== undefined) out.round = m[1]
     else if (m[2] !== undefined || m[3] !== undefined) out.spec = m[2] ?? m[3]
-    if (m[4] !== undefined || m[5] !== undefined) out[(m[4] ?? m[5]).toLowerCase()] = unquote(rest)
-    else leftover.push(rest)
+    const key = (m[4] ?? m[5])?.toLowerCase()
+    if (key === 'project') out.project = projectPath(rest, forms[i + 1])
+    else if (key !== undefined) out[key] = unquote(rest)
+    else leftover.push({ text: rest, next: forms[i + 1] })
   })
-  for (const bare of leftover.map(unquote).filter(Boolean)) {
+  for (const { text: piece, next } of leftover) {
+    const bare = unquote(piece)
+    if (!bare) continue
     if (out.spec === undefined && /^(#?\d+|https?:\/\/\S+\/issues\/\d+)$/.test(bare)) out.spec = bare
-    else if (out.project === undefined && looksLikePath(bare)) out.project = bare
+    else if (out.project === undefined && looksLikePath(bare)) out.project = projectPath(piece, next)
     else throw new Error(`setup-review: cannot read "${bare}" in the args; pass ${ARG_FORMS_HELP}`)
   }
   return out
@@ -191,8 +210,9 @@ function parseArgs(raw) {
   if (s !== undefined && s !== null && s !== '') {
     const url = typeof s === 'string' ? ISSUE_URL.exec(s) : null
     const n = typeof s === 'number' ? s : typeof s === 'string' && /^#?\d+$/.test(s) ? Number(s.replace('#', '')) : NaN
+    if (url && !/^(?:www\.)?github\.com$/i.test(url[1])) throw new Error(`setup-review: spec ${JSON.stringify(given.spec)} is an issue on ${url[1]}; only a github.com issue URL is read, or an issue number of the target's own repo`)
     if (Number.isInteger(n) && n >= 1) spec = n
-    else if (url && Number(url[3]) >= 1) spec = s
+    else if (url && Number(url[4]) >= 1) spec = s
     else throw new Error(`setup-review: spec ${JSON.stringify(given.spec)} is neither an issue number from 1 nor an issue URL (https://github.com/<owner>/<repo>/issues/<N>); pass ${ARG_FORMS_HELP}`)
   }
 
@@ -217,7 +237,7 @@ const TARGET = project
 // in Bash and PowerShell alike, for gh to fill from the repo it runs in.
 function issueApiPath(s) {
   if (typeof s === 'number') return `repos/{owner}/{repo}/issues/${s}`
-  const [, owner, repo, n] = ISSUE_URL.exec(s)
+  const [, , owner, repo, n] = ISSUE_URL.exec(s)
   return `repos/${owner}/${repo}/issues/${n}`
 }
 

@@ -350,8 +350,7 @@ class MergerGitGuardTest(GuardCase):
             "git commit -m 'merge'",
             "git reset --hard HEAD~1",
             "git merge --abort",
-            "git worktree remove ../x",
-            "git branch -d worktree-agent-1",
+            "git worktree list",
             "git status -sb",
             "git checkout -- README.md",
             "git diff main...HEAD",
@@ -362,6 +361,29 @@ class MergerGitGuardTest(GuardCase):
             PR + "view 12",
         ):
             self.allowed(command, cwd=on_branch)
+
+    def test_removing_a_builder_worktree_or_branch_is_refused(self):
+        # #131 item 4: a review fix resumes the ticket's builder in its worktree on its branch until the PR merges, and
+        # the lead removes both then (CLAUDE.md `## Flow`); the merger's Tidy step is gone. PR #133 review: any
+        # `update-ref` of a branch deletes it (`-d`, the null sha) or moves it from under a resumable worktree, refs are
+        # case-insensitive on NTFS, and the merger's steps write no branch ref that way.
+        on_branch = self.repo_on("worktree-matt-bootstrap")
+        for command in (
+            "git worktree remove ../x",
+            "git worktree remove --force ../x",
+            "git worktree prune",
+            "git worktree move ../x ../y",
+            "git branch -d worktree-agent-1",
+            "git branch -D worktree-agent-1",
+            "git branch --delete worktree-agent-1",
+            "git update-ref -d refs/heads/worktree-agent-1",
+            "git update-ref refs/heads/worktree-agent-1 0000000000000000000000000000000000000000",
+            "git update-ref refs/heads/worktree-agent-1 HEAD",
+            "git update-ref -m x Refs/Heads/worktree-agent-1 HEAD",
+            "git update-ref -d REFS/HEADS/worktree-agent-1",
+        ):
+            err = self.refused(command, cwd=on_branch)
+            self.assertIn("on a worktree or branch;", err, command)
 
     def test_reads_pass_on_main(self):
         on_main = self.repo_on("main")
@@ -464,7 +486,9 @@ class MergerGitGuardMainRefTest(GuardCase):
             "git fetch . HEAD:main",
             "git pull origin main:main",
         ):
-            self.refused(command)
+            # PR #133 review round 2: main's own reason, never the builder-worktree one (#131 item 4).
+            err = self.refused(command)
+            self.assertNotIn("on a worktree or branch;", err, command)
             self.refused(command, tool="PowerShell")
 
     def test_a_push_by_glob_or_of_main_is_refused(self):
@@ -488,14 +512,12 @@ class MergerGitGuardMainRefTest(GuardCase):
         self.addCleanup(shutil.rmtree, repo, True)
         git(repo, "init", "-q", "-b", "worktree-matt-bootstrap")
         for command in (
-            "git branch -d worktree-agent-1",
             "git branch -f worktree-agent-1 main",  # the agent branch moves to main's commit; main stays
             "git branch worktree-agent-2 main",
             "git branch --merged main",
             "git branch --contains main",
             "git branch --list main",
             "git branch -a",
-            "git update-ref refs/heads/worktree-agent-1 HEAD",
             "git update-ref HEAD abc",
             "git fetch origin main",
             "git fetch origin main:refs/remotes/origin/main",
@@ -954,6 +976,20 @@ class GitGuardGhReadOnlyTest(GuardCase):
             for command in (PR + "merge 1", "echo 1 | xargs " + PR + "merge"):
                 self.refused(command)
                 self.refused(command, tool="PowerShell")
+
+    def test_a_gh_api_call_beside_a_runner_word_is_refused(self):
+        # #119 item 2, by the user's ruling (sim 0007 attempt 8's strict reading): a runner can feed gh api its method
+        # or endpoint, so every gh api call in a command that names a runner word is refused, a plain GET included.
+        endpoint = "repos/o/r/pulls/1/" + "merge"
+        for profile in self.PROFILES + ("scout",):
+            self.args = (profile,)
+            for command in ("echo -X PUT | xargs gh api " + endpoint, "echo %s -X PUT | xargs gh api" % endpoint,
+                            "printf 'repos/o/r' | parallel gh api", "find . -exec gh api {} ;",
+                            "gh api repos/o/r/pulls/1; echo 'xargs'"):
+                self.refused(command)
+                self.refused(command, tool="PowerShell")
+            self.allowed("gh api repos/o/r/pulls/1")
+            self.allowed("gh api repos/o/r/pulls/1", tool="PowerShell")
 
     def test_a_help_flag_as_a_value_is_no_help(self):
         # PR #118 review: pflag takes the next word as a string flag's value, so these post and merge.
@@ -2020,6 +2056,8 @@ function Start-Sleep { }
         self.assertNotIn("bypassPermissions", out)
         code, out, png, settings = self.capture("-Prompt", "hello", "-Mode", "dontAsk", window=False)
         self.assertIn(" --permission-mode dontAsk ", out)
+        # #119 review round 2: dontAsk let an unlisted Agent call run (2.1.332); a deny rule drops it in any mode.
+        self.assertRegex(out, r" --disallowedTools Agent --")
 
     def test_a_prompted_demo_in_any_other_mode_is_refused_before_a_window_starts(self):
         # PR #118 review round 2 finding 3: an explicit -Mode ran the prompt's turn in that mode (plan, on

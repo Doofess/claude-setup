@@ -53,7 +53,7 @@ You build the session-cards mod: `mods/session-cards` (`hooks/register.tsx`, `ho
 - The mod API is `claude-code.d.ts` under `$LOCALAPPDATA/Temp/claude/bundled-skills/<version>/*/plugin-authoring/types/`. Read `RenderComponent` there before you call a surface impossible, and give the engine version with the claim. When the d.ts does not settle what the engine does, put the question in your report: engine questions go to engine-scout, live checks to the live checker.
 - Before you build, Read the "Engine surfaces a mod cannot change" section of `.claude/skills/live-check/SKILL.md`: engine behaviour the d.ts cannot show. If the ticket asks for one of those surfaces, report that instead of building around it.
 - Your worktree has no `node_modules` and no `tsconfig.json` (both gitignored). The edit hook borrows the lead checkout's Biome.
-- The installed mod loads from the main checkout. Your copy is live only through the live checker (`capture.ps1 -Worktree <your worktree>`): mark it in your report (step 9).
+- The installed mod loads from the main checkout. Your copy is live only through the live checker (`capture.ps1 -Worktree <your worktree>`): mark each change to how the mod looks, a criterion or not, in your report (step 9).
 - The overflow record is a contract with `statusbar.py`. If a ticket changes its shape, report it so the status bar side gets its own ticket.
 
 ## Guards

@@ -63,11 +63,11 @@ REST_REPO_RE = re.compile(r"""(?<![\w-])repos/(?P<owner>[^/\s"'`]+)/(?P<repo>[^/
 REST_PIN_RE = re.compile(r"""(?:(?<![\w-])|(?<=-f)|(?<=-F))sha=(?P<sha>[0-9a-fA-F]{7,64})(?![0-9a-fA-F])""")
 GRAPHQL_MERGE_RE = re.compile(r"(?<!\w)(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)(?!\w)", re.IGNORECASE)
 # The pull request's node id and the pinned head, written out in the mutation (a `\"` inside a double-quoted Bash
-# command, a `""` inside a double-quoted PowerShell one)
-GRAPHQL_PR_RE = re.compile(r"""(?<!\w)pullRequestId\s*:\s*[\\"]?"(?P<id>[\w-]+)[\\"]?\"""")
+# command, a `""` or `` `" `` inside a double-quoted PowerShell one)
+GRAPHQL_PR_RE = re.compile(r"""(?<!\w)pullRequestId\s*:\s*[\\"`]?"(?P<id>[\w-]+)[\\"`]?\"""")
 GRAPHQL_PR_NAME_RE = re.compile(r"(?<!\w)pullRequestId\s*:")  # any value, a literal or not
 ARGS_OPEN_RE = re.compile(r"\s*\(")  # a mutation's argument list
-GRAPHQL_PIN_RE = re.compile(r"""(?<!\w)expectedHeadOid\s*:\s*[\\"]?"(?P<sha>[0-9a-fA-F]{7,64})[\\"]?\"""")
+GRAPHQL_PIN_RE = re.compile(r"""(?<!\w)expectedHeadOid\s*:\s*[\\"`]?"(?P<sha>[0-9a-fA-F]{7,64})[\\"`]?\"""")
 NODE_QUERY = "query($id: ID!) { node(id: $id) { ... on PullRequest { url number headRefOid state } } }"
 CD_ARG = r"""(?:"[^"]*"|'[^']*'|[^\s;&|)]+)"""  # stops at a separator: `cd sub; x`
 CD_WORDS = r"""cd|chdir|pushd|popd|sl|set-location|push-location|pop-location"""
