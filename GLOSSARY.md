@@ -133,7 +133,7 @@ The check that refuses a pull request's merge until a pre-merge review of its cu
 _Avoid_: merge guard, pre-merge hook
 
 **Live check**:
-Proof in a real Claude Code window, started for the purpose, that a change looks and works as intended.
+Proof on the real thing, a Claude Code or Windows Terminal window or this PC after an install, that a change looks and works as intended.
 _Avoid_: smoke test, manual test
 
 **Demo window**:
