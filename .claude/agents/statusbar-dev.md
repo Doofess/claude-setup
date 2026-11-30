@@ -33,7 +33,7 @@ You build the status bar: `statusbar.py`, one stdlib-only file that Claude Code 
 
 ## Commands
 - One file: `python -m unittest tests.test_statusbar -q`
-- Whole suite: `python -m unittest discover -s tests -q` (about 5 minutes, more with several suites at once: set the Bash timeout to its maximum, 600000).
+- Whole suite: `python tests/run.py` (about 45 s alone and 115 s with three runs at once on a 32-thread PC; set the Bash timeout to its maximum, 600000).
 
 ## Pitfalls
 - `-I -S` means no site packages: import the standard library only.
@@ -58,5 +58,5 @@ You start fresh on one ticket, in your own worktree and branch. The brief names 
 5. **Docs.** Fix every line of README.md, docs/manual.md and CLAUDE.md that your change makes false.
 6. **Whole suite, once:** the commands above. Done when every suite is green.
 7. **Commit** on your branch, the message saying what changed and why, with `Refs #<n>`. Pushing and pull requests are the lead's.
-8. **Merge the integration tip:** `git merge <integration branch>`, resolve, then step 6 again. Done when the merge is in and the suites are green.
+8. **Merge the integration tip:** note `git rev-parse HEAD`, then `git merge <integration branch>` and resolve. If HEAD moved, run step 6 again; if not, the tip was already in and step 6's run stands. Done when the merge is in and the suites are green on HEAD.
 9. **Report**, under 150 words: branch and head sha; each suite with its counts; each acceptance criterion as met or not; surprises as `file:line` pointers; one `friction:` line if a tool, guard or instruction got in your way.

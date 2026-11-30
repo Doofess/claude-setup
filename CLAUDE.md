@@ -28,7 +28,7 @@ The five default labels, each named after its role: `needs-triage`, `needs-info`
 Single-context: `GLOSSARY.md` at the root, and `docs/adr/` from the first ADR on. See `docs/agents/domain.md`.
 
 ## Tests
-- `python -m unittest discover -s tests -q`
+- `python tests/run.py`: the tests `python -m unittest discover -s tests` finds, shared out to one worker process per CPU. One module: `python -m unittest tests.<module> -q`.
 - `claude plugin test mods/session-cards` and `claude plugin validate mods/session-cards` (its one plugin-directory warning is pre-existing).
 
 ## Install

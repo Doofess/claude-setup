@@ -1123,7 +1123,7 @@ class DemoGuardTest(GuardCase):
     def test_the_stop_script_by_an_absolute_path_passes(self):
         # Review r4 finding 6: an agent whose shell is not at the repo root runs it by its absolute path.
         for path in (
-            STOP_DEMO,
+            '"%s"' % STOP_DEMO,  # quoted: this checkout's path may hold a space (#91)
             "C:\\dev\\claude-setup\\.claude\\skills\\live-check\\stop-demo.ps1",
             "'C:\\Users\\Home Office\\src\\claude-setup\\.claude\\worktrees\\b\\.claude\\skills\\live-check\\stop-demo.ps1'",
             '"d:/Repos/x/.CLAUDE/Skills/Live-Check/Stop-Demo.ps1"',

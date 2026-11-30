@@ -50,6 +50,9 @@ OUTSIDE_SKILLS = {"plugin-authoring", TDD, "mattpocock-skills:writing-for-agents
 KEYS = {"name", "description", "model", "effort", "tools", "disallowedTools", "skills", "mcpServers", "hooks",
         "isolation", "maxTurns", "omitClaudeMd"}
 HOOK_COMMAND = 'python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/'
+SUITE = "python tests/run.py"  # the whole Python suite, test classes in parallel (#91)
+# An async subagent's foreground shell call moves to the background after this, whatever its timeout (2.1.332).
+SUBAGENT_FOREGROUND_CAP_S = 180
 
 
 def read(name):
@@ -247,17 +250,25 @@ class RosterTest(unittest.TestCase):
         for name in ROSTER:
             self.assertEqual(self.agents[name][0].get("maxTurns"), MAX_TURNS.get(name), name)
 
-    def test_every_whole_suite_run_gets_the_bash_tools_maximum_timeout(self):
-        # The whole suite takes about 5 minutes, more with several at once (#83); a shorter timeout kills it with no counts.
-        runs = 0
+    def test_every_whole_suite_run_is_the_runner_with_its_measured_times_and_the_maximum_timeout(self):
+        # #83: a shorter timeout kills a run with no counts. #91: every file runs the parallel runner and states the same
+        # measured times, and a run that may outlast the engine's foreground cap for a subagent starts in the background.
+        runs, stated = 0, set()
         for name in ROSTER:
             for line in self.agents[name][1].splitlines():
-                if "unittest discover -s tests" in line:
+                self.assertNotIn("unittest discover", line, name)  # the one-process run, about 5 minutes
+                if SUITE in line:
                     runs += 1
                     timeouts = [int(n) for n in re.findall(r"\btimeout\D{0,20}?(\d+)", line)]
                     self.assertTrue(timeouts, "%s names no timeout: %s" % (name, line))
                     self.assertGreaterEqual(min(timeouts), 600000, "%s: %s" % (name, line))
+                    seconds = tuple(int(n) for n in re.findall(r"\b(\d+) s\b", line))
+                    self.assertTrue(seconds, "%s states no measured time: %s" % (name, line))
+                    stated.add(seconds)
+                    if max(seconds) >= SUBAGENT_FOREGROUND_CAP_S:
+                        self.assertIn("run_in_background", line, name)
         self.assertGreaterEqual(runs, 7)
+        self.assertEqual(len(stated), 1, stated)
 
     def test_only_the_test_runner_skips_the_rules_files(self):
         for name in ROSTER:
@@ -277,8 +288,22 @@ class RosterTest(unittest.TestCase):
             self.assertLess(loop.index("**Commit**"), loop.index("git merge <integration branch>"), name)
             self.assertLess(loop.index("git merge <integration branch>"), loop.index("**Report**"), name)
 
+    def test_a_merge_that_leaves_head_where_it_was_reruns_nothing(self):
+        # Why (#91): a merge of a tip already in moves no commit, so the whole run before it still stands.
+        for name in BUILDERS:
+            loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
+            step = loop[loop.index("**Merge the integration tip:**"):loop.index("**Report**")]
+            self.assertIn("`git rev-parse HEAD`", step, name)
+
+    def test_the_merger_reruns_nothing_on_the_tree_a_builder_ran_green(self):
+        # Why (#91): when the merge commit's tree is the builder's head's, the suite would run on the same files again.
+        body = self.agents["merger"][1]
+        step = body[body.index("**Green.**"):body.index("**Push**")]
+        self.assertIn("`git diff --quiet <builder branch> HEAD`", step)
+        self.assertIn("`git rev-parse <builder branch>`", step)  # the head the builder reported green, not a later one
+
     def test_each_area_names_its_commands(self):
-        suite = "python -m unittest discover -s tests -q"
+        suite = SUITE
         mod = "claude plugin test mods/session-cards"
         for name, commands in {
             "statusbar-dev": [suite, "python -m unittest tests.test_statusbar -q"],
