@@ -1,7 +1,7 @@
 export const meta = {
   "name": "setup-review",
   "description": "Read-only review of one project's whole Claude Code setup (the global layer plus the project's rules, roster, guards and settings) on 8 factors: 8 fresh Opus factor reviewers, each piped into its own Sonnet adversarial verifier, then one Sonnet report writer at low effort. No reviewer or verifier has Edit, Write or NotebookEdit, and git snapshots of the target before and after (2 Sonnet agents at low effort) catch a change to its tree, the run stopping when the first finds no repository: at most 19 agents.",
-  "whenToUse": "To review a project's agent setup end to end. Args, as text (`round 3 spec 75`, `round=3 project=<absolute path>`) or an object, all optional: project (an absolute path to a git repo; default the session's working directory), spec (issue number or issue URL), round (review round number).",
+  "whenToUse": "To review a project's agent setup end to end. Args, as text with spaces between keys (`round 3 spec 75`, `round=3 project=<absolute path>`) or an object, all optional: project (an absolute path to a git repo; default the session's working directory), spec (issue number or issue URL), round (review round number, from 1).",
   "phases": [
     {"title": "Review", "detail": "git snapshot of the target, then 8 fresh read-only Opus factor reviewers, every finding with evidence", "model": "opus"},
     {"title": "Verify", "detail": "each factor's findings go to its own Sonnet adversarial verifier as soon as its review is done, then a second git snapshot", "model": "sonnet"},
@@ -122,7 +122,7 @@ const SNAPSHOT_SCHEMA = {
 // anything else stops the run before an agent starts, as `/setup-review for round 3` once reviewed "for round 3".
 
 const ARG_KEYS = ['project', 'spec', 'round']
-const ARG_FORMS_HELP = 'round N (also "for round N" and "round N of M"), spec N or #N (N from 1) or an issue URL, project <absolute path> or the bare path; a key takes "=", ":" or a space (round=3, spec: 75); or a JSON object {project, spec, round}'
+const ARG_FORMS_HELP = 'round N (also "for round N" and "round N of M"), spec N or #N (N from 1) or an issue URL, project <absolute path> or the bare path; a key takes "=", ":" or a space (round=3, spec: 75), and spaces separate the keys (round=3 spec=75); or a JSON object {project, spec, round}'
 const ISSUE_URL = /^https?:\/\/[^/\s]+\/([^/\s]+)\/([^/\s]+)\/issues\/(\d+)$/
 
 // Each form starts the text or follows a space. round and spec read only a value of their own shape; a key written
@@ -196,11 +196,13 @@ function parseArgs(raw) {
     else throw new Error(`setup-review: spec ${JSON.stringify(given.spec)} is neither an issue number from 1 nor an issue URL (https://github.com/<owner>/<repo>/issues/<N>); pass ${ARG_FORMS_HELP}`)
   }
 
+  // A round is a whole number from 1; anything else stops the run, as a bad spec does.
   let round
-  if (given.round !== undefined && given.round !== null && given.round !== '') {
-    const n = Number(given.round)
+  const r = typeof given.round === 'string' ? given.round.trim() : given.round
+  if (r !== undefined && r !== null && r !== '') {
+    const n = typeof r === 'number' ? r : typeof r === 'string' && /^\d+$/.test(r) ? Number(r) : NaN
     if (Number.isInteger(n) && n >= 1) round = n
-    else log(`setup-review: ignored round ${JSON.stringify(given.round)}: pass a whole number from 1`)
+    else throw new Error(`setup-review: round ${JSON.stringify(given.round)} is not a whole number from 1; pass ${ARG_FORMS_HELP}`)
   }
   return { project, spec, round }
 }
@@ -316,7 +318,7 @@ const FACTORS = [
       "Run every test suite the target's docs name, from a scratch clone of the target at its HEAD in the temp folder (so no cache or output lands in the target). Report counts, failures, errors and skips, and whether a skip hides coverage on this PC.",
       "Each guard against what its own documentation promises (its docstring, the reason beside its wiring, the project's docs): feed its script hook JSON on stdin for every command it says it refuses and for ordinary work it must allow (a false refusal counts too), in the plausible forms an honest agent types (quoting, chaining with ; && || | and newlines, env prefixes, the other shell's syntax, case, paths with spaces, non-ASCII). Malformed or missing JSON must fail the way the guard says it does.",
       "The installer's check-only mode on this PC (the flag its docs give): each failing or drifted row, with its output.",
-      "Live `claude -p --permission-mode dontAsk` probes (the user's bypass default would otherwise carry into the probe session), from a scratch copy and only where safe: spawn one roster agent with a brief that only asks it to report its model, effort, tools, loaded skills and MCP servers, and compare that with its file. Note whether the scratch copy is trusted, since trust gates agent hooks and MCP servers. Never a probe that could edit, push, merge or install.",
+      "Live `claude -p --permission-mode dontAsk --allowedTools \"Agent\" --debug-file <log> \"<prompt>\" < /dev/null` probes, with CLAUDECODE, CLAUDE_PID and every CLAUDE_CODE_* but CLAUDE_CODE_PLUGIN_DIRS removed from the environment, from a scratch copy and only where safe. dontAsk keeps the user's bypass default out of the probe session and refuses tools the list leaves out (Read, Grep and Glob among them), so list each tool the probe uses; keep an option between the list and the prompt, since the list takes every word up to the next option. Spawn one roster agent with a brief that only asks it to report its model, effort, tools, loaded skills and MCP servers, and compare that with its file. Note whether the scratch copy is trusted, since trust gates agent hooks and MCP servers. Never a probe that could edit, push, merge or install.",
       'References resolve: every path a rules, skill, agent or settings file names exists; every preloaded skill resolves; every hook command finds its script; every settings key is one the installed engine reads (check the binary or the docs).',
       'Never stop processes, never touch the user\'s windows.',
     ],
