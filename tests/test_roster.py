@@ -647,20 +647,23 @@ class RosterTest(unittest.TestCase):
             self.assertTrue(lines_with_text(rule, token), token)
         # PR #121 review: to-tickets wants each slice verifiable on its own, so a slice cut by area keeps each ticket
         # green. Round 2: a ticket of its own for the end-to-end check would cross areas and fit no builder, so the
-        # check is an acceptance criterion of the ticket the others block, and a live look goes through its report.
+        # check is an acceptance criterion of the ticket the others block, and a live check goes through its report.
         self.assertTrue(lines_with_text(rule, "green at its own seams"), rule)
         check = [line for line in lines_with_text(rule, "end-to-end") if "acceptance criterion" in line]
         self.assertTrue(check, rule)
         self.assertIn("needs a live check", check[0])
-        # #122 item 1: only statusbar-dev's and mod-dev's files said "needs a live check", so the live look rides on what
-        # every builder reports: each criterion met or not. One that needs a live look is not met, and the lead sends the
-        # live checker.
-        for token in ("not met", "the lead", "live checker"):
+        # #122 item 1: only statusbar-dev's and mod-dev's files said "needs a live check", so the live check rides on
+        # what every builder reports: each criterion met or not. One that needs a live check is not met, and the lead
+        # routes it.
+        for token in ("not met", "the lead"):
             self.assertIn(token, check[0])
-        # PR #123 review: the live checker captures a builder's worktree (capture.ps1 -Worktree), so the live look runs
-        # there before the merger, and the ticket goes to the merger once it passes.
-        for token in ("worktree", "before the merger", "once the live look passes"):
+        # PR #123 review round 2: a live check before the merger could never pass an installer change (seen only after an
+        # install from main) and clashed with the merger row, so the line points at the table for when the live checker
+        # or the machine checker runs, and restates neither its timing nor the merger. One term: the glossary's.
+        for token in ("`## Agents`", "live checker", "machine checker"):
             self.assertIn(token, check[0])
+        self.assertNotIn("merger", check[0])
+        self.assertNotIn("live look", rule)
         for name in BUILDERS:
             report = [line for line in self.section(name, "Ticket loop").splitlines() if "**Report**" in line]
             self.assertEqual(len(report), 1, name)
@@ -675,7 +678,10 @@ class RosterTest(unittest.TestCase):
         # words, so a later line naming Matt's research skill leaves it alone.
         research = [line for line in rule.splitlines() if line.startswith("- Research is no ticket")]
         self.assertEqual(len(research), 1, rule)
-        for token in ("scout", "Claude Code", "Windows", "codebase", "the lead", "Explore", "wiki"):
+        # PR #123 review round 2: an outside fact that is neither Claude Code nor Windows (Matt's repo, Biome, GitHub's
+        # API) had no route, so the line covers the web too: WebSearch or the web-fetch agent.
+        for token in ("scout", "Claude Code", "Windows", "codebase", "the lead", "Explore", "wiki", "WebSearch",
+                      "`web-fetch`"):
             self.assertIn(token, research[0])
         # Round 2: Matt's setup rewrites the block in place when re-run, so the subsection carries its reason to stay.
         self.assertTrue([line for line in lines_with_text(rule, "Why:") if "setup" in line], rule)
