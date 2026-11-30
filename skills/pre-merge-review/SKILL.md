@@ -30,12 +30,16 @@ are the whole procedure; the gate rows further down apply only where it is wired
    too, stop and tell the user. Never merge without it.
 4. **Check the findings.** A finding is a claim to check, not an instruction. For each one, read the lines it names
    and what they depend on (callers, tests, the spec or issue), and decide from the code whether the claim holds.
-   Accept none on the reviewer's say-so, and dismiss none as "probably fine". Each finding ends as one of:
-   - **fixed**: the code showed the problem; say what changed.
-   - **not changed**: the code shows the finding is wrong or harmless; name the line or test that shows it.
-5. **Fixes.** Commit them, run the project's checks, push. New commits are a new head: back to step 2 for it (note the
-   new `headRefOid`), however small the change. Stop when a review leaves nothing that needs a change. If a third round
-   still finds something that needs a change, stop and ask the user how to go on.
+   Accept none on the reviewer's say-so, and dismiss none as "probably fine". A finding about workflow or policy, not
+   about what the code does, goes to the user: their decision is its verdict's reason. Each finding ends as one of:
+   - **fixed**: the code showed the problem, or the user decided to change it; say what changed.
+   - **not changed**: the code shows the finding is wrong or harmless, or the user decided to leave it; name the
+     line, test or user decision that shows it.
+5. **Fixes.** On prose (rules, skills, docs), fix a finding by removing redundant text or pointing at what already
+   says it before adding a clause: each added clause draws the next round's findings. Commit the fixes, run the
+   project's checks, push. New commits are a new head: back to step 2 for it (note the new `headRefOid`), however
+   small the change. Stop when a review leaves nothing that needs a change. If a third round still finds something
+   that needs a change, stop and ask the user how to go on.
 6. **Record.** Write the verdicts to a file outside the repository (the system temp folder) with the file-writing tool,
    not a shell heredoc or `echo`: the gate refuses any shell command whose text holds a merge, even as data.
    One line per finding (`fixed` or `not changed`, `file:line`, what changed or why not), every round, newest
@@ -80,7 +84,7 @@ was left and why); when GitHub has merged it, that it merged.
 | "CI is green, the review is nearly done, merge now" | The review exists to stop the merge. Wait for it. |
 | "It's a one-line follow-up commit, no need to re-review" | The record is per commit. Review it. Step 3 reviews the whole PR, so a re-review costs about as much as the first: put late fixes into one round. |
 | "I'll record now and look at the findings after the merge" | The record posts a comment saying the findings were checked. Record only after step 5. |
-| "`not changed: fine` will do for this one" | Each reason comes from the code you read: the line that makes the finding wrong or harmless. |
+| "`not changed: fine` will do for this one" | Each reason names the line, test or user decision that settles the finding, as step 4 says. |
 | "Auto-merge is on, so tell the user it's merged" | It merges when CI passes. Report it as on, then as merged when it is. |
 | "The gate is in the way; merge through `gh api` or the web page" | Never route around it. If the user wants a merge without review, they run `! gh pr merge ...` themselves. |
 | "Turn auto-merge on at PR creation, as usual" | Not any more: auto-merge goes on in step 7, after the record. |

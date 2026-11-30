@@ -1,4 +1,4 @@
-"""skills/pre-merge-review/gate.py: the PreToolUse gate and the record command, against a fake `gh`."""
+"""skills/pre-merge-review: gate.py's PreToolUse gate and record command against a fake `gh`, and the skill's rules."""
 import contextlib
 import hashlib
 import importlib.util
@@ -922,6 +922,42 @@ class FailClosedTest(unittest.TestCase):
         out = self.run_check(gate, "gh pr merge 7")
         self.assertIn("budget", out["hookSpecificOutput"]["permissionDecisionReason"])
         self.assertIsNone(self.run_check(gate, "git push"))
+
+
+class FixStepTest(unittest.TestCase):
+    """The skill's own rules, pinned by their anchors: prose may change freely around them."""
+
+    HEADINGS = ("4. **Check the findings.**", "5. **Fixes.**", "6. **Record.**")
+
+    def text(self):
+        with open(os.path.join(ROOT, "skills", "pre-merge-review", "SKILL.md"), encoding="utf-8") as f:
+            return f.read()
+
+    def flat(self, text):
+        return " ".join(text.split()).lower()
+
+    def step(self, heading):
+        text = self.text()
+        start = text.index("\n" + heading)
+        following = self.HEADINGS[self.HEADINGS.index(heading) + 1]
+        return self.flat(text[start:text.index("\n" + following, start)])
+
+    def test_a_prose_finding_is_fixed_by_removing_redundant_text_or_pointing_before_adding(self):
+        # SIM 0016 (#126): on prose rules, each clause added to answer a finding drew new findings the next round;
+        # removing redundant text and pointing at what already says it converged.
+        fixes = self.step("5. **Fixes.**")
+        for anchor in ("prose", "removing redundant text", "pointing at what already says it", "before adding"):
+            self.assertIn(anchor, fixes)
+
+    def test_a_workflow_or_policy_finding_is_settled_by_the_users_decision(self):
+        # SIM 0016 (#126): a hidden process question converged only once the user answered it. Its verdict's reason
+        # is that decision, so step 4, the not-changed reason and the Red flags row all admit it.
+        check = self.step("4. **Check the findings.**")
+        self.assertIn("workflow or policy", check)
+        self.assertIn("the line, test or user decision", check[check.index("**not changed**"):])
+        row = [line for line in self.text().splitlines() if line.startswith("| \"`not changed: fine`")]
+        self.assertEqual(len(row), 1)
+        self.assertIn("user decision", self.flat(row[0]))
 
 
 if __name__ == "__main__":
