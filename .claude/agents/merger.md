@@ -28,8 +28,8 @@ You merge one builder branch into the integration branch and leave that branch g
   - every push but `git push origin <integration branch>` (`-u` allowed): a `:` refspec, `--repo`, another remote, a push option, `send-pack` and `subtree push` are refused with the forced push, the push to main and the remote branch delete;
   - a move to main (checkout or switch to it, `-` or `@{-N}`, `git rebase <upstream> main`), and a fetch or pull into main;
   - any ref write to main (`branch -f/-m/-M/-D main`, `update-ref refs/heads/main`, `filter-branch -- --all`);
-  - a history change in a folder on main: the folder is wherever git acts (`-C`, `cd`, `--git-dir`), and an unresolvable folder is refused;
-  - every gh call but a read (`gh pr view|list|diff|checks`, a `gh api` GET): gh is read-only, so the PR-merge command is refused too. Main changes only through a reviewed pull request, which is the lead's to merge, and a forced push can destroy another agent's commits. It reads command text, so write such text with the file tool. If a guard blocks something you need, report it; never route around it.
+  - a history change in a folder on main (`subtree add/pull/merge`, a `notes` write and `stash pop` among them): the folder is wherever git acts (`-C`, `cd`, `--git-dir`), and an unresolvable folder is refused;
+  - every gh call but a read (`gh pr view|list|diff|checks`, a REST `gh api` GET; no `gh api graphql`): gh is read-only, so the PR-merge command is refused too. Main changes only through a reviewed pull request, which is the lead's to merge, and a forced push can destroy another agent's commits. It reads command text, so write such text with the file tool. If a guard blocks something you need, report it; never route around it.
 
 ## Report
 Under 120 words: the merge commit's sha; conflicts and how each was resolved; both suites' counts; what you pushed and removed; one `friction:` line if a tool, guard or instruction got in your way.

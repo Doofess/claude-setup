@@ -4,17 +4,19 @@ the role.
 Usage: git_guard.py builder | merger | scout   (the hook's JSON on stdin; exit 2 with the reason on stderr refuses it)
 
 every profile: gh is read-only. A known read verb passes on any group (`gh pr view|list|diff|checks|status`, `gh
-         issue view`, `gh auth status`, `gh run list`); `gh api` passes with GET and no fields, or a GraphQL query
-         that is no mutation. Every other gh call is refused: the lead opens pull requests and writes to GitHub.
-builder: every push: `git push`, `git send-pack`, `git http-push`, `git subtree push`.
+         issue view`, `gh auth status`, `gh run list`); a REST `gh api` passes with GET and no fields. Every other gh
+         call is refused: the lead opens pull requests and writes to GitHub.
+builder: every push: `git push`, `git send-pack`, `git http-push`, `git subtree push`; every `gh api graphql`.
 merger:  every push but `git push [-u] origin <branch>` with a plain branch name that is not main (so no `:`
          refspec, --repo, other remote or push option), moving to main (checkout or switch to it, `-` or `@{-N}`,
          `git rebase <upstream> main`), moving main's ref (`git branch -f main`, `git update-ref refs/heads/main`,
          `git fetch origin x:heads/main`, `git filter-branch -- --all`, `git symbolic-ref HEAD refs/heads/main`),
-         changing history where main is checked out, and changing history in a command that also moves HEAD.
+         changing history where main is checked out (`subtree add/pull/merge`, a `notes` write and `stash pop` too),
+         changing history in a command that also moves HEAD, and every `gh api graphql`.
 scout:   (the scouts and the verifiers) every git call but a read (an allowlist: status, log, show, diff, grep, a
          fetch into remote-tracking refs, the listing forms of branch, tag, stash, remote, config, worktree, reflog),
-         in any folder.
+         in any folder; git counts only where a command starts (`grep -c git README.md` is a grep). A `gh api
+         graphql` query passes only written out in single quotes (its own `$variables` allowed), with no mutation.
 
 git is git under any spelling: `git.exe`, a full or quoted path to it, and global options before the subcommand
 (`-C <path>`, `--git-dir <dir>`, `-c <k=v>`). A history change is judged by the branch of the folder git acts in: the
@@ -50,9 +52,21 @@ GIT_BUDGET = 20  # all of one check's git calls, under the hook's own 30 s timeo
 # The git program: `git`, `git.exe`, the end of a path to it (`C:/x/git.exe`, `/usr/bin/git`), and the quote that
 # closes a quoted path, escaped inside a quoted command too (`"C:\Program Files\Git\cmd\git.exe" push`, `\"`, `` `" ``).
 GIT_WORD = re.compile(r"""(?<![\w.$-])git(?:\.exe)?(?:[\\`]?["'])?(?=\s)""", re.IGNORECASE)
+# For a scout, git where a command starts: the text's start, a separator, `(`, `{`, a backtick, or a quote that opens a
+# command string (`bash -c "git commit"`, not `rg "git" x`); past wrappers that run their arguments as a command, with
+# their options, and past variable assignments. `grep -c git README.md` is a grep. The match ends where GIT_WORD's does.
+WRAPPER = (r"(?:(?:command|builtin|exec|xargs|sudo|env|nohup|time|timeout|nice|watch|call|start|start-process|saps|iex"
+           r"|invoke-expression|cmd|bash|sh|wsl|pwsh|powershell)(?:\.exe)?|&)(?:\s+(?:-\S+|/\w+|\d\S*|\{\}))*\s+")
+PROGRAM_HEAD = r"\s*(?:" + WRAPPER + r")*(?:\w+=\S*\s+)*"
+GIT_PROGRAM = re.compile(
+    r"(?:^|(?<=[;|&\n\r({}`]))" + PROGRAM_HEAD
+    + r"""(?:[\\`]?["'][^"'\r\n]*[\\/]|[\\`]?["']|(?:\\\s|\S)*[\\/])?git(?:\.exe)?(?:[\\`]?["'])?(?=\s)"""
+    + r"""|(?<=["'])""" + PROGRAM_HEAD + r"(?:\S*[\\/])?git(?:\.exe)?(?=\s)",
+    re.IGNORECASE,
+)
 GH_WORD = re.compile(r"""(?<![\w.$-])gh(?:\.exe)?(?:[\\`]?["'])?(?=\s)""", re.IGNORECASE)  # gh, as git above
 MUTATION = re.compile(r"\bmutation\b")
-REDIRECT = re.compile(r"""(?:[0-9]*|&)(?:>>?|<)&?""")  # matched at a word's start
+REDIRECT = re.compile(r"""(?:[0-9]*|&|\*)(?:>>?|<)&?""")  # matched at a word's start; `*>` is PowerShell's all streams
 CONTINUATION = re.compile(r"(?:\\|`)\r?\n")  # Bash `\` and PowerShell backtick line continuations
 CD_ARG = r"""(?:"[^"]*"|'[^']*'|[^\s;&|)]+)"""  # stops at a separator: `cd sub; x`
 CD_RE = re.compile(  # a folder change the guard can follow: a plain statement of its own
@@ -78,6 +92,13 @@ FILTER_BRANCH_VALUE = ("--setup", "--env-filter", "--tree-filter", "--index-filt
                        "--commit-filter", "--tag-name-filter", "--subdirectory-filter", "--original", "-d",
                        "--state-branch")
 SUBTREE_VALUE = ("-P", "--prefix", "-m", "--message", "-b", "--branch", "--onto", "--annotate")
+# A history change in these forms only, as REWRITES are in every form: subtree's commits, a notes write, a stash pop.
+REWRITE_FORMS = {
+    "subtree": (SUBTREE_VALUE, ("add", "pull", "merge")),
+    "notes": (("--ref", "-m", "--message", "-F", "--file", "-c", "-C"),
+              ("add", "append", "copy", "edit", "merge", "remove", "prune")),
+    "stash": ((), ("pop",)),
+}
 GLOBAL_VALUE = ("--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source", "--super-prefix")
 BRANCH_VALUE = ("-u", "--set-upstream-to", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at",
                 "--format", "--sort")
@@ -195,7 +216,7 @@ def call_words(text, start, limit, esc, outer):
 
 
 def program_calls(command, states, esc, pattern, head_values=None):
-    """Each call of the program `pattern` finds, as (its match, its words).
+    """Each call of the program `pattern` finds, as (its match, its words, each word's raw text with its quotes).
 
     A program word inside an earlier call's word, at the same quoting and nesting as that call, is part of that word
     when a path character comes before it (`gh api repos/cli/gh`, `git -C C:/src/git reset`), or anywhere among git's
@@ -211,7 +232,7 @@ def program_calls(command, states, esc, pattern, head_values=None):
         if skip[k]:
             continue
         state = states[m.start()]
-        words, head, value_next = [], head_values is not None, False
+        words, raws, head, value_next = [], [], head_values is not None, False
         for w, begin, end in call_words(command, m.end(), len(command), esc, states[m.end()][0]):
             j = bisect.bisect_left(starts, begin, k + 1)
             cut = False
@@ -225,6 +246,7 @@ def program_calls(command, states, esc, pattern, head_values=None):
             if cut:
                 break
             words.append(w)
+            raws.append(command[begin:end])
             if head:
                 if value_next:
                     value_next = False
@@ -232,14 +254,14 @@ def program_calls(command, states, esc, pattern, head_values=None):
                     value_next = True
                 elif not w.startswith("-"):
                     head = False  # that was the subcommand
-        calls.append((m, words))
+        calls.append((m, words, raws))
     return calls
 
 
 def git_calls(command, states, esc):
     """Each git call: {sub, args, pos, cds (its -C paths in order), locs ([(--git-dir | --work-tree, path)])}."""
     calls = []
-    for m, words in program_calls(command, states, esc, GIT_WORD, GLOBAL_VALUE):
+    for m, words, _ in program_calls(command, states, esc, GIT_WORD, GLOBAL_VALUE):
         cds, locs, sub, value_of = [], [], None, None
         i = 0
         while i < len(words):
@@ -261,7 +283,7 @@ def git_calls(command, states, esc):
                 sub = w.lower()
                 break
         if sub is not None:
-            calls.append({"sub": sub, "args": words[i:], "pos": m.start(), "cds": cds, "locs": locs})
+            calls.append({"sub": sub, "args": words[i:], "pos": m.start(), "end": m.end(), "cds": cds, "locs": locs})
     return calls
 
 
@@ -343,6 +365,14 @@ def push_problem(args):
 def publishes(sub, args):
     """git calls that publish other than `git push`: send-pack, http-push, `git subtree push`."""
     return sub in ("send-pack", "http-push") or (sub == "subtree" and option_parts(args, SUBTREE_VALUE)[0][:1] == ["push"])
+
+
+def rewrites(sub, args):
+    """A call that changes the history of the branch checked out where it acts."""
+    if sub in REWRITE_FORMS:
+        values, forms = REWRITE_FORMS[sub]
+        return option_parts(args, values)[0][:1] in [[form] for form in forms]
+    return sub in REWRITES
 
 
 def previous_branch(sub, args):
@@ -534,8 +564,23 @@ def history_problem(command, cwd, states, calls):
 # ---- gh ----
 
 def gh_calls(command, states, esc):
-    """Each gh call as its words (program_calls: `gh api repos/cli/gh -X DELETE` is one call)."""
-    return [words for _, words in program_calls(command, states, esc, GH_WORD)]
+    """Each gh call as (its words, their raw text) (program_calls: `gh api repos/cli/gh -X DELETE` is one call)."""
+    return [(words, raws) for _, words, raws in program_calls(command, states, esc, GH_WORD)]
+
+
+def shell_fills(raw):
+    """Whether the shell fills in part of a word: a `$` or backtick outside single quotes (`$Q`, `"$Q"`, `$(...)`)."""
+    quote = None
+    for c in raw:
+        if quote == "'":
+            quote = None if c == "'" else quote
+        elif c in "$`":
+            return True
+        elif c == quote:
+            quote = None
+        elif quote is None and c in "\"'":
+            quote = c
+    return False
 
 
 def gh_command(words):
@@ -552,13 +597,14 @@ def gh_command(words):
     return (found + [None, None])[:2]
 
 
-def api_writes(words):
-    """Whether `gh api` writes: a method other than GET, else fields or --input (gh then sends POST). For graphql, which
-    is always POST: a mutation, or a query the guard cannot read (`-F query=@file`, `$(...)`, --input)."""
+def api_problem(words, raws, graphql):
+    """Why a `gh api` call is refused, or None for a read. REST writes with a method other than GET, else with fields or
+    --input (gh then sends POST). GraphQL, always POST, passes only where `graphql` allows it, with every query written
+    out: no mutation, no part the shell fills in (`$Q`, `$(...)`), no `-F query=@file` or --input."""
     method, fields, body, positional = None, [], False, []
     i = 0
     while i < len(words):
-        w = words[i]
+        w, raw = words[i], raws[i]
         i += 1
         if w.startswith("--"):
             name, eq, value = w.partition("=")
@@ -572,30 +618,35 @@ def api_writes(words):
         if name is None:
             continue
         if not eq:
-            value = words[i] if i < len(words) else ""
+            value, raw = (words[i], raws[i]) if i < len(words) else ("", "")
             i += 1
         if name == "method":
             method = value.upper()
         elif name == "field":
-            fields.append(value)
+            fields.append((value, raw))
         elif name == "input":
             body = True
     if (positional[1:2] or [""])[0].lower().rstrip("/").endswith("graphql"):
-        queries = [f.partition("=")[2] for f in fields if f.partition("=")[0] == "query"]
-        # A GraphQL `$variable` is no shell substitution; `$(`, `${` and a backtick are, and hide the query.
-        return body or any(q.startswith("@") or "$(" in q or "${" in q or "`" in q or MUTATION.search(q)
-                           for q in queries)
-    if method:
-        return method != "GET"
-    return bool(fields) or body
+        # Why: a builder or the merger has no use for GraphQL, and a mutation hides in a shell variable (`query=$q`).
+        if not graphql:
+            return "gh api graphql; a builder or the merger reads GitHub through gh pr, gh issue and a REST GET"
+        queries = [(f.partition("=")[2], raw) for f, raw in fields if f.partition("=")[0] == "query"]
+        # Why: a GraphQL `$variable` in single quotes is the query's own; anywhere else the shell fills it in.
+        if body or any(q.startswith("@") or shell_fills(raw) or MUTATION.search(q) for q, raw in queries):
+            return ("a GraphQL query the guard cannot read as a read (a mutation, a shell variable, a file); write the "
+                    "query out in single quotes")
+        return None
+    if (method != "GET") if method else (bool(fields) or body):
+        return "a GitHub write through gh api; writes to GitHub are the lead's"
+    return None
 
 
-def gh_problem(words):
+def gh_problem(words, raws, graphql):
     """gh is read-only for every profile: a known read verb passes, anything else is refused."""
     group, verb = gh_command(words)
     if group == "api":
         # Why: REST and GraphQL reach every write gh pr has, and more (a commit through contents/, a merge into main).
-        return "a GitHub write through gh api; writes to GitHub are the lead's" if api_writes(words) else None
+        return api_problem(words, raws, graphql)
     if group is None or verb is None or group in GH_READ_GROUPS or verb in GH_READ_VERBS:
         return None
     if group == "pr" and verb == "merge":
@@ -605,9 +656,9 @@ def gh_problem(words):
     return "a GitHub write (gh %s %s); gh is read-only here, writes to GitHub are the lead's" % (group, verb)
 
 
-def first_gh_problem(command, states, esc):
-    for words in gh_calls(command, states, esc):
-        problem = gh_problem(words)
+def first_gh_problem(command, states, esc, graphql=False):
+    for words, raws in gh_calls(command, states, esc):
+        problem = gh_problem(words, raws, graphql)
         if problem:
             return problem
     return None
@@ -646,11 +697,16 @@ def scout_git_problem(sub, args):
 
 def scout_problem(command, cwd, esc):
     states = scan(command, esc)
+    # Why: a scout's every git subcommand but a read is refused, so a git word among another program's arguments
+    # (`grep -c git README.md`) read as git would refuse a read.
+    programs = {m.end() for m in GIT_PROGRAM.finditer(command)}
     for call in git_calls(command, states, esc):
+        if call["end"] not in programs:
+            continue
         problem = scout_git_problem(call["sub"], call["args"])
         if problem:
             return problem
-    return first_gh_problem(command, states, esc)
+    return first_gh_problem(command, states, esc, graphql=True)
 
 
 def builder_problem(command, cwd, esc):
@@ -700,7 +756,7 @@ def merger_problem(command, cwd, esc):
             problem = problem or fetch_problem(args)
         if problem:
             return problem
-        if sub in REWRITES:
+        if rewrites(sub, args):
             history.append(call)
         if moves_head(sub, args):
             movers.append(call)

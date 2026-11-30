@@ -183,9 +183,7 @@ def region_end(text, start, limit, esc, outer=None):
             quote = c
         elif c == "&" and (text[i - 1] == ">" or text[i + 1:i + 2] == ">"):
             continue
-        elif c in ";|&\n\r)":
-            return i
-        elif c == "#" and text[i - 1].isspace():
+        elif c in ";|&\n\r)" or (c == "#" and text[i - 1].isspace()):
             return i
     return n
 
