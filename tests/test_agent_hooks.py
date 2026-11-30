@@ -891,16 +891,29 @@ class GitGuardGhReadOnlyTest(GuardCase):
             for command in ("gh pr --help", "gh help pr", "gh status", "gh --version"):
                 self.allowed(command)
 
+    def test_a_help_flag_as_a_value_is_no_help(self):
+        # PR #118 review: pflag takes the next word as a string flag's value, so these post and merge.
+        for profile in self.PROFILES + ("scout",):
+            self.args = (profile,)
+            for command in (PR + "comment 5 --body --help", PR + "merge 118 --subject -h --squash",
+                            "echo merge 1 | xargs gh pr -R -h", "echo comment 5 | xargs gh pr --body -h"):
+                self.refused(command)
+                self.refused(command, tool="PowerShell")
+
     def test_a_group_with_no_verb_in_text_passes(self):
         # #112 item 3: only a gh word that starts a statement unquoted, or that xargs runs, gets its verb elsewhere.
         for profile in self.PROFILES + ("scout",):
             self.args = (profile,)
-            for command in ("echo pr merge 1 | xargs gh -R o/r", "(gh pr)", "git status; gh issue"):
+            for command in ("echo pr merge 1 | xargs gh -R o/r", "(gh pr)", "git status; gh issue",
+                            "echo merge 1 | xargs \"gh\" pr", "echo merge 1 | xargs -n2 'gh' pr"):
                 self.refused(command)
                 self.refused(command, tool="PowerShell")
         self.args = ("builder",)
         for command in ('git commit -m "Read the ticket with gh issue"', "echo Read it with gh issue",
-                        "echo 'see gh pr'", 'cat <<EOF\nRead it with gh issue\nEOF'):
+                        "echo 'see gh pr'", 'cat <<EOF\nRead it with gh issue\nEOF',
+                        # PR #118 review: an xargs in text, or a gh word in xargs's quoted text, runs no gh.
+                        'git commit -m "Batch it with xargs, not gh pr"', "echo 'xargs gh pr'",
+                        'ls | xargs echo "see gh pr"'):
             self.allowed(command)
             self.allowed(command, tool="PowerShell")
 
