@@ -248,6 +248,13 @@ class BuilderGitGuardTest(GuardCase):
         ):
             self.allowed(command)
 
+    def test_the_ticket_loops_step_one_reads_pass_in_both_shells(self):
+        # PR #118 review: the issue's author read is quoted for PowerShell; the guard must still read it as a GET.
+        for command in ("gh issue view 118 --json number,title,author,body,labels,comments",
+                        "gh api 'repos/{owner}/{repo}/issues/118' --jq .author_association"):
+            self.allowed(command)
+            self.allowed(command, tool="PowerShell")
+
     def test_a_non_shell_call_passes(self):
         self.assertEqual(run_hook(GIT_GUARD, {"tool_name": "Read", "tool_input": {"file_path": "x"}}, "builder"), (0, ""))
 
