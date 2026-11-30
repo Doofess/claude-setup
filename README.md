@@ -27,7 +27,7 @@ Setting up a new PC in full and daily use: [docs/manual.md](docs/manual.md).
 - The `chief-of-staff` skill: the procedures the lead runs and the wiki's conventions.
 - The wiki: the private repo `Doofess/agent-wiki`, cloned to `C:\dev\agent-wiki` on every PC, with a folder per project and shared pages, where the lead keeps dated decisions, findings and lessons. Auto-memory keeps only the user's preferences.
 - The look and the other skills: the status bar, the session-cards mod, the theme, `pre-merge-review`, `advisor-switch` and `setup-check` (see below and the manual).
-- The saved workflows: `/setup-review`, from `workflows/` into `~/.claude/workflows/`.
+- The saved workflows: `/setup-review`, from `workflows/` into `~/.claude/workflows/`. Its args are plain words, all optional: `/setup-review round 3`, `/setup-review round=3 spec=75`, or a project's absolute path (the default is the session's working directory, which must be a git repo).
 
 **claude-setup's own toolset**, installed nowhere else:
 
@@ -53,7 +53,7 @@ The roster is the 11 agents in `.claude/agents/`, each made for a job that recur
 | `live-checker` | looks at a real window or page | Sonnet, medium | `live-check`, Playwright browser (six tools), read-only git guard |
 | `machine-checker` | checks this PC's setup | Sonnet, medium | `setup-check`, read-only git guard |
 | `test-runner` | runs the suites | Haiku, low | `Bash` and `Read` only, read-only git guard |
-| `merger` | merges finished tickets | Sonnet, medium | merger git guard |
+| `merger` | merges finished tickets | Sonnet, medium | edit check, merger git guard |
 
 Every agent also loads the guard that stops no process but a live-check demo window. A guard that cannot run refuses the call. The manual has the detail: [the roster](docs/manual.md#the-roster).
 

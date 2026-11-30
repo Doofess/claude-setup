@@ -214,19 +214,22 @@ a brief only names the ticket, the integration branch and pointers.
 
 | Agent | Tools | Skills it preloads | MCP server | Guards (`.claude/hooks/`) |
 |---|---|---|---|---|
-| `statusbar-dev` (Sonnet, high) | Read, Edit, Write, Grep, Glob, Bash, Skill | `tdd` | none | edit check, builder git guard, demo guard |
-| `mod-dev` (Opus, high) | same | `tdd`, `plugin-authoring` | none | edit check, builder git guard, demo guard |
-| `installer-dev` (Opus, high) | those plus PowerShell | `tdd` | none | edit check, builder git guard, demo guard |
-| `skill-writer` (Opus, high) | those plus PowerShell | `tdd`, `writing-for-agents` | none | edit check, builder git guard, demo guard |
+| `statusbar-dev` (Sonnet, high) | Read, Edit, Write, Grep, Glob, Bash | `tdd` | none | edit check, builder git guard, demo guard |
+| `mod-dev` (Opus, high) | those plus Skill | `tdd`, `plugin-authoring` | none | edit check, builder git guard, demo guard |
+| `installer-dev` (Opus, high) | `statusbar-dev`'s plus PowerShell | `tdd` | none | edit check, builder git guard, demo guard |
+| `skill-writer` (Opus, high) | `installer-dev`'s plus Skill | `tdd`, `writing-for-agents` | none | edit check, builder git guard, demo guard |
 | `docs-writer` (Sonnet, medium) | Read, Edit, Write, Grep, Glob, Bash | none | none | builder git guard, demo guard |
 | `engine-scout` (Sonnet, medium) | Read, Grep, Glob, Bash, PowerShell, WebFetch, WebSearch, Write | `live-check` | none | notes guard (its Write reaches only `shared/notes/claude-code` in the wiki clone), scout git guard, demo guard |
 | `platform-scout` (Sonnet, medium) | same as `engine-scout` | none | Microsoft Learn (remote) | notes guard (`shared/notes/windows`), scout git guard, demo guard |
 | `live-checker` (Sonnet, medium) | Read, Write, Grep, Glob, Bash, PowerShell | `live-check` | Playwright browser, 19 of its tools disallowed | scout git guard, demo guard |
 | `machine-checker` (Sonnet, medium) | Read, Grep, Glob, Bash, PowerShell | `setup-check` | none | scout git guard, demo guard |
-| `test-runner` (Haiku, low) | Bash, Read | none (it also skips CLAUDE.md) | none | scout git guard, demo guard |
-| `merger` (Sonnet, medium) | Read, Edit, Grep, Glob, Bash | none | none | merger git guard, demo guard |
+| `test-runner` (Haiku, low) | Bash, Read | none | none | scout git guard, demo guard |
+| `merger` (Sonnet, medium) | Read, Edit, Grep, Glob, Bash | none | none | edit check, merger git guard, demo guard |
 
 The builders (the first five rows) run in a worktree of their own, fresh per ticket. The three verifiers and the merger
+skip both CLAUDE.md files and the auto-memory index (`omitClaudeMd`): their own file and preloads carry their job, so
+they spend nothing on the lead's rules. Only mod-dev and skill-writer hold the Skill tool, which brings the whole skill
+listing into a spawn; statusbar-dev and installer-dev get their preloaded `tdd` without it. The three verifiers and the merger
 have a turn limit (`maxTurns`), the scouts and builders none.
 
 This repo's own lead toolset and roster are the worked example. Another project gets the same shape, not the same
@@ -506,7 +509,11 @@ The user level (written into `~/.claude/` on every PC) holds only:
   `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run);
 - the global rules (`global/CLAUDE.md` here, written as `~/.claude/CLAUDE.md`; see [The team lead](#the-team-lead));
 - skills: `advisor-switch`, `chief-of-staff`, `setup-check` and `pre-merge-review`;
-- saved workflows: `setup-review` (`workflows/setup-review.js` here, written into `~/.claude/workflows/`).
+- saved workflows: `setup-review` (`workflows/setup-review.js` here, written into `~/.claude/workflows/`). Run it as
+  `/setup-review round 3`, `/setup-review round=3 spec=75` or `/setup-review project D:\work\proj`: `round N` (also
+  `for round N`, `round N of M`), `spec N` or `#N`, and `project <absolute path>`, a key taking `=`, `:` or a space.
+  Without a project it reviews the session's working directory. A target that is not a git repo, or text it cannot
+  read, stops the run before any reviewer starts.
 
 Outside `~/.claude`, every PC also has the wiki clone in `C:\dev\agent-wiki`.
 

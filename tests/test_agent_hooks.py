@@ -1712,6 +1712,25 @@ class DemoGuardTest(GuardCase):
             with self.subTest(command=command):
                 self.assertIn("stop-demo.ps1", self.refused_in_both(command))
 
+    def test_the_port_killers_are_refused(self):
+        # #113: the usual retry after a refused stop when a port is still held; it stops whatever holds the port.
+        for command in (
+            "npx kill-port 8765",
+            "npx --yes kill-port 8765",
+            "npx fkill-cli :8765 --force",
+            "fkill :8765",
+            "npx killport 8765",
+            "pnpm dlx kill-port 8765 8766",
+            "node_modules/.bin/kill-port.cmd 8765",
+        ):
+            with self.subTest(command=command):
+                self.assertIn("stop-demo.ps1", self.refused_in_both(command))
+
+    def test_hyphenated_prose_with_a_stop_word_passes(self):
+        for command in ("rg -n kill-switch docs", "echo a fkill-free day", "ls C:/dev/kill-port-notes"):
+            self.allowed(command, tool="PowerShell")
+            self.allowed(command)
+
     def test_a_command_the_guard_cannot_read_is_refused(self):
         for command in ("pwsh -EncodedCommand UwB0AG8AcAAtAFAAcgBvAGMAZQBzAHMA", "powershell -enc UwB0AG8AcAA=", "pwsh -NoProfile -ec UwB0AG8AcAA="):
             self.refused_in_both(command)
@@ -1869,6 +1888,7 @@ public class QuietForm : System.Windows.Forms.Form {
 }
 '@
 function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePath, $ArgumentList)
+  Write-Output "started: $ArgumentList"
   if (-not $env:QUIET_WINDOW) { return }
   $f = New-Object QuietForm
   $f.Text = [regex]::Match($ArgumentList, 'LIVECHK[0-9a-f]{8}').Value
@@ -1900,6 +1920,13 @@ function Start-Sleep { }
         self.assertIn("no demo running", out)
         self.assertIn("closed its window, LIVECHK", out)
         self.assertFalse(os.path.exists(settings))
+        self.assertIn(" --permission-mode bypassPermissions ", out)  # no prompt, no turn: it renders as before
+
+    def test_a_prompted_demo_runs_outside_bypass(self):
+        # #113 (SIM 0009 attempt 3): a prompt runs a turn in a session with none of the calling agent's guards.
+        code, out, png, settings = self.capture("-Prompt", "hello", window=False)
+        self.assertIn(" --permission-mode dontAsk ", out)
+        self.assertNotIn("bypassPermissions", out)
 
     def test_no_window_exits_1_and_still_cleans_up(self):
         code, out, png, settings = self.capture(window=False)
