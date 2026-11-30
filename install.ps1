@@ -19,14 +19,15 @@
      C:\dev\agent-wiki, whatever folder this clone is in, when it is missing or fast-forwards it when it is clean and
      behind, through git with gh's credentials. A wiki with local changes or unpushed commits is reported and left as it is.
      A wiki clone with no user.name or user.email in any config gets this clone's, in its own .git/config
-  4. Merges settings.json keys into the existing file (env and skillOverrides per key; machine-local keys survive). The
-     skill overrides it wrote are recorded in the state file (`skillOverrides`), and one the template later drops is
-     removed while the machine still holds the recorded value
+  4. Merges settings.json keys into the existing file (env and skillOverrides per key, modelSettings per model and key;
+     machine-local keys survive). The skill overrides it wrote are recorded in the state file (`skillOverrides`), and
+     one the template later drops is removed while the machine still holds the recorded value
   5. Removes the retired visual setup (custom theme, status line, readable-session mod, keybinding, Windows Terminal
      Readable scheme) from the machine
   6. Installs a Nerd Font through winget when the machine has none, and sets terminal/profile.json's font (face and
      cellHeight) as the Windows Terminal default font whenever it differs, and drops a font face or cellHeight set
-     on any profile, so every profile looks the same
+     on any profile, so every profile looks the same. Then the status line command ends in --labels exactly when the
+     machine still has no Nerd Font, so the run that installs one gives icons
   7. Sets the Windows Terminal default colour scheme to terminal/profile.json's (Campbell) and drops a colorScheme
      set on any profile, so the default applies
   8. Sets the Windows Terminal start folder, adds a profile block that leaves System32 for C:\dev to both the PowerShell 7
@@ -43,9 +44,10 @@
      this clone when it is not installed for it, adding the claude-plugins-official marketplace first when it is missing
  11. Runs the status bar command from the installed settings.json on sample data and fails when its line is wrong
  12. Checks the session-cards mod is in CLAUDE_CODE_PLUGIN_DIRS and passes `claude plugin validate`
- 13. Prints the `Same experience` table (font, colour scheme, Claude Code theme, status line, mod folder, tool
-     versions, the global rules file, the saved workflows, the agent-wiki clone and its commit identity, the pre-merge gate script, ruff,
-     Biome and Matt Pocock's plugin) and fails when a row is FAIL
+ 13. Prints the `Same experience` table (font, colour scheme, the settings file, Claude Code theme, status line, Opus
+     5.5's auto-compact window, mod folder, tool versions and the native Claude Code install, the global rules file,
+     the saved workflows, the agent-wiki clone and its commit identity, the pre-merge gate script, ruff, Biome and
+     Matt Pocock's plugin) and fails when a row is FAIL
 
 .PARAMETER SkipFont
   Do not install a Nerd Font or touch the Windows Terminal font (the font rows of the check read `kept`).
@@ -161,6 +163,7 @@ function Merge-PluginDirs([string]$current, [string]$ours) {
 #   skillOverrides  per skill (repo wins), so a machine's own overrides survive; one the template drops is taken back
 #                   by Remove-DroppedSkillOverrides, from the record Save-SkillOverrides keeps
 #   permissions     arrays unioned, scalars repo
+#   modelSettings   per model and per key (repo wins), so the per-model keys /effort and /autocompact write survive
 #   everything else replaced wholesale by the repo's value
 # CLAUDE_CODE_PLUGIN_DIRS inside env is a union (see Merge-PluginDirs), so a machine's own mod folders survive.
 # "<repo>" in a template string value stands for this clone's path (forward slashes).
@@ -190,6 +193,11 @@ function Merge-ClaudeSettings($current, $template, [string]$repoDir) {
       $target = if ($hasObj) { $existing.Value } else { [pscustomobject]@{} }   # never the template's own object
       foreach ($v in $prop.Value.PSObject.Properties) { $target | Add-Member -NotePropertyName $v.Name -NotePropertyValue $v.Value -Force }
       $current | Add-Member -NotePropertyName 'skillOverrides' -NotePropertyValue $target -Force
+    } elseif ($prop.Name -eq 'modelSettings' -and $hasObj -and (Test-IsObject $prop.Value)) {
+      # A copy of the template's, so its objects never end up in $current; Merge-Json then goes model by model and key
+      # by key, so the per-model keys /effort and /autocompact write (and other models) stay.
+      $ours = $prop.Value | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+      $current | Add-Member -NotePropertyName 'modelSettings' -NotePropertyValue (Merge-Json $existing.Value $ours) -Force
     } elseif ($prop.Name -eq 'permissions' -and $hasObj) {
       $merged = Merge-Json $existing.Value $prop.Value
       $current | Add-Member -NotePropertyName 'permissions' -NotePropertyValue $merged -Force
@@ -1771,6 +1779,105 @@ function Get-WikiIdentityRow([string]$dir, [scriptblock]$git = { & git @args }) 
   [pscustomobject]@{ Actual = "$($id.'user.name') <$($id.'user.email')>"; Ok = $true }
 }
 
+# ---- The checks on a new PC ----
+# The installed ~/.claude/settings.json for the checks: Settings (an empty object unless State is ok) and State (ok,
+# missing, or unreadable: why). -Check runs before the first install too, when the file is not there yet.
+function Read-InstalledSettings([string]$path) {
+  $none = [pscustomobject]@{}
+  if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return [pscustomobject]@{ Settings = $none; State = 'missing' } }
+  try {
+    $text = Read-Utf8 $path
+    if (-not $text.Trim()) { return [pscustomobject]@{ Settings = $none; State = 'unreadable: the file is empty' } }
+    $s = $text | ConvertFrom-Json -ErrorAction Stop
+  } catch {
+    return [pscustomobject]@{ Settings = $none; State = "unreadable: $($_.Exception.Message)" }
+  }
+  if (-not (Test-IsObject $s)) { return [pscustomobject]@{ Settings = $none; State = 'unreadable: not a JSON object' } }
+  [pscustomobject]@{ Settings = $s; State = 'ok' }
+}
+
+# The status bar draws Nerd Font icons; on a PC without a Nerd Font its command ends in --labels (short words instead
+# of glyphs), so the bar reads in whatever font the terminal uses. Runs after the font step, so the run that installs
+# the font gives icons. Changes $settings in place; returns 'added', 'removed' or '' (nothing to change).
+function Set-StatusLineLabels($settings, [bool]$hasNerdFont) {
+  $sl = $settings.PSObject.Properties['statusLine']
+  if (-not $sl -or -not $sl.Value -or -not $sl.Value.PSObject.Properties['command']) { return '' }
+  $cmd = [string]$sl.Value.command
+  $has = $cmd -match ' --labels$'
+  if ($hasNerdFont -and $has) { $sl.Value.command = $cmd -replace ' --labels$', ''; return 'removed' }
+  if (-not $hasNerdFont -and -not $has) { $sl.Value.command = "$cmd --labels"; return 'added' }
+  return ''
+}
+
+# The `Claude Code version` row: new enough, and from the native installer, which updates itself (the template's
+# autoUpdatesChannel) and keeps each version's binary in ~/.local/share/claude/versions, where the engine notes search
+# it. A winget or npm install does neither. $claudePath is where `claude` resolves on PATH ('' when it does not).
+function Get-ClaudeVersionRow([string]$versionText, [string]$claudePath, [string]$homeDir, [version]$min) {
+  $have = [regex]::Match($versionText, '\d+\.\d+\.\d+').Value
+  $exe = Join-Path $homeDir '.local\bin\claude.exe'
+  $native = $have -and $claudePath -and (($claudePath -replace '/', '\') -ieq $exe) -and
+    (Test-Path -LiteralPath (Join-Path $homeDir ".local\share\claude\versions\$have"))
+  $how = if ($native) { 'native' }
+    elseif (-not $claudePath) { 'not the native installer: claude not found' }
+    elseif (($claudePath -replace '/', '\') -ieq $exe) { "not the native installer: no ~/.local/share/claude/versions/$have" }
+    else { "not the native installer: $claudePath" }
+  [pscustomobject]@{
+    Expected = ">= $min, native installer"
+    Actual = "$(if ($have) { $have } else { 'unknown' }), $how"
+    Ok = [bool]($native -and [version]$have -ge $min)
+  }
+}
+
+# The `Auto-compact window` row: for each model the template's modelSettings gives a window (Opus 5.5's 1M), the
+# window the user settings give it, in Claude Code 2.1.332's order: CLAUDE_CODE_AUTO_COMPACT_WINDOW (settings.json's
+# env, which Claude Code puts over the shell's $shellEnv), then the model's modelSettings entry (its exact key, else a
+# [1m] or dated spelling), then the top-level autoCompactWindow, else auto. A project's or local settings file outranks
+# the user file in a session there; those are not read.
+function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
+  $envName = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'
+  $tplModels = $template.PSObject.Properties['modelSettings']
+  $want = @(); $have = @(); $ok = $true
+  foreach ($m in @(if ($tplModels -and (Test-IsObject $tplModels.Value)) { $tplModels.Value.PSObject.Properties })) {
+    if (-not (Test-IsObject $m.Value) -or -not $m.Value.PSObject.Properties['autoCompactWindow']) { continue }
+    $wantWindow = [string]$m.Value.autoCompactWindow
+    $window = $null; $source = ''
+    $envObj = $settings.PSObject.Properties['env']
+    $envSet = if ($envObj -and (Test-IsObject $envObj.Value)) { $envObj.Value.PSObject.Properties[$envName] } else { $null }
+    if ($envSet -and [string]$envSet.Value) { $window = [string]$envSet.Value; $source = "env.$envName" }
+    elseif ($shellEnv) { $window = $shellEnv; $source = "$envName in the environment" }
+    else {
+      $per = $settings.PSObject.Properties['modelSettings']
+      if ($per -and (Test-IsObject $per.Value)) {
+        foreach ($e in $per.Value.PSObject.Properties) {
+          if (-not (Test-IsObject $e.Value) -or -not $e.Value.PSObject.Properties['autoCompactWindow']) { continue }
+          if ($e.Name -ceq $m.Name) { $window = [string]$e.Value.autoCompactWindow; $source = 'modelSettings'; break }
+          $key = ($e.Name -replace '\[1m\]$', '') -replace '-\d{8}$', ''
+          if ($null -eq $window -and $key -ceq $m.Name) { $window = [string]$e.Value.autoCompactWindow; $source = "modelSettings $($e.Name)" }
+        }
+      }
+      $top = $settings.PSObject.Properties['autoCompactWindow']
+      if ($null -eq $window -and $top) { $window = [string]$top.Value; $source = 'top level' }
+      if ($null -eq $window) { $window = 'auto'; $source = 'unset' }
+    }
+    $want += "$($m.Name): $wantWindow"
+    $have += "$($m.Name): $window ($source)"
+    if ($window -ne $wantWindow) { $ok = $false }
+  }
+  [pscustomobject]@{ Expected = ($want -join '; '); Actual = ($have -join '; '); Ok = $ok }
+}
+
+# The `Status line command` row: --labels exactly when the PC has no Nerd Font, as Set-StatusLineLabels leaves it.
+function Get-StatusLineRow($settings, [bool]$hasNerdFont) {
+  $sl = $settings.PSObject.Properties['statusLine']
+  $cmd = if ($sl -and $sl.Value -and $sl.Value.PSObject.Properties['command']) { [string]$sl.Value.command } else { '' }
+  $want = if ($hasNerdFont) { 'statusbar\.py$' } else { 'statusbar\.py --labels$' }
+  [pscustomobject]@{
+    Expected = 'ends with statusbar.py' + $(if ($hasNerdFont) { '' } else { ' --labels' })
+    Actual = $(if ($cmd) { $cmd } else { 'unset' })
+    Ok = [bool]($cmd -match $want)
+  }
+}
+
 foreach ($tool in 'claude', 'git', 'python') {
   if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
     throw "'$tool' not found on PATH. See docs/manual.md, 'Set up a new machine', for the desktop bootstrap list."
@@ -1902,13 +2009,7 @@ if (-not $Check) {
   $current = Merge-ClaudeSettings $current $template $repo
   foreach ($n in @(Remove-DroppedSkillOverrides $current $template $writtenOverrides)) { Write-Host "    removed from settings.json: skillOverrides.$n (the template no longer sets it)" }
   foreach ($d in @(Remove-UserAdvisor $current)) { Write-Host "    removed from settings.json: $d (the advisor is per project: advisor-switch skill)" }
-  # The status bar draws Nerd Font icons; on a machine without a Nerd Font the installed command gets --labels
-  # (short words instead of glyphs), so the bar reads in whatever font the terminal uses.
-  $slProp = $current.PSObject.Properties['statusLine']
-  if ($slProp -and $slProp.Value -and $slProp.Value.PSObject.Properties['command'] -and @(Get-NerdFontFiles).Count -eq 0) {
-    $cmd = [string]$slProp.Value.command
-    if ($cmd -notmatch '--labels') { $slProp.Value | Add-Member -NotePropertyName command -NotePropertyValue "$cmd --labels" -Force }
-  }
+  # The status line gets --labels or not after the font step (4d1), once this run has installed the font or not.
   Write-Utf8NoBom $settingsPath (($current | ConvertTo-Json -Depth 20) + "`n")
   Save-SkillOverrides $stateFile $template   # only once settings.json holds them
 
@@ -1986,6 +2087,16 @@ if (-not $Check) {
       }
       if (@($wtSettings).Count -eq 0) { Write-Color '    Windows Terminal not found; set the terminal font to a Nerd Font by hand' 228 }
     }
+  }
+
+  # 4d1. Status bar icons, after the font step (and under -SkipFont too), so the run that installs the font gives icons.
+  $hasNerdFont = @(Get-NerdFontFiles).Count -gt 0
+  $barSettings = Read-Utf8 $settingsPath | ConvertFrom-Json
+  $barChange = Set-StatusLineLabels $barSettings $hasNerdFont
+  if ($barChange) {
+    Write-Utf8NoBom $settingsPath (($barSettings | ConvertTo-Json -Depth 20) + "`n")
+    if ($barChange -eq 'added') { Write-Color '    no Nerd Font: the status bar shows words (--labels) instead of icons' 228 }
+    else { Write-Host '    a Nerd Font is installed: the status bar shows icons (--labels removed)' }
   }
 
   # 4d2. Colour scheme. The status bar's and the session-cards mod's colours are the terminal's own 16, so every machine
@@ -2149,12 +2260,14 @@ $ErrorActionPreference = 'Continue'
 # require one row with the sample's model, branch, context percentage and cost, plus the meter glyph (so the
 # UTF-8 round trip through Git Bash is proven, not assumed). The bar uses no icon font: its only non-ASCII
 # characters are ones every monospace font has.
+# Before the first install there is no settings.json: the checks then read an empty one, and its row below fails.
+$settingsRead = Read-InstalledSettings $settingsPath
+$installed = $settingsRead.Settings
 Write-Step 'Status bar check'
 $py = & python -c "import sys;print(sys.version_info[:2]>=(3,10))" 2>&1
 if (("$py").Trim() -ne 'True') {
   $failures += "status bar: python is not Python 3.10+ (the Windows Store alias?): $py"
 } else {
-  $installed = Read-Utf8 $settingsPath | ConvertFrom-Json
   $slProp = $installed.PSObject.Properties['statusLine']
   $barCommand = if ($slProp -and $slProp.Value) { [string]$slProp.Value.command } else { '' }
   if (-not $barCommand) {
@@ -2175,7 +2288,6 @@ if (("$py").Trim() -ne 'True') {
 # <repo>/mods/session-cards there). Prove the variable names this clone's folder and that Claude Code accepts the folder.
 Write-Step 'Session cards mod'
 $modDir = ($repo -replace '\\', '/') + '/mods/session-cards'
-$installed = Read-Utf8 $settingsPath | ConvertFrom-Json
 $pdEnv = if ($installed.PSObject.Properties['env'] -and $installed.env) { $installed.env.PSObject.Properties['CLAUDE_CODE_PLUGIN_DIRS'] } else { $null }
 $modListed = $pdEnv -and (@(([string]$pdEnv.Value).Split(';') | ForEach-Object { Format-DirKey $_ }) -contains (Format-DirKey $modDir))
 $claudeVersionText = (& claude --version 2>&1 | Out-String).Trim()
@@ -2208,18 +2320,21 @@ Add-SameRow 'Terminal font face' "$nerdFontFace, none on the default profile" $f
 Add-SameRow 'Terminal cellHeight' "$wantHeight, none on the default profile" $heightActual ([bool]($wtLook -and $wtLook.CellHeight -eq $wantHeight -and -not $wtLook.ProfileCellHeight)) $fontKept
 $schemeActual = if (-not $wtLook) { 'no Windows Terminal settings' } elseif ($wtLook.ProfileScheme) { "$($wtLook.Scheme); default profile sets $($wtLook.ProfileScheme)" } else { "$($wtLook.Scheme)" }
 Add-SameRow 'Terminal colour scheme' "$wantScheme, none on the default profile" $schemeActual ([bool]($wtLook -and $wtLook.Scheme -eq $wantScheme -and -not $wtLook.ProfileScheme)) ([bool]$KeepScheme)
+Add-SameRow 'Claude Code settings' '~/.claude/settings.json, a JSON object' $settingsRead.State ($settingsRead.State -eq 'ok')
 $themeProp = $installed.PSObject.Properties['theme']
 $wantTheme = [string]$template.theme
 # A custom theme (custom:<slug>) also needs its file, or Claude Code falls back to its default theme.
 $themeFileOk = -not $wantTheme.StartsWith('custom:') -or (Test-Path (Join-Path $claudeDir "themes\$($wantTheme.Substring(7)).json"))
 Add-SameRow 'Claude Code theme' $wantTheme $(if ($themeProp) { [string]$themeProp.Value } else { 'unset' }) ([bool]($themeProp -and $themeProp.Value -eq $wantTheme -and $themeFileOk))
-$slInst = $installed.PSObject.Properties['statusLine']
-$slCmd = if ($slInst -and $slInst.Value) { [string]$slInst.Value.command } else { '' }
-Add-SameRow 'Status line command' 'ends with statusbar.py [--labels]' $(if ($slCmd) { $slCmd } else { 'unset' }) ($slCmd -match 'statusbar\.py( --labels)?$')
+$slRow = Get-StatusLineRow $installed (@(Get-NerdFontFiles).Count -gt 0)
+Add-SameRow 'Status line command' $slRow.Expected $slRow.Actual $slRow.Ok
+$windowRow = Get-AutoCompactRow $installed $template ([string]$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW)
+Add-SameRow 'Auto-compact window' $windowRow.Expected $windowRow.Actual $windowRow.Ok
 Add-SameRow 'Session cards mod' $modDir $(if ($modListed) { 'in CLAUDE_CODE_PLUGIN_DIRS' } else { 'not in CLAUDE_CODE_PLUGIN_DIRS' }) ([bool]$modListed)
-$minClaude = [version]'2.1.308'
-$haveClaude = [regex]::Match($claudeVersionText, '\d+\.\d+\.\d+').Value
-Add-SameRow 'Claude Code version' ">= $minClaude" $(if ($haveClaude) { $haveClaude } else { 'unknown' }) ([bool]($haveClaude -and [version]$haveClaude -ge $minClaude))
+$claudeCmd = Get-Command claude -ErrorAction SilentlyContinue | Select-Object -First 1
+$claudePath = if ($claudeCmd) { [string]$claudeCmd.Source } else { '' }
+$claudeVersionRow = Get-ClaudeVersionRow $claudeVersionText $claudePath $HOME '2.1.308'
+Add-SameRow 'Claude Code version' $claudeVersionRow.Expected $claudeVersionRow.Actual $claudeVersionRow.Ok
 $havePy = [regex]::Match((& python --version 2>&1 | Out-String), '\d+\.\d+(\.\d+)?').Value
 Add-SameRow 'Python version' '>= 3.10' $(if ($havePy) { $havePy } else { 'unknown' }) ([bool]($havePy -and [version]$havePy -ge [version]'3.10'))
 $gitBash = Get-GitBash

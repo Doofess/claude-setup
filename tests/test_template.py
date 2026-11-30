@@ -8,7 +8,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Keys the template once held and no longer may: each is back at Claude Code's default.
 REMOVED_KEYS = (
-    "enabledPlugins", "extraKnownMarketplaces", "hooks", "deniedMcpServers", "modelSettings",
+    "enabledPlugins", "extraKnownMarketplaces", "hooks", "deniedMcpServers",
     "enableArtifact", "enableWorkflows",
 )
 REMOVED_ENV = ("CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_DISABLE_FAST_MODE")
@@ -39,7 +39,7 @@ class TemplatePolicyTest(unittest.TestCase):
         self.assertEqual(sorted(t), sorted([
             "permissions", "model", "effortLevel", "theme", "env", "statusLine", "autoCompactWindow", "feedbackDrafts",
             "autoUpdatesChannel", "skipDangerousModePermissionPrompt", "switchModelsOnFlag", "agentPushNotifEnabled",
-            "tui", "editorMode", "remoteControlAtStartup", "skillOverrides",
+            "tui", "editorMode", "remoteControlAtStartup", "skillOverrides", "modelSettings",
         ]))
         self.assertEqual(t["permissions"], {"defaultMode": "bypassPermissions"})
         self.assertEqual(sorted(t["env"]), ["CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION", "CLAUDE_CODE_NATIVE_CURSOR", "CLAUDE_CODE_PLUGIN_DIRS"])
@@ -55,6 +55,14 @@ class TemplatePolicyTest(unittest.TestCase):
         t = template()
         self.assertEqual(t["model"], "opus")
         self.assertEqual(t["effortLevel"], "xhigh")
+
+    def test_opus_5_5_alone_compacts_at_1m(self):
+        # The user's decision (2026-11-30): the lead's Opus 5.5 runs a 1,000,000-token auto-compact window. On 2.1.332 a
+        # top-level 1M gives Sonnet 5.5 and Haiku 5.5 1M too (each has a 1M context; probed with /context), so the 1M is
+        # Opus 5.5's own modelSettings entry, which beats the top level within the file, and the others keep 300k.
+        t = template()
+        self.assertEqual(t["modelSettings"], {"claude-opus-5-5": {"autoCompactWindow": 1000000}})
+        self.assertEqual(t["autoCompactWindow"], 300000)
 
     def test_the_universal_skill_overrides_are_exactly_these_and_all_off(self):
         overrides = template()["skillOverrides"]

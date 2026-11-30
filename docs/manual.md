@@ -16,8 +16,8 @@ The line along the bottom of Claude Code, read left to right:
 - **Where you are**: the repo (GitHub in violet, GitLab in its orange with its own icon, read from the origin remote) and the branch (Claude Code shows the PR badge itself; on the hint line the mod draws its `#` yellow and the number white and underlined, still a link to the PR).
 - **Who is working**: the model and the effort level. Each model and each effort level has its own colour, so you can
   tell at a glance whether you're on Opus (Claude orange) or Sonnet, at high or medium. Fable's name is a gold gradient, and a running Fable subagent's row pulses.
-- **How full the context is**: a meter that reaches 100% at the auto-compact point (about 267k of the 300k window), not
-  at the end of the window. When it's full, it's time to `/clear`.
+- **How full the context is**: a meter that reaches 100% at the auto-compact point (about 967k of Opus 5.5's 1M window,
+  267k of the 300k window other models get), not at the end of the window. When it's full, it's time to `/clear`.
 - **How much plan is left**: the 5-hour and 7-day usage meters, each with the time until it resets.
 - **What the session has cost**, in green.
 - **How long the session has run**, beside a clock, both in the repo name's violet.
@@ -52,7 +52,8 @@ permissions text:
 ![At 104 columns the bar keeps repo, branch, model, effort, context and the 5-hour meter; the 7-day meter moves onto the hint line with its reset time, right-aligned](images/hint-overflow.png)
 
 The icons come from a Nerd Font. On a machine without one, the installer switches the bar to short words instead
-(`ctx`, `5H`, `7D`), so it reads fine in any monospace font. To see the bar without starting Claude Code, run
+(`ctx`, `5H`, `7D`), so it reads fine in any monospace font. It decides after its font step, so the run that installs
+the Nerd Font gives icons, and a later run that finds one takes the words away. To see the bar without starting Claude Code, run
 `python statusbar.py --demo`.
 
 ### Session cards
@@ -194,29 +195,38 @@ This repo is a project like any other, with a toolset of its own that is install
 
 ## Set up a new machine (Windows)
 
-1. Install [Claude Code](https://code.claude.com), [Git for Windows](https://git-scm.com) (it brings Git Bash),
-   [GitHub CLI](https://cli.github.com), [Node](https://nodejs.org) 26+ and [Python](https://python.org) 3.10+. With winget:
+1. Install [Git for Windows](https://git-scm.com) (it brings Git Bash), [GitHub CLI](https://cli.github.com),
+   [Node](https://nodejs.org) 26+ and [Python](https://python.org) 3.10+ with winget, and
+   [Claude Code](https://code.claude.com) with its native installer:
 
    ```powershell
-   winget install Anthropic.ClaudeCode Git.Git GitHub.cli OpenJS.NodeJS Python.Python.3.14
-   npm i -g pnpm
+   winget install Git.Git GitHub.cli OpenJS.NodeJS Python.Python.3.14
+   irm https://claude.ai/install.ps1 | iex
    ```
 
-   The installer adds the two linters itself: ruff and the repo's pinned Biome (below).
+   The native installer puts `claude` in `~/.local/bin`, keeps each version under `~/.local/share/claude/versions` (where
+   the engine notes search the binary) and updates itself, so the template's `autoUpdatesChannel: latest` works. A
+   winget or npm install does none of that, and `-Check`'s `Claude Code version` row fails on it. The installer adds
+   the two linters itself: ruff and the repo's pinned Biome (below).
 
-2. Run `claude` once and sign in, then `gh auth login`.
-3. Clone and install:
+2. Open a new terminal. Both installs change the PATH, and the shell that ran them keeps its old one, so `claude`,
+   `gh` and `npm` are not found there.
+3. In the new terminal: `npm i -g pnpm`, run `claude` once and sign in, then `gh auth login`.
+4. Clone, check and install:
 
    ```powershell
    git clone https://github.com/Doofess/claude-setup C:\dev\claude-setup
    cd C:\dev\claude-setup
+   .\install.cmd -Check
    .\install.cmd
    ```
 
    `install.cmd` runs `install.ps1` under PowerShell 7 when it is installed, else Windows PowerShell, past 5.1's
-   blocked-scripts policy. From Git Bash, run `./install.sh`, which calls it.
+   blocked-scripts policy. From Git Bash, run `./install.sh`, which calls it. `-Check` before the first install
+   changes nothing and shows what the install will fix: with no `~/.claude/settings.json` yet, its `Claude Code
+   settings` row and the rows that read that file fail.
 
-4. Restart Claude Code and open a new terminal tab.
+5. Restart Claude Code and open a new terminal tab.
 
 The installer installs JetBrainsMono Nerd Font through winget if the machine has no Nerd Font, sets Windows Terminal's
 font and colour scheme. On a PC that still has the old setup, its first run also does the
@@ -308,8 +318,14 @@ hands to you with the exact command.
 
 After installing, the installer prints a `Same experience` table (`name  expected  actual  ok|FAIL`) and fails if any
 row is wrong. It checks everything that decides what the screen looks like: the Nerd Font and Windows Terminal's font
-face and `cellHeight`, the `Campbell` colour scheme, Claude Code's theme (`custom:clear` with its file), the status line command, the
-session-cards mod being loaded, and Claude Code 2.1.308+, Python 3.10+ and Git Bash. The shell rows cover the rest:
+face and `cellHeight`, the `Campbell` colour scheme, `Claude Code settings` (`~/.claude/settings.json` there and a
+JSON object; before the first install it reads `missing`, a FAIL, and the rows that read the file fail with it, with
+no raw error), Claude Code's theme (`custom:clear` with its file), the status line command (ending in `--labels`
+exactly when the PC has no Nerd Font), `Auto-compact window` (the window `~/.claude/settings.json` gives Opus 5.5, in
+Claude Code's order: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in its `env` or the shell's, then the model's `modelSettings`
+entry, then the top-level `autoCompactWindow`; anything but the template's 1000000 is a FAIL), the session-cards mod
+being loaded, and Claude Code 2.1.308+ from the native installer (`claude` resolving to `~/.local/bin/claude.exe`,
+with its version in `~/.local/share/claude/versions`), Python 3.10+ and Git Bash. The shell rows cover the rest:
 `Terminal profile overrides` (no profile sets its own font or colour scheme; `-KeepFont` / `-SkipFont` excuse font overrides and `-KeepScheme` colour scheme ones, and the row shows `kept`), `Terminal default profile` (PowerShell 7),
 `Git Bash profile` (present in Windows Terminal), `PowerShell 7` (pwsh found), `Windows PowerShell policy`
 (RemoteSigned or looser; a group-policy pin that is stricter is a FAIL and named), `PowerShell profiles` (the
@@ -338,9 +354,18 @@ The install records the keep flags it ran with in `~/.claude/claude-setup-state.
 
 ## Changing something
 
-Edit the files here, run `.\install.ps1`, commit and push. On the other machine: `git pull`, then `.\install.ps1`.
+`main` is protected: a change reaches it only through a reviewed pull request, as CLAUDE.md's Flow says.
 
-From Claude Code's `!` prompt (Git Bash, so use forward slashes):
+1. Work in a worktree under `.claude/worktrees/`, on a branch of its own, and commit there.
+2. Push the branch and open a pull request.
+3. Run the `pre-merge-review` skill on it, then merge the reviewed head:
+   `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`. Leave the worktree directory
+   first, or its removal fails.
+4. Install from `main`, never from a worktree (a worktree's install points `CLAUDE_CODE_PLUGIN_DIRS` at the worktree):
+   `git pull` in `C:\dev\claude-setup`, then `pwsh -NoProfile -File install.ps1`.
+
+On the other machine: `git pull` on `main`, then the same install. From Claude Code's `!` prompt (Git Bash, so use
+forward slashes):
 
 ```bash
 git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/dev/claude-setup/install.ps1
@@ -348,7 +373,8 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 
 ## Daily habits
 
-- `/clear` when the context meter nears 100% (the auto-compact point), or when `/context` shows usage near 267k.
+- `/clear` when the context meter nears 100% (the auto-compact point), or when `/context` shows usage near 967k on
+  Opus 5.5 (267k on a model with the 300k window).
 - `/usage` weekly; `/context` when a session feels heavy; `/skill-doctor` monthly to spot skills that load but never run.
 - Start sessions from the repo folder, not `C:\Windows\System32`. Windows Terminal opens in `C:\dev`, and the
   PowerShell 7 profile moves a shell started in System32 (Start menu, taskbar) to `C:\dev`.
@@ -359,7 +385,7 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 
 | In this repo | On the machine |
 | --- | --- |
-| `settings.json` | written fresh as `~/.claude/settings.json` on a PC's first run, merged into it after (model and effort, theme, status line, `env`, skill overrides, permissions; see the merge rules below) |
+| `settings.json` | written fresh as `~/.claude/settings.json` on a PC's first run, merged into it after (model and effort, theme, status line, `env`, skill overrides, Opus 5.5's window in `modelSettings`, permissions; see the merge rules below) |
 | `global/CLAUDE.md` | `~/.claude/CLAUDE.md`, the global rules, written on every run when missing or different (after the clean slate's one-time deletion of the old file); the file it replaces goes to the run's backup folder |
 | none (`Doofess/agent-wiki`, a private repo of its own) | cloned to `C:\dev\agent-wiki`, whatever folder the claude-setup clone is in, through `gh`'s credentials, fast-forwarded on every run when clean; local changes and unpushed commits are left alone |
 | `themes/*.json` | `~/.claude/themes/`; `custom:clear` is Claude Code's `dark` with `userMessageBackground` set to Campbell's background `#0c0c0c`, so the sticky prompt line at the top (the last prompt, once it scrolls away) has no grey bar, and `background` set to Campbell's bright white `#F2F2F2`, so background work (the `1 shell` pill under the prompt, the background-tasks dialog) is white instead of cyan. A typed `/command`'s echo row and the selected row in the background-tasks list lose their grey too. Its text stays the dim `subtle` grey and it has no border: Claude Code draws that one-row line itself, with no mod hook |
@@ -401,7 +427,8 @@ The user level (written into `~/.claude/` on every PC) holds only:
 
 - the template (`settings.json` here, written into `~/.claude/settings.json`): the status line, the `custom:clear`
   theme, the session-cards mod, permissions (`bypassPermissions`), the model (`opus`) at `xhigh` effort, the 11 skills
-  no project uses turned off, and a few preferences (`autoCompactWindow`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run);
+  no project uses turned off, and a few preferences (`autoCompactWindow` at 300k, with Opus 5.5's own 1M in
+  `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run);
 - the global rules (`global/CLAUDE.md` here, written as `~/.claude/CLAUDE.md`; see [The team lead](#the-team-lead));
 - skills: `advisor-switch`, `chief-of-staff`, `setup-check` and `pre-merge-review`;
 - saved workflows: `setup-review` (`workflows/setup-review.js` here, written into `~/.claude/workflows/`).
@@ -418,9 +445,16 @@ project that needs one adds it in its own `.claude/settings.json` (MCP servers i
 
 On a PC's first run the template is written as `~/.claude/settings.json` (see the clean slate above). After that
 `settings.json` is merged into the machine's: `env` and `skillOverrides` entry by entry (the repo wins a conflict, the
-machine's other entries stay, so a skill a machine turned off itself stays off), `permissions` with arrays unioned, and
-every other key replaced by the repo's value. A key removed from
-the repo stays on the machine, so retiring one needs an explicit step in `install.ps1`.
+machine's other entries stay, so a skill a machine turned off itself stays off), `modelSettings` model by model and key
+by key (the template's `claude-opus-5-5.autoCompactWindow` wins; the per-model `effortLevel`, `maxEffortLevel` and
+windows that `/effort` and `/autocompact` save, and every other model's entry, stay), `permissions` with arrays
+unioned, and every other key replaced by the repo's value. A key removed from the repo stays on the machine, so
+retiring one needs an explicit step in `install.ps1`.
+
+Within one settings file Claude Code (2.1.332) takes a model's `modelSettings` window over the top-level
+`autoCompactWindow`, and clamps either to the model's context. Sonnet 5.5 and Haiku 5.5 have a 1M context too, so a
+top-level 1M would give them 1M as well (probed with `/context`, 2026-11-30); the 1M is Opus 5.5's own entry, and the
+other models keep the top-level 300k.
 
 `skillOverrides` is the exception: its overrides retire themselves. Each run records the overrides it wrote (the
 template's) as `skillOverrides` in `~/.claude/claude-setup-state.json`, rewriting the record only when it changes. On
