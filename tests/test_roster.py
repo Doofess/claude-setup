@@ -697,17 +697,27 @@ class RosterTest(unittest.TestCase):
         # 1: on the builder's worktree before the merger takes the branch, else after the PR merges and install runs.
         # 2: what the PR closes while a check is pending lives in the tracker doc, which Matt's skills read (review
         # round 2 on PR #125); the rule points there and says none of it.
-        # 3: a failure goes to a fresh builder of that area, whose brief names the failed builder's branch (git will not
-        # check out a branch the old worktree still holds), or, after the merge, to a new integration branch from main
+        # 3, as the user revised it on #129 (2026-11-30): a failure on the builder's worktree goes back as a review
+        # finding does, pointed at; after the merge, to a fresh builder on a new integration branch from main
         # (`--delete-branch` removed the old one and the merger's guard refuses work on main); then it rechecks.
         for token in ("`live-checker`", "worktree", "merger", "`install.ps1`", "`machine-checker`",
-                      "`docs/agents/issue-tracker.md`", "How work closes", "fresh builder", "same ticket", "brief",
-                      "failed builder's branch", "new integration branch", "from main"):
+                      "`docs/agents/issue-tracker.md`", "How work closes", "review finding", "fresh builder",
+                      "same ticket", "new integration branch", "from main"):
             self.assertIn(token, rule[0])
         for token in ("Refs #", "Closes #"):
             self.assertNotIn(token, text)
-        # Only the lead's Flow routes work to a fresh builder: this failure, and a builder that cannot be resumed (#129).
-        self.assertEqual(text.count("fresh builder"), flow.count("fresh builder"))
+        # Work goes to a fresh builder on two routes only, both the lead's, in Flow: a builder that cannot be resumed,
+        # and a check that fails after the merge (#129, PR #130 review round 3). Every clause naming one is one of them.
+        routes = set()
+        for clause in re.split(r"; |\. ", text):
+            if "fresh builder" in clause:
+                self.assertIn(clause, flow, clause)
+                route = [r for r in ("cannot be resumed", "new integration branch") if r in clause]
+                self.assertEqual(len(route), 1, clause)
+                routes.update(route)
+        self.assertEqual(routes, {"cannot be resumed", "new integration branch"})
+        for name in ROSTER:
+            self.assertNotIn("fresh builder", self.agents[name][1], name)
         # A builder's worktree starts at the lead's HEAD, so its Base step takes in the branch its brief names.
         for name in BUILDERS:
             loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
@@ -783,6 +793,10 @@ class RosterTest(unittest.TestCase):
             opening = loop[:loop.index("1. **Ticket.**")]
             steps = re.findall(r"\bstep (\d+)", opening)
             self.assertEqual(len(steps), 1, name)
+            # Round 3: a builder whose worktree the engine cleaned up (no change) resumes without isolation, in the
+            # lead's checkout (2.1.332), and the resume skips step 2's base check, so it checks where it is first.
+            for token in ("`git rev-parse --show-toplevel`", "`git branch --show-current`", "stop and report"):
+                self.assertIn(token, opening, name)
             heading = re.search(r"^%s\. \*\*([^*]+)\*\*" % steps[0], loop, re.MULTILINE)
             self.assertIsNotNone(heading, name)
             self.assertEqual(heading.group(1), "Seams." if name in CODE_BUILDERS else "Write", name)
