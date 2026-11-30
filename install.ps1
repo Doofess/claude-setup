@@ -17,7 +17,8 @@
      workflow the user added stays) into ~/.claude, writes global/CLAUDE.md as ~/.claude/CLAUDE.md when that
      is missing or differs (after step 2, which deletes the old one once per PC), and clones Doofess/agent-wiki to
      C:\dev\agent-wiki, whatever folder this clone is in, when it is missing or fast-forwards it when it is clean and
-     behind, through git with gh's credentials. A wiki with local changes or unpushed commits is reported and left as it is
+     behind, through git with gh's credentials. A wiki with local changes or unpushed commits is reported and left as it is.
+     A wiki clone with no user.name or user.email in any config gets this clone's, in its own .git/config
   4. Merges settings.json keys into the existing file (env and skillOverrides per key; machine-local keys survive). The
      skill overrides it wrote are recorded in the state file (`skillOverrides`), and one the template later drops is
      removed while the machine still holds the recorded value
@@ -43,7 +44,7 @@
  11. Runs the status bar command from the installed settings.json on sample data and fails when its line is wrong
  12. Checks the session-cards mod is in CLAUDE_CODE_PLUGIN_DIRS and passes `claude plugin validate`
  13. Prints the `Same experience` table (font, colour scheme, Claude Code theme, status line, mod folder, tool
-     versions, the global rules file, the saved workflows, the agent-wiki clone, the pre-merge gate script, ruff,
+     versions, the global rules file, the saved workflows, the agent-wiki clone and its commit identity, the pre-merge gate script, ruff,
      Biome and Matt Pocock's plugin) and fails when a row is FAIL
 
 .PARAMETER SkipFont
@@ -989,8 +990,9 @@ function Set-StateValue([string]$statePath, [string]$name, $value) {
 
 # Uninstalls every plugin `claude plugin list --json` shows at user scope. Claude Code's own bundled plugins (@builtin) and
 # the session (@inline) and claude.ai (@synced) ones are not the setup's, so they stay. A plugin at project or local scope
-# is not touched: it comes back as Elsewhere (Id, Scope, Path) for the caller to print. $claude runs the CLI: a scriptblock
-# that gets the arguments, so a test can pass a fake. A failed uninstall, or a list that cannot be read, is added to $failed.
+# is not touched: it comes back as Elsewhere (Id, Scope, Path, Errors: the entry's errors, such as "enabled in project
+# settings but isn't installed") for the caller to print. $claude runs the CLI: a scriptblock that gets the arguments,
+# so a test can pass a fake. A failed uninstall, or a list that cannot be read, is added to $failed.
 function Remove-AllUserPlugins([scriptblock]$claude = { & claude @args }, $failed = $null) {
   $r = [pscustomobject]@{ Removed = @(); Elsewhere = @() }
   try {
@@ -1013,7 +1015,9 @@ function Remove-AllUserPlugins([scriptblock]$claude = { & claude @args }, $faile
       & $claude plugin uninstall $id --scope user 2>&1 | Out-Null
       if ($LASTEXITCODE -eq 0) { $r.Removed += $id } elseif ($null -ne $failed) { $failed.Add("uninstall $id") }
     } elseif ($p.scope -eq 'project' -or $p.scope -eq 'local') {
-      $r.Elsewhere += [pscustomobject]@{ Id = $id; Scope = [string]$p.scope; Path = [string]$p.projectPath }
+      $errors = @()
+      if ($p.PSObject.Properties['errors']) { $errors = @($p.errors | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
+      $r.Elsewhere += [pscustomobject]@{ Id = $id; Scope = [string]$p.scope; Path = [string]$p.projectPath; Errors = $errors }
     }
   }
   return $r
@@ -1190,7 +1194,9 @@ function Invoke-CleanSlate([string]$id, [string]$claudeDir, [string]$claudeJson,
     $root = Get-MainCheckout $repoDir $git
     foreach ($e in $pl.Elsewhere) {
       if ($setupPlugin -and $e.Id -eq $setupPlugin -and $e.Scope -eq 'project' -and (Test-UnderFolder $e.Path $root)) {
-        & $line "plugin $($e.Id) is the setup's own, installed at project scope for this clone; kept" 'none'
+        # An entry with an error is one Get-ProjectPluginState reads as missing: it is not an install to keep.
+        if (@($e.Errors).Count -eq 0) { & $line "plugin $($e.Id) is the setup's own, installed at project scope for this clone; kept" 'none' }
+        else { & $line "plugin $($e.Id) is the setup's own, enabled for this clone but not installed ($(@($e.Errors)[0])); the setup installs it" }
         continue
       }
       & $line "plugin $($e.Id) is installed at $($e.Scope) scope in $($e.Path); not touched, though step 2 removes its marketplace. To remove it: cd `"$($e.Path)`"; claude plugin uninstall $($e.Id) --scope $($e.Scope)" 'warn'
@@ -1507,15 +1513,17 @@ function Get-ProjectPluginState([string]$repoDir, [string]$id, [scriptblock]$cla
 # Installs plugin $id at project scope from $repoDir when Get-ProjectPluginState does not read 'installed', so a second
 # run installs nothing. A fresh config knows no marketplace and the install then fails ("not found in marketplace";
 # 2.1.332), so marketplace $marketplace is first added from $source when Get-MarketplaceNames (the CLI's list, else
-# $knownPath) lacks it. When neither names any, the install runs first, and the add (then the install once more) only
-# when it fails for that reason. Adding a marketplace the config has already exits 0 (2.1.332).
+# $knownPath) lacks it; a readable empty list, as on a fresh config, lacks it. When neither can be read, the install runs
+# first, and the add (then the install once more) only when it fails for that reason. Adding a marketplace the config
+# has already exits 0 (2.1.332).
 # The install rewrites the clone's tracked .claude/settings.json (key order and line endings) though that file already
 # enables $id, so its bytes are put back. Returns State (as found), Action ('none', 'installed' or 'failed'), Marketplace
-# ('none', 'added' or 'failed'), Error, and ByHand: after a failure, the commands that finish it by hand (the marketplace
-# add only when it failed here, and the restore of .claude/settings.json the by-hand install rewrites), else empty.
+# ('none', 'added' or 'failed'), Error, and after a failure ByHand and Note from Get-PluginByHand (the marketplace add
+# when it failed here, or, with Note's condition, when neither list could be read and it was not tried), else empty.
 function Install-ProjectPlugin([string]$repoDir, [string]$id, [string]$marketplace, [string]$source, [scriptblock]$claude = { & claude @args }, [string]$knownPath = '', [scriptblock]$git = { & git @args }) {
   $s = Get-ProjectPluginState $repoDir $id $claude $git
-  $r = [pscustomobject]@{ State = $s.State; Action = 'none'; Marketplace = 'none'; Error = ''; ByHand = @() }
+  $r = [pscustomobject]@{ State = $s.State; Action = 'none'; Marketplace = 'none'; Error = ''; ByHand = @(); Note = '' }
+  $names = $null
   if ($s.State -eq 'installed') { return $r }
   $ErrorActionPreference = 'Continue'
   $projectSettings = Join-Path $repoDir '.claude\settings.json'
@@ -1546,9 +1554,9 @@ function Install-ProjectPlugin([string]$repoDir, [string]$id, [string]$marketpla
     if ($null -ne $names -and @($names) -notcontains $marketplace) { $code = & $addMarket }
     if ($code -eq 0) {
       $code = & $install
-      # Names unknown: the install says whether the marketplace is there ("not found in marketplace"; 2.1.332), so it is
-      # added only then, and the install tried once more.
-      if ($code -ne 0 -and $null -eq $names -and (@($said.Out) -join ' ') -match 'not found in marketplace') {
+      # Names unknown: the install says whether the marketplace is there ("Plugin <id> not found in marketplace <name>"
+      # or "Marketplace '<name>' not found"; 2.1.332), so it is added only then, and the install tried once more.
+      if ($code -ne 0 -and $null -eq $names -and (@($said.Out) -join ' ') -match '(?i)not found in marketplace|marketplace \S+ not found') {
         $code = & $addMarket
         if ($code -eq 0) { $code = & $install }
       }
@@ -1568,10 +1576,54 @@ function Install-ProjectPlugin([string]$repoDir, [string]$id, [string]$marketpla
     $r.Error = "claude plugin install $id --scope project left it $($after.State): $($after.Detail)"
   }
   $r.Action = 'failed'
-  $hand = @("cd `"$repoDir`"")
-  if ($r.Marketplace -eq 'failed') { $hand += "claude plugin marketplace add $source --scope user" }
-  $r.ByHand = $hand + @("claude plugin install $id --scope project", 'git checkout -- .claude/settings.json')
+  # The add is needed when it failed here, and may be when nothing said whether the marketplace is there.
+  $add = 'no'
+  if ($r.Marketplace -eq 'failed') { $add = 'yes' } elseif ($null -eq $names -and $r.Marketplace -eq 'none') { $add = 'maybe' }
+  $hand = Get-PluginByHand $repoDir $id $marketplace $source $add
+  $r.ByHand = $hand.ByHand
+  $r.Note = $hand.Note
   return $r
+}
+
+# The commands that finish plugin $id's install by hand, in an order that works on a fresh config: into the clone
+# $repoDir, the add of marketplace $marketplace from $source when $add is 'yes' or 'maybe', the install, and the restore
+# of the tracked .claude/settings.json the install rewrites. Commands only, so they can be pasted. Note: for 'maybe', the
+# condition under which the add is needed, for a line of its own; adding a marketplace the config has already exits 0
+# (2.1.332), so the add stays in the commands either way.
+function Get-PluginByHand([string]$repoDir, [string]$id, [string]$marketplace, [string]$source, [string]$add) {
+  $cmds = @("cd `"$repoDir`"")
+  if ($add -eq 'yes' -or $add -eq 'maybe') { $cmds += "claude plugin marketplace add $source --scope user" }
+  $cmds += @("claude plugin install $id --scope project", 'git checkout -- .claude/settings.json')
+  $note = ''
+  if ($add -eq 'maybe') { $note = "the marketplace add is needed only when ``claude plugin marketplace list`` lacks $marketplace; when it is there, adding it again does no harm" }
+  return [pscustomobject]@{ ByHand = $cmds; Note = $note }
+}
+
+# Stands in for Install-ProjectPlugin's result when it threw ($message): nothing says whether the marketplace is there,
+# so the by-hand steps hold its add, with the condition, for a fresh PC.
+function New-ProjectPluginFailure([string]$repoDir, [string]$id, [string]$marketplace, [string]$source, [string]$message) {
+  $hand = Get-PluginByHand $repoDir $id $marketplace $source 'maybe'
+  return [pscustomobject]@{ State = 'unreadable'; Action = 'failed'; Marketplace = 'none'; Error = $message; ByHand = $hand.ByHand; Note = $hand.Note }
+}
+
+# What step 4i prints for Install-ProjectPlugin's result $r (or New-ProjectPluginFailure's): lines of Text and Color (0:
+# plain, else Write-Color's code). The by-hand commands share one line, joined with '; ' so it pastes as one command
+# line; Note's condition and the warning about .claude/settings.json are lines of their own.
+function Get-ProjectPluginReport($r, [string]$repoDir, [string]$id, [string]$marketplace, [string]$source) {
+  $out = @()
+  if ($r.Marketplace -eq 'added') { $out += [pscustomobject]@{ Text = "    added the $marketplace marketplace ($source)"; Color = 0 } }
+  if ($r.Action -eq 'installed') { $out += [pscustomobject]@{ Text = "    installed $id at project scope for $repoDir"; Color = 0 } }
+  elseif ($r.Action -eq 'failed') {
+    $out += [pscustomobject]@{ Text = "    $($r.Error)"; Color = 203 }
+    $cmds = @($r.ByHand | Where-Object { $_ })
+    if ($cmds.Count) {
+      $out += [pscustomobject]@{ Text = "    install it by hand: $($cmds -join '; ')"; Color = 203 }
+      if ($r.Note) { $out += [pscustomobject]@{ Text = "    ($($r.Note))"; Color = 203 } }
+      $out += [pscustomobject]@{ Text = '    (the install rewrites .claude/settings.json and the checkout puts it back, dropping any local edits to that file)'; Color = 203 }
+    }
+  }
+  else { $out += [pscustomobject]@{ Text = "    already installed for $repoDir"; Color = 244 } }
+  return $out
 }
 
 # ---- agent-wiki ----
@@ -1680,6 +1732,45 @@ function Get-WikiRow($wiki, [string[]]$localWork, [bool]$checkOnly) {
   [pscustomobject]@{ Actual = $actual; Ok = ($wiki.State -eq 'clean'); Kept = ($behindKept -or $localWork -contains $wiki.State) }
 }
 
+# The commit identity git uses in the clone at $dir: its effective user.name and user.email (local, global or system
+# config), '' for one that is unset. Reads only.
+function Get-GitIdentity([string]$dir, [scriptblock]$git = { & git @args }) {
+  $id = [ordered]@{}
+  foreach ($key in 'user.name', 'user.email') {
+    $c = Invoke-Git $git @('-C', $dir, 'config', '--get', $key)
+    $id[$key] = if ($c.Code -eq 0) { $c.Text } else { '' }
+  }
+  return [pscustomobject]$id
+}
+
+# The wiki's commit identity. Neither PC has a global user.name or user.email (claude-setup's own .git/config holds
+# them), so the lead's first wiki commit failed with "Author identity unknown". Each key the wiki clone at $dir has no
+# effective value for is copied from the claude-setup clone at $sourceDir into the wiki's local config; a key it already
+# has, from any config, is never overwritten. Returns Set (the keys written), Missing (the keys neither clone has) and
+# Error; a folder that is no clone is left alone with nothing in either list (the agent-wiki row reports it).
+function Set-WikiIdentity([string]$dir, [string]$sourceDir, [scriptblock]$git = { & git @args }) {
+  $r = [pscustomobject]@{ Set = @(); Missing = @(); Error = '' }
+  if (-not (Test-Path -LiteralPath (Join-Path $dir '.git'))) { return $r }
+  $have = Get-GitIdentity $dir $git
+  $from = Get-GitIdentity $sourceDir $git
+  foreach ($key in 'user.name', 'user.email') {
+    if ($have.$key) { continue }
+    if (-not $from.$key) { $r.Missing += $key; continue }
+    $c = Invoke-Git $git @('-C', $dir, 'config', '--local', $key, $from.$key)
+    if ($c.Code -eq 0) { $r.Set += $key } else { $r.Error = "git config $key in $dir failed: $($c.Message)"; return $r }
+  }
+  return $r
+}
+
+# The `Wiki commit identity` row: Actual ("name <email>", or each key that is unset) and Ok (both set). Reads only.
+function Get-WikiIdentityRow([string]$dir, [scriptblock]$git = { & git @args }) {
+  if (-not (Test-Path -LiteralPath (Join-Path $dir '.git'))) { return [pscustomobject]@{ Actual = "no clone at $dir"; Ok = $false } }
+  $id = Get-GitIdentity $dir $git
+  $unset = @('user.name', 'user.email' | Where-Object { -not $id.$_ } | ForEach-Object { "no $_" })
+  if ($unset.Count) { return [pscustomobject]@{ Actual = ($unset -join ', '); Ok = $false } }
+  [pscustomobject]@{ Actual = "$($id.'user.name') <$($id.'user.email')>"; Ok = $true }
+}
+
 foreach ($tool in 'claude', 'git', 'python') {
   if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
     throw "'$tool' not found on PATH. See docs/manual.md, 'Set up a new machine', for the desktop bootstrap list."
@@ -1786,6 +1877,19 @@ if (-not $Check) {
     elseif ($wiki.State -eq 'clean') { Write-Color "    up to date: $($wiki.Detail)" 244 }
     elseif ($wikiLocalWork -contains $wiki.State) { Write-Color "    $($wiki.State), left as it is: $($wiki.Detail) (git -C $wikiDir status)" 228 }
     else { Write-Color "    $($wiki.State): $($wiki.Detail)" 203 }   # the agent-wiki row below fails
+  }
+  # 2d. The wiki's commit identity: each of user.name and user.email the wiki clone has no value for, from any config,
+  # is copied from this clone's effective config into the wiki's local config (see Set-WikiIdentity).
+  try {
+    $wikiId = Set-WikiIdentity $wikiDir $repo $wikiGit
+  } catch {
+    $wikiId = [pscustomobject]@{ Set = @(); Missing = @(); Error = $_.Exception.Message }
+  }
+  foreach ($k in @($wikiId.Set)) { Write-Host "    commit identity: copied $k from $repo" }
+  if ($wikiId.Error) { Write-Color "    $($wikiId.Error)" 203; $failures += "wiki commit identity: $($wikiId.Error)" }
+  elseif (@($wikiId.Missing).Count) {
+    # The `Wiki commit identity` row below fails.
+    Write-Color "    commit identity: neither the wiki nor $repo has $(@($wikiId.Missing) -join ' or '); set it with git -C $wikiDir config" 203
   }
 
   # 3. Merge settings.json
@@ -2031,20 +2135,11 @@ if (-not $Check) {
   try {
     $mattNow = Install-ProjectPlugin $repo $mattPlugin $mattMarketplace $mattMarketplaceSource -knownPath (Join-Path $claudeDir 'plugins\known_marketplaces.json')
   } catch {
-    # Nothing here says whether the marketplace is there, so the by-hand steps start with its add, for a fresh PC.
-    $mattNow = [pscustomobject]@{ State = 'unreadable'; Action = 'failed'; Marketplace = 'none'; Error = $_.Exception.Message
-      ByHand = @("when ``claude plugin marketplace list`` lacks ${mattMarketplace}: claude plugin marketplace add $mattMarketplaceSource --scope user", "cd `"$repo`"", "claude plugin install $mattPlugin --scope project", 'git checkout -- .claude/settings.json') }
+    $mattNow = New-ProjectPluginFailure $repo $mattPlugin $mattMarketplace $mattMarketplaceSource $_.Exception.Message
   }
-  if ($mattNow.Marketplace -eq 'added') { Write-Host "    added the $mattMarketplace marketplace ($mattMarketplaceSource)" }
-  if ($mattNow.Action -eq 'installed') { Write-Host "    installed $mattPlugin at project scope for $repo" }
-  elseif ($mattNow.Action -eq 'failed') {
-    Write-Color "    $($mattNow.Error)" 203
-    if (@($mattNow.ByHand | Where-Object { $_ }).Count) {
-      Write-Color "    install it by hand: $(@($mattNow.ByHand) -join '; ')" 203
-      Write-Color '    (the install rewrites .claude/settings.json and the checkout puts it back, dropping any local edits to that file)' 203
-    }
+  foreach ($l in @(Get-ProjectPluginReport $mattNow $repo $mattPlugin $mattMarketplace $mattMarketplaceSource)) {
+    if ($l.Color -eq 0) { Write-Host $l.Text } else { Write-Color $l.Text $l.Color }
   }
-  else { Write-Color "    already installed for $repo" 244 }
 }
 
 # 5. Verify
@@ -2172,6 +2267,9 @@ Add-SameRow 'Saved workflows' 'each workflows/*.js the same in ~/.claude/workflo
 try { $wiki = Get-WikiState $wikiDir $wikiGit } catch { $wiki = [pscustomobject]@{ State = 'error'; Detail = $_.Exception.Message } }
 $wikiRow = Get-WikiRow $wiki $wikiLocalWork ([bool]$Check)
 Add-SameRow 'agent-wiki' "clean clone in $wikiDir" $wikiRow.Actual $wikiRow.Ok $wikiRow.Kept
+# Without an identity the lead's wiki commits fail with "Author identity unknown" (#89); a full run copies this clone's.
+try { $wikiIdRow = Get-WikiIdentityRow $wikiDir $wikiGit } catch { $wikiIdRow = [pscustomobject]@{ Actual = "unreadable: $($_.Exception.Message)"; Ok = $false } }
+Add-SameRow 'Wiki commit identity' 'user.name and user.email set' $wikiIdRow.Actual $wikiIdRow.Ok
 # The pre-merge gate hook a project adds ends in `; exit 0`, so a missing gate.py lets every merge through unnoticed.
 $gate = Join-Path $claudeDir 'skills\pre-merge-review\gate.py'
 $gateOk = Test-Path -LiteralPath $gate -PathType Leaf

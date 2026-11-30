@@ -112,6 +112,8 @@ def plugin_list(*entries):
         item = {"id": e[0], "scope": e[1], "enabled": True}
         if len(e) > 2:
             item["projectPath"] = e[2]
+        if len(e) > 3:
+            item["errors"] = e[3]
         out.append(item)
     return json.dumps(out)
 
@@ -407,6 +409,22 @@ class CleanSlateBase:
         self.assertTrue(any("C:\\elsewhere\\claude-setup" in l for l in warns), warns)
         self.assertTrue(any("C:\\dev\\x" in l for l in warns), warns)
         self.assertIn("none: plugin %s is the setup's own, installed at project scope for this clone; kept" % matt, out["Lines"])
+
+    def test_the_setups_own_plugin_with_an_error_is_not_read_as_installed(self):
+        # An entry for this clone with an error (enabled in project settings but not installed) is what
+        # Get-ProjectPluginState reads as missing, so the clean slate must not call it installed and kept.
+        paths = self.machine()
+        sub = self.scratch_key()
+        self.set_path(sub, r"C:\a")
+        matt = "mattpocock-skills@claude-plugins-official"
+        listing = plugin_list((matt, "project", paths["repo"], ["Plugin is enabled in project settings but isn't installed"]))
+        out, calls = self.run_driver(mode="clean", list=listing, markets="[]", subKey=sub, **paths)
+        self.assertEqual(out["Failures"], [])
+        self.assertEqual([c for c in calls if "uninstall" in c], [])
+        mine = [l for l in out["Lines"] if matt in l]
+        self.assertEqual(mine, ["info: plugin %s is the setup's own, enabled for this clone but not installed "
+                                "(Plugin is enabled in project settings but isn't installed); the setup installs it" % matt],
+                         out["Lines"])
 
     def test_a_second_run_does_nothing(self):
         paths = self.machine()

@@ -92,13 +92,11 @@ class InstallerTest(unittest.TestCase):
         self.assertIn("Get-ProjectPluginState $repo $mattPlugin", tail)
         rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow 'Matt Pocock plugin' ")]
         self.assertEqual(len(rows), 1)
-        # When Install-ProjectPlugin throws, nothing says whether the marketplace is there, so the by-hand steps start
-        # with its add, for a fresh PC.
-        [fallback] = re.findall(r"(?m)^\s*ByHand = @\((.*)\) \}$", block)
-        self.assertTrue(fallback.startswith(
-            '"when ``claude plugin marketplace list`` lacks ${mattMarketplace}: '
-            'claude plugin marketplace add $mattMarketplaceSource --scope user", "cd `"$repo`"", '
-            '"claude plugin install $mattPlugin --scope project"'), fallback)
+        # When Install-ProjectPlugin throws, New-ProjectPluginFailure stands in for its result (ProjectPluginTest covers
+        # its by-hand steps), and Get-ProjectPluginReport's lines are what step 4i prints either way.
+        self.assertEqual(re.findall(r"(?m)^\s*\$mattNow = New-ProjectPluginFailure (.*)$", block),
+                         ["$repo $mattPlugin $mattMarketplace $mattMarketplaceSource $_.Exception.Message"])
+        self.assertIn("Get-ProjectPluginReport $mattNow $repo $mattPlugin", block)
 
     def test_json_files_are_read_as_utf8(self):
         # Windows PowerShell 5.1's Get-Content reads a BOM-less file in the ANSI code page, so on a PC whose code
@@ -165,10 +163,11 @@ class InstallerTest(unittest.TestCase):
             for l in calls:
                 self.assertIn("-DryRun", l, l)
         # The global layer's rows read only: the writers have no dry run, so they never appear after the install block.
-        for fn in ("Install-GlobalRules", "Update-Wiki", "Install-Workflows"):
+        for fn in ("Install-GlobalRules", "Update-Wiki", "Set-WikiIdentity", "Install-Workflows"):
             self.assertNotRegex(tail, r"(?<![\w-])%s(?![\w-])" % fn)
         self.assertIn("Get-GlobalRulesState $rulesSource $rulesPath", tail)
         self.assertIn("Get-WikiState $wikiDir $wikiGit", tail)
+        self.assertIn("Get-WikiIdentityRow $wikiDir $wikiGit", tail)
         self.assertIn("Get-WorkflowsState $workflowsSource $workflowsDir", tail)
 
     def test_the_saved_workflows_are_copied_on_every_run_from_workflows(self):
@@ -183,7 +182,7 @@ class InstallerTest(unittest.TestCase):
 
     def test_the_global_layer_has_its_rows(self):
         lines = [l for l in read("install.ps1").splitlines() if l.startswith("Add-SameRow ")]
-        for name in ("Global rules file", "Saved workflows", "agent-wiki", "Pre-merge gate"):
+        for name in ("Global rules file", "Saved workflows", "agent-wiki", "Wiki commit identity", "Pre-merge gate"):
             self.assertEqual(len([l for l in lines if l.startswith("Add-SameRow '%s' " % name)]), 1, name)
         wiki = next(l for l in lines if l.startswith("Add-SameRow 'agent-wiki' "))
         self.assertIn("$wikiRow.Actual $wikiRow.Ok $wikiRow.Kept", wiki)   # local work reads kept, and behind under -Check
@@ -246,6 +245,9 @@ class InstallerTest(unittest.TestCase):
         self.assertIn("$wikiLocalWork = @('dirty', 'ahead', 'diverged', 'detached')", text)
         block = text[text.index("if (-not $Check) {"):text.index("Write-Step 'Same experience'")]
         self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Update-Wiki (.*)$", block), ["$wikiDir $wikiUrl $wikiGit"])
+        # The identity comes from this clone's effective config, after the clone or fast-forward (#89).
+        self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Set-WikiIdentity (.*)$", block), ["$wikiDir $repo $wikiGit"])
+        self.assertLess(block.index("= Update-Wiki "), block.index("= Set-WikiIdentity "))
 
 
 FIXTURES = os.path.join(ROOT, "tests", "fixtures", "terminal")
@@ -1740,7 +1742,13 @@ $fakeClaude = {
     if ($env:FAKE_ADD -eq 'fail') { Write-Output 'clone failed: network'; $global:LASTEXITCODE = 1; return }
     Set-Content -LiteralPath $market -Value 'x'
   } elseif ($cmd -eq "plugin install $env:FAKE_ID --scope project") {
-    if (-not (Test-Path -LiteralPath $market)) { Write-Output "Failed to install plugin: not found in marketplace"; $global:LASTEXITCODE = 1; return }
+    if ($env:FAKE_INSTALL -eq 'fail') { Write-Output 'Failed to install plugin: request timed out'; $global:LASTEXITCODE = 1; return }
+    if (-not (Test-Path -LiteralPath $market)) {
+      # 2.1.332 has both wordings: the plugin not found in a marketplace, and the marketplace itself not found.
+      if ($env:FAKE_INSTALL -eq 'nomarket') { Write-Output "Marketplace 'claude-plugins-official' not found. Available marketplaces: " }
+      else { Write-Output "Failed to install plugin: not found in marketplace" }
+      $global:LASTEXITCODE = 1; return
+    }
     Set-Content -LiteralPath $installed -Value 'x'
     [IO.File]::WriteAllText((Join-Path (Get-Location).Path '.claude\settings.json'), "{`n  `"enabledPlugins`": {}`n}`n")
   } else { Write-Output "unknown command: $cmd"; $global:LASTEXITCODE = 2 }
@@ -1748,6 +1756,15 @@ $fakeClaude = {
 $r = switch ($Mode) {
   'state' { Get-ProjectPluginState $Repo $env:FAKE_ID $fakeClaude }
   'install' { Install-ProjectPlugin $Repo $env:FAKE_ID 'claude-plugins-official' 'anthropics/claude-plugins-official' $fakeClaude $env:FAKE_KNOWN }
+  # What step 4i prints: for the install's result, or for the fallback when Install-ProjectPlugin throws.
+  'report' {
+    $res = Install-ProjectPlugin $Repo $env:FAKE_ID 'claude-plugins-official' 'anthropics/claude-plugins-official' $fakeClaude $env:FAKE_KNOWN
+    ,@(Get-ProjectPluginReport $res $Repo $env:FAKE_ID 'claude-plugins-official' 'anthropics/claude-plugins-official')
+  }
+  'thrown' {
+    $res = New-ProjectPluginFailure $Repo $env:FAKE_ID 'claude-plugins-official' 'anthropics/claude-plugins-official' 'boom'
+    ,@(Get-ProjectPluginReport $res $Repo $env:FAKE_ID 'claude-plugins-official' 'anthropics/claude-plugins-official')
+  }
 }
 [Console]::Out.Write(($r | ConvertTo-Json -Compress))
 """
@@ -1763,7 +1780,8 @@ class ProjectPluginBase:
         with open(cls.script, "w", encoding="utf-8") as f:
             f.write(PLUGIN_DRIVER.replace("{HELPERS}", ps_functions(
                 "Read-Utf8", "Invoke-Git", "Get-MainCheckout", "Test-UnderFolder", "Get-MarketplaceNames",
-                "Get-ProjectPluginState", "Install-ProjectPlugin")))
+                "Get-ProjectPluginState", "Get-PluginByHand", "Install-ProjectPlugin", "New-ProjectPluginFailure",
+                "Get-ProjectPluginReport")))
 
     @classmethod
     def tearDownClass(cls):
@@ -1915,6 +1933,55 @@ class ProjectPluginBase:
         os.remove(os.path.join(self.state, "installed"))
         self.assertEqual(self.run_plugin("install")["ByHand"], [])
 
+    def test_unknown_marketplaces_and_an_install_that_fails_otherwise_hand_back_the_add_with_its_condition(self):
+        # Nothing said whether the marketplace is there and no add was tried, so a fresh config needs it by hand; adding
+        # a marketplace the config has already exits 0 (2.1.332), so the add sits in the commands and the note says when.
+        out = self.run_plugin("install", FAKE_MLIST="garbage", FAKE_INSTALL="fail")
+        self.assertEqual((out["Action"], out["Marketplace"]), ("failed", "none"), out)
+        self.assertEqual(out["ByHand"], [
+            'cd "%s"' % self.repo,
+            "claude plugin marketplace add anthropics/claude-plugins-official --scope user",
+            "claude plugin install %s --scope project" % MATT,
+            "git checkout -- .claude/settings.json"], out)
+        self.assertIn("claude-plugins-official", out["Note"])
+        self.assertIn("claude plugin marketplace list", out["Note"])
+
+    def test_a_known_marketplace_or_a_failed_add_needs_no_condition(self):
+        out = self.run_plugin("install", FAKE_ADD="fail")
+        self.assertEqual(out["Note"], "", out)
+        open(os.path.join(self.state, "marketplace"), "w").close()
+        out = self.run_plugin("install", FAKE_INSTALL="fail")
+        self.assertEqual((out["Action"], out["Note"]), ("failed", ""), out)
+        self.assertNotIn("claude plugin marketplace add anthropics/claude-plugins-official --scope user", out["ByHand"])
+
+    def report(self, mode, **fakes):
+        out = self.run_plugin(mode, **fakes)
+        return [l["Text"] for l in (out if isinstance(out, list) else [out])]
+
+    def assert_by_hand_line(self, lines, want):
+        # The one "install it by hand:" line is commands only, joined so it pastes as one line.
+        [hand] = [l for l in lines if "by hand" in l]
+        self.assertEqual(hand, "    install it by hand: " + "; ".join(want), lines)
+
+    def test_the_printed_by_hand_line_is_commands_only_with_the_condition_on_its_own_line(self):
+        add = "claude plugin marketplace add anthropics/claude-plugins-official --scope user"
+        cmds = ['cd "%s"' % self.repo, add, "claude plugin install %s --scope project" % MATT,
+                "git checkout -- .claude/settings.json"]
+        for mode, fakes in (("thrown", {}), ("report", {"FAKE_MLIST": "garbage", "FAKE_INSTALL": "fail"})):
+            with self.subTest(mode=mode):
+                lines = self.report(mode, **fakes)
+                self.assert_by_hand_line(lines, cmds)
+                [note] = [l for l in lines if "marketplace list" in l]
+                self.assertNotIn("by hand", note)
+                self.assertIn("claude-plugins-official", note)
+        lines = self.report("report", FAKE_ADD="fail")   # the add failed: no condition to state
+        self.assert_by_hand_line(lines, cmds)
+        self.assertEqual([l for l in lines if "marketplace list" in l], [], lines)
+
+    def test_unknown_marketplaces_and_the_marketplace_not_found_wording_add_it(self):
+        out = self.run_plugin("install", FAKE_MLIST="garbage", FAKE_INSTALL="nomarket")
+        self.assertEqual((out["Action"], out["Marketplace"]), ("installed", "added"), out)
+
     def test_the_check_reads_only(self):
         for fakes, want in (({}, "missing"), ({"FAKE_LIST": "fail"}, "unreadable")):
             with self.subTest(fakes=fakes):
@@ -1931,8 +1998,9 @@ class ProjectPluginBase:
 per_engine(ProjectPluginBase, globals())
 
 
-WIKI_FUNCTIONS = ("Invoke-GhGit", "Invoke-Git", "Get-WikiState", "Update-Wiki", "Get-WikiRow")
-WIKI_DRIVER = """param([string]$Mode, [string]$Dir, [string]$Url, [string]$Gh)
+WIKI_FUNCTIONS = ("Invoke-GhGit", "Invoke-Git", "Get-WikiState", "Update-Wiki", "Get-WikiRow", "Get-GitIdentity",
+                  "Set-WikiIdentity", "Get-WikiIdentityRow")
+WIKI_DRIVER = """param([string]$Mode, [string]$Dir, [string]$Url, [string]$Gh, [string]$Source)
 $ErrorActionPreference = 'Stop'
 {HELPERS}
 {LOCALWORK}
@@ -1948,6 +2016,8 @@ $r = switch ($Mode) {
   'update' { Update-Wiki $Dir $Url $git }
   'row' { Get-WikiRow (Get-WikiState $Dir $git) $wikiLocalWork $false }   # the table after a full run
   'check-row' { Get-WikiRow (Get-WikiState $Dir $git) $wikiLocalWork $true }   # the table under -Check
+  'identity' { Set-WikiIdentity $Dir $Source $git }   # $Source: the claude-setup clone
+  'identity-row' { Get-WikiIdentityRow $Dir $git }
 }
 [Console]::Out.Write(($r | ConvertTo-Json -Compress))
 """
@@ -1982,6 +2052,11 @@ class WikiBase:
             f.write("[user]\n\tname = Wiki Test\n\temail = wiki@example.invalid\n[init]\n\tdefaultBranch = main\n")
         cls.env = {k: v for k, v in engine_env(cls.engine[0]).items() if not k.upper().startswith("GIT_")}
         cls.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=gitconfig)
+        # Both PCs: no global user.name or user.email; claude-setup's own .git/config holds the identity.
+        anonymous = os.path.join(cls.tmp, "gitconfig-anonymous")
+        with open(anonymous, "w", encoding="utf-8") as f:
+            f.write("[init]\n\tdefaultBranch = main\n")
+        cls.anon_env = dict(cls.env, GIT_CONFIG_GLOBAL=anonymous)
 
     @classmethod
     def tearDownClass(cls):
@@ -2013,9 +2088,10 @@ class WikiBase:
     def head(self, path=None):
         return self.git("rev-parse", "HEAD", cwd=path or self.wiki)
 
-    def run_wiki(self, mode, path=None, gh=False, warn=False):
-        r = subprocess.run(self.engine[1] + [self.script, mode, path or self.wiki, self.remote, "warn" if warn else "1" if gh else "0"],
-                           capture_output=True, text=True, encoding="utf-8", env=self.env)
+    def run_wiki(self, mode, path=None, gh=False, warn=False, source="", anon=False):
+        r = subprocess.run(self.engine[1] + [self.script, mode, path or self.wiki, self.remote, "warn" if warn else "1" if gh else "0"]
+                           + ([source] if source else []),
+                           capture_output=True, text=True, encoding="utf-8", env=self.anon_env if anon else self.env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout)
 
@@ -2237,6 +2313,89 @@ class WikiBase:
         self.assertEqual((out["State"], out["Action"]), ("unreachable", "none"), out)
         self.assertTrue(out["Detail"], out)
         self.assertEqual(snapshot(self.wiki), before)
+
+    # The wiki's commit identity: on a PC with no global identity, the lead's first wiki commit failed with "Author
+    # identity unknown" (#89). The installer copies claude-setup's own identity into the wiki clone's local config.
+
+    def setup_clone(self, name="Setup User", email="setup@example.invalid"):
+        """A scratch claude-setup clone whose identity lives only in its own .git/config, as on both PCs."""
+        path = os.path.join(self.work, "claude-setup")
+        self.git("init", "-q", path)
+        for key, value in (("user.name", name), ("user.email", email)):
+            if value:
+                self.git("config", "--local", key, value, cwd=path)
+        return path
+
+    def wiki_config(self, key):
+        r = subprocess.run(["git", "-C", self.wiki, "config", "--local", "--get", key], capture_output=True, text=True,
+                           encoding="utf-8", env=self.anon_env)
+        return r.stdout.strip()
+
+    def commit_as_the_lead(self):
+        """The lead's wiki commit on a PC with no global identity: git's exit code and what it said."""
+        with open(os.path.join(self.wiki, "lesson.md"), "w", encoding="utf-8") as f:
+            f.write("lesson\n")
+        r = subprocess.run(["git", "-C", self.wiki, "add", "lesson.md"], capture_output=True, env=self.anon_env)
+        self.assertEqual(r.returncode, 0)
+        r = subprocess.run(["git", "-C", self.wiki, "commit", "-q", "-m", "lesson"], capture_output=True, text=True,
+                           encoding="utf-8", env=self.anon_env)
+        return r.returncode, r.stdout + r.stderr
+
+    def test_a_wiki_with_no_identity_takes_the_setup_clones(self):
+        source = self.setup_clone()
+        self.push_page("index.md")
+        self.assertEqual(self.run_wiki("update", anon=True)["Action"], "cloned")
+        code, said = self.commit_as_the_lead()
+        self.assertNotEqual(code, 0, said)   # the failure the ticket found
+        out = self.run_wiki("identity", source=source, anon=True)
+        self.assertEqual(out["Set"], ["user.name", "user.email"], out)
+        self.assertEqual((self.wiki_config("user.name"), self.wiki_config("user.email")), ("Setup User", "setup@example.invalid"))
+        code, said = self.commit_as_the_lead()
+        self.assertEqual(code, 0, said)
+
+    def test_an_identity_the_wiki_has_is_never_overwritten(self):
+        source = self.setup_clone()
+        self.cloned()
+        self.git("config", "--local", "user.name", "Wiki Owner", cwd=self.wiki)   # an email of its own it has not
+        out = self.run_wiki("identity", source=source, anon=True)
+        self.assertEqual(out["Set"], ["user.email"], out)
+        self.assertEqual((self.wiki_config("user.name"), self.wiki_config("user.email")), ("Wiki Owner", "setup@example.invalid"))
+        before = snapshot(self.wiki)
+        self.assertEqual(self.run_wiki("identity", source=source, anon=True)["Set"], [])   # a second run writes nothing
+        self.assertEqual(snapshot(self.wiki), before)
+
+    def test_a_global_identity_is_the_wikis_own(self):
+        source = self.setup_clone()
+        self.cloned()
+        before = snapshot(self.wiki)
+        out = self.run_wiki("identity", source=source)   # this PC's global config has user.name and user.email
+        self.assertEqual((out["Set"], out["Missing"]), ([], []), out)
+        self.assertEqual(snapshot(self.wiki), before)
+        self.assertEqual(self.wiki_config("user.name"), "")
+
+    def test_a_setup_clone_with_no_identity_leaves_the_wiki_and_says_so(self):
+        source = self.setup_clone(name="", email="")
+        self.cloned()
+        before = snapshot(self.wiki)
+        out = self.run_wiki("identity", source=source, anon=True)
+        self.assertEqual((out["Set"], out["Missing"]), ([], ["user.name", "user.email"]), out)
+        self.assertEqual(snapshot(self.wiki), before)
+
+    def test_the_identity_row_fails_a_wiki_that_commits_as_no_one_and_writes_nothing(self):
+        row = self.run_wiki("identity-row", anon=True)
+        self.assertFalse(row["Ok"], row)
+        self.assertTrue(row["Actual"].startswith("no clone"), row)
+        source = self.setup_clone()
+        self.cloned()
+        before = snapshot(self.wiki)
+        row = self.run_wiki("identity-row", anon=True)
+        self.assertFalse(row["Ok"], row)
+        self.assertEqual(row["Actual"], "no user.name, no user.email", row)
+        self.assertEqual(snapshot(self.wiki), before)
+        self.run_wiki("identity", source=source, anon=True)
+        row = self.run_wiki("identity-row", anon=True)
+        self.assertEqual((row["Ok"], row["Actual"]), (True, "Setup User <setup@example.invalid>"), row)
+        self.assertEqual(self.run_wiki("identity-row")["Actual"], "Setup User <setup@example.invalid>")   # local wins
 
 
 per_engine(WikiBase, globals())
