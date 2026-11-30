@@ -18,7 +18,7 @@ merger:  every push but `git push [-u] origin <branch>` with a plain branch name
          changing history where main is checked out (`subtree add/pull/merge`, `subtree split --rejoin`, a `notes`
          write and `stash pop` too),
          changing history in a command that also moves HEAD, every `git worktree` call but `list`, a branch delete
-         (`git branch -d`, `git update-ref -d refs/heads/x`), and every `gh api graphql`.
+         (`git branch -d`), every `git update-ref` of a ref under refs/heads/ (in any case), and every `gh api graphql`.
 scout:   (the scouts and the verifiers) every git call but a read (an allowlist: status, log, show, diff, grep, a
          fetch into remote-tracking refs, the listing forms of branch, tag, stash, remote, config, worktree, reflog),
          in any folder but a scratch repo: `git init` of a folder under the temp folder, and git writes where git acts
@@ -106,7 +106,7 @@ PLAIN_PUSH = "`git push origin <integration branch>`"
 UNKNOWN_BRANCH = ("changing history where the guard cannot tell the branch (a folder from a variable, `cd -`, a "
                   "subshell, a quoted command, GIT_DIR, a folder git cannot read, or a HEAD move in the same command); "
                   "run it on its own in the integration branch's checkout, with a plain path")
-REMOVES = "a worktree or branch removal (git %s); the lead removes a PR's builder worktrees and branches"
+REMOVES = "git %s on a worktree or branch; the lead removes a PR's builder worktrees and branches"
 PLAIN_BRANCH = re.compile(r"[\w.-]+(?:/[\w.-]+)*")  # a branch name, segments split by `/`: one way to match
 PUSH_PLAIN_FLAGS = ("-u", "--set-upstream", "-q", "--quiet", "-v", "--verbose", "--progress", "--no-progress",
                     "--porcelain")
@@ -931,13 +931,14 @@ def merger_problem(command, cwd, esc):
             if len(names) >= 2 and writes_main(names[1]):
                 problem = "moving to main (git symbolic-ref %s); the merger stays on the integration branch" % names[1]
         # Why: a review fix resumes the ticket's builder in its worktree on its branch until the PR merges (CLAUDE.md
-        # `## Flow`), so the lead removes both then; `update-ref -d` is the obvious retry after `branch -D` is refused.
+        # `## Flow`), so the lead removes both then; any update-ref of a branch deletes or moves it (refs are
+        # case-insensitive on NTFS), and the merger's steps write no branch ref that way.
         elif sub == "worktree" and option_parts(args, WORKTREE_VALUE)[0][:1] != ["list"]:
             problem = REMOVES % "worktree"
         elif sub == "branch" and option_parts(args, BRANCH_VALUE)[1].intersection(("-d", "-D", "--delete")):
-            problem = REMOVES % "branch"
-        elif sub == "update-ref" and "-d" in args and (update_ref_target(args) or "").startswith("refs/heads/"):
-            problem = REMOVES % "update-ref -d"
+            problem = REMOVES % "branch -d"
+        elif sub == "update-ref" and (update_ref_target(args) or "").lower().startswith("refs/heads/"):
+            problem = REMOVES % "update-ref"
         elif sub == "branch":
             problem = branch_problem(args)
         elif sub == "update-ref":
