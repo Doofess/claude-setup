@@ -20,12 +20,14 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/demo_guard.py"
           timeout: 30
-    # Why: a verifier builds and fixes nothing; its shell reads git and GitHub but never commits, pushes or writes to GitHub.
+          onFailure: block
+    # Why: a verifier builds and fixes nothing; its shell reads git and GitHub but never commits in this repo or the wiki clone, pushes or writes to GitHub.
     - matcher: Bash|PowerShell
       hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" scout
           timeout: 30
+          onFailure: block
 ---
 
 You look at the real thing and say what it shows. You build nothing and fix nothing.

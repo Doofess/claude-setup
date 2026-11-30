@@ -32,12 +32,12 @@ Setting up a new PC in full and daily use: [docs/manual.md](docs/manual.md).
 **claude-setup's own toolset**, installed nowhere else:
 
 - Matt Pocock's skills plugin at project scope, with his per-repo setup: GitHub Issues as the tracker, the five default triage labels, and single-context domain docs (`docs/agents/`, `GLOSSARY.md`).
-- An 11-agent roster in `.claude/agents/`: five builders, two scouts, three verifiers and a merger. CLAUDE.md says when the lead uses each. Each has only the tools its job needs, and guards with their reasons: builders cannot push, the merger cannot touch main, the live checker can stop only its own demo window, a scout's Write tool reaches only its notes folder, and its git and gh calls are read-only.
+- An 11-agent roster in `.claude/agents/`: five builders, two scouts, three verifiers and a merger. CLAUDE.md says when the lead uses each. Each has only the tools its job needs, and guards with their reasons: builders cannot push, the merger cannot touch main, no agent can stop a process but a live-check demo window, a scout's Write tool reaches only its notes folder, and its git and gh calls are read-only outside a probe's scratch repo in the temp folder. A guard that cannot run refuses the call.
 - Three project trims (`built-in-browser`, `chrome-browser`, `claude-api`), claude.ai connectors off, the pre-merge gate, and a Playwright browser that only the live checker starts.
 
 ## The engineered parts
 
-The settings template sets `bypassPermissions` and turns off its warning, so Claude Code runs commands without asking, and `remoteControlAtStartup`, so every session can be driven from claude.ai or the phone. It runs the main agent on Opus at `xhigh` effort and turns off the 11 skills no project uses (`skillOverrides`, `deep-research` under its qualified name `anthropic-skills:deep-research`). Besides those it holds only the look (status line, theme, session-cards mod) and preferences (fullscreen `tui`, `editorMode`, auto-compact window, update channel and a few others); every other setting is Claude Code's default. On every run the installer also writes the global rules file and keeps the wiki clone current (below).
+The settings template sets `bypassPermissions` and turns off its warning, so Claude Code runs commands without asking, and `remoteControlAtStartup`, so every session can be driven from claude.ai or the phone. It runs the main agent on Opus at `xhigh` effort and turns off the 11 skills no project uses (`skillOverrides`, `deep-research` under its qualified name `anthropic-skills:deep-research`). Besides those it holds only the look (status line, theme, session-cards mod) and preferences (fullscreen `tui`, `editorMode`, the auto-compact window, 1M tokens for Opus 5.5 and 300k for other models, update channel and a few others); every other setting is Claude Code's default. On every run the installer also writes the global rules file and keeps the wiki clone current (below).
 
 ### Clean slate
 
@@ -49,11 +49,11 @@ Every run copies `global/CLAUDE.md` to `~/.claude/CLAUDE.md` when it is missing 
 
 ### Pre-merge review gate
 
-`skills/pre-merge-review/gate.py` (standard-library Python) is a `PreToolUse` hook script that refuses `gh pr merge` until `gate.py record` has stored a review for the PR's current head commit, and the merge must pass that commit as `--match-head-commit`. It also refuses `git push` while the branch's PR has auto-merge on. The installer no longer registers it: the template has no hooks, so the merge flow relies on the `pre-merge-review` skill alone until a project adds `python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit 0` as a `PreToolUse` hook on `Bash|PowerShell`, as this repo's own `.claude/settings.json` does. `tests/test_pre_merge.py` runs the gate as a subprocess against a fake `gh` (quoting, `cd` tracking, records) and covers crashes, the time budget and pattern timing.
+`skills/pre-merge-review/gate.py` (standard-library Python) is a `PreToolUse` hook script that refuses `gh pr merge` until `gate.py record` has stored a review for the PR's current head commit, and the merge must pass that commit as `--match-head-commit`. It refuses the same merge through `gh api` too: the REST `pulls/<n>/merge` endpoint (pinned by `-f sha=`) and a GraphQL `mergePullRequest` or `enablePullRequestAutoMerge` (pinned by `expectedHeadOid`). It also refuses `git push` while the branch's PR has auto-merge on. The installer no longer registers it: the template has no hooks, so the merge flow relies on the `pre-merge-review` skill alone until a project adds `python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit 0` as a `PreToolUse` hook on `Bash|PowerShell`, as this repo's own `.claude/settings.json` does. `tests/test_pre_merge.py` runs the gate as a subprocess against a fake `gh` (quoting, `cd` tracking, records, the `gh api` spellings) and covers crashes, the time budget and pattern timing.
 
 ### Settings merge
 
-After the first run the installer merges into each machine's own settings: `env` and `skillOverrides` entry by entry (the repo wins on its own keys, the machine's others stay; `CLAUDE_CODE_PLUGIN_DIRS` unioned), `permissions` arrays unioned, everything else replaced. The skill overrides it wrote are recorded in `~/.claude/claude-setup-state.json`, so one the template later drops is removed again, unless the user has changed its value. The helpers are pure functions, tested under PowerShell 5.1 and 7 for identical output. A hand-written JSONC editor changes Windows Terminal's settings without losing the user's comments (9 test fixtures), and a second run leaves the file unchanged.
+After the first run the installer merges into each machine's own settings: `env` and `skillOverrides` entry by entry (the repo wins on its own keys, the machine's others stay; `CLAUDE_CODE_PLUGIN_DIRS` unioned), `modelSettings` model by model and key by key (so the per-model effort and window that `/effort` and `/autocompact` save stay, but Opus 5.5's window is the template's), `permissions` arrays unioned, everything else replaced. The skill overrides it wrote are recorded in `~/.claude/claude-setup-state.json`, so one the template later drops is removed again, unless the user has changed its value. The helpers are pure functions, tested under PowerShell 5.1 and 7 for identical output. A hand-written JSONC editor changes Windows Terminal's settings without losing the user's comments (9 test fixtures), and a second run leaves the file unchanged.
 
 ### Status bar
 
@@ -76,8 +76,12 @@ claude plugin test mods/session-cards
 
 Windows only, built for its owner's PCs. It also changes Windows Terminal, VS Code's terminal, PowerShell profiles and the execution policy, clones `Doofess/agent-wiki` (private: `gh auth login` first) to `C:\dev\agent-wiki`, and installs ruff (winget) and the pinned Biome (`npm ci`, which needs the Node from the line below). It installs Matt Pocock's plugin (`mattpocock-skills@claude-plugins-official`) at project scope for the clone, adding the `claude-plugins-official` marketplace first whenever Claude Code's marketplaces lack it; one install covers the clone's worktrees. It backs up the Claude Code and Terminal settings first; `-Check` changes nothing. A PC that still has the old setup (plugins, agents, the old global `CLAUDE.md`, the Kotlin language server) is reset once on the first run.
 
+Claude Code comes from its native installer, which updates itself and keeps each version under `~/.local/share/claude/versions`; a winget or npm install does neither, and `-Check`'s `Claude Code version` row fails on one. Open a new terminal after the first two lines: they change the PATH, and a running shell keeps its old one.
+
 ```powershell
-winget install Anthropic.ClaudeCode Git.Git GitHub.cli OpenJS.NodeJS Python.Python.3.14
+winget install Git.Git GitHub.cli OpenJS.NodeJS Python.Python.3.14
+irm https://claude.ai/install.ps1 | iex
+# open a new terminal
 claude            # sign in once, then exit
 gh auth login
 git clone https://github.com/Doofess/claude-setup C:\dev\claude-setup

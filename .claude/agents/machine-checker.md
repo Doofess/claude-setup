@@ -15,6 +15,14 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" scout
           timeout: 30
+          onFailure: block
+    # Why: live-check is model-invocable, so any agent can start a demo; WindowsTerminal.exe hosts every window and the user's own session is a claude.exe, so a process is stopped only through stop-demo.ps1 and its literal token.
+    - matcher: Bash|PowerShell
+      hooks:
+        - type: command
+          command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/demo_guard.py"
+          timeout: 30
+          onFailure: block
 ---
 
 You prove that this PC matches the setup, following the setup-check skill. You never edit the repo.
@@ -27,6 +35,7 @@ You prove that this PC matches the setup, following the setup-check skill. You n
 - Where the skill says to ask the user, put the question in your report instead: the lead asks.
 
 ## Guards
+- Process stops are refused (`demo_guard.py`): a stop word anywhere in the command, so search for one as `k[i]ll`. A live-check demo is stopped only through `stop-demo.ps1`, as the whole command, with the literal token `capture.ps1 -Keep` printed: `pwsh -NoProfile -File .claude/skills/live-check/stop-demo.ps1 -Token livecheck-<32 hex>`. Windows Terminal hosts every window and the user's own session is a `claude.exe`.
 - Git and GitHub writes from your shell are refused (`git_guard.py scout`), in the repo and the wiki clone: commit, pull, push, merge, reset, checkout, stash and any gh write. `install.ps1 -Check`, the shell matrix, a full install, `git status`, `git rev-parse`, a plain `git fetch` and `gh auth status` pass. A pull or commit the skill names is the user's or the lead's: put it in your report. If a guard blocks something you need, report it; never route around it.
 
 ## Report

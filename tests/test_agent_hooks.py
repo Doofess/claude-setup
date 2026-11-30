@@ -1167,6 +1167,72 @@ class ScoutGitGuardProgramTest(GuardCase):
             self.refused(command, tool="PowerShell")
 
 
+class ScoutScratchRepoTest(GuardCase):
+    """#95 item 5: a scout builds a probe's fixture in a scratch repo of its own: `git init` and git writes in a repo
+    under the temp folder (the session's scratchpad is in it). Never in this repo, a worktree or the wiki clone, and
+    never a push or a write to the user's git config."""
+    script, args = GIT_GUARD, ("scout",)
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="scout scratch ")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.repo = os.path.join(self.tmp, "repo")
+        os.makedirs(self.repo)
+        git(self.repo, "init", "-q")
+
+    def test_git_init_and_writes_in_a_scratch_repo_pass(self):
+        new, repo = os.path.join(self.tmp, "probe"), self.repo
+        for command, tool, cwd in (
+            ('git init "%s"' % new, "Bash", ROOT),
+            ('git init -q -b main "%s"' % new, "PowerShell", ROOT),
+            ('mkdir -p "%s" && cd "%s" && git init -q && git commit --allow-empty -m probe' % (new, new), "Bash", ROOT),
+            ("git init", "Bash", self.tmp),
+            ('git -C "%s" commit --allow-empty -m probe' % repo, "Bash", ROOT),
+            ('Set-Location "%s"; git add -A; git commit -m probe' % repo, "PowerShell", ROOT),
+            ("git checkout -b feature", "Bash", repo),
+            ("git -c user.name=probe -c user.email=p@example.invalid commit --allow-empty -m probe", "Bash", repo),
+            ("git config user.name probe", "Bash", repo),
+            ('git worktree add "%s"' % os.path.join(self.tmp, "wt"), "Bash", repo),
+            ("git worktree add ../wt2", "Bash", repo),
+            ("git fetch C:/dev/claude-setup main:main", "Bash", repo),
+            ("git merge main && git reset --hard HEAD~1 && git tag v1", "Bash", repo),
+        ):
+            self.allowed(command, tool=tool, cwd=cwd)
+
+    def test_the_same_writes_outside_the_temp_folder_are_refused(self):
+        for command, cwd in (
+            ("git init", ROOT),
+            ("git init probe", ROOT),
+            ("git init C:/dev/probe", self.tmp),
+            ('git init "%s" --separate-git-dir C:/dev/probe.git' % os.path.join(self.tmp, "p"), ROOT),
+            ("git commit --allow-empty -m x", ROOT),
+            ('git -C "%s" commit -m x' % ROOT, self.repo),
+            ("cd C:/dev/agent-wiki && git commit -m x", self.repo),
+            ("git worktree add C:/dev/wt", self.repo),
+            ("cd $d && git init", ROOT),
+            ("GIT_DIR=C:/dev/claude-setup/.git git commit -m x", self.repo),
+        ):
+            self.refused(command, cwd=cwd)
+
+    def test_a_scratch_folder_whose_repo_is_elsewhere_is_refused(self):
+        # A folder under temp can still be a worktree of a repo outside it: git acts on that repo.
+        outside = tempfile.mkdtemp(prefix="_scout_test_", dir=ROOT)
+        self.addCleanup(shutil.rmtree, outside, True)
+        git(outside, "init", "-q")
+        linked = os.path.join(self.tmp, "linked")
+        write(linked, ".git", "gitdir: %s\n" % os.path.join(outside, ".git").replace("\\", "/"))
+        self.refused("git commit --allow-empty -m x", cwd=linked)
+        self.allowed("git status", cwd=linked)
+
+    def test_in_a_scratch_repo_a_push_and_a_global_write_are_still_refused(self):
+        for command in ("git push origin main", "git push", "git send-pack C:/dev/x main", "git subtree push -P x o b",
+                        "git config --global user.name x", "git config --system core.x y",
+                        "git config --file C:/Users/x/.gitconfig user.name x",
+                        "git clone C:/dev/claude-setup copy", PR + "create --fill"):
+            self.refused(command, cwd=self.repo)
+            self.refused(command, tool="PowerShell", cwd=self.repo)
+
+
 class BuilderGitGuardCompoundTest(GuardCase):
     """#81 item 9: ordinary compound commands from the #87 builders pass the builder profile; pushes beside them do not.
     (The refusals the builders saw read 'too complex to verify that it stays inside the worktree': Claude Code's own

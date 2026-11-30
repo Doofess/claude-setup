@@ -1,4 +1,4 @@
-"""PreToolUse hook on the shells of every agent that preloads live-check: a demo is stopped only by its stop script.
+"""PreToolUse hook on the shells of every roster agent: a demo is stopped only by its stop script.
 
 An allowlist. Any process-stopping verb anywhere in the command is refused: Stop-Process, taskkill, kill, pkill, pskill,
 Terminate, CloseMainWindow, wmic, Remove-CimInstance, Invoke-CimMethod and their kind, through any wrapper. The one stop
@@ -10,7 +10,8 @@ livecheck- token. Stopping anything else closes the user's work. Reading pipelin
 (the demo's parent, a regex alternation, an empty $token), so the one stop is a script that checks for itself.
 
 It reads the command's text, so it stops mistakes, not an agent set on getting round it.
-Why it fails closed: a hook that crashes (exit 1) lets the call through, so any trouble of its own is a refusal."""
+Why it fails closed: a hook that crashes (exit 1) lets the call through, so any trouble of its own is a refusal.
+What it cannot catch (no python, a syntax error) the agent file's `onFailure: block` refuses."""
 
 import json
 import re

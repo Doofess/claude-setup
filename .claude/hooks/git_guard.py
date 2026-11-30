@@ -15,8 +15,10 @@ merger:  every push but `git push [-u] origin <branch>` with a plain branch name
          changing history in a command that also moves HEAD, and every `gh api graphql`.
 scout:   (the scouts and the verifiers) every git call but a read (an allowlist: status, log, show, diff, grep, a
          fetch into remote-tracking refs, the listing forms of branch, tag, stash, remote, config, worktree, reflog),
-         in any folder; git counts only where a command starts (`grep -c git README.md` is a grep). A `gh api
-         graphql` query passes only written out in single quotes (its own `$variables` allowed), with no mutation.
+         in any folder but a scratch repo: `git init` of a folder under the temp folder, and git writes where git acts
+         in such a folder on a repo there (asked of git), pass; a push, a clone and a --global or --system config write
+         never do. git counts only where a command starts (`grep -c git README.md` is a grep). A `gh api graphql`
+         query passes only written out in single quotes (its own `$variables` allowed), with no mutation.
 
 git is git under any spelling: `git.exe`, a full or quoted path to it, and global options before the subcommand
 (`-C <path>`, `--git-dir <dir>`, `-c <k=v>`). A history change is judged by the branch of the folder git acts in: the
@@ -27,7 +29,8 @@ subshell, a quoted command, GIT_DIR set), the history change is refused rather t
 It reads the command's text, as the pre-merge gate does, so it also refuses such text inside quotes: write that text
 with the file tool. It stops mistakes, not an agent set on getting round it.
 
-Why it fails closed: a hook that crashes (exit 1) lets the call through, so any trouble of its own is a refusal."""
+Why it fails closed: a hook that crashes (exit 1) lets the call through, so any trouble of its own is a refusal.
+What it cannot catch (no python, a syntax error) the agent file's `onFailure: block` refuses."""
 
 import bisect
 import json
@@ -35,13 +38,14 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 WHY = {
     "builder": "a builder's branch reaches the remote only through the merger, so nothing unreviewed is published.",
     "merger": "main changes only through a reviewed pull request, and a forced push can destroy another agent's commits.",
     "scout": "a scout is read-only: it reads git and GitHub and writes neither, in this repo or the wiki clone, whose "
-             "notes the lead files and commits.",
+             "notes the lead files and commits. Its probes' fixtures go in scratch repos under the temp folder.",
 }
 MAIN = ("main", "master")
 UNKNOWN = "?"  # a folder the guard cannot resolve
@@ -124,6 +128,9 @@ TAG_WRITE = ("-d", "--delete", "-a", "--annotate", "-s", "--sign", "-u", "--loca
 CONFIG_VALUE = ("-f", "--file", "--blob", "--type", "--default", "--comment", "--value")
 CONFIG_READ = ("--get", "--get-all", "--get-regexp", "--get-urlmatch", "--get-color", "--get-colorbool", "--list", "-l")
 CONFIG_WRITE = ("--unset", "--unset-all", "--add", "--replace-all", "--rename-section", "--remove-section", "-e", "--edit")
+CONFIG_OUTSIDE = ("--global", "--system", "-f", "--file", "--blob")  # a config file outside the repo
+INIT_VALUE = ("-b", "--initial-branch", "--template", "--separate-git-dir", "--object-format", "--ref-format")
+WORKTREE_VALUE = ("-b", "-B", "--reason")
 
 GH_VALUE = ("-R", "--repo", "--hostname")
 # Why: gh is read-only for every profile; only known read verbs pass, so a write gh adds later is refused too.
@@ -692,7 +699,69 @@ def scout_git_problem(sub, args):
         reads = {"stash": first in ("list", "show"), "worktree": first == "list",
                  "remote": first in (None, "show", "get-url"),
                  "reflog": first not in ("expire", "delete", "drop", "write")}.get(sub, False)
-    return None if reads else "a git write (git %s); a scout changes no repository, here or in the wiki clone" % sub
+    return None if reads else ("a git write (git %s); a scout changes no repository but a scratch one of its own: "
+                               "`git init` it under %s by its full path, and never push" % (sub, scratch_root()))
+
+
+def scratch_root():
+    """The temp folder, the one place a scout's own repos live (the session's scratchpad is inside it)."""
+    return os.path.normcase(os.path.realpath(tempfile.gettempdir()))
+
+
+def in_scratch(path):
+    """Whether a folder lies inside the temp folder (not the folder itself), links and 8.3 short names resolved."""
+    if not path or path == UNKNOWN:
+        return False
+    root, real = scratch_root(), os.path.normcase(os.path.realpath(path))
+    try:
+        return real != root and os.path.commonpath([real, root]) == root
+    except ValueError:  # another drive
+        return False
+
+
+def git_dir_at(d, locs, deadline):
+    """The repository a git call in folder `d` acts on (git itself is asked, from the nearest folder that exists):
+    its git dir, None when there is none yet, UNKNOWN when git gives no clear answer."""
+    while not os.path.isdir(d) and os.path.dirname(d) != d:
+        d = os.path.dirname(d)
+    timeout = min(GIT_TIMEOUT, deadline - time.monotonic())
+    if timeout < 1:
+        return UNKNOWN
+    try:
+        p = subprocess.run(["git", *("%s=%s" % loc for loc in locs), "rev-parse", "--absolute-git-dir"], cwd=d,
+                           stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
+                           timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return UNKNOWN
+    if p.returncode == 0 and p.stdout.strip():
+        return p.stdout.strip()
+    return None if "not a git repository" in p.stderr else UNKNOWN
+
+
+def scratch_write(call, d, deadline):
+    """Whether a scout's git write stays inside a scratch repo of its own under the temp folder: the folder git acts in
+    (with -C, --git-dir, --work-tree), the repository it finds there, and a new repo's or worktree's folder. Never a
+    push or a clone, and never the user's or the system's git config."""
+    sub, args = call["sub"], call["args"]
+    if sub in ("push", "send-pack", "http-push", "clone") or publishes(sub, args):
+        return False  # Why: a scratch repo's remote can be GitHub; a scout publishes nothing
+    if sub == "config" and option_parts(args, CONFIG_VALUE)[1].intersection(CONFIG_OUTSIDE):
+        return False  # Why: --global and --system write the user's or the PC's git config, outside any scratch repo
+    for path in call["cds"]:
+        d = norm_dir(path, d)
+    locs = tuple((name, norm_dir(value, d)) for name, value in call["locs"])
+    if sub == "init":  # the new repo's folder, wherever git starts
+        names, flags = option_parts(args, INIT_VALUE)
+        return not locs and "--separate-git-dir" not in flags and in_scratch(norm_dir(names[0], d) if names else d)
+    if not in_scratch(d) or not all(in_scratch(value) for _, value in locs):
+        return False
+    if sub == "worktree" and option_parts(args, WORKTREE_VALUE)[0][:1] == ["add"]:
+        names = option_parts(args, WORKTREE_VALUE)[0]
+        if len(names) < 2 or not in_scratch(norm_dir(names[1], d)):
+            return False
+    found = git_dir_at(d, locs, deadline)
+    # Why: a folder under temp may still belong to a repo elsewhere (a worktree, a parent folder's repo)
+    return found is None or (found != UNKNOWN and in_scratch(found))
 
 
 def scout_problem(command, cwd, esc):
@@ -700,11 +769,13 @@ def scout_problem(command, cwd, esc):
     # Why: a scout's every git subcommand but a read is refused, so a git word among another program's arguments
     # (`grep -c git README.md`) read as git would refuse a read.
     programs = {m.end() for m in GIT_PROGRAM.finditer(command)}
-    for call in git_calls(command, states, esc):
-        if call["end"] not in programs:
-            continue
+    calls = [call for call in git_calls(command, states, esc) if call["end"] in programs]
+    dirs = dirs_at(command, [call["pos"] for call in calls], cwd, states)
+    env_moved = ENV_LOCATION.search(command)
+    deadline = time.monotonic() + GIT_BUDGET
+    for call, d in zip(calls, dirs):
         problem = scout_git_problem(call["sub"], call["args"])
-        if problem:
+        if problem and (env_moved or not scratch_write(call, d, deadline)):
             return problem
     return first_gh_problem(command, states, esc, graphql=True)
 

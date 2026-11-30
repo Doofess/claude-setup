@@ -4,7 +4,8 @@ Usage: notes_guard.py <notes folder>   (the hook's JSON on stdin; exit 2 with th
 
 Why: a scout is read-only. Write exists only so its notes land in its notes folder, inside the C:\\dev\\agent-wiki
 clone, where the lead files and commits them.
-Why it fails closed: a hook that crashes (exit 1) lets the call through, so any trouble of its own is a refusal."""
+Why it fails closed: a hook that crashes (exit 1) lets the call through, so any trouble of its own is a refusal.
+What it cannot catch (no python, a syntax error) the agent file's `onFailure: block` refuses."""
 
 import json
 import os
