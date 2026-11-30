@@ -227,7 +227,7 @@ class SkillCopyTest(unittest.TestCase):
             self.assertIn(token, large[0])
 
     def test_large_work_in_a_roster_project_routes_tickets_and_review_fixes_by_area(self):
-        # #120: to-tickets cuts slices through every layer and implement-spec's step 7 sends every review fix to one
+        # #120: to-tickets cuts slices through every layer and implement-spec sends every code-review fix to one
         # implementer, so neither fits builders that each own an area. Only a project with a roster takes this branch, so
         # it sits in a file beside the skill, behind a pointer under Large work. SIM 0002: the user starts each phase skill.
         procedures = sections(read(SKILL))["Procedures"]
@@ -235,7 +235,13 @@ class SkillCopyTest(unittest.TestCase):
         text = read(os.path.join(SKILL_DIR, "roster-routing.md"))
         self.assertTrue(lines_with(text, "`to-tickets`", "routing rule", "before the user approves"), text)
         self.assertTrue(lines_with(text, "each ticket", "builder whose area"), text)
-        self.assertTrue(lines_with(text, "`implement-spec`", "step 7", "one builder per area"), text)
+        # PR #121 review: a builder has no Skill call for tdd (docs-writer has neither), so its own loop does those steps.
+        self.assertTrue(lines_with(text, "builder whose area", "ticket loop", "stands in"), text)
+        # PR #121 review (SIM 0006): Matt's steps renumber, so the step is named by what it does, never by its number.
+        self.assertTrue(lines_with(text, "`/mattpocock-skills:code-review`", "one implementer", "one builder per area"), text)
+        self.assertNotRegex(text, r"(?i)\bsteps? \d", text)
+        # PR #121 review: NO_BUILDER in test_roster.py sends a line in a file no builder owns with the change behind it.
+        self.assertTrue(lines_with(text, "no builder", "change that caused it"), text)
         for line in lines_with(text, "`to-tickets`") + lines_with(text, "`implement-spec`"):
             self.assertIn("the user", line)
 
