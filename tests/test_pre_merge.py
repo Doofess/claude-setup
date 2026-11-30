@@ -1,4 +1,4 @@
-"""skills/pre-merge-review/gate.py: the PreToolUse gate and the record command, against a fake `gh`."""
+"""skills/pre-merge-review: gate.py's PreToolUse gate and record command against a fake `gh`, and the skill's rules."""
 import contextlib
 import hashlib
 import importlib.util
@@ -922,6 +922,24 @@ class FailClosedTest(unittest.TestCase):
         out = self.run_check(gate, "gh pr merge 7")
         self.assertIn("budget", out["hookSpecificOutput"]["permissionDecisionReason"])
         self.assertIsNone(self.run_check(gate, "git push"))
+
+
+class FixStepTest(unittest.TestCase):
+    """The skill's own rules, pinned by their anchors: prose may change freely around them."""
+
+    def step(self, n):
+        with open(os.path.join(ROOT, "skills", "pre-merge-review", "SKILL.md"), encoding="utf-8") as f:
+            text = f.read()
+        body = text[text.index("\n%d. " % n):text.index("\n%d. " % (n + 1))]
+        return " ".join(body.split()).lower()
+
+    def test_a_prose_finding_is_fixed_by_removing_or_pointing_and_a_process_question_goes_to_the_user(self):
+        # SIM 0016 (#126): on prose rules, each clause added to answer a finding drew new findings the next round;
+        # removing text, pointing at what already says it, and asking the user a hidden process question converged.
+        fixes = self.step(5)
+        for anchor in ("prose", "remov", "point", "before adding", "process question", "user"):
+            self.assertIn(anchor, fixes)
+        self.assertLess(fixes.index("remov"), fixes.index("before adding"))
 
 
 if __name__ == "__main__":
