@@ -319,7 +319,10 @@ it does what the run above does for Matt Pocock's plugin here: the marketplace a
 marketplaces lack it, the install at project scope from the clone, and the settings file's bytes put back after the
 install rewrites them. The marketplace's source is the clone's own `extraKnownMarketplaces` entry for it, or
 `anthropics/claude-plugins-official` for `claude-plugins-official`; with neither, nothing is added and the failure says
-so. It then prints one row per enabled plugin (`at project scope`, a FAIL while missing), or one `Project plugins`
+so. A `ref` the entry pins goes to the add as `owner/repo#ref` (or `<git URL>#ref`), which Claude Code 2.1.332 reads.
+The add has no form for a sub-path (`path`) or `sparsePaths`, nor for a ref after a URL it does not take for git (one
+not ending `.git`, off github.com), so when it adds a marketplace without one of those, that plugin's row is a FAIL
+naming what was dropped. It then prints one row per enabled plugin (`at project scope`, a FAIL while missing), or one `Project plugins`
 row when the file enables none (`ok`), is not JSON or the folder is missing (a FAIL). `-Check -Project <clone>` prints
 only those rows and installs nothing; `-Json` works with it as with `-Check`. A second run installs nothing.
 
@@ -387,7 +390,8 @@ Claude Code's order: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in its `env` or the shell
 entry, then the top-level `autoCompactWindow`; a value the status bar cannot read, such as `abc` or `0`, is skipped
 as the bar skips it, though one in `env` still hides the shell's; compared as a token count, so `1M` or `1000k` passes for the template's 1000000 and any other window is a FAIL), the session-cards mod
 being loaded (from the clone's `mods/session-cards`, or for a worktree's `-Check` its main checkout's, which the
-install from main listed), and Claude Code 2.1.308+ from the native installer (`claude` resolving to `~/.local/bin/claude.exe`,
+install from main listed; the `claude plugin validate --strict` before the table runs on the worktree's own folder, so
+a branch's mod errors fail its `-Check`), and Claude Code 2.1.308+ from the native installer (`claude` resolving to `~/.local/bin/claude.exe`,
 with its version in `~/.local/share/claude/versions`), Python 3.10+ and Git Bash. The shell rows cover the rest:
 `Terminal profile overrides` (no profile sets its own font or colour scheme; `-KeepFont` / `-SkipFont` excuse font overrides and `-KeepScheme` colour scheme ones, and the row shows `kept`), `Terminal default profile` (PowerShell 7),
 `Git Bash profile` (present in Windows Terminal), `PowerShell 7` (pwsh found), `Windows PowerShell policy`
