@@ -39,13 +39,16 @@ _deadline = None  # set by check(); record() has no budget
 # failed search cannot backtrack exponentially (`git -c a=b -c a=b ...` with no push would outlast the hook's timeout,
 # and a killed hook lets the command run).
 ARG = r"""(?:"[^"]*"|'[^']*'|[^\s"'])+"""
+# The closing quote of a quoted program path, escaped when the path sits in a quoted command (`bash -c "\"C:/.../gh.exe\"
+# pr merge 7"`, PowerShell's `` `" ``). Why: without it such a merge or push goes unchecked.
+PATH_END = r"""(?:[\\`]?["'])?"""
 MERGE_RE = re.compile(  # `gh pr merge`, also with quoted words and `pr`'s own -R/--repo before `merge` (gh takes both)
-    r"""(?<![A-Za-z0-9_-])gh(?:\.exe)?["']?\s+["']?pr["']?"""
-    r"""(?P<pre>(?:\s+(?:-R\s*%s|--repo(?:=|\s+)%s))*)\s+["']?merge["']?(?![\w-])""" % (ARG, ARG),
+    r"""(?<![A-Za-z0-9_-])gh(?:\.exe)?%s\s+["']?pr["']?"""
+    r"""(?P<pre>(?:\s+(?:-R\s*%s|--repo(?:=|\s+)%s))*)\s+["']?merge["']?(?![\w-])""" % (PATH_END, ARG, ARG),
     re.IGNORECASE,
 )
 PUSH_RE = re.compile(
-    r"""(?<![A-Za-z0-9_-])git(?:\.exe)?["']?"""
+    r"""(?<![A-Za-z0-9_-])git(?:\.exe)?%s""" % PATH_END +
     # -c is -C or -c and -p is -p or -P (IGNORECASE); the generic --name does not take --git-dir and the like spaced
     r"""((?:\s+(?:-c\s+%s|--(?:git-dir|work-tree|namespace)\s+%s"""
     r"""|--(?!(?:git-dir|work-tree|namespace)\s)[A-Za-z][\w-]*(?:=%s)?|-p))*)"""
@@ -54,7 +57,7 @@ PUSH_RE = re.compile(
 )
 # A merge through `gh api`, found anywhere in the text as `gh pr merge` is: the REST endpoint (any method: a GET of it
 # is refused too, unless reviewed) and the GraphQL mutations that merge or turn auto-merge on.
-GH_API_RE = re.compile(r"""(?<![A-Za-z0-9_-])gh(?:\.exe)?["']?\s+["']?api["']?(?![\w-])""", re.IGNORECASE)
+GH_API_RE = re.compile(r"""(?<![A-Za-z0-9_-])gh(?:\.exe)?%s\s+["']?api["']?(?![\w-])""" % PATH_END, re.IGNORECASE)
 REST_MERGE_RE = re.compile(r"""(?<![\w-])pulls/(?P<number>[^/\s"'`]+)/merge(?![\w-])""", re.IGNORECASE)
 REST_REPO_RE = re.compile(r"""(?<![\w-])repos/(?P<owner>[^/\s"'`]+)/(?P<repo>[^/\s"'`]+)/$""", re.IGNORECASE)
 REST_PIN_RE = re.compile(r"""(?:(?<![\w-])|(?<=-f)|(?<=-F))sha=(?P<sha>[0-9a-fA-F]{7,64})(?![0-9a-fA-F])""")
@@ -297,7 +300,8 @@ def api_call_pins(command, endpoint, states, esc):
     calls = list(GH_API_RE.finditer(command, 0, endpoint))
     if not calls:
         return []
-    start = calls[-1].start()
+    start = calls[-1].end()
+    # the quote open after `api`: a quoted command's (`bash -c "gh api ..."`), not a quoted gh.exe path's
     end = region_end(command, start, len(command), esc, states[start][0])
     if end < endpoint:  # that call ended before the endpoint: the endpoint is not a gh api argument
         return []
