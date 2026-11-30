@@ -1166,6 +1166,44 @@ class ScoutGitGuardProgramTest(GuardCase):
                         "cmd /c git commit -m x"):
             self.refused(command, tool="PowerShell")
 
+    def test_git_after_a_shell_keyword_or_a_wrapper_option_value_is_a_call(self):
+        # PR #96 review round 1, finding 1: a keyword starts a command as a separator does, and a wrapper's option
+        # takes its value (`sudo -u x`, `env -C dir`) before the command it runs.
+        for command in (
+            "for d in a b; do git -C C:/dev/claude-setup commit -m x; done",
+            "if true; then git commit -m x; fi",
+            "if false; then :; else git commit -m x; fi",
+            "if false; then :; elif git commit -m x; then :; fi",
+            "while git commit -m x; do :; done",
+            "until git commit -m x; do :; done",
+            "! git push origin main",
+            "eval git reset --hard",
+            "time git commit -m x",
+            "exec git commit -m x",
+            "{ git commit -m x; }",
+            "( git commit -m x )",
+            "sudo -u someone git commit -m x",
+            "env -C /tmp/x git commit -m x",
+            "env -u GIT_DIR -C C:/dev/claude-setup git commit -m x",
+            "timeout -s KILL 60 git commit -m x",
+            "xargs -I {} git branch -D {} < b.txt",
+            "pwsh -NoProfile -ExecutionPolicy Bypass -Command git commit -m x",
+        ):
+            self.refused(command)
+        for command in (
+            "for d in a b; do grep -c git $d; done",
+            "if grep -q git README.md; then echo yes; fi",
+            "while read l; do echo git $l; done < x",
+            "for d in a b; do git -C C:/dev/claude-setup status; done",
+            "if true; then git log -1; fi",
+            "! git diff --quiet",
+            "sudo -u someone git status",
+            "env -C /tmp/x git log -1",
+            "env -u GIT_PAGER grep -c git README.md",
+            "find . -name '*.md' | xargs -r grep -l git",
+        ):
+            self.allowed(command)
+
 
 class ScoutScratchRepoTest(GuardCase):
     """#95 item 5: a scout builds a probe's fixture in a scratch repo of its own: `git init` and git writes in a repo
@@ -1298,6 +1336,16 @@ class DemoGuardParenthesesTest(GuardCase):
             self.refused(command, tool="PowerShell")
             self.refused(command)
 
+    def test_a_curly_quote_ends_the_quoted_path(self):
+        # PR #96 review round 1, finding 2: PowerShell ends a string at a curly quote (U+2018 to U+201E) as at a
+        # straight one, so a curly quote inside the path would let a command run beside the stop.
+        for close, reopen in (("\u201d", "\u201c"), ("\u201e", "\u201c"), ("\u2019", "\u2018"), ("\u201a", "\u201b")):
+            for quote in ('"', "'"):
+                command = "& %sC:\\a%s;Stop-Process -Name claude;%s%s%s -Token livecheck-%s" % (
+                    quote, close, reopen, self.TAIL, quote, HEX)
+                self.refused(command, tool="PowerShell")
+        self.refused("& C:\\a\u201c\u201d%s -Token livecheck-%s" % (self.TAIL, HEX), tool="PowerShell")  # bare, too
+
 
 class DemoGuardEncodedTest(GuardCase):
     """#81 item 5 and setup-review round 1: only pwsh's own options before -Command or -File can be an encoded command;
@@ -1324,6 +1372,26 @@ class DemoGuardEncodedTest(GuardCase):
             "powershell.exe -WindowStyle Hidden -enc UwB0AG8AcAA=",
             "cmd /c powershell -ec UwB0AG8AcAA=",
             "pwsh -NoProfile -ec UwB0AG8AcAA= -Command x",
+        ):
+            self.refused(command)
+            self.refused(command, tool="PowerShell")
+
+    def test_a_switch_takes_no_value_and_a_script_ends_pwshs_options(self):
+        # PR #96 review round 1, finding 3: `-NoProfile` read as taking `script.ps1` as its value left the script's own
+        # `-Encoding` among pwsh's options. Only the options that take a value take the next word.
+        for command in (
+            "pwsh -NoProfile script.ps1 -Encoding utf8",
+            "pwsh -NoLogo -NoProfile .\\x.ps1 -e x",
+            "powershell -NoProfile -WindowStyle Hidden script.ps1 -Encoding utf8",
+            "pwsh -NoProfile -ExecutionPolicy Bypass C:/t/x.ps1 -Encoding utf8",
+        ):
+            self.allowed(command)
+            self.allowed(command, tool="PowerShell")
+        for command in (
+            "pwsh -NoProfile -ConfigurationName x -e UwB0AG8AcAA=",
+            "pwsh -wd C:/x -NoLogo -ec UwB0AG8AcAA=",
+            'pwsh -WorkingDirectory "C:/a b" -enc UwB0AG8AcAA=',
+            "pwsh -ExecutionPolicy:Bypass -NoProfile -e UwB0AG8AcAA=",
         ):
             self.refused(command)
             self.refused(command, tool="PowerShell")

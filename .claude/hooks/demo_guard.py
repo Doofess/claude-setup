@@ -24,13 +24,15 @@ STOP_SCRIPT = ".claude/skills/live-check/stop-demo.ps1"
 # The script by its repo path from the repo root, or by an absolute path ending in it: any drive (C:\ or Git Bash's /c/),
 # either slash, any case; quoted, the path may hold spaces and any character but the closing quote, `$` and the
 # backtick (`Program Files (x86)`), as neither shell runs anything else inside quotes.
+# Why the curly quotes (U+2018 to U+201E) too: PowerShell ends a string at them as at a straight quote.
+CURLY = "‘-„"
 SCRIPT = r"\.claude[\\/]skills[\\/]live-check[\\/]stop-demo\.ps1"
 DRIVE = r"(?:[a-z]:[\\/]|/[a-z]/)"
-BARE_PATH = r"(?:\.[\\/])?" + SCRIPT + r"|" + DRIVE + r"(?:[^\s\"'`$;|&<>(){}\\/]+[\\/])*" + SCRIPT
+BARE_PATH = r"(?:\.[\\/])?" + SCRIPT + r"|" + DRIVE + r"(?:[^\s\"'`$;|&<>(){}\\/" + CURLY + r"]+[\\/])*" + SCRIPT
 
 
 def quoted_path(quote):
-    return r"(?:\.[\\/])?" + SCRIPT + r"|" + DRIVE + r"(?:[^" + quote + r"`$\r\n\\/]+[\\/])*" + SCRIPT
+    return r"(?:\.[\\/])?" + SCRIPT + r"|" + DRIVE + r"(?:[^" + quote + CURLY + r"`$\r\n\\/]+[\\/])*" + SCRIPT
 
 
 STOP_DEMO = re.compile(
@@ -52,9 +54,11 @@ STOP = re.compile(
 )
 # A command whose text the guard cannot read: pwsh -EncodedCommand, -enc, -ec, -e, among pwsh's own options.
 # Why only there: from -Command or -File (or the first word that is no option) on, an `-e...` (`-Encoding`) is the
-# command's or the script's. Each option takes at most one value.
-PWSH_OPTION = (r"\s+(?!-(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?|f(?:i(?:l(?:e)?)?)?)(?=[\s:]|$))-\S+"
-               r"(?:\s+(?:\"[^\"]*\"|'[^']*'|[^\s\"'-]\S*))?")
+# command's or the script's. Only pwsh's options that take a value take the next word (`-ExecutionPolicy Bypass`); a
+# switch takes none, so in `pwsh -NoProfile script.ps1 -Encoding utf8` the script ends pwsh's options.
+PWSH_VALUED = r"-(?:ex\w*|ep|con\w*|cu\w*|inp\w*|if|o|of|output\w*|settings\w*|w\w*|v\w*|ps\w*|ea|encodeda\w*)(?=\s)"
+PWSH_OPTION = (r"\s+(?:" + PWSH_VALUED + r"\s+(?:\"[^\"]*\"|'[^']*'|\S+)"
+               r"|(?!" + PWSH_VALUED + r"|-(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?|f(?:i(?:l(?:e)?)?)?)(?=[\s:]|$))-\S+)")
 ENCODED = re.compile(r"\b(?:pwsh|powershell)(?:\.exe)?\b(?:" + PWSH_OPTION + r")*?\s+-e(?:c|n\w*)?(?=\s|$)",
                      re.IGNORECASE)
 

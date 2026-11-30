@@ -6,6 +6,10 @@ drifting away from what was proven."""
 import json
 import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -86,6 +90,19 @@ def top(front):
         elif line.strip() and not line.lstrip().startswith("#"):
             keys[current].append(line)
     return keys
+
+
+def browser_args(agents):
+    """The live-checker's browser server's arguments to cmd."""
+    block = "\n".join(agents["live-checker"][0]["mcpServers"])
+    return json.loads(re.search(r"args: (\[.*\])", block).group(1))
+
+
+def browser_package(args):
+    """The package npx runs: the word after `npx -y`."""
+    i = args.index("npx")
+    assert args[i + 1] == "-y", args
+    return args[i + 2]
 
 
 def items(block):
@@ -256,8 +273,8 @@ class RosterTest(unittest.TestCase):
         block = "\n".join(keys["mcpServers"])
         self.assertIn("command: cmd", block)  # npx needs the cmd /c wrapper on native Windows
         args = json.loads(re.search(r"args: (\[.*\])", block).group(1))
-        self.assertEqual(args[:3], ["/c", "npx", "-y"])
-        self.assertRegex(args[3], r"^@playwright/mcp@\d+\.\d+\.\d+$")
+        self.assertEqual(args[0], "/c")
+        self.assertRegex(browser_package(args), r"^@playwright/mcp@\d+\.\d+\.\d+$")
         for flag in ("--headless", "--isolated"):
             self.assertIn(flag, args)
         self.assertEqual(args[args.index("--browser") + 1], "msedge")  # on every Windows PC, unlike Chrome
@@ -266,19 +283,49 @@ class RosterTest(unittest.TestCase):
         # Every tool schema loads into every spawn (about 22 KB for all 25), and on 2.1.332 only disallowedTools with exact
         # names trims an agent's own server (engine-scout, 2026-11-30). The list is the pinned version's tools/list.
         keys = self.agents["live-checker"][0]
-        args = json.loads(re.search(r"args: (\[.*\])", "\n".join(keys["mcpServers"])).group(1))
-        self.assertEqual(args[3], "@playwright/mcp@" + PLAYWRIGHT_VERSION)  # a bump needs tools/list read again
+        args = browser_args(self.agents)
+        self.assertEqual(browser_package(args), "@playwright/mcp@" + PLAYWRIGHT_VERSION)  # a bump: tools/list again
         denied = keys["disallowedTools"].split(", ")
         self.assertEqual(sorted(denied), sorted("mcp__browser__" + t for t in PLAYWRIGHT_TOOLS - BROWSER_JOB_TOOLS))
         self.assertIn("mcp__browser__browser_run_code_unsafe", denied)  # arbitrary code in the browser process
 
     def test_the_browser_writes_outside_every_checkout(self):
         # #94: without --output-dir the server saved into the folder it ran in, the lead's checkout (sim 0011).
-        keys = self.agents["live-checker"][0]
-        args = json.loads(re.search(r"args: (\[.*\])", "\n".join(keys["mcpServers"])).group(1))
-        # cmd /c expands %TEMP%, which Windows writes without spaces (an 8.3 path), so it stays one argument.
-        self.assertRegex(args[args.index("--output-dir") + 1], r"^%TEMP%\\[\w-]+$")
+        args = browser_args(self.agents)
         self.assertEqual(args[args.index("--file-paths") + 1], "absolute")  # the result names the file to copy
+
+    @unittest.skipUnless(os.name == "nt", "cmd runs the browser server on Windows")
+    def test_the_browser_output_folder_survives_a_temp_folder_with_a_space(self):
+        # PR #96 review round 1, finding 4: cmd expands %TEMP% before the server splits its arguments, so a TEMP with a
+        # space split `%TEMP%\x` in two. The server's command line runs through cmd here, with a fake npx that prints
+        # the folder it runs in and the arguments it gets, under a TEMP with a space.
+        args = browser_args(self.agents)
+        for arg in args:
+            # Why: an argument with no space or quote reaches cmd as written, whichever program quotes the line
+            # (Claude Code's spawner, Python's subprocess), so this run is the one Claude Code makes.
+            self.assertRegex(arg, r'^[^\s"]+$')
+        temp = tempfile.mkdtemp(suffix=" with space")
+        self.addCleanup(shutil.rmtree, temp, True)
+        bin_dir = os.path.join(temp, "bin")
+        os.mkdir(bin_dir)
+        with open(os.path.join(bin_dir, "npx.cmd"), "w") as f:
+            f.write('@"%s" -I -S -c "import json,os,sys; print(json.dumps([os.getcwd()] + sys.argv[1:]))" %%*\n'
+                    % sys.executable)
+        env = dict(os.environ, TEMP=temp, TMP=temp, PATH=bin_dir + os.pathsep + os.environ.get("PATH", ""))
+        p = subprocess.run(["cmd", *args], cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        cwd, *argv = json.loads(p.stdout)
+        self.assertEqual(argv[:2], ["-y", "@playwright/mcp@" + PLAYWRIGHT_VERSION])
+        output = os.path.join(cwd, argv[argv.index("--output-dir") + 1])  # Node's path.resolve, as the server does
+        self.assertEqual(*(os.path.normcase(os.path.realpath(path))
+                           for path in (output, os.path.join(temp, "live-checker-browser"))))
+        self.assertEqual(argv[argv.index("--file-paths") + 1], "absolute")
+
+    def test_the_checkouts_ignore_the_browsers_default_folder(self):
+        # PR #96 review round 1, finding 4: a Playwright server started in a checkout without --output-dir (a probe over
+        # stdio, a file from before #94) writes .playwright-mcp/ there.
+        with open(os.path.join(ROOT, ".gitignore"), encoding="utf-8") as f:
+            self.assertIn(".playwright-mcp/", f.read().splitlines())
 
     def test_the_docs_server_is_microsoft_learn_over_http(self):
         block = "\n".join(self.agents["platform-scout"][0]["mcpServers"])

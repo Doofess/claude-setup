@@ -17,7 +17,8 @@ scout:   (the scouts and the verifiers) every git call but a read (an allowlist:
          fetch into remote-tracking refs, the listing forms of branch, tag, stash, remote, config, worktree, reflog),
          in any folder but a scratch repo: `git init` of a folder under the temp folder, and git writes where git acts
          in such a folder on a repo there (asked of git), pass; a push, a clone and a --global or --system config write
-         never do. git counts only where a command starts (`grep -c git README.md` is a grep). A `gh api graphql`
+         never do. git counts only where a command starts, after a separator, a shell keyword (`do`, `then`, `!`,
+         `eval`) or a wrapper and its options (`sudo -u x`); `grep -c git README.md` is a grep. A `gh api graphql`
          query passes only written out in single quotes (its own `$variables` allowed), with no mutation.
 
 git is git under any spelling: `git.exe`, a full or quoted path to it, and global options before the subcommand
@@ -57,10 +58,42 @@ GIT_BUDGET = 20  # all of one check's git calls, under the hook's own 30 s timeo
 # closes a quoted path, escaped inside a quoted command too (`"C:\Program Files\Git\cmd\git.exe" push`, `\"`, `` `" ``).
 GIT_WORD = re.compile(r"""(?<![\w.$-])git(?:\.exe)?(?:[\\`]?["'])?(?=\s)""", re.IGNORECASE)
 # For a scout, git where a command starts: the text's start, a separator, `(`, `{`, a backtick, or a quote that opens a
-# command string (`bash -c "git commit"`, not `rg "git" x`); past wrappers that run their arguments as a command, with
-# their options, and past variable assignments. `grep -c git README.md` is a grep. The match ends where GIT_WORD's does.
-WRAPPER = (r"(?:(?:command|builtin|exec|xargs|sudo|env|nohup|time|timeout|nice|watch|call|start|start-process|saps|iex"
-           r"|invoke-expression|cmd|bash|sh|wsl|pwsh|powershell)(?:\.exe)?|&)(?:\s+(?:-\S+|/\w+|\d\S*|\{\}))*\s+")
+# command string (`bash -c "git commit"`, not `rg "git" x`); past shell keywords that start a command (`do`, `then`,
+# `!`), past wrappers that run their arguments as a command, with their options and the values of the options that take
+# one (`sudo -u x`, `env -C dir`), and past variable assignments. `grep -c git README.md` is a grep. The match ends
+# where GIT_WORD's does.
+KEYWORDS = "if then else elif do while until ! eval"
+# Why per wrapper: a flag read as taking a value would take the program (`xargs -r grep -c git x` is a grep).
+WRAPPER_VALUES = {
+    "command builtin nohup call start iex invoke-expression cmd bash sh &": "",
+    "exec": "-a",
+    "sudo": "-u -g -C -D -h -p -r -t -U -T -R",
+    "env": "-C -u -S --chdir --unset",
+    "time": "-f -o",
+    "timeout": "-s -k --signal --kill-after",
+    "nice": "-n --adjustment",
+    "watch": "-n --interval",
+    "xargs": "-I -L -n -P -d -E -a -s",
+    "wsl": "-d -u --cd --distribution --user",
+    "start-process saps": "-FilePath -ArgumentList -WorkingDirectory",
+    "pwsh powershell": "-ExecutionPolicy -ep -WindowStyle -w -W -WorkingDirectory -wd -ConfigurationName -OutputFormat "
+                       "-InputFormat -SettingsFile -Version",
+}
+# An option's value: one word that nothing else here could read, so each command head is read one way only.
+VALUE = (r"""(?![-\d{&!"'`\\]|/\w+(?:\s|$))(?!(?:%s|%s)(?:\.exe)?(?:\s|$))(?![^\s=]*=)(?!\S*git(?:\.exe)?(?:[\\`]?["'])?(?:\s|$))"""
+         r"\S+" % ("|".join(re.escape(w) for w in KEYWORDS.split()),
+                   "|".join(re.escape(w) for names in WRAPPER_VALUES for w in names.split())))
+
+
+def wrapper(names, valued):
+    options = r"(?:\s+(?:%s\s+%s|-\S+|/\w+|\d\S*|\{\}))*" % (
+        "(?!)" if not valued else "(?:%s)(?=\\s)" % "|".join(
+            ("(?-i:%s)" if len(v) == 2 else "%s") % re.escape(v) for v in valued.split()), VALUE)
+    return r"(?:%s)(?:\.exe)?%s\s+" % ("|".join(re.escape(n) for n in names.split()), options)
+
+
+WRAPPER = "|".join([r"(?:%s)\s+" % "|".join(re.escape(w) for w in KEYWORDS.split())]
+                   + [wrapper(names, valued) for names, valued in WRAPPER_VALUES.items()])
 PROGRAM_HEAD = r"\s*(?:" + WRAPPER + r")*(?:\w+=\S*\s+)*"
 GIT_PROGRAM = re.compile(
     r"(?:^|(?<=[;|&\n\r({}`]))" + PROGRAM_HEAD

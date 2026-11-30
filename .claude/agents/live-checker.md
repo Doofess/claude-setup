@@ -8,9 +8,10 @@ disallowedTools: mcp__browser__browser_click, mcp__browser__browser_console_mess
 skills:
   - live-check
 mcpServers:
+  # Why cd first: cmd expands %TEMP% before the server splits its arguments, so a TEMP with a space split --output-dir in two; cd takes the rest of its line as one folder.
   - browser:
       command: cmd
-      args: ["/c", "npx", "-y", "@playwright/mcp@0.0.86", "--browser", "msedge", "--headless", "--isolated", "--output-dir", "%TEMP%\\live-checker-browser", "--file-paths", "absolute"]
+      args: ["/c", "cd", "/d", "%TEMP%", "&&", "npx", "-y", "@playwright/mcp@0.0.86", "--browser", "msedge", "--headless", "--isolated", "--output-dir", "live-checker-browser", "--file-paths", "absolute"]
 maxTurns: 60
 hooks:
   PreToolUse:
