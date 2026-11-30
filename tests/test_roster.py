@@ -646,9 +646,20 @@ class RosterTest(unittest.TestCase):
         for token in ("one builder", "title", "Blocked by", "doc lines"):
             self.assertTrue(lines_with_text(rule, token), token)
         # PR #121 review: to-tickets wants each slice verifiable on its own, so a slice cut by area keeps each ticket
-        # green and puts the end-to-end check in a last ticket, as to-tickets' own integrate-and-verify ending does.
-        for token in ("green at its own seams", "end-to-end", "last ticket"):
-            self.assertTrue(lines_with_text(rule, token), token)
+        # green. Round 2: a ticket of its own for the end-to-end check would cross areas and fit no builder, so the
+        # check is an acceptance criterion of the ticket the others block, and a live look goes through its report.
+        self.assertTrue(lines_with_text(rule, "green at its own seams"), rule)
+        check = [line for line in lines_with_text(rule, "end-to-end") if "acceptance criterion" in line]
+        self.assertTrue(check, rule)
+        self.assertIn("needs a live check", check[0])
+        # Round 2: a file no builder owns routes by NO_BUILDER, pointed at and never copied; research goes to a scout.
+        route = [line for line in lines_with_text(rule, "`NO_BUILDER`") if "`tests/test_roster.py`" in line]
+        self.assertTrue(route, rule)
+        for entry in NO_BUILDER:
+            self.assertNotIn(entry, rule.replace("`tests/test_roster.py`", ""))
+        self.assertTrue([line for line in rule.splitlines() if "research" in line.lower() and "scout" in line], rule)
+        # Round 2: Matt's setup rewrites the block in place when re-run, so the subsection carries its reason to stay.
+        self.assertTrue([line for line in lines_with_text(rule, "Why:") if "setup" in line], rule)
         rows = re.findall(r"^\| `[\w-]+` \| [^|]+ \| (.+) \|$", text, re.MULTILINE)
         for area in sorted({a for row in rows for a in re.findall(r"`([^`]+)`", row)}):
             self.assertNotIn("`%s`" % area, rule)

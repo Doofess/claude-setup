@@ -240,8 +240,12 @@ class SkillCopyTest(unittest.TestCase):
         # PR #121 review (SIM 0006): Matt's steps renumber, so the step is named by what it does, never by its number.
         self.assertTrue(lines_with(text, "`/mattpocock-skills:code-review`", "one implementer", "one builder per area"), text)
         self.assertNotRegex(text, r"(?i)\bsteps? \d", text)
-        # PR #121 review: NO_BUILDER in test_roster.py sends a line in a file no builder owns with the change behind it.
-        self.assertTrue(lines_with(text, "no builder", "change that caused it"), text)
+        # PR #121 review round 2: the skill is global, so a file no builder owns goes where the project's roster says,
+        # and a glossary or licence change is the user's, through the lead.
+        self.assertTrue(lines_with(text, "no builder", "where the project's roster"), text)
+        self.assertTrue(lines_with(text, "glossary", "licence", "the lead", "the user"), text)
+        # Matt's setup writes the Agent skills block to CLAUDE.md or, without one, AGENTS.md.
+        self.assertTrue(lines_with(text, "routing rule", "`CLAUDE.md`", "`AGENTS.md`"), text)
         for line in lines_with(text, "`to-tickets`") + lines_with(text, "`implement-spec`"):
             self.assertIn("the user", line)
 
