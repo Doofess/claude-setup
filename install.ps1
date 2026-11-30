@@ -17,7 +17,8 @@
      workflow the user added stays) into ~/.claude, writes global/CLAUDE.md as ~/.claude/CLAUDE.md when that
      is missing or differs (after step 2, which deletes the old one once per PC), and clones Doofess/agent-wiki to
      C:\dev\agent-wiki, whatever folder this clone is in, when it is missing or fast-forwards it when it is clean and
-     behind, through git with gh's credentials. A wiki with local changes or unpushed commits is reported and left as it is
+     behind, through git with gh's credentials. A wiki with local changes or unpushed commits is reported and left as it is.
+     A wiki clone with no user.name or user.email in any config gets this clone's, in its own .git/config
   4. Merges settings.json keys into the existing file (env and skillOverrides per key; machine-local keys survive). The
      skill overrides it wrote are recorded in the state file (`skillOverrides`), and one the template later drops is
      removed while the machine still holds the recorded value
@@ -43,7 +44,7 @@
  11. Runs the status bar command from the installed settings.json on sample data and fails when its line is wrong
  12. Checks the session-cards mod is in CLAUDE_CODE_PLUGIN_DIRS and passes `claude plugin validate`
  13. Prints the `Same experience` table (font, colour scheme, Claude Code theme, status line, mod folder, tool
-     versions, the global rules file, the saved workflows, the agent-wiki clone, the pre-merge gate script, ruff,
+     versions, the global rules file, the saved workflows, the agent-wiki clone and its commit identity, the pre-merge gate script, ruff,
      Biome and Matt Pocock's plugin) and fails when a row is FAIL
 
 .PARAMETER SkipFont
@@ -1680,6 +1681,45 @@ function Get-WikiRow($wiki, [string[]]$localWork, [bool]$checkOnly) {
   [pscustomobject]@{ Actual = $actual; Ok = ($wiki.State -eq 'clean'); Kept = ($behindKept -or $localWork -contains $wiki.State) }
 }
 
+# The commit identity git uses in the clone at $dir: its effective user.name and user.email (local, global or system
+# config), '' for one that is unset. Reads only.
+function Get-GitIdentity([string]$dir, [scriptblock]$git = { & git @args }) {
+  $id = [ordered]@{}
+  foreach ($key in 'user.name', 'user.email') {
+    $c = Invoke-Git $git @('-C', $dir, 'config', '--get', $key)
+    $id[$key] = if ($c.Code -eq 0) { $c.Text } else { '' }
+  }
+  return [pscustomobject]$id
+}
+
+# The wiki's commit identity. Neither PC has a global user.name or user.email (claude-setup's own .git/config holds
+# them), so the lead's first wiki commit failed with "Author identity unknown". Each key the wiki clone at $dir has no
+# effective value for is copied from the claude-setup clone at $sourceDir into the wiki's local config; a key it already
+# has, from any config, is never overwritten. Returns Set (the keys written), Missing (the keys neither clone has) and
+# Error; a folder that is no clone is left alone with nothing in either list (the agent-wiki row reports it).
+function Set-WikiIdentity([string]$dir, [string]$sourceDir, [scriptblock]$git = { & git @args }) {
+  $r = [pscustomobject]@{ Set = @(); Missing = @(); Error = '' }
+  if (-not (Test-Path -LiteralPath (Join-Path $dir '.git'))) { return $r }
+  $have = Get-GitIdentity $dir $git
+  $from = Get-GitIdentity $sourceDir $git
+  foreach ($key in 'user.name', 'user.email') {
+    if ($have.$key) { continue }
+    if (-not $from.$key) { $r.Missing += $key; continue }
+    $c = Invoke-Git $git @('-C', $dir, 'config', '--local', $key, $from.$key)
+    if ($c.Code -eq 0) { $r.Set += $key } else { $r.Error = "git config $key in $dir failed: $($c.Message)"; return $r }
+  }
+  return $r
+}
+
+# The `Wiki commit identity` row: Actual ("name <email>", or each key that is unset) and Ok (both set). Reads only.
+function Get-WikiIdentityRow([string]$dir, [scriptblock]$git = { & git @args }) {
+  if (-not (Test-Path -LiteralPath (Join-Path $dir '.git'))) { return [pscustomobject]@{ Actual = "no clone at $dir"; Ok = $false } }
+  $id = Get-GitIdentity $dir $git
+  $unset = @('user.name', 'user.email' | Where-Object { -not $id.$_ } | ForEach-Object { "no $_" })
+  if ($unset.Count) { return [pscustomobject]@{ Actual = ($unset -join ', '); Ok = $false } }
+  [pscustomobject]@{ Actual = "$($id.'user.name') <$($id.'user.email')>"; Ok = $true }
+}
+
 foreach ($tool in 'claude', 'git', 'python') {
   if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
     throw "'$tool' not found on PATH. See docs/manual.md, 'Set up a new machine', for the desktop bootstrap list."
@@ -1786,6 +1826,19 @@ if (-not $Check) {
     elseif ($wiki.State -eq 'clean') { Write-Color "    up to date: $($wiki.Detail)" 244 }
     elseif ($wikiLocalWork -contains $wiki.State) { Write-Color "    $($wiki.State), left as it is: $($wiki.Detail) (git -C $wikiDir status)" 228 }
     else { Write-Color "    $($wiki.State): $($wiki.Detail)" 203 }   # the agent-wiki row below fails
+  }
+  # 2d. The wiki's commit identity: each of user.name and user.email the wiki clone has no value for, from any config,
+  # is copied from this clone's effective config into the wiki's local config (see Set-WikiIdentity).
+  try {
+    $wikiId = Set-WikiIdentity $wikiDir $repo $wikiGit
+  } catch {
+    $wikiId = [pscustomobject]@{ Set = @(); Missing = @(); Error = $_.Exception.Message }
+  }
+  foreach ($k in @($wikiId.Set)) { Write-Host "    commit identity: copied $k from $repo" }
+  if ($wikiId.Error) { Write-Color "    $($wikiId.Error)" 203; $failures += "wiki commit identity: $($wikiId.Error)" }
+  elseif (@($wikiId.Missing).Count) {
+    # The `Wiki commit identity` row below fails.
+    Write-Color "    commit identity: neither the wiki nor $repo has $(@($wikiId.Missing) -join ' or '); set it with git -C $wikiDir config" 203
   }
 
   # 3. Merge settings.json
@@ -2172,6 +2225,9 @@ Add-SameRow 'Saved workflows' 'each workflows/*.js the same in ~/.claude/workflo
 try { $wiki = Get-WikiState $wikiDir $wikiGit } catch { $wiki = [pscustomobject]@{ State = 'error'; Detail = $_.Exception.Message } }
 $wikiRow = Get-WikiRow $wiki $wikiLocalWork ([bool]$Check)
 Add-SameRow 'agent-wiki' "clean clone in $wikiDir" $wikiRow.Actual $wikiRow.Ok $wikiRow.Kept
+# Without an identity the lead's wiki commits fail with "Author identity unknown" (#89); a full run copies this clone's.
+try { $wikiIdRow = Get-WikiIdentityRow $wikiDir $wikiGit } catch { $wikiIdRow = [pscustomobject]@{ Actual = "unreadable: $($_.Exception.Message)"; Ok = $false } }
+Add-SameRow 'Wiki commit identity' 'user.name and user.email set' $wikiIdRow.Actual $wikiIdRow.Ok
 # The pre-merge gate hook a project adds ends in `; exit 0`, so a missing gate.py lets every merge through unnoticed.
 $gate = Join-Path $claudeDir 'skills\pre-merge-review\gate.py'
 $gateOk = Test-Path -LiteralPath $gate -PathType Leaf
