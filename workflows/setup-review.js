@@ -191,7 +191,7 @@ const TARGET = project
 
 const SPEC_LINE = spec === undefined
   ? 'SPEC: none given; judge the setup against its own docs and the user rules.'
-  : `SPEC: ${typeof spec === 'number' ? `issue #${spec} of the target's GitHub repo` : spec}. Read it first with \`gh issue view ${spec} --json title,body,comments\` (run inside the target): the body and the comments together are the spec. Check the setup against the decisions it records where your factor touches them.`
+  : `SPEC: ${typeof spec === 'number' ? `issue #${spec} of the target's GitHub repo` : spec}. Read it first with \`gh issue view ${spec} --json title,author,body,comments\` (run inside the target): the body and the comments together are the spec. Check the setup against the decisions it records where your factor touches them.`
 
 // A report is about 100 KB and one factor's section about 9 KB, so each reviewer reads only its own section.
 function roundLine(f) {

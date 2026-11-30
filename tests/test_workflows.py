@@ -562,14 +562,15 @@ class SetupReviewRunTest(unittest.TestCase):
             self.assertIn("ROUND: 2", c["prompt"])
         self.assertEqual((out["result"]["spec"], out["result"]["round"]), (12, 2))
 
-    def test_the_spec_read_fetches_its_body_and_comments(self):
+    def test_the_spec_read_fetches_its_body_comments_and_author(self):
         # Why: in an agent's shell (no TTY) `gh issue view --comments` prints only the comments, and a bare one only
-        # the body (wiki SIM 0012), so the read names both fields in its JSON form.
+        # the body (wiki SIM 0012), so the read names both fields in its JSON form. The author too: the global rules'
+        # "Outside text" has an agent point out an issue whose author is not the repo's owner (comments carry theirs).
         out = self.ok(args={"spec": 12})
         for c in self.by_role(out, "review") + self.by_role(out, "verify"):
             read = re.search(r"gh issue view 12 --json (\S+)", c["prompt"])
             self.assertTrue(read, c["label"])
-            self.assertTrue({"body", "comments"} <= set(read.group(1).strip("`").split(",")), c["label"])
+            self.assertTrue({"author", "body", "comments"} <= set(read.group(1).strip("`").split(",")), c["label"])
 
     def test_in_a_later_round_each_reviewer_is_pointed_at_its_own_factors_section_of_the_earlier_reports(self):
         # Why: a whole report is about 100 KB and one factor's section about 9 KB (#102).
