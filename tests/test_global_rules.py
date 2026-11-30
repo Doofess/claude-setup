@@ -248,6 +248,14 @@ class SkillCopyTest(unittest.TestCase):
         self.assertTrue(lines_with(text, "glossary", "licence", "the lead", "the user"), text)
         # #122 item 3: the skill is global, so that route is only the fallback where the project's roster says nothing.
         self.assertTrue(lines_with(text, "glossary", "licence", "says nothing"), text)
+        # PR #123 review: the fallback covered only a glossary or licence change, so another unlisted file (a CI file)
+        # had nowhere to go. Every finding in a file the roster says nothing of goes back to the lead; a glossary or
+        # licence change goes to the user as well.
+        fallback = lines_with(text, "says nothing")
+        self.assertEqual(len(fallback), 1, text)
+        lead, _, rest = fallback[0].split("says nothing", 1)[1].partition("glossary")
+        self.assertIn("the lead", lead)
+        self.assertIn("the user", rest)
         # Matt's setup writes the Agent skills block to CLAUDE.md or, without one, AGENTS.md.
         self.assertTrue(lines_with(text, "routing rule", "`CLAUDE.md`", "`AGENTS.md`"), text)
         for line in lines_with(text, "`to-tickets`") + lines_with(text, "`implement-spec`"):
