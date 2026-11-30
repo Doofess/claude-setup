@@ -706,7 +706,8 @@ class RosterTest(unittest.TestCase):
             self.assertIn(token, rule[0])
         for token in ("Refs #", "Closes #"):
             self.assertNotIn(token, text)
-        self.assertEqual(text.count("fresh builder"), 1)
+        # Only the lead's Flow routes work to a fresh builder: this failure, and a builder that cannot be resumed (#129).
+        self.assertEqual(text.count("fresh builder"), flow.count("fresh builder"))
         # A builder's worktree starts at the lead's HEAD, so its Base step takes in the branch its brief names.
         for name in BUILDERS:
             loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
@@ -750,20 +751,28 @@ class RosterTest(unittest.TestCase):
         flow = text.split("\n## Flow\n", 1)[1].split("\n## ", 1)[0]
         rule = [line for line in flow.splitlines() if line.startswith("- ") and "SendMessage" in line]
         self.assertEqual(len(rule), 1, flow)
-        # The worktree outlives every merger run until the PR merges, and the lead removes it then: the squash with
-        # --delete-branch takes the integration branch the merger works on, and leaves the builder branch unmerged, so
-        # only a force delete removes it (PR #130 review, finding 1).
+        # On a PR with several tickets, each finding goes to the builder of the ticket whose change it touches (round 2).
+        self.assertIn("each finding", rule[0])
+        # Every builder worktree of the PR outlives every merger run until the PR merges, and the lead removes it then:
+        # the squash with --delete-branch takes the integration branch the merger works on, and leaves the builder
+        # branch unmerged, so only a force delete removes it (PR #130 review, round 1 finding 1, round 2 finding 3).
         self.assertIn("PR merges", rule[0])
         self.assertIn("`git branch -D", rule[0])
         self.assertNotIn("merger", rule[0])
-        # A builder that cannot be resumed takes the failed live check's route, pointed at, never restated (finding 3).
-        self.assertIn("live check", rule[0])
-        self.assertEqual(text.count("fresh builder"), 1)
+        # A builder that cannot be resumed gives way to a fresh one, said there and only there (round 2, findings 4, 5).
+        resumed, _, fallback = rule[0].partition("cannot be resumed")
+        self.assertTrue(fallback, rule[0])
+        self.assertNotIn("fresh builder", resumed)
+        for token in ("fresh builder", "brief", "branch"):
+            self.assertIn(token, fallback)
         builders = next(line for line in text.splitlines() if line.startswith("- **Builders**"))
         self.assertIn("one ticket, one spawn", builders)
-        # The merger removes a worktree only when its brief says so, so no merge before the PR's takes it away.
-        tidy = next(line for line in self.agents["merger"][1].splitlines() if "**Tidy**" in line)
-        self.assertIn("only when the brief says so", tidy)
+        # The merger removes no worktree: a tidy after its first merge would take the worktree a fix round resumes in.
+        merger = self.agents["merger"]
+        self.assertNotIn("git worktree remove", merger[1])
+        self.assertNotIn("worktree", merger[0]["description"].split("(CLAUDE.md `## Flow`)", 1)[1])
+        rows = {m.group(1): m.group(2) for m in re.finditer(r"^\| `([\w-]+)` \| [^|]+ \| (.+) \|$", text, re.MULTILINE)}
+        self.assertNotIn("tid", rows["merger"])
 
     def test_a_resumed_builder_fixes_review_findings_from_its_seams_step_in_the_same_worktree(self):
         # #129 item 2: the loop's opening points a resumed run at its own steps, so the fix is built, run, committed,
@@ -774,8 +783,9 @@ class RosterTest(unittest.TestCase):
             opening = loop[:loop.index("1. **Ticket.**")]
             steps = re.findall(r"\bstep (\d+)", opening)
             self.assertEqual(len(steps), 1, name)
-            heading = re.search(r"^%s\. \*\*([^*]+)\*\*" % steps[0], loop, re.MULTILINE).group(1)
-            self.assertEqual(heading, "Seams." if name in CODE_BUILDERS else "Write", name)
+            heading = re.search(r"^%s\. \*\*([^*]+)\*\*" % steps[0], loop, re.MULTILINE)
+            self.assertIsNotNone(heading, name)
+            self.assertEqual(heading.group(1), "Seams." if name in CODE_BUILDERS else "Write", name)
 
     def test_claude_md_lists_every_agent_and_every_guard(self):
         with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
