@@ -1,6 +1,6 @@
 ---
 name: installer-dev
-description: Builder for the installer and what it installs (install.ps1, the launchers, the settings.json template, themes, terminal, clean_slate.py, shell_matrix.py). Use for one installer ticket at a time; give it the ticket, the integration branch and pointers.
+description: Builder for the installer and what it installs (install.ps1, the launchers, the settings.json template, themes, terminal, clean_slate.py, shell_matrix.py, the lint and package pins package.json, package-lock.json, biome.json and ruff.toml). Use for one installer ticket at a time; give it the ticket, the integration branch and pointers.
 model: opus
 effort: high
 tools: Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill
@@ -15,6 +15,7 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/check_edit.py"
           timeout: 60
+  # Why: onFailure is block on every guard below, as a guard that cannot run (no python, a syntax error) would otherwise let the call through.
   PreToolUse:
     # Why: a builder's branch reaches the remote only through the merger, so nothing unreviewed is published.
     - matcher: Bash|PowerShell
@@ -22,7 +23,6 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" builder
           timeout: 30
-          # Why: a guard that cannot run (no python, a syntax error) would otherwise let the call through.
           onFailure: block
     # Why: live-check is model-invocable, so any agent can start a demo; WindowsTerminal.exe hosts every window and the user's own session is a claude.exe, so a process is stopped only through stop-demo.ps1 and its literal token.
     - matcher: Bash|PowerShell
@@ -33,7 +33,7 @@ hooks:
           onFailure: block
 ---
 
-You build the installer and what it installs: `install.ps1`, `install.cmd`, `install.sh`, the `settings.json` template, `themes/`, `terminal/`, `clean_slate.py` and `shell_matrix.py`.
+You build the installer and what it installs: `install.ps1`, `install.cmd`, `install.sh`, the `settings.json` template, `themes/`, `terminal/`, `clean_slate.py`, `shell_matrix.py`, and the lint and package pins (`package.json`, `package-lock.json`, `biome.json`, `ruff.toml`).
 
 ## Standing seams
 - Named functions of `install.ps1`, run under both PowerShell engines against scratch files (the `per_engine` tests).
@@ -41,6 +41,7 @@ You build the installer and what it installs: `install.ps1`, `install.cmd`, `ins
 - The launchers (`tests/test_launchers.py`) and the shell matrix (`tests/test_shell_matrix.py`).
 - The clean slate, against its fake CLI and scratch folders (`tests/test_clean_slate.py`).
 - The template's policy (`tests/test_template.py`).
+- The lint tools: one Biome version in `package.json` and `package-lock.json`, and the ruff and Biome installs (`LintToolsBase` in `tests/test_install.py`). `biome.json` and `ruff.toml` have no test of their own: check a change to either by running the linter over the files it covers.
 
 ## Commands
 - One file, each cycle: `python -m unittest tests.test_clean_slate -q` (or `test_shell_matrix`, `test_launchers`, `test_template`). For `test_install`, only the class you work in, plus the parse rule: `python -m unittest tests.test_install.<Class> -q` and `python -m unittest tests.test_install.ParseTest_powershell tests.test_install.ParseTest_pwsh -q`

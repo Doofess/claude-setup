@@ -90,7 +90,7 @@ SKILL_ANCHORS = {
         # These turn model invocation off: the user types them, cued by the lead with the command and why now.
         "Type `/mattpocock-skills:", "why now", "Never recreate", "propose", "the user starts it",
         # The model-invocable ones still load through the Skill tool.
-        "Skill tool", "`tdd`", "`code-review`",
+        "Skill tool", "`tdd`", "`mattpocock-skills:code-review`",
     ],
     "After friction": ["offer"],
 }
@@ -207,6 +207,8 @@ class SkillCopyTest(unittest.TestCase):
         for token in ("`mattpocock-skills`", "plugin", "project", "skill list"):
             self.assertIn(token, first)
         self.assertTrue(lines_with(first, "offer", "enable"), first)
+        # #103: a project that enables the plugin still lacks it in a clone where nobody installed it.
+        self.assertIn("`install.ps1 -Project <path>`", first)
 
     def test_large_work_starts_by_cueing_grill_with_docs(self):
         # SIM 0002 attempt 2: Matt's flow grills with grill-with-docs (user-only), which keeps the glossary and ADRs
@@ -232,6 +234,17 @@ class SkillCopyTest(unittest.TestCase):
             self.assertFalse("installPath" in text, path)
             for line in lines_with(text, "SKILL.md", "read") + lines_with(text, "SKILL.md", "follow"):
                 self.assertIn("never", line.lower(), "%s: %s" % (path, line))
+
+    def test_a_rejected_wiki_push_is_rebased_and_never_forced(self):
+        # #103: both PCs push to the wiki's main, which refuses a forced push since 2026-11-30 (a ruleset, no bypass).
+        self.assertTrue(lines_with(sections(read(SKILL))["Remember"], "rejected", "`git pull --rebase`", "never force"))
+        for path, text in skill_texts():
+            self.assertNotRegex(text, r"--force\b|\bpush -f\b", path)
+
+    def test_the_skill_names_matts_review_by_its_full_name(self):
+        # SIM 0001 attempt 2 (#103): a bare `code-review` in the Skill tool runs Claude Code's built-in review (2.1.332).
+        for path, text in skill_texts():
+            self.assertNotRegex(text, r"(?<![\w:/-])code-review\b", path)
 
     def test_every_matt_skill_named_exists_in_his_plugin(self):
         named = set()

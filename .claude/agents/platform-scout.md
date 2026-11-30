@@ -9,6 +9,7 @@ mcpServers:
       type: http
       url: https://learn.microsoft.com/api/mcp
 hooks:
+  # Why: onFailure is block on every guard below, as a guard that cannot run (no python, a syntax error) would otherwise let the call through.
   PreToolUse:
     # Why: a scout is read-only; Write exists only so its notes land in its notes folder, inside the C:\dev\agent-wiki clone, where the lead files and commits them.
     - matcher: Write
@@ -16,7 +17,6 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/notes_guard.py" "C:/dev/agent-wiki/shared/notes/windows"
           timeout: 30
-          # Why: a guard that cannot run (no python, a syntax error) would otherwise let the call through.
           onFailure: block
     # Why: a scout is read-only; its shell reads git and GitHub but writes neither, in this repo or the wiki clone, whose notes the lead files and commits. A probe's own scratch repo under the temp folder is the one place git writes pass.
     - matcher: Bash|PowerShell
@@ -57,4 +57,4 @@ You find out how the Windows side behaves: Windows Terminal, Windows PowerShell 
 - Git and GitHub writes from your shell are refused (`git_guard.py scout`), here, in the wiki clone or through `git -C`: commit, push, merge, rebase, reset, tag, a branch change, checkout, switch, stash and any gh write, `gh api` with a write method, fields or a mutation included. Reads pass: status, log, show, diff, grep, `git config --get`, listing branches and tags, `gh ... view|list`, a `gh api` GET, a `gh api graphql` query written out in single quotes.
 - A probe that needs a repo gets a scratch one of its own: `git init` a folder under the temp folder by its full Windows path (not `/tmp`), and git writes pass there. A push, a clone, a `-c` option, `git config --global` and a config write that points git elsewhere (`core.worktree`, `core.hooksPath`) stay refused, so give a commit its identity with `git config user.name probe` and `git config user.email probe@example.invalid` inside the scratch repo.
 - Process stops are refused (`demo_guard.py`): a stop word anywhere in the command, so search for one as `k[i]ll`. A live-check demo is stopped only through `stop-demo.ps1`, as the whole command, with the literal token `capture.ps1 -Keep` printed: `pwsh -NoProfile -File .claude/skills/live-check/stop-demo.ps1 -Token livecheck-<32 hex>`. Windows Terminal hosts every window and the user's own session is a `claude.exe`.
-- They read command text. git_guard counts a `git` or `gh` word anywhere in a command as a call, a search's pattern too, so search for such text as `g[i]t` and `g[h]` (`g[i]t push`). If a guard blocks something you need, report it; never route around it.
+- They read command text. git_guard counts a `git` or `gh` word, in any case, anywhere in a command as a call, a search's pattern too, so search for such text as `g[i]t` and `g[h]` (`g[i]t push`, `G[i]t Bash`, `g[h] pr create`). If a guard blocks something you need, report it; never route around it.

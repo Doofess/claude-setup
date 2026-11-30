@@ -57,11 +57,15 @@ STOP = re.compile(
 # command's or the script's. Only pwsh's options that take a value take the next word (`-ExecutionPolicy Bypass`); a
 # switch takes none, so in `pwsh -NoProfile script.ps1 -Encoding utf8` the script ends pwsh's options.
 # pwsh by a quoted path too: the quote that closes it, escaped inside a quoted command too (`"C:\...\pwsh.exe" -enc`).
-PWSH_VALUED = r"-(?:ex\w*|ep|con\w*|cu\w*|inp\w*|if|o|of|output\w*|settings\w*|w\w*|v\w*|ps\w*|ea|encodeda\w*)(?=\s)"
+# Why `--` and `/` too: pwsh takes `--EncodedCommand` and `/enc` as it takes `-enc`. A word with a second slash
+# (`/c/x.ps1`, Git Bash's path) is a script, not an option.
+DASH = r"(?:--?|/)"
+PWSH_VALUED = DASH + r"(?:ex\w*|ep|con\w*|cu\w*|inp\w*|if|o|of|output\w*|settings\w*|w\w*|v\w*|ps\w*|ea|encodeda\w*)(?=\s)"
 PWSH_OPTION = (r"\s+(?:" + PWSH_VALUED + r"\s+(?:\"[^\"]*\"|'[^']*'|\S+)"
-               r"|(?!" + PWSH_VALUED + r"|-(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?|f(?:i(?:l(?:e)?)?)?)(?=[\s:]|$))-\S+)")
-ENCODED = re.compile(r"\b(?:pwsh|powershell)(?:\.exe)?\b(?:[\\`]?[\"'" + CURLY + r"])?(?:" + PWSH_OPTION + r")*?\s+-e(?:c|n\w*)?(?=\s|$)",
-                     re.IGNORECASE)
+               r"|(?!" + PWSH_VALUED + r"|" + DASH + r"(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?|f(?:i(?:l(?:e)?)?)?)(?=[\s:]|$))"
+               r"(?:-\S+|/\w+(?::\S*)?(?=\s|$)))")
+ENCODED = re.compile(r"\b(?:pwsh|powershell)(?:\.exe)?\b(?:[\\`]?[\"'" + CURLY + r"])?(?:" + PWSH_OPTION + r")*?\s+"
+                     + DASH + r"e(?:c|n\w*)?(?=\s|$)", re.IGNORECASE)
 
 
 def problem(command):
