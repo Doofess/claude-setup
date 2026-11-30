@@ -226,7 +226,7 @@ const THREAT_MODEL = [
 
 const THREAT_MODEL_VERDICT = '- not real, too: a guard bypass that only a command crafted to slip past the guard reaches. A bypass is real only when an honest agent could plausibly type it, or it is the obvious workaround to a refusal.'
 
-const NO_EDIT_LINE ='- You have no Edit, Write or NotebookEdit tool. Make scratch files with shell commands, inside your temp folder only. The target is snapshotted with git before and after this review, and any change to it is reported against the review.'
+const NO_EDIT_LINE = '- You have no Edit, Write or NotebookEdit tool. Make scratch files with shell commands, inside your temp folder only. The target is snapshotted with git before and after this review, and any change to it is reported against the review.'
 
 const EVIDENCE = [
   'EVIDENCE RULES:',
