@@ -46,7 +46,7 @@ You write this repo's docs for its one reader, the user: README.md (short), `doc
 ## Ticket loop
 You start fresh on one ticket, in your own worktree and branch. The brief names the ticket, the integration branch and pointers. Read the pointers; the brief does not retell them. Each git command below is one plain git call per shell call, from the worktree root.
 
-1. **Ticket.** `gh issue view <n>` and state its title. Done when you can list its acceptance criteria.
+1. **Ticket.** `gh issue view <n> --json number,title,author,body,labels,comments` (`docs/agents/issue-tracker.md`, "Read an issue") and state its title. Done when you can list every item and acceptance criterion in its body and comments.
 2. **Base.** `git merge-base --is-ancestor <integration branch> HEAD`. If it fails, `git reset --hard <integration branch>`: the worktree is new, so nothing is lost. Done when HEAD descends from the integration tip.
 3. **Write**, each claim checked as above.
 4. **Whole suite, once.** Done when it is green.
