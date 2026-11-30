@@ -1829,11 +1829,30 @@ function Get-ClaudeVersionRow([string]$versionText, [string]$claudePath, [string
   }
 }
 
+# An auto-compact window setting as tokens (a [long]), 'auto', or $null when it is unusable, as statusbar.py's
+# _parse_window reads it: a positive number, or a string such as 200k, 1M or 1000000.0, where a bare number under 1000
+# means thousands. So 1M, 1000k and 1000000 are the same window.
+function ConvertTo-WindowTokens($value) {
+  if ($null -eq $value -or $value -is [bool]) { return $null }
+  if ($value -is [string]) {
+    $text = $value.Trim().ToLowerInvariant()
+    if ($text -ceq 'auto') { return 'auto' }
+    if ($text -cnotmatch '^([0-9]+(?:\.[0-9]+)?)([km]?)$') { return $null }
+    $number = [double]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture)
+    $scale = if ($Matches[2] -ceq 'k') { 1000 } elseif ($Matches[2] -ceq 'm') { 1000000 } elseif ($number -lt 1000) { 1000 } else { 1 }
+    $value = $number * $scale
+  }
+  if (-not ($value -is [int] -or $value -is [long] -or $value -is [double] -or $value -is [decimal])) { return $null }
+  if ($value -le 0) { return $null }
+  [long][Math]::Truncate([double]$value)
+}
+
 # The `Auto-compact window` row: for each model the template's modelSettings gives a window (Opus 5.5's 1M), the
 # window the user settings give it, in Claude Code 2.1.332's order: CLAUDE_CODE_AUTO_COMPACT_WINDOW (settings.json's
 # env, which Claude Code puts over the shell's $shellEnv), then the model's modelSettings entry (its exact key, else a
-# [1m] or dated spelling), then the top-level autoCompactWindow, else auto. A project's or local settings file outranks
-# the user file in a session there; those are not read.
+# [1m] or dated spelling), then the top-level autoCompactWindow, else auto. The two windows are compared as token counts
+# (ConvertTo-WindowTokens), so 1M passes for 1000000. A project's or local settings file outranks the user file in a
+# session there; those are not read.
 function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
   $envName = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'
   $tplModels = $template.PSObject.Properties['modelSettings']
@@ -1851,18 +1870,19 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
       if ($per -and (Test-IsObject $per.Value)) {
         foreach ($e in $per.Value.PSObject.Properties) {
           if (-not (Test-IsObject $e.Value) -or -not $e.Value.PSObject.Properties['autoCompactWindow']) { continue }
-          if ($e.Name -ceq $m.Name) { $window = [string]$e.Value.autoCompactWindow; $source = 'modelSettings'; break }
+          if ($e.Name -ceq $m.Name) { $window = $e.Value.autoCompactWindow; $source = 'modelSettings'; break }
           $key = ($e.Name -replace '\[1m\]$', '') -replace '-\d{8}$', ''
-          if ($null -eq $window -and $key -ceq $m.Name) { $window = [string]$e.Value.autoCompactWindow; $source = "modelSettings $($e.Name)" }
+          if ($null -eq $window -and $key -ceq $m.Name) { $window = $e.Value.autoCompactWindow; $source = "modelSettings $($e.Name)" }
         }
       }
       $top = $settings.PSObject.Properties['autoCompactWindow']
-      if ($null -eq $window -and $top) { $window = [string]$top.Value; $source = 'top level' }
+      if ($null -eq $window -and $top) { $window = $top.Value; $source = 'top level' }
       if ($null -eq $window) { $window = 'auto'; $source = 'unset' }
     }
     $want += "$($m.Name): $wantWindow"
     $have += "$($m.Name): $window ($source)"
-    if ($window -ne $wantWindow) { $ok = $false }
+    $haveTokens = ConvertTo-WindowTokens $window; $wantTokens = ConvertTo-WindowTokens $m.Value.autoCompactWindow
+    if ($null -eq $wantTokens -or "$haveTokens" -cne "$wantTokens") { $ok = $false }
   }
   [pscustomobject]@{ Expected = ($want -join '; '); Actual = ($have -join '; '); Ok = $ok }
 }
