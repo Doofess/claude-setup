@@ -517,7 +517,7 @@ class RosterTest(unittest.TestCase):
             "skill-writer": [suite],
             "docs-writer": [suite],
             "test-runner": [suite, mod, validate],
-            "merger": [suite, mod],
+            "merger": [suite, mod, validate],  # #103 item 8: the merge commit's mod is type-checked too
             "live-checker": ["capture.ps1", "python statusbar.py --demo"],  # the docs picture's sample (#94)
             "engine-scout": [".claude/skills/live-check/engine.ps1"],
             "machine-checker": ["install.ps1 -Check -Json"],
