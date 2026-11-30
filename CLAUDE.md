@@ -56,9 +56,9 @@ The roster: 11 agents in `.claude/agents/`, each made for a job that recurs in t
 |---|---|---|
 | `statusbar-dev` | Sonnet, high | for a ticket on `statusbar.py` |
 | `mod-dev` | Opus, high | for a ticket on `mods/session-cards` |
-| `installer-dev` | Opus, high | for a ticket on `install.ps1`, the launchers, the template, `themes/`, `terminal/`, `clean_slate.py` or `shell_matrix.py` |
-| `skill-writer` | Opus, high | for a ticket on a skill or its script (`skills/`, `.claude/`), an agent file, a hook script, a saved workflow (`workflows/`), `global/CLAUDE.md` or this file |
-| `docs-writer` | Sonnet, medium | when the docs are the ticket (a rewrite, a restructure, pictures); a code ticket's own doc lines belong to its builder |
+| `installer-dev` | Opus, high | for a ticket on `install.ps1`, the launchers (`install.cmd`, `install.sh`), the template (`settings.json`), `themes/`, `terminal/`, `clean_slate.py`, `shell_matrix.py` or the lint and package pins (`package.json`, `package-lock.json`, `biome.json`, `ruff.toml`) |
+| `skill-writer` | Opus, high | for a ticket on a skill or its script (`skills/`, `.claude/`), an agent file, a hook script, a saved workflow (`workflows/`), the suite runner (`tests/run.py`, `tests/test_runner.py`), `global/CLAUDE.md` or this file (`CLAUDE.md`) |
+| `docs-writer` | Sonnet, medium | when the docs are the ticket (`README.md`, `docs/`: a rewrite, a restructure, pictures); a code ticket's own doc lines belong to its builder |
 | `engine-scout` | Sonnet, medium | before a design leans on something Claude Code does, after an engine update, or when a mod or agent lever misbehaves |
 | `platform-scout` | Sonnet, medium | before the installer leans on Windows Terminal, PowerShell, Git Bash, VS Code or winget behaviour, or when the two PCs differ |
 | `live-checker` | Sonnet, medium | when a builder reports "needs a live check", and for docs pictures |

@@ -7,6 +7,7 @@ tools: Read, Grep, Glob, Bash, PowerShell, WebFetch, WebSearch, Write
 skills:
   - live-check
 hooks:
+  # Why: onFailure is block on every guard below, as a guard that cannot run (no python, a syntax error) would otherwise let the call through.
   PreToolUse:
     # Why: a scout is read-only; Write exists only so its notes land in its notes folder, inside the C:\dev\agent-wiki clone, where the lead files and commits them.
     - matcher: Write
@@ -14,7 +15,6 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/notes_guard.py" "C:/dev/agent-wiki/shared/notes/claude-code"
           timeout: 30
-          # Why: a guard that cannot run (no python, a syntax error) would otherwise let the call through.
           onFailure: block
     # Why: a scout is read-only; its shell reads git and GitHub but writes neither, in this repo or the wiki clone, whose notes the lead files and commits. A probe's own scratch repo under the temp folder is the one place git writes pass.
     - matcher: Bash|PowerShell
