@@ -2825,7 +2825,7 @@ class NewPcBase:
         self.assertEqual(self.merge(twice), twice)
 
     def window_row(self, settings, shell_env=""):
-        return self.run_fn(("Test-IsObject", "Get-AutoCompactRow"),
+        return self.run_fn(("Test-IsObject", "ConvertTo-WindowTokens", "Get-AutoCompactRow"),
                            "$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
                            "Get-AutoCompactRow $in.settings $tpl $in.shell",
                            settings=settings, shell=shell_env, template=os.path.join(ROOT, "settings.json"))
@@ -2846,6 +2846,17 @@ class NewPcBase:
         r = self.window_row({"modelSettings": {"claude-opus-5-5-20261101": {"autoCompactWindow": 1000000},
                                                "claude-opus-5-5": {"autoCompactWindow": 400000}}})
         self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 400000 (modelSettings)", False))
+
+    def test_the_window_row_compares_token_counts_as_statusbar_parses_them(self):
+        # Claude Code and statusbar.py's _parse_window read 1M, 1000k and 1000000.0 as the same window (PR #96 review).
+        for value in ("1M", " 1000k ", "1000000.0", 1000000.0, "1000000"):
+            r = self.window_row({"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": value}}})
+            self.assertTrue(r["Ok"], (value, r))
+        for value in ("1000", "999", "1G", True, "auto"):
+            r = self.window_row({"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": value}}})
+            self.assertFalse(r["Ok"], (value, r))
+        r = self.window_row({}, "1m")
+        self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 1m (CLAUDE_CODE_AUTO_COMPACT_WINDOW in the environment)", True))
 
     def test_the_env_variable_beats_every_setting_and_settings_env_beats_the_shells(self):
         opus = {"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 1000000}}}
