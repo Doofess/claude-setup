@@ -645,9 +645,15 @@ class RosterTest(unittest.TestCase):
         self.assertTrue(lines_with_text(rule, "`## Agents`"), rule)
         for token in ("one builder", "title", "Blocked by", "doc lines"):
             self.assertTrue(lines_with_text(rule, token), token)
+        # PR #121 review: to-tickets wants each slice verifiable on its own, so a slice cut by area keeps each ticket
+        # green and puts the end-to-end check in a last ticket, as to-tickets' own integrate-and-verify ending does.
+        for token in ("green at its own seams", "end-to-end", "last ticket"):
+            self.assertTrue(lines_with_text(rule, token), token)
         rows = re.findall(r"^\| `[\w-]+` \| [^|]+ \| (.+) \|$", text, re.MULTILINE)
         for area in sorted({a for row in rows for a in re.findall(r"`([^`]+)`", row)}):
             self.assertNotIn("`%s`" % area, rule)
+            if "." in area or "/" in area:  # PR #121 review: a bare path is a copy too
+                self.assertNotIn(area, rule)
         for name in BUILDERS:
             self.assertNotIn(name, rule)
 

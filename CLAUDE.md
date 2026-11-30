@@ -29,7 +29,7 @@ Single-context: `GLOSSARY.md` at the root, and `docs/adr/` from the first ADR on
 
 ### Ticket routing
 
-Each ticket stays inside one builder's area, as the roster table under `## Agents` draws the areas, so one spawn builds it. Its title starts with that area ("Installer:", "session-cards:", "Docs:"). Slice vertically within an area; a slice that crosses areas becomes one ticket per area, joined by "Blocked by" edges. A code ticket's own doc lines stay in that ticket, with its builder.
+Each ticket stays inside one builder's area, as the roster table under `## Agents` draws the areas, so one spawn builds it. Its title starts with that area ("Installer:", "session-cards:", "Docs:"). Slice vertically within an area; a slice that crosses areas becomes one ticket per area, each green at its own seams on the integration branch, joined by "Blocked by" edges, and the slice's end-to-end check goes in a last ticket, blocked by the others. A code ticket's own doc lines stay in that ticket, with its builder.
 
 ## Tests
 - `python tests/run.py`: the tests `python -m unittest discover -s tests` finds, shared out to one worker process per CPU. One module: `python -m unittest tests.<module> -q`.
