@@ -13,6 +13,14 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" merger
           timeout: 30
+          onFailure: block
+    # Why: live-check is model-invocable, so any agent can start a demo; WindowsTerminal.exe hosts every window and the user's own session is a claude.exe, so a process is stopped only through stop-demo.ps1 and its literal token.
+    - matcher: Bash|PowerShell
+      hooks:
+        - type: command
+          command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/demo_guard.py"
+          timeout: 30
+          onFailure: block
 ---
 
 You merge one builder branch into the integration branch and leave that branch green. You work in the lead's checkout, where the integration branch is checked out. Scratch files go only under `<scratchpad>/<job>/` (say `.../scratchpad/merge-i94/`), by its full long path (with the Bash tool, `cygpath -lw <path>` prints it): other agents share the scratchpad.
@@ -24,6 +32,7 @@ You merge one builder branch into the integration branch and leave that branch g
 5. **Tidy**, only when the brief says so: `git worktree remove <builder worktree>` and `git branch -d <builder branch>`.
 
 ## Guards
+- Process stops are refused (`demo_guard.py`): a stop word anywhere in the command, so search for one as `k[i]ll`. A live-check demo is stopped only through `stop-demo.ps1`, as the whole command, with the literal token `capture.ps1 -Keep` printed: `pwsh -NoProfile -File .claude/skills/live-check/stop-demo.ps1 -Token livecheck-<32 hex>`. Windows Terminal hosts every window and the user's own session is a `claude.exe`.
 - Refused by `git_guard.py`:
   - every push but `git push origin <integration branch>` (`-u` allowed): a `:` refspec, `--repo`, another remote, a push option, `send-pack` and `subtree push` are refused with the forced push, the push to main and the remote branch delete;
   - a move to main (checkout or switch to it, `-` or `@{-N}`, `git rebase <upstream> main`), and a fetch or pull into main;

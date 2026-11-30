@@ -110,9 +110,14 @@ class InstallerTest(unittest.TestCase):
         line = next(l for l in read("install.ps1").splitlines() if l.strip().startswith("$missing = @("))
         needles = re.findall(r"'([^']*)'", line)
         self.assertIn("Opus", needles)
+        # The pinned window is Opus 5.5's 1M (#92), the demo sample's own (#93): 112k of the 967k compact point is 12%.
+        self.assertIn("12%", needles)
+        text = read("install.ps1")
+        self.assertIn("$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW = '1000000'", text)
+        self.assertIn('CLAUDE_CODE_AUTO_COMPACT_WINDOW="1000000"', read("shell_matrix.py"))   # its bar probe, the same pin
         bar = os.path.join(ROOT, "statusbar.py")
         sample = subprocess.run(["python", "-I", "-S", bar, "--demo-json"], capture_output=True, text=True, encoding="utf-8").stdout
-        env = {**os.environ, "COLUMNS": "160", "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"}  # as Test-StatusBar sets them
+        env = {**os.environ, "COLUMNS": "160", "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000"}  # as Test-StatusBar sets them
         out = subprocess.run(["python", "-I", "-S", bar], input=sample, capture_output=True, text=True, encoding="utf-8", env=env).stdout
         for needle in needles:
             self.assertIn(needle, out)
@@ -2647,3 +2652,254 @@ class StateRepoBase:
 
 
 per_engine(StateRepoBase, globals())
+
+
+# The new-PC path (#92): each case lifts the named install.ps1 functions into a script of its own, hands it scratch
+# settings files or folders, and reads back one JSON result.
+NEWPC_DRIVER = """param([string]$InFile)
+$ErrorActionPreference = 'Stop'
+{HELPERS}
+$in = [IO.File]::ReadAllText($InFile, [Text.Encoding]::UTF8) | ConvertFrom-Json
+$r = & { {BODY} }
+[Console]::Out.Write((ConvertTo-Json -InputObject $r -Compress -Depth 20))
+"""
+
+
+class NewPcBase:
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def run_fn(self, names, body, **inputs):
+        work = tempfile.mkdtemp(dir=self.tmp)
+        script = os.path.join(work, "case.ps1")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*names)).replace("{BODY}", body))
+        path = os.path.join(work, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(inputs, f)
+        r = run_engine(self.engine, script, path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "")
+        return json.loads(r.stdout)
+
+    def scratch(self, name, text=None):
+        """A path in a fresh scratch folder, holding text when it is given."""
+        path = os.path.join(tempfile.mkdtemp(dir=self.tmp), name)
+        if text is not None:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+        return path
+
+    # -Check before the first install: no ~/.claude/settings.json yet (item 4).
+    def read_settings(self, path):
+        return self.run_fn(("Read-Utf8", "Test-IsObject", "Read-InstalledSettings"),"Read-InstalledSettings $in.path", path=path)
+
+    def test_a_missing_settings_file_reads_as_missing_with_no_settings(self):
+        path = self.scratch("settings.json")
+        r = self.read_settings(path)
+        self.assertEqual((r["State"], r["Settings"]), ("missing", {}))
+        self.assertFalse(os.path.exists(path))
+
+    def test_an_unparsable_or_empty_settings_file_reads_as_unreadable(self):
+        for text in ('{"theme": ', ""):
+            with self.subTest(text=text):
+                r = self.read_settings(self.scratch("settings.json", text))
+                self.assertTrue(r["State"].startswith("unreadable"), r)
+                self.assertEqual(r["Settings"], {})
+
+    def test_a_settings_file_reads_as_ok(self):
+        r = self.read_settings(self.scratch("settings.json", '{"theme": "custom:clear", "env": {"A": "\u00e9"}}'))
+        self.assertEqual(r, {"State": "ok", "Settings": {"theme": "custom:clear", "env": {"A": "\u00e9"}}})
+
+    # Icons on the first run: the status bar's --labels follows the Nerd Font after step 4d installs it (item 3).
+    BAR = "python -I -S ~/.claude/statusbar.py"
+
+    def labels(self, settings, font):
+        return self.run_fn(("Set-StatusLineLabels",), "$s = $in.settings; $r = Set-StatusLineLabels $s ([bool]$in.font); "
+                           "[pscustomobject]@{ Result = $r; Settings = $s }", settings=settings, font=font)
+
+    def test_a_pc_without_a_nerd_font_gets_labels(self):
+        r = self.labels({"statusLine": {"type": "command", "command": self.BAR}}, False)
+        self.assertEqual(r["Result"], "added")
+        self.assertEqual(r["Settings"]["statusLine"], {"type": "command", "command": self.BAR + " --labels"})
+
+    def test_labels_go_once_the_font_is_installed(self):
+        r = self.labels({"statusLine": {"type": "command", "command": self.BAR + " --labels"}}, True)
+        self.assertEqual(r["Result"], "removed")
+        self.assertEqual(r["Settings"]["statusLine"]["command"], self.BAR)
+
+    def test_a_command_that_already_fits_the_font_is_left_as_it_is(self):
+        for command, font in ((self.BAR, True), (self.BAR + " --labels", False)):
+            with self.subTest(font=font):
+                r = self.labels({"statusLine": {"command": command}, "theme": "x"}, font)
+                self.assertEqual(r, {"Result": "", "Settings": {"statusLine": {"command": command}, "theme": "x"}})
+
+    def test_no_status_line_is_left_alone(self):
+        for font in (True, False):
+            self.assertEqual(self.labels({"theme": "x"}, font), {"Result": "", "Settings": {"theme": "x"}})
+
+    def bar_row(self, settings, font):
+        return self.run_fn(("Get-StatusLineRow",), "Get-StatusLineRow $in.settings ([bool]$in.font)", settings=settings, font=font)
+
+    def test_the_status_line_row_wants_labels_only_without_a_nerd_font(self):
+        for command, font, ok in ((self.BAR, True, True), (self.BAR + " --labels", True, False),
+                                  (self.BAR + " --labels", False, True), (self.BAR, False, False)):
+            with self.subTest(command=command, font=font):
+                r = self.bar_row({"statusLine": {"command": command}}, font)
+                self.assertEqual((r["Actual"], r["Ok"]), (command, ok))
+                self.assertEqual(r["Expected"], "ends with statusbar.py" + ("" if font else " --labels"))
+        r = self.bar_row({}, True)
+        self.assertEqual((r["Actual"], r["Ok"]), ("unset", False))
+
+    # The native installer: it updates itself, and keeps each version in ~/.local/share/claude/versions (item 1).
+    def native_home(self, versions=("2.1.332",)):
+        home = tempfile.mkdtemp(dir=self.tmp)
+        os.makedirs(os.path.join(home, ".local", "bin"))
+        open(os.path.join(home, ".local", "bin", "claude.exe"), "w").close()
+        os.makedirs(os.path.join(home, ".local", "share", "claude", "versions"))
+        for v in versions:
+            open(os.path.join(home, ".local", "share", "claude", "versions", v), "w").close()
+        return home
+
+    def version_row(self, text, path, home):
+        return self.run_fn(("Get-ClaudeVersionRow",), "Get-ClaudeVersionRow $in.text $in.path $in.home '2.1.308'",
+                           text=text, path=path, home=home)
+
+    def test_a_native_install_of_a_new_enough_version_is_ok(self):
+        home = self.native_home()
+        r = self.version_row("2.1.332 (Claude Code)", os.path.join(home, ".local", "bin", "claude.exe"), home)
+        self.assertEqual(r, {"Expected": ">= 2.1.308, native installer", "Actual": "2.1.332, native", "Ok": True})
+
+    def test_a_winget_or_npm_install_fails_and_names_its_path(self):
+        home = self.native_home(versions=())
+        for path in (os.path.join(home, "AppData", "Local", "Microsoft", "WinGet", "Links", "claude.exe"),
+                     os.path.join(home, "AppData", "Roaming", "npm", "claude.cmd")):
+            with self.subTest(path=path):
+                r = self.version_row("2.1.332 (Claude Code)", path, home)
+                self.assertFalse(r["Ok"])
+                self.assertEqual(r["Actual"], "2.1.332, not the native installer: " + path)
+
+    def test_a_native_path_without_the_versions_folder_entry_is_not_native(self):
+        home = self.native_home(versions=("2.1.330",))
+        r = self.version_row("2.1.332 (Claude Code)", os.path.join(home, ".local", "bin", "claude.exe"), home)
+        self.assertFalse(r["Ok"])
+        self.assertTrue(r["Actual"].startswith("2.1.332, not the native installer"), r)
+
+    def test_an_old_or_unknown_version_fails(self):
+        home = self.native_home(versions=("2.1.300",))
+        exe = os.path.join(home, ".local", "bin", "claude.exe")
+        self.assertEqual(self.version_row("2.1.300 (Claude Code)", exe, home)["Ok"], False)
+        r = self.version_row("", "", home)
+        self.assertEqual((r["Actual"], r["Ok"]), ("unknown, not the native installer: claude not found", False))
+
+    # Opus 5.5's 1M auto-compact window, a modelSettings entry beside the user's own per-model keys (item 6).
+    MERGE = ("Test-IsObject", "Test-IsArray", "Merge-Json", "Format-DirKey", "Merge-PluginDirs", "Merge-ClaudeSettings")
+
+    def merge(self, current):
+        out = self.run_fn(self.MERGE, "$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
+                          "$before = $tpl | ConvertTo-Json -Depth 20 -Compress; $m = Merge-ClaudeSettings $in.current $tpl 'C:\\r'; "
+                          "[pscustomobject]@{ Merged = $m; TemplateChanged = (($tpl | ConvertTo-Json -Depth 20 -Compress) -ne $before) }",
+                          current=current, template=os.path.join(ROOT, "settings.json"))
+        self.assertFalse(out["TemplateChanged"])
+        return out["Merged"]
+
+    def test_the_merge_sets_opus_window_and_keeps_the_users_per_model_keys(self):
+        merged = self.merge({"modelSettings": {
+            "claude-opus-5-5": {"effortLevel": "high", "maxEffortLevel": "xhigh", "autoCompactWindow": 300000},
+            "claude-sonnet-5-5": {"effortLevel": "medium", "autoCompactWindow": 500000}}})
+        self.assertEqual(merged["modelSettings"], {
+            "claude-opus-5-5": {"effortLevel": "high", "maxEffortLevel": "xhigh", "autoCompactWindow": 1000000},
+            "claude-sonnet-5-5": {"effortLevel": "medium", "autoCompactWindow": 500000}})
+        self.assertEqual(merged["autoCompactWindow"], 300000)
+
+    def test_a_pc_without_model_settings_gets_the_templates_and_a_second_merge_changes_nothing(self):
+        once = self.merge({"theme": "x"})
+        self.assertEqual(once["modelSettings"], {"claude-opus-5-5": {"autoCompactWindow": 1000000}})
+        self.assertEqual(self.merge(once), once)
+        twice = self.merge({"modelSettings": {"claude-opus-5-5": {"effortLevel": "low"}}})
+        self.assertEqual(self.merge(twice), twice)
+
+    def window_row(self, settings, shell_env=""):
+        return self.run_fn(("Test-IsObject", "Get-AutoCompactRow"),
+                           "$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
+                           "Get-AutoCompactRow $in.settings $tpl $in.shell",
+                           settings=settings, shell=shell_env, template=os.path.join(ROOT, "settings.json"))
+
+    def test_the_window_row_reads_opus_window_from_its_model_settings(self):
+        r = self.window_row({"autoCompactWindow": 300000, "modelSettings": {"claude-opus-5-5": {"effortLevel": "xhigh", "autoCompactWindow": 1000000}}})
+        self.assertEqual(r, {"Expected": "claude-opus-5-5: 1000000", "Actual": "claude-opus-5-5: 1000000 (modelSettings)", "Ok": True})
+
+    def test_the_window_row_falls_back_to_the_top_level_then_auto(self):
+        r = self.window_row({"autoCompactWindow": 300000, "modelSettings": {"claude-sonnet-5-5": {"autoCompactWindow": 1000000}}})
+        self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 300000 (top level)", False))
+        r = self.window_row({})
+        self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: auto (unset)", False))
+
+    def test_the_exact_model_key_beats_a_dated_or_1m_spelling(self):
+        r = self.window_row({"modelSettings": {"claude-opus-5-5[1m]": {"autoCompactWindow": 1000000}}})
+        self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 1000000 (modelSettings claude-opus-5-5[1m])", True))
+        r = self.window_row({"modelSettings": {"claude-opus-5-5-20261101": {"autoCompactWindow": 1000000},
+                                               "claude-opus-5-5": {"autoCompactWindow": 400000}}})
+        self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 400000 (modelSettings)", False))
+
+    def test_the_env_variable_beats_every_setting_and_settings_env_beats_the_shells(self):
+        opus = {"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 1000000}}}
+        r = self.window_row(opus, "500000")
+        self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 500000 (CLAUDE_CODE_AUTO_COMPACT_WINDOW in the environment)", False))
+        r = self.window_row(dict(opus, env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"}), "1000000")
+        self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 300000 (env.CLAUDE_CODE_AUTO_COMPACT_WINDOW)", False))
+
+
+per_engine(NewPcBase, globals())
+
+
+def verify_tail():
+    """install.ps1's checks: everything after the install block, which -Check runs alone."""
+    text = read("install.ps1")
+    return text[text.index("# 5. Verify"):]
+
+
+class NewPcStaticTest(unittest.TestCase):
+    def test_the_checks_read_the_settings_once_and_never_unguarded(self):
+        # Before the first install there is no ~/.claude/settings.json: a raw read would print .NET exceptions (#92).
+        tail = verify_tail()
+        self.assertNotIn("Read-Utf8 $settingsPath", tail)
+        self.assertEqual(re.findall(r"(?m)^\$\w+ = Read-InstalledSettings (.*)$", tail), ["$settingsPath"])
+        row = [l for l in tail.splitlines() if l.startswith("Add-SameRow 'Claude Code settings' ")]
+        self.assertEqual(len(row), 1)
+        self.assertIn("-eq 'ok'", row[0])
+
+    def test_labels_are_chosen_after_the_font_step_whatever_the_flags(self):
+        # The merge (step 3) runs before step 4d installs the font, so the choice waits for it (#92), and runs under
+        # -SkipFont too (outside the font step's if). The row reads the same font test.
+        text = read("install.ps1")
+        block = text[text.index("if (-not $Check) {"):text.index("# 5. Verify")]
+        merge = block[block.index("Write-Step 'Merging settings.json'"):block.index("Write-Step 'Removing the retired visual setup'")]
+        self.assertNotIn("Get-NerdFontFiles", merge)
+        self.assertNotIn("statusLine", merge)
+        calls = re.findall(r"(?m)^(\s*)\$\w+ = Set-StatusLineLabels (.*)$", block)
+        self.assertEqual(calls, [("  ", "$barSettings $hasNerdFont")])
+        at = block.index("= Set-StatusLineLabels ")
+        self.assertLess(block.index("Write-Step 'Nerd Font'"), at)
+        self.assertLess(at, block.index("Write-Step 'Terminal scheme'"))
+        self.assertIn("$hasNerdFont = @(Get-NerdFontFiles).Count -gt 0", block[:at])
+        rows = [l for l in verify_tail().splitlines() if l.startswith("Add-SameRow 'Status line command' ")]
+        self.assertEqual(len(rows), 1)
+        self.assertIn("Get-StatusLineRow $installed (@(Get-NerdFontFiles).Count -gt 0)", verify_tail())
+
+    def test_the_version_row_checks_where_claude_resolves(self):
+        tail = verify_tail()
+        self.assertIn("$claudeVersionRow = Get-ClaudeVersionRow $claudeVersionText $claudePath $HOME '2.1.308'", tail)
+        rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow 'Claude Code version' ")]
+        self.assertEqual(rows, ["Add-SameRow 'Claude Code version' $claudeVersionRow.Expected $claudeVersionRow.Actual $claudeVersionRow.Ok"])
+
+    def test_the_window_row_reads_the_installed_settings_and_the_shells_variable(self):
+        tail = verify_tail()
+        self.assertIn("$windowRow = Get-AutoCompactRow $installed $template ([string]$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW)", tail)
+        rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow 'Auto-compact window' ")]
+        self.assertEqual(rows, ["Add-SameRow 'Auto-compact window' $windowRow.Expected $windowRow.Actual $windowRow.Ok"])

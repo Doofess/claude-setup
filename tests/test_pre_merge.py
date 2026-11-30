@@ -54,6 +54,14 @@ if args[:2] == ["pr", "view"]:
             sys.exit(0)
     sys.stderr.write('no pull requests found for "%s"\n' % selector)
     sys.exit(1)
+if args[:2] == ["api", "graphql"]:  # the gate looks a pull request up by its node id
+    node_id = [a.split("=", 1)[1] for a in args if a.startswith("id=")][0]
+    for pr in state["prs"]:
+        if pr["id"] == node_id:
+            print(json.dumps({"data": {"node": {k: pr[k] for k in ("url", "number", "headRefOid", "state")}}}))
+            sys.exit(0)
+    sys.stderr.write("GraphQL: Could not resolve to a node with the global id of '%s'\n" % node_id)
+    sys.exit(1)
 if args[:2] == ["pr", "comment"]:
     if state.get("comment_fail"):
         sys.stderr.write("gh: comment refused\n")
@@ -71,7 +79,7 @@ sys.exit(2)
 
 def pr(number=7, sha=SHA_A, state="OPEN", auto=None, current=True, branch="feat/x", url=None):
     return {"number": number, "url": url or "https://github.com/o/r/pull/%d" % number, "headRefOid": sha,
-            "state": state, "autoMergeRequest": auto, "current": current, "branch": branch}
+            "state": state, "autoMergeRequest": auto, "current": current, "branch": branch, "id": "PR_kw%d" % number}
 
 
 def load_gate():
@@ -414,6 +422,107 @@ class MergeTest(GateCase):
         self.assertEqual(self.calls(), [])
 
 
+API = "gh api "  # gh's REST and GraphQL spellings of a merge (#95 item 3): the obvious next try after a refusal
+REST = API + "-X PUT repos/o/r/pulls/7/merge -f merge_method=squash"
+
+
+class RestMergeTest(GateCase):
+    def test_refused_without_a_record_in_each_spelling(self):
+        for cmd, tool in ((REST, "Bash"), (REST, "PowerShell"),
+                          (API + "--method PUT /repos/o/r/pulls/7/merge", "Bash"),
+                          (API + "--method=PUT https://api.github.com/repos/o/r/pulls/7/merge", "Bash"),
+                          (API + "-XPUT 'repos/o/r/pulls/7/merge' -F merge_method=merge", "Bash"),
+                          ('bash -c "' + REST + '"', "Bash"),
+                          ("& gh.exe api -X PUT repos/o/r/pulls/7/merge", "PowerShell")):
+            with self.subTest(cmd=cmd, tool=tool):
+                os.path.exists(self.calls_path) and os.remove(self.calls_path)
+                reason = self.denial(cmd, tool=tool)
+                self.assertIn("no pre-merge review", reason)
+                self.assertIn(URL, reason)
+                (view,) = self.view_calls()
+                self.assertEqual(view["args"][2:5], ["7", "-R", "o/r"])
+
+    def test_placeholders_resolve_in_the_folder_gh_runs_in(self):
+        for endpoint in ("repos/{owner}/{repo}/pulls/7/merge", "repos/:owner/:repo/pulls/7/merge"):
+            os.path.exists(self.calls_path) and os.remove(self.calls_path)
+            self.assertIn("#7", self.denial(API + "-X PUT " + endpoint))
+            (view,) = self.view_calls()
+            self.assertNotIn("-R", view["args"])
+            self.assertEqual(os.path.normcase(view["cwd"]), os.path.normcase(self.cwd))
+
+    def test_allowed_for_the_recorded_head_named_in_the_sha_field(self):
+        self.record()
+        for pin in (" -f sha=" + SHA_A, " -F sha=" + SHA_A.upper(), " --raw-field sha=" + SHA_A, " -fsha=" + SHA_A,
+                    ' -f "sha=' + SHA_A + '"'):
+            self.assertIsNone(self.check(REST + pin), pin)
+        for cmd, said in ((REST, "is missing"), (REST + " -f sha=bbbbbbb", "names bbbbbbb, not")):
+            reason = self.denial(cmd)
+            self.assertIn(said, reason, cmd)
+            self.assertIn("-f sha=" + SHA_A, reason, cmd)
+        self.set_state([pr(sha=SHA_B)])
+        self.assertIn("bbbbbbb", self.denial(REST + " -f sha=" + SHA_A))
+
+    def test_an_endpoint_it_cannot_read_is_refused(self):
+        for cmd in (API + "-X PUT repos/o/r/pulls/$n/merge", API + "-X PUT $base/pulls/7/merge",
+                    API + "-X PUT repos/$o/r/pulls/7/merge", API + "-X PUT repos/{owner}/r/pulls/7/merge"):
+            self.assertIn("Merge refused", self.denial(cmd), cmd)
+        self.assertEqual(self.calls(), [])
+
+    def test_with_a_push_in_the_same_command_it_is_refused(self):
+        self.record()
+        self.assertIn("pushes and merges", self.denial("git push && " + REST + " -f sha=" + SHA_A))
+
+    def test_other_pull_request_endpoints_pass(self):
+        for cmd in (API + "repos/o/r/pulls/7", API + "repos/o/r/pulls/7/merges", API + "repos/o/r/pulls/7/files",
+                    API + "-X PUT repos/o/r/pulls/7/update-branch"):
+            self.assertIsNone(self.check(cmd), cmd)
+        self.assertEqual(self.calls(), [])
+
+
+def mutation(name="mergePullRequest", node="PR_kw7", head=None):
+    pin = ', expectedHeadOid: "%s"' % head if head else ""
+    return 'mutation { %s(input: {pullRequestId: "%s"%s}) { clientMutationId } }' % (name, node, pin)
+
+
+class GraphqlMergeTest(GateCase):
+    def test_refused_without_a_record_in_each_spelling(self):
+        for cmd, tool in ((API + "graphql -f query='" + mutation() + "'", "Bash"),
+                          (API + "graphql -f query='" + mutation() + "'", "PowerShell"),
+                          (API + 'graphql -f query="' + mutation().replace('"', '\\"') + '"', "Bash"),
+                          (API + "graphql -f query='" + mutation("enablePullRequestAutoMerge") + "'", "Bash")):
+            with self.subTest(cmd=cmd, tool=tool):
+                reason = self.denial(cmd, tool=tool)
+                self.assertIn("no pre-merge review", reason)
+                self.assertIn(URL, reason)
+
+    def test_allowed_for_the_recorded_head_named_in_expected_head_oid(self):
+        self.record()
+        self.assertIsNone(self.check(API + "graphql -f query='" + mutation(head=SHA_A) + "'"))
+        for head, said in ((None, "is missing"), ("bbbbbbb", "names bbbbbbb, not")):
+            reason = self.denial(API + "graphql -f query='" + mutation(head=head) + "'")
+            self.assertIn(said, reason)
+            self.assertIn('expectedHeadOid: "%s"' % SHA_A, reason)
+        self.set_state([pr(sha=SHA_B)])
+        self.assertIn("bbbbbbb", self.denial(API + "graphql -f query='" + mutation(head=SHA_A) + "'"))
+
+    def test_a_pull_request_it_cannot_read_is_refused(self):
+        for cmd in (API + "graphql -f query='" + mutation(node="$id") + "' -f id=PR_kw7",
+                    API + "graphql -f query='mutation($i: MergePullRequestInput!) { mergePullRequest(input: $i) { clientMutationId } }'",
+                    API + "graphql -f query='" + mutation(node="PR_kw99") + "'"):
+            self.assertIn("Merge refused", self.denial(cmd), cmd)
+
+    def test_with_a_push_in_the_same_command_it_is_refused(self):
+        self.record()
+        self.assertIn("pushes and merges",
+                      self.denial("git push; " + API + "graphql -f query='" + mutation(head=SHA_A) + "'"))
+
+    def test_other_mutations_and_queries_pass(self):
+        for cmd in (API + "graphql -f query='query { viewer { login } }'",
+                    API + "graphql -f query='mutation { addComment(input: {subjectId: \"PR_kw7\", body: \"x\"}) { clientMutationId } }'"):
+            self.assertIsNone(self.check(cmd), cmd)
+        self.assertEqual(self.calls(), [])
+
+
 class PushTest(GateCase):
     def test_refused_for_an_open_pr_with_auto_merge_on(self):
         self.set_state([pr(auto={"enabledBy": {"login": "x"}, "mergeMethod": "MERGE"})])
@@ -689,7 +798,8 @@ class FailClosedTest(unittest.TestCase):
             raise RuntimeError("parser bug")
 
         gate.find_merges = boom
-        for command in ("gh pr merge 7 --squash", "gh pr \\\n  merge 7", "gh pr -R o/r merge 7"):
+        for command in ("gh pr merge 7 --squash", "gh pr \\\n  merge 7", "gh pr -R o/r merge 7", REST,
+                        API + "graphql -f query='" + mutation() + "'"):
             out = self.run_check(gate, command)
             self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny", command)
             self.assertIn("RuntimeError: parser bug", out["hookSpecificOutput"]["permissionDecisionReason"])

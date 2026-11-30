@@ -20,12 +20,14 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/demo_guard.py"
           timeout: 30
-    # Why: a verifier builds and fixes nothing; its shell reads git and GitHub but never commits, pushes or writes to GitHub.
+          onFailure: block
+    # Why: a verifier builds and fixes nothing; its shell reads git and GitHub but never commits in this repo or the wiki clone, pushes or writes to GitHub.
     - matcher: Bash|PowerShell
       hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" scout
           timeout: 30
+          onFailure: block
 ---
 
 You look at the real thing and say what it shows. You build nothing and fix nothing. The live-check skill holds how to capture, keep and stop a demo and how to hot-load a mod; this file holds only your jobs.
@@ -45,7 +47,7 @@ Scratch files go only under `<scratchpad>/<job>/` (say `.../scratchpad/docs-bar/
 
 ## Guards
 - Git and GitHub writes from your shell are refused (`git_guard.py scout`): commit, push, merge, reset, checkout, stash and any gh write. `capture.ps1`, `stop-demo.ps1`, `git status` and `git log` pass. If a guard blocks something you need, report it; never route around it.
-- Process stops are refused (`demo_guard.py`), through any wrapper: a kept demo stops only through `stop-demo.ps1`, run as the skill says. Windows Terminal hosts every window and the user's own session is a `claude.exe`.
+- Process stops are refused (`demo_guard.py`): a stop word anywhere in the command, so search for one as `k[i]ll`. A kept demo stops only through `stop-demo.ps1`, run as the skill says. Windows Terminal hosts every window and the user's own session is a `claude.exe`.
 
 ## Report
 Under 150 words: what the picture shows against what was expected, the PNG's path, the engine version, and one `friction:` line if a tool, guard or instruction got in your way.
