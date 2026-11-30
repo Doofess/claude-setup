@@ -556,6 +556,7 @@ class RosterTest(unittest.TestCase):
             self.assertIn('"needs a live check"', report, name)
             self.assertIn("worktree", report, name)
             self.assertEqual(body.count("needs a live check"), 1, name)
+            self.assertNotIn("real window", report, name)  # the term's meaning lives in GLOSSARY.md (PR #125 review 2)
 
     def test_the_merger_reruns_nothing_on_the_tree_a_builder_ran_green(self):
         # Why (#91): when the merge commit's tree is the builder's head's, the suite would run on the same files again.
@@ -694,16 +695,18 @@ class RosterTest(unittest.TestCase):
         rule = lines_with_text(flow, '"needs a live check"')
         self.assertEqual(len(rule), 1, flow)
         # 1: on the builder's worktree before the merger takes the branch, else after the PR merges and install runs.
-        # 2: the PR refers to the ticket without closing it, and the ticket closes after the check passes.
+        # 2: what the PR closes while a check is pending lives in the tracker doc, which Matt's skills read (review
+        # round 2 on PR #125); the rule points there and says none of it.
         # 3: a failure goes to a fresh builder of that area, whose brief names the failed builder's branch (git will not
         # check out a branch the old worktree still holds), or, after the merge, to a new integration branch from main
         # (`--delete-branch` removed the old one and the merger's guard refuses work on main); then it rechecks.
-        for token in ("`live-checker`", "worktree", "merger", "`install.ps1`", "`machine-checker`", '"Refs #N"',
-                      '"Closes #N"', "fresh builder", "same ticket", "brief", "failed builder's branch",
-                      "new integration branch", "from main"):
+        for token in ("`live-checker`", "worktree", "merger", "`install.ps1`", "`machine-checker`",
+                      "`docs/agents/issue-tracker.md`", "How work closes", "fresh builder", "same ticket", "brief",
+                      "failed builder's branch", "new integration branch", "from main"):
             self.assertIn(token, rule[0])
-        for token in ('"Closes #N"', "fresh builder"):
-            self.assertEqual(text.count(token), 1, token)
+        for token in ("Refs #", "Closes #"):
+            self.assertNotIn(token, text)
+        self.assertEqual(text.count("fresh builder"), 1)
         # A builder's worktree starts at the lead's HEAD, so its Base step takes in the branch its brief names.
         for name in BUILDERS:
             loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
@@ -712,9 +715,12 @@ class RosterTest(unittest.TestCase):
         bullets = [line for line in flow.splitlines() if line.startswith("- ")]
         merge = next(i for i, line in enumerate(bullets) if "gh pr merge <PR url>" in line)
         self.assertIn("refuses that merge", bullets[merge + 1])
-        # A spec's PR leaves the spec open while one of its tickets waits on a live check.
+        # The closing rule's one home: a PR refers to a ticket waiting on a live check and to its spec, and the lead
+        # closes both once the check passes.
         closes = tracker_doc().split("\n## How work closes\n", 1)[1].split("\n## ", 1)[0]
-        self.assertTrue(any("spec" in s and "live check" in s for s in closes.split(". ")), closes)
+        sentences = closes.split(". ")
+        self.assertTrue(any(all(t in s for t in ("`Refs #<n>`", "live check", "spec")) for s in sentences), closes)
+        self.assertTrue(any(all(t in s for t in ("lead closes", "both", "passes")) for s in sentences), closes)
         # The lead picks the merger by its description, so it waits for the same checks as its row.
         self.assertIn("live check", self.agents["merger"][0]["description"])
         self.assertIn("`## Flow`", self.agents["merger"][0]["description"])
@@ -722,7 +728,7 @@ class RosterTest(unittest.TestCase):
         rows = {m.group(1): m.group(2) for m in re.finditer(r"^\| `([\w-]+)` \| [^|]+ \| (.+) \|$", text, re.MULTILINE)}
         for name in ("live-checker", "machine-checker", "merger"):
             self.assertIn("`## Flow`", rows[name], name)
-            for token in ('"Refs #N"', "fresh builder", "new integration branch"):
+            for token in ("Refs #", "fresh builder", "new integration branch"):
                 self.assertNotIn(token, rows[name], name)
         # The user's decision on PR #123: ticket routing says nothing of live checks.
         routing = text.split("\n### Ticket routing\n", 1)[1].split("\n## ", 1)[0]
