@@ -1792,13 +1792,57 @@ function Get-MarketplaceSourceName($src, [string]$base = '') {
   return "$kind $at".Trim()
 }
 
+# Full path $path with each junction or symbolic link on it replaced by its target, so two names for one folder (C:\dev\a
+# a junction to C:\dev\b) come out alike (#132). The part past the last name that exists is kept as written, and a
+# path that cannot be read is returned as it is. Reads only.
+function Resolve-LinkedPath([string]$path) {
+  try { $path = [IO.Path]::GetFullPath($path) } catch { return $path }
+  for ($hop = 0; $hop -lt 32; $hop++) {   # a cap, so links that point at each other end
+    $root = [IO.Path]::GetPathRoot($path)
+    $parts = @($path.Substring($root.Length).Split([char[]]@('\', '/'), [StringSplitOptions]::RemoveEmptyEntries))
+    $at = $root
+    $next = $null
+    for ($i = 0; $i -lt $parts.Count; $i++) {
+      $here = [IO.Path]::Combine($at, $parts[$i])
+      $item = $null
+      try { $item = Get-Item -Force -LiteralPath $here -ErrorAction Stop } catch { return $path }
+      $target = ''
+      if ($item.LinkType -eq 'Junction' -or $item.LinkType -eq 'SymbolicLink') { $target = [string]@($item.Target)[0] }
+      if ($target) {
+        if (-not [IO.Path]::IsPathRooted($target)) { $target = [IO.Path]::Combine($at, $target) }
+        $rest = @($parts | Select-Object -Skip ($i + 1))
+        try { $next = [IO.Path]::GetFullPath([IO.Path]::Combine([string[]](@($target) + $rest))) } catch { return $path }
+        break
+      }
+      $at = $here
+    }
+    if ($null -eq $next) { return $path }
+    $path = $next
+  }
+  return $path
+}
+
+# Whether $a and $b, two Get-MarketplaceSourceName lines, name the same place. Two directory or two file places are
+# Windows paths, the same in any case and through a junction or symbolic link (#132); every other place (a repo, a
+# url) is compared case-sensitively.
+function Test-SameMarketplacePlace([string]$a, [string]$b) {
+  if ($a -cmatch '^(directory|file) (.+)$') {
+    $kind = $Matches[1]
+    $pathA = $Matches[2]
+    if ($b.StartsWith("$kind ", [StringComparison]::Ordinal)) {
+      return (Resolve-LinkedPath $pathA) -ieq (Resolve-LinkedPath $b.Substring($kind.Length + 1))
+    }
+  }
+  return $a -ceq $b
+}
+
 # How marketplace $marketplace's record in $knownPath (~/.claude/plugins/known_marketplaces.json, where Claude Code keeps
 # the source it was added from) differs from $declared, the source the project $projectDir's extraKnownMarketplaces
 # gives for it: Source, the record's Get-MarketplaceSourceName when it names another place than $declared's (its local
-# path taken from $projectDir), else ''; and Pins, the
-# pins in $pins (Get-MarketplacePins of what the project pins) the record lacks or holds otherwise, as their Text. Both
-# compare case-sensitively, as refs, urls and paths are. $null when that record cannot be read (no file, not JSON, no
-# entry for $marketplace). Reads only, so -Check uses it.
+# path taken from $projectDir; Test-SameMarketplacePlace), else ''; and Pins, the pins in $pins (Get-MarketplacePins of
+# what the project pins) the record lacks or holds otherwise, as their Text. Refs, sub-paths and urls compare
+# case-sensitively; a local directory or file path in any case and through a junction (#132). $null when that record
+# cannot be read (no file, not JSON, no entry for $marketplace). Reads only, so -Check uses it.
 function Get-MarketplaceGap([string]$knownPath, [string]$marketplace, $declared, $pins, [string]$projectDir = '') {
   if (-not $knownPath -or -not (Test-Path -LiteralPath $knownPath -PathType Leaf)) { return $null }
   try { $known = Read-Utf8 $knownPath | ConvertFrom-Json } catch { return $null }
@@ -1808,7 +1852,7 @@ function Get-MarketplaceGap([string]$knownPath, [string]$marketplace, $declared,
   if ($entry -is [System.Management.Automation.PSCustomObject] -and $entry.PSObject.Properties['source']) { $recorded = $entry.source }
   $from = Get-MarketplaceSourceName $recorded
   $source = ''
-  if ($from -cne (Get-MarketplaceSourceName $declared $projectDir)) { $source = $from }
+  if (-not (Test-SameMarketplacePlace $from (Get-MarketplaceSourceName $declared $projectDir))) { $source = $from }
   $has = @(Get-MarketplacePins $recorded | ForEach-Object { $_.Text })
   $gap = @(@($pins) | Where-Object { $_ -and $has -cnotcontains $_.Text } | ForEach-Object { $_.Text })
   return [pscustomobject]@{ Source = $source; Pins = $gap }
