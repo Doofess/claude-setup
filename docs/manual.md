@@ -154,9 +154,12 @@ This repo is a project like any other, with a toolset of its own that is install
 - **Matt Pocock's skills.** `.claude/settings.json` enables `mattpocock-skills@claude-plugins-official` at project
   scope, so only projects on his workflow load his skills. Enabling does not download it: `install.ps1` installs it
   once per clone (`claude plugin install ... --scope project`, run in the clone), first adding the
-  `claude-plugins-official` marketplace whenever Claude Code's marketplaces lack it, as on a fresh PC (2.1.332); when
-  neither `claude plugin marketplace list` nor `known_marketplaces.json` names any, it tries the install first and adds
-  the marketplace only when the install reports it `not found in marketplace`. One install covers the clone and its
+  `claude-plugins-official` marketplace whenever Claude Code's marketplaces lack it, as on a fresh PC (2.1.332, where
+  the list is empty); when neither `claude plugin marketplace list` nor `known_marketplaces.json` can be read, it tries
+  the install first and adds the marketplace only when the install reports it not found (`not found in marketplace`,
+  or `Marketplace '<name>' not found`). A failed install prints the commands that finish it by hand on one line, in an
+  order that works on a fresh PC; when nothing said whether the marketplace is there, they include its add (harmless
+  when it is), and a note on its own line says when it is needed. One install covers the clone and its
   worktrees under `.claude/worktrees/`, whichever of them it ran in, and still does once that worktree is gone: the
   list prints one entry per installation with the `projectPath` it ran in, and an entry counts for this clone when that
   path is its main checkout or under it. A clone at another path needs its own. The `Matt Pocock plugin` row of `-Check` fails while it is missing, since a missing plugin shows only as a
@@ -263,8 +266,9 @@ to do. In this order:
 1. Uninstalls every plugin that `claude plugin list --json` shows at user scope (`claude plugin uninstall <id> --scope
    user`); Claude Code's own `@builtin` plugins, session plugins and claude.ai's synced ones are not touched. A plugin at
    project or local scope is not uninstalled: it is printed with its project folder and the command to run there
-   (`cd <folder>; claude plugin uninstall <id> --scope project`), except Matt Pocock's plugin installed for this clone,
-   the setup's own, which is printed as kept.
+   (`cd <folder>; claude plugin uninstall <id> --scope project`), except Matt Pocock's plugin for this clone, the
+   setup's own: printed as kept when its entry is clean, and as enabled but not installed when the entry carries an
+   error (the same run installs it).
 2. Removes every plugin marketplace but `claude-plugins-official` (`claude plugin marketplace remove <name>`; the names
    come from `claude plugin marketplace list --json`, or `~/.claude/plugins/known_marketplaces.json`).
 3. Deletes every file in `~/.claude/agents/` and the old `~/.claude/CLAUDE.md`. The same run's next step writes the new
