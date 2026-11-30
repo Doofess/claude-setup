@@ -18,6 +18,11 @@ def read(*parts):
         return f.read()
 
 
+# The start of install.ps1's install block (steps 1 on, all skipped by -Check), in read()'s newlines: -Project's
+# backup opens an `if (-not $Check) {` of its own above it.
+INSTALL_BLOCK = "if (-not $Check) {\n  # 1. Backup"
+
+
 class TerminalProfileTest(unittest.TestCase):
     def setUp(self):
         self.profile = json.loads(read("terminal", "profile.json"))
@@ -84,7 +89,7 @@ class InstallerTest(unittest.TestCase):
         self.assertIn("$mattPlugin = '%s'" % MATT, text)
         self.assertIn("$mattMarketplace = 'claude-plugins-official'", text)
         self.assertIn("$mattMarketplaceSource = 'anthropics/claude-plugins-official'", text)
-        start, tail_at = text.index("if (-not $Check) {"), text.index("Write-Step 'Same experience'")
+        start, tail_at = text.index(INSTALL_BLOCK), text.index("Write-Step 'Same experience'")
         block, tail = text[start:tail_at], text[tail_at:]
         self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Install-ProjectPlugin (.*)$", block),
                          ["$repo $mattPlugin $mattMarketplace $mattMarketplaceSource -knownPath (Join-Path $claudeDir 'plugins\\known_marketplaces.json')"])
@@ -104,7 +109,7 @@ class InstallerTest(unittest.TestCase):
         text = read("install.ps1")
         self.assertRegex(text, r"(?m)^param\(.*\[string\]\$Project\b.*\)$")
         self.assertIn(".PARAMETER Project", text)
-        start, main = text.index("if ($Project) {"), text.index("if (-not $Check) {")
+        start, main = text.index("if ($Project) {"), text.index(INSTALL_BLOCK)
         self.assertLess(start, main)
         branch = text[start:main]
         self.assertIn("$projectDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Project)", branch)
@@ -113,6 +118,14 @@ class InstallerTest(unittest.TestCase):
         self.assertRegex(branch, r"(?m)^\s*exit \(Complete-Check \$\w+\.Rows ")   # nothing of the PC's run follows
         self.assertNotRegex(branch, r"Install-ProjectPlugin\b")
         self.assertIn("exit (Complete-Check $sameRows ", text[text.index("Write-Step 'Same experience'"):])
+        # Adding a marketplace and installing rewrite ~/.claude's plugin records, so a run that can install backs up first,
+        # with step 1's own backup (ClaudeConfigBackupTest); -Check writes nothing, not even a backup folder.
+        backup = "Backup-ClaudeConfig $claudeDir $claudeJson $backup"
+        self.assertRegex(branch, r"(?m)^\s*if \(-not \$Check\) \{[^\n]*\n[^\n]*\n\s*%s\n\s*\}$" % re.escape(backup))
+        self.assertLess(branch.index(backup), branch.index("Invoke-ProjectPlugins"))
+        step1 = text[main:text.index("# 1b. Clean slate")]
+        self.assertEqual(re.findall(r"(?m)^\s*Backup-ClaudeConfig .*$", step1), ["  " + backup])
+        self.assertEqual(text.count("Copy-Item -LiteralPath $claudeJson"), 1)   # one backup code, in the function
 
     def test_the_mod_is_validated_strictly(self):
         # Since #107 the mod passes `claude plugin validate --strict`, which also fails on warnings.
@@ -201,7 +214,7 @@ class InstallerTest(unittest.TestCase):
         text = read("install.ps1")
         self.assertIn("$workflowsSource = Join-Path $repo 'workflows'", text)
         self.assertIn("$workflowsDir = Join-Path $claudeDir 'workflows'", text)
-        block = text[text.index("if (-not $Check) {"):text.index("Write-Step 'Same experience'")]
+        block = text[text.index(INSTALL_BLOCK):text.index("Write-Step 'Same experience'")]
         self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = @\(Install-Workflows (.*)\)$", block), ["$workflowsSource $workflowsDir"])
         row = next(l for l in text.splitlines() if l.startswith("Add-SameRow 'Saved workflows' "))
         self.assertIn("$workflowsRow.Actual $workflowsRow.Ok", row)
@@ -222,7 +235,7 @@ class InstallerTest(unittest.TestCase):
         # The record is read before the merge, the take-back runs after it, and the record is written only once
         # settings.json is, all in the install block (so -Check never writes either).
         text = read("install.ps1")
-        block = text[text.index("if (-not $Check) {"):text.index("Write-Step 'Same experience'")]
+        block = text[text.index(INSTALL_BLOCK):text.index("Write-Step 'Same experience'")]
         self.assertIn("$stateFile = Join-Path $claudeDir 'claude-setup-state.json'", text)
         steps = ["$writtenOverrides = Get-StateValue $stateFile 'skillOverrides'",
                  "$current = Merge-ClaudeSettings $current $template $repo",
@@ -243,7 +256,7 @@ class InstallerTest(unittest.TestCase):
         # Biome's folder comes from Get-BiomeDir (the clone's own, else the main checkout's), never a fixed $repo.
         self.assertNotRegex(text, r"Join-Path \$repo 'node_modules")
         self.assertNotIn("$repo\\node_modules", text)
-        start, tail_at = text.index("if (-not $Check) {"), text.index("Write-Step 'Same experience'")
+        start, tail_at = text.index(INSTALL_BLOCK), text.index("Write-Step 'Same experience'")
         block, tail = text[start:tail_at], text[tail_at:]
         self.assertEqual(len(re.findall(r"(?m)^\s*\$\w+ = Install-Ruff \$ruffCli \$wingetCli \{", block)), 1)
         self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Install-Biome (.*)$", block), ["$repo $biomeCli $npmCli"])
@@ -270,7 +283,7 @@ class InstallerTest(unittest.TestCase):
         self.assertNotIn("Get-WikiDir", text)
         self.assertNotRegex(text, r"(?i)wiki[^\n]*beside|beside[^\n]*(clone|checkout)[^\n]*wiki")
         self.assertIn("$wikiLocalWork = @('dirty', 'ahead', 'diverged', 'detached')", text)
-        block = text[text.index("if (-not $Check) {"):text.index("Write-Step 'Same experience'")]
+        block = text[text.index(INSTALL_BLOCK):text.index("Write-Step 'Same experience'")]
         self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Update-Wiki (.*)$", block), ["$wikiDir $wikiUrl $wikiGit"])
         # The identity comes from this clone's effective config, after the clone or fast-forward (#89), and this clone's
         # own from gh before that (#105).
@@ -1336,6 +1349,67 @@ class GlobalRulesBase:
 per_engine(GlobalRulesBase, globals())
 
 
+BACKUP_DRIVER = """param([string]$ClaudeDir, [string]$ClaudeJson, [string]$Backup)
+$ErrorActionPreference = 'Stop'
+{HELPERS}
+Backup-ClaudeConfig $ClaudeDir $ClaudeJson $Backup
+"""
+
+
+class ClaudeConfigBackupBase:
+    """Step 1's backup, which a -Project run makes too: the files a run can change, copied into the run's folder."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.script = os.path.join(cls.tmp, "backup.ps1")
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(BACKUP_DRIVER.replace("{HELPERS}", ps_functions("Backup-ClaudeConfig")))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.claude = os.path.join(self.work, ".claude")
+        self.claude_json = os.path.join(self.work, ".claude.json")
+        self.backup = os.path.join(self.claude, "backups", "claude-setup-1")
+
+    def put(self, path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+
+    def run_backup(self):
+        r = run_engine(self.engine, self.script, self.claude, self.claude_json, self.backup)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def files(self, root):
+        return {k.replace(os.sep, "/"): v[0] for k, v in (snapshot(root) or {}).items() if not k.endswith(os.sep)}
+
+    def test_the_config_the_plugin_records_and_claude_json_are_copied(self):
+        held = {"CLAUDE.md": b"rules", "settings.json": b"{}", "statusbar.py": b"bar", "statusline.py": b"line",
+                "keybindings.json": b"[]", "claude-setup-state.json": b"{}", "agents/old.md": b"agent",
+                "plugins/known_marketplaces.json": b"{\"m\":1}", "plugins/installed_plugins.json": b"{\"p\":1}"}
+        for name, data in held.items():
+            self.put(os.path.join(self.claude, *name.split("/")), data)
+        self.put(os.path.join(self.claude, "plugins", "cache", "big.bin"), b"plugin")   # the plugins themselves stay out
+        self.put(os.path.join(self.claude, "skills", "s", "SKILL.md"), b"skill")
+        self.put(self.claude_json, b"{\"numStartups\":1}")
+        self.run_backup()
+        self.assertEqual(self.files(self.backup), dict(held, **{"claude.json": b"{\"numStartups\":1}"}))
+
+    def test_a_pc_with_none_of_them_gets_an_empty_folder(self):
+        os.makedirs(self.claude)
+        self.run_backup()
+        self.assertEqual(self.files(self.backup), {})
+        self.assertTrue(os.path.isdir(self.backup))
+
+
+per_engine(ClaudeConfigBackupBase, globals())
+
+
 # The console's input encoding is the PC's state the installer meets: at code page 65001 Windows PowerShell 5.1 pipes
 # to a native command in [Console]::InputEncoding, whose UTF-8 writes a BOM first, and encodes the text in
 # $OutputEncoding (ASCII by default, so a non-ASCII character becomes '?'). The driver sets the input encoding (a
@@ -2211,14 +2285,18 @@ $git = switch ($Gh) {
   'warn' { {WARN_GIT} }
   default { { & git @args } }
 }
-# GitHub CLI, stubbed ($ghCli: $Gh above is another variable only by case, which PowerShell ignores): `gh api user` prints $env:FAKE_GH (the account's JSON), or with 'signed-out' fails as gh does
-# when no one is signed in (its advice on stderr, exit 4). Each call is logged to $env:FAKE_GH_LOG.
+# GitHub CLI, stubbed ($ghCli: $Gh above is another variable only by case, which PowerShell ignores): `gh api user`
+# prints the file $env:FAKE_GH names (the account's JSON, UTF-8 bytes from a native process, as gh writes them), or with
+# 'signed-out' fails as gh does when no one is signed in (its advice on stderr, exit 4). Each call is logged to $env:FAKE_GH_LOG.
 $ghCli = {
   Add-Content -LiteralPath $env:FAKE_GH_LOG -Value ('gh ' + ($args -join ' '))
   if ($env:FAKE_GH -eq 'signed-out') { & $env:ComSpec /d /c 'echo To get started with GitHub CLI, please run:  gh auth login 1>&2 & exit 4'; return }
-  Write-Output $env:FAKE_GH
+  & $env:ComSpec /d /c type $env:FAKE_GH
 }
-$r = switch ($Mode) {
+# $env:FAKE_CONSOLE_CP: the console's output code page during the call (an OEM one, as both engines start with), put back after.
+$savedCp = [Console]::OutputEncoding
+if ($env:FAKE_CONSOLE_CP) { [Console]::OutputEncoding = [Text.Encoding]::GetEncoding([int]$env:FAKE_CONSOLE_CP) }
+try { $r = switch ($Mode) {
   'state' { Get-WikiState $Dir $git }
   'update' { Update-Wiki $Dir $Url $git }
   'row' { Get-WikiRow (Get-WikiState $Dir $git) $wikiLocalWork $false }   # the table after a full run
@@ -2227,8 +2305,12 @@ $r = switch ($Mode) {
   'identity-row' { Get-CommitIdentityRow $Dir $git }
   'repo-identity' { Set-RepoIdentity $Dir $ghCli $git }   # $Dir: the claude-setup clone
   'repo-identity-row' { Get-CommitIdentityRow $Dir $git (Get-RepoIdentityFix $Dir) }
-}
-[Console]::Out.Write(($r | ConvertTo-Json -Compress))
+} } finally { [Console]::OutputEncoding = $savedCp }
+# UTF-8 bytes straight to stdout, whatever the console's code page: a row may hold a non-ASCII name.
+$bytes = [Text.Encoding]::UTF8.GetBytes(($r | ConvertTo-Json -Compress))
+$stdout = [Console]::OpenStandardOutput()
+$stdout.Write($bytes, 0, $bytes.Length)
+$stdout.Flush()
 """
 
 
@@ -2303,9 +2385,15 @@ class WikiBase:
     def head(self, path=None):
         return self.git("rev-parse", "HEAD", cwd=path or self.wiki)
 
-    def run_wiki(self, mode, path=None, gh=False, warn=False, source="", anon=False, fresh=False, account="signed-out"):
+    def run_wiki(self, mode, path=None, gh=False, warn=False, source="", anon=False, fresh=False, account="signed-out",
+                 code_page=None):
         env = self.fresh_env if fresh else self.anon_env if anon else self.env
-        env = dict(env, FAKE_GH_LOG=self.gh_log, FAKE_GH=account if isinstance(account, str) else json.dumps(account))
+        if not isinstance(account, str):
+            gh_out = os.path.join(self.work, "gh-api-user.json")
+            with open(gh_out, "w", encoding="utf-8") as f:
+                f.write(json.dumps(account, ensure_ascii=False))
+            account = gh_out
+        env = dict(env, FAKE_GH_LOG=self.gh_log, FAKE_GH=account, FAKE_CONSOLE_CP=str(code_page or ""))
         r = subprocess.run(self.engine[1] + [self.script, mode, path or self.wiki, self.remote, "warn" if warn else "1" if gh else "0"]
                            + ([source] if source else []),
                            capture_output=True, text=True, encoding="utf-8", env=env)
@@ -2674,6 +2762,22 @@ class WikiBase:
                 self.assertEqual(out["Set"], ["user.name", "user.email"], out)
                 self.assertEqual(self.local_identity(setup), ("octo-test", self.NOREPLY))
 
+    def test_a_non_ascii_name_reaches_the_clone_the_wiki_and_the_row_exactly_at_an_oem_code_page(self):
+        # gh and git write UTF-8; both engines decode a native command's output in [Console]::OutputEncoding, an OEM code
+        # page by default, so the name was mangled before git stored it, and kept for good. A made-up name: accented
+        # Latin and Hebrew.
+        name = "Zoë Tëst בדיקה"
+        setup = self.fresh_setup_clone()
+        out = self.run_wiki("repo-identity", setup, fresh=True, account=dict(self.ACCOUNT, name=name), code_page=437)
+        self.assertEqual((out["Set"], out["Error"]), (["user.name", "user.email"], ""), out)
+        self.assertEqual(self.local_identity(setup), (name, self.NOREPLY))
+        row = self.run_wiki("repo-identity-row", setup, fresh=True, code_page=437)
+        self.assertEqual(row["Actual"], "%s <%s>" % (name, self.NOREPLY), row)
+        self.push_page("index.md")
+        self.run_wiki("update", fresh=True)
+        self.assertEqual(self.run_wiki("identity", source=setup, fresh=True, code_page=437)["Set"], ["user.name", "user.email"])
+        self.assertEqual(self.local_identity(self.wiki), (name, self.NOREPLY))
+
     def test_a_signed_out_gh_writes_nothing_and_the_row_names_the_commands_to_type(self):
         setup = self.fresh_setup_clone()
         before = snapshot(setup)
@@ -2784,7 +2888,7 @@ class CheckModeTest(unittest.TestCase):
 
     def test_check_skips_the_install_steps(self):
         text = read("install.ps1")
-        start = text.index("if (-not $Check) {")
+        start = text.index(INSTALL_BLOCK)
         depth, end = 0, None
         for j in range(text.index("{", start), len(text)):
             if text[j] == "{":
@@ -2844,7 +2948,7 @@ class SetupCheckStaticTest(unittest.TestCase):
 
     def test_installer_records_repo_inside_the_write_block(self):
         text = read("install.ps1").replace("\r\n", "\n")
-        start = text.index("if (-not $Check) {")
+        start = text.index(INSTALL_BLOCK)
         end = text.index("# 4d.")
         block = text[start:end]
         self.assertRegex(block, r"(?m)^\s*Set-StateRepo\b.*\$repo")
@@ -3268,7 +3372,7 @@ class NewPcStaticTest(unittest.TestCase):
         # The merge (step 3) runs before step 4d installs the font, so the choice waits for it (#92), and runs under
         # -SkipFont too (outside the font step's if). The row reads the same font test.
         text = read("install.ps1")
-        block = text[text.index("if (-not $Check) {"):text.index("# 5. Verify")]
+        block = text[text.index(INSTALL_BLOCK):text.index("# 5. Verify")]
         merge = block[block.index("Write-Step 'Merging settings.json'"):block.index("Write-Step 'Removing the retired visual setup'")]
         self.assertNotIn("Get-NerdFontFiles", merge)
         self.assertNotIn("statusLine", merge)
