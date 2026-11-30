@@ -9,7 +9,9 @@ Three scripts, run from the repo root with `pwsh -NoProfile -File`.
 
 ## capture.ps1: screenshot a demo session
 
-`.claude/skills/live-check/capture.ps1 -Out <png> [-Columns 120] [-Rows 30] [-Prompt <word>] [-Worktree <path>] [-Mode bypassPermissions] [-PluginDir <probe mod>] [-Keep]`
+`.claude/skills/live-check/capture.ps1 -Out <png> [-Columns 120] [-Rows 30] [-Prompt <word>] [-Worktree <path>] [-Mode <permission mode>] [-PluginDir <probe mod>] [-Keep]`
+
+- `-Mode` defaults to `bypassPermissions`, and to `dontAsk` with a `-Prompt`: the prompt's turn runs in a session with none of your guards, so it refuses every tool call it would ask about.
 
 - Waits `-Wait` seconds (15 to 60) before the capture, so a prompt's turn can finish and the demo outlives the fullscreen boot canary: a launch killed within 10 s of its first frame is a strike, and two strikes turn fullscreen off machine-wide (`fullscreenAutoDisabled` in `~/.claude.json`) until `/tui fullscreen` or an update.
 - Starts a demo `claude.exe` in its own Windows Terminal window, with `NO_COLOR`, `CLAUDECODE`, `CLAUDE_PID` and all `CLAUDE_CODE_*` env vars stripped (otherwise it is colourless and warns that transcripts are off).

@@ -1,8 +1,11 @@
 param([Parameter(Mandatory)][string]$Out, [int]$Columns = 120, [int]$Rows = 30, [string]$Prompt = '',
-      [string]$Worktree = '', [string]$Mode = 'bypassPermissions', [int]$Wait = 20, [string]$PluginDir = '', [switch]$Keep)
+      [string]$Worktree = '', [string]$Mode = '', [int]$Wait = 20, [string]$PluginDir = '', [switch]$Keep)
 # Starts a demo claude.exe in its own Windows Terminal window, captures it with PrintWindow, then stops only that
 # claude.exe through stop-demo.ps1 (with -Keep, prints the stop command instead).
 $ErrorActionPreference = 'Stop'
+# Why dontAsk with a prompt (#113): the prompt runs a turn in a session with none of the calling agent's guards, so it
+# refuses every tool call it would ask about. With no prompt no turn runs, and the demo renders as before.
+if (-not $Mode) { $Mode = if ($Prompt) { 'dontAsk' } else { 'bypassPermissions' } }
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text;
