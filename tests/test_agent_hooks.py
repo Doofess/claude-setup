@@ -1445,6 +1445,25 @@ class DemoGuardEncodedTest(GuardCase):
             self.refused(command)
             self.refused(command, tool="PowerShell")
 
+    def test_pwsh_by_a_quoted_path_is_still_pwsh(self):
+        # PR #96 review round 3, finding 1: the closing quote of a quoted program path ended the match.
+        for command in (
+            '"C:/Program Files/PowerShell/7/pwsh.exe" -EncodedCommand SQBFAFgA',
+            "& 'pwsh.exe' -enc SQBFAFgA",
+            "& 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe' -NoProfile -ec SQBFAFgA",
+            'bash -c "\\"C:/Program Files/PowerShell/7/pwsh.exe\\" -e SQBFAFgA"',
+            'pwsh -c "& `"C:/Program Files/PowerShell/7/pwsh.exe`" -enc SQBFAFgA"',
+            "& \u2018pwsh.exe\u2019 -enc SQBFAFgA",
+        ):
+            self.refused(command)
+            self.refused(command, tool="PowerShell")
+        for command in (
+            '"C:/Program Files/PowerShell/7/pwsh.exe" -NoProfile script.ps1 -Encoding utf8',
+            "& 'powershell.exe' -NoProfile -Command \"Get-Content x -Encoding utf8\"",
+        ):
+            self.allowed(command)
+            self.allowed(command, tool="PowerShell")
+
 
 class MergerGitGuardMoreHistoryTest(MergerGitGuardFolderTest):
     """#81 item 6: subtree pull, merge and add (each a commit), a notes write and a stash pop count as history changes
@@ -1944,6 +1963,33 @@ class NotesGuardTest(unittest.TestCase):
         code, err = run_hook(NOTES_GUARD, {"tool_name": "Write", "tool_input": {"file_path": os.path.join(self.root, "a.md")}})
         self.assertEqual(code, 2)  # no notes folder given
         self.assertIn("guard", err)
+
+
+class GitGuardNoSubcommandTest(GuardCase):
+    """PR #96 review round 3, finding 2: a git word with no subcommand after it is a call the guard cannot read (xargs
+    supplies the subcommand at run time), so every profile refuses it; a text reader's git argument stays text."""
+    script = GIT_GUARD
+
+    def test_a_git_call_with_no_subcommand_is_refused_for_every_profile(self):
+        for profile in ("builder", "merger", "scout"):
+            self.args = (profile,)
+            for command in (
+                "echo push origin x | xargs git",
+                "echo push origin x | xargs git --no-pager",
+                "cat b.txt | xargs -n3 git -C C:/dev/x",
+                'echo push | xargs "C:/Program Files/Git/cmd/git.exe"',
+                'bash -c "echo push origin x | xargs git"',
+            ):
+                self.refused(command)
+            self.refused("Get-Content b.txt | xargs git.exe", tool="PowerShell")
+
+    def test_a_reader_with_git_last_and_git_calls_with_a_subcommand_pass(self):
+        for profile in ("builder", "merger", "scout"):
+            self.args = (profile,)
+            for command in ("grep -c git", "git log -1 | grep -c git", "printf '%s\\n' git", "git status -sb",
+                            "git --version", "git -C C:/dev/x --help"):
+                self.allowed(command)
+            self.allowed("Get-Content README.md | Select-String git", tool="PowerShell")
 
 
 if __name__ == "__main__":

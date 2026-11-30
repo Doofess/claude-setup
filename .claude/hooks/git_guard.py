@@ -5,7 +5,8 @@ Usage: git_guard.py builder | merger | scout   (the hook's JSON on stdin; exit 2
 
 every profile: gh is read-only. A known read verb passes on any group (`gh pr view|list|diff|checks|status`, `gh
          issue view`, `gh auth status`, `gh run list`); a REST `gh api` passes with GET and no fields. Every other gh
-         call is refused: the lead opens pull requests and writes to GitHub.
+         call is refused: the lead opens pull requests and writes to GitHub. A git call with no subcommand after it
+         (`xargs git`, whose subcommand comes at run time) is refused; `git --version` and `git --help` pass.
 builder: every push: `git push`, `git send-pack`, `git http-push`, `git subtree push`; every `gh api graphql`.
 merger:  every push but `git push [-u] origin <branch>` with a plain branch name that is not main (so no `:`
          refspec, --repo, other remote or push option), moving to main (checkout or switch to it, `-` or `@{-N}`,
@@ -57,7 +58,8 @@ GIT_BUDGET = 20  # all of one check's git calls, under the hook's own 30 s timeo
 # Each pattern matches a word in one way only, so a failed search cannot backtrack exponentially (as in gate.py).
 # The git program: `git`, `git.exe`, the end of a path to it (`C:/x/git.exe`, `/usr/bin/git`), and the quote that
 # closes a quoted path, escaped inside a quoted command too (`"C:\Program Files\Git\cmd\git.exe" push`, `\"`, `` `" ``).
-GIT_WORD = re.compile(r"""(?<![\w.$-])git(?:\.exe)?(?:[\\`]?["'])?(?=\s)""", re.IGNORECASE)
+# At the end of the text too: `xargs git` takes its subcommand at run time.
+GIT_WORD = re.compile(r"""(?<![\w.$-])git(?:\.exe)?(?:[\\`]?["'])?(?=\s|$)""", re.IGNORECASE)
 # For a scout, a git word is data, not a call, only as an argument of a known text reader, quoted or not
 # (`grep -c git README.md`, `rg -n "git push" x`). Why an allowlist: reading where a command starts let git through
 # after every head the reading missed (`$out = git stash`, `find -exec git`); a reader missing here only refuses a read.
@@ -101,6 +103,9 @@ PLAIN_PUSH = "`git push origin <integration branch>`"
 UNKNOWN_BRANCH = ("changing history where the guard cannot tell the branch (a folder from a variable, `cd -`, a "
                   "subshell, a quoted command, GIT_DIR, a folder git cannot read, or a HEAD move in the same command); "
                   "run it on its own in the integration branch's checkout, with a plain path")
+GIT_ASKS = {"--version": "version", "-v": "version", "--help": "help", "-h": "help"}  # Why: git runs them as these
+NO_SUBCOMMAND = ("a git call with no subcommand after it (`xargs git`), which gets one at run time where the guard cannot "
+                 "read it; write the subcommand out")
 PLAIN_BRANCH = re.compile(r"[\w.-]+(?:/[\w.-]+)*")  # a branch name, segments split by `/`: one way to match
 PUSH_PLAIN_FLAGS = ("-u", "--set-upstream", "-q", "--quiet", "-v", "--verbose", "--progress", "--no-progress",
                     "--porcelain")
@@ -280,7 +285,8 @@ def program_calls(command, states, esc, pattern, head_values=None):
 
 
 def git_calls(command, states, esc):
-    """Each git call: {sub, args, pos, cds (its -C paths in order), locs ([(--git-dir | --work-tree, path)])}."""
+    """Each git call: {sub (None when no subcommand follows), args, pos, cds (its -C paths in order), locs ([(--git-dir
+    | --work-tree, path)])}."""
     calls = []
     for m, words, _ in program_calls(command, states, esc, GIT_WORD, GLOBAL_VALUE):
         cds, locs, sub, value_of = [], [], None, None
@@ -300,12 +306,21 @@ def git_calls(command, states, esc):
                 value_of = w  # Why: its value is the next word, not the subcommand (`git --git-dir .git push`)
             elif name in ("--git-dir", "--work-tree"):
                 locs.append((name, value))
-            elif not w.startswith("-"):
-                sub = w.lower()
+            elif w in GIT_ASKS or not w.startswith("-"):
+                sub = GIT_ASKS.get(w) or w.lower()
                 break
-        if sub is not None:
-            calls.append({"sub": sub, "args": words[i:], "pos": m.start(), "end": m.end(), "cds": cds, "locs": locs})
+        calls.append({"sub": sub, "args": words[i:], "pos": m.start(), "end": m.end(), "cds": cds, "locs": locs})
     return calls
+
+
+def read_calls(command, calls, esc, data=None):
+    """(a refusal or None, the calls with a subcommand). Why: a git call with no subcommand after it gets one at run
+    time (`echo push origin x | xargs git`), past the guard's reading, so it is refused unless a text reader takes the
+    word as text (`grep -c git`; `data`, the scout's data words, when already read)."""
+    bare = {call["pos"] for call in calls if call["sub"] is None}
+    if bare and not bare <= (data_words(command, esc) if data is None else data):
+        return NO_SUBCOMMAND, []
+    return None, [call for call in calls if call["sub"] is not None]
 
 
 def is_main(ref):
@@ -841,8 +856,11 @@ def scout_problem(command, cwd, esc):
     # Why: a scout's every git subcommand but a read is refused, so a git word a reader takes as text
     # (`grep -c git README.md`) read as git would refuse a read. Every other git word is a call.
     data = data_words(command, esc)
-    calls = [call for call in git_calls(command, states, esc) if call["pos"] not in data]
-    dirs = dirs_at(command, [call["pos"] for call in calls], cwd, states)
+    problem, calls = read_calls(command, git_calls(command, states, esc), esc, data)
+    if problem:
+        return problem
+    calls = [call for call in calls if call["pos"] not in data]
+    dirs =dirs_at(command, [call["pos"] for call in calls], cwd, states)
     env_moved = ENV_LOCATION.search(command)
     deadline = time.monotonic() + GIT_BUDGET
     for call, d in zip(calls, dirs):
@@ -854,7 +872,10 @@ def scout_problem(command, cwd, esc):
 
 def builder_problem(command, cwd, esc):
     states = scan(command, esc)
-    for call in git_calls(command, states, esc):
+    problem, calls = read_calls(command, git_calls(command, states, esc), esc)
+    if problem:
+        return problem
+    for call in calls:
         if call["sub"] == "push" or publishes(call["sub"], call["args"]):
             return "a push (git %s); commit on your branch and report, the merger carries it" % call["sub"]
     return first_gh_problem(command, states, esc)
@@ -863,10 +884,12 @@ def builder_problem(command, cwd, esc):
 def merger_problem(command, cwd, esc):
     states = scan(command, esc)
     problem = first_gh_problem(command, states, esc)
+    if not problem:
+        problem, calls = read_calls(command, git_calls(command, states, esc), esc)
     if problem:
         return problem
     history, movers = [], []
-    for call in git_calls(command, states, esc):
+    for call in calls:
         sub, args = call["sub"], call["args"]
         problem = None
         if sub == "push":
