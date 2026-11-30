@@ -181,6 +181,51 @@ class RunnerTest(unittest.TestCase):
         self.assertTrue(summary(out)[1].startswith("FAILED (errors="), out)
         self.assertIn("test_dies.DiesTest.test_worker_dies", out)
 
+    def run_with_a_dying_worker(self, source, *args):
+        with open(os.path.join(self.folder, "test_dies.py"), "w", encoding="utf-8") as f:
+            f.write(textwrap.dedent(source).lstrip())
+        with open(os.path.join(self.folder, "test_many.py"), "w", encoding="utf-8") as f:
+            f.write("import unittest\n\nclass ManyTest(unittest.TestCase):\n    pass\n\n"
+                    "for i in range(12):\n    setattr(ManyTest, 'test_%02d' % i, lambda self: None)\n")
+        write_fixture(self.folder, ["test_green.py"])
+        try:
+            p = subprocess.run([sys.executable, RUNNER, "-s", self.folder, *args], cwd=ROOT, capture_output=True,
+                               text=True, encoding="utf-8", timeout=120)
+        except subprocess.TimeoutExpired:
+            self.fail("the run hung on a dead worker")
+        return p, p.stdout + p.stderr
+
+    def test_a_dead_worker_loses_only_the_unit_it_ran_and_the_rest_still_run(self):
+        # PR #108 review: the broken pool failed every pending unit, so one crash reported most of the suite as errors.
+        # One worker, so no unit runs beside the crash: the units queued behind it never started.
+        p, out = self.run_with_a_dying_worker("""
+            import os, unittest
+
+            class DiesTest(unittest.TestCase):
+                def test_worker_dies(self):
+                    os._exit(3)
+        """, "-j", "1")
+        self.assertEqual(p.returncode, 1, out)
+        self.assertEqual(summary(out), ("15", "FAILED (errors=1)"), out)
+        self.assertIn("ERROR: test_worker_dies (test_dies.DiesTest.test_worker_dies)", out)
+
+    def test_workers_that_die_before_any_test_end_the_run_with_the_tests_not_run_and_a_failure(self):
+        # A worker that dies on loading the tests starts no unit, so every new pool breaks the same way: the retries
+        # stop, and the tests are reported as not run, not each as a failure.
+        p, out = self.run_with_a_dying_worker("""
+            import multiprocessing, os, unittest
+
+            if multiprocessing.parent_process() is not None:
+                os._exit(3)
+
+            class DiesTest(unittest.TestCase):
+                def test_never_runs(self):
+                    pass
+        """, "-j", "2")
+        self.assertEqual(p.returncode, 1, out)
+        self.assertEqual(summary(out), ("15", "FAILED (errors=1, skipped=15)"), out)
+        self.assertIn("15 tests not run", out)
+
     def test_it_finds_exactly_the_tests_discover_finds_in_this_suite(self):
         listed = run(RUNNER, "--list")
         self.assertEqual(listed.returncode, 0, listed.stderr)
