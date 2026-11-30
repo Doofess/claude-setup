@@ -21,14 +21,20 @@ STOP_SCRIPT = ".claude/skills/live-check/stop-demo.ps1"
 # The one stop: the script run straight or through pwsh -File, and a literal token (capture.ps1's
 # [guid]::NewGuid().ToString('N'): 32 lowercase hex). No $ anywhere: shell state does not carry between calls.
 # The script by its repo path from the repo root, or by an absolute path ending in it: any drive (C:\ or Git Bash's /c/),
-# either slash, any case; quoted, the path may hold spaces.
+# either slash, any case; quoted, the path may hold spaces and any character but the closing quote, `$` and the
+# backtick (`Program Files (x86)`), as neither shell runs anything else inside quotes.
 SCRIPT = r"\.claude[\\/]skills[\\/]live-check[\\/]stop-demo\.ps1"
 DRIVE = r"(?:[a-z]:[\\/]|/[a-z]/)"
 BARE_PATH = r"(?:\.[\\/])?" + SCRIPT + r"|" + DRIVE + r"(?:[^\s\"'`$;|&<>(){}\\/]+[\\/])*" + SCRIPT
-QUOTED_PATH = r"(?:\.[\\/])?" + SCRIPT + r"|" + DRIVE + r"(?:[^\"'`$;|&<>(){}\r\n\\/]+[\\/])*" + SCRIPT
+
+
+def quoted_path(quote):
+    return r"(?:\.[\\/])?" + SCRIPT + r"|" + DRIVE + r"(?:[^" + quote + r"`$\r\n\\/]+[\\/])*" + SCRIPT
+
+
 STOP_DEMO = re.compile(
     r"(?:(?:pwsh|powershell)(?:\.exe)?(?:\s+-(?:noprofile|nologo|noninteractive|executionpolicy\s+\w+))*\s+-file\s+|&\s*)?"
-    r"(?:\"(?:" + QUOTED_PATH + r")\"|'(?:" + QUOTED_PATH + r")'|(?:" + BARE_PATH + r"))"
+    r"(?:\"(?:" + quoted_path('"') + r")\"|'(?:" + quoted_path("'") + r")'|(?:" + BARE_PATH + r"))"
     r"\s+-token\s+([\"']?)(?-i:livecheck-[0-9a-f]{32})\1(?:\s+2>&1)?\s*",
     re.IGNORECASE,
 )
@@ -43,8 +49,13 @@ STOP = re.compile(
     r"|remove-wmiobject|rwmi|invoke-cimmethod|icim|invoke-wmimethod|iwmi|terminate|closemainwindow)(?![\w-])",
     re.IGNORECASE,
 )
-# A command whose text the guard cannot read: pwsh -EncodedCommand, -enc, -ec, -e.
-ENCODED = re.compile(r"\b(?:pwsh|powershell)(?:\.exe)?\b[^|;&\n]*\s-e(?:c|n\w*)?(?=\s)", re.IGNORECASE)
+# A command whose text the guard cannot read: pwsh -EncodedCommand, -enc, -ec, -e, among pwsh's own options.
+# Why only there: from -Command or -File (or the first word that is no option) on, an `-e...` (`-Encoding`) is the
+# command's or the script's. Each option takes at most one value.
+PWSH_OPTION = (r"\s+(?!-(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?|f(?:i(?:l(?:e)?)?)?)(?=[\s:]|$))-\S+"
+               r"(?:\s+(?:\"[^\"]*\"|'[^']*'|[^\s\"'-]\S*))?")
+ENCODED = re.compile(r"\b(?:pwsh|powershell)(?:\.exe)?\b(?:" + PWSH_OPTION + r")*?\s+-e(?:c|n\w*)?(?=\s|$)",
+                     re.IGNORECASE)
 
 
 def problem(command):
