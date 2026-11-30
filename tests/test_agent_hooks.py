@@ -1084,7 +1084,7 @@ class VerifierGitGuardJobsTest(GuardCase):
              "PowerShell"),
             ("pwsh -NoProfile -File .claude/skills/live-check/stop-demo.ps1 -Token livecheck-0123456789abcdef0123456789abcdef",
              "PowerShell"),
-            ("timeout 120 python -m http.server 8123", "Bash"),
+            ("timeout 120 python -m http.server 8123 --bind 127.0.0.1", "Bash"),
             ("git status", "Bash"),
             ("git log --oneline -3", "Bash"),
         ):
@@ -1431,7 +1431,7 @@ class DemoGuardTest(GuardCase):
              "-Worktree C:/dev/claude-setup/.claude/worktrees/kill-switch"),
             "pwsh -NoProfile -File .claude/skills/live-check/engine.ps1 -Pattern skillOverrides",
             "pwsh -NoProfile -ExecutionPolicy Bypass -File .claude/skills/live-check/engine.ps1 -Types",
-            "timeout 120 python -m http.server 8123",
+            "timeout 120 python -m http.server 8123 --bind 127.0.0.1",
             "Get-Process claude | Select-Object Id, StartTime",
             "Get-CimInstance Win32_Process -Filter \"Name='WindowsTerminal.exe'\" | Select-Object ProcessId",
             "rg -n t[e]rminate statusbar.py",  # a stop word anywhere is refused, so a search breaks it up (#85)

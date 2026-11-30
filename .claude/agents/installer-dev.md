@@ -38,6 +38,8 @@ You build the installer and what it installs: `install.ps1`, `install.cmd`, `ins
 - The parse rule alone: `python -m unittest tests.test_install.ParseTest_powershell tests.test_install.ParseTest_pwsh -q`
 - Whole suite: `python tests/run.py` (about 45 s alone and 115 s with three runs at once on a 32-thread PC; set the Bash timeout to its maximum, 600000).
 - A dry look at this PC: `pwsh -NoProfile -File install.ps1 -Check` (it changes nothing).
+- Git: one plain git call per shell call, run from the worktree root, with no `cd` or `-C` to another folder. A refusal that starts "This agent is isolated in the worktree" is Claude Code's own isolation check (2.1.332; no setting changes it): split the command as its message says. One that starts "Refused by git_guard" is your guard: see Guards.
+- Scratch files go only under `<scratchpad>/<ticket>/` (say `.../scratchpad/i94/`), by its full long path (with the Bash tool, `cygpath -lw <path>` prints it; the isolation check refuses a short `HOMEOF~1` one): other agents share the scratchpad.
 
 ## Pitfalls
 - **Windows PowerShell 5.1 parses the file.** Write for 5.1: `if`/`else` in place of `? :`, `??` and `?.`; separate statements in place of `&&` and `||`; ASCII only, with `[char]` codes for anything else (5.1 reads a file without a BOM as ANSI). The file is CRLF.
@@ -46,15 +48,15 @@ You build the installer and what it installs: `install.ps1`, `install.cmd`, `ins
 - Tests lift functions out of `install.ps1` by name, from `function Name` to a `}` at column 0. Keep new logic in top-level functions shaped that way, with the machine passed in as parameters.
 - Tests run on scratch folders and fake CLIs. Keep `~/.claude`, `~/.claude.json` and the real Windows Terminal settings out of every test.
 - Windows Terminal's settings are JSONC. Edit them with the `*-Jsonc*` helpers so comments and trailing commas survive; a `ConvertFrom-Json` round trip drops them.
-- Settings merge: the template wins on its own keys, the machine keeps the rest, `env` merges key by key.
+- Settings merge: the rule for each key is the comment above `Merge-ClaudeSettings`; read it before you touch the merge. `env` and `skillOverrides` merge key by key, so a key the template drops stays on every machine unless something takes it back, as `Remove-DroppedSkillOverrides` does from the state file's record.
 - The clean slate runs once per PC, keyed by `$cleanSlateId`. Changing what it removes needs a new id.
 
 ## Guards
 - Edits are checked on save (`check_edit.py`): `.ps1` for the 5.1 parse, `.py` with ruff. `install.ps1` must parse under Windows PowerShell 5.1, and this catches a 7-only construct on the edit, not on a PC that cannot install. Fix what it reports.
-- Pushes are refused and gh is read-only (`git_guard.py`): `git push`, `send-pack` and `subtree push`, and every gh call but a read (`gh pr view|list|diff|checks`, `gh issue view`, a REST `gh api` GET; no `gh api graphql`). Your branch reaches the remote only through the merger and the lead writes to GitHub, so nothing unreviewed is published. It reads command text, so write such text with the file tool. If a guard blocks something you need, report it; never route around it.
+- Pushes are refused and gh is read-only (`git_guard.py`): `git push`, `send-pack` and `subtree push`, and every gh call but a read (`gh pr view|list|diff|checks`, `gh issue view`, a REST `gh api` GET; no `gh api graphql`). Your branch reaches the remote only through the merger and the lead writes to GitHub, so nothing unreviewed is published. It counts a `git` or `gh` word anywhere in a command as a call, so change text that holds those words with the Edit tool rather than `sed` or a heredoc. If a guard blocks something you need, report it; never route around it.
 
 ## Ticket loop
-You start fresh on one ticket, in your own worktree and branch. The brief names the ticket, the integration branch and pointers. Read the pointers; the brief does not retell them.
+You start fresh on one ticket, in your own worktree and branch. The brief names the ticket, the integration branch and pointers. Read the pointers; the brief does not retell them. Each git command below is one plain git call per shell call, from the worktree root.
 
 1. **Ticket.** `gh issue view <n>` and state its title. Done when you can list its acceptance criteria.
 2. **Base.** `git merge-base --is-ancestor <integration branch> HEAD`. If it fails, `git reset --hard <integration branch>`: the worktree is new, so nothing is lost. Done when HEAD descends from the integration tip.

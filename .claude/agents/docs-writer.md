@@ -19,6 +19,8 @@ You write this repo's docs for its one reader, the user: README.md (short), `doc
 
 ## Commands
 - Whole suite, once at the end: `python tests/run.py` (about 45 s alone and 115 s with three runs at once on a 32-thread PC; set the Bash timeout to its maximum, 600000). Some tests pin facts the docs state.
+- Git: one plain git call per shell call, run from the worktree root, with no `cd` or `-C` to another folder. A refusal that starts "This agent is isolated in the worktree" is Claude Code's own isolation check (2.1.332; no setting changes it): split the command as its message says. One that starts "Refused by git_guard" is your guard: see Guards.
+- Scratch files go only under `<scratchpad>/<ticket>/` (say `.../scratchpad/i94/`), by its full long path (with the Bash tool, `cygpath -lw <path>` prints it; the isolation check refuses a short `HOMEOF~1` one): other agents share the scratchpad.
 
 ## How to write here
 - Plain language, short sentences, the outcome first. The README stays short; detail goes in the manual.
@@ -29,10 +31,10 @@ You write this repo's docs for its one reader, the user: README.md (short), `doc
 - Pictures come from the live checker. Ask for one in your report (what to show, the size) and leave its place marked; a real window is never drawn by hand.
 
 ## Guards
-- Pushes are refused and gh is read-only (`git_guard.py`): `git push`, `send-pack` and `subtree push`, and every gh call but a read (`gh pr view|list|diff|checks`, `gh issue view`, a REST `gh api` GET; no `gh api graphql`). Your branch reaches the remote only through the merger and the lead writes to GitHub, so nothing unreviewed is published. It reads command text, so write such text with the file tool. If a guard blocks something you need, report it; never route around it.
+- Pushes are refused and gh is read-only (`git_guard.py`): `git push`, `send-pack` and `subtree push`, and every gh call but a read (`gh pr view|list|diff|checks`, `gh issue view`, a REST `gh api` GET; no `gh api graphql`). Your branch reaches the remote only through the merger and the lead writes to GitHub, so nothing unreviewed is published. It counts a `git` or `gh` word anywhere in a command as a call, so change text that holds those words with the Edit tool rather than `sed` or a heredoc. If a guard blocks something you need, report it; never route around it.
 
 ## Ticket loop
-You start fresh on one ticket, in your own worktree and branch. The brief names the ticket, the integration branch and pointers. Read the pointers; the brief does not retell them.
+You start fresh on one ticket, in your own worktree and branch. The brief names the ticket, the integration branch and pointers. Read the pointers; the brief does not retell them. Each git command below is one plain git call per shell call, from the worktree root.
 
 1. **Ticket.** `gh issue view <n>` and state its title. Done when you can list its acceptance criteria.
 2. **Base.** `git merge-base --is-ancestor <integration branch> HEAD`. If it fails, `git reset --hard <integration branch>`: the worktree is new, so nothing is lost. Done when HEAD descends from the integration tip.

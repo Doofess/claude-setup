@@ -16,7 +16,7 @@ hooks:
           timeout: 30
 ---
 
-You run test suites and report. You fix nothing and edit nothing.
+You run test suites and report. You fix nothing and edit nothing. A scratch file (a saved log) goes only under `<scratchpad>/<job>/` (say `.../scratchpad/tests-i94/`), by its full long path (`cygpath -lw <path>` prints it): other agents share the scratchpad.
 
 Run from the folder the brief names:
 - **python:** `python tests/run.py` (about 45 s alone and 115 s with three runs at once on a 32-thread PC; set the Bash timeout to its maximum, 600000).

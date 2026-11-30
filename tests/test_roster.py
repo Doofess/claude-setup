@@ -23,7 +23,8 @@ TDD = "mattpocock-skills:tdd"
 # name: (model, effort, tools, preloaded skills, hooks as (event, matcher, script and arguments))
 ROSTER = {
     "statusbar-dev": ("sonnet", "high", BUILDER_TOOLS, [TDD], [CHECK_EDIT, BUILDER_GUARD]),
-    "mod-dev": ("opus", "high", BUILDER_TOOLS, [TDD, "plugin-authoring", "live-check"], [CHECK_EDIT, BUILDER_GUARD, DEMO_GUARD]),
+    # mod-dev hands live checks to the live-checker and engine questions to engine-scout (the user, 2026-11-30, #94).
+    "mod-dev": ("opus", "high", BUILDER_TOOLS, [TDD, "plugin-authoring"], [CHECK_EDIT, BUILDER_GUARD, DEMO_GUARD]),
     "installer-dev": ("opus", "high", "Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill", [TDD], [CHECK_EDIT, BUILDER_GUARD]),
     "skill-writer": ("opus", "high", "Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill",
                      [TDD, "mattpocock-skills:writing-for-agents"], [CHECK_EDIT, BUILDER_GUARD]),
@@ -49,7 +50,15 @@ OUTSIDE_SKILLS = {"plugin-authoring", TDD, "mattpocock-skills:writing-for-agents
 # (2.1.332); memory would hand a scout Write and Edit and keep a second memory beside the wiki.
 KEYS = {"name", "description", "model", "effort", "tools", "disallowedTools", "skills", "mcpServers", "hooks",
         "isolation", "maxTurns", "omitClaudeMd"}
-HOOK_COMMAND = 'python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/'
+# @playwright/mcp's tools at the pinned version (tools/list over stdio, 2026-11-30), and the ones the live-checker's jobs
+# use: open the served page, size it, wait for it, read it, screenshot it, close it.
+PLAYWRIGHT_VERSION = "0.0.86"
+PLAYWRIGHT_TOOLS = {"browser_" + t for t in (
+    "click", "close", "console_messages", "drag", "drop", "emulate_media", "evaluate", "file_upload", "fill_form", "find",
+    "handle_dialog", "hover", "navigate", "navigate_back", "network_request", "network_requests", "press_key", "resize",
+    "run_code_unsafe", "select_option", "snapshot", "tabs", "take_screenshot", "type", "wait_for")}
+BROWSER_JOB_TOOLS = {"browser_" + t for t in ("navigate", "resize", "wait_for", "snapshot", "take_screenshot", "close")}
+HOOK_COMMAND ='python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/'
 SUITE = "python tests/run.py"  # the whole Python suite, test classes in parallel (#91)
 # An async subagent's foreground shell call moves to the background after this, whatever its timeout (2.1.332).
 SUBAGENT_FOREGROUND_CAP_S = 180
@@ -213,7 +222,7 @@ class RosterTest(unittest.TestCase):
             self.assertEqual([h[:2] for h in guards], [("PreToolUse", "Bash|PowerShell")], file)
             self.assertRegex(guards[0][3], r"^# Why: .{30,}", file)
             self.assertIn("stop-demo.ps1", body.split("\n## Guards\n", 1)[-1], file)
-        self.assertEqual(preloaders, ["engine-scout", "live-checker", "mod-dev"])
+        self.assertEqual(preloaders, ["engine-scout", "live-checker"])
 
     def test_only_the_live_checker_has_the_browser_and_only_the_platform_scout_has_the_docs(self):
         for name in ROSTER:
@@ -233,17 +242,29 @@ class RosterTest(unittest.TestCase):
         for flag in ("--headless", "--isolated"):
             self.assertIn(flag, args)
         self.assertEqual(args[args.index("--browser") + 1], "msedge")  # on every Windows PC, unlike Chrome
-        # Arbitrary code in the browser process is not needed for a screenshot.
-        self.assertEqual(keys["disallowedTools"], "mcp__browser__browser_run_code_unsafe")
+
+    def test_the_browser_brings_only_the_tools_its_jobs_use(self):
+        # Every tool schema loads into every spawn (about 22 KB for all 25), and on 2.1.332 only disallowedTools with exact
+        # names trims an agent's own server (engine-scout, 2026-11-30). The list is the pinned version's tools/list.
+        keys = self.agents["live-checker"][0]
+        args = json.loads(re.search(r"args: (\[.*\])", "\n".join(keys["mcpServers"])).group(1))
+        self.assertEqual(args[3], "@playwright/mcp@" + PLAYWRIGHT_VERSION)  # a bump needs tools/list read again
+        denied = keys["disallowedTools"].split(", ")
+        self.assertEqual(sorted(denied), sorted("mcp__browser__" + t for t in PLAYWRIGHT_TOOLS - BROWSER_JOB_TOOLS))
+        self.assertIn("mcp__browser__browser_run_code_unsafe", denied)  # arbitrary code in the browser process
+
+    def test_the_browser_writes_outside_every_checkout(self):
+        # #94: without --output-dir the server saved into the folder it ran in, the lead's checkout (sim 0011).
+        keys = self.agents["live-checker"][0]
+        args = json.loads(re.search(r"args: (\[.*\])", "\n".join(keys["mcpServers"])).group(1))
+        # cmd /c expands %TEMP%, which Windows writes without spaces (an 8.3 path), so it stays one argument.
+        self.assertRegex(args[args.index("--output-dir") + 1], r"^%TEMP%\\[\w-]+$")
+        self.assertEqual(args[args.index("--file-paths") + 1], "absolute")  # the result names the file to copy
 
     def test_the_docs_server_is_microsoft_learn_over_http(self):
         block = "\n".join(self.agents["platform-scout"][0]["mcpServers"])
         self.assertIn("type: http", block)
         self.assertIn("url: https://learn.microsoft.com/api/mcp", block)
-
-    def test_the_browsers_output_is_ignored(self):
-        with open(os.path.join(ROOT, ".gitignore"), encoding="utf-8") as f:
-            self.assertIn(".playwright-mcp/", f.read().splitlines())
 
     def test_turn_limits_are_only_on_the_bounded_jobs(self):
         # A turn limit ends an agent without a report, so a builder's or a scout's open-ended loop has none.
@@ -269,6 +290,55 @@ class RosterTest(unittest.TestCase):
                         self.assertIn("run_in_background", line, name)
         self.assertGreaterEqual(runs, 7)
         self.assertEqual(len(stated), 1, stated)
+
+    def test_an_agent_with_both_shells_is_told_which_runs_each_shell_only_command(self):
+        # #94: `< /dev/null` or `timeout 120` fails in PowerShell, `$PSVersionTable` in Bash. In an agent that holds both,
+        # the line (or the document, for every command) names the tool; its preloaded skills from this repo count too.
+        only = {"Bash": (r"/dev/null", r"`timeout \d", r"`grep ", r"`sed ", r"`cygpath "),
+                "PowerShell": (r"\$PSVersionTable", r"`\(?Get-[A-Z]\w+")}
+        for name, (_, _, tools, skills, _) in ROSTER.items():
+            if not {"Bash", "PowerShell"} <= set(tools.split(", ")):
+                continue
+            docs = {name: self.agents[name][1].split("\n## Guards\n", 1)[0]}  # Guards quote what a guard reads
+            for skill in skills:
+                for folder in ("skills", os.path.join(".claude", "skills")):
+                    path = os.path.join(ROOT, folder, skill, "SKILL.md")
+                    if os.path.isfile(path):
+                        with open(path, encoding="utf-8") as f:
+                            docs[skill] = f.read()
+            for doc, text in docs.items():
+                for shell, patterns in only.items():
+                    if "every command with the %s tool" % shell in " ".join(text.split()):
+                        continue
+                    for line in text.splitlines():
+                        if any(re.search(p, line) for p in patterns):
+                            self.assertRegex(line, r"\b%s\b" % shell, "%s (%s) names no shell: %s" % (doc, name, line))
+
+    def test_every_agent_keeps_its_scratch_files_in_a_folder_of_its_own(self):
+        # #94 item 14 (sim 0011): agents share the lead's scratchpad, and one agent's run emptied another's file there.
+        for name in ROSTER:
+            body = self.agents[name][1]
+            self.assertRegex(body, r"`<scratchpad>/<(ticket|job|ticket or job)>/`", name)
+            self.assertIn("full long path", body, name)  # the isolation check refuses an 8.3 path (HOMEOF~1)
+
+    def test_every_builder_runs_one_git_call_per_shell_call_and_tells_the_two_refusals_apart(self):
+        # #94 item 12 (sim 0007): the engine's worktree-isolation check refuses a command naming git twice, and builders
+        # took its refusal for git_guard's (2.1.332).
+        for name in BUILDERS:
+            body = self.agents[name][1]
+            commands = body.split("\n## Commands\n", 1)[1].split("\n## ", 1)[0]
+            self.assertIn("one plain git call per shell call", commands, name)
+            self.assertIn('"This agent is isolated in the worktree"', commands, name)
+            self.assertIn('"Refused by git_guard"', commands, name)
+            self.assertIn("one plain git call per shell call", body.split("\n## Ticket loop\n", 1)[1], name)
+
+    def test_the_strict_git_guard_profiles_say_to_edit_text_holding_their_words_with_the_edit_tool(self):
+        # #94 item 13: builder and merger count a git or gh word anywhere in a command (the user kept them strict,
+        # 2026-11-30, sim 0007 attempt 3), so a sed or heredoc over such text is refused.
+        for name in BUILDERS + ("merger",):
+            guards = self.agents[name][1].split("\n## Guards\n", 1)[1].split("\n## ", 1)[0]
+            self.assertIn("anywhere in a command", guards, name)
+            self.assertIn("Edit tool", guards, name)
 
     def test_only_the_test_runner_skips_the_rules_files(self):
         for name in ROSTER:
@@ -313,12 +383,29 @@ class RosterTest(unittest.TestCase):
             "docs-writer": [suite],
             "test-runner": [suite, mod, "claude plugin validate mods/session-cards"],
             "merger": [suite, mod],
-            "live-checker": [".claude/skills/live-check/capture.ps1"],
+            "live-checker": ["capture.ps1", "python statusbar.py --demo"],  # the docs picture's sample (#94)
             "engine-scout": [".claude/skills/live-check/engine.ps1"],
             "machine-checker": ["install.ps1 -Check -Json"],
         }.items():
             for command in commands:
                 self.assertIn(command, self.agents[name][1], name)
+
+    def test_every_folder_of_the_repo_has_a_builder_and_the_global_ones_are_on_the_map(self):
+        # #94 item 10: workflows/ shipped with no builder and was missing from "What lives where". A builder's row in the
+        # Agents table names each top-level folder (docs/ is the docs-writer's, tests/ go with their code).
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            text = f.read()
+        rows = {m.group(1): m.group(2) for m in re.finditer(r"^\| `([\w-]+)` \| [^|]+ \| (.+) \|$", text, re.MULTILINE)}
+        owned = " ".join(rows[name] for name in BUILDERS)
+        folders = [d for d in os.listdir(ROOT) if os.path.isdir(os.path.join(ROOT, d))
+                   and (d == ".claude" or not d.startswith("."))  # the rest are git's and the tools' caches
+                   and d not in ("tests", "docs", "node_modules", "backups", "__pycache__")]
+        for folder in folders:
+            self.assertIn("`%s/" % folder, owned, folder)
+        self.assertIn("`workflows/`", rows["skill-writer"])
+        self.assertIn("`workflows/`", self.agents["skill-writer"][1].strip().split("\n\n", 1)[0])  # its scope line
+        global_layer = next(line for line in text.splitlines() if line.startswith("- The global layer, installed"))
+        self.assertIn("`workflows/`", global_layer)
 
     def test_claude_md_lists_every_agent_and_every_guard(self):
         with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:

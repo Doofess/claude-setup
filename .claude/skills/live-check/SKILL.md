@@ -40,7 +40,8 @@ Copy `.claude-plugin`, `hooks` and `types` into `~/.claude/dev-mods/<session id>
 
 ## Engine surfaces a mod cannot change (2.1.310)
 
-- Background-agent list under the prompt: not a `ui.render` surface (the Agent `ToolUse` row above it is the mod's).
+The agent list under the prompt is no longer among them: on 2.1.310 it was not a `ui.render` surface, and on 2.1.332 it is, as `AgentRow` (read from the d.ts on 2026-11-30, not yet drawn by a probe mod).
+
 - Typed slash commands: the engine draws its own grey echo row whatever the hook returns.
 - `PromptHint`'s `hint` omits the mode label drawn before it on the same row (`bypass permissions on` and so on; widths: default 0, acceptEdits 21, auto 18, bypass 27, dontAsk 18, plan 17). The mode is on no event; `statusbar.py` reads it from the transcript's last `permission-mode` line and lags after Shift+Tab until the turn ends.
 - "1 shell still running" on the turn-end line is the engine's live count of background tasks, read from its store, not a `TurnDuration` prop. The mod draws its own copy: a shell's end reaches it as `prompt.submit` with origin `task-notification` and `<task-id>` in the text.

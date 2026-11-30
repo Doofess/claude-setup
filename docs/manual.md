@@ -185,7 +185,8 @@ This repo is a project like any other, with a toolset of its own that is install
   `built-in-browser` and `chrome-browser` (its browser is Playwright) and `claude-api` (nothing here calls the Claude
   API).
 - **A browser, for one agent**: the Playwright MCP server (headless Edge) is written into the live checker's own file,
-  so it starts only while that agent runs. The platform scout has Microsoft Learn's docs server the same way. No
+  so it starts only while that agent runs. It brings only the six tools the agent's jobs use and saves its files in
+  `%TEMP%\live-checker-browser`, outside every checkout. The platform scout has Microsoft Learn's docs server the same way. No
   `.mcp.json`: no MCP server starts with a session.
 - **Guards on the agents**: small hook scripts in `.claude/hooks/`, each wired in the agent's own file with its reason
   beside it. Code builders get their edits checked (the 5.1 parse, ruff, Biome); builders cannot push; the merger

@@ -2522,7 +2522,8 @@ class SetupCheckStaticTest(unittest.TestCase):
                        "~/.claude/skills/pre-merge-review/gate.py", "; exit 0", "<repo>\\workflows", "~/.claude/workflows"):
             self.assertIn(needle, layer)
         # Every row the installer adds for the layer is named, so a FAIL in the matrix leads here.
-        for row in ("Global rules file", "Saved workflows", "agent-wiki", "Pre-merge gate", "Matt Pocock plugin"):
+        for row in ("Global rules file", "Saved workflows", "agent-wiki", "Wiki commit identity", "Pre-merge gate",
+                    "Matt Pocock plugin"):
             self.assertIn("`%s`" % row, layer)
         # The plugin row is repaired only by the installer, which puts back the tracked .claude/settings.json an install
         # rewrites: the skill never edits the repo, so it hands the user no install of its own.
