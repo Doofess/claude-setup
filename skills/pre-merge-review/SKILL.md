@@ -32,7 +32,7 @@ are the whole procedure; the gate rows further down apply only where it is wired
    and what they depend on (callers, tests, the spec or issue), and decide from the code whether the claim holds.
    Accept none on the reviewer's say-so, and dismiss none as "probably fine". A finding about workflow or policy, not
    about what the code does, goes to the user: their decision is its verdict's reason. Each finding ends as one of:
-   - **fixed**: the code showed the problem; say what changed.
+   - **fixed**: the code showed the problem, or the user decided to change it; say what changed.
    - **not changed**: the code shows the finding is wrong or harmless, or the user decided to leave it; name the
      line, test or user decision that shows it.
 5. **Fixes.** On prose (rules, skills, docs), fix a finding by removing redundant text or pointing at what already
