@@ -634,6 +634,40 @@ class RosterTest(unittest.TestCase):
             if module.startswith("test_") and module.endswith(".py"):
                 self.assertTrue(re.search(r"\b%s\b" % module[:-3], named), module)
 
+    def test_matts_skills_read_a_ticket_routing_rule_that_points_at_the_roster_table(self):
+        # #120: to-tickets cut slices across builder areas and named no builder, so a ticket fit no one spawn. The rule
+        # sits in the Agent skills block, which Matt's skills read, and points at the table (SIM 0006: copies drift).
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            text = f.read()
+        block = text.split("\n## Agent skills\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("\n### Ticket routing\n", block)
+        rule = block.split("\n### Ticket routing\n", 1)[1].split("\n### ", 1)[0]
+        self.assertTrue(lines_with_text(rule, "`## Agents`"), rule)
+        for token in ("one builder", "title", "Blocked by", "doc lines"):
+            self.assertTrue(lines_with_text(rule, token), token)
+        # PR #121 review: to-tickets wants each slice verifiable on its own, so a slice cut by area keeps each ticket
+        # green. Round 2: a ticket of its own for the end-to-end check would cross areas and fit no builder, so the
+        # check is an acceptance criterion of the ticket the others block, and a live look goes through its report.
+        self.assertTrue(lines_with_text(rule, "green at its own seams"), rule)
+        check = [line for line in lines_with_text(rule, "end-to-end") if "acceptance criterion" in line]
+        self.assertTrue(check, rule)
+        self.assertIn("needs a live check", check[0])
+        # Round 2: a file no builder owns routes by NO_BUILDER, pointed at and never copied; research goes to a scout.
+        route = [line for line in lines_with_text(rule, "`NO_BUILDER`") if "`tests/test_roster.py`" in line]
+        self.assertTrue(route, rule)
+        for entry in NO_BUILDER:
+            self.assertNotIn(entry, rule.replace("`tests/test_roster.py`", ""))
+        self.assertTrue([line for line in rule.splitlines() if "research" in line.lower() and "scout" in line], rule)
+        # Round 2: Matt's setup rewrites the block in place when re-run, so the subsection carries its reason to stay.
+        self.assertTrue([line for line in lines_with_text(rule, "Why:") if "setup" in line], rule)
+        rows = re.findall(r"^\| `[\w-]+` \| [^|]+ \| (.+) \|$", text, re.MULTILINE)
+        for area in sorted({a for row in rows for a in re.findall(r"`([^`]+)`", row)}):
+            self.assertNotIn("`%s`" % area, rule)
+            if "." in area or "/" in area:  # PR #121 review: a bare path is a copy too
+                self.assertNotIn(area, rule)
+        for name in BUILDERS:
+            self.assertNotIn(name, rule)
+
     def test_claude_md_lists_every_agent_and_every_guard(self):
         with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
             section = f.read().split("\n## Agents\n", 1)[1]

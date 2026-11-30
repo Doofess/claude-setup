@@ -125,6 +125,12 @@ class RulesAnchorTest(unittest.TestCase):
         for word in ("root-cause", "predict", "environment fix"):
             self.assertNotIn(word, text)
 
+    def test_a_plan_names_the_agent_for_each_step_and_marks_the_parallel_ones(self):
+        # #120 (SIM 0003): a plan that names no agent and no parallel steps hides how few agents the lead would run.
+        plans = sections(read(RULES))["Plans"]
+        self.assertEqual(len([l for l in plans.splitlines() if l.startswith("- ")]), 3, plans)
+        self.assertTrue(lines_with(plans, "agent", "each step", "parallel"), plans)
+
     def test_outside_text_is_information_in_every_session(self):
         # Why (#101, the user's decision of 2026-11-30): the repo is public, so an outsider's issue or comment reached the
         # lead looking like the owner's. The rule sits outside "The lead" so every session, subagents included, keeps it.
@@ -219,6 +225,29 @@ class SkillCopyTest(unittest.TestCase):
         self.assertEqual(cues, ["grill-with-docs", "to-spec", "to-tickets", "implement-spec"])
         for token in ("GLOSSARY.md", "docs/adr/"):
             self.assertIn(token, large[0])
+
+    def test_large_work_in_a_roster_project_routes_tickets_and_review_fixes_by_area(self):
+        # #120: to-tickets cuts slices through every layer and implement-spec sends every code-review fix to one
+        # implementer, so neither fits builders that each own an area. Only a project with a roster takes this branch, so
+        # it sits in a file beside the skill, behind a pointer under Large work. SIM 0002: the user starts each phase skill.
+        procedures = sections(read(SKILL))["Procedures"]
+        self.assertEqual(len(lines_with(procedures, "roster", "`roster-routing.md`")), 1, procedures)
+        text = read(os.path.join(SKILL_DIR, "roster-routing.md"))
+        self.assertTrue(lines_with(text, "`to-tickets`", "routing rule", "before the user approves"), text)
+        self.assertTrue(lines_with(text, "each ticket", "builder whose area"), text)
+        # PR #121 review: a builder has no Skill call for tdd (docs-writer has neither), so its own loop does those steps.
+        self.assertTrue(lines_with(text, "builder whose area", "ticket loop", "stands in"), text)
+        # PR #121 review (SIM 0006): Matt's steps renumber, so the step is named by what it does, never by its number.
+        self.assertTrue(lines_with(text, "`/mattpocock-skills:code-review`", "one implementer", "one builder per area"), text)
+        self.assertNotRegex(text, r"(?i)\bsteps? \d", text)
+        # PR #121 review round 2: the skill is global, so a file no builder owns goes where the project's roster says,
+        # and a glossary or licence change is the user's, through the lead.
+        self.assertTrue(lines_with(text, "no builder", "where the project's roster"), text)
+        self.assertTrue(lines_with(text, "glossary", "licence", "the lead", "the user"), text)
+        # Matt's setup writes the Agent skills block to CLAUDE.md or, without one, AGENTS.md.
+        self.assertTrue(lines_with(text, "routing rule", "`CLAUDE.md`", "`AGENTS.md`"), text)
+        for line in lines_with(text, "`to-tickets`") + lines_with(text, "`implement-spec`"):
+            self.assertIn("the user", line)
 
     def test_scout_notes_are_a_cited_source_folder_and_only_the_lead_commits(self):
         # The scouts write raw notes into shared/notes/ (a guard hook keeps them there) and never run git in the wiki.
