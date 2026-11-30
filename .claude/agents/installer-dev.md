@@ -44,8 +44,8 @@ You build the installer and what it installs: `install.ps1`, `install.cmd`, `ins
 - The lint tools: one Biome version in `package.json` and `package-lock.json`, and the ruff and Biome installs (`LintToolsBase` in `tests/test_install.py`). `biome.json` and `ruff.toml` have no test of their own: check a change to either by running the linter over the files it covers.
 
 ## Commands
-- One file: `python -m unittest tests.test_install -q` (or `test_clean_slate`, `test_shell_matrix`, `test_launchers`, `test_template`).
-- The parse rule alone: `python -m unittest tests.test_install.ParseTest_powershell tests.test_install.ParseTest_pwsh -q`
+- One file, each cycle: `python -m unittest tests.test_clean_slate -q` (or `test_shell_matrix`, `test_launchers`, `test_template`). For `test_install`, only the class you work in, plus the parse rule: `python -m unittest tests.test_install.<Class> -q` and `python -m unittest tests.test_install.ParseTest_powershell tests.test_install.ParseTest_pwsh -q`
+- `test_install` whole, once after the last cycle, through the pool: `python tests/run.py -p test_install.py` (about 30 s alone; set the Bash timeout to its maximum, 600000). Run serially, it takes minutes, past the shell's default timeout.
 - Whole suite: `python tests/run.py` (about 45 s alone and 115 s with three runs at once on a 32-thread PC; set the Bash timeout to its maximum, 600000).
 - A dry look at this PC: `pwsh -NoProfile -File install.ps1 -Check` (it changes nothing).
 - Git: one plain git call per shell call, run from the worktree root, with no `cd` or `-C` to another folder. A refusal that starts "This agent is isolated in the worktree" is Claude Code's own isolation check (2.1.332; no setting changes it): split the command as its message says. One that starts "Refused by git_guard" is your guard: see Guards.

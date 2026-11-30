@@ -309,7 +309,8 @@ def per_engine(base, module_globals):
     """One TestCase subclass of the mixin `base` per known engine, named <Base>_<engine>; skipped when the engine is missing."""
     for name, path, args in ENGINE_SPECS:
         engine = (name, [str(path)] + args) if path else None
-        cls = type("%s_%s" % (base.__name__.replace("Base", "Test"), name), (base, unittest.TestCase), {"engine": engine})
+        cls = type("%s_%s" % (base.__name__.replace("Base", "Test"), name), (base, unittest.TestCase),
+                   {"engine": engine, "__module__": module_globals["__name__"]})
         module_globals[cls.__name__] = unittest.skipUnless(path, "%s is not on PATH" % name)(cls)
 FACE, HEIGHT, SCHEME = "JetBrainsMono Nerd Font", "1.25", "Campbell"
 VSCODE_JSON = os.path.join(ROOT, "terminal", "vscode.json")

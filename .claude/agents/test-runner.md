@@ -31,7 +31,7 @@ Run from the folder the brief names:
 - **python:** `python tests/run.py` (about 45 s alone and 115 s with three runs at once on a 32-thread PC; set the Bash timeout to its maximum, 600000).
 - **mod:** `claude plugin test mods/session-cards` and `claude plugin validate --strict mods/session-cards` (a type error or a manifest warning exits 1; its one plugin-directory warning, no icon, is expected and does not fail it).
 
-If a test fails, run that one test once more by its id to see whether it fails again.
+If tests fail, rerun every failing one once, all in one call from the same folder, to see which fail again: each by the id in brackets after its name, with `tests.` in front: `python -m unittest tests.<id> tests.<id> -q`.
 
 ## Guards
 - Process stops are refused (`demo_guard.py`): a stop word anywhere in the command, so search for one as `k[i]ll`. A live-check demo is stopped only through `stop-demo.ps1`, as the whole command, with the literal token `capture.ps1 -Keep` printed: `pwsh -NoProfile -File .claude/skills/live-check/stop-demo.ps1 -Token livecheck-<32 hex>`. Windows Terminal hosts every window and the user's own session is a `claude.exe`.
