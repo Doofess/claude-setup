@@ -118,9 +118,9 @@ const SNAPSHOT_SCHEMA = {
 
 // ---- args: {project, spec, round}. A slash command hands the text after it over as one string, so a string is
 // read too: a JSON object, or the plain forms in ARG_FORMS_HELP. A project value runs to the next key, so a path may
-// hold spaces; quote one that holds a key word. Text left over is the project only when it looks like a path, and
-// quoted when a key follows it: anything else stops the run before an agent starts, as `/setup-review for round 3`
-// once reviewed "for round 3".
+// hold spaces, and is quoted when a key follows it (projectPath). Text left over is the project only when it looks
+// like a path: anything else stops the run before an agent starts, as `/setup-review for round 3` once reviewed
+// "for round 3".
 
 const ARG_KEYS = ['project', 'spec', 'round']
 const ARG_FORMS_HELP = 'round N (also "for round N" and "round N of M"), spec N or #N (N from 1) or an issue URL, project <absolute path> or the bare path; a key takes "=", ":" or a space (round=3, spec: 75), and spaces separate the keys (round=3 spec=75); or a JSON object {project, spec, round}'
@@ -139,6 +139,16 @@ function looksLikePath(s) {
   return /^(?:[A-Za-z]:|\\\\|[/~.])|[\\/]/.test(s)
 }
 
+// A project path, unquoted. One with a key form after it must be quoted: unquoted, it may hold that key word
+// (`<path>\setup round 2`), and the run asks rather than guesses where it ends.
+function projectPath(piece, next) {
+  const path = unquote(piece)
+  if (next && !/^(["'])[\s\S]*\1$/.test(piece.trim())) {
+    throw new Error(`setup-review: the path ${path} is followed by "${next[0].trim()}", which may be part of it; quote the whole path, with the keys outside the quotes ("<absolute path>" round 3)`)
+  }
+  return path
+}
+
 function parseArgText(text) {
   const out = {}
   const masked = text.replace(/"[^"]*"|'[^']*'/g, q => q[0] + '_'.repeat(q.length - 2) + q[0])
@@ -150,20 +160,17 @@ function parseArgText(text) {
     const rest = text.slice(m.index + m[0].length, end)
     if (m[1] !== undefined) out.round = m[1]
     else if (m[2] !== undefined || m[3] !== undefined) out.spec = m[2] ?? m[3]
-    if (m[4] !== undefined || m[5] !== undefined) out[(m[4] ?? m[5]).toLowerCase()] = unquote(rest)
+    const key = (m[4] ?? m[5])?.toLowerCase()
+    if (key === 'project') out.project = projectPath(rest, forms[i + 1])
+    else if (key !== undefined) out[key] = unquote(rest)
     else leftover.push({ text: rest, next: forms[i + 1] })
   })
   for (const { text: piece, next } of leftover) {
     const bare = unquote(piece)
     if (!bare) continue
     if (out.spec === undefined && /^(#?\d+|https?:\/\/\S+\/issues\/\d+)$/.test(bare)) out.spec = bare
-    else if (out.project === undefined && looksLikePath(bare)) {
-      // An unquoted path followed by a key word may hold it (`<path>\setup round 2`): the run asks, not guesses.
-      if (next && !/^(["'])[\s\S]*\1$/.test(piece.trim())) {
-        throw new Error(`setup-review: the path ${bare} is followed by "${next[0].trim()}", which may be part of it; quote the whole path, with the keys outside the quotes ("<absolute path>" round 3)`)
-      }
-      out.project = bare
-    } else throw new Error(`setup-review: cannot read "${bare}" in the args; pass ${ARG_FORMS_HELP}`)
+    else if (out.project === undefined && looksLikePath(bare)) out.project = projectPath(piece, next)
+    else throw new Error(`setup-review: cannot read "${bare}" in the args; pass ${ARG_FORMS_HELP}`)
   }
   return out
 }

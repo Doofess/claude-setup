@@ -613,7 +613,7 @@ class RosterTest(unittest.TestCase):
 
     def test_every_claude_session_an_agent_starts_runs_outside_bypass(self):
         # #113 (SIM 0009 attempt 3): a `claude -p` from an agent's shell takes the user's bypass default and none of the
-        # agent's guards, so each one names a mode that refuses what it does not list (dontAsk, observed on 2.1.332).
+        # agent's guards, so each one names dontAsk, which refuses the unlisted tools engine-scout.md's probe step names.
         found = 0
         for name in ROSTER:
             for command in re.findall(r"`(claude -p [^`]+)`", self.agents[name][1]):
@@ -622,7 +622,9 @@ class RosterTest(unittest.TestCase):
         self.assertGreaterEqual(found, 2)
         probe = next(c for c in re.findall(r"`(claude -p [^`]+)`", self.agents["engine-scout"][1]) if "<prompt>" in c)
         # Why the tool list before --debug-file: --allowedTools takes every word up to the next option, the prompt too.
-        self.assertRegex(probe, r'--allowedTools "[^"]+" --debug-file <log> "<prompt>"')
+        # Why --disallowedTools Agent: dontAsk let an unlisted Agent call run (2.1.332), and its subagent carries none
+        # of the scout's guards; a deny rule drops the tool in any mode (#119 review).
+        self.assertRegex(probe, r'--allowedTools "[^"]+" --disallowedTools Agent --debug-file <log> "<prompt>"')
 
     def test_every_tracked_top_level_entry_has_a_builder_and_the_global_ones_are_on_the_map(self):
         # #94 item 10: workflows/ shipped with no builder and was missing from "What lives where". #103 (the user,

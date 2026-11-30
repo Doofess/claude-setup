@@ -638,7 +638,7 @@ class SetupReviewRunTest(unittest.TestCase):
     def test_args_as_the_text_a_slash_command_hands_over(self):
         url = "https://github.com/owner/repo/issues/9"
         cases = {
-            "project=D:\\work\\some project spec=%s round=3" % url: ("D:\\work\\some project", url, 3),
+            'project="D:\\work\\some project" spec=%s round=3' % url: ("D:\\work\\some project", url, 3),
             "D:\\work\\some project": ("D:\\work\\some project", None, 1),
             '"D:\\work\\some project" round=2': ("D:\\work\\some project", None, 2),
             '{"project": "D:/w/p", "spec": "#4"}': ("D:/w/p", 4, 1),
@@ -668,7 +668,9 @@ class SetupReviewRunTest(unittest.TestCase):
         # #119 item 3, by the user's ruling (wiki SIM 0014: the workflow doesn't guess at args): "setup round 2" could
         # be the path's own end, so the run stops before any agent rather than split the path.
         for text in ("D:\\reviews\\setup round 2", "C:\\dev\\issue #3", "round 2 D:\\work\\proj spec 4",
-                     "D:\\work\\proj spec=4"):
+                     "D:\\work\\proj spec=4",
+                     # #119 review: the keyed form too.
+                     "project D:\\reviews\\setup round 2", "project=C:\\dev\\issue #3", "project: D:\\w\\p spec=4"):
             with self.subTest(text=text):
                 out = self.run_script(args=text)
                 self.assertFalse(out["ok"])
