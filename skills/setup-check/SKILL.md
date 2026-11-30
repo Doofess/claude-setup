@@ -47,17 +47,18 @@ the machine is fixed by the installer, not by editing the repo.
    or `codex`; `~/.claude/agents` must hold no file; `~/.claude/settings.json` must have no `hooks`, `enabledPlugins` or
    `deniedMcpServers`. A missing key or a leftover means the one-time reset did not finish: repair with step 5 and read
    its `Clean slate` lines. A plugin or agent the user adds on purpose later is theirs; report it, do not remove it.
-8. **Global layer.** The matrix's `Global rules file`, `Saved workflows`, `agent-wiki`, `Wiki commit identity`,
-   `Pre-merge gate` and `Matt Pocock plugin` rows cover it; confirm by hand:
+8. **Global layer.** The matrix's `Global rules file`, `Saved workflows`, `agent-wiki`, `Repo commit identity`,
+   `Wiki commit identity`, `Pre-merge gate` and `Matt Pocock plugin` rows cover it; confirm by hand:
    - `~/.claude/CLAUDE.md` exists and is byte for byte `<repo>\global\CLAUDE.md` (the installer writes it every run):
      `(Get-FileHash "$HOME\.claude\CLAUDE.md").Hash -eq (Get-FileHash "<repo>\global\CLAUDE.md").Hash`.
    - Each `<repo>\workflows\*.js` is byte for byte the same name in `~/.claude/workflows` (written every run; any
      other file there is the user's own): a missing or different one is a repair with step 5.
    - The wiki clone `<wiki>` is `C:\dev\agent-wiki` on every PC, wherever `<repo>` is: `git -C <wiki> status -sb`
      shows `main...origin/main` with no changes and nothing ahead (behind is fine: the next full install fast-forwards it).
-   - `git -C <wiki> config user.name` and `git -C <wiki> config user.email` each print a value, or the lead's wiki
-     commits fail. A missing one is a repair with step 5, which copies the clone's; if `<repo>` has none either, the
-     install says so, and the user sets it with `git -C <wiki> config user.name "<name>"` (and `user.email`).
+   - `git -C <repo> config user.name` and `user.email`, and the same in `<wiki>`, each print a value, or the builders'
+     commits in `<repo>` and the lead's in the wiki fail. A missing one is a repair with step 5: it sets `<repo>`'s
+     from the GitHub account `gh` is signed in to (`<id>+<login>@users.noreply.github.com`), then copies it to the
+     wiki. If gh is signed out, the row names what the user types: `gh auth login`, then `<repo>\install.cmd`.
    - `~/.claude/skills/pre-merge-review/gate.py` exists. A project's gate hook ends in `; exit 0`, so without the
      script every merge goes through unchecked: repair with step 5.
    - `claude plugin list --json`, run in `<repo>`, lists `mattpocock-skills@claude-plugins-official` at `project`

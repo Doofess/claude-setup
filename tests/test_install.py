@@ -168,11 +168,12 @@ class InstallerTest(unittest.TestCase):
             for l in calls:
                 self.assertIn("-DryRun", l, l)
         # The global layer's rows read only: the writers have no dry run, so they never appear after the install block.
-        for fn in ("Install-GlobalRules", "Update-Wiki", "Set-WikiIdentity", "Install-Workflows"):
+        for fn in ("Install-GlobalRules", "Update-Wiki", "Set-RepoIdentity", "Set-WikiIdentity", "Install-Workflows"):
             self.assertNotRegex(tail, r"(?<![\w-])%s(?![\w-])" % fn)
         self.assertIn("Get-GlobalRulesState $rulesSource $rulesPath", tail)
         self.assertIn("Get-WikiState $wikiDir $wikiGit", tail)
-        self.assertIn("Get-WikiIdentityRow $wikiDir $wikiGit", tail)
+        self.assertIn("$repoIdRow = Get-CommitIdentityRow $repo { & git @args } (Get-RepoIdentityFix $repo)", tail)
+        self.assertIn("$wikiIdRow = Get-CommitIdentityRow $wikiDir $wikiGit", tail)
         self.assertIn("Get-WorkflowsState $workflowsSource $workflowsDir", tail)
 
     def test_the_saved_workflows_are_copied_on_every_run_from_workflows(self):
@@ -187,7 +188,8 @@ class InstallerTest(unittest.TestCase):
 
     def test_the_global_layer_has_its_rows(self):
         lines = [l for l in read("install.ps1").splitlines() if l.startswith("Add-SameRow ")]
-        for name in ("Global rules file", "Saved workflows", "agent-wiki", "Wiki commit identity", "Pre-merge gate"):
+        for name in ("Global rules file", "Saved workflows", "agent-wiki", "Repo commit identity", "Wiki commit identity",
+                     "Pre-merge gate"):
             self.assertEqual(len([l for l in lines if l.startswith("Add-SameRow '%s' " % name)]), 1, name)
         wiki = next(l for l in lines if l.startswith("Add-SameRow 'agent-wiki' "))
         self.assertIn("$wikiRow.Actual $wikiRow.Ok $wikiRow.Kept", wiki)   # local work reads kept, and behind under -Check
@@ -250,9 +252,13 @@ class InstallerTest(unittest.TestCase):
         self.assertIn("$wikiLocalWork = @('dirty', 'ahead', 'diverged', 'detached')", text)
         block = text[text.index("if (-not $Check) {"):text.index("Write-Step 'Same experience'")]
         self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Update-Wiki (.*)$", block), ["$wikiDir $wikiUrl $wikiGit"])
-        # The identity comes from this clone's effective config, after the clone or fast-forward (#89).
+        # The identity comes from this clone's effective config, after the clone or fast-forward (#89), and this clone's
+        # own from gh before that (#105).
         self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Set-WikiIdentity (.*)$", block), ["$wikiDir $repo $wikiGit"])
-        self.assertLess(block.index("= Update-Wiki "), block.index("= Set-WikiIdentity "))
+        self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Set-RepoIdentity (.*)$", block), ["$repo $ghCli"])
+        self.assertIn("$ghCli = { & gh @args }", text)
+        self.assertLess(block.index("= Update-Wiki "), block.index("= Set-RepoIdentity "))
+        self.assertLess(block.index("= Set-RepoIdentity "), block.index("= Set-WikiIdentity "))
 
 
 FIXTURES = os.path.join(ROOT, "tests", "fixtures", "terminal")
@@ -2004,7 +2010,7 @@ per_engine(ProjectPluginBase, globals())
 
 
 WIKI_FUNCTIONS = ("Invoke-GhGit", "Invoke-Git", "Get-WikiState", "Update-Wiki", "Get-WikiRow", "Get-GitIdentity",
-                  "Set-WikiIdentity", "Get-WikiIdentityRow")
+                  "Get-RepoIdentityFix", "Set-RepoIdentity", "Set-WikiIdentity", "Get-CommitIdentityRow")
 WIKI_DRIVER = """param([string]$Mode, [string]$Dir, [string]$Url, [string]$Gh, [string]$Source)
 $ErrorActionPreference = 'Stop'
 {HELPERS}
@@ -2016,13 +2022,22 @@ $git = switch ($Gh) {
   'warn' { {WARN_GIT} }
   default { { & git @args } }
 }
+# GitHub CLI, stubbed ($ghCli: $Gh above is another variable only by case, which PowerShell ignores): `gh api user` prints $env:FAKE_GH (the account's JSON), or with 'signed-out' fails as gh does
+# when no one is signed in (its advice on stderr, exit 4). Each call is logged to $env:FAKE_GH_LOG.
+$ghCli = {
+  Add-Content -LiteralPath $env:FAKE_GH_LOG -Value ('gh ' + ($args -join ' '))
+  if ($env:FAKE_GH -eq 'signed-out') { & $env:ComSpec /d /c 'echo To get started with GitHub CLI, please run:  gh auth login 1>&2 & exit 4'; return }
+  Write-Output $env:FAKE_GH
+}
 $r = switch ($Mode) {
   'state' { Get-WikiState $Dir $git }
   'update' { Update-Wiki $Dir $Url $git }
   'row' { Get-WikiRow (Get-WikiState $Dir $git) $wikiLocalWork $false }   # the table after a full run
   'check-row' { Get-WikiRow (Get-WikiState $Dir $git) $wikiLocalWork $true }   # the table under -Check
   'identity' { Set-WikiIdentity $Dir $Source $git }   # $Source: the claude-setup clone
-  'identity-row' { Get-WikiIdentityRow $Dir $git }
+  'identity-row' { Get-CommitIdentityRow $Dir $git }
+  'repo-identity' { Set-RepoIdentity $Dir $ghCli $git }   # $Dir: the claude-setup clone
+  'repo-identity-row' { Get-CommitIdentityRow $Dir $git (Get-RepoIdentityFix $Dir) }
 }
 [Console]::Out.Write(($r | ConvertTo-Json -Compress))
 """
@@ -2062,6 +2077,10 @@ class WikiBase:
         with open(anonymous, "w", encoding="utf-8") as f:
             f.write("[init]\n\tdefaultBranch = main\n")
         cls.anon_env = dict(cls.env, GIT_CONFIG_GLOBAL=anonymous)
+        # A new PC (#105): the global config an empty file, no system config, and no EMAIL for git to fall back on.
+        empty = os.path.join(cls.tmp, "gitconfig-empty")
+        open(empty, "w").close()
+        cls.fresh_env = {k: v for k, v in dict(cls.env, GIT_CONFIG_GLOBAL=empty).items() if k.upper() != "EMAIL"}
 
     @classmethod
     def tearDownClass(cls):
@@ -2073,6 +2092,8 @@ class WikiBase:
         self.git("init", "-q", "--bare", "-b", "main", self.remote)
         self.wiki = os.path.join(self.work, "dev", "agent-wiki")
         self.other = os.path.join(self.work, "laptop", "agent-wiki")   # the other PC's clone
+        self.gh_log = os.path.join(self.work, "gh.log")
+        open(self.gh_log, "w").close()
 
     def git(self, *args, cwd=None):
         r = subprocess.run(["git", *args], cwd=cwd or self.work, capture_output=True, text=True, encoding="utf-8", env=self.env)
@@ -2093,10 +2114,12 @@ class WikiBase:
     def head(self, path=None):
         return self.git("rev-parse", "HEAD", cwd=path or self.wiki)
 
-    def run_wiki(self, mode, path=None, gh=False, warn=False, source="", anon=False):
+    def run_wiki(self, mode, path=None, gh=False, warn=False, source="", anon=False, fresh=False, account="signed-out"):
+        env = self.fresh_env if fresh else self.anon_env if anon else self.env
+        env = dict(env, FAKE_GH_LOG=self.gh_log, FAKE_GH=account if isinstance(account, str) else json.dumps(account))
         r = subprocess.run(self.engine[1] + [self.script, mode, path or self.wiki, self.remote, "warn" if warn else "1" if gh else "0"]
                            + ([source] if source else []),
-                           capture_output=True, text=True, encoding="utf-8", env=self.anon_env if anon else self.env)
+                           capture_output=True, text=True, encoding="utf-8", env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout)
 
@@ -2402,6 +2425,100 @@ class WikiBase:
         self.assertEqual((row["Ok"], row["Actual"]), (True, "Setup User <setup@example.invalid>"), row)
         self.assertEqual(self.run_wiki("identity-row")["Actual"], "Setup User <setup@example.invalid>")   # local wins
 
+    # The claude-setup clone's own identity (#105): a fresh `git clone` writes none and neither PC has a global one, so
+    # builders' commits failed and the wiki had nothing to copy. The installer sets it from the account gh is signed in
+    # to, with GitHub's noreply address. A made-up account: no real name or email goes into this public repo.
+    ACCOUNT = {"login": "octo-test", "id": 4242, "name": "Octo Test"}
+    NOREPLY = "4242+octo-test@users.noreply.github.com"
+
+    def fresh_setup_clone(self):
+        """A fresh `git clone` of claude-setup on a new PC: no global or system config, so no identity anywhere."""
+        origin = os.path.join(self.work, "origin", "claude-setup")
+        self.git("init", "-q", origin)
+        self.git("commit", "-q", "--allow-empty", "-m", "root", cwd=origin)
+        path = os.path.join(self.work, "dev", "claude-setup")
+        r = subprocess.run(["git", "clone", "-q", origin, path], capture_output=True, text=True, env=self.fresh_env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return path
+
+    def commit_on_a_new_pc(self, path):
+        """A builder's commit in the clone on a new PC: git's exit code and what it said."""
+        r = subprocess.run(["git", "-C", path, "commit", "-q", "--allow-empty", "-m", "work"], capture_output=True, text=True,
+                           encoding="utf-8", env=self.fresh_env)
+        return r.returncode, r.stdout + r.stderr
+
+    def local_identity(self, path):
+        return tuple(subprocess.run(["git", "-C", path, "config", "--local", "--get", key], capture_output=True, text=True,
+                                    encoding="utf-8", env=self.fresh_env).stdout.strip() for key in ("user.name", "user.email"))
+
+    def gh_calls(self):
+        with open(self.gh_log, encoding="utf-8") as f:
+            return [l.strip() for l in f if l.strip()]
+
+    def test_a_fresh_clone_with_no_global_identity_takes_one_from_gh_and_hands_it_to_the_wiki(self):
+        setup = self.fresh_setup_clone()
+        code, said = self.commit_on_a_new_pc(setup)
+        self.assertNotEqual(code, 0, said)   # the failure the review found
+        row = self.run_wiki("repo-identity-row", setup, fresh=True)
+        self.assertFalse(row["Ok"], row)
+        out = self.run_wiki("repo-identity", setup, fresh=True, account=self.ACCOUNT)
+        self.assertEqual((out["Set"], out["Error"]), (["user.name", "user.email"], ""), out)
+        self.assertEqual(self.gh_calls(), ["gh api user"])
+        self.assertEqual(self.local_identity(setup), ("Octo Test", self.NOREPLY))
+        code, said = self.commit_on_a_new_pc(setup)
+        self.assertEqual(code, 0, said)
+        row = self.run_wiki("repo-identity-row", setup, fresh=True)
+        self.assertEqual((row["Ok"], row["Actual"]), (True, "Octo Test <%s>" % self.NOREPLY), row)
+        # Step 2d then has an identity to copy into the wiki.
+        self.push_page("index.md")
+        self.assertEqual(self.run_wiki("update", fresh=True)["Action"], "cloned")
+        self.assertEqual(self.run_wiki("identity", source=setup, fresh=True)["Set"], ["user.name", "user.email"])
+        self.assertEqual(self.local_identity(self.wiki), ("Octo Test", self.NOREPLY))
+
+    def test_an_account_with_no_name_commits_as_its_login(self):
+        setup = self.fresh_setup_clone()
+        for name in (None, ""):
+            with self.subTest(name=name):
+                for key in ("user.name", "user.email"):
+                    subprocess.run(["git", "-C", setup, "config", "--local", "--unset", key], env=self.fresh_env)
+                out = self.run_wiki("repo-identity", setup, fresh=True, account=dict(self.ACCOUNT, name=name))
+                self.assertEqual(out["Set"], ["user.name", "user.email"], out)
+                self.assertEqual(self.local_identity(setup), ("octo-test", self.NOREPLY))
+
+    def test_a_signed_out_gh_writes_nothing_and_the_row_names_the_commands_to_type(self):
+        setup = self.fresh_setup_clone()
+        before = snapshot(setup)
+        out = self.run_wiki("repo-identity", setup, fresh=True, account="signed-out")
+        self.assertEqual(out["Set"], [], out)
+        fix = 'gh auth login, then & "%s"' % os.path.join(setup, "install.cmd")
+        self.assertIn("gh auth login", out["Error"])   # gh's own advice, from its stderr
+        self.assertTrue(out["Error"].endswith("; type: " + fix), out)
+        self.assertEqual(snapshot(setup), before)
+        row = self.run_wiki("repo-identity-row", setup, fresh=True)
+        self.assertEqual((row["Ok"], row["Actual"]), (False, "no user.name, no user.email; to fix: " + fix), row)
+        # The wiki's row names no fix of its own: it copies the clone's.
+        self.assertEqual(self.run_wiki("identity-row", setup, fresh=True)["Actual"], "no user.name, no user.email")
+
+    def test_an_identity_the_clone_has_is_kept_and_gh_is_asked_only_for_what_is_missing(self):
+        setup = self.fresh_setup_clone()
+        subprocess.run(["git", "-C", setup, "config", "--local", "user.name", "Own Name"], env=self.fresh_env)
+        out = self.run_wiki("repo-identity", setup, fresh=True, account=self.ACCOUNT)
+        self.assertEqual(out["Set"], ["user.email"], out)
+        self.assertEqual(self.local_identity(setup), ("Own Name", self.NOREPLY))
+        before = snapshot(setup)
+        out = self.run_wiki("repo-identity", setup, fresh=True, account=self.ACCOUNT)   # a second run
+        self.assertEqual((out["Set"], out["Error"]), ([], ""), out)
+        self.assertEqual(snapshot(setup), before)
+        self.assertEqual(self.gh_calls(), ["gh api user"])
+
+    def test_a_global_identity_is_the_clones_own_and_gh_is_never_asked(self):
+        setup = self.fresh_setup_clone()
+        before = snapshot(setup)
+        out = self.run_wiki("repo-identity", setup, account=self.ACCOUNT)   # self.env's global config has an identity
+        self.assertEqual((out["Set"], out["Error"]), ([], ""), out)
+        self.assertEqual(snapshot(setup), before)
+        self.assertEqual(self.gh_calls(), [])
+
 
 per_engine(WikiBase, globals())
 
@@ -2527,8 +2644,8 @@ class SetupCheckStaticTest(unittest.TestCase):
                        "~/.claude/skills/pre-merge-review/gate.py", "; exit 0", "<repo>\\workflows", "~/.claude/workflows"):
             self.assertIn(needle, layer)
         # Every row the installer adds for the layer is named, so a FAIL in the matrix leads here.
-        for row in ("Global rules file", "Saved workflows", "agent-wiki", "Wiki commit identity", "Pre-merge gate",
-                    "Matt Pocock plugin"):
+        for row in ("Global rules file", "Saved workflows", "agent-wiki", "Repo commit identity", "Wiki commit identity",
+                    "Pre-merge gate", "Matt Pocock plugin"):
             self.assertIn("`%s`" % row, layer)
         # The plugin row is repaired only by the installer, which puts back the tracked .claude/settings.json an install
         # rewrites: the skill never edits the repo, so it hands the user no install of its own.
@@ -2865,8 +2982,81 @@ class NewPcBase:
         r = self.window_row(dict(opus, env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"}), "1000000")
         self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 300000 (env.CLAUDE_CODE_AUTO_COMPACT_WINDOW)", False))
 
+    def test_an_env_value_the_status_bar_cannot_parse_is_skipped_for_model_settings(self):
+        # statusbar.py's _parse_window drops "abc" or "0" and reads modelSettings (#98 item 6). A settings.json env value
+        # still hides the shell's, as Claude Code puts it over the shell's, so the bar never sees the shell's either.
+        opus = {"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 1000000}}}
+        for value in ("abc", "0", "-5"):
+            with self.subTest(value=value):
+                for settings, shell in ((dict(opus, env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": value}), ""),
+                                        (dict(opus, env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": value}), "500000"),
+                                        (opus, value)):
+                    r = self.window_row(settings, shell)
+                    self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 1000000 (modelSettings)", True), (settings, shell))
+
 
 per_engine(NewPcBase, globals())
+
+
+class SessionCardsDirBase:
+    """The Session cards row's folder: a worktree's check accepts the main checkout's, which the install from main listed."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.script = os.path.join(cls.tmp, "cards.ps1")
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions("Invoke-Git", "Get-MainCheckout", "Format-DirKey", "Get-SessionCardsDir"))
+                    .replace("{BODY}", "Get-SessionCardsDir $in.repo $in.dirs"))
+        # The machine's git config stays out, as in WikiBase.
+        gitconfig = os.path.join(cls.tmp, "gitconfig")
+        with open(gitconfig, "w", encoding="utf-8") as f:
+            f.write("[user]\n\tname = Cards Test\n\temail = cards@example.invalid\n[init]\n\tdefaultBranch = main\n")
+        env = {k: v for k, v in engine_env(cls.engine[0]).items() if not k.upper().startswith("GIT_")}
+        cls.env = dict(env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=gitconfig)
+        # The long path, as $PSScriptRoot and git give it (the temp folder can come as an 8.3 short one).
+        cls.main = os.path.join(os.path.realpath(cls.tmp), "claude-setup")
+        cls.tree = os.path.join(cls.main, ".claude", "worktrees", "t1")
+        for args in (("init", "-q", cls.main), ("-C", cls.main, "commit", "-q", "--allow-empty", "-m", "root"),
+                     ("-C", cls.main, "worktree", "add", "-q", cls.tree)):
+            r = subprocess.run(["git", *args], capture_output=True, text=True, env=cls.env)
+            assert r.returncode == 0, r.stderr
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def cards(self, repo, dirs):
+        path = os.path.join(tempfile.mkdtemp(dir=self.tmp), "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"repo": repo, "dirs": dirs}, f)
+        r = subprocess.run(self.engine[1] + [self.script, path], capture_output=True, text=True, encoding="utf-8", env=self.env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return json.loads(r.stdout)
+
+    def mod(self, root):
+        return (root.replace("\\", "/") + "/mods/session-cards")
+
+    def assertRow(self, got, listed, folder):
+        self.assertEqual(got["Listed"], listed, got)
+        self.assertEqual(os.path.normcase(os.path.normpath(got["Dir"])), os.path.normcase(os.path.normpath(folder)), got)
+
+    def test_the_main_checkout_needs_its_own_folder_whatever_its_case_or_slashes(self):
+        listed = "D:/other/plugin;" + self.mod(self.main).upper().replace("/", "\\") + "\\"
+        self.assertRow(self.cards(self.main, listed), True, self.mod(self.main))
+        self.assertRow(self.cards(self.main, "D:/other/plugin"), False, self.mod(self.main))
+
+    def test_a_worktree_accepts_the_main_checkouts_folder_or_its_own(self):
+        self.assertRow(self.cards(self.tree, "D:/other/plugin;" + self.mod(self.main)), True, self.mod(self.main))
+        self.assertRow(self.cards(self.tree, self.mod(self.tree)), True, self.mod(self.tree))
+
+    def test_a_worktree_with_neither_listed_fails_and_names_its_own_folder(self):
+        for dirs in ("", "D:/other/plugin;D:/elsewhere/claude-setup/mods/session-cards"):
+            with self.subTest(dirs=dirs):
+                self.assertRow(self.cards(self.tree, dirs), False, self.mod(self.tree))
+
+
+per_engine(SessionCardsDirBase, globals())
 
 
 def verify_tail():
@@ -2914,3 +3104,9 @@ class NewPcStaticTest(unittest.TestCase):
         self.assertIn("$windowRow = Get-AutoCompactRow $installed $template ([string]$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW)", tail)
         rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow 'Auto-compact window' ")]
         self.assertEqual(rows, ["Add-SameRow 'Auto-compact window' $windowRow.Expected $windowRow.Actual $windowRow.Ok"])
+
+    def test_the_session_cards_row_and_its_validate_take_the_folder_get_session_cards_dir_finds(self):
+        tail = verify_tail()
+        self.assertEqual(re.findall(r"(?m)^\$cards = Get-SessionCardsDir (\S+) ", tail), ["$repo"])
+        self.assertEqual(re.findall(r"(?m)^\$mod(Dir|Listed) = (.*)$", tail), [("Dir", "$cards.Dir"), ("Listed", "$cards.Listed")])
+        self.assertIn("claude plugin validate $modDir", tail)
