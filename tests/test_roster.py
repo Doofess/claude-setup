@@ -709,7 +709,7 @@ class RosterTest(unittest.TestCase):
         # Work goes to a fresh builder on two routes only, both the lead's, in Flow: a builder that cannot be resumed,
         # and a check that fails after the merge (#129, PR #130 review round 3). Every clause naming one is one of them.
         routes = set()
-        for clause in re.split(r"; |\. ", text):
+        for clause in re.split(r"[;.] |\n", text):
             if "fresh builder" in clause:
                 self.assertIn(clause, flow, clause)
                 route = [r for r in ("cannot be resumed", "new integration branch") if r in clause]
@@ -768,6 +768,10 @@ class RosterTest(unittest.TestCase):
         # branch unmerged, so only a force delete removes it (PR #130 review, round 1 finding 1, round 2 finding 3).
         self.assertIn("PR merges", rule[0])
         self.assertIn("`git branch -D", rule[0])
+        # #131 item 3: a PR closed unmerged or a dropped ticket ends the wait too, and a worktree holding untracked
+        # scratch files needs a forced remove.
+        for token in ("closes unmerged", "dropped", "`git worktree remove --force"):
+            self.assertIn(token, rule[0])
         self.assertNotIn("merger", rule[0])
         # A builder that cannot be resumed gives way to a fresh one, said there and only there (round 2, findings 4, 5).
         resumed, _, fallback = rule[0].partition("cannot be resumed")
@@ -775,14 +779,17 @@ class RosterTest(unittest.TestCase):
         self.assertNotIn("fresh builder", resumed)
         for token in ("fresh builder", "brief", "branch"):
             self.assertIn(token, fallback)
+        # #131 item 2: a builder whose resume check finds the wrong worktree or branch stops and reports (its ticket
+        # loop's opening), and that report takes the same fallback.
+        self.assertIn("resume check", fallback[:fallback.index("fresh builder")])
         builders = next(line for line in text.splitlines() if line.startswith("- **Builders**"))
         self.assertIn("one ticket, one spawn", builders)
         # The merger removes no worktree: a tidy after its first merge would take the worktree a fix round resumes in.
         merger = self.agents["merger"]
         self.assertNotIn("git worktree remove", merger[1])
-        self.assertNotIn("worktree", merger[0]["description"].split("(CLAUDE.md `## Flow`)", 1)[1])
         rows = {m.group(1): m.group(2) for m in re.finditer(r"^\| `([\w-]+)` \| [^|]+ \| (.+) \|$", text, re.MULTILINE)}
-        self.assertNotIn("tid", rows["merger"])
+        for offer in (merger[0]["description"], rows["merger"]):
+            self.assertNotRegex(offer, r"(?i)\b(tid(y|ies|ied|ying)|remov\w*)\b")
 
     def test_a_resumed_builder_fixes_review_findings_from_its_seams_step_in_the_same_worktree(self):
         # #129 item 2: the loop's opening points a resumed run at its own steps, so the fix is built, run, committed,
