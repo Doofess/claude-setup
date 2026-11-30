@@ -123,8 +123,9 @@ const SNAPSHOT_SCHEMA = {
 // "for round 3".
 
 const ARG_KEYS = ['project', 'spec', 'round']
-const ARG_FORMS_HELP = 'round N (also "for round N" and "round N of M"), spec N or #N (N from 1) or an issue URL, project <absolute path> or the bare path; a key takes "=", ":" or a space (round=3, spec: 75), and spaces separate the keys (round=3 spec=75); or a JSON object {project, spec, round}'
-// Any host is read, then refused unless it is github.com: the association read (issueApiPath) goes to gh's default host.
+const ARG_FORMS_HELP = 'round N (also "for round N" and "round N of M"), spec N or #N (N from 1) or an issue URL, project <absolute path> or the bare path, quoted when keys follow it ("<absolute path>" round 3); a key takes "=", ":" or a space (round=3, spec: 75), and spaces separate the keys (round=3 spec=75); or a JSON object {project, spec, round}'
+// Any host is read, then refused unless it is (www.)github.com: the association read (issueApiPath) goes to gh's
+// default host.
 const ISSUE_URL = /^https?:\/\/([^/\s]+)\/([^/\s]+)\/([^/\s]+)\/issues\/(\d+)$/
 
 // Each form starts the text or follows a space. round and spec read only a value of their own shape; a key written
@@ -141,9 +142,10 @@ function looksLikePath(s) {
 
 // A project path, unquoted. One with a key form after it must be quoted: unquoted, it may hold that key word
 // (`<path>\setup round 2`), and the run asks rather than guesses where it ends.
+// A piece with a quote in it, or a URL, is no unquoted path: it gets its own error later.
 function projectPath(piece, next) {
   const path = unquote(piece)
-  if (next && !/^(["'])[\s\S]*\1$/.test(piece.trim())) {
+  if (next && !/["']/.test(piece) && !/^https?:\/\//i.test(path)) {
     throw new Error(`setup-review: the path ${path} is followed by "${next[0].trim()}", which may be part of it; quote the whole path, with the keys outside the quotes ("<absolute path>" round 3)`)
   }
   return path
@@ -208,7 +210,7 @@ function parseArgs(raw) {
   if (s !== undefined && s !== null && s !== '') {
     const url = typeof s === 'string' ? ISSUE_URL.exec(s) : null
     const n = typeof s === 'number' ? s : typeof s === 'string' && /^#?\d+$/.test(s) ? Number(s.replace('#', '')) : NaN
-    if (url && url[1].toLowerCase() !== 'github.com') throw new Error(`setup-review: spec ${JSON.stringify(given.spec)} is an issue on ${url[1]}; only a github.com issue URL is read, or an issue number of the target's own repo`)
+    if (url && !/^(?:www\.)?github\.com$/i.test(url[1])) throw new Error(`setup-review: spec ${JSON.stringify(given.spec)} is an issue on ${url[1]}; only a github.com issue URL is read, or an issue number of the target's own repo`)
     if (Number.isInteger(n) && n >= 1) spec = n
     else if (url && Number(url[4]) >= 1) spec = s
     else throw new Error(`setup-review: spec ${JSON.stringify(given.spec)} is neither an issue number from 1 nor an issue URL (https://github.com/<owner>/<repo>/issues/<N>); pass ${ARG_FORMS_HELP}`)

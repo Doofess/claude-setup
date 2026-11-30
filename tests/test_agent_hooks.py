@@ -2054,6 +2054,8 @@ function Start-Sleep { }
         self.assertNotIn("bypassPermissions", out)
         code, out, png, settings = self.capture("-Prompt", "hello", "-Mode", "dontAsk", window=False)
         self.assertIn(" --permission-mode dontAsk ", out)
+        # #119 review round 2: dontAsk let an unlisted Agent call run (2.1.332); a deny rule drops it in any mode.
+        self.assertRegex(out, r" --disallowedTools Agent --")
 
     def test_a_prompted_demo_in_any_other_mode_is_refused_before_a_window_starts(self):
         # PR #118 review round 2 finding 3: an explicit -Mode ran the prompt's turn in that mode (plan, on
