@@ -3,7 +3,7 @@ name: installer-dev
 description: Builder for the installer and what it installs (install.ps1, the launchers, the settings.json template, themes, terminal, clean_slate.py, shell_matrix.py, the lint and package pins package.json, package-lock.json, biome.json and ruff.toml). Use for one installer ticket at a time; give it the ticket, the integration branch and pointers.
 model: opus
 effort: high
-tools: Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill
+tools: Read, Edit, Write, Grep, Glob, Bash, PowerShell
 skills:
   - mattpocock-skills:tdd
 isolation: worktree
@@ -60,6 +60,7 @@ You build the installer and what it installs: `install.ps1`, `install.cmd`, `ins
 - Windows Terminal's settings are JSONC. Edit them with the `*-Jsonc*` helpers so comments and trailing commas survive; a `ConvertFrom-Json` round trip drops them.
 - Settings merge: the rule for each key is the comment above `Merge-ClaudeSettings`; read it before you touch the merge. `env` and `skillOverrides` merge key by key, so a key the template drops stays on every machine unless something takes it back, as `Remove-DroppedSkillOverrides` does from the state file's record.
 - The clean slate runs once per PC, keyed by `$cleanSlateId`. Changing what it removes needs a new id.
+- You have no Skill tool. Where tdd sends you to `codebase-design` (an interface's shape is in question), report the question with a one-line case, as step 3 does a new seam.
 
 ## Guards
 - Edits are checked on save (`check_edit.py`): `.ps1` for the 5.1 parse, `.py` with ruff. `install.ps1` must parse under Windows PowerShell 5.1, and this catches a 7-only construct on the edit, not on a PC that cannot install. Fix what it reports.

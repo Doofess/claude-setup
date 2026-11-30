@@ -6,6 +6,7 @@ effort: medium
 tools: Read, Grep, Glob, Bash, PowerShell
 skills:
   - setup-check
+omitClaudeMd: true
 maxTurns: 40
 hooks:
   # Why: onFailure is block on every guard below, as a guard that cannot run (no python, a syntax error) would otherwise let the call through.

@@ -29,7 +29,7 @@ python "<this skill's folder>/advisor.py" opus     # or fable, off, status
 ```
 
 Run it from anywhere inside the project; it finds the git top level. It prints one line, for example
-`advisor: opus for C:\dev\Airport, from the next prompt`.
+`advisor: opus for C:\dev\my-project, from the next prompt`.
 
 - The change is live from the next prompt, not the turn that makes it. On first use, confirm the advisor tool appeared.
 - Other sessions open in the same project see it too; sessions in other projects do not.
