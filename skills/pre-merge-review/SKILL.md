@@ -78,7 +78,7 @@ was left and why); when GitHub has merged it, that it merged.
 | Thought | Reality |
 |---|---|
 | "CI is green, the review is nearly done, merge now" | The review exists to stop the merge. Wait for it. |
-| "It's a one-line follow-up commit, no need to re-review" | The record is per commit. Review it; a small diff is a fast review. |
+| "It's a one-line follow-up commit, no need to re-review" | The record is per commit. Review it. Step 3 reviews the whole PR, so a re-review costs about as much as the first: put late fixes into one round. |
 | "I'll record now and look at the findings after the merge" | The record posts a comment saying the findings were checked. Record only after step 5. |
 | "`not changed: fine` will do for this one" | Each reason comes from the code you read: the line that makes the finding wrong or harmless. |
 | "Auto-merge is on, so tell the user it's merged" | It merges when CI passes. Report it as on, then as merged when it is. |
@@ -87,4 +87,4 @@ was left and why); when GitHub has merged it, that it merged.
 | "The review is slow; record `no findings` and merge" | The gate checks the record, not the review, so it can't stop this. The PR comment would tell the user a review ran that didn't. |
 
 Not covered by the gate: merges through the browser, a `gh api` merge whose endpoint or mutation is assembled at run time
-or read from a file, a push of a branch other than the current one, `gh` aliases, and the user's own `!` commands. The steps still apply to all but the last.
+or read from a file, `gh` run through a locator subshell (`$(command -v gh) pr merge`), a push of a branch other than the current one, `gh` aliases, and the user's own `!` commands. The steps still apply to all but the last.

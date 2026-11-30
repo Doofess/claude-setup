@@ -75,6 +75,8 @@ LOCATOR = re.compile(r"""\s*(?:which|where(?:\.exe)?|get-command|gcm|command\s+-
 SEPARATORS = ";&|(){}\n\r"
 LOOKBACK = 2048  # how far back a locator is looked for, so a long command stays inside the hook's timeout
 MUTATION = re.compile(r"\bmutation\b")
+GRAPHQL_URL = re.compile(r"https?://[^/\s]+/(?:api/)?graphql/?", re.IGNORECASE)  # github.com's, an Enterprise host's
+XARGS = re.compile(r"(?<![\w.$-])xargs(?:\.exe)?(?![\w.-])", re.IGNORECASE)
 REDIRECT = re.compile(r"""(?:[0-9]*|&|\*)(?:>>?|<)&?""")  # matched at a word's start; `*>` is PowerShell's all streams
 CONTINUATION = re.compile(r"(?:\\|`)\r?\n")  # Bash `\` and PowerShell backtick line continuations
 CD_ARG = r"""(?:"[^"]*"|'[^']*'|[^\s;&|)]+)"""  # stops at a separator: `cd sub; x`
@@ -626,11 +628,6 @@ def history_problem(command, cwd, states, calls):
 
 # ---- gh ----
 
-def gh_calls(command, states, esc):
-    """Each gh call as (its words, their raw text) (program_calls: `gh api repos/cli/gh -X DELETE` is one call)."""
-    return [(words, raws) for _, words, raws in program_calls(command, states, esc, GH_WORD)]
-
-
 def shell_fills(raw):
     """Whether the shell fills in part of a word: a `$` or backtick outside single quotes (`$Q`, `"$Q"`, `$(...)`)."""
     quote = None
@@ -689,8 +686,10 @@ def api_problem(words, raws, graphql):
             fields.append((value, raw))
         elif name == "input":
             body = True
-    # Why: only the graphql endpoint itself is GraphQL; a REST path ending in it (`git/refs/heads/graphql`) is REST.
-    if (positional[1:2] or [""])[0].lower().strip("/") == "graphql":
+    # Why: only the graphql endpoint itself is GraphQL, by name or full URL; a REST path ending in it
+    # (`git/refs/heads/graphql`) is REST.
+    endpoint = (positional[1:2] or [""])[0]
+    if endpoint.lower().strip("/") == "graphql" or GRAPHQL_URL.fullmatch(endpoint):
         if method not in (None, "POST"):
             # Why: gh sends a GraphQL query as POST; another method is a request the read checks below never judged
             return "gh api graphql with -X %s; GraphQL is sent as POST, with the query written out" % method
@@ -708,19 +707,46 @@ def api_problem(words, raws, graphql):
     return None
 
 
-def gh_problem(words, raws, graphql):
-    """gh is read-only for every profile: a known read verb passes, anything else is refused."""
+def gh_runners(command, states):
+    """A function telling how the gh word at a match stands: "xargs" when xargs runs it (`echo merge 1 | xargs gh pr`),
+    "statement" when it starts a statement unquoted (`gh pr`), else None: a phrase in text (`git commit -m "Read it
+    with gh issue"`, an echo, a heredoc line). Separators and xargs words are found once, so a long command stays
+    inside the hook's timeout."""
+    last_sep, sep = [], -1
+    for i, c in enumerate(command):
+        last_sep.append(sep)
+        if c in SEPARATORS:
+            sep = i
+    xargs = [x.start() for x in XARGS.finditer(command)]
+
+    def runner(m):
+        start = m.start()
+        sep = last_sep[start]
+        j = bisect.bisect_right(xargs, sep)
+        if j < len(xargs) and xargs[j] < start:
+            return "xargs"
+        k = start - 1
+        while k > sep and command[k].isspace():
+            k -= 1
+        return "statement" if k == sep and states[start][0] is None else None
+    return runner
+
+
+def gh_problem(words, raws, graphql, runner):
+    """gh is read-only for every profile: a known read verb passes, anything else is refused. `runner`: how the gh word
+    stands (gh_runners)."""
     group, verb = gh_command(words)
     if group == "api":
         # Why: REST and GraphQL reach every write gh pr has, and more (a commit through contents/, a merge into main).
         return api_problem(words, raws, graphql)
-    if group is None or group in GH_READ_GROUPS or verb in GH_READ_VERBS:
+    if group in GH_READ_GROUPS or verb in GH_READ_VERBS or "--help" in words or "-h" in words:
         return None
-    if verb is None:
-        if "--help" in words or "-h" in words:
-            return None
-        # Why: a group with no verb gets it from elsewhere (`echo merge 1 | xargs gh pr`), out of the guard's sight
-        return "a gh %s call with no verb, which the guard cannot read as a read; write the verb out" % group
+    # Why: a call with no verb run by xargs, or a verbless group run as a statement, gets the rest from elsewhere
+    # (`echo merge 1 | xargs gh pr`), out of the guard's sight; the same words in text are no call (#112 item 3).
+    if verb is None and (runner == "xargs" or (runner == "statement" and group is not None)):
+        return "a gh %s call with no verb, which the guard cannot read as a read; write the verb out" % (group or "")
+    if group is None or verb is None:
+        return None
     if group == "pr" and verb == "merge":
         return "merging a pull request; that is the lead's, after the pre-merge review"
     if group == "pr":
@@ -729,8 +755,9 @@ def gh_problem(words, raws, graphql):
 
 
 def first_gh_problem(command, states, esc, graphql=False):
-    for words, raws in gh_calls(command, states, esc):
-        problem = gh_problem(words, raws, graphql)
+    runner = gh_runners(command, states)
+    for m, words, raws in program_calls(command, states, esc, GH_WORD):
+        problem = gh_problem(words, raws, graphql, runner(m))
         if problem:
             return problem
     return None
