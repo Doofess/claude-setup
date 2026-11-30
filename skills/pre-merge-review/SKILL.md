@@ -9,7 +9,7 @@ A pull request merges only after the built-in `/code-review` at `high` has revie
 each of its findings has been checked against the code. Auto-merge counts as merging: once it is on, GitHub merges the
 moment CI passes, whatever review is still running.
 
-`gate.py check` can run as a PreToolUse hook on Bash and PowerShell: it then refuses a merge until a review of the PR's
+`gate.py check` can run as a PreToolUse hook on Bash, PowerShell and Monitor: it then refuses a merge until a review of the PR's
 current head commit is recorded, and refuses a `git push` to a PR whose auto-merge is on. A merge is `gh pr merge`, or
 the same through `gh api`: the REST `repos/<owner>/<repo>/pulls/<n>/merge` endpoint (any method), or a GraphQL
 `mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest`. The installer does not

@@ -1,10 +1,11 @@
 """Gate for the pre-merge-review skill. Stdlib only: the hook runs it as `python -I -S gate.py check`.
 
-check   PreToolUse hook (Bash and PowerShell). Refuses a merge unless the PR's current head has a review record and the
-        merge pins that head, and refuses `git push` while the branch's open PR has auto-merge on. A merge is `gh pr
-        merge`, the REST endpoint `repos/<owner>/<repo>/pulls/<n>/merge` (pinned by `-f sha=<head>`), or a GraphQL
-        `mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest` (the merge queue) with its `pullRequestId` written out (pinned by
-        `expectedHeadOid`). Refusal = a deny JSON on stdout, exit 0.
+check   PreToolUse hook (Bash, PowerShell and Monitor). Refuses a merge unless the PR's current head has a review record
+        and the merge pins that head, and refuses `git push` while the branch's open PR has auto-merge on. A merge is
+        `gh pr merge`, the REST endpoint `repos/<owner>/<repo>/pulls/<n>/merge` (pinned by `-f sha=<head>` in the same
+        `gh api` call), or a GraphQL `mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest` (the merge
+        queue) with its `pullRequestId` written out in its own input (pinned by `expectedHeadOid` there). Refusal = a
+        deny JSON on stdout, exit 0.
 record  `gate.py record <pr> --head <sha> --summary <file> [-R repo]`: posts the review summary as a PR comment and
         writes the record for the PR's head, provided that head is still the commit the review saw (--head).
 
@@ -53,12 +54,15 @@ PUSH_RE = re.compile(
 )
 # A merge through `gh api`, found anywhere in the text as `gh pr merge` is: the REST endpoint (any method: a GET of it
 # is refused too, unless reviewed) and the GraphQL mutations that merge or turn auto-merge on.
+GH_API_RE = re.compile(r"""(?<![A-Za-z0-9_-])gh(?:\.exe)?["']?\s+["']?api["']?(?![\w-])""", re.IGNORECASE)
 REST_MERGE_RE = re.compile(r"""(?<![\w-])pulls/(?P<number>[^/\s"'`]+)/merge(?![\w-])""", re.IGNORECASE)
 REST_REPO_RE = re.compile(r"""(?<![\w-])repos/(?P<owner>[^/\s"'`]+)/(?P<repo>[^/\s"'`]+)/$""", re.IGNORECASE)
 REST_PIN_RE = re.compile(r"""(?:(?<![\w-])|(?<=-f)|(?<=-F))sha=(?P<sha>[0-9a-fA-F]{7,64})(?![0-9a-fA-F])""")
 GRAPHQL_MERGE_RE = re.compile(r"(?<!\w)(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)(?!\w)", re.IGNORECASE)
 # The pull request's node id and the pinned head, written out in the mutation (a `\"` inside a double-quoted command)
 GRAPHQL_PR_RE = re.compile(r"""(?<!\w)pullRequestId\s*:\s*\\?"(?P<id>[\w-]+)\\?\"""")
+GRAPHQL_PR_NAME_RE = re.compile(r"(?<!\w)pullRequestId\s*:")  # any value, a literal or not
+ARGS_OPEN_RE = re.compile(r"\s*\(")  # a mutation's argument list
 GRAPHQL_PIN_RE = re.compile(r"""(?<!\w)expectedHeadOid\s*:\s*\\?"(?P<sha>[0-9a-fA-F]{7,64})\\?\"""")
 NODE_QUERY = "query($id: ID!) { node(id: $id) { ... on PullRequest { url number headRefOid state } } }"
 CD_ARG = r"""(?:"[^"]*"|'[^']*'|[^\s;&|)]+)"""  # stops at a separator: `cd sub; x`
@@ -286,13 +290,28 @@ def find_merges(command, states, esc):
     return out
 
 
-def find_rest_merges(command):
-    """One dict per REST merge endpoint (`repos/<owner>/<repo>/pulls/<n>/merge`), as find_merges gives, pinned by any
-    `sha=<head>` field in the command. `{owner}/{repo}` is gh's current repository, found where gh runs. `unreadable`
-    is set when the gate cannot read the endpoint (a variable in it, no `repos/<owner>/<repo>/` before it)."""
-    pins = [m.group("sha") for m in REST_PIN_RE.finditer(command)]
+def api_call_pins(command, endpoint, states, esc):
+    """The `sha=<head>` fields of the `gh api` call that holds the endpoint at `endpoint`: from its `gh api` to the
+    call's end, as region_end finds it. Why: a `sha=` of another call (`gh api .../commits -f sha=<head>; gh api -X PUT
+    .../merge`) does not pin the merge. None found (no `gh api` before the endpoint, as with curl) = no pins."""
+    calls = list(GH_API_RE.finditer(command, 0, endpoint))
+    if not calls:
+        return []
+    start = calls[-1].start()
+    end = region_end(command, start, len(command), esc, states[start][0])
+    if end < endpoint:  # that call ended before the endpoint: the endpoint is not a gh api argument
+        return []
+    return [m.group("sha") for m in REST_PIN_RE.finditer(command, start, end)]
+
+
+def find_rest_merges(command, states, esc):
+    """One dict per REST merge endpoint (`repos/<owner>/<repo>/pulls/<n>/merge`), as find_merges gives, pinned by a
+    `sha=<head>` field of its own `gh api` call. `{owner}/{repo}` is gh's current repository, found where gh runs.
+    `unreadable` is set when the gate cannot read the endpoint (a variable in it, no `repos/<owner>/<repo>/` before
+    it)."""
     out = []
     for m in REST_MERGE_RE.finditer(command):
+        pins = api_call_pins(command, m.start(), states, esc)
         owner_repo = REST_REPO_RE.search(command, 0, m.start())
         owner, repo = owner_repo.group("owner", "repo") if owner_repo else (None, None)
         placeholders = (owner, repo) in (("{owner}", "{repo}"), (":owner", ":repo"))
@@ -303,16 +322,34 @@ def find_rest_merges(command):
     return out
 
 
+def mutation_args(command, start, limit):
+    """(start, end) of the parenthesised arguments that open at `start` (spaces before the `(` allowed), up to
+    `limit`; None when no `(` opens there. An unclosed list runs to `limit`."""
+    m = ARGS_OPEN_RE.match(command, start, limit)
+    if not m:
+        return None
+    depth = 0
+    for i in range(m.end() - 1, limit):
+        depth += {"(": 1, ")": -1}.get(command[i], 0)
+        if depth == 0:
+            return m.end(), i
+    return m.end(), limit
+
+
 def find_graphql_merges(command):
-    """One dict per GraphQL merge or auto-merge mutation: the `pullRequestId` written out after it (None when there is
-    none to read, as with a `$variable`) and its `expectedHeadOid` pins, up to the next such mutation."""
+    """One dict per GraphQL merge or auto-merge mutation: the `pullRequestId` written out as a literal in its own
+    arguments (None when there is not exactly one, as with a `$variable` or an `input: $var`) and the
+    `expectedHeadOid` pins there. Why its own arguments: another mutation in the query (`updatePullRequestBranch`)
+    can name a reviewed pull request and head while the merge names neither."""
     matches = list(GRAPHQL_MERGE_RE.finditer(command))
     out = []
     for k, m in enumerate(matches):
-        end = matches[k + 1].start() if k + 1 < len(matches) else len(command)
-        node = GRAPHQL_PR_RE.search(command, m.end(), end)
-        out.append({"node": node.group("id") if node else None, "pin": "graphql", "pos": m.start(),
-                    "pins": [p.group("sha") for p in GRAPHQL_PIN_RE.finditer(command, m.end(), end)]})
+        limit = matches[k + 1].start() if k + 1 < len(matches) else len(command)
+        start, end = mutation_args(command, m.end(), limit) or (m.end(), m.end())
+        ids = [n.group("id") for n in GRAPHQL_PR_RE.finditer(command, start, end)]
+        named = len(GRAPHQL_PR_NAME_RE.findall(command[start:end]))
+        out.append({"node": ids[0] if len(ids) == 1 and named == 1 else None, "pin": "graphql", "pos": m.start(),
+                    "pins": [p.group("sha") for p in GRAPHQL_PIN_RE.finditer(command, start, end)]})
     return out
 
 
@@ -503,7 +540,7 @@ def check_command(command, cwd, esc="\\"):
     command = CONTINUATION_RE.sub(" ", command)
     states = scan(command, esc)
     reasons = []
-    merges = [m for m in find_merges(command, states, esc) if not m["disable_only"]] + find_rest_merges(command)
+    merges = [m for m in find_merges(command, states, esc) if not m["disable_only"]] + find_rest_merges(command, states, esc)
     graphql = find_graphql_merges(command)
     if (merges or graphql) and PUSH_RE.search(command):
         reasons.append("Merge refused: a command that pushes and merges together would merge unreviewed commits. "
@@ -545,7 +582,8 @@ def check(stdin_bytes):
         cwd = data.get("cwd") or None
     except (ValueError, AttributeError):
         return 0
-    if tool not in ("Bash", "PowerShell") or not isinstance(command, str):
+    # Why Monitor: it runs a shell command (`command`, in the Bash tool's shell; 2.1.332), so a merge can go through it
+    if tool not in ("Bash", "PowerShell", "Monitor") or not isinstance(command, str):
         return 0
     _deadline = time.monotonic() + GH_BUDGET
     command = CONTINUATION_RE.sub(" ", command)  # before the try, so the crash path sees a continued merge too
