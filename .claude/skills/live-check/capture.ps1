@@ -1,8 +1,16 @@
 param([Parameter(Mandatory)][string]$Out, [int]$Columns = 120, [int]$Rows = 30, [string]$Prompt = '',
-      [string]$Worktree = '', [string]$Mode = 'bypassPermissions', [int]$Wait = 20, [string]$PluginDir = '', [switch]$Keep)
+      [string]$Worktree = '', [string]$Mode = '', [int]$Wait = 20, [string]$PluginDir = '', [switch]$Keep)
 # Starts a demo claude.exe in its own Windows Terminal window, captures it with PrintWindow, then stops only that
 # claude.exe through stop-demo.ps1 (with -Keep, prints the stop command instead).
 $ErrorActionPreference = 'Stop'
+# Why dontAsk, and only dontAsk, with a prompt (#113): the prompt runs a turn in a session with none of the calling
+# agent's guards, so it refuses every tool call it would ask about (a plan-mode demo with a prompt acted as the lead in
+# the real checkout on 2026-11-30). With no prompt no turn runs, and -Mode draws any mode's label as before.
+if (-not $Mode) { $Mode = if ($Prompt) { 'dontAsk' } else { 'bypassPermissions' } }
+if ($Prompt -and $Mode -cne 'dontAsk') {
+  Write-Output "refused: a demo with -Prompt runs only in dontAsk, not '$Mode'. Drop -Mode, or drop -Prompt to draw another mode's label."
+  exit 1
+}
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text;
@@ -48,10 +56,18 @@ $saved = $false
 # Why one try from the settings file on: whatever fails after it, the demo is stopped and the file removed.
 try {
   [IO.File]::WriteAllText($settings, ($cfg | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
+  # Why --no-chrome (2026-11-30): outside bypass, startup stops on the Claude in Chrome dialog, and its answer is
+  # written to the global ~/.claude.json, so a demo could turn Chrome on in the user's own sessions.
   $wtArgs = @('-w', 'new', '--size', "$Columns,$Rows", '--title', $title, '--suppressApplicationTitle', '-d', $dir,
-              'claude.exe', '--permission-mode', $Mode, '--settings', $settings)
+              'claude.exe', '--no-chrome', '--permission-mode', $Mode, '--settings', $settings)
   if ($PluginDir) { $wtArgs += '--plugin-dir', (Resolve-Path $PluginDir).Path }   # a probe mod, beside the installed ones
-  if ($Prompt) { $wtArgs += $Prompt }
+  # Why the appended prompt (2026-11-30): a prompted demo loaded the rules of the folder it ran in and took up that
+  # session's work. It answers in one line, so the screenshot shows the turn and nothing else runs.
+  if ($Prompt) {
+    $wtArgs += '--append-system-prompt', ('This session is a screenshot demo. Answer the user''s prompt in one line ' +
+      'of plain text and end your turn. Call no tool, load no skill and ask no question.')
+    $wtArgs += $Prompt
+  }
   Start-Process wt -ArgumentList (($wtArgs | ForEach-Object { ConvertTo-WtArg $_ }) -join ' ')
   $h = [IntPtr]::Zero
   for ($i = 0; $i -lt $Wait -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Seconds 1; $h = [LiveW]::Find($title) }

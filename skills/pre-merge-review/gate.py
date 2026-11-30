@@ -62,11 +62,12 @@ REST_MERGE_RE = re.compile(r"""(?<![\w-])pulls/(?P<number>[^/\s"'`]+)/merge(?![\
 REST_REPO_RE = re.compile(r"""(?<![\w-])repos/(?P<owner>[^/\s"'`]+)/(?P<repo>[^/\s"'`]+)/$""", re.IGNORECASE)
 REST_PIN_RE = re.compile(r"""(?:(?<![\w-])|(?<=-f)|(?<=-F))sha=(?P<sha>[0-9a-fA-F]{7,64})(?![0-9a-fA-F])""")
 GRAPHQL_MERGE_RE = re.compile(r"(?<!\w)(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)(?!\w)", re.IGNORECASE)
-# The pull request's node id and the pinned head, written out in the mutation (a `\"` inside a double-quoted command)
-GRAPHQL_PR_RE = re.compile(r"""(?<!\w)pullRequestId\s*:\s*\\?"(?P<id>[\w-]+)\\?\"""")
+# The pull request's node id and the pinned head, written out in the mutation (a `\"` inside a double-quoted Bash
+# command, a `""` inside a double-quoted PowerShell one)
+GRAPHQL_PR_RE = re.compile(r"""(?<!\w)pullRequestId\s*:\s*[\\"]?"(?P<id>[\w-]+)[\\"]?\"""")
 GRAPHQL_PR_NAME_RE = re.compile(r"(?<!\w)pullRequestId\s*:")  # any value, a literal or not
 ARGS_OPEN_RE = re.compile(r"\s*\(")  # a mutation's argument list
-GRAPHQL_PIN_RE = re.compile(r"""(?<!\w)expectedHeadOid\s*:\s*\\?"(?P<sha>[0-9a-fA-F]{7,64})\\?\"""")
+GRAPHQL_PIN_RE = re.compile(r"""(?<!\w)expectedHeadOid\s*:\s*[\\"]?"(?P<sha>[0-9a-fA-F]{7,64})[\\"]?\"""")
 NODE_QUERY = "query($id: ID!) { node(id: $id) { ... on PullRequest { url number headRefOid state } } }"
 CD_ARG = r"""(?:"[^"]*"|'[^']*'|[^\s;&|)]+)"""  # stops at a separator: `cd sub; x`
 CD_WORDS = r"""cd|chdir|pushd|popd|sl|set-location|push-location|pop-location"""
@@ -342,21 +343,48 @@ def find_rest_merges(command, states, esc):
     return out
 
 
-def mutation_args(command, start, limit):
+def unquoted(command, start, limit, states, esc):
+    """(position, character) of the text from `start` to `limit` as the shell hands it on: its own quotes dropped and
+    its escapes undone (`\\"` in a double-quoted Bash string, `` `" `` and a doubled quote, `""` in "..." or `''` in
+    '...', in PowerShell), so a GraphQL query reads the same in any quoting."""
+    i = start
+    while i < limit:
+        c, quote = command[i], states[i][0]
+        if esc == "`" and quote == c and command[i + 1:i + 2] == c and i + 1 < limit:  # scan reads close, then open
+            yield i, c
+            i += 2
+        elif quote != states[i + 1][0]:  # the shell's own quote, opening or closing
+            i += 1
+        elif c == esc and quote != "'" and i + 1 < limit and not (
+                esc == "\\" and quote == '"' and command[i + 1] not in '"\\$`'):  # Bash keeps `\` before others there
+            yield i + 1, command[i + 1]
+            i += 2
+        else:
+            yield i, c
+            i += 1
+
+
+def mutation_args(command, start, limit, states, esc):
     """(start, end) of the parenthesised arguments that open at `start` (spaces before the `(` allowed), up to
-    `limit`; None when no `(` opens there. An unclosed list runs to `limit`."""
+    `limit`; None when no `(` opens there. An unclosed list runs to `limit`. Why strings are skipped: a `(` or `)` in
+    a value (`commitBody: "1) a"`) would end the list before its `expectedHeadOid`, or run it into the next mutation."""
     m = ARGS_OPEN_RE.match(command, start, limit)
     if not m:
         return None
-    depth = 0
-    for i in range(m.end() - 1, limit):
-        depth += {"(": 1, ")": -1}.get(command[i], 0)
-        if depth == 0:
-            return m.end(), i
+    depth, string, escaped = 0, False, False
+    for i, c in unquoted(command, m.end() - 1, limit, states, esc):
+        if string:
+            escaped, string = (False, True) if escaped else (c == "\\", c != '"')
+        elif c == '"':
+            string = True
+        elif c in "()":
+            depth += 1 if c == "(" else -1
+            if depth == 0:
+                return m.end(), i
     return m.end(), limit
 
 
-def find_graphql_merges(command):
+def find_graphql_merges(command, states, esc):
     """One dict per GraphQL merge or auto-merge mutation: the `pullRequestId` written out as a literal in its own
     arguments (None when there is not exactly one, as with a `$variable` or an `input: $var`) and the
     `expectedHeadOid` pins there. Why its own arguments: another mutation in the query (`updatePullRequestBranch`)
@@ -365,7 +393,7 @@ def find_graphql_merges(command):
     out = []
     for k, m in enumerate(matches):
         limit = matches[k + 1].start() if k + 1 < len(matches) else len(command)
-        start, end = mutation_args(command, m.end(), limit) or (m.end(), m.end())
+        start, end = mutation_args(command, m.end(), limit, states, esc) or (m.end(), m.end())
         ids = [n.group("id") for n in GRAPHQL_PR_RE.finditer(command, start, end)]
         named = len(GRAPHQL_PR_NAME_RE.findall(command[start:end]))
         out.append({"node": ids[0] if len(ids) == 1 and named == 1 else None, "pin": "graphql", "pos": m.start(),
@@ -561,7 +589,7 @@ def check_command(command, cwd, esc="\\"):
     states = scan(command, esc)
     reasons = []
     merges = [m for m in find_merges(command, states, esc) if not m["disable_only"]] + find_rest_merges(command, states, esc)
-    graphql = find_graphql_merges(command)
+    graphql = find_graphql_merges(command, states, esc)
     if (merges or graphql) and PUSH_RE.search(command):
         reasons.append("Merge refused: a command that pushes and merges together would merge unreviewed commits. "
                        "Push in one command, use %s, then merge in another." % SKILL)

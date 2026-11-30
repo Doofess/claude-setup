@@ -248,6 +248,13 @@ class BuilderGitGuardTest(GuardCase):
         ):
             self.allowed(command)
 
+    def test_the_ticket_loops_step_one_reads_pass_in_both_shells(self):
+        # PR #118 review: the issue's author read is quoted for PowerShell; the guard must still read it as a GET.
+        for command in ("gh issue view 118 --json number,title,author,body,labels,comments",
+                        "gh api 'repos/{owner}/{repo}/issues/118' --jq .author_association"):
+            self.allowed(command)
+            self.allowed(command, tool="PowerShell")
+
     def test_a_non_shell_call_passes(self):
         self.assertEqual(run_hook(GIT_GUARD, {"tool_name": "Read", "tool_input": {"file_path": "x"}}, "builder"), (0, ""))
 
@@ -881,15 +888,81 @@ class GitGuardGhReadOnlyTest(GuardCase):
                 self.args = (profile,)
                 self.allowed(command)
 
-    def test_a_group_with_no_verb_is_refused(self):
-        # #100 item 4: xargs supplies the verb from stdin, out of the guard's sight.
+    def test_a_gh_call_with_no_verb_beside_a_runner_word_is_refused(self):
+        # #100 item 4 and PR #118 review round 2 items 1, 2 and 4: a runner appends the verb out of the guard's sight,
+        # so a verbless gh call is refused beside a runner word anywhere, quoted or not, in any case, help flag or no
+        # group included. No reading of where the runner or the gh word stands.
         for profile in self.PROFILES + ("scout",):
             self.args = (profile,)
-            for command in ("echo merge 1 | xargs gh pr", "echo create -t x | xargs -n3 gh issue", "gh pr"):
+            for command in ("echo merge 1 | xargs gh pr", "echo create -t x | xargs -n3 gh issue",
+                            "bash -c 'echo merge 5 | xargs gh pr'", "echo merge 1 | xargs -d ';' gh pr",
+                            "xargs -E ')' gh pr", "printf 'merge 1' | parallel gh pr", "find . -exec gh pr {} +",
+                            "find . -execdir gh pr {} ;", "find . -ok gh pr {} ;", "fd --exec gh pr",
+                            "echo merge 1 | XARGS gh pr", "echo merge 1 | xargs \"gh\" pr",
+                            "echo merge 1 | xargs -n2 'gh' pr", "echo pr merge 1 | xargs gh -R o/r",
+                            "echo 'xargs gh pr'", 'ls | xargs echo "see gh pr"'):
                 self.refused(command)
                 self.refused(command, tool="PowerShell")
-            for command in ("gh pr --help", "gh help pr", "gh status", "gh --version"):
+        self.args = ("builder",)
+        # The accepted cost: prose that names a runner beside a verbless gh phrase.
+        self.refused('git commit -m "Batch it with xargs, not gh pr"')
+
+    def test_the_refusal_names_the_group_with_single_spaces(self):
+        # PR #118 review round 2 item 6.
+        self.args = ("builder",)
+        self.assertIn("a gh call with no verb", self.refused("echo pr merge 1 | xargs gh -R o/r"))
+        self.assertIn("a gh pr call with no verb", self.refused("echo merge 1 | xargs gh pr"))
+
+    def test_a_gh_call_with_a_group_and_no_verb_is_refused_wherever_it_stands(self):
+        # PR #118 review round 3 items 1 to 3 (sim 0007 attempt 8): the verb can come from a quoted argument list, an
+        # eval of a string or variable, or a gh alias, so a group with no verb is refused, quoted or not, as on main.
+        for profile in self.PROFILES + ("scout",):
+            self.args = (profile,)
+            for command in ("Start-Process gh -ArgumentList 'pr merge 1'", "Start-Process gh 'pr merge 1' -Wait",
+                            "Start-Process -FilePath gh -ArgumentList 'pr','merge','1'", "gh pm", "gh pr", "(gh pr)",
+                            'eval "gh pr" merge 1', "iex ('gh pr ' + 'merge 1')",
+                            "Invoke-Expression ('gh pr ' + 'merge 1')", 'cmd="gh pr"; $cmd merge 1',
+                            "git status; gh issue", "echo 'see gh pr'", 'git commit -m "Read it with gh issue"'):
+                self.refused(command)
+                self.refused(command, tool="PowerShell")
+
+    def test_a_help_flag_passes_a_verbless_call_only_with_no_runner_word(self):
+        # PR #118 review round 1: a runner appends the verb after the help flag's value (`xargs gh pr -R -h`).
+        for profile in self.PROFILES + ("scout",):
+            self.args = (profile,)
+            for command in ("gh pr --help", "gh issue -h", "gh help pr", "gh status", "gh --version", "gh pr list",
+                            "gh issue view 5"):
                 self.allowed(command)
+                self.allowed(command, tool="PowerShell")
+            for command in ("xargs gh pr -R -h", "echo merge 1 | xargs gh pr --help"):
+                self.refused(command)
+                self.refused(command, tool="PowerShell")
+
+    def test_a_gh_call_with_no_group_passes_unless_a_runner_word_stands_anywhere(self):
+        # As on main, but PR #118 review round 2: `echo pr merge 1 | xargs gh -R o/r` gets its group and verb appended.
+        for profile in self.PROFILES + ("scout",):
+            self.args = (profile,)
+            self.allowed("gh -R o/r")
+            self.allowed("gh -R o/r", tool="PowerShell")
+            for command in ("echo pr merge 1 | xargs gh -R o/r", "echo 'xargs' gh -R o/r"):
+                self.refused(command)
+                self.refused(command, tool="PowerShell")
+
+    def test_a_gh_call_with_a_write_verb_is_refused_with_or_without_a_runner(self):
+        for profile in self.PROFILES + ("scout",):
+            self.args = (profile,)
+            for command in (PR + "merge 1", "echo 1 | xargs " + PR + "merge"):
+                self.refused(command)
+                self.refused(command, tool="PowerShell")
+
+    def test_a_help_flag_as_a_value_is_no_help(self):
+        # PR #118 review: pflag takes the next word as a string flag's value, so these post and merge.
+        for profile in self.PROFILES + ("scout",):
+            self.args = (profile,)
+            for command in (PR + "comment 5 --body --help", PR + "merge 118 --subject -h --squash",
+                            "echo merge 1 | xargs gh pr -R -h", "echo comment 5 | xargs gh pr --body -h"):
+                self.refused(command)
+                self.refused(command, tool="PowerShell")
 
 
 class BuilderGitGuardPublishTest(GuardCase):
@@ -1035,7 +1108,7 @@ class GitGuardPathWordTest(GuardCase):
     def test_a_long_command_stays_far_inside_the_hooks_timeout(self):
         # A killed hook lets the command run, so the guard must stay linear in the command's length.
         for command in ("git -c a=b " * 4000, "gh api x/gh " * 4000, 'git commit -m "%s"' % ("git " * 10000),
-                        "git -C \"a/git\" " * 4000 + "status"):
+                        "git -C \"a/git\" " * 4000 + "status", 'echo "%s"' % ("gh pr " * 4000)):
             p = subprocess.run([sys.executable, "-I", "-S", GIT_GUARD, "merger"], input=json.dumps(shell(command)),
                                capture_output=True, text=True, timeout=5)  # TimeoutExpired fails the test
             self.assertIn(p.returncode, (0, 2), command[:40])
@@ -1169,6 +1242,20 @@ class GitGuardGraphqlTest(GuardCase):
                 self.refused(command)
                 self.refused(command, tool="PowerShell")
             self.allowed(self.API + "repos/o/r/contents/docs/graphql")
+
+    def test_the_graphql_endpoints_full_url_is_graphql(self):
+        # #112 item 5: github.com's and an Enterprise host's GraphQL URL get the same read-only checks as `graphql`.
+        urls = ("https://api.github.com/graphql", "https://ghe.example.com/api/graphql/")
+        for url in urls:
+            self.args = ("scout",)
+            self.allowed(self.API + url + " -f query='{ viewer { login } }'")
+            self.allowed(self.API + url + " -f query='{ viewer { login } }'", tool="PowerShell")
+            self.refused(self.API + url + " -f query='mutation{addStar(input:{starrableId:\"x\"}){clientMutationId}}'")
+            for profile in ("builder", "merger"):
+                self.args = (profile,)
+                self.refused(self.API + url + " -f query='{ viewer { login } }'")
+        self.args = ("scout",)
+        self.refused(self.API + "-X DELETE https://api.github.com/repos/o/r/git/refs/heads/graphql")
 
 
 class ScoutGitGuardProgramTest(GuardCase):
@@ -1712,6 +1799,25 @@ class DemoGuardTest(GuardCase):
             with self.subTest(command=command):
                 self.assertIn("stop-demo.ps1", self.refused_in_both(command))
 
+    def test_the_port_killers_are_refused(self):
+        # #113: the usual retry after a refused stop when a port is still held; it stops whatever holds the port.
+        for command in (
+            "npx kill-port 8765",
+            "npx --yes kill-port 8765",
+            "npx fkill-cli :8765 --force",
+            "fkill :8765",
+            "npx killport 8765",
+            "pnpm dlx kill-port 8765 8766",
+            "node_modules/.bin/kill-port.cmd 8765",
+        ):
+            with self.subTest(command=command):
+                self.assertIn("stop-demo.ps1", self.refused_in_both(command))
+
+    def test_hyphenated_prose_with_a_stop_word_passes(self):
+        for command in ("rg -n kill-switch docs", "echo a fkill-free day", "ls C:/dev/kill-port-notes"):
+            self.allowed(command, tool="PowerShell")
+            self.allowed(command)
+
     def test_a_command_the_guard_cannot_read_is_refused(self):
         for command in ("pwsh -EncodedCommand UwB0AG8AcAAtAFAAcgBvAGMAZQBzAHMA", "powershell -enc UwB0AG8AcAA=", "pwsh -NoProfile -ec UwB0AG8AcAA="):
             self.refused_in_both(command)
@@ -1869,6 +1975,7 @@ public class QuietForm : System.Windows.Forms.Form {
 }
 '@
 function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePath, $ArgumentList)
+  Write-Output "started: $ArgumentList"
   if (-not $env:QUIET_WINDOW) { return }
   $f = New-Object QuietForm
   $f.Text = [regex]::Match($ArgumentList, 'LIVECHK[0-9a-f]{8}').Value
@@ -1877,7 +1984,7 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
 function Start-Sleep { }
 """
 
-    def capture(self, *args, window=True):
+    def run_capture(self, *args, window=True):
         folder = tempfile.mkdtemp(prefix="capture test ")
         self.addCleanup(shutil.rmtree, folder, True)
         png = os.path.join(folder, "a.png")
@@ -1885,6 +1992,10 @@ function Start-Sleep { }
         env = dict(os.environ, QUIET_WINDOW="1" if window else "")
         p = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command], env=env,
                            capture_output=True, text=True, timeout=180)
+        return p, png
+
+    def capture(self, *args, window=True):
+        p, png = self.run_capture(*args, window=window)
         token = re.search(r"livecheck-([0-9a-f]{32})", p.stdout)
         self.assertIsNotNone(token, p.stdout + p.stderr)
         settings = os.path.join(StopDemoScriptTest.temp_path(), "livecheck-%s.json" % token.group(1))
@@ -1900,6 +2011,43 @@ function Start-Sleep { }
         self.assertIn("no demo running", out)
         self.assertIn("closed its window, LIVECHK", out)
         self.assertFalse(os.path.exists(settings))
+        self.assertIn(" --permission-mode bypassPermissions ", out)  # no prompt, no turn: it renders as before
+
+    def test_a_prompted_demo_runs_outside_bypass(self):
+        # #113 (SIM 0009 attempt 3): a prompt runs a turn in a session with none of the calling agent's guards.
+        code, out, png, settings = self.capture("-Prompt", "hello", window=False)
+        self.assertIn(" --permission-mode dontAsk ", out)
+        self.assertNotIn("bypassPermissions", out)
+        code, out, png, settings = self.capture("-Prompt", "hello", "-Mode", "dontAsk", window=False)
+        self.assertIn(" --permission-mode dontAsk ", out)
+
+    def test_a_prompted_demo_in_any_other_mode_is_refused_before_a_window_starts(self):
+        # PR #118 review round 2 finding 3: an explicit -Mode ran the prompt's turn in that mode (plan, on
+        # 2026-11-30, acted as the lead in the real checkout).
+        for mode in ("bypassPermissions", "plan", "acceptEdits", "default", "auto"):
+            p, png = self.run_capture("-Prompt", "hello", "-Mode", mode, window=False)
+            out = p.stdout + p.stderr
+            self.assertNotEqual(p.returncode, 0, mode + "\n" + out)
+            self.assertIn("dontAsk", out, mode)
+            self.assertNotIn("started:", out, mode)
+            self.assertNotRegex(out, r"livecheck-[0-9a-f]{32}", mode)  # refused before the settings file
+        code, out, png, settings = self.capture("-Mode", "plan", window=False)
+        self.assertIn(" --permission-mode plan ", out)  # no prompt, no turn: -Mode works as before
+
+    def test_every_demo_turns_chrome_off(self):
+        # 2026-11-30: outside bypass, a demo stopped on the Chrome dialog, whose answer is written to ~/.claude.json.
+        for args in ((), ("-Prompt", "hello")):
+            code, out, png, settings = self.capture(*args, window=False)
+            self.assertIn(" --no-chrome ", out, args)
+
+    def test_a_prompted_demo_is_told_it_is_a_demo_and_keeps_its_prompt_last(self):
+        # 2026-11-30: a prompted demo loaded the lead's rules and started on the lead's work.
+        code, out, png, settings = self.capture("-Prompt", "hello", window=False)
+        line = re.search(r"started: (.*)", out).group(1)
+        self.assertRegex(line, r' --append-system-prompt "[^"]+" ')
+        self.assertTrue(line.endswith(" hello"), line)
+        code, out, png, settings = self.capture(window=False)
+        self.assertNotIn("--append-system-prompt", out)  # no prompt, no turn to steer
 
     def test_no_window_exits_1_and_still_cleans_up(self):
         code, out, png, settings = self.capture(window=False)
@@ -2109,12 +2257,16 @@ class GitGuardStrictReadingTest(GuardCase):
                 self.allowed(command, tool="PowerShell")
 
     def test_a_scouts_search_for_git_or_gh_text_passes_spelled_g_i_t(self):
-        # #100 item 3 (sim 0007 attempt 5): the strict reading stays, in any case, so the scouts' and verifiers' files
-        # say to spell such a search g[i]t / g[h].
+        # #100 item 3 (sim 0007 attempts 5 and 8): the strict reading stays, in any case, a gh phrase with no verb
+        # included, so the scouts' and verifiers' files say to spell such a search g[i]t / g[h].
         self.args = ("scout",)
-        for command in ('rg -n "gh pr create" docs', 'rg -n "Git Bash" docs', "Select-String -Pattern 'GH pr' x.md"):
+        for command in ('rg -n "gh pr create" docs', 'rg -n "Git Bash" docs', "Select-String -Pattern 'GH pr create' x.md",
+                        'rg -l "gh pr" docs | xargs wc -l', "Select-String -Pattern 'GH pr' x.md | parallel echo",
+                        "Select-String -Pattern 'GH pr' x.md", 'rg -n "gh issue" docs'):
             self.refused(command)
-        for command in ('rg -n "g[h] pr create" docs', 'rg -n "G[i]t Bash" docs', "Select-String -Pattern 'G[H] pr' x.md"):
+            self.refused(command, tool="PowerShell")
+        for command in ('rg -n "g[h] pr create" docs', 'rg -n "G[i]t Bash" docs', "Select-String -Pattern 'G[H] pr' x.md",
+                        'rg -l "g[h] pr" docs | xargs wc -l'):
             self.allowed(command)
             self.allowed(command, tool="PowerShell")
 

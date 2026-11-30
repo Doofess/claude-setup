@@ -27,7 +27,7 @@ Setting up a new PC in full and daily use: [docs/manual.md](docs/manual.md).
 - The `chief-of-staff` skill: the procedures the lead runs and the wiki's conventions.
 - The wiki: the private repo `Doofess/agent-wiki`, cloned to `C:\dev\agent-wiki` on every PC, with a folder per project and shared pages, where the lead keeps dated decisions, findings and lessons. Auto-memory keeps only the user's preferences.
 - The look and the other skills: the status bar, the session-cards mod, the theme, `pre-merge-review`, `advisor-switch` and `setup-check` (see below and the manual).
-- The saved workflows: `/setup-review`, from `workflows/` into `~/.claude/workflows/`.
+- The saved workflows: `/setup-review`, from `workflows/` into `~/.claude/workflows/`. Its args are plain words, all optional: `/setup-review round 3`, `/setup-review round=3 spec=75`, or a project's absolute path (the default is the session's working directory, which must be a git repo).
 
 **claude-setup's own toolset**, installed nowhere else:
 
@@ -53,11 +53,11 @@ The roster is the 11 agents in `.claude/agents/`, each made for a job that recur
 | `live-checker` | looks at a real window or page | Sonnet, medium | `live-check`, Playwright browser (six tools), read-only git guard |
 | `machine-checker` | checks this PC's setup | Sonnet, medium | `setup-check`, read-only git guard |
 | `test-runner` | runs the suites | Haiku, low | `Bash` and `Read` only, read-only git guard |
-| `merger` | merges finished tickets | Sonnet, medium | merger git guard |
+| `merger` | merges finished tickets | Sonnet, medium | edit check, merger git guard |
 
 Every agent also loads the guard that stops no process but a live-check demo window. A guard that cannot run refuses the call. The manual has the detail: [the roster](docs/manual.md#the-roster).
 
-Per project: the global layer puts the lead's rules, the `chief-of-staff` skill and the wiki on every PC. A project then adds its own lead toolset (its `.claude/settings.json`: plugins at project scope, skill trims, gate hooks) and a roster sized from its own history. An MCP server goes into the frontmatter of the one agent that needs it, not into the project. Enabling a plugin does not download it: on each PC, run `install.ps1 -Project <clone>` once in every clone that enables one. It installs each plugin the clone's `.claude/settings.json` enables at project scope for that clone, and `-Check -Project <clone>` prints one row per plugin. This repo's own lead toolset and roster are the worked example.
+Per project: the global layer puts the lead's rules, the `chief-of-staff` skill and the wiki on every PC. A project then adds its own lead toolset (its `.claude/settings.json`: plugins at project scope, skill trims, gate hooks) and a roster sized from its own history. An MCP server goes into the frontmatter of the one agent that needs it, not into the project. Enabling a plugin does not download it: on each PC, run `install.ps1 -Project <clone>` once in every clone that enables one. It installs each marketplace plugin (`<name>@<marketplace>`) the clone's `.claude/settings.json` enables at project scope for that clone, and `-Check -Project <clone>` prints one row per plugin; the ones Claude Code loads itself (`@skills-dir`, from the clone's `.claude/skills/`) are skipped. This repo's own lead toolset and roster are the worked example.
 
 ## The engineered parts
 
@@ -81,11 +81,11 @@ After the first run the installer merges into each machine's own settings: `env`
 
 ### Status bar
 
-Claude Code runs `statusbar.py` every 60 s: session JSON in, one line out. The context meter reaches 100% at the auto-compact point. On a narrow terminal the least important pieces drop, any that still fit come back, and the dropped ones go through a per-session file to the mod, which draws them on the hint line. `tests/test_statusbar.py` has 83 cases, from layout at several widths to remote URL parsing.
+Claude Code runs `statusbar.py` every 60 s: session JSON in, one line out. The context meter reaches 100% at the auto-compact point. On a narrow terminal the least important pieces drop, any that still fit come back, and the dropped ones go through a per-session file to the mod, which draws them on the hint line. `tests/test_statusbar.py` covers it, from layout at several widths to remote URL parsing.
 
 ### Session-cards mod
 
-`register.tsx` (1,109 lines of TypeScript) uses Claude Code's mod API for prompt cards, one-row tool calls and agent rows with model, effort, time and tokens. Its 91 cases in 5 files cover those rows and the hint-line placement.
+`register.tsx` uses Claude Code's mod API for prompt cards, one-row tool calls and agent rows with model, effort, time and tokens. Its tests cover those rows and the hint-line placement.
 
 ## Testing
 

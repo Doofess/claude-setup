@@ -47,6 +47,7 @@ PRIVATE_NAME_HASHES = frozenset((
     "6dceff4b7e916dcf438b4a3c997b74bffcae1b0869e31265f6453fbf3367897c",
     "16e92298d91325c22677a0ff3ff5756905d346bde076f90fb5a6e9b469ddc85d",
     "55c2e346ff6a5f52ba9761d1bfb7ac505ba294e229e822f94259804711037c0a",
+    "f7b94d80c35cf3e3e217b5c4f0af1db5cc13e1f4ec2df0119f6616946aa32c81",
 ))
 
 
@@ -473,14 +474,25 @@ class SetupReviewRunTest(unittest.TestCase):
         self.assertIn("- Not covered:", section)
         self.assertEqual(out["result"]["integrity"]["coverage"].count("overed:"), 2)
 
-    def test_without_both_snapshots_the_integrity_check_says_it_was_not_checked(self):
-        for before, after in ((None, snap()), (snap(), None), (snap(is_repo=False, error="not a git repository"), snap())):
-            with self.subTest(before=before, after=after):
-                out, found = self.integrity_findings(before, after)
+    def test_without_the_after_snapshot_the_integrity_check_says_it_was_not_checked(self):
+        for after in (None, snap(is_repo=False, error="not a git repository")):
+            with self.subTest(after=after):
+                out, found = self.integrity_findings(snap(), after)
                 self.assertEqual(found, [])
                 self.assertFalse(out["result"]["integrity"]["checked"])
                 self.assertIn("Not checked", self.by_role(out, "report")[0]["prompt"])
                 self.assertTrue(any(INTEGRITY in line and "not checked" in line for line in out["logs"]))
+
+    def test_a_failed_before_snapshot_stops_the_run_before_any_reviewer(self):
+        # Why: the reviewers' and verifiers' shells carry no guard, and the snapshots are what catch a change they
+        # make; round 3 ran all 19 agents with integrity unchecked, the target being no repository (#110).
+        failed = (None, snap(is_repo=False, error="not a git repository"), snap(head="", error="git failed"))
+        for before in failed:
+            with self.subTest(before=before):
+                out = self.run_script(snapshots={"before": before})
+                self.assertFalse(out["ok"])
+                self.assertIn("before", out["error"])
+                self.assertEqual([c["label"] for c in out["calls"]], ["integrity: before"])
 
     def test_only_verified_findings_are_confirmed(self):
         out = self.ok(reviewEmpty=["Drift, docs and rollout"], reviewNull=["Speed and cost"], verifyNull=["Toolset load"])
@@ -535,6 +547,19 @@ class SetupReviewRunTest(unittest.TestCase):
         # The other factors do not carry it.
         self.assertNotIn("THREAT MODEL", prompts["review: Speed and cost"])
 
+    def test_a_dontask_probe_lists_the_tools_it_uses_with_an_option_before_its_prompt(self):
+        # Why: dontAsk refuses the tools --allowedTools leaves out, and the list takes every word up to the next
+        # option (.claude/agents/engine-scout.md); the probe line gave no list (PR #118 review, round 3).
+        out = self.ok()
+        probes = [(c["label"], m) for c in out["calls"]
+                  for m in re.findall(r"`(claude -p [^`]*--permission-mode dontAsk[^`]*)`", c["prompt"])]
+        self.assertIn("review: Correctness", [label for label, _ in probes])
+        for label, command in probes:
+            m = re.search(r'--allowedTools "([^"]+)" (\S+)', command)
+            self.assertIsNotNone(m, (label, command))
+            self.assertIn("Agent", m.group(1).split(","), (label, command))
+            self.assertTrue(m.group(2).startswith("--"), (label, command))
+
     def test_a_finding_without_its_verdict_stays_unverified_and_a_stray_verdict_is_logged(self):
         out = self.ok(verifyStray=["Correctness"])
         counts = out["result"]["counts"]["Correctness"]
@@ -572,6 +597,31 @@ class SetupReviewRunTest(unittest.TestCase):
             self.assertTrue(read, c["label"])
             self.assertTrue({"author", "body", "comments"} <= set(read.group(1).strip("`").split(",")), c["label"])
 
+    def test_only_the_body_and_the_repo_teams_comments_are_spec_and_the_reviewer_lists_the_rest(self):
+        # Why: the repo is public, so anyone can comment, and the reviewers' shells carry no guard (#110, wiki SIM 0013).
+        associations = {"OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR",
+                        "MANNEQUIN", "NONE"}
+        out = self.ok(args={"spec": 12})
+        for c in self.by_role(out, "review") + self.by_role(out, "verify"):
+            [line] = [x for x in c["prompt"].splitlines() if x.startswith("SPEC:")]
+            self.assertIn("authorAssociation", line, c["label"])
+            self.assertEqual(set(re.findall(r"\b[A-Z_]{4,}\b", line)) & associations, {"OWNER", "MEMBER", "COLLABORATOR"},
+                             c["label"])
+        for c in self.by_role(out, "review"):
+            self.assertRegex(c["prompt"], r"(?i)outside text[^\n]*not_checked|not_checked[^\n]*outside text", c["label"])
+
+    def test_the_spec_read_fetches_the_issues_own_association(self):
+        # Why: the body counts as spec only from the repo's team, as in the builders' ticket step (#111), and
+        # `gh issue view` has no field for the issue's own association. Single quotes keep {owner} literal in both
+        # shells, for gh to fill from the repo it runs in.
+        cases = {12: "repos/{owner}/{repo}/issues/12", "https://github.com/owner/repo/issues/9": "repos/owner/repo/issues/9"}
+        for spec, path in cases.items():
+            with self.subTest(spec=spec):
+                out = self.ok(args={"spec": spec})
+                for c in self.by_role(out, "review") + self.by_role(out, "verify"):
+                    [line] = [x for x in c["prompt"].splitlines() if x.startswith("SPEC:")]
+                    self.assertIn("gh api '%s' --jq .author_association" % path, line, c["label"])
+
     def test_in_a_later_round_each_reviewer_is_pointed_at_its_own_factors_section_of_the_earlier_reports(self):
         # Why: a whole report is about 100 KB and one factor's section about 9 KB (#102).
         out = self.ok(args={"round": 2})
@@ -594,6 +644,12 @@ class SetupReviewRunTest(unittest.TestCase):
             '{"project": "D:/w/p", "spec": "#4"}': ("D:/w/p", 4, 1),
             "#7": (None, 7, 1),
             "": (None, None, 1),
+            # Why: `/setup-review for round 3` reviewed a project named "for round 3" as a first round (#110).
+            "for round 3": (None, None, 3),
+            "round 3": (None, None, 3),
+            "round 2 of 3": (None, None, 2),
+            "spec 75 round 3": (None, 75, 3),
+            "round: 2 spec #4 project D:\\work\\some project": ("D:\\work\\some project", 4, 2),
         }
         for text, (project, spec, round_) in cases.items():
             with self.subTest(text=text):
@@ -614,16 +670,37 @@ class SetupReviewRunTest(unittest.TestCase):
         self.assertEqual(out["result"]["target"], "RESOLVED-TARGET")
 
     def test_bad_args_stop_before_any_agent_or_are_logged(self):
-        for bad, why in (([1, 2], "array"), ("{project:", "does not parse"), ({"project": 5}, "path string")):
+        bad_args = (
+            ([1, 2], "array"), ("{project:", "does not parse"), ({"project": 5}, "path string"),
+            # Leftover text that is no path is neither guessed at nor reviewed: the error names the forms read.
+            ("banana", "round N"), ("for the third round", "round N"),
+            ({"project": "some/relative"}, "absolute"), ("project=.", "absolute"),
+            # Why: the snapshot quotes the path for git -C, where Bash never expands a ~, so the before snapshot
+            # found no repository and the run stopped after an agent (PR #118 review).
+            ({"project": "~/work/proj"}, "absolute"), ("project ~/work/proj", "absolute"), ("~", "absolute"),
+            # Why: a spec that is no issue number from 1 and no issue URL had every reviewer read issue #0 or a
+            # placeholder `repos/<owner>/<repo>/issues/<number>` (PR #118 review, round 2).
+            ({"spec": "foo"}, "issue URL"), ({"spec": 0}, "issue URL"), ({"spec": -3}, "issue URL"),
+            ({"spec": 1.5}, "issue URL"), ({"spec": True}, "issue URL"), ({"spec": "#0"}, "issue URL"),
+            ({"spec": "https://github.com/owner/repo/pull/9"}, "issue URL"),
+            ("spec=foo", "issue URL"), ("spec foo", "issue URL"), ("spec 0", "issue URL"), ("#0", "issue URL"),
+            ("spec https://github.com/owner/repo/pull/9", "issue URL"),
+            ("spec=https://github.com/owner/repo/issues/0", "issue URL"),
+            # Why: a round that is no whole number from 1 was only logged, so `round=three` or `round=3, spec=75`
+            # ran all 19 agents as a first round (PR #118 review, round 3). Keys are separated by spaces.
+            ("round=three", "whole number"), ("round 0", "whole number"), ("round=3,", "whole number"),
+            ("round=3, spec=75", "round N"), ({"round": 1.5}, "whole number"), ({"round": "3,"}, "whole number"),
+            ({"round": 0}, "whole number"), ({"round": True}, "whole number"), ({"round": "x"}, "whole number"),
+        )
+        for bad, why in bad_args:
             with self.subTest(args=bad):
                 out = self.run_script(args=bad)
                 self.assertFalse(out["ok"])
                 self.assertIn(why, out["error"])
                 self.assertEqual(out["calls"], [])
-        out = self.ok(args={"round": "x", "colour": "red"})
-        self.assertTrue(any("round" in line for line in out["logs"]))
+        out = self.ok(args={"round": "4", "colour": "red"})
         self.assertTrue(any("colour" in line for line in out["logs"]))
-        self.assertEqual(out["result"]["round"], 1)
+        self.assertEqual(out["result"]["round"], 4)
 
 
 class NoPersonalProjectNameTest(unittest.TestCase):

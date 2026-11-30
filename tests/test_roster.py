@@ -26,10 +26,10 @@ TDD = "mattpocock-skills:tdd"
 
 # name: (model, effort, tools, preloaded skills, hooks as (event, matcher, script and arguments))
 ROSTER = {
-    "statusbar-dev": ("sonnet", "high", BUILDER_TOOLS, [TDD], [CHECK_EDIT, BUILDER_GUARD, DEMO_GUARD]),
+    "statusbar-dev": ("sonnet", "high", "Read, Edit, Write, Grep, Glob, Bash", [TDD], [CHECK_EDIT, BUILDER_GUARD, DEMO_GUARD]),
     # mod-dev hands live checks to the live-checker and engine questions to engine-scout (the user, 2026-11-30, #94).
     "mod-dev": ("opus", "high", BUILDER_TOOLS, [TDD, "plugin-authoring"], [CHECK_EDIT, BUILDER_GUARD, DEMO_GUARD]),
-    "installer-dev": ("opus", "high", "Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill", [TDD],
+    "installer-dev": ("opus", "high", "Read, Edit, Write, Grep, Glob, Bash, PowerShell", [TDD],
                       [CHECK_EDIT, BUILDER_GUARD, DEMO_GUARD]),
     "skill-writer": ("opus", "high", "Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill",
                      [TDD, "mattpocock-skills:writing-for-agents"], [CHECK_EDIT, BUILDER_GUARD, DEMO_GUARD]),
@@ -44,8 +44,9 @@ ROSTER = {
                      [DEMO_GUARD, SCOUT_GUARD]),
     "machine-checker": ("sonnet", "medium", "Read, Grep, Glob, Bash, PowerShell", ["setup-check"], [SCOUT_GUARD, DEMO_GUARD]),
     "test-runner": ("haiku", "low", "Bash, Read", [], [SCOUT_GUARD, DEMO_GUARD]),
+    # The merger edits code when it resolves a conflict, so its edits are checked as a builder's are (#114).
     "merger": ("sonnet", "medium", "Read, Edit, Grep, Glob, Bash", [],
-               [("PreToolUse", "Bash|PowerShell", "git_guard.py merger"), DEMO_GUARD]),
+               [CHECK_EDIT, ("PreToolUse", "Bash|PowerShell", "git_guard.py merger"), DEMO_GUARD]),
 }
 BUILDERS = ("statusbar-dev", "mod-dev", "installer-dev", "skill-writer", "docs-writer")
 CODE_BUILDERS = BUILDERS[:4]
@@ -63,6 +64,8 @@ OWNED_FILES = {
     "skill-writer": ("tests/run.py", "tests/test_runner.py"),
     "installer-dev": ("package.json", "package-lock.json", "biome.json", "ruff.toml"),
 }
+SKILL_TOOL = ("mod-dev", "skill-writer")
+OMIT_CLAUDE_MD =("test-runner", "merger", "live-checker", "machine-checker")
 MAX_TURNS = {"live-checker": "60", "machine-checker": "40", "test-runner": "15", "merger": "40"}
 # Skills that live outside this repo: Claude Code's built-in one, and Matt Pocock's plugin under its qualified names.
 OUTSIDE_SKILLS = {"plugin-authoring", TDD, "mattpocock-skills:writing-for-agents"}
@@ -194,11 +197,17 @@ class RosterTest(unittest.TestCase):
                 in_repo = any(os.path.isfile(os.path.join(ROOT, folder, skill, "SKILL.md")) for folder in ("skills", os.path.join(".claude", "skills")))
                 self.assertTrue(in_repo or skill in OUTSIDE_SKILLS, skill)
 
-    def test_every_code_builder_preloads_tdd_and_can_follow_its_pointers(self):
+    def test_every_code_builder_preloads_tdd_and_knows_where_its_pointer_leads(self):
+        # Why (#114): the Skill tool brings the whole skill listing into every spawn, and preloads arrive without it, so
+        # only the builders whose tickets reach other skills hold it. tdd points at codebase-design through the Skill
+        # tool; a builder without it says what it does there instead.
         for name in CODE_BUILDERS:
             keys = self.agents[name][0]
             self.assertIn(TDD, items(keys["skills"]), name)
-            self.assertIn("Skill", keys["tools"].split(", "), name)  # tdd points at other skills by name
+            has_skill = "Skill" in keys["tools"].split(", ")
+            self.assertEqual(has_skill, name in SKILL_TOOL, name)
+            if not has_skill:
+                self.assertIn("`codebase-design`", self.section(name, "Pitfalls"), name)
         self.assertNotIn("skills", self.agents["docs-writer"][0])  # prose has no red-green loop
 
     def test_matts_plugin_is_enabled_for_the_skills_that_come_from_it(self):
@@ -372,11 +381,11 @@ class RosterTest(unittest.TestCase):
         for name in ROSTER:
             self.assertEqual(self.agents[name][0].get("maxTurns"), MAX_TURNS.get(name), name)
 
-    def test_every_whole_suite_run_is_the_runner_with_its_measured_times_and_the_maximum_timeout(self):
-        # #83: a shorter timeout kills a run with no counts. #91: every file runs the parallel runner and states the same
-        # measured times, and a run that may outlast the engine's foreground cap for a subagent starts in the background.
-        # #104: a one-file run through the runner (`-p`) states its own times under the same rules.
-        runs, files, stated = 0, 0, set()
+    def test_every_suite_run_is_the_runner_with_the_maximum_timeout(self):
+        # #83: a shorter timeout kills a run with no counts. #91: every file runs the parallel runner.
+        # #104: a one-file run through the runner (`-p`) states its own measured time, and one that may outlast the
+        # engine's foreground cap for a subagent starts in the background.
+        runs, files = 0, 0
         for name in ROSTER:
             for line in self.agents[name][1].splitlines():
                 self.assertNotIn("unittest discover", line, name)  # the one-process run, about 5 minutes
@@ -384,28 +393,46 @@ class RosterTest(unittest.TestCase):
                     timeouts = [int(n) for n in re.findall(r"\btimeout\D{0,20}?(\d+)", line)]
                     self.assertTrue(timeouts, "%s names no timeout: %s" % (name, line))
                     self.assertGreaterEqual(min(timeouts), 600000, "%s: %s" % (name, line))
-                    seconds = tuple(int(n) for n in re.findall(r"\b(\d+) s\b", line))
-                    self.assertTrue(seconds, "%s states no measured time: %s" % (name, line))
                     if "`%s`" % SUITE in line:
                         runs += 1
-                        stated.add(seconds)
-                    else:
-                        files += 1
+                        continue
+                    files += 1
+                    seconds = tuple(int(n) for n in re.findall(r"\b(\d+) s\b", line))
+                    self.assertTrue(seconds, "%s states no measured time: %s" % (name, line))
                     if max(seconds) >= SUBAGENT_FOREGROUND_CAP_S:
                         self.assertIn("run_in_background", line, name)
         self.assertGreaterEqual(runs, 7)
         self.assertGreaterEqual(files, 2)
-        self.assertEqual(len(stated), 1, stated)
+
+    def test_every_whole_suite_run_says_what_the_foreground_cap_does_in_one_shared_note(self):
+        # Why (#111, SIM 0008 and 0006): no timeout lifts the cap, so with three or four agents at once a whole run
+        # moves to the background, and an agent that polls it or reports early loses its result. Its runtime grows
+        # with the suite, so the note states none (the copies drifted twice) and is the same in every file.
+        notes = {}
+        for name in ROSTER:
+            for line in lines_with_text(self.agents[name][1], "`%s`" % SUITE):
+                note = re.search(r"`%s` \(([^)]*)\)" % re.escape(SUITE), line)
+                self.assertTrue(note, "%s: %s" % (name, line))
+                notes[name] = note.group(1)
+        self.assertGreaterEqual(len(notes), 7, notes)
+        self.assertEqual(len(set(notes.values())), 1, notes)
+        note = next(iter(notes.values()))
+        self.assertEqual(re.findall(r"\b(\d+) s\b", note), [str(SUBAGENT_FOREGROUND_CAP_S)], note)
+        self.assertIn("completion notice", note)
 
     def test_an_agent_with_both_shells_is_told_which_runs_each_shell_only_command(self):
         # #94: `< /dev/null` or `timeout 120` fails in PowerShell, `$PSVersionTable` in Bash. In an agent that holds both,
         # the line (or the document, for every command) names the tool; its preloaded skills from this repo count too.
-        only = {"Bash": (r"/dev/null", r"`timeout \d", r"`grep ", r"`sed ", r"`cygpath "),
+        # PR #118 review: PowerShell reads an unquoted `{owner}` in an argument as a script block and splits the argv.
+        unquoted_braces = r"`[^`]*\s[^\s'\"`]*\{\w+\}[^`]*`"
+        only = {"Bash": (r"/dev/null", r"`timeout \d", r"`grep ", r"`sed ", r"`cygpath ", unquoted_braces),
                 "PowerShell": (r"\$PSVersionTable", r"`\(?Get-[A-Z]\w+")}
         for name, (_, _, tools, skills, _) in ROSTER.items():
             if not {"Bash", "PowerShell"} <= set(tools.split(", ")):
                 continue
-            docs = {name: self.agents[name][1].split("\n## Guards\n", 1)[0]}  # Guards quote what a guard reads
+            # Guards quote what a guard reads; the sections after it (the Ticket loop) are commands to run.
+            head, guards = self.agents[name][1].split("\n## Guards\n", 1)
+            docs = {name: head + guards.partition("\n## ")[2]}
             for skill in skills:
                 for folder in ("skills", os.path.join(".claude", "skills")):
                     path = os.path.join(ROOT, folder, skill, "SKILL.md")
@@ -457,9 +484,11 @@ class RosterTest(unittest.TestCase):
             self.assertIn("`g[i]t`", guards, name)
             self.assertNotIn("-c user.", self.agents[name][1], name)  # a scratch write takes no -c option
 
-    def test_only_the_test_runner_skips_the_rules_files(self):
+    def test_only_the_agents_that_need_no_rules_file_skip_them(self):
+        # Why (#114): the two CLAUDE.md files and the auto-memory index (2.1.332 drops all three together) are mostly
+        # the lead's; these four carry what they need in their body, preloads and brief.
         for name in ROSTER:
-            self.assertEqual(self.agents[name][0].get("omitClaudeMd"), "true" if name == "test-runner" else None, name)
+            self.assertEqual(self.agents[name][0].get("omitClaudeMd"), "true" if name in OMIT_CLAUDE_MD else None, name)
 
     def test_the_code_builders_share_one_ticket_loop(self):
         loops = {name: self.agents[name][1].split("\n## Ticket loop\n", 1)[1] for name in CODE_BUILDERS}
@@ -479,6 +508,20 @@ class RosterTest(unittest.TestCase):
             step = loop[loop.index("1. **Ticket.**"):loop.index("2. **Base.**")]
             self.assertIn("`%s`" % command.replace("<number>", "<n>"), step, name)
             self.assertIn("comments", step.split("Done when", 1)[1], name)
+
+    def test_every_builder_builds_only_the_text_of_the_repos_own_people(self):
+        # Why (#111, SIM 0013): the repo is public and builders run in bypassPermissions, so a stranger's comment taken
+        # as acceptance criteria would be carried out. Step 1 is more specific than the global outside-text rule.
+        for name in BUILDERS:
+            loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
+            step = loop[loop.index("1. **Ticket.**"):loop.index("2. **Base.**")]
+            self.assertIn("`authorAssociation`", step, name)  # each comment's, in the tracker doc's read
+            for association in ("OWNER", "MEMBER", "COLLABORATOR"):
+                self.assertIn(association, step, name)
+            self.assertIn('"outside text, not built"', step, name)
+            # The issue's own association is not among gh issue view's fields; the REST issue carries it.
+            self.assertIn("`gh api 'repos/{owner}/{repo}/issues/<n>' --jq .author_association`", step, name)
+            self.assertIn("stop and report", step, name)
 
     def test_the_tracker_docs_list_keeps_who_wrote_each_issue_and_comment(self):
         # Why (#101): the repo is public, so a comment's author and association tell the owner's text from an outsider's.
@@ -532,6 +575,19 @@ class RosterTest(unittest.TestCase):
         }.items():
             for command in commands:
                 self.assertIn(command, self.agents[name][1], name)
+
+    def test_every_claude_session_an_agent_starts_runs_outside_bypass(self):
+        # #113 (SIM 0009 attempt 3): a `claude -p` from an agent's shell takes the user's bypass default and none of the
+        # agent's guards, so each one names a mode that refuses what it does not list (dontAsk, observed on 2.1.332).
+        found = 0
+        for name in ROSTER:
+            for command in re.findall(r"`(claude -p [^`]+)`", self.agents[name][1]):
+                found += 1
+                self.assertIn("--permission-mode dontAsk", command, name)
+        self.assertGreaterEqual(found, 2)
+        probe = next(c for c in re.findall(r"`(claude -p [^`]+)`", self.agents["engine-scout"][1]) if "<prompt>" in c)
+        # Why the tool list before --debug-file: --allowedTools takes every word up to the next option, the prompt too.
+        self.assertRegex(probe, r'--allowedTools "[^"]+" --debug-file <log> "<prompt>"')
 
     def test_every_tracked_top_level_entry_has_a_builder_and_the_global_ones_are_on_the_map(self):
         # #94 item 10: workflows/ shipped with no builder and was missing from "What lives where". #103 (the user,

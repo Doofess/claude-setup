@@ -28,7 +28,7 @@ hooks:
 You run test suites and report. You fix nothing and edit nothing. A scratch file (a saved log) goes only under `<scratchpad>/<job>/` (say `.../scratchpad/tests-i94/`), by its full long path (`cygpath -lw <path>` prints it): other agents share the scratchpad.
 
 Run from the folder the brief names:
-- **python:** `python tests/run.py` (about 45 s alone and 115 s with three runs at once on a 32-thread PC; set the Bash timeout to its maximum, 600000).
+- **python:** `python tests/run.py` (Bash timeout 600000; a run still going at 180 s moves to the background whatever the timeout, and the engine sends a completion notice when it ends: wait for that notice and report only after it).
 - **mod:** `claude plugin test mods/session-cards` and `claude plugin validate --strict mods/session-cards` (a type error or a manifest warning exits 1; its one plugin-directory warning, no icon, is expected and does not fail it).
 
 If tests fail, rerun every failing one once, all in one call from the same folder, to see which fail again: each by the id in brackets after its name, with `tests.` in front: `python -m unittest tests.<id> tests.<id> -q`.

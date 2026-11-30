@@ -4,8 +4,11 @@ the role.
 Usage: git_guard.py builder | merger | scout   (the hook's JSON on stdin; exit 2 with the reason on stderr refuses it)
 
 every profile: gh is read-only. A known read verb passes on any group (`gh pr view|list|diff|checks|status`, `gh
-         issue view`, `gh auth status`, `gh run list`); a REST `gh api` passes with GET and no fields. Every other gh
-         call is refused: the lead opens pull requests and writes to GitHub.
+         issue view`, `gh auth status`, `gh run list`); a REST `gh api` passes with GET and no fields. A group with
+         no verb (`gh pr`, a gh alias) is refused, but with a help flag (`gh pr --help`); a call with no group (`gh -R
+         o/r`) passes. Both pass only with no runner word (xargs, parallel, find's -exec) anywhere in the command,
+         quoted or not: a runner can append the verb. Every other gh call is refused: the lead opens pull requests and
+         writes to GitHub.
 builder: every push: `git push`, `git send-pack`, `git http-push`, `git subtree push`, `git lfs push`; every `gh api
          graphql`.
 merger:  every push but `git push [-u] origin <branch>` with a plain branch name that is not main (so no `:`
@@ -75,6 +78,13 @@ LOCATOR = re.compile(r"""\s*(?:which|where(?:\.exe)?|get-command|gcm|command\s+-
 SEPARATORS = ";&|(){}\n\r"
 LOOKBACK = 2048  # how far back a locator is looked for, so a long command stays inside the hook's timeout
 MUTATION = re.compile(r"\bmutation\b")
+GRAPHQL_URL = re.compile(r"https?://[^/\s]+/(?:api/)?graphql/?", re.IGNORECASE)  # github.com's, an Enterprise host's
+# A runner that appends words to the command it runs: xargs, GNU parallel, find's -exec/-execdir/-ok/-okdir, fd's
+# --exec/--exec-batch. fd's -x and -X are left out: as words they are too common (`bash -x`, `gh api -X GET`).
+# Why: it decides only whether a verbless gh call's help flag, or a gh call with no group, can pass: a runner can
+# append the group and verb. Matched anywhere, quoted or not, in any case, by the user's ruling (2026-11-30): a
+# reading of where a runner stands was bypassed twice (PR #118 review round 2).
+RUNNER = re.compile(r"\b(?:xargs|parallel)\b|(?<![\w-])--?(?:exec|ok)(?:dir)?\b", re.IGNORECASE)
 REDIRECT = re.compile(r"""(?:[0-9]*|&|\*)(?:>>?|<)&?""")  # matched at a word's start; `*>` is PowerShell's all streams
 CONTINUATION = re.compile(r"(?:\\|`)\r?\n")  # Bash `\` and PowerShell backtick line continuations
 CD_ARG = r"""(?:"[^"]*"|'[^']*'|[^\s;&|)]+)"""  # stops at a separator: `cd sub; x`
@@ -626,11 +636,6 @@ def history_problem(command, cwd, states, calls):
 
 # ---- gh ----
 
-def gh_calls(command, states, esc):
-    """Each gh call as (its words, their raw text) (program_calls: `gh api repos/cli/gh -X DELETE` is one call)."""
-    return [(words, raws) for _, words, raws in program_calls(command, states, esc, GH_WORD)]
-
-
 def shell_fills(raw):
     """Whether the shell fills in part of a word: a `$` or backtick outside single quotes (`$Q`, `"$Q"`, `$(...)`)."""
     quote = None
@@ -689,8 +694,10 @@ def api_problem(words, raws, graphql):
             fields.append((value, raw))
         elif name == "input":
             body = True
-    # Why: only the graphql endpoint itself is GraphQL; a REST path ending in it (`git/refs/heads/graphql`) is REST.
-    if (positional[1:2] or [""])[0].lower().strip("/") == "graphql":
+    # Why: only the graphql endpoint itself is GraphQL, by name or full URL; a REST path ending in it
+    # (`git/refs/heads/graphql`) is REST.
+    endpoint = (positional[1:2] or [""])[0]
+    if endpoint.lower().strip("/") == "graphql" or GRAPHQL_URL.fullmatch(endpoint):
         if method not in (None, "POST"):
             # Why: gh sends a GraphQL query as POST; another method is a request the read checks below never judged
             return "gh api graphql with -X %s; GraphQL is sent as POST, with the query written out" % method
@@ -708,19 +715,26 @@ def api_problem(words, raws, graphql):
     return None
 
 
-def gh_problem(words, raws, graphql):
-    """gh is read-only for every profile: a known read verb passes, anything else is refused."""
+def gh_problem(words, raws, graphql, runner):
+    """gh is read-only for every profile: a known read verb passes, anything else is refused. `runner`: whether a
+    runner word (RUNNER) stands anywhere in the command."""
     group, verb = gh_command(words)
     if group == "api":
         # Why: REST and GraphQL reach every write gh pr has, and more (a commit through contents/, a merge into main).
         return api_problem(words, raws, graphql)
-    if group is None or group in GH_READ_GROUPS or verb in GH_READ_VERBS:
+    if group in GH_READ_GROUPS or verb in GH_READ_VERBS:
         return None
     if verb is None:
-        if "--help" in words or "-h" in words:
+        if group is None and not runner:  # `gh -R o/r` prints help, as on main
             return None
-        # Why: a group with no verb gets it from elsewhere (`echo merge 1 | xargs gh pr`), out of the guard's sight
-        return "a gh %s call with no verb, which the guard cannot read as a read; write the verb out" % group
+        # Why: a group with no verb gets it from elsewhere: a runner (`echo merge 1 | xargs gh pr`), a quoted argument
+        # list (`Start-Process gh 'pr merge 1'`), an eval (`eval "gh pr" merge 1`) or a gh alias (`gh pm`), all out
+        # of the guard's sight. A help flag passes only with no runner word anywhere, which can append the verb after
+        # the flag's value (`xargs gh pr -R -h`).
+        if group is not None and not runner and ("--help" in words or "-h" in words):
+            return None
+        return ("a gh %scall with no verb, which the guard cannot read as a read; write the verb out, or in text spell "
+                "gh as g[h]" % (group + " " if group else ""))
     if group == "pr" and verb == "merge":
         return "merging a pull request; that is the lead's, after the pre-merge review"
     if group == "pr":
@@ -729,8 +743,9 @@ def gh_problem(words, raws, graphql):
 
 
 def first_gh_problem(command, states, esc, graphql=False):
-    for words, raws in gh_calls(command, states, esc):
-        problem = gh_problem(words, raws, graphql)
+    runner = RUNNER.search(command) is not None
+    for _m, words, raws in program_calls(command, states, esc, GH_WORD):
+        problem = gh_problem(words, raws, graphql, runner)
         if problem:
             return problem
     return None

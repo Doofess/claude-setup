@@ -72,10 +72,13 @@ class InstallerTest(unittest.TestCase):
         text = read("install.ps1")
         self.assertNotRegex(text, r"claude plugin (enable|disable|update)\b")
         lines = text.splitlines()
-        # Every plugin command runs through a $claude scriptblock.
+        # Every plugin command runs through a $claude scriptblock: the JSON lists through Invoke-Git, which reads them as
+        # UTF-8 whatever the console's code page (#115).
         self.assertEqual(re.findall(r"& claude plugin (\w+)", text), [])
-        self.assertEqual(sorted(set(re.findall(r"& \$claude plugin ((?:marketplace )?\w+)", text))),
-                         ["install", "list", "marketplace add", "marketplace list", "marketplace remove", "uninstall", "validate"])
+        run = set(re.findall(r"& \$claude plugin ((?:marketplace )?\w+)", text))
+        lists = {m.replace("', '", " ") for m in re.findall(r"Invoke-Git \$claude @\('plugin', '((?:marketplace', ')?\w+)', '--json'\)", text)}
+        self.assertEqual(sorted(run), ["install", "marketplace add", "marketplace remove", "uninstall", "validate"])
+        self.assertEqual(sorted(lists), ["list", "marketplace list"])
         uninstalls = [l for l in lines if re.search(r"\$claude plugin uninstall ", l)]
         self.assertEqual(len(uninstalls), 1)
         self.assertIn("--scope user", uninstalls[0])
@@ -1626,6 +1629,23 @@ $r = switch ($Mode) {
 """
 
 
+class LintTargetTest(unittest.TestCase):
+    def test_ruff_targets_the_oldest_python_the_installer_accepts(self):
+        # #115 item 4: ruff at py313 let 3.12-only syntax (a reused quote inside an f-string) past the edit check, while
+        # the installer accepts 3.10, where the status bar would then fail to parse.
+        text = read("install.ps1")
+        floors = set(re.findall(r"sys\.version_info\[:2\]>=\((\d+),(\d+)\)", text))
+        [row] = re.findall(r"(?m)^Add-SameRow 'Python version' .*$", text)
+        found = [v for pair in re.findall(r"'>= (\d+\.\d+)'|\[version\]'(\d+\.\d+)'", row) for v in pair if v]
+        self.assertEqual(len(found), 2, row)   # the row's label and its comparison
+        floors |= {tuple(v.split(".")) for v in found}
+        self.assertEqual(len(floors), 1, floors)
+        [(major, minor)] = floors
+        target = re.search(r'(?m)^target-version = "py(\d+)"$', read("ruff.toml"))
+        self.assertIsNotNone(target)
+        self.assertEqual(target.group(1), major + minor)
+
+
 class LintToolsBase:
     """ruff and Biome, which the builders' check hooks run on every PC: installed when missing, left when present."""
 
@@ -1833,7 +1853,9 @@ $fakeClaude = {
   $global:LASTEXITCODE = 0
   if ($cmd -eq 'plugin list --json') {
     if ($env:FAKE_LIST -eq 'fail') { $global:LASTEXITCODE = 1; return }
-    $b = '{"id":"cc-plugin-privacy@builtin","version":"unknown","scope":"user","enabled":true}'
+    # The file $env:FAKE_LIST_FILE names, as UTF-8 bytes from a native process, as the real CLI writes its list.
+    if ($env:FAKE_LIST_FILE) { & $env:ComSpec /d /c type $env:FAKE_LIST_FILE; return }
+    $b ='{"id":"cc-plugin-privacy@builtin","version":"unknown","scope":"user","enabled":true}'
     $p = '{"id":"' + $env:FAKE_ID + '","version":"1.3.1","scope":"project","enabled":true,"projectEnabled":true'
     if ($env:FAKE_LIST -eq 'userfirst') { Write-Output ('[{"id":"' + $env:FAKE_ID + '","version":"1.3.1","scope":"user","enabled":true},' + $p + $here + '},' + $b + ']') }
     elseif ($env:FAKE_LIST -eq 'otherclone') { Write-Output ('[' + $p + $other + '},' + $p + $here + $notHere + '},' + $b + ']') }
@@ -1859,7 +1881,10 @@ $fakeClaude = {
     [IO.File]::WriteAllText((Join-Path (Get-Location).Path '.claude\settings.json'), "{`n  `"enabledPlugins`": {}`n}`n")
   } else { Write-Output "unknown command: $cmd"; $global:LASTEXITCODE = 2 }
 }
-$r = switch ($Mode) {
+# $env:FAKE_CONSOLE_CP: the console's output code page during the call (an OEM one, as both engines start with), put back after.
+$savedCp = [Console]::OutputEncoding
+if ($env:FAKE_CONSOLE_CP) { [Console]::OutputEncoding = [Text.Encoding]::GetEncoding([int]$env:FAKE_CONSOLE_CP) }
+try { $r = switch ($Mode) {
   'state' { Get-ProjectPluginState $Repo $env:FAKE_ID $fakeClaude }
   'install' { Install-ProjectPlugin $Repo $env:FAKE_ID 'claude-plugins-official' 'anthropics/claude-plugins-official' $fakeClaude $env:FAKE_KNOWN }
   # What step 4i prints: for the install's result, or for the fallback when Install-ProjectPlugin throws.
@@ -1871,8 +1896,12 @@ $r = switch ($Mode) {
     $res = New-ProjectPluginFailure $Repo $env:FAKE_ID 'claude-plugins-official' 'anthropics/claude-plugins-official' 'boom'
     ,@(Get-ProjectPluginReport $res $Repo $env:FAKE_ID 'claude-plugins-official' 'anthropics/claude-plugins-official')
   }
-}
-[Console]::Out.Write(($r | ConvertTo-Json -Compress))
+} } finally { [Console]::OutputEncoding = $savedCp }
+# UTF-8 bytes straight to stdout, whatever the console's code page: a detail may hold a non-ASCII path.
+$bytes = [Text.Encoding]::UTF8.GetBytes(($r | ConvertTo-Json -Compress))
+$stdout = [Console]::OpenStandardOutput()
+$stdout.Write($bytes, 0, $bytes.Length)
+$stdout.Flush()
 """
 
 
@@ -2100,27 +2129,47 @@ class ProjectPluginBase:
         open(os.path.join(self.state, "installed"), "w").close()
         self.assertEqual(self.run_plugin("state")["State"], "installed")
 
+    def test_the_list_is_read_as_utf8_whatever_the_console_code_page(self):
+        # #115 item 2: the CLI writes UTF-8, and an OEM code page (437, as on a PC that is not set to 65001) read the
+        # é of a clone's path as two other characters, so an installed plugin read missing on every run.
+        repo = os.path.join(self.work, "café")
+        shutil.copytree(os.path.join(self.repo, ".claude"), os.path.join(repo, ".claude"))
+        listed = os.path.join(self.work, "list.json")
+        with open(listed, "w", encoding="utf-8") as f:
+            json.dump([{"id": MATT, "scope": "project", "enabled": True, "projectPath": repo}], f, ensure_ascii=False)
+        for cp in ("437", "850", ""):
+            with self.subTest(cp=cp):
+                out = self.run_plugin("state", repo=repo, FAKE_LIST_FILE=listed, FAKE_CONSOLE_CP=cp)
+                self.assertEqual(out["State"], "installed", out)
+
 
 per_engine(ProjectPluginBase, globals())
 
 
-# A fake claude CLI for -Project, with several plugins: FAKE_STATE\marketplaces holds the known marketplace names (one a
-# line) and FAKE_STATE\installs one "<id>|<projectPath>" line per installation. A marketplace added from owner/repo is
-# named after the repo; an install without its marketplace fails with 2.1.332's wording, and one that works rewrites
-# the project's .claude/settings.json (key order, LF), as the real CLI does.
+# A fake claude CLI for -Project, with several plugins: FAKE_STATE\known_marketplaces.json is the known marketplaces'
+# record, as ~/.claude/plugins holds it (name: {source: {...}}), and FAKE_STATE\installs one "<id>|<projectPath>" line
+# per installation. A marketplace added from owner/repo[#ref] is recorded as github, any other source as a git url, and
+# named after its last segment, as 2.1.332 parses the add; an install without its marketplace fails with 2.1.332's
+# wording, and one that works rewrites the project's .claude/settings.json (key order, LF), as the real CLI does.
 PROJECT_DRIVER = r"""param([string]$Mode, [string]$Dir)
 $ErrorActionPreference = 'Stop'
 {HELPERS}
+$knownFile = Join-Path $env:FAKE_STATE 'known_marketplaces.json'
 $fakeClaude = {
   Add-Content -LiteralPath $env:FAKE_LOG -Value ('claude ' + ($args -join ' ') + ' in ' + (Get-Location).Path)
-  $markets = Join-Path $env:FAKE_STATE 'marketplaces'
   $installs = Join-Path $env:FAKE_STATE 'installs'
-  $known = @(if (Test-Path -LiteralPath $markets) { Get-Content -LiteralPath $markets })
+  $record = [pscustomobject]@{}
+  if (Test-Path -LiteralPath $knownFile) { $record = [IO.File]::ReadAllText($knownFile) | ConvertFrom-Json }
+  $known = @($record.PSObject.Properties | ForEach-Object { $_.Name })
   $done = @(if (Test-Path -LiteralPath $installs) { Get-Content -LiteralPath $installs })
   $cmd = $args -join ' '
   $global:LASTEXITCODE = 0
   if ($cmd -eq 'plugin list --json') {
     $list = @([pscustomobject]@{ id = 'cc-plugin-privacy@builtin'; scope = 'user'; enabled = $true })
+    # $env:FAKE_SKILLS_DIR: ids the engine loads from the project's .claude/skills/, listed as 2.1.332 lists them.
+    foreach ($s in @(if ($env:FAKE_SKILLS_DIR) { $env:FAKE_SKILLS_DIR -split ',' })) {
+      $list += [pscustomobject]@{ id = $s; scope = 'project'; enabled = $true; projectPath = $null; errors = $null }
+    }
     foreach ($d in $done) {
       $parts = $d -split '\|', 2
       $list += [pscustomobject]@{ id = $parts[0]; scope = 'project'; enabled = $true; projectPath = $parts[1] }
@@ -2130,7 +2179,11 @@ $fakeClaude = {
     # [string]: 5.1's ConvertTo-Json writes Get-Content's note properties (PSPath and the rest) into a line it is given.
     Write-Output (ConvertTo-Json -InputObject @($known | ForEach-Object { [pscustomobject]@{ name = [string]$_ } }) -Compress)
   } elseif ($args.Count -eq 6 -and $cmd -like 'plugin marketplace add * --scope user' -and $args[3]) {
-    Add-Content -LiteralPath $markets -Value ((($args[3] -split '#')[0] -split '/')[-1] -replace '\.git$', '')
+    $at, $ref = $args[3] -split '#', 2
+    if ($at -match '^[\w.-]+/[\w.-]+$') { $src = [ordered]@{ source = 'github'; repo = $at } } else { $src = [ordered]@{ source = 'git'; url = $at } }
+    if ($ref) { $src.ref = $ref }
+    $record | Add-Member -NotePropertyName (($at -split '/')[-1] -replace '\.git$', '') -NotePropertyValue ([pscustomobject]@{ source = [pscustomobject]$src }) -Force
+    [IO.File]::WriteAllText($knownFile, (ConvertTo-Json -InputObject $record -Depth 5))
   } elseif ($args.Count -eq 5 -and $cmd -like 'plugin install * --scope project') {
     $id = $args[2]
     $m = ($id -split '@')[-1]
@@ -2140,8 +2193,8 @@ $fakeClaude = {
   } else { Write-Output "unknown command: $cmd"; $global:LASTEXITCODE = 2 }
 }
 $r = switch ($Mode) {
-  'install' { Invoke-ProjectPlugins $Dir $fakeClaude }   # install.ps1 -Project <path>
-  'check' { Invoke-ProjectPlugins $Dir $fakeClaude -DryRun }   # install.ps1 -Check -Project <path>
+  'install' { Invoke-ProjectPlugins $Dir $fakeClaude $knownFile }   # install.ps1 -Project <path>
+  'check' { Invoke-ProjectPlugins $Dir $fakeClaude $knownFile -DryRun }   # install.ps1 -Check -Project <path>
 }
 [Console]::Out.Write(($r | ConvertTo-Json -Compress -Depth 5))
 """
@@ -2167,7 +2220,8 @@ class ProjectSwitchBase:
             f.write(PROJECT_DRIVER.replace("{HELPERS}", ps_functions(
                 "Read-Utf8", "Invoke-Git", "Get-MainCheckout", "Test-UnderFolder", "Get-MarketplaceNames",
                 "Get-ProjectPluginState", "Get-PluginByHand", "Install-ProjectPlugin", "New-ProjectPluginFailure",
-                "Get-ProjectPluginReport", "Get-ProjectPlugins", "Invoke-ProjectPlugins")))
+                "Get-ProjectPluginReport", "Get-ProjectPlugins", "Get-MarketplacePins", "Get-MarketplaceSourceName", "Get-MarketplaceGap",
+                "Invoke-ProjectPlugins")))
 
     @classmethod
     def tearDownClass(cls):
@@ -2189,9 +2243,9 @@ class ProjectSwitchBase:
         with open(self.settings, "wb") as f:
             f.write(data)
 
-    def run_project(self, mode):
+    def run_project(self, mode, **fakes):
         r = subprocess.run(self.engine[1] + [self.script, mode, self.project], capture_output=True, text=True,
-                           encoding="utf-8", env=self.env)
+                           encoding="utf-8", env=dict(self.env, **fakes))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout)
 
@@ -2257,6 +2311,21 @@ class ProjectSwitchBase:
         [row] = self.run_project("check")["Rows"]
         self.assertEqual((row["Status"], row["Actual"]), ("FAIL", "no folder " + self.project), row)
 
+    def test_the_engines_own_plugins_are_not_marketplace_plugins_and_are_left_alone(self):
+        # #115 item 1: `@skills-dir` names a plugin the engine loads from the project's .claude/skills/ (2.1.332), listed
+        # enabled with no projectPath and no errors; there is no skills-dir marketplace to add or install it from.
+        own = ["superpowers@skills-dir", "tool@builtin", "cli@inline", "web@synced"]
+        self.write_settings(json.dumps({"enabledPlugins": dict.fromkeys([ALPHA, *own], True)}).encode("utf-8"))
+        fakes = {"FAKE_SKILLS_DIR": ",".join(own)}
+        self.assertEqual(self.rows(self.run_project("check", **fakes)), {ALPHA: ("FAIL", "missing")})
+        out = self.run_project("install", **fakes)
+        self.assertEqual(self.rows(out), {ALPHA: ("ok", "installed")}, out)
+        self.assertFalse([c for c, _ in self.calls() if any(o in c or o.split("@")[1] in c for o in own)], self.calls())
+        self.write_settings(json.dumps({"enabledPlugins": dict.fromkeys(own, True)}).encode("utf-8"))
+        [row] = self.run_project("check", **fakes)["Rows"]
+        self.assertEqual((row["Name"], row["Status"]), ("Project plugins", "ok"), row)
+        self.assertIn("superpowers@skills-dir", row["Actual"])
+
     def test_a_marketplace_with_no_known_source_is_not_added_and_the_failure_says_so(self):
         # Nothing says where team-tools comes from, so no add is tried and the by-hand line holds no empty add.
         self.write_settings(json.dumps({"enabledPlugins": {BETA: True}}).encode("utf-8"))
@@ -2271,7 +2340,7 @@ class ProjectSwitchBase:
 
     def forget(self):
         """A fresh config again: no marketplace known, nothing installed, no calls logged."""
-        for name in ("marketplaces", "installs"):
+        for name in ("known_marketplaces.json", "installs"):
             if os.path.exists(os.path.join(self.state, name)):
                 os.remove(os.path.join(self.state, name))
         open(self.log, "w").close()
@@ -2313,12 +2382,100 @@ class ProjectSwitchBase:
                 self.assertIn(dropped, actual)
                 self.assertTrue(any(dropped in l["Text"] for l in out["Lines"]), out)
 
-    def test_a_pinned_path_is_not_flagged_when_the_marketplace_was_known(self):
-        with open(os.path.join(self.state, "marketplaces"), "w", encoding="utf-8") as f:
-            f.write("team-tools\n")
-        out, adds = self.team_tools({"source": "github", "repo": "someone/team-tools", "path": "alt/marketplace.json"})
+    def know(self, source):
+        """The team-tools marketplace already known here, recorded with `source`."""
+        with open(os.path.join(self.state, "known_marketplaces.json"), "w", encoding="utf-8") as f:
+            json.dump({"team-tools": {"source": source, "installLocation": "C:\\x", "lastUpdated": "2026-11-30T00:00:00Z"}}, f)
+
+    def test_a_marketplace_known_with_its_pins_is_ok(self):
+        pinned = {"source": "github", "repo": "someone/team-tools", "ref": "v2", "path": "alt/marketplace.json",
+                  "sparsePaths": ["plugins", "alt"]}
+        self.know(dict(pinned, sparsePaths=["alt", "plugins"]))   # the same paths, in another order
+        out, adds = self.team_tools(pinned)
         self.assertEqual(adds, [])
         self.assertEqual(self.rows(out), {BETA: ("ok", "installed")}, out)
+        self.assertEqual(self.rows(self.run_project("check")), {BETA: ("ok", "installed")})
+
+    def test_a_marketplace_known_from_another_source_fails_the_row_on_every_run(self):
+        # #115 item 5 (#109 item 5): the install returned early once the plugin was there, so a second run and the check
+        # read ok while the marketplace stayed unpinned; and a marketplace already known from elsewhere was never compared.
+        for pinned, dropped in (({"source": "github", "repo": "someone/team-tools", "ref": "v2"}, "ref v2"),
+                                ({"source": "github", "repo": "someone/team-tools", "path": "alt/marketplace.json"},
+                                 "path alt/marketplace.json"),
+                                ({"source": "github", "repo": "someone/team-tools", "sparsePaths": ["plugins"]},
+                                 "sparsePaths plugins")):
+            with self.subTest(pinned=pinned):
+                self.forget()
+                self.know({"source": "github", "repo": "someone/team-tools", "ref": "v1"})
+                out, adds = self.team_tools(pinned)
+                self.assertEqual(adds, [])
+                for run in (out, self.run_project("install"), self.run_project("check")):
+                    status, actual = self.rows(run)[BETA]
+                    self.assertEqual(status, "FAIL", run)
+                    self.assertTrue(actual.startswith("installed; "), actual)
+                    self.assertIn(dropped, actual)
+
+    def test_a_pin_the_add_dropped_still_fails_the_second_run_and_the_check(self):
+        out, adds = self.team_tools({"source": "github", "repo": "someone/team-tools", "path": "alt/marketplace.json"})
+        self.assertEqual(adds, ["claude plugin marketplace add someone/team-tools --scope user"])
+        for run in (out, self.run_project("install"), self.run_project("check")):
+            status, actual = self.rows(run)[BETA]
+            self.assertEqual(status, "FAIL", run)
+            self.assertIn("path alt/marketplace.json", actual)
+
+    def test_a_marketplace_known_from_another_repo_fails_the_row_though_nothing_is_pinned(self):
+        # PR #118 review round 3, finding 4: only the pins were compared, and only when the project pinned something.
+        self.know({"source": "github", "repo": "other/team-tools"})
+        out, adds = self.team_tools({"source": "github", "repo": "someone/team-tools"})
+        self.assertEqual(adds, [])
+        for run in (out, self.run_project("install"), self.run_project("check")):
+            status, actual = self.rows(run)[BETA]
+            self.assertEqual(status, "FAIL", run)
+            self.assertTrue(actual.startswith("installed; "), actual)
+            self.assertIn("other/team-tools", actual)
+            self.assertIn("someone/team-tools", actual)
+
+    def test_a_marketplace_known_from_the_same_repo_is_ok_in_any_form_the_engine_takes_for_it(self):
+        # 2.1.332 records the source as added (`owner/repo` as github, a github.com URL as git), and takes a github.com
+        # git URL, with or without .git, for its owner/repo, the owner and repo in any case, when it compares two sources.
+        for known in ({"source": "github", "repo": "someone/team-tools"},
+                      {"source": "github", "repo": "Someone/Team-Tools"},
+                      {"source": "git", "url": "https://github.com/someone/team-tools.git"},
+                      {"source": "git", "url": "https://github.com/Someone/team-tools"},
+                      {"source": "git", "url": "git@github.com:someone/team-tools.git"}):
+            with self.subTest(known=known):
+                self.forget()
+                self.know(known)
+                out, adds = self.team_tools({"source": "github", "repo": "someone/team-tools"})
+                self.assertEqual(adds, [])
+                self.assertEqual(self.rows(out), {BETA: ("ok", "installed")}, out)
+                self.assertEqual(self.rows(self.run_project("check")), {BETA: ("ok", "installed")})
+
+    def test_a_pin_known_in_another_case_is_a_gap(self):
+        # PR #118 review round 3, finding 7: refs and paths are case-sensitive, so V2 is not v2.
+        for known, pinned, gap in (({"ref": "V2"}, {"ref": "v2"}, "ref v2"),
+                                   ({"path": "Alt/marketplace.json"}, {"path": "alt/marketplace.json"},
+                                    "path alt/marketplace.json")):
+            with self.subTest(pinned=pinned):
+                self.forget()
+                self.know(dict({"source": "github", "repo": "someone/team-tools"}, **known))
+                out, _ = self.team_tools(dict({"source": "github", "repo": "someone/team-tools"}, **pinned))
+                for run in (out, self.run_project("check")):
+                    status, actual = self.rows(run)[BETA]
+                    self.assertEqual(status, "FAIL", run)
+                    self.assertIn(gap, actual)
+
+    def test_a_local_marketplace_is_compared_by_its_full_path_from_the_project(self):
+        # The add runs in the clone and 2.1.332 records a local path resolved, so ./team-tools there is that full path.
+        here = os.path.join(self.project, "team-tools")
+        for known, status in ((here, "ok"), (os.path.join(self.work, "team-tools"), "FAIL")):
+            with self.subTest(known=known):
+                self.forget()
+                self.know({"source": "directory", "path": known})
+                out, adds = self.team_tools({"source": "directory", "path": "./team-tools"})
+                self.assertEqual(adds, [])
+                for run in (out, self.run_project("check")):
+                    self.assertEqual(self.rows(run)[BETA][0], status, run)
 
 
 per_engine(ProjectSwitchBase, globals())

@@ -214,19 +214,22 @@ a brief only names the ticket, the integration branch and pointers.
 
 | Agent | Tools | Skills it preloads | MCP server | Guards (`.claude/hooks/`) |
 |---|---|---|---|---|
-| `statusbar-dev` (Sonnet, high) | Read, Edit, Write, Grep, Glob, Bash, Skill | `tdd` | none | edit check, builder git guard, demo guard |
-| `mod-dev` (Opus, high) | same | `tdd`, `plugin-authoring` | none | edit check, builder git guard, demo guard |
-| `installer-dev` (Opus, high) | those plus PowerShell | `tdd` | none | edit check, builder git guard, demo guard |
-| `skill-writer` (Opus, high) | those plus PowerShell | `tdd`, `writing-for-agents` | none | edit check, builder git guard, demo guard |
+| `statusbar-dev` (Sonnet, high) | Read, Edit, Write, Grep, Glob, Bash | `tdd` | none | edit check, builder git guard, demo guard |
+| `mod-dev` (Opus, high) | those plus Skill | `tdd`, `plugin-authoring` | none | edit check, builder git guard, demo guard |
+| `installer-dev` (Opus, high) | `statusbar-dev`'s plus PowerShell | `tdd` | none | edit check, builder git guard, demo guard |
+| `skill-writer` (Opus, high) | `installer-dev`'s plus Skill | `tdd`, `writing-for-agents` | none | edit check, builder git guard, demo guard |
 | `docs-writer` (Sonnet, medium) | Read, Edit, Write, Grep, Glob, Bash | none | none | builder git guard, demo guard |
 | `engine-scout` (Sonnet, medium) | Read, Grep, Glob, Bash, PowerShell, WebFetch, WebSearch, Write | `live-check` | none | notes guard (its Write reaches only `shared/notes/claude-code` in the wiki clone), scout git guard, demo guard |
 | `platform-scout` (Sonnet, medium) | same as `engine-scout` | none | Microsoft Learn (remote) | notes guard (`shared/notes/windows`), scout git guard, demo guard |
 | `live-checker` (Sonnet, medium) | Read, Write, Grep, Glob, Bash, PowerShell | `live-check` | Playwright browser, 19 of its tools disallowed | scout git guard, demo guard |
 | `machine-checker` (Sonnet, medium) | Read, Grep, Glob, Bash, PowerShell | `setup-check` | none | scout git guard, demo guard |
-| `test-runner` (Haiku, low) | Bash, Read | none (it also skips CLAUDE.md) | none | scout git guard, demo guard |
-| `merger` (Sonnet, medium) | Read, Edit, Grep, Glob, Bash | none | none | merger git guard, demo guard |
+| `test-runner` (Haiku, low) | Bash, Read | none | none | scout git guard, demo guard |
+| `merger` (Sonnet, medium) | Read, Edit, Grep, Glob, Bash | none | none | edit check, merger git guard, demo guard |
 
 The builders (the first five rows) run in a worktree of their own, fresh per ticket. The three verifiers and the merger
+skip both CLAUDE.md files and the auto-memory index (`omitClaudeMd`): their own file and preloads carry their job, so
+they spend nothing on the lead's rules. Only mod-dev and skill-writer hold the Skill tool, which brings the whole skill
+listing into a spawn; statusbar-dev and installer-dev get their preloaded `tdd` without it. The three verifiers and the merger
 have a turn limit (`maxTurns`), the scouts and builders none.
 
 This repo's own lead toolset and roster are the worked example. Another project gets the same shape, not the same
@@ -234,7 +237,8 @@ roster: its own `.claude/settings.json` (plugins at project scope, skill trims, 
 history, each with an MCP server only when that one agent needs it, written in its frontmatter. The global layer carries
 only what is the same everywhere. A plugin the project enables is not downloaded by enabling it: on each PC, run
 `install.ps1 -Project <clone>` once in every clone that enables one (see [Set up a new machine](#set-up-a-new-machine-windows));
-`-Check -Project <clone>` shows one row per plugin.
+`-Check -Project <clone>` shows one row per plugin. It covers the plugins from a marketplace (`<name>@<marketplace>`),
+not the ones Claude Code loads itself (`@skills-dir`, from the clone's `.claude/skills/`).
 
 ## Set up a new machine (Windows)
 
@@ -254,7 +258,7 @@ only what is the same everywhere. A plugin the project enables is not downloaded
 
 2. Open a new terminal. Both installs change the PATH, and the shell that ran them keeps its old one, so `claude`,
    `gh` and `npm` are not found there.
-3. In the new terminal: `npm i -g pnpm`, run `claude` once and sign in, then `gh auth login`.
+3. In the new terminal: run `claude` once and sign in, then `gh auth login`.
 4. Clone, check and install:
 
    ```powershell
@@ -265,9 +269,9 @@ only what is the same everywhere. A plugin the project enables is not downloaded
    ```
 
    `install.cmd` runs `install.ps1` under PowerShell 7 when it is installed, else Windows PowerShell, past 5.1's
-   blocked-scripts policy. From Git Bash, run `./install.sh`, which calls it. `-Check` before the first install
-   changes nothing and shows what the install will fix: with no `~/.claude/settings.json` yet, its `Claude Code
-   settings` row and the rows that read that file fail.
+   blocked-scripts policy. From Git Bash, run `./install.sh`, which picks the engine the same way. `-Check` before
+   the first install changes nothing and shows what the install will fix: with no `~/.claude/settings.json` yet, its
+   `Claude Code settings` row and the rows that read that file fail.
 
 5. Restart Claude Code and open a new terminal tab.
 
@@ -321,10 +325,18 @@ install rewrites them. The marketplace's source is the clone's own `extraKnownMa
 `anthropics/claude-plugins-official` for `claude-plugins-official`; with neither, nothing is added and the failure says
 so. A `ref` the entry pins goes to the add as `owner/repo#ref` (or `<git URL>#ref`), which Claude Code 2.1.332 reads.
 The add has no form for a sub-path (`path`) or `sparsePaths`, nor for a ref after a URL it does not take for git (one
-not ending `.git`, off github.com), so when it adds a marketplace without one of those, that plugin's row is a FAIL
-naming what was dropped. It then prints one row per enabled plugin (`at project scope`, a FAIL while missing), or one `Project plugins`
-row when the file enables none (`ok`), is not JSON or the folder is missing (a FAIL). `-Check -Project <clone>` prints
-only those rows and installs nothing; `-Json` works with it as with `-Check`. A second run installs nothing.
+not ending `.git`, off github.com). On every run, `-Check` too, once the plugin is installed, a marketplace the entry
+gives a source for is compared with the source `~/.claude/plugins/known_marketplaces.json` records for it: where it
+points (its kind and its repo, URL or path, a relative path taken from the clone) and each `ref`, `path` and
+`sparsePaths` the entry pins, case-sensitively. A GitHub `owner/repo` and a github.com git URL for it count as the same
+repo, in any case, as Claude Code takes them. While the record points elsewhere (the marketplace was already known from
+another source), lacks a pin or holds it otherwise (the add dropped it), or cannot be read, that plugin's row is a FAIL
+naming the difference. An entry after one of Claude Code's own suffixes (`@skills-dir`, a plugin it loads from the clone's
+`.claude/skills/`, and `@builtin`, `@inline` and `@synced`) is not from a marketplace, so it is skipped. It then
+prints one row per enabled marketplace plugin (`at project scope`, a FAIL while missing), or one `Project plugins` row
+when the file enables none (`ok`, naming any skipped ones), is not JSON or the folder is missing (a FAIL). `-Check
+-Project <clone>` prints only those rows and installs nothing; `-Json` works with it as with `-Check`. A second run
+installs nothing.
 
 It backs up the previous files (`CLAUDE.md`, `settings.json`, `statusbar.py`, `keybindings.json`, the state file,
 `agents/`, `~/.claude.json` and the plugin records `known_marketplaces.json` and `installed_plugins.json`, plus the
@@ -500,7 +512,12 @@ The user level (written into `~/.claude/` on every PC) holds only:
   `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run);
 - the global rules (`global/CLAUDE.md` here, written as `~/.claude/CLAUDE.md`; see [The team lead](#the-team-lead));
 - skills: `advisor-switch`, `chief-of-staff`, `setup-check` and `pre-merge-review`;
-- saved workflows: `setup-review` (`workflows/setup-review.js` here, written into `~/.claude/workflows/`).
+- saved workflows: `setup-review` (`workflows/setup-review.js` here, written into `~/.claude/workflows/`). Run it as
+  `/setup-review round 3`, `/setup-review round=3 spec=75` or `/setup-review project D:\work\proj`: `round N` (also
+  `for round N`, `round N of M`), `spec N`, `#N` or `spec <issue URL>`, and `project <absolute path>`, a key taking
+  `=`, `:` or a space and spaces separating the keys. Without a project it reviews the session's working directory. A
+  target that is not a git repo, a spec that is no issue number from 1 or issue URL, a round that is no whole number
+  from 1, or text it cannot read, stops the run before any reviewer starts.
 
 Outside `~/.claude`, every PC also has the wiki clone in `C:\dev\agent-wiki`.
 

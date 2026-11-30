@@ -73,6 +73,32 @@ class LauncherTest(unittest.TestCase):
         self.assertIn("-Check", r.stdout + r.stderr)
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
 
+    def run_sh(self, env, *args):
+        bash = find_git_bash()
+        if not bash:
+            self.skipTest("Git Bash not found")
+        r = subprocess.run([bash, "./install.sh", *args], cwd=self.tmp, capture_output=True, text=True, env=env, timeout=120)
+        return r.returncode, r.stdout + r.stderr
+
+    def test_sh_passes_a_spaced_argument_from_a_spaced_folder(self):
+        # #115 item 3: through cmd.exe /c, a quoted script path and a quoted argument lost their outer quotes, so
+        # "C:\...\launch test ..." ran as "C:\...\launch". The folder here already holds a space.
+        self.assertIn(" ", self.tmp)
+        code, out = self.run_sh(os.environ.copy(), "-Project", r"C:\dev\my project", "-Check")
+        self.assertIn(r"-Project|C:\dev\my project|-Check", out)
+        self.assertEqual(code, 3, out)
+
+    def test_sh_falls_back_to_windows_powershell(self):
+        env = os.environ.copy()
+        env["PATH"] = os.pathsep.join([SYSTEM32, os.path.join(SYSTEM32, "WindowsPowerShell", "v1.0")])
+        if not shutil.which("powershell", path=env["PATH"]) or shutil.which("pwsh", path=env["PATH"]):
+            self.skipTest("need powershell.exe and no pwsh on the trimmed PATH")
+        env["PSModulePath"] = r"C:\Program Files\PowerShell\7\Modules"  # a parent pwsh's value; the launcher must clear it
+        code, out = self.run_sh(env, "-Project", r"C:\dev\my project")
+        self.assertIn("Desktop", out)
+        self.assertIn(r"-Project|C:\dev\my project", out)
+        self.assertEqual(code, 3, out)
+
 
 if __name__ == "__main__":
     unittest.main()
