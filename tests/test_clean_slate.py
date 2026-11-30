@@ -123,7 +123,7 @@ def plugin_list(*entries):
 MARKETS = json.dumps([
     {"name": "claude-plugins-official", "source": "github"},
     {"name": "good-css", "source": "github"},
-    {"name": "marshell", "source": "directory"},
+    {"name": "team-docs", "source": "directory"},
 ])
 
 
@@ -219,10 +219,10 @@ class CleanSlateBase:
 
     def test_every_marketplace_but_the_official_one_is_removed(self):
         out, calls = self.run_driver(mode="markets", markets=MARKETS)
-        self.assertEqual(out["Removed"], ["good-css", "marshell"])
+        self.assertEqual(out["Removed"], ["good-css", "team-docs"])
         self.assertEqual(
             [c for c in calls if "marketplace remove" in c],
-            ["claude plugin marketplace remove good-css", "claude plugin marketplace remove marshell"],
+            ["claude plugin marketplace remove good-css", "claude plugin marketplace remove team-docs"],
         )
 
     def test_the_known_marketplaces_file_is_the_fallback(self):
@@ -247,7 +247,7 @@ class CleanSlateBase:
 
     def test_a_failed_marketplace_removal_is_reported(self):
         out, calls = self.run_driver(mode="markets", markets=MARKETS, fail="remove good-css")
-        self.assertEqual(out["Removed"], ["marshell"])
+        self.assertEqual(out["Removed"], ["team-docs"])
         self.assertEqual(out["Failed"], ["marketplace remove good-css"])
 
     # Files and folders

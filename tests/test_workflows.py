@@ -576,5 +576,26 @@ class SetupReviewRunTest(unittest.TestCase):
         self.assertEqual(out["result"]["round"], 1)
 
 
+class NoPersonalProjectNameTest(unittest.TestCase):
+    def test_no_tracked_text_file_outside_tests_names_one_of_the_users_projects(self):
+        # Why: this repo describes the global and user setup and the per-project method in general terms; it never
+        # names the user's own projects. The repo, its GitHub owner and the wiki are part of the setup, so they are
+        # not listed.
+        names = ("marshell", "omnichannel", "inwire", "bookandry")
+        listing = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True).stdout
+        paths = [p.decode("utf-8") for p in listing.split(b"\0") if p]
+        paths = [p for p in paths if not p.startswith("tests/") and os.path.isfile(os.path.join(ROOT, p))]
+        self.assertTrue(paths)
+        hits = []
+        for rel in paths:
+            with open(os.path.join(ROOT, rel), "rb") as f:
+                data = f.read()
+            if b"\0" in data:
+                continue  # a picture or another binary
+            lower = data.decode("utf-8", "replace").lower()
+            hits += ["%s: %s" % (rel, n) for n in names if n in lower]
+        self.assertEqual(hits, [])
+
+
 if __name__ == "__main__":
     unittest.main()
