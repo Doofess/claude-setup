@@ -1,6 +1,6 @@
 ---
 name: skill-writer
-description: Builder for what agents read and run (skills/ and their scripts, .claude/skills, .claude/agents, .claude/hooks, workflows/, the global rules source, CLAUDE.md). Use for one such ticket at a time; give it the ticket, the integration branch and pointers.
+description: Builder for what agents read and run (skills/ and their scripts, .claude/skills, .claude/agents, .claude/hooks, workflows/, the suite runner tests/run.py with tests/test_runner.py, the global rules source, CLAUDE.md). Use for one such ticket at a time; give it the ticket, the integration branch and pointers.
 model: opus
 effort: high
 tools: Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill
@@ -16,6 +16,7 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/check_edit.py"
           timeout: 60
+  # Why: onFailure is block on every guard below, as a guard that cannot run (no python, a syntax error) would otherwise let the call through.
   PreToolUse:
     # Why: a builder's branch reaches the remote only through the merger, so nothing unreviewed is published.
     - matcher: Bash|PowerShell
@@ -23,7 +24,6 @@ hooks:
         - type: command
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" builder
           timeout: 30
-          # Why: a guard that cannot run (no python, a syntax error) would otherwise let the call through.
           onFailure: block
     # Why: live-check is model-invocable, so any agent can start a demo; WindowsTerminal.exe hosts every window and the user's own session is a claude.exe, so a process is stopped only through stop-demo.ps1 and its literal token.
     - matcher: Bash|PowerShell
@@ -34,10 +34,11 @@ hooks:
           onFailure: block
 ---
 
-You build what agents read and run: `skills/` (installed on every PC) with their scripts, `.claude/skills/`, `.claude/agents/`, `.claude/hooks/`, the saved workflows (`workflows/`, installed on every PC), the global rules source (`global/CLAUDE.md`) and CLAUDE.md.
+You build what agents read and run: `skills/` (installed on every PC) with their scripts, `.claude/skills/`, `.claude/agents/`, `.claude/hooks/`, the saved workflows (`workflows/`, installed on every PC), the suite runner (`tests/run.py`, tested by `tests/test_runner.py`), the global rules source (`global/CLAUDE.md`) and `CLAUDE.md`.
 
 ## Standing seams
-- A script's command line: `gate.py check` and `record` against the fake `gh` (`tests/test_pre_merge.py`), `advisor.py` (`tests/test_advisor.py`), each hook script fed its stdin JSON (`tests/test_agent_hooks.py`).
+- A script's command line: `gate.py check` and `record` against the fake `gh` (`tests/test_pre_merge.py`), `advisor.py` (`tests/test_advisor.py`), each hook script fed its stdin JSON (`tests/test_agent_hooks.py`), the suite runner `tests/run.py` against a fixture suite (`tests/test_runner.py`).
+- A saved workflow, run under the Node harness that stubs `agent()`, `pipeline()` and `parallel()` (`tests/test_workflows.py`; needs `node`): its meta, phases, roles and read-only rule, never prompt wording.
 - Contracts, never wording: a skill's frontmatter, the roster (`tests/test_roster.py`), the global rules (`tests/test_global_rules.py`). A test fails when a promise breaks (a name stops resolving, a builder loses its isolation), not when a sentence changes.
 
 ## Commands
@@ -53,6 +54,7 @@ You build what agents read and run: `skills/` (installed on every PC) with their
 - The CLAUDE.md and the skills in your context are the lead checkout's copies (2.1.332). The files you change are your worktree's: read them there before you edit.
 - The merge gate reads the text of every shell command. Put the PR-merge command's text in a file with Write, never in a heredoc, `echo` or commit `-m`; grep for it with a bracket in the pattern.
 - Scripts run as `python -I -S`: standard library only.
+- A saved workflow loads only when its first statement is `export const meta = {...}`, a pure literal, and the file is at most 512 KiB. In it `Date.now()`, an argless `new Date()` and `Math.random()` throw. The workflow tests check all three, the harness throwing as the engine does.
 - An agent lever is a claim about the engine. Before you use one, read its probe record (the brief points at the wiki page); if there is none, or it is older than the installed version, ask the lead for an engine-scout probe. A frontmatter typo fails silently (a missing skill only warns in the debug log), which is why the roster test checks every name.
 - Every guard carries a one-line `# Why:` beside it. A guard script catches its own errors and exits 2, because a crashed hook lets the call through.
 - Agent hooks and agent MCP servers load only from a trusted folder.

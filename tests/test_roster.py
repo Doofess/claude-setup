@@ -50,6 +50,19 @@ ROSTER = {
 BUILDERS = ("statusbar-dev", "mod-dev", "installer-dev", "skill-writer", "docs-writer")
 CODE_BUILDERS = BUILDERS[:4]
 SCOUTS = ("engine-scout", "platform-scout")
+# Tracked top-level entries no builder owns, each with why.
+NO_BUILDER = {
+    "tests/": "a test goes with the code it tests (the runner itself is skill-writer's, in OWNED_FILES)",
+    "GLOSSARY.md": "Matt's domain-modeling writes it, in the lead's grilling with the user (docs/agents/domain.md)",
+    "LICENSE": "the user's own choice of licence",
+    ".gitignore": "a line goes with the change that needs it, as a test does",
+    ".gitattributes": "a line goes with the change that needs it, as a test does",
+}
+# Files the user gave a builder on 2026-11-30 (#103): named in its description, scope line, standing seams and row.
+OWNED_FILES = {
+    "skill-writer": ("tests/run.py", "tests/test_runner.py"),
+    "installer-dev": ("package.json", "package-lock.json", "biome.json", "ruff.toml"),
+}
 MAX_TURNS = {"live-checker": "60", "machine-checker": "40", "test-runner": "15", "merger": "40"}
 # Skills that live outside this repo: Claude Code's built-in one, and Matt Pocock's plugin under its qualified names.
 OUTSIDE_SKILLS = {"plugin-authoring", TDD, "mattpocock-skills:writing-for-agents"}
@@ -138,6 +151,13 @@ def hooks_of(front):
 class RosterTest(unittest.TestCase):
     def setUp(self):
         self.agents = {name: (top(read(name)[0]), read(name)[1], read(name)[0]) for name in ROSTER}
+
+    def scope(self, name):
+        """A builder's scope line: the first paragraph of its body."""
+        return self.agents[name][1].strip().split("\n\n", 1)[0]
+
+    def section(self, name, heading):
+        return self.agents[name][1].split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
 
     def test_the_roster_is_exactly_these_11_files(self):
         self.assertEqual(len(ROSTER), 11)
@@ -235,20 +255,22 @@ class RosterTest(unittest.TestCase):
             if not file.endswith(".md"):
                 continue
             front, _ = read(file[:-3])
-            event, guards, reasons = None, [], []
+            event, guards, reasons, shared = None, [], [], None
             lines = front.splitlines()
             for i, line in enumerate(lines):
                 m = re.match(r"^  (\w+):$", line)
                 if m:
-                    event = m.group(1)
+                    event, shared = m.group(1), lines[i - 1].strip()
                 elif line.startswith("        - type: "):
                     guards.append([event, line.split(": ", 1)[1], None])
                 elif line.startswith("          onFailure: "):
                     guards[-1][2] = line.split(": ", 1)[1]
-                    reasons.append(lines[i - 1].strip())
+                    above = lines[i - 1].strip()
+                    reasons.append(above if above.startswith("#") else shared)
             self.assertTrue(guards, file)
-            # The global Guards rule: a guard carries its reason beside it, so the first onFailure says why.
-            self.assertRegex(reasons[0], r"^# Why: .{30,}", file)
+            # The global Guards rule (#98 item 18): every onFailure carries its reason, beside it or once above its event.
+            for reason in reasons:
+                self.assertRegex(reason, r"^# Why: .*onFailure.{30,}", file)
             for event, kind, on_failure in guards:
                 self.assertEqual((kind, on_failure), ("command", "block" if event == "PreToolUse" else None), file)
 
@@ -495,7 +517,7 @@ class RosterTest(unittest.TestCase):
             "skill-writer": [suite],
             "docs-writer": [suite],
             "test-runner": [suite, mod, validate],
-            "merger": [suite, mod],
+            "merger": [suite, mod, validate],  # #103 item 8: the merge commit's mod is type-checked too
             "live-checker": ["capture.ps1", "python statusbar.py --demo"],  # the docs picture's sample (#94)
             "engine-scout": [".claude/skills/live-check/engine.ps1"],
             "machine-checker": ["install.ps1 -Check -Json"],
@@ -503,22 +525,50 @@ class RosterTest(unittest.TestCase):
             for command in commands:
                 self.assertIn(command, self.agents[name][1], name)
 
-    def test_every_folder_of_the_repo_has_a_builder_and_the_global_ones_are_on_the_map(self):
-        # #94 item 10: workflows/ shipped with no builder and was missing from "What lives where". A builder's row in the
-        # Agents table names each top-level folder (docs/ is the docs-writer's, tests/ go with their code).
+    def test_every_tracked_top_level_entry_has_a_builder_and_the_global_ones_are_on_the_map(self):
+        # #94 item 10: workflows/ shipped with no builder and was missing from "What lives where". #103 (the user,
+        # 2026-11-30): tests/run.py and the lint and package pins had none either. Each tracked top-level file and folder
+        # is named, in backticks, in one builder's row of the Agents table and in that builder's scope line.
         with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
             text = f.read()
         rows = {m.group(1): m.group(2) for m in re.finditer(r"^\| `([\w-]+)` \| [^|]+ \| (.+) \|$", text, re.MULTILINE)}
-        owned = " ".join(rows[name] for name in BUILDERS)
-        folders = [d for d in os.listdir(ROOT) if os.path.isdir(os.path.join(ROOT, d))
-                   and (d == ".claude" or not d.startswith("."))  # the rest are git's and the tools' caches
-                   and d not in ("tests", "docs", "node_modules", "backups", "__pycache__")]
-        for folder in folders:
-            self.assertIn("`%s/" % folder, owned, folder)
+        p = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+        if p.returncode != 0:
+            self.skipTest("not a git checkout: " + p.stderr)
+        entries = {path.split("/", 1)[0] + ("/" if "/" in path else "") for path in p.stdout.splitlines()}
+        self.assertIn("install.ps1", entries)
+        for entry in sorted(entries - set(NO_BUILDER)):
+            token = "`" + entry + ("" if entry.endswith("/") else "`")
+            owners = [name for name in BUILDERS if token in rows[name] and token in self.scope(name)]
+            self.assertTrue(owners, entry)
+        for name, files in OWNED_FILES.items():
+            description, seams = self.agents[name][0]["description"], self.section(name, "Standing seams")
+            for file in files:
+                for where, part in (("row", rows[name]), ("scope line", self.scope(name)), ("seams", seams)):
+                    self.assertIn("`%s`" % file, part, "%s: %s's %s" % (file, name, where))
+                self.assertIn(file, description, name)
         self.assertIn("`workflows/`", rows["skill-writer"])
-        self.assertIn("`workflows/`", self.agents["skill-writer"][1].strip().split("\n\n", 1)[0])  # its scope line
+        self.assertIn("`workflows/`", self.scope("skill-writer"))
         global_layer = next(line for line in text.splitlines() if line.startswith("- The global layer, installed"))
         self.assertIn("`workflows/`", global_layer)
+
+    def test_mod_dev_reads_the_surfaces_a_mod_cannot_change_before_it_builds(self):
+        # #98 item 7: #94 dropped mod-dev's live-check preload and with it the list of engine behaviours the d.ts cannot
+        # show, so a ticket for one got built around instead of reported. The pointer names a section that resolves.
+        line = next(line for line in self.section("mod-dev", "Pitfalls").splitlines() if "`.claude/skills/live-check/SKILL.md`" in line)
+        section = re.search(r'"([^"]+)"', line).group(1)
+        with open(os.path.join(ROOT, ".claude", "skills", "live-check", "SKILL.md"), encoding="utf-8") as f:
+            headings = [h for h in f.read().splitlines() if h.startswith("## ")]
+        self.assertEqual(len([h for h in headings if h[3:].startswith(section)]), 1, section)
+        self.assertIn("report", line)
+
+    def test_every_test_module_is_a_code_builders_seam(self):
+        # #103 (SIM 0006): #96 gave workflows/ to skill-writer but not tests/test_workflows.py, so a workflow ticket stopped
+        # at step 3 to agree a seam that existed. A module named in a builder's seams or commands is one it may test at.
+        named = "".join(self.section(name, heading) for name in CODE_BUILDERS for heading in ("Standing seams", "Commands"))
+        for module in sorted(os.listdir(os.path.join(ROOT, "tests"))):
+            if module.startswith("test_") and module.endswith(".py"):
+                self.assertTrue(re.search(r"\b%s\b" % module[:-3], named), module)
 
     def test_claude_md_lists_every_agent_and_every_guard(self):
         with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
