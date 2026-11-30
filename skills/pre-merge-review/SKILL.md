@@ -33,7 +33,9 @@ are the whole procedure; the gate rows further down apply only where it is wired
    Accept none on the reviewer's say-so, and dismiss none as "probably fine". Each finding ends as one of:
    - **fixed**: the code showed the problem; say what changed.
    - **not changed**: the code shows the finding is wrong or harmless; name the line or test that shows it.
-5. **Fixes.** Commit them, run the project's checks, push. New commits are a new head: back to step 2 for it (note the
+5. **Fixes.** On prose (rules, skills, docs), fix a finding by removing text or pointing at what already says it
+   before adding a clause: each added clause draws the next round's findings. Take a finding that is really a process
+   question to the user. Commit the fixes, run the project's checks, push. New commits are a new head: back to step 2 for it (note the
    new `headRefOid`), however small the change. Stop when a review leaves nothing that needs a change. If a third round
    still finds something that needs a change, stop and ask the user how to go on.
 6. **Record.** Write the verdicts to a file outside the repository (the system temp folder) with the file-writing tool,
