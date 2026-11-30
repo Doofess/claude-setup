@@ -281,10 +281,15 @@ font and colour scheme. On a PC that still has the old setup, its first run also
   come first. A wiki with uncommitted changes, untracked files or unpushed commits, or on no branch, is left exactly
   as it is and named in yellow: commit and push it yourself, and the next run follows the remote again. An empty wiki
   repo clones fine, and is followed once it has a page;
+- gives the claude-setup clone a commit identity: a `git clone` writes none and neither PC has a global git identity,
+  so without it a builder's first commit fails with "Author identity unknown". Each of `user.name` and `user.email`
+  the clone has no value for, in any git config, is set in its own `.git/config` from the GitHub account `gh` is
+  signed in to: the account's name (its login when the name is empty) and its noreply address,
+  `<id>+<login>@users.noreply.github.com`. Nothing is written to the global config and nothing is asked. With `gh`
+  signed out the `Repo commit identity` row fails and names what to type: `gh auth login`, then `install.cmd` again;
 - gives the wiki clone a commit identity: each of `user.name` and `user.email` it has no value for, in any git config,
-  is copied from the claude-setup clone's effective config into the wiki's own `.git/config`. Neither PC has a global
-  git identity, so without it the lead's first wiki commit fails with "Author identity unknown". A value the wiki
-  already has is never overwritten;
+  is copied from the claude-setup clone's effective config into the wiki's own `.git/config`, so the lead's wiki
+  commits work too. A value either clone already has is never overwritten;
 - installs the two linters the builders' check hooks run on every edit, when they are missing: ruff
   (`winget install --id astral-sh.ruff -e`) and Biome, the version `package.json` pins (`npm ci` in the clone, which
   puts it in `node_modules`, so Node must be installed; a worktree has no `node_modules` of its own, so like the edit
@@ -362,8 +367,10 @@ JSON object; before the first install it reads `missing`, a FAIL, and the rows t
 no raw error), Claude Code's theme (`custom:clear` with its file), the status line command (ending in `--labels`
 exactly when the PC has no Nerd Font), `Auto-compact window` (the window `~/.claude/settings.json` gives Opus 5.5, in
 Claude Code's order: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in its `env` or the shell's, then the model's `modelSettings`
-entry, then the top-level `autoCompactWindow`; compared as a token count, so `1M` or `1000k` passes for the template's 1000000 and any other window is a FAIL), the session-cards mod
-being loaded, and Claude Code 2.1.308+ from the native installer (`claude` resolving to `~/.local/bin/claude.exe`,
+entry, then the top-level `autoCompactWindow`; a value the status bar cannot read, such as `abc` or `0`, is skipped
+as the bar skips it, though one in `env` still hides the shell's; compared as a token count, so `1M` or `1000k` passes for the template's 1000000 and any other window is a FAIL), the session-cards mod
+being loaded (from the clone's `mods/session-cards`, or for a worktree's `-Check` its main checkout's, which the
+install from main listed), and Claude Code 2.1.308+ from the native installer (`claude` resolving to `~/.local/bin/claude.exe`,
 with its version in `~/.local/share/claude/versions`), Python 3.10+ and Git Bash. The shell rows cover the rest:
 `Terminal profile overrides` (no profile sets its own font or colour scheme; `-KeepFont` / `-SkipFont` excuse font overrides and `-KeepScheme` colour scheme ones, and the row shows `kept`), `Terminal default profile` (PowerShell 7),
 `Git Bash profile` (present in Windows Terminal), `PowerShell 7` (pwsh found), `Windows PowerShell policy`
@@ -375,14 +382,16 @@ sample data and prints it, so a broken bar or a mangled meter glyph stops the in
 Two rows cover the linters: `ruff` (found, with its version) and `Biome` (the Biome the edit check runs, from the
 clone's `node_modules` or, in a worktree, the main checkout's, is the version that folder's `package.json` pins; the
 row names the folder, and another version is a FAIL until the next install's `npm ci` there).
-Five rows cover the global layer, and read only too: `Global rules file` (`~/.claude/CLAUDE.md` byte for byte the
+Six rows cover the global layer, and read only too: `Global rules file` (`~/.claude/CLAUDE.md` byte for byte the
 same as `global/CLAUDE.md`; `missing` or `differs` is a FAIL, and so is a clone without the source), `Saved workflows`
 (each `workflows/*.js` and its state in `~/.claude/workflows/`; one `missing` or `differs` is a FAIL), `agent-wiki`
 (`clean`, or what it is instead: `missing`, `not a clone` and `unreachable` are a FAIL; `dirty`, `ahead`,
 `diverged` and `detached` show `kept`, since that is your work and the installer leaves it; `behind` shows `kept`
 under `-Check`, with a note that the next full run fast-forwards it, and is a FAIL after a full run, whose
-fast-forward then failed; `-Check` reads the remote with `git ls-remote` and never fetches), `Wiki commit identity`
-(the `user.name <user.email>` the wiki clone commits as; an unset one, or no clone, is a FAIL until the next full run
+fast-forward then failed; `-Check` reads the remote with `git ls-remote` and never fetches), `Repo commit identity`
+(the `user.name <user.email>` the claude-setup clone commits as; an unset one is a FAIL that names what to type,
+`gh auth login`, then the clone's `install.cmd`, whose next full run sets it from gh), `Wiki commit identity`
+(the same for the wiki clone; an unset one, or no clone, is a FAIL until the next full run
 copies the claude-setup clone's) and `Pre-merge gate` (`~/.claude/skills/pre-merge-review/gate.py` present).
 One row covers this repo's own plugin: `Matt Pocock plugin` (`claude plugin list --json`, run in the clone, shows
 `mattpocock-skills@claude-plugins-official` at project scope for this clone (a `projectPath` that is its main checkout
