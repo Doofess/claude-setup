@@ -172,7 +172,7 @@ class CleanSlateBase:
         listing = plugin_list(
             ("superpowers@claude-plugins-official", "user"),
             ("good-css@good-css", "user"),
-            ("good-css@good-css", "project", "C:\\dev\\Airport"),
+            ("good-css@good-css", "project", "C:\\dev\\my-project"),
             ("local-one@mine", "local", "C:\\dev\\Other"),
             ("cc-plugin-privacy@builtin", "user"),
             ("session-cards@inline", "session"),
@@ -187,7 +187,7 @@ class CleanSlateBase:
         )
         self.assertEqual(
             sorted((e["Id"], e["Scope"], e["Path"]) for e in out["Elsewhere"]),
-            [("good-css@good-css", "project", "C:\\dev\\Airport"), ("local-one@mine", "local", "C:\\dev\\Other")],
+            [("good-css@good-css", "project", "C:\\dev\\my-project"), ("local-one@mine", "local", "C:\\dev\\Other")],
         )
         self.assertEqual(out["Failed"], [])
 

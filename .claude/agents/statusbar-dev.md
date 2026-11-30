@@ -3,7 +3,7 @@ name: statusbar-dev
 description: Builder for the status bar (statusbar.py and tests/test_statusbar.py). Use for one status bar ticket at a time; give it the ticket, the integration branch and pointers.
 model: sonnet
 effort: high
-tools: Read, Edit, Write, Grep, Glob, Bash, Skill
+tools: Read, Edit, Write, Grep, Glob, Bash
 skills:
   - mattpocock-skills:tdd
 isolation: worktree
@@ -54,6 +54,7 @@ You build the status bar: `statusbar.py`, one stdlib-only file that Claude Code 
 - The installer checks the bar on sample data (`Test-StatusBar`), which is why the whole suite runs at the end.
 - Tests judge colours by hue family and glyphs by escape code. Write glyphs as `\uXXXX` escapes.
 - A picture of the bar is the live checker's job. Say "needs a live check" in your report and name your worktree.
+- You have no Skill tool. Where tdd sends you to `codebase-design` (an interface's shape is in question), report the question with a one-line case, as step 3 does a new seam.
 
 ## Guards
 - Edits are linted on save (`check_edit.py`), so a finding reaches you on the edit that caused it. Fix what it reports.

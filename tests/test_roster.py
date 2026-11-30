@@ -26,10 +26,10 @@ TDD = "mattpocock-skills:tdd"
 
 # name: (model, effort, tools, preloaded skills, hooks as (event, matcher, script and arguments))
 ROSTER = {
-    "statusbar-dev": ("sonnet", "high", BUILDER_TOOLS, [TDD], [CHECK_EDIT, BUILDER_GUARD, DEMO_GUARD]),
+    "statusbar-dev": ("sonnet", "high", "Read, Edit, Write, Grep, Glob, Bash", [TDD], [CHECK_EDIT, BUILDER_GUARD, DEMO_GUARD]),
     # mod-dev hands live checks to the live-checker and engine questions to engine-scout (the user, 2026-11-30, #94).
     "mod-dev": ("opus", "high", BUILDER_TOOLS, [TDD, "plugin-authoring"], [CHECK_EDIT, BUILDER_GUARD, DEMO_GUARD]),
-    "installer-dev": ("opus", "high", "Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill", [TDD],
+    "installer-dev": ("opus", "high", "Read, Edit, Write, Grep, Glob, Bash, PowerShell", [TDD],
                       [CHECK_EDIT, BUILDER_GUARD, DEMO_GUARD]),
     "skill-writer": ("opus", "high", "Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill",
                      [TDD, "mattpocock-skills:writing-for-agents"], [CHECK_EDIT, BUILDER_GUARD, DEMO_GUARD]),
@@ -44,8 +44,9 @@ ROSTER = {
                      [DEMO_GUARD, SCOUT_GUARD]),
     "machine-checker": ("sonnet", "medium", "Read, Grep, Glob, Bash, PowerShell", ["setup-check"], [SCOUT_GUARD, DEMO_GUARD]),
     "test-runner": ("haiku", "low", "Bash, Read", [], [SCOUT_GUARD, DEMO_GUARD]),
+    # The merger edits code when it resolves a conflict, so its edits are checked as a builder's are (#114).
     "merger": ("sonnet", "medium", "Read, Edit, Grep, Glob, Bash", [],
-               [("PreToolUse", "Bash|PowerShell", "git_guard.py merger"), DEMO_GUARD]),
+               [CHECK_EDIT, ("PreToolUse", "Bash|PowerShell", "git_guard.py merger"), DEMO_GUARD]),
 }
 BUILDERS = ("statusbar-dev", "mod-dev", "installer-dev", "skill-writer", "docs-writer")
 CODE_BUILDERS = BUILDERS[:4]
@@ -63,6 +64,8 @@ OWNED_FILES = {
     "skill-writer": ("tests/run.py", "tests/test_runner.py"),
     "installer-dev": ("package.json", "package-lock.json", "biome.json", "ruff.toml"),
 }
+SKILL_TOOL = ("mod-dev", "skill-writer")
+OMIT_CLAUDE_MD =("test-runner", "merger", "live-checker", "machine-checker")
 MAX_TURNS = {"live-checker": "60", "machine-checker": "40", "test-runner": "15", "merger": "40"}
 # Skills that live outside this repo: Claude Code's built-in one, and Matt Pocock's plugin under its qualified names.
 OUTSIDE_SKILLS = {"plugin-authoring", TDD, "mattpocock-skills:writing-for-agents"}
@@ -194,11 +197,17 @@ class RosterTest(unittest.TestCase):
                 in_repo = any(os.path.isfile(os.path.join(ROOT, folder, skill, "SKILL.md")) for folder in ("skills", os.path.join(".claude", "skills")))
                 self.assertTrue(in_repo or skill in OUTSIDE_SKILLS, skill)
 
-    def test_every_code_builder_preloads_tdd_and_can_follow_its_pointers(self):
+    def test_every_code_builder_preloads_tdd_and_knows_where_its_pointer_leads(self):
+        # Why (#114): the Skill tool brings the whole skill listing into every spawn, and preloads arrive without it, so
+        # only the builders whose tickets reach other skills hold it. tdd points at codebase-design through the Skill
+        # tool; a builder without it says what it does there instead.
         for name in CODE_BUILDERS:
             keys = self.agents[name][0]
             self.assertIn(TDD, items(keys["skills"]), name)
-            self.assertIn("Skill", keys["tools"].split(", "), name)  # tdd points at other skills by name
+            has_skill = "Skill" in keys["tools"].split(", ")
+            self.assertEqual(has_skill, name in SKILL_TOOL, name)
+            if not has_skill:
+                self.assertIn("`codebase-design`", self.section(name, "Pitfalls"), name)
         self.assertNotIn("skills", self.agents["docs-writer"][0])  # prose has no red-green loop
 
     def test_matts_plugin_is_enabled_for_the_skills_that_come_from_it(self):
@@ -471,9 +480,11 @@ class RosterTest(unittest.TestCase):
             self.assertIn("`g[i]t`", guards, name)
             self.assertNotIn("-c user.", self.agents[name][1], name)  # a scratch write takes no -c option
 
-    def test_only_the_test_runner_skips_the_rules_files(self):
+    def test_only_the_agents_that_need_no_rules_file_skip_them(self):
+        # Why (#114): the two CLAUDE.md files and the auto-memory index (2.1.332 drops all three together) are mostly
+        # the lead's; these four carry what they need in their body, preloads and brief.
         for name in ROSTER:
-            self.assertEqual(self.agents[name][0].get("omitClaudeMd"), "true" if name == "test-runner" else None, name)
+            self.assertEqual(self.agents[name][0].get("omitClaudeMd"), "true" if name in OMIT_CLAUDE_MD else None, name)
 
     def test_the_code_builders_share_one_ticket_loop(self):
         loops = {name: self.agents[name][1].split("\n## Ticket loop\n", 1)[1] for name in CODE_BUILDERS}
