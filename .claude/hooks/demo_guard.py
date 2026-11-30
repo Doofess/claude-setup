@@ -1,6 +1,6 @@
 """PreToolUse hook on the shells of every agent that preloads live-check: a demo is stopped only by its stop script.
 
-An allowlist. Any process-stopping verb anywhere in the command is refused: Stop-Process, taskkill, kill, pkill,
+An allowlist. Any process-stopping verb anywhere in the command is refused: Stop-Process, taskkill, kill, pkill, pskill,
 Terminate, CloseMainWindow, wmic, Remove-CimInstance, Invoke-CimMethod and their kind, through any wrapper. The one stop
 that passes is the whole command `pwsh -NoProfile -File .claude/skills/live-check/stop-demo.ps1 -Token livecheck-<32 hex>`,
 by that repo path or an absolute one ending in it, with the token written out as capture.ps1 printed it. Running capture.ps1 passes: its own stop is not in the command.
@@ -36,9 +36,10 @@ STOP_DEMO = re.compile(
 # read with the Read tool.
 STOP_DEMO_RUN = re.compile(r"stop-demo\.ps1", re.IGNORECASE)
 # A process-stopping verb anywhere: a hyphenated word (kill-switch) is not one.
+# Why each program by name: a word boundary keeps `kill` from matching inside pskill (Sysinternals) or gkill (Git Bash).
 # Why bare words for the methods: `% Terminate` and `ForEach-Object CloseMainWindow` call them with no `.` or `(`.
 STOP = re.compile(
-    r"(?<![\w-])(?:stop-process|spps|taskkill|tskill|kill|pkill|killall|wmic|stop-service|spsv|remove-ciminstance|rcim"
+    r"(?<![\w-])(?:stop-process|spps|taskkill|tskill|kill|pkill|killall|gkill|pskill|pskill64|wmic|stop-service|spsv|remove-ciminstance|rcim"
     r"|remove-wmiobject|rwmi|invoke-cimmethod|icim|invoke-wmimethod|iwmi|terminate|closemainwindow)(?![\w-])",
     re.IGNORECASE,
 )
