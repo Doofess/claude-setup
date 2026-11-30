@@ -695,9 +695,10 @@ class RosterTest(unittest.TestCase):
         self.assertEqual(len(rule), 1, flow)
         # 1: on the builder's worktree before the merger takes the branch, else after the PR merges and install runs.
         # 2: the PR refers to the ticket without closing it, and the ticket closes after the check passes.
-        # 3: a failure goes to a fresh builder of that area, on the same branch or a new one from main, then rechecks.
+        # 3: a failure goes to a fresh builder of that area, building on the failed builder's branch (git will not check
+        # out a branch the old worktree still holds) or on a new branch from main, then rechecks.
         for token in ("`live-checker`", "worktree", "merger", "`install.ps1`", "`machine-checker`", '"Refs #N"',
-                      '"Closes #N"', "fresh builder", "same ticket", "same branch", "new branch from main"):
+                      '"Closes #N"', "fresh builder", "same ticket", "failed builder's branch", "new branch from main"):
             self.assertIn(token, rule[0])
         for token in ('"Closes #N"', "fresh builder"):
             self.assertEqual(text.count(token), 1, token)
