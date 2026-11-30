@@ -665,6 +665,14 @@ class SetupReviewRunTest(unittest.TestCase):
             # Why: the snapshot quotes the path for git -C, where Bash never expands a ~, so the before snapshot
             # found no repository and the run stopped after an agent (PR #118 review).
             ({"project": "~/work/proj"}, "absolute"), ("project ~/work/proj", "absolute"), ("~", "absolute"),
+            # Why: a spec that is no issue number from 1 and no issue URL had every reviewer read issue #0 or a
+            # placeholder `repos/<owner>/<repo>/issues/<number>` (PR #118 review, round 2).
+            ({"spec": "foo"}, "issue URL"), ({"spec": 0}, "issue URL"), ({"spec": -3}, "issue URL"),
+            ({"spec": 1.5}, "issue URL"), ({"spec": True}, "issue URL"), ({"spec": "#0"}, "issue URL"),
+            ({"spec": "https://github.com/owner/repo/pull/9"}, "issue URL"),
+            ("spec=foo", "issue URL"), ("spec foo", "issue URL"), ("spec 0", "issue URL"), ("#0", "issue URL"),
+            ("spec https://github.com/owner/repo/pull/9", "issue URL"),
+            ("spec=https://github.com/owner/repo/issues/0", "issue URL"),
         )
         for bad, why in bad_args:
             with self.subTest(args=bad):

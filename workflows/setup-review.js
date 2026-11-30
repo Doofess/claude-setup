@@ -1,7 +1,7 @@
 export const meta = {
   "name": "setup-review",
   "description": "Read-only review of one project's whole Claude Code setup (the global layer plus the project's rules, roster, guards and settings) on 8 factors: 8 fresh Opus factor reviewers, each piped into its own Sonnet adversarial verifier, then one Sonnet report writer at low effort. No reviewer or verifier has Edit, Write or NotebookEdit, and git snapshots of the target before and after (2 Sonnet agents at low effort) catch a change to its tree, the run stopping when the first finds no repository: at most 19 agents.",
-  "whenToUse": "To review a project's agent setup end to end. Args, as text (`round 3 spec 75`, `round=3 project=<absolute path>`) or an object, all optional: project (an absolute path to a git repo; default the session's working directory), spec (issue number or URL), round (review round number).",
+  "whenToUse": "To review a project's agent setup end to end. Args, as text (`round 3 spec 75`, `round=3 project=<absolute path>`) or an object, all optional: project (an absolute path to a git repo; default the session's working directory), spec (issue number or issue URL), round (review round number).",
   "phases": [
     {"title": "Review", "detail": "git snapshot of the target, then 8 fresh read-only Opus factor reviewers, every finding with evidence", "model": "opus"},
     {"title": "Verify", "detail": "each factor's findings go to its own Sonnet adversarial verifier as soon as its review is done, then a second git snapshot", "model": "sonnet"},
@@ -122,7 +122,8 @@ const SNAPSHOT_SCHEMA = {
 // anything else stops the run before an agent starts, as `/setup-review for round 3` once reviewed "for round 3".
 
 const ARG_KEYS = ['project', 'spec', 'round']
-const ARG_FORMS_HELP = 'round N (also "for round N" and "round N of M"), spec N or #N or an issue URL, project <absolute path> or the bare path; a key takes "=", ":" or a space (round=3, spec: 75); or a JSON object {project, spec, round}'
+const ARG_FORMS_HELP = 'round N (also "for round N" and "round N of M"), spec N or #N (N from 1) or an issue URL, project <absolute path> or the bare path; a key takes "=", ":" or a space (round=3, spec: 75); or a JSON object {project, spec, round}'
+const ISSUE_URL = /^https?:\/\/[^/\s]+\/([^/\s]+)\/([^/\s]+)\/issues\/(\d+)$/
 
 // Each form starts the text or follows a space. round and spec read only a value of their own shape; a key written
 // with "=" or ":", and project before something path-like, take the text up to the next form.
@@ -184,13 +185,15 @@ function parseArgs(raw) {
     throw new Error(`setup-review: project "${project}" is not an absolute path${home}; pass ${ARG_FORMS_HELP}`)
   }
 
+  // A spec is an issue number from 1 or an issue URL; anything else stops the run, as unreadable text does.
   let spec
-  if (typeof given.spec === 'number' && Number.isInteger(given.spec) && given.spec > 0) spec = given.spec
-  else if (typeof given.spec === 'string' && given.spec.trim()) {
-    const s = given.spec.trim()
-    spec = /^#?\d+$/.test(s) ? Number(s.replace('#', '')) : s
-  } else if (given.spec !== undefined && given.spec !== null && given.spec !== '') {
-    log(`setup-review: ignored spec ${JSON.stringify(given.spec)}: pass an issue number or URL`)
+  const s = typeof given.spec === 'string' ? given.spec.trim() : given.spec
+  if (s !== undefined && s !== null && s !== '') {
+    const url = typeof s === 'string' ? ISSUE_URL.exec(s) : null
+    const n = typeof s === 'number' ? s : typeof s === 'string' && /^#?\d+$/.test(s) ? Number(s.replace('#', '')) : NaN
+    if (Number.isInteger(n) && n >= 1) spec = n
+    else if (url && Number(url[3]) >= 1) spec = s
+    else throw new Error(`setup-review: spec ${JSON.stringify(given.spec)} is neither an issue number from 1 nor an issue URL (https://github.com/<owner>/<repo>/issues/<N>); pass ${ARG_FORMS_HELP}`)
   }
 
   let round
@@ -212,8 +215,8 @@ const TARGET = project
 // in Bash and PowerShell alike, for gh to fill from the repo it runs in.
 function issueApiPath(s) {
   if (typeof s === 'number') return `repos/{owner}/{repo}/issues/${s}`
-  const m = /\/([^/\s]+)\/([^/\s]+)\/issues\/(\d+)/.exec(s)
-  return m ? `repos/${m[1]}/${m[2]}/issues/${m[3]}` : 'repos/<owner>/<repo>/issues/<number>'
+  const [, owner, repo, n] = ISSUE_URL.exec(s)
+  return `repos/${owner}/${repo}/issues/${n}`
 }
 
 // Why: the repo may be public, so anyone can open an issue or comment, and the reviewers' shells carry no guard. The
