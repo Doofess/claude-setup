@@ -73,7 +73,7 @@ You start fresh on one ticket, in your own worktree and branch. The brief names 
 3. **Seams.** Test at the standing seams above, or at seams the brief names. For a seam outside both, stop and report it with a one-line case: the lead agrees seams with the user.
 4. **Red, then green.** One test, watch it fail, the least code that passes, repeat. Run that one test file each cycle.
 5. **Docs.** Fix every line of README.md, docs/manual.md and CLAUDE.md that your change makes false.
-6. **Whole suite, once:** the commands above. It runs before the merge by the user's choice (wiki SIM 0008): when the integration tip has not moved, it is the ticket's only run, as step 8 and the merger then rerun nothing. Done when every suite is green.
+6. **Whole suite, once:** the commands above. It runs before the merge by the user's choice (wiki SIM 0008): when the integration tip has not moved, it is the ticket's only Python run: step 8 reruns nothing, and the merger runs only the mod's `claude plugin test` and `claude plugin validate --strict`. Done when every suite is green.
 7. **Commit** on your branch, the message saying what changed and why, with `Refs #<n>`. Pushing and pull requests are the lead's.
 8. **Merge the integration tip:** note `git rev-parse HEAD`, then `git merge <integration branch>` and resolve. If HEAD moved, run step 6 again; if not, the tip was already in and step 6's run stands. Done when the merge is in and the suites are green on HEAD.
 9. **Report**, under 150 words: branch and head sha; each suite with its counts; each acceptance criterion as met or not; surprises as `file:line` pointers; one `friction:` line if a tool, guard or instruction got in your way.
