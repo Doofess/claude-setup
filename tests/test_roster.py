@@ -634,6 +634,23 @@ class RosterTest(unittest.TestCase):
             if module.startswith("test_") and module.endswith(".py"):
                 self.assertTrue(re.search(r"\b%s\b" % module[:-3], named), module)
 
+    def test_matts_skills_read_a_ticket_routing_rule_that_points_at_the_roster_table(self):
+        # #120: to-tickets cut slices across builder areas and named no builder, so a ticket fit no one spawn. The rule
+        # sits in the Agent skills block, which Matt's skills read, and points at the table (SIM 0006: copies drift).
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            text = f.read()
+        block = text.split("\n## Agent skills\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("\n### Ticket routing\n", block)
+        rule = block.split("\n### Ticket routing\n", 1)[1].split("\n### ", 1)[0]
+        self.assertTrue(lines_with_text(rule, "`## Agents`"), rule)
+        for token in ("one builder", "title", "Blocked by", "doc lines"):
+            self.assertTrue(lines_with_text(rule, token), token)
+        rows = re.findall(r"^\| `[\w-]+` \| [^|]+ \| (.+) \|$", text, re.MULTILINE)
+        for area in sorted({a for row in rows for a in re.findall(r"`([^`]+)`", row)}):
+            self.assertNotIn("`%s`" % area, rule)
+        for name in BUILDERS:
+            self.assertNotIn(name, rule)
+
     def test_claude_md_lists_every_agent_and_every_guard(self):
         with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
             section = f.read().split("\n## Agents\n", 1)[1]

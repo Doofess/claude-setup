@@ -27,6 +27,10 @@ The five default labels, each named after its role: `needs-triage`, `needs-info`
 
 Single-context: `GLOSSARY.md` at the root, and `docs/adr/` from the first ADR on. See `docs/agents/domain.md`.
 
+### Ticket routing
+
+Each ticket stays inside one builder's area, as the roster table under `## Agents` draws the areas, so one spawn builds it. Its title starts with that area ("Installer:", "session-cards:", "Docs:"). Slice vertically within an area; a slice that crosses areas becomes one ticket per area, joined by "Blocked by" edges. A code ticket's own doc lines stay in that ticket, with its builder.
+
 ## Tests
 - `python tests/run.py`: the tests `python -m unittest discover -s tests` finds, shared out to one worker process per CPU. One module: `python -m unittest tests.<module> -q`.
 - `claude plugin test mods/session-cards` and `claude plugin validate --strict mods/session-cards` (it type-checks the mod; a type error or a manifest warning exits 1; its one plugin-directory warning, no icon, does not fail it).
