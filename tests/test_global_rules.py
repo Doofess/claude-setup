@@ -242,20 +242,19 @@ class SkillCopyTest(unittest.TestCase):
         # PR #121 review (SIM 0006): Matt's steps renumber, so the step is named by what it does, never by its number.
         self.assertTrue(lines_with(text, "`/mattpocock-skills:code-review`", "one implementer", "one builder per area"), text)
         self.assertNotRegex(text, r"(?i)\bsteps? \d", text)
-        # PR #121 review round 2: the skill is global, so a file no builder owns goes where the project's roster says,
-        # and a glossary or licence change is the user's, through the lead.
+        # PR #121 review round 2 and #122 item 3: the skill is global, so a file no builder owns goes where the project's
+        # roster says. PR #123 review: where the roster says nothing of a file (a CI file), the finding goes back to the
+        # lead. Round 3: a glossary or licence change goes to the user whatever the roster says, in a clause of its own.
         self.assertTrue(lines_with(text, "no builder", "where the project's roster"), text)
-        self.assertTrue(lines_with(text, "glossary", "licence", "the lead", "the user"), text)
-        # #122 item 3: the skill is global, so that route is only the fallback where the project's roster says nothing.
-        self.assertTrue(lines_with(text, "glossary", "licence", "says nothing"), text)
-        # PR #123 review: the fallback covered only a glossary or licence change, so another unlisted file (a CI file)
-        # had nowhere to go. Every finding in a file the roster says nothing of goes back to the lead; a glossary or
-        # licence change goes to the user as well.
-        fallback = lines_with(text, "says nothing")
+        sentences = [s for line in text.splitlines() for s in re.split(r"(?<=\.)\s+", line)]
+        fallback = [s for s in sentences if "says nothing" in s]
         self.assertEqual(len(fallback), 1, text)
-        lead, _, rest = fallback[0].split("says nothing", 1)[1].partition("glossary")
-        self.assertIn("the lead", lead)
-        self.assertIn("the user", rest)
+        self.assertIn("the lead", fallback[0])
+        self.assertNotIn("glossary", fallback[0])
+        user = [s for s in sentences if "glossary" in s and "licence" in s]
+        self.assertEqual(len(user), 1, text)
+        for token in ("the user", "whatever the roster says"):
+            self.assertIn(token, user[0])
         # Matt's setup writes the Agent skills block to CLAUDE.md or, without one, AGENTS.md.
         self.assertTrue(lines_with(text, "routing rule", "`CLAUDE.md`", "`AGENTS.md`"), text)
         for line in lines_with(text, "`to-tickets`") + lines_with(text, "`implement-spec`"):
