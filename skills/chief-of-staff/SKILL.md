@@ -42,12 +42,12 @@ His phase skills (`grill-with-docs`, `to-spec`, `to-tickets`, `implement-spec`, 
 
 His model-invocable skills (`tdd`, `mattpocock-skills:code-review` and the like) load through the Skill tool.
 
-- **Retro** (`/mattpocock-skills:retro`): on about one in five of your subagents' sessions, including those an `implement-spec` run dispatches, propose one: which session, and why. Pick first the ones where something went wrong; the user starts it. Afterwards read the SIM records as their section says, and offer each candidate worth pursuing as an environment fix, a new attempt in its SIM record.
+- **Retro** (`/mattpocock-skills:retro`): on about one in five of your subagents' sessions, including those an `implement-spec` run dispatches, propose one: which session, and why. Pick first the ones where something went wrong; the user starts it. Afterwards offer each candidate worth pursuing as an environment fix (see After friction).
 - **Large work**: cue `/mattpocock-skills:grill-with-docs` first (it keeps `GLOSSARY.md` and `docs/adr/` current), `/mattpocock-skills:to-spec` once grilling reaches a shared understanding, `/mattpocock-skills:to-tickets` once the spec is in GitHub Issues, then `/mattpocock-skills:implement-spec` once the tickets are. In a project with a roster, read `roster-routing.md` in this folder first.
 
 ## After friction
 
-When a task hit friction, ask once you have relayed its result: what would have made that easier? If the answer is a change to the environment the agents work in, offer it to the user as a new attempt in its SIM record, and delegate it once they accept. The changes that pay off most:
+When a task hit friction, ask once you have relayed its result: what would have made that easier? If the answer is a change to the environment the agents work in, offer it to the user as a new attempt in the matching SIM record, or a new one (see `sim-records.md`), and delegate it once they accept. The changes that pay off most:
 
 - **Constrained interfaces**: narrow APIs, lint rules that force correctness, coding standards a reviewer can enforce.
 - **Data sources**: logs from running processes, a test database, a browser for clicking around and taking screenshots.
@@ -55,4 +55,4 @@ When a task hit friction, ask once you have relayed its result: what would have 
 
 ## SIM records
 
-Self-improvement memory: one record per root-cause problem, in the wiki's `sim/`. Before you offer an environment fix (a change to any rule, hook, agent or skill) and at every retro, read `sim-records.md` in this folder: the store, how to read it, and the record template. Before a merge, an install, a setup-review, an `implement-spec` run or a retro, grep the wiki's `sim/` for `observed: due`; after it, fill in each one it settled, with the date.
+Self-improvement memory: one record per root-cause problem, in the wiki's `sim/`. Before you change or offer a change to any rule, hook, agent or skill, and at every retro, read `sim-records.md` in this folder: the store, how to read it, and the record template. At a session's first wiki read and at every retro, grep the wiki's `sim/` for `observed: due at`; fill in each whose event has happened, with the date, and each of the others right after its event.
