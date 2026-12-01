@@ -324,6 +324,9 @@ class SimRecordTest(unittest.TestCase):
         # The format lives in one place so it can be swapped whole; the skill names it, never restates it.
         skill = read(SKILL)
         self.assertEqual(len(lines_with(sim_pointer(), "`sim-records.md`")), 1, sim_pointer())
+        # PR #137 review: the wiki layout names the top-level store, so no record is filed under a project's folder.
+        remember = sections(skill)["Remember"]
+        self.assertTrue(lines_with(remember, "`sim/`", "SIM record"), remember)
         self.assertIn("SIM record", "".join(v for k, v in sections(skill).items() if k != "SIM records"))
         for field in SIM_ATTEMPT_FIELDS:
             self.assertNotIn("- %s:" % field, skill)
@@ -372,7 +375,7 @@ class SimRecordTest(unittest.TestCase):
         # #135 item 3: the paper records only the selected change and its outcome (§3.2).
         accepted = lines_with(sim_template(), "- accepted:")[0].lower()
         self.assertNotRegex(accepted, r"\bno\b|reject|declin")
-        self.assertTrue(lines_with(sim_section(), "declined", "session", "page"))
+        self.assertTrue(lines_with(sim_section(), "declined", "page"))
         for path, text in skill_texts():
             self.assertNotIn("rejected offers", text.lower(), path)
 
@@ -386,7 +389,7 @@ class SimRecordTest(unittest.TestCase):
         self.assertNotIn("retro", observed.lower())
         self.assertTrue(lines_with(sim_section(), "retro", "`observed`", "due"))
 
-    def test_two_records_of_one_root_cause_merge_into_the_older_with_an_alias(self):
+    def test_two_records_of_one_root_cause_merge_into_the_older_and_the_newer_points_to_it(self):
         # #135 item 5: the paper merges identical root causes without dropping either history, with an alias map (D.3).
         sim = sim_section()
         self.assertTrue(lines_with(sim, "match", "judgement", "open", "attempt"), sim)
@@ -397,7 +400,10 @@ class SimRecordTest(unittest.TestCase):
         self.assertEqual(len(matching), 1, sim)
         for token in ("existing record", "explains", "new record", "only when none", "related", "separate"):
             self.assertIn(token, matching[0])
-        self.assertTrue(lines_with(sim, "merge", "older", "both histories", "alias", "index"), sim)
+        # PR #137 review: the repo cites SIM ids ("wiki SIM 0008"), so the newer file stays as a pointer to the survivor.
+        merge = lines_with(sim, "merge", "older", "both histories")
+        self.assertEqual(len(merge), 1, sim)
+        self.assertRegex(merge[0], r"newer .*pointer")
         self.assertNotIn("never merge", sim.lower())
 
     def test_nothing_changes_itself_every_change_is_offered_first(self):
