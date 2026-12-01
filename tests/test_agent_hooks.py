@@ -20,6 +20,9 @@ GIT_GUARD = os.path.join(HOOKS, "git_guard.py")
 DEMO_GUARD = os.path.join(HOOKS, "demo_guard.py")
 NOTES_GUARD = os.path.join(HOOKS, "notes_guard.py")
 PR = "gh pr "  # joined below, so no line of this file holds a whole PR command
+# Why: a console's code pages are the whole console's, so a PowerShell run that shares the runner's meets the pages
+# another test set in tests/run.py's pool; each gets a hidden console of its own (#141, test_install.EngineCallsTest).
+OWN_CONSOLE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def load(path, name):
@@ -1895,7 +1898,7 @@ class StopDemoScriptTest(unittest.TestCase):
     def temp_path():
         """Where capture.ps1 writes the demo's settings file, as PowerShell sees it."""
         p = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "[IO.Path]::GetTempPath()"],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=120, creationflags=OWN_CONSOLE)
         return p.stdout.strip()
 
     def stop_demo(self, token, stop_process=None):
@@ -1905,7 +1908,8 @@ class StopDemoScriptTest(unittest.TestCase):
         else:
             command = ["-Command", "function Stop-Process { [CmdletBinding()] param([int]$Id, [switch]$Force) %s }; "
                        "& '%s' -Token '%s'; exit $LASTEXITCODE" % (stop_process, STOP_DEMO, token)]
-        p = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", *command], capture_output=True, text=True, timeout=120)
+        p = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", *command], capture_output=True, text=True, timeout=120,
+                           creationflags=OWN_CONSOLE)
         return p.returncode, p.stdout + p.stderr
 
     def settings_file(self, token):
@@ -1931,7 +1935,8 @@ class StopDemoScriptTest(unittest.TestCase):
     def test_both_live_check_scripts_parse_under_windows_powershell_51(self):
         for path in (STOP_DEMO, CAPTURE):
             p = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", CHECK.PS_SCRIPT],
-                               env=dict(os.environ, CHECK_EDIT_FILE=path), capture_output=True, text=True, timeout=120)
+                               env=dict(os.environ, CHECK_EDIT_FILE=path), capture_output=True, text=True, timeout=120,
+                               creationflags=OWN_CONSOLE)
             self.assertEqual((p.returncode, p.stdout.strip()), (0, ""), path + "\n" + p.stderr)
 
     def test_only_the_literal_capture_token_is_accepted(self):
@@ -2027,7 +2032,7 @@ function Start-Sleep { }
         command = self.QUIET_WINDOW + "& '%s' -Out '%s' -Wait 2 %s; exit $LASTEXITCODE" % (CAPTURE, png, " ".join(args))
         env = dict(os.environ, QUIET_WINDOW="1" if window else "")
         p = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command], env=env,
-                           capture_output=True, text=True, timeout=180)
+                           capture_output=True, text=True, timeout=180, creationflags=OWN_CONSOLE)
         return p, png
 
     def capture(self, *args, window=True):
