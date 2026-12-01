@@ -1,3 +1,4 @@
+import ast
 import glob
 import hashlib
 import json
@@ -338,13 +339,11 @@ def per_engine(base, module_globals):
         module_globals[cls.__name__] = unittest.skipUnless(path, "%s is not on PATH" % name)(cls)
 
 
-# Sets the console's output and input code pages when given one, and leaves them so; prints both as "out,in".
-CONSOLE_CP_DRIVER = """param([string]$Cp)
+# Sets the console's output and input code pages to those given, and leaves them so; prints both as "out,in".
+CONSOLE_CP_DRIVER = """param([string]$Out, [string]$In)
 $ErrorActionPreference = 'Stop'
-if ($Cp) {
-  [Console]::OutputEncoding = [Text.Encoding]::GetEncoding([int]$Cp)
-  [Console]::InputEncoding = [Text.Encoding]::GetEncoding([int]$Cp)
-}
+if ($Out) { [Console]::OutputEncoding = [Text.Encoding]::GetEncoding([int]$Out) }
+if ($In) { [Console]::InputEncoding = [Text.Encoding]::GetEncoding([int]$In) }
 [Console]::Out.Write(('{0},{1}' -f [Console]::OutputEncoding.CodePage, [Console]::InputEncoding.CodePage))
 """
 
@@ -360,20 +359,39 @@ class EngineConsoleBase:
         with open(self.script, "w", encoding="utf-8") as f:
             f.write(CONSOLE_CP_DRIVER)
 
-    def code_pages(self, cp=""):
-        r = run_engine(self.engine, self.script, cp)
+    def code_pages(self, out="", in_=""):
+        r = run_engine(self.engine, self.script, out, in_)
         self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout + r.stderr)
         return r.stdout
 
     def test_a_code_page_one_engine_run_sets_does_not_reach_the_next(self):
         before = self.code_pages()
-        other = "850" if before.startswith("437,") else "437"
-        self.addCleanup(self.code_pages, before.split(",")[0])  # puts a shared console back, should one be shared
-        self.assertEqual(self.code_pages(other), "%s,%s" % (other, other))
+        halves = before.split(",")
+        other = next(cp for cp in ("437", "850", "1252") if cp not in halves)
+        self.addCleanup(self.code_pages, *halves)  # puts a shared console's two pages back, should one be shared
+        self.assertEqual(self.code_pages(other, other), "%s,%s" % (other, other))
         self.assertEqual(self.code_pages(), before)
 
 
 per_engine(EngineConsoleBase, globals())
+
+
+class EngineCallsTest(unittest.TestCase):
+    """EngineConsoleBase runs only run_engine; the drivers that call subprocess on an engine themselves (their own env,
+    the real -Check) need the flag too, or the flake returns with that test still green (#141)."""
+
+    def test_every_engine_call_in_this_file_runs_in_a_console_of_its_own(self):
+        engine = re.compile(r"\b(engine\w*|PWSH|POWERSHELL)\b")
+        calls = [node for node in ast.walk(ast.parse(read("tests", "test_install.py"))) if isinstance(node, ast.Call)
+                 and isinstance(node.func, ast.Attribute) and ast.unparse(node.func.value) == "subprocess"]
+        named = [call for call in calls if engine.search(ast.unparse(call))]
+        self.assertGreaterEqual(len(named), 8)  # run_engine and the seven drivers of #141
+        for call in named:
+            with self.subTest(line=call.lineno):
+                flags = [ast.unparse(k.value) for k in call.keywords if k.arg == "creationflags"]
+                self.assertEqual(flags, ["OWN_CONSOLE"])
+
+
 FACE, HEIGHT, SCHEME = "JetBrainsMono Nerd Font", "1.25", "Campbell"
 VSCODE_JSON = os.path.join(ROOT, "terminal", "vscode.json")
 VSCODE_FIXTURES = os.path.join(ROOT, "tests", "fixtures", "vscode")
