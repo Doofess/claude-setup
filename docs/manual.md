@@ -314,7 +314,25 @@ font and colour scheme. On a PC that still has the old setup, its first run also
 - installs Matt Pocock's plugin, `mattpocock-skills@claude-plugins-official`, at project scope for the clone it runs
   from, when `claude plugin list --json` there does not show it installed, after adding the `claude-plugins-official`
   marketplace (`claude plugin marketplace add anthropics/claude-plugins-official --scope user`) when Claude Code's
-  marketplaces lack it. It is the one plugin a run without `-Project` installs; see [In claude-setup itself](#in-claude-setup-itself).
+  marketplaces lack it. It is the one plugin a run without `-Project` installs; see [In claude-setup itself](#in-claude-setup-itself);
+- syncs what the PCs share through OneDrive, in one folder, `<OneDrive>\Claude` (`<OneDrive>` is the PC's own
+  `OneDrive` variable). It makes the folder and pins it (`attrib +P`, Explorer's "Always keep on this device"). It
+  points the clone's auto-memory at `<OneDrive>\Claude\memory` with `autoMemoryDirectory` in the clone's own
+  `.claude/settings.local.json`, keeping that file's other keys. Local settings outrank the user's, and Claude Code
+  ignores the key in the tracked `.claude/settings.json`. It is never set at user level, which would move every
+  project's memory: only this setup's clones share theirs (this one, and each clone a `-Project` run shared), and any
+  other project keeps its own per-PC memory. Before it sets the key, the first sync copies the clone's memory so far
+  (`~/.claude/projects/<key>/memory`, the key being the clone's path with every character but a letter or digit made
+  `-`, so `C:\dev\claude-setup` gives `C--dev-claude-setup`) into the shared folder without overwriting anything:
+  `MEMORY.md` gets each line it lacks, and a file of the same name with other text is kept as both. This PC's copy is
+  named `<name>-<PC name>.md`, the run prints it in yellow, and `memory-clashes.txt` in `<OneDrive>\Claude` records it
+  for the `Memory conflicts` row until you merge the two and delete the copy. The old folder stays where it is, and
+  once the key is set no later run copies from it. It also keeps `~/.claude/keybindings.json` and
+  `<OneDrive>\Claude\keybindings.json` in step: when they differ, the one written last is copied over the other (a
+  copy, not a link, which would need Developer Mode), and the side it overwrites goes into the run's backup. Repos and
+  the wiki stay on git, and credentials, `~/.claude.json`, plugins, transcripts and other per-session state stay on
+  each PC. The other PC picks the sync up at its next install. A PC without OneDrive skips this step with a yellow
+  line, and its rows show `kept`.
 
 Options:
 
@@ -323,7 +341,7 @@ Options:
 | `-KeepFont` | keep the machine's own terminal font |
 | `-KeepScheme` | keep the machine's own colour scheme |
 | `-SkipFont` | skip the font install and the font change |
-| `-Project <clone>` | do only that clone's plugins, none of the PC's steps; see below |
+| `-Project <clone>` | do only that clone's plugins and its shared memory, none of the PC's other steps; see below |
 
 `-Project <clone>` is the per-clone step for any project: a plugin its tracked `.claude/settings.json` enables does
 not download, and has to be installed once per clone on each PC. For each plugin with `true` in that file's
@@ -348,10 +366,17 @@ when the file enables none (`ok`, naming any skipped ones), is not JSON or the f
 -Project <clone>` prints only those rows and installs nothing; `-Json` works with it as with `-Check`. A second run
 installs nothing.
 
+The same run shares the clone's auto-memory through `<OneDrive>\Claude`, as the full run does for claude-setup's own
+clone (above): the folder made and pinned, the first sync, then `autoMemoryDirectory` in the clone's
+`.claude/settings.local.json`. The clone is recorded under `sharedMemoryClones` in `~/.claude/claude-setup-state.json`,
+so the PC's `-Check` checks it too. Two more rows follow the plugin rows, `OneDrive folder` and `Shared memory`. Run
+`-Project` again on the other PC for each such clone there.
+
 It backs up the previous files (`CLAUDE.md`, `settings.json`, `statusbar.py`, `keybindings.json`, the state file,
 `agents/`, `~/.claude.json` and the plugin records `known_marketplaces.json` and `installed_plugins.json`, plus the
 terminal settings) to `~/.claude/backups/claude-setup-<timestamp>/` on every run, so the `CLAUDE.md` the rules step
-replaces is in that run's folder. A `-Project` run backs up the same files, all but the terminal settings it never
+replaces is in that run's folder. When the keybindings sync overwrites OneDrive's `keybindings.json`, that one goes
+there too, as `onedrive\keybindings.json`. A `-Project` run backs up the same files, all but the terminal settings it never
 touches, before it adds a marketplace or installs a plugin. The wiki is never backed up: nothing in it is ever
 overwritten. `-Check` changes nothing, and backs up nothing.
 
@@ -440,6 +465,16 @@ One row covers this repo's own plugin: `Matt Pocock plugin` (`claude plugin list
 `mattpocock-skills@claude-plugins-official` at project scope for this clone (a `projectPath` that is its main checkout
 or under it) with no error; `missing`, with the CLI's error when it
 has one, is a FAIL until the next full install).
+Four rows cover the OneDrive sync, and read only too. Without OneDrive on the PC, each one shows `kept`.
+`OneDrive folder` (`<OneDrive>\Claude` there and pinned; `missing` or `not pinned` is a FAIL).
+`Shared memory` (`autoMemoryDirectory` is the shared memory folder in each setup clone's `.claude/settings.local.json`:
+this clone's main checkout, and each clone `-Project` recorded that is still on the PC; one not set, or a file that is
+not JSON, is a FAIL).
+`Keybindings sync` (`~/.claude/keybindings.json` the same as OneDrive's; under `-Check` a difference shows `kept` and
+names the newer side, since the next full run copies it, and after a full run it is a FAIL).
+`Memory conflicts` (`none`, or the copies in the shared memory folder waiting for you to merge by hand: OneDrive's own
+conflict copies, `<name>-<this PC's name>.<ext>`, and the first sync's clash copies from either PC that
+`memory-clashes.txt` records and that are still there; these show `kept`, and deleting a copy once merged clears it).
 The install records the keep flags it ran with in `~/.claude/claude-setup-state.json` (`flags`); `/setup-check` and
 `shell_matrix.py` pass them to the check and the repair, so a font or scheme you kept is never overwritten.
 
