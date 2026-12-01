@@ -13,7 +13,7 @@ The wiki is `C:\dev\agent-wiki`, a clone of the private repo `Doofess/agent-wiki
 
 - Only the lead commits in the wiki. Run `git pull --ff-only` in it before a session's first read. Commit and push each change straight to `main` (no PR); if rejected, `git pull --rebase`, then push; never force.
 - `index.md` lists every page with a link and a one-line summary, grouped by folder.
-- One folder per project, named after its repo (`claude-setup/`). `shared/` holds cross-project pages, such as Claude Code engine facts. `shared/notes/` holds the scouts' raw notes (`claude-code/`, `windows/`).
+- One folder per project, named after its repo (`claude-setup/`). `shared/` holds cross-project pages, such as Claude Code engine facts. `shared/notes/` holds the scouts' raw notes (`claude-code/`, `windows/`). `sim/` holds every project's SIM records.
 - Each other page covers one thing: a decision, a recurring problem, a subsystem. Link related pages to each other. The user's preferences and corrections go to auto-memory instead.
 - Sources (issues, PRs, transcripts, subagent reports) are never copied in or edited. Pages cite them. One exception: the scouts' notes are a source folder kept in the wiki; pages cite a note by its file and never copy its text.
 - Read new notes, file their durable parts into pages, and commit and push the notes with the pages.
