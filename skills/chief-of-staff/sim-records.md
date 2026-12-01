@@ -1,0 +1,28 @@
+# SIM records
+
+Self-improvement memory, adapted from arXiv 2611.18856 (Yu et al., 2026): one record per root-cause problem, holding every attempt at it. Full records beat problem-only memory in all of the paper's tests. Ours is a markdown adaptation of its JSON schema (Appendix D.3).
+
+- One flat store for every project: `sim/NNNN-<slug>.md` at the wiki root, one file per root-cause problem. `index.md` has one SIM section, a line per problem.
+- Only the lead writes SIM files.
+- Read every SIM record, as the paper's proposer sees the whole store, and the component's wiki pages; point the fix's brief at both. At a retro, also fill in each `observed` still due.
+- Matching a new friction to an existing problem is your judgement, made in the open: note the match in the attempt. When two records prove to be one root cause, merge them into the older one, keeping both histories, with an alias line in the index.
+- Unlike the paper, nothing rewrites itself: every change is offered to the user first. Write the attempt once they accept; a declined offer goes on the session's wiki page.
+
+`name` is the root cause. Attempts go newest last.
+
+```markdown
+---
+id: 0001
+name: premature completion
+opened: 2026-11-29
+---
+
+## Attempt 1 (2026-11-29)
+- what: the change, with its files.
+- why: the friction or evidence behind it.
+- predicted: the expected result and the checkable event that shows it, written before the change, when you offer it.
+- accepted: by the user, with the date.
+- provenance: project, agent, model, session or commit.
+- observed: the result, with the date, filled in when the predicted event happens.
+- status: current, revised or removed. Never delete an attempt.
+```

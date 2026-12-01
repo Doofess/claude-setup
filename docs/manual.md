@@ -154,9 +154,11 @@ fast-forwards when it is clean; it never discards local changes or unpushed comm
 project, named after its repo, and `shared/` holds what holds across projects (Claude Code engine facts, say). The lead
 writes dated decisions, findings and lessons there, citing commits, and commits and pushes them itself: notes have no
 pull request. A session started after `/clear`, or on the other PC, reads it to pick up the thread. It records history,
-not how things are now, so it never quietly goes stale. Lessons about the setup itself are SIM records: one page per
-root-cause problem, holding every attempt at it with its prediction (written before the change) and what was observed
-at the next retro. Claude Code's auto-memory keeps only who you are and how you want the agent to work.
+not how things are now, so it never quietly goes stale. Lessons about the setup itself are SIM records, in one `sim/`
+folder for every project: one page per root-cause problem, holding every attempt at it that you accepted, with its
+prediction (written before the change) and what was observed when the predicted event came. The lead reads every
+record before it offers a setup change and at every retro. Claude Code's auto-memory keeps only who you are and how
+you want the agent to work.
 
 ### In claude-setup itself
 

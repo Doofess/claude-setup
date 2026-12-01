@@ -42,7 +42,7 @@ His phase skills (`grill-with-docs`, `to-spec`, `to-tickets`, `implement-spec`, 
 
 His model-invocable skills (`tdd`, `mattpocock-skills:code-review` and the like) load through the Skill tool.
 
-- **Retro** (`/mattpocock-skills:retro`): on about one in five of your subagents' sessions, including those an `implement-spec` run dispatches, propose one: which session, and why. Pick first the ones where something went wrong; the user starts it. Afterwards read the matching SIM records, fill in the `observed` results now due, and offer each candidate worth pursuing as an environment fix, a new attempt in its SIM record.
+- **Retro** (`/mattpocock-skills:retro`): on about one in five of your subagents' sessions, including those an `implement-spec` run dispatches, propose one: which session, and why. Pick first the ones where something went wrong; the user starts it. Afterwards read the SIM records as their section says, and offer each candidate worth pursuing as an environment fix, a new attempt in its SIM record.
 - **Large work**: cue `/mattpocock-skills:grill-with-docs` first (it keeps `GLOSSARY.md` and `docs/adr/` current), `/mattpocock-skills:to-spec` once grilling reaches a shared understanding, `/mattpocock-skills:to-tickets` once the spec is in GitHub Issues, then `/mattpocock-skills:implement-spec` once the tickets are. In a project with a roster, read `roster-routing.md` in this folder first.
 
 ## After friction
@@ -55,29 +55,4 @@ When a task hit friction, ask once you have relayed its result: what would have 
 
 ## SIM records
 
-Self-improvement memory, adapted from arXiv 2611.18856 (Yu et al., 2026): one record per root-cause problem, holding every attempt at it. Full records beat problem-only memory in all of the paper's tests. It published no schema; this one is ours.
-
-- One file per root-cause problem: `<project>/sim/NNNN-<slug>.md`, or `shared/sim/` when the problem crosses projects. `index.md` gets one line per problem.
-- Only the lead writes SIM files.
-- Read the matching records and the component's wiki pages before you change any rule, hook, agent or skill, and point its brief at them. Read the matching records at every retro too. Find them by grepping `index.md` or the `sim/` folders for the problem name or the component. Load at most about 3 files, never all of them.
-- Matching a new friction to an existing problem is your judgement, made in the open: note the match in the attempt. Never merge problems silently.
-- Unlike the paper, nothing rewrites itself: every change is offered to the user first.
-
-`name` is the root cause. Attempts go newest last.
-
-```markdown
----
-id: 0001
-name: premature completion
-opened: 2026-11-29
----
-
-## Attempt 1 (2026-11-29)
-- what: the change, with its files.
-- why: the friction or evidence behind it.
-- predicted: the expected result, written before the change, when you offer it.
-- accepted: yes or no, by the user, with the date. Rejected offers are logged too.
-- provenance: project, agent, model, session or commit.
-- observed: the result, with the date, added at the next retro.
-- status: current, revised or removed. Never delete an attempt.
-```
+Self-improvement memory: one record per root-cause problem, in the wiki's `sim/`. Before you offer an environment fix (a change to any rule, hook, agent or skill) and at every retro, read `sim-records.md` in this folder: the store, how to read it, and the record template.
