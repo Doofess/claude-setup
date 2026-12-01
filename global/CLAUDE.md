@@ -44,4 +44,4 @@ Wherever grilling runs (`grilling`, `grill-me`, `grill-with-docs`, and inside `t
 
 ## Memory
 - Auto-memory keeps only the user's preferences and corrections. Project history (decisions, findings, lessons) goes in the wiki. One fact, one place.
-- Setup lessons are SIM records in the wiki. Only the lead writes them, by the `chief-of-staff` skill.
+- Problems with the setup go in SIM records in the wiki. Only the lead writes them, by the `chief-of-staff` skill.
