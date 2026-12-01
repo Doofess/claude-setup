@@ -55,4 +55,4 @@ When a task hit friction, ask once you have relayed its result: what would have 
 
 ## SIM records
 
-Self-improvement memory: one record per root-cause problem, in the wiki's `sim/`. Before you offer an environment fix (a change to any rule, hook, agent or skill) and at every retro, read `sim-records.md` in this folder: the store, how to read it, and the record template.
+Self-improvement memory: one record per root-cause problem, in the wiki's `sim/`. Before you offer an environment fix (a change to any rule, hook, agent or skill) and at every retro, read `sim-records.md` in this folder: the store, how to read it, and the record template. Before a merge, an install, a setup-review, an `implement-spec` run or a retro, grep the wiki's `sim/` for `observed: due`; after it, fill in each one it settled, with the date.

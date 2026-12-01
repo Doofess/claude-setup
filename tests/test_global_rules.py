@@ -303,6 +303,7 @@ class SkillCopyTest(unittest.TestCase):
 
 # Self-improvement memory, adapted from arXiv 2611.18856: one file per root-cause problem, one block per attempt.
 SIM_FRONTMATTER = ("id", "name", "opened")
+SIM_FRONTMATTER_OPTIONAL = ("merged_into",)   # set only on a merged record
 SIM_ATTEMPT_FIELDS = ("what", "why", "predicted", "accepted", "provenance", "observed", "status")
 
 
@@ -346,7 +347,7 @@ class SimRecordTest(unittest.TestCase):
         self.assertEqual(len(blocks), 1, "one record template")
         meta = frontmatter(blocks[0])
         self.assertIsNotNone(meta)
-        self.assertEqual(tuple(meta), SIM_FRONTMATTER)
+        self.assertEqual(tuple(meta), SIM_FRONTMATTER + SIM_FRONTMATTER_OPTIONAL)
         self.assertRegex(blocks[0], r"(?m)^## Attempt \d+ \(")
         fields = re.findall(r"(?m)^- ([a-z]+):", blocks[0])
         self.assertEqual(tuple(fields), SIM_ATTEMPT_FIELDS)
@@ -386,6 +387,9 @@ class SimRecordTest(unittest.TestCase):
         self.assertNotRegex(template_field("accepted").lower(), r"\bno\b|reject|declin")
         # PR #137 review round 2: the record links the page, so a lead reading the whole store sees what was declined.
         self.assertTrue(lines_with(sim_section(), "declined", "page", "record", "link"), sim_section())
+        # Round 3, the user's decision of 2026-12-01: a declined offer for a new root cause still opens its record, with
+        # no attempt, so the link has a home.
+        self.assertTrue(lines_with(sim_section(), "declined", "new root cause", "open", "no attempt"), sim_section())
         remember = sections(read(SKILL))["Remember"]
         self.assertTrue(lines_with(remember, "accepted", "SIM records"), remember)
         for path, text in skill_texts():
@@ -398,9 +402,15 @@ class SimRecordTest(unittest.TestCase):
         observed = template_field("observed")
         self.assertIn("event", observed)
         self.assertNotIn("retro", observed.lower())
-        self.assertTrue(lines_with(sim_section(), "retro", "`observed`", "due"))
-        # PR #137 review round 2: the trigger is a named event, before which the lead greps the store for what is due.
-        self.assertTrue(lines_with(sim_section(), "before", "event", "merge", "install", "grep", "`sim/`", "`observed`"))
+        # PR #137 review round 3: a due `observed` carries a marker a grep finds, and the sweep greps for that marker.
+        self.assertRegex(observed, r"^- observed: due at <")
+        # Rounds 2 and 3: the sweep runs on named events and at a retro, so it sits in SKILL.md's pointer (always in
+        # context), not in sim-records.md (read only before a fix offer or a retro): grep before, fill in after.
+        sweep = lines_with(sim_pointer(), "`observed: due`")
+        self.assertEqual(len(sweep), 1, sim_pointer())
+        for token in ("merge", "install", "setup-review", "implement-spec", "retro", "grep", "`sim/`", "after", "date"):
+            self.assertIn(token, sweep[0])
+        self.assertNotIn("setup-review", sim_section())
 
     def test_two_records_of_one_root_cause_keep_their_attempts_and_the_newer_is_marked_merged(self):
         # #135 item 5: the paper merges identical root causes without dropping either history, with an alias map (D.3).
