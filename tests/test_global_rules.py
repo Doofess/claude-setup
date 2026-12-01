@@ -370,7 +370,7 @@ class SimRecordTest(unittest.TestCase):
     def test_the_prediction_is_written_before_the_change(self):
         self.assertIn("before", template_field("predicted").lower())
 
-    def test_every_record_is_read_before_an_environment_fix_and_at_every_retro(self):
+    def test_every_record_is_read_before_a_rule_hook_agent_or_skill_changes_and_at_every_retro(self):
         # #135 item 2: the paper's proposer sees the whole store, without retrieval or truncation (§3.2); a few records
         # found by grep come close to its weaker problem-only variant.
         # The pointer carries the two triggers, the file what to read.
@@ -394,14 +394,14 @@ class SimRecordTest(unittest.TestCase):
         # no attempt, so the link has a home.
         self.assertTrue(lines_with(sim_file(), "declined", "new root cause", "open", "no attempt"), sim_file())
         # #138 item 4: the link's home is a fixed section of the template, one link per line, ahead of the attempts so
-        # new attempts still go last.
+        # new attempts still go last. PR #139 review round 1: present only on a record with a declined offer.
         template = sim_template()
         self.assertEqual(re.findall(r"(?m)^## Declined offers$", template), ["## Declined offers"], template)
         declined = template.split("## Declined offers\n", 1)[1].split("\n## ", 1)[0]
-        links = [line for line in declined.splitlines() if line.strip()]
-        self.assertTrue(links, template)
-        for line in links:
-            self.assertRegex(line, r"^- \[[^\]]+\]\([^)]+\)", template)
+        for line in declined.splitlines():
+            if line.startswith("- "):
+                self.assertRegex(line, r"^- \[[^\]]+\]\([^)]+\)", template)
+        self.assertTrue(lines_with(sim_file(), "`## Declined offers`", "only"), sim_file())
         self.assertLess(template.index("## Declined offers"), template.index("## Attempt"))
         remember = sections(read(SKILL))["Remember"]
         self.assertTrue(lines_with(remember, "accepted", "SIM records"), remember)
@@ -417,15 +417,14 @@ class SimRecordTest(unittest.TestCase):
         self.assertNotIn("retro", observed.lower())
         # PR #137 review round 3: a due `observed` carries a marker a grep finds, and the sweep greps for that marker.
         self.assertRegex(observed, r"^- observed: due at <")
-        # Rounds 2 and 3: the sweep runs on named events and at a retro, so it sits in SKILL.md's pointer (always in
-        # context), not in sim-records.md (read only before a fix offer or a retro): grep before, fill in after.
+        # The sweep sits in SKILL.md's pointer (always in context), not in sim-records.md (read only before a change
+        # or at a retro). #138 item 3 and PR #139 review round 1: predictions name any event, and only a grep shows
+        # which are due, so it greps at two bounded points, a session's first wiki read and every retro, and fills in
+        # each line whose event has happened.
         sweep = lines_with(sim_pointer(), "`observed: due at`")
         self.assertEqual(len(sweep), 1, sim_pointer())
-        for token in ("grep", "`sim/`", "after", "date"):
+        for token in ("first", "session", "retro", "grep", "`sim/`", "happened", "date"):
             self.assertIn(token, sweep[0])
-        # #138 item 3: predictions name any event (the next spec, a review round), so the sweep runs before any event
-        # a due line names, never only before a fixed list of them.
-        self.assertIn("any event", sweep[0])
         for event in ("merge", "install", "setup-review", "implement-spec"):
             self.assertNotIn(event, sweep[0])
         self.assertNotIn("setup-review", sim_file())
