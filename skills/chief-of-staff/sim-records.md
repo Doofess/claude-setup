@@ -8,7 +8,7 @@ Self-improvement memory, adapted from arXiv 2611.18856 (Yu et al., 2026): one re
 - Matching is your judgement, made in the open: add an attempt to an existing record when its root cause explains the friction, and open a new record only when none does; related root causes stay separate records. Note the match in the attempt. When two records prove to be one root cause, both keep their numbers and attempts: the newer one gets `merged_into: <older id>` in its frontmatter and its index line, and new attempts go to the older one.
 - Unlike the paper, nothing rewrites itself: every change is offered to the user first. Write the attempt once they accept, with the prediction from your offer; a declined offer goes on the dated wiki page for the work in hand, and its record links that page. For a declined new root cause, open the record anyway: name, date and link, no attempt.
 
-`name` is the root cause. Attempts go newest last.
+`name` is the root cause. Attempts go newest last. `## Declined offers` goes only on a record with one.
 
 ```markdown
 ---

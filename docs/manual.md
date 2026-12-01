@@ -157,8 +157,8 @@ pull request. A session started after `/clear`, or on the other PC, reads it to 
 not how things are now, so it never quietly goes stale. Problems with the setup itself go in SIM records, in one `sim/`
 folder for every project: one page per root-cause problem, holding every attempt at it that you accepted, with its
 prediction (written before the change) and what was observed when the predicted event came. The lead reads every
-record before it changes the setup or offers a change, and at every retro. Claude Code's auto-memory keeps only who you
-are and how you want the agent to work.
+record before it changes or offers a change to a rule, hook, agent or skill, and at every retro. Claude Code's
+auto-memory keeps only who you are and how you want the agent to work.
 
 ### In claude-setup itself
 
