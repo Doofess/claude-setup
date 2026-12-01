@@ -4,9 +4,9 @@ Self-improvement memory, adapted from arXiv 2611.18856 (Yu et al., 2026): one re
 
 - One flat store for every project: `sim/NNNN-<slug>.md` at the wiki root, one file per root-cause problem. `index.md` has one SIM section, a line per problem.
 - Only the lead writes SIM files.
-- Read every SIM record, as the paper's proposer sees the whole store, and the component's wiki pages; point the fix's brief at both. At a retro, also fill in each `observed` still due.
-- Matching is your judgement, made in the open: add an attempt to an existing record when its root cause explains the friction, and open a new record only when none does; related root causes stay separate records. Note the match in the attempt. When two records prove to be one root cause, merge them into the older one, keeping both histories, and leave the newer file as a one-line pointer to it, so cited ids still resolve.
-- Unlike the paper, nothing rewrites itself: every change is offered to the user first. Write the attempt once they accept, with the prediction from your offer; a declined offer goes on the dated wiki page for the work in hand.
+- Read every SIM record, as the paper's proposer sees the whole store, and the component's wiki pages; point the fix's brief at both. Before a named event (a merge, an install, a setup-review, an `implement-spec` run) and at a retro, grep `sim/` for each `observed` still due, and fill in what the event shows.
+- Matching is your judgement, made in the open: add an attempt to an existing record when its root cause explains the friction, and open a new record only when none does; related root causes stay separate records. Note the match in the attempt. When two records prove to be one root cause, both keep their numbers and attempts: the newer one gets `merged_into: <older id>` in its frontmatter and its index line, and new attempts go to the older one.
+- Unlike the paper, nothing rewrites itself: every change is offered to the user first. Write the attempt once they accept, with the prediction from your offer; a declined offer goes on the dated wiki page for the work in hand, and its record links that page.
 
 `name` is the root cause. Attempts go newest last.
 

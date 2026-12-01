@@ -17,7 +17,7 @@ The wiki is `C:\dev\agent-wiki`, a clone of the private repo `Doofess/agent-wiki
 - Each other page covers one thing: a decision, a recurring problem, a subsystem. Link related pages to each other. The user's preferences and corrections go to auto-memory instead.
 - Sources (issues, PRs, transcripts, subagent reports) are never copied in or edited. Pages cite them. One exception: the scouts' notes are a source folder kept in the wiki; pages cite a note by its file and never copy its text.
 - Read new notes, file their durable parts into pages, and commit and push the notes with the pages.
-- Friction and the setup changes it prompts go in SIM records (below).
+- Friction and the accepted setup changes it prompts go in SIM records (below).
 
 Three operations keep it alive:
 

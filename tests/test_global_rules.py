@@ -316,7 +316,17 @@ def sim_pointer():
 
 
 def sim_template():
-    return next(b for b in fenced_blocks(sim_section()) if "## Attempt" in b)
+    blocks = [b for b in fenced_blocks(sim_section()) if "## Attempt" in b]
+    if not blocks:
+        raise AssertionError("sim-records.md has no record template (a fenced block with an `## Attempt` heading)")
+    return blocks[0]
+
+
+def template_field(name):
+    found = lines_with(sim_template(), "- %s:" % name)
+    if not found:
+        raise AssertionError("the record template has no `- %s:` line" % name)
+    return found[0]
 
 
 class SimRecordTest(unittest.TestCase):
@@ -348,7 +358,7 @@ class SimRecordTest(unittest.TestCase):
         for token in ("`sim/NNNN-<slug>.md`", "2611.18856"):
             self.assertIn(token, sim)
         self.assertTrue(lines_with(sim, "`index.md`", "SIM section"), sim)
-        self.assertIn("project", lines_with(sim_template(), "- provenance:")[0])
+        self.assertIn("project", template_field("provenance"))
         for path, text in skill_texts():
             self.assertNotRegex(text, r"<project>/sim/|shared/sim/", path)
 
@@ -357,7 +367,7 @@ class SimRecordTest(unittest.TestCase):
         self.assertTrue(lines_with(sections(read(RULES))["Memory"], "only the lead", "SIM"))
 
     def test_the_prediction_is_written_before_the_change(self):
-        self.assertIn("before", lines_with(sim_template(), "- predicted:")[0].lower())
+        self.assertIn("before", template_field("predicted").lower())
 
     def test_every_record_is_read_before_an_environment_fix_and_at_every_retro(self):
         # #135 item 2: the paper's proposer sees the whole store, without retrieval or truncation (§3.2); a few records
@@ -373,23 +383,26 @@ class SimRecordTest(unittest.TestCase):
 
     def test_an_attempt_is_an_accepted_change_and_a_declined_offer_goes_on_the_session_page(self):
         # #135 item 3: the paper records only the selected change and its outcome (§3.2).
-        accepted = lines_with(sim_template(), "- accepted:")[0].lower()
-        self.assertNotRegex(accepted, r"\bno\b|reject|declin")
-        self.assertTrue(lines_with(sim_section(), "declined", "page"))
+        self.assertNotRegex(template_field("accepted").lower(), r"\bno\b|reject|declin")
+        # PR #137 review round 2: the record links the page, so a lead reading the whole store sees what was declined.
+        self.assertTrue(lines_with(sim_section(), "declined", "page", "record", "link"), sim_section())
+        remember = sections(read(SKILL))["Remember"]
+        self.assertTrue(lines_with(remember, "accepted", "SIM records"), remember)
         for path, text in skill_texts():
             self.assertNotIn("rejected offers", text.lower(), path)
 
     def test_observed_is_filled_at_the_predicted_event_and_retros_sweep_what_is_due(self):
         # #135 item 4: predictions are "recorded before evaluation and checked afterward" (§3.2); filling them only at
         # retros left about 20 of 40 attempts due on 2026-12-01.
-        template = sim_template()
-        self.assertIn("event", lines_with(template, "- predicted:")[0])
-        observed = lines_with(template, "- observed:")[0]
+        self.assertIn("event", template_field("predicted"))
+        observed = template_field("observed")
         self.assertIn("event", observed)
         self.assertNotIn("retro", observed.lower())
         self.assertTrue(lines_with(sim_section(), "retro", "`observed`", "due"))
+        # PR #137 review round 2: the trigger is a named event, before which the lead greps the store for what is due.
+        self.assertTrue(lines_with(sim_section(), "before", "event", "merge", "install", "grep", "`sim/`", "`observed`"))
 
-    def test_two_records_of_one_root_cause_merge_into_the_older_and_the_newer_points_to_it(self):
+    def test_two_records_of_one_root_cause_keep_their_attempts_and_the_newer_is_marked_merged(self):
         # #135 item 5: the paper merges identical root causes without dropping either history, with an alias map (D.3).
         sim = sim_section()
         self.assertTrue(lines_with(sim, "match", "judgement", "open", "attempt"), sim)
@@ -400,10 +413,13 @@ class SimRecordTest(unittest.TestCase):
         self.assertEqual(len(matching), 1, sim)
         for token in ("existing record", "explains", "new record", "only when none", "related", "separate"):
             self.assertIn(token, matching[0])
-        # PR #137 review: the repo cites SIM ids ("wiki SIM 0008"), so the newer file stays as a pointer to the survivor.
-        merge = lines_with(sim, "merge", "older", "both histories")
+        # PR #137 review rounds 1 and 2: the repo cites ids and attempt numbers ("SIM 0009 attempt 3"), so nothing
+        # moves: the newer record is marked `merged_into` the older one, in its frontmatter and its index line.
+        merge = lines_with(sim, "one root cause")
         self.assertEqual(len(merge), 1, sim)
-        self.assertRegex(merge[0], r"newer .*pointer")
+        for token in ("numbers", "attempts", "newer", "`merged_into: <older id>`", "index line", "new attempts", "older"):
+            self.assertIn(token, merge[0])
+        self.assertNotRegex(merge[0], r"merge them into|pointer|\bmov")
         self.assertNotIn("never merge", sim.lower())
 
     def test_nothing_changes_itself_every_change_is_offered_first(self):
