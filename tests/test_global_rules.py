@@ -390,6 +390,13 @@ class SimRecordTest(unittest.TestCase):
         # #135 item 5: the paper merges identical root causes without dropping either history, with an alias map (D.3).
         sim = sim_section()
         self.assertTrue(lines_with(sim, "match", "judgement", "open", "attempt"), sim)
+        # PR review of #135: when to open a record is the paper's D.2 rule, in the matching bullet itself: an existing
+        # record whose root cause explains the friction takes the attempt, a new record opens only when none does, and
+        # related root causes stay separate (F.2: P5 and P8).
+        matching = lines_with(sim, "match", "judgement", "open")
+        self.assertEqual(len(matching), 1, sim)
+        for token in ("existing record", "explains", "new record", "only when none", "related", "separate"):
+            self.assertIn(token, matching[0])
         self.assertTrue(lines_with(sim, "merge", "older", "both histories", "alias", "index"), sim)
         self.assertNotIn("never merge", sim.lower())
 
