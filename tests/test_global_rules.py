@@ -389,25 +389,17 @@ class SimRecordTest(unittest.TestCase):
         # #135 item 3: the paper records only the selected change and its outcome (§3.2).
         self.assertNotRegex(template_field("accepted").lower(), r"\bno\b|reject|declin")
         # PR #137 review round 2: the record links the page, so a lead reading the whole store sees what was declined.
-        # #140 item 2: the bullet names the section the link goes under. Item 1: it, not the heading a record copies,
-        # says only a record with a declined offer has that section.
-        declined_rule = lines_with(sim_file(), "declined", "page", "record", "link", "under `## Declined offers`")
-        self.assertEqual(len(declined_rule), 1, sim_file())
-        self.assertRegex(declined_rule[0], r"\bonly\b|\bfirst\b")
+        # #140 item 2: the bullet names the section the link goes under. PR #142 review round 1: a new record copies the
+        # template, so the section is no template block; the clause naming it says a record gains it, above the
+        # attempts so new attempts still go last (#138 item 4), with its first link.
+        clauses = [c for c in re.split(r"[.;:]\s", sim_file()) if "under `## Declined offers`" in c]
+        self.assertEqual(len(clauses), 1, sim_file())
+        for token in ("declined offer", "record", "above the attempts", "first link"):
+            self.assertIn(token, clauses[0])
+        self.assertNotIn("## Declined offers", sim_template())
         # Round 3, the user's decision of 2026-12-01: a declined offer for a new root cause still opens its record, with
         # no attempt, so the link has a home.
         self.assertTrue(lines_with(sim_file(), "declined", "new root cause", "open", "no attempt"), sim_file())
-        # #138 item 4: the link's home is a fixed section of the template, one link per line, ahead of the attempts so
-        # new attempts still go last. #140 item 1: a record copies the heading, so it is plain.
-        template = sim_template()
-        headings = re.findall(r"(?m)^## Declined offers\b.*$", template)
-        self.assertEqual(headings, ["## Declined offers"], template)
-        declined = template.split(headings[0] + "\n", 1)[1].split("\n## ", 1)[0]
-        links = [line for line in declined.splitlines() if line.strip()]
-        self.assertTrue(links, template)
-        for line in links:
-            self.assertRegex(line, r"^- \[[^\]]+\]\([^)]+\)", template)
-        self.assertLess(template.index("## Declined offers"), template.index("## Attempt"))
         remember = sections(read(SKILL))["Remember"]
         self.assertTrue(lines_with(remember, "accepted", "SIM records"), remember)
         for path, text in skill_texts():
@@ -435,11 +427,13 @@ class SimRecordTest(unittest.TestCase):
             self.assertNotRegex(sweep[0], r"\b%s\b" % event)
         self.assertNotIn("setup-review", sim_file())
 
-    def test_an_attempt_a_later_change_replaces_is_marked_revised_or_removed(self):
+    def test_an_attempt_a_later_change_revises_or_takes_out_is_marked_revised_or_removed(self):
         # #140 item 3: nothing said to mark it, so the store could show an attempt as current after its change was gone.
+        # PR #142 review round 1: a later change marks it either way, revising it or taking it out with nothing in its
+        # place, so the trigger is any later change, not only a replacement.
         status = template_field("status")
-        for token in ("current", "revised", "removed", "later", "replace"):
-            self.assertIn(token, status)
+        self.assertRegex(status, r"current\b.*\buntil a later change\b.*\brevised\b.*\bremoved\b")
+        self.assertNotIn("replace", status)
 
     def test_two_records_of_one_root_cause_keep_their_attempts_and_the_newer_is_marked_merged(self):
         # #135 item 5: the paper merges identical root causes without dropping either history, with an alias map (D.3).
