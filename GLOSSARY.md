@@ -182,11 +182,11 @@ _Avoid_: workaround
 A look back at a finished subagent session, worst problems first, to improve the setup; about one session in five gets one.
 
 **SIM record**:
-The wiki's record of one root-cause problem with the setup, holding every attempt at fixing it: what was predicted before the change and what was observed after.
+The wiki's record of one root-cause problem with the setup, holding every accepted attempt at fixing it: what was predicted before the change and what was observed after.
 _Avoid_: lesson, postmortem
 
 **Wiki**:
-The private repo of dated decisions, findings and lessons the lead keeps, with a folder per project and shared pages for what holds across projects; it records history, not how things are now.
+The private repo of dated decisions, findings and lessons the lead keeps, with a folder per project, shared pages for what holds across projects and one `sim/` store of SIM records for every project; it records history, not how things are now.
 _Avoid_: memory, notes, docs
 
 **Advisor**:
