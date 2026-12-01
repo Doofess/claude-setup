@@ -102,7 +102,7 @@ class InstallerTest(unittest.TestCase):
         rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow 'Matt Pocock plugin' ")]
         self.assertEqual(len(rows), 1)
         # When Install-ProjectPlugin throws, New-ProjectPluginFailure stands in for its result (ProjectPluginTest covers
-        # its by-hand steps), and Get-ProjectPluginReport's lines are what step 4i prints either way.
+        # its by-hand steps), and Get-ProjectPluginReport's lines are what step 10c prints either way.
         self.assertEqual(re.findall(r"(?m)^\s*\$mattNow = New-ProjectPluginFailure (.*)$", block),
                          ["$repo $mattPlugin $mattMarketplace $mattMarketplaceSource $_.Exception.Message"])
         self.assertIn("Get-ProjectPluginReport $mattNow $repo $mattPlugin", block)
@@ -129,7 +129,7 @@ class InstallerTest(unittest.TestCase):
         backup = "Backup-ClaudeConfig $claudeDir $claudeJson $backup"
         self.assertRegex(branch, r"(?m)^\s*if \(-not \$Check\) \{[^\n]*\n[^\n]*\n\s*%s\n\s*\}$" % re.escape(backup))
         self.assertLess(branch.index(backup), branch.index("Invoke-ProjectPlugins"))
-        step1 = text[main:text.index("# 1b. Clean slate")]
+        step1 = text[main:text.index("# 2. Clean slate")]
         self.assertEqual(re.findall(r"(?m)^\s*Backup-ClaudeConfig .*$", step1), ["  " + backup])
         self.assertEqual(text.count("Copy-Item -LiteralPath $claudeJson"), 1)   # one backup code, in the function
 
@@ -1966,7 +1966,7 @@ if ($env:FAKE_CONSOLE_CP) { [Console]::OutputEncoding = [Text.Encoding]::GetEnco
 try { $r = switch ($Mode) {
   'state' { Get-ProjectPluginState $Repo $env:FAKE_ID $fakeClaude }
   'install' { Install-ProjectPlugin $Repo $env:FAKE_ID 'claude-plugins-official' 'anthropics/claude-plugins-official' $fakeClaude $env:FAKE_KNOWN }
-  # What step 4i prints: for the install's result, or for the fallback when Install-ProjectPlugin throws.
+  # What step 10c prints: for the install's result, or for the fallback when Install-ProjectPlugin throws.
   'report' {
     $res = Install-ProjectPlugin $Repo $env:FAKE_ID 'claude-plugins-official' 'anthropics/claude-plugins-official' $fakeClaude $env:FAKE_KNOWN
     ,@(Get-ProjectPluginReport $res $Repo $env:FAKE_ID 'claude-plugins-official' 'anthropics/claude-plugins-official')
@@ -3305,7 +3305,7 @@ class SetupCheckStaticTest(unittest.TestCase):
     def test_installer_records_repo_inside_the_write_block(self):
         text = read("install.ps1").replace("\r\n", "\n")
         start = text.index(INSTALL_BLOCK)
-        end = text.index("# 4d.")
+        end = text.index("# 6. Nerd Font")
         block = text[start:end]
         self.assertRegex(block, r"(?m)^\s*Set-StateRepo\b.*\$repo")
         self.assertLess(block.index("Invoke-CleanSlate"), block.index("Set-StateRepo"))
@@ -3492,7 +3492,7 @@ class NewPcBase:
         r = self.read_settings(self.scratch("settings.json", '{"env": {"A": "\u00e9"}}'), code_page=437)
         self.assertEqual(r, {"State": "ok", "Settings": {"env": {"A": "\u00e9"}}})
 
-    # Icons on the first run: the status bar's --labels follows the Nerd Font after step 4d installs it (item 3).
+    # Icons on the first run: the status bar's --labels follows the Nerd Font after step 6 installs it (item 3).
     BAR = "python -I -S ~/.claude/statusbar.py"
 
     def labels(self, settings, font):
@@ -3753,7 +3753,7 @@ per_engine(SessionCardsDirBase, globals())
 # named install.ps1 functions against a scratch folder standing for OneDrive, a scratch ~/.claude and scratch clones.
 SYNC_FUNCTIONS = ("Read-Utf8", "Write-Utf8NoBom", "Format-DirKey", "Get-SyncFolder", "Test-Pinned", "Install-SyncFolder",
                   "Invoke-Git", "Read-LocalSettings", "Get-ProjectKey", "Copy-MemoryFolder", "Resolve-MemoryDir", "Set-SharedMemory",
-                  "Test-WorktreeInclude", "Get-SharedMemoryRow", "Get-ConflictSibling", "Get-MemoryConflictRow", "Sync-Keybindings", "Get-StateValue", "Set-StateValue",
+                  "Test-WorktreeInclude", "Get-SharedMemoryRow", "Get-ConflictSibling", "Get-OrdinalSorted", "Get-MemoryConflictRow", "Sync-Keybindings", "Get-StateValue", "Set-StateValue",
                   "Add-SyncClone", "Get-SyncClones", "Get-SharedMemoryReport", "Get-KeybindingsSyncLine")
 PINNED = 0x80000   # FILE_ATTRIBUTE_PINNED, what attrib +P sets (it takes on a plain NTFS folder too)
 
@@ -3887,16 +3887,18 @@ class OneDriveSyncBase:
 
     def test_the_first_sync_copies_the_old_memory_without_overwriting_and_merges_the_index(self):
         clone = self.clone()
-        old = {"MEMORY.md": "- [A](a.md) — a\n- [C](c.md) — c\n\n", "a.md": "same\r\n", "b.md": "mine\n",
-               "c.md": "new\n"}
+        old = {"MEMORY.md": "- [A](a.md) — a\n- [B](b.md) — b\n- [C](c.md) — c\n\n", "a.md": "same\r\n",
+               "b.md": "mine\n", "c.md": "new\n"}
         self.put_files(self.old_memory(clone), old)
         shared = os.path.join(self.sync, "memory")
-        self.put_files(shared, {"MEMORY.md": "# Memory\n- [A](a.md) — a\n", "a.md": "same\n", "b.md": "theirs\n"})
+        self.put_files(shared, {"MEMORY.md": "# Memory\n- [A](a.md) — a\n- [B](b.md) — b\n", "a.md": "same\n",
+                                "b.md": "theirs\n"})
         r = self.share(clone)
         self.assertEqual((r["Action"], sorted(r["Copied"]), r["Clashes"]), ("set", ["c.md"], ["b-DESK.md"]), r)
+        # This PC's index line for the clashed b.md points at its clash copy (PR #146 review round 2).
         self.assertEqual(self.files(shared), {
-            "MEMORY.md": "# Memory\n- [A](a.md) — a\n- [C](c.md) — c\n", "a.md": "same\n", "b.md": "theirs\n",
-            "b-DESK.md": "mine\n", "c.md": "new\n"})
+            "MEMORY.md": "# Memory\n- [A](a.md) — a\n- [B](b.md) — b\n- [B](b-DESK.md) — b\n- [C](c.md) — c\n",
+            "a.md": "same\n", "b.md": "theirs\n", "b-DESK.md": "mine\n", "c.md": "new\n"})
         self.assertEqual(self.files(self.old_memory(clone)), old)   # left in place
         with open(os.path.join(self.sync, "memory-clashes.txt"), encoding="utf-8") as f:
             self.assertEqual([l.split("\t")[:2] for l in f.read().splitlines()], [["b-DESK.md", "b.md"]])
@@ -3904,13 +3906,22 @@ class OneDriveSyncBase:
             self.assertEqual([c for _, c in lines], [0, 0, 0, 228], lines)
             self.assertIn(os.path.join(clone, ".claude", "settings.local.json"), lines[0][0])
             self.assertIn("1 file(s)", lines[1][0])
-            self.assertIn("1 line(s)", lines[2][0])
+            self.assertIn("2 line(s)", lines[2][0])
             self.assertIn("b-DESK.md", lines[3][0])
         # Once the key is set, the old folder is stale: a later run copies nothing from it.
         self.put_files(self.old_memory(clone), {"a.md": "edited after\n"})
         r = self.share(clone)
         self.assertEqual((r["Action"], r["Copied"], r["Clashes"]), ("", [], []))
         self.assertEqual(self.files(shared)["a.md"], "same\n")
+
+    def test_an_index_copied_whole_points_at_this_pc_s_clash_copies(self):
+        clone = self.clone()
+        self.put_files(self.old_memory(clone), {"MEMORY.md": "- [B](b.md) — mine\n", "b.md": "mine\n"})
+        shared = os.path.join(self.sync, "memory")
+        self.put_files(shared, {"b.md": "theirs\n"})
+        self.share(clone)
+        self.assertEqual(self.files(shared), {"MEMORY.md": "- [B](b-DESK.md) — mine\n", "b.md": "theirs\n",
+                                              "b-DESK.md": "mine\n"})
 
     def test_a_clone_that_sets_its_own_memory_folder_syncs_from_it_and_its_file_is_backed_up(self):
         # PR #146 review: a set autoMemoryDirectory was overwritten with no copy from its folder and no backup.
@@ -3935,9 +3946,11 @@ class OneDriveSyncBase:
         r = self.run_fn(body, **dict(args, clone=self.clone("plain"), user="~/umem"))
         self.assertEqual((r["From"], r["Copied"]), (os.path.join(self.work, "umem"), ["u.md"]), r)
         # A value Claude Code ignores (not absolute) leaves the default folder.
+        # A local value Claude Code ignores (not absolute) leaves the default folder, not the user-level one: the engine
+        # takes the local value and drops it (PR #146 review round 2).
         quiet = self.clone("quiet", local='{"autoMemoryDirectory": "relative"}')
-        r = self.run_fn(body, **dict(args, clone=quiet, user=""))
-        self.assertEqual(r["From"], os.path.join(self.old_memory(quiet)))
+        r = self.run_fn(body, **dict(args, clone=quiet, user="~/umem"))
+        self.assertEqual(r["From"], self.old_memory(quiet))
 
     def test_a_git_clone_that_does_not_ignore_the_file_gets_it_in_its_own_exclude(self):
         # PR #146 review: the ignore came only from Claude Code's global one, which another PC may not have.
@@ -3960,6 +3973,18 @@ class OneDriveSyncBase:
         self.assertFalse(self.share(ignored)["Excluded"])
         self.assertEqual(self.text(exclude), before)
         self.assertFalse(self.share(self.clone("no-git"))["Excluded"])
+        # A clone that tracks the file: an exclude line would do nothing, so the run warns (PR #146 review round 2).
+        tracked = self.clone("tracked", local='{"x": 1}')
+        self.git("init", "-q", tracked)
+        self.git("-C", tracked, "add", ".claude/settings.local.json")
+        self.git("-C", tracked, "commit", "-q", "-m", "local settings")
+        exclude = os.path.join(tracked, ".git", "info", "exclude")
+        before = self.text(exclude)
+        r = self.share(tracked)
+        self.assertEqual((r["Excluded"], r["Tracked"]), (False, True), r)
+        self.assertEqual(self.text(exclude), before)
+        [warn] = [t for t, c in self.printed(r, tracked)[0] if c == 228]
+        self.assertIn("tracks", warn)
         lines = [l for l in self.printed(self.share(self.clone("again")), clone)[0]]
         self.assertFalse(any("exclude" in t for t, _ in lines), lines)
 
@@ -3986,7 +4011,9 @@ class OneDriveSyncBase:
     def test_the_memory_row_wants_every_setup_clone_pointed_at_the_shared_folder(self):
         done, todo = self.clone("done"), self.clone("todo", local='{"x": 1}')
         for c in (done, todo):
-            self.put_files(c, {".worktreeinclude": "# copied into new worktrees\n.claude/settings.local.json\n"})
+            self.git("init", "-q", c)
+            self.put_files(c, {".worktreeinclude": "# copied into new worktrees\n.claude/settings.local.json\n",
+                               ".gitignore": ".claude/settings.local.json\n"})
         before = snapshot(self.work)
         self.assertEqual(self.share(todo, dry=True)["Action"], "")   # the check's dry run writes nothing
         self.assertEqual(snapshot(self.work), before)
@@ -4009,42 +4036,55 @@ class OneDriveSyncBase:
         # Claude Code 2.1.333: a session in a worktree reads only that worktree's settings.local.json, and copies a
         # gitignored file into the worktrees it makes only when the clone's .worktreeinclude lists it. The installer
         # never edits a project's tracked files, so the row says so and the project's lead adds the line.
-        lacks, listed, other = self.clone("lacks"), self.clone("listed"), self.clone("other")
+        # The match is git's own, over .worktreeinclude's patterns alone (PR #146 review round 2): a broader pattern
+        # counts, and a .gitignore that ignores the file does not.
+        names = ("lacks", "listed", "other", "folder", "glob", "ignored")
+        lacks, listed, other, folder, glob_, ignored = clones = [self.clone(n) for n in names]
+        for c in clones:
+            self.git("init", "-q", c)
+            self.put_files(c, {".gitignore": ".claude/settings.local.json\n"})
         self.put_files(listed, {".worktreeinclude": "/.claude/settings.local.json\r\n"})
         self.put_files(other, {".worktreeinclude": "node_modules/\n"})
-        for c in (lacks, listed, other):
+        self.put_files(folder, {".worktreeinclude": ".claude/\n"})
+        self.put_files(glob_, {".worktreeinclude": "# local settings\n*.local.json\n"})
+        self.put_files(ignored, {".worktreeinclude": ""})
+        for c in clones:
             self.share(c)
-        r = self.memory_row([listed, lacks, other])
+        r = self.memory_row(clones)
         self.assertEqual(r["Status"], "kept", r)
-        self.assertEqual(r["Actual"], "set in 3 clone(s); .worktreeinclude lacks .claude/settings.local.json in %s; %s, so "
-                                      "their worktrees keep their own memory" % (lacks, other))
-        self.assertEqual(self.memory_row([listed])["Status"], "ok")
+        self.assertEqual(r["Actual"], "set in 6 clone(s); .worktreeinclude lacks .claude/settings.local.json in %s; %s; %s, "
+                                      "so their worktrees keep their own memory" % (lacks, other, ignored))
+        self.assertEqual(self.memory_row([listed, folder, glob_])["Status"], "ok")
         self.assertFalse(os.path.exists(os.path.join(lacks, ".worktreeinclude")))   # never written
 
     def conflict_row(self, od=None):
         return self.run_fn("$d = Get-SyncFolder $in.od; $m = ''; if ($d) { $m = Join-Path $d 'memory' }; "
-                           "Get-MemoryConflictRow $m", od=self.onedrive if od is None else od)
+                           "Get-MemoryConflictRow $m $in.pc", od=self.onedrive if od is None else od, pc="DESK")
 
     def test_the_conflict_row_reports_onedrive_s_copies_and_the_flagged_clashes_left(self):
         memory = os.path.join(self.sync, "memory")
         self.assertEqual(self.conflict_row(), {"Name": "Memory conflicts", "Expected": "none in " + self.sync,
                                                "Actual": "none", "Status": "ok"})   # no folder yet
-        # PR #146 review: a copy is <stem>-<PC><ext> beside its <stem><ext>, whichever PC made it (a PC name can hold a
-        # hyphen); a name that only ends like one is a memory file of its own.
+        # A copy is <stem>-<PC><ext> beside its <stem><ext>, the PC being one known here: this one (DESK) or one
+        # memory-clashes.txt names. Any other such name is a memory of its own, which deleting would destroy (PR #146
+        # review round 2), and a stem may start with a hyphen.
         self.put_files(memory, {"a.md": "a", "a-DESK.md": "OneDrive's copy", "c.md": "c",
                                 "c-DESKTOP-AB12.md": "the laptop's copy", "b-LAPTOP.md": "the laptop's clash",
-                                "gone-LAPTOP.md": "x", "my-DESKTOP.md": "a topic of its own"})
-        self.assertEqual(self.conflict_row()["Actual"], "memory\\a-DESK.md; memory\\c-DESKTOP-AB12.md")
+                                "gone-LAPTOP.md": "x", "my-DESKTOP.md": "a topic of its own", "feedback.md": "f",
+                                "feedback-tests.md": "a topic of its own", "-x.md": "x", "-x-desk.md": "a copy"})
+        self.assertEqual(self.conflict_row()["Actual"], "memory\\-x-desk.md; memory\\a-DESK.md")
         with open(os.path.join(self.sync, "memory-clashes.txt"), "w", encoding="utf-8") as f:
-            f.write("b-LAPTOP.md\tb.md\tLAPTOP\t2026-12-01T10:00:00\nresolved-LAPTOP.md\tresolved.md\tLAPTOP\t2026-12-01T10:00:00\n")
+            f.write("b-LAPTOP.md\tb.md\tLAPTOP\t2026-12-01T10:00:00\nresolved-LAPTOP.md\tresolved.md\tLAPTOP\t2026-12-01T10:00:00\n"
+                    "z-DESKTOP-AB12.md\tz.md\tDESKTOP-AB12\t2026-12-01T10:00:00\n")
         r = self.conflict_row()
         self.assertEqual((r["Actual"], r["Status"]), (
-            "memory\\a-DESK.md; memory\\b-LAPTOP.md (clashed with b.md from LAPTOP); memory\\c-DESKTOP-AB12.md", "kept"))
+            ("memory\\-x-desk.md; memory\\a-DESK.md; memory\\b-LAPTOP.md (clashed with b.md from LAPTOP); "
+             "memory\\c-DESKTOP-AB12.md"), "kept"))
         # The folder itself: OneDrive's copies of keybindings.json and memory-clashes.txt, and nothing else there.
         self.put_files(self.sync, {"keybindings.json": "{}", "keybindings-LAPTOP.json": "{}",
                                    "memory-clashes-LAPTOP.txt": "", "notes.txt": "", "notes-LAPTOP.txt": ""})
         self.assertEqual(self.conflict_row()["Actual"].split("; ")[:3],
-                         ["keybindings-LAPTOP.json", "memory-clashes-LAPTOP.txt", "memory\\a-DESK.md"])
+                         ["keybindings-LAPTOP.json", "memory-clashes-LAPTOP.txt", "memory\\-x-desk.md"])
         r = self.conflict_row(od="")
         self.assertEqual((r["Status"], r["Actual"]), ("kept", "no OneDrive (OneDrive is unset)"))
 
@@ -4136,13 +4176,18 @@ class OneDriveSyncStaticTest(unittest.TestCase):
 
     def test_the_writes_are_outside_the_check_and_the_rows_are_dry(self):
         text = read("install.ps1").replace("\r\n", "\n")
-        block = text[text.index(INSTALL_BLOCK):text.index("# 5. Verify")]
+        block = text[text.index(INSTALL_BLOCK):text.index("# 11. Verify")]
         self.assertIn("Write-Step 'OneDrive sync'", block)
         project = text[text.index("if ($Project) {"):text.index(INSTALL_BLOCK)]
         guard = project.index("if ($syncMemory -and -not $Check ")
         for call in ("Set-SharedMemory $projectClone", "Add-SyncClone $stateFile $projectClone"):
             self.assertGreater(project.index(call), guard, call)
-        self.assertIn("Install-SyncFolder $syncDir -DryRun:$Check", project)
+        # PR #146 review round 2: a clone path that does not exist made and pinned the folder silently. The write is
+        # inside the guard, and the row reads the folder dry.
+        writes = [m.start() for m in re.finditer(r"Install-SyncFolder \$syncDir(?! -DryRun)", project)]
+        self.assertEqual(len(writes), 1, writes)
+        self.assertGreater(writes[0], guard)
+        self.assertIn("$projectRows += (Install-SyncFolder $syncDir -DryRun).Row", project)
         tail = verify_tail()
         self.assertIn("(Install-SyncFolder $syncDir -DryRun).Row", tail)
         self.assertIn("(Sync-Keybindings $kbPath $syncKeys $backup -DryRun).Row", tail)
@@ -4152,7 +4197,7 @@ class OneDriveSyncStaticTest(unittest.TestCase):
     def test_the_keybindings_sync_comes_before_the_legacy_cleanup_and_sends_its_change_on(self):
         # PR #146 review: synced after step 4's cleanup, which rewrites the file, the local copy always looked newest.
         block = read("install.ps1").replace("\r\n", "\n")
-        block = block[block.index(INSTALL_BLOCK):block.index("# 5. Verify")]
+        block = block[block.index(INSTALL_BLOCK):block.index("# 11. Verify")]
         syncs = [m.start() for m in re.finditer(r"= Sync-Keybindings \$kbPath \$syncKeys \$backup\n", block)]
         self.assertEqual(len(syncs), 2, syncs)
         cleanup = block.index("$done = Remove-VisualKeybinding $kb")
@@ -4172,6 +4217,32 @@ class OneDriveSyncStaticTest(unittest.TestCase):
         # Claude Code copies a gitignored file listed in .worktreeinclude into each worktree it makes (2.1.333).
         self.assertIn(".claude/settings.local.json", read(".worktreeinclude").splitlines())
 
+    def test_the_code_s_step_labels_are_the_help_s_numbers(self):
+        # PR #146 review round 2: the help put the sync under 4 and the keybinding removal under 5, the code under 3b
+        # and 4. One numbering: the help's 1 to 13, and the code's labels under them.
+        text = read("install.ps1").replace("\r\n", "\n")
+        helps = re.findall(r"(?m)^ {1,2}(\d+)\. (\w+)", text[:text.index(".PARAMETER")])
+        self.assertEqual([int(n) for n, _ in helps], list(range(1, 14)))
+        labels = re.findall(r"(?m)^ {0,2}# (\d+[a-z]?)\. ", text[text.index(INSTALL_BLOCK):])
+        self.assertEqual(labels, ["1", "2", "3", "3b", "3c", "3d", "4", "4b", "5", "6", "6b", "7", "8", "9", "10", "10b",
+                                  "10c", "11"])
+        block = text[text.index(INSTALL_BLOCK):]
+        for label, words in (("2", "Clean slate"), ("4", "Merge settings.json"), ("4b", "The OneDrive sync"),
+                             ("5", "The visual setup"), ("6", "Nerd Font"), ("11", "Verify")):
+            self.assertIn("# %s. %s" % (label, words), block)
+        help4 = text[text.index("\n  4. "):text.index("\n  5. ")]
+        help5 = text[text.index("\n  5. "):text.index("\n  6. ")]
+        self.assertIn("OneDrive", help4)
+        self.assertIn("retired visual setup", help5)
+        self.assertNotRegex(text, r"step (3b|4i|4d1?)\b|\(4d1\)")
+
+    def test_project_json_writes_nothing_but_the_document(self):
+        # PR #146 review round 2: -Project -Json (no -Check) printed the sync's plain lines ahead of the JSON.
+        project = read("install.ps1").replace("\r\n", "\n")
+        project = project[project.index("if ($Project) {"):project.index(INSTALL_BLOCK)]
+        bare = [l for l in project.splitlines() if "Write-Host" in l and "-not $quiet" not in l]
+        self.assertEqual(bare, [])
+
     def test_a_project_clone_is_recorded_before_its_memory_is_shared(self):
         # PR #146 review: recorded after Set-SharedMemory in one try, a failure there left the clone off the PC's -Check.
         project = read("install.ps1").replace("\r\n", "\n")
@@ -4182,7 +4253,7 @@ class OneDriveSyncStaticTest(unittest.TestCase):
 def verify_tail():
     """install.ps1's checks: everything after the install block, which -Check runs alone."""
     text = read("install.ps1")
-    return text[text.index("# 5. Verify"):]
+    return text[text.index("# 11. Verify"):]
 
 
 class NewPcStaticTest(unittest.TestCase):
@@ -4196,10 +4267,10 @@ class NewPcStaticTest(unittest.TestCase):
         self.assertIn("-eq 'ok'", row[0])
 
     def test_labels_are_chosen_after_the_font_step_whatever_the_flags(self):
-        # The merge (step 3) runs before step 4d installs the font, so the choice waits for it (#92), and runs under
+        # The merge (step 4) runs before step 6 installs the font, so the choice waits for it (#92), and runs under
         # -SkipFont too (outside the font step's if). The row reads the same font test.
         text = read("install.ps1")
-        block = text[text.index(INSTALL_BLOCK):text.index("# 5. Verify")]
+        block = text[text.index(INSTALL_BLOCK):text.index("# 11. Verify")]
         merge = block[block.index("Write-Step 'Merging settings.json'"):block.index("Write-Step 'Removing the retired visual setup'")]
         self.assertNotIn("Get-NerdFontFiles", merge)
         self.assertNotIn("statusLine", merge)

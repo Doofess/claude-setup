@@ -322,20 +322,24 @@ font and colour scheme. On a PC that still has the old setup, its first run also
   ignores the key in the tracked `.claude/settings.json`. It is never set at user level, which would move every
   project's memory: only this setup's clones share theirs (this one, and each clone a `-Project` run shared), and any
   other project keeps its own per-PC memory. Before it sets the key, the first sync copies the clone's memory so far
-  into the shared folder, from where Claude Code keeps it now: the folder the clone's own `autoMemoryDirectory` names,
-  else the one a user-level `autoMemoryDirectory` in `~/.claude/settings.json` names, else
-  `~/.claude/projects/<key>/memory`, the key being the clone's path with every character but a letter or digit made
-  `-`, so `C:\dev\claude-setup` gives `C--dev-claude-setup`. A value Claude Code would ignore (not an absolute path,
-  or `~/` followed by one) doesn't count. The clone's old `settings.local.json` goes into the run's backup as
+  into the shared folder, from where Claude Code keeps it now. That is the folder the clone's own `autoMemoryDirectory`
+  names, or when the clone has no such key, the one a user-level `autoMemoryDirectory` in `~/.claude/settings.json`
+  names. Otherwise it is `~/.claude/projects/<key>/memory`, the key being the clone's path with every character but a
+  letter or digit made `-`, so `C:\dev\claude-setup` gives `C--dev-claude-setup`. A value Claude Code would ignore
+  (not an absolute path, or `~/` followed by one) means that default folder, as it does for Claude Code, even when a
+  user-level value is set. The clone's old `settings.local.json` goes into the run's backup as
   `settings.local\<key>.json`. When git doesn't ignore that file in the clone (Claude Code's own global ignore usually
-  does), `.claude/settings.local.json` is added to the clone's `.git/info/exclude`, so the clone stays clean. The copy
-  never overwrites anything:
+  does), `.claude/settings.local.json` is added to the clone's `.git/info/exclude`, so the clone stays clean. When the
+  clone tracks the file, no line is added (it would do nothing) and the run warns in yellow instead. The copy never
+  overwrites anything:
   `MEMORY.md` gets each line it lacks, and a file of the same name with other text is kept as both. This PC's copy is
-  named `<name>-<PC name>.md`, the run prints it in yellow, and `memory-clashes.txt` in `<OneDrive>\Claude` records it
-  for the `Memory conflicts` row until you merge the two and delete the copy. The old folder stays where it is, and
+  named `<name>-<PC name>.md`, and this PC's `MEMORY.md` lines that link to it point at that copy. The run prints it in
+  yellow, and `memory-clashes.txt` in `<OneDrive>\Claude` records it, with the PC's name, for the `Memory conflicts`
+  row until you merge the two and delete the copy. The old folder stays where it is, and
   once the key is set no later run copies from it. A session in a worktree reads only that worktree's
   `settings.local.json` (2.1.333), which Claude Code copies into each worktree it makes only when the clone's
-  `.worktreeinclude` lists `.claude/settings.local.json`. claude-setup's own does. The installer never edits a
+  `.worktreeinclude` matches `.claude/settings.local.json` (gitignore syntax, so `.claude/` does too; the row asks git).
+  claude-setup's own lists it. The installer never edits a
   project's tracked files, so for a `-Project` clone that project's own lead adds the line, and until then the
   `Shared memory` row names the clone. It also keeps `~/.claude/keybindings.json` and
   `<OneDrive>\Claude\keybindings.json` in step: when they differ, the one written last is copied over the other (a
@@ -488,8 +492,10 @@ named and the row shows `kept`, since its worktrees keep their own memory).
 names the newer side, since the next full run copies it, and after a full run it is a FAIL).
 `Memory conflicts` (`none`, or the copies in `<OneDrive>\Claude` waiting for you to merge by hand, named from that
 folder. These are OneDrive's own conflict copies in the memory folder, and of `keybindings.json` and
-`memory-clashes.txt` in the folder itself: a file named `<stem>-<PC name><ext>` beside its `<stem><ext>`, from either
-PC, where a PC name is up to 15 letters, digits and hyphens. Also listed: the first sync's clash copies, from either
+`memory-clashes.txt` in the folder itself: a file named `<stem>-<PC name><ext>` beside its `<stem><ext>`, where the PC
+name is one known here, this PC's or one `memory-clashes.txt` records. Any other such name, `feedback-tests.md` beside
+`feedback.md`, is a memory of its own and is not listed, so a copy the other PC's OneDrive made shows on that PC's
+check until a clash has named it here. Also listed: the first sync's clash copies, from either
 PC, that `memory-clashes.txt` records and that are still there. These show `kept`, and deleting a copy once merged
 clears it).
 The install records the keep flags it ran with in `~/.claude/claude-setup-state.json` (`flags`); `/setup-check` and

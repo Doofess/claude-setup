@@ -536,7 +536,7 @@ class InstallerWiringTest(unittest.TestCase):
         start = text.index(INSTALL_BLOCK)
         block = text[start:]
         self.assertLess(block.index("# 1. Backup"), block.index("Invoke-CleanSlate"))
-        self.assertLess(block.index("Invoke-CleanSlate"), block.index("# 2. Copy files"))
+        self.assertLess(block.index("Invoke-CleanSlate"), block.index("# 3. Copy files"))
         self.assertLess(text.index("function Invoke-CleanSlate"), start)
         # The plugin step keeps the setup's own plugin out of its "to remove it" lines.
         self.assertIn("(Join-Path $repo 'clean_slate.py') -setupPlugin $mattPlugin", block)
@@ -556,7 +556,7 @@ class InstallerWiringTest(unittest.TestCase):
     def test_the_backup_holds_what_the_reset_deletes(self):
         text = read("install.ps1")
         # Step 1 is Backup-ClaudeConfig (ClaudeConfigBackupTest in test_install runs it on a scratch ~/.claude).
-        step1 = text[text.index("# 1. Backup"):text.index("# 1b. Clean slate")]
+        step1 = text[text.index("# 1. Backup"):text.index("# 2. Clean slate")]
         self.assertIn("Backup-ClaudeConfig $claudeDir $claudeJson $backup", step1)
         self.assertIn("$claudeJson = Join-Path $HOME '.claude.json'", text)
         backup = text[text.index("function Backup-ClaudeConfig"):]

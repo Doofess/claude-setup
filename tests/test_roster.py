@@ -58,6 +58,7 @@ NO_BUILDER = {
     "LICENSE": "the user's own choice of licence",
     ".gitignore": "a line goes with the change that needs it, as a test does",
     ".gitattributes": "a line goes with the change that needs it, as a test does",
+    ".worktreeinclude": "a line goes with the change that needs it, as a test does (#143: the shared memory setting)",
 }
 # Files the user gave a builder on 2026-11-30 (#103): named in its description, scope line, standing seams and row.
 OWNED_FILES = {
