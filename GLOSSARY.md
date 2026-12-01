@@ -186,7 +186,7 @@ The wiki's record of one root-cause problem with the setup, holding every attemp
 _Avoid_: lesson, postmortem
 
 **Wiki**:
-The private repo of dated decisions, findings and lessons the lead keeps, with a folder per project and shared pages for what holds across projects; it records history, not how things are now.
+The private repo of dated decisions, findings and lessons the lead keeps, with a folder per project, shared pages for what holds across projects and one `sim/` store of SIM records for every project; it records history, not how things are now.
 _Avoid_: memory, notes, docs
 
 **Advisor**:
