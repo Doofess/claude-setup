@@ -392,12 +392,19 @@ class SimRecordTest(unittest.TestCase):
         # #140 item 2: the bullet names the section the link goes under. PR #142 review round 1: a new record copies the
         # template, so the section is no template block; the clause naming it says a record gains it, above the
         # attempts so new attempts still go last (#138 item 4), with its first link.
-        clauses = [c for c in re.split(r"[.;:]\s", sim_file()) if "under `## Declined offers`" in c]
+        # Clauses end at a full stop, semicolon or colon outside a code span (the line's format holds a colon).
+        clauses = [c for c in re.findall(r"(?:`[^`]*`|[^`.;:]|[.;:](?!\s))+", sim_file())
+                   if "under `## Declined offers`" in c]
         self.assertEqual(len(clauses), 1, sim_file())
         for token in ("declined offer", "record", "above the attempts", "first link"):
             self.assertIn(token, clauses[0])
-        # Round 2: the template no longer shows the link's format, so the clause gives it: one markdown link per line.
-        self.assertRegex(clauses[0], r"\bone `- \[[^\]`]+\]\([^)`]+\)` line\b")
+        # Round 2: the template no longer shows the line's format, so the clause gives it. #145 item 2 (PR #142 review
+        # round 3): one line per declined offer, its markdown link, then what was offered and when, as sim/0007 and
+        # sim/0016 write it.
+        line = re.search(r"`(- \[[^\]`]+\]\([^)`]+\)[^`]*)`", clauses[0])
+        self.assertIsNotNone(line, clauses[0])
+        self.assertRegex(line.group(1), r"<[^>]*offer[^>]*>.*<date>")
+        self.assertIn("per declined offer", clauses[0])
         self.assertNotIn("## Declined offers", sim_template())
         # Round 3, the user's decision of 2026-12-01: a declined offer for a new root cause still opens its record, with
         # no attempt, so the link has a home.

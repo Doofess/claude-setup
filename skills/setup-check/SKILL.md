@@ -48,7 +48,9 @@ the machine is fixed by the installer, not by editing the repo.
    `deniedMcpServers`. A missing key or a leftover means the one-time reset did not finish: repair with step 5 and read
    its `Clean slate` lines. A plugin or agent the user adds on purpose later is theirs; report it, do not remove it.
 8. **Global layer.** The matrix's `Global rules file`, `Saved workflows`, `agent-wiki`, `Repo commit identity`,
-   `Wiki commit identity`, `Pre-merge gate` and `Matt Pocock plugin` rows cover it; confirm by hand:
+   `Wiki commit identity`, `Pre-merge gate`, `Matt Pocock plugin` and the OneDrive sync's `OneDrive folder`,
+   `Shared memory`, `Keybindings sync` and `Memory conflicts` rows cover it (the last four read kept on a PC without
+   OneDrive); confirm by hand:
    - `~/.claude/CLAUDE.md` exists and is byte for byte `<repo>\global\CLAUDE.md` (the installer writes it every run):
      `(Get-FileHash "$HOME\.claude\CLAUDE.md").Hash -eq (Get-FileHash "<repo>\global\CLAUDE.md").Hash`.
    - Each `<repo>\workflows\*.js` is byte for byte the same name in `~/.claude/workflows` (written every run; any

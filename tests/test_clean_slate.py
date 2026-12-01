@@ -395,7 +395,7 @@ class CleanSlateBase:
             "repo": "C:/clone", "flags": ["-KeepFont"], "cleanSlate": "2026-11-28"})
 
     def test_the_setups_own_plugin_in_this_clone_is_not_one_to_remove(self):
-        # Step 4i installs Matt Pocock's plugin at project scope for this clone; a rerun of the plugins step (after a failed
+        # Step 10c installs Matt Pocock's plugin at project scope for this clone; a rerun of the plugins step (after a failed
         # step) must not tell the user to uninstall it. The same plugin for another clone, or another project's, still warns.
         paths = self.machine()
         sub = self.scratch_key()
@@ -536,7 +536,7 @@ class InstallerWiringTest(unittest.TestCase):
         start = text.index(INSTALL_BLOCK)
         block = text[start:]
         self.assertLess(block.index("# 1. Backup"), block.index("Invoke-CleanSlate"))
-        self.assertLess(block.index("Invoke-CleanSlate"), block.index("# 2. Copy files"))
+        self.assertLess(block.index("Invoke-CleanSlate"), block.index("# 3. Copy files"))
         self.assertLess(text.index("function Invoke-CleanSlate"), start)
         # The plugin step keeps the setup's own plugin out of its "to remove it" lines.
         self.assertIn("(Join-Path $repo 'clean_slate.py') -setupPlugin $mattPlugin", block)
@@ -556,7 +556,7 @@ class InstallerWiringTest(unittest.TestCase):
     def test_the_backup_holds_what_the_reset_deletes(self):
         text = read("install.ps1")
         # Step 1 is Backup-ClaudeConfig (ClaudeConfigBackupTest in test_install runs it on a scratch ~/.claude).
-        step1 = text[text.index("# 1. Backup"):text.index("# 1b. Clean slate")]
+        step1 = text[text.index("# 1. Backup"):text.index("# 2. Clean slate")]
         self.assertIn("Backup-ClaudeConfig $claudeDir $claudeJson $backup", step1)
         self.assertIn("$claudeJson = Join-Path $HOME '.claude.json'", text)
         backup = text[text.index("function Backup-ClaudeConfig"):]
