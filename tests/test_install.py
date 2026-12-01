@@ -316,9 +316,17 @@ def engine_env(name):
     return env
 
 
+# Why a console of its own for every engine run (#141): a console's code pages belong to the whole console, so a test
+# that sets one (FAKE_CONSOLE_CP's 437, the status bar's input 437, -Check's UTF-8) changed them for every engine run
+# beside it in tests/run.py's pool. pwsh then wrote an e-acute as 437's 0x82, the reader thread's UTF-8 decode died, and
+# the test met r.stdout None. CREATE_NO_WINDOW gives the child a new hidden console, at the PC's default code pages.
+OWN_CONSOLE = subprocess.CREATE_NO_WINDOW
+
+
 def run_engine(engine, script, *args):
     name, cmd = engine
-    return subprocess.run(cmd + [script] + list(args), capture_output=True, text=True, encoding="utf-8", env=engine_env(name))
+    return subprocess.run(cmd + [script] + list(args), capture_output=True, text=True, encoding="utf-8", env=engine_env(name),
+                          creationflags=OWN_CONSOLE)
 
 
 def per_engine(base, module_globals):
@@ -328,6 +336,44 @@ def per_engine(base, module_globals):
         cls = type("%s_%s" % (base.__name__.replace("Base", "Test"), name), (base, unittest.TestCase),
                    {"engine": engine, "__module__": module_globals["__name__"]})
         module_globals[cls.__name__] = unittest.skipUnless(path, "%s is not on PATH" % name)(cls)
+
+
+# Sets the console's output and input code pages when given one, and leaves them so; prints both as "out,in".
+CONSOLE_CP_DRIVER = """param([string]$Cp)
+$ErrorActionPreference = 'Stop'
+if ($Cp) {
+  [Console]::OutputEncoding = [Text.Encoding]::GetEncoding([int]$Cp)
+  [Console]::InputEncoding = [Text.Encoding]::GetEncoding([int]$Cp)
+}
+[Console]::Out.Write(('{0},{1}' -f [Console]::OutputEncoding.CodePage, [Console]::InputEncoding.CodePage))
+"""
+
+
+class EngineConsoleBase:
+    """A console's code pages are the whole console's: the tests that set one (FAKE_CONSOLE_CP, the status bar's 437)
+    garbled the output of an engine run beside them in tests/run.py's pool when all shared the runner's console (#141)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.script = os.path.join(self.tmp, "cp.ps1")
+        with open(self.script, "w", encoding="utf-8") as f:
+            f.write(CONSOLE_CP_DRIVER)
+
+    def code_pages(self, cp=""):
+        r = run_engine(self.engine, self.script, cp)
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout + r.stderr)
+        return r.stdout
+
+    def test_a_code_page_one_engine_run_sets_does_not_reach_the_next(self):
+        before = self.code_pages()
+        other = "850" if before.startswith("437,") else "437"
+        self.addCleanup(self.code_pages, before.split(",")[0])  # puts a shared console back, should one be shared
+        self.assertEqual(self.code_pages(other), "%s,%s" % (other, other))
+        self.assertEqual(self.code_pages(), before)
+
+
+per_engine(EngineConsoleBase, globals())
 FACE, HEIGHT, SCHEME = "JetBrainsMono Nerd Font", "1.25", "Campbell"
 VSCODE_JSON = os.path.join(ROOT, "terminal", "vscode.json")
 VSCODE_FIXTURES = os.path.join(ROOT, "tests", "fixtures", "vscode")
@@ -1684,7 +1730,7 @@ class LintToolsBase:
     def run_lint(self, mode, repo=None, **fakes):
         env = dict(self.env, **fakes)
         r = subprocess.run(self.engine[1] + [self.script, mode, repo or self.repo], capture_output=True, text=True,
-                           encoding="utf-8", env=env)
+                           encoding="utf-8", env=env, creationflags=OWN_CONSOLE)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout)
 
@@ -1935,7 +1981,7 @@ class ProjectPluginBase:
 
     def run_plugin(self, mode, repo=None, **fakes):
         r = subprocess.run(self.engine[1] + [self.script, mode, repo or self.repo], capture_output=True, text=True,
-                           encoding="utf-8", env=dict(self.env, **fakes))
+                           encoding="utf-8", env=dict(self.env, **fakes), creationflags=OWN_CONSOLE)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout)
 
@@ -2246,7 +2292,7 @@ class ProjectSwitchBase:
 
     def run_project(self, mode, **fakes):
         r = subprocess.run(self.engine[1] + [self.script, mode, self.project], capture_output=True, text=True,
-                           encoding="utf-8", env=dict(self.env, **fakes))
+                           encoding="utf-8", env=dict(self.env, **fakes), creationflags=OWN_CONSOLE)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout)
 
@@ -2646,7 +2692,7 @@ class WikiBase:
         env = dict(env, FAKE_GH_LOG=self.gh_log, FAKE_GH=account, FAKE_CONSOLE_CP=str(code_page or ""))
         r = subprocess.run(self.engine[1] + [self.script, mode, path or self.wiki, self.remote, "warn" if warn else "1" if gh else "0"]
                            + ([source] if source else []),
-                           capture_output=True, text=True, encoding="utf-8", env=env)
+                           capture_output=True, text=True, encoding="utf-8", env=env, creationflags=OWN_CONSOLE)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout)
 
@@ -3080,7 +3126,7 @@ class UserAdvisorTest(unittest.TestCase):
                 f.write("param([string]$Json)\n%s\n$c = $Json | ConvertFrom-Json\n$done = Remove-UserAdvisor $c\n"
                         "[pscustomobject]@{ Settings = $c; Done = @($done) } | ConvertTo-Json -Depth 10 -Compress\n" % m.group(0))
             r = subprocess.run([str(PWSH), "-NoProfile", "-NonInteractive", "-File", script, json.dumps(settings)],
-                               capture_output=True, text=True, encoding="utf-8")
+                               capture_output=True, text=True, encoding="utf-8", creationflags=OWN_CONSOLE)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             return json.loads(r.stdout)
 
@@ -3119,7 +3165,7 @@ def sha(path):
 class CheckModeTest(unittest.TestCase):
     def run_check(self):
         return subprocess.run([PWSH, "-NoProfile", "-File", os.path.join(ROOT, "install.ps1"), "-Check", "-Json"],
-                              capture_output=True, text=True, encoding="utf-8")
+                              capture_output=True, text=True, encoding="utf-8", creationflags=OWN_CONSOLE)
 
     @unittest.skipUnless(LIVE and PWSH, "reads the real machine: set CLAUDE_SETUP_LIVE=1")
     def test_check_changes_nothing(self):
@@ -3586,7 +3632,8 @@ class SessionCardsDirBase:
         path = os.path.join(tempfile.mkdtemp(dir=self.tmp), "in.json")
         with open(path, "w", encoding="utf-8") as f:
             json.dump({"repo": repo, "dirs": dirs}, f)
-        r = subprocess.run(self.engine[1] + [script or self.script, path], capture_output=True, text=True, encoding="utf-8", env=self.env)
+        r = subprocess.run(self.engine[1] + [script or self.script, path], capture_output=True, text=True, encoding="utf-8",
+                           env=self.env, creationflags=OWN_CONSOLE)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout)
 
