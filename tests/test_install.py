@@ -3262,7 +3262,9 @@ class SetupCheckStaticTest(unittest.TestCase):
             self.assertIn(needle, layer)
         # Every row the installer adds for the layer is named, so a FAIL in the matrix leads here.
         for row in ("Global rules file", "Saved workflows", "agent-wiki", "Repo commit identity", "Wiki commit identity",
-                    "Pre-merge gate", "Matt Pocock plugin"):
+                    "Pre-merge gate", "Matt Pocock plugin",
+                    # #145 item 1: #143's OneDrive sync rows.
+                    "OneDrive folder", "Shared memory", "Keybindings sync", "Memory conflicts"):
             self.assertIn("`%s`" % row, layer)
         # The plugin row is repaired only by the installer, which puts back the tracked .claude/settings.json an install
         # rewrites: the skill never edits the repo, so it hands the user no install of its own.

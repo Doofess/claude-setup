@@ -6,7 +6,7 @@ Self-improvement memory, adapted from arXiv 2611.18856 (Yu et al., 2026): one re
 - Only the lead writes SIM files.
 - Read every SIM record, as the paper's proposer sees the whole store, and the component's wiki pages; point the change's brief at both.
 - Matching is your judgement, made in the open: add an attempt to an existing record when its root cause explains the friction, and open a new record only when none does; related root causes stay separate records. Note the match in the attempt. When two records prove to be one root cause, both keep their numbers and attempts: the newer one gets `merged_into: <older id>` in its frontmatter and its index line, and new attempts go to the older one.
-- Unlike the paper, nothing rewrites itself: every change is offered to the user first. Write the attempt once they accept, with the prediction from your offer; a declined offer goes on the dated wiki page for the work in hand, and its record links that page as one `- [<page>](<path>)` line under `## Declined offers`, a section it gains above the attempts with its first link. For a declined new root cause, open the record anyway: name, date and link, no attempt.
+- Unlike the paper, nothing rewrites itself: every change is offered to the user first. Write the attempt once they accept, with the prediction from your offer; a declined offer goes on the dated wiki page for the work in hand, and its record links that page with one `- [<page>](<path>), "Declined offers": <the offer> (offered <date>).` line per declined offer under `## Declined offers`, a section it gains above the attempts with its first link. For a declined new root cause, open the record anyway: name, date and link, no attempt.
 
 `name` is the root cause. Attempts go newest last.
 
