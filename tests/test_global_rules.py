@@ -396,6 +396,8 @@ class SimRecordTest(unittest.TestCase):
         self.assertEqual(len(clauses), 1, sim_file())
         for token in ("declined offer", "record", "above the attempts", "first link"):
             self.assertIn(token, clauses[0])
+        # Round 2: the template no longer shows the link's format, so the clause gives it: one markdown link per line.
+        self.assertRegex(clauses[0], r"\bone `- \[[^\]`]+\]\([^)`]+\)` line\b")
         self.assertNotIn("## Declined offers", sim_template())
         # Round 3, the user's decision of 2026-12-01: a declined offer for a new root cause still opens its record, with
         # no attempt, so the link has a home.
