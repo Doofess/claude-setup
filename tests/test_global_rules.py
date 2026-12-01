@@ -394,14 +394,17 @@ class SimRecordTest(unittest.TestCase):
         # no attempt, so the link has a home.
         self.assertTrue(lines_with(sim_file(), "declined", "new root cause", "open", "no attempt"), sim_file())
         # #138 item 4: the link's home is a fixed section of the template, one link per line, ahead of the attempts so
-        # new attempts still go last. PR #139 review round 1: present only on a record with a declined offer.
+        # new attempts still go last. PR #139 review rounds 1 and 2: its heading says it goes only on a record with one,
+        # so the condition is copied with it.
         template = sim_template()
-        self.assertEqual(re.findall(r"(?m)^## Declined offers$", template), ["## Declined offers"], template)
-        declined = template.split("## Declined offers\n", 1)[1].split("\n## ", 1)[0]
-        for line in declined.splitlines():
-            if line.startswith("- "):
-                self.assertRegex(line, r"^- \[[^\]]+\]\([^)]+\)", template)
-        self.assertTrue(lines_with(sim_file(), "`## Declined offers`", "only"), sim_file())
+        headings = re.findall(r"(?m)^## Declined offers\b.*$", template)
+        self.assertEqual(len(headings), 1, template)
+        self.assertIn("only", headings[0])
+        declined = template.split(headings[0] + "\n", 1)[1].split("\n## ", 1)[0]
+        links = [line for line in declined.splitlines() if line.strip()]
+        self.assertTrue(links, template)
+        for line in links:
+            self.assertRegex(line, r"^- \[[^\]]+\]\([^)]+\)", template)
         self.assertLess(template.index("## Declined offers"), template.index("## Attempt"))
         remember = sections(read(SKILL))["Remember"]
         self.assertTrue(lines_with(remember, "accepted", "SIM records"), remember)
@@ -420,13 +423,14 @@ class SimRecordTest(unittest.TestCase):
         # The sweep sits in SKILL.md's pointer (always in context), not in sim-records.md (read only before a change
         # or at a retro). #138 item 3 and PR #139 review round 1: predictions name any event, and only a grep shows
         # which are due, so it greps at two bounded points, a session's first wiki read and every retro, and fills in
-        # each line whose event has happened.
-        sweep = lines_with(sim_pointer(), "`observed: due at`")
+        # each line whose event has happened. Round 2: the user's decision stands, each of the others is filled in
+        # right after its event, the two sweeps being the backstop.
+        sweep = [s for s in re.split(r"(?<=\.)\s+", sim_pointer()) if "`observed: due at`" in s]
         self.assertEqual(len(sweep), 1, sim_pointer())
-        for token in ("first", "session", "retro", "grep", "`sim/`", "happened", "date"):
+        for token in ("first", "session", "retro", "grep", "`sim/`", "happened", "date", "right after its event"):
             self.assertIn(token, sweep[0])
         for event in ("merge", "install", "setup-review", "implement-spec"):
-            self.assertNotIn(event, sweep[0])
+            self.assertNotRegex(sweep[0], r"\b%s\b" % event)
         self.assertNotIn("setup-review", sim_file())
 
     def test_two_records_of_one_root_cause_keep_their_attempts_and_the_newer_is_marked_merged(self):
