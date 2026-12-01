@@ -395,7 +395,7 @@ class CleanSlateBase:
             "repo": "C:/clone", "flags": ["-KeepFont"], "cleanSlate": "2026-11-28"})
 
     def test_the_setups_own_plugin_in_this_clone_is_not_one_to_remove(self):
-        # Step 4i installs Matt Pocock's plugin at project scope for this clone; a rerun of the plugins step (after a failed
+        # Step 10c installs Matt Pocock's plugin at project scope for this clone; a rerun of the plugins step (after a failed
         # step) must not tell the user to uninstall it. The same plugin for another clone, or another project's, still warns.
         paths = self.machine()
         sub = self.scratch_key()

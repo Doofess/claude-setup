@@ -24,7 +24,7 @@
   4. Merges settings.json keys into the existing file (env and skillOverrides per key, modelSettings per model and key;
      machine-local keys survive). The skill overrides it wrote are recorded in the state file (`skillOverrides`), and
      one the template later drops is removed while the machine still holds the recorded value. Then, with OneDrive on
-     the PC ($env:OneDrive), makes and pins <OneDrive>\Claude (attrib +P), shares this clone's auto-memory through
+     the PC ($env:OneDrive), makes and pins <OneDrive>\Claude (attrib -U +P /S /D), shares this clone's auto-memory through
      <OneDrive>\Claude\memory (its memory so far copied in without overwriting, from where Claude Code keeps it now,
      then autoMemoryDirectory in its .claude/settings.local.json, the old file backed up and listed in .git/info/exclude
      when git does not ignore it; never at user level) and keeps ~/.claude/keybindings.json in step with
@@ -2299,7 +2299,14 @@ function Install-SyncFolder([string]$dir, [switch]$DryRun) {
   if (-not $DryRun) {
     if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Force $dir | Out-Null; $action = 'created' }
     if (-not (Test-Pinned $dir)) {
-      & attrib.exe +P $dir | Out-Null
+      # OneDrive's documented form, -U +P with /S /D: on the folder itself, then on all it holds (a folder path with
+      # /S /D pins only the folder, and <dir>\* only its contents). attrib exits 0 even on "File not found", so the
+      # pin is read back too (PR #146 review round 3).
+      & attrib.exe -U +P $dir /D | Out-Null
+      if ($LASTEXITCODE -ne 0) { throw "attrib -U +P $dir exited $LASTEXITCODE" }
+      & attrib.exe -U +P (Join-Path $dir '*') /S /D | Out-Null
+      if ($LASTEXITCODE -ne 0) { throw "attrib -U +P $dir\* /S /D exited $LASTEXITCODE" }
+      if (-not (Test-Pinned $dir)) { throw "attrib -U +P $dir left it unpinned" }
       if (-not $action) { $action = 'pinned' }
     }
   }
@@ -2329,6 +2336,16 @@ function Read-LocalSettings([string]$clone) {
 # C--dev-claude-setup on any PC.
 function Get-ProjectKey([string]$root) { $root -replace '[^a-zA-Z0-9]', '-' }
 
+# The folder Claude Code keys $dir's memory by: its git root (git rev-parse --show-toplevel, so a folder inside a repo
+# gives the repo's), else $dir itself, either without a trailing separator (PR #146 review round 3).
+function Get-ProjectRoot([string]$dir, [scriptblock]$git = { & git @args }) {
+  $d = $dir.TrimEnd('\', '/')
+  if ($d -match '^[A-Za-z]:$') { $d += '\' }
+  $top = Invoke-Git $git @('-C', $d, 'rev-parse', '--show-toplevel')
+  if ($top.Code -eq 0 -and $top.Text) { return [IO.Path]::GetFullPath($top.Text).TrimEnd('\') }
+  return $d
+}
+
 # The first sync: each file under $source copied into $dest, nothing overwritten. A file $dest already holds with the
 # same text (line endings aside) is skipped. Its MEMORY.md, the index, gets each line of $source's it lacks, blank lines
 # aside. Any other file of the same name with other text is kept as both: the incoming one as <name>-<$pc><ext> (or
@@ -2348,7 +2365,10 @@ function Copy-MemoryFolder([string]$source, [string]$dest, [string]$pc) {
     $text = (Read-Utf8 $f.FullName) -replace "`r`n", "`n"
     if ($rel -ieq 'MEMORY.md') {
       # This PC's lines for a clashed file point at its clash copy (PR #146 review round 2).
-      foreach ($k in $renamed.Keys) { $text = $text.Replace("]($k)", "]($($renamed[$k]))") }
+      # A link may start ./ or end in a #part (PR #146 review round 3); both stay as they were.
+      foreach ($k in $renamed.Keys) {
+        $text = [regex]::Replace($text, '\]\((\./)?' + [regex]::Escape($k) + '(#[^)]*)?\)', ('](${1}' + $renamed[$k].Replace('$', '$$') + '${2})'))
+      }
       if (-not (Test-Path -LiteralPath $to)) {
         Write-Utf8NoBom $to $text
         $r.Copied += $rel
@@ -2414,28 +2434,39 @@ function Resolve-MemoryDir([string]$value, [string]$homeDir) {
 # ~/.claude/settings.json), else $projectsDir\<key>\memory. Once the key is there the old folder is stale, so a later
 # run copies nothing. A settings.local.json it rewrites is first copied into $backup as settings.local\<key>.json.
 # When git does not ignore the file it wrote (Claude Code's own global ignore may be missing), it adds
-# .claude/settings.local.json to the clone's .git/info/exclude, so the clone stays clean; a clone that tracks the file
-# gets no line (it would do nothing), and a folder that is no clone is left alone. Returns Action ('set' when it wrote
-# the key, else ''), From (the old folder), Excluded (true when it added that line), Tracked (true when the clone tracks
-# the file) and Copy-MemoryFolder's Copied, Merged and Clashes. -DryRun writes nothing.
+# .claude/settings.local.json to the clone's .git/info/exclude, so the clone stays clean; a folder that is no clone is
+# left alone. A clone that tracks the file is left exactly as it is, no copy and no write, since the installer never
+# edits a project's tracked files. Returns Action ('set' when it wrote the key, else ''), From (the old folder),
+# Excluded (true when it added that line), Tracked (true when the clone tracks the file) and Copy-MemoryFolder's
+# Copied, Merged and Clashes. -DryRun writes nothing.
 function Set-SharedMemory([string]$clone, [string]$memoryDir, [string]$projectsDir, [string]$pc, [string]$userMemoryDir = '',
                           [string]$backup = '', [string]$homeDir = $HOME, [scriptblock]$git = { & git @args }, [switch]$DryRun) {
+  $clone = $clone.TrimEnd('\', '/')
+  $key = Get-ProjectKey (Get-ProjectRoot $clone $git)
   $read = Read-LocalSettings $clone
   $now = $read.Settings.PSObject.Properties['autoMemoryDirectory']
   $from = ''
   if ($now) { $from = Resolve-MemoryDir ([string]$now.Value) $homeDir }   # a bad local value: the default, as Claude Code
   else { $from = Resolve-MemoryDir $userMemoryDir $homeDir }
-  if (-not $from) { $from = Join-Path $projectsDir "$(Get-ProjectKey $clone)\memory" }
-  $r = [pscustomobject]@{ Action = ''; From = $from; Excluded = $false; Tracked = $false; Copied = @(); Merged = 0; Clashes = @() }
+  $byKey = -not $from
+  if ($byKey) { $from = Join-Path $projectsDir "$key\memory" }
+  $r = [pscustomobject]@{ Action = ''; From = $from; NoMemory = $false; Excluded = $false; Tracked = $false; Copied = @(); Merged = 0; Clashes = @() }
   if ($now -and (Format-DirKey ([string]$now.Value)) -eq (Format-DirKey $memoryDir)) { return $r }
+  $line = '.claude/settings.local.json'
+  if ((Invoke-Git $git @('-C', $clone, 'ls-files', '--error-unmatch', '--', $line)).Code -eq 0) {
+    $r.Tracked = $true   # the installer never edits a project's tracked file: nothing is written (PR #146 review round 3)
+    return $r
+  }
   if ($DryRun) { return $r }
+  # No folder where the key points, and none configured: a new clone, or a key that is wrong; the report says which.
+  $r.NoMemory = $byKey -and -not (Test-Path -LiteralPath $from -PathType Container)
   New-Item -ItemType Directory -Force $memoryDir | Out-Null
   if ((Format-DirKey $from) -ne (Format-DirKey $memoryDir)) {
     $copy = Copy-MemoryFolder $from $memoryDir $pc
     $r.Copied = @($copy.Copied); $r.Merged = $copy.Merged; $r.Clashes = @($copy.Clashes)
   }
   if ($backup -and (Test-Path -LiteralPath $read.Path)) {
-    $saved = Join-Path $backup "settings.local\$(Get-ProjectKey $clone).json"
+    $saved = Join-Path $backup "settings.local\$(Get-ProjectKey $clone).json"   # the folder written, not the git root
     New-Item -ItemType Directory -Force (Split-Path $saved) | Out-Null
     Copy-Item -LiteralPath $read.Path $saved -Force
   }
@@ -2443,10 +2474,7 @@ function Set-SharedMemory([string]$clone, [string]$memoryDir, [string]$projectsD
   New-Item -ItemType Directory -Force (Split-Path $read.Path) | Out-Null
   Write-Utf8NoBom $read.Path (($read.Settings | ConvertTo-Json -Depth 20) + "`n")
   $r.Action = 'set'
-  $line = '.claude/settings.local.json'
-  if ((Invoke-Git $git @('-C', $clone, 'ls-files', '--error-unmatch', '--', $line)).Code -eq 0) {
-    $r.Tracked = $true   # an exclude line would do nothing for a tracked file: the report warns instead
-  } elseif ((Invoke-Git $git @('-C', $clone, 'check-ignore', '-q', $line)).Code -eq 1) {   # 0 ignored, 128 no clone
+  if ((Invoke-Git $git @('-C', $clone, 'check-ignore', '-q', $line)).Code -eq 1) {   # 0 ignored, 128 no clone
     $at = Invoke-Git $git @('-C', $clone, 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude')
     if ($at.Code -eq 0 -and $at.Text) {
       $exclude = [IO.Path]::GetFullPath($at.Text)
@@ -2464,10 +2492,11 @@ function Set-SharedMemory([string]$clone, [string]$memoryDir, [string]$projectsD
 # grey). A clash copy is a yellow line, as it waits for the user to merge it.
 function Get-SharedMemoryReport($r, [string]$clone) {
   $lines = @()
+  if ($r.Tracked) { return [pscustomobject]@{ Text = "    $clone tracks .claude/settings.local.json, so the installer leaves it and the memory is not shared: untrack it (git rm --cached) and run again"; Color = 228 } }
   if ($r.Action -ne 'set') { return [pscustomobject]@{ Text = "    $clone already shares its memory"; Color = 244 } }
   $lines += [pscustomobject]@{ Text = "    autoMemoryDirectory set in $(Join-Path $clone '.claude\settings.local.json')"; Color = 0 }
   if ($r.Excluded) { $lines += [pscustomobject]@{ Text = "    git did not ignore that file, so .git/info/exclude now lists it"; Color = 0 } }
-  if ($r.Tracked) { $lines += [pscustomobject]@{ Text = "    the clone tracks .claude/settings.local.json, so this PC's memory folder shows as a change there: untrack it (git rm --cached) if it should stay local"; Color = 228 } }
+  if ($r.NoMemory) { $lines += [pscustomobject]@{ Text = "    first sync: no memory folder at $($r.From), so nothing was copied; right for a clone with no memory yet, else the clone's path is not the one Claude Code keys it by"; Color = 228 } }
   if (@($r.Copied).Count) { $lines += [pscustomobject]@{ Text = "    first sync: copied $(@($r.Copied).Count) file(s) from $($r.From)"; Color = 0 } }
   if ($r.Merged) { $lines += [pscustomobject]@{ Text = "    first sync: added $($r.Merged) line(s) to MEMORY.md"; Color = 0 } }
   foreach ($c in @($r.Clashes)) {
@@ -2510,9 +2539,10 @@ function Test-WorktreeInclude([string]$clone, [scriptblock]$git = { & git @args 
 }
 
 # The 'Shared memory' row: each of $clones (this setup's) has autoMemoryDirectory $memoryDir in its local settings, a
-# FAIL otherwise. With it set everywhere, a clone whose .worktreeinclude lacks the file (Test-WorktreeInclude) reads
-# kept and is named, since its worktrees keep their own memory. $memoryDir '' (no OneDrive) reads kept. Reads only.
-function Get-SharedMemoryRow([string[]]$clones, [string]$memoryDir) {
+# FAIL otherwise, named as tracked when the clone tracks the file (the installer leaves it). With it set everywhere, a
+# clone whose .worktreeinclude lacks the file (Test-WorktreeInclude) reads kept and is named, since its worktrees keep
+# their own memory. $memoryDir '' (no OneDrive) reads kept. Reads only.
+function Get-SharedMemoryRow([string[]]$clones, [string]$memoryDir, [scriptblock]$git = { & git @args }) {
   $row = [pscustomobject]@{ Name = 'Shared memory'; Expected = "autoMemoryDirectory $memoryDir in each setup clone"; Actual = ''; Status = 'FAIL' }
   if (-not $memoryDir) {
     $row.Expected = 'autoMemoryDirectory <OneDrive>\Claude\memory in each setup clone'
@@ -2523,7 +2553,11 @@ function Get-SharedMemoryRow([string[]]$clones, [string]$memoryDir) {
   foreach ($c in $clones) {
     try {
       $now = (Read-LocalSettings $c).Settings.PSObject.Properties['autoMemoryDirectory']
-      if (-not ($now -and (Format-DirKey ([string]$now.Value)) -eq (Format-DirKey $memoryDir))) { $gaps += "not set in $c" }
+      if (-not ($now -and (Format-DirKey ([string]$now.Value)) -eq (Format-DirKey $memoryDir))) {
+        if ((Invoke-Git $git @('-C', $c, 'ls-files', '--error-unmatch', '--', '.claude/settings.local.json')).Code -eq 0) {
+          $gaps += "not set: .claude/settings.local.json is tracked in $c (the installer never edits it; untrack it)"
+        } else { $gaps += "not set in $c" }
+      }
     } catch { $gaps += "unreadable in ${c}: $($_.Exception.Message)" }
   }
   if ($gaps.Count) { $row.Actual = $gaps -join '; '; return $row }
@@ -2737,13 +2771,13 @@ if ($Project) {
   # clone recorded so the PC's -Check covers it. It writes only for a clone that is there (a missing one has its FAIL
   # row above), and -Check only reads. -Json keeps stdout to the document, so the plain lines are skipped then.
   $projectRows = @($projectRun.Rows)
-  $projectClone = Get-MainCheckout $projectDir
+  $projectClone = (Get-MainCheckout $projectDir).TrimEnd('\', '/')
   if ($syncMemory -and -not $Check -and (Test-Path -LiteralPath $projectClone -PathType Container)) {
     Write-Step "Shared memory ($projectClone)"
     try {
+      Add-SyncClone $stateFile $projectClone   # first, so a failure below still leaves it on the PC's -Check
       $folder = Install-SyncFolder $syncDir
       if ($folder.Action -and -not $quiet) { Write-Host "    $($folder.Action) $syncDir (pinned: always keep on this device)" }
-      Add-SyncClone $stateFile $projectClone   # first, so a failure below still leaves it on the PC's -Check
       $mem = Set-SharedMemory $projectClone $syncMemory $projectsDir $env:COMPUTERNAME -userMemoryDir $userMemory -backup $backup
       foreach ($l in @(Get-SharedMemoryReport $mem $projectClone)) { if ($l.Color -ne 0) { Write-Color $l.Text $l.Color } elseif (-not $quiet) { Write-Host $l.Text } }
     } catch { Write-Color "    $($_.Exception.Message)" 203 }   # the rows below fail

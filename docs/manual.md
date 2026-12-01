@@ -316,7 +316,8 @@ font and colour scheme. On a PC that still has the old setup, its first run also
   marketplace (`claude plugin marketplace add anthropics/claude-plugins-official --scope user`) when Claude Code's
   marketplaces lack it. It is the one plugin a run without `-Project` installs; see [In claude-setup itself](#in-claude-setup-itself);
 - syncs what the PCs share through OneDrive, in one folder, `<OneDrive>\Claude` (`<OneDrive>` is the PC's own
-  `OneDrive` variable). It makes the folder and pins it (`attrib +P`, Explorer's "Always keep on this device"). It
+  `OneDrive` variable). It makes the folder and pins it and all it holds (`attrib -U +P` with `/S /D`, OneDrive's
+  documented form, which is Explorer's "Always keep on this device"; the pin is read back, so a failed one fails). It
   points the clone's auto-memory at `<OneDrive>\Claude\memory` with `autoMemoryDirectory` in the clone's own
   `.claude/settings.local.json`, keeping that file's other keys. Local settings outrank the user's, and Claude Code
   ignores the key in the tracked `.claude/settings.json`. It is never set at user level, which would move every
@@ -324,13 +325,17 @@ font and colour scheme. On a PC that still has the old setup, its first run also
   other project keeps its own per-PC memory. Before it sets the key, the first sync copies the clone's memory so far
   into the shared folder, from where Claude Code keeps it now. That is the folder the clone's own `autoMemoryDirectory`
   names, or when the clone has no such key, the one a user-level `autoMemoryDirectory` in `~/.claude/settings.json`
-  names. Otherwise it is `~/.claude/projects/<key>/memory`, the key being the clone's path with every character but a
-  letter or digit made `-`, so `C:\dev\claude-setup` gives `C--dev-claude-setup`. A value Claude Code would ignore
+  names. Otherwise it is `~/.claude/projects/<key>/memory`, the key being the clone's git root (a folder inside a repo
+  gives the repo's, and a trailing `\` is dropped) with every character but a letter or digit made `-`, so
+  `C:\dev\claude-setup` gives `C--dev-claude-setup`. When no folder is there, the run says so in yellow: right for a
+  clone with no memory yet, else a sign the path is not the one Claude Code keys it by. A value Claude Code would ignore
   (not an absolute path, or `~/` followed by one) means that default folder, as it does for Claude Code, even when a
   user-level value is set. The clone's old `settings.local.json` goes into the run's backup as
   `settings.local\<key>.json`. When git doesn't ignore that file in the clone (Claude Code's own global ignore usually
-  does), `.claude/settings.local.json` is added to the clone's `.git/info/exclude`, so the clone stays clean. When the
-  clone tracks the file, no line is added (it would do nothing) and the run warns in yellow instead. The copy never
+  does), `.claude/settings.local.json` is added to the clone's `.git/info/exclude`, so the clone stays clean. A clone
+  that tracks the file is left exactly as it is, since the installer never edits a project's tracked files: nothing is
+  copied or written, the run says so in yellow, and the `Shared memory` row fails naming it until the file is
+  untracked (`git rm --cached`) and the run repeated. The copy never
   overwrites anything:
   `MEMORY.md` gets each line it lacks, and a file of the same name with other text is kept as both. This PC's copy is
   named `<name>-<PC name>.md`, and this PC's `MEMORY.md` lines that link to it point at that copy. The run prints it in

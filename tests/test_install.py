@@ -1214,7 +1214,7 @@ per_engine(SkillOverridesMergeBase, globals())
 RETRACT_DRIVER = """param([string]$SettingsFile, [string]$TemplateFile, [string]$StateFile)
 $ErrorActionPreference = 'Stop'
 {HELPERS}
-# install.ps1's step 3, as far as skillOverrides go: read the record, merge, take back, write, record.
+# install.ps1's step 4, as far as skillOverrides go: read the record, merge, take back, write, record.
 $writtenOverrides = Get-StateValue $StateFile 'skillOverrides'
 $current = if (Test-Path $SettingsFile) { Read-Utf8 $SettingsFile | ConvertFrom-Json } else { [pscustomobject]@{} }
 $template = Read-Utf8 $TemplateFile | ConvertFrom-Json
@@ -3072,7 +3072,7 @@ class WikiBase:
         self.assertEqual(code, 0, said)
         row = self.run_wiki("repo-identity-row", setup, fresh=True)
         self.assertEqual((row["Ok"], row["Actual"]), (True, "Octo Test <%s>" % self.NOREPLY), row)
-        # Step 2d then has an identity to copy into the wiki.
+        # Step 3d then has an identity to copy into the wiki.
         self.push_page("index.md")
         self.assertEqual(self.run_wiki("update", fresh=True)["Action"], "cloned")
         self.assertEqual(self.run_wiki("identity", source=setup, fresh=True)["Set"], ["user.name", "user.email"])
@@ -3752,7 +3752,7 @@ per_engine(SessionCardsDirBase, globals())
 # #143: the setup's auto-memory and keybindings.json, shared between the PCs through <OneDrive>\Claude. Each case runs the
 # named install.ps1 functions against a scratch folder standing for OneDrive, a scratch ~/.claude and scratch clones.
 SYNC_FUNCTIONS = ("Read-Utf8", "Write-Utf8NoBom", "Format-DirKey", "Get-SyncFolder", "Test-Pinned", "Install-SyncFolder",
-                  "Invoke-Git", "Read-LocalSettings", "Get-ProjectKey", "Copy-MemoryFolder", "Resolve-MemoryDir", "Set-SharedMemory",
+                  "Invoke-Git", "Read-LocalSettings", "Get-ProjectKey", "Get-ProjectRoot", "Copy-MemoryFolder", "Resolve-MemoryDir", "Set-SharedMemory",
                   "Test-WorktreeInclude", "Get-SharedMemoryRow", "Get-ConflictSibling", "Get-OrdinalSorted", "Get-MemoryConflictRow", "Sync-Keybindings", "Get-StateValue", "Set-StateValue",
                   "Add-SyncClone", "Get-SyncClones", "Get-SharedMemoryReport", "Get-KeybindingsSyncLine")
 PINNED = 0x80000   # FILE_ATTRIBUTE_PINNED, what attrib +P sets (it takes on a plain NTFS folder too)
@@ -3819,11 +3819,16 @@ class OneDriveSyncBase:
         r = self.folder(dry=True)
         self.assertEqual((r["Action"], r["Row"]["Actual"], r["Row"]["Status"]), ("", "missing", "FAIL"))
         self.assertEqual(snapshot(self.onedrive), before)
-        os.makedirs(self.sync)
+        os.makedirs(os.path.join(self.sync, "memory"))
+        with open(os.path.join(self.sync, "memory", "a.md"), "w", encoding="utf-8") as f:
+            f.write("a")
         r = self.folder(dry=True)
         self.assertEqual((r["Row"]["Actual"], r["Row"]["Status"]), ("not pinned", "FAIL"))
         self.assertFalse(self.pinned(self.sync))
         self.assertEqual(self.folder()["Action"], "pinned")   # a full run pins a folder that is there
+        # What it holds too, as OneDrive's documented attrib -U +P /S /D does (PR #146 review round 3).
+        for p in (os.path.join(self.sync, "memory"), os.path.join(self.sync, "memory", "a.md")):
+            self.assertTrue(self.pinned(p), p)
         self.assertEqual(self.folder()["Action"], "")
 
     def test_a_pc_without_onedrive_is_a_warning_not_a_failure(self):
@@ -3916,12 +3921,36 @@ class OneDriveSyncBase:
 
     def test_an_index_copied_whole_points_at_this_pc_s_clash_copies(self):
         clone = self.clone()
-        self.put_files(self.old_memory(clone), {"MEMORY.md": "- [B](b.md) — mine\n", "b.md": "mine\n"})
+        # A link may start ./ or carry a #part (PR #146 review round 3); bb.md is another file.
+        self.put_files(self.old_memory(clone), {"MEMORY.md": "- [B](b.md) — mine\n- [B2](./b.md#why) — part\n"
+                                                             "- [BB](bb.md) — other\n", "b.md": "mine\n", "bb.md": "bb\n"})
         shared = os.path.join(self.sync, "memory")
         self.put_files(shared, {"b.md": "theirs\n"})
         self.share(clone)
-        self.assertEqual(self.files(shared), {"MEMORY.md": "- [B](b-DESK.md) — mine\n", "b.md": "theirs\n",
-                                              "b-DESK.md": "mine\n"})
+        self.assertEqual(self.files(shared), {
+            "MEMORY.md": "- [B](b-DESK.md) — mine\n- [B2](./b-DESK.md#why) — part\n- [BB](bb.md) — other\n",
+            "b.md": "theirs\n", "b-DESK.md": "mine\n", "bb.md": "bb\n"})
+
+    def test_the_old_memory_is_found_by_the_git_root_whatever_folder_or_slash_is_given(self):
+        # PR #146 review round 3: Claude Code keys by the git root, so a trailing separator or a folder inside the repo
+        # gave a key with no memory, and the clone was repointed away from its real one.
+        mono = self.clone("mono")
+        self.git("init", "-q", mono)
+        pkg = os.path.join(mono, "pkg")
+        os.makedirs(pkg)
+        self.put_files(self.old_memory(mono), {"m.md": "the monorepo's memory\n"})
+        r = self.share(pkg + "\\")
+        self.assertEqual((r["From"], r["Copied"]), (self.old_memory(mono), ["m.md"]), r)
+        self.assertEqual(self.local(pkg), {"autoMemoryDirectory": os.path.join(self.sync, "memory")})
+        plain = self.clone("plain")
+        self.put_files(self.old_memory(plain), {"p.md": "plain\n"})
+        r = self.share(plain + "\\")
+        self.assertEqual((r["From"], r["Copied"]), (self.old_memory(plain), ["p.md"]), r)
+        # No memory folder where the key points: the report says so, so a wrong key shows.
+        empty = self.clone("empty")
+        r = self.share(empty)
+        [note] = [t for t, c in self.printed(r, empty)[0] if c == 228]
+        self.assertIn(self.old_memory(empty), note)
 
     def test_a_clone_that_sets_its_own_memory_folder_syncs_from_it_and_its_file_is_backed_up(self):
         # PR #146 review: a set autoMemoryDirectory was overwritten with no copy from its folder and no backup.
@@ -3978,13 +4007,16 @@ class OneDriveSyncBase:
         self.git("init", "-q", tracked)
         self.git("-C", tracked, "add", ".claude/settings.local.json")
         self.git("-C", tracked, "commit", "-q", "-m", "local settings")
-        exclude = os.path.join(tracked, ".git", "info", "exclude")
-        before = self.text(exclude)
+        before = snapshot(tracked)
         r = self.share(tracked)
-        self.assertEqual((r["Excluded"], r["Tracked"]), (False, True), r)
-        self.assertEqual(self.text(exclude), before)
+        # The installer never edits a project's tracked file: nothing is written there (PR #146 review round 3).
+        self.assertEqual((r["Action"], r["Excluded"], r["Tracked"], r["Copied"]), ("", False, True, []), r)
+        self.assertEqual(snapshot(tracked), before)
         [warn] = [t for t, c in self.printed(r, tracked)[0] if c == 228]
         self.assertIn("tracks", warn)
+        row = self.memory_row([tracked])
+        self.assertEqual(row["Status"], "FAIL")
+        self.assertIn("tracked in " + tracked, row["Actual"])
         lines = [l for l in self.printed(self.share(self.clone("again")), clone)[0]]
         self.assertFalse(any("exclude" in t for t, _ in lines), lines)
 
@@ -4195,7 +4227,7 @@ class OneDriveSyncStaticTest(unittest.TestCase):
         self.assertNotIn("Add-SyncClone", tail)
 
     def test_the_keybindings_sync_comes_before_the_legacy_cleanup_and_sends_its_change_on(self):
-        # PR #146 review: synced after step 4's cleanup, which rewrites the file, the local copy always looked newest.
+        # PR #146 review: synced after step 5's cleanup, which rewrites the file, the local copy always looked newest.
         block = read("install.ps1").replace("\r\n", "\n")
         block = block[block.index(INSTALL_BLOCK):block.index("# 11. Verify")]
         syncs = [m.start() for m in re.finditer(r"= Sync-Keybindings \$kbPath \$syncKeys \$backup\n", block)]
@@ -4248,6 +4280,11 @@ class OneDriveSyncStaticTest(unittest.TestCase):
         project = read("install.ps1").replace("\r\n", "\n")
         project = project[project.index("if ($Project) {"):project.index(INSTALL_BLOCK)]
         self.assertLess(project.index("Add-SyncClone $stateFile $projectClone"), project.index("Set-SharedMemory $projectClone"))
+        # Before the folder's write too, as the manual says (PR #146 review round 3), and recorded without a trailing
+        # separator (-Project C:\dev\proj\).
+        write = re.search(r"Install-SyncFolder \$syncDir(?! -DryRun)", project).start()
+        self.assertLess(project.index("Add-SyncClone $stateFile $projectClone"), write)
+        self.assertIn("$projectClone = (Get-MainCheckout $projectDir).TrimEnd('\\', '/')", project)
 
 
 def verify_tail():
