@@ -33,7 +33,7 @@ def read(path):
 
 def sections(text):
     """Maps each `## ` heading to the text under it, up to the next `## ` heading. Headings inside a fenced block
-    (the SIM record template) belong to the section that holds the block."""
+    (a record template) belong to the section that holds the block."""
     out, name, fenced = {}, None, False
     for line in text.splitlines():
         if line.startswith("```"):
@@ -307,18 +307,26 @@ SIM_ATTEMPT_FIELDS = ("what", "why", "predicted", "accepted", "provenance", "obs
 
 
 def sim_section():
+    # #135: the procedure outgrew the skill's budget, so it sits in a file beside it, behind SKILL.md's SIM pointer.
+    return read(os.path.join(SKILL_DIR, "sim-records.md"))
+
+
+def sim_pointer():
     return sections(read(SKILL)).get("SIM records", "")
 
 
+def sim_template():
+    return next(b for b in fenced_blocks(sim_section()) if "## Attempt" in b)
+
+
 class SimRecordTest(unittest.TestCase):
-    def test_the_record_is_one_section_the_rest_of_the_skill_points_to(self):
-        # The format lives in one place so it can be swapped whole; the other sections name it, never restate it.
-        found = sections(read(SKILL))
-        self.assertIn("SIM records", found)
-        rest = "".join(v for k, v in found.items() if k != "SIM records")
-        self.assertIn("SIM record", rest)
+    def test_the_record_is_one_file_the_skill_points_to(self):
+        # The format lives in one place so it can be swapped whole; the skill names it, never restates it.
+        skill = read(SKILL)
+        self.assertEqual(len(lines_with(sim_pointer(), "`sim-records.md`")), 1, sim_pointer())
+        self.assertIn("SIM record", "".join(v for k, v in sections(skill).items() if k != "SIM records"))
         for field in SIM_ATTEMPT_FIELDS:
-            self.assertNotIn("- %s:" % field, rest)
+            self.assertNotIn("- %s:" % field, skill)
 
     def test_the_template_carries_every_field(self):
         blocks = [b for b in fenced_blocks(sim_section()) if "## Attempt" in b]
@@ -330,34 +338,69 @@ class SimRecordTest(unittest.TestCase):
         fields = re.findall(r"(?m)^- ([a-z]+):", blocks[0])
         self.assertEqual(tuple(fields), SIM_ATTEMPT_FIELDS)
 
-    def test_it_lives_in_the_sim_folders_with_an_index_line(self):
+    def test_one_flat_store_for_every_project_with_one_index_section(self):
+        # #135 item 1 (the user's decision of 2026-12-01): the paper keeps one flat list keyed by root cause (D.3), and
+        # most records concern the global layer every project runs. The project is a field of each attempt, not a folder.
         sim = sim_section()
-        for token in ("<project>/sim/NNNN-<slug>.md", "shared/sim/", "index.md", "2611.18856"):
+        for token in ("`sim/NNNN-<slug>.md`", "2611.18856"):
             self.assertIn(token, sim)
+        self.assertTrue(lines_with(sim, "`index.md`", "SIM section"), sim)
+        self.assertIn("project", lines_with(sim_template(), "- provenance:")[0])
+        for path, text in skill_texts():
+            self.assertNotRegex(text, r"<project>/sim/|shared/sim/", path)
 
     def test_only_the_lead_writes_sim_records(self):
         self.assertTrue(lines_with(sim_section(), "only the lead writes"))
         self.assertTrue(lines_with(sections(read(RULES))["Memory"], "only the lead", "SIM"))
 
     def test_the_prediction_is_written_before_the_change(self):
-        template = next(b for b in fenced_blocks(sim_section()) if "## Attempt" in b)
-        self.assertIn("before", lines_with(template, "- predicted:")[0].lower())
+        self.assertIn("before", lines_with(sim_template(), "- predicted:")[0].lower())
 
-    def test_matching_records_are_read_before_a_setup_change_and_at_every_retro(self):
-        self.assertTrue(lines_with(sim_section(), "before", "rule", "hook", "agent", "skill", "retro"))
-        # With the wiki pages, and the change's brief points at both (the rules only point here).
-        self.assertTrue(lines_with(sim_section(), "before", "rule", "wiki pages", "brief"))
-
-    def test_retrieval_is_capped(self):
-        # Loading every record would cost the context the wiki exists to save.
-        capped = lines_with(sim_section(), "at most", "never all")
-        self.assertTrue(capped)
-        self.assertRegex(capped[0], r"\b(3|three)\b")
-
-    def test_nothing_changes_itself_and_problems_never_merge_silently(self):
+    def test_every_record_is_read_before_an_environment_fix_and_at_every_retro(self):
+        # #135 item 2: the paper's proposer sees the whole store, without retrieval or truncation (§3.2); a few records
+        # found by grep come close to its weaker problem-only variant.
+        # The pointer carries the two triggers, the file what to read.
+        pointer = lines_with(sim_pointer(), "`sim-records.md`")
+        self.assertTrue(lines_with("".join(pointer), "environment fix", "rule", "hook", "agent", "skill", "retro"), pointer)
         sim = sim_section()
-        self.assertTrue(lines_with(sim, "offered"))
-        self.assertTrue(lines_with(sim, "match", "attempt"))
+        # With the wiki pages, and the change's brief points at both (the rules only point here).
+        self.assertTrue(lines_with(sim, "every SIM record", "wiki pages", "brief"), sim)
+        for path, text in skill_texts():
+            self.assertNotRegex(text.lower(), r"matching (sim )?records|at most about|never all", path)
+
+    def test_an_attempt_is_an_accepted_change_and_a_declined_offer_goes_on_the_session_page(self):
+        # #135 item 3: the paper records only the selected change and its outcome (§3.2).
+        accepted = lines_with(sim_template(), "- accepted:")[0].lower()
+        self.assertNotRegex(accepted, r"\bno\b|reject|declin")
+        self.assertTrue(lines_with(sim_section(), "declined", "session", "page"))
+        for path, text in skill_texts():
+            self.assertNotIn("rejected offers", text.lower(), path)
+
+    def test_observed_is_filled_at_the_predicted_event_and_retros_sweep_what_is_due(self):
+        # #135 item 4: predictions are "recorded before evaluation and checked afterward" (§3.2); filling them only at
+        # retros left about 20 of 40 attempts due on 2026-12-01.
+        template = sim_template()
+        self.assertIn("event", lines_with(template, "- predicted:")[0])
+        observed = lines_with(template, "- observed:")[0]
+        self.assertIn("event", observed)
+        self.assertNotIn("retro", observed.lower())
+        self.assertTrue(lines_with(sim_section(), "retro", "`observed`", "due"))
+
+    def test_two_records_of_one_root_cause_merge_into_the_older_with_an_alias(self):
+        # #135 item 5: the paper merges identical root causes without dropping either history, with an alias map (D.3).
+        sim = sim_section()
+        self.assertTrue(lines_with(sim, "match", "judgement", "open", "attempt"), sim)
+        self.assertTrue(lines_with(sim, "merge", "older", "both histories", "alias", "index"), sim)
+        self.assertNotIn("never merge", sim.lower())
+
+    def test_nothing_changes_itself_every_change_is_offered_first(self):
+        self.assertTrue(lines_with(sim_section(), "offered", "user first"))
+
+    def test_the_format_is_an_adaptation_of_the_papers_schema(self):
+        # #135 item 6: Appendix D.3 gives a JSON schema.
+        sim = sim_section()
+        self.assertIn("D.3", sim)
+        self.assertNotIn("no schema", sim.lower())
 
 
 if __name__ == "__main__":
