@@ -3227,6 +3227,36 @@ class CheckModeTest(unittest.TestCase):
         self.assertGreater(text.index("Write-Step 'Same experience'"), end)
 
 
+# -Check -Json's end (#144): Complete-Check with $Json set, then the console's output code page and the exit code on a
+# line of their own. -Check changes nothing, the caller's console included.
+CHECK_JSON_DRIVER = """param([string]$Actual)
+$ErrorActionPreference = 'Stop'
+$Json = $true
+$quiet = $true
+{HELPERS}
+$rows = @([pscustomobject]@{ Name = 'Probe'; Expected = 'x'; Actual = $Actual; Status = 'ok' })
+$code = Complete-Check $rows @() 'Check'
+[Console]::Out.WriteLine(('{0},{1}' -f [Console]::OutputEncoding.CodePage, $code))
+"""
+
+
+class CheckJsonBase:
+    def test_json_leaves_the_console_code_page_as_it_found_it(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        script = os.path.join(tmp, "check.ps1")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(CHECK_JSON_DRIVER.replace("{HELPERS}", ps_functions("Write-Color", "Complete-Check")))
+        r = run_engine(self.engine, script, "café", code_page=437)
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout + r.stderr)
+        doc, after = r.stdout.splitlines()
+        self.assertEqual(json.loads(doc)["rows"][0]["actual"], "café")  # the document is still UTF-8
+        self.assertEqual(after, "437,0")
+
+
+per_engine(CheckJsonBase, globals())
+
+
 class SetupCheckStaticTest(unittest.TestCase):
     def test_skill_exists_with_name_and_references(self):
         text = read("skills", "setup-check", "SKILL.md")

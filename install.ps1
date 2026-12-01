@@ -2548,8 +2548,12 @@ function Complete-Check([object[]]$rows, [string[]]$failures, [string]$label) {
   if ($Json) {
     $docRows = @($rows | ForEach-Object { [pscustomobject]@{ name = $_.Name; expected = $_.Expected; actual = $_.Actual; status = $_.Status } })
     $doc = [pscustomobject]@{ rows = $docRows; failures = @($failures) } | ConvertTo-Json -Depth 5 -Compress
-    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-    [Console]::Out.WriteLine($doc)
+    # The document goes out as UTF-8, and the console's code page is the caller's: -Check changes nothing (#144).
+    $savedEnc = [Console]::OutputEncoding
+    try {
+      [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+      [Console]::Out.WriteLine($doc)
+    } finally { [Console]::OutputEncoding = $savedEnc }
     if ($failures.Count -gt 0) { return 1 }
     return 0
   }
