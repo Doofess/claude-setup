@@ -182,7 +182,7 @@ _Avoid_: workaround
 A look back at a finished subagent session, worst problems first, to improve the setup; about one session in five gets one.
 
 **SIM record**:
-The wiki's record of one root-cause problem with the setup, holding every attempt at fixing it: what was predicted before the change and what was observed after.
+The wiki's record of one root-cause problem with the setup, holding every accepted attempt at fixing it: what was predicted before the change and what was observed after.
 _Avoid_: lesson, postmortem
 
 **Wiki**:
