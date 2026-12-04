@@ -228,17 +228,22 @@ def probe(shell, flags=None):
     return res
 
 
-# install.ps1's Get-StatusLineOwner, the same patterns (PowerShell's -match ignores case): 'ours' when python runs
-# statusbar.py itself, 'retired' for the retired statusline.py commands, else 'other', another app's (#209).
+# install.ps1's Get-StatusLineOwner, the same patterns (PowerShell's -match ignores case): 'ours' when python runs the
+# statusbar.py the installer copies (~/.claude/statusbar.py or <home>/.claude/statusbar.py, either slash form), 'retired'
+# for the retired statusline.py commands, else 'other', another app's (#209, PR #211 review).
 # tests/test_shell_matrix.py's OwnerParityTest runs both on the same commands.
-_PYTHON = r"^\s*(\S*[\\/])?python[0-9.]*(\.exe)?(\s+-[A-Za-z]+)*\s+"
-_OURS = re.compile(_PYTHON + r"(\S*[\\/])?statusbar\.py(\s+--labels)?\s*$", re.IGNORECASE)
+_PYTHON = r'^\s*("[^"]*[\\/]python[0-9.]*(\.exe)?"|(\S*[\\/])?python[0-9.]*(\.exe)?)(\s+-[A-Za-z]+)*\s+'
 _RETIRED = re.compile(_PYTHON + r'((\S*[\\/])?statusline\.py|-c\s+"[^"]*\bimport statusline;statusline\.main\(\)")'
                       r"(\s+--icons nerd)?\s*$", re.IGNORECASE)
 
 
-def status_line_owner(command):
-    if _OURS.search(command):
+def status_line_owner(command, home=None):
+    homes = "~"
+    h = str(Path.home() if home is None else home).rstrip("\\/")
+    if h:
+        homes += "|" + re.sub(r"\\\\|/", lambda _: r"[\\/]", re.escape(h))
+    bar = "(" + homes + r")[\\/]\.claude[\\/]statusbar\.py"
+    if re.search(_PYTHON + '("' + bar + '"|' + bar + r")(\s+--labels)?\s*$", command, re.IGNORECASE):
         return "ours"
     if _RETIRED.search(command):
         return "retired"

@@ -663,9 +663,11 @@ windows that `/effort` and `/autocompact` save, and every other model's entry, s
 unioned, and every other key replaced by the repo's value. A key removed from the repo stays on the machine, so
 retiring one needs an explicit step in `install.ps1`.
 
-`statusLine` is set to the template's only when it is missing (no `statusLine` object, or no command in it) or its
-command is ours: `python` running `statusbar.py` itself, with or without `--labels`. Another app's (one an app's
-onboarding wrote, say), a command that wraps `statusbar.py` included, is kept as it is, byte for byte: neither the merge nor
+`statusLine` is set to the template's only when it is missing (no `statusLine` object, or a command that is not a
+string or is blank), when its command is ours (`python` running the installed `~/.claude/statusbar.py`, written so or
+as the expanded home path in either slash form, with or without `--labels`), or when it is the retired `statusline.py`
+setup's command. Another app's (one an app's onboarding wrote, say), a command that wraps `statusbar.py` and a
+`statusbar.py` in any other folder included, is kept as it is, byte for byte: neither the merge nor
 the `--labels` step touches it, and the install prints `kept another app's status line: <command>`. `-Check`'s
 `Status line command` row then reads `kept` with that command, and the status bar check neither runs nor judges it;
 nor does `shell_matrix.py`, whose `status bar` row reads `kept: <command>` in each shell.
