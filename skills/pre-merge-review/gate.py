@@ -7,7 +7,10 @@ check   PreToolUse hook (Bash, PowerShell and Monitor). Refuses a merge unless t
         queue) with its `pullRequestId` written out in its own input (pinned by `expectedHeadOid` there). Refusal = a
         deny JSON on stdout, exit 0.
 record  `gate.py record <pr> --head <sha> --summary <file> [-R repo]`: posts the review summary as a PR comment and
-        writes the record for the PR's head, provided that head is still the commit the review saw (--head).
+        writes the record for the PR's head, provided that head is still the commit the review saw (--head). The
+        comment names the review's round.
+round   `gate.py round <pr> [-R repo]`: prints the round of a review of the PR's head, counted from the record comments
+        on the PR: one round per head.
 
 Choices: a `gh pr merge` or `git push` is found anywhere in the command text, quoted or not, so `bash -c "gh pr merge 3"`
 is caught and `grep 'gh pr merge' README.md` is refused too (a false refusal is cheap, a missed merge is not; telling
@@ -657,6 +660,35 @@ def body_posted(comments, body):
     return isinstance(comments, list) and any(isinstance(c, dict) and norm(c.get("body")) == want for c in comments)
 
 
+RECORD_HEAD_RE = re.compile(r"\s*\*\*Pre-merge review\*\* of ([0-9a-fA-F]{7,64})(?![0-9a-fA-F])")
+
+
+def round_of(comments, sha):
+    """The review round of `sha`: 1 + the other heads named by the record comments the gh user posted on the PR.
+    Why the user's own: anyone can comment, and a quoted record would raise the count."""
+    heads = set()
+    for c in comments if isinstance(comments, list) else []:
+        if isinstance(c, dict) and c.get("viewerDidAuthor") is True and isinstance(c.get("body"), str):
+            m = RECORD_HEAD_RE.match(c["body"])
+            if m and m.group(1).lower() != sha.lower():
+                heads.add(m.group(1).lower())
+    return len(heads) + 1
+
+
+def round_cmd(argv):
+    ap = argparse.ArgumentParser(prog="gate.py round", description="Print the review round of the PR's head.")
+    ap.add_argument("pr")
+    ap.add_argument("-R", "--repo")
+    args = ap.parse_args(argv)
+    pr, err = view_pr(args.pr, args.repo, "headRefOid,comments", timeout=RECORD_TIMEOUT)
+    sha = pr.get("headRefOid") if pr else None
+    if not valid_sha(sha):
+        print("round failed: could not read the PR's head (%s)" % (err or "gh gave no head commit"), file=sys.stderr)
+        return 1
+    print("round %d at %s" % (round_of(pr.get("comments"), sha), sha[:7]))
+    return 0
+
+
 def record(argv):
     ap = argparse.ArgumentParser(prog="gate.py record", description="Post the review summary and record the review.")
     ap.add_argument("pr")
@@ -692,7 +724,8 @@ def record(argv):
     if not sha.lower().startswith(seen):
         return fail("the head moved since the review: it saw %s, the PR is now at %s. Review the new head with %s."
                     % (seen[:7], sha[:7], SKILL))
-    body = "**Pre-merge review** of %s (built-in `/code-review high`)\n\n%s\n" % (sha, summary)
+    k = round_of(pr.get("comments"), sha)
+    body = "**Pre-merge review** of %s, round %d (built-in `/code-review high`)\n\n%s\n" % (sha, k, summary)
     if body_posted(pr.get("comments"), body):  # a retry after a timeout or a failed record write: post it once
         print("the same review comment is already on the PR; not posting it again")
     else:
@@ -718,7 +751,7 @@ def record(argv):
         os.replace(part, path)
     except OSError as e:
         return fail("the comment is posted but the record could not be written (%s)" % e)
-    print("recorded %s at %s" % (url, sha[:7]))
+    print("recorded %s at %s, round %d" % (url, sha[:7], k))
     return 0
 
 
@@ -727,7 +760,10 @@ def main(argv):
         return check(sys.stdin.buffer.read())
     if len(argv) >= 2 and argv[1] == "record":
         return record(argv[2:])
-    print("usage: gate.py check | gate.py record <pr> --head <sha> --summary <file> [-R repo]", file=sys.stderr)
+    if len(argv) >= 2 and argv[1] == "round":
+        return round_cmd(argv[2:])
+    print("usage: gate.py check | gate.py record <pr> --head <sha> --summary <file> [-R repo] | gate.py round <pr> "
+          "[-R repo]", file=sys.stderr)
     return 2
 
 
