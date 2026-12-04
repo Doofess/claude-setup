@@ -462,10 +462,11 @@ exactly when the PC has no Nerd Font), `Auto-compact window` (the auto-compact w
 Opus 5.5, in Claude Code's order, probed on 2.1.332: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in its `env` or the shell's
 (one in `env` hides the shell's), then the model's `modelSettings` entry, then the top-level `autoCompactWindow`. Each
 value is read as Claude Code 2.1.336 reads it (engine probe, 2026-12-04, in the agent-wiki's
-`shared/notes/claude-code/2026-12-04-auto-compact-window-parsing.md`): a settings file keeps only an integer of at
-least 100000 (or `auto` in a `modelSettings` entry) and drops anything else, `"400k"`, `"400000"` and `400` included,
-falling back to the next source; the variable takes the `k` and `M` suffixes, as in `400k` or `0.4M`, and reads a bare
-number as tokens, so `400` is raised to the 100000 minimum, while one such as `abc` or `0` is ignored. The window is
+`shared/notes/claude-code/2026-12-04-auto-compact-window-parsing.md`): a settings file keeps only an integer from
+100000 to 2^53-1 (or `auto` in a `modelSettings` entry) and drops anything else, `"400k"`, `"400000"` and `400`
+included, falling back to the next source; the variable takes the `k` and `M` suffixes, as in `400k` or `0.4M`,
+thousands separators (`400,000`) and exponents (`4e5`), and reads a bare number as tokens, so `400` (or `400abc`) is
+raised to the 100000 minimum, while one such as `abc`, `0.5` or `auto` is ignored, and an empty one counts as unset. The window is
 compared as a token count against the template's 400000, and any other window is a FAIL; so is a value Claude Code
 drops, ignores or raises, with the reason beside the window. An `auto` or unset window is a FAIL too: what window it
 gives Opus 5.5 is unprobed), the session-cards mod

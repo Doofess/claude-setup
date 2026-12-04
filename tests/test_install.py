@@ -3641,7 +3641,7 @@ class NewPcBase:
     # The value forms, as Claude Code 2.1.336 reads them (engine probe, 2026-12-04: C:\dev\agent-wiki\shared\notes\
     # claude-code\2026-12-04-auto-compact-window-parsing.md). A model entry of "auto" is not pinned: what window Opus
     # 5.5's "auto" gives is unprobed (#155).
-    DROPPED = "dropped: not an integer of at least 100000"
+    DROPPED = "dropped: not an integer from 100000 to 9007199254740991"
 
     def test_a_settings_file_keeps_only_an_integer_of_at_least_100000(self):
         # Probed: a model entry's "400k", "0.4M" and "400000" fall back to the top level; so does the integer 400, with
@@ -3686,13 +3686,43 @@ class NewPcBase:
         self.assert_window_rows(cases)
 
     def test_the_env_variable_reads_separators_and_exponents_as_the_engine_does(self):
-        # Read from 2.1.336's binary, not observed: a bare value takes an exponent or a thousands separator, else its
-        # leading integer, as JavaScript's parseInt; a suffixed one its leading decimal, as parseFloat.
+        # Probed (the notes' follow-up table): a bare value takes an exponent or one kind of thousands separator, else
+        # its leading integer, as JavaScript's parseInt (400abc is 400); a suffixed one its leading decimal, as
+        # parseFloat ("400 k"), rounded (100.0006k is 100001); the value is trimmed. 0.5k, 4.5e4 and 400000abc are read
+        # from the binary, not observed.
         env = "CLAUDE_CODE_AUTO_COMPACT_WINDOW in the environment"
-        cases = [({}, value, f"claude-opus-5-5: {value} ({env})", True) for value in ("400,000", "400_000", "4e5", "400000abc")]
-        cases += [({}, "0.5k", f"claude-opus-5-5: 0.5k ({env}), 500 tokens raised to the 100000 minimum", False),
+        cases = [({}, value, f"claude-opus-5-5: {value} ({env})", True)
+                 for value in ("400,000", "400_000", "400 000", "4e5", "+400000", "400 k", "400000abc")]
+        cases += [({}, "  400k  ", f"claude-opus-5-5: 400k ({env})", True),
+                  ({}, "1e6", f"claude-opus-5-5: 1e6 ({env})", False),
+                  ({}, "100.0006k", f"claude-opus-5-5: 100.0006k ({env})", False),
+                  ({}, "400abc", f"claude-opus-5-5: 400abc ({env}), 400 tokens raised to the 100000 minimum", False),
+                  ({}, "0.5k", f"claude-opus-5-5: 0.5k ({env}), 500 tokens raised to the 100000 minimum", False),
                   ({}, "4.5e4", f"claude-opus-5-5: 4.5e4 ({env}), 45000 tokens raised to the 100000 minimum", False)]
         self.assert_window_rows(cases)
+
+    def test_the_env_variable_rounds_a_fraction(self):
+        # Probed: the engine rounds a fraction rather than truncating it, so 399.9996k is the template's 400000.
+        env = "CLAUDE_CODE_AUTO_COMPACT_WINDOW in the environment"
+        self.assert_window_rows([({}, "399.9996k", f"claude-opus-5-5: 399.9996k ({env})", True)])
+
+    def test_an_empty_env_value_counts_as_unset(self):
+        # Probed: the engine ignores an empty value with no warning, so the row reads on, as with no variable at all.
+        opus = {"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 400000}}}
+        self.assert_window_rows([(opus, "", "claude-opus-5-5: 400000 (modelSettings)", True),
+                                 (dict(opus, env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": ""}), "", "claude-opus-5-5: 400000 (modelSettings)", True)])
+
+    def test_a_settings_integer_above_the_safe_limit_is_dropped(self):
+        # Probed at the top level: 9007199254740991 (2**53 - 1) is kept (the model clamps it), 9007199254740993 and
+        # 10**20 are dropped.
+        self.assert_window_rows([
+            ({"autoCompactWindow": 2**53 - 1}, "", "claude-opus-5-5: 9007199254740991 (top level)", False),
+            ({"autoCompactWindow": 2**53 + 1}, "",
+             f"claude-opus-5-5: auto (unset), top-level autoCompactWindow 9007199254740993 {self.DROPPED}", False)])
+        r = self.window_row({"autoCompactWindow": 10**20})
+        self.assertTrue(r["Actual"].startswith("claude-opus-5-5: auto (unset), top-level autoCompactWindow "), r)
+        self.assertTrue(r["Actual"].endswith(self.DROPPED), r)
+        self.assertFalse(r["Ok"])
 
     def test_the_env_variable_beats_every_setting_and_settings_env_beats_the_shells(self):
         opus = {"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 400000}}}
@@ -3702,12 +3732,12 @@ class NewPcBase:
         self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 300000 (env.CLAUDE_CODE_AUTO_COMPACT_WINDOW)", False))
 
     def test_an_env_value_the_engine_ignores_falls_back_and_fails_the_row(self):
-        # Probed: Claude Code ignores "abc" ("isn't a usable size") and reads modelSettings; "0" and "-5" are read from
-        # the binary (under 1 is unusable). A settings.json env value still hides the shell's, as Claude Code puts it
-        # over the shell's.
+        # Probed: Claude Code ignores "abc", "0.5" and "auto" ("isn't a usable size") and reads modelSettings; "0" and
+        # "-5" are read from the binary (under 1 is unusable). A settings.json env value still hides the shell's, as
+        # Claude Code puts it over the shell's.
         opus = {"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 400000}}}
         cases = []
-        for value in ("abc", "0", "-5"):
+        for value in ("abc", "0.5", "auto", "0", "-5"):
             in_env = dict(opus, env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": value})
             for settings, shell, where in ((in_env, "", "env.CLAUDE_CODE_AUTO_COMPACT_WINDOW"),
                                            (in_env, "500000", "env.CLAUDE_CODE_AUTO_COMPACT_WINDOW"),

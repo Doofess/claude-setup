@@ -2169,23 +2169,25 @@ function Get-ClaudeVersionRow([string]$versionText, [string]$claudePath, [string
   }
 }
 
-# An autoCompactWindow value in a settings file as Claude Code 2.1.336 keeps it: an integer of at least 100000 (a JSON
-# 400000.0 is that integer), or 'auto' in a modelSettings entry ($perModel). It drops every other value, strings such as
-# "400k" or "400000" and the integer 400 included, silently and with no clamp: $null here. Engine probe, 2026-12-04:
-# agent-wiki shared/notes/claude-code/2026-12-04-auto-compact-window-parsing.md.
+# An autoCompactWindow value in a settings file as Claude Code 2.1.336 keeps it: an integer from 100000 to 2^53-1, the
+# largest safe one (a JSON 400000.0 is that integer), or 'auto' in a modelSettings entry ($perModel). It drops every
+# other value, strings such as "400k" or "400000", the integer 400 and 9007199254740993 included, silently and with no
+# clamp: $null here. Engine probe, 2026-12-04: agent-wiki shared/notes/claude-code/2026-12-04-auto-compact-window-parsing.md.
 function ConvertFrom-SettingsWindow($value, [bool]$perModel) {
   if ($perModel -and $value -is [string] -and $value -ceq 'auto') { return 'auto' }
   if (-not ($value -is [int] -or $value -is [long] -or $value -is [double] -or $value -is [decimal])) { return $null }
-  if ($value -lt 100000 -or $value -ne [Math]::Floor($value)) { return $null }
+  if ($value -lt 100000 -or $value -gt 9007199254740991 -or $value -ne [Math]::Floor($value)) { return $null }
   [long]$value
 }
 
 # CLAUDE_CODE_AUTO_COMPACT_WINDOW as Claude Code 2.1.336 reads it (its Dyi, with bareThousands off): Kind 'in_range',
 # 'below_minimum' (Tokens is then the 100000 minimum it is raised to, Read the tokens it read) or 'unusable' (ignored).
 # A k or m suffix, either case, scales the leading decimal (JavaScript's parseFloat): 400k and 0.4M are 400000. A bare
-# value is tokens, never thousands: an integer exponent form (4e5), a thousands-separated integer (400,000), else its
-# leading integer (parseInt). Probed (same notes as above): 400 and 99999 raised to 100000; 400k, 0.4M, 1000000.0 read;
-# abc ignored. The other forms are read from the binary, not observed.
+# value is tokens, never thousands: an integer exponent form (4e5), an integer in groups of three with one kind of
+# separator (400,000, 400_000, 400 000), else its leading integer (parseInt, so 400abc is 400). The result is rounded
+# (100.0006k is 100001). Probed (same notes as above, with their follow-up table): each of those examples, 400 and
+# 99999 raised to 100000, 1000000.0, +400000, 1e6, "400 k" and a trimmed "  400k  " read; abc, 0.5, auto and an empty
+# value ignored. The other forms (0, -5, a non-integer exponent form) are read from the binary, not observed.
 function ConvertFrom-EnvWindow([string]$text) {
   $min = 100000
   $t = $text.Trim()
@@ -2224,7 +2226,7 @@ function ConvertFrom-EnvWindow([string]$text) {
 # and fails it. A project's or local settings file outranks the user file in a session there; those are not read.
 function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
   $envName = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'
-  $dropped = 'dropped: not an integer of at least 100000'
+  $dropped = 'dropped: not an integer from 100000 to 9007199254740991'
   $tplModels = $template.PSObject.Properties['modelSettings']
   $want = @(); $have = @(); $ok = $true
   foreach ($m in @(if ($tplModels -and (Test-IsObject $tplModels.Value)) { $tplModels.Value.PSObject.Properties })) {
@@ -2241,7 +2243,7 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
       $read = ConvertFrom-EnvWindow $envText
       if ($read.Kind -ceq 'unusable') { $notes += "$envFrom $(ConvertTo-Json -InputObject $envText -Compress) ignored: not a usable size" }
       else {
-        $window = $envText; $source = $envFrom; $tokens = $read.Tokens
+        $window = $envText.Trim(); $source = $envFrom; $tokens = $read.Tokens
         if ($read.Kind -ceq 'below_minimum') { $notes += "$($read.Read) tokens raised to the 100000 minimum" }
       }
     }
