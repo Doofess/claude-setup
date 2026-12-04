@@ -3480,7 +3480,8 @@ class NewPcBase:
 
     # -Check before the first install: no ~/.claude/settings.json yet (item 4).
     READER = ("Read-Utf8", "ConvertTo-ExactObject", "ConvertFrom-JToken", "ConvertFrom-JsonExact", "Test-IsObject",
-              "Test-IsArray", "Get-ExactProperties", "Get-CaseDuplicateKeys", "Read-InstalledSettings")
+              "Test-IsArray", "Get-ExactProperties", "Get-CaseDuplicateKeys", "Get-MisCasedMergedKeys",
+              "Read-InstalledSettings")
 
     def read_settings(self, path, code_page=None):
         return self.run_fn(self.READER + ("Test-IsObject",), "Read-InstalledSettings $in.path", code_page=code_page, path=path)
@@ -3497,6 +3498,16 @@ class NewPcBase:
                 r = self.read_settings(self.scratch("settings.json", text))
                 self.assertTrue(r["State"].startswith("unreadable"), r)
                 self.assertEqual(r["Settings"], {})
+
+    def test_a_settings_file_of_whitespace_json_does_not_take_is_not_empty(self):
+        # PR #185 round 1: Trim() took a no-break space or a line separator for blank, so the row said it was empty.
+        for text in (" ", " ", "  \n", "　", "\x0b", "\x0c"):
+            with self.subTest(text=text):
+                r = self.read_settings(self.scratch("settings.json", text))
+                self.assertTrue(r["State"].startswith("unreadable: "), r)
+                self.assertNotEqual(r["State"], "unreadable: the file is empty")
+        r = self.read_settings(self.scratch("settings.json", " \t\n"))
+        self.assertEqual(r["State"], "unreadable: the file is empty")
 
     def test_a_settings_file_that_is_not_an_object_reads_as_unreadable(self):
         for text in ("[1, 2]", "[]", '[{"a": 1}]', "5", "null", '"x"'):
@@ -3544,6 +3555,49 @@ class NewPcBase:
         self.assertEqual(r["State"], "keys that differ only in case, which the install refuses: env / Env; "
                                      "permissions / Permissions")
         self.assertEqual(r["Settings"], {"Env": {"B": "2"}, "Permissions": {"deny": ["j"]}})
+
+    def test_a_lone_mis_cased_merged_block_fails_the_settings_state_and_is_still_read(self):
+        # PR #185 round 2: the install refuses such a file (Read-SettingsForMerge), so -Check's Claude Code settings
+        # row fails it, naming each key with the spelling Claude Code reads; the other rows still read it.
+        text = ('{"Env": {"A": "1"}, "theme": "x", "PERMISSIONS": {"allow": ["m"]}, "modelsettings": {"m": {}}, '
+                '"SkillOverrides": {"s": "off"}}')
+        r = self.read_settings(self.scratch("settings.json", text))
+        self.assertEqual(r["State"], "a mis-cased block, which the install refuses: Env (rename it to env); "
+                                     "PERMISSIONS (rename it to permissions); modelsettings (rename it to modelSettings); "
+                                     "SkillOverrides (rename it to skillOverrides)")
+        self.assertEqual(r["Settings"], json.loads(text))
+        # One that holds no object the install replaces, so it passes.
+        r = self.read_settings(self.scratch("settings.json", '{"Env": "x", "Permissions": null}'))
+        self.assertEqual(r["State"], "ok")
+
+    def test_keys_that_differ_only_by_culture_are_not_case_duplicates(self):
+        # #177: PowerShell's property names compare ordinal, ignoring case, and so must the case groups. Windows
+        # PowerShell 5.1's [ordered]@{} compared by the culture, where "straße" is "strasse", so it alone refused them.
+        text = '{"straße": 1, "strasse": 2, "env": {"straße": 3, "STRASSE": 4}}'
+        r = self.read_settings(self.scratch("settings.json", text))
+        self.assertEqual(r, {"State": "ok", "Settings": json.loads(text)})
+
+    def test_a_case_group_edits_its_own_key_whatever_the_culture(self):
+        # #177: Get-ExactProperties' case groups compare ordinal too. On 5.1 the culture put "straße" in the
+        # group of "strasse", so after an edit it came back as read, not as the object now holds it.
+        text = '{"a": 1, "A": 2, "straße": 3, "strasse": 4}'
+        r = self.run_fn(self.READER, "$s = (Read-InstalledSettings $in.path).Settings; $s.('stra' + [char]0xDF + 'e') = 9; "
+                        "@(Get-ExactProperties $s | ForEach-Object { ,@($_.Name, $_.Value) })",
+                        path=self.scratch("settings.json", text))
+        self.assertEqual(r, [["a", 1], ["A", 2], ["straße", 9], ["strasse", 4]])
+
+    def test_a_key_named_like_the_exact_key_list_is_kept(self):
+        # #177: the keys in their own case were a member set named ExactProperties, which took the place of a key of
+        # that name; any name could be a JSON key, so the list is kept off the object.
+        for name in ("ExactProperties", "exactproperties"):
+            with self.subTest(name=name):
+                text = '{"%s": 1, "b": 1, "B": 2, "o": {"%s": {"x": 1}, "c": 1, "C": 2}}' % (name, name)
+                r = self.run_fn(self.READER, "$s = (Read-InstalledSettings $in.path).Settings; "
+                                "@(Get-ExactProperties $s | ForEach-Object { ,@($_.Name, $_.Value) }) + "
+                                "@(Get-ExactProperties $s.o | ForEach-Object { ,@($_.Name, $_.Value) })",
+                                path=self.scratch("settings.json", text))
+                self.assertEqual(r, [[name, 1], ["b", 1], ["B", 2], ["o", {name: {"x": 1}, "C": 2}],
+                                     [name, {"x": 1}], ["c", 1], ["C", 2]])
 
     def test_the_reader_takes_a_leading_comment_where_convertfrom_json_does(self):
         # PR #172 round 2: on pwsh, JToken.ReadFrom took a leading comment as the whole value, then refused the object
@@ -3743,6 +3797,97 @@ class NewPcBase:
                 r, _ = self.read_for_merge('{"%s": 1, "env": {"A": "1"}, "Env": {"B": "2"}}' % key)
                 self.assertIn("differ only in case: env / Env.", r["Error"])
 
+    def test_the_install_refuses_a_lone_mis_cased_env_block(self):
+        # #179 (#176 item 3): with no env beside it, Env held no case duplicate, so the merge put CLAUDE_CODE_PLUGIN_DIRS
+        # into Env, which Claude Code does not read, and -Check failed the Session cards mod row after every install.
+        for key in ("Env", "ENV"):
+            with self.subTest(key=key):
+                r, path = self.read_for_merge('{"theme": "x", "%s": {"A": "1"}}' % key)
+                self.assertIsNone(r["Settings"])
+                self.assertIn(path, r["Error"])
+                self.assertIn("mis-cased blocks that Claude Code does not read", r["Error"])
+                self.assertIn(": %s (rename it to env)." % key, r["Error"])
+
+    def test_the_install_refuses_every_lone_mis_cased_key_the_merge_merges_into(self):
+        # PR #185 round 1: the merge reads a lone Permissions, ModelSettings or SkillOverrides block as its own and
+        # writes the result under the key in its own case, so rules Claude Code never read would start to apply.
+        for key, want in (("Permissions", "permissions"), ("PERMISSIONS", "permissions"),
+                          ("ModelSettings", "modelSettings"), ("modelsettings", "modelSettings"),
+                          ("SkillOverrides", "skillOverrides"), ("skilloverrides", "skillOverrides")):
+            with self.subTest(key=key):
+                r, path = self.read_for_merge('{"theme": "x", "%s": {"a": ["b"]}}' % key)
+                self.assertIsNone(r["Settings"])
+                self.assertIn(path, r["Error"])
+                self.assertIn("mis-cased blocks that Claude Code does not read", r["Error"])
+                self.assertIn(": %s (rename it to %s)." % (key, want), r["Error"])
+
+    def test_the_install_names_every_lone_mis_cased_block_at_once(self):
+        # PR #185 round 3: the refusal named only the first block, while -Check's row named them all.
+        r, path = self.read_for_merge('{"Env": {"A": "1"}, "theme": "x", "Permissions": {"allow": ["m"]}}')
+        self.assertIsNone(r["Settings"])
+        self.assertIn(path, r["Error"])
+        self.assertIn("Env (rename it to env); Permissions (rename it to permissions).", r["Error"])
+
+    def test_the_install_reads_a_lone_mis_cased_merged_key_that_holds_no_object(self):
+        # PR #185 round 1: the merge replaces a value that is no object with the template's, under the key in its own
+        # case (Add-Member -Force renames it), so the install fixes such a file and must not refuse it.
+        for key, value in (("Env", '"x"'), ("ENV", "3"), ("Env", "null"), ("Permissions", "[1]"),
+                           ("ModelSettings", "true"), ("SkillOverrides", '"off"')):
+            with self.subTest(key=key, value=value):
+                text = '{"theme": "x", "%s": %s}' % (key, value)
+                r, _ = self.read_for_merge(text)
+                self.assertEqual(r, {"Settings": json.loads(text), "Error": ""})
+
+    def test_the_install_reads_a_blank_settings_file_as_an_empty_object(self):
+        # #179 (#176 item 4): a blank file crashed the merge ($null on 5.1, a raw Newtonsoft message on pwsh).
+        for text in ("", "  \n\t\n "):
+            with self.subTest(text=text):
+                r, _ = self.read_for_merge(text)
+                self.assertEqual(r, {"Settings": {}, "Error": ""})
+
+    # Characters .NET's Trim() removes and JSON does not take as whitespace: no-break space, line and paragraph
+    # separators, ideographic space, vertical tab, form feed.
+    NON_JSON_SPACE = (" ", " ", "  \n", "　", "\x0b", "\x0c")
+
+    def test_the_install_refuses_a_settings_file_of_whitespace_json_does_not_take(self):
+        # PR #185 round 1: Trim() read such a file as blank, so the install merged into {} and overwrote it.
+        for text in self.NON_JSON_SPACE:
+            with self.subTest(text=text):
+                r, path = self.read_for_merge(text)
+                self.assertIsNone(r["Settings"])
+                self.assertIn(path, r["Error"])
+
+    def test_the_install_refuses_text_that_is_not_json_naming_the_file(self):
+        # PR #185 round 2: the parser's own error (a raw Newtonsoft message on pwsh) did not name the file.
+        for text in ('{"theme": ', '{"a": 1} x', "{,}"):
+            with self.subTest(text=text):
+                r, path = self.read_for_merge(text)
+                self.assertIsNone(r["Settings"])
+                self.assertIn("%s could not be read (" % path, r["Error"])
+                self.assertIn("if it is not valid JSON, make it so, or delete it", r["Error"])
+        # A trailing comma: each engine's parser reads it as its ConvertFrom-Json does, or refuses it, named.
+        r, path = self.read_for_merge('{"theme": "x",}')
+        if r["Error"]:
+            self.assertIn("%s could not be read (" % path, r["Error"])
+        else:
+            self.assertEqual(r["Settings"], {"theme": "x"})
+
+    def test_the_install_refuses_json_too_deep_to_read_without_calling_it_invalid(self):
+        # PR #185 round 3: a parser's own limit (5.1's RecursionLimit, pwsh's MaxDepth) is no parse error, but the
+        # refusal called it "not valid JSON".
+        r, path = self.read_for_merge('{"a": %s%s}' % ("[" * 1100, "]" * 1100))
+        self.assertIsNone(r["Settings"])
+        self.assertIn("%s could not be read (" % path, r["Error"])
+        self.assertNotIn("not valid JSON (", r["Error"])
+
+    def test_the_install_refuses_a_settings_file_that_is_not_an_object(self):
+        # #179 (#176 item 4): a non-object crashed the merge with an error that did not name the file.
+        for text in ("[1, 2]", "[]", '"x"', "3", "true", "null"):
+            with self.subTest(text=text):
+                r, path = self.read_for_merge(text)
+                self.assertIsNone(r["Settings"])
+                self.assertIn("%s is not a JSON object" % path, r["Error"])
+
     def test_the_install_reads_a_settings_file_whose_keys_differ_in_more_than_case(self):
         text = '{"env": {"A": "1", "B": "2"}, "theme": "x", "z": [{"a": 1}, {"a": 2}]}'
         r, _ = self.read_for_merge(text)
@@ -3855,12 +4000,11 @@ class NewPcBase:
             ({"modelSettings": {"opus": {"autoCompactWindow": 300000}}}, "",
              f"claude-opus-5-5: auto (unset), modelSettings.opus 300000 {self.UNREAD}", False),
             ({"modelSettings": {"opus": {"autoCompactWindow": "400k"}, "claude-opus-5-5-1": {"autoCompactWindow": 400000}}}, "",
-             (f'claude-opus-5-5: auto (unset), modelSettings.opus "400k" {self.UNREAD}, '
-              f"modelSettings.claude-opus-5-5-1 400000 {self.UNREAD}"), False),
+             f"claude-opus-5-5: auto (unset), modelSettings.claude-opus-5-5-1 400000 {self.UNREAD}", False),
             ({"modelSettings": {"opus": {"autoCompactWindow": 300000}, "claude-opus-5-5[1m]": {"autoCompactWindow": 400000}}}, "",
              f"claude-opus-5-5: 400000 (modelSettings claude-opus-5-5[1m]), modelSettings.opus 300000 {self.UNREAD}", False),
-            ({"modelSettings": {"sonnet": {"effortLevel": "high"}, "opus": {"autoCompactWindow": None}}}, "",
-             f"claude-opus-5-5: auto (unset), modelSettings.opus null {self.UNREAD}", False),
+            ({"modelSettings": {"sonnet": {"effortLevel": "high"}, "opus": {"autoCompactWindow": "auto"}}}, "",
+             f'claude-opus-5-5: auto (unset), modelSettings.opus "auto" {self.UNREAD}', False),
             # PR #172 rounds 3 and 4: only a key that could resolve to the model counts, its family word (opus for
             # claude-opus-5-5) or its id with a tail the row cannot read; a key naming another model does not.
             ({"modelSettings": {"claude-sonnet-5-5": {"autoCompactWindow": 1000000}, "claude-opus-4-5": {"autoCompactWindow": 1},
@@ -3872,6 +4016,16 @@ class NewPcBase:
              "claude-opus-5-5: 400000 (modelSettings)", True),
             ({"modelSettings": {"opus": {"autoCompactWindow": 300000}}, "env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "400000"}}, "",
              "claude-opus-5-5: 400000 (env.CLAUDE_CODE_AUTO_COMPACT_WINDOW)", True)])
+
+    def test_an_unclaimed_entry_the_engine_drops_is_not_noted(self):
+        # #178 (#176 item 5): an entry whose value the engine drops (null, "400k", 50000) can never be the window, so the
+        # family word or a version-tailed id holding one does not fail the row; a kept value ("auto" included) still does.
+        self.assert_window_rows([
+            ({"modelSettings": {"opus": {"autoCompactWindow": "400k"}}}, "", "claude-opus-5-5: auto (unset)", True),
+            ({"modelSettings": {"opus": {"autoCompactWindow": None}, "claude-opus-5-5-1": {"autoCompactWindow": 50000}}}, "",
+             "claude-opus-5-5: auto (unset)", True),
+            ({"modelSettings": {"opus": {"autoCompactWindow": "400k"}, "claude-opus-5-5-1": {"autoCompactWindow": "auto"}}}, "",
+             f'claude-opus-5-5: auto (unset), modelSettings.claude-opus-5-5-1 "auto" {self.UNREAD}', False)])
 
     def test_an_entry_another_template_model_claims_is_not_noted(self):
         template = self.scratch("settings.json", json.dumps({"modelSettings": {
@@ -3885,15 +4039,22 @@ class NewPcBase:
     def test_a_version_segment_after_the_id_is_another_model(self):
         # Probed on 2.1.336 (the -3 notes, section 1): claude-opus-4-1 does not apply to claude-opus-4, nor
         # claude-sonnet-4-5 to claude-sonnet-4, nor claude-opus-5-5 to claude-opus-5. The row reads a - and one or two
-        # digits right after the id as a version; an 8-digit date is not one. Known limit: the engine applies the junk
-        # keys claude-opus-5-5-1 and claude-opus-5-5-0, which the row reads as versions too, so, with no model of the
-        # template claiming them, they fail the row (PR #172 round 2).
+        # digits right after the id as a version; an 8-digit date is not one. For an id with only a major that version
+        # is the minor, so the key names another model and is no note (PR #185 round 1: the engine's path A reads it
+        # so, the -5 notes, section 4). Known limit: the engine applies the junk keys claude-opus-5-5-1 and
+        # claude-opus-5-5-0, which the row reads as versions too, so, past the minor, with no model of the template
+        # claiming them, they fail the row (PR #172 round 2).
         def entry(key):
             return {"modelSettings": {key: {"autoCompactWindow": 300000}}}
         for model, key in (("claude-opus-4", "claude-opus-4-1"), ("claude-sonnet-4", "claude-sonnet-4-5"),
                            ("claude-opus-5", "claude-opus-5-5"), ("claude-opus-5", "claude-opus-5-55"),
-                           ("claude-opus-5", "claude-opus-5-5[1m]"), ("claude-opus-5", "claude-opus-5-5-20251101"),
-                           ("claude-opus-5-5", "claude-opus-5-5-1"), ("claude-opus-5-5", "claude-opus-5-5-0")):
+                           ("claude-opus-5", "claude-opus-5-5[1m]"), ("claude-opus-5", "claude-opus-5-5-20251101")):
+            with self.subTest(model=model, key=key):
+                self.assert_window_rows([(entry(key), "", f"{model}: auto (unset)", False)], model)
+        for model, key in (("claude-opus-5-5", "claude-opus-5-5-1"), ("claude-opus-5-5", "claude-opus-5-5-0"),
+                           ("claude-sonnet-4-5", "claude-sonnet-4-5-12"),
+                           # PR #185 round 2: only an id ending in a lone major loses the note, not one of another shape.
+                           ("claude-3-5-sonnet", "claude-3-5-sonnet-1")):
             with self.subTest(model=model, key=key):
                 self.assert_window_rows([(entry(key), "", f"{model}: auto (unset), modelSettings.{key} 300000 {self.UNREAD}",
                                           False)], model)
@@ -3902,6 +4063,24 @@ class NewPcBase:
             with self.subTest(model=model, key=key):
                 self.assert_window_rows([(entry(key), "", f"{model}: 300000 (modelSettings{'' if key == model else ' ' + key})",
                                           False)], model)
+
+    def test_a_dot_right_after_the_major_is_a_hyphen(self):
+        # #180, probed on 2.1.336 (the -5 notes, section 1 and "Rule for model_entry"): the engine lowercases a key, then
+        # reads a dot right after the major as a hyphen, and only then strips [1m] and [2m]. So claude-sonnet-5.5 is
+        # Sonnet 5.5, another model from Sonnet 5 and no note on its row, and claude-opus-5.5 is Opus 5.5. A dot after
+        # the minor is a tail; one behind a [1m] is not right after the major.
+        def entry(key):
+            return {"modelSettings": {key: {"autoCompactWindow": 300000}}}
+        for model, key, actual in (
+                ("claude-sonnet-5", "claude-sonnet-5.5", "claude-sonnet-5: auto (unset)"),
+                ("claude-opus-5-5", "claude-opus-5.5", "claude-opus-5-5: 300000 (modelSettings claude-opus-5.5)"),
+                ("claude-opus-5-5", "Claude-Opus-5.5[1m]", "claude-opus-5-5: 300000 (modelSettings Claude-Opus-5.5[1m])"),
+                ("claude-opus-5-5", "claude-opus-5-5.1", "claude-opus-5-5: 300000 (modelSettings claude-opus-5-5.1)"),
+                ("claude-sonnet-5", "claude-sonnet-5[1m].5", "claude-sonnet-5: 300000 (modelSettings claude-sonnet-5[1m].5)"),
+                # The template's own model ids are read the same way.
+                ("claude-opus-5.5", "claude-opus-5-5", "claude-opus-5.5: 300000 (modelSettings claude-opus-5-5)")):
+            with self.subTest(model=model, key=key):
+                self.assert_window_rows([(entry(key), "", actual, False)], model)
 
     def assert_key_order(self, model, cases, reversed_too=True):
         """cases: (entries in file order, Actual, Ok), each also run in the reverse order with the same result unless

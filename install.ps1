@@ -2125,8 +2125,9 @@ function Get-CommitIdentityRow([string]$dir, [scriptblock]$git = { & git @args }
 # gives, for an object whose keys differ only in case too (ConvertFrom-Json throws on one in both engines; Claude Code's
 # settings keys are case-sensitive, so it reads such a file). PowerShell's property names ignore case, so those keys
 # share one property, holding the last of them, as Windows keeps one env variable whatever its case (not probed); each
-# key in its own case stays in the object's hidden ExactProperties member set, which Get-ExactProperties reads. An array
-# comes back whole, as one value.
+# key in its own case stays in $script:ExactKeyLists, a table keyed by the object, which Get-ExactProperties reads. The
+# list is kept off the object, where any member name could be a JSON key's (#177). An array comes back whole, as one
+# value.
 function ConvertTo-ExactObject($node) {
   if ($node -is [System.Collections.IDictionary]) {
     $o = [pscustomobject]@{}
@@ -2140,8 +2141,12 @@ function ConvertTo-ExactObject($node) {
       $o.PSObject.Properties.Add($p)
     }
     if ($shared) {
-      $list = New-Object System.Management.Automation.PSNoteProperty 'All', $all
-      $o.PSObject.Members.Add((New-Object System.Management.Automation.PSMemberSet 'ExactProperties', ([System.Management.Automation.PSMemberInfo[]]@($list))))
+      # Keyed by reference, and dropped with the object. $null -eq, not -not: pwsh's table enumerates, so an empty
+      # one is false.
+      if ($null -eq $script:ExactKeyLists) {
+        $script:ExactKeyLists = New-Object 'System.Runtime.CompilerServices.ConditionalWeakTable[object,object]'
+      }
+      $script:ExactKeyLists.Add($o, $all)
     }
     return $o
   }
@@ -2194,7 +2199,9 @@ function Get-CaseDuplicateKeys($value, [string]$path) {
   if (-not (Test-IsObject $value)) { return }
   $prefix = if ($path) { "$path." } else { '' }
   $props = @(Get-ExactProperties $value)
-  $groups = [ordered]@{}   # ignores case: each case group's paths
+  # Each case group's paths, keyed ordinal ignoring case as PowerShell's property names are: on Windows PowerShell
+  # 5.1 [ordered]@{} compares by the culture, which puts "strasse" with its sharp-s spelling (#177).
+  $groups = New-Object System.Collections.Specialized.OrderedDictionary ([StringComparer]::OrdinalIgnoreCase)
   foreach ($p in $props) {
     if (-not $groups.Contains($p.Name)) { $groups[$p.Name] = @() }
     $groups[$p.Name] += $prefix + $p.Name
@@ -2204,29 +2211,64 @@ function Get-CaseDuplicateKeys($value, [string]$path) {
   foreach ($p in $props) { Get-CaseDuplicateKeys $p.Value ($prefix + $p.Name) }
 }
 
-# settings.json for the install's merge (an empty object when there is none). The merge and its clean-ups look keys up
-# ignoring case, so on a file whose keys differ only in case they would merge into, or remove, the wrong spelling:
-# such a file is refused, with a throw naming the keys, and left as it is. Claude Code reads it, and so does -Check
-# (Read-InstalledSettings).
+# settings.json for the install's merge (an empty object when there is none or it is blank). The merge and its
+# clean-ups look keys up ignoring case, so on a file whose keys differ only in case they would merge into, or remove,
+# the wrong spelling: such a file is refused, with a throw naming the keys, and left as it is. Claude Code reads it,
+# and so does -Check (Read-InstalledSettings). So is a lone mis-cased block of a key the merge merges into (Env, no
+# env), each named with its fix, and a file that cannot be read as JSON or is not a JSON object, named.
 function Read-SettingsForMerge([string]$path) {
   if (-not (Test-Path -LiteralPath $path)) { return [pscustomobject]@{} }
-  $s = ConvertFrom-JsonExact (Read-Utf8 $path)
+  $text = Read-Utf8 $path
+  # Blank: neither parser reads it (#179). Only JSON's whitespace (space, tab, CR, LF): Trim() would take a no-break
+  # space or a line separator for blank too, and the merge would overwrite the file (PR #185).
+  if (-not $text.Trim([char[]](32, 9, 13, 10))) { return [pscustomobject]@{} }
+  # The parser's own error names no file (PR #185): rethrown with the path, and the innermost message, the parser's.
+  # Not every failure is a parse error (a parser's depth limit, a failed Add-Type), so it says "could not be read".
+  try {
+    $s = ConvertFrom-JsonExact $text
+  } catch {
+    $e = $_.Exception
+    while ($e.InnerException) { $e = $e.InnerException }
+    throw "$path could not be read ($($e.Message)), so the install leaves the file as it is: if it is not valid JSON, make it so, or delete it; then run the install again."
+  }
+  if (-not (Test-IsObject $s)) {
+    throw "$path is not a JSON object, which is what Claude Code reads settings from, so the install leaves the file as it is: make it an object ({} at the least) or delete it, then run the install again."
+  }
   $dup = @(Get-CaseDuplicateKeys $s '')
   if ($dup.Count) {
     throw "$path has keys that differ only in case: $($dup -join '; '). The install merges keys ignoring case, so it leaves the file as it is: keep one spelling of each (Claude Code reads only the one in its own case), then run the install again."
   }
+  # Every block at once, as -Check's row names them (PR #185).
+  $mis = @(Get-MisCasedMergedKeys $s | ForEach-Object { "$($_.Key) (rename it to $($_.Want))" })
+  if ($mis.Count) {
+    throw "$path has mis-cased blocks that Claude Code does not read (its settings keys are case-sensitive): $($mis -join '; '). The install would merge into them, so it leaves the file as it is: rename each, or delete it, then run the install again."
+  }
   $s
 }
 
+# The lone mis-cased blocks of the keys Merge-ClaudeSettings merges into (Env, no env), each as Want (the key Claude
+# Code reads) and Key (the file's spelling). The merge would put CLAUDE_CODE_PLUGIN_DIRS into an Env that Claude Code
+# does not read (#179), and would read a Permissions, ModelSettings or SkillOverrides block as the user's own and write
+# it back under the key in its own case, so rules Claude Code never read would apply (PR #185). A value that is no
+# object is replaced by the template's, which fixes the file, so only an object counts. Run it on a file with no keys
+# that differ only in case (Get-CaseDuplicateKeys), where the lookup finds the one spelling there is.
+function Get-MisCasedMergedKeys($settings) {
+  foreach ($want in @('env', 'permissions', 'modelSettings', 'skillOverrides')) {
+    $p = $settings.PSObject.Properties[$want]
+    if ($p -and $p.Name -cne $want -and (Test-IsObject $p.Value)) { [pscustomobject]@{ Want = $want; Key = $p.Name } }
+  }
+}
+
 # The installed ~/.claude/settings.json for the checks: Settings (an empty object unless the file is a JSON object) and
-# State (ok, missing, unreadable: why, or the keys that differ only in case). -Check runs before the first install too,
-# when the file is not there yet.
+# State (ok, missing, unreadable: why, the keys that differ only in case, or a lone mis-cased block the merge would
+# merge into). -Check runs before the first install too, when the file is not there yet.
 function Read-InstalledSettings([string]$path) {
   $none = [pscustomobject]@{}
   if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return [pscustomobject]@{ Settings = $none; State = 'missing' } }
   try {
     $text = Read-Utf8 $path
-    if (-not $text.Trim()) { return [pscustomobject]@{ Settings = $none; State = 'unreadable: the file is empty' } }
+    # Only JSON's whitespace (space, tab, CR, LF), as Read-SettingsForMerge: Trim() takes U+00A0 and the like too.
+    if (-not $text.Trim([char[]](32, 9, 13, 10))) { return [pscustomobject]@{ Settings = $none; State = 'unreadable: the file is empty' } }
     $s = ConvertFrom-JsonExact $text
   } catch {
     return [pscustomobject]@{ Settings = $none; State = "unreadable: $($_.Exception.Message)" }
@@ -2236,6 +2278,9 @@ function Read-InstalledSettings([string]$path) {
   # Settings are still read, as Claude Code reads them.
   $dup = @(Get-CaseDuplicateKeys $s '')
   if ($dup.Count) { return [pscustomobject]@{ Settings = $s; State = "keys that differ only in case, which the install refuses: $($dup -join '; ')" } }
+  # So does a lone mis-cased block of a key the merge merges into (PR #185).
+  $mis = @(Get-MisCasedMergedKeys $s | ForEach-Object { "$($_.Key) (rename it to $($_.Want))" })
+  if ($mis.Count) { return [pscustomobject]@{ Settings = $s; State = "a mis-cased block, which the install refuses: $($mis -join '; ')" } }
   [pscustomobject]@{ Settings = $s; State = 'ok' }
 }
 
@@ -2321,8 +2366,11 @@ function ConvertFrom-EnvWindow([string]$text) {
   [pscustomobject]@{ Kind = 'in_range'; Tokens = [long]$round; Read = [long]$round }
 }
 
-# A JSON number as JavaScript writes it: an integral one below 1e21 as an integer (1000000000000000, 50000), where
-# ConvertTo-Json writes a double as 1E+15 (5.1) or 50000.0 (pwsh). Anything else comes back as it is.
+# An integral double or decimal below 1e21 as an integer, so ConvertTo-Json writes its digits (1000000000000000, 50000)
+# as JavaScript does, where it writes a double as 1E+15 (5.1) or 50000.0 (pwsh). Anything else comes back as it is, so
+# the text is not always JavaScript's: a small fraction or a number from 1e21 keeps .NET's form (1E-07, 1E+21, where
+# JavaScript writes 1e-7 and 1e+21), and an integer past 2^53 stays exact (9007199254740993, which JavaScript reads as
+# 9007199254740992).
 function ConvertTo-JsNumber($n) {
   if (-not ($n -is [double] -or $n -is [decimal])) { return $n }
   if ($n -ne [Math]::Truncate($n) -or [Math]::Abs($n) -ge 1e21) { return $n }
@@ -2351,8 +2399,9 @@ function ConvertTo-SettingsJson($settings) {
   ConvertTo-Json -InputObject (ConvertTo-JsonTree $settings $false) -Depth 20
 }
 
-# A settings value in a -Check note, as JSON.stringify writes it: whole (ConvertTo-Json's default depth of 2 cuts a
-# nested value off), with every key (ConvertTo-JsonTree) and integral numbers as integers. Windows PowerShell 5.1 writes
+# A settings value in a -Check note, as JSON: whole (ConvertTo-Json's default depth of 2 cuts a nested value off), with
+# every key (ConvertTo-JsonTree) and each number as ConvertTo-JsNumber gives it, so an integral one below 1e21 as
+# JSON.stringify writes it and any other in .NET's form (1E-07, 1E+21) or exact past 2^53. Windows PowerShell 5.1 writes
 # the four characters apostrophe, less-than, greater-than and ampersand as JSON escapes (a backslash, u, then 0027,
 # 003c, 003e or 0026), and pwsh writes them as they are; such an escape is turned back into its character here, unless
 # its backslash is itself escaped, which makes it text.
@@ -2367,6 +2416,10 @@ function ConvertTo-NoteJson($value) {
 # String() does, so null is "null" and true "true" (both then ignored, with a warning at every start) and the number
 # 150000 is "150000" (probed: agent-wiki shared/notes/claude-code/2026-12-04-auto-compact-window-parsing-2.md, section
 # 1). false and a fraction follow from the rule, not probed. A scalar only: Get-AutoCompactRow fails an object or array.
+# The text here is String()'s for null, a bool, a string and an integral number below 1e21 that a double holds exactly,
+# not for every number: a small fraction or a number from 1e21 comes out in .NET's form (1E-07, 1E+21, where String()
+# gives 1e-7 and 1e+21), and an integer past 2^53 exact (9007199254740993, which String() gives as 9007199254740992).
+# ConvertFrom-EnvWindow reads each of those as unusable in either spelling.
 function ConvertTo-EnvText($value) {
   if ($null -eq $value) { return 'null' }
   if ($value -is [bool]) { if ($value) { return 'true' } else { return 'false' } }
@@ -2382,15 +2435,18 @@ function ConvertTo-EnvText($value) {
 }
 
 # Every key of $object, each in its own case and order, as properties: keys that differ only in case share one
-# PowerShell property, and ConvertTo-ExactObject keeps each in the object's ExactProperties member set.
+# PowerShell property, and ConvertTo-ExactObject keeps each in $script:ExactKeyLists, keyed by the object.
 # A case group's shown key, the last, is the one PowerShell edits (the settings merge replaces it): it comes back as
 # the object holds it now, or not at all once removed; the group's other spellings as read; then any key added since.
 function Get-ExactProperties($object) {
-  $set = @($object.PSObject.Members.Match('ExactProperties', [System.Management.Automation.PSMemberTypes]::MemberSet))
-  if (-not $set.Count) { return $object.PSObject.Properties }
-  # A member set's dot reaches its own members, so .All is the list (its .Members would be a member named Members).
-  $all = @($set[0].All)
-  $last = @{}   # ignores case: each case group's last index
+  $all = $null
+  if ($null -eq $object -or $null -eq $script:ExactKeyLists -or -not $script:ExactKeyLists.TryGetValue($object, [ref]$all)) {
+    return $object.PSObject.Properties
+  }
+  $all = @($all)
+  # Each case group's last index, keyed ordinal ignoring case as PowerShell's property names are (not @{}, which
+  # compares by the culture on Windows PowerShell 5.1; #177).
+  $last = New-Object System.Collections.Hashtable ([StringComparer]::OrdinalIgnoreCase)
   for ($i = 0; $i -lt $all.Count; $i++) { $last[$all[$i].Name] = $i }
   for ($i = 0; $i -lt $all.Count; $i++) {
     if ($last[$all[$i].Name] -ne $i) { $all[$i]; continue }
@@ -2414,8 +2470,9 @@ function Get-ExactProperty($object, [string]$name) {
 # model's modelSettings entry, then the top-level autoCompactWindow, else auto. Within modelSettings, read from 2.1.336's
 # binary and probed on 2.1.336: the key that is the model's canonical id ($modelId) in either file order, else the
 # first key in file order that names the model, the model's own spelling (dated, another case) given no preference
-# (agent-wiki shared/notes/claude-code/2026-12-04-auto-compact-window-parsing-2.md, sections 3 and 4, and -3, sections
-# 2 and 3; the match is the owner's rule of 2026-12-04, below), skipping an entry whose value is dropped. Each source is read as 2.1.336 reads it
+# (agent-wiki shared/notes/claude-code/2026-12-04-auto-compact-window-parsing-2.md, sections 3 and 4, -3, sections 2
+# and 3, and -5, section 4; the match is the owner's rule of 2026-12-04, below), skipping an entry whose value is
+# dropped. Each source is read as 2.1.336 reads it
 # (ConvertTo-EnvText, ConvertFrom-EnvWindow, ConvertFrom-SettingsWindow), so 400k passes for 400000 only in the env
 # variable. The settings keys (env, modelSettings, autoCompactWindow) count only in their exact case
 # (Get-ExactProperty); the variable's name inside env, as Windows reads it, in any case, and the row names it as spelled.
@@ -2435,8 +2492,17 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
   $models = @(foreach ($m in @(if ($tplModels -and (Test-IsObject $tplModels.Value)) { $tplModels.Value.PSObject.Properties })) {
     if ((Test-IsObject $m.Value) -and $m.Value.PSObject.Properties['autoCompactWindow']) { $m }
   })
-  # Each model's canonical id, as 2.1.336 looks it up: lowercased, with [1m] or [2m] (any case) and a date gone.
-  $ids = @(foreach ($m in $models) { (($m.Name -replace '\[[12]m\]', '').ToLowerInvariant()) -creplace '-[0-9]{8}$', '' })
+  # A model name or key, read in 2.1.336's order (agent-wiki shared/notes/claude-code/
+  # 2026-12-04-auto-compact-window-parsing-5.md, section 4 and "Rule for model_entry"): lowercased; then a dot right
+  # after the major is a hyphen (claude-sonnet-5.5 is claude-sonnet-5-5, a dot after the minor stays); only then [1m]
+  # and [2m] gone, so in claude-sonnet-5[1m].5 the dot follows the [1m], not the major, and stays. Known limit: the
+  # engine strips [1m] and [2m] only at the end of a key and the row anywhere (the owner's #168 rule, kept), so the two
+  # differ on an inner one both ways (-5 notes, section 2): claude-opus-5-5[1m]5 applies to Opus 5.5 in the engine and
+  # not in the row, which sees a digit after the id, and claude-opus-5-[1m]5 goes to Opus 5 in the engine but to Opus
+  # 5.5 in the row.
+  $readKey = { param([string]$name) ($name.ToLowerInvariant() -creplace '(claude-(?:[a-z]+-)?[0-9]{1,2})\.(?=[0-9])', '$1-') -creplace '\[[12]m\]', '' }
+  # Each model's canonical id, as 2.1.336 looks it up: read so, and with a date gone.
+  $ids = @(foreach ($m in $models) { (& $readKey $m.Name) -creplace '-[0-9]{8}$', '' })
   # After a model's id in a key: no digit, nor a version segment (see $holds below).
   $idEnd = '(?![0-9])(?!-[0-9]{1,2}(?![0-9]))'
   $want = @(); $have = @(); $ok = $true
@@ -2470,18 +2536,23 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
       # A dropped entry is noted only where, kept, it would have been the window: the canonical key, or another
       # spelling ahead of the first kept one, and neither when the canonical key is kept.
       $canon = $null; $alias = $null; $canonValue = $null; $aliasValue = $null; $canonNote = @(); $aliasNotes = @()
-      # A key applies when, lowercased with [1m] and [2m] gone (-replace ignores case), it holds the model's id with no
-      # digit right after it, nor a version segment (- and one or two digits, then a non-digit or the end):
-      # my-claude-opus-5-5, claude-opus-5-5-20251101 and CLAUDE-OPUS-5-5[1M] do; claude-opus-5-50, and for claude-opus-5
-      # claude-opus-5-5, do not (probed on 2.1.336: the -2 notes, section 4, and the -3 notes, section 1). The engine
-      # also resolves a bare alias key (opus, sonnet), and applies the junk keys claude-opus-5-5-1 and claude-opus-5-5-0,
-      # none of which the row places. So a window entry that no model of the template claims and that could resolve to
-      # this model fails the row ($unread): the model's family word alone ($family: opus for claude-opus-5-5), or its id
-      # with a version tail ($tail: claude-opus-5-5-1). Another model's key (claude-sonnet-5-5, sonnet,
+      # A key applies when, read as $readKey reads it (lowercased, a dot right after the major a hyphen, [1m] and [2m]
+      # gone), it holds the model's id with no digit right after it, nor a version segment (- and one or two digits,
+      # then a non-digit or the end): my-claude-opus-5-5, claude-opus-5-5-20251101, CLAUDE-OPUS-5-5[1M], claude-opus-5.5
+      # and claude-opus-5-5.1 do; claude-opus-5-50, and for claude-opus-5 claude-opus-5-5 or claude-opus-5.5, do not
+      # (probed on 2.1.336: the -2 notes, section 4, the -3 notes, section 1, and the -5 notes, section 1; an inner [1m]
+      # aside, $readKey's limit). The engine also resolves a bare alias key (opus, sonnet), and applies the junk keys
+      # claude-opus-5-5-1 and claude-opus-5-5-0, none of which the row places. So a window entry that no model of the
+      # template claims, that could resolve to this model and whose value the engine keeps fails the row ($unread): the
+      # model's family word alone ($family: opus for claude-opus-5-5), or, unless the id ends in a lone major, its id
+      # with a version tail ($tail: claude-opus-5-5-1, claude-3-5-sonnet-1; for claude-sonnet-5, claude-sonnet-5-5 is
+      # Sonnet 5.5, the engine's exact id read, the -5 notes, section 4, so no note). A dropped value (null, "400k")
+      # can never be the window, so it is not noted. Another model's key (claude-sonnet-5-5, sonnet,
       # claude-3-opus-20240229) does not. Neither counts when the canonical key is kept, which wins over every other
       # spelling (the -3 notes, section 2).
       $holds = [regex]::Escape($modelId) + $idEnd
-      $tail = [regex]::Escape($modelId) + '-[0-9]{1,2}(?![0-9])'
+      # Not after a lone major: for claude-sonnet-5 a version tail is the minor, another model.
+      $tail = if ($modelId -cmatch '^claude-[a-z]+-[0-9]{1,2}$') { '' } else { [regex]::Escape($modelId) + '-[0-9]{1,2}(?![0-9])' }
       $family = if ($modelId -cmatch '^claude-([a-z]+)-') { $Matches[1] } else { '' }
       $unread = @()
       if ($per -and (Test-IsObject $per.Value)) {
@@ -2489,11 +2560,12 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
           if (-not (Test-IsObject $e.Value)) { continue }
           $acw = Get-ExactProperty $e.Value 'autoCompactWindow'
           if (-not $acw) { continue }
-          $key = ($e.Name -replace '\[[12]m\]', '').ToLowerInvariant()
+          $key = & $readKey $e.Name
           if (-not $modelId -or $key -cnotmatch $holds) {
             $claimed = @($ids | Where-Object { $_ -and $key -cmatch ([regex]::Escape($_) + $idEnd) }).Count
-            $couldBe = ($family -and $key -ceq $family) -or ($modelId -and $key -cmatch $tail)
-            if ($couldBe -and -not $claimed) { $unread += "modelSettings.$($e.Name) $(ConvertTo-NoteJson $acw.Value) not read: Claude Code may apply it" }
+            $couldBe = ($family -and $key -ceq $family) -or ($modelId -and $tail -and $key -cmatch $tail)
+            $keptHere = $null -ne (ConvertFrom-SettingsWindow $acw.Value $true)
+            if ($couldBe -and $keptHere -and -not $claimed) { $unread += "modelSettings.$($e.Name) $(ConvertTo-NoteJson $acw.Value) not read: Claude Code may apply it" }
             continue
           }
           $value = $acw.Value
@@ -3189,8 +3261,8 @@ if (-not $Check) {
 
   # 4. Merge settings.json
   Write-Step 'Merging settings.json'
-  # Refused, untouched, when its keys differ only in case (Read-SettingsForMerge), which ends the install here; the
-  # later reads get the file this step writes.
+  # Refused, untouched, when its keys differ only in case, a merged block is mis-cased or it is not a JSON object
+  # (Read-SettingsForMerge), which ends the install here; the later reads get the file this step writes.
   $current = Read-SettingsForMerge $settingsPath
 
   # Per-key rules (env and permissions merge; the rest is replaced) live in Merge-ClaudeSettings. A skill override the
