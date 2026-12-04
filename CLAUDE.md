@@ -1,7 +1,7 @@
 # claude-setup (this repo)
 
 ## What lives where
-- The global layer, installed on every PC by `install.ps1`: root `settings.json` (the template), `statusbar.py`, `skills/` (`chief-of-staff` among them), `themes/`, `mods/session-cards`, the saved workflows in `workflows/` (as `~/.claude/workflows/`), and `global/CLAUDE.md` as `~/.claude/CLAUDE.md`, the global rules (the team lead, grilling, plans, `gh`, outside text, which `code-review`). It also clones the wiki, `Doofess/agent-wiki`, to `C:\dev\agent-wiki`. No plugins, agents, hooks, MCP servers or language servers at user level.
+- The global layer, installed on every PC by `install.ps1`: root `settings.json` (the template), `statusbar.py`, `skills/` (`chief-of-staff` among them), `themes/`, `mods/session-cards`, the saved workflows in `workflows/` (as `~/.claude/workflows/`), the designer and the design critic in `agents/` (as `~/.claude/agents/`), and `global/CLAUDE.md` as `~/.claude/CLAUDE.md`, the global rules (the team lead, grilling, plans, `gh`, outside text, which `code-review`). It also clones the wiki, `Doofess/agent-wiki`, to `C:\dev\agent-wiki`. No plugins, hooks, MCP servers or language servers at user level, and no agents but those two: they are the one exception, and the designer's Recraft server starts only with it.
 - This repo's own project config, never installed: `.claude/settings.json` (Matt Pocock's plugin, three skill trims, claude.ai connectors off, the pre-merge gate hook, agent worktrees based on the lead's HEAD), the `live-check` skill, the 11-agent roster in `.claude/agents/` and its hook scripts in `.claude/hooks/` (see Agents). There is no `.mcp.json`: no MCP server starts with a session.
 - Matt's per-repo setup: the Agent skills block below, `docs/agents/` and `GLOSSARY.md`. Use the glossary's terms.
 
@@ -68,7 +68,7 @@ The roster: 11 agents in `.claude/agents/`, each made for a job that recurs in t
 | `statusbar-dev` | Sonnet, high | for a ticket on `statusbar.py` |
 | `mod-dev` | Opus, high | for a ticket on `mods/session-cards` |
 | `installer-dev` | Opus, high | for a ticket on `install.ps1`, the launchers (`install.cmd`, `install.sh`), the template (`settings.json`), `themes/`, `terminal/`, `clean_slate.py`, `shell_matrix.py` or the lint and package pins (`package.json`, `package-lock.json`, `biome.json`, `ruff.toml`) |
-| `skill-writer` | Opus, high | for a ticket on a skill or its script (`skills/`, `.claude/`), an agent file, a hook script, a saved workflow (`workflows/`), the suite runner (`tests/run.py`, `tests/test_runner.py`), `global/CLAUDE.md` or this file (`CLAUDE.md`) |
+| `skill-writer` | Opus, high | for a ticket on a skill or its script (`skills/`, `.claude/`), an agent file (the designer's in `agents/`), a hook script, a saved workflow (`workflows/`), the suite runner (`tests/run.py`, `tests/test_runner.py`), `global/CLAUDE.md` or this file (`CLAUDE.md`) |
 | `docs-writer` | Sonnet, medium | when the docs are the ticket (`README.md`, `docs/`: a rewrite, a restructure, pictures); a code ticket's own doc lines belong to its builder |
 | `engine-scout` | Sonnet, medium | before a design leans on something Claude Code does, after an engine update, or when a mod or agent lever misbehaves |
 | `platform-scout` | Sonnet, medium | before the installer leans on Windows Terminal, PowerShell, Git Bash, VS Code or winget behaviour, or when the two PCs differ |
