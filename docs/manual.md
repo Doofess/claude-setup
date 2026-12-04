@@ -1,7 +1,7 @@
 # claude-setup
 
 My Claude Code setup, kept in git so every PC I use looks and behaves the same. One script, `install.ps1`, sets up a fresh
-Windows machine: a custom status bar, a mod that tidies the conversation view, a theme, four skills, the global rules
+Windows machine: a custom status bar, a mod that tidies the conversation view, a theme, skills, the global rules
 that make every session's main agent a team lead, the wiki that lead keeps, and the terminal's font and colours. At user
 level there are no plugins, hooks, MCP servers or language servers, and no agents but the designer and its design
 critic: a project adds the ones it uses.
@@ -109,6 +109,51 @@ Nothing to look at here, but it shapes every session:
 - **`setup-check`**: `/setup-check` proves every shell shows the same setup and repairs drift (see
   [Check a machine](#check-a-machine)).
 - **`chief-of-staff`**: the team lead's procedures and the wiki's conventions (see [The team lead](#the-team-lead)).
+- **The designer's skills**: `designer-loop`, `designer-brief` and `designer-taste`, plus `designer-app-icons` and
+  `designer-photoshop` (see [The designer](#the-designer)). The designer loads them itself.
+
+### The designer
+
+A personal graphic designer for logos, app icons, UI elements and picture edits, in any project. It is not the team
+lead: the designer is the session's main agent and does the work itself, with one helper, the design critic, which
+judges its finalists and changes no file. It is the one exception to "no agents at user level": `install.ps1` copies
+`agents/designer.md` and `agents/design-critic.md` into `~/.claude/agents/`.
+
+**Start it.** Type `designer` in any shell (cmd, Windows PowerShell, PowerShell 7 or Git Bash), in any project folder.
+It runs `claude --agent designer --settings ~/.claude/designer-settings.json` and passes on whatever else you type
+after it. The settings file sets high effort, which a session started with `--agent` would otherwise ignore. The
+command lives in `%LOCALAPPDATA%\designer-tools\bin`, a folder the installer adds to your user Path, so a terminal
+opened before the install does not find `designer`: open a new one.
+
+**Sign in to Recraft, once per PC.** The designer's file declares the Recraft server, so it starts with the designer
+and nowhere else. On the first session, run `/mcp`, pick `recraft` and sign in in the browser (OAuth: no key is
+stored). The sign-in expires every couple of weeks; when Recraft's tools stop answering, run `/mcp`
+and sign in again. Recraft is on its free allowance only.
+
+**What it does.** The session opens by loading the `designer-loop` skill, which is its method:
+
+- **Brief.** It reads the project's brand file, `design/BRAND.md`. When that is missing or the request is thin, the
+  `designer-brief` skill scans the repo, asks you about audience and feel in question dialogs, and shows one sheet of
+  three directions (restrained, medium, bold) for you to react to. The result is the brand file.
+- **Concepts and review sheets.** It writes a concept list, deletes the near-duplicates, draws the three strongest as
+  SVG, and builds a review sheet for each iteration: light and dark backgrounds, full colour and one colour, and the 16,
+  32 and 64 px renders. Everything lands in the project's `design/` folder: `concepts/`, `iterations/` and `export/`.
+- **The critic.** The finalists go to the design critic, which scores each against the brief, a rubric and your taste
+  words. You see the sheets beside the scores and choose; only the one you pick gets an asset set.
+- **Icon sets per platform.** The `designer-app-icons` skill builds the sets for Tauri 2, Electron, Windows, Android
+  (adaptive), Apple and web/PWA, and a checker tests each before it reaches a build. Apple gets a flat 1024 px image for
+  now, plus numbered SVG layers ready for Icon Composer. The session lists the path of every file it wrote.
+- **Photoshop edits.** The `designer-photoshop` skill edits pictures through Photoshop's COM interface, on a duplicate
+  and never over a source file. A PC without Photoshop shows `not installed` in `-Check`, and the installer never
+  installs or updates Photoshop.
+- **Taste notes.** After each pick or rejection, the `designer-taste` skill appends it, with your reason, to
+  `<OneDrive>\Claude\designer\taste.md`. OneDrive syncs it, so both PCs' designers read the same file. A preference
+  becomes a rule only when it recurs in two different jobs; every rejection goes on the avoid list at once.
+- **It asks before it pays.** Before any step that costs money or credits (Recraft credits, other paid generation,
+  Adobe generative credits) it quotes the price and waits for your yes, which covers that one step.
+
+The tools it calls are the installer's: [`install.ps1`](#set-up-a-new-machine-windows) puts them on the PC and
+[Check a machine](#check-a-machine) lists their rows. A tool that is missing makes a script stop and name it.
 
 ## The team lead
 
@@ -676,7 +721,10 @@ The user level (written into `~/.claude/` on every PC) holds only:
   no project uses turned off, and a few preferences (`autoCompactWindow` at 300k, with Opus 5.5's own 400k auto-compact window in
   `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run);
 - the global rules (`global/CLAUDE.md` here, written as `~/.claude/CLAUDE.md`; see [The team lead](#the-team-lead));
-- skills: `advisor-switch`, `chief-of-staff`, `setup-check` and `pre-merge-review`;
+- skills: `advisor-switch`, `chief-of-staff`, `setup-check` and `pre-merge-review`, and the designer's `designer-loop`,
+  `designer-brief`, `designer-taste`, `designer-app-icons` and `designer-photoshop`;
+- two agents, the designer and its design critic (`agents/` here, written into `~/.claude/agents/`), started by the
+  `designer` command (see [The designer](#the-designer));
 - saved workflows: `setup-review` (`workflows/setup-review.js` here, written into `~/.claude/workflows/`). Run it as
   `/setup-review round 3`, `/setup-review round=3 spec=75` or `/setup-review project D:\work\proj`: `round N` (also
   `for round N`, `round N of M`), `spec N`, `#N` or `spec <issue URL>` (a github.com one), and `project <absolute
@@ -688,7 +736,8 @@ The user level (written into `~/.claude/` on every PC) holds only:
 
 Outside `~/.claude`, every PC also has the wiki clone in `C:\dev\agent-wiki`.
 
-It sets no plugin, hook, MCP rule or agent: all of those are Claude Code's defaults. Its model settings are the
+It sets no plugin, hook or MCP rule: all of those are Claude Code's defaults. The only agents are the designer and its
+design critic, and the designer's own file holds the one MCP server, Recraft. Its model settings are the
 ones above: `model` at `xhigh` effort, and Opus 5.5's window in `modelSettings`. The one marketplace
 entry is `claude-plugins-official`, which Claude Code writes into `extraKnownMarketplaces` when the installer adds it
 for this repo's project-scope plugin (on a PC whose marketplaces lacked it). A project adds its own plugins, skill
@@ -735,7 +784,8 @@ Entries are compared ignoring slash style, trailing slash and case.
 ### Tool policy
 
 - The rule: the user level holds only what every project needs. Plugins, MCP servers, language servers, hooks and
-  agents are added in the project (or session) that uses them, so a session loads only what it needs.
+  agents are added in the project (or session) that uses them, so a session loads only what it needs. The exception is
+  the designer and its design critic: user-level agent files, so `designer` works in every project.
 - Skills are trimmed the other way round. The template turns off the 11 that no project uses (`docx`, `pdf`, `pptx`,
   `xlsx`, `docs`, `dataviz`, `computer-use`, `anthropic-skills:deep-research`, `claude-approvals`,
   `fewer-permission-prompts`, `app-icon`), and a project turns off more in its own `skillOverrides`. Claude Code applies
