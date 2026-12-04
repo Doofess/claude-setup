@@ -9,6 +9,7 @@ when resvg or ImageMagick is not installed.
 """
 import glob
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -29,10 +30,17 @@ ANDROID_XML = """<?xml version="1.0" encoding="utf-8"?>
 """
 
 
+def version(path):
+    """An ImageMagick install folder's version as numbers, (7, 1, 10) for `ImageMagick-7.1.10-Q16-HDRI`: compared as
+    text, 7.1.9 would beat 7.1.10."""
+    found = re.match(r"ImageMagick-(\d+(?:\.\d+)*)", os.path.basename(os.path.dirname(path)))
+    return tuple(int(n) for n in found.group(1).split(".")) if found else ()
+
+
 def magick():
     """ImageMagick's path, on PATH or in its newest install folder."""
-    installed = sorted(glob.glob(os.path.join(os.environ.get("ProgramFiles", ""), "ImageMagick-7*", "magick.exe")))
-    return tool("magick", installed[-1] if installed else None, "with winget, as ImageMagick 7")
+    installed = glob.glob(os.path.join(os.environ.get("ProgramFiles", ""), "ImageMagick-7*", "magick.exe"))
+    return tool("magick", max(installed, key=version, default=None), "with winget, as ImageMagick 7")
 
 
 def fail(message, code=1):

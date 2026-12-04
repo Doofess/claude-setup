@@ -35,9 +35,14 @@ function Get-SourcePath([string]$Path) {
     $full
 }
 
-# Why: the duplicates-only rule. An output written to its source's path would overwrite the user's original.
+# Why: the duplicates-only rule. An output written to its source's path would overwrite the user's original. Both are
+# compared in their long form, as an 8.3 short form names the same file; an output that does not exist yet is not it.
 function Assert-NotSource([string]$Out, [string]$Source) {
-    if ((Get-FullPath $Out) -eq $Source) { Stop-Script 2 "refused: $Out is the source; write to a new name" }
+    $full = Get-FullPath $Out
+    if ((Test-Path -LiteralPath $full) -and
+        (Get-Item -LiteralPath $full -Force).FullName -eq (Get-Item -LiteralPath $Source -Force).FullName) {
+        Stop-Script 2 "refused: $Out is the source; write to a new name"
+    }
 }
 
 $here = $PSScriptRoot
@@ -60,7 +65,13 @@ switch ($Command) {
         $folder = Get-FullPath $Rest[1]
         if ($Rest[2] -notmatch '^\d+(,\d+)*$') { Stop-Script 2 "usage: sizes are long edges in px, as 1024,512,180: $($Rest[2])" }
         $base = if ($Rest.Count -eq 4 -and $Rest[3]) { $Rest[3] } else { [IO.Path]::GetFileNameWithoutExtension($source) }
-        foreach ($px in $Rest[2] -split ',') { Assert-NotSource (Join-Path $folder "$base-$px.png") $source }
+        foreach ($size in $Rest[2] -split ',') {
+            $px = [long]$size  # as export.jsx reads it: 0512 writes -512.png
+            Assert-NotSource (Join-Path $folder "$base-$px.png") $source
+            # Why: Save for Web writes each size to this name first, so a file already there would be lost.
+            $tmp = Join-Path $folder "sfw-tmp-$px.png"
+            if (Test-Path -LiteralPath $tmp) { Stop-Script 2 "refused: $tmp is in the way of the export's temporary file; export to another folder" }
+        }
         $jsx = Join-Path $here 'export.jsx'
         $argv = @($source, $folder, $Rest[2], $base, '')
     }

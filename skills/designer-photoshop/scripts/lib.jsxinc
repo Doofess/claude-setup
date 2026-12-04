@@ -60,7 +60,9 @@ function withSource(path, fn) {
             // An unsaved document has no file: reading its fullName throws.
             try { if (app.documents[i].fullName.fsName == file.fsName) src = app.documents[i]; } catch (e) {}
         }
-        if (!src) { src = app.open(file); opened = true; }
+        // Why the count: app.open hands back a document already open under another spelling of its path (case, an
+        // 8.3 name), which the loop above misses; closing that would lose the user's unsaved changes.
+        if (!src) { var before = app.documents.length; src = app.open(file); opened = app.documents.length > before; }
         try { return fn(src); }
         finally { if (opened) src.close(SaveOptions.DONOTSAVECHANGES); }
     });
