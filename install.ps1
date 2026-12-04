@@ -2199,7 +2199,8 @@ function Get-CaseDuplicateKeys($value, [string]$path) {
     if (-not $groups.Contains($p.Name)) { $groups[$p.Name] = @() }
     $groups[$p.Name] += $prefix + $p.Name
   }
-  foreach ($g in $groups.Values) { if ($g.Count -gt 1) { $g -join ' / ' } }
+  # get_Values(), not .Values, which a key named values would hide.
+  foreach ($g in $groups.get_Values()) { if ($g.Count -gt 1) { $g -join ' / ' } }
   foreach ($p in $props) { Get-CaseDuplicateKeys $p.Value ($prefix + $p.Name) }
 }
 
@@ -2475,11 +2476,13 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
       # claude-opus-5-5, do not (probed on 2.1.336: the -2 notes, section 4, and the -3 notes, section 1). The engine
       # also resolves a bare alias key (opus, sonnet), and applies the junk keys claude-opus-5-5-1 and claude-opus-5-5-0,
       # none of which the row places. So a window entry that no model of the template claims and that could resolve to
-      # this model fails the row ($unread): one holding no claude- model id (opus), or this model's id with a version
-      # tail ($tail: claude-opus-5-5-1). A key naming another model (claude-sonnet-5-5) does not. Neither counts when
-      # the canonical key is kept, which wins over every other spelling (the -3 notes, section 2).
+      # this model fails the row ($unread): the model's family word alone ($family: opus for claude-opus-5-5), or its id
+      # with a version tail ($tail: claude-opus-5-5-1). Another model's key (claude-sonnet-5-5, sonnet,
+      # claude-3-opus-20240229) does not. Neither counts when the canonical key is kept, which wins over every other
+      # spelling (the -3 notes, section 2).
       $holds = [regex]::Escape($modelId) + $idEnd
       $tail = [regex]::Escape($modelId) + '-[0-9]{1,2}(?![0-9])'
+      $family = if ($modelId -cmatch '^claude-([a-z]+)-') { $Matches[1] } else { '' }
       $unread = @()
       if ($per -and (Test-IsObject $per.Value)) {
         foreach ($e in Get-ExactProperties $per.Value) {
@@ -2489,7 +2492,7 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
           $key = ($e.Name -replace '\[[12]m\]', '').ToLowerInvariant()
           if (-not $modelId -or $key -cnotmatch $holds) {
             $claimed = @($ids | Where-Object { $_ -and $key -cmatch ([regex]::Escape($_) + $idEnd) }).Count
-            $couldBe = ($key -cnotmatch 'claude-[a-z0-9]+-[0-9]') -or ($modelId -and $key -cmatch $tail)
+            $couldBe = ($family -and $key -ceq $family) -or ($modelId -and $key -cmatch $tail)
             if ($couldBe -and -not $claimed) { $unread += "modelSettings.$($e.Name) $(ConvertTo-NoteJson $acw.Value) not read: Claude Code may apply it" }
             continue
           }

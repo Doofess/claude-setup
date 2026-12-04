@@ -485,9 +485,9 @@ one or two digits) right after it (`claude-opus-5-5[1m]`, `CLAUDE-OPUS-5-5`, `cl
 model's canonical id (lowercase, no `[1m]` and no date: `claude-opus-5-5`) wins in either file order, else the first
 such key in file order. The engine also resolves a bare `opus` or `sonnet` key and applies the junk keys
 `claude-opus-5-5-1` and `-0`, which the row does not read: an entry with a window that no model of the template
-claims and that could be the model's (a key holding no `claude-` model id, such as `opus`, or the model's id with a
-version tail, such as `claude-opus-5-5-1`) is a FAIL (`not read: Claude Code may apply it`), unless the canonical key
-is kept, which wins over every other spelling; a key naming another model (`claude-sonnet-5-5`) is not. The variable takes the `k` and `M` suffixes, as in `400k` or `0.4M`,
+claims and that could be the model's (its family word alone, `opus` for `claude-opus-5-5`, or its id with a version
+tail, such as `claude-opus-5-5-1`) is a FAIL (`not read: Claude Code may apply it`), unless the canonical key is kept,
+which wins over every other spelling; another model's key (`claude-sonnet-5-5`, `sonnet`) is not. The variable takes the `k` and `M` suffixes, as in `400k` or `0.4M`,
 thousands separators (`400,000`) and exponents (`4e5`), and reads a bare number as tokens, so `400` (or `400abc`) is
 raised to the 100000 minimum, while one such as `abc`, `0.5` or `auto` is ignored; an empty one is passed over with no FAIL, though an
 empty entry in `env` still hides the shell's value. A non-string value in `env` is read as its text: the number
