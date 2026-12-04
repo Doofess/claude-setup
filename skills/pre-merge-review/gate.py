@@ -582,7 +582,7 @@ def check_push(directory):
         return ("Push refused: PR #%s (%s) is open with auto-merge on, so the new commits would merge without a "
                 "review. Run `gh pr merge %s --disable-auto` as its own command first (the gate reads auto-merge "
                 "before a command runs, so a disable in the same command does not count), then push, then use %s "
-                "and merge." % (pr.get("number"), pr.get("url"), pr.get("number"), SKILL))
+                "and merge." % (pr.get("number"), pr.get("url"), pr.get("url"), SKILL))
     return None
 
 
@@ -715,7 +715,7 @@ def record(argv):
     seen = args.head.strip().lower()
     if re.fullmatch(r"[0-9a-f]{7,64}", seen) is None:  # 40 for SHA-1, 64 for SHA-256 repositories
         return fail("--head must be the reviewed commit, 7 to 64 hex characters, got %r" % args.head)
-    pr, err = view_pr(args.pr, args.repo, VIEW_MERGE + ",comments", timeout=RECORD_TIMEOUT)
+    pr, err = view_pr(args.pr, args.repo, VIEW_MERGE + ",comments,commits", timeout=RECORD_TIMEOUT)
     if pr is None:
         return fail("could not read the PR (%s)" % err)
     url, sha = pr.get("url"), pr.get("headRefOid")
@@ -728,8 +728,13 @@ def record(argv):
         if not args.pending:
             return fail("the head moved since the review: it saw %s, the PR is now at %s. Review the new head with %s "
                         "(--pending still posts this round's comment)." % (seen[:7], sha[:7], SKILL))
+        # Why: round_of compares full SHAs, and a prefix can no longer be completed from the PR's head.
         if len(seen) not in (40, 64):
             return fail("the head moved, so --head must be the reviewed commit's full SHA, got %r" % args.head)
+        # Why: a commit from elsewhere would add a round the PR never had.
+        commits = pr.get("commits") if isinstance(pr.get("commits"), list) else []
+        if seen not in [c.get("oid", "").lower() for c in commits if isinstance(c, dict)]:
+            return fail("%s is not one of the PR's commits. Give the head the review saw." % seen[:7])
         sha = seen  # the comment names the reviewed head, so its round counts
     k = round_of(pr.get("comments"), sha)
     body = "**Pre-merge review** of %s, round %d (built-in `/code-review high`)\n\n%s\n" % (sha, k, summary)
@@ -750,6 +755,13 @@ def record(argv):
         if code != 0:
             return fail("the PR comment was not posted, so nothing is recorded (%s)" % err)
     if args.pending:  # Why: a head with fixes still to push must not pass the gate if the push fails
+        try:  # an earlier record of this head is withdrawn too
+            os.remove(record_path(url, sha))
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            return fail("the comment is posted but the earlier gate record of %s could not be removed (%s)"
+                        % (sha[:7], e))
         print("posted round %d at %s for %s; no gate record (--pending)" % (k, sha[:7], url))
         return 0
     try:

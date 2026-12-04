@@ -20,19 +20,20 @@ are the whole procedure; the gate rows further down apply only where it is wired
 
 Name the PR by its URL: a bare number resolves against the session's own repository, which may be another one.
 
-1. **Auto-merge off.** Check it even on a PR you just opened: `gh pr view <PR url> --json url,autoMergeRequest,headRefOid`.
-   If `autoMergeRequest` is not null, run `gh pr merge <PR url> --disable-auto`.
+1. **Auto-merge off.** Check it even on a PR you just opened:
+   `gh pr view <PR url> --json url,autoMergeRequest,headRefOid,headRefName`. If `autoMergeRequest` is not null, run
+   `gh pr merge <PR url> --disable-auto`.
 2. **Everything pushed.** Where a checkout has the PR's branch: if `git status -sb` shows no upstream,
-   `git push -u origin <branch>`; then `git pull` there, again before step 5 commits on it, and push the branch if
-   `git status -sb` shows `ahead`. If a pull or push fails, ask the user. Note the PR's `url` and `headRefOid`: the head is the commit the
-   review sees, and `record` needs it. If the session's checkout is of the PR's repository but not at that head, no
-   agent works in it, and the switch is clean (`git status --porcelain` prints nothing, and
-   `git fetch origin pull/<n>/head` finds the head if it is not local), note its branch, or its commit if it has none,
-   and `git switch --detach <headRefOid>`, so the review and step 4 read the files they judge. Switch back
-   there once step 4 is done, or if you stop sooner; until then, start no agent that writes in this checkout or starts
-   a worktree from its HEAD (a builder, the merger). Otherwise skip the switch: the review judges from the diff alone,
-   and step 4 reads files at the head (`git show <headRefOid>:<path>`, or `gh pr diff <PR url>` if the head is not
-   local). Do not push again until step 6.
+   `git push -u origin <branch>:<headRefName>`; then `git pull` there, again before step 5 commits on it, and push the
+   branch if `git status -sb` shows `ahead`. If a pull or push fails, ask the user. Note the PR's `url` and
+   `headRefOid`: the head is the commit the review sees, and `record` needs it. If the session's checkout is of the
+   PR's repository but not at that head, no agent works in it, and the switch is clean (`git status --porcelain`
+   prints nothing, and `git fetch origin pull/<n>/head` finds the head if it is not local), note its branch, or its
+   commit if it has none, and `git switch --detach <headRefOid>`, so the review and step 4 read the files they judge.
+   Switch back there once step 4 is done, or if you stop sooner; until then, start no agent that writes in this
+   checkout or starts a worktree from its HEAD (a builder, the merger). Otherwise skip the switch: the review judges
+   from the diff alone, and step 4 reads files at the head (`git show <headRefOid>:<path>`, or `gh pr diff <PR url>`
+   if the head is not local). Do not push again until step 6.
 3. **Review.** Skill tool, skill `code-review`, args `high <PR url>` (no `--comment`: `record` posts the summary). It
    runs in the background: wait for its result notification. Do not merge, and do not start a second review, while it
    runs. Check that its findings name files the PR changes (`gh pr diff <PR url> --name-only`); if they don't, it
@@ -63,10 +64,10 @@ Name the PR by its URL: a bare number resolves against the session's own reposit
    written with the file-writing tool as step 6's is), each **not changed**, left to #N (step 4's user decision, made
    in advance). Ask the user if round 4 or later still finds a defect, or if there is no tracker to file in.
 6. **Record.** Each round records: the PR's record comments are what `round` counts. Write the round's verdicts to
-   `pre-merge-<owner>.<repo>-<n>-r<k>.txt` (`<k>` the round) in the system temp folder with the file-writing tool, not
-   a shell heredoc or `echo`: the gate refuses any shell command whose text holds a merge, even as data. One line per
-   finding (`fixed` or `not changed`, `file:line`, what changed or why not), or the line `no findings`. Then, from
-   inside the repository:
+   `pre-merge-<owner>.<repo>-<n>-r<k>.txt` (`<k>` the round, owner and repository in lowercase; if it exists, read it
+   first) in the system temp folder with the file-writing tool, not a shell heredoc or `echo`: the gate refuses any
+   shell command whose text holds a merge, even as data. One line per finding (`fixed` or `not changed`, `file:line`,
+   what changed or why not), or the line `no findings`. Then, from inside the repository:
 
    ```bash
    python "<this skill's folder>/gate.py" record <PR url> --head <headRefOid from step 2> --summary <file>
@@ -94,7 +95,7 @@ findings, what was fixed, what was left and why); when GitHub has merged it, tha
 | Refusal | Do |
 |---|---|
 | no review recorded for the head | steps 1 to 7 for that head |
-| the head moved since the review | step 2 again for the new head; the record is per commit |
+| the head moved since the review | post the round with step 6's `record --pending` with the full reviewed SHA, then step 2 for the new head; the record is per commit |
 | `gh pr merge` and `git push` in one command | run them separately, with the review between |
 | push refused: auto-merge is on | step 8 |
 | the PR could not be read (`gh` failed) | fix `gh` (auth, network, the selector); do not merge another way |
