@@ -3855,12 +3855,11 @@ class NewPcBase:
             ({"modelSettings": {"opus": {"autoCompactWindow": 300000}}}, "",
              f"claude-opus-5-5: auto (unset), modelSettings.opus 300000 {self.UNREAD}", False),
             ({"modelSettings": {"opus": {"autoCompactWindow": "400k"}, "claude-opus-5-5-1": {"autoCompactWindow": 400000}}}, "",
-             (f'claude-opus-5-5: auto (unset), modelSettings.opus "400k" {self.UNREAD}, '
-              f"modelSettings.claude-opus-5-5-1 400000 {self.UNREAD}"), False),
+             f"claude-opus-5-5: auto (unset), modelSettings.claude-opus-5-5-1 400000 {self.UNREAD}", False),
             ({"modelSettings": {"opus": {"autoCompactWindow": 300000}, "claude-opus-5-5[1m]": {"autoCompactWindow": 400000}}}, "",
              f"claude-opus-5-5: 400000 (modelSettings claude-opus-5-5[1m]), modelSettings.opus 300000 {self.UNREAD}", False),
-            ({"modelSettings": {"sonnet": {"effortLevel": "high"}, "opus": {"autoCompactWindow": None}}}, "",
-             f"claude-opus-5-5: auto (unset), modelSettings.opus null {self.UNREAD}", False),
+            ({"modelSettings": {"sonnet": {"effortLevel": "high"}, "opus": {"autoCompactWindow": "auto"}}}, "",
+             f'claude-opus-5-5: auto (unset), modelSettings.opus "auto" {self.UNREAD}', False),
             # PR #172 rounds 3 and 4: only a key that could resolve to the model counts, its family word (opus for
             # claude-opus-5-5) or its id with a tail the row cannot read; a key naming another model does not.
             ({"modelSettings": {"claude-sonnet-5-5": {"autoCompactWindow": 1000000}, "claude-opus-4-5": {"autoCompactWindow": 1},
@@ -3872,6 +3871,16 @@ class NewPcBase:
              "claude-opus-5-5: 400000 (modelSettings)", True),
             ({"modelSettings": {"opus": {"autoCompactWindow": 300000}}, "env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "400000"}}, "",
              "claude-opus-5-5: 400000 (env.CLAUDE_CODE_AUTO_COMPACT_WINDOW)", True)])
+
+    def test_an_unclaimed_entry_the_engine_drops_is_not_noted(self):
+        # #178 (#176 item 5): an entry whose value the engine drops (null, "400k", 50000) can never be the window, so the
+        # family word or a version-tailed id holding one does not fail the row; a kept value ("auto" included) still does.
+        self.assert_window_rows([
+            ({"modelSettings": {"opus": {"autoCompactWindow": "400k"}}}, "", "claude-opus-5-5: auto (unset)", True),
+            ({"modelSettings": {"opus": {"autoCompactWindow": None}, "claude-opus-5-5-1": {"autoCompactWindow": 50000}}}, "",
+             "claude-opus-5-5: auto (unset)", True),
+            ({"modelSettings": {"opus": {"autoCompactWindow": "400k"}, "claude-opus-5-5-1": {"autoCompactWindow": "auto"}}}, "",
+             f'claude-opus-5-5: auto (unset), modelSettings.claude-opus-5-5-1 "auto" {self.UNREAD}', False)])
 
     def test_an_entry_another_template_model_claims_is_not_noted(self):
         template = self.scratch("settings.json", json.dumps({"modelSettings": {
