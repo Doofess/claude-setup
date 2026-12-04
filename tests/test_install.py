@@ -3334,25 +3334,33 @@ class SetupCheckStaticTest(unittest.TestCase):
         self.assertIn("command", theirs)
         self.assertNotIn("step 5", theirs)
 
-    @unittest.skipUnless(PWSH, "pwsh is not on PATH")
+    @unittest.skipUnless(ENGINES, "no PowerShell engine on PATH")
     def test_the_hooks_command_prints_each_hooks_event_matcher_and_command(self):
         # #211 review: the skill's listing ran through PowerShell's default formatting, which prints a nested hook as
-        # `hooks=System.Object[]`, so the commands never showed. The skill's own command runs on a fixture here.
+        # `hooks=System.Object[]`, so the commands never showed; review 3: ConvertTo-Json in Windows PowerShell 5.1
+        # escapes ' < > & as ' and the like. The skill names no engine, so its own command runs in each one here.
         listing = re.search(r"`(\([^`]*\.hooks[^`]*)`", self.clean_slate_step()).group(1)
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         os.makedirs(os.path.join(tmp, ".claude"))
+        command = "bash -c 'guard' && echo ok"
         with open(os.path.join(tmp, ".claude", "settings.json"), "w", encoding="utf-8") as f:
-            json.dump({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
-                {"type": "command", "command": "other-app guard --check"}]}]}}, f)
+            json.dump({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": command}]}]}}, f)
         self.assertIn("$HOME", listing)
         # #211 review 2: Windows PowerShell 5.1 reads a BOM-less file in the ANSI code page, so a non-ASCII command
         # garbles. Pinned as text: on a PC whose ANSI code page is UTF-8 (65001) a run cannot show the difference.
         self.assertIn("-Encoding UTF8", listing)
-        r = run_ps([PWSH, "-NoProfile", "-NonInteractive", "-Command", listing.replace("$HOME", tmp)])
-        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
-        for shown in ("PreToolUse", "Bash", "other-app guard --check"):
-            self.assertIn(shown, r.stdout)
+        script = os.path.join(tmp, "listing.ps1")
+        with open(script, "w", encoding="utf-8-sig") as f:
+            f.write(listing.replace("$HOME", tmp))
+        for engine in ENGINES:
+            with self.subTest(engine=engine[0]):
+                r = run_engine(engine, script)
+                self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+                line = next((l for l in r.stdout.splitlines() if command in l), None)
+                self.assertIsNotNone(line, r.stdout)   # the command in full, on one line with its event and matcher
+                self.assertIn("PreToolUse", line)
+                self.assertIn("Bash", line)
 
     def test_a_kept_status_line_is_fine_and_named(self):
         # #210, with #209: the installer keeps another app's statusLine and its row reads `kept`, the command in the
