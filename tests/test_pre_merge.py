@@ -964,17 +964,20 @@ class FixStepTest(unittest.TestCase):
         # is that decision, so step 4 and its not-changed reason admit it, and the Red flags row points at step 4.
         check = self.step("4. **Check the findings.**")
         self.assertIn("workflow or policy", check)
-        self.assertIn("the line, test or user decision", check[check.index("**not changed**"):])
+        not_changed = check[check.index("**not changed**"):]
+        for anchor in ("or the user decided to leave it", "the line, test or user decision"):
+            self.assertIn(anchor, not_changed)
         row = [line for line in self.text().splitlines() if line.startswith("| \"`not changed: fine`")]
         self.assertEqual(len(row), 1)
         self.assertIn("as step 4 says", self.flat(row[0]))
 
     def test_a_claim_about_another_program_is_settled_by_running_it(self):
         # SIM 0024 (#148): a finding's claim about how bash reads a quote was "verified" by reading the guard, never
-        # by running bash, and the fix built on it reopened a bypass. What the run writes stays out of the checkout.
+        # by running bash, and the fix built on it reopened a bypass. The run is local: what it writes stays out of the
+        # checkout, and a claim only a merge, a push or a GitHub call could settle goes to the user.
         check = self.step("4. **Check the findings.**")
-        for anchor in ("another program", "running that program", "the command and its output",
-                       "scratch folder under the temp directory"):
+        for anchor in ("another program", "running that program locally", "the command and its output",
+                       "scratch folder under the temp directory", "a merge, a push or a github call"):
             self.assertIn(anchor, check)
 
     def test_a_code_finding_is_fixed_only_by_a_change_a_failing_test_shows(self):
@@ -982,8 +985,8 @@ class FixStepTest(unittest.TestCase):
         # important finding of round 2, which removed it. A fix no test shows goes to the user. Fixes land on the PR's
         # branch, as step 2 may have returned the checkout elsewhere.
         fixes = self.step("5. **Fixes.**")
-        for anchor in ("on code", "a test that fails without it", "no test can show goes to the user", "known limit",
-                       "commit the fixes on the pr's branch"):
+        for anchor in ("a test that fails without it", "no test can show goes to the user", "known limit",
+                       "commit the fixes on the pr's branch, in the checkout or worktree that has it"):
             self.assertIn(anchor, fixes)
 
     def test_the_review_reads_a_checkout_at_the_prs_head(self):
@@ -992,7 +995,8 @@ class FixStepTest(unittest.TestCase):
         # `ahead` from `git status -sb` and the gate's push check. The switch carries untracked files along, so the
         # clean-tree condition comes before it.
         pushed = self.step("2. **Everything pushed.**")
-        for anchor in ("not at that head", "with a clean tree (otherwise ask the user", "note its branch",
+        for anchor in ("the pr's branch is pushed", "of the pr's repository but not at that head", "with a clean tree",
+                       "`git status --porcelain` prints nothing", "otherwise ask the user", "note its branch",
                        "its commit if it has none", "git fetch origin pull/<n>/head", "git switch --detach <headrefoid>",
                        "once step 4 is done, or if you stop sooner"):
             self.assertIn(anchor, pushed)
