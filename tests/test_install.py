@@ -2466,6 +2466,16 @@ class DesignerCliToolsBase:
         self.assertEqual(self.install("pastel")["Action"], "none")
         self.assertEqual(len(self.calls()), 1)
 
+    def test_the_newest_versioned_folder_is_found_by_its_numbers_not_its_text(self):
+        # As text, 7.1.9 sorts after 7.1.10; the versions are compared as numbers (one Sort-Object covers pastel's too).
+        for version in ("7.1.9-Q16-HDRI", "7.1.10-Q16-HDRI", "7.0.11-Q16-HDRI"):
+            magick = os.path.join(self.pf, "ImageMagick-" + version, "magick.exe")
+            os.makedirs(os.path.dirname(magick))
+            open(magick, "w").close()
+        found = self.run_fn("Find-DesignerTool ($tools | Where-Object { $_.Name -eq 'ImageMagick 7' }) $fakeWhich")
+        self.assertEqual(found, os.path.join(self.pf, "ImageMagick-7.1.10-Q16-HDRI", "magick.exe"))
+        self.assertEqual(self.calls(), [])
+
     def test_a_tool_on_path_is_kept_whatever_installed_it(self):
         # This PC's resvg and vtracer are cargo copies in ~\.cargo\bin.
         cargo = os.path.join(self.work, "cargo", "resvg.exe")
@@ -2582,21 +2592,46 @@ class DesignerCliToolsBase:
             ("vtracer", cargo, "ok")])
         self.assertTrue(all(r["Expected"] for r in rows), rows)
 
-    def photoshop_row(self, names):
-        return self.run_fn("Get-PhotoshopRow @($in.names)", names=names)
+    def photoshop_row(self, names, servers=None):
+        """The row for these class key names; servers maps a ProgID to its LocalServer32 command (none: no server)."""
+        lookup = "{ param([string]$progId) if ($in.servers.PSObject.Properties[$progId]) { [string]$in.servers.$progId } }"
+        return self.run_fn("Get-PhotoshopRow @($in.names) %s" % lookup, names=names, servers=servers or {})
+
+    def photoshop_exe(self, version):
+        """A scratch Photoshop.exe in its own version's folder."""
+        exe = os.path.join(self.pf, "Adobe", "Adobe Photoshop %s" % version, "Photoshop.exe")
+        os.makedirs(os.path.dirname(exe))
+        open(exe, "w").close()
+        return exe
 
     def test_the_photoshop_row_names_the_newest_versioned_progid(self):
         # This PC's HKLM classes on 2026-12-04, plus an older side-by-side install's: the number, not the text, decides.
         names = ["PhotoDraw", "Photoshop.Application", "Photoshop.Application.99", "Photoshop.Application.210",
                  "Photoshop.Application.210.1", "Photoshop.Application.200", "Photoshop.Application.200"]
-        row = self.photoshop_row(names)
+        servers = {"Photoshop.Application.99": self.photoshop_exe("2018"),
+                   "Photoshop.Application.210": '"%s" /automation' % self.photoshop_exe("2026"),
+                   "Photoshop.Application.200": self.photoshop_exe("2025")}
+        row = self.photoshop_row(names, servers)
         self.assertEqual((row["Name"], row["Actual"], row["Status"]), ("Photoshop", "Photoshop.Application.210", "ok"), row)
 
+    def test_a_progid_whose_exe_is_gone_is_passed_over(self):
+        # A side-by-side uninstall can leave the newer ProgID registered with no exe; the designer, as PsCom.ps1 does,
+        # drives the newest one whose LocalServer32 exe is there.
+        gone = os.path.join(self.pf, "Adobe", "Adobe Photoshop 2026", "Photoshop.exe")
+        servers = {"Photoshop.Application.210": '"%s" /automation' % gone,
+                   "Photoshop.Application.200": '"%s" /automation' % self.photoshop_exe("2025")}
+        row = self.photoshop_row(["Photoshop.Application.210", "Photoshop.Application.200"], servers)
+        self.assertEqual((row["Actual"], row["Status"]), ("Photoshop.Application.200", "ok"), row)
+
     def test_a_pc_without_photoshop_keeps_its_row_and_installs_nothing(self):
-        # Photoshop is the user's own install: its absence is no failure the install could fix.
-        for names in ([], ["Photoshop.Application", "Photoshop.Application.210.1", "PhotoDraw"]):
+        # Photoshop is the user's own install: its absence is no failure the install could fix. Stale entries alone
+        # (an exe that is gone, a ProgID with no server) are no Photoshop either.
+        gone = os.path.join(self.pf, "Adobe", "Adobe Photoshop 2026", "Photoshop.exe")
+        for names, servers in (([], {}), (["Photoshop.Application", "Photoshop.Application.210.1", "PhotoDraw"], {}),
+                               (["Photoshop.Application.210", "Photoshop.Application.220"],
+                                {"Photoshop.Application.210": gone + " /automation"})):
             with self.subTest(names=names):
-                row = self.photoshop_row(names)
+                row = self.photoshop_row(names, servers)
                 self.assertEqual((row["Actual"], row["Status"]), ("not installed", "kept"), row)
         self.assertEqual(self.calls(), [])
 

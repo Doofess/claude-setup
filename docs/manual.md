@@ -634,8 +634,9 @@ Ten rows cover the designer's local tools. Six are its command-line tools, `resv
 `pastel`, `svgo` and `vtracer` (the path each was found at; `not found` is a FAIL). Three more are each a FAIL while it
 is missing: `Python 3.13` (the version `py -3.13` runs), `rembg` (the version `py -3.13 -m pip show rembg` shows;
 `no Python 3.13` without it) and `Playwright` (its version in `%LOCALAPPDATA%\designer-tools`, and whether the Chromium
-it names is there). The last is `Photoshop` (the newest `Photoshop.Application.<n>` ProgID in the registry, which the
-designer drives; a PC without Photoshop shows `not installed`, `kept`).
+it names is there). The last is `Photoshop` (the newest `Photoshop.Application.<n>` ProgID in the registry whose
+LocalServer32 exe is there, which the designer drives; a PC without Photoshop, or with only stale entries, shows
+`not installed`, `kept`).
 Nine rows cover the designer itself, and read only too. `Agent files` (each `agents/*.md` byte for byte the same in
 `~/.claude/agents/`; one `missing` or `differs` is a FAIL), `Designer settings` (`~/.claude/designer-settings.json` the
 same as the installer writes it) and `Designer launcher` (`designer.cmd` and `designer` the same as the installer writes
