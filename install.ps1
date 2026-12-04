@@ -2121,19 +2121,121 @@ function Get-CommitIdentityRow([string]$dir, [scriptblock]$git = { & git @args }
 }
 
 # ---- The checks on a new PC ----
-# The installed ~/.claude/settings.json for the checks: Settings (an empty object unless State is ok) and State (ok,
-# missing, or unreadable: why). -Check runs before the first install too, when the file is not there yet.
+# A JSON value from a case-sensitive parse (an IDictionary for each object) as the pscustomobjects ConvertFrom-Json
+# gives, for an object whose keys differ only in case too (ConvertFrom-Json throws on one in both engines; Claude Code's
+# settings keys are case-sensitive, so it reads such a file). PowerShell's property names ignore case, so those keys
+# share one property, holding the last of them, as Windows keeps one env variable whatever its case (not probed); each
+# key in its own case stays in the object's hidden ExactProperties member set, which Get-ExactProperties reads. An array
+# comes back whole, as one value.
+function ConvertTo-ExactObject($node) {
+  if ($node -is [System.Collections.IDictionary]) {
+    $o = [pscustomobject]@{}
+    $all = @()
+    $shared = $false
+    foreach ($kv in $node.GetEnumerator()) {   # not .Keys, which a key named "Keys" would hide
+      $p = New-Object System.Management.Automation.PSNoteProperty ([string]$kv.Key), (ConvertTo-ExactObject $kv.Value)
+      $all += $p
+      $have = $o.PSObject.Properties[$p.Name]
+      if ($have) { $o.PSObject.Properties.Remove($have.Name); $shared = $true }
+      $o.PSObject.Properties.Add($p)
+    }
+    if ($shared) {
+      $list = New-Object System.Management.Automation.PSNoteProperty 'All', $all
+      $o.PSObject.Members.Add((New-Object System.Management.Automation.PSMemberSet 'ExactProperties', ([System.Management.Automation.PSMemberInfo[]]@($list))))
+    }
+    return $o
+  }
+  if ($node -is [System.Collections.IList]) { return ,@(foreach ($item in $node) { ConvertTo-ExactObject $item }) }
+  $node
+}
+
+# A Newtonsoft JToken as an ordered, case-sensitive dictionary for each object, an array, or its value. pwsh only:
+# 5.1 has no Newtonsoft.
+function ConvertFrom-JToken($token) {
+  if ($token -is [Newtonsoft.Json.Linq.JObject]) {
+    $d = New-Object System.Collections.Specialized.OrderedDictionary   # case-sensitive, unlike [ordered]@{}
+    foreach ($p in $token.Properties()) { $d[$p.Name] = ConvertFrom-JToken $p.Value }
+    return ,$d
+  }
+  if ($token -is [Newtonsoft.Json.Linq.JArray]) { return ,@(foreach ($item in $token) { ConvertFrom-JToken $item }) }
+  $token.Value
+}
+
+# JSON text with its keys case-sensitive, as ConvertTo-ExactObject returns it; throws on text that is not JSON. Each
+# engine reads with the parser its ConvertFrom-Json uses, so it takes the same text and gives the same numbers: on pwsh
+# Newtonsoft's JToken, in file order (ConvertFrom-Json -AsHashtable's Hashtable lost it before 7.3); on Windows
+# PowerShell 5.1 the JavaScriptSerializer. Both keep keys that differ only in case.
+function ConvertFrom-JsonExact([string]$text) {
+  if ($PSVersionTable.PSVersion.Major -ge 6) {
+    $reader = New-Object Newtonsoft.Json.JsonTextReader (New-Object System.IO.StringReader $text)
+    $reader.MaxDepth = 1024   # ConvertFrom-Json's default -Depth
+    $reader.DateParseHandling = [Newtonsoft.Json.DateParseHandling]::None   # a date stays the string it is
+    # Past any leading comment, which ReadFrom would take as the whole value (ConvertFrom-Json skips it).
+    do { $more = $reader.Read() } while ($more -and $reader.TokenType -eq [Newtonsoft.Json.JsonToken]::Comment)
+    $raw = ConvertFrom-JToken ([Newtonsoft.Json.Linq.JToken]::ReadFrom($reader))
+    while ($reader.Read()) { if ($reader.TokenType -ne [Newtonsoft.Json.JsonToken]::Comment) { throw 'text after the JSON value' } }
+  } else {
+    Add-Type -AssemblyName System.Web.Extensions
+    $js = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+    $js.MaxJsonLength = [int]::MaxValue
+    $js.RecursionLimit = 102   # ConvertFrom-Json's own: 101 levels of objects read, 102 do not
+    $raw = $js.DeserializeObject($text)
+  }
+  ConvertTo-ExactObject $raw
+}
+
+# The keys of $value, at any depth, that differ only in case from another key of their object: each such group as
+# its keys' paths joined by " / " (env / Env, env.A / env.a, permissions.allow[0].x / permissions.allow[0].X).
+function Get-CaseDuplicateKeys($value, [string]$path) {
+  if (Test-IsArray $value) {
+    for ($i = 0; $i -lt $value.Count; $i++) { Get-CaseDuplicateKeys $value[$i] "$path[$i]" }
+    return
+  }
+  if (-not (Test-IsObject $value)) { return }
+  $prefix = if ($path) { "$path." } else { '' }
+  $props = @(Get-ExactProperties $value)
+  $groups = [ordered]@{}   # ignores case: each case group's paths
+  foreach ($p in $props) {
+    if (-not $groups.Contains($p.Name)) { $groups[$p.Name] = @() }
+    $groups[$p.Name] += $prefix + $p.Name
+  }
+  # get_Values(), not .Values, which a key named values would hide.
+  foreach ($g in $groups.get_Values()) { if ($g.Count -gt 1) { $g -join ' / ' } }
+  foreach ($p in $props) { Get-CaseDuplicateKeys $p.Value ($prefix + $p.Name) }
+}
+
+# settings.json for the install's merge (an empty object when there is none). The merge and its clean-ups look keys up
+# ignoring case, so on a file whose keys differ only in case they would merge into, or remove, the wrong spelling:
+# such a file is refused, with a throw naming the keys, and left as it is. Claude Code reads it, and so does -Check
+# (Read-InstalledSettings).
+function Read-SettingsForMerge([string]$path) {
+  if (-not (Test-Path -LiteralPath $path)) { return [pscustomobject]@{} }
+  $s = ConvertFrom-JsonExact (Read-Utf8 $path)
+  $dup = @(Get-CaseDuplicateKeys $s '')
+  if ($dup.Count) {
+    throw "$path has keys that differ only in case: $($dup -join '; '). The install merges keys ignoring case, so it leaves the file as it is: keep one spelling of each (Claude Code reads only the one in its own case), then run the install again."
+  }
+  $s
+}
+
+# The installed ~/.claude/settings.json for the checks: Settings (an empty object unless the file is a JSON object) and
+# State (ok, missing, unreadable: why, or the keys that differ only in case). -Check runs before the first install too,
+# when the file is not there yet.
 function Read-InstalledSettings([string]$path) {
   $none = [pscustomobject]@{}
   if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return [pscustomobject]@{ Settings = $none; State = 'missing' } }
   try {
     $text = Read-Utf8 $path
     if (-not $text.Trim()) { return [pscustomobject]@{ Settings = $none; State = 'unreadable: the file is empty' } }
-    $s = $text | ConvertFrom-Json -ErrorAction Stop
+    $s = ConvertFrom-JsonExact $text
   } catch {
     return [pscustomobject]@{ Settings = $none; State = "unreadable: $($_.Exception.Message)" }
   }
   if (-not (Test-IsObject $s)) { return [pscustomobject]@{ Settings = $none; State = 'unreadable: not a JSON object' } }
+  # Keys that differ only in case: the install refuses the file (Read-SettingsForMerge), so the State fails while the
+  # Settings are still read, as Claude Code reads them.
+  $dup = @(Get-CaseDuplicateKeys $s '')
+  if ($dup.Count) { return [pscustomobject]@{ Settings = $s; State = "keys that differ only in case, which the install refuses: $($dup -join '; ')" } }
   [pscustomobject]@{ Settings = $s; State = 'ok' }
 }
 
@@ -2219,32 +2321,127 @@ function ConvertFrom-EnvWindow([string]$text) {
   [pscustomobject]@{ Kind = 'in_range'; Tokens = [long]$round; Read = [long]$round }
 }
 
+# A JSON number as JavaScript writes it: an integral one below 1e21 as an integer (1000000000000000, 50000), where
+# ConvertTo-Json writes a double as 1E+15 (5.1) or 50000.0 (pwsh). Anything else comes back as it is.
+function ConvertTo-JsNumber($n) {
+  if (-not ($n -is [double] -or $n -is [decimal])) { return $n }
+  if ($n -ne [Math]::Truncate($n) -or [Math]::Abs($n) -ge 1e21) { return $n }
+  if ([Math]::Abs($n) -lt 9e18) { return [long]$n }
+  # Past a long: pwsh writes a BigInteger as an integer and a decimal with .0; 5.1 a BigInteger as an object.
+  if ($PSVersionTable.PSVersion.Major -ge 6) { return [System.Numerics.BigInteger]$n }
+  [decimal]::Truncate([decimal]$n)
+}
+
+# $value as ConvertTo-Json writes it whole: each object as an ordered, case-sensitive dictionary of its keys in their
+# own case (Get-ExactProperties), so keys that differ only in case all appear. $jsNumbers: ConvertTo-JsNumber each number.
+function ConvertTo-JsonTree($value, [bool]$jsNumbers) {
+  if (Test-IsObject $value) {
+    $d = New-Object System.Collections.Specialized.OrderedDictionary   # case-sensitive, unlike [ordered]@{}
+    foreach ($p in Get-ExactProperties $value) { $d[$p.Name] = ConvertTo-JsonTree $p.Value $jsNumbers }
+    return ,$d
+  }
+  if (Test-IsArray $value) { return ,@(foreach ($item in $value) { ConvertTo-JsonTree $item $jsNumbers }) }
+  if ($jsNumbers) { return ConvertTo-JsNumber $value }
+  $value
+}
+
+# Settings (from ConvertFrom-JsonExact) as the install writes settings.json: as ConvertTo-Json -Depth 20 wrote them,
+# but with every key, those that differ only in case included.
+function ConvertTo-SettingsJson($settings) {
+  ConvertTo-Json -InputObject (ConvertTo-JsonTree $settings $false) -Depth 20
+}
+
+# A settings value in a -Check note, as JSON.stringify writes it: whole (ConvertTo-Json's default depth of 2 cuts a
+# nested value off), with every key (ConvertTo-JsonTree) and integral numbers as integers. Windows PowerShell 5.1 writes
+# the four characters apostrophe, less-than, greater-than and ampersand as JSON escapes (a backslash, u, then 0027,
+# 003c, 003e or 0026), and pwsh writes them as they are; such an escape is turned back into its character here, unless
+# its backslash is itself escaped, which makes it text.
+function ConvertTo-NoteJson($value) {
+  if ($null -eq $value) { return 'null' }   # 5.1's ConvertTo-Json gives nothing for it
+  $json = ConvertTo-Json -InputObject (ConvertTo-JsonTree $value $true) -Compress -Depth 20
+  $plain = [Text.RegularExpressions.MatchEvaluator] { param($m) $m.Groups[1].Value + [char][Convert]::ToInt32($m.Groups[2].Value, 16) }
+  [regex]::Replace($json, '(?<!\\)((?:\\\\)*)\\u(0027|003[cCeE]|0026)', $plain)
+}
+
+# A settings.json env value as Claude Code 2.1.336 reads it: its schema makes each value a string, as JavaScript's
+# String() does, so null is "null" and true "true" (both then ignored, with a warning at every start) and the number
+# 150000 is "150000" (probed: agent-wiki shared/notes/claude-code/2026-12-04-auto-compact-window-parsing-2.md, section
+# 1). false and a fraction follow from the rule, not probed. A scalar only: Get-AutoCompactRow fails an object or array.
+function ConvertTo-EnvText($value) {
+  if ($null -eq $value) { return 'null' }
+  if ($value -is [bool]) { if ($value) { return 'true' } else { return 'false' } }
+  $inv = [Globalization.CultureInfo]::InvariantCulture
+  # 5.1 reads 400000.0 as the decimal 400000.0 and pwsh as a double; JavaScript writes either as 400000, and 1e15 as
+  # 1000000000000000.
+  $value = ConvertTo-JsNumber $value
+  # From 9e18 to 1e21, an integral number comes back as a decimal on 5.1 (a BigInteger on pwsh): in full, not as 1E+19.
+  if ($value -is [decimal] -and $value -eq [decimal]::Truncate($value) -and [Math]::Abs($value) -lt 1e21) { return [decimal]::Truncate($value).ToString($inv) }
+  if ($value -is [double] -or $value -is [decimal]) { return ([double]$value).ToString('R', $inv) }
+  if ($value -is [IFormattable]) { return $value.ToString($null, $inv) }
+  [string]$value
+}
+
+# Every key of $object, each in its own case and order, as properties: keys that differ only in case share one
+# PowerShell property, and ConvertTo-ExactObject keeps each in the object's ExactProperties member set.
+# A case group's shown key, the last, is the one PowerShell edits (the settings merge replaces it): it comes back as
+# the object holds it now, or not at all once removed; the group's other spellings as read; then any key added since.
+function Get-ExactProperties($object) {
+  $set = @($object.PSObject.Members.Match('ExactProperties', [System.Management.Automation.PSMemberTypes]::MemberSet))
+  if (-not $set.Count) { return $object.PSObject.Properties }
+  # A member set's dot reaches its own members, so .All is the list (its .Members would be a member named Members).
+  $all = @($set[0].All)
+  $last = @{}   # ignores case: each case group's last index
+  for ($i = 0; $i -lt $all.Count; $i++) { $last[$all[$i].Name] = $i }
+  for ($i = 0; $i -lt $all.Count; $i++) {
+    if ($last[$all[$i].Name] -ne $i) { $all[$i]; continue }
+    $now = $object.PSObject.Properties[$all[$i].Name]
+    if ($now) { $now }
+  }
+  foreach ($p in $object.PSObject.Properties) { if (-not $last.ContainsKey($p.Name)) { $p } }
+}
+
 # A property of $object whose name is $name in the same case, or $null: PSObject.Properties[...] ignores case, and
 # Claude Code's settings keys are case-sensitive, so {"AutoCompactWindow": 400000} is no window to it.
 function Get-ExactProperty($object, [string]$name) {
-  $p = $object.PSObject.Properties[$name]
-  if ($p -and $p.Name -ceq $name) { $p } else { $null }
+  $found = $null
+  foreach ($p in Get-ExactProperties $object) { if ($p.Name -ceq $name) { $found = $p } }
+  $found
 }
 
 # The `Auto-compact window` row: for each model the template's modelSettings gives an auto-compact window (Opus 5.5's
 # 400000), the window the user settings give it. The order, probed on Claude Code 2.1.332:
 # CLAUDE_CODE_AUTO_COMPACT_WINDOW (settings.json's env, which Claude Code puts over the shell's $shellEnv), then the
 # model's modelSettings entry, then the top-level autoCompactWindow, else auto. Within modelSettings, read from 2.1.336's
-# binary: the exact key, else a [1m] or dated spelling, skipping an entry whose value is dropped. Each source is read as
-# 2.1.336 reads it (ConvertFrom-EnvWindow, ConvertFrom-SettingsWindow), so 400k passes for 400000 only in the env
-# variable. The settings keys (env, modelSettings, autoCompactWindow, the model's) count only in their exact case
-# (Get-ExactProperty); the variable's name inside env, as Windows reads it, in any case. A value the engine ignores or drops is passed over, as the engine passes over it, and one it raises to the
-# 100000 minimum is used so; either fails the row, with the reason after the window. What window an "auto" (or unset)
-# gives Opus 5.5 is unprobed (a Sonnet entry's "auto" gave 400000 on 2.1.336), so the row reads auto as no token count
-# and fails it. A project's or local settings file outranks the user file in a session there; those are not read.
+# binary and probed on 2.1.336: the key that is the model's canonical id ($modelId) in either file order, else the
+# first key in file order that names the model, the model's own spelling (dated, another case) given no preference
+# (agent-wiki shared/notes/claude-code/2026-12-04-auto-compact-window-parsing-2.md, sections 3 and 4, and -3, sections
+# 2 and 3; the match is the owner's rule of 2026-12-04, below), skipping an entry whose value is dropped. Each source is read as 2.1.336 reads it
+# (ConvertTo-EnvText, ConvertFrom-EnvWindow, ConvertFrom-SettingsWindow), so 400k passes for 400000 only in the env
+# variable. The settings keys (env, modelSettings, autoCompactWindow) count only in their exact case
+# (Get-ExactProperty); the variable's name inside env, as Windows reads it, in any case, and the row names it as spelled.
+# A value the engine ignores or drops is passed over, as the engine passes over it, and one it raises to the 100000
+# minimum is used so; either fails the row, with the reason after the window. An "auto" (or unset) window counts as the
+# window 2.1.336 gives it, where probed ($autoWindows: 400000 for Opus 5.5 and Sonnet 5.5); any other model's auto is
+# no token count and fails. A project's or local settings file outranks the user file in a session there; those are not
+# read.
 function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
   $envName = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'
   $dropped = 'dropped: not an integer from 100000 to 9007199254740991'
   $droppedModel = 'dropped: not "auto" or an integer from 100000 to 9007199254740991'
+  # The window "auto" (or nothing set) gives a model, where probed on 2.1.336: agent-wiki shared/notes/claude-code/
+  # 2026-12-04-auto-compact-window-parsing.md (Sonnet) and its -2 notes, section 2 (Opus). Any other model's is unknown.
+  $autoWindows = [ordered]@{ 'claude-opus-5-5' = 400000; 'claude-sonnet-5-5' = 400000 }
   $tplModels = $template.PSObject.Properties['modelSettings']
+  $models = @(foreach ($m in @(if ($tplModels -and (Test-IsObject $tplModels.Value)) { $tplModels.Value.PSObject.Properties })) {
+    if ((Test-IsObject $m.Value) -and $m.Value.PSObject.Properties['autoCompactWindow']) { $m }
+  })
+  # Each model's canonical id, as 2.1.336 looks it up: lowercased, with [1m] or [2m] (any case) and a date gone.
+  $ids = @(foreach ($m in $models) { (($m.Name -replace '\[[12]m\]', '').ToLowerInvariant()) -creplace '-[0-9]{8}$', '' })
+  # After a model's id in a key: no digit, nor a version segment (see $holds below).
+  $idEnd = '(?![0-9])(?!-[0-9]{1,2}(?![0-9]))'
   $want = @(); $have = @(); $ok = $true
-  foreach ($m in @(if ($tplModels -and (Test-IsObject $tplModels.Value)) { $tplModels.Value.PSObject.Properties })) {
-    if (-not (Test-IsObject $m.Value) -or -not $m.Value.PSObject.Properties['autoCompactWindow']) { continue }
+  for ($i = 0; $i -lt $models.Count; $i++) {
+    $m = $models[$i]; $modelId = $ids[$i]
     $wantWindow = [string]$m.Value.autoCompactWindow
     $window = $null; $source = ''; $tokens = $null; $notes = @()
     $envObj = Get-ExactProperty $settings 'env'
@@ -2253,11 +2450,16 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
     # shell's. An empty one is then passed over with no warning, so with no fail note (probed on 2.1.336, 2026-12-04:
     # with the shell's 400000 and an empty entry the engine used the top level's 300000).
     $envText = ''; $envFrom = ''
-    if ($null -ne $envSet) { $envText = [string]$envSet.Value; $envFrom = "env.$envName" }
+    # An object or array in env is unprobed: it fails the row as ignored, and still hides the shell's value.
+    if ($null -ne $envSet) {
+      $envFrom = "env.$($envSet.Name)"
+      if ((Test-IsObject $envSet.Value) -or (Test-IsArray $envSet.Value)) { $notes += "$envFrom $(ConvertTo-NoteJson $envSet.Value) ignored: not a usable size" }
+      else { $envText = ConvertTo-EnvText $envSet.Value }
+    }
     elseif ($shellEnv) { $envText = $shellEnv; $envFrom = "$envName in the environment" }
     if ($envText) {
       $read = ConvertFrom-EnvWindow $envText
-      if ($read.Kind -ceq 'unusable') { $notes += "$envFrom $(ConvertTo-Json -InputObject $envText -Compress) ignored: not a usable size" }
+      if ($read.Kind -ceq 'unusable') { $notes += "$envFrom $(ConvertTo-NoteJson $envText) ignored: not a usable size" }
       else {
         $window = $envText.Trim(); $source = $envFrom; $tokens = $read.Tokens
         if ($read.Kind -ceq 'below_minimum') { $notes += "$($read.Read) tokens raised to the 100000 minimum" }
@@ -2265,47 +2467,72 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
     }
     if ($null -eq $window) {
       $per = Get-ExactProperty $settings 'modelSettings'
-      # A dropped entry is noted only where, kept, it would have been the window: the exact key, or another spelling
-      # ahead of the first kept one, and neither when the exact key is kept.
-      $exact = $null; $alias = $null; $exactValue = $null; $aliasValue = $null; $exactNote = @(); $aliasNotes = @()
+      # A dropped entry is noted only where, kept, it would have been the window: the canonical key, or another
+      # spelling ahead of the first kept one, and neither when the canonical key is kept.
+      $canon = $null; $alias = $null; $canonValue = $null; $aliasValue = $null; $canonNote = @(); $aliasNotes = @()
+      # A key applies when, lowercased with [1m] and [2m] gone (-replace ignores case), it holds the model's id with no
+      # digit right after it, nor a version segment (- and one or two digits, then a non-digit or the end):
+      # my-claude-opus-5-5, claude-opus-5-5-20251101 and CLAUDE-OPUS-5-5[1M] do; claude-opus-5-50, and for claude-opus-5
+      # claude-opus-5-5, do not (probed on 2.1.336: the -2 notes, section 4, and the -3 notes, section 1). The engine
+      # also resolves a bare alias key (opus, sonnet), and applies the junk keys claude-opus-5-5-1 and claude-opus-5-5-0,
+      # none of which the row places. So a window entry that no model of the template claims and that could resolve to
+      # this model fails the row ($unread): the model's family word alone ($family: opus for claude-opus-5-5), or its id
+      # with a version tail ($tail: claude-opus-5-5-1). Another model's key (claude-sonnet-5-5, sonnet,
+      # claude-3-opus-20240229) does not. Neither counts when the canonical key is kept, which wins over every other
+      # spelling (the -3 notes, section 2).
+      $holds = [regex]::Escape($modelId) + $idEnd
+      $tail = [regex]::Escape($modelId) + '-[0-9]{1,2}(?![0-9])'
+      $family = if ($modelId -cmatch '^claude-([a-z]+)-') { $Matches[1] } else { '' }
+      $unread = @()
       if ($per -and (Test-IsObject $per.Value)) {
-        foreach ($e in $per.Value.PSObject.Properties) {
+        foreach ($e in Get-ExactProperties $per.Value) {
           if (-not (Test-IsObject $e.Value)) { continue }
           $acw = Get-ExactProperty $e.Value 'autoCompactWindow'
           if (-not $acw) { continue }
-          if ((($e.Name -replace '\[1m\]$', '') -replace '-\d{8}$', '') -cne $m.Name) { continue }
+          $key = ($e.Name -replace '\[[12]m\]', '').ToLowerInvariant()
+          if (-not $modelId -or $key -cnotmatch $holds) {
+            $claimed = @($ids | Where-Object { $_ -and $key -cmatch ([regex]::Escape($_) + $idEnd) }).Count
+            $couldBe = ($family -and $key -ceq $family) -or ($modelId -and $key -cmatch $tail)
+            if ($couldBe -and -not $claimed) { $unread += "modelSettings.$($e.Name) $(ConvertTo-NoteJson $acw.Value) not read: Claude Code may apply it" }
+            continue
+          }
           $value = $acw.Value
           $kept = $null -ne (ConvertFrom-SettingsWindow $value $true)
-          $note = "modelSettings.$($e.Name) $(ConvertTo-Json -InputObject $value -Compress) $droppedModel"
-          if ($e.Name -ceq $m.Name) { if ($kept) { $exact = $e; $exactValue = $value } else { $exactNote = @($note) } }
+          $note = "modelSettings.$($e.Name) $(ConvertTo-NoteJson $value) $droppedModel"
+          if ($e.Name -ceq $modelId) { if ($kept) { $canon = $e; $canonValue = $value } else { $canonNote = @($note) } }
           elseif ($null -eq $alias) { if ($kept) { $alias = $e; $aliasValue = $value } else { $aliasNotes += $note } }
         }
       }
-      if ($null -eq $exact) { $notes += $exactNote + $aliasNotes }
+      if ($null -eq $canon) { $notes += $canonNote + $aliasNotes + $unread }
       $top = Get-ExactProperty $settings 'autoCompactWindow'
-      if ($exact) {
-        $window = $exactValue; $tokens = ConvertFrom-SettingsWindow $window $true; $source = 'modelSettings'
-      } elseif ($alias) {
-        $window = $aliasValue; $tokens = ConvertFrom-SettingsWindow $window $true; $source = "modelSettings $($alias.Name)"
+      $used = if ($canon) { $canon } else { $alias }
+      if ($used) {
+        $window = if ($canon) { $canonValue } else { $aliasValue }
+        $tokens = ConvertFrom-SettingsWindow $window $true
+        $source = if ($used.Name -ceq $m.Name) { 'modelSettings' } else { "modelSettings $($used.Name)" }
       } elseif ($top -and $null -ne (ConvertFrom-SettingsWindow $top.Value $false)) {
         $window = $top.Value; $source = 'top level'; $tokens = ConvertFrom-SettingsWindow $window $false
       } else {
-        if ($top) { $notes += "top-level autoCompactWindow $(ConvertTo-Json -InputObject $top.Value -Compress) $dropped" }
+        if ($top) { $notes += "top-level autoCompactWindow $(ConvertTo-NoteJson $top.Value) $dropped" }
         $window = 'auto'; $source = 'unset'; $tokens = 'auto'
       }
     }
     $want += "$($m.Name): $wantWindow"
     $have += (@("$($m.Name): $window ($source)") + $notes) -join ', '
     $wantTokens = ConvertFrom-SettingsWindow $m.Value.autoCompactWindow $true
+    if ("$tokens" -ceq 'auto' -and $autoWindows.Contains($modelId)) { $tokens = $autoWindows[$modelId] }
+    if ("$wantTokens" -ceq 'auto' -and $autoWindows.Contains($modelId)) { $wantTokens = $autoWindows[$modelId] }
     if ($notes.Count -or $null -eq $wantTokens -or "$tokens" -cne "$wantTokens") { $ok = $false }
   }
   [pscustomobject]@{ Expected = ($want -join '; '); Actual = ($have -join '; '); Ok = $ok }
 }
 
-# The `Status line command` row: --labels exactly when the PC has no Nerd Font, as Set-StatusLineLabels leaves it.
+# The `Status line command` row: --labels exactly when the PC has no Nerd Font, as Set-StatusLineLabels leaves it. Its
+# keys count only in their exact case, as Claude Code reads them.
 function Get-StatusLineRow($settings, [bool]$hasNerdFont) {
-  $sl = $settings.PSObject.Properties['statusLine']
-  $cmd = if ($sl -and $sl.Value -and $sl.Value.PSObject.Properties['command']) { [string]$sl.Value.command } else { '' }
+  $sl = Get-ExactProperty $settings 'statusLine'
+  $c = if ($sl -and (Test-IsObject $sl.Value)) { Get-ExactProperty $sl.Value 'command' } else { $null }
+  $cmd = if ($c) { [string]$c.Value } else { '' }
   $want = if ($hasNerdFont) { 'statusbar\.py$' } else { 'statusbar\.py --labels$' }
   [pscustomobject]@{
     Expected = 'ends with statusbar.py' + $(if ($hasNerdFont) { '' } else { ' --labels' })
@@ -2824,7 +3051,8 @@ $repoMain = Get-MainCheckout $repo
 # A user-level autoMemoryDirectory, where a clone without its own keeps its memory: the first sync's source then.
 $userMemory = ''
 $userSettings = (Read-InstalledSettings $settingsPath).Settings
-if ($userSettings.PSObject.Properties['autoMemoryDirectory']) { $userMemory = [string]$userSettings.autoMemoryDirectory }
+$userMemoryProp = Get-ExactProperty $userSettings 'autoMemoryDirectory'   # its exact case, as Claude Code reads it
+if ($userMemoryProp) { $userMemory = [string]$userMemoryProp.Value }
 # -Project <path>: that clone's plugin step alone (see Invoke-ProjectPlugins), then its rows and the exit code. The rest
 # of a run is this PC's, which the run without -Project does; -Check makes it read only.
 if ($Project) {
@@ -2961,7 +3189,9 @@ if (-not $Check) {
 
   # 4. Merge settings.json
   Write-Step 'Merging settings.json'
-  $current = if (Test-Path $settingsPath) { Read-Utf8 $settingsPath | ConvertFrom-Json } else { [pscustomobject]@{} }
+  # Refused, untouched, when its keys differ only in case (Read-SettingsForMerge), which ends the install here; the
+  # later reads get the file this step writes.
+  $current = Read-SettingsForMerge $settingsPath
 
   # Per-key rules (env and permissions merge; the rest is replaced) live in Merge-ClaudeSettings. A skill override the
   # template has dropped since the last run is taken back while it still holds the value that run wrote.
@@ -2970,7 +3200,7 @@ if (-not $Check) {
   foreach ($n in @(Remove-DroppedSkillOverrides $current $template $writtenOverrides)) { Write-Host "    removed from settings.json: skillOverrides.$n (the template no longer sets it)" }
   foreach ($d in @(Remove-UserAdvisor $current)) { Write-Host "    removed from settings.json: $d (the advisor is per project: advisor-switch skill)" }
   # The status line gets --labels or not after the font step (6b), once this run has installed the font or not.
-  Write-Utf8NoBom $settingsPath (($current | ConvertTo-Json -Depth 20) + "`n")
+  Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $current) + "`n")
   Save-SkillOverrides $stateFile $template   # only once settings.json holds them
 
   # 4b. The OneDrive sync (#143): <OneDrive>\Claude made and pinned, this clone's auto-memory shared through it (the
@@ -3000,10 +3230,10 @@ if (-not $Check) {
   # Step 1 backed up settings.json, statusline.py and keybindings.json; Windows Terminal settings are backed up below.
   Write-Step 'Removing the retired visual setup'
   $removed = 0
-  $cur = Read-Utf8 $settingsPath | ConvertFrom-Json
+  $cur = ConvertFrom-JsonExact (Read-Utf8 $settingsPath)
   $done = Remove-VisualSettings $cur
   if ($done.Count -gt 0) {
-    Write-Utf8NoBom $settingsPath (($cur | ConvertTo-Json -Depth 20) + "`n")
+    Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $cur) + "`n")
     Write-Host "    removed from settings.json: $($done -join ', ')"; $removed++
   }
   $gone = @()
@@ -3079,10 +3309,10 @@ if (-not $Check) {
 
   # 6b. Status bar icons, after the font step (and under -SkipFont too), so the run that installs the font gives icons.
   $hasNerdFont = @(Get-NerdFontFiles).Count -gt 0
-  $barSettings = Read-Utf8 $settingsPath | ConvertFrom-Json
+  $barSettings = ConvertFrom-JsonExact (Read-Utf8 $settingsPath)
   $barChange = Set-StatusLineLabels $barSettings $hasNerdFont
   if ($barChange) {
-    Write-Utf8NoBom $settingsPath (($barSettings | ConvertTo-Json -Depth 20) + "`n")
+    Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $barSettings) + "`n")
     if ($barChange -eq 'added') { Write-Color '    no Nerd Font: the status bar shows words (--labels) instead of icons' 228 }
     else { Write-Host '    a Nerd Font is installed: the status bar shows icons (--labels removed)' }
   }
@@ -3256,8 +3486,9 @@ $py = & python -c "import sys;print(sys.version_info[:2]>=(3,10))" 2>&1
 if (("$py").Trim() -ne 'True') {
   $failures += "status bar: python is not Python 3.10+ (the Windows Store alias?): $py"
 } else {
-  $slProp = $installed.PSObject.Properties['statusLine']
-  $barCommand = if ($slProp -and $slProp.Value) { [string]$slProp.Value.command } else { '' }
+  $slProp = Get-ExactProperty $installed 'statusLine'   # the keys in their exact case, as Claude Code reads them
+  $slCommand = if ($slProp -and (Test-IsObject $slProp.Value)) { Get-ExactProperty $slProp.Value 'command' } else { $null }
+  $barCommand = if ($slCommand) { [string]$slCommand.Value } else { '' }
   if (-not $barCommand) {
     $failures += 'status bar: ~/.claude/settings.json has no statusLine.command'
   } else {
@@ -3276,7 +3507,9 @@ if (("$py").Trim() -ne 'True') {
 # <repo>/mods/session-cards there). Prove the variable names this clone's folder (a worktree's main checkout's will do)
 # and that Claude Code accepts this clone's own folder (a worktree's, so a branch's -Check checks the branch's mod).
 Write-Step 'Session cards mod'
-$pdEnv = if ($installed.PSObject.Properties['env'] -and $installed.env) { $installed.env.PSObject.Properties['CLAUDE_CODE_PLUGIN_DIRS'] } else { $null }
+# env in its exact case, as Claude Code reads it; the variable's name in any case, as Windows reads it.
+$envProp = Get-ExactProperty $installed 'env'
+$pdEnv = if ($envProp -and (Test-IsObject $envProp.Value)) { $envProp.Value.PSObject.Properties['CLAUDE_CODE_PLUGIN_DIRS'] } else { $null }
 $cards = Test-SessionCardsMod $repo $(if ($pdEnv) { [string]$pdEnv.Value } else { '' })
 $modDir = $cards.Dir
 $modListed = $cards.Listed
@@ -3306,7 +3539,7 @@ Add-SameRow 'Terminal cellHeight' "$wantHeight, none on the default profile" $he
 $schemeActual = if (-not $wtLook) { 'no Windows Terminal settings' } elseif ($wtLook.ProfileScheme) { "$($wtLook.Scheme); default profile sets $($wtLook.ProfileScheme)" } else { "$($wtLook.Scheme)" }
 Add-SameRow 'Terminal colour scheme' "$wantScheme, none on the default profile" $schemeActual ([bool]($wtLook -and $wtLook.Scheme -eq $wantScheme -and -not $wtLook.ProfileScheme)) ([bool]$KeepScheme)
 Add-SameRow 'Claude Code settings' '~/.claude/settings.json, a JSON object' $settingsRead.State ($settingsRead.State -eq 'ok')
-$themeProp = $installed.PSObject.Properties['theme']
+$themeProp = Get-ExactProperty $installed 'theme'
 $wantTheme = [string]$template.theme
 # A custom theme (custom:<slug>) also needs its file, or Claude Code falls back to its default theme.
 $themeFileOk = -not $wantTheme.StartsWith('custom:') -or (Test-Path (Join-Path $claudeDir "themes\$($wantTheme.Substring(7)).json"))
