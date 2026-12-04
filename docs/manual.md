@@ -477,7 +477,8 @@ such key in file order. The engine also resolves a bare `opus` or `sonnet` key a
 thousands separators (`400,000`) and exponents (`4e5`), and reads a bare number as tokens, so `400` (or `400abc`) is
 raised to the 100000 minimum, while one such as `abc`, `0.5` or `auto` is ignored; an empty one is passed over with no FAIL, though an
 empty entry in `env` still hides the shell's value. A non-string value in `env` is read as its text: the number
-`150000` as `"150000"`, and `null` or `true` as `"null"` or `"true"`, which Claude Code ignores with a warning. The
+`150000` as `"150000"`, and `null` or `true` as `"null"` or `"true"`, which Claude Code ignores with a warning; an
+object or array there is a FAIL too (unprobed), and still hides the shell's value. The
 window is compared as a token count against the template's 400000, and any other window is a FAIL; so is a value
 Claude Code drops, ignores or raises, with the reason beside the window. An `auto` or unset window counts as 400000
 for Opus 5.5, the window Claude Code 2.1.336 gives it), the session-cards mod
