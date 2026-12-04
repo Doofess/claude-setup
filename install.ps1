@@ -2169,64 +2169,113 @@ function Get-ClaudeVersionRow([string]$versionText, [string]$claudePath, [string
   }
 }
 
-# An auto-compact window setting as tokens (a [long]), 'auto', or $null when it is unusable, as statusbar.py's
-# _parse_window reads it: a positive number, or a string such as 200k, 0.4M or 400000.0, where a bare number under 1000
-# means thousands. So 400k, 0.4M and 400000 are the same window.
-function ConvertTo-WindowTokens($value) {
-  if ($null -eq $value -or $value -is [bool]) { return $null }
-  if ($value -is [string]) {
-    $text = $value.Trim().ToLowerInvariant()
-    if ($text -ceq 'auto') { return 'auto' }
-    if ($text -cnotmatch '^([0-9]+(?:\.[0-9]+)?)([km]?)$') { return $null }
-    $number = [double]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture)
-    $scale = if ($Matches[2] -ceq 'k') { 1000 } elseif ($Matches[2] -ceq 'm') { 1000000 } elseif ($number -lt 1000) { 1000 } else { 1 }
-    $value = $number * $scale
-  }
+# An autoCompactWindow value in a settings file as Claude Code 2.1.336 keeps it: an integer of at least 100000 (a JSON
+# 400000.0 is that integer), or 'auto' in a modelSettings entry ($perModel). It drops every other value, strings such as
+# "400k" or "400000" and the integer 400 included, silently and with no clamp: $null here. Engine probe, 2026-12-04:
+# agent-wiki shared/notes/claude-code/2026-12-04-auto-compact-window-parsing.md.
+function ConvertFrom-SettingsWindow($value, [bool]$perModel) {
+  if ($perModel -and $value -is [string] -and $value -ceq 'auto') { return 'auto' }
   if (-not ($value -is [int] -or $value -is [long] -or $value -is [double] -or $value -is [decimal])) { return $null }
-  if ($value -le 0) { return $null }
-  [long][Math]::Truncate([double]$value)
+  if ($value -lt 100000 -or $value -ne [Math]::Floor($value)) { return $null }
+  [long]$value
 }
 
-# The `Auto-compact window` row: for each model the template's modelSettings gives a window (Opus 5.5's 400k), the
-# window the user settings give it, in Claude Code 2.1.332's order: CLAUDE_CODE_AUTO_COMPACT_WINDOW (settings.json's
-# env, which Claude Code puts over the shell's $shellEnv), then the model's modelSettings entry (its exact key, else a
-# [1m] or dated spelling), then the top-level autoCompactWindow, else auto. The two windows are compared as token counts
-# (ConvertTo-WindowTokens), so 400k passes for 400000. A project's or local settings file outranks the user file in a
-# session there; those are not read.
+# CLAUDE_CODE_AUTO_COMPACT_WINDOW as Claude Code 2.1.336 reads it (its Dyi, with bareThousands off): Kind 'in_range',
+# 'below_minimum' (Tokens is then the 100000 minimum it is raised to, Read the tokens it read) or 'unusable' (ignored).
+# A k or m suffix, either case, scales the leading decimal (JavaScript's parseFloat): 400k and 0.4M are 400000. A bare
+# value is tokens, never thousands: an integer exponent form (4e5), a thousands-separated integer (400,000), else its
+# leading integer (parseInt). Probed (same notes as above): 400 and 99999 raised to 100000; 400k, 0.4M, 1000000.0 read;
+# abc ignored. The other forms are read from the binary, not observed.
+function ConvertFrom-EnvWindow([string]$text) {
+  $min = 100000
+  $t = $text.Trim()
+  $suffix = if ($t) { $t.Substring($t.Length - 1).ToLowerInvariant() } else { '' }
+  $scale = if ($suffix -ceq 'm') { 1000000 } elseif ($suffix -ceq 'k') { 1000 } else { 0 }
+  $inv = [Globalization.CultureInfo]::InvariantCulture
+  $float = [Globalization.NumberStyles]::Float
+  $n = [double]::NaN
+  if ($scale) {
+    if ($t -cmatch '^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?') { $n = [double]::Parse($Matches[0], $float, $inv) * $scale }
+  } elseif ($t.Length -le 32 -and $t -cmatch '^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[eE][+-]?[0-9]+$') {
+    $v = [double]::Parse($t, $float, $inv)
+    if ($v -eq [Math]::Floor($v)) { $n = $v }
+  } elseif ($t.Length -le 32 -and $t -cmatch '^[+-]?[0-9]{1,3}([_,   ])[0-9]{3}(?:\1[0-9]{3})*$') {
+    $n = [double]::Parse(($t -replace '[_,   ]', ''), $float, $inv)
+  } elseif ($t -cmatch '^[+-]?[0-9]+') {
+    $n = [double]::Parse($Matches[0], $float, $inv)
+  }
+  $round = [Math]::Floor($n + 0.5)
+  if ([double]::IsNaN($n) -or [double]::IsInfinity($n) -or [Math]::Abs($round) -gt 9007199254740991 -or $n -lt 1) {
+    return [pscustomobject]@{ Kind = 'unusable'; Tokens = $null; Read = $null }
+  }
+  if ($n -lt $min) { return [pscustomobject]@{ Kind = 'below_minimum'; Tokens = [long]$min; Read = [long][Math]::Min($min - 1, $round) } }
+  [pscustomobject]@{ Kind = 'in_range'; Tokens = [long]$round; Read = [long]$round }
+}
+
+# The `Auto-compact window` row: for each model the template's modelSettings gives an auto-compact window (Opus 5.5's
+# 400000), the window the user settings give it. The order, probed on Claude Code 2.1.332:
+# CLAUDE_CODE_AUTO_COMPACT_WINDOW (settings.json's env, which Claude Code puts over the shell's $shellEnv), then the
+# model's modelSettings entry, then the top-level autoCompactWindow, else auto. Within modelSettings, read from 2.1.336's
+# binary: the exact key, else a [1m] or dated spelling, skipping an entry whose value is dropped. Each source is read as
+# 2.1.336 reads it (ConvertFrom-EnvWindow, ConvertFrom-SettingsWindow), so 400k passes for 400000 only in the env
+# variable. A value the engine ignores or drops is passed over, as the engine passes over it, and one it raises to the
+# 100000 minimum is used so; either fails the row, with the reason after the window. What window an "auto" (or unset)
+# gives Opus 5.5 is unprobed (a Sonnet entry's "auto" gave 400000 on 2.1.336), so the row reads auto as no token count
+# and fails it. A project's or local settings file outranks the user file in a session there; those are not read.
 function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
   $envName = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'
+  $dropped = 'dropped: not an integer of at least 100000'
   $tplModels = $template.PSObject.Properties['modelSettings']
   $want = @(); $have = @(); $ok = $true
   foreach ($m in @(if ($tplModels -and (Test-IsObject $tplModels.Value)) { $tplModels.Value.PSObject.Properties })) {
     if (-not (Test-IsObject $m.Value) -or -not $m.Value.PSObject.Properties['autoCompactWindow']) { continue }
     $wantWindow = [string]$m.Value.autoCompactWindow
-    $window = $null; $source = ''
+    $window = $null; $source = ''; $tokens = $null; $notes = @()
     $envObj = $settings.PSObject.Properties['env']
     $envSet = if ($envObj -and (Test-IsObject $envObj.Value)) { $envObj.Value.PSObject.Properties[$envName] } else { $null }
-    # An env value the status bar cannot parse ("abc", "0") is skipped for modelSettings, as statusbar.py skips it. One
-    # in settings.json still hides the shell's, as Claude Code puts it over the shell's.
-    $envUsable = $envSet -and [string]$envSet.Value -and ($null -ne (ConvertTo-WindowTokens ([string]$envSet.Value)))
-    $shellUsable = -not ($envSet -and [string]$envSet.Value) -and $shellEnv -and ($null -ne (ConvertTo-WindowTokens $shellEnv))
-    if ($envUsable) { $window = [string]$envSet.Value; $source = "env.$envName" }
-    elseif ($shellUsable) { $window = $shellEnv; $source = "$envName in the environment" }
-    else {
+    # One in settings.json hides the shell's, even one the engine ignores, as Claude Code puts it over the shell's.
+    $envText = ''; $envFrom = ''
+    if ($envSet -and [string]$envSet.Value) { $envText = [string]$envSet.Value; $envFrom = "env.$envName" }
+    elseif ($shellEnv) { $envText = $shellEnv; $envFrom = "$envName in the environment" }
+    if ($envText) {
+      $read = ConvertFrom-EnvWindow $envText
+      if ($read.Kind -ceq 'unusable') { $notes += "$envFrom $(ConvertTo-Json -InputObject $envText -Compress) ignored: not a usable size" }
+      else {
+        $window = $envText; $source = $envFrom; $tokens = $read.Tokens
+        if ($read.Kind -ceq 'below_minimum') { $notes += "$($read.Read) tokens raised to the 100000 minimum" }
+      }
+    }
+    if ($null -eq $window) {
       $per = $settings.PSObject.Properties['modelSettings']
+      $exact = $null; $alias = $null
       if ($per -and (Test-IsObject $per.Value)) {
         foreach ($e in $per.Value.PSObject.Properties) {
           if (-not (Test-IsObject $e.Value) -or -not $e.Value.PSObject.Properties['autoCompactWindow']) { continue }
-          if ($e.Name -ceq $m.Name) { $window = $e.Value.autoCompactWindow; $source = 'modelSettings'; break }
-          $key = ($e.Name -replace '\[1m\]$', '') -replace '-\d{8}$', ''
-          if ($null -eq $window -and $key -ceq $m.Name) { $window = $e.Value.autoCompactWindow; $source = "modelSettings $($e.Name)" }
+          if ((($e.Name -replace '\[1m\]$', '') -replace '-\d{8}$', '') -cne $m.Name) { continue }
+          $value = $e.Value.autoCompactWindow
+          if ($null -eq (ConvertFrom-SettingsWindow $value $true)) {
+            $notes += "modelSettings.$($e.Name) $(ConvertTo-Json -InputObject $value -Compress) $dropped"; continue
+          }
+          if ($e.Name -ceq $m.Name) { if ($null -eq $exact) { $exact = $e } }
+          elseif ($null -eq $alias) { $alias = $e }
         }
       }
+      $entry = if ($exact) { $exact } else { $alias }
       $top = $settings.PSObject.Properties['autoCompactWindow']
-      if ($null -eq $window -and $top) { $window = $top.Value; $source = 'top level' }
-      if ($null -eq $window) { $window = 'auto'; $source = 'unset' }
+      if ($entry) {
+        $window = $entry.Value.autoCompactWindow; $tokens = ConvertFrom-SettingsWindow $window $true
+        $source = if ($entry -eq $exact) { 'modelSettings' } else { "modelSettings $($entry.Name)" }
+      } elseif ($top -and $null -ne (ConvertFrom-SettingsWindow $top.Value $false)) {
+        $window = $top.Value; $source = 'top level'; $tokens = ConvertFrom-SettingsWindow $window $false
+      } else {
+        if ($top) { $notes += "top-level autoCompactWindow $(ConvertTo-Json -InputObject $top.Value -Compress) $dropped" }
+        $window = 'auto'; $source = 'unset'; $tokens = 'auto'
+      }
     }
     $want += "$($m.Name): $wantWindow"
-    $have += "$($m.Name): $window ($source)"
-    $haveTokens = ConvertTo-WindowTokens $window; $wantTokens = ConvertTo-WindowTokens $m.Value.autoCompactWindow
-    if ($null -eq $wantTokens -or "$haveTokens" -cne "$wantTokens") { $ok = $false }
+    $have += (@("$($m.Name): $window ($source)") + $notes) -join ', '
+    $wantTokens = ConvertFrom-SettingsWindow $m.Value.autoCompactWindow $true
+    if ($notes.Count -or $null -eq $wantTokens -or "$tokens" -cne "$wantTokens") { $ok = $false }
   }
   [pscustomobject]@{ Expected = ($want -join '; '); Actual = ($have -join '; '); Ok = $ok }
 }
