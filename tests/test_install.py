@@ -3625,14 +3625,20 @@ class NewPcBase:
         self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 1000000 (modelSettings)", False))
 
     def test_the_window_row_compares_token_counts_as_statusbar_parses_them(self):
-        # Claude Code and statusbar.py's _parse_window read 400k, 0.4M, 400000.0 and the string "400" (a bare number
-        # under 1000 is thousands) as the same window (PR #96 review).
-        for value in ("400k", " 400K ", "0.4M", "400000.0", 400000.0, "400000", "400"):
+        # Only cases the engine agrees with (2.1.336, probed 2026-12-04; C:\dev\agent-wiki\shared\notes\claude-code\
+        # 2026-12-04-auto-compact-window-parsing.md). A settings file keeps only an integer of 100000 or more (or "auto"
+        # in a model entry) and drops every string, "400k" and "400000" too; JSON reads 400000.0 as that integer. In
+        # CLAUDE_CODE_AUTO_COMPACT_WINDOW, 400k, 400K and 0.4M are 400000, but a bare 400 is 400 tokens, clamped to the
+        # 100000 minimum. The row's parser reads settings strings and a bare 400 otherwise, so no case pins those here.
+        for value in (400000, 400000.0):
             r = self.window_row({"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": value}}})
             self.assertTrue(r["Ok"], (value, r))
-        for value in ("1000", "999", "1M", "1G", True, "auto"):
+        for value in ("1000", "999", "1M", "1G", True, "auto", 400, 1000000):
             r = self.window_row({"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": value}}})
             self.assertFalse(r["Ok"], (value, r))
+        for value in ("400k", "400K", "0.4M", "400000"):
+            r = self.window_row({}, value)
+            self.assertTrue(r["Ok"], (value, r))
         r = self.window_row({}, "400K")
         self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 400K (CLAUDE_CODE_AUTO_COMPACT_WINDOW in the environment)", True))
 

@@ -23,9 +23,9 @@ The line along the bottom of Claude Code, read left to right:
 - **How long the session has run**, beside a clock, both in the repo name's violet.
 
 The meters change colour as they fill: green below 50%, yellow from 50%, orange from 70% and red from 90%. The same
-session late in a busy day:
+session late in a busy day (the picture's demo uses a 1M window, so its context meter ends at 967k):
 
-![The same bar with the context meter orange at 75% (725k/967k), the 5-hour meter red at 93% and the 7-day meter yellow at 57%](images/statusbar-busy.png)
+![The same bar with the context meter orange at 75% (725k/967k, from the demo's 1M window), the 5-hour meter red at 93% and the 7-day meter yellow at 57%](images/statusbar-busy.png)
 
 When the window is narrow, the least important pieces drop first: session time, cost, then reset times and
 the plan meters. Repo, branch, model with its effort, and context always stay; on a very narrow window the repo loses its owner, then
