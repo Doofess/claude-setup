@@ -235,8 +235,11 @@ class SkillCopyTest(unittest.TestCase):
         # Round 3: the clause names its subject and its target.
         # #165 item 4: only the project's own files redirect it, so the global Memory rule's wiki is no such record.
         # Item 6: a project that keeps decisions out of docs/adr/ but names no record has the lead ask the user.
-        for token in ("project's own CLAUDE.md or AGENTS.md", "Domain docs", "ADR `grill-with-docs` offers",
-                      "instead of in `docs/adr/`", "asking the user where"):
+        # PR #169 review round 1: Matt's Domain docs entry points to a doc that says where decisions go, so that doc
+        # counts; one trigger covers a project that names another record and one that only forbids docs/adr/.
+        for token in ("project's own CLAUDE.md or AGENTS.md, or a doc it points to", "Domain docs",
+                      "puts decisions somewhere other than `docs/adr/`", "ADR `grill-with-docs` offers",
+                      "instead of in `docs/adr/`", "asking the user where when it names no place"):
             self.assertIn(token, large[0])
         # PR #162 review round 1: the Domain docs clause itself redirects the ADR, inside grill-with-docs' bracket.
         # Round 2: the bracket holds a bracket of its own, so it is the text between the two cues.
@@ -273,18 +276,27 @@ class SkillCopyTest(unittest.TestCase):
         # the fix is on the lead's checkout's branch, the cue waits and that builder gets no ticket (the builder fixing
         # its file still runs); if the user declines, the missing step goes in that builder's brief. Round 3: the tip is
         # the integration branch's, and the held builder still takes the ticket that fixes its own file.
-        # #165, phrases rather than bare tokens (item 2): a builder no ticket routes to is checked before its review
-        # fix (item 1); a decline lifts the hold (item 3); until a builder's file has the step, each brief to it carries
-        # the step, the brief for its own fix included (items 3 and 5); "no other ticket" governed no dispatch (item 7).
-        for phrase in ("route to", "brings in the integration branch's tip", "SIM attempt", "`sim-records.md`",
-                       "before you give it a review fix", "every brief you give that builder", "its own fix"):
+        # #165, phrases rather than bare tokens (item 2): a decline lifts the hold (item 3); until the fix is on the
+        # lead's checkout's branch, where agents load from, each brief to that builder carries the step, the brief for
+        # its own fix included (items 3 and 5, PR #169 review round 1); "no other ticket" governed no dispatch (item 7).
+        for phrase in ("route to", "brings in the integration branch's tip", "SIM attempt", "`sim-records.md`"):
             self.assertIn(phrase, bullets[before[0]])
-        hold = [s for s in re.split(r"(?<=\.)\s+", bullets[before[0]]) if "hold the cue" in s]
-        self.assertEqual(len(hold), 1, bullets[before[0]])
+
+        def sentence(bullet, phrase):
+            found = [s for s in re.split(r"(?<=\.)\s+", bullet) if phrase in s]
+            self.assertEqual(len(found), 1, bullet)
+            return found[0]
+
         for phrase in ("on your checkout's branch", "or the user declines it"):
-            self.assertIn(phrase, hold[0])
-        for word in ("merger", "dispatch no builder", "no other ticket"):
+            self.assertIn(phrase, sentence(bullets[before[0]], "hold the cue"))
+        for phrase in ("Until the fix is on your checkout's branch", "the brief for its own fix included"):
+            self.assertIn(phrase, sentence(bullets[before[0]], "every brief you give that builder"))
+        for word in ("merger", "dispatch no builder", "no other ticket", "review fix"):
             self.assertNotIn(word, bullets[before[0]])
+        # #165 item 1, PR #169 review round 1: a review fix can reach a builder no ticket routed to, mid-run, where no
+        # cue is left to hold, so the review-fix routing checks it and that fix's brief carries a missing step.
+        for phrase in ("Before a fix goes to a builder", "that fix's brief", "SIM attempt"):
+            self.assertIn(phrase, sentence(bullets[during[0]], "no ticket routed to"))
         self.assertTrue(os.path.isfile(os.path.join(SKILL_DIR, "sim-records.md")))
         # The check names the two steps once, and the implement-spec bullet's list uses the same names.
         for name in ("base check", "tip merge"):
@@ -318,6 +330,29 @@ class SkillCopyTest(unittest.TestCase):
         self.assertTrue(lines_with(text, "routing rule", "`CLAUDE.md`", "`AGENTS.md`"), text)
         for line in lines_with(text, "`to-tickets`") + lines_with(text, "`implement-spec`"):
             self.assertIn("the user", line)
+
+    def test_the_manual_carries_the_adr_redirect_and_the_pre_run_check(self):
+        # PR #169 review round 1: the manual retells both rules for the user; pinning its key phrases keeps it from
+        # drifting from the skill. #165 item 8: its lines stay within 120 columns.
+        paragraphs = read(os.path.join(ROOT, "docs", "manual.md")).split("\n\n")
+
+        def paragraph(phrase):
+            found = [p for p in paragraphs if phrase in " ".join(p.split("\n"))]
+            self.assertEqual(len(found), 1, phrase)
+            for line in found[0].split("\n"):
+                self.assertLessEqual(len(line), 120, line)
+            return " ".join(found[0].split("\n"))
+
+        adr = paragraph("puts decisions somewhere other than `docs/adr/`")
+        for phrase in ("project's own CLAUDE.md or AGENTS.md, or a doc it points to",
+                       "asks you where when it names no place"):
+            self.assertIn(phrase, adr)
+        roster = paragraph("`roster-routing.md`")
+        for phrase in ("each builder the tickets route to", "brings in the integration branch's tip last",
+                       "until it is on the branch the lead's checkout is on or you decline it",
+                       "every brief that builder gets carries the step", "its own fix",
+                       "before a fix goes to a builder no ticket routed to", "that fix's brief"):
+            self.assertIn(phrase, roster)
 
     def test_scout_notes_are_a_cited_source_folder_and_only_the_lead_commits(self):
         # The scouts write raw notes into shared/notes/ (a guard hook keeps them there) and never run git in the wiki.
