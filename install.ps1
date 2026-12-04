@@ -2317,11 +2317,11 @@ function Get-StatusLineOwner([string]$command, [string]$homeDir = $HOME) {
 # The statusLine.command of another app in $settings (Get-StatusLineOwner's 'other'), or '' when the command is ours,
 # retired, or missing (no statusLine object, or no non-empty string command in it). Keys in their exact case, as Claude
 # Code reads them.
-function Get-ForeignStatusLine($settings) {
+function Get-ForeignStatusLine($settings, [string]$homeDir = $HOME) {
   $sl = Get-ExactProperty $settings 'statusLine'
   $c = if ($sl -and (Test-IsObject $sl.Value)) { Get-ExactProperty $sl.Value 'command' } else { $null }
   if (-not $c -or -not ($c.Value -is [string]) -or -not $c.Value.Trim()) { return '' }
-  if ((Get-StatusLineOwner $c.Value) -ne 'other') { return '' }
+  if ((Get-StatusLineOwner $c.Value $homeDir) -ne 'other') { return '' }
   $c.Value
 }
 
@@ -2676,7 +2676,7 @@ function Get-StatusLineRow($settings, [bool]$hasNerdFont, [string]$homeDir = $HO
     Expected = 'ends with statusbar.py' + $(if ($hasNerdFont) { '' } else { ' --labels' })
     Actual = $(if ($cmd) { $cmd } else { 'unset' })
     Ok = [bool]($cmd -and (Get-StatusLineOwner $cmd $homeDir) -eq 'ours' -and (Test-BashRunnable $cmd $homeDir) -and $labels -ne $hasNerdFont)
-    Kept = [bool](Get-ForeignStatusLine $settings)
+    Kept = [bool](Get-ForeignStatusLine $settings $homeDir)
   }
 }
 
