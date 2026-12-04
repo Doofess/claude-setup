@@ -46,6 +46,7 @@ Standard library only. The branch is read straight from .git/HEAD, with no git s
 the bar prints one plain `statusbar: <error>` row.
 """
 import json
+import math
 import os
 import re
 import sys
@@ -170,8 +171,15 @@ def model_key(model_id: str) -> str:
 MIN_WINDOW = 100_000
 
 
+SAFE_INTEGER = 2**53 - 1  # the largest integer Claude Code's settings schema keeps (JavaScript's Number.MAX_SAFE_INTEGER)
+_EXPONENT = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)[eE][+-]?\d+", re.ASCII)
+_GROUPED = re.compile(r"[+-]?\d{1,3}([_,\u00a0\u202f ])\d{3}(?:\1\d{3})*", re.ASCII)
+_FLOAT_PREFIX = re.compile(r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)", re.ASCII)
+_INT_PREFIX = re.compile(r"\s*([+-]?\d+)", re.ASCII)
+
+
 def _setting_window(value, allow_auto: bool = False) -> int | str | None:
-    """A window from a settings file, as Claude Code keeps it: an integer of at least 100,000, or "auto" in a
+    """A window from a settings file, as Claude Code keeps it: a safe integer of at least 100,000, or "auto" in a
     modelSettings entry. Everything else (strings such as "400k", smaller integers, "auto" at the top level) is dropped."""
     if allow_auto and value == "auto":
         return "auto"
@@ -179,17 +187,42 @@ def _setting_window(value, allow_auto: bool = False) -> int | str | None:
         value = int(value)  # JSON has one number type: 400000.0 is the integer 400000
     if isinstance(value, bool) or not isinstance(value, int):
         return None
-    return value if value >= MIN_WINDOW else None
+    return value if MIN_WINDOW <= value <= SAFE_INTEGER else None
+
+
+def _env_number(text: str) -> float | None:
+    """Claude Code's reading of a size without a suffix: an exponent form (4e5), digit groups (400,000 or 400 000),
+    else the leading integer of the text (400abc is 400). None when there is none."""
+    if len(text) <= 32:
+        if _EXPONENT.fullmatch(text):
+            number = float(text)
+            if number.is_integer():
+                return number
+        grouped = _GROUPED.fullmatch(text)
+        if grouped:
+            return float(re.sub(r"[_,\u00a0\u202f ]", "", text))
+    lead = _INT_PREFIX.match(text)
+    return float(lead.group(1)) if lead else None
 
 
 def _env_window(value) -> int | None:
-    """The window in CLAUDE_CODE_AUTO_COMPACT_WINDOW: a number with an optional k or m suffix, in tokens
-    (a bare 400 is 400 tokens), clamped up to 100,000. None when it is unusable."""
-    m = re.fullmatch(r"(\d+(?:\.\d+)?)([km]?)", value.strip().lower()) if isinstance(value, str) else None
-    if not m:
+    """The window in CLAUDE_CODE_AUTO_COMPACT_WINDOW, in tokens, as Claude Code reads it: a trailing k or m multiplies
+    the leading number (rounded, 100.0006k is 100,001), a bare number is tokens (400 is 400 tokens), and the result is
+    clamped up to 100,000. None when it is unusable (abc, 0.5, auto, empty)."""
+    if not isinstance(value, str):
         return None
-    tokens = int(float(m.group(1)) * {"k": 1_000, "m": 1_000_000}.get(m.group(2), 1))
-    return max(tokens, MIN_WINDOW) if tokens > 0 else None
+    text = value.strip()
+    if text[-1:].lower() in ("k", "m"):
+        lead = _FLOAT_PREFIX.match(text[:-1])
+        number = float(lead.group(1)) * (1_000 if text[-1].lower() == "k" else 1_000_000) if lead else None
+    else:
+        number = _env_number(text)
+    if number is None or not math.isfinite(number):
+        return None
+    tokens = math.floor(number + 0.5)  # JavaScript's Math.round
+    if not 1 <= tokens <= SAFE_INTEGER:
+        return None
+    return max(tokens, MIN_WINDOW)
 
 
 def compact_window(model_id: str, window_size: int, env: dict, files: list[dict]) -> int:

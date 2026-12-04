@@ -157,6 +157,35 @@ class CompactWindowTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(statusbar.compact_window("m", 1_000_000, {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": text}, []), tokens)
 
+    def env_window(self, text):
+        return statusbar.compact_window("m", 2_000_000, {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": text}, [{"autoCompactWindow": 300_000}])
+
+    def test_env_reads_the_spellings_the_engine_reads(self):
+        for text, tokens in (
+            ("400_000", 400_000), ("400,000", 400_000), ("400 000", 400_000), ("400 000", 400_000), ("1,000,000", 1_000_000),
+            ("+400000", 400_000), ("4e5", 400_000), ("1e6", 1_000_000), ("1.5e5", 150_000),
+            ("400 k", 400_000), ("400K", 400_000), ("0.4M", 400_000), ("  400k  ", 400_000), ("100.0006k", 100_001),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.env_window(text), tokens)
+
+    def test_env_reads_the_leading_digits_of_trailing_text_as_tokens(self):
+        for text in ("400abc", "1,5", "1e-1"):
+            with self.subTest(text=text):
+                self.assertEqual(self.env_window(text), 100_000)
+
+    def test_env_that_is_below_one_token_is_ignored(self):
+        for text in ("0.5", "auto", "", "-400000", "1e999k"):
+            with self.subTest(text=text):
+                self.assertEqual(self.env_window(text), 300_000)
+
+    def test_a_settings_integer_above_the_safe_integer_limit_is_dropped(self):
+        self.assertEqual(self.window_from_files({"autoCompactWindow": 300_000}, {"autoCompactWindow": 9_007_199_254_740_991}), 1_000_000)
+        self.assertEqual(self.window_from_files({"autoCompactWindow": 300_000}, {"autoCompactWindow": 9_007_199_254_740_993}), 300_000)
+        self.assertEqual(self.window_from_files({"autoCompactWindow": 300_000}, {"autoCompactWindow": 1e20}), 300_000)
+        files = [{"autoCompactWindow": 300_000, "modelSettings": {"m": {"autoCompactWindow": 9_007_199_254_740_993}}}]
+        self.assertEqual(self.window_from_files(*files), 300_000)
+
     def test_env_bare_number_is_tokens_clamped_to_100k(self):
         for text in ("400", "99999", "1000"):
             with self.subTest(text=text):
