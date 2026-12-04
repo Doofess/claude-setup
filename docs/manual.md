@@ -490,7 +490,7 @@ so a key with one inside reads differently (`claude-opus-5-5[1m]5` applies to Op
 (lowercase, no `[1m]` and no date: `claude-opus-5-5`) wins in either file order, else the first such key in file order.
 The engine also resolves a bare `opus` or `sonnet` key and applies the junk keys `claude-opus-5-5-1` and `-0`, which the
 row does not read: an entry with a window that no model of the template claims, that could be the model's (its family
-word alone, `opus` for `claude-opus-5-5`, or, for an id with a minor, its id with a version tail, such as
+word alone, `opus` for `claude-opus-5-5`, or, unless the id ends in a major, its id with a version tail, such as
 `claude-opus-5-5-1`) and whose value Claude Code keeps (a dropped `null` or `"400k"` never applies) is a FAIL
 (`not read: Claude Code may apply it`), unless the canonical key is kept, which wins over every other spelling; another
 model's key (`claude-sonnet-5-5`, `sonnet`, and for `claude-sonnet-5` also `claude-sonnet-5-5` and `claude-sonnet-5.5`,

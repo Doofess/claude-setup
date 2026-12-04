@@ -2544,15 +2544,15 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
       # aside, $readKey's limit). The engine also resolves a bare alias key (opus, sonnet), and applies the junk keys
       # claude-opus-5-5-1 and claude-opus-5-5-0, none of which the row places. So a window entry that no model of the
       # template claims, that could resolve to this model and whose value the engine keeps fails the row ($unread): the
-      # model's family word alone ($family: opus for claude-opus-5-5), or, for an id with a minor, its id with a version
-      # tail ($tail: claude-opus-5-5-1; for claude-sonnet-5, claude-sonnet-5-5 is Sonnet 5.5, the engine's exact id
-      # read, the -5 notes, section 4, so no note). A dropped value (null, "400k")
+      # model's family word alone ($family: opus for claude-opus-5-5), or, unless the id ends in a lone major, its id
+      # with a version tail ($tail: claude-opus-5-5-1, claude-3-5-sonnet-1; for claude-sonnet-5, claude-sonnet-5-5 is
+      # Sonnet 5.5, the engine's exact id read, the -5 notes, section 4, so no note). A dropped value (null, "400k")
       # can never be the window, so it is not noted. Another model's key (claude-sonnet-5-5, sonnet,
       # claude-3-opus-20240229) does not. Neither counts when the canonical key is kept, which wins over every other
       # spelling (the -3 notes, section 2).
       $holds = [regex]::Escape($modelId) + $idEnd
-      # Only past a minor: for an id with only a major (claude-sonnet-5) a version tail is the minor, another model.
-      $tail = if ($modelId -cmatch '^claude-[a-z]+-[0-9]{1,2}-[0-9]{1,2}(?![0-9])') { [regex]::Escape($modelId) + '-[0-9]{1,2}(?![0-9])' } else { '' }
+      # Not after a lone major: for claude-sonnet-5 a version tail is the minor, another model.
+      $tail = if ($modelId -cmatch '^claude-[a-z]+-[0-9]{1,2}$') { '' } else { [regex]::Escape($modelId) + '-[0-9]{1,2}(?![0-9])' }
       $family = if ($modelId -cmatch '^claude-([a-z]+)-') { $Matches[1] } else { '' }
       $unread = @()
       if ($per -and (Test-IsObject $per.Value)) {
@@ -2563,7 +2563,7 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
           $key = & $readKey $e.Name
           if (-not $modelId -or $key -cnotmatch $holds) {
             $claimed = @($ids | Where-Object { $_ -and $key -cmatch ([regex]::Escape($_) + $idEnd) }).Count
-            $couldBe = ($family -and $key -ceq $family) -or ($tail -and $key -cmatch $tail)
+            $couldBe = ($family -and $key -ceq $family) -or ($modelId -and $tail -and $key -cmatch $tail)
             $keptHere = $null -ne (ConvertFrom-SettingsWindow $acw.Value $true)
             if ($couldBe -and $keptHere -and -not $claimed) { $unread += "modelSettings.$($e.Name) $(ConvertTo-NoteJson $acw.Value) not read: Claude Code may apply it" }
             continue

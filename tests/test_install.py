@@ -4052,7 +4052,9 @@ class NewPcBase:
             with self.subTest(model=model, key=key):
                 self.assert_window_rows([(entry(key), "", f"{model}: auto (unset)", False)], model)
         for model, key in (("claude-opus-5-5", "claude-opus-5-5-1"), ("claude-opus-5-5", "claude-opus-5-5-0"),
-                           ("claude-sonnet-4-5", "claude-sonnet-4-5-12")):
+                           ("claude-sonnet-4-5", "claude-sonnet-4-5-12"),
+                           # PR #185 round 2: only an id ending in a lone major loses the note, not one of another shape.
+                           ("claude-3-5-sonnet", "claude-3-5-sonnet-1")):
             with self.subTest(model=model, key=key):
                 self.assert_window_rows([(entry(key), "", f"{model}: auto (unset), modelSettings.{key} 300000 {self.UNREAD}",
                                           False)], model)
