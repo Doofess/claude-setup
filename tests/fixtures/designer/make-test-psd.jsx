@@ -4,9 +4,7 @@
 // (100, 100) to (1500, 900), a blue block, an orange ellipse and a text layer. arguments[0] = the PSD to write.
 var A = arguments;
 runJob('', function () {
-    var oldUnits = app.preferences.rulerUnits;
-    app.preferences.rulerUnits = Units.PIXELS;
-    try {
+    return withPixels(function () {
         // Transparent background, so the PNG export has real alpha.
         var doc = app.documents.add(1600, 1000, 72, 'designer-test', NewDocumentMode.RGB, DocumentFill.TRANSPARENT);
         function fillRect(name, x, y, w, h, r, g, b) {
@@ -37,9 +35,7 @@ runJob('', function () {
         var n = doc.layers.length;
         doc.close(SaveOptions.DONOTSAVECHANGES);
         return { saved: f.fsName, layers: n };
-    } finally {
-        app.preferences.rulerUnits = oldUnits;
-    }
+    });
 });
 // Polygon approximation of an ellipse (selection.select takes a point list).
 function ellipsePts(x, y, w, h) {

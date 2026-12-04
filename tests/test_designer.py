@@ -353,6 +353,16 @@ class DesignerPhotoshopTest(unittest.TestCase):
         self.assertIn("photoshop.ps1", named)
         self.assertLessEqual(named, set(os.listdir(os.path.join(PHOTOSHOP, "scripts"))))
 
+    def test_the_scripts_leave_units_documents_and_duplicates_to_the_lib(self):
+        # The user's decision of 2026-12-04: the designer copies preview.jsx as its model, so the boilerplate (pixel
+        # units, finding or opening the source, closing a duplicate unsaved) lives once, in lib.jsxinc.
+        scripts = os.path.join(PHOTOSHOP, "scripts")
+        for name in ("preview.jsx", "export.jsx"):
+            with open(os.path.join(scripts, name), encoding="utf-8") as f:
+                text = f.read()
+            for boilerplate in ("rulerUnits", "app.documents", "app.open", ".close("):
+                self.assertNotIn(boilerplate, text, name)
+
 
 def taste():
     front, body = front_and_body(os.path.join(ROOT, "skills", "designer-taste", "SKILL.md"))
