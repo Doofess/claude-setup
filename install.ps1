@@ -2121,6 +2121,49 @@ function Get-CommitIdentityRow([string]$dir, [scriptblock]$git = { & git @args }
 }
 
 # ---- The checks on a new PC ----
+# A JSON value from a case-sensitive parse (an IDictionary for each object) as the pscustomobjects ConvertFrom-Json
+# gives, for an object whose keys differ only in case too (ConvertFrom-Json throws on one in both engines; Claude Code's
+# settings keys are case-sensitive, so it reads such a file). PowerShell's property names ignore case, so those keys
+# share one property, holding the last of them, as Windows keeps one env variable whatever its case (not probed); each
+# key in its own case stays in the object's hidden ExactProperties member set, which Get-ExactProperty reads. An array
+# comes back whole, as one value.
+function ConvertTo-ExactObject($node) {
+  if ($node -is [System.Collections.IDictionary]) {
+    $o = [pscustomobject]@{}
+    $all = @()
+    $shared = $false
+    foreach ($kv in $node.GetEnumerator()) {   # not .Keys, which a key named "Keys" would hide
+      $p = New-Object System.Management.Automation.PSNoteProperty ([string]$kv.Key), (ConvertTo-ExactObject $kv.Value)
+      $all += $p
+      $have = $o.PSObject.Properties[$p.Name]
+      if ($have) { $o.PSObject.Properties.Remove($have.Name); $shared = $true }
+      $o.PSObject.Properties.Add($p)
+    }
+    if ($shared) {
+      $list = New-Object System.Management.Automation.PSNoteProperty 'All', $all
+      $o.PSObject.Members.Add((New-Object System.Management.Automation.PSMemberSet 'ExactProperties', ([System.Management.Automation.PSMemberInfo[]]@($list))))
+    }
+    return $o
+  }
+  if ($node -is [System.Collections.IList]) { return ,@(foreach ($item in $node) { ConvertTo-ExactObject $item }) }
+  $node
+}
+
+# JSON text with its keys case-sensitive, as ConvertTo-ExactObject returns it; throws on text that is not JSON. pwsh's
+# ConvertFrom-Json -AsHashtable and Windows PowerShell 5.1's JavaScriptSerializer (which its ConvertFrom-Json wraps)
+# both keep keys that differ only in case, and their numbers are ConvertFrom-Json's own.
+function ConvertFrom-JsonExact([string]$text) {
+  if ($PSVersionTable.PSVersion.Major -ge 6) {
+    $raw = ConvertFrom-Json -InputObject $text -AsHashtable -NoEnumerate -ErrorAction Stop
+  } else {
+    Add-Type -AssemblyName System.Web.Extensions
+    $js = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+    $js.MaxJsonLength = [int]::MaxValue
+    $raw = $js.DeserializeObject($text)
+  }
+  ConvertTo-ExactObject $raw
+}
+
 # The installed ~/.claude/settings.json for the checks: Settings (an empty object unless State is ok) and State (ok,
 # missing, or unreadable: why). -Check runs before the first install too, when the file is not there yet.
 function Read-InstalledSettings([string]$path) {
@@ -2129,7 +2172,7 @@ function Read-InstalledSettings([string]$path) {
   try {
     $text = Read-Utf8 $path
     if (-not $text.Trim()) { return [pscustomobject]@{ Settings = $none; State = 'unreadable: the file is empty' } }
-    $s = $text | ConvertFrom-Json -ErrorAction Stop
+    $s = ConvertFrom-JsonExact $text
   } catch {
     return [pscustomobject]@{ Settings = $none; State = "unreadable: $($_.Exception.Message)" }
   }
@@ -2219,28 +2262,67 @@ function ConvertFrom-EnvWindow([string]$text) {
   [pscustomobject]@{ Kind = 'in_range'; Tokens = [long]$round; Read = [long]$round }
 }
 
+# A settings value in a -Check note, as JSON.stringify writes it: whole (ConvertTo-Json's default depth of 2 cuts a
+# nested value off), and with ' < > & as they are, where Windows PowerShell 5.1 writes ' < > & and
+# pwsh does not. A \u after an escaped backslash is text, and stays.
+function ConvertTo-NoteJson($value) {
+  $json = ConvertTo-Json -InputObject $value -Compress -Depth 20
+  $plain = [Text.RegularExpressions.MatchEvaluator] { param($m) $m.Groups[1].Value + [char][Convert]::ToInt32($m.Groups[2].Value, 16) }
+  [regex]::Replace($json, '(?<!\\)((?:\\\\)*)\\u(0027|003[cCeE]|0026)', $plain)
+}
+
+# A settings.json env value as Claude Code 2.1.336 reads it: its schema makes each value a string, as JavaScript's
+# String() does, so null is "null" and true "true" (both then ignored, with a warning at every start) and the number
+# 150000 is "150000" (probed: agent-wiki shared/notes/claude-code/2026-12-04-auto-compact-window-parsing-2.md, section
+# 1). false and a fraction follow from the rule, not probed; a nested object or array is unprobed and keeps [string].
+function ConvertTo-EnvText($value) {
+  if ($null -eq $value) { return 'null' }
+  if ($value -is [bool]) { if ($value) { return 'true' } else { return 'false' } }
+  $inv = [Globalization.CultureInfo]::InvariantCulture
+  # 5.1 reads 400000.0 as the decimal 400000.0 and pwsh as a double; JavaScript writes either as 400000.
+  if ($value -is [double] -or $value -is [decimal]) { return ([double]$value).ToString('R', $inv) }
+  if ($value -is [IFormattable]) { return $value.ToString($null, $inv) }
+  [string]$value
+}
+
+# Every key of $object, each in its own case and order, as properties: keys that differ only in case share one
+# PowerShell property, and ConvertTo-ExactObject keeps each in the object's ExactProperties member set.
+function Get-ExactProperties($object) {
+  $set = @($object.PSObject.Members.Match('ExactProperties', [System.Management.Automation.PSMemberTypes]::MemberSet))
+  # A member set's dot reaches its own members, so .All is the list (its .Members would be a member named Members).
+  if ($set.Count) { $set[0].All } else { $object.PSObject.Properties }
+}
+
 # A property of $object whose name is $name in the same case, or $null: PSObject.Properties[...] ignores case, and
 # Claude Code's settings keys are case-sensitive, so {"AutoCompactWindow": 400000} is no window to it.
 function Get-ExactProperty($object, [string]$name) {
-  $p = $object.PSObject.Properties[$name]
-  if ($p -and $p.Name -ceq $name) { $p } else { $null }
+  $found = $null
+  foreach ($p in Get-ExactProperties $object) { if ($p.Name -ceq $name) { $found = $p } }
+  $found
 }
 
 # The `Auto-compact window` row: for each model the template's modelSettings gives an auto-compact window (Opus 5.5's
 # 400000), the window the user settings give it. The order, probed on Claude Code 2.1.332:
 # CLAUDE_CODE_AUTO_COMPACT_WINDOW (settings.json's env, which Claude Code puts over the shell's $shellEnv), then the
 # model's modelSettings entry, then the top-level autoCompactWindow, else auto. Within modelSettings, read from 2.1.336's
-# binary: the exact key, else a [1m] or dated spelling, skipping an entry whose value is dropped. Each source is read as
-# 2.1.336 reads it (ConvertFrom-EnvWindow, ConvertFrom-SettingsWindow), so 400k passes for 400000 only in the env
-# variable. The settings keys (env, modelSettings, autoCompactWindow, the model's) count only in their exact case
-# (Get-ExactProperty); the variable's name inside env, as Windows reads it, in any case. A value the engine ignores or drops is passed over, as the engine passes over it, and one it raises to the
-# 100000 minimum is used so; either fails the row, with the reason after the window. What window an "auto" (or unset)
-# gives Opus 5.5 is unprobed (a Sonnet entry's "auto" gave 400000 on 2.1.336), so the row reads auto as no token count
-# and fails it. A project's or local settings file outranks the user file in a session there; those are not read.
+# binary: the exact key, else the first other key that names the model (probed on 2.1.336, agent-wiki
+# shared/notes/claude-code/2026-12-04-auto-compact-window-parsing-2.md, sections 3 and 4; the match is the owner's rule
+# of 2026-12-04, below), skipping an entry whose value is dropped. Each source is read as 2.1.336 reads it
+# (ConvertTo-EnvText, ConvertFrom-EnvWindow, ConvertFrom-SettingsWindow), so 400k passes for 400000 only in the env
+# variable. The settings keys (env, modelSettings, autoCompactWindow) count only in their exact case
+# (Get-ExactProperty); the variable's name inside env, as Windows reads it, in any case, and the row names it as spelled.
+# A value the engine ignores or drops is passed over, as the engine passes over it, and one it raises to the 100000
+# minimum is used so; either fails the row, with the reason after the window. An "auto" (or unset) window counts as the
+# window 2.1.336 gives it, where probed ($autoWindows: 400000 for Opus 5.5 and Sonnet 5.5); any other model's auto is
+# no token count and fails. A project's or local settings file outranks the user file in a session there; those are not
+# read.
 function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
   $envName = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'
   $dropped = 'dropped: not an integer from 100000 to 9007199254740991'
   $droppedModel = 'dropped: not "auto" or an integer from 100000 to 9007199254740991'
+  # The window "auto" (or nothing set) gives a model, where probed on 2.1.336: agent-wiki shared/notes/claude-code/
+  # 2026-12-04-auto-compact-window-parsing.md (Sonnet) and its -2 notes, section 2 (Opus). Any other model's is unknown.
+  $autoWindows = [ordered]@{ 'claude-opus-5-5' = 400000; 'claude-sonnet-5-5' = 400000 }
   $tplModels = $template.PSObject.Properties['modelSettings']
   $want = @(); $have = @(); $ok = $true
   foreach ($m in @(if ($tplModels -and (Test-IsObject $tplModels.Value)) { $tplModels.Value.PSObject.Properties })) {
@@ -2253,11 +2335,11 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
     # shell's. An empty one is then passed over with no warning, so with no fail note (probed on 2.1.336, 2026-12-04:
     # with the shell's 400000 and an empty entry the engine used the top level's 300000).
     $envText = ''; $envFrom = ''
-    if ($null -ne $envSet) { $envText = [string]$envSet.Value; $envFrom = "env.$envName" }
+    if ($null -ne $envSet) { $envText = ConvertTo-EnvText $envSet.Value; $envFrom = "env.$($envSet.Name)" }
     elseif ($shellEnv) { $envText = $shellEnv; $envFrom = "$envName in the environment" }
     if ($envText) {
       $read = ConvertFrom-EnvWindow $envText
-      if ($read.Kind -ceq 'unusable') { $notes += "$envFrom $(ConvertTo-Json -InputObject $envText -Compress) ignored: not a usable size" }
+      if ($read.Kind -ceq 'unusable') { $notes += "$envFrom $(ConvertTo-NoteJson $envText) ignored: not a usable size" }
       else {
         $window = $envText.Trim(); $source = $envFrom; $tokens = $read.Tokens
         if ($read.Kind -ceq 'below_minimum') { $notes += "$($read.Read) tokens raised to the 100000 minimum" }
@@ -2268,15 +2350,20 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
       # A dropped entry is noted only where, kept, it would have been the window: the exact key, or another spelling
       # ahead of the first kept one, and neither when the exact key is kept.
       $exact = $null; $alias = $null; $exactValue = $null; $aliasValue = $null; $exactNote = @(); $aliasNotes = @()
+      # A key applies when, lowercased with [1m] and [2m] gone (-replace ignores case), it holds the model's id with no
+      # digit right after it: my-claude-opus-5-5, claude-opus-5-5-20251101 and CLAUDE-OPUS-5-5[1M] do, claude-opus-5-50
+      # does not. Known limit: the engine also resolves a bare alias key (opus, sonnet), which this does not.
+      $modelId = ($m.Name -replace '\[[12]m\]', '').ToLowerInvariant()
+      $holds = [regex]::Escape($modelId) + '(?![0-9])'
       if ($per -and (Test-IsObject $per.Value)) {
-        foreach ($e in $per.Value.PSObject.Properties) {
+        foreach ($e in Get-ExactProperties $per.Value) {
           if (-not (Test-IsObject $e.Value)) { continue }
           $acw = Get-ExactProperty $e.Value 'autoCompactWindow'
           if (-not $acw) { continue }
-          if ((($e.Name -replace '\[1m\]$', '') -replace '-\d{8}$', '') -cne $m.Name) { continue }
+          if (-not $modelId -or ($e.Name -replace '\[[12]m\]', '').ToLowerInvariant() -cnotmatch $holds) { continue }
           $value = $acw.Value
           $kept = $null -ne (ConvertFrom-SettingsWindow $value $true)
-          $note = "modelSettings.$($e.Name) $(ConvertTo-Json -InputObject $value -Compress) $droppedModel"
+          $note = "modelSettings.$($e.Name) $(ConvertTo-NoteJson $value) $droppedModel"
           if ($e.Name -ceq $m.Name) { if ($kept) { $exact = $e; $exactValue = $value } else { $exactNote = @($note) } }
           elseif ($null -eq $alias) { if ($kept) { $alias = $e; $aliasValue = $value } else { $aliasNotes += $note } }
         }
@@ -2290,13 +2377,15 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
       } elseif ($top -and $null -ne (ConvertFrom-SettingsWindow $top.Value $false)) {
         $window = $top.Value; $source = 'top level'; $tokens = ConvertFrom-SettingsWindow $window $false
       } else {
-        if ($top) { $notes += "top-level autoCompactWindow $(ConvertTo-Json -InputObject $top.Value -Compress) $dropped" }
+        if ($top) { $notes += "top-level autoCompactWindow $(ConvertTo-NoteJson $top.Value) $dropped" }
         $window = 'auto'; $source = 'unset'; $tokens = 'auto'
       }
     }
     $want += "$($m.Name): $wantWindow"
     $have += (@("$($m.Name): $window ($source)") + $notes) -join ', '
     $wantTokens = ConvertFrom-SettingsWindow $m.Value.autoCompactWindow $true
+    if ("$tokens" -ceq 'auto' -and $autoWindows.Contains($m.Name)) { $tokens = $autoWindows[$m.Name] }
+    if ("$wantTokens" -ceq 'auto' -and $autoWindows.Contains($m.Name)) { $wantTokens = $autoWindows[$m.Name] }
     if ($notes.Count -or $null -eq $wantTokens -or "$tokens" -cne "$wantTokens") { $ok = $false }
   }
   [pscustomobject]@{ Expected = ($want -join '; '); Actual = ($have -join '; '); Ok = $ok }
