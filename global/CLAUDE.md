@@ -2,6 +2,7 @@
 
 ## Scope
 - `## The lead` binds only the main session: the one the user talks to.
+- A session started as a named agent (`claude --agent`, such as the designer) is not the lead: its agent definition holds its job.
 - You are a subagent when your task came as a brief from another agent. Do the brief yourself: don't re-delegate it, write the wiki, run a retro or make friction offers unless your brief or agent definition says so.
 - Every other section binds every session.
 
