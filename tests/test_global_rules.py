@@ -228,8 +228,8 @@ class SkillCopyTest(unittest.TestCase):
         for token in ("GLOSSARY.md", "docs/adr/"):
             self.assertIn(token, large[0])
         # #150, PR #153 review: domain-modeling always writes ADRs to docs/adr/; some projects record decisions
-        # elsewhere and forbid that folder, so the lead steers it there.
-        self.assertTrue(lines_with(large[0], "records decisions elsewhere", "tell it"), large[0])
+        # elsewhere and forbid that folder. The phase skill runs in the lead's context, so the lead writes them there.
+        self.assertTrue(lines_with(large[0], "records decisions elsewhere", "write them there"), large[0])
 
     def test_large_work_in_a_roster_project_routes_tickets_and_review_fixes_by_area(self):
         # #120: to-tickets cuts slices through every layer and implement-spec sends every code-review fix to one
