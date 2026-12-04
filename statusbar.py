@@ -171,22 +171,23 @@ def _canonical_model(name: str) -> str:
 def model_entry(by_model: dict, model_id: str):
     """The modelSettings value for the running model, or None. Engine 2.1.336 canonicalises the key and the model, then
     resolves the model family inside the key (agent-wiki notes/claude-code/2026-12-04-auto-compact-window-parsing-2.md,
-    sections 3 and 4). The bar has no family table, so by the owner's rule (#168) an entry applies when its key contains
-    the running model's id with no digit right after it, and an exact key wins. Known limit: a bare alias key (opus,
-    sonnet) is not found, though the engine resolves it. A trailing -YYYYMMDD on the running id is dropped first, so a
-    dated id finds its undated key."""
-    if model_id in by_model:
-        return by_model[model_id]
+    sections 3 and 4, and -3.md). The bar has no family table, so by the owner's rule (#168) the running model is
+    canonicalised (lowercase, [1m]/[2m] stripped, a trailing -YYYYMMDD dropped, so a dated id finds its undated key) and:
+    - a key that already is that canonical id wins, whatever the file order or the running spelling (-3.md section 2);
+    - else the first key in file order that contains the id applies, the exact running spelling getting no preference
+      (-3.md section 3). Right after the id, a digit or a version segment (-1, -12) makes it another model (-3.md
+      section 1: claude-opus-4-1 is not claude-opus-4); a date (-20251101) or other tail does not.
+    Known limits: a bare alias key (opus, sonnet) is not found, though the engine resolves it; the engine applies the
+    junk keys claude-opus-5-5-1 and claude-opus-5-5-0 to claude-opus-5-5, the bar does not."""
     model = re.sub(r"-\d{8}$", "", _canonical_model(model_id))
-    contained = re.compile(re.escape(model) + r"(?![0-9])")
-    found = None
+    if model in by_model:
+        return by_model[model]
+    contained = re.compile(re.escape(model) + r"(?![0-9]|-[0-9]{1,2}(?![0-9]))")
     for key, entry in by_model.items():
         canonical = _canonical_model(key)
-        if canonical == model:
+        if canonical == model or (model and contained.search(canonical)):  # an empty id is contained in every key
             return entry
-        if model and found is None and contained.search(canonical):  # an empty id is contained in every key
-            found = entry
-    return found
+    return None
 
 
 MIN_WINDOW = 100_000
