@@ -26,7 +26,8 @@ repository, so ask the user instead.
    `gh pr view <PR url> --json url,autoMergeRequest,headRefOid,headRefName,isCrossRepository`. If `autoMergeRequest`
    is not null, run `gh pr merge <PR url> --disable-auto`.
 2. **Everything pushed.** Where a checkout has the PR's branch: if `git status -sb` shows no upstream or one other
-   than `origin/<headRefName>`, `git fetch origin <headRefName>` and
+   than `origin/<headRefName>`, `git fetch origin <headRefName>` (if it leaves no `origin/<headRefName>`, as on a
+   single-branch clone, `git remote set-branches --add origin <headRefName>` and fetch again) and
    `git branch --set-upstream-to=origin/<headRefName>`; then `git pull` there, again before step 5 commits on it, and
    `git push origin HEAD:<headRefName>` if `git status -sb` shows `ahead`. Every push names that refspec: a local
    branch named otherwise fails a plain `git push`. If any of these commands fails, ask the user. Note the PR's `url`
