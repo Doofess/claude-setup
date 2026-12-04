@@ -55,7 +55,7 @@
      in the main checkout when this clone is a worktree), then each of the designer's tools that is missing: Python
      3.13 (winget, off PATH), rembg under it (pip), Playwright with Chromium in %LOCALAPPDATA%\designer-tools (npm),
      resvg, ImageMagick 7, Inkscape and pastel (winget; the ImageMagick and Inkscape installers are machine-wide, so
-     Windows asks for permission), svgo (npm) and the vtracer CLI (its pinned release zip, into
+     Windows asks for permission; an ImageMagick 7 already there is upgraded in place), svgo (npm) and the vtracer CLI (its pinned release zip, into
      %LOCALAPPDATA%\designer-tools\bin, added to the user Path); never Photoshop. Then installs Matt Pocock's plugin
      (mattpocock-skills@claude-plugins-official, which this repo's .claude/settings.json enables) at project scope from
      this clone when it is not installed for it, adding the claude-plugins-official marketplace first when it is missing.
@@ -1603,8 +1603,9 @@ function Get-DesignerTools([string]$localAppData, [string]$programFiles, [string
   @(
     [pscustomobject]@{ Name = 'resvg'; Command = 'resvg'; Paths = @(Join-Path $links 'resvg.exe'); Route = 'winget'; Id = 'linebender.resvg'; Scope = '' }
     # Any ImageMagick 7 counts (its folder is ImageMagick-<version>-<build>), whichever package put it there: only this
-    # one id is ever installed, so a PC never gets a second copy.
-    [pscustomobject]@{ Name = 'ImageMagick 7'; Command = 'magick'; Paths = @(Join-Path $programFiles 'ImageMagick-7*\magick.exe'); Route = 'winget'; Id = 'ImageMagick.ImageMagick'; Scope = 'machine' }
+    # one id is ever installed, so a PC never gets a second copy. One that is there is upgraded in place (Upgrade):
+    # `winget upgrade` of this id, never an install beside it.
+    [pscustomobject]@{ Name = 'ImageMagick 7'; Command = 'magick'; Paths = @(Join-Path $programFiles 'ImageMagick-7*\magick.exe'); Route = 'winget'; Id = 'ImageMagick.ImageMagick'; Scope = 'machine'; Upgrade = $true }
     # inkscape.com, the console wrapper PowerShell waits for (inkscape.exe returns at once); the install puts it on no PATH.
     [pscustomobject]@{ Name = 'Inkscape'; Command = 'inkscape.com'; Paths = @(Join-Path $programFiles 'Inkscape\bin\inkscape.com'); Route = 'winget'; Id = 'Inkscape.Inkscape'; Scope = 'machine' }
     # pastel's package has no command alias, so winget makes no link: the exe stays in a folder named after its version.
@@ -1629,14 +1630,34 @@ function Find-DesignerTool([pscustomobject]$tool, [scriptblock]$which) {
   return ''
 }
 
-# Installs $tool by its Route when Find-DesignerTool finds none, then runs $refreshPath (an installer's PATH entry is only
-# in the registry) and looks again. $winget and $npm run the CLIs (scriptblocks that get the arguments). Returns Name,
-# Action ('none', 'installed' or 'failed'), Path and Error.
+# Installs $tool by its Route when Find-DesignerTool finds none, or, for a tool marked Upgrade that it finds, runs
+# `winget upgrade` of its id; then runs $refreshPath (an installer's PATH entry is only in the registry) and looks again.
+# $winget and $npm run the CLIs (scriptblocks that get the arguments). Returns Name, Action ('none', 'installed',
+# 'upgraded', 'kept' (an upgrade failed and the copy that was there stays) or 'failed'), Path, Error and Note (why an
+# upgrade changed nothing).
 function Install-DesignerTool([pscustomobject]$tool, [scriptblock]$which, [scriptblock]$winget, [scriptblock]$npm,
                               [scriptblock]$download, [scriptblock]$addPath, [scriptblock]$refreshPath = {}) {
-  $r = [pscustomobject]@{ Name = $tool.Name; Action = 'none'; Path = (Find-DesignerTool $tool $which); Error = '' }
-  if ($r.Path) { return $r }
+  $r = [pscustomobject]@{ Name = $tool.Name; Action = 'none'; Path = (Find-DesignerTool $tool $which); Error = ''; Note = '' }
+  if ($r.Path -and -not $tool.Upgrade) { return $r }
   $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
+  if ($r.Path) {
+    # Upgraded in place by its own id, never installed beside: an upgrade that fails keeps the copy that is there.
+    $was = $r.Path
+    try {
+      $global:LASTEXITCODE = 0
+      $out = @(& $winget upgrade -e --id $tool.Id --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+      $code = $LASTEXITCODE
+    } catch { $out = @($_.Exception.Message); $code = $null }
+    # winget's codes on 2026-12-04: no newer version (0x8A15002B), and no install of this id to upgrade (0x8A150014).
+    if ($code -eq -1978335189) { $r.Note = 'no newer version'; return $r }
+    if ($code -eq -1978335212) { $r.Note = "not from winget's $($tool.Id), so kept as it is"; return $r }
+    & $refreshPath
+    $r.Path = Find-DesignerTool $tool $which
+    if (-not $r.Path) { $r.Action = 'failed'; $r.Error = "winget upgrade $($tool.Id) left no $($tool.Name): $(@($out)[-1])" }
+    elseif ($code -eq 0) { $r.Action = 'upgraded' }
+    else { $r.Action = 'kept'; $r.Error = "winget upgrade $($tool.Id) failed ($(@($out)[-1])), so $($tool.Name) stays as it was: $was" }
+    return $r
+  }
   $what = ''
   try {
     $global:LASTEXITCODE = 0
@@ -4283,13 +4304,16 @@ if (-not $Check) {
   }
 
   # 10b, continued. The designer's command-line tools (#197): each missing one is installed (winget, npm, or vtracer's
-  # release zip) and a present one is left as it is. ImageMagick and Inkscape have only a machine installer, so Windows
-  # asks for permission (UAC), as for PowerShell 7. Their rows below fail while one is still missing. Photoshop is the
-  # user's own: never installed here.
+  # release zip) and a present one is left as it is, but for ImageMagick 7, which winget upgrades in place. ImageMagick
+  # and Inkscape have only a machine installer, so Windows asks for permission (UAC), as for PowerShell 7. Their rows
+  # below fail while one is still missing. Photoshop is the user's own: never installed here.
   Write-Step 'Designer tools (resvg, ImageMagick, Inkscape, pastel, svgo, vtracer)'
   foreach ($tool in $designerCliTools) {
-    if ($tool.Scope -eq 'machine' -and -not (Find-DesignerTool $tool $designerWhich)) {
+    $toolThere = Find-DesignerTool $tool $designerWhich
+    if ($tool.Scope -eq 'machine' -and -not $toolThere) {
       Write-Color "    $($tool.Name) installs for every user: accept the Windows permission prompt" 228
+    } elseif ($tool.Scope -eq 'machine' -and $tool.Upgrade) {
+      Write-Color "    $($tool.Name) upgrades for every user when winget has a newer version: accept the Windows permission prompt if one shows" 228
     }
     try {
       $toolNow = Install-DesignerTool $tool $designerWhich $wingetCli $npmCli $designerDownload { param([string]$dir) [void](Add-UserPathEntry $dir) } { $env:Path = "$env:Path;" + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
@@ -4297,7 +4321,10 @@ if (-not $Check) {
       $toolNow = [pscustomobject]@{ Name = $tool.Name; Action = 'failed'; Path = ''; Error = $_.Exception.Message }
     }
     if ($toolNow.Action -eq 'installed') { Write-Host "    installed $($tool.Name): $($toolNow.Path)" }
+    elseif ($toolNow.Action -eq 'upgraded') { Write-Host "    upgraded $($tool.Name): $($toolNow.Path)" }
+    elseif ($toolNow.Action -eq 'kept') { Write-Color "    $($toolNow.Error)" 228 }
     elseif ($toolNow.Action -eq 'failed') { Write-Color "    $($toolNow.Error)" 203 }
+    elseif ($toolNow.Note) { Write-Color "    $($tool.Name) is already installed ($($toolNow.Note)): $($toolNow.Path)" 244 }
     else { Write-Color "    $($tool.Name) is already installed: $($toolNow.Path)" 244 }
   }
 

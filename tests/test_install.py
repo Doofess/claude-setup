@@ -2290,6 +2290,14 @@ $fakeWinget = {
   Add-Content -LiteralPath $in.log -Value ('winget ' + ($args -join ' '))
   if ($in.winget -eq 'missing') { throw [System.Management.Automation.CommandNotFoundException]::new('winget') }
   if ($in.winget -eq 'fail') { Write-Output 'Installer failed with exit code: 1602'; $global:LASTEXITCODE = 1602; return }
+  if ($args[0] -eq 'upgrade') {
+    # The exit codes winget gave on this PC on 2026-12-04 (agent-wiki shared/notes/windows, designer local tools).
+    if ($in.upgrade -eq 'current') { Write-Output 'No available upgrade found.'; $global:LASTEXITCODE = -1978335189; return }
+    if ($in.upgrade -eq 'other') { Write-Output 'No installed package found matching input criteria.'; $global:LASTEXITCODE = -1978335212; return }
+    if ($in.upgrade -eq 'fail') { Write-Output 'Installer failed with exit code: 1602'; $global:LASTEXITCODE = 1602; return }
+    # A newer version: its installer takes the old version's folder away and puts the new one where $in.lands says.
+    Get-ChildItem -LiteralPath $in.pf -Directory -Filter 'ImageMagick-*' | Remove-Item -Recurse -Force
+  }
   $id = $args[[array]::IndexOf($args, '--id') + 1]
   $file = [string]$in.lands.$id
   New-Item -ItemType Directory -Force -Path (Split-Path $file) | Out-Null
@@ -2397,14 +2405,59 @@ class DesignerCliToolsBase:
                 self.assertEqual(os.path.basename(out["Path"]), exe)
                 self.assertEqual(self.calls()[-1], self.winget(tool_id, "machine"))
 
-    def test_an_imagemagick_7_from_another_package_is_kept_not_installed_twice(self):
-        # ImageMagick.Q16 (or a hand install) is still ImageMagick 7; a second id would add a second copy.
-        magick = os.path.join(self.pf, "ImageMagick-7.1.1-Q16", "magick.exe")
+    def old_magick(self):
+        """An ImageMagick 7 older than winget's, in its own version's folder."""
+        magick = os.path.join(self.pf, "ImageMagick-7.1.1-Q16-HDRI", "magick.exe")
         os.makedirs(os.path.dirname(magick))
         open(magick, "w").close()
+        return magick
+
+    def upgrade(self, tool_id):
+        return ("winget upgrade -e --id %s --source winget --silent --accept-package-agreements "
+                "--accept-source-agreements --disable-interactivity" % tool_id)
+
+    def test_an_older_imagemagick_7_is_upgraded_in_place_never_installed_beside(self):
+        # The spec: ImageMagick 7 upgraded in place, never a second copy, by the command proven on 2026-12-04.
+        self.old_magick()
         out = self.install("ImageMagick 7")
-        self.assertEqual((out["Action"], out["Path"]), ("none", magick), out)
-        self.assertEqual(self.calls(), [])
+        self.assertEqual((out["Action"], out["Path"], out["Error"]),
+                         ("upgraded", self.lands["ImageMagick.ImageMagick"], ""), out)
+        self.assertEqual(self.calls(), [self.upgrade("ImageMagick.ImageMagick")])
+        self.assertEqual(self.files(self.pf), [os.path.join("ImageMagick-7.1.2-Q16-HDRI", "magick.exe")])
+
+    def test_an_imagemagick_7_with_nothing_newer_or_from_another_package_is_kept_not_installed_twice(self):
+        # ImageMagick.Q16 (or a hand install) is still ImageMagick 7; winget has no upgrade of its id for it, and an
+        # install of this id would add a second copy.
+        magick = self.old_magick()
+        for upgrade, note in (("current", "no newer version"), ("other", "not from winget's ImageMagick.ImageMagick")):
+            with self.subTest(upgrade=upgrade):
+                out = self.install("ImageMagick 7", upgrade=upgrade)
+                self.assertEqual((out["Action"], out["Path"], out["Error"]), ("none", magick, ""), out)
+                self.assertIn(note, out["Note"])
+                self.assertEqual(self.calls()[-1], self.upgrade("ImageMagick.ImageMagick"))
+        self.assertEqual(len(self.calls()), 2)
+        self.assertEqual(self.files(self.pf), [os.path.join("ImageMagick-7.1.1-Q16-HDRI", "magick.exe")])
+
+    def test_a_failed_imagemagick_upgrade_keeps_the_copy_with_its_reason(self):
+        # A refused permission prompt (1602) or no winget: the old copy still works, so it stays, and the install says why.
+        magick = self.old_magick()
+        for inputs, reason in (({"upgrade": "fail"}, "1602"), ({"winget": "missing"}, "winget")):
+            with self.subTest(**inputs):
+                out = self.install("ImageMagick 7", **inputs)
+                self.assertEqual((out["Action"], out["Path"]), ("kept", magick), out)
+                self.assertIn("winget upgrade ImageMagick.ImageMagick", out["Error"])
+                self.assertIn(reason, out["Error"])
+                self.assertIn(magick, out["Error"])
+        self.assertEqual(self.calls(), [self.upgrade("ImageMagick.ImageMagick")] * 2)
+        self.assertEqual(self.files(self.pf), [os.path.join("ImageMagick-7.1.1-Q16-HDRI", "magick.exe")])
+
+    def test_an_upgrade_that_leaves_no_imagemagick_7_is_a_failure(self):
+        # The id's next major would take version 7's place: the skills are written for 7, so its row fails and says so.
+        self.old_magick()
+        self.lands["ImageMagick.ImageMagick"] = os.path.join(self.pf, "ImageMagick-8.0.0-Q16-HDRI", "magick.exe")
+        out = self.install("ImageMagick 7")
+        self.assertEqual((out["Action"], out["Path"]), ("failed", ""), out)
+        self.assertIn("winget upgrade ImageMagick.ImageMagick left no ImageMagick 7", out["Error"])
 
     def test_pastel_is_found_in_its_package_folder_which_has_no_link(self):
         out = self.install("pastel")
