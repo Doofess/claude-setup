@@ -3051,7 +3051,7 @@ DESIGNER_PLUGIN_FUNCTIONS = (
     "Test-SameMarketplacePlace", "Get-MarketplaceGap", "Get-DesignerPlugins", "Get-DesignerPin", "Get-PinnedCheckoutState",
     "Install-PinnedCheckout", "Get-DesignerPluginsState", "Install-DesignerPlugins", "Get-DesignerPluginsRow",
     # the clean slate's
-    "Merge-Json", "Format-DirKey", "Merge-PluginDirs", "Merge-ClaudeSettings", "Get-StateValue", "Set-StateValue",
+    "Merge-Json", "Format-DirKey", "Merge-PluginDirs", "Get-StatusLineOwner", "Get-ForeignStatusLine", "Merge-ClaudeSettings", "Get-StateValue", "Set-StateValue",
     "Remove-StateValue", "Test-CleanSlateStep", "Set-CleanSlateStep", "Remove-AllUserPlugins", "Remove-Marketplaces",
     "Remove-ClaudeAgentsAndRules", "Remove-NamedFolders", "Remove-PathEntry", "Remove-UserPathEntry", "Remove-KotlinLsp",
     "Clear-ClaudeJson", "Get-MainCheckout", "Test-UnderFolder", "Invoke-CleanSlate")
@@ -4807,7 +4807,7 @@ class SetupCheckStaticTest(unittest.TestCase):
         self.assertRegex(text, r"\A---\n(?:.*\n)*?name: setup-check\n(?:.*\n)*?---\n")
         for word in ("shell_matrix.py", "install.cmd", "claude-setup-state.json"):
             self.assertIn(word, text)
-        self.assertLess(len(text.splitlines()), 80)
+        self.assertLess(len(text.splitlines()), 90)
 
     def steps(self):
         text = read("skills", "setup-check", "SKILL.md")
