@@ -50,6 +50,7 @@ Each project's design work lives in a `design/` folder at its root:
 - `design/concepts/`: the concept list and the three-direction sheet.
 - `design/iterations/`: each concept's SVG per round, numbered (`<concept>-01.svg`, `<concept>-02.svg`), with its review sheet beside it.
 - `design/export/`: the chosen design's asset sets, one folder per platform.
+- `design/photoshop/`: a picture edit's scripts and previews (the `designer-photoshop` skill).
 
 ## Hard rules
 

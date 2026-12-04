@@ -1,14 +1,20 @@
-"""The `designer-loop` skill's scripts (spec #182, ticket #191), each run as a command on fixtures and judged by what it
-writes: the PNGs' sizes and pixels, the review sheet's dimensions, the capture's scale and alpha, the contrast ratio. A
-script that cannot find its tool exits 3 and names it on stderr; its case then skips with that line."""
+"""The designer skills' scripts (spec #182), each run as a command on fixtures and judged by what it writes:
+`designer-loop`'s (#191) PNGs' sizes and pixels, the review sheet's dimensions, the capture's scale and alpha, the
+contrast ratio; `designer-photoshop`'s (#195) preview and export of a throwaway PSD. A script that cannot find its tool
+exits 3 and names it on stderr; its case then skips with that line. The Photoshop cases run only with
+DESIGNER_PHOTOSHOP_TESTS=1, so a plain run never starts Photoshop (the user's decision of 2026-12-04)."""
+import hashlib
+import json
 import os
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zlib
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = os.path.join(ROOT, "skills", "designer-loop", "scripts")
@@ -16,8 +22,8 @@ FIXTURES = os.path.join(ROOT, "tests", "fixtures", "designer")
 MISSING_TOOL = 3  # the scripts' exit code for "my tool is not installed"
 
 
-def run(*command, env=None):
-    return subprocess.run(list(command), capture_output=True, text=True, encoding="utf-8", timeout=120, env=env)
+def run(*command, env=None, timeout=120):
+    return subprocess.run(list(command), capture_output=True, text=True, encoding="utf-8", timeout=timeout, env=env)
 
 
 def python(script, *args, env=None):
@@ -191,6 +197,166 @@ class ContrastTest(unittest.TestCase):
         r = python("contrast.py", "blue", "#ffffff")
         self.assertEqual(r.returncode, 2)
         self.assertIn("blue", r.stderr)
+
+
+PHOTOSHOP = os.path.join(ROOT, "skills", "designer-photoshop", "scripts", "photoshop.ps1")
+OPT_IN = "DESIGNER_PHOTOSHOP_TESTS"  # the one switch that lets a test start Photoshop
+REFUSED = 2  # the wrapper's exit code for a usage error or a refused path, given before Photoshop is looked for
+NO_ANSWER = 4  # its exit code for a call abandoned at its timeout
+
+
+def photoshop(*args):
+    """Run the designer-photoshop wrapper as the designer does, or None when pwsh is missing."""
+    pwsh = shutil.which("pwsh")
+    if not pwsh:
+        return None
+    return run(pwsh, "-NoProfile", "-File", PHOTOSHOP, *args, timeout=600)  # a cold start took 27 s on 2026-12-04
+
+
+def jpeg_size(path):
+    """(width, height) from a JPEG's start-of-frame marker."""
+    with open(path, "rb") as f:
+        data = f.read()
+    assert data[:2] == b"\xff\xd8", path
+    pos = 2
+    while pos < len(data):
+        marker, length = data[pos + 1], struct.unpack(">H", data[pos + 2:pos + 4])[0]
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            height, width = struct.unpack(">HH", data[pos + 5:pos + 9])
+            return width, height
+        pos += 2 + length
+    raise AssertionError("no frame in %s" % path)
+
+
+def fingerprint(path):
+    """A file's content hash and modification time: both stay put when nothing writes to it."""
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest(), os.stat(path).st_mtime_ns
+
+
+class WrapperCase(ToolCase):
+    def ps(self, *args):
+        r = photoshop(*args)
+        if r is None:
+            self.skipTest("missing tool: pwsh")
+        return r
+
+
+class PhotoshopRefusalTest(WrapperCase):
+    """What the wrapper settles before it looks for Photoshop, so these run in every suite and start nothing."""
+
+    def source(self, name):
+        path = os.path.join(self.out, name)
+        with open(path, "wb") as f:
+            f.write(b"not a real picture")
+        return path
+
+    def test_a_preview_over_its_source_is_refused(self):
+        # The duplicates-only rule: a source picture is never written over (#195).
+        photo = self.source("photo.jpg")
+        r = self.ps("preview", photo, photo)
+        self.assertEqual(r.returncode, REFUSED, r.stderr)
+        self.assertIn("refused", r.stderr)
+        self.assertEqual(fingerprint(photo)[0], hashlib.sha256(b"not a real picture").hexdigest())
+
+    def test_an_export_whose_file_would_be_its_source_is_refused(self):
+        icon = self.source("icon-512.png")
+        r = self.ps("export", icon, self.out, "1024,512", "icon")
+        self.assertEqual(r.returncode, REFUSED, r.stderr)
+        self.assertIn("refused", r.stderr)
+
+    def test_a_missing_source_or_a_bad_size_is_a_usage_error(self):
+        for args in (("preview", os.path.join(self.out, "none.psd"), os.path.join(self.out, "p.jpg")),
+                     ("preview", self.source("a.psd"), os.path.join(self.out, "p.png")),  # a preview is a JPEG
+                     ("export", self.source("b.psd"), self.out, "large"),
+                     ("paint",)):
+            r = self.ps(*args)
+            self.assertEqual(r.returncode, REFUSED, (args, r.stderr))
+            self.assertTrue(r.stderr.strip(), args)
+
+
+class PhotoshopTest(WrapperCase):
+    """The wrapper's preview and export against a throwaway PSD in the newest Photoshop (#195). Opt-in: they start the
+    user's Photoshop, or attach to their open one, and it takes focus. Run them with the variable set to 1."""
+
+    def setUp(self):
+        if os.environ.get(OPT_IN) != "1":
+            self.skipTest("needs Photoshop, which it starts or attaches to: set %s=1 to run it" % OPT_IN)
+        super().setUp()
+
+    def ok(self, *args):
+        """The script's result, or a skip that names the missing Photoshop."""
+        return json.loads(self.ran(self.ps(*args))[-1])["result"]
+
+    def documents(self):
+        return int(self.ran(self.ps("run", os.path.join(FIXTURES, "documents.jsx")))[-1])
+
+    def document(self):
+        """A throwaway layered PSD, 1600 x 1000, transparent outside its panel."""
+        psd = os.path.join(self.out, "designer test.psd")
+        self.ok("run", os.path.join(FIXTURES, "make-test-psd.jsx"), psd)
+        self.assertTrue(os.path.isfile(psd))
+        return psd
+
+    def test_find_names_the_newest_versioned_progid_and_its_exe(self):
+        found = json.loads(self.ran(self.ps("find"))[-1])
+        self.assertRegex(found["ProgId"], r"^Photoshop\.Application\.\d+$")  # the bare key can be missing
+        self.assertTrue(os.path.isfile(found["Exe"]), found)
+
+    def test_a_preview_is_a_small_jpeg_from_a_duplicate_and_the_source_stays_untouched(self):
+        psd = self.document()
+        before, open_before = fingerprint(psd), self.documents()
+        jpeg = os.path.join(self.out, "preview.jpg")
+        self.assertEqual(self.ok("preview", psd, jpeg)["height"], 500)
+        self.assertEqual(jpeg_size(jpeg), (800, 500))  # the 800 px default long edge
+        small = os.path.join(self.out, "small.jpg")
+        self.ok("preview", psd, small, "200")
+        self.assertEqual(jpeg_size(small), (200, 125))
+        self.assertEqual(fingerprint(psd), before)
+        self.assertEqual(self.documents(), open_before)  # each duplicate, and the source it opened, closed again
+
+    def test_an_export_writes_each_size_with_real_alpha_under_its_exact_name(self):
+        psd = self.document()
+        before, open_before = fingerprint(psd), self.documents()
+        folder = os.path.join(self.out, "png")
+        files = self.ok("export", psd, folder, "1024,512,180", "designer icon")["files"]
+        self.assertEqual(len(files), 3)
+        # Save for Web turns a space into '-', so the wrapper exports to a temporary name and renames it.
+        self.assertEqual(sorted(os.listdir(folder)), ["designer icon-1024.png", "designer icon-180.png",
+                                                      "designer icon-512.png"])
+        for size, (width, height) in ((1024, (1024, 640)), (512, (512, 320)), (180, (180, 113))):
+            w, h, rows = read_png(os.path.join(folder, "designer icon-%d.png" % size))
+            self.assertEqual((w, h), (width, height))
+            self.assertEqual(rows[0][0][3], 0, size)  # outside the panel: transparent
+            self.assertEqual(rows[h // 2][w // 2][3], 255, size)  # inside it: opaque
+        self.assertEqual(fingerprint(psd), before)
+        self.assertEqual(self.documents(), open_before)
+
+    def test_a_call_that_outlasts_its_timeout_is_abandoned(self):
+        # A modal dialog hangs a COM call with no timeout of its own; a 15 s script stands in for one here.
+        self.ran(self.ps("run", os.path.join(FIXTURES, "sleep.jsx"), "1"))  # Photoshop started, so 5 s is the call's
+        started = time.monotonic()
+        r = self.ps("run", os.path.join(FIXTURES, "sleep.jsx"), "30000", "-TimeoutSec", "5")
+        self.assertEqual(r.returncode, NO_ANSWER, r.stderr)
+        self.assertIn("did not answer within 5 s", r.stderr)
+        self.assertLess(time.monotonic() - started, 25)  # back well before the 30 s script ends
+
+
+class PhotoshopOptInTest(unittest.TestCase):
+    def test_without_the_opt_in_every_photoshop_case_skips_naming_the_variable(self):
+        # The user's decision of 2026-12-04: a plain suite run never starts Photoshop, which takes focus on a PC the user
+        # games on and would attach to their own open session. The wrapper is stubbed to fail, so a broken gate fails
+        # this test instead of starting Photoshop.
+        env = {k: v for k, v in os.environ.items() if k != OPT_IN}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch(__name__ + ".photoshop", side_effect=AssertionError):
+            result = unittest.TestResult()
+            unittest.TestLoader().loadTestsFromTestCase(PhotoshopTest).run(result)
+        self.assertGreater(result.testsRun, 0)
+        self.assertEqual((result.errors, result.failures), ([], []))
+        self.assertEqual(len(result.skipped), result.testsRun)
+        for _, reason in result.skipped:
+            self.assertIn(OPT_IN + "=1", reason)
+            self.assertIn("Photoshop", reason)
 
 
 if __name__ == "__main__":

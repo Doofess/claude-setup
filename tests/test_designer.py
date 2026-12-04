@@ -276,8 +276,43 @@ class DesignerLoopTest(unittest.TestCase):
 
     def test_the_design_folder_keeps_concepts_iterations_and_exports_apart(self):
         layout = self.section("Design folder")
-        for folder in ("design/BRAND.md", "design/concepts/", "design/iterations/", "design/export/"):
+        for folder in ("design/BRAND.md", "design/concepts/", "design/iterations/", "design/export/",
+                       "design/photoshop/"):  # #195: where designer-photoshop's edit scripts live
             self.assertIn(folder, layout)
+
+
+PHOTOSHOP = os.path.join(ROOT, "skills", "designer-photoshop")
+
+
+class DesignerPhotoshopTest(unittest.TestCase):
+    """#195: picture edits through Photoshop's COM interface, on duplicates only, asking before any credit is spent."""
+
+    def setUp(self):
+        front, self.body = front_and_body(os.path.join(PHOTOSHOP, "SKILL.md"))
+        self.keys = top(front)
+
+    def section(self, heading):
+        return self.body.split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
+
+    def test_the_skill_resolves_by_the_name_the_loop_calls(self):
+        self.assertEqual(self.keys["name"], "designer-photoshop")
+        self.assertGreater(len(self.keys["description"]), 40)
+        self.assertNotIn(": ", self.keys["description"])  # an unquoted `: ` would break the YAML
+        self.assertIn("`designer-photoshop`", loop()[1])
+
+    def test_the_hard_rules_each_hold_their_rule(self):
+        rules = self.section("Hard rules")
+        for tokens in (
+            ("duplicate", "source"),  # a source file is never written over (spec #182, user story 26)
+            ("price", "ask", "generative credits"),  # nothing costs money without the user's yes (user story 38)
+            ("`photoshop.ps1`",),  # the proven COM layer: newest version, late binding, the hang timeout
+        ):
+            self.assertEqual(len(bullets(rules, *tokens)), 1, tokens)
+
+    def test_every_script_it_names_is_in_its_scripts_folder(self):
+        named = set(re.findall(r"`(\w+\.(?:ps1|jsx|jsxinc))`", self.body)) - {"install.ps1"}  # the repo's, not the skill's
+        self.assertIn("photoshop.ps1", named)
+        self.assertLessEqual(named, set(os.listdir(os.path.join(PHOTOSHOP, "scripts"))))
 
 
 def taste():
