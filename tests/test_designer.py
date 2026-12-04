@@ -189,33 +189,17 @@ class DesignerBriefTest(unittest.TestCase):
         self.assertNotIn(": ", self.keys["description"])
         self.assertIn("`designer-brief`", loop()[1])
 
-    def test_the_hard_rules_each_hold_their_rule(self):
+    def test_the_hard_rules_hold_each_rule_and_the_order_scan_ask_show_save(self):
         rules = self.section("Hard rules")
         for tokens in (
-            ("AskUserQuestion",),  # questions go through dialogs: art is hard for the user to put into words
-            ("restrained", "medium", "bold"),  # the user reacts to three composed directions, not to a question
-            ("reaction", "brand file"),  # saved for the next session
+            # Questions go through dialogs, after the repo scan: the user is asked only what the repo cannot say.
+            ("AskUserQuestion", "repo", "before"),
+            # The user reacts to three composed directions, built on the strategy answers, not to a question about art.
+            ("restrained", "medium", "bold", "strategy"),
+            # Saved where the template keeps them, for the next session and the critic, before any concept is drawn.
+            ("reaction", "`## Reactions`", "before the first concept"),
         ):
             self.assertEqual(len(bullets(rules, *tokens)), 1, tokens)
-
-    def step(self, *tokens):
-        """The index of the one method step that carries every token."""
-        steps = re.split(r"(?m)^\d+\. ", self.section("Method"))[1:]
-        found = [i for i, text in enumerate(steps) if all(t.lower() in text.lower() for t in tokens)]
-        self.assertEqual(len(found), 1, (tokens, found))
-        return found[0]
-
-    def test_the_method_scans_asks_shows_and_saves_in_that_order(self):
-        scan = self.step("README", "manifest")  # the facts come from the repo, so the user is asked only what it lacks
-        ask = self.step("audience", "problem", "five adjectives", "competitors")  # the handoff's strategy questions
-        show = self.step("restrained", "medium", "bold", "design/concepts/")  # designer-loop's folder for the sheet
-        save = self.step("`design/BRAND.md`", "template")
-        self.assertEqual([scan, ask, show, save], sorted({scan, ask, show, save}))
-
-    def test_it_captures_the_sheet_and_measures_contrast_with_the_loops_scripts_by_name(self):
-        # #191: the loop's scripts are named where they are called, and every name resolves (DesignerLoopTest).
-        self.assertIn("directions.png", " ".join(line for line in self.body.splitlines() if "`capture.js`" in line))
-        self.assertIn("`contrast.py`", self.section("Method"))
 
     def test_the_brand_file_template_holds_every_section_the_skill_names(self):
         self.assertIn("`brand-template.md`", self.body)

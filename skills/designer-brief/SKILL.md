@@ -40,6 +40,6 @@ When the brand file exists, read it and run only the steps whose sections it lea
 
 ## Hard rules
 
-- Ask the user every question through the AskUserQuestion tool; a fact the repo holds is yours to find.
-- Ask about looks only through a rendered three-direction sheet, restrained, medium and bold, that the user reacts to.
+- Scan the repo before your first question: a fact it holds is yours to find. Ask the user every question through the AskUserQuestion tool.
+- Ask about looks only through a rendered three-direction sheet, restrained, medium and bold, composed from the strategy answers, that the user reacts to.
 - Save every reaction to the brand file's `## Reactions` section, dated, as a "this, not that" pair in the user's words, before the first concept.
