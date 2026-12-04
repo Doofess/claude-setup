@@ -49,6 +49,40 @@ class AgentsFolderTest(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(AGENTS)), ["design-critic.md", "designer.md"])
 
 
+# The install.ps1 functions that make the designer's -Check rows: #197's tools and Photoshop, #198's Python 3.13, rembg
+# and Playwright, #196's agent files, settings file, launcher, one row per shell, and taste-notes folder.
+DESIGNER_ROW_FUNCTIONS = ("Get-DesignerTools", "Get-PhotoshopRow", "Get-DesignerToolRows", "Get-AgentFilesRow",
+                          "Get-DesignerSettingsRow", "Get-DesignerCommandRows", "Install-TasteNotesFolder")
+
+
+def designer_check_rows():
+    """Each designer -Check row label in install.ps1: every `Name = '...'` in the row functions' bodies, and the per-shell
+    `designer in <shell>` rows expanded from Get-DesignerCommandRows' shell list."""
+    with open(os.path.join(ROOT, "install.ps1"), encoding="utf-8") as f:
+        text = f.read().replace("\r\n", "\n")
+    rows = []
+    for name in DESIGNER_ROW_FUNCTIONS:
+        start = text.index("\nfunction %s(" % name)
+        body = text[start:text.index("\n}\n", start)]
+        rows += re.findall(r"Name = '([^']+)'", body)
+        for prefix in re.findall(r'Name = "([^"$]*)\$\(\$s\[1\]\)"', body):
+            rows += [prefix + shell for shell in re.findall(r"@\('[\w-]+', '([^']+)', \d+\)", body)]
+        # A label built any other way would slip past this helper: teach it the new form.
+        assert len(re.findall(r'Name = "', body)) == len(re.findall(r'Name = "[^"$]*\$\(\$s\[1\]\)"', body)), name
+    return rows
+
+
+class SetupCheckDesignerRowsTest(unittest.TestCase):
+    def test_setup_check_names_every_designer_check_row(self):
+        # #205: a FAIL in the shell matrix leads to setup-check, which says what the row means and how to fix it.
+        rows = designer_check_rows()
+        for known in ("vtracer", "Photoshop", "Python 3.13", "Agent files", "designer in Git Bash", "Taste notes folder"):
+            self.assertIn(known, rows)
+        with open(os.path.join(ROOT, "skills", "setup-check", "SKILL.md"), encoding="utf-8") as f:
+            skill = f.read()
+        self.assertEqual([row for row in rows if "`%s`" % row not in skill], [])
+
+
 class DesignerAgentTest(unittest.TestCase):
     def setUp(self):
         self.keys, self.body = agent("designer")
