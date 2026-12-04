@@ -73,7 +73,7 @@ Proves every shell on this PC shows the same setup, and repairs drift. Run every
      the installer's fails `Agent files`, `Designer settings` or `Designer launcher`; a missing folder `Taste notes folder`;
      a designer plugin not installed or not off at user scope, or `logo-design-skill` not from its checkout at the pin,
      `Designer plugins`; a shell that runs another `designer` or none its own row, `designer in Windows PowerShell`, `designer in PowerShell 7`,
-     `designer in Git Bash` or `designer in cmd` (`not found` after step 5 passes once Claude Code restarts with the new PATH).
+     `designer in Git Bash` or `designer in cmd` (each reads PATH from the registry, so `not found` after step 5 is a real failure).
 9. **Done only when step 4 exits 0.** Quote its last line verbatim. Restart notes: Windows Terminal picks up profile
    changes live (a new tab is enough); Claude Code needs a restart for `settings.json` changes, so tell the user to
    restart it if step 5 ran.
