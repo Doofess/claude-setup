@@ -231,12 +231,14 @@ class SkillCopyTest(unittest.TestCase):
         # elsewhere and forbid that folder. The phase skill runs in the lead's context, so the lead writes them there.
         # #157 items 5, 9 and 10: the condition is the record the project's Domain docs block names (the wiki of the
         # global Memory rule is project history, not that record), and it covers each ADR the skill offers.
-        for token in ("Domain docs", "`## Agent skills`", "ADR it offers", "there instead"):
+        # PR #162 review round 2: any of the project's rules may name the record; the Domain docs entry is one example.
+        for token in ("project's rules", "Domain docs", "ADR it offers", "there instead"):
             self.assertIn(token, large[0])
         # PR #162 review round 1: the Domain docs clause itself redirects the ADR, inside grill-with-docs' bracket.
-        bracket = re.search(r"\(([^()]*Domain docs[^()]*)\)", large[0])
+        # Round 2: the bracket holds a bracket of its own, so it is the text between the two cues.
+        bracket = re.search(r"grill-with-docs`(.*?)`/mattpocock-skills:to-spec`", large[0])
         self.assertIsNotNone(bracket, large[0])
-        for token in ("ADR", "instead"):
+        for token in ("Domain docs", "ADR", "instead"):
             self.assertIn(token, bracket.group(1))
 
     def test_large_work_in_a_roster_project_routes_tickets_and_review_fixes_by_area(self):
@@ -262,12 +264,15 @@ class SkillCopyTest(unittest.TestCase):
         # tip (item 1), and offers the fix by SKILL.md's After friction (items 4 and 7), holding the run until the fix
         # is on the branch the lead's checkout runs, where the run's agents come from (item 8).
         # PR #162 review round 1: the tip is brought in, a rebase too (item 1); the reason names no one repo's role;
-        # the fix is offered as a SIM attempt, and no builder is dispatched before it lands, whoever started the run.
-        for token in ("route to", "integration branch", "brings in", "SIM attempt", "After friction", "`SKILL.md`",
-                      "dispatch no builder", "checkout's branch"):
+        # the fix is offered as a SIM attempt. Round 2: by sim-records.md, which holds the offer and the record; until
+        # the fix is on the lead's checkout's branch, the cue waits and that builder gets no ticket (the builder fixing
+        # its file still runs); if the user declines, the missing step goes in that builder's brief.
+        for token in ("route to", "integration branch", "brings in", "SIM attempt", "`sim-records.md`",
+                      "checkout's branch", "cue", "no ticket", "decline", "brief"):
             self.assertIn(token, bullets[before[0]])
-        self.assertNotIn("merger", bullets[before[0]])
-        self.assertIn("After friction", sections(read(SKILL)))
+        for word in ("merger", "dispatch no builder"):
+            self.assertNotIn(word, bullets[before[0]])
+        self.assertTrue(os.path.isfile(os.path.join(SKILL_DIR, "sim-records.md")))
         # The check names the two steps once, and the implement-spec bullet's list uses the same names.
         for name in ("base check", "tip merge"):
             self.assertIn(name, bullets[before[0]])
