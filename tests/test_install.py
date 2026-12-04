@@ -3480,7 +3480,8 @@ class NewPcBase:
 
     # -Check before the first install: no ~/.claude/settings.json yet (item 4).
     READER = ("Read-Utf8", "ConvertTo-ExactObject", "ConvertFrom-JToken", "ConvertFrom-JsonExact", "Test-IsObject",
-              "Test-IsArray", "Get-ExactProperties", "Get-CaseDuplicateKeys", "Read-InstalledSettings")
+              "Test-IsArray", "Get-ExactProperties", "Get-CaseDuplicateKeys", "Get-MisCasedMergedKeys",
+              "Read-InstalledSettings")
 
     def read_settings(self, path, code_page=None):
         return self.run_fn(self.READER + ("Test-IsObject",), "Read-InstalledSettings $in.path", code_page=code_page, path=path)
@@ -3554,6 +3555,20 @@ class NewPcBase:
         self.assertEqual(r["State"], "keys that differ only in case, which the install refuses: env / Env; "
                                      "permissions / Permissions")
         self.assertEqual(r["Settings"], {"Env": {"B": "2"}, "Permissions": {"deny": ["j"]}})
+
+    def test_a_lone_mis_cased_merged_block_fails_the_settings_state_and_is_still_read(self):
+        # PR #185 round 2: the install refuses such a file (Read-SettingsForMerge), so -Check's Claude Code settings
+        # row fails it, naming each key with the spelling Claude Code reads; the other rows still read it.
+        text = ('{"Env": {"A": "1"}, "theme": "x", "PERMISSIONS": {"allow": ["m"]}, "modelsettings": {"m": {}}, '
+                '"SkillOverrides": {"s": "off"}}')
+        r = self.read_settings(self.scratch("settings.json", text))
+        self.assertEqual(r["State"], "a mis-cased block, which the install refuses: Env (rename it to env); "
+                                     "PERMISSIONS (rename it to permissions); modelsettings (rename it to modelSettings); "
+                                     "SkillOverrides (rename it to skillOverrides)")
+        self.assertEqual(r["Settings"], json.loads(text))
+        # One that holds no object the install replaces, so it passes.
+        r = self.read_settings(self.scratch("settings.json", '{"Env": "x", "Permissions": null}'))
+        self.assertEqual(r["State"], "ok")
 
     def test_keys_that_differ_only_by_culture_are_not_case_duplicates(self):
         # #177: PowerShell's property names compare ordinal, ignoring case, and so must the case groups. Windows
@@ -3831,9 +3846,24 @@ class NewPcBase:
         # PR #185 round 1: Trim() read such a file as blank, so the install merged into {} and overwrote it.
         for text in self.NON_JSON_SPACE:
             with self.subTest(text=text):
-                r, _ = self.read_for_merge(text)
+                r, path = self.read_for_merge(text)
                 self.assertIsNone(r["Settings"])
-                self.assertTrue(r["Error"])
+                self.assertIn(path, r["Error"])
+
+    def test_the_install_refuses_text_that_is_not_json_naming_the_file(self):
+        # PR #185 round 2: the parser's own error (a raw Newtonsoft message on pwsh) did not name the file.
+        for text in ('{"theme": ', '{"a": 1} x', "{,}"):
+            with self.subTest(text=text):
+                r, path = self.read_for_merge(text)
+                self.assertIsNone(r["Settings"])
+                self.assertIn("%s is not valid JSON" % path, r["Error"])
+                self.assertIn("make it valid JSON, or delete it", r["Error"])
+        # A trailing comma: each engine's parser reads it as its ConvertFrom-Json does, or refuses it, named.
+        r, path = self.read_for_merge('{"theme": "x",}')
+        if r["Error"]:
+            self.assertIn("%s is not valid JSON" % path, r["Error"])
+        else:
+            self.assertEqual(r["Settings"], {"theme": "x"})
 
     def test_the_install_refuses_a_settings_file_that_is_not_an_object(self):
         # #179 (#176 item 4): a non-object crashed the merge with an error that did not name the file.

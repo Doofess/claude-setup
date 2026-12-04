@@ -469,8 +469,8 @@ After installing, the installer prints a `Same experience` table (`name  expecte
 row is wrong. It checks everything that decides what the screen looks like: the Nerd Font and Windows Terminal's font
 face and `cellHeight`, the `Campbell` colour scheme, `Claude Code settings` (`~/.claude/settings.json` there and a
 JSON object; before the first install it reads `missing`, a FAIL, and the rows that read the file fail with it, with
-no raw error; keys that differ only in case, which the install refuses (see the merge rules), fail it too, named, while
-the other rows still read the file), Claude Code's theme (`custom:clear` with its file), the status line command (ending in `--labels`
+no raw error; keys that differ only in case and a lone mis-cased block, which the install refuses (see the merge
+rules), fail it too, named, while the other rows still read the file), Claude Code's theme (`custom:clear` with its file), the status line command (ending in `--labels`
 exactly when the PC has no Nerd Font), `Auto-compact window` (the auto-compact window `~/.claude/settings.json` gives
 Opus 5.5, in Claude Code's order, probed on 2.1.332: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in its `env` or the shell's (one
 in `env` hides the shell's), then the model's `modelSettings` entry, then the top-level `autoCompactWindow`. Each value
@@ -665,9 +665,9 @@ spelling of each (Claude Code reads only the one in its own case) and run it aga
 `Claude Code settings` row fails it, naming the keys. For the same reason it refuses a lone mis-cased object under a
 key it merges into (`Env` with no `env`; `permissions`, `modelSettings` and `skillOverrides` likewise), which Claude
 Code does not read and the merge would treat as its own: the install names the key and asks you to rename it (`Env`
-to `env`) or delete it. Such a key holding no object is replaced, as any value that is no object is. A
-`settings.json` that is blank (only spaces, tabs and line breaks) reads as `{}`; one that is not a JSON object is
-refused, named.
+to `env`) or delete it; `-Check`'s row fails it, naming the key. Such a key holding no object is replaced, as any
+value that is no object is. A `settings.json` that is blank (only spaces, tabs and line breaks) reads as `{}`; one
+that is not valid JSON, or not a JSON object, is refused, named.
 
 Within one settings file Claude Code (2.1.332) takes a model's `modelSettings` window over the top-level
 `autoCompactWindow`, and clamps either to the model's context. A top-level `autoCompactWindow` applies to Sonnet 5.5
