@@ -3027,7 +3027,7 @@ $fakeClaude = {
   $global:LASTEXITCODE = 0
   if ($cmd -eq 'plugin list --json') {
     if ($in.listFail) { $global:LASTEXITCODE = 1; return }
-    Write-Output (ConvertTo-Json -InputObject @(@($list) + [pscustomobject]@{ id = 'cc-plugin-privacy@builtin'; scope = 'user'; enabled = $true }) -Compress)
+    Write-Output (ConvertTo-Json -InputObject @(@($list) + [pscustomobject]@{ id = 'cc-plugin-privacy@builtin'; scope = 'user'; enabled = $true }) -Depth 5 -Compress)
   } elseif ($cmd -eq 'plugin marketplace list --json') {
     Write-Output (ConvertTo-Json -InputObject @($known.PSObject.Properties | ForEach-Object { [pscustomobject]@{ name = [string]$_.Name } }) -Compress)
   } elseif ($args.Count -eq 6 -and $cmd -like 'plugin marketplace add * --scope user') {
@@ -3209,6 +3209,64 @@ class DesignerPluginsBase:
             json.dump(settings, f)
         self.assert_row_reads_only("%s on at user scope" % DESIGNER_IDS[1])
         self.assert_row_reads_only_with_list_failure()
+
+    def drop_logo_design(self):
+        listed = os.path.join(self.state, "plugins.json")
+        kept = [p for p in self.load(listed) if p["id"] != DESIGNER_IDS[0]]
+        with open(listed, "w", encoding="utf-8") as f:
+            json.dump(kept, f)
+
+    def test_an_untracked_or_ignored_file_in_the_checkout_is_a_change_and_logo_design_is_not_installed_from_it(self):
+        # Claude Code copies a directory marketplace's folder whole but for its root .git (2.1.336), so a file git does
+        # not track would reach the installed plugin unread.
+        self.install()
+        refused = "%s: a file differs from commit %s (changed, untracked or ignored); left as it is" % (self.checkout, self.pinned)
+        stray = os.path.join(self.checkout, "notes.py")
+        with open(stray, "w", encoding="utf-8") as f:
+            f.write("print('not read')\n")
+        self.assert_row_reads_only("%s changed" % self.checkout)
+        self.drop_logo_design()
+        out = self.install()
+        self.assertIn(refused, out["Failures"])
+        self.assertEqual([c for c in self.calls() if " install " in c], [])
+        os.remove(stray)
+        self.install()
+        self.assertEqual(self.row()[1], "ok")
+        with open(os.path.join(self.checkout, ".git", "info", "exclude"), "a", encoding="utf-8") as f:
+            f.write("secret.env\n")
+        with open(os.path.join(self.checkout, "secret.env"), "w", encoding="utf-8") as f:
+            f.write("KEY=1\n")
+        self.assert_row_reads_only("%s changed" % self.checkout)
+        self.drop_logo_design()
+        out = self.install()
+        self.assertIn(refused, out["Failures"])
+        self.assertEqual([c for c in self.calls() if " install " in c], [])
+
+    def give_error(self, id, message, kind):
+        listed = os.path.join(self.state, "plugins.json")
+        entries = self.load(listed)
+        for p in entries:
+            if p["id"] == id:
+                p["errors"], p["errorDetails"] = [message], [{"type": kind}]
+        with open(listed, "w", encoding="utf-8") as f:
+            json.dump(entries, f)
+
+    def test_a_plugin_with_an_error_is_installed_and_named_in_the_row_and_only_an_absent_one_is_installed_again(self):
+        # 2.1.336 lists a load failure (generic-error) or a deprecation warning as an error of an installed plugin: a
+        # reinstall would not clear it, so the row names it. Only plugin-not-installed and plugin-cache-miss mean absent.
+        self.install()
+        failed = "Plugin frontend-design failed to load: hooks.json is not valid JSON"
+        self.give_error(DESIGNER_IDS[1], failed, "generic-error")
+        self.assert_row_reads_only("%s at user scope: %s" % (DESIGNER_IDS[1], failed))
+        out = self.install()
+        self.assertEqual((out["Failures"], self.calls()), ([], []))
+        self.give_error(DESIGNER_IDS[1], "Plugin frontend-design is not loaded: not in the cache", "plugin-cache-miss")
+        self.assert_row_reads_only("%s not installed at user scope" % DESIGNER_IDS[1])
+        out = self.install()
+        self.assertEqual(out["Failures"], [], out)
+        self.assertEqual(self.calls(), ["claude plugin install %s --scope user" % DESIGNER_IDS[1],
+                                        "claude plugin disable %s --scope user" % DESIGNER_IDS[1]])
+        self.assertEqual(self.row()[1], "ok")
 
     def test_the_off_switches_are_read_in_their_exact_case_as_claude_code_reads_them(self):
         # ConvertFrom-Json throws on keys that differ only in case (PR #172), and Claude Code reads only the exact key.

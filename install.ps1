@@ -2500,9 +2500,11 @@ function Get-DesignerPin([string]$designerTools) {
     Commit = 'e9eaddc07895575253d6663320354a708f53e955'; Dir = (Join-Path $designerTools 'logo-design-skill') }
 }
 
-# Where the checkout $dir stands against commit $commit: State 'same' (HEAD is $commit and no tracked file differs),
-# 'missing' (no folder), 'moved' (HEAD is another commit), 'changed' (a tracked file differs) or 'unreadable' (no git
-# checkout of its own); Head, the commit it is at. Reads only: git's optional index refresh is off.
+# Where the checkout $dir stands against commit $commit: State 'same' (HEAD is $commit and its files are the commit's,
+# no more), 'missing' (no folder), 'moved' (HEAD is another commit), 'changed' (a tracked file differs, or an untracked
+# or ignored file is there: Claude Code copies a directory marketplace's folder whole but for its root .git, 2.1.336,
+# so any such file would reach the installed plugin) or 'unreadable' (no git checkout of its own); Head, the commit it
+# is at. Reads only: git's optional index refresh is off.
 function Get-PinnedCheckoutState([string]$dir, [string]$commit, [scriptblock]$git = { & git @args }) {
   $s = [pscustomobject]@{ State = 'missing'; Head = '' }
   if (-not (Test-Path -LiteralPath $dir)) { return $s }
@@ -2512,21 +2514,21 @@ function Get-PinnedCheckoutState([string]$dir, [string]$commit, [scriptblock]$gi
   if ($h.Code -ne 0 -or $h.Text -notmatch '^[0-9a-f]{40}$') { return $s }
   $s.Head = $h.Text
   if ($s.Head -ne $commit) { $s.State = 'moved'; return $s }
-  $c = Invoke-Git $git @('--no-optional-locks', '-C', $dir, 'status', '--porcelain', '--untracked-files=no')
+  $c = Invoke-Git $git @('--no-optional-locks', '-C', $dir, 'status', '--porcelain', '--untracked-files=all', '--ignored')
   if ($c.Code -ne 0) { return $s }
   if ($c.Text) { $s.State = 'changed' } else { $s.State = 'same' }
   return $s
 }
 
 # Puts the checkout $dir at commit $commit of the repo at $url: cloned with no checkout when missing (so no other
-# commit's files are written), fetched when it lacks the commit, then switched to it, detached. A changed tracked file
-# or a folder that is no checkout is left as it is, and fails. Returns Action ('', 'cloned', 'moved' or 'failed'),
+# commit's files are written), fetched when it lacks the commit, then switched to it, detached. A checkout 'changed'
+# (a changed tracked file, or an untracked or ignored one) or a folder that is no checkout is left as it is, and fails. Returns Action ('', 'cloned', 'moved' or 'failed'),
 # Error, and State, the Get-PinnedCheckoutState it leaves.
 function Install-PinnedCheckout([string]$dir, [string]$url, [string]$commit, [scriptblock]$git = { & git @args }) {
   $r = [pscustomobject]@{ Action = ''; Error = ''; State = (Get-PinnedCheckoutState $dir $commit $git) }
   $fail = { param([string]$why) $r.Action = 'failed'; $r.Error = "${dir}: $why"; $r }
   if ($r.State.State -eq 'same') { return $r }
-  if ($r.State.State -eq 'changed') { return (& $fail "a tracked file differs from commit $commit; left as it is") }
+  if ($r.State.State -eq 'changed') { return (& $fail "a file differs from commit $commit (changed, untracked or ignored); left as it is") }
   if ($r.State.State -eq 'unreadable') { return (& $fail 'not a git checkout; move it away, then run the installer again') }
   if ($r.State.State -eq 'missing') {
     New-Item -ItemType Directory -Force (Split-Path $dir) | Out-Null
@@ -2547,24 +2549,33 @@ function Install-PinnedCheckout([string]$dir, [string]$url, [string]$commit, [sc
 
 # The designer plugins as this PC holds them, read only: Checkout (Get-PinnedCheckoutState of $pin's), Market ($pin's
 # marketplace record in $knownPath against its checkout, as Get-MarketplaceGap gives it: $null with no record, Source ''
-# when it is the checkout), Listed (each of $ids `claude plugin list --json` shows at user scope with no error), Off
-# (each the user settings file $userSettingsFile sets false in enabledPlugins, keys in their exact case, as
-# ConvertFrom-JsonExact reads them) and ListError.
+# when it is the checkout), Listed (each of $ids `claude plugin list --json` shows at user scope, but for an entry whose
+# errorDetails say it is absent: plugin-not-installed or plugin-cache-miss, 2.1.336), Errors (Id and Error, the first of
+# its errors, for each listed one with another error: a load failure or a deprecation warning, which a reinstall would
+# not clear; an error with no errorDetails counts here too), Off (each the user settings file $userSettingsFile sets
+# false in enabledPlugins, keys in their exact case, as ConvertFrom-JsonExact reads them) and ListError.
 function Get-DesignerPluginsState([string[]]$ids, $pin, [string]$knownPath, [string]$userSettingsFile, [scriptblock]$claude = { & claude @args }, [scriptblock]$git = { & git @args }) {
-  $s = [pscustomobject]@{ Checkout = (Get-PinnedCheckoutState $pin.Dir $pin.Commit $git); Market = $null; Listed = @(); Off = @(); ListError = '' }
+  $s = [pscustomobject]@{ Checkout = (Get-PinnedCheckoutState $pin.Dir $pin.Commit $git); Market = $null; Listed = @(); Errors = @(); Off = @(); ListError = '' }
   $s.Market = Get-MarketplaceGap $knownPath $pin.Marketplace ([pscustomobject]@{ source = 'directory'; path = $pin.Dir }) @()
   $c = Invoke-Git $claude @('plugin', 'list', '--json')   # UTF-8, as git's output (Invoke-Git)
   $text = ($c.Lines -join "`n").Trim()
   $user = @()
+  $faults = @()
   try {
     if ($c.Code -ne 0 -or -not $text) { throw 'no list' }
     foreach ($p in @($text | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_ -and $_.id })) {   # 5.1 returns a JSON array as one object
+      if ($p.scope -ne 'user') { continue }
       $errors = @()
       if ($p.PSObject.Properties['errors']) { $errors = @($p.errors | Where-Object { $_ }) }
-      if ($p.scope -eq 'user' -and $errors.Count -eq 0) { $user += [string]$p.id }
+      $kinds = @()
+      if ($p.PSObject.Properties['errorDetails']) { $kinds = @($p.errorDetails | Where-Object { $_ -and $_.PSObject.Properties['type'] } | ForEach-Object { [string]$_.type }) }
+      if (@($kinds | Where-Object { $_ -eq 'plugin-not-installed' -or $_ -eq 'plugin-cache-miss' }).Count) { continue }
+      $user += [string]$p.id
+      if ($errors.Count) { $faults += [pscustomobject]@{ Id = [string]$p.id; Error = [string]$errors[0] } }
     }
   } catch { $s.ListError = 'claude plugin list --json printed no readable JSON' }
   $s.Listed = @($ids | Where-Object { $user -ccontains $_ })
+  $s.Errors = @($faults | Where-Object { $ids -ccontains $_.Id })
   $set = $null
   if ($userSettingsFile -and (Test-Path -LiteralPath $userSettingsFile -PathType Leaf)) { try { $set = ConvertFrom-JsonExact (Read-Utf8 $userSettingsFile) } catch { $set = $null } }
   $enabled = $null
@@ -2639,9 +2650,9 @@ function Install-DesignerPlugins([string[]]$ids, $pin, [string]$knownPath, [stri
   return $r
 }
 
-# The `Designer plugins` row from Get-DesignerPluginsState's $s: ok when each of $ids is installed and off at user scope,
-# and $pin's checkout is at its commit with no tracked file changed and is its marketplace's record. Actual names each
-# gap. Reads only.
+# The `Designer plugins` row from Get-DesignerPluginsState's $s: ok when each of $ids is installed and off at user scope
+# with no error, and $pin's checkout is at its commit with no file changed or added and is its marketplace's record.
+# Actual names each gap, a listed plugin's error among them. Reads only.
 function Get-DesignerPluginsRow($s, [string[]]$ids, $pin) {
   $short = $pin.Commit.Substring(0, 7)
   $gaps = @()
@@ -2652,8 +2663,9 @@ function Get-DesignerPluginsRow($s, [string[]]$ids, $pin) {
   if ($s.ListError) { $gaps += $s.ListError }
   else {
     foreach ($id in $ids) {
-      if ($s.Listed -cnotcontains $id) { $gaps += "$id not installed at user scope" }
-      elseif ($s.Off -cnotcontains $id) { $gaps += "$id on at user scope" }
+      if ($s.Listed -cnotcontains $id) { $gaps += "$id not installed at user scope"; continue }
+      foreach ($e in @($s.Errors | Where-Object { $_.Id -ceq $id })) { $gaps += "$id at user scope: $($e.Error)" }
+      if ($s.Off -cnotcontains $id) { $gaps += "$id on at user scope" }
     }
   }
   $names = @($ids | ForEach-Object { ($_ -split '@')[0] }) -join ', '
