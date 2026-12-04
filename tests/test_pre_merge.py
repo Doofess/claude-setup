@@ -63,6 +63,14 @@ if args[:2] == ["api", "graphql"]:  # the gate looks a pull request up by its no
             sys.exit(0)
     sys.stderr.write("GraphQL: Could not resolve to a node with the global id of '%s'\n" % node_id)
     sys.exit(1)
+commit_paths = [a for a in args if a.startswith("repos/") and "/commits/" in a]
+if args[:1] == ["api"] and commit_paths:  # a commit GitHub knows: a PR's own, or one a force-push left behind
+    sha = commit_paths[0].rsplit("/", 1)[1]
+    if sha in state.get("known_commits", []):
+        print(sha if args[-2:] == ["--jq", ".sha"] else json.dumps({"sha": sha}))
+        sys.exit(0)
+    sys.stderr.write("gh: No commit found for SHA: %s (HTTP 422)\n" % sha)
+    sys.exit(1)
 if args[:2] == ["pr", "comment"]:
     if state.get("comment_fail"):
         sys.stderr.write("gh: comment refused\n")
@@ -974,11 +982,23 @@ class RoundTest(GateCase):
         self.assertIn("full", p.stderr)
         p = self.record(URL, "c" * 40, None, "--pending")
         self.assertEqual(p.returncode, 1)
-        self.assertIn("not one of the PR's commits", p.stderr)
+        self.assertIn("GitHub does not know", p.stderr)
         self.assertEqual([c for c in self.calls() if c["args"][:2] == ["pr", "comment"]], [])
         p = self.record(URL, SHA_A, None, "--pending")
         self.assertEqual((p.returncode, p.stderr), (0, ""))
         self.assertEqual(self.record_files(), [])
+        self.assertEqual(self.run_gate(["round", URL]).stdout.strip(), "round 2 at bbbbbbb")
+
+    def test_a_pending_round_counts_for_a_head_a_force_push_left_behind(self):
+        # PR #170 round 3: after a rebase the reviewed head is gone from the PR's commits but GitHub still has it,
+        # and a null oid in the list must not crash the record.
+        moved = pr(sha=SHA_B)
+        moved["commits"] = [{"oid": None}, {"oid": SHA_B}]
+        self.set_state([moved], known_commits=[SHA_A])
+        p = self.record(URL, SHA_A, None, "--pending")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        (call,) = [c for c in self.calls() if c["args"][:1] == ["api"]]
+        self.assertIn("repos/o/r/commits/" + SHA_A, call["args"])
         self.assertEqual(self.run_gate(["round", URL]).stdout.strip(), "round 2 at bbbbbbb")
 
 
