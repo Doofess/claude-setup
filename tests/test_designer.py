@@ -1,0 +1,208 @@
+"""The designer's contracts (spec #182): its two agent files in `agents/`, installed to `~/.claude/agents/`, and the
+`designer-loop` skill. Text pins in the style of tests/test_roster.py: a field, a value, an allowlist, a rule's anchor,
+never a sentence. The frontmatter is what the 2026-12-04 probes proved on Claude Code 2.1.336 (agent-wiki
+claude-setup/2026-12-04-designer-agent.md)."""
+import os
+import re
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+AGENTS = os.path.join(ROOT, "agents")
+
+# The spec's list (#182, Implementation Decisions). No Bash: the designer's shell is PowerShell 7.
+DESIGNER_TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", "PowerShell", "Skill", "AskUserQuestion", "ToolSearch",
+                  "Agent(design-critic)", "mcp__recraft__*")
+# Every key the designer may use: the ones the 2.1.336 probes proved for a main session.
+KEYS = {"name", "description", "model", "color", "tools", "mcpServers", "initialPrompt"}
+
+
+def front_and_body(path):
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    assert text.startswith("---\n"), path
+    front, body = text[4:].split("\n---\n", 1)
+    return front, body
+
+
+def top(front):
+    """The frontmatter's top-level keys. A scalar keeps its text; a block (list or map) keeps its lines."""
+    keys, current = {}, None
+    for line in front.splitlines():
+        m = re.match(r"^([A-Za-z]\w*):(?: (.*))?$", line)
+        if m:
+            current = m.group(1)
+            keys[current] = m.group(2) if m.group(2) is not None else []
+        elif line.strip() and not line.lstrip().startswith("#"):
+            keys[current].append(line)
+    return keys
+
+
+def agent(name):
+    front, body = front_and_body(os.path.join(AGENTS, name + ".md"))
+    return top(front), body
+
+
+class AgentsFolderTest(unittest.TestCase):
+    def test_the_folder_holds_only_the_two_user_level_agents(self):
+        # The global layer installs no agents but these two (CLAUDE.md, "What lives where"). They live outside
+        # .claude/agents, so this repo's own sessions never load them as roster agents.
+        self.assertEqual(sorted(os.listdir(AGENTS)), ["design-critic.md", "designer.md"])
+
+
+class DesignerAgentTest(unittest.TestCase):
+    def setUp(self):
+        self.keys, self.body = agent("designer")
+
+    def test_the_designer_runs_on_fable_in_blue(self):
+        self.assertEqual(self.keys["name"], "designer")
+        self.assertEqual(self.keys["model"], "fable")  # requests went to claude-fable-5-2 (2.1.336)
+        self.assertEqual(self.keys["color"], "blue")  # the user's choice; no visible effect on 2.1.336
+        self.assertGreater(len(self.keys["description"]), 60)
+        self.assertNotIn(": ", self.keys["description"])  # an unquoted `: ` would break the YAML
+
+    def test_the_allowlist_calls_only_the_critic_and_keeps_recraft_and_tool_search(self):
+        tools = self.keys["tools"].split(", ")
+        self.assertEqual(sorted(tools), sorted(DESIGNER_TOOLS))
+        # A `tools` line hides the agent's own MCP tools unless it names them, and without ToolSearch MCP tools stop
+        # loading on demand (2.1.336). Agent(<type>) limits the agents it can call; a bare Agent would allow any.
+        self.assertIn("mcp__recraft__*", tools)
+        self.assertIn("ToolSearch", tools)
+        self.assertEqual([t for t in tools if t.startswith("Agent")], ["Agent(design-critic)"])
+
+    def test_recraft_is_its_one_mcp_server_inline_over_http(self):
+        # Never at user scope, where it would load in every session; sign-in is the user's own /mcp OAuth, no key stored.
+        block = self.keys["mcpServers"]
+        self.assertEqual([line.strip()[2:].rstrip(":") for line in block if line.startswith("  - ")], ["recraft"])
+        self.assertIn("type: http", "\n".join(block))
+        self.assertIn("url: https://mcp.recraft.ai/mcp", "\n".join(block))
+        self.assertNotRegex("\n".join(block), r"(?i)key|token|headers")
+
+    def test_the_first_turn_loads_the_loop_and_no_key_the_main_session_ignores_is_set(self):
+        # In --agent mode `skills` is not preloaded and `effort` is ignored (2.1.336): initialPrompt loads the loop and
+        # the designer settings file sets the effort. `memory: user` would keep taste in a folder that does not sync.
+        self.assertEqual(self.keys["initialPrompt"].strip('"'), "/designer-loop")
+        self.assertEqual(set(self.keys) - KEYS, set())
+        loop = os.path.join(ROOT, "skills", "designer-loop", "SKILL.md")
+        self.assertEqual(top(front_and_body(loop)[0])["name"], "designer-loop")
+
+
+class DesignCriticTest(unittest.TestCase):
+    def setUp(self):
+        self.keys, self.body = agent("design-critic")
+
+    def test_the_critic_is_read_only(self):
+        # Self-grading skews positive, so finalists go to a judge that cannot change the work it judges.
+        self.assertEqual(self.keys["name"], "design-critic")
+        self.assertEqual(self.keys["tools"], "Read, Glob, Grep")
+        self.assertEqual(set(self.keys), {"name", "description", "tools"})  # no server, hook or memory adds a tool
+        self.assertGreater(len(self.keys["description"]), 60)
+        self.assertNotIn(": ", self.keys["description"])
+
+    def section(self, heading):
+        return self.body.split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
+
+    def weights(self):
+        """The criteria table's rows: each criterion and its weight."""
+        rows = re.findall(r"^\| \*\*([^*]+)\*\* \| (\d+) \|", self.section("Criteria"), re.MULTILINE)
+        return {name: int(weight) for name, weight in rows}
+
+    def test_four_criteria_weigh_originality_and_design_quality_above_craft(self):
+        weights = self.weights()
+        self.assertEqual(len(weights), 4, weights)
+        for name in ("Originality", "Design quality"):
+            self.assertGreater(weights[name], weights["Craft"], name)
+
+    def test_two_or_three_calibration_reviews_score_every_criterion_and_add_up(self):
+        weights = self.weights()
+        reviews = self.section("Calibration").split("\n### ")[1:]
+        self.assertIn(len(reviews), (2, 3))
+        for review in reviews:
+            m = re.search(r"^Scores: (.+)\. Total (\d+) of (\d+)\.$", review, re.MULTILINE)
+            self.assertTrue(m, review)
+            scores = {name: int(score) for name, score in (pair.rsplit(" ", 1) for pair in m.group(1).split(", "))}
+            self.assertEqual(set(scores), set(weights), review)
+            # The weights table is the source: a total that drifts from it teaches the critic a wrong scale.
+            self.assertEqual(int(m.group(2)), sum(weights[name] * score for name, score in scores.items()), review)
+            self.assertEqual(int(m.group(3)), 5 * sum(weights.values()), review)
+            self.assertRegex(review, r"(?m)^Verdict: ", review)
+
+    def test_it_carries_an_ignore_list_and_judges_in_the_users_taste_words(self):
+        # A reviewer told to find problems always finds some: the ignore list names what is not a fault.
+        self.assertGreaterEqual(len(re.findall(r"(?m)^- ", self.section("Ignore"))), 3)
+        taste = self.section("Taste words")
+        for source in ("brand file", "taste notes"):
+            self.assertIn(source, taste)
+
+
+def loop():
+    front, body = front_and_body(os.path.join(ROOT, "skills", "designer-loop", "SKILL.md"))
+    return top(front), body
+
+
+def bullets(text, *tokens):
+    """The list items that carry every token."""
+    return [line for line in text.splitlines()
+            if line.startswith("- ") and all(t.lower() in line.lower() for t in tokens)]
+
+
+class DesignerLoopTest(unittest.TestCase):
+    def setUp(self):
+        self.keys, self.body = loop()
+
+    def section(self, heading):
+        return self.body.split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
+
+    def test_the_hard_rules_each_hold_their_rule(self):
+        rules = self.section("Hard rules")
+        for tokens in (
+            ("price", "ask", "Recraft", "Adobe"),  # nothing costs money without the user's yes
+            ("third-party", "study only"),  # a mark never copies someone's trademark
+            ("`python`", "`python3`"),  # python3 is the Store stub on Windows
+            ("subagent", "`design-critic`"),  # the designer's context and cost stay predictable
+        ):
+            self.assertEqual(len(bullets(rules, *tokens)), 1, tokens)
+
+    def steps(self):
+        """The method's numbered steps, each with the lines under it."""
+        return re.split(r"(?m)^\d+\. ", self.section("Method"))[1:]
+
+    def step(self, *tokens):
+        """The index of the one step that carries every token."""
+        found = [i for i, text in enumerate(self.steps()) if all(t.lower() in text.lower() for t in tokens)]
+        self.assertEqual(len(found), 1, (tokens, found))
+        return found[0]
+
+    def test_the_method_starts_from_the_brand_file_and_taste_notes_and_exports_only_after_the_user_chooses(self):
+        self.assertEqual(self.step("brand file", "taste notes", "first"), 0)
+        self.assertLess(self.step("user", "choose"), self.step("`designer-app-icons`"))
+        self.assertLess(self.step("`design-critic`"), self.step("user", "choose"))  # the user sees the critic's scores
+
+    def test_the_method_holds_each_rule_of_the_craft(self):
+        for tokens in (
+            ("concept list", "one line", "axis"),  # variety, not near-duplicates
+            ("SVG", "simple shapes", "integer grid"),
+            ("real font", "outline", "Hebrew", "niqqud"),  # letters are never hand-drawn
+            ("in place",),  # editing beats regenerating
+            ("three", "round", "every iteration"),  # gains flatten by round three; a middle one may be best
+        ):
+            self.step(*tokens)
+
+    def test_the_rubric_holds_the_logo_ui_icon_and_windows_icon_rules(self):
+        rubric = self.section("Rubric")
+        for heading, tokens in (
+            ("Logo tests", ("one colour", "reversed", "16 px")),
+            ("UI icons", ("Lucide", "24", "1 px padding", "2 px stroke", "round")),  # lucide.dev's icon design guide
+            ("Windows icons", ("one literal metaphor", "48 px", "3.0:1")),  # Microsoft's app icon design guidance
+        ):
+            part = rubric.split("\n### %s" % heading, 1)[1].split("\n### ", 1)[0]
+            for token in tokens:
+                self.assertIn(token.lower(), part.lower(), heading)
+
+    def test_the_design_folder_keeps_concepts_iterations_and_exports_apart(self):
+        layout = self.section("Design folder")
+        for folder in ("design/BRAND.md", "design/concepts/", "design/iterations/", "design/export/"):
+            self.assertIn(folder, layout)
+
+
+if __name__ == "__main__":
+    unittest.main()
