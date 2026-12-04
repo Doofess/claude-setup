@@ -3,8 +3,8 @@
 My Claude Code setup, kept in git so every PC I use looks and behaves the same. One script, `install.ps1`, sets up a fresh
 Windows machine: a custom status bar, a mod that tidies the conversation view, a theme, skills, the global rules
 that make every session's main agent a team lead, the wiki that lead keeps, and the terminal's font and colours. At user
-level there are no plugins, hooks, MCP servers or language servers, and no agents but the designer and its design
-critic: a project adds the ones it uses.
+level there are no hooks, MCP servers or language servers, no agents but the designer and its design critic, and no
+plugins but the designer's, which are off in every session but the designer's: a project adds the ones it uses.
 
 ![The status bar: repo, branch, model and effort, context meter, 5-hour and 7-day plan meters, cost, session time](images/statusbar.png)
 
@@ -121,14 +121,23 @@ judges its finalists and changes no file. It is the one exception to "no agents 
 
 **Start it.** Type `designer` in any shell (cmd, Windows PowerShell, PowerShell 7 or Git Bash), in any project folder.
 It runs `claude --agent designer --settings ~/.claude/designer-settings.json` and passes on whatever else you type
-after it. The settings file sets high effort, which a session started with `--agent` would otherwise ignore. The
-command lives in `%LOCALAPPDATA%\designer-tools\bin`, a folder the installer adds to your user Path, so a terminal
-opened before the install does not find `designer`: open a new one.
+after it. The settings file sets high effort, which a session started with `--agent` would otherwise ignore, and turns
+on the designer plugins (below). The command lives in `%LOCALAPPDATA%\designer-tools\bin`, a folder the installer adds
+to your user Path, so a terminal opened before the install does not find `designer`: open a new one.
+
+**Its plugins, off everywhere else.** Three plugins load only in a designer session: `logo-design` (a logo process, SVG
+audit and preview scripts, and a library of logos for study), `frontend-design` (the taste behind UI elements drawn in
+HTML and CSS) and Matt Pocock's `mattpocock-skills` (`grilling`, for the brief's questions). The installer installs each
+at user scope and turns it off there, so no other session pays their context cost; the designer settings file turns
+them on. `logo-design` is third-party code, so it runs only at the commit that was read before it was installed
+(`e9eaddc`): the installer keeps a checkout of its repo at that commit in `%LOCALAPPDATA%\designer-tools\logo-design-skill`
+and installs from there. Moving to a newer commit means reading its scripts first, then changing the pin in
+`install.ps1`.
 
 **Sign in to Recraft, once per PC.** The designer's file declares the Recraft server, so it starts with the designer
 and nowhere else. On the first session, run `/mcp`, pick `recraft` and sign in in the browser (OAuth: no key is
 stored). The sign-in expires every couple of weeks; when Recraft's tools stop answering, run `/mcp`
-and sign in again. Recraft is on its free allowance only.
+and sign in again. Recraft is on its free allowance only. The designer plugins need no sign-in.
 
 **What it does.** The session opens by loading the `designer-loop` skill, which is its method:
 
@@ -405,7 +414,8 @@ font and colour scheme. On a PC that still has the old setup, its first run also
   next run. Photoshop is yours to install and update: the installer only reads which version is newest;
 - installs the designer, on every run and after the clean slate: each `agents/*.md` into `~/.claude/agents/` when it is
   missing or differs (an agent file of yours there is never changed or deleted), `~/.claude/designer-settings.json`
-  (`effortLevel: high`, since a session started with `--agent` ignores the agent's own effort), and the `designer`
+  (`effortLevel: high`, since a session started with `--agent` ignores the agent's own effort, and `enabledPlugins`
+  turning the three designer plugins on), and the `designer`
   command in `%LOCALAPPDATA%\designer-tools\bin`, which joins your user Path: `designer.cmd`, which cmd and both
   PowerShells run, and an extensionless `designer` script, which Git Bash runs. Each runs
   `claude --agent designer --settings <that settings file>` with whatever you type after `designer`. A terminal opened
@@ -415,7 +425,20 @@ font and colour scheme. On a PC that still has the old setup, its first run also
 - installs Matt Pocock's plugin, `mattpocock-skills@claude-plugins-official`, at project scope for the clone it runs
   from, when `claude plugin list --json` there does not show it installed, after adding the `claude-plugins-official`
   marketplace (`claude plugin marketplace add anthropics/claude-plugins-official --scope user`) when Claude Code's
-  marketplaces lack it. It is the one plugin a run without `-Project` installs; see [In claude-setup itself](#in-claude-setup-itself);
+  marketplaces lack it. It is the one plugin a run without `-Project` installs for a project; see [In claude-setup itself](#in-claude-setup-itself);
+- installs the designer plugins, on every run and after the clean slate (whose reset would remove them): first the
+  checkout of `kaankiziltug/logo-design-skill` at `e9eaddc`, the commit read, in
+  `%LOCALAPPDATA%\designer-tools\logo-design-skill` (cloned with no checkout, then switched to that commit, so no
+  other commit's files are written; a tracked file changed there fails and is left as it is). It adds that folder as the
+  `logo-design-skill` marketplace, removing one known from anywhere else first (and the `logo-design` installed from
+  it), and the `claude-plugins-official` marketplace when Claude Code's marketplaces lack it. Then it installs
+  `logo-design@logo-design-skill`, `frontend-design@claude-plugins-official` and a user-scope record of
+  `mattpocock-skills@claude-plugins-official` (`claude plugin install <id> --scope user`) where missing, and turns each
+  off at user scope (`claude plugin disable <id> --scope user`, `false` in `enabledPlugins` of `~/.claude/settings.json`).
+  `logo-design` is never installed while the checkout is not at the pin or the marketplace is not that checkout. The
+  `claude` calls run in `%LOCALAPPDATA%\designer-tools`, never in the clone, whose tracked files they could rewrite. Claude
+  Code's own pin, `owner/repo#<ref>`, cannot hold a commit: 2.1.336 clones a ref with `git clone --branch`, which takes
+  no commit id, and the repo has no tag there. Only the designer settings file turns the three on;
 - syncs what the PCs share through OneDrive, in one folder, `<OneDrive>\Claude` (`<OneDrive>` is the PC's own
   `OneDrive` variable). It makes the folder and pins it and all it holds (`attrib -U +P` with `/S /D`, OneDrive's
   documented form, which is Explorer's "Always keep on this device"; the pin is read back, so a failed one fails). It
@@ -532,6 +555,9 @@ to do. In this order:
    `chrome_off.py` kept in the state file.
 7. Writes `~/.claude/settings.json` fresh from the template, so every retired key is gone. Later runs merge instead.
 
+The designer plugins are installed after the reset, in the same run and on every later one, so the reset never takes
+them away (a repeat of its plugin or marketplace step after a failure removes them, and the same run puts them back).
+
 The run's backup folder holds the agents, `~/.claude/CLAUDE.md`, `settings.json`, `~/.claude.json`, the state file and
 the plugin records. Not backed up: the plugins themselves (to get one back, add its marketplace again from the backed-up
 `known_marketplaces.json` with `claude plugin marketplace add`, then install it), the skill folders and
@@ -608,14 +634,19 @@ is missing: `Python 3.13` (the version `py -3.13` runs), `rembg` (the version `p
 `no Python 3.13` without it) and `Playwright` (its version in `%LOCALAPPDATA%\designer-tools`, and whether the Chromium
 it names is there). The last is `Photoshop` (the newest `Photoshop.Application.<n>` ProgID in the registry, which the
 designer drives; a PC without Photoshop shows `not installed`, `kept`).
-Eight rows cover the designer itself, and read only too. `Agent files` (each `agents/*.md` byte for byte the same in
+Nine rows cover the designer itself, and read only too. `Agent files` (each `agents/*.md` byte for byte the same in
 `~/.claude/agents/`; one `missing` or `differs` is a FAIL), `Designer settings` (`~/.claude/designer-settings.json` the
 same as the installer writes it) and `Designer launcher` (`designer.cmd` and `designer` the same as the installer writes
 them). Then one row per shell, `designer in Windows PowerShell`, `designer in PowerShell 7`, `designer in Git Bash` and
 `designer in cmd`: the check starts that shell (no profile or AutoRun; Git Bash as a login shell) and asks it which file
 it runs for `designer`. The launcher's own file is ok; `not found`, or another `designer` found first, is a FAIL; a
-shell the PC lacks shows `kept`, since its own row fails. Last, `Taste notes folder` (`<OneDrive>\Claude\designer`
-there; `kept` without OneDrive).
+shell the PC lacks shows `kept`, since its own row fails. Then `Taste notes folder` (`<OneDrive>\Claude\designer`
+there; `kept` without OneDrive). Last, `Designer plugins`: `claude plugin list --json` shows each of the three at user
+scope with no error, `~/.claude/settings.json` sets each `false` in `enabledPlugins`, the checkout in
+`%LOCALAPPDATA%\designer-tools\logo-design-skill` is at `e9eaddc` with no tracked file changed, and
+`~/.claude/plugins/known_marketplaces.json` records `logo-design-skill` as that folder. Each gap is named (a plugin not
+installed or on at user scope, the checkout `missing`, `changed` or at another commit, the marketplace known from
+elsewhere) and is a FAIL until the next full install.
 Seven rows cover the global layer, and read only too: `Global rules file` (`~/.claude/CLAUDE.md` byte for byte the
 same as `global/CLAUDE.md`; `missing` or `differs` is a FAIL, and so is a clone without the source), `Saved workflows`
 (each `workflows/*.js` and its state in `~/.claude/workflows/`; one `missing` or `differs` is a FAIL), `agent-wiki`
@@ -750,9 +781,11 @@ Outside `~/.claude`, every PC also has the wiki clone in `C:\dev\agent-wiki`.
 
 It sets no plugin, hook or MCP rule: all of those are Claude Code's defaults. The only agents are the designer and its
 design critic, and the designer's own file holds the one MCP server, Recraft. Its model settings are the
-ones above: `model` at `xhigh` effort, and Opus 5.5's window in `modelSettings`. The one marketplace
-entry is `claude-plugins-official`, which Claude Code writes into `extraKnownMarketplaces` when the installer adds it
-for this repo's project-scope plugin (on a PC whose marketplaces lacked it). A project adds its own plugins, skill
+ones above: `model` at `xhigh` effort, and Opus 5.5's window in `modelSettings`. The installer's own plugin steps add
+to the machine's file what the template leaves out: Claude Code writes `extraKnownMarketplaces` entries for
+`claude-plugins-official` (on a PC whose marketplaces lacked it) and `logo-design-skill` when the installer adds them,
+and `enabledPlugins` holds the three designer plugins, each `false`. The merge keeps both keys, since the template sets
+neither. A project adds its own plugins, skill
 trims and hooks in its `.claude/settings.json` (each plugin installed once per clone on each PC with
 `install.ps1 -Project <clone>`) and its agents in `.claude/agents/`. An MCP server goes into the frontmatter of the one
 agent that needs it, and into `.mcp.json` only when the lead itself needs it.
