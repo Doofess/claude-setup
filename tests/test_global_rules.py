@@ -295,29 +295,35 @@ class SkillCopyTest(unittest.TestCase):
             self.assertIn(phrase, sentence(bullets[before[0]], "hold the cue"))
         for word in ("merger", "dispatch no builder", "no other ticket", "review fix"):
             self.assertNotIn(word, bullets[before[0]])
-        # PR #169 review round 2: one step check, in a paragraph of its own that both bullets use. Any builder is
-        # checked by its agent file before its first brief, a review fix or a SIM fix to another builder's file too
-        # (#165 item 1); the fix is offered as a SIM attempt; until it is on the lead's checkout's branch, where agents
-        # load from, every brief to that builder carries the step, its own fix's brief included (items 3 and 5), and a
-        # builder spawned before then may run its old file, so its resumes carry the step too.
+        # PR #169 review round 2: one step check, in a paragraph of its own that both bullets use. Before every brief to
+        # a builder, a review fix or a SIM fix to another builder's file too (#165 item 1), the lead checks its agent
+        # file in the checkout agents load from; each missing step goes into that brief, its own fix's brief included
+        # (#165 items 3 and 5), and its fix is offered once as a SIM attempt. A builder spawned before the fix landed
+        # may run its old file, so its resumes carry the step too.
         check = [l for l in text.splitlines() if l.startswith("**Step check.**")]
         self.assertEqual(len(check), 1, text)
         self.assertIn("step check", bullets[before[0]])
         for phrase in ("start on the integration branch (base check)",
                        "bring in the integration branch's tip last (tip merge)"):
             self.assertIn(phrase, sentence(check[0], "no branch is integrated stale"))
-        # #174 items 3 and 4, owner's decision on PR #183: no window. The file is checked before every brief, after the
-        # run too (a fresh builder after a failed post-install live check), so a change to it is seen at the next one.
-        for phrase in ("during an `implement-spec` run or after it", "its agent file in your checkout",
-                       "the base check and the tip merge", "a review fix", "a SIM fix to another builder's file"):
+        # #174 items 3 and 4, owner's decision on PR #183: no window. The file is checked before every brief, before
+        # the run (its own fix's brief) and after it (a fresh builder after a failed post-install live check), so a
+        # change to it is seen at the next one. Round 2: no qualifier, as one naming the run left out the briefs before.
+        self.assertTrue(sentence(check[0], "Before every brief to a builder").startswith(
+            "Before every brief to a builder, check its agent file in your checkout"), check[0])
+        for phrase in ("the base check and the tip merge", "a review fix", "a SIM fix to another builder's file"):
             self.assertIn(phrase, sentence(check[0], "Before every brief to a builder"))
-        self.assertNotIn("end of the `implement-spec` run", check[0])
+        for window in ("end of the `implement-spec` run", "run or after it"):
+            self.assertNotIn(window, check[0])
         # #174 item 1: the step goes into the brief on the check's result alone, so a decline, which lifts only the
         # hold on the cue (above), leaves it in every brief.
         self.assertIn("Write each missing step into that brief, the brief for its own fix included.", check[0])
         # PR #183 review round 1: a later session (after /clear, on the other PC) learns of a decline where
         # sim-records.md writes it, so it offers no declined fix again.
-        for phrase in ("SIM attempt", "`sim-records.md`", "`## Declined offers`"):
+        # Round 2: with a check before every brief, an accepted fix not yet landed would be offered again too, so an
+        # attempt counts as a decline does, matched on the file and the step, as a later session words it anew.
+        for phrase in ("SIM attempt", "`sim-records.md`", "an attempt", "`## Declined offers`",
+                       "that step in that builder's agent file", "whatever their wording"):
             self.assertIn(phrase, sentence(check[0], "step's fix"))
         self.assertIn("`## Declined offers`", read(os.path.join(SKILL_DIR, "sim-records.md")))
         # Round 3: the resume rule is its own sentence, outside the "until" scope, for the case it is for.
@@ -373,17 +379,20 @@ class SkillCopyTest(unittest.TestCase):
             self.assertIn(phrase, adr)
         roster = paragraph("`roster-routing.md`")
         # #174 item 5: the file is the skill's, not the project's. Items 1, 3 and 4 as the skill settles them: the
-        # check runs before every brief, after the run too, and the step goes into the brief on its result alone.
+        # check runs before every brief, and the step goes into the brief on its result alone. PR #183 review round 2:
+        # no qualifier on "every brief", and the fix is offered once, whether you accepted or declined it.
         for phrase in ("the `chief-of-staff` skill's `roster-routing.md`",
-                       "Before every brief to a builder, during an `implement-spec` run or after it",
+                       "Before every brief to a builder, whether a ticket",
                        "start on the integration branch and bring in the integration branch's tip last",
                        "checks its agent file for both steps", "a review fix or a SIM fix to another builder's file",
                        "writes each missing step into that brief, the brief for its own fix included",
-                       "offers you its fix as a SIM attempt unless you declined that offer before",
+                       ("offers you its fix as a SIM attempt unless the SIM records already hold one for that step in "
+                        "that file, accepted or declined, however worded"),
                        "each builder the tickets route to",
                        "until each missing step's fix is on the branch the lead's checkout is on or you decline it"):
             self.assertIn(phrase, roster)
-        self.assertNotIn("end of the `implement-spec` run", roster)
+        for window in ("end of the `implement-spec` run", "run or after it"):
+            self.assertNotIn(window, roster)
         # PR #169 review round 3: the resume rule is its own sentence, as in the skill.
         resumes = [s for s in re.split(r"(?<=\.)\s+", roster) if "spawned before the fix landed" in s]
         self.assertEqual(len(resumes), 1, roster)

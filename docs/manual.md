@@ -155,11 +155,11 @@ In a project with a roster, the `chief-of-staff` skill's `roster-routing.md` has
 to the project's ticket routing rule before you approve it, give each ticket to the builder whose area it touches, and
 send each of `implement-spec`'s review fixes back to the builder of the ticket whose change it touches, resumed, where
 the project's rules resume builders (elsewhere, one builder per area). Each builder's ticket loop must start on the
-integration branch and bring in the integration branch's tip last. Before every brief to a builder, during an
-`implement-spec` run or after it, whether a ticket, a review fix or a SIM fix to another builder's file, the lead
-checks its agent file for both steps, writes each missing step into that brief, the brief for its own fix included,
-and offers you its fix as a SIM attempt unless you declined that offer before. It checks each builder the tickets route
-to before the run, and holds the `implement-spec` cue until each missing step's fix is on the branch the lead's
+integration branch and bring in the integration branch's tip last. Before every brief to a builder, whether a ticket,
+a review fix or a SIM fix to another builder's file, the lead checks its agent file for both steps, writes each missing
+step into that brief, the brief for its own fix included, and offers you its fix as a SIM attempt unless the SIM records
+already hold one for that step in that file, accepted or declined, however worded. It checks each builder the tickets
+route to before the run, and holds the `implement-spec` cue until each missing step's fix is on the branch the lead's
 checkout is on or you decline it. A builder spawned before the fix landed may still run its old agent file, so its
 resumes carry the step even after the fix lands.
 
