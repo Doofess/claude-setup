@@ -198,6 +198,13 @@ class DesignerLoopTest(unittest.TestCase):
             for token in tokens:
                 self.assertIn(token.lower(), part.lower(), heading)
 
+    def test_inkscape_is_called_by_its_full_path(self):
+        # #191: Inkscape's installer puts inkscape.com on no PATH, so a bare name does not resolve (install.ps1 looks for
+        # it at this path too). inkscape.com is the console wrapper PowerShell waits for; inkscape.exe returns at once.
+        calls = re.findall(r"[^\s`\"']*inkscape\.(?:com|exe)", self.body, re.IGNORECASE)
+        self.assertTrue(calls)
+        self.assertEqual(set(calls), {r"$env:ProgramFiles\Inkscape\bin\inkscape.com"})
+
     def test_the_design_folder_keeps_concepts_iterations_and_exports_apart(self):
         layout = self.section("Design folder")
         for folder in ("design/BRAND.md", "design/concepts/", "design/iterations/", "design/export/"):
