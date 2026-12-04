@@ -246,7 +246,7 @@ class SkillCopyTest(unittest.TestCase):
         self.assertTrue(lines_with(text, "builder whose area", "ticket loop", "stands in"), text)
         # #150: a project's builder files may lack the base check or the tip merge; the owner ruled they must carry
         # both, so before the run the lead checks each builder file and has a lacking one fixed, in a bullet of its own
-        # (PR #153 review round 3), above the implement-spec bullet, which then asserts nothing of the files.
+        # (PR #153 review round 3), above the implement-spec bullet, which keeps the implementer's steps, `tdd` among them.
         bullets = [l for l in text.splitlines() if l.startswith("- **")]
         before = [i for i, l in enumerate(bullets) if l.startswith("- **Before the user runs `implement-spec`**")]
         during = [i for i, l in enumerate(bullets) if l.startswith("- **When the user runs `implement-spec`**")]
@@ -254,7 +254,7 @@ class SkillCopyTest(unittest.TestCase):
         self.assertEqual(before[0] + 1, during[0], text)
         for token in ("builder file", "the base check", "the integration-tip merge", "fixed"):
             self.assertIn(token, bullets[before[0]])
-        self.assertNotIn("base check", bullets[during[0]])
+        self.assertIn("`tdd`", bullets[during[0]])
         # PR #121 review (SIM 0006): Matt's steps renumber, so the step is named by what it does, never by its number.
         self.assertNotRegex(text, r"(?i)\bsteps? \d", text)
         sentences = [s for line in text.splitlines() for s in re.split(r"(?<=\.)\s+", line)]
