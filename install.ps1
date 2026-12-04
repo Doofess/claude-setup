@@ -2215,14 +2215,21 @@ function Get-CaseDuplicateKeys($value, [string]$path) {
 # clean-ups look keys up ignoring case, so on a file whose keys differ only in case they would merge into, or remove,
 # the wrong spelling: such a file is refused, with a throw naming the keys, and left as it is. Claude Code reads it,
 # and so does -Check (Read-InstalledSettings). So is a lone mis-cased block of a key the merge merges into (Env, no
-# env), named with its fix, and a file that is not a JSON object, named.
+# env), named with its fix, and a file that is not valid JSON or not a JSON object, named.
 function Read-SettingsForMerge([string]$path) {
   if (-not (Test-Path -LiteralPath $path)) { return [pscustomobject]@{} }
   $text = Read-Utf8 $path
   # Blank: neither parser reads it (#179). Only JSON's whitespace (space, tab, CR, LF): Trim() would take a no-break
   # space or a line separator for blank too, and the merge would overwrite the file (PR #185).
   if (-not $text.Trim([char[]](32, 9, 13, 10))) { return [pscustomobject]@{} }
-  $s = ConvertFrom-JsonExact $text
+  # The parser's own error names no file (PR #185): rethrown with the path, and the innermost message, the parser's.
+  try {
+    $s = ConvertFrom-JsonExact $text
+  } catch {
+    $e = $_.Exception
+    while ($e.InnerException) { $e = $e.InnerException }
+    throw "$path is not valid JSON ($($e.Message)), so the install leaves the file as it is: make it valid JSON, or delete it, then run the install again."
+  }
   if (-not (Test-IsObject $s)) {
     throw "$path is not a JSON object, which is what Claude Code reads settings from, so the install leaves the file as it is: make it an object ({} at the least) or delete it, then run the install again."
   }
@@ -2230,25 +2237,28 @@ function Read-SettingsForMerge([string]$path) {
   if ($dup.Count) {
     throw "$path has keys that differ only in case: $($dup -join '; '). The install merges keys ignoring case, so it leaves the file as it is: keep one spelling of each (Claude Code reads only the one in its own case), then run the install again."
   }
-  # A lone mis-cased block of a key Merge-ClaudeSettings merges into (Env, no env): the merge would put
-  # CLAUDE_CODE_PLUGIN_DIRS into an Env that Claude Code does not read (#179), and would read a Permissions,
-  # ModelSettings or SkillOverrides block as the user's own and write it back under the key in its own case, so rules
-  # Claude Code never read would apply (PR #185). A value that is no object is replaced by the template's, which fixes
-  # the file, so only an object is refused. With the case duplicates refused above, the lookup finds the one spelling
-  # there is.
-  foreach ($want in @('env', 'permissions', 'modelSettings', 'skillOverrides')) {
-    $p = $s.PSObject.Properties[$want]
-    if ($p -and $p.Name -cne $want -and (Test-IsObject $p.Value)) {
-      $k = $p.Name
-      throw "$path has its $want block under the key $k, which Claude Code does not read (its settings keys are case-sensitive). The install would merge into it, so it leaves the file as it is: rename $k to $want, or delete it, then run the install again."
-    }
+  foreach ($m in @(Get-MisCasedMergedKeys $s)) {
+    throw "$path has its $($m.Want) block under the key $($m.Key), which Claude Code does not read (its settings keys are case-sensitive). The install would merge into it, so it leaves the file as it is: rename $($m.Key) to $($m.Want), or delete it, then run the install again."
   }
   $s
 }
 
+# The lone mis-cased blocks of the keys Merge-ClaudeSettings merges into (Env, no env), each as Want (the key Claude
+# Code reads) and Key (the file's spelling). The merge would put CLAUDE_CODE_PLUGIN_DIRS into an Env that Claude Code
+# does not read (#179), and would read a Permissions, ModelSettings or SkillOverrides block as the user's own and write
+# it back under the key in its own case, so rules Claude Code never read would apply (PR #185). A value that is no
+# object is replaced by the template's, which fixes the file, so only an object counts. Run it on a file with no keys
+# that differ only in case (Get-CaseDuplicateKeys), where the lookup finds the one spelling there is.
+function Get-MisCasedMergedKeys($settings) {
+  foreach ($want in @('env', 'permissions', 'modelSettings', 'skillOverrides')) {
+    $p = $settings.PSObject.Properties[$want]
+    if ($p -and $p.Name -cne $want -and (Test-IsObject $p.Value)) { [pscustomobject]@{ Want = $want; Key = $p.Name } }
+  }
+}
+
 # The installed ~/.claude/settings.json for the checks: Settings (an empty object unless the file is a JSON object) and
-# State (ok, missing, unreadable: why, or the keys that differ only in case). -Check runs before the first install too,
-# when the file is not there yet.
+# State (ok, missing, unreadable: why, the keys that differ only in case, or a lone mis-cased block the merge would
+# merge into). -Check runs before the first install too, when the file is not there yet.
 function Read-InstalledSettings([string]$path) {
   $none = [pscustomobject]@{}
   if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return [pscustomobject]@{ Settings = $none; State = 'missing' } }
@@ -2265,6 +2275,9 @@ function Read-InstalledSettings([string]$path) {
   # Settings are still read, as Claude Code reads them.
   $dup = @(Get-CaseDuplicateKeys $s '')
   if ($dup.Count) { return [pscustomobject]@{ Settings = $s; State = "keys that differ only in case, which the install refuses: $($dup -join '; ')" } }
+  # So does a lone mis-cased block of a key the merge merges into (PR #185).
+  $mis = @(Get-MisCasedMergedKeys $s | ForEach-Object { "$($_.Key) (rename it to $($_.Want))" })
+  if ($mis.Count) { return [pscustomobject]@{ Settings = $s; State = "a mis-cased block, which the install refuses: $($mis -join '; ')" } }
   [pscustomobject]@{ Settings = $s; State = 'ok' }
 }
 
