@@ -1927,12 +1927,252 @@ class LintToolsBase:
 per_engine(LintToolsBase, globals())
 
 
+# The designer's local tools (#198): Python 3.13 (winget, reached only through `py -3.13`), rembg under it (pip), and
+# Playwright with its Chromium in a designer-tools folder (npm, then npx). Each fake CLI logs its call and keeps its state
+# as marks in FAKE_STATE: 'py313' (Python 3.13 is there), 'rembg' (pip installed it), 'chrome.exe' (npx's Chromium).
+DESIGNER_DRIVER = r"""param([string]$Mode, [string]$Dir)
+$ErrorActionPreference = 'Stop'
+{HELPERS}
+function Write-Log($line) { Add-Content -LiteralPath $env:FAKE_LOG -Value $line }
+function Get-Mark($name) { Join-Path $env:FAKE_STATE $name }
+$fakePy = {
+  Write-Log ('py ' + ($args -join ' '))
+  if ($env:FAKE_PY -eq 'missing') { throw [System.Management.Automation.CommandNotFoundException]::new('py') }
+  $cmd = $args -join ' '
+  $global:LASTEXITCODE = 0
+  if (-not (Test-Path -LiteralPath (Get-Mark 'py313'))) {
+    # What the launcher prints for a minor it has no runtime for (seen for 3.12 on 2026-12-04).
+    Write-Output 'No runtime installed that matches 3.13'; $global:LASTEXITCODE = -1610612730; return
+  }
+  if ($cmd -like '-3.13 -c *') { Write-Output '3.13.17' }
+  elseif ($cmd -eq '-3.13 -m pip show rembg') {
+    if (Test-Path -LiteralPath (Get-Mark 'rembg')) { Write-Output 'Name: rembg'; Write-Output 'Version: 2.0.88' }
+    else { Write-Output 'WARNING: Package(s) not found: rembg'; $global:LASTEXITCODE = 1 }
+  } elseif ($cmd -eq '-3.13 -m pip install rembg[cpu,cli]') {
+    if ($env:FAKE_PIP -eq 'fail') { Write-Output 'ERROR: No matching distribution found'; $global:LASTEXITCODE = 1; return }
+    Set-Content -LiteralPath (Get-Mark 'rembg') -Value 'x'
+  } else { Write-Output "unknown command: $cmd"; $global:LASTEXITCODE = 2 }
+}
+$fakeWinget = {
+  Write-Log ('winget ' + ($args -join ' '))
+  if ($env:FAKE_WINGET -eq 'missing') { throw [System.Management.Automation.CommandNotFoundException]::new('winget') }
+  if ($env:FAKE_WINGET -eq 'ok') { Set-Content -LiteralPath (Get-Mark 'py313') -Value 'x'; $global:LASTEXITCODE = 0 }
+  else { Write-Output 'Installer failed with exit code: 1602'; $global:LASTEXITCODE = 1 }
+}
+# npm, npx and node work in the folder they are run in, as the real ones do.
+$fakeNpm = {
+  Write-Log ('npm ' + ($args -join ' ') + ' in ' + (Get-Location).Path)
+  if ($env:FAKE_NPM -eq 'fail') { Write-Output 'npm ERR! network'; $global:LASTEXITCODE = 1; return }
+  New-Item -ItemType Directory -Force 'node_modules\playwright' | Out-Null
+  Set-Content -LiteralPath 'node_modules\playwright\package.json' -Value '{"name":"playwright","version":"1.65.2"}'
+  $global:LASTEXITCODE = 0
+}
+$fakeNpx = {
+  Write-Log ('npx ' + ($args -join ' ') + ' in ' + (Get-Location).Path)
+  if ($env:FAKE_NPX -eq 'fail') { Write-Output 'Error: Download failed: server returned code 503'; $global:LASTEXITCODE = 1; return }
+  Set-Content -LiteralPath (Get-Mark 'chrome.exe') -Value 'x'
+  $global:LASTEXITCODE = 0
+}
+$fakeNode = {
+  Write-Log ('node ' + ($args -join ' ') + ' in ' + (Get-Location).Path)
+  if ($env:FAKE_NODE -eq 'missing') { throw [System.Management.Automation.CommandNotFoundException]::new('node') }
+  if (-not (Test-Path -LiteralPath 'node_modules\playwright')) { Write-Output "Error: Cannot find module 'playwright'"; $global:LASTEXITCODE = 1; return }
+  Write-Output (Get-Mark 'chrome.exe'); $global:LASTEXITCODE = 0   # where Chromium belongs, there or not
+}
+$r = switch ($Mode) {
+  'pw-state' { Get-PlaywrightState $Dir $fakeNode }
+  'pw-install' { Install-Playwright $Dir $fakeNpm $fakeNpx $fakeNode }
+  'rows' { ,@(Get-DesignerToolRows $fakePy $Dir $fakeNode) }
+  'py-version' { [pscustomobject]@{ Version = (Get-Py313Version $fakePy) } }
+  'py-install' { Install-Py313 $fakePy $fakeWinget { Write-Log 'refresh path' } }
+  'rembg-version' { [pscustomobject]@{ Version = (Get-RembgVersion $fakePy) } }
+  'rembg-install' { Install-Rembg $fakePy }
+}
+[Console]::Out.Write(($r | ConvertTo-Json -Compress))
+"""
+
+
+class DesignerToolsBase:
+    """The designer's local tools on a fresh PC: each installed when missing and left when present, with -Check rows."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.script = os.path.join(cls.tmp, "designer.ps1")
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(DESIGNER_DRIVER.replace("{HELPERS}", ps_functions(
+                "Read-Utf8", "Write-Utf8NoBom", "Get-Py313Version", "Install-Py313", "Get-RembgVersion", "Install-Rembg",
+                "Get-PlaywrightState", "Install-Playwright", "Get-DesignerToolRows")))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.state = os.path.join(self.work, "state")
+        os.makedirs(self.state)
+        self.dir = os.path.join(self.work, "designer-tools")   # not there yet, as on a fresh PC
+        self.log = os.path.join(self.work, "calls.log")
+        open(self.log, "w").close()
+        self.env = dict(engine_env(self.engine[0]), FAKE_LOG=self.log, FAKE_STATE=self.state)
+
+    def run_tools(self, mode, **fakes):
+        r = run_ps(self.engine[1] + [self.script, mode, self.dir], dict(self.env, **fakes))
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout + r.stderr)
+        return json.loads(r.stdout)
+
+    def calls(self, prefix):
+        with open(self.log, encoding="utf-8") as f:
+            return [l.strip() for l in f if l.startswith(prefix)]
+
+    def test_a_missing_python_313_is_installed_through_winget_once_without_touching_path(self):
+        self.assertEqual(self.run_tools("py-version")["Version"], "")
+        out = self.run_tools("py-install", FAKE_WINGET="ok")
+        self.assertEqual((out["Action"], out["Version"]), ("installed", "3.13.17"), out)
+        # The default installer prepends Python313 to PATH, so `python` would become 3.13 for every tool the setup runs
+        # (the hooks and tests call `python`): the override keeps the user-scope switches with PrependPath=0.
+        self.assertEqual(self.calls("winget"), [(
+            "winget install -e --id Python.Python.3.13 --scope user --source winget --accept-package-agreements"
+            " --accept-source-agreements --disable-interactivity --override /quiet InstallAllUsers=0 PrependPath=0")])
+        self.assertEqual(self.calls("refresh"), ["refresh path"])
+        out = self.run_tools("py-install", FAKE_WINGET="ok")
+        self.assertEqual((out["Action"], out["Version"]), ("none", "3.13.17"), out)
+        self.assertEqual(len(self.calls("winget")), 1)   # the second run calls no winget
+
+    def test_a_failed_winget_or_a_missing_launcher_is_a_failure_with_its_reason(self):
+        cases = (({"FAKE_WINGET": "fail"}, "1602"), ({"FAKE_WINGET": "missing"}, "winget"),
+                 ({"FAKE_WINGET": "ok", "FAKE_PY": "missing"}, "Python.Python.3.13"))   # the last leaves 3.13 installed
+        for fakes, reason in cases:
+            with self.subTest(**fakes):
+                out = self.run_tools("py-install", **fakes)
+                self.assertEqual((out["Action"], out["Version"]), ("failed", ""), out)
+                self.assertIn("Python.Python.3.13", out["Error"])
+                self.assertIn(reason, out["Error"])
+
+    def test_rembg_is_installed_under_python_313_once_and_no_model_is_fetched(self):
+        open(os.path.join(self.state, "py313"), "w").close()
+        self.assertEqual(self.run_tools("rembg-version")["Version"], "")
+        out = self.run_tools("rembg-install")
+        self.assertEqual((out["Action"], out["Version"]), ("installed", "2.0.88"), out)
+        self.assertIn("py -3.13 -m pip install rembg[cpu,cli]", self.calls("py"))
+        self.assertEqual([c for c in self.calls("py") if "rembg d" in c or "birefnet" in c], [])   # the first run fetches it
+        out = self.run_tools("rembg-install")
+        self.assertEqual((out["Action"], out["Version"]), ("none", "2.0.88"), out)
+        self.assertEqual(len([c for c in self.calls("py") if " install " in c]), 1)   # the second run installs nothing
+
+    def test_rembg_without_python_313_or_with_a_failed_pip_is_a_failure_with_its_reason(self):
+        out = self.run_tools("rembg-install")
+        self.assertEqual((out["Action"], out["Version"]), ("failed", ""), out)
+        self.assertIn("no Python 3.13", out["Error"])
+        self.assertEqual([c for c in self.calls("py") if " install " in c], [])
+        open(os.path.join(self.state, "py313"), "w").close()
+        out = self.run_tools("rembg-install", FAKE_PIP="fail")
+        self.assertEqual((out["Action"], out["Version"]), ("failed", ""), out)
+        self.assertIn("No matching distribution", out["Error"])
+
+    def assertSamePath(self, got, want):
+        self.assertEqual(os.path.normcase(os.path.realpath(got)), os.path.normcase(os.path.realpath(want)))
+
+    def in_dir(self, call):
+        """A call's arguments, after checking it ran in the designer-tools folder."""
+        args, cwd = call.split(" in ", 1)
+        self.assertSamePath(cwd, self.dir)
+        return args
+
+    def test_a_fresh_pc_gets_playwright_and_chromium_in_the_designer_tools_folder_once(self):
+        out = self.run_tools("pw-state")
+        self.assertEqual((out["State"], out["Version"], out["Browser"]), ("missing", "", ""), out)
+        out = self.run_tools("pw-install")
+        self.assertEqual((out["Action"], out["State"], out["Version"]), ("installed", "ok", "1.65.2"), out)
+        self.assertSamePath(out["Browser"], os.path.join(self.state, "chrome.exe"))
+        self.assertEqual([self.in_dir(c) for c in self.calls("npm")], ["npm install playwright --no-audit --no-fund"])
+        self.assertEqual([self.in_dir(c) for c in self.calls("npx")], ["npx playwright install chromium"])
+        with open(os.path.join(self.dir, "package.json"), encoding="utf-8") as f:
+            self.assertTrue(json.load(f)["private"])   # npm's own project file, so npm install keeps to the folder
+        out = self.run_tools("pw-install")
+        self.assertEqual((out["Action"], out["State"]), ("none", "ok"), out)
+        self.assertEqual((len(self.calls("npm")), len(self.calls("npx"))), (1, 1))   # the second run installs nothing
+
+    def test_playwright_without_its_chromium_gets_only_the_browser_and_keeps_its_package_json(self):
+        self.run_tools("pw-install", FAKE_NPX="fail")
+        pkg = os.path.join(self.dir, "package.json")
+        with open(pkg, "w", encoding="utf-8") as f:
+            f.write('{"dependencies": {"playwright": "^1.65.2"}}\n')   # this PC's own, from the 2026-12-04 probe
+        out = self.run_tools("pw-state")
+        self.assertEqual((out["State"], out["Version"], out["Browser"]), ("no chromium", "1.65.2", ""), out)
+        out = self.run_tools("pw-install")
+        self.assertEqual((out["Action"], out["State"]), ("installed", "ok"), out)
+        self.assertEqual(len(self.calls("npm")), 1)   # the first run's: the second ran only npx
+        self.assertEqual(len(self.calls("npx")), 2)
+        with open(pkg, encoding="utf-8") as f:
+            self.assertEqual(f.read(), '{"dependencies": {"playwright": "^1.65.2"}}\n')
+
+    def test_a_failed_npm_or_npx_is_a_failure_with_its_reason(self):
+        out = self.run_tools("pw-install", FAKE_NPM="fail")
+        self.assertEqual((out["Action"], out["State"]), ("failed", "missing"), out)
+        self.assertIn("npm ERR! network", out["Error"])
+        self.assertEqual(self.calls("npx"), [])   # no browser for a Playwright that is not there
+        out = self.run_tools("pw-install", FAKE_NPX="fail")
+        self.assertEqual((out["Action"], out["State"]), ("failed", "no chromium"), out)
+        self.assertIn("503", out["Error"])
+        out = self.run_tools("pw-state", FAKE_NODE="missing")
+        self.assertEqual(out["State"], "no chromium", out)
+
+    def test_reading_the_state_writes_nothing(self):
+        self.assertEqual(self.run_tools("pw-state")["State"], "missing")
+        self.assertFalse(os.path.exists(self.dir))
+        self.run_tools("pw-install")
+        before = snapshot(self.dir)
+        self.assertEqual(self.run_tools("pw-state")["State"], "ok")
+        self.assertEqual(snapshot(self.dir), before)
+
+    def rows(self, **fakes):
+        return {r["Name"]: (r["Actual"], r["Status"]) for r in self.run_tools("rows", **fakes)}
+
+    def test_the_check_has_a_row_for_each_tool_that_fails_while_it_is_missing(self):
+        self.assertEqual(self.rows(), {"Python 3.13": ("not found", "FAIL"), "rembg": ("no Python 3.13", "FAIL"),
+                                       "Playwright": ("not found", "FAIL")})
+        open(os.path.join(self.state, "py313"), "w").close()
+        self.run_tools("pw-install", FAKE_NPX="fail")
+        self.assertEqual(self.rows(), {"Python 3.13": ("3.13.17", "ok"), "rembg": ("not found", "FAIL"),
+                                       "Playwright": ("1.65.2, no Chromium", "FAIL")})
+        self.run_tools("rembg-install")
+        self.run_tools("pw-install")
+        before = (snapshot(self.dir), snapshot(self.state), len(self.calls("npm")), len(self.calls("npx")))
+        self.assertEqual(self.rows(), {"Python 3.13": ("3.13.17", "ok"), "rembg": ("rembg 2.0.88", "ok"),
+                                       "Playwright": ("1.65.2, Chromium found", "ok")})
+        self.assertEqual((snapshot(self.dir), snapshot(self.state), len(self.calls("npm")), len(self.calls("npx"))), before)
+        self.assertEqual([c for c in self.calls("py") if " install " in c], ["py -3.13 -m pip install rembg[cpu,cli]"])
+        [expected] = [r["Expected"] for r in self.run_tools("rows") if r["Name"] == "Playwright"]
+        self.assertIn(self.dir, expected)   # the row names the folder it reads
+
+
+per_engine(DesignerToolsBase, globals())
+
+
+class DesignerToolsStaticTest(unittest.TestCase):
+    def test_the_install_puts_the_tools_in_and_the_check_only_reads_them(self):
+        text = read("install.ps1").replace("\r\n", "\n")
+        start = text.index(INSTALL_BLOCK)
+        block = text[start:text.index("# 11. Verify")]
+        self.assertIn("$designerTools = Join-Path $env:LOCALAPPDATA 'designer-tools'\n", text[:start])
+        py = block.index("= Install-Py313 $pyCli $wingetCli ")
+        self.assertLess(py, block.index("= Install-Rembg $pyCli"))   # rembg goes under the 3.13 the step before installs
+        self.assertIn("= Install-Playwright $designerTools $npmCli $npxCli $nodeCli", block)
+        tail = text[text.index("# 11. Verify"):]
+        self.assertIn("$sameRows += Get-DesignerToolRows $pyCli $designerTools $nodeCli", tail)
+        for name in ("Install-Py313", "Install-Rembg", "Install-Playwright"):
+            self.assertNotIn(name, tail)   # -Check writes nothing
+
+
+
 # The designer's command-line tools (#197): each case lifts these functions, gives them scratch folders for
 # %LOCALAPPDATA%, %ProgramFiles% and %APPDATA%, and fakes for winget, npm, the download, the PATH lookup and the user
 # Path. The fake winget puts each id's exe where $in.lands says that id's real install puts it.
-DESIGNER_FUNCTIONS = ("Format-DirKey", "Add-UserPathEntry", "Get-DesignerTools", "Find-DesignerTool",
+DESIGNER_CLI_FUNCTIONS = ("Format-DirKey", "Add-UserPathEntry", "Get-DesignerTools", "Find-DesignerTool",
                       "Install-DesignerTool", "Get-DesignerToolRow", "Get-PhotoshopRow")
-DESIGNER_FAKES = r"""
+DESIGNER_CLI_FAKES = r"""
 $fakeWinget = {
   Add-Content -LiteralPath $in.log -Value ('winget ' + ($args -join ' '))
   if ($in.winget -eq 'missing') { throw [System.Management.Automation.CommandNotFoundException]::new('winget') }
@@ -1968,7 +2208,7 @@ function Invoke-Tool([string]$name) {
 """
 
 
-class DesignerToolsBase:
+class DesignerCliToolsBase:
     """resvg, ImageMagick 7, Inkscape, svgo, pastel and vtracer: installed when missing, skipped when present."""
 
     @classmethod
@@ -2000,7 +2240,7 @@ class DesignerToolsBase:
         driver = tempfile.mkdtemp(dir=self.tmp)   # outside self.work, which the tests snapshot
         script = os.path.join(driver, "case.ps1")
         with open(script, "w", encoding="utf-8") as f:
-            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*DESIGNER_FUNCTIONS)).replace("{BODY}", DESIGNER_FAKES + body))
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*DESIGNER_CLI_FUNCTIONS)).replace("{BODY}", DESIGNER_CLI_FAKES + body))
         path = os.path.join(driver, "in.json")
         inputs = {"log": self.log, "lad": self.lad, "pf": self.pf, "ad": self.ad, "lands": self.lands, **inputs}
         with open(path, "w", encoding="utf-8") as f:
@@ -2195,10 +2435,10 @@ class DesignerToolsBase:
         self.assertEqual(self.calls(), [])
 
 
-per_engine(DesignerToolsBase, globals())
+per_engine(DesignerCliToolsBase, globals())
 
 
-class DesignerToolsStaticTest(unittest.TestCase):
+class DesignerCliToolsStaticTest(unittest.TestCase):
     def test_the_install_runs_only_without_check_and_the_rows_in_both(self):
         text = read("install.ps1")
         start = text.index(INSTALL_BLOCK)
@@ -2212,7 +2452,6 @@ class DesignerToolsStaticTest(unittest.TestCase):
         code = [line for line in read("install.ps1").splitlines() if not line.lstrip().startswith("#")]
         hits = [line for line in code if re.search(r"(?i)\b(winget|npm|download)\b.*\b(photoshop|adobe)", line)]
         self.assertEqual(hits, [])
-
 
 MATT = "mattpocock-skills@claude-plugins-official"
 # A fake claude CLI with 2.1.332's output shapes: a fresh config lists no marketplace and no plugin, and an install without
@@ -5272,7 +5511,7 @@ class OneDriveSyncStaticTest(unittest.TestCase):
         self.assertEqual([int(n) for n, _ in helps], list(range(1, 14)))
         labels = re.findall(r"(?m)^ {0,2}# (\d+[a-z]?)\. ", text[text.index(INSTALL_BLOCK):])
         self.assertEqual(labels, ["1", "2", "3", "3b", "3c", "3d", "4", "4b", "5", "6", "6b", "7", "8", "9", "10", "10b",
-                                  "10c", "10d", "11"])
+                                  "10c", "11"])
         block = text[text.index(INSTALL_BLOCK):]
         for label, words in (("2", "Clean slate"), ("4", "Merge settings.json"), ("4b", "The OneDrive sync"),
                              ("5", "The visual setup"), ("6", "Nerd Font"), ("11", "Verify")):
