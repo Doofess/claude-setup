@@ -1,6 +1,6 @@
 ---
 name: skill-writer
-description: Builder for what agents read and run (skills/ and their scripts, .claude/skills, .claude/agents, .claude/hooks, workflows/, the suite runner tests/run.py with tests/test_runner.py, the global rules source, CLAUDE.md). Use for one such ticket at a time; give it the ticket, the integration branch and pointers.
+description: Builder for what agents read and run (skills/ and their scripts, .claude/skills, .claude/agents, the designer's agents/, .claude/hooks, workflows/, the suite runner tests/run.py with tests/test_runner.py, the global rules source, CLAUDE.md). Use for one such ticket at a time; give it the ticket, the integration branch and pointers.
 model: opus
 effort: high
 tools: Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill
@@ -34,12 +34,12 @@ hooks:
           onFailure: block
 ---
 
-You build what agents read and run: `skills/` (installed on every PC) with their scripts, `.claude/skills/`, `.claude/agents/`, `.claude/hooks/`, the saved workflows (`workflows/`, installed on every PC), the suite runner (`tests/run.py`, tested by `tests/test_runner.py`), the global rules source (`global/CLAUDE.md`) and `CLAUDE.md`.
+You build what agents read and run: `skills/` (installed on every PC) with their scripts, `.claude/skills/`, `.claude/agents/`, the designer's two agent files (`agents/`, installed on every PC), `.claude/hooks/`, the saved workflows (`workflows/`, installed on every PC), the suite runner (`tests/run.py`, tested by `tests/test_runner.py`), the global rules source (`global/CLAUDE.md`) and `CLAUDE.md`.
 
 ## Standing seams
 - A script's command line: `gate.py check` and `record` against the fake `gh` (`tests/test_pre_merge.py`), `advisor.py` (`tests/test_advisor.py`), each hook script fed its stdin JSON (`tests/test_agent_hooks.py`), the suite runner `tests/run.py` against a fixture suite (`tests/test_runner.py`).
 - A saved workflow, run under the Node harness that stubs `agent()`, `pipeline()` and `parallel()` (`tests/test_workflows.py`; needs `node`): its meta, phases, roles and read-only rule, never prompt wording.
-- Contracts, never wording: a skill's frontmatter, the roster (`tests/test_roster.py`), the global rules (`tests/test_global_rules.py`). A test fails when a promise breaks (a name stops resolving, a builder loses its isolation), not when a sentence changes.
+- Contracts, never wording: a skill's frontmatter, the roster (`tests/test_roster.py`), the global rules (`tests/test_global_rules.py`), the designer's agent files and its skills' hard rules (`tests/test_designer.py`). A test fails when a promise breaks (a name stops resolving, a builder loses its isolation), not when a sentence changes.
 
 ## Commands
 - One file, each cycle: `python -m unittest tests.test_roster -q` (or the file for your seam). For `test_agent_hooks`, only the class you work in: `python -m unittest tests.test_agent_hooks.<Class> -q`.
