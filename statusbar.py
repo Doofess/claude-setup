@@ -168,7 +168,9 @@ def _canonical_model(name: str) -> str:
     turned into a hyphen (claude-sonnet-5.5 is claude-sonnet-5-5; the engine's own rewrite, unanchored, run with any
     [1m] still in the string, so claude-sonnet-5[1m].5 keeps its dot; agent-wiki
     notes/claude-code/2026-12-04-auto-compact-window-parsing-5.md, section 4), then [1m] and [2m] removed anywhere."""
-    rewritten = re.sub(r"(claude-(?:[a-z]+-)?[0-9]{1,2})\.(?=[0-9])", r"\1-", name.lower())
+    # Unicode \d on purpose: the engine reads ASCII digits here, but its substring fallback then gives the outcomes
+    # this \d gives (-5.md section 4; tests: gives_the_engines_outcome_through_its_fallback). Do not make it [0-9].
+    rewritten = re.sub(r"(claude-(?:[a-z]+-)?\d{1,2})\.(?=\d)", r"\1-", name.lower())
     return re.sub(r"\[[12]m\]", "", rewritten)
 
 
@@ -200,7 +202,7 @@ def model_entry(by_model: dict, model_id: str):
     family in the engine and to the running one in the bar (-5.md section 2); a Bedrock or Vertex id
     (claude-opus-5-5@20251101, us.anthropic.claude-opus-5-5-20251101-v1:0) is not reduced to its model id, so it
     finds only a key that contains it."""
-    model = re.sub(r"-[0-9]{8}$", "", _canonical_model(model_id))
+    model = re.sub(r"-\d{8}$", "", _canonical_model(model_id))  # Unicode \d on purpose, as in _canonical_model
     if model in by_model:
         return by_model[model]
     contained = re.compile(re.escape(model) + r"(?![0-9]|-[0-9]{1,2}(?![0-9]))")
