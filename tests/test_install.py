@@ -560,6 +560,13 @@ class ParseBase:
         # "parsed" alone: ParseFile ran to the end (a throw would skip the line) and reported no error.
         self.assertEqual(r.stdout.strip(), "parsed", "parse errors:\n" + r.stdout + r.stderr)
 
+
+per_engine(ParseBase, globals())
+
+
+class AsciiTest(unittest.TestCase):
+    """install.ps1 is ASCII: the bytes alone, so it runs once, not per engine."""
+
     def test_install_ps1_is_ascii(self):
         # Windows PowerShell 5.1 reads a file without a BOM in the PC's ANSI code page, so a non-ASCII character parses
         # as something else on most PCs, though not on one whose ANSI code page is UTF-8, where the parse test runs fine.
@@ -567,9 +574,6 @@ class ParseBase:
             lines = f.read().split(b"\n")
         bad = [n for n, line in enumerate(lines, 1) if any(b > 0x7F for b in line)]
         self.assertEqual(bad, [], "non-ASCII bytes on these lines of install.ps1")
-
-
-per_engine(ParseBase, globals())
 
 
 ROW_DRIVER = """param([string]$ListPath, [string]$FontKept, [string]$KeepScheme)
@@ -3609,7 +3613,7 @@ class NewPcBase:
         twice = self.merge({"modelSettings": {"claude-opus-5-5": {"effortLevel": "low"}}})
         self.assertEqual(self.merge(twice), twice)
 
-    WINDOW = ("Test-IsObject", "ConvertFrom-SettingsWindow", "ConvertFrom-EnvWindow", "Get-AutoCompactRow")
+    WINDOW = ("Test-IsObject", "Get-ExactProperty", "ConvertFrom-SettingsWindow", "ConvertFrom-EnvWindow", "Get-AutoCompactRow")
 
     def window_rows(self, cases):
         """The row for each (settings, shell_env) case, in one engine process."""
@@ -3650,6 +3654,16 @@ class NewPcBase:
     # claude-code\2026-12-04-auto-compact-window-parsing.md). A model entry of "auto" is not pinned: what window Opus
     # 5.5's "auto" gives is unprobed (#155).
     DROPPED = "dropped: not an integer from 100000 to 9007199254740991"
+    DROPPED_MODEL = 'dropped: not "auto" or an integer from 100000 to 9007199254740991'
+
+    def test_a_mis_cased_settings_key_is_not_read(self):
+        # The engine's settings keys are case-sensitive; PowerShell's property lookup is not, so the row checks the case.
+        opus = {"autoCompactWindow": 400000}
+        self.assert_window_rows([
+            ({"AutoCompactWindow": 400000}, "", "claude-opus-5-5: auto (unset)", False),
+            ({"modelSettings": {"claude-opus-5-5": {"AutoCompactWindow": 400000}}}, "", "claude-opus-5-5: auto (unset)", False),
+            ({"ModelSettings": {"claude-opus-5-5": opus}}, "", "claude-opus-5-5: auto (unset)", False),
+            ({"modelSettings": {"Claude-Opus-5-5": opus}}, "", "claude-opus-5-5: auto (unset)", False)])
 
     def test_a_settings_file_keeps_only_an_integer_of_at_least_100000(self):
         # Probed: a model entry's "400k", "0.4M" and "400000" fall back to the top level; so does the integer 400, with
@@ -3662,9 +3676,9 @@ class NewPcBase:
         for value, shown in (("400k", '"400k"'), ("0.4M", '"0.4M"'), ("400000", '"400000"'), (400, "400"),
                              (99999, "99999"), ("1M", '"1M"'), (True, "true")):
             cases.append((opus(value, 300000), "",
-                           f"claude-opus-5-5: 300000 (top level), modelSettings.claude-opus-5-5 {shown} {self.DROPPED}", False))
+                           f"claude-opus-5-5: 300000 (top level), modelSettings.claude-opus-5-5 {shown} {self.DROPPED_MODEL}", False))
         cases.append((opus("400k", 400000), "",
-                      f'claude-opus-5-5: 400000 (top level), modelSettings.claude-opus-5-5 "400k" {self.DROPPED}', False))
+                      f'claude-opus-5-5: 400000 (top level), modelSettings.claude-opus-5-5 "400k" {self.DROPPED_MODEL}', False))
         self.assert_window_rows(cases)
 
     def test_the_top_level_drops_auto_and_every_string(self):
@@ -3681,7 +3695,7 @@ class NewPcBase:
         self.assert_window_rows([({"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": "400k"},
                                                      "claude-opus-5-5[1m]": {"autoCompactWindow": 400000}}}, "",
                                   ("claude-opus-5-5: 400000 (modelSettings claude-opus-5-5[1m]), "
-                                   f'modelSettings.claude-opus-5-5 "400k" {self.DROPPED}'), False)])
+                                   f'modelSettings.claude-opus-5-5 "400k" {self.DROPPED_MODEL}'), False)])
 
     def test_a_dropped_spelling_counts_only_where_it_would_have_been_used(self):
         # Read from 2.1.336's binary: the exact key wins, else the first other spelling with a kept value. A dropped
@@ -3694,7 +3708,7 @@ class NewPcBase:
             (per([("claude-opus-5-5[1m]", 400000), ("claude-opus-5-5-20261101", "400k")]), "",
              "claude-opus-5-5: 400000 (modelSettings claude-opus-5-5[1m])", True),
             (per([("claude-opus-5-5[1m]", "400k"), ("claude-opus-5-5-20261101", 400000)]), "",
-             f'claude-opus-5-5: 400000 (modelSettings claude-opus-5-5-20261101), modelSettings.claude-opus-5-5[1m] "400k" {self.DROPPED}',
+             f'claude-opus-5-5: 400000 (modelSettings claude-opus-5-5-20261101), modelSettings.claude-opus-5-5[1m] "400k" {self.DROPPED_MODEL}',
              False)])
 
     def test_the_env_variable_reads_suffixes_and_a_bare_number_as_tokens(self):

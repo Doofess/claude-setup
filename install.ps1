@@ -2219,19 +2219,28 @@ function ConvertFrom-EnvWindow([string]$text) {
   [pscustomobject]@{ Kind = 'in_range'; Tokens = [long]$round; Read = [long]$round }
 }
 
+# A property of $object whose name is $name in the same case, or $null: PSObject.Properties[...] ignores case, and
+# Claude Code's settings keys are case-sensitive, so {"AutoCompactWindow": 400000} is no window to it.
+function Get-ExactProperty($object, [string]$name) {
+  $p = $object.PSObject.Properties[$name]
+  if ($p -and $p.Name -ceq $name) { $p } else { $null }
+}
+
 # The `Auto-compact window` row: for each model the template's modelSettings gives an auto-compact window (Opus 5.5's
 # 400000), the window the user settings give it. The order, probed on Claude Code 2.1.332:
 # CLAUDE_CODE_AUTO_COMPACT_WINDOW (settings.json's env, which Claude Code puts over the shell's $shellEnv), then the
 # model's modelSettings entry, then the top-level autoCompactWindow, else auto. Within modelSettings, read from 2.1.336's
 # binary: the exact key, else a [1m] or dated spelling, skipping an entry whose value is dropped. Each source is read as
 # 2.1.336 reads it (ConvertFrom-EnvWindow, ConvertFrom-SettingsWindow), so 400k passes for 400000 only in the env
-# variable. A value the engine ignores or drops is passed over, as the engine passes over it, and one it raises to the
+# variable. The settings keys (modelSettings, autoCompactWindow, the model's) count only in their exact case
+# (Get-ExactProperty); the env variable's name, as Windows reads it, in any case. A value the engine ignores or drops is passed over, as the engine passes over it, and one it raises to the
 # 100000 minimum is used so; either fails the row, with the reason after the window. What window an "auto" (or unset)
 # gives Opus 5.5 is unprobed (a Sonnet entry's "auto" gave 400000 on 2.1.336), so the row reads auto as no token count
 # and fails it. A project's or local settings file outranks the user file in a session there; those are not read.
 function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
   $envName = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'
   $dropped = 'dropped: not an integer from 100000 to 9007199254740991'
+  $droppedModel = 'dropped: not "auto" or an integer from 100000 to 9007199254740991'
   $tplModels = $template.PSObject.Properties['modelSettings']
   $want = @(); $have = @(); $ok = $true
   foreach ($m in @(if ($tplModels -and (Test-IsObject $tplModels.Value)) { $tplModels.Value.PSObject.Properties })) {
@@ -2255,27 +2264,29 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
       }
     }
     if ($null -eq $window) {
-      $per = $settings.PSObject.Properties['modelSettings']
+      $per = Get-ExactProperty $settings 'modelSettings'
       # A dropped entry is noted only where, kept, it would have been the window: the exact key, or another spelling
       # ahead of the first kept one, and neither when the exact key is kept.
-      $exact = $null; $alias = $null; $exactNote = @(); $aliasNotes = @()
+      $exact = $null; $alias = $null; $exactValue = $null; $aliasValue = $null; $exactNote = @(); $aliasNotes = @()
       if ($per -and (Test-IsObject $per.Value)) {
         foreach ($e in $per.Value.PSObject.Properties) {
-          if (-not (Test-IsObject $e.Value) -or -not $e.Value.PSObject.Properties['autoCompactWindow']) { continue }
+          if (-not (Test-IsObject $e.Value)) { continue }
+          $acw = Get-ExactProperty $e.Value 'autoCompactWindow'
+          if (-not $acw) { continue }
           if ((($e.Name -replace '\[1m\]$', '') -replace '-\d{8}$', '') -cne $m.Name) { continue }
-          $value = $e.Value.autoCompactWindow
+          $value = $acw.Value
           $kept = $null -ne (ConvertFrom-SettingsWindow $value $true)
-          $note = "modelSettings.$($e.Name) $(ConvertTo-Json -InputObject $value -Compress) $dropped"
-          if ($e.Name -ceq $m.Name) { if ($kept) { $exact = $e } else { $exactNote = @($note) } }
-          elseif ($null -eq $alias) { if ($kept) { $alias = $e } else { $aliasNotes += $note } }
+          $note = "modelSettings.$($e.Name) $(ConvertTo-Json -InputObject $value -Compress) $droppedModel"
+          if ($e.Name -ceq $m.Name) { if ($kept) { $exact = $e; $exactValue = $value } else { $exactNote = @($note) } }
+          elseif ($null -eq $alias) { if ($kept) { $alias = $e; $aliasValue = $value } else { $aliasNotes += $note } }
         }
       }
       if ($null -eq $exact) { $notes += $exactNote + $aliasNotes }
-      $entry = if ($exact) { $exact } else { $alias }
-      $top = $settings.PSObject.Properties['autoCompactWindow']
-      if ($entry) {
-        $window = $entry.Value.autoCompactWindow; $tokens = ConvertFrom-SettingsWindow $window $true
-        $source = if ($entry -eq $exact) { 'modelSettings' } else { "modelSettings $($entry.Name)" }
+      $top = Get-ExactProperty $settings 'autoCompactWindow'
+      if ($exact) {
+        $window = $exactValue; $tokens = ConvertFrom-SettingsWindow $window $true; $source = 'modelSettings'
+      } elseif ($alias) {
+        $window = $aliasValue; $tokens = ConvertFrom-SettingsWindow $window $true; $source = "modelSettings $($alias.Name)"
       } elseif ($top -and $null -ne (ConvertFrom-SettingsWindow $top.Value $false)) {
         $window = $top.Value; $source = 'top level'; $tokens = ConvertFrom-SettingsWindow $window $false
       } else {
