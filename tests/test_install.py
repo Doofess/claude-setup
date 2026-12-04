@@ -1337,8 +1337,102 @@ class SkillOverridesRetractBase:
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.read_json(self.state)["skillOverrides"], template["skillOverrides"])
 
+    def test_the_repos_template_takes_back_the_app_icon_override_an_earlier_install_wrote(self):
+        # app-icon is retired (#199): designer-app-icons replaced it, and the install deletes its folder.
+        self.install({"docx": "off", "app-icon": "off"})
+        r = run_engine(self.engine, self.script, self.settings, os.path.join(ROOT, "settings.json"), self.state)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(json.loads(r.stdout), ["app-icon"])
+        self.assertNotIn("app-icon", self.overrides())
+        self.assertNotIn("app-icon", self.read_json(self.state)["skillOverrides"])
+
 
 per_engine(SkillOverridesRetractBase, globals())
+
+
+# Skill folders the setup retired (#199: app-icon, which designer-app-icons replaced), run on a scratch ~/.claude/skills
+# and a scratch backup folder: never the PC's own.
+class RetiredSkillsBase:
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = os.path.realpath(tempfile.mkdtemp())
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.skills = os.path.join(self.work, ".claude", "skills")
+        self.backup = os.path.join(self.work, ".claude", "backups", "claude-setup-stamp")
+        self.icon = os.path.join(self.skills, "app-icon")
+        for rel, data in (("SKILL.md", b"---\nname: app-icon\n---\n"), (os.path.join("scripts", "make.py"), b"print(1)\n")):
+            os.makedirs(os.path.dirname(os.path.join(self.icon, rel)), exist_ok=True)
+            with open(os.path.join(self.icon, rel), "wb") as f:
+                f.write(data)
+        for name in ("designer-app-icons", "mine"):
+            os.makedirs(os.path.join(self.skills, name))
+            with open(os.path.join(self.skills, name, "SKILL.md"), "wb") as f:
+                f.write(b"---\nname: %s\n---\n" % name.encode())
+
+    def retire(self, dry=False):
+        driver = tempfile.mkdtemp(dir=self.tmp)   # outside self.work, which the tests snapshot
+        script = os.path.join(driver, "case.ps1")
+        body = "Remove-RetiredSkills @('app-icon', 'gone-already') $in.skills $in.backup -DryRun:([bool]$in.dry)"
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions("Remove-RetiredSkills")).replace("{BODY}", body))
+        path = os.path.join(driver, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"skills": self.skills, "backup": self.backup, "dry": dry}, f)
+        r = run_engine(self.engine, script, path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "")
+        out = json.loads(r.stdout)
+        return out["Removed"], (out["Row"]["Name"], out["Row"]["Actual"], out["Row"]["Status"])
+
+    def test_a_retired_skill_folder_is_backed_up_then_deleted_and_every_other_skill_stays(self):
+        others = {n: snapshot(os.path.join(self.skills, n)) for n in ("designer-app-icons", "mine")}
+        icon = snapshot(self.icon)
+        removed, row = self.retire()
+        self.assertEqual(removed, ["app-icon"])
+        self.assertFalse(os.path.exists(self.icon))
+        self.assertEqual(sorted(os.listdir(self.skills)), ["designer-app-icons", "mine"])
+        self.assertEqual({n: snapshot(os.path.join(self.skills, n)) for n in others}, others)
+        saved = snapshot(os.path.join(self.backup, "skills", "app-icon"))
+        self.assertEqual({k: v[0] for k, v in saved.items() if not k.endswith(os.sep)},
+                         {k: v[0] for k, v in icon.items() if not k.endswith(os.sep)})
+        self.assertEqual(row, ("Retired skills", "none", "ok"))
+        before = snapshot(self.work)
+        self.assertEqual(self.retire(), ([], ("Retired skills", "none", "ok")))
+        self.assertEqual(snapshot(self.work), before)   # a second run writes nothing
+
+    def test_the_check_reads_a_retired_skill_left_on_the_pc_as_a_fail_and_writes_nothing(self):
+        before = snapshot(self.work)
+        self.assertEqual(self.retire(dry=True), ([], ("Retired skills", "app-icon present", "FAIL")))
+        self.assertEqual(snapshot(self.work), before)
+        shutil.rmtree(self.skills)
+        self.assertEqual(self.retire(dry=True), ([], ("Retired skills", "none", "ok")))   # no skills folder at all
+
+
+per_engine(RetiredSkillsBase, globals())
+
+
+class RetiredSkillsStaticTest(unittest.TestCase):
+    def test_the_install_retires_app_icon_after_the_skills_copy_and_the_check_only_reads(self):
+        text = read("install.ps1").replace("\r\n", "\n")
+        start = text.index(INSTALL_BLOCK)
+        self.assertIn("$retiredSkills = @('app-icon')\n", text[:start])
+        block = text[start:text.index("# 11. Verify")]
+        call = "Remove-RetiredSkills $retiredSkills (Join-Path $claudeDir 'skills') $backup"
+        self.assertLess(block.index("foreach ($skill in Get-ChildItem (Join-Path $repo 'skills')"), block.index(call + "\n"))
+        tail = text[text.index("# 11. Verify"):]
+        self.assertIn("(%s -DryRun).Row" % call, tail)
+        self.assertEqual(re.findall(r"Remove-RetiredSkills \$retiredSkills .*\$backup(?! -DryRun)", tail), [])
+
+    def test_no_retired_skill_is_one_the_repo_installs(self):
+        names = re.search(r"^\$retiredSkills = @\((.*)\)$", read("install.ps1"), re.MULTILINE).group(1)
+        for name in re.findall(r"'([^']+)'", names):
+            self.assertFalse(os.path.exists(os.path.join(ROOT, "skills", name)), name)
 
 
 def ps_functions(*names):

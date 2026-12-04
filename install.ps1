@@ -14,7 +14,8 @@
      project's disabledMcpServers from ~/.claude.json (clean_slate.py), and writes ~/.claude/settings.json fresh from
      the template. The key is written only when nothing failed
   3. Copies statusbar.py, themes/, skills/ and the saved workflows (workflows/*.js, into ~/.claude/workflows/, where a
-     workflow the user added stays) into ~/.claude, writes global/CLAUDE.md as ~/.claude/CLAUDE.md when that
+     workflow the user added stays) into ~/.claude, deletes the retired skill folder ~/.claude/skills/app-icon (copied
+     into the backup folder's skills\ first), writes global/CLAUDE.md as ~/.claude/CLAUDE.md when that
      is missing or differs (after step 2, which deletes the old one once per PC), and clones Doofess/agent-wiki to
      C:\dev\agent-wiki, whatever folder this clone is in, when it is missing or fast-forwards it when it is clean and
      behind, through git with gh's credentials. A wiki with local changes or unpushed commits is reported and left as it is.
@@ -64,7 +65,7 @@
  13. Prints the `Same experience` table (font, colour scheme, the settings file, Claude Code theme, status line, Opus
      5.5's auto-compact window, mod folder, tool versions and the native Claude Code install, the global rules file,
      the saved workflows, the agent-wiki clone, this clone's and the wiki's commit identities, the pre-merge gate
-     script, ruff, Biome, Matt Pocock's plugin, the designer's tools and the newest Photoshop ProgID, the designer's agent
+     script, no retired skill folder, ruff, Biome, Matt Pocock's plugin, the designer's tools and the newest Photoshop ProgID, the designer's agent
      files, settings file, launcher, the file each shell (Windows PowerShell, PowerShell 7, Git Bash, cmd) runs for
      `designer` and the taste-notes folder, and the OneDrive sync's folder, shared memory, keybindings and memory
      conflicts) and fails when a row is FAIL
@@ -1151,6 +1152,33 @@ function Remove-NamedFolders([string[]]$names, [string]$parent) {
     if (Test-Path -LiteralPath $p -PathType Container) { Remove-Item -LiteralPath $p -Recurse -Force; $removed += $n }
   }
   return $removed
+}
+
+# Skill folders under ~/.claude/skills that the setup has retired, taken off on every run (not once, as the clean slate's
+# are): app-icon, the retired icon-creator agent's, which designer-app-icons replaced (#199). Its override left the
+# template with it, so a folder left behind would load as an active skill.
+$retiredSkills = @('app-icon')
+
+# Copies each folder in $names found under $skillsDir into $backup\skills, then deletes it; every other skill stays.
+# -DryRun changes nothing. Returns Removed (the names it deleted) and the `Retired skills` row as the PC is left: ok when
+# none of them is there, FAIL when one is.
+function Remove-RetiredSkills([string[]]$names, [string]$skillsDir, [string]$backup, [switch]$DryRun) {
+  $removed = @()
+  foreach ($n in $names) {
+    $p = Join-Path $skillsDir $n
+    if ($DryRun -or -not (Test-Path -LiteralPath $p -PathType Container)) { continue }
+    $saved = Join-Path $backup 'skills'
+    New-Item -ItemType Directory -Force $saved | Out-Null
+    Copy-Item -LiteralPath $p (Join-Path $saved $n) -Recurse -Force
+    Remove-Item -LiteralPath $p -Recurse -Force
+    $removed += $n
+  }
+  $left = @($names | Where-Object { Test-Path -LiteralPath (Join-Path $skillsDir $_) -PathType Container })
+  $actual = 'none'
+  $status = 'ok'
+  if ($left.Count) { $actual = ($left -join ', ') + ' present'; $status = 'FAIL' }
+  $row = [pscustomobject]@{ Name = 'Retired skills'; Expected = 'none of ' + ($names -join ', ') + ' in ~/.claude/skills'; Actual = $actual; Status = $status }
+  return [pscustomobject]@{ Removed = $removed; Row = $row }
 }
 
 # A ';'-separated Path without $entry: every entry equal to it (ignoring slash style, trailing slash and case) is dropped.
@@ -3663,6 +3691,11 @@ if (-not $Check) {
     New-Item -ItemType Directory -Force $dest | Out-Null
     Copy-Item (Join-Path $skill.FullName '*') $dest -Recurse -Force
   }
+  # Retired skills (see $retiredSkills), backed up into $backup\skills first. A failure is the `Retired skills` row's.
+  try {
+    $retired = Remove-RetiredSkills $retiredSkills (Join-Path $claudeDir 'skills') $backup
+    foreach ($n in @($retired.Removed)) { Write-Host "    deleted ~/.claude/skills/$n (retired; a copy is in $backup\skills)" }
+  } catch { Write-Color "    retired skills: $($_.Exception.Message)" 203 }
   # Saved workflows: each workflows/*.js becomes ~/.claude/workflows/<file>; a workflow the user added there stays.
   try {
     $workflows = @(Install-Workflows $workflowsSource $workflowsDir)
@@ -4224,6 +4257,8 @@ Add-SameRow 'Wiki commit identity' 'user.name and user.email set' $wikiIdRow.Act
 $gate = Join-Path $claudeDir 'skills\pre-merge-review\gate.py'
 $gateOk = Test-Path -LiteralPath $gate -PathType Leaf
 Add-SameRow 'Pre-merge gate' '~/.claude/skills/pre-merge-review/gate.py' $(if ($gateOk) { 'present' } else { 'missing' }) $gateOk
+# A retired skill's folder left on the PC loads as an active skill, since its override left the template (#199).
+try { $sameRows += (Remove-RetiredSkills $retiredSkills (Join-Path $claudeDir 'skills') $backup -DryRun).Row } catch { Add-SameRow 'Retired skills' "none of $($retiredSkills -join ', ') in ~/.claude/skills" "unreadable: $($_.Exception.Message)" $false }
 # The builders' check hooks lint with these two; without them every edit's check fails.
 $ruffVersion = Get-RuffVersion $ruffCli
 Add-SameRow 'ruff' 'ruff found' $(if ($ruffVersion) { "ruff $ruffVersion" } else { 'not found' }) ([bool]$ruffVersion)

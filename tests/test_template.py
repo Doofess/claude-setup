@@ -16,7 +16,7 @@ REMOVED_ENV = ("CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_DISABLE_FAST_MODE")
 # stored under it is ignored, so it takes the qualified one.
 UNIVERSAL_SKILLS_OFF = (
     "docx", "pdf", "pptx", "xlsx", "docs", "dataviz", "computer-use", "anthropic-skills:deep-research",
-    "claude-approvals", "fewer-permission-prompts", "app-icon",
+    "claude-approvals", "fewer-permission-prompts",
 )
 
 
@@ -68,8 +68,9 @@ class TemplatePolicyTest(unittest.TestCase):
     def test_the_universal_skill_overrides_are_exactly_these_and_all_off(self):
         overrides = template()["skillOverrides"]
         self.assertEqual(overrides, dict.fromkeys(UNIVERSAL_SKILLS_OFF, "off"))
-        self.assertEqual(len(overrides), 11)
+        self.assertEqual(len(overrides), 10)
         self.assertNotIn("deep-research", overrides)
+        self.assertNotIn("app-icon", overrides)   # retired (#199): the install deletes its folder
 
 
 def load(*parts):

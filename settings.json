@@ -29,7 +29,6 @@
     "computer-use": "off",
     "anthropic-skills:deep-research": "off",
     "claude-approvals": "off",
-    "fewer-permission-prompts": "off",
-    "app-icon": "off"
+    "fewer-permission-prompts": "off"
   }
 }

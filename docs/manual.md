@@ -262,7 +262,7 @@ This repo is a project like any other, with a toolset of its own that is install
   scouts, three verifiers and a merger. CLAUDE.md's Agents section says what each does and when the lead uses it.
   Claude Code's built-in agents (Explore, Plan, general-purpose) stay. [The roster](#the-roster) below has each agent's
   toolset.
-- **Project trims.** On top of the 11 skills the template turns off everywhere, this repo turns off
+- **Project trims.** On top of the 10 skills the template turns off everywhere, this repo turns off
   `built-in-browser` and `chrome-browser` (its browser is Playwright) and `claude-api` (nothing here calls the Claude
   API).
 - **A browser, for one agent**: the Playwright MCP server (headless Edge) is written into the live checker's own file,
@@ -362,6 +362,8 @@ font and colour scheme. On a PC that still has the old setup, its first run also
 - copies each saved workflow, `workflows/*.js`, into `~/.claude/workflows/` when it is missing or differs: Claude Code
   (2.1.332) loads user-level workflows from there (only `.js`, at most 512 KiB, named by `meta.name`), and a project's
   `.claude/workflows/` wins over them. Only the repo's own files are written; any other file there is yours and stays;
+- deletes the retired skill folder `~/.claude/skills/app-icon` (the old icon-creator agent's; `designer-app-icons`
+  replaced it), after copying it into the run's backup folder as `skills\app-icon`. Every other skill folder stays;
 - clones the wiki, `Doofess/agent-wiki`, to `C:\dev\agent-wiki`, whatever folder the claude-setup clone is in, when it
   is missing, and fast-forwards it (`git fetch`, then `git merge --ff-only`) when it is clean and behind. Git runs with GitHub CLI's credentials and never asks for a password, so `gh auth login` must
   come first. A wiki with uncommitted changes, untracked files or unpushed commits, or on no branch, is left exactly
@@ -610,7 +612,7 @@ them). Then one row per shell, `designer in Windows PowerShell`, `designer in Po
 it runs for `designer`. The launcher's own file is ok; `not found`, or another `designer` found first, is a FAIL; a
 shell the PC lacks shows `kept`, since its own row fails. Last, `Taste notes folder` (`<OneDrive>\Claude\designer`
 there; `kept` without OneDrive).
-Six rows cover the global layer, and read only too: `Global rules file` (`~/.claude/CLAUDE.md` byte for byte the
+Seven rows cover the global layer, and read only too: `Global rules file` (`~/.claude/CLAUDE.md` byte for byte the
 same as `global/CLAUDE.md`; `missing` or `differs` is a FAIL, and so is a clone without the source), `Saved workflows`
 (each `workflows/*.js` and its state in `~/.claude/workflows/`; one `missing` or `differs` is a FAIL), `agent-wiki`
 (`clean`, or what it is instead: `missing`, `not a clone` and `unreachable` are a FAIL; `dirty`, `ahead`,
@@ -620,7 +622,9 @@ fast-forward then failed; `-Check` reads the remote with `git ls-remote` and nev
 (the `user.name <user.email>` the claude-setup clone commits as; an unset one is a FAIL that names what to type,
 `gh auth login`, then the clone's `install.cmd`, whose next full run sets it from gh), `Wiki commit identity`
 (the same for the wiki clone; an unset one, or no clone, is a FAIL until the next full run
-copies the claude-setup clone's) and `Pre-merge gate` (`~/.claude/skills/pre-merge-review/gate.py` present).
+copies the claude-setup clone's), `Pre-merge gate` (`~/.claude/skills/pre-merge-review/gate.py` present) and
+`Retired skills` (no `~/.claude/skills/app-icon`: its override left the template, so a folder left behind would load as
+an active skill; a FAIL until the next full install deletes it).
 One row covers this repo's own plugin: `Matt Pocock plugin` (`claude plugin list --json`, run in the clone, shows
 `mattpocock-skills@claude-plugins-official` at project scope for this clone (a `projectPath` that is its main checkout
 or under it) with no error; `missing`, with the CLI's error when it
@@ -721,7 +725,7 @@ Not versioned on purpose: `~/.claude.json` (login state; the reset edits two tog
 The user level (written into `~/.claude/` on every PC) holds only:
 
 - the template (`settings.json` here, written into `~/.claude/settings.json`): the status line, the `custom:clear`
-  theme, the session-cards mod, permissions (`bypassPermissions`), the model (`opus`) at `xhigh` effort, the 11 skills
+  theme, the session-cards mod, permissions (`bypassPermissions`), the model (`opus`) at `xhigh` effort, the 10 skills
   no project uses turned off, and a few preferences (`autoCompactWindow` at 300k, with Opus 5.5's own 400k auto-compact window in
   `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run);
 - the global rules (`global/CLAUDE.md` here, written as `~/.claude/CLAUDE.md`; see [The team lead](#the-team-lead));
@@ -790,9 +794,9 @@ Entries are compared ignoring slash style, trailing slash and case.
 - The rule: the user level holds only what every project needs. Plugins, MCP servers, language servers, hooks and
   agents are added in the project (or session) that uses them, so a session loads only what it needs. The exception is
   the designer and its design critic: user-level agent files, so `designer` works in every project.
-- Skills are trimmed the other way round. The template turns off the 11 that no project uses (`docx`, `pdf`, `pptx`,
+- Skills are trimmed the other way round. The template turns off the 10 that no project uses (`docx`, `pdf`, `pptx`,
   `xlsx`, `docs`, `dataviz`, `computer-use`, `anthropic-skills:deep-research`, `claude-approvals`,
-  `fewer-permission-prompts`, `app-icon`), and a project turns off more in its own `skillOverrides`. Claude Code applies
+  `fewer-permission-prompts`), and a project turns off more in its own `skillOverrides`. Claude Code applies
   both, key by key, so a project never repeats a template key. The installer's merge keeps a machine's own overrides.
 - To get a built-in tool back that Claude Code ships on, or to turn one off, use that project's `.claude/settings.json`
   or `/config`.
