@@ -2649,19 +2649,33 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
   [pscustomobject]@{ Expected = ($want -join '; '); Actual = ($have -join '; '); Ok = $ok }
 }
 
+# Whether Claude Code's Git Bash (`bash -c`) runs $command's paths as written (PR #211 review round 3): no quoted ~ (bash
+# expands only an unquoted one), no backslash outside double quotes (bash drops it), and $homeDir, when it has a space,
+# only inside quotes (bash splits it there). Get-StatusLineOwner still takes such a command as ours, so the merge
+# replaces it; the row fails it.
+function Test-BashRunnable([string]$command, [string]$homeDir = $HOME) {
+  if ($command -match '"~[\\/]') { return $false }
+  $unquoted = $command -replace '"[^"]*"', '""'
+  if ($unquoted.Contains('\')) { return $false }
+  $h = $homeDir.TrimEnd('\', '/')
+  if ($h.Contains(' ') -and $unquoted -match ([regex]::Escape($h) -replace '\\\\|/', '[\\/]')) { return $false }
+  $true
+}
+
 # The `Status line command` row: --labels exactly when the PC has no Nerd Font, as Set-StatusLineLabels leaves it. Its
 # keys count only in their exact case, as Claude Code reads them. Another app's command (Get-ForeignStatusLine) is Kept,
 # neither run nor judged (#209).
-function Get-StatusLineRow($settings, [bool]$hasNerdFont) {
+function Get-StatusLineRow($settings, [bool]$hasNerdFont, [string]$homeDir = $HOME) {
   $sl = Get-ExactProperty $settings 'statusLine'
   $c = if ($sl -and (Test-IsObject $sl.Value)) { Get-ExactProperty $sl.Value 'command' } else { $null }
   $cmd = if ($c) { [string]$c.Value } else { '' }
-  # Ok for every spelling of ours (Get-StatusLineOwner), with --labels exactly when there is no Nerd Font (PR #211).
+  # Ok for a spelling of ours (Get-StatusLineOwner) that Git Bash runs (Test-BashRunnable), with --labels exactly when
+  # there is no Nerd Font (PR #211).
   $labels = $cmd -match '\s--labels\s*$'
   [pscustomobject]@{
     Expected = 'ends with statusbar.py' + $(if ($hasNerdFont) { '' } else { ' --labels' })
     Actual = $(if ($cmd) { $cmd } else { 'unset' })
-    Ok = [bool]($cmd -and (Get-StatusLineOwner $cmd) -eq 'ours' -and $labels -ne $hasNerdFont)
+    Ok = [bool]($cmd -and (Get-StatusLineOwner $cmd $homeDir) -eq 'ours' -and (Test-BashRunnable $cmd $homeDir) -and $labels -ne $hasNerdFont)
     Kept = [bool](Get-ForeignStatusLine $settings)
   }
 }
@@ -3610,19 +3624,20 @@ $ErrorActionPreference = 'Continue'
 $settingsRead = Read-InstalledSettings $settingsPath
 $installed = $settingsRead.Settings
 Write-Step 'Status bar check'
-$py = & python -c "import sys;print(sys.version_info[:2]>=(3,10))" 2>&1
-if (("$py").Trim() -ne 'True') {
-  $failures += "status bar: python is not Python 3.10+ (the Windows Store alias?): $py"
+# Another app's command is kept (#209): not run, not judged, and our bar's python 3.10+ is not needed for it (PR #211
+# review round 3); its `Status line command` row reads kept.
+$keptBar = Get-ForeignStatusLine $installed
+if ($keptBar) {
+  if (-not $quiet) { Write-Color "    kept, not run (another app's): $keptBar" 228 }
 } else {
+  $py = & python -c "import sys;print(sys.version_info[:2]>=(3,10))" 2>&1
   $slProp = Get-ExactProperty $installed 'statusLine'   # the keys in their exact case, as Claude Code reads them
   $slCommand = if ($slProp -and (Test-IsObject $slProp.Value)) { Get-ExactProperty $slProp.Value 'command' } else { $null }
   $barCommand = if ($slCommand) { [string]$slCommand.Value } else { '' }
-  # Another app's command is kept (#209): not run, not judged; its `Status line command` row reads kept.
-  $keptBar = Get-ForeignStatusLine $installed
-  if (-not $barCommand) {
+  if (("$py").Trim() -ne 'True') {
+    $failures += "status bar: python is not Python 3.10+ (the Windows Store alias?): $py"
+  } elseif (-not $barCommand) {
     $failures += 'status bar: ~/.claude/settings.json has no statusLine.command'
-  } elseif ($keptBar) {
-    if (-not $quiet) { Write-Color "    kept, not run (another app's): $keptBar" 228 }
   } else {
     $sample = (& python -I -S (Join-Path $repo 'statusbar.py') --demo-json) -join "`n"
     $bar = Test-StatusBar $barCommand $sample

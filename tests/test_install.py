@@ -3742,7 +3742,8 @@ class NewPcBase:
         for font in (True, False):
             self.assertEqual(self.labels({"theme": "x"}, font), {"Result": "", "Settings": {"theme": "x"}})
 
-    STATUS_LINE = ("Test-IsObject", "Get-ExactProperties", "Get-ExactProperty", "Get-StatusLineOwner", "Get-ForeignStatusLine")
+    STATUS_LINE = ("Test-IsObject", "Get-ExactProperties", "Get-ExactProperty", "Get-StatusLineOwner", "Get-ForeignStatusLine",
+                   "Test-BashRunnable")
 
     def bar_row(self, settings, font):
         return self.run_fn(self.STATUS_LINE + ("Get-StatusLineRow",), "Get-StatusLineRow $in.settings ([bool]$in.font)", settings=settings, font=font)
@@ -3776,14 +3777,25 @@ class NewPcBase:
                 self.assertEqual(r["Expected"], "ends with statusbar.py" + ("" if font else " --labels"))
         r = self.bar_row({}, True)
         self.assertEqual((r["Actual"], r["Ok"]), ("unset", False))
-        # PR #211 review round 2: Ok follows Get-StatusLineOwner, so every spelling of ours passes, and none of another.
-        quoted = 'python -I -S "~/.claude/statusbar.py"'
-        for command, font, ok in ((quoted, True, True), (quoted + " --labels", False, True), (quoted, False, False),
-                                  (self.BAR + " ", True, True), (self.BAR + " --labels ", False, True),
-                                  (self.BAR + " --labels ", True, False), ("python ~/.claude/statusline.py", True, False)):
-            with self.subTest(command=command, font=font):
-                r = self.bar_row({"statusLine": {"command": command}}, font)
-                self.assertEqual((r["Actual"], r["Ok"], r["Kept"]), (command, ok, False))
+        # PR #211 review round 2: Ok follows Get-StatusLineOwner, so a spelling of ours passes, and none of another's.
+        # Round 3: only a spelling Claude Code's Git Bash can run. Bash keeps a quoted ~ as it is, drops an unquoted
+        # backslash and splits an unquoted path at its space. Those are still ours (the merge replaces them), but FAIL.
+        quoted = 'python -I -S "C:/Users/Home Office/.claude/statusbar.py"'
+        cases = ((quoted, True, True), (quoted + " --labels", False, True), (quoted, False, False),
+                 (self.BAR + " ", True, True), (self.BAR + " --labels ", False, True),
+                 (self.BAR + " --labels ", True, False), ("python ~/.claude/statusline.py", True, False),
+                 ('"C:\\Program Files\\Python313\\python.exe" -I -S ~/.claude/statusbar.py', True, True),
+                 ('python -I -S "~/.claude/statusbar.py"', True, False),
+                 ("python -I -S ~\\.claude\\statusbar.py", True, False),
+                 ("C:\\Python313\\python.exe -I -S ~/.claude/statusbar.py", True, False),
+                 ('python -I -S "C:\\Users\\Home Office\\.claude\\statusbar.py"', True, True),
+                 ("python -I -S C:/Users/Home Office/.claude/statusbar.py", True, False))
+        out = self.run_fn(self.STATUS_LINE + ("Get-StatusLineRow",),
+                          "@(foreach ($c in $in.cases) { Get-StatusLineRow ([pscustomobject]@{ statusLine = "
+                          "[pscustomobject]@{ command = $c[0] } }) ([bool]$c[1]) 'C:\\Users\\Home Office' })",
+                          cases=cases)
+        for (command, _font, ok), r in zip(cases, out, strict=True):
+            self.assertEqual((r["Actual"], r["Ok"], r["Kept"]), (command, ok, False), command)
 
     def test_the_status_line_row_reads_its_keys_in_their_exact_case(self):
         # PR #172 round 1: keys that differ only in case share one property holding the last, so a later StatusLine
@@ -5250,10 +5262,12 @@ class NewPcStaticTest(unittest.TestCase):
         rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow 'Status line command' ")]
         self.assertEqual(rows, ["Add-SameRow 'Status line command' $slRow.Expected $slRow.Actual $slRow.Ok $slRow.Kept"])
         check = tail[tail.index("Write-Step 'Status bar check'"):tail.index("Write-Step 'Session cards mod'")]
-        self.assertIn("$keptBar = Get-ForeignStatusLine $installed", check)
-        guard = check.index("} elseif ($keptBar) {")
-        self.assertLess(check.index("if (-not $barCommand) {"), guard)
-        self.assertLess(guard, check.index("$bar = Test-StatusBar $barCommand $sample"))
+        # PR #211 review round 3: decided first, so a kept bar skips the python 3.10+ test too (our bar never runs).
+        kept = check.index("$keptBar = Get-ForeignStatusLine $installed")
+        guard = check.index("if ($keptBar) {")
+        self.assertLess(kept, guard)
+        self.assertLess(guard, check.index("$py = & python"))
+        self.assertLess(check.index("$py = & python"), check.index("$bar = Test-StatusBar $barCommand $sample"))
         self.assertEqual(check.count("$failures +="), 3)
         # The install names the kept command at step 6b, from the file it leaves.
         text = read("install.ps1").replace("\r\n", "\n")

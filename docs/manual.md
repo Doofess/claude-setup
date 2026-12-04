@@ -473,7 +473,8 @@ face and `cellHeight`, the `Campbell` colour scheme, `Claude Code settings` (`~/
 JSON object; before the first install it reads `missing`, a FAIL, and the rows that read the file fail with it, with
 no raw error; keys that differ only in case and a lone mis-cased block, which the install refuses (see the merge
 rules), fail it too, named, while the other rows still read the file), Claude Code's theme (`custom:clear` with its file), the status line command (ending in `--labels`
-exactly when the PC has no Nerd Font; another app's command shows `kept`, named, and is not run: see the merge
+exactly when the PC has no Nerd Font, and written so Git Bash runs it: no quoted `~`, no backslash outside quotes, a
+home path with a space only in quotes; another app's command shows `kept`, named, and is not run: see the merge
 rules), `Auto-compact window` (the auto-compact window `~/.claude/settings.json` gives
 Opus 5.5, in Claude Code's order, probed on 2.1.332: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in its `env` or the shell's (one
 in `env` hides the shell's), then the model's `modelSettings` entry, then the top-level `autoCompactWindow`. Each value
