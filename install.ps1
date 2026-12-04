@@ -1526,6 +1526,149 @@ function Install-Biome([string]$repoDir, [scriptblock]$biome, [scriptblock]$npm,
   return $r
 }
 
+# ---- The designer's local tools ----
+# Python 3.13 with rembg under it (background removal), and Playwright with its Chromium (HTML capture) in a designer-tools
+# folder, as proven on 2026-12-04 (#198). 3.13 is reached only through the py launcher (`py -3.13`): the setup's `python`
+# stays what it was, so the install keeps 3.13 off PATH. $py, $winget, $npm, $npx and $node run the CLIs (scriptblocks
+# that get the arguments), so the tests pass fakes. The first rembg run downloads its model, so none is fetched here.
+
+# The version `py -3.13` runs ('3.13.17'), or '' when the launcher or the runtime is missing. '-3.13' is a string, never a
+# number for PowerShell to format.
+function Get-Py313Version([scriptblock]$py) {
+  $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
+  try {
+    $global:LASTEXITCODE = 0
+    $out = (& $py '-3.13' -c 'import platform;print(platform.python_version())' 2>&1 | Out-String).Trim()
+  } catch { return '' }
+  if ($LASTEXITCODE -ne 0) { return '' }
+  if ($out -match '^3\.13\.\d+$') { return $out }
+  return ''
+}
+
+# Installs Python 3.13 for this user through winget when `py -3.13` finds none, then runs $refreshPath (a py launcher the
+# install adds is only on the registry's PATH) and reads the version again. The override replaces the package's switches
+# with its own user-scope ones but PrependPath=0: the default puts Python313 first on PATH, and `python` would become 3.13.
+# Returns Action ('none', 'installed' or 'failed'), Version and Error.
+function Install-Py313([scriptblock]$py, [scriptblock]$winget, [scriptblock]$refreshPath = {}) {
+  $r = [pscustomobject]@{ Action = 'none'; Version = (Get-Py313Version $py); Error = '' }
+  if ($r.Version) { return $r }
+  $ErrorActionPreference = 'Continue'
+  try {
+    $global:LASTEXITCODE = 0
+    $out = @(& $winget install -e --id Python.Python.3.13 --scope user --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity --override '/quiet InstallAllUsers=0 PrependPath=0' 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+  } catch { $out = @($_.Exception.Message) }
+  & $refreshPath
+  $r.Version = Get-Py313Version $py
+  if ($r.Version) { $r.Action = 'installed' }
+  else { $r.Action = 'failed'; $r.Error = "winget install Python.Python.3.13 gave no py -3.13: $(@($out)[-1])" }
+  return $r
+}
+
+# The rembg version pip shows under `py -3.13` ('2.0.88'), or '' when it is missing or there is no 3.13.
+function Get-RembgVersion([scriptblock]$py) {
+  $ErrorActionPreference = 'Continue'
+  try {
+    $global:LASTEXITCODE = 0
+    $out = (& $py '-3.13' -m pip show rembg 2>&1 | Out-String)
+  } catch { return '' }
+  if ($LASTEXITCODE -ne 0) { return '' }
+  $m = [regex]::Match($out, '(?m)^Version:\s*(\S+)')
+  if ($m.Success) { return $m.Groups[1].Value }
+  return ''
+}
+
+# Installs rembg with its CPU runtime and its command line under `py -3.13` when pip shows none; never without 3.13.
+# Returns Action ('none', 'installed' or 'failed'), Version and Error.
+function Install-Rembg([scriptblock]$py) {
+  $r = [pscustomobject]@{ Action = 'none'; Version = (Get-RembgVersion $py); Error = '' }
+  if ($r.Version) { return $r }
+  if (-not (Get-Py313Version $py)) { $r.Action = 'failed'; $r.Error = 'no Python 3.13 (py -3.13) to install rembg under'; return $r }
+  $ErrorActionPreference = 'Continue'
+  try {
+    $global:LASTEXITCODE = 0
+    $out = @(& $py '-3.13' -m pip install 'rembg[cpu,cli]' 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+  } catch { $out = @($_.Exception.Message) }
+  $r.Version = Get-RembgVersion $py
+  if ($r.Version) { $r.Action = 'installed' }
+  else { $r.Action = 'failed'; $r.Error = "py -3.13 -m pip install rembg[cpu,cli] gave no rembg: $(@($out)[-1])" }
+  return $r
+}
+
+# Playwright in $dir (its node_modules) and the Chromium it drives: Version (from its package.json, '' when it is not
+# installed there), Browser (the Chromium Playwright names, run in $dir through $node, when that file is there: the shared
+# %LOCALAPPDATA%\ms-playwright cache), Dir and State: 'ok', 'no chromium' or 'missing'. Reads only, so -Check uses it.
+function Get-PlaywrightState([string]$dir, [scriptblock]$node) {
+  $s = [pscustomobject]@{ State = 'missing'; Version = ''; Browser = ''; Dir = $dir }
+  $pkg = Join-Path $dir 'node_modules\playwright\package.json'
+  if (-not (Test-Path -LiteralPath $pkg -PathType Leaf)) { return $s }
+  $s.Version = [string](Read-Utf8 $pkg | ConvertFrom-Json).version
+  $s.State = 'no chromium'
+  $ErrorActionPreference = 'Continue'
+  Push-Location -LiteralPath $dir
+  try {
+    $global:LASTEXITCODE = 0
+    $out = @(& $node -e 'console.log(require(''playwright'').chromium.executablePath())' 2>&1 | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    $code = $LASTEXITCODE
+  } catch { $out = @(); $code = 1 }
+  finally { Pop-Location }
+  if ($code -eq 0 -and $out.Count -and (Test-Path -LiteralPath $out[-1] -PathType Leaf)) { $s.Browser = $out[-1]; $s.State = 'ok' }
+  return $s
+}
+
+# Puts Playwright and its Chromium in $dir when Get-PlaywrightState finds them missing: the folder and a private
+# package.json when there are none, `npm install playwright` when it is not there, then `npx playwright install chromium`,
+# all run in $dir. Returns the state after (State, Version, Browser, Dir), Action ('none', 'installed' or 'failed') and Error.
+function Install-Playwright([string]$dir, [scriptblock]$npm, [scriptblock]$npx, [scriptblock]$node) {
+  $s = Get-PlaywrightState $dir $node
+  $r = [pscustomobject]@{ State = $s.State; Version = $s.Version; Browser = $s.Browser; Dir = $dir; Action = 'none'; Error = '' }
+  if ($s.State -eq 'ok') { return $r }
+  New-Item -ItemType Directory -Force $dir | Out-Null
+  $pkg = Join-Path $dir 'package.json'
+  if (-not (Test-Path -LiteralPath $pkg)) { Write-Utf8NoBom $pkg "{`n  `"name`": `"designer-tools`",`n  `"private`": true`n}`n" }
+  $ErrorActionPreference = 'Continue'
+  $failed = ''
+  Push-Location -LiteralPath $dir
+  try {
+    if ($s.State -eq 'missing') {
+      $global:LASTEXITCODE = 0
+      $out = @(& $npm install playwright --no-audit --no-fund 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+      if ($LASTEXITCODE -ne 0) { $failed = "npm install playwright in ${dir}: $(@($out)[-1])" }
+    }
+    if (-not $failed) {
+      $global:LASTEXITCODE = 0
+      $out = @(& $npx playwright install chromium 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+      if ($LASTEXITCODE -ne 0) { $failed = "npx playwright install chromium in ${dir}: $(@($out)[-1])" }
+    }
+  } catch { $failed = $_.Exception.Message }
+  finally { Pop-Location }
+  $after = Get-PlaywrightState $dir $node
+  $r.State = $after.State; $r.Version = $after.Version; $r.Browser = $after.Browser
+  if (-not $failed -and $after.State -eq 'ok') { $r.Action = 'installed' }
+  else {
+    $r.Action = 'failed'
+    $r.Error = if ($failed) { $failed } else { "Playwright in $dir is still $($after.State) after npm and npx" }
+  }
+  return $r
+}
+
+# The same-experience rows for the three (Name, Expected, Actual, Status), each FAIL while its tool is missing. Reads only.
+function Get-DesignerToolRows([scriptblock]$py, [string]$dir, [scriptblock]$node) {
+  $rows = @()
+  $pyVersion = Get-Py313Version $py
+  $pyActual = if ($pyVersion) { $pyVersion } else { 'not found' }
+  $rows += [pscustomobject]@{ Name = 'Python 3.13'; Expected = 'py -3.13 runs 3.13'; Actual = $pyActual; Status = $(if ($pyVersion) { 'ok' } else { 'FAIL' }) }
+  $rembg = ''
+  if ($pyVersion) { $rembg = Get-RembgVersion $py }
+  $rembgActual = if ($rembg) { "rembg $rembg" } elseif ($pyVersion) { 'not found' } else { 'no Python 3.13' }
+  $rows += [pscustomobject]@{ Name = 'rembg'; Expected = 'rembg under py -3.13'; Actual = $rembgActual; Status = $(if ($rembg) { 'ok' } else { 'FAIL' }) }
+  try {
+    $pw = Get-PlaywrightState $dir $node
+    $pwActual = if ($pw.State -eq 'missing') { 'not found' } elseif ($pw.State -eq 'ok') { "$($pw.Version), Chromium found" } else { "$($pw.Version), no Chromium" }
+  } catch { $pw = [pscustomobject]@{ State = 'unreadable' }; $pwActual = "unreadable: $($_.Exception.Message)" }
+  $rows += [pscustomobject]@{ Name = 'Playwright'; Expected = "playwright and its Chromium in $dir"; Actual = $pwActual; Status = $(if ($pw.State -eq 'ok') { 'ok' } else { 'FAIL' }) }
+  return $rows
+}
+
 # ---- Matt Pocock's plugin ----
 # This repo's .claude/settings.json turns mattpocock-skills@claude-plugins-official on at project scope, but Claude Code
 # does not download a plugin that only project settings enable: each clone installs it once, at project scope, from the
@@ -3106,6 +3249,11 @@ $ruffCli = { & ruff @args }
 $wingetCli = { & winget @args }
 $npmCli = { & npm.cmd @args }   # npm.cmd, not npm.ps1, which a strict execution policy blocks
 $biomeCli = { param([string]$dir) & (Join-Path $dir 'node_modules\.bin\biome.cmd') @args }   # $dir from Get-BiomeDir
+# The designer's local tools (#198): Python 3.13 through the py launcher only, and Playwright in its own folder.
+$pyCli = { & py @args }
+$npxCli = { & npx.cmd @args }   # npx.cmd, as npm.cmd above
+$nodeCli = { & node @args }
+$designerTools = Join-Path $env:LOCALAPPDATA 'designer-tools'
 # The one plugin a run without -Project installs (the user's decision, 2026-11-30): Matt Pocock's, which this repo's
 # .claude/settings.json turns on at project scope, from the marketplace it comes from.
 $mattPlugin = 'mattpocock-skills@claude-plugins-official'
@@ -3529,6 +3677,29 @@ if (-not $Check) {
     else { Write-Color "    Biome $($biomeNow.Have) is already installed" 244 }
   }
 
+  # 10b, continued. The designer's local tools (#198), each when missing: Python 3.13 for this user, kept off PATH (winget), rembg
+  # under it (pip; its model comes with the first run), and Playwright with Chromium in $designerTools (npm, npx). Their
+  # rows below fail while one is still missing.
+  Write-Step 'Designer tools (Python 3.13, rembg, Playwright)'
+  try {
+    $py313Now = Install-Py313 $pyCli $wingetCli { $env:Path = "$env:Path;" + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
+  } catch { $py313Now = [pscustomobject]@{ Action = 'failed'; Version = ''; Error = $_.Exception.Message } }
+  if ($py313Now.Action -eq 'installed') { Write-Host "    installed Python $($py313Now.Version) (py -3.13)" }
+  elseif ($py313Now.Action -eq 'failed') { Write-Color "    $($py313Now.Error)" 203 }
+  else { Write-Color "    Python $($py313Now.Version) is already installed (py -3.13)" 244 }
+  try { $rembgNow = Install-Rembg $pyCli } catch { $rembgNow = [pscustomobject]@{ Action = 'failed'; Version = ''; Error = $_.Exception.Message } }
+  if ($rembgNow.Action -eq 'installed') { Write-Host "    installed rembg $($rembgNow.Version) under py -3.13" }
+  elseif ($rembgNow.Action -eq 'failed') { Write-Color "    $($rembgNow.Error)" 203 }
+  else { Write-Color "    rembg $($rembgNow.Version) is already installed" 244 }
+  if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
+    Write-Color '    npm not found on PATH; install Node (winget install OpenJS.NodeJS), then run this script again' 203
+  } else {
+    try { $pwNow = Install-Playwright $designerTools $npmCli $npxCli $nodeCli } catch { $pwNow = [pscustomobject]@{ Action = 'failed'; Error = $_.Exception.Message } }
+    if ($pwNow.Action -eq 'installed') { Write-Host "    installed Playwright $($pwNow.Version) and Chromium in $designerTools" }
+    elseif ($pwNow.Action -eq 'failed') { Write-Color "    $($pwNow.Error)" 203 }
+    else { Write-Color "    Playwright $($pwNow.Version) and Chromium are already installed" 244 }
+  }
+
   # 10c. Matt Pocock's plugin, at project scope from this clone (one install covers its worktrees too), after every
   # settings.json write above: adding the marketplace declares it in ~/.claude/settings.json. The row below fails while
   # it is not installed here.
@@ -3688,6 +3859,8 @@ Add-SameRow 'ruff' 'ruff found' $(if ($ruffVersion) { "ruff $ruffVersion" } else
 # Biome is read where the edit check finds it, so a worktree's row reads (and names) its main checkout's node_modules.
 try { $biome = Get-BiomeState $repo $biomeCli } catch { $biome = [pscustomobject]@{ State = "unreadable: $($_.Exception.Message)"; Want = ''; Have = ''; Dir = (Get-BiomeDir $repo) } }
 Add-SameRow 'Biome' "@biomejs/biome $($biome.Want) in $($biome.Dir)\node_modules" $(if ($biome.State -eq 'ok' -or $biome.State -eq 'differs') { "$($biome.Have)" } else { $biome.State }) ($biome.State -eq 'ok')
+# The designer's local tools (#198): Python 3.13 (py -3.13), rembg under it, and Playwright with Chromium.
+$sameRows += Get-DesignerToolRows $pyCli $designerTools $nodeCli
 # Matt Pocock's plugin, as `claude plugin list --json` run in this clone shows it: without it the builders lose their
 # preloaded tdd and the lead its /mattpocock-skills:* commands, with only a debug-log warning.
 try { $matt = Get-ProjectPluginState $repo $mattPlugin } catch { $matt = [pscustomobject]@{ State = 'unreadable'; Detail = $_.Exception.Message } }
