@@ -39,7 +39,7 @@ are the whole procedure; the gate rows further down apply only where it is wired
    scratch folder under the temp directory if the run writes anything, the verdict quoting the command and its output;
    a claim only a merge, a push or a GitHub call could settle goes to the user. Accept none on the reviewer's say-so,
    and dismiss none as "probably fine". A finding about workflow or policy, not about what the code does, goes to the
-   user: their decision is its verdict's reason. Each finding ends as one of:
+   user (from round 3 on, step 5 files it): their decision is its verdict's reason. Each finding ends as one of:
    - **fixed**: the code showed the problem, or the user decided to change it; say what changed.
    - **not changed**: the code shows the finding is wrong or harmless, or the user decided to leave it; name the
      line, test or user decision that shows it.
@@ -49,8 +49,12 @@ are the whole procedure; the gate rows further down apply only where it is wired
    known limit in the PR's description. Each added clause or code path draws the next round's findings. Commit the
    fixes on the PR's branch, in the checkout or worktree that has it, run the project's checks, push. New commits are
    a new head: back to step 2 for it (note the new `headRefOid`), however small the change. Stop when a review leaves
-   nothing that needs a change. If a third round still finds something that needs a change, stop and ask the user how
-   to go on.
+   nothing that needs a change. A round is a head's review (a step-3 rerun is the same round). From round 3 on, fix
+   only a **defect the PR introduces** (something the PR, a fix round included, makes work wrongly; not a case it
+   leaves uncovered), and file the other findings step 4 found real, and its workflow or policy ones, in one follow-up
+   issue for the PR, in the project's tracker, each **not changed**, left to #N (step 4's user decision, made in
+   advance). Go on to step 6 once a round leaves no such defect, without asking about the filed ones. Ask the user if
+   round 4 or later still finds a defect, or if there is no tracker to file in.
 6. **Record.** Write the verdicts to a file outside the repository (the system temp folder) with the file-writing tool,
    not a shell heredoc or `echo`: the gate refuses any shell command whose text holds a merge, even as data.
    One line per finding (`fixed` or `not changed`, `file:line`, what changed or why not), every round, newest

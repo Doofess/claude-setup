@@ -989,6 +989,28 @@ class FixStepTest(unittest.TestCase):
                        "commit the fixes on the pr's branch, in the checkout or worktree that has it"):
             self.assertIn(anchor, fixes)
 
+    def test_full_rounds_cap_at_two_then_only_a_defect_the_pr_introduces_is_fixed_and_the_pr_merges(self):
+        # SIM 0016 (#158): on 2026-12-04 PRs #149, #153 and #154 ran 3 to 5 rounds, and at every stop the owner chose
+        # "merge and file the rest". That choice is now made in advance: from round 3 on only a defect the PR
+        # introduces is fixed (a fix round's too, such as a guard that fails open, which "regression" missed), the
+        # other real findings go to one follow-up issue for the PR as step 4's user decision, and the user hears only
+        # of a defect that survives or of a project with no tracker. A defect fix is a new head, so it goes back to
+        # step 2 and its own round; step 6 waits for a round with no such defect.
+        fixes = self.step("5. **Fixes.**")
+        for anchor in ("however small the change", "a round is a head's review (a step-3 rerun is the same round)",
+                       "from round 3 on, fix only a **defect the pr introduces**", "a fix round included",
+                       "not a case it leaves uncovered", "findings step 4 found real, and its workflow or policy ones,",
+                       "one follow-up issue for the pr",
+                       "the project's tracker", "**not changed**, left to #n", "step 4's user decision, made in advance",
+                       "go on to step 6 once a round leaves no such defect", "without asking about the filed ones",
+                       "round 4 or later still finds a defect", "no tracker to file in"):
+            self.assertIn(anchor, fixes)
+        for gone in ("stop and ask the user how to go on", "fix only a **regression**", "or would send to the user"):
+            self.assertNotIn(gone, fixes)
+        # Step 4 sends a workflow or policy finding to the user; read in order, it points at step 5's filing. A claim
+        # only a merge, a push or a GitHub call could settle still goes to the user.
+        self.assertIn("goes to the user (from round 3 on, step 5 files it)", self.step("4. **Check the findings.**"))
+
     def test_the_review_reads_a_checkout_at_the_prs_head(self):
         # SIM 0026 (#148): reviews ran in a checkout at an older commit, so one judged from the diff alone and
         # another searched the old files. The checkout returns to its branch after triage, as a detached HEAD hides
