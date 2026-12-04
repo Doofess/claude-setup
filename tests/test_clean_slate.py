@@ -22,7 +22,8 @@ import clean_slate
 
 PS_FUNCTIONS = (
     "Read-Utf8", "Write-Utf8NoBom", "Test-IsObject", "Test-IsArray", "Merge-Json", "Format-DirKey", "Merge-PluginDirs",
-    "Merge-ClaudeSettings", "Get-StateValue", "Set-StateValue", "Remove-StateValue", "Test-CleanSlateStep",
+    "Get-ExactProperties", "Get-ExactProperty", "Get-StatusLineOwner", "Get-ForeignStatusLine", "Merge-ClaudeSettings",
+    "Get-StateValue", "Set-StateValue", "Remove-StateValue", "Test-CleanSlateStep",
     "Set-CleanSlateStep", "Remove-AllUserPlugins", "Get-MarketplaceNames", "Remove-Marketplaces",
     "Remove-ClaudeAgentsAndRules", "Remove-NamedFolders", "Remove-PathEntry", "Remove-UserPathEntry", "Remove-KotlinLsp",
     "Clear-ClaudeJson", "Invoke-Git", "Get-MainCheckout", "Test-UnderFolder", "Invoke-CleanSlate", "Get-GlobalRulesState", "Install-GlobalRules",
@@ -348,6 +349,8 @@ class CleanSlateBase:
             "hooks": {"PreToolUse": []}, "deniedMcpServers": [{"serverName": "x"}], "skillOverrides": {"docx": "off"},
             "env": {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet", "CLAUDE_CODE_PLUGIN_DIRS": "C:/old/mods/session-cards;C:/mine"},
             "advisorModel": "opus",
+            # Another app's status line, which a later install keeps (#209); the clean slate still writes fresh.
+            "statusLine": {"type": "command", "command": "npx -y ccstatusline@latest"},
         }))
         state = self.mkfile(".claude", "claude-setup-state.json", text=json.dumps({
             "repo": "C:/clone", "flags": ["-KeepFont"], "claude.ai Adobe": ["C:/dev/x"], "claudeInChromeDefaultEnabled": "off-once",

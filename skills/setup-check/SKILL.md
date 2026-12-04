@@ -38,15 +38,21 @@ Proves every shell on this PC shows the same setup, and repairs drift. Run every
    | `agent-wiki` reads `kept` (dirty, ahead, diverged or detached) | Their own work, left alone: commit and push it with `git -C <wiki> ...`. |
    | `agent-wiki` reads `kept` (behind) | Nothing to do: the other PC pushed, and the next full install fast-forwards it. |
    | `Photoshop` reads `kept` (`not installed`) | Nothing to do: Photoshop is theirs to install, and the installer only reads which is newest. |
+   | `Status line command` reads `kept` | Nothing to do: another app's status line, kept by the installer. Name its command from the row's Actual as theirs. |
 
 7. **Clean slate.** The `cleanSlate` key in the state file (read it like `repo` in step 1) must equal `$cleanSlateId` in
    the clone's `install.ps1` (another value is an older reset), and `cleanSlateSteps` must be gone (it lists the steps
    of an unfinished reset). Then `claude plugin list --json` must show no user-scope plugin besides the designer plugins
-   (`Get-DesignerPlugins` in `install.ps1`) and `@builtin` (Claude Code's own), `@inline` (session) and `@synced` (claude.ai);
-   `~/.claude/skills` must hold every folder of `<repo>\skills` (and claude.ai's `synced`), with no `underwater-photoshop`,
-   `find-skills` or `codex`; `~/.claude/agents` only the repo's `agents/*.md`; `~/.claude/settings.json` no `hooks` or
-   `deniedMcpServers`, and in `enabledPlugins` only the designer plugins, each `false`. A missing key or a leftover means
-   the reset did not finish: repair with step 5 and read its `Clean slate` lines. A plugin or agent the user adds on purpose later is theirs; report it, do not remove it.
+   (`Get-DesignerPlugins` in `install.ps1`) and the ones the installer leaves alone: `@builtin` (Claude Code's own),
+   `@inline` (session) and `@synced` (claude.ai); `~/.claude/skills` must hold every folder of `<repo>\skills` (and
+   claude.ai's `synced`), with no `underwater-photoshop`, `find-skills` or `codex`; `~/.claude/agents` only the repo's `agents/*.md`;
+   `~/.claude/settings.json` must have no `deniedMcpServers`, and in `enabledPlugins` only the designer plugins, each
+   `false`. A missing key or a leftover means the one-time reset did not finish: repair with step 5 and read
+   its `Clean slate` lines. A plugin or agent the user adds on purpose later is theirs, and so is every `hooks` entry
+   in `settings.json` (the user's or another app's): report each one and leave it. This prints each hook's event,
+   matcher and command, one per line, in either engine (keys that differ only in case make it throw: fix those first,
+   as the `Claude Code settings` row names them):
+   `(Get-Content "$HOME\.claude\settings.json" -Raw -Encoding UTF8 | ConvertFrom-Json).hooks.PSObject.Properties | ForEach-Object { $e = $_.Name; foreach ($m in $_.Value) { foreach ($k in $m.hooks) { "$e | $($m.matcher) | $($k.command)" } } }`.
 8. **Global layer.** The matrix's `Global rules file`, `Saved workflows`, `agent-wiki`, `Repo commit identity`,
    `Wiki commit identity`, `Pre-merge gate`, `Matt Pocock plugin` and the OneDrive sync's `OneDrive folder`,
    `Shared memory`, `Keybindings sync` and `Memory conflicts` rows cover it (the last four read kept without OneDrive); confirm by hand:
