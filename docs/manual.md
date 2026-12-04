@@ -3,7 +3,8 @@
 My Claude Code setup, kept in git so every PC I use looks and behaves the same. One script, `install.ps1`, sets up a fresh
 Windows machine: a custom status bar, a mod that tidies the conversation view, a theme, four skills, the global rules
 that make every session's main agent a team lead, the wiki that lead keeps, and the terminal's font and colours. At user
-level there are no plugins, agents, hooks, MCP servers or language servers: a project adds the ones it uses.
+level there are no plugins, hooks, MCP servers or language servers, and no agents but the designer and its design
+critic: a project adds the ones it uses.
 
 ![The status bar: repo, branch, model and effort, context meter, 5-hour and 7-day plan meters, cost, session time](images/statusbar.png)
 
@@ -346,6 +347,15 @@ font and colour scheme. On a PC that still has the old setup, its first run also
   lists for it, into `%LOCALAPPDATA%\designer-tools\bin`, which joins your user Path). ImageMagick and Inkscape have only
   an all-users installer, so Windows asks for permission for each; a refusal leaves that tool's row failing until the
   next run. Photoshop is yours to install and update: the installer only reads which version is newest;
+- installs the designer, on every run and after the clean slate: each `agents/*.md` into `~/.claude/agents/` when it is
+  missing or differs (an agent file of yours there is never changed or deleted), `~/.claude/designer-settings.json`
+  (`effortLevel: high`, since a session started with `--agent` ignores the agent's own effort), and the `designer`
+  command in `%LOCALAPPDATA%\designer-tools\bin`, which joins your user Path: `designer.cmd`, which cmd and both
+  PowerShells run, and an extensionless `designer` script, which Git Bash runs. Each runs
+  `claude --agent designer --settings <that settings file>` with whatever you type after `designer`. A terminal opened
+  before the run has the old PATH, so type `designer` in a new one. With OneDrive on the PC it also makes the
+  taste-notes folder, `<OneDrive>\Claude\designer`, where the designer keeps your picks and rejections; the installer
+  writes no file in it;
 - installs Matt Pocock's plugin, `mattpocock-skills@claude-plugins-official`, at project scope for the clone it runs
   from, when `claude plugin list --json` there does not show it installed, after adding the `claude-plugins-official`
   marketplace (`claude plugin marketplace add anthropics/claude-plugins-official --scope user`) when Claude Code's
@@ -542,6 +552,14 @@ is missing: `Python 3.13` (the version `py -3.13` runs), `rembg` (the version `p
 `no Python 3.13` without it) and `Playwright` (its version in `%LOCALAPPDATA%\designer-tools`, and whether the Chromium
 it names is there). The last is `Photoshop` (the newest `Photoshop.Application.<n>` ProgID in the registry, which the
 designer drives; a PC without Photoshop shows `not installed`, `kept`).
+Eight rows cover the designer itself, and read only too. `Agent files` (each `agents/*.md` byte for byte the same in
+`~/.claude/agents/`; one `missing` or `differs` is a FAIL), `Designer settings` (`~/.claude/designer-settings.json` the
+same as the installer writes it) and `Designer launcher` (`designer.cmd` and `designer` the same as the installer writes
+them). Then one row per shell, `designer in Windows PowerShell`, `designer in PowerShell 7`, `designer in Git Bash` and
+`designer in cmd`: the check starts that shell (no profile or AutoRun; Git Bash as a login shell) and asks it which file
+it runs for `designer`. The launcher's own file is ok; `not found`, or another `designer` found first, is a FAIL; a
+shell the PC lacks shows `kept`, since its own row fails. Last, `Taste notes folder` (`<OneDrive>\Claude\designer`
+there; `kept` without OneDrive).
 Six rows cover the global layer, and read only too: `Global rules file` (`~/.claude/CLAUDE.md` byte for byte the
 same as `global/CLAUDE.md`; `missing` or `differs` is a FAIL, and so is a clone without the source), `Saved workflows`
 (each `workflows/*.js` and its state in `~/.claude/workflows/`; one `missing` or `differs` is a FAIL), `agent-wiki`
@@ -616,6 +634,8 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 | `statusbar.py` | `~/.claude/statusbar.py`, run by `statusLine` in `settings.json` every 60 s so the reset countdowns move |
 | `skills/<name>/` | `~/.claude/skills/<name>/` |
 | `workflows/*.js` | `~/.claude/workflows/`, each file written when missing or different (`setup-review.js` is `/setup-review`); a workflow you add there yourself is never changed or deleted |
+| `agents/*.md` | `~/.claude/agents/`, each file written when missing or different (the designer and the design critic); an agent file you add there yourself is never changed or deleted |
+| none (the designer launcher) | `~/.claude/designer-settings.json`, and `designer.cmd` and `designer` in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path), each written when missing or different; the folder `<OneDrive>\Claude\designer` for the taste notes, made when missing |
 | `mods/session-cards/` | stays in the repo; `install.ps1` adds its folder to `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json` and checks it with `claude plugin validate --strict` |
 | `terminal/profile.json` | not copied; its font and `colorScheme` are written into Windows Terminal's `profiles.defaults`, and a `colorScheme` on the default profile itself is removed (see [`terminal/README.md`](../terminal/README.md)) |
 | `clean_slate.py` | not copied; the one-time reset runs it to edit `~/.claude.json` and the state file |
