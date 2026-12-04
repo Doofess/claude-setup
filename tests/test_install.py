@@ -6,10 +6,12 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import uuid
 import winreg
+import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -69,9 +71,20 @@ class InstallerTest(unittest.TestCase):
         # The user's decision (2026-11-30): the one plugin the setup installs is Matt Pocock's, at project scope from the
         # clone, plus the official marketplace it comes from when the config lacks it. The one-time reset uninstalls
         # user-scope plugins, and nothing enables, disables or updates one. Without --scope, the CLI would pick a
-        # project's scope when run inside a repo that has one.
+        # project's scope when run inside a repo that has one. Spec #182 (2026-12-04) adds the designer plugins:
+        # Install-DesignerPlugins alone installs, uninstalls and turns off those, each at user scope (DesignerPluginsTest).
         text = read("install.ps1")
-        self.assertNotRegex(text, r"claude plugin (enable|disable|update)\b")
+        flat = text.replace("\r\n", "\n")
+        start = flat.index("# Installs the designer plugins $ids at user scope")
+        end = flat.index("\n}\n", flat.index("function Install-DesignerPlugins(", start))
+        designer, rest = flat[start:end], flat[:start] + flat[end:]
+        self.assertNotRegex(text, r"claude plugin (enable|update)\b")
+        self.assertNotRegex(rest, r"claude plugin disable\b|'plugin', 'disable'")
+        runs = re.findall(r"& \$run @\('plugin', ([^)]*)\)", designer)
+        self.assertEqual(sorted({a.split(", ")[0].strip("'") for a in runs}), ["disable", "install", "marketplace", "uninstall"])
+        for args in runs:
+            if not args.startswith("'marketplace'"):
+                self.assertTrue(args.endswith("'--scope', 'user'"), args)
         lines = text.splitlines()
         # Every plugin command runs through a $claude scriptblock: the JSON lists through Invoke-Git, which reads them as
         # UTF-8 whatever the console's code page (#115).
@@ -176,11 +189,13 @@ class InstallerTest(unittest.TestCase):
 
     def test_installer_copies_the_global_rules_file_and_no_agents_or_presets(self):
         text = read("install.ps1")
-        for gone in ("agents", "mcp-presets", "plugins", ".claude-plugin", "mcp_off.py", "chrome_off.py"):
+        # agents/ is back since #190, holding only the designer's two agent files (spec #182), which #196 installs
+        # (DesignerLauncherBase): the folder is named once, and only its *.md files are copied.
+        for gone in ("mcp-presets", "plugins", ".claude-plugin", "mcp_off.py", "chrome_off.py"):
             self.assertFalse(os.path.exists(os.path.join(ROOT, gone)), gone)
         # From global/, only the rules file: the rest of the folder (if any) is not the installer's.
         self.assertEqual(re.findall(r"Join-Path \$repo 'global[^']*'", text), ["Join-Path $repo 'global\\CLAUDE.md'"])
-        self.assertNotIn("Join-Path $repo 'agents", text)
+        self.assertEqual(re.findall(r"Join-Path \$repo 'agents[^']*'", text), ["Join-Path $repo 'agents'"])
         for flag in ("SkipPlugins", "SkipLsp", "SkipKotlinLsp"):
             self.assertNotIn(flag, text)
 
@@ -304,6 +319,12 @@ class InstallerTest(unittest.TestCase):
 FIXTURES = os.path.join(ROOT, "tests", "fixtures", "terminal")
 PWSH = shutil.which("pwsh")
 POWERSHELL = shutil.which("powershell")
+_GIT = shutil.which("git")
+# Git Bash as shell_matrix.py finds it: bin\bash.exe beside git, or up to two folders above it.
+GIT_BASH = next((os.path.join(d, "bin", "bash.exe") for d in
+                 ([os.path.dirname(_GIT), os.path.dirname(os.path.dirname(_GIT)),
+                   os.path.dirname(os.path.dirname(os.path.dirname(_GIT)))] if _GIT else [])
+                 if os.path.exists(os.path.join(d, "bin", "bash.exe"))), None)
 ENGINE_SPECS = [
     ("pwsh", PWSH, ["-NoProfile", "-NonInteractive", "-File"]),
     ("powershell", POWERSHELL, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]),
@@ -1329,8 +1350,102 @@ class SkillOverridesRetractBase:
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.read_json(self.state)["skillOverrides"], template["skillOverrides"])
 
+    def test_the_repos_template_takes_back_the_app_icon_override_an_earlier_install_wrote(self):
+        # app-icon is retired (#199): designer-app-icons replaced it, and the install deletes its folder.
+        self.install({"docx": "off", "app-icon": "off"})
+        r = run_engine(self.engine, self.script, self.settings, os.path.join(ROOT, "settings.json"), self.state)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(json.loads(r.stdout), ["app-icon"])
+        self.assertNotIn("app-icon", self.overrides())
+        self.assertNotIn("app-icon", self.read_json(self.state)["skillOverrides"])
+
 
 per_engine(SkillOverridesRetractBase, globals())
+
+
+# Skill folders the setup retired (#199: app-icon, which designer-app-icons replaced), run on a scratch ~/.claude/skills
+# and a scratch backup folder: never the PC's own.
+class RetiredSkillsBase:
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = os.path.realpath(tempfile.mkdtemp())
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.skills = os.path.join(self.work, ".claude", "skills")
+        self.backup = os.path.join(self.work, ".claude", "backups", "claude-setup-stamp")
+        self.icon = os.path.join(self.skills, "app-icon")
+        for rel, data in (("SKILL.md", b"---\nname: app-icon\n---\n"), (os.path.join("scripts", "make.py"), b"print(1)\n")):
+            os.makedirs(os.path.dirname(os.path.join(self.icon, rel)), exist_ok=True)
+            with open(os.path.join(self.icon, rel), "wb") as f:
+                f.write(data)
+        for name in ("designer-app-icons", "mine"):
+            os.makedirs(os.path.join(self.skills, name))
+            with open(os.path.join(self.skills, name, "SKILL.md"), "wb") as f:
+                f.write(b"---\nname: %s\n---\n" % name.encode())
+
+    def retire(self, dry=False):
+        driver = tempfile.mkdtemp(dir=self.tmp)   # outside self.work, which the tests snapshot
+        script = os.path.join(driver, "case.ps1")
+        body = "Remove-RetiredSkills @('app-icon', 'gone-already') $in.skills $in.backup -DryRun:([bool]$in.dry)"
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions("Remove-RetiredSkills")).replace("{BODY}", body))
+        path = os.path.join(driver, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"skills": self.skills, "backup": self.backup, "dry": dry}, f)
+        r = run_engine(self.engine, script, path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "")
+        out = json.loads(r.stdout)
+        return out["Removed"], (out["Row"]["Name"], out["Row"]["Actual"], out["Row"]["Status"])
+
+    def test_a_retired_skill_folder_is_backed_up_then_deleted_and_every_other_skill_stays(self):
+        others = {n: snapshot(os.path.join(self.skills, n)) for n in ("designer-app-icons", "mine")}
+        icon = snapshot(self.icon)
+        removed, row = self.retire()
+        self.assertEqual(removed, ["app-icon"])
+        self.assertFalse(os.path.exists(self.icon))
+        self.assertEqual(sorted(os.listdir(self.skills)), ["designer-app-icons", "mine"])
+        self.assertEqual({n: snapshot(os.path.join(self.skills, n)) for n in others}, others)
+        saved = snapshot(os.path.join(self.backup, "skills", "app-icon"))
+        self.assertEqual({k: v[0] for k, v in saved.items() if not k.endswith(os.sep)},
+                         {k: v[0] for k, v in icon.items() if not k.endswith(os.sep)})
+        self.assertEqual(row, ("Retired skills", "none", "ok"))
+        before = snapshot(self.work)
+        self.assertEqual(self.retire(), ([], ("Retired skills", "none", "ok")))
+        self.assertEqual(snapshot(self.work), before)   # a second run writes nothing
+
+    def test_the_check_reads_a_retired_skill_left_on_the_pc_as_a_fail_and_writes_nothing(self):
+        before = snapshot(self.work)
+        self.assertEqual(self.retire(dry=True), ([], ("Retired skills", "app-icon present", "FAIL")))
+        self.assertEqual(snapshot(self.work), before)
+        shutil.rmtree(self.skills)
+        self.assertEqual(self.retire(dry=True), ([], ("Retired skills", "none", "ok")))   # no skills folder at all
+
+
+per_engine(RetiredSkillsBase, globals())
+
+
+class RetiredSkillsStaticTest(unittest.TestCase):
+    def test_the_install_retires_app_icon_after_the_skills_copy_and_the_check_only_reads(self):
+        text = read("install.ps1").replace("\r\n", "\n")
+        start = text.index(INSTALL_BLOCK)
+        self.assertIn("$retiredSkills = @('app-icon')\n", text[:start])
+        block = text[start:text.index("# 11. Verify")]
+        call = "Remove-RetiredSkills $retiredSkills (Join-Path $claudeDir 'skills') $backup"
+        self.assertLess(block.index("foreach ($skill in Get-ChildItem (Join-Path $repo 'skills')"), block.index(call + "\n"))
+        tail = text[text.index("# 11. Verify"):]
+        self.assertIn("(%s -DryRun).Row" % call, tail)
+        self.assertEqual(re.findall(r"Remove-RetiredSkills \$retiredSkills .*\$backup(?! -DryRun)", tail), [])
+
+    def test_no_retired_skill_is_one_the_repo_installs(self):
+        names = re.search(r"^\$retiredSkills = @\((.*)\)$", read("install.ps1"), re.MULTILINE).group(1)
+        for name in re.findall(r"'([^']+)'", names):
+            self.assertFalse(os.path.exists(os.path.join(ROOT, "skills", name)), name)
 
 
 def ps_functions(*names):
@@ -1926,7 +2041,1422 @@ class LintToolsBase:
 per_engine(LintToolsBase, globals())
 
 
-MATT = "mattpocock-skills@claude-plugins-official"
+# The designer's local tools (#198): Python 3.13 (winget, reached only through `py -3.13`), rembg under it (pip), and
+# Playwright with its Chromium in a designer-tools folder (npm, then npx). Each fake CLI logs its call and keeps its state
+# as marks in FAKE_STATE: 'py313' (Python 3.13 is there), 'rembg' (pip installed it), 'chrome.exe' (npx's Chromium).
+DESIGNER_DRIVER = r"""param([string]$Mode, [string]$Dir)
+$ErrorActionPreference = 'Stop'
+{HELPERS}
+function Write-Log($line) { Add-Content -LiteralPath $env:FAKE_LOG -Value $line }
+function Get-Mark($name) { Join-Path $env:FAKE_STATE $name }
+$fakePy = {
+  Write-Log ('py ' + ($args -join ' '))
+  if ($env:FAKE_PY -eq 'missing') { throw [System.Management.Automation.CommandNotFoundException]::new('py') }
+  $cmd = $args -join ' '
+  $global:LASTEXITCODE = 0
+  if (-not (Test-Path -LiteralPath (Get-Mark 'py313'))) {
+    # What the launcher prints for a minor it has no runtime for (seen for 3.12 on 2026-12-04).
+    Write-Output 'No runtime installed that matches 3.13'; $global:LASTEXITCODE = -1610612730; return
+  }
+  if ($cmd -like '-3.13 -c *') { Write-Output '3.13.17' }
+  elseif ($cmd -eq '-3.13 -m pip show rembg') {
+    if (Test-Path -LiteralPath (Get-Mark 'rembg')) { Write-Output 'Name: rembg'; Write-Output 'Version: 2.0.88' }
+    else { Write-Output 'WARNING: Package(s) not found: rembg'; $global:LASTEXITCODE = 1 }
+  } elseif ($cmd -eq '-3.13 -m pip install rembg[cpu,cli]') {
+    if ($env:FAKE_PIP -eq 'fail') { Write-Output 'ERROR: No matching distribution found'; $global:LASTEXITCODE = 1; return }
+    Set-Content -LiteralPath (Get-Mark 'rembg') -Value 'x'
+  } else { Write-Output "unknown command: $cmd"; $global:LASTEXITCODE = 2 }
+}
+$fakeWinget = {
+  Write-Log ('winget ' + ($args -join ' '))
+  if ($env:FAKE_WINGET -eq 'missing') { throw [System.Management.Automation.CommandNotFoundException]::new('winget') }
+  if ($env:FAKE_WINGET -eq 'ok') { Set-Content -LiteralPath (Get-Mark 'py313') -Value 'x'; $global:LASTEXITCODE = 0 }
+  else { Write-Output 'Installer failed with exit code: 1602'; $global:LASTEXITCODE = 1 }
+}
+# npm, npx and node work in the folder they are run in, as the real ones do.
+$fakeNpm = {
+  Write-Log ('npm ' + ($args -join ' ') + ' in ' + (Get-Location).Path)
+  if ($env:FAKE_NPM -eq 'fail') { Write-Output 'npm ERR! network'; $global:LASTEXITCODE = 1; return }
+  New-Item -ItemType Directory -Force 'node_modules\playwright' | Out-Null
+  Set-Content -LiteralPath 'node_modules\playwright\package.json' -Value '{"name":"playwright","version":"1.65.2"}'
+  $global:LASTEXITCODE = 0
+}
+$fakeNpx = {
+  Write-Log ('npx ' + ($args -join ' ') + ' in ' + (Get-Location).Path)
+  if ($env:FAKE_NPX -eq 'fail') { Write-Output 'Error: Download failed: server returned code 503'; $global:LASTEXITCODE = 1; return }
+  Set-Content -LiteralPath (Get-Mark 'chrome.exe') -Value 'x'
+  $global:LASTEXITCODE = 0
+}
+$fakeNode = {
+  Write-Log ('node ' + ($args -join ' ') + ' in ' + (Get-Location).Path)
+  if ($env:FAKE_NODE -eq 'missing') { throw [System.Management.Automation.CommandNotFoundException]::new('node') }
+  if (-not (Test-Path -LiteralPath 'node_modules\playwright')) { Write-Output "Error: Cannot find module 'playwright'"; $global:LASTEXITCODE = 1; return }
+  Write-Output (Get-Mark 'chrome.exe'); $global:LASTEXITCODE = 0   # where Chromium belongs, there or not
+}
+$r = switch ($Mode) {
+  'pw-state' { Get-PlaywrightState $Dir $fakeNode }
+  'pw-install' { Install-Playwright $Dir $fakeNpm $fakeNpx $fakeNode }
+  'rows' { ,@(Get-DesignerToolRows $fakePy $Dir $fakeNode) }
+  'py-version' { [pscustomobject]@{ Version = (Get-Py313Version $fakePy) } }
+  'py-install' { Install-Py313 $fakePy $fakeWinget { Write-Log 'refresh path' } }
+  'rembg-version' { [pscustomobject]@{ Version = (Get-RembgVersion $fakePy) } }
+  'rembg-install' { Install-Rembg $fakePy }
+}
+[Console]::Out.Write(($r | ConvertTo-Json -Compress))
+"""
+
+
+class DesignerToolsBase:
+    """The designer's local tools on a fresh PC: each installed when missing and left when present, with -Check rows."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.script = os.path.join(cls.tmp, "designer.ps1")
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(DESIGNER_DRIVER.replace("{HELPERS}", ps_functions(
+                "Read-Utf8", "Write-Utf8NoBom", "Get-Py313Version", "Install-Py313", "Get-RembgVersion", "Install-Rembg",
+                "Get-PlaywrightState", "Install-Playwright", "Get-DesignerToolRows")))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.state = os.path.join(self.work, "state")
+        os.makedirs(self.state)
+        self.dir = os.path.join(self.work, "designer-tools")   # not there yet, as on a fresh PC
+        self.log = os.path.join(self.work, "calls.log")
+        open(self.log, "w").close()
+        self.env = dict(engine_env(self.engine[0]), FAKE_LOG=self.log, FAKE_STATE=self.state)
+
+    def run_tools(self, mode, **fakes):
+        r = run_ps(self.engine[1] + [self.script, mode, self.dir], dict(self.env, **fakes))
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout + r.stderr)
+        return json.loads(r.stdout)
+
+    def calls(self, prefix):
+        with open(self.log, encoding="utf-8") as f:
+            return [l.strip() for l in f if l.startswith(prefix)]
+
+    def test_a_missing_python_313_is_installed_through_winget_once_without_touching_path(self):
+        self.assertEqual(self.run_tools("py-version")["Version"], "")
+        out = self.run_tools("py-install", FAKE_WINGET="ok")
+        self.assertEqual((out["Action"], out["Version"]), ("installed", "3.13.17"), out)
+        # The default installer prepends Python313 to PATH, so `python` would become 3.13 for every tool the setup runs
+        # (the hooks and tests call `python`): the override keeps the user-scope switches with PrependPath=0.
+        self.assertEqual(self.calls("winget"), [(
+            "winget install -e --id Python.Python.3.13 --scope user --source winget --accept-package-agreements"
+            " --accept-source-agreements --disable-interactivity --override /quiet InstallAllUsers=0 PrependPath=0")])
+        self.assertEqual(self.calls("refresh"), ["refresh path"])
+        out = self.run_tools("py-install", FAKE_WINGET="ok")
+        self.assertEqual((out["Action"], out["Version"]), ("none", "3.13.17"), out)
+        self.assertEqual(len(self.calls("winget")), 1)   # the second run calls no winget
+
+    def test_a_failed_winget_or_a_missing_launcher_is_a_failure_with_its_reason(self):
+        cases = (({"FAKE_WINGET": "fail"}, "1602"), ({"FAKE_WINGET": "missing"}, "winget"),
+                 ({"FAKE_WINGET": "ok", "FAKE_PY": "missing"}, "Python.Python.3.13"))   # the last leaves 3.13 installed
+        for fakes, reason in cases:
+            with self.subTest(**fakes):
+                out = self.run_tools("py-install", **fakes)
+                self.assertEqual((out["Action"], out["Version"]), ("failed", ""), out)
+                self.assertIn("Python.Python.3.13", out["Error"])
+                self.assertIn(reason, out["Error"])
+
+    def test_rembg_is_installed_under_python_313_once_and_no_model_is_fetched(self):
+        open(os.path.join(self.state, "py313"), "w").close()
+        self.assertEqual(self.run_tools("rembg-version")["Version"], "")
+        out = self.run_tools("rembg-install")
+        self.assertEqual((out["Action"], out["Version"]), ("installed", "2.0.88"), out)
+        self.assertIn("py -3.13 -m pip install rembg[cpu,cli]", self.calls("py"))
+        self.assertEqual([c for c in self.calls("py") if "rembg d" in c or "birefnet" in c], [])   # the first run fetches it
+        out = self.run_tools("rembg-install")
+        self.assertEqual((out["Action"], out["Version"]), ("none", "2.0.88"), out)
+        self.assertEqual(len([c for c in self.calls("py") if " install " in c]), 1)   # the second run installs nothing
+
+    def test_rembg_without_python_313_or_with_a_failed_pip_is_a_failure_with_its_reason(self):
+        out = self.run_tools("rembg-install")
+        self.assertEqual((out["Action"], out["Version"]), ("failed", ""), out)
+        self.assertIn("no Python 3.13", out["Error"])
+        self.assertEqual([c for c in self.calls("py") if " install " in c], [])
+        open(os.path.join(self.state, "py313"), "w").close()
+        out = self.run_tools("rembg-install", FAKE_PIP="fail")
+        self.assertEqual((out["Action"], out["Version"]), ("failed", ""), out)
+        self.assertIn("No matching distribution", out["Error"])
+
+    def assertSamePath(self, got, want):
+        self.assertEqual(os.path.normcase(os.path.realpath(got)), os.path.normcase(os.path.realpath(want)))
+
+    def in_dir(self, call):
+        """A call's arguments, after checking it ran in the designer-tools folder."""
+        args, cwd = call.split(" in ", 1)
+        self.assertSamePath(cwd, self.dir)
+        return args
+
+    def test_a_fresh_pc_gets_playwright_and_chromium_in_the_designer_tools_folder_once(self):
+        out = self.run_tools("pw-state")
+        self.assertEqual((out["State"], out["Version"], out["Browser"]), ("missing", "", ""), out)
+        out = self.run_tools("pw-install")
+        self.assertEqual((out["Action"], out["State"], out["Version"]), ("installed", "ok", "1.65.2"), out)
+        self.assertSamePath(out["Browser"], os.path.join(self.state, "chrome.exe"))
+        self.assertEqual([self.in_dir(c) for c in self.calls("npm")], ["npm install playwright --no-audit --no-fund"])
+        self.assertEqual([self.in_dir(c) for c in self.calls("npx")], ["npx playwright install chromium"])
+        with open(os.path.join(self.dir, "package.json"), encoding="utf-8") as f:
+            self.assertTrue(json.load(f)["private"])   # npm's own project file, so npm install keeps to the folder
+        out = self.run_tools("pw-install")
+        self.assertEqual((out["Action"], out["State"]), ("none", "ok"), out)
+        self.assertEqual((len(self.calls("npm")), len(self.calls("npx"))), (1, 1))   # the second run installs nothing
+
+    def test_playwright_without_its_chromium_gets_only_the_browser_and_keeps_its_package_json(self):
+        self.run_tools("pw-install", FAKE_NPX="fail")
+        pkg = os.path.join(self.dir, "package.json")
+        with open(pkg, "w", encoding="utf-8") as f:
+            f.write('{"dependencies": {"playwright": "^1.65.2"}}\n')   # this PC's own, from the 2026-12-04 probe
+        out = self.run_tools("pw-state")
+        self.assertEqual((out["State"], out["Version"], out["Browser"]), ("no chromium", "1.65.2", ""), out)
+        out = self.run_tools("pw-install")
+        self.assertEqual((out["Action"], out["State"]), ("installed", "ok"), out)
+        self.assertEqual(len(self.calls("npm")), 1)   # the first run's: the second ran only npx
+        self.assertEqual(len(self.calls("npx")), 2)
+        with open(pkg, encoding="utf-8") as f:
+            self.assertEqual(f.read(), '{"dependencies": {"playwright": "^1.65.2"}}\n')
+
+    def test_a_failed_npm_or_npx_is_a_failure_with_its_reason(self):
+        out = self.run_tools("pw-install", FAKE_NPM="fail")
+        self.assertEqual((out["Action"], out["State"]), ("failed", "missing"), out)
+        self.assertIn("npm ERR! network", out["Error"])
+        self.assertEqual(self.calls("npx"), [])   # no browser for a Playwright that is not there
+        out = self.run_tools("pw-install", FAKE_NPX="fail")
+        self.assertEqual((out["Action"], out["State"]), ("failed", "no chromium"), out)
+        self.assertIn("503", out["Error"])
+        out = self.run_tools("pw-state", FAKE_NODE="missing")
+        self.assertEqual(out["State"], "no chromium", out)
+
+    def test_reading_the_state_writes_nothing(self):
+        self.assertEqual(self.run_tools("pw-state")["State"], "missing")
+        self.assertFalse(os.path.exists(self.dir))
+        self.run_tools("pw-install")
+        before = snapshot(self.dir)
+        self.assertEqual(self.run_tools("pw-state")["State"], "ok")
+        self.assertEqual(snapshot(self.dir), before)
+
+    def rows(self, **fakes):
+        return {r["Name"]: (r["Actual"], r["Status"]) for r in self.run_tools("rows", **fakes)}
+
+    def test_the_check_has_a_row_for_each_tool_that_fails_while_it_is_missing(self):
+        self.assertEqual(self.rows(), {"Python 3.13": ("not found", "FAIL"), "rembg": ("no Python 3.13", "FAIL"),
+                                       "Playwright": ("not found", "FAIL")})
+        open(os.path.join(self.state, "py313"), "w").close()
+        self.run_tools("pw-install", FAKE_NPX="fail")
+        self.assertEqual(self.rows(), {"Python 3.13": ("3.13.17", "ok"), "rembg": ("not found", "FAIL"),
+                                       "Playwright": ("1.65.2, no Chromium", "FAIL")})
+        self.run_tools("rembg-install")
+        self.run_tools("pw-install")
+        before = (snapshot(self.dir), snapshot(self.state), len(self.calls("npm")), len(self.calls("npx")))
+        self.assertEqual(self.rows(), {"Python 3.13": ("3.13.17", "ok"), "rembg": ("rembg 2.0.88", "ok"),
+                                       "Playwright": ("1.65.2, Chromium found", "ok")})
+        self.assertEqual((snapshot(self.dir), snapshot(self.state), len(self.calls("npm")), len(self.calls("npx"))), before)
+        self.assertEqual([c for c in self.calls("py") if " install " in c], ["py -3.13 -m pip install rembg[cpu,cli]"])
+        [expected] = [r["Expected"] for r in self.run_tools("rows") if r["Name"] == "Playwright"]
+        self.assertIn(self.dir, expected)   # the row names the folder it reads
+
+
+per_engine(DesignerToolsBase, globals())
+
+
+class DesignerToolsStaticTest(unittest.TestCase):
+    def test_the_install_puts_the_tools_in_and_the_check_only_reads_them(self):
+        text = read("install.ps1").replace("\r\n", "\n")
+        start = text.index(INSTALL_BLOCK)
+        block = text[start:text.index("# 11. Verify")]
+        self.assertIn("$designerTools = Join-Path $env:LOCALAPPDATA 'designer-tools'\n", text[:start])
+        py = block.index("= Install-Py313 $pyCli $wingetCli ")
+        self.assertLess(py, block.index("= Install-Rembg $pyCli"))   # rembg goes under the 3.13 the step before installs
+        self.assertIn("= Install-Playwright $designerTools $npmCli $npxCli $nodeCli", block)
+        tail = text[text.index("# 11. Verify"):]
+        self.assertIn("$sameRows += Get-DesignerToolRows $pyCli $designerTools $nodeCli", tail)
+        for name in ("Install-Py313", "Install-Rembg", "Install-Playwright"):
+            self.assertNotIn(name, tail)   # -Check writes nothing
+
+
+
+# The designer's command-line tools (#197): each case lifts these functions, gives them scratch folders for
+# %LOCALAPPDATA%, %ProgramFiles% and %APPDATA%, and fakes for winget, npm, the download, the PATH lookup and the user
+# Path. The fake winget puts each id's exe where $in.lands says that id's real install puts it.
+DESIGNER_CLI_FUNCTIONS = ("Format-DirKey", "Add-UserPathEntry", "Remove-PathEntry", "Remove-UserPathEntry",
+                          "Add-EnvironmentBroadcastType", "Get-DesignerTools", "Find-DesignerTool",
+                      "Install-DesignerTool", "Get-DesignerToolRow", "Get-PhotoshopRow")
+DESIGNER_CLI_FAKES = r"""
+$fakeWinget = {
+  Add-Content -LiteralPath $in.log -Value ('winget ' + ($args -join ' '))
+  if ($in.winget -eq 'missing') { throw [System.Management.Automation.CommandNotFoundException]::new('winget') }
+  if ($in.winget -eq 'fail') { Write-Output 'Installer failed with exit code: 1602'; $global:LASTEXITCODE = 1602; return }
+  if ($args[0] -eq 'upgrade') {
+    # The exit codes winget gave on this PC on 2026-12-04 (agent-wiki shared/notes/windows, designer local tools).
+    if ($in.upgrade -eq 'current') { Write-Output 'No available upgrade found.'; $global:LASTEXITCODE = -1978335189; return }
+    if ($in.upgrade -eq 'other') { Write-Output 'No installed package found matching input criteria.'; $global:LASTEXITCODE = -1978335212; return }
+    if ($in.upgrade -eq 'fail') { Write-Output 'Installer failed with exit code: 1602'; $global:LASTEXITCODE = 1602; return }
+    # A newer version: its installer takes the old version's folder away and puts the new one where $in.lands says.
+    Get-ChildItem -LiteralPath $in.pf -Directory -Filter 'ImageMagick-*' | Remove-Item -Recurse -Force
+  }
+  $id = $args[[array]::IndexOf($args, '--id') + 1]
+  $file = [string]$in.lands.$id
+  New-Item -ItemType Directory -Force -Path (Split-Path $file) | Out-Null
+  Set-Content -LiteralPath $file -Value 'x'
+  $global:LASTEXITCODE = 0
+}
+$fakeNpm = {
+  Add-Content -LiteralPath $in.log -Value ('npm ' + ($args -join ' '))
+  if ($in.npm -eq 'missing') { throw [System.Management.Automation.CommandNotFoundException]::new('npm.cmd') }
+  if ($in.npm -eq 'fail') { Write-Output 'npm ERR! network'; $global:LASTEXITCODE = 1; return }
+  New-Item -ItemType Directory -Force -Path (Join-Path $in.ad 'npm') | Out-Null
+  Set-Content -LiteralPath (Join-Path $in.ad 'npm\svgo.cmd') -Value 'x'
+  $global:LASTEXITCODE = 0
+}
+$fakeDownload = {
+  param([string]$url, [string]$out)
+  Add-Content -LiteralPath $in.log -Value ('download ' + $url)
+  if ($in.download -eq 'fail') { throw 'The remote name could not be resolved' }
+  Copy-Item -LiteralPath $in.zip -Destination $out
+}
+$fakeWhich = { param([string]$name) if ($in.which -and $in.which.PSObject.Properties[$name]) { [string]$in.which.$name } }
+$fakePath = { param([string]$dir) Add-Content -LiteralPath $in.log -Value ('path ' + $dir) }
+$tools = @(Get-DesignerTools $in.lad $in.pf $in.ad)
+if ($in.sha) { ($tools | Where-Object { $_.Route -eq 'zip' }).Sha256 = $in.sha }
+function Invoke-Tool([string]$name) {
+  $t = $tools | Where-Object { $_.Name -eq $name }
+  Install-DesignerTool $t -which $fakeWhich -winget $fakeWinget -npm $fakeNpm -download $fakeDownload -addPath $fakePath
+}
+"""
+
+
+class DesignerCliToolsBase:
+    """resvg, ImageMagick 7, Inkscape, svgo, pastel and vtracer: installed when missing, skipped when present."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = os.path.realpath(tempfile.mkdtemp())
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.lad, self.pf, self.ad = (os.path.join(self.work, n) for n in ("LocalAppData", "ProgramFiles", "AppData"))
+        for d in (self.lad, self.pf, self.ad):
+            os.makedirs(d)
+        self.log = os.path.join(self.work, "calls.log")
+        open(self.log, "w").close()
+        self.lands = {
+            "linebender.resvg": os.path.join(self.lad, "Microsoft", "WinGet", "Links", "resvg.exe"),
+            "ImageMagick.ImageMagick": os.path.join(self.pf, "ImageMagick-7.1.2-Q16-HDRI", "magick.exe"),
+            "Inkscape.Inkscape": os.path.join(self.pf, "Inkscape", "bin", "inkscape.com"),
+            # No link for pastel: its exe stays in a folder named after the version, under the package's (2026-12-04).
+            "sharkdp.pastel": os.path.join(self.lad, "Microsoft", "WinGet", "Packages",
+                                           "sharkdp.pastel_Microsoft.Winget.Source_8wekyb3d8bbwe",
+                                           "pastel-v0.12.0-x86_64-pc-windows-msvc", "pastel.exe"),
+        }
+
+    def run_fn(self, body, **inputs):
+        driver = tempfile.mkdtemp(dir=self.tmp)   # outside self.work, which the tests snapshot
+        script = os.path.join(driver, "case.ps1")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*DESIGNER_CLI_FUNCTIONS)).replace("{BODY}", DESIGNER_CLI_FAKES + body))
+        path = os.path.join(driver, "in.json")
+        inputs = {"log": self.log, "lad": self.lad, "pf": self.pf, "ad": self.ad, "lands": self.lands, **inputs}
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(inputs, f)
+        r = run_engine(self.engine, script, path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "")
+        return json.loads(r.stdout)
+
+    def install(self, name, **inputs):
+        return self.run_fn("Invoke-Tool %s" % json.dumps(name).replace('"', "'"), **inputs)
+
+    def calls(self):
+        with open(self.log, encoding="utf-8") as f:
+            return [line.strip() for line in f if line.strip()]
+
+    @staticmethod
+    def files(root):
+        """The files under root, relative to it and sorted; [] when root is missing."""
+        return sorted(os.path.relpath(os.path.join(d, n), root) for d, _, names in os.walk(root) for n in names)
+
+    def winget(self, tool_id, scope=""):
+        return ("winget install -e --id %s%s --source winget --silent --accept-package-agreements "
+                "--accept-source-agreements --disable-interactivity" % (tool_id, " --scope " + scope if scope else ""))
+
+    def test_a_missing_resvg_is_installed_through_winget_once(self):
+        out = self.install("resvg")
+        self.assertEqual((out["Action"], out["Path"], out["Error"]), ("installed", self.lands["linebender.resvg"], ""), out)
+        self.assertEqual(self.calls(), [self.winget("linebender.resvg")])
+        out = self.install("resvg")
+        self.assertEqual((out["Action"], out["Path"]), ("none", self.lands["linebender.resvg"]), out)
+        self.assertEqual(len(self.calls()), 1)   # the second run calls no winget
+
+    def test_imagemagick_and_inkscape_install_at_machine_scope(self):
+        # Both have only a machine installer, so winget runs it through the UAC prompt, as PowerShell 7's install does.
+        for name, tool_id, exe in (("ImageMagick 7", "ImageMagick.ImageMagick", "magick.exe"),
+                                   ("Inkscape", "Inkscape.Inkscape", "inkscape.com")):
+            with self.subTest(name=name):
+                out = self.install(name)
+                self.assertEqual((out["Action"], out["Path"]), ("installed", self.lands[tool_id]), out)
+                self.assertEqual(os.path.basename(out["Path"]), exe)
+                self.assertEqual(self.calls()[-1], self.winget(tool_id, "machine"))
+
+    def old_magick(self):
+        """An ImageMagick 7 older than winget's, in its own version's folder."""
+        magick = os.path.join(self.pf, "ImageMagick-7.1.1-Q16-HDRI", "magick.exe")
+        os.makedirs(os.path.dirname(magick))
+        open(magick, "w").close()
+        return magick
+
+    def upgrade(self, tool_id):
+        return ("winget upgrade -e --id %s --source winget --silent --accept-package-agreements "
+                "--accept-source-agreements --disable-interactivity" % tool_id)
+
+    def test_an_older_imagemagick_7_is_upgraded_in_place_never_installed_beside(self):
+        # The spec: ImageMagick 7 upgraded in place, never a second copy, by the command proven on 2026-12-04.
+        self.old_magick()
+        out = self.install("ImageMagick 7")
+        self.assertEqual((out["Action"], out["Path"], out["Error"]),
+                         ("upgraded", self.lands["ImageMagick.ImageMagick"], ""), out)
+        self.assertEqual(self.calls(), [self.upgrade("ImageMagick.ImageMagick")])
+        self.assertEqual(self.files(self.pf), [os.path.join("ImageMagick-7.1.2-Q16-HDRI", "magick.exe")])
+
+    def test_an_imagemagick_7_with_nothing_newer_or_from_another_package_is_kept_not_installed_twice(self):
+        # ImageMagick.Q16 (or a hand install) is still ImageMagick 7; winget has no upgrade of its id for it, and an
+        # install of this id would add a second copy.
+        magick = self.old_magick()
+        for upgrade, note in (("current", "no newer version"), ("other", "not from winget's ImageMagick.ImageMagick")):
+            with self.subTest(upgrade=upgrade):
+                out = self.install("ImageMagick 7", upgrade=upgrade)
+                self.assertEqual((out["Action"], out["Path"], out["Error"]), ("none", magick, ""), out)
+                self.assertIn(note, out["Note"])
+                self.assertEqual(self.calls()[-1], self.upgrade("ImageMagick.ImageMagick"))
+        self.assertEqual(len(self.calls()), 2)
+        self.assertEqual(self.files(self.pf), [os.path.join("ImageMagick-7.1.1-Q16-HDRI", "magick.exe")])
+
+    def test_a_failed_imagemagick_upgrade_keeps_the_copy_with_its_reason(self):
+        # A refused permission prompt (1602) or no winget: the old copy still works, so it stays, and the install says why.
+        magick = self.old_magick()
+        for inputs, reason in (({"upgrade": "fail"}, "1602"), ({"winget": "missing"}, "winget")):
+            with self.subTest(**inputs):
+                out = self.install("ImageMagick 7", **inputs)
+                self.assertEqual((out["Action"], out["Path"]), ("kept", magick), out)
+                self.assertIn("winget upgrade ImageMagick.ImageMagick", out["Error"])
+                self.assertIn(reason, out["Error"])
+                self.assertIn(magick, out["Error"])
+        self.assertEqual(self.calls(), [self.upgrade("ImageMagick.ImageMagick")] * 2)
+        self.assertEqual(self.files(self.pf), [os.path.join("ImageMagick-7.1.1-Q16-HDRI", "magick.exe")])
+
+    def test_an_upgrade_that_leaves_no_imagemagick_7_is_a_failure(self):
+        # The id's next major would take version 7's place: the skills are written for 7, so its row fails and says so.
+        self.old_magick()
+        self.lands["ImageMagick.ImageMagick"] = os.path.join(self.pf, "ImageMagick-8.0.0-Q16-HDRI", "magick.exe")
+        out = self.install("ImageMagick 7")
+        self.assertEqual((out["Action"], out["Path"]), ("failed", ""), out)
+        self.assertIn("winget upgrade ImageMagick.ImageMagick left no ImageMagick 7", out["Error"])
+
+    def test_pastel_is_found_in_its_package_folder_which_has_no_link(self):
+        out = self.install("pastel")
+        self.assertEqual((out["Action"], out["Path"]), ("installed", self.lands["sharkdp.pastel"]), out)
+        self.assertEqual(self.calls(), [self.winget("sharkdp.pastel")])
+        self.assertEqual(self.install("pastel")["Action"], "none")
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_the_newest_versioned_folder_is_found_by_its_numbers_not_its_text(self):
+        # As text, 7.1.9 sorts after 7.1.10; the versions are compared as numbers (one Sort-Object covers pastel's too).
+        for version in ("7.1.9-Q16-HDRI", "7.1.10-Q16-HDRI", "7.0.11-Q16-HDRI"):
+            magick = os.path.join(self.pf, "ImageMagick-" + version, "magick.exe")
+            os.makedirs(os.path.dirname(magick))
+            open(magick, "w").close()
+        found = self.run_fn("Find-DesignerTool ($tools | Where-Object { $_.Name -eq 'ImageMagick 7' }) $fakeWhich")
+        self.assertEqual(found, os.path.join(self.pf, "ImageMagick-7.1.10-Q16-HDRI", "magick.exe"))
+        self.assertEqual(self.calls(), [])
+
+    def test_a_tool_on_path_is_kept_whatever_installed_it(self):
+        # This PC's resvg and vtracer are cargo copies in ~\.cargo\bin.
+        cargo = os.path.join(self.work, "cargo", "resvg.exe")
+        out = self.install("resvg", which={"resvg": cargo})
+        self.assertEqual((out["Action"], out["Path"]), ("none", cargo), out)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_failed_or_missing_winget_is_a_failure_with_its_reason(self):
+        for winget, reason in (("fail", "1602"), ("missing", "winget")):
+            with self.subTest(winget=winget):
+                out = self.install("Inkscape", winget=winget)
+                self.assertEqual((out["Action"], out["Path"]), ("failed", ""), out)
+                self.assertIn("Inkscape.Inkscape", out["Error"])
+                self.assertIn(reason, out["Error"])
+
+    def test_a_missing_svgo_is_installed_through_npm_once(self):
+        out = self.install("svgo")
+        svgo = os.path.join(self.ad, "npm", "svgo.cmd")
+        self.assertEqual((out["Action"], out["Path"]), ("installed", svgo), out)
+        self.assertEqual(self.calls(), ["npm install -g svgo"])
+        self.assertEqual(self.install("svgo")["Action"], "none")
+        self.assertEqual(len(self.calls()), 1)
+        os.remove(svgo)
+        for npm, reason in (("fail", "npm ERR! network"), ("missing", "npm.cmd")):
+            with self.subTest(npm=npm):
+                out = self.install("svgo", npm=npm)
+                self.assertEqual(out["Action"], "failed", out)
+                self.assertIn(reason, out["Error"])
+
+    VTRACER_ZIP = "https://github.com/visioncortex/vtracer/releases/download/1.0.0/vtracer-x86_64-pc-windows-msvc.zip"
+
+    def vtracer_zip(self):
+        """A release-shaped zip (one vtracer.exe at its root) and its SHA-256."""
+        path = os.path.join(tempfile.mkdtemp(dir=self.tmp), "vtracer.zip")
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("vtracer.exe", b"MZ vtracer 1.0.0")
+        return path, sha(path)
+
+    def test_a_missing_vtracer_comes_from_the_pinned_release_zip_once(self):
+        # No winget package and no cargo on a fresh PC: the release's CLI zip, checked against its SHA-256.
+        zip_path, digest = self.vtracer_zip()
+        out = self.install("vtracer", zip=zip_path, sha=digest)
+        bin_dir = os.path.join(self.lad, "designer-tools", "bin")
+        exe = os.path.join(bin_dir, "vtracer.exe")
+        self.assertEqual((out["Action"], out["Path"], out["Error"]), ("installed", exe, ""), out)
+        with open(exe, "rb") as f:
+            self.assertEqual(f.read(), b"MZ vtracer 1.0.0")
+        # The folder goes on the user Path, so a new shell runs `vtracer`; the download leaves nothing behind.
+        self.assertEqual(self.calls(), ["download " + self.VTRACER_ZIP, "path " + bin_dir])
+        self.assertEqual(self.files(os.path.join(self.lad, "designer-tools")), [os.path.join("bin", "vtracer.exe")])
+        self.assertEqual(self.install("vtracer", zip=zip_path, sha=digest)["Action"], "none")
+        self.assertEqual(len(self.calls()), 2)
+
+    def test_a_vtracer_zip_that_is_not_the_pinned_one_installs_nothing(self):
+        zip_path, _ = self.vtracer_zip()
+        for download in ("ok", "fail"):
+            with self.subTest(download=download):
+                out = self.install("vtracer", zip=zip_path, sha="0" * 64, download=download)
+                self.assertEqual((out["Action"], out["Path"]), ("failed", ""), out)
+                self.assertIn("SHA-256" if download == "ok" else "could not be resolved", out["Error"])
+                self.assertEqual(self.files(os.path.join(self.lad, "designer-tools")), [])
+                self.assertFalse(any(c.startswith("path ") for c in self.calls()))
+
+    def scratch_key(self, path=None, kind=winreg.REG_EXPAND_SZ):
+        """A scratch HKCU key standing in for HKCU\\Environment, with a Path value when one is given."""
+        sub = r"Software\claude-setup-test-%s" % uuid.uuid4().hex
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, sub) as k:
+            if path is not None:
+                winreg.SetValueEx(k, "Path", 0, kind, path)
+        self.addCleanup(winreg.DeleteKey, winreg.HKEY_CURRENT_USER, sub)
+        return sub
+
+    def user_path(self, sub):
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sub) as k:
+            return winreg.QueryValueEx(k, "Path")
+
+    # A fake for the WM_SETTINGCHANGE broadcast: it logs, so a test never tells every window the Path changed.
+    NOTIFY = "{ Add-Content -LiteralPath $in.log -Value 'notify' }"
+
+    def add_path(self, sub, entry, **inputs):
+        return self.run_fn("Add-UserPathEntry $in.entry $in.subKey " + self.NOTIFY, entry=entry, subKey=sub, **inputs)
+
+    def test_a_path_write_tells_windows_once_and_a_no_op_does_not(self):
+        sub = self.scratch_key(r"C:\Tools")
+        self.assertIs(self.add_path(sub, r"C:\b"), True)
+        self.assertEqual(self.calls(), ["notify"])
+        self.assertIs(self.add_path(sub, r"C:\b"), False)
+        self.assertEqual(self.calls(), ["notify"])
+
+    def remove_path(self, sub, entry, **inputs):
+        return self.run_fn("Remove-UserPathEntry $in.entry $in.subKey " + self.NOTIFY, entry=entry, subKey=sub, **inputs)
+
+    def test_taking_an_entry_off_tells_windows_once_and_a_no_op_does_not(self):
+        sub = self.scratch_key(r"C:\a;C:\b")
+        self.assertIs(self.remove_path(sub, r"c:/B/"), True)
+        self.assertEqual((self.user_path(sub), self.calls()), ((r"C:\a", winreg.REG_EXPAND_SZ), ["notify"]))
+        self.assertIs(self.remove_path(sub, r"C:\b"), False)
+        self.assertEqual((self.user_path(sub), self.calls()), ((r"C:\a", winreg.REG_EXPAND_SZ), ["notify"]))
+
+    # An entry written with a %VARIABLE% is the folder it expands to (here CS_T, set to the scratch %LOCALAPPDATA%).
+    SET_VAR = "$env:CS_T = $in.lad; "
+
+    def test_an_entry_spelled_with_a_variable_counts_as_there(self):
+        sub = self.scratch_key(r"C:\a;%CS_T%\designer-tools\bin")
+        tools = os.path.join(self.lad, "designer-tools", "bin")
+        self.assertIs(self.run_fn(self.SET_VAR + "Add-UserPathEntry $in.entry $in.subKey " + self.NOTIFY,
+                                  entry=tools, subKey=sub), False)
+        self.assertEqual(self.user_path(sub), (r"C:\a;%CS_T%\designer-tools\bin", winreg.REG_EXPAND_SZ))
+        self.assertEqual(self.calls(), [])
+
+    def test_an_entry_spelled_with_a_variable_is_taken_off(self):
+        sub = self.scratch_key(r"C:\a;%CS_T%\designer-tools\bin;%CS_T%\other")
+        tools = os.path.join(self.lad, "designer-tools", "bin")
+        self.assertIs(self.run_fn(self.SET_VAR + "Remove-UserPathEntry $in.entry $in.subKey " + self.NOTIFY,
+                                  entry=tools, subKey=sub), True)
+        self.assertEqual(self.user_path(sub), (r"C:\a;%CS_T%\other", winreg.REG_EXPAND_SZ))
+        self.assertEqual(self.calls(), ["notify"])
+
+    def test_the_broadcast_compiles_in_this_engine(self):
+        # Only the type is made; nothing is sent. Twice, as one run adds more than one folder.
+        body = ("$t = Add-EnvironmentBroadcastType; $u = Add-EnvironmentBroadcastType; "
+                "[pscustomobject]@{ Same = [object]::ReferenceEquals($t, $u); "
+                "Params = @($t.GetMethod('SendMessageTimeout').GetParameters() | ForEach-Object { $_.ParameterType.Name }) }")
+        out = self.run_fn(body)
+        self.assertEqual(out, {"Same": True, "Params": ["IntPtr", "UInt32", "UIntPtr", "String", "UInt32", "UInt32", "UIntPtr&"]})
+
+    def test_the_tools_folder_joins_the_user_path_once(self):
+        sub = self.scratch_key(r"%USERPROFILE%\bin;C:\Tools")
+        tools = os.path.join(self.lad, "designer-tools", "bin")
+        self.assertIs(self.add_path(sub, tools), True)
+        self.assertEqual(self.user_path(sub), (r"%USERPROFILE%\bin;C:\Tools;" + tools, winreg.REG_EXPAND_SZ))
+        # Already there, in any slash style, case or trailing slash: no write.
+        self.assertIs(self.add_path(sub, tools.upper().replace("\\", "/") + "/"), False)
+        self.assertEqual(self.user_path(sub), (r"%USERPROFILE%\bin;C:\Tools;" + tools, winreg.REG_EXPAND_SZ))
+
+    def test_a_plain_string_path_stays_one_and_a_missing_path_is_made(self):
+        sub = self.scratch_key("C:\\a;", winreg.REG_SZ)
+        self.add_path(sub, r"C:\b")
+        self.assertEqual(self.user_path(sub), (r"C:\a;C:\b", winreg.REG_SZ))
+        sub = self.scratch_key()
+        self.add_path(sub, r"C:\b")
+        self.assertEqual(self.user_path(sub), (r"C:\b", winreg.REG_EXPAND_SZ))
+
+    ROWS = "@($tools | ForEach-Object { Get-DesignerToolRow $_ (Find-DesignerTool $_ $fakeWhich) })"
+
+    def test_the_check_has_a_row_per_tool_that_fails_while_it_is_missing_and_writes_nothing(self):
+        before = snapshot(self.work)
+        rows = self.run_fn(self.ROWS)
+        self.assertEqual(snapshot(self.work), before)
+        self.assertEqual([r["Name"] for r in rows], ["resvg", "ImageMagick 7", "Inkscape", "pastel", "svgo", "vtracer"])
+        self.assertEqual({(r["Actual"], r["Status"]) for r in rows}, {("not found", "FAIL")})
+        self.assertEqual(self.calls(), [])
+        cargo = os.path.join(self.work, "cargo", "vtracer.exe")
+        for exe in self.lands.values():   # where each winget install puts its exe
+            os.makedirs(os.path.dirname(exe))
+            open(exe, "w").close()
+        rows = self.run_fn(self.ROWS, which={"vtracer": cargo})
+        self.assertEqual([(r["Name"], r["Actual"], r["Status"]) for r in rows if r["Name"] != "svgo"], [
+            ("resvg", self.lands["linebender.resvg"], "ok"), ("ImageMagick 7", self.lands["ImageMagick.ImageMagick"], "ok"),
+            ("Inkscape", self.lands["Inkscape.Inkscape"], "ok"), ("pastel", self.lands["sharkdp.pastel"], "ok"),
+            ("vtracer", cargo, "ok")])
+        self.assertTrue(all(r["Expected"] for r in rows), rows)
+
+    def photoshop_row(self, names, servers=None):
+        """The row for these class key names; servers maps a ProgID to its LocalServer32 command (none: no server)."""
+        lookup = "{ param([string]$progId) if ($in.servers.PSObject.Properties[$progId]) { [string]$in.servers.$progId } }"
+        return self.run_fn("Get-PhotoshopRow @($in.names) %s" % lookup, names=names, servers=servers or {})
+
+    def photoshop_exe(self, version):
+        """A scratch Photoshop.exe in its own version's folder."""
+        exe = os.path.join(self.pf, "Adobe", "Adobe Photoshop %s" % version, "Photoshop.exe")
+        os.makedirs(os.path.dirname(exe))
+        open(exe, "w").close()
+        return exe
+
+    def test_the_photoshop_row_names_the_newest_versioned_progid(self):
+        # This PC's HKLM classes on 2026-12-04, plus an older side-by-side install's: the number, not the text, decides.
+        names = ["PhotoDraw", "Photoshop.Application", "Photoshop.Application.99", "Photoshop.Application.210",
+                 "Photoshop.Application.210.1", "Photoshop.Application.200", "Photoshop.Application.200"]
+        servers = {"Photoshop.Application.99": self.photoshop_exe("2018"),
+                   "Photoshop.Application.210": '"%s" /automation' % self.photoshop_exe("2026"),
+                   "Photoshop.Application.200": self.photoshop_exe("2025")}
+        row = self.photoshop_row(names, servers)
+        self.assertEqual((row["Name"], row["Actual"], row["Status"]), ("Photoshop", "Photoshop.Application.210", "ok"), row)
+
+    def test_a_progid_whose_exe_is_gone_is_passed_over(self):
+        # A side-by-side uninstall can leave the newer ProgID registered with no exe; the designer, as PsCom.ps1 does,
+        # drives the newest one whose LocalServer32 exe is there.
+        gone = os.path.join(self.pf, "Adobe", "Adobe Photoshop 2026", "Photoshop.exe")
+        servers = {"Photoshop.Application.210": '"%s" /automation' % gone,
+                   "Photoshop.Application.200": '"%s" /automation' % self.photoshop_exe("2025")}
+        row = self.photoshop_row(["Photoshop.Application.210", "Photoshop.Application.200"], servers)
+        self.assertEqual((row["Actual"], row["Status"]), ("Photoshop.Application.200", "ok"), row)
+
+    def test_a_pc_without_photoshop_keeps_its_row_and_installs_nothing(self):
+        # Photoshop is the user's own install: its absence is no failure the install could fix. Stale entries alone
+        # (an exe that is gone, a ProgID with no server) are no Photoshop either.
+        gone = os.path.join(self.pf, "Adobe", "Adobe Photoshop 2026", "Photoshop.exe")
+        for names, servers in (([], {}), (["Photoshop.Application", "Photoshop.Application.210.1", "PhotoDraw"], {}),
+                               (["Photoshop.Application.210", "Photoshop.Application.220"],
+                                {"Photoshop.Application.210": gone + " /automation"})):
+            with self.subTest(names=names):
+                row = self.photoshop_row(names, servers)
+                self.assertEqual((row["Actual"], row["Status"]), ("not installed", "kept"), row)
+        self.assertEqual(self.calls(), [])
+
+
+per_engine(DesignerCliToolsBase, globals())
+
+
+class DesignerCliToolsStaticTest(unittest.TestCase):
+    def test_the_install_runs_only_without_check_and_the_rows_in_both(self):
+        text = read("install.ps1")
+        start = text.index(INSTALL_BLOCK)
+        table = text.index("Write-Step 'Same experience'")
+        self.assertTrue(start < text.index("Install-DesignerTool $", start) < table)
+        tail = text[table:]
+        self.assertIn("Get-DesignerToolRow $", tail)
+        self.assertIn("Get-PhotoshopRow ", tail)
+
+    def test_a_real_path_write_is_broadcast_and_a_scratch_one_is_not(self):
+        # The tests' scratch keys and fake notifiers keep every test from telling every window the Path changed.
+        text = read("install.ps1")
+        send = text.split("function Send-EnvironmentChange")[1].split("\n}")[0]
+        self.assertIn("::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]", send)
+        for fn in ("Add-UserPathEntry", "Remove-UserPathEntry"):
+            with self.subTest(fn=fn):
+                body = text.split("function " + fn)[1].split("\n}")[0]
+                self.assertIn("if ($changed) { if ($notify) { & $notify } "
+                              "elseif ($subKey -eq 'Environment') { [void](Send-EnvironmentChange) } }", body)
+
+    def test_nothing_installs_or_updates_photoshop(self):
+        code = [line for line in read("install.ps1").splitlines() if not line.lstrip().startswith("#")]
+        hits = [line for line in code if re.search(r"(?i)\b(winget|npm|download)\b.*\b(photoshop|adobe)", line)]
+        self.assertEqual(hits, [])
+
+
+# The process PATH after an install (#204 review): rebuilt from a scratch machine and user Path, never the real ones.
+class ProcessPathBase:
+    def refresh(self, process, machine, user, times=1, **env):
+        body = ("foreach ($p in $in.env.PSObject.Properties) { Set-Item -LiteralPath ('env:' + $p.Name) -Value $p.Value }; "
+                "$env:Path = $in.process; "
+                "@(1..$in.times | ForEach-Object { Update-ProcessPath (Get-RegistryPath $in.machine $in.user); $env:Path })")
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        script, path = os.path.join(d, "case.ps1"), os.path.join(d, "in.json")
+        helpers = ps_functions("Format-DirKey", "Join-PathEntries", "Get-RegistryPath", "Update-ProcessPath")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", helpers).replace("{BODY}", body))
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"process": process, "machine": machine, "user": user, "times": times, "env": env}, f)
+        r = run_engine(self.engine, script, path)
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout + r.stderr)
+        out = json.loads(r.stdout)   # the Path after each call; one call's comes back unwrapped
+        return out if isinstance(out, list) else [out]
+
+    def test_the_process_entries_keep_their_place_and_the_registry_ones_follow(self):
+        # A venv or a version manager's shims at the front of the PATH stay in front of what winget put on it.
+        out = self.refresh(r"C:\venv\Scripts;C:\Windows;C:\Users\u\bin", r"C:\Windows;C:\Tools", r"C:\Users\u\bin;C:\New")
+        self.assertEqual(out, [r"C:\venv\Scripts;C:\Windows;C:\Users\u\bin;C:\Tools;C:\New"])
+
+    def test_repeated_calls_leave_the_path_as_it_was(self):
+        out = self.refresh(r"C:\Own;C:\Windows", r"C:\Windows;C:\Tools;", r"C:\New", times=8)
+        self.assertEqual(set(out), {r"C:\Own;C:\Windows;C:\Tools;C:\New"})
+
+    def test_an_entry_in_any_spelling_is_there_once(self):
+        # Slash style, case, trailing slash, an empty entry, a %VARIABLE%: each counts as the folder it names.
+        out = self.refresh(r"c:/tools/;C:\Own;;c:\own", r"%CS_T%\Tools;C:\Windows\\", r"C:\windows;C:\New", CS_T="C:")
+        self.assertEqual(out, [r"c:/tools/;C:\Own;C:\Windows\\;C:\New"])
+
+
+per_engine(ProcessPathBase, globals())
+
+
+class ProcessPathStaticTest(unittest.TestCase):
+    def test_every_refresh_after_an_install_rebuilds_the_path(self):
+        code = [line for line in read("install.ps1").splitlines() if not line.lstrip().startswith("#")]
+        self.assertEqual([line for line in code if '"$env:Path;" +' in line], [])
+        self.assertEqual(len([line for line in code if re.search(r"\{ Update-ProcessPath \}", line)]), 3)
+
+
+# The designer launcher (#196): the designer's agent files in ~/.claude/agents, the designer settings file, the `designer`
+# command for every shell of the shell matrix, and the taste-notes folder. Each case runs the named install.ps1 functions
+# on a scratch ~/.claude, a scratch bin folder and a scratch OneDrive folder.
+DESIGNER_FUNCTIONS = ("Read-Utf8", "Write-Utf8NoBom", "Invoke-Git", "Get-AgentFilesState", "Install-AgentFiles",
+                      "Get-AgentFilesRow", "Get-TextFileState", "Install-TextFile", "Get-DesignerPlugins", "Get-DesignerSettingsText",
+                      "Get-DesignerSettingsRow", "Get-DesignerLauncherFiles", "Install-DesignerLauncher",
+                      "Get-DesignerCommandRows", "Resolve-ShellCommand", "Get-SyncFolder", "Install-TasteNotesFolder",
+                      "Format-DirKey", "Join-PathEntries", "Get-RegistryPath", "Invoke-NativeWithPath")
+
+
+class DesignerLauncherBase:
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = os.path.realpath(tempfile.mkdtemp())
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.claude = os.path.join(self.work, ".claude")
+        self.source = os.path.join(self.work, "claude-setup", "agents")
+        self.agents = os.path.join(self.claude, "agents")
+        self.designer = "---\r\nname: designer\r\n---\r\n✔ CRLF and UTF-8 stay as they are\r\n".encode()
+        self.critic = b"---\nname: design-critic\n---\n"
+        self.put(os.path.join(self.source, "designer.md"), self.designer)
+        self.put(os.path.join(self.source, "design-critic.md"), self.critic)
+
+    def run_fn(self, body, **inputs):
+        driver = tempfile.mkdtemp(dir=self.tmp)   # outside self.work, which the tests snapshot
+        script = os.path.join(driver, "case.ps1")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*DESIGNER_FUNCTIONS)).replace("{BODY}", body))
+        path = os.path.join(driver, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"source": self.source, "agents": self.agents, **inputs}, f)
+        r = run_engine(self.engine, script, path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "")
+        return json.loads(r.stdout)
+
+    @staticmethod
+    def put(path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+
+    @staticmethod
+    def get(path):
+        with open(path, "rb") as f:
+            return f.read()
+
+    def agent_files(self, check=False):
+        """What the install step found (none under check) and the `Agent files` row after it."""
+        step = "@()" if check else "@(Install-AgentFiles $in.source $in.agents | ForEach-Object { \"$($_.Name) $($_.State)\" })"
+        return self.run_fn("[pscustomobject]@{ Found = %s; Row = Get-AgentFilesRow @(Get-AgentFilesState $in.source $in.agents) }" % step)
+
+    def row(self, r):
+        return (r["Name"], r["Actual"], r["Status"])
+
+    def test_each_agent_file_is_copied_to_the_user_agents_folder_byte_for_byte(self):
+        out = self.agent_files()
+        self.assertEqual(out["Found"], ["design-critic.md missing", "designer.md missing"])
+        self.assertEqual(self.get(os.path.join(self.agents, "designer.md")), self.designer)
+        self.assertEqual(self.get(os.path.join(self.agents, "design-critic.md")), self.critic)
+        self.assertEqual(self.row(out["Row"]), ("Agent files", "design-critic.md same; designer.md same", "ok"))
+
+    def test_a_changed_agent_file_is_replaced_and_the_users_own_agents_stay(self):
+        self.put(os.path.join(self.agents, "designer.md"), b"an older designer\n")
+        mine = os.path.join(self.agents, "mine.md")
+        self.put(mine, b"---\nname: mine\n---\n")
+        out = self.agent_files()
+        self.assertEqual(out["Found"], ["design-critic.md missing", "designer.md differs"])   # only ours are listed
+        self.assertEqual(self.get(os.path.join(self.agents, "designer.md")), self.designer)
+        self.assertEqual(self.get(mine), b"---\nname: mine\n---\n")
+        self.assertEqual(self.row(out["Row"])[2], "ok")
+        before = snapshot(self.agents)
+        self.assertEqual(self.agent_files()["Found"], ["design-critic.md same", "designer.md same"])
+        self.assertEqual(snapshot(self.agents), before)   # a second run writes nothing
+
+    def test_the_check_reads_a_missing_or_different_agent_file_as_a_fail_and_writes_nothing(self):
+        out = self.agent_files(check=True)
+        self.assertEqual(self.row(out["Row"]), ("Agent files", "design-critic.md missing; designer.md missing", "FAIL"))
+        self.assertFalse(os.path.exists(self.agents))
+        self.put(os.path.join(self.agents, "designer.md"), self.designer.replace(b"\r\n", b"\n"))   # other line ends
+        self.put(os.path.join(self.agents, "design-critic.md"), self.critic)
+        before = snapshot(self.agents)
+        out = self.agent_files(check=True)
+        self.assertEqual(self.row(out["Row"]), ("Agent files", "design-critic.md same; designer.md differs", "FAIL"))
+        self.assertEqual(snapshot(self.agents), before)
+
+    def test_the_repos_agent_files_are_the_designer_and_its_critic(self):
+        out = self.run_fn("@(Get-AgentFilesState $in.source $in.agents | ForEach-Object { $_.Name })",
+                          source=os.path.join(ROOT, "agents"))
+        self.assertEqual(out, ["design-critic.md", "designer.md"])
+        self.assertFalse(os.path.exists(self.agents))
+
+    def settings(self, check=False):
+        """What the install step found (none under check) and the `Designer settings` row after it."""
+        path = os.path.join(self.claude, "designer-settings.json")
+        step = "''" if check else "Install-TextFile $in.path (Get-DesignerSettingsText)"
+        return path, self.run_fn("[pscustomobject]@{ Found = %s; Row = Get-DesignerSettingsRow $in.path }" % step, path=path)
+
+    def test_the_designer_settings_file_sets_high_effort_and_turns_the_designer_plugins_on(self):
+        # effort in the agent's frontmatter is ignored in --agent mode, so the settings file sets it (2.1.336). The
+        # designer plugins are off at user scope (#201): this file, which only a designer session loads, turns them on.
+        path, out = self.settings()
+        self.assertEqual(out["Found"], "missing")
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"effortLevel": "high", "enabledPlugins": {
+                "logo-design@logo-design-skill": True, "frontend-design@claude-plugins-official": True,
+                "mattpocock-skills@claude-plugins-official": True}})
+        self.assertEqual(self.row(out["Row"]), ("Designer settings", "same", "ok"))
+        before = snapshot(self.claude)
+        _, out = self.settings()
+        self.assertEqual(out["Found"], "same")
+        self.assertEqual(snapshot(self.claude), before)
+
+    def test_a_changed_settings_file_fails_the_check_and_the_install_puts_it_back(self):
+        path, out = self.settings(check=True)
+        self.assertEqual(self.row(out["Row"]), ("Designer settings", "missing", "FAIL"))
+        self.assertFalse(os.path.exists(self.claude))
+        self.put(path, b'{"effortLevel": "medium"}\n')
+        before = snapshot(self.claude)
+        _, out = self.settings(check=True)
+        self.assertEqual(self.row(out["Row"]), ("Designer settings", "differs", "FAIL"))
+        self.assertEqual(snapshot(self.claude), before)
+        _, out = self.settings()
+        self.assertEqual((out["Found"], self.row(out["Row"])[2]), ("differs", "ok"))
+
+    def launcher(self):
+        """Installs the launcher into a scratch bin folder; returns the bin folder and what the step found."""
+        bin_dir = os.path.join(self.work, "designer-tools", "bin")
+        self.log = os.path.join(self.work, "calls.log")
+        open(self.log, "w").close()
+        out = self.run_fn("Install-DesignerLauncher $in.bin $in.settings { param([string]$dir) Add-Content -LiteralPath $in.log -Value ('path ' + $dir) }",
+                          bin=bin_dir, settings=os.path.join(self.claude, "designer-settings.json"), log=self.log)
+        return bin_dir, out
+
+    def calls(self):
+        with open(self.log, encoding="utf-8") as f:
+            return [line.strip() for line in f if line.strip()]
+
+    def typed(self, shell, bin_dir):
+        """The line a fake claude, first on PATH, prints when `designer a "b c"` is typed in the shell."""
+        fake = os.path.join(self.work, "fake claude")
+        self.put(os.path.join(fake, "claude.cmd"), b"@echo fake-claude %*\r\n")
+        self.put(os.path.join(fake, "claude"), b'#!/bin/sh\nprintf fake-claude\nfor a in "$@"; do printf \' [%s]\' "$a"; done\necho\n')
+        env = dict(engine_env("powershell"), PATH=os.pathsep.join([fake, bin_dir, os.environ["PATH"]]))
+        argv = {"cmd": '"%s" /d /c designer a "b c"' % os.environ["ComSpec"],
+                "powershell": [POWERSHELL, "-NoProfile", "-Command", "designer a 'b c'"],
+                "pwsh": [PWSH, "-NoProfile", "-Command", "designer a 'b c'"],
+                "git-bash": [GIT_BASH, "-l", "-c", 'designer a "b c"']}[shell]
+        r = run_ps(argv, env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return [line for line in r.stdout.splitlines() if line.strip()][-1]
+
+    def test_typing_designer_in_each_shell_starts_claude_as_the_designer_with_its_settings(self):
+        bin_dir, out = self.launcher()
+        settings = os.path.join(self.claude, "designer-settings.json")
+        self.assertEqual(self.calls(), ["path " + bin_dir])   # the folder goes on the user Path
+        for shell, exe in (("cmd", True), ("powershell", POWERSHELL), ("pwsh", PWSH), ("git-bash", GIT_BASH)):
+            with self.subTest(shell=shell):
+                if not exe:
+                    self.skipTest("%s is not on this PC" % shell)
+                line = self.typed(shell, bin_dir)
+                if shell == "git-bash":
+                    want = "fake-claude [--agent] [designer] [--settings] [%s] [a] [b c]" % settings.replace("\\", "/")
+                else:
+                    want = 'fake-claude --agent designer --settings "%s" a "b c"' % settings
+                self.assertEqual(line, want)
+
+    def command_rows(self, bin_dir, resolved):
+        """The launcher's rows, each shell's lookup faked: resolved maps a shell to the path it finds ('' none, None no shell)."""
+        body = ("Get-DesignerCommandRows $in.bin $in.settings { param([string]$shell) "
+                "$p = $in.resolved.PSObject.Properties[$shell]; if ($p) { $p.Value } }")
+        rows = self.run_fn(body, bin=bin_dir, settings=os.path.join(self.claude, "designer-settings.json"), resolved=resolved)
+        return {r["Name"]: (r["Expected"], r["Actual"], r["Status"]) for r in rows}
+
+    def test_each_shell_has_a_row_that_is_ok_only_when_designer_resolves_to_the_launcher(self):
+        bin_dir, _ = self.launcher()
+        cmd, sh = os.path.join(bin_dir, "designer.cmd"), os.path.join(bin_dir, "designer")
+        other = os.path.join(self.work, "elsewhere", "designer.cmd")
+        rows = self.command_rows(bin_dir, {"powershell": cmd.upper(), "pwsh": other, "git-bash": sh, "cmd": ""})
+        self.assertEqual(rows["Designer launcher"][1:], ("designer.cmd same; designer same", "ok"))
+        self.assertEqual(rows["designer in Windows PowerShell"], (cmd, cmd.upper(), "ok"))   # Windows paths ignore case
+        self.assertEqual(rows["designer in PowerShell 7"], (cmd, other, "FAIL"))   # another designer comes first
+        self.assertEqual(rows["designer in Git Bash"], (sh, sh, "ok"))
+        self.assertEqual(rows["designer in cmd"], (cmd, "not found", "FAIL"))
+        self.assertEqual(len(rows), 5)
+
+    def test_a_shell_the_pc_lacks_reads_kept_and_a_stale_launcher_fails(self):
+        bin_dir, _ = self.launcher()
+        self.put(os.path.join(bin_dir, "designer"), b"#!/bin/sh\nexec claude \"$@\"\n")
+        before = snapshot(self.work)
+        rows = self.command_rows(bin_dir, {"git-bash": None})
+        self.assertEqual(rows["designer in Git Bash"][1:], ("no Git Bash", "kept"))   # its own row is the Git Bash row's
+        self.assertEqual(rows["Designer launcher"][1:], ("designer.cmd same; designer differs", "FAIL"))
+        self.assertEqual(snapshot(self.work), before)   # the rows read only
+
+    def test_each_shell_is_asked_which_file_it_runs_for_designer(self):
+        # Each shell starts with the Path a new shell gets from the registry (here a fake one: System32 for cmd's
+        # `where`, then the launcher's folder as the user Path), not this process's, which -Check never changes.
+        bin_dir, _ = self.launcher()
+        exes = {"powershell": POWERSHELL, "pwsh": PWSH, "git-bash": GIT_BASH, "cmd": os.environ["ComSpec"]}
+        body = ("$before = $env:Path; $probe = Get-RegistryPath $in.machine $in.bin; $r = [ordered]@{}; "
+                "foreach ($s in 'powershell', 'pwsh', 'git-bash', 'cmd') { "
+                "$r[$s] = Resolve-ShellCommand $s $in.exes.$s 'designer' $probe; "
+                "$r[$s + ' none'] = Resolve-ShellCommand $s $in.exes.$s 'no-such-designer' $probe }; "
+                "$r['no shell'] = Resolve-ShellCommand 'pwsh' (Join-Path $in.bin 'nope.exe') 'designer' $probe; "
+                "$r['same'] = $env:Path -ceq $before; "
+                # Only this process has the folder: a new shell would not find designer, so neither does the probe.
+                "$env:Path = $in.bin + ';' + $before; $mine = $env:Path; "
+                "foreach ($s in 'powershell', 'pwsh', 'git-bash', 'cmd') { $r[$s + ' process only'] = Resolve-ShellCommand $s $in.exes.$s 'designer' $in.machine }; "
+                "$r['same after'] = $env:Path -ceq $mine; [pscustomobject]$r")
+        out = self.run_fn(body, bin=bin_dir, exes=exes, machine=r"%SystemRoot%\System32")
+        cmd, sh = os.path.join(bin_dir, "designer.cmd"), os.path.join(bin_dir, "designer")
+        self.assertEqual((out["same"], out["same after"]), (True, True))
+        self.assertIsNone(out["no shell"])
+        for shell, want in (("powershell", cmd), ("pwsh", cmd), ("git-bash", sh), ("cmd", cmd)):
+            with self.subTest(shell=shell):
+                if not exes[shell]:
+                    self.skipTest("%s is not on this PC" % shell)
+                self.assertEqual(os.path.normcase(out[shell]), os.path.normcase(want))
+                self.assertEqual(out[shell + " none"], "")
+                self.assertEqual(out[shell + " process only"], "")
+
+    def taste(self, onedrive, dry=False):
+        return self.run_fn("Install-TasteNotesFolder (Get-SyncFolder $in.od) -DryRun:([bool]$in.dry)", od=onedrive, dry=dry)
+
+    def test_the_taste_notes_folder_is_made_in_the_synced_claude_folder(self):
+        # designer-taste (#193) keeps <OneDrive>\Claude\designer\taste.md, started from its template: only the folder is ours.
+        onedrive = os.path.join(self.work, "OneDrive")
+        os.makedirs(onedrive)
+        folder = os.path.join(onedrive, "Claude", "designer")
+        out = self.taste(onedrive, dry=True)
+        self.assertEqual((out["Action"], out["Row"]["Name"], out["Row"]["Expected"], out["Row"]["Actual"], out["Row"]["Status"]),
+                         ("", "Taste notes folder", folder, "missing", "FAIL"))
+        self.assertEqual(os.listdir(onedrive), [])   # the check makes nothing
+        out = self.taste(onedrive)
+        self.assertEqual((out["Action"], out["Row"]["Actual"], out["Row"]["Status"]), ("created", "present", "ok"))
+        self.assertEqual(os.listdir(folder), [])
+        out = self.taste(onedrive)
+        self.assertEqual((out["Action"], out["Row"]["Status"]), ("", "ok"))
+
+    def test_a_pc_without_onedrive_makes_no_taste_notes_folder_and_reads_kept(self):
+        out = self.taste(os.path.join(self.work, "no OneDrive"))
+        self.assertEqual((out["Action"], out["Row"]["Actual"], out["Row"]["Status"]), ("", "no OneDrive (OneDrive is unset)", "kept"))
+        self.assertFalse(os.path.exists(os.path.join(self.work, "no OneDrive")))
+
+
+per_engine(DesignerLauncherBase, globals())
+
+
+class DesignerLauncherStaticTest(unittest.TestCase):
+    def test_the_install_puts_the_designer_in_after_the_reset_and_the_check_only_reads_it(self):
+        text = read("install.ps1").replace("\r\n", "\n")
+        start = text.index(INSTALL_BLOCK)
+        block = text[start:text.index("# 11. Verify")]
+        for line in ("$agentsSource = Join-Path $repo 'agents'\n", "$agentsDir = Join-Path $claudeDir 'agents'\n",
+                     "$designerSettings = Join-Path $claudeDir 'designer-settings.json'\n",
+                     "$designerBin = Join-Path $designerTools 'bin'\n"):
+            self.assertIn(line, text[:start])
+        # The clean slate empties ~/.claude/agents once per PC, and step 4b makes <OneDrive>\Claude: both come first.
+        steps = [block.index(s) for s in ("= Invoke-CleanSlate ", "$folder = Install-SyncFolder $syncDir\n",
+                                          "Install-AgentFiles $agentsSource $agentsDir",
+                                          "Install-TextFile $designerSettings (Get-DesignerSettingsText)",
+                                          "Install-DesignerLauncher $designerBin $designerSettings ",
+                                          "Install-TasteNotesFolder $syncDir\n")]
+        self.assertEqual(steps, sorted(steps))
+        tail = text[text.index("# 11. Verify"):]
+        for call in ("Get-AgentFilesRow @(Get-AgentFilesState $agentsSource $agentsDir)",
+                     "Get-DesignerSettingsRow $designerSettings", "Get-DesignerCommandRows $designerBin $designerSettings ",
+                     # each shell gets the Path a new shell would, from the registry (#204 review)
+                     "$designerPath = Get-RegistryPath\n",
+                     "Resolve-ShellCommand $shell $designerShells[$shell] 'designer' $designerPath }",
+                     "(Install-TasteNotesFolder $syncDir -DryRun).Row"):
+            self.assertIn(call, tail)
+        for name in ("Install-AgentFiles", "Install-TextFile", "Install-DesignerLauncher"):
+            self.assertNotIn(name, tail)   # -Check writes nothing
+        self.assertEqual(re.findall(r"Install-TasteNotesFolder \$syncDir(?! -DryRun)", tail), [])
+
+
+# The designer plugins (#201): install.ps1's functions, the clean slate's too, on a scratch ~/.claude, a fake claude CLI
+# and a scratch git repo standing in for logo-design-skill's.
+DESIGNER_PLUGIN_FUNCTIONS = (
+    "Read-Utf8", "Write-Utf8NoBom", "Test-IsObject", "Test-IsArray", "Invoke-Git", "Get-ExactProperties",
+    "Get-ExactProperty", "ConvertTo-ExactObject", "ConvertFrom-JToken", "ConvertFrom-JsonExact", "Get-MarketplaceNames", "Get-MarketplacePins", "Get-MarketplaceSourceName", "Resolve-LinkedPath",
+    "Test-SameMarketplacePlace", "Get-MarketplaceGap", "Get-DesignerPlugins", "Get-DesignerPin", "Get-PinnedCheckoutState",
+    "Install-PinnedCheckout", "Get-DesignerPluginsState", "Install-DesignerPlugins", "Get-DesignerPluginsRow",
+    # the clean slate's
+    "Merge-Json", "Format-DirKey", "Merge-PluginDirs", "Get-StatusLineOwner", "Get-ForeignStatusLine", "Merge-ClaudeSettings", "Get-StateValue", "Set-StateValue",
+    "Remove-StateValue", "Test-CleanSlateStep", "Set-CleanSlateStep", "Remove-AllUserPlugins", "Remove-Marketplaces",
+    "Remove-ClaudeAgentsAndRules", "Remove-NamedFolders", "Remove-PathEntry", "Remove-UserPathEntry", "Remove-KotlinLsp",
+    "Clear-ClaudeJson", "Get-MainCheckout", "Test-UnderFolder", "Invoke-CleanSlate")
+DESIGNER_IDS = ("logo-design@logo-design-skill", "frontend-design@claude-plugins-official",
+                "mattpocock-skills@claude-plugins-official")
+# A fake claude CLI with 2.1.336's plugin commands, its state in $in.state (known_marketplaces.json and plugins.json, the
+# list `plugin list --json` prints) and the user settings file $in.settings, which install, uninstall and disable edit as
+# the real CLI does. A marketplace added from a folder takes the name its .claude-plugin/marketplace.json gives; one
+# from owner/repo, the repo's. Adding a name the config has already changes nothing and exits 0 (2.1.332).
+FAKE_PLUGIN_CLI = r"""
+$fakeClaude = {
+  Add-Content -LiteralPath $in.log -Value ('claude ' + ($args -join ' '))
+  Add-Content -LiteralPath $in.cwdLog -Value (Get-Location).Path
+  $knownFile = Join-Path $in.state 'known_marketplaces.json'
+  $listFile = Join-Path $in.state 'plugins.json'
+  $known = [pscustomobject]@{}
+  if (Test-Path -LiteralPath $knownFile) { $known = [IO.File]::ReadAllText($knownFile) | ConvertFrom-Json }
+  $list = @()
+  if (Test-Path -LiteralPath $listFile) { $list = @([IO.File]::ReadAllText($listFile) | ConvertFrom-Json | ForEach-Object { $_ }) }
+  $turn = {
+    param([string]$id, $on)
+    $set = [pscustomobject]@{}
+    if (Test-Path -LiteralPath $in.settings) { $set = [IO.File]::ReadAllText($in.settings) | ConvertFrom-Json }
+    if (-not $set.PSObject.Properties['enabledPlugins']) { $set | Add-Member -NotePropertyName enabledPlugins -NotePropertyValue ([pscustomobject]@{}) }
+    if ($null -eq $on) { $set.enabledPlugins.PSObject.Properties.Remove($id) }
+    else { $set.enabledPlugins | Add-Member -NotePropertyName $id -NotePropertyValue $on -Force }
+    [IO.File]::WriteAllText($in.settings, (ConvertTo-Json -InputObject $set -Depth 5))
+  }
+  $saveList = { param($l) [IO.File]::WriteAllText($listFile, (ConvertTo-Json -InputObject @($l) -Depth 5)) }
+  $cmd = $args -join ' '
+  $global:LASTEXITCODE = 0
+  if ($cmd -eq 'plugin list --json') {
+    if ($in.listFail) { $global:LASTEXITCODE = 1; return }
+    Write-Output (ConvertTo-Json -InputObject @(@($list) + [pscustomobject]@{ id = 'cc-plugin-privacy@builtin'; scope = 'user'; enabled = $true }) -Depth 5 -Compress)
+  } elseif ($cmd -eq 'plugin marketplace list --json') {
+    Write-Output (ConvertTo-Json -InputObject @($known.PSObject.Properties | ForEach-Object { [pscustomobject]@{ name = [string]$_.Name } }) -Compress)
+  } elseif ($args.Count -eq 6 -and $cmd -like 'plugin marketplace add * --scope user') {
+    $at = $args[3]
+    if ($at -match '^[\w.-]+/[\w.-]+$') { $name = ($at -split '/')[-1]; $src = [pscustomobject]@{ source = 'github'; repo = $at } }
+    else {
+      $manifest = Join-Path $at '.claude-plugin\marketplace.json'
+      if (-not (Test-Path -LiteralPath $manifest)) { Write-Output "no marketplace.json in $at"; $global:LASTEXITCODE = 1; return }
+      $name = ([IO.File]::ReadAllText($manifest) | ConvertFrom-Json).name
+      $src = [pscustomobject]@{ source = 'directory'; path = [IO.Path]::GetFullPath($at) }
+    }
+    if ($known.PSObject.Properties[$name]) { return }
+    $known | Add-Member -NotePropertyName $name -NotePropertyValue ([pscustomobject]@{ source = $src })
+    [IO.File]::WriteAllText($knownFile, (ConvertTo-Json -InputObject $known -Depth 5))
+  } elseif ($args.Count -eq 4 -and $cmd -like 'plugin marketplace remove *') {
+    if (-not $known.PSObject.Properties[$args[3]]) { Write-Output "Marketplace '$($args[3])' not found"; $global:LASTEXITCODE = 1; return }
+    $known.PSObject.Properties.Remove($args[3])
+    [IO.File]::WriteAllText($knownFile, (ConvertTo-Json -InputObject $known -Depth 5))
+  } elseif ($args.Count -eq 5 -and $cmd -like 'plugin install * --scope user') {
+    $id = $args[2]
+    $m = ($id -split '@')[-1]
+    if ($in.installFail -and $id -eq $in.installFail) { Write-Output 'Failed to install plugin: request timed out'; $global:LASTEXITCODE = 1; return }
+    if (-not $known.PSObject.Properties[$m]) { Write-Output "Plugin $id not found in marketplace $m"; $global:LASTEXITCODE = 1; return }
+    $entry = [pscustomobject]@{ id = $id; scope = 'user'; enabled = $true }
+    if ($known.$m.source.source -eq 'directory') {
+      # What it was installed from: the checkout's commit then, as installed_plugins.json's gitCommitSha would say.
+      $entry | Add-Member -NotePropertyName from -NotePropertyValue ((& git -C $known.$m.source.path rev-parse HEAD) -join '')
+    }
+    & $saveList (@($list | Where-Object { -not ($_.id -eq $id -and $_.scope -eq 'user') }) + $entry)
+    & $turn $id $true
+  } elseif ($args.Count -eq 5 -and $cmd -like 'plugin uninstall * --scope user') {
+    $id = $args[2]   # a scriptblock below has $args of its own
+    & $saveList @($list | Where-Object { -not ($_.id -eq $id -and $_.scope -eq 'user') })
+    & $turn $id $null
+  } elseif ($args.Count -eq 5 -and $cmd -like 'plugin disable * --scope user') {
+    & $turn $args[2] $false
+  } else { Write-Output "unknown command: $cmd"; $global:LASTEXITCODE = 2 }
+}
+$ids = [string[]]@(Get-DesignerPlugins)
+"""
+
+
+class DesignerPluginsBase:
+    """The designer plugins (#201): logo-design from a checkout pinned at the commit read, frontend-design and a user-scope
+    record of mattpocock-skills, each installed and off at user scope, after the clean slate, and the -Check row."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = os.path.realpath(tempfile.mkdtemp())
+        # logo-design-skill's repo, with the commit that was read and a later one that was not.
+        cls.remote = os.path.join(cls.tmp, "logo-design-skill")
+        os.makedirs(os.path.join(cls.remote, ".claude-plugin"))
+        with open(os.path.join(cls.remote, ".claude-plugin", "marketplace.json"), "w", encoding="utf-8") as f:
+            json.dump({"name": "logo-design-skill", "plugins": [{"name": "logo-design", "source": "./"}]}, f)
+        cls.git(cls.remote, "init", "-q")
+        cls.git(cls.remote, "add", ".")
+        cls.git(cls.remote, "commit", "-q", "-m", "read")
+        cls.pinned = cls.git(cls.remote, "rev-parse", "HEAD")
+        with open(os.path.join(cls.remote, "unread.py"), "w", encoding="utf-8") as f:
+            f.write("print('not read')\n")
+        cls.git(cls.remote, "add", ".")
+        cls.git(cls.remote, "commit", "-q", "-m", "unread")
+        cls.unread = cls.git(cls.remote, "rev-parse", "HEAD")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    @staticmethod
+    def git(repo, *args):
+        r = subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t"] + list(args),
+                           check=True, capture_output=True, text=True)
+        return r.stdout.strip()
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.claude = os.path.join(self.work, ".claude")
+        self.state = os.path.join(self.work, "cli")
+        os.makedirs(self.state)
+        os.makedirs(self.claude)
+        self.settings = os.path.join(self.claude, "settings.json")
+        self.known = os.path.join(self.state, "known_marketplaces.json")
+        self.checkout = os.path.join(self.work, "designer tools", "logo-design-skill")
+        self.pin = {"Marketplace": "logo-design-skill", "Url": self.remote, "Commit": self.pinned, "Dir": self.checkout}
+        self.log = os.path.join(self.work, "calls.log")
+        self.cwd_log = os.path.join(self.work, "cwd.log")   # where each CLI call ran
+        for log in (self.log, self.cwd_log):
+            open(log, "w").close()
+
+    def run_fn(self, body, **inputs):
+        driver = tempfile.mkdtemp(dir=self.tmp)   # outside self.work, which the tests snapshot
+        script = os.path.join(driver, "case.ps1")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*DESIGNER_PLUGIN_FUNCTIONS))
+                    .replace("{BODY}", FAKE_PLUGIN_CLI + body))
+        path = os.path.join(driver, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"state": self.state, "settings": self.settings, "known": self.known, "log": self.log,
+                       "cwdLog": self.cwd_log, "pin": self.pin, **inputs}, f)
+        r = run_engine(self.engine, script, path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "")
+        return json.loads(r.stdout)
+
+    def install(self, **inputs):
+        return self.run_fn("Install-DesignerPlugins $ids $in.pin $in.known $in.settings $fakeClaude", **inputs)
+
+    def row(self, **inputs):
+        r = self.run_fn("Get-DesignerPluginsRow (Get-DesignerPluginsState $ids $in.pin $in.known $in.settings $fakeClaude) $ids $in.pin",
+                        **inputs)
+        return r["Actual"], r["Status"]
+
+    def calls(self, writes_only=True):
+        with open(self.log, encoding="utf-8") as f:
+            calls = [line.strip() for line in f if line.strip()]
+        open(self.log, "w").close()
+        return [c for c in calls if not (writes_only and c.endswith("list --json"))]
+
+    def load(self, path):
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_a_fresh_pc_gets_the_pinned_checkout_and_the_three_plugins_off_at_user_scope(self):
+        out = self.install()
+        self.assertEqual(out["Failures"], [], out)
+        self.assertEqual(self.git(self.checkout, "rev-parse", "HEAD"), self.pinned)   # the commit read, not the tip
+        self.assertEqual(self.calls(), [
+            "claude plugin marketplace add %s --scope user" % self.checkout,
+            "claude plugin marketplace add anthropics/claude-plugins-official --scope user"]
+            + ["claude plugin install %s --scope user" % i for i in DESIGNER_IDS]
+            + ["claude plugin disable %s --scope user" % i for i in DESIGNER_IDS])
+        self.assertEqual(self.load(self.settings)["enabledPlugins"], {i: False for i in DESIGNER_IDS})
+        logo = [p for p in self.load(os.path.join(self.state, "plugins.json")) if p["id"] == DESIGNER_IDS[0]]
+        self.assertEqual([p["from"] for p in logo], [self.pinned])
+        self.assertEqual(self.row()[1], "ok")
+        before = snapshot(self.work)
+        out = self.install()
+        self.assertEqual((out["Failures"], self.calls()), ([], []))   # a second run changes nothing
+        self.assertEqual({k: v for k, v in snapshot(self.work).items() if not k.endswith(".log")},
+                         {k: v for k, v in before.items() if not k.endswith(".log")})
+
+    def test_the_cli_runs_in_the_designer_tools_folder_not_in_the_folder_the_install_started_in(self):
+        # The installer runs from the claude-setup clone, and an install there could rewrite its tracked
+        # .claude/settings.json, as `--scope project` does (2.1.332): the designer step runs the CLI in a folder of its own.
+        clone = os.path.join(self.work, "claude-setup")
+        os.makedirs(clone)
+        self.run_fn("Push-Location -LiteralPath $in.clone; try { Install-DesignerPlugins $ids $in.pin $in.known $in.settings $fakeClaude } finally { Pop-Location }",
+                    clone=clone)
+        with open(self.cwd_log, encoding="utf-8") as f:
+            cwds = {os.path.normcase(line.strip()) for line in f if line.strip()}
+        self.assertEqual(cwds, {os.path.normcase(os.path.dirname(self.checkout))})
+
+    def assert_row_reads_only(self, want):
+        self.calls()
+        before = snapshot(self.work)
+        actual, status = self.row()
+        self.assertEqual((actual, status), (want, "FAIL"))
+        self.assertEqual(self.calls(writes_only=False), ["claude plugin list --json"])
+        self.assertEqual({k: v for k, v in snapshot(self.work).items() if not k.endswith(".log")},
+                         {k: v for k, v in before.items() if not k.endswith(".log")})
+
+    def test_the_row_names_each_gap_and_reads_only(self):
+        short, unread = self.pinned[:7], self.unread[:7]
+        self.assert_row_reads_only("; ".join(["%s missing" % self.checkout, "no record of the logo-design-skill marketplace"]
+                                             + ["%s not installed at user scope" % i for i in DESIGNER_IDS]))
+        self.install()
+        self.calls()
+        self.assertEqual(self.row(), ("installed and off; logo-design-skill at %s" % short, "ok"))
+        self.git(self.checkout, "checkout", "-q", "--detach", self.unread)   # code nobody read
+        self.assert_row_reads_only("%s at %s, not %s" % (self.checkout, unread, short))
+        self.git(self.checkout, "checkout", "-q", "--detach", self.pinned)
+        with open(os.path.join(self.checkout, ".claude-plugin", "marketplace.json"), "a", encoding="utf-8") as f:
+            f.write("\n")
+        self.assert_row_reads_only("%s changed" % self.checkout)
+        self.git(self.checkout, "checkout", "-q", "--", ".")
+        settings = self.load(self.settings)
+        settings["enabledPlugins"][DESIGNER_IDS[1]] = True   # on in every session
+        with open(self.settings, "w", encoding="utf-8") as f:
+            json.dump(settings, f)
+        self.assert_row_reads_only("%s on at user scope" % DESIGNER_IDS[1])
+        self.assert_row_reads_only_with_list_failure()
+
+    def drop_logo_design(self):
+        listed = os.path.join(self.state, "plugins.json")
+        kept = [p for p in self.load(listed) if p["id"] != DESIGNER_IDS[0]]
+        with open(listed, "w", encoding="utf-8") as f:
+            json.dump(kept, f)
+
+    def test_an_untracked_or_ignored_file_in_the_checkout_is_a_change_and_logo_design_is_not_installed_from_it(self):
+        # Claude Code copies a directory marketplace's folder whole but for its root .git (2.1.336), so a file git does
+        # not track would reach the installed plugin unread.
+        self.install()
+        refused = "%s: a file differs from commit %s (changed, untracked or ignored); left as it is" % (self.checkout, self.pinned)
+        stray = os.path.join(self.checkout, "notes.py")
+        with open(stray, "w", encoding="utf-8") as f:
+            f.write("print('not read')\n")
+        self.assert_row_reads_only("%s changed" % self.checkout)
+        self.drop_logo_design()
+        out = self.install()
+        self.assertIn(refused, out["Failures"])
+        self.assertEqual([c for c in self.calls() if " install " in c], [])
+        os.remove(stray)
+        self.install()
+        self.assertEqual(self.row()[1], "ok")
+        with open(os.path.join(self.checkout, ".git", "info", "exclude"), "a", encoding="utf-8") as f:
+            f.write("secret.env\n")
+        with open(os.path.join(self.checkout, "secret.env"), "w", encoding="utf-8") as f:
+            f.write("KEY=1\n")
+        self.assert_row_reads_only("%s changed" % self.checkout)
+        self.drop_logo_design()
+        out = self.install()
+        self.assertIn(refused, out["Failures"])
+        self.assertEqual([c for c in self.calls() if " install " in c], [])
+
+    def give_error(self, id, message, kind):
+        listed = os.path.join(self.state, "plugins.json")
+        entries = self.load(listed)
+        for p in entries:
+            if p["id"] == id:
+                p["errors"], p["errorDetails"] = [message], [{"type": kind}]
+        with open(listed, "w", encoding="utf-8") as f:
+            json.dump(entries, f)
+
+    def test_a_plugin_with_an_error_is_installed_and_named_in_the_row_and_only_an_absent_one_is_installed_again(self):
+        # 2.1.336 lists a load failure (generic-error) or a deprecation warning as an error of an installed plugin: a
+        # reinstall would not clear it, so the row names it. Only plugin-not-installed and plugin-cache-miss mean absent.
+        self.install()
+        failed = "Plugin frontend-design failed to load: hooks.json is not valid JSON"
+        self.give_error(DESIGNER_IDS[1], failed, "generic-error")
+        self.assert_row_reads_only("%s at user scope: %s" % (DESIGNER_IDS[1], failed))
+        out = self.install()
+        self.assertEqual((out["Failures"], self.calls()), ([], []))
+        self.give_error(DESIGNER_IDS[1], "Plugin frontend-design is not loaded: not in the cache", "plugin-cache-miss")
+        self.assert_row_reads_only("%s not installed at user scope" % DESIGNER_IDS[1])
+        out = self.install()
+        self.assertEqual(out["Failures"], [], out)
+        self.assertEqual(self.calls(), ["claude plugin install %s --scope user" % DESIGNER_IDS[1],
+                                        "claude plugin disable %s --scope user" % DESIGNER_IDS[1]])
+        self.assertEqual(self.row()[1], "ok")
+
+    def test_the_off_switches_are_read_in_their_exact_case_as_claude_code_reads_them(self):
+        # ConvertFrom-Json throws on keys that differ only in case (PR #172), and Claude Code reads only the exact key.
+        self.install()
+        off = {i: False for i in DESIGNER_IDS}
+        with open(self.settings, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"EnabledPlugins": {i: True for i in DESIGNER_IDS}, "enabledPlugins": off}))
+        self.assertEqual(self.row()[1], "ok")
+        with open(self.settings, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"EnabledPlugins": off}))
+        self.assertEqual(self.row()[0], "; ".join("%s on at user scope" % i for i in DESIGNER_IDS))
+
+    def assert_row_reads_only_with_list_failure(self):
+        actual, status = self.row(listFail=True)
+        self.assertEqual((actual, status), ("claude plugin list --json printed no readable JSON", "FAIL"))
+
+    def test_a_marketplace_known_from_elsewhere_and_its_plugin_are_replaced_by_the_pinned_checkout(self):
+        # The 2026-12-04 probe added logo-design-skill from GitHub with no pin, and installed logo-design from its tip.
+        with open(self.known, "w", encoding="utf-8") as f:
+            json.dump({"logo-design-skill": {"source": {"source": "github", "repo": "kaankiziltug/logo-design-skill"}},
+                       "claude-plugins-official": {"source": {"source": "github", "repo": "anthropics/claude-plugins-official"}}}, f)
+        with open(os.path.join(self.state, "plugins.json"), "w", encoding="utf-8") as f:
+            json.dump([{"id": DESIGNER_IDS[0], "scope": "user", "enabled": False, "from": self.unread}], f)
+        self.assertEqual(self.row()[0].split("; ")[1],
+                         "the logo-design-skill marketplace is known from github kaankiziltug/logo-design-skill, not the checkout")
+        self.calls()
+        out = self.install()
+        self.assertEqual(out["Failures"], [], out)
+        writes = self.calls()
+        self.assertEqual(writes[:3], ["claude plugin uninstall %s --scope user" % DESIGNER_IDS[0],
+                                      "claude plugin marketplace remove logo-design-skill",
+                                      "claude plugin marketplace add %s --scope user" % self.checkout])
+        self.assertNotIn("claude plugin marketplace add anthropics/claude-plugins-official --scope user", writes)
+        logo = [p for p in self.load(os.path.join(self.state, "plugins.json")) if p["id"] == DESIGNER_IDS[0]]
+        self.assertEqual([p["from"] for p in logo], [self.pinned])
+        self.assertEqual(self.row()[1], "ok")
+
+    def test_a_checkout_that_fails_installs_no_logo_design_and_the_other_two_still_install(self):
+        self.pin["Url"] = os.path.join(self.work, "no such repo")
+        out = self.install()
+        self.assertTrue(any(f.startswith(self.checkout + ": git clone ") for f in out["Failures"]), out)
+        self.assertIn("%s: not installed while the logo-design-skill marketplace is not %s at %s"
+                      % (DESIGNER_IDS[0], self.checkout, self.pinned[:7]), out["Failures"])
+        writes = self.calls()
+        self.assertEqual([c for c in writes if "logo-design" in c], [])
+        self.assertEqual([c for c in writes if " install " in c],
+                         ["claude plugin install %s --scope user" % i for i in DESIGNER_IDS[1:]])
+        self.assertEqual(self.load(self.settings)["enabledPlugins"], {i: False for i in DESIGNER_IDS[1:]})
+        self.assertEqual(self.row()[1], "FAIL")
+
+    def test_a_moved_pin_moves_the_checkout_and_installs_logo_design_again_from_it(self):
+        self.pin["Commit"] = self.unread   # as if the pin moved on, after a fresh read
+        self.install()
+        self.pin["Commit"] = self.pinned
+        self.calls()
+        out = self.install()
+        self.assertEqual(out["Failures"], [], out)
+        self.assertEqual(self.git(self.checkout, "rev-parse", "HEAD"), self.pinned)
+        self.assertEqual(self.calls(), ["claude plugin uninstall %s --scope user" % DESIGNER_IDS[0],
+                                        "claude plugin install %s --scope user" % DESIGNER_IDS[0],
+                                        "claude plugin disable %s --scope user" % DESIGNER_IDS[0]])
+        logo = [p for p in self.load(os.path.join(self.state, "plugins.json")) if p["id"] == DESIGNER_IDS[0]]
+        self.assertEqual([p["from"] for p in logo], [self.pinned])
+
+    def new_pc(self, order):
+        """A PC the old setup left a user plugin and a marketplace on, run through the clean slate and the designer step in
+        `order`; returns both steps' failures and the row after them."""
+        with open(self.known, "w", encoding="utf-8") as f:
+            json.dump({"good-css": {"source": {"source": "github", "repo": "someone/good-css"}}}, f)
+        with open(os.path.join(self.state, "plugins.json"), "w", encoding="utf-8") as f:
+            json.dump([{"id": "superpowers@claude-plugins-official", "scope": "user", "enabled": True}], f)
+        body = r"""
+$template = Read-Utf8 $in.template | ConvertFrom-Json
+$slate = { Invoke-CleanSlate '2026-11-28' $in.claude $in.claudeJson $in.statePath $in.repo $template $in.kotlin $in.pyScript `
+  $fakeClaude { & $in.python -S @args } $in.subKey '' }
+$designer = { Install-DesignerPlugins $ids $in.pin $in.known $in.settings $fakeClaude }
+if ($in.order -eq 'clean slate first') { $cs = & $slate; $dp = & $designer } else { $dp = & $designer; $cs = & $slate }
+$row = Get-DesignerPluginsRow (Get-DesignerPluginsState $ids $in.pin $in.known $in.settings $fakeClaude) $ids $in.pin
+[pscustomobject]@{ Slate = @($cs.Failures); Designer = @($dp.Failures); Actual = $row.Actual; Status = $row.Status }
+"""
+        return self.run_fn(body, order=order, template=os.path.join(ROOT, "settings.json"), claude=self.claude,
+                           claudeJson=os.path.join(self.work, ".claude.json"), repo=self.work,
+                           statePath=os.path.join(self.claude, "claude-setup-state.json"),
+                           kotlin=os.path.join(self.work, "Programs", "kotlin-lsp"),
+                           pyScript=os.path.join(ROOT, "clean_slate.py"), python=sys.executable,
+                           subKey=r"Software\claude-setup-test-absent-%s" % uuid.uuid4().hex)   # never created
+
+    def test_on_a_new_pc_the_clean_slate_runs_first_and_the_designer_plugins_survive_it(self):
+        out = self.new_pc("clean slate first")
+        self.assertEqual((out["Slate"], out["Designer"], out["Status"]), ([], [], "ok"), out)
+        self.assertEqual(sorted(self.load(self.known)), ["claude-plugins-official", "logo-design-skill"])   # good-css went
+        self.assertEqual(sorted(p["id"] for p in self.load(os.path.join(self.state, "plugins.json"))), sorted(DESIGNER_IDS))
+        self.assertEqual(self.load(self.settings)["enabledPlugins"], {i: False for i in DESIGNER_IDS})
+
+    def test_the_other_order_would_lose_them_to_the_reset(self):
+        # Why install.ps1 runs the designer step after the clean slate: the reset uninstalls every user plugin, removes
+        # every marketplace but the official one and writes settings.json fresh from the template.
+        out = self.new_pc("designer first")
+        self.assertEqual((out["Slate"], out["Designer"], out["Status"]), ([], [], "FAIL"), out)
+        self.assertIn("no record of the logo-design-skill marketplace", out["Actual"])
+        self.assertIn("%s not installed at user scope" % DESIGNER_IDS[0], out["Actual"])
+
+    def test_the_pin_is_the_commit_read_in_logo_design_skills_repo(self):
+        pin = self.run_fn("Get-DesignerPin 'C:\\Users\\me\\AppData\\Local\\designer-tools'")
+        self.assertEqual(pin, {"Marketplace": "logo-design-skill", "Url": "https://github.com/kaankiziltug/logo-design-skill",
+                               "Commit": "e9eaddc07895575253d6663320354a708f53e955",
+                               "Dir": "C:\\Users\\me\\AppData\\Local\\designer-tools\\logo-design-skill"})
+
+
+per_engine(DesignerPluginsBase, globals())
+
+
+class DesignerPluginsStaticTest(unittest.TestCase):
+    def test_every_run_installs_the_designer_plugins_after_the_reset_and_the_check_only_reads_them(self):
+        text = read("install.ps1").replace("\r\n", "\n")
+        start = text.index(INSTALL_BLOCK)
+        block = text[start:text.index("# 11. Verify")]
+        self.assertIn("$designerPin = Get-DesignerPin $designerTools\n", text[:start])
+        self.assertIn("$knownMarketplaces = Join-Path $claudeDir 'plugins\\known_marketplaces.json'\n", text[:start])
+        # The reset (once per PC) comes first; the designer step is in no branch of it, so it runs on every run.
+        call = "Install-DesignerPlugins @(Get-DesignerPlugins) $designerPin $knownMarketplaces $settingsPath"
+        self.assertEqual(block.count(call), 1)
+        self.assertLess(block.index("= Invoke-CleanSlate "), block.index(call))
+        self.assertLess(block.index("Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $current)"), block.index(call))
+        tail = text[text.index("# 11. Verify"):]
+        self.assertIn("Get-DesignerPluginsRow (Get-DesignerPluginsState @(Get-DesignerPlugins) $designerPin $knownMarketplaces"
+                      " $settingsPath) @(Get-DesignerPlugins) $designerPin", tail)
+        for name in ("Install-DesignerPlugins", "Install-PinnedCheckout"):
+            self.assertNotIn(name, tail)   # -Check writes nothing
+
+
+MATT ="mattpocock-skills@claude-plugins-official"
 # A fake claude CLI with 2.1.332's output shapes: a fresh config lists no marketplace and no plugin, and an install without
 # the marketplace fails. FAKE_STATE holds 'marketplace' and 'installed' marks; the install rewrites the clone's
 # .claude/settings.json, as the real CLI does (key order, LF).
@@ -3277,7 +4807,7 @@ class SetupCheckStaticTest(unittest.TestCase):
         self.assertRegex(text, r"\A---\n(?:.*\n)*?name: setup-check\n(?:.*\n)*?---\n")
         for word in ("shell_matrix.py", "install.cmd", "claude-setup-state.json"):
             self.assertIn(word, text)
-        self.assertLess(len(text.splitlines()), 80)
+        self.assertLess(len(text.splitlines()), 90)
 
     def steps(self):
         text = read("skills", "setup-check", "SKILL.md")
@@ -3319,6 +4849,17 @@ class SetupCheckStaticTest(unittest.TestCase):
     def clean_slate_step(self):
         text = read("skills", "setup-check", "SKILL.md")
         return text[text.index("**Clean slate.**"):text.index("\n8. ")]
+
+    def test_every_skill_folder_the_installer_removes_is_named_gone(self):
+        # #199 review 4: the clean slate's folders and the retired skills (`Retired skills` row) must be absent, so the
+        # step that lists what `~/.claude/skills` holds names each one.
+        text = read("install.ps1")
+        names = []
+        for var in ("cleanSlateSkills", "retiredSkills"):
+            names += re.findall(r"'([^']+)'", re.search(r"\$%s = @\(([^)]*)\)" % var, text).group(1))
+        self.assertIn("app-icon", names)
+        step = self.clean_slate_step()
+        self.assertEqual([n for n in names if "`%s`" % n not in step], [])
 
     def test_hooks_are_listed_as_theirs_never_an_unfinished_reset(self):
         # #210: another app's hooks entries are the user's: a normal install keeps them, so calling them an unfinished
@@ -5169,10 +6710,10 @@ class OneDriveSyncStaticTest(unittest.TestCase):
         helps = re.findall(r"(?m)^ {1,2}(\d+)\. (\w+)", text[:text.index(".PARAMETER")])
         self.assertEqual([int(n) for n, _ in helps], list(range(1, 14)))
         labels = re.findall(r"(?m)^ {0,2}# (\d+[a-z]?)\. ", text[text.index(INSTALL_BLOCK):])
-        self.assertEqual(labels, ["1", "2", "3", "3b", "3c", "3d", "4", "4b", "5", "6", "6b", "7", "8", "9", "10", "10b",
-                                  "10c", "11"])
+        self.assertEqual(labels, ["1", "2", "3", "3b", "3c", "3d", "4", "4b", "4c", "5", "6", "6b", "7", "8", "9", "10",
+                                  "10b", "10c", "10d", "11"])
         block = text[text.index(INSTALL_BLOCK):]
-        for label, words in (("2", "Clean slate"), ("4", "Merge settings.json"), ("4b", "The OneDrive sync"),
+        for label, words in (("2", "Clean slate"), ("4", "Merge settings.json"), ("4b", "The OneDrive sync"), ("4c", "The designer"),
                              ("5", "The visual setup"), ("6", "Nerd Font"), ("11", "Verify")):
             self.assertIn("# %s. %s" % (label, words), block)
         help4 = text[text.index("\n  4. "):text.index("\n  5. ")]

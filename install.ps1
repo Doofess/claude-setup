@@ -14,7 +14,8 @@
      project's disabledMcpServers from ~/.claude.json (clean_slate.py), and writes ~/.claude/settings.json fresh from
      the template. The key is written only when nothing failed
   3. Copies statusbar.py, themes/, skills/ and the saved workflows (workflows/*.js, into ~/.claude/workflows/, where a
-     workflow the user added stays) into ~/.claude, writes global/CLAUDE.md as ~/.claude/CLAUDE.md when that
+     workflow the user added stays) into ~/.claude, deletes the retired skill folder ~/.claude/skills/app-icon (copied
+     into the backup folder's skills\ first), writes global/CLAUDE.md as ~/.claude/CLAUDE.md when that
      is missing or differs (after step 2, which deletes the old one once per PC), and clones Doofess/agent-wiki to
      C:\dev\agent-wiki, whatever folder this clone is in, when it is missing or fast-forwards it when it is clean and
      behind, through git with gh's credentials. A wiki with local changes or unpushed commits is reported and left as it is.
@@ -30,7 +31,11 @@
      then autoMemoryDirectory in its .claude/settings.local.json, the old file backed up and listed in .git/info/exclude
      when git does not ignore it; never at user level) and keeps ~/.claude/keybindings.json in step with
      <OneDrive>\Claude\keybindings.json, the newer winning and the overwritten side backed up; step 5's change to the
-     file is sent on after it
+     file is sent on after it. Then installs the designer: agents/*.md into ~/.claude/agents (a file of the user's there
+     stays), ~/.claude/designer-settings.json (effortLevel high, the designer plugins on), the `designer` command (designer.cmd for cmd and both
+     PowerShells, designer for Git Bash, each running claude --agent designer --settings <that file> with the arguments
+     typed after it) in %LOCALAPPDATA%\designer-tools\bin, put on the user Path, and the taste-notes folder
+     <OneDrive>\Claude\designer
   5. Removes the retired visual setup (custom theme, status line, readable-session mod, keybinding, Windows Terminal
      Readable scheme) from the machine
   6. Installs a Nerd Font through winget when the machine has none, and sets terminal/profile.json's font (face and
@@ -49,9 +54,17 @@
  10. Sets VS Code's integrated terminal (and VS Code Insiders' when installed) from terminal/vscode.json in the user
      settings.json: the Nerd Font, Campbell's colours and a minimum contrast ratio of 1; every other key stays, then
      installs the linters the builders' check hooks run when missing: ruff (winget) and package.json's Biome (npm ci,
-     in the main checkout when this clone is a worktree), and installs Matt Pocock's plugin
+     in the main checkout when this clone is a worktree), then each of the designer's tools that is missing: Python
+     3.13 (winget, off PATH), rembg under it (pip), Playwright with Chromium in %LOCALAPPDATA%\designer-tools (npm),
+     resvg, ImageMagick 7, Inkscape and pastel (winget; the ImageMagick and Inkscape installers are machine-wide, so
+     Windows asks for permission; an ImageMagick 7 already there is upgraded in place), svgo (npm) and the vtracer CLI (its pinned release zip, into
+     %LOCALAPPDATA%\designer-tools\bin, added to the user Path); never Photoshop. Then installs Matt Pocock's plugin
      (mattpocock-skills@claude-plugins-official, which this repo's .claude/settings.json enables) at project scope from
-     this clone when it is not installed for it, adding the claude-plugins-official marketplace first when it is missing
+     this clone when it is not installed for it, adding the claude-plugins-official marketplace first when it is missing.
+     Then, on every run and after step 2, the designer plugins: a checkout of logo-design-skill's repo at the commit
+     read (e9eaddc) in %LOCALAPPDATA%\designer-tools, added as the logo-design-skill marketplace (one known from
+     anywhere else is removed first), then logo-design, frontend-design and mattpocock-skills installed at user scope
+     and turned off there
  11. Runs the status bar command from the installed settings.json on sample data and fails when its line is wrong
      (only our own command: another app's is not run, and its `Status line command` row reads kept)
  12. Checks the session-cards mod is in CLAUDE_CODE_PLUGIN_DIRS (this clone's, or a worktree's main checkout's) and
@@ -59,7 +72,9 @@
  13. Prints the `Same experience` table (font, colour scheme, the settings file, Claude Code theme, status line, Opus
      5.5's auto-compact window, mod folder, tool versions and the native Claude Code install, the global rules file,
      the saved workflows, the agent-wiki clone, this clone's and the wiki's commit identities, the pre-merge gate
-     script, ruff, Biome, Matt Pocock's plugin and the OneDrive sync's folder, shared memory, keybindings and memory
+     script, no retired skill folder, ruff, Biome, Matt Pocock's plugin, the designer's tools and the newest Photoshop ProgID, the designer's agent
+     files, settings file, launcher, the file each shell (Windows PowerShell, PowerShell 7, Git Bash, cmd) runs for
+     `designer`, the taste-notes folder and the designer plugins, and the OneDrive sync's folder, shared memory, keybindings and memory
      conflicts) and fails when a row is FAIL
 
 .PARAMETER SkipFont
@@ -1153,24 +1168,104 @@ function Remove-NamedFolders([string[]]$names, [string]$parent) {
   return $removed
 }
 
-# A ';'-separated Path without $entry: every entry equal to it (ignoring slash style, trailing slash and case) is dropped.
-# Other entries keep their order and spelling; empty ones go.
+# Skill folders under ~/.claude/skills that the setup has retired, taken off on every run (not once, as the clean slate's
+# are): app-icon, the retired icon-creator agent's, which designer-app-icons replaced (#199). Its override left the
+# template with it, so a folder left behind would load as an active skill.
+$retiredSkills = @('app-icon')
+
+# Copies each folder in $names found under $skillsDir into $backup\skills, then deletes it; every other skill stays.
+# -DryRun changes nothing. Returns Removed (the names it deleted) and the `Retired skills` row as the PC is left: ok when
+# none of them is there, FAIL when one is.
+function Remove-RetiredSkills([string[]]$names, [string]$skillsDir, [string]$backup, [switch]$DryRun) {
+  $removed = @()
+  foreach ($n in $names) {
+    $p = Join-Path $skillsDir $n
+    if ($DryRun -or -not (Test-Path -LiteralPath $p -PathType Container)) { continue }
+    $saved = Join-Path $backup 'skills'
+    New-Item -ItemType Directory -Force $saved | Out-Null
+    Copy-Item -LiteralPath $p (Join-Path $saved $n) -Recurse -Force
+    Remove-Item -LiteralPath $p -Recurse -Force
+    $removed += $n
+  }
+  $left = @($names | Where-Object { Test-Path -LiteralPath (Join-Path $skillsDir $_) -PathType Container })
+  $actual = 'none'
+  $status = 'ok'
+  if ($left.Count) { $actual = ($left -join ', ') + ' present'; $status = 'FAIL' }
+  $row = [pscustomobject]@{ Name = 'Retired skills'; Expected = 'none of ' + ($names -join ', ') + ' in ~/.claude/skills'; Actual = $actual; Status = $status }
+  return [pscustomobject]@{ Removed = $removed; Row = $row }
+}
+
+# Two ';'-separated Paths joined: $first's entries in their order, then each of $more's that $first lacks. Each folder
+# comes once (as Format-DirKey compares, %VARS% expanded; an entry is written expanded) and empty entries go, so joining
+# the same Path again changes nothing.
+function Join-PathEntries([string]$first, [string]$more) {
+  $seen = @{}
+  $out = New-Object 'System.Collections.Generic.List[string]'
+  foreach ($e in @(($first -split ';') + ($more -split ';'))) {
+    $full = [Environment]::ExpandEnvironmentVariables($e.Trim())
+    if (-not $full) { continue }
+    $k = Format-DirKey $full
+    if ($seen.ContainsKey($k)) { continue }
+    $seen[$k] = $true
+    $out.Add($full)
+  }
+  $out -join ';'
+}
+
+# The Path a shell Explorer starts now gets: the registry's machine Path, then its user Path. $machine and $user are
+# parameters for the tests. Reads only.
+function Get-RegistryPath([string]$machine = [Environment]::GetEnvironmentVariable('Path', 'Machine'), [string]$user = [Environment]::GetEnvironmentVariable('Path', 'User')) {
+  Join-PathEntries $machine $user
+}
+
+# Refreshes this process's Path after an install changed the registry's: its own entries stay first, in their order (a
+# venv or a version manager's shims keep their priority), then each registry entry it lacks. $registryPath is
+# Get-RegistryPath's, a parameter for the tests.
+function Update-ProcessPath([string]$registryPath = (Get-RegistryPath)) {
+  $env:Path = Join-PathEntries $env:Path $registryPath
+}
+
+# A ';'-separated Path without $entry: every entry equal to it (ignoring slash style, trailing slash and case, %VARS%
+# expanded on both sides) is dropped. Other entries keep their order and spelling; empty ones go.
 function Remove-PathEntry([string]$current, [string]$entry) {
-  $key = Format-DirKey $entry
-  (@(($current -split ';') | Where-Object { $_.Trim() -and (Format-DirKey $_) -ne $key })) -join ';'
+  $key = Format-DirKey ([Environment]::ExpandEnvironmentVariables($entry))
+  (@(($current -split ';') | Where-Object { $_.Trim() -and (Format-DirKey ([Environment]::ExpandEnvironmentVariables($_))) -ne $key })) -join ';'
+}
+
+# The user32 SendMessageTimeout that Send-EnvironmentChange calls, made once per process (C# that compiles under Windows
+# PowerShell 5.1 and 7). Returns the type.
+function Add-EnvironmentBroadcastType {
+  $name = 'ClaudeSetup.EnvironmentBroadcast'
+  if (-not ($name -as [type])) {
+    $sig = '[DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);'
+    Add-Type -Namespace ClaudeSetup -Name EnvironmentBroadcast -MemberDefinition $sig
+  }
+  return ($name -as [type])
+}
+
+# Tells every top-level window the environment changed (WM_SETTINGCHANGE with "Environment"), as Microsoft's docs ask
+# after a registry environment write: Explorer reloads it, so a shell started from Start or Win+R sees the new user Path.
+# A hung window is skipped (SMTO_ABORTIFHUNG) and each other one gets 5 s. Returns $false when it could not send.
+function Send-EnvironmentChange {
+  try {
+    $t = Add-EnvironmentBroadcastType
+    $r = [UIntPtr]::Zero
+    return ($t::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$r) -ne [IntPtr]::Zero)
+  } catch { return $false }
 }
 
 # Takes $dir off the USER Path (HKCU\<subKey>\Path, read and written raw, in its own registry kind, so %VARS% in other
 # entries stay unexpanded; never the machine Path) and, for the real Environment key, off this process's Path. Returns $true when the
-# registry changed. $subKey is a parameter so a test can use a scratch key.
-function Remove-UserPathEntry([string]$dir, [string]$subKey = 'Environment') {
+# registry changed. $subKey is a parameter so a test can use a scratch key. A change runs $notify, or with none, for the
+# real Environment key only, Send-EnvironmentChange (a test's scratch key never tells every window).
+function Remove-UserPathEntry([string]$dir, [string]$subKey = 'Environment', [scriptblock]$notify = $null) {
   $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($subKey, $true)
   if (-not $key) { return $false }
   $changed = $false
   try {
     $cur = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-    $want = Format-DirKey $dir
-    if (@($cur -split ';' | Where-Object { $_.Trim() -and (Format-DirKey $_) -eq $want }).Count -gt 0) {
+    $want = Format-DirKey ([Environment]::ExpandEnvironmentVariables($dir))
+    if (@($cur -split ';' | Where-Object { $_.Trim() -and (Format-DirKey ([Environment]::ExpandEnvironmentVariables($_))) -eq $want }).Count -gt 0) {
       # Written back as the kind it was: a plain string stays one, anything else is the usual ExpandString.
       $kind = $key.GetValueKind('Path')
       if ($kind -ne [Microsoft.Win32.RegistryValueKind]::String) { $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString }
@@ -1179,6 +1274,29 @@ function Remove-UserPathEntry([string]$dir, [string]$subKey = 'Environment') {
     }
   } finally { $key.Close() }
   if ($subKey -eq 'Environment') { $env:Path = Remove-PathEntry $env:Path $dir }
+  if ($changed) { if ($notify) { & $notify } elseif ($subKey -eq 'Environment') { [void](Send-EnvironmentChange) } }
+  return $changed
+}
+
+# Puts $dir at the end of the USER Path, as Remove-UserPathEntry takes it off: read and written raw in its own kind (a
+# missing value is made an ExpandString), never the machine Path, and for the real Environment key this process's Path
+# too. An entry equal to it in any slash style, case or trailing slash, or once its %VARS% are expanded, counts as
+# there. Returns $true when the registry changed, and tells Windows of a change as Remove-UserPathEntry does.
+function Add-UserPathEntry([string]$dir, [string]$subKey = 'Environment', [scriptblock]$notify = $null) {
+  $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($subKey)
+  $changed = $false
+  try {
+    $cur = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $want = Format-DirKey ([Environment]::ExpandEnvironmentVariables($dir))
+    if (@($cur -split ';' | Where-Object { $_.Trim() -and (Format-DirKey ([Environment]::ExpandEnvironmentVariables($_))) -eq $want }).Count -eq 0) {
+      $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString
+      if ($null -ne $key.GetValue('Path') -and $key.GetValueKind('Path') -eq [Microsoft.Win32.RegistryValueKind]::String) { $kind = [Microsoft.Win32.RegistryValueKind]::String }
+      $key.SetValue('Path', ((@($cur -split ';' | Where-Object { $_.Trim() }) + $dir) -join ';'), $kind)
+      $changed = $true
+    }
+  } finally { $key.Close() }
+  if ($subKey -eq 'Environment' -and @($env:Path -split ';' | Where-Object { $_.Trim() -and (Format-DirKey $_) -eq (Format-DirKey $dir) }).Count -eq 0) { $env:Path = "$env:Path;$dir" }
+  if ($changed) { if ($notify) { & $notify } elseif ($subKey -eq 'Environment') { [void](Send-EnvironmentChange) } }
   return $changed
 }
 
@@ -1534,6 +1652,492 @@ function Install-Biome([string]$repoDir, [scriptblock]$biome, [scriptblock]$npm,
   if ($code -eq 0 -and $after.State -eq 'ok') { $r.Action = 'installed' }
   else { $r.Action = 'failed'; $r.Error = "npm ci in $($s.Dir) left Biome $($after.State) (want $($after.Want)): $(@($out)[-1])" }
   return $r
+}
+
+# ---- The designer's tools ----
+# The command-line tools the designer's skills run (#197): resvg, ImageMagick 7, Inkscape, svgo, pastel and the vtracer
+# CLI, each installed when missing and left as it is when present, by the route platform-scout confirmed on 2026-12-04
+# (agent-wiki shared/notes/windows/2026-12-04-designer-local-tools-install.md). Photoshop is the user's own install:
+# this script only reads which one is newest, and never installs or updates it.
+
+# One entry per tool: Name (its row), Command (looked up on PATH), Paths (where its route puts it, wildcards allowed: a
+# process started before the install has a stale PATH, and pastel's winget install makes no link), Route ('winget',
+# 'npm' or 'zip'), Id, and Scope ('machine' for the two winget packages that have only a machine installer).
+# $localAppData, $programFiles and $appData are the machine's folders, so the tests pass scratch ones.
+function Get-DesignerTools([string]$localAppData, [string]$programFiles, [string]$appData) {
+  $links = Join-Path $localAppData 'Microsoft\WinGet\Links'
+  @(
+    [pscustomobject]@{ Name = 'resvg'; Command = 'resvg'; Paths = @(Join-Path $links 'resvg.exe'); Route = 'winget'; Id = 'linebender.resvg'; Scope = '' }
+    # Any ImageMagick 7 counts (its folder is ImageMagick-<version>-<build>), whichever package put it there: only this
+    # one id is ever installed, so a PC never gets a second copy. One that is there is upgraded in place (Upgrade):
+    # `winget upgrade` of this id, never an install beside it.
+    [pscustomobject]@{ Name = 'ImageMagick 7'; Command = 'magick'; Paths = @(Join-Path $programFiles 'ImageMagick-7*\magick.exe'); Route = 'winget'; Id = 'ImageMagick.ImageMagick'; Scope = 'machine'; Upgrade = $true }
+    # inkscape.com, the console wrapper PowerShell waits for (inkscape.exe returns at once); the install puts it on no PATH.
+    [pscustomobject]@{ Name = 'Inkscape'; Command = 'inkscape.com'; Paths = @(Join-Path $programFiles 'Inkscape\bin\inkscape.com'); Route = 'winget'; Id = 'Inkscape.Inkscape'; Scope = 'machine' }
+    # pastel's package has no command alias, so winget makes no link: the exe stays in a folder named after its version.
+    [pscustomobject]@{ Name = 'pastel'; Command = 'pastel'; Paths = @(Join-Path $localAppData 'Microsoft\WinGet\Packages\sharkdp.pastel_*\*\pastel.exe'); Route = 'winget'; Id = 'sharkdp.pastel'; Scope = '' }
+    # A global npm package, in npm's default prefix (%APPDATA%\npm) unless the PATH finds it elsewhere.
+    [pscustomobject]@{ Name = 'svgo'; Command = 'svgo'; Paths = @(Join-Path $appData 'npm\svgo.cmd'); Route = 'npm'; Id = 'svgo'; Scope = '' }
+    # No winget package, and a fresh PC has no cargo: the release's CLI zip (one vtracer.exe at its root), checked against
+    # the SHA-256 GitHub lists for that asset, into designer-tools\bin, which goes on the user Path.
+    [pscustomobject]@{ Name = 'vtracer'; Command = 'vtracer'; Paths = @(Join-Path $localAppData 'designer-tools\bin\vtracer.exe'); Route = 'zip'; Id = 'https://github.com/visioncortex/vtracer/releases/download/1.0.0/vtracer-x86_64-pc-windows-msvc.zip'; Scope = ''; Sha256 = '3aa7a15f816c75d551915c743c01a5b44f042c632a193dd1b2738def5cff2008' }
+  )
+}
+
+# Where $tool is: the first match of its Command on PATH ($which gets the name and returns a path or nothing), else the
+# newest match of its Paths. '' when neither finds it. Reads only, so -Check uses it.
+# Newest by the numbers in the folder names, compared as numbers (each run of digits padded to 20), so 7.1.10 beats 7.1.9.
+function Find-DesignerTool([pscustomobject]$tool, [scriptblock]$which) {
+  $onPath = @(& $which $tool.Command | Where-Object { $_ })
+  if ($onPath.Count) { return [string]$onPath[0] }
+  foreach ($p in @($tool.Paths)) {
+    $hit = @(Get-Item -Path $p -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer } |
+      Sort-Object { [regex]::Replace($_.FullName, '\d+', { $args[0].Value.PadLeft(20, '0') }) } -Descending)
+    if ($hit.Count) { return $hit[0].FullName }
+  }
+  return ''
+}
+
+# Installs $tool by its Route when Find-DesignerTool finds none, or, for a tool marked Upgrade that it finds, runs
+# `winget upgrade` of its id; then runs $refreshPath (an installer's PATH entry is only in the registry) and looks again.
+# $winget and $npm run the CLIs (scriptblocks that get the arguments). Returns Name, Action ('none', 'installed',
+# 'upgraded', 'kept' (an upgrade failed and the copy that was there stays) or 'failed'), Path, Error and Note (why an
+# upgrade changed nothing).
+function Install-DesignerTool([pscustomobject]$tool, [scriptblock]$which, [scriptblock]$winget, [scriptblock]$npm,
+                              [scriptblock]$download, [scriptblock]$addPath, [scriptblock]$refreshPath = {}) {
+  $r = [pscustomobject]@{ Name = $tool.Name; Action = 'none'; Path = (Find-DesignerTool $tool $which); Error = ''; Note = '' }
+  if ($r.Path -and -not $tool.Upgrade) { return $r }
+  $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
+  if ($r.Path) {
+    # Upgraded in place by its own id, never installed beside: an upgrade that fails keeps the copy that is there.
+    $was = $r.Path
+    try {
+      $global:LASTEXITCODE = 0
+      $out = @(& $winget upgrade -e --id $tool.Id --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+      $code = $LASTEXITCODE
+    } catch { $out = @($_.Exception.Message); $code = $null }
+    # winget's codes on 2026-12-04: no newer version (0x8A15002B), and no install of this id to upgrade (0x8A150014).
+    if ($code -eq -1978335189) { $r.Note = 'no newer version'; return $r }
+    if ($code -eq -1978335212) { $r.Note = "not from winget's $($tool.Id), so kept as it is"; return $r }
+    & $refreshPath
+    $r.Path = Find-DesignerTool $tool $which
+    if (-not $r.Path) { $r.Action = 'failed'; $r.Error = "winget upgrade $($tool.Id) left no $($tool.Name): $(@($out)[-1])" }
+    elseif ($code -eq 0) { $r.Action = 'upgraded' }
+    else { $r.Action = 'kept'; $r.Error = "winget upgrade $($tool.Id) failed ($(@($out)[-1])), so $($tool.Name) stays as it was: $was" }
+    return $r
+  }
+  $what = ''
+  try {
+    $global:LASTEXITCODE = 0
+    if ($tool.Route -eq 'npm') {
+      $what = "npm install -g $($tool.Id)"
+      $out = @(& $npm install -g $tool.Id 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    } elseif ($tool.Route -eq 'zip') {
+      # Downloaded and unpacked beside the bin folder, which gets the exe only once the hash matches.
+      $what = "the $($tool.Name) zip $($tool.Id)"
+      $out = @()
+      $exe = @($tool.Paths)[0]
+      $bin = Split-Path $exe
+      $stage = Join-Path (Split-Path $bin) ('download-' + [guid]::NewGuid().ToString('N'))
+      New-Item -ItemType Directory -Force -Path $stage -ErrorAction Stop | Out-Null
+      try {
+        $zip = Join-Path $stage 'tool.zip'
+        & $download $tool.Id $zip
+        # .NET's SHA-256 and zip reader, not Get-FileHash and Expand-Archive, which are module commands a PC's broken
+        # PSModulePath can hide from Windows PowerShell 5.1.
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $fs = [IO.File]::OpenRead($zip)
+        try { $hash = [BitConverter]::ToString($sha.ComputeHash($fs)) -replace '-', '' } finally { $fs.Dispose(); $sha.Dispose() }
+        if ($hash -ne $tool.Sha256) { throw "its SHA-256 is $hash, not the pinned $($tool.Sha256)" }   # -ne ignores case
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($zip, (Join-Path $stage 'unpacked'))
+        New-Item -ItemType Directory -Force -Path $bin -ErrorAction Stop | Out-Null
+        Copy-Item -LiteralPath (Join-Path $stage ('unpacked\' + (Split-Path $exe -Leaf))) -Destination $bin -ErrorAction Stop
+        & $addPath $bin
+      } finally { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    } else {
+      $a = @('install', '-e', '--id', $tool.Id)
+      if ($tool.Scope) { $a += @('--scope', $tool.Scope) }
+      $a += @('--source', 'winget', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+      $what = "winget install $($tool.Id)"
+      $out = @(& $winget @a 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    }
+  } catch { $out = @($_.Exception.Message) }
+  & $refreshPath
+  $r.Path = Find-DesignerTool $tool $which
+  if ($r.Path) { $r.Action = 'installed' }
+  else { $r.Action = 'failed'; $r.Error = "$what gave no $($tool.Name): $(@($out)[-1])" }
+  return $r
+}
+
+# The `Same experience` row for $tool, found at $path ('' when Find-DesignerTool found none): a FAIL while it is missing.
+function Get-DesignerToolRow([pscustomobject]$tool, [string]$path) {
+  [pscustomobject]@{
+    Name = $tool.Name; Expected = "$($tool.Command) on PATH, or $(@($tool.Paths)[0])"
+    Actual = $(if ($path) { $path } else { 'not found' }); Status = $(if ($path) { 'ok' } else { 'FAIL' })
+  }
+}
+
+# The Photoshop row: the newest versioned ProgID (Photoshop.Application.<n>, highest n) among $classNames, the key names
+# under HKLM's and HKCU's Software\Classes. The designer calls Photoshop through it, since the version-independent key
+# can be missing (2026-12-04). A ProgID counts only when its exe is there, by the rule of Get-LatestPhotoshopProgId in
+# skills/designer-photoshop/scripts/PsCom.ps1: $serverOf gets the ProgID and returns its CLSID's LocalServer32 command
+# (or nothing), which may be quoted and carry switches. A side-by-side uninstall can leave a ProgID whose exe is gone.
+# A PC with none reads `kept`: Photoshop is the user's own install, never this script's.
+function Get-PhotoshopRow([string[]]$classNames, [scriptblock]$serverOf) {
+  $best = $null
+  foreach ($n in @($classNames)) {
+    $m = [regex]::Match([string]$n, '^Photoshop\.Application\.(\d+)$', 'IgnoreCase')
+    if (-not $m.Success -or ($null -ne $best -and [long]$m.Groups[1].Value -le [long]$best.Groups[1].Value)) { continue }
+    $server = [string](@(& $serverOf $m.Value) | Select-Object -First 1)
+    if ($server -match '^\s*"([^"]+)"') { $exe = $Matches[1] } else { $exe = ($server -split '\s+/')[0].Trim() }
+    if ($exe -and (Test-Path -LiteralPath $exe -PathType Leaf)) { $best = $m }
+  }
+  [pscustomobject]@{
+    Name = 'Photoshop'; Expected = 'Photoshop.Application.<n> registered with its exe there (the newest)'
+    Actual = $(if ($best) { $best.Value } else { 'not installed' }); Status = $(if ($best) { 'ok' } else { 'kept' })
+  }
+}
+
+# ---- The designer's local tools ----
+# Python 3.13 with rembg under it (background removal), and Playwright with its Chromium (HTML capture) in a designer-tools
+# folder, as proven on 2026-12-04 (#198). 3.13 is reached only through the py launcher (`py -3.13`): the setup's `python`
+# stays what it was, so the install keeps 3.13 off PATH. $py, $winget, $npm, $npx and $node run the CLIs (scriptblocks
+# that get the arguments), so the tests pass fakes. The first rembg run downloads its model, so none is fetched here.
+
+# The version `py -3.13` runs ('3.13.17'), or '' when the launcher or the runtime is missing. '-3.13' is a string, never a
+# number for PowerShell to format.
+function Get-Py313Version([scriptblock]$py) {
+  $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
+  try {
+    $global:LASTEXITCODE = 0
+    $out = (& $py '-3.13' -c 'import platform;print(platform.python_version())' 2>&1 | Out-String).Trim()
+  } catch { return '' }
+  if ($LASTEXITCODE -ne 0) { return '' }
+  if ($out -match '^3\.13\.\d+$') { return $out }
+  return ''
+}
+
+# Installs Python 3.13 for this user through winget when `py -3.13` finds none, then runs $refreshPath (a py launcher the
+# install adds is only on the registry's PATH) and reads the version again. The override replaces the package's switches
+# with its own user-scope ones but PrependPath=0: the default puts Python313 first on PATH, and `python` would become 3.13.
+# Returns Action ('none', 'installed' or 'failed'), Version and Error.
+function Install-Py313([scriptblock]$py, [scriptblock]$winget, [scriptblock]$refreshPath = {}) {
+  $r = [pscustomobject]@{ Action = 'none'; Version = (Get-Py313Version $py); Error = '' }
+  if ($r.Version) { return $r }
+  $ErrorActionPreference = 'Continue'
+  try {
+    $global:LASTEXITCODE = 0
+    $out = @(& $winget install -e --id Python.Python.3.13 --scope user --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity --override '/quiet InstallAllUsers=0 PrependPath=0' 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+  } catch { $out = @($_.Exception.Message) }
+  & $refreshPath
+  $r.Version = Get-Py313Version $py
+  if ($r.Version) { $r.Action = 'installed' }
+  else { $r.Action = 'failed'; $r.Error = "winget install Python.Python.3.13 gave no py -3.13: $(@($out)[-1])" }
+  return $r
+}
+
+# The rembg version pip shows under `py -3.13` ('2.0.88'), or '' when it is missing or there is no 3.13.
+function Get-RembgVersion([scriptblock]$py) {
+  $ErrorActionPreference = 'Continue'
+  try {
+    $global:LASTEXITCODE = 0
+    $out = (& $py '-3.13' -m pip show rembg 2>&1 | Out-String)
+  } catch { return '' }
+  if ($LASTEXITCODE -ne 0) { return '' }
+  $m = [regex]::Match($out, '(?m)^Version:\s*(\S+)')
+  if ($m.Success) { return $m.Groups[1].Value }
+  return ''
+}
+
+# Installs rembg with its CPU runtime and its command line under `py -3.13` when pip shows none; never without 3.13.
+# Returns Action ('none', 'installed' or 'failed'), Version and Error.
+function Install-Rembg([scriptblock]$py) {
+  $r = [pscustomobject]@{ Action = 'none'; Version = (Get-RembgVersion $py); Error = '' }
+  if ($r.Version) { return $r }
+  if (-not (Get-Py313Version $py)) { $r.Action = 'failed'; $r.Error = 'no Python 3.13 (py -3.13) to install rembg under'; return $r }
+  $ErrorActionPreference = 'Continue'
+  try {
+    $global:LASTEXITCODE = 0
+    $out = @(& $py '-3.13' -m pip install 'rembg[cpu,cli]' 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+  } catch { $out = @($_.Exception.Message) }
+  $r.Version = Get-RembgVersion $py
+  if ($r.Version) { $r.Action = 'installed' }
+  else { $r.Action = 'failed'; $r.Error = "py -3.13 -m pip install rembg[cpu,cli] gave no rembg: $(@($out)[-1])" }
+  return $r
+}
+
+# Playwright in $dir (its node_modules) and the Chromium it drives: Version (from its package.json, '' when it is not
+# installed there), Browser (the Chromium Playwright names, run in $dir through $node, when that file is there: the shared
+# %LOCALAPPDATA%\ms-playwright cache), Dir and State: 'ok', 'no chromium' or 'missing'. Reads only, so -Check uses it.
+function Get-PlaywrightState([string]$dir, [scriptblock]$node) {
+  $s = [pscustomobject]@{ State = 'missing'; Version = ''; Browser = ''; Dir = $dir }
+  $pkg = Join-Path $dir 'node_modules\playwright\package.json'
+  if (-not (Test-Path -LiteralPath $pkg -PathType Leaf)) { return $s }
+  $s.Version = [string](Read-Utf8 $pkg | ConvertFrom-Json).version
+  $s.State = 'no chromium'
+  $ErrorActionPreference = 'Continue'
+  Push-Location -LiteralPath $dir
+  try {
+    $global:LASTEXITCODE = 0
+    $out = @(& $node -e 'console.log(require(''playwright'').chromium.executablePath())' 2>&1 | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    $code = $LASTEXITCODE
+  } catch { $out = @(); $code = 1 }
+  finally { Pop-Location }
+  if ($code -eq 0 -and $out.Count -and (Test-Path -LiteralPath $out[-1] -PathType Leaf)) { $s.Browser = $out[-1]; $s.State = 'ok' }
+  return $s
+}
+
+# Puts Playwright and its Chromium in $dir when Get-PlaywrightState finds them missing: the folder and a private
+# package.json when there are none, `npm install playwright` when it is not there, then `npx playwright install chromium`,
+# all run in $dir. Returns the state after (State, Version, Browser, Dir), Action ('none', 'installed' or 'failed') and Error.
+function Install-Playwright([string]$dir, [scriptblock]$npm, [scriptblock]$npx, [scriptblock]$node) {
+  $s = Get-PlaywrightState $dir $node
+  $r = [pscustomobject]@{ State = $s.State; Version = $s.Version; Browser = $s.Browser; Dir = $dir; Action = 'none'; Error = '' }
+  if ($s.State -eq 'ok') { return $r }
+  New-Item -ItemType Directory -Force $dir | Out-Null
+  $pkg = Join-Path $dir 'package.json'
+  if (-not (Test-Path -LiteralPath $pkg)) { Write-Utf8NoBom $pkg "{`n  `"name`": `"designer-tools`",`n  `"private`": true`n}`n" }
+  $ErrorActionPreference = 'Continue'
+  $failed = ''
+  Push-Location -LiteralPath $dir
+  try {
+    if ($s.State -eq 'missing') {
+      $global:LASTEXITCODE = 0
+      $out = @(& $npm install playwright --no-audit --no-fund 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+      if ($LASTEXITCODE -ne 0) { $failed = "npm install playwright in ${dir}: $(@($out)[-1])" }
+    }
+    if (-not $failed) {
+      $global:LASTEXITCODE = 0
+      $out = @(& $npx playwright install chromium 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+      if ($LASTEXITCODE -ne 0) { $failed = "npx playwright install chromium in ${dir}: $(@($out)[-1])" }
+    }
+  } catch { $failed = $_.Exception.Message }
+  finally { Pop-Location }
+  $after = Get-PlaywrightState $dir $node
+  $r.State = $after.State; $r.Version = $after.Version; $r.Browser = $after.Browser
+  if (-not $failed -and $after.State -eq 'ok') { $r.Action = 'installed' }
+  else {
+    $r.Action = 'failed'
+    $r.Error = if ($failed) { $failed } else { "Playwright in $dir is still $($after.State) after npm and npx" }
+  }
+  return $r
+}
+
+# The same-experience rows for the three (Name, Expected, Actual, Status), each FAIL while its tool is missing. Reads only.
+function Get-DesignerToolRows([scriptblock]$py, [string]$dir, [scriptblock]$node) {
+  $rows = @()
+  $pyVersion = Get-Py313Version $py
+  $pyActual = if ($pyVersion) { $pyVersion } else { 'not found' }
+  $rows += [pscustomobject]@{ Name = 'Python 3.13'; Expected = 'py -3.13 runs 3.13'; Actual = $pyActual; Status = $(if ($pyVersion) { 'ok' } else { 'FAIL' }) }
+  $rembg = ''
+  if ($pyVersion) { $rembg = Get-RembgVersion $py }
+  $rembgActual = if ($rembg) { "rembg $rembg" } elseif ($pyVersion) { 'not found' } else { 'no Python 3.13' }
+  $rows += [pscustomobject]@{ Name = 'rembg'; Expected = 'rembg under py -3.13'; Actual = $rembgActual; Status = $(if ($rembg) { 'ok' } else { 'FAIL' }) }
+  try {
+    $pw = Get-PlaywrightState $dir $node
+    $pwActual = if ($pw.State -eq 'missing') { 'not found' } elseif ($pw.State -eq 'ok') { "$($pw.Version), Chromium found" } else { "$($pw.Version), no Chromium" }
+  } catch { $pw = [pscustomobject]@{ State = 'unreadable' }; $pwActual = "unreadable: $($_.Exception.Message)" }
+  $rows += [pscustomobject]@{ Name = 'Playwright'; Expected = "playwright and its Chromium in $dir"; Actual = $pwActual; Status = $(if ($pw.State -eq 'ok') { 'ok' } else { 'FAIL' }) }
+  return $rows
+}
+
+# ---- The designer launcher ----
+# The designer (#196, spec #182): its two agent files from the repo's agents/ in ~/.claude/agents (the global layer's one
+# exception to no user-level agents), the designer settings file, the `designer` command that starts a session with both,
+# for every shell of the shell matrix, and the taste-notes folder in <OneDrive>\Claude. Each function takes the folders
+# as parameters, so the tests run them on scratch ones.
+
+# Each *.md file at the top of $sourceDir (the repo's agents/) against $destDir's file of the same name (~/.claude/agents),
+# byte for byte: Name, Source, Dest and State ('same', 'missing' or 'differs'). Another file in $destDir is the user's and
+# is not listed. Reads only, so -Check uses it.
+function Get-AgentFilesState([string]$sourceDir, [string]$destDir) {
+  if (-not (Test-Path -LiteralPath $sourceDir -PathType Container)) { return }
+  foreach ($f in @(Get-ChildItem -LiteralPath $sourceDir -File | Where-Object { $_.Extension -eq '.md' } | Sort-Object Name)) {
+    $dest = Join-Path $destDir $f.Name
+    $state = 'missing'
+    if (Test-Path -LiteralPath $dest -PathType Leaf) {
+      $want = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName))
+      $have = [Convert]::ToBase64String([IO.File]::ReadAllBytes($dest))
+      $state = if ($want -ceq $have) { 'same' } else { 'differs' }
+    }
+    [pscustomobject]@{ Name = $f.Name; Source = $f.FullName; Dest = $dest; State = $state }
+  }
+}
+
+# Copies each of the repo's agent files that is missing or differs into $destDir, overwriting only that file. Returns the
+# states it found (see Get-AgentFilesState).
+function Install-AgentFiles([string]$sourceDir, [string]$destDir) {
+  $found = @(Get-AgentFilesState $sourceDir $destDir)
+  foreach ($a in $found) {
+    if ($a.State -eq 'same') { continue }
+    New-Item -ItemType Directory -Force $destDir | Out-Null
+    Copy-Item -LiteralPath $a.Source -Destination $a.Dest -Force
+  }
+  return $found
+}
+
+# The `Agent files` row from Get-AgentFilesState's list: ok when every file is 'same'.
+function Get-AgentFilesRow([object[]]$states) {
+  $list = @($states | Where-Object { $_ })
+  $actual = @($list | ForEach-Object { "$($_.Name) $($_.State)" }) -join '; '
+  $ok = $list.Count -gt 0 -and @($list | Where-Object { $_.State -ne 'same' }).Count -eq 0
+  if ($list.Count -eq 0) { $actual = 'no agents/*.md in this clone' }
+  [pscustomobject]@{ Name = 'Agent files'; Expected = 'each agents/*.md the same in ~/.claude/agents'; Actual = $actual; Status = $(if ($ok) { 'ok' } else { 'FAIL' }) }
+}
+
+# $path against $text, as UTF-8 without a BOM, byte for byte: 'same', 'missing' or 'differs'. Reads only.
+function Get-TextFileState([string]$path, [string]$text) {
+  if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return 'missing' }
+  $want = [Convert]::ToBase64String([Text.UTF8Encoding]::new($false).GetBytes($text))
+  $have = [Convert]::ToBase64String([IO.File]::ReadAllBytes($path))
+  if ($want -ceq $have) { return 'same' }
+  return 'differs'
+}
+
+# Writes $text to $path (UTF-8, no BOM, its folder made) when the file is missing or differs. Returns the state it found.
+function Install-TextFile([string]$path, [string]$text) {
+  $state = Get-TextFileState $path $text
+  if ($state -ne 'same') {
+    New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
+    Write-Utf8NoBom $path $text
+  }
+  return $state
+}
+
+# The designer plugins (#201, spec #182), each as <name>@<marketplace>: installed at user scope and turned off there
+# (Install-DesignerPlugins), so only a session the designer settings file turns them on in loads them.
+function Get-DesignerPlugins { @('logo-design@logo-design-skill', 'frontend-design@claude-plugins-official', 'mattpocock-skills@claude-plugins-official') }
+
+# The designer settings file, which the designer command passes to `claude --settings`. Effort comes from here: a main
+# session started with --agent ignores the agent's own effort key (2.1.336). It turns the designer plugins on, which
+# works over their user-scope off for that session alone (probed on 2.1.336, 2026-12-04).
+function Get-DesignerSettingsText {
+  $on = @(Get-DesignerPlugins | ForEach-Object { "    `"$_`": true" }) -join ",`n"
+  "{`n  `"effortLevel`": `"high`",`n  `"enabledPlugins`": {`n$on`n  }`n}`n"
+}
+
+# The `Designer settings` row: $path (~/.claude/designer-settings.json) the same as Get-DesignerSettingsText. Reads only.
+function Get-DesignerSettingsRow([string]$path) {
+  $state = Get-TextFileState $path (Get-DesignerSettingsText)
+  [pscustomobject]@{ Name = 'Designer settings'; Expected = "same as install.ps1 writes it, in $path"; Actual = $state; Status = $(if ($state -eq 'same') { 'ok' } else { 'FAIL' }) }
+}
+
+# The two files of the `designer` command in $binDir, a folder on the user Path, each running
+# `claude --agent designer --settings <$settingsPath>` with the arguments typed after it: designer.cmd, which cmd and both
+# PowerShells run (a .ps1 would be blocked by a strict execution policy), and designer, a shell script Git Bash runs
+# (bash finds no .cmd by its bare name; cmd and PowerShell skip a file with no extension). Path and Text of each.
+function Get-DesignerLauncherFiles([string]$binDir, [string]$settingsPath) {
+  $note = "the designer launcher, written by claude-setup's install.ps1, which overwrites it on its next run"
+  $cmdPath = $settingsPath.Replace('%', '%%')   # a batch file reads % as a variable
+  $shPath = "'" + ($settingsPath -replace '\\', '/').Replace("'", "'\''") + "'"   # C:/... reaches claude.exe as it is
+  @(
+    [pscustomobject]@{ Path = (Join-Path $binDir 'designer.cmd'); Text = "@rem $note`r`n@claude --agent designer --settings `"$cmdPath`" %*`r`n" }
+    [pscustomobject]@{ Path = (Join-Path $binDir 'designer'); Text = "#!/bin/sh`n# $note`nexec claude --agent designer --settings $shPath `"`$@`"`n" }
+  )
+}
+
+# Writes the launcher's files into $binDir when missing or different, then puts $binDir on the user Path ($addPath gets
+# the folder: Add-UserPathEntry, which adds it only once). Returns each file's Path and the State it found.
+function Install-DesignerLauncher([string]$binDir, [string]$settingsPath, [scriptblock]$addPath) {
+  $found = @()
+  foreach ($f in @(Get-DesignerLauncherFiles $binDir $settingsPath)) {
+    $found += [pscustomobject]@{ Path = $f.Path; State = (Install-TextFile $f.Path $f.Text) }
+  }
+  & $addPath $binDir
+  return $found
+}
+
+# Makes the taste-notes folder, <OneDrive>\Claude\designer ($syncDir is Get-SyncFolder's), when it is missing: the
+# designer-taste skill keeps the user's picks and rejections there (taste.md, which it starts itself), so both PCs share
+# them. A PC without OneDrive gets none, and its row reads kept. -DryRun changes nothing. Returns Action ('created' or '')
+# and the `Taste notes folder` row as the PC is left.
+function Install-TasteNotesFolder([string]$syncDir, [switch]$DryRun) {
+  $row = [pscustomobject]@{ Name = 'Taste notes folder'; Expected = '<OneDrive>\Claude\designer'; Actual = 'no OneDrive (OneDrive is unset)'; Status = 'kept' }
+  $r = [pscustomobject]@{ Action = ''; Row = $row }
+  if (-not $syncDir) { return $r }
+  $dir = Join-Path $syncDir 'designer'
+  $row.Expected = $dir
+  if (-not $DryRun -and -not (Test-Path -LiteralPath $dir -PathType Container)) {
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $r.Action = 'created'
+  }
+  $row.Actual = 'missing'; $row.Status = 'FAIL'
+  if (Test-Path -LiteralPath $dir -PathType Container) { $row.Actual = 'present'; $row.Status = 'ok' }
+  return $r
+}
+
+# Runs $exe with $argv, $path as its Path (when given; this process's stays as it is), on this console, and returns its
+# stdout's lines, read as UTF-8; its stderr is dropped. Sets $LASTEXITCODE. An argument with a space is double-quoted, so
+# none may hold a double quote or end in a backslash.
+function Invoke-NativeWithPath([string]$exe, [string]$path, [string[]]$argv) {
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $exe
+  $psi.Arguments = (@($argv | ForEach-Object { if ($_ -eq '' -or $_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' ')
+  $psi.UseShellExecute = $false
+  $psi.CreateNoWindow = $false
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
+  if ($path) { $psi.EnvironmentVariables['Path'] = $path }
+  $p = [System.Diagnostics.Process]::Start($psi)
+  try {
+    $err = $p.StandardError.ReadToEndAsync()   # read alongside stdout, so neither pipe fills and stalls the child
+    $out = $p.StandardOutput.ReadToEnd()
+    $p.WaitForExit()
+    [void]$err.Result
+    $global:LASTEXITCODE = $p.ExitCode
+  } finally { $p.Dispose() }
+  $out -split "`r?`n"
+}
+
+# The file $shell ('powershell', 'pwsh', 'git-bash' or 'cmd'), started from $exe, runs for the command $name (a bare
+# word): its full Windows path, '' when it finds none, or $null when $exe is not there. Each shell looks it up by its own
+# rules: PowerShell's Get-Command, Git Bash's `command -v` (a login shell, as Windows Terminal starts it), and for cmd the
+# first `where` match whose extension is in PATHEXT (`where` lists a file with no extension too, which cmd never runs).
+# No profile or AutoRun runs, so a check runs none of the user's code but Git Bash's login files. The shell starts with
+# $path as its Path (Get-RegistryPath's: what a shell opened after the install gets, not this process's older one), set
+# on the shell alone. Changes nothing.
+function Resolve-ShellCommand([string]$shell, [string]$exe, [string]$name, [string]$path) {
+  if (-not $exe -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) { return $null }
+  # No double quote in any argument: Windows PowerShell 5.1 passes one to a native command unescaped.
+  if ($shell -eq 'git-bash') { $a = @('-l', '-c', "command -v $name | cygpath -w -f -") }
+  elseif ($shell -eq 'cmd') { $a = @('/d', '/c', 'where', $name) }
+  else { $a = @('-NoProfile', '-NonInteractive', '-Command', "(Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1).Source") }
+  # UTF-8 output, stderr apart, never throws. No GetNewClosure: its module scope keeps the caller's 'Stop', and
+  # Windows PowerShell 5.1 then throws on `where`'s stderr; $exe and $path are found up the call stack.
+  $c = Invoke-Git { Invoke-NativeWithPath $exe $path $args } $a
+  $lines = @($c.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+  if ($shell -eq 'cmd') {
+    $exts = @($env:PATHEXT -split ';' | Where-Object { $_ })
+    $lines = @($lines | Where-Object { $exts -contains [IO.Path]::GetExtension($_) })
+    if ($lines.Count) { return [string]$lines[0] }
+    return ''
+  }
+  if ($lines.Count) { return [string]$lines[-1] }   # the last line: a login file may print before it
+  return ''
+}
+
+# The launcher's rows: `Designer launcher` (both files the same as Get-DesignerLauncherFiles writes them), then one row per
+# shell of the shell matrix, ok when the shell finds the launcher's own file for `designer` (designer.cmd, or designer in
+# Git Bash) and not another one before it. $resolve gets a shell's name ('powershell', 'pwsh', 'git-bash' or 'cmd') and
+# returns the file it runs for `designer`, '' when it finds none, or $null when the PC has no such shell (kept: that
+# shell's own row fails). Reads only.
+function Get-DesignerCommandRows([string]$binDir, [string]$settingsPath, [scriptblock]$resolve) {
+  $files = @(Get-DesignerLauncherFiles $binDir $settingsPath)
+  $states = @($files | ForEach-Object { "$(Split-Path $_.Path -Leaf) $(Get-TextFileState $_.Path $_.Text)" })
+  $same = @($states | Where-Object { $_ -notlike '* same' }).Count -eq 0
+  [pscustomobject]@{ Name = 'Designer launcher'; Expected = "designer.cmd and designer in $binDir"; Actual = ($states -join '; '); Status = $(if ($same) { 'ok' } else { 'FAIL' }) }
+  foreach ($s in @(@('powershell', 'Windows PowerShell', 0), @('pwsh', 'PowerShell 7', 0), @('git-bash', 'Git Bash', 1), @('cmd', 'cmd', 0))) {
+    $want = $files[$s[2]].Path
+    $found = & $resolve $s[0]
+    $row = [pscustomobject]@{ Name = "designer in $($s[1])"; Expected = $want; Actual = "no $($s[1])"; Status = 'kept' }
+    if ($null -ne $found) {
+      $row.Actual = if ("$found") { "$found" } else { 'not found' }
+      $row.Status = if ("$found" -and [IO.Path]::GetFullPath("$found") -ieq [IO.Path]::GetFullPath($want)) { 'ok' } else { 'FAIL' }
+    }
+    $row
+  }
 }
 
 # ---- Matt Pocock's plugin ----
@@ -1943,6 +2547,199 @@ function Invoke-ProjectPlugins([string]$projectDir, [scriptblock]$claude = { & c
     $rows += [pscustomobject]@{ Name = $p.Id; Expected = 'at project scope'; Actual = $actual; Status = $status }
   }
   return [pscustomobject]@{ Lines = $lines; Rows = $rows }
+}
+
+# ---- The designer plugins ----
+# The designer plugins (Get-DesignerPlugins, #201) live at user scope, turned off there; the designer settings file turns
+# them on for a designer session alone. logo-design is third-party code, so it runs only at the commit that was read
+# before it was installed (agent-wiki claude-setup/2026-12-04-designer-agent.md): the installer keeps a checkout of its
+# repo at that commit and adds the checkout as a local marketplace. Claude Code's own pin, a `#<ref>` on the add, cannot
+# hold it: 2.1.336 clones a ref with `git clone --branch`, which takes no commit id (a full one only behind a feature
+# flag), and the repo has no tag at that commit. The step runs on every run, after the clean slate, which uninstalls
+# every user plugin and removes every marketplace but claude-plugins-official once per PC. Each function takes the CLI,
+# git and the paths as parameters, so the tests run them on a fake `claude`, a scratch repo and scratch folders.
+
+# logo-design's marketplace, its repo, the commit read on 2026-12-04 and the checkout in $designerTools. Moving the pin
+# needs a fresh read of the new commit's scripts first.
+function Get-DesignerPin([string]$designerTools) {
+  [pscustomobject]@{ Marketplace = 'logo-design-skill'; Url = 'https://github.com/kaankiziltug/logo-design-skill'
+    Commit = 'e9eaddc07895575253d6663320354a708f53e955'; Dir = (Join-Path $designerTools 'logo-design-skill') }
+}
+
+# Where the checkout $dir stands against commit $commit: State 'same' (HEAD is $commit and its files are the commit's,
+# no more), 'missing' (no folder), 'moved' (HEAD is another commit), 'changed' (a tracked file differs, or an untracked
+# or ignored file is there: Claude Code copies a directory marketplace's folder whole but for its root .git, 2.1.336,
+# so any such file would reach the installed plugin) or 'unreadable' (no git checkout of its own); Head, the commit it
+# is at. Reads only: git's optional index refresh is off.
+function Get-PinnedCheckoutState([string]$dir, [string]$commit, [scriptblock]$git = { & git @args }) {
+  $s = [pscustomobject]@{ State = 'missing'; Head = '' }
+  if (-not (Test-Path -LiteralPath $dir)) { return $s }
+  $s.State = 'unreadable'
+  if (-not (Test-Path -LiteralPath (Join-Path $dir '.git'))) { return $s }
+  $h = Invoke-Git $git @('--no-optional-locks', '-C', $dir, 'rev-parse', 'HEAD')
+  if ($h.Code -ne 0 -or $h.Text -notmatch '^[0-9a-f]{40}$') { return $s }
+  $s.Head = $h.Text
+  if ($s.Head -ne $commit) { $s.State = 'moved'; return $s }
+  $c = Invoke-Git $git @('--no-optional-locks', '-C', $dir, 'status', '--porcelain', '--untracked-files=all', '--ignored')
+  if ($c.Code -ne 0) { return $s }
+  if ($c.Text) { $s.State = 'changed' } else { $s.State = 'same' }
+  return $s
+}
+
+# Puts the checkout $dir at commit $commit of the repo at $url: cloned with no checkout when missing (so no other
+# commit's files are written), fetched when it lacks the commit, then switched to it, detached. A checkout 'changed'
+# (a changed tracked file, or an untracked or ignored one) or a folder that is no checkout is left as it is, and fails. Returns Action ('', 'cloned', 'moved' or 'failed'),
+# Error, and State, the Get-PinnedCheckoutState it leaves.
+function Install-PinnedCheckout([string]$dir, [string]$url, [string]$commit, [scriptblock]$git = { & git @args }) {
+  $r = [pscustomobject]@{ Action = ''; Error = ''; State = (Get-PinnedCheckoutState $dir $commit $git) }
+  $fail = { param([string]$why) $r.Action = 'failed'; $r.Error = "${dir}: $why"; $r }
+  if ($r.State.State -eq 'same') { return $r }
+  if ($r.State.State -eq 'changed') { return (& $fail "a file differs from commit $commit (changed, untracked or ignored); left as it is") }
+  if ($r.State.State -eq 'unreadable') { return (& $fail 'not a git checkout; move it away, then run the installer again') }
+  if ($r.State.State -eq 'missing') {
+    New-Item -ItemType Directory -Force (Split-Path $dir) | Out-Null
+    $c = Invoke-Git $git @('clone', '--quiet', '--no-checkout', '--', $url, $dir)
+    if ($c.Code -ne 0) { return (& $fail "git clone $url failed: $($c.Message)") }
+    $r.Action = 'cloned'
+  } else { $r.Action = 'moved' }
+  if ((Invoke-Git $git @('-C', $dir, 'cat-file', '-e', "$commit^{commit}")).Code -ne 0) {
+    $f = Invoke-Git $git @('-C', $dir, 'fetch', '--quiet', 'origin')
+    if ($f.Code -ne 0) { return (& $fail "git fetch failed: $($f.Message)") }
+  }
+  $co = Invoke-Git $git @('-C', $dir, 'checkout', '--quiet', '--detach', $commit)
+  if ($co.Code -ne 0) { return (& $fail "git checkout $commit failed: $($co.Message)") }
+  $r.State = Get-PinnedCheckoutState $dir $commit $git
+  if ($r.State.State -ne 'same') { return (& $fail "$($r.State.State) after the checkout of $commit") }
+  return $r
+}
+
+# The designer plugins as this PC holds them, read only: Checkout (Get-PinnedCheckoutState of $pin's), Market ($pin's
+# marketplace record in $knownPath against its checkout, as Get-MarketplaceGap gives it: $null with no record, Source ''
+# when it is the checkout), Listed (each of $ids `claude plugin list --json` shows at user scope, but for an entry whose
+# errorDetails say it is absent: plugin-not-installed or plugin-cache-miss, 2.1.336), Errors (Id and Error, the first of
+# its errors, for each listed one with another error: a load failure or a deprecation warning, which a reinstall would
+# not clear; an error with no errorDetails counts here too), Off (each the user settings file $userSettingsFile sets
+# false in enabledPlugins, keys in their exact case, as ConvertFrom-JsonExact reads them) and ListError.
+function Get-DesignerPluginsState([string[]]$ids, $pin, [string]$knownPath, [string]$userSettingsFile, [scriptblock]$claude = { & claude @args }, [scriptblock]$git = { & git @args }) {
+  $s = [pscustomobject]@{ Checkout = (Get-PinnedCheckoutState $pin.Dir $pin.Commit $git); Market = $null; Listed = @(); Errors = @(); Off = @(); ListError = '' }
+  $s.Market = Get-MarketplaceGap $knownPath $pin.Marketplace ([pscustomobject]@{ source = 'directory'; path = $pin.Dir }) @()
+  $c = Invoke-Git $claude @('plugin', 'list', '--json')   # UTF-8, as git's output (Invoke-Git)
+  $text = ($c.Lines -join "`n").Trim()
+  $user = @()
+  $faults = @()
+  try {
+    if ($c.Code -ne 0 -or -not $text) { throw 'no list' }
+    foreach ($p in @($text | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_ -and $_.id })) {   # 5.1 returns a JSON array as one object
+      if ($p.scope -ne 'user') { continue }
+      $errors = @()
+      if ($p.PSObject.Properties['errors']) { $errors = @($p.errors | Where-Object { $_ }) }
+      $kinds = @()
+      if ($p.PSObject.Properties['errorDetails']) { $kinds = @($p.errorDetails | Where-Object { $_ -and $_.PSObject.Properties['type'] } | ForEach-Object { [string]$_.type }) }
+      if (@($kinds | Where-Object { $_ -eq 'plugin-not-installed' -or $_ -eq 'plugin-cache-miss' }).Count) { continue }
+      $user += [string]$p.id
+      if ($errors.Count) { $faults += [pscustomobject]@{ Id = [string]$p.id; Error = [string]$errors[0] } }
+    }
+  } catch { $s.ListError = 'claude plugin list --json printed no readable JSON' }
+  $s.Listed = @($ids | Where-Object { $user -ccontains $_ })
+  $s.Errors = @($faults | Where-Object { $ids -ccontains $_.Id })
+  $set = $null
+  if ($userSettingsFile -and (Test-Path -LiteralPath $userSettingsFile -PathType Leaf)) { try { $set = ConvertFrom-JsonExact (Read-Utf8 $userSettingsFile) } catch { $set = $null } }
+  $enabled = $null
+  if (Test-IsObject $set) { $enabled = Get-ExactProperty $set 'enabledPlugins' }
+  if ($enabled -and (Test-IsObject $enabled.Value)) {
+    foreach ($id in $ids) {
+      $v = Get-ExactProperty $enabled.Value $id
+      if ($v -and $v.Value -is [bool] -and -not $v.Value) { $s.Off += $id }
+    }
+  }
+  return $s
+}
+
+# Installs the designer plugins $ids at user scope and turns each off there; a second run changes nothing. First $pin's
+# checkout (Install-PinnedCheckout). Then the marketplaces: $pin's is added from the checkout, once a record of it from
+# anywhere else is removed (the 2026-12-04 probe added it from GitHub, unpinned), and claude-plugins-official from
+# anthropics/claude-plugins-official when Claude Code's marketplaces (Get-MarketplaceNames) lack it. A plugin of $pin's
+# marketplace installed from anything but the checkout at the pin is uninstalled first, and it is installed only once
+# the checkout is at the pin and is its marketplace's record, so unread code is never installed. Then each plugin not at
+# user scope is installed (`claude plugin install <id> --scope user`, which turns it on there) and each one not off
+# there is turned off (`claude plugin disable <id> --scope user`). The CLI runs in the checkout's parent folder, not the
+# folder the install started in: a plugin install in a clone can rewrite its tracked .claude/settings.json, as a
+# project-scope one does (2.1.332). Returns Done (each change) and Failures (each with its reason); the
+# `Designer plugins` row reads the result.
+function Install-DesignerPlugins([string[]]$ids, $pin, [string]$knownPath, [string]$userSettingsFile, [scriptblock]$claude = { & claude @args }, [scriptblock]$git = { & git @args }) {
+  $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
+  $r = [pscustomobject]@{ Done = @(); Failures = @() }
+  $short = $pin.Commit.Substring(0, 7)
+  $here = Split-Path $pin.Dir
+  New-Item -ItemType Directory -Force $here | Out-Null
+  Push-Location -LiteralPath $here
+  try {
+    # Runs one CLI command; returns whether it worked, and records it in Done or, with its last line, in Failures.
+    $run = {
+      param([string[]]$a)
+      $global:LASTEXITCODE = 0
+      $o = @(& $claude @a 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+      if ($LASTEXITCODE -eq 0) { $r.Done += "claude $($a -join ' ')"; return $true }
+      $r.Failures += "claude $($a -join ' ') failed: $(@($o)[-1])"
+      return $false
+    }
+    $co = Install-PinnedCheckout $pin.Dir $pin.Url $pin.Commit $git
+    if ($co.Action -eq 'failed') { $r.Failures += $co.Error }
+    elseif ($co.Action) { $r.Done += "$($co.Action) $($pin.Dir) at $short" }
+    $st = Get-DesignerPluginsState $ids $pin $knownPath $userSettingsFile $claude $git
+    if ($st.ListError) { $r.Failures += $st.ListError; return $r }
+    $mine = @($ids | Where-Object { ($_ -split '@')[-1] -eq $pin.Marketplace })
+    if ($co.Action -eq 'moved' -or $null -eq $st.Market -or $st.Market.Source) {
+      foreach ($id in @($mine | Where-Object { $st.Listed -ccontains $_ })) { [void](& $run @('plugin', 'uninstall', $id, '--scope', 'user')) }
+    }
+    $names = Get-MarketplaceNames $claude $knownPath
+    if ($co.State.State -eq 'same') {
+      $there = ($null -ne $st.Market) -or ($null -ne $names -and @($names) -ccontains $pin.Marketplace)
+      if ($there -and ($null -eq $st.Market -or $st.Market.Source)) {
+        if (& $run @('plugin', 'marketplace', 'remove', $pin.Marketplace)) { $there = $false }
+      }
+      if (-not $there) { [void](& $run @('plugin', 'marketplace', 'add', $pin.Dir, '--scope', 'user')) }
+    }
+    if (@($ids | Where-Object { $_ -like '*@claude-plugins-official' }).Count -and ($null -eq $names -or @($names) -notcontains 'claude-plugins-official')) {
+      [void](& $run @('plugin', 'marketplace', 'add', 'anthropics/claude-plugins-official', '--scope', 'user'))
+    }
+    $st = Get-DesignerPluginsState $ids $pin $knownPath $userSettingsFile $claude $git
+    $pinned = $st.Checkout.State -eq 'same' -and $null -ne $st.Market -and -not $st.Market.Source
+    foreach ($id in $ids) {
+      if ($st.Listed -ccontains $id) { continue }
+      if ($mine -ccontains $id -and -not $pinned) { $r.Failures += "${id}: not installed while the $($pin.Marketplace) marketplace is not $($pin.Dir) at $short"; continue }
+      [void](& $run @('plugin', 'install', $id, '--scope', 'user'))
+    }
+    $st = Get-DesignerPluginsState $ids $pin $knownPath $userSettingsFile $claude $git
+    foreach ($id in @($st.Listed | Where-Object { $st.Off -cnotcontains $_ })) { [void](& $run @('plugin', 'disable', $id, '--scope', 'user')) }
+  } finally { Pop-Location }
+  return $r
+}
+
+# The `Designer plugins` row from Get-DesignerPluginsState's $s: ok when each of $ids is installed and off at user scope
+# with no error, and $pin's checkout is at its commit with no file changed or added and is its marketplace's record.
+# Actual names each gap, a listed plugin's error among them. Reads only.
+function Get-DesignerPluginsRow($s, [string[]]$ids, $pin) {
+  $short = $pin.Commit.Substring(0, 7)
+  $gaps = @()
+  if ($s.Checkout.State -eq 'moved') { $gaps += "$($pin.Dir) at $($s.Checkout.Head.Substring(0, 7)), not $short" }
+  elseif ($s.Checkout.State -ne 'same') { $gaps += "$($pin.Dir) $($s.Checkout.State)" }
+  if ($null -eq $s.Market) { $gaps += "no record of the $($pin.Marketplace) marketplace" }
+  elseif ($s.Market.Source) { $gaps += "the $($pin.Marketplace) marketplace is known from $($s.Market.Source), not the checkout" }
+  if ($s.ListError) { $gaps += $s.ListError }
+  else {
+    foreach ($id in $ids) {
+      if ($s.Listed -cnotcontains $id) { $gaps += "$id not installed at user scope"; continue }
+      foreach ($e in @($s.Errors | Where-Object { $_.Id -ceq $id })) { $gaps += "$id at user scope: $($e.Error)" }
+      if ($s.Off -cnotcontains $id) { $gaps += "$id on at user scope" }
+    }
+  }
+  $names = @($ids | ForEach-Object { ($_ -split '@')[0] }) -join ', '
+  $actual = "installed and off; $($pin.Marketplace) at $short"
+  if ($gaps.Count) { $actual = $gaps -join '; ' }
+  $status = 'ok'
+  if ($gaps.Count) { $status = 'FAIL' }
+  [pscustomobject]@{ Name = 'Designer plugins'; Expected = "$names installed and off at user scope; $($pin.Marketplace) from $($pin.Dir) at $short"; Actual = $actual; Status = $status }
 }
 
 # ---- agent-wiki ----
@@ -3173,6 +3970,30 @@ $ruffCli = { & ruff @args }
 $wingetCli = { & winget @args }
 $npmCli = { & npm.cmd @args }   # npm.cmd, not npm.ps1, which a strict execution policy blocks
 $biomeCli = { param([string]$dir) & (Join-Path $dir 'node_modules\.bin\biome.cmd') @args }   # $dir from Get-BiomeDir
+# The designer's tools (#197) in this PC's folders, how the install and its rows find one on PATH, and the vtracer download.
+$designerCliTools = @(Get-DesignerTools $env:LOCALAPPDATA $env:ProgramFiles $env:APPDATA)
+$designerWhich = { param([string]$name) Get-Command $name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source }
+$designerDownload = {
+  param([string]$url, [string]$out)
+  $ProgressPreference = 'SilentlyContinue'   # Windows PowerShell 5.1's progress bar slows the download many times over
+  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+  Invoke-WebRequest -Uri $url -OutFile $out -UseBasicParsing -ErrorAction Stop
+}
+# The designer's local tools (#198): Python 3.13 through the py launcher only, and Playwright in its own folder.
+$pyCli = { & py @args }
+$npxCli = { & npx.cmd @args }   # npx.cmd, as npm.cmd above
+$nodeCli = { & node @args }
+$designerTools = Join-Path $env:LOCALAPPDATA 'designer-tools'
+# The designer launcher (#196): the repo's agent files and where they go, the designer settings file, and the folder on
+# the user Path that holds the `designer` command (vtracer's too).
+$agentsSource = Join-Path $repo 'agents'
+$agentsDir = Join-Path $claudeDir 'agents'
+$designerSettings = Join-Path $claudeDir 'designer-settings.json'
+$designerBin = Join-Path $designerTools 'bin'
+# The designer plugins (#201): logo-design's pin and its checkout in designer-tools, and Claude Code's record of the
+# marketplaces, where the row reads where logo-design-skill comes from.
+$designerPin = Get-DesignerPin $designerTools
+$knownMarketplaces = Join-Path $claudeDir 'plugins\known_marketplaces.json'
 # The one plugin a run without -Project installs (the user's decision, 2026-11-30): Matt Pocock's, which this repo's
 # .claude/settings.json turns on at project scope, from the marketplace it comes from.
 $mattPlugin = 'mattpocock-skills@claude-plugins-official'
@@ -3257,6 +4078,11 @@ if (-not $Check) {
     New-Item -ItemType Directory -Force $dest | Out-Null
     Copy-Item (Join-Path $skill.FullName '*') $dest -Recurse -Force
   }
+  # Retired skills (see $retiredSkills), backed up into $backup\skills first. A failure is the `Retired skills` row's.
+  try {
+    $retired = Remove-RetiredSkills $retiredSkills (Join-Path $claudeDir 'skills') $backup
+    foreach ($n in @($retired.Removed)) { Write-Host "    deleted ~/.claude/skills/$n (retired; a copy is in $backup\skills)" }
+  } catch { Write-Color "    retired skills: $($_.Exception.Message)" 203 }
   # Saved workflows: each workflows/*.js becomes ~/.claude/workflows/<file>; a workflow the user added there stays.
   try {
     $workflows = @(Install-Workflows $workflowsSource $workflowsDir)
@@ -3363,6 +4189,33 @@ if (-not $Check) {
       if ($l.Color -eq 0) { Write-Host $l.Text } else { Write-Color $l.Text $l.Color }
     } catch { Write-Color "    keybindings.json: $($_.Exception.Message)" 203 }
   }
+
+  # 4c. The designer (#196): its agent files into ~/.claude/agents (after the clean slate, which empties that folder once
+  # per PC; an agent file of the user's there stays), the designer settings file, the `designer` command in
+  # designer-tools\bin, put on the user Path, and the taste-notes folder in <OneDrive>\Claude (after 4b makes that
+  # folder). A failure is its row's.
+  Write-Step 'Designer (agent files, settings, launcher, taste notes)'
+  try {
+    foreach ($a in @(Install-AgentFiles $agentsSource $agentsDir)) {
+      if ($a.State -eq 'missing') { Write-Host "    wrote ~/.claude/agents/$($a.Name)" }
+      elseif ($a.State -eq 'differs') { Write-Host "    replaced ~/.claude/agents/$($a.Name) (the old one is in $backup)" }
+    }
+  } catch { Write-Color "    agent files: $($_.Exception.Message)" 203 }
+  try {
+    if ((Install-TextFile $designerSettings (Get-DesignerSettingsText)) -ne 'same') { Write-Host "    wrote $designerSettings" }
+  } catch { Write-Color "    designer settings: $($_.Exception.Message)" 203 }
+  try {
+    $pathAdded = $false
+    foreach ($f in @(Install-DesignerLauncher $designerBin $designerSettings { param([string]$dir) $script:pathAdded = Add-UserPathEntry $dir })) {
+      if ($f.State -ne 'same') { Write-Host "    wrote $($f.Path)" }
+    }
+    if ($pathAdded) { Write-Color "    added $designerBin to your user Path: type designer in a new Windows Terminal tab or a shell started from Start or Win+R (a shell open now keeps its old Path)" 228 }
+  } catch { Write-Color "    designer launcher: $($_.Exception.Message)" 203 }
+  try {
+    $taste = Install-TasteNotesFolder $syncDir
+    if ($taste.Action) { Write-Host "    created $($taste.Row.Expected) (taste notes)" }
+    elseif (-not $syncDir) { Write-Color '    no OneDrive here (OneDrive is unset): no taste-notes folder' 228 }
+  } catch { Write-Color "    taste notes folder: $($_.Exception.Message)" 203 }
 
   # 5. The visual setup (theme, status line, readable-session mod, Windows Terminal Readable scheme) is retired. The
   # settings merge keeps machine keys the repo no longer has, so an earlier install is undone here, after the merge.
@@ -3519,7 +4372,7 @@ if (-not $Check) {
     & winget install --id Microsoft.PowerShell -e --silent --accept-package-agreements --accept-source-agreements 2>&1 | Out-Null
     $ErrorActionPreference = $savedEap
     # winget put it on the PATH in the registry; this process still has the old one
-    $env:Path = "$env:Path;" + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+    Update-ProcessPath
     $ps7Installed = Test-Pwsh
     if ($ps7Installed) { Write-Host '    installed PowerShell 7' } else { Write-Color '    winget could not install Microsoft.PowerShell; install PowerShell 7 by hand (https://aka.ms/powershell)' 228 }
   } else {
@@ -3579,7 +4432,7 @@ if (-not $Check) {
   # check finds it). The ruff and Biome rows below fail when either is still missing.
   Write-Step 'Lint tools (ruff, Biome)'
   try {
-    $ruffNow = Install-Ruff $ruffCli $wingetCli { $env:Path = "$env:Path;" + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
+    $ruffNow = Install-Ruff $ruffCli $wingetCli { Update-ProcessPath }
   } catch {
     $ruffNow = [pscustomobject]@{ Action = 'failed'; Version = ''; Error = $_.Exception.Message }
   }
@@ -3599,6 +4452,54 @@ if (-not $Check) {
     else { Write-Color "    Biome $($biomeNow.Have) is already installed" 244 }
   }
 
+  # 10b, continued. The designer's local tools (#198), each when missing: Python 3.13 for this user, kept off PATH (winget), rembg
+  # under it (pip; its model comes with the first run), and Playwright with Chromium in $designerTools (npm, npx). Their
+  # rows below fail while one is still missing.
+  Write-Step 'Designer tools (Python 3.13, rembg, Playwright)'
+  try {
+    $py313Now = Install-Py313 $pyCli $wingetCli { Update-ProcessPath }
+  } catch { $py313Now = [pscustomobject]@{ Action = 'failed'; Version = ''; Error = $_.Exception.Message } }
+  if ($py313Now.Action -eq 'installed') { Write-Host "    installed Python $($py313Now.Version) (py -3.13)" }
+  elseif ($py313Now.Action -eq 'failed') { Write-Color "    $($py313Now.Error)" 203 }
+  else { Write-Color "    Python $($py313Now.Version) is already installed (py -3.13)" 244 }
+  try { $rembgNow = Install-Rembg $pyCli } catch { $rembgNow = [pscustomobject]@{ Action = 'failed'; Version = ''; Error = $_.Exception.Message } }
+  if ($rembgNow.Action -eq 'installed') { Write-Host "    installed rembg $($rembgNow.Version) under py -3.13" }
+  elseif ($rembgNow.Action -eq 'failed') { Write-Color "    $($rembgNow.Error)" 203 }
+  else { Write-Color "    rembg $($rembgNow.Version) is already installed" 244 }
+  if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
+    Write-Color '    npm not found on PATH; install Node (winget install OpenJS.NodeJS), then run this script again' 203
+  } else {
+    try { $pwNow = Install-Playwright $designerTools $npmCli $npxCli $nodeCli } catch { $pwNow = [pscustomobject]@{ Action = 'failed'; Error = $_.Exception.Message } }
+    if ($pwNow.Action -eq 'installed') { Write-Host "    installed Playwright $($pwNow.Version) and Chromium in $designerTools" }
+    elseif ($pwNow.Action -eq 'failed') { Write-Color "    $($pwNow.Error)" 203 }
+    else { Write-Color "    Playwright $($pwNow.Version) and Chromium are already installed" 244 }
+  }
+
+  # 10b, continued. The designer's command-line tools (#197): each missing one is installed (winget, npm, or vtracer's
+  # release zip) and a present one is left as it is, but for ImageMagick 7, which winget upgrades in place. ImageMagick
+  # and Inkscape have only a machine installer, so Windows asks for permission (UAC), as for PowerShell 7. Their rows
+  # below fail while one is still missing. Photoshop is the user's own: never installed here.
+  Write-Step 'Designer tools (resvg, ImageMagick, Inkscape, pastel, svgo, vtracer)'
+  foreach ($tool in $designerCliTools) {
+    $toolThere = Find-DesignerTool $tool $designerWhich
+    if ($tool.Scope -eq 'machine' -and -not $toolThere) {
+      Write-Color "    $($tool.Name) installs for every user: accept the Windows permission prompt" 228
+    } elseif ($tool.Scope -eq 'machine' -and $tool.Upgrade) {
+      Write-Color "    $($tool.Name) upgrades for every user when winget has a newer version: accept the Windows permission prompt if one shows" 228
+    }
+    try {
+      $toolNow = Install-DesignerTool $tool $designerWhich $wingetCli $npmCli $designerDownload { param([string]$dir) [void](Add-UserPathEntry $dir) } { Update-ProcessPath }
+    } catch {
+      $toolNow = [pscustomobject]@{ Name = $tool.Name; Action = 'failed'; Path = ''; Error = $_.Exception.Message }
+    }
+    if ($toolNow.Action -eq 'installed') { Write-Host "    installed $($tool.Name): $($toolNow.Path)" }
+    elseif ($toolNow.Action -eq 'upgraded') { Write-Host "    upgraded $($tool.Name): $($toolNow.Path)" }
+    elseif ($toolNow.Action -eq 'kept') { Write-Color "    $($toolNow.Error)" 228 }
+    elseif ($toolNow.Action -eq 'failed') { Write-Color "    $($toolNow.Error)" 203 }
+    elseif ($toolNow.Note) { Write-Color "    $($tool.Name) is already installed ($($toolNow.Note)): $($toolNow.Path)" 244 }
+    else { Write-Color "    $($tool.Name) is already installed: $($toolNow.Path)" 244 }
+  }
+
   # 10c. Matt Pocock's plugin, at project scope from this clone (one install covers its worktrees too), after every
   # settings.json write above: adding the marketplace declares it in ~/.claude/settings.json. The row below fails while
   # it is not installed here.
@@ -3611,6 +4512,21 @@ if (-not $Check) {
   foreach ($l in @(Get-ProjectPluginReport $mattNow $repo $mattPlugin $mattMarketplace $mattMarketplaceSource)) {
     if ($l.Color -eq 0) { Write-Host $l.Text } else { Write-Color $l.Text $l.Color }
   }
+
+  # 10d. The designer plugins (#201), on every run: after the clean slate (step 2), which uninstalls every user plugin,
+  # removes every marketplace but claude-plugins-official and writes settings.json fresh once per PC, and after every
+  # settings.json write above. logo-design from its checkout at the pin, frontend-design and a user-scope record of
+  # mattpocock-skills, each installed and off at user scope; the designer settings file turns them on. A failure is the
+  # `Designer plugins` row's.
+  Write-Step 'Designer plugins (logo-design, frontend-design, mattpocock-skills)'
+  try {
+    $designerPlugins = Install-DesignerPlugins @(Get-DesignerPlugins) $designerPin $knownMarketplaces $settingsPath
+  } catch {
+    $designerPlugins = [pscustomobject]@{ Done = @(); Failures = @("designer plugins: $($_.Exception.Message)") }
+  }
+  foreach ($d in @($designerPlugins.Done)) { Write-Host "    $d" }
+  foreach ($f in @($designerPlugins.Failures)) { Write-Color "    $f" 203 }
+  if (-not @($designerPlugins.Done).Count -and -not @($designerPlugins.Failures).Count) { Write-Color "    installed and off at user scope; $($designerPin.Marketplace) at $($designerPin.Commit.Substring(0, 7))" 244 }
 }
 
 # 11. Verify (help steps 11 to 13)
@@ -3757,12 +4673,66 @@ Add-SameRow 'Wiki commit identity' 'user.name and user.email set' $wikiIdRow.Act
 $gate = Join-Path $claudeDir 'skills\pre-merge-review\gate.py'
 $gateOk = Test-Path -LiteralPath $gate -PathType Leaf
 Add-SameRow 'Pre-merge gate' '~/.claude/skills/pre-merge-review/gate.py' $(if ($gateOk) { 'present' } else { 'missing' }) $gateOk
+# A retired skill's folder left on the PC loads as an active skill, since its override left the template (#199).
+try { $sameRows += (Remove-RetiredSkills $retiredSkills (Join-Path $claudeDir 'skills') $backup -DryRun).Row } catch { Add-SameRow 'Retired skills' "none of $($retiredSkills -join ', ') in ~/.claude/skills" "unreadable: $($_.Exception.Message)" $false }
 # The builders' check hooks lint with these two; without them every edit's check fails.
 $ruffVersion = Get-RuffVersion $ruffCli
 Add-SameRow 'ruff' 'ruff found' $(if ($ruffVersion) { "ruff $ruffVersion" } else { 'not found' }) ([bool]$ruffVersion)
 # Biome is read where the edit check finds it, so a worktree's row reads (and names) its main checkout's node_modules.
 try { $biome = Get-BiomeState $repo $biomeCli } catch { $biome = [pscustomobject]@{ State = "unreadable: $($_.Exception.Message)"; Want = ''; Have = ''; Dir = (Get-BiomeDir $repo) } }
 Add-SameRow 'Biome' "@biomejs/biome $($biome.Want) in $($biome.Dir)\node_modules" $(if ($biome.State -eq 'ok' -or $biome.State -eq 'differs') { "$($biome.Have)" } else { $biome.State }) ($biome.State -eq 'ok')
+# The designer's local tools (#198): Python 3.13 (py -3.13), rembg under it, and Playwright with Chromium.
+$sameRows += Get-DesignerToolRows $pyCli $designerTools $nodeCli
+# The designer's command-line tools (#197), found as the install step finds them, and the newest Photoshop ProgID from
+# both hives' classes (PowerShell 7 has no HKCR: drive). Reads only.
+foreach ($tool in $designerCliTools) {
+  try { $sameRows += Get-DesignerToolRow $tool (Find-DesignerTool $tool $designerWhich) } catch { Add-SameRow $tool.Name "$($tool.Command) found" "unreadable: $($_.Exception.Message)" $false }
+}
+try {
+  $psClasses = @()
+  foreach ($hive in @([Microsoft.Win32.Registry]::LocalMachine, [Microsoft.Win32.Registry]::CurrentUser)) {
+    $classesKey = $hive.OpenSubKey('Software\Classes')
+    if ($classesKey) { try { $psClasses += @($classesKey.GetSubKeyNames() | Where-Object { $_ -like 'Photoshop.Application*' }) } finally { $classesKey.Close() } }
+  }
+  # A ProgID's LocalServer32 command, as PsCom.ps1 finds it: <ProgID>\CLSID's default value in either hive's classes,
+  # then CLSID\<clsid> or WOW6432Node\CLSID\<clsid> in either hive. A missing key gives nothing; each key opened is closed.
+  $psServerOf = {
+    param([string]$progId)
+    $hives = @([Microsoft.Win32.Registry]::LocalMachine, [Microsoft.Win32.Registry]::CurrentUser)
+    $clsid = ''
+    foreach ($hive in $hives) {
+      $k = $hive.OpenSubKey("Software\Classes\$progId\CLSID")
+      if ($k) { try { $clsid = [string]$k.GetValue('') } finally { $k.Close() } }
+      if ($clsid) { break }
+    }
+    if (-not $clsid) { return }
+    foreach ($hive in $hives) {
+      foreach ($sub in @("Software\Classes\CLSID\$clsid\LocalServer32", "Software\Classes\WOW6432Node\CLSID\$clsid\LocalServer32")) {
+        $k = $hive.OpenSubKey($sub)
+        $server = ''
+        if ($k) { try { $server = [string]$k.GetValue('') } finally { $k.Close() } }
+        if ($server) { return $server }
+      }
+    }
+  }
+  $sameRows += Get-PhotoshopRow $psClasses $psServerOf
+} catch { Add-SameRow 'Photoshop' 'Photoshop.Application.<n> registered with its exe there (the newest)' "unreadable: $($_.Exception.Message)" $false }
+# The designer (#196): its agent files, its settings file, the launcher's files and which file each shell of the shell
+# matrix runs for `designer` (each shell started from its exe; one the PC lacks reads kept), and the taste-notes folder.
+try { $sameRows += Get-AgentFilesRow @(Get-AgentFilesState $agentsSource $agentsDir) } catch { Add-SameRow 'Agent files' 'each agents/*.md the same in ~/.claude/agents' "unreadable: $($_.Exception.Message)" $false }
+try { $sameRows += Get-DesignerSettingsRow $designerSettings } catch { Add-SameRow 'Designer settings' $designerSettings "unreadable: $($_.Exception.Message)" $false }
+$designerShells = @{
+  'powershell' = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'); 'pwsh' = $pwshPath
+  'git-bash' = $(if (Test-Path -LiteralPath $gitBash -PathType Leaf) { $gitBash } else { '' }); 'cmd' = $env:ComSpec
+}
+# Each shell is asked with the Path a shell opened now gets, so a check run from a terminal older than the install
+# still finds designer; this process's own Path stays as it is.
+$designerPath = Get-RegistryPath
+try { $sameRows += Get-DesignerCommandRows $designerBin $designerSettings { param([string]$shell) Resolve-ShellCommand $shell $designerShells[$shell] 'designer' $designerPath } } catch { Add-SameRow 'Designer launcher' "designer.cmd and designer in $designerBin" "unreadable: $($_.Exception.Message)" $false }
+try { $sameRows += (Install-TasteNotesFolder $syncDir -DryRun).Row } catch { Add-SameRow 'Taste notes folder' "$syncDir\designer" "unreadable: $($_.Exception.Message)" $false }
+# The designer plugins (#201): each installed and off at user scope, and logo-design-skill's checkout at the pin and
+# known as its marketplace. Reads only.
+try { $sameRows += Get-DesignerPluginsRow (Get-DesignerPluginsState @(Get-DesignerPlugins) $designerPin $knownMarketplaces $settingsPath) @(Get-DesignerPlugins) $designerPin } catch { Add-SameRow 'Designer plugins' 'installed and off at user scope' "unreadable: $($_.Exception.Message)" $false }
 # Matt Pocock's plugin, as `claude plugin list --json` run in this clone shows it: without it the builders lose their
 # preloaded tdd and the lead its /mattpocock-skills:* commands, with only a debug-log warning.
 try { $matt = Get-ProjectPluginState $repo $mattPlugin } catch { $matt = [pscustomobject]@{ State = 'unreadable'; Detail = $_.Exception.Message } }

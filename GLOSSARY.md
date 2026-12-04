@@ -149,7 +149,7 @@ A claim about how the engine behaves, settled from its installed binary or its m
 ### The global layer
 
 **Global layer**:
-Everything this repo installs at user level, on every PC for every project: the template, the look, the global rules, the skills, the saved workflows and the wiki.
+Everything this repo installs at user level, on every PC for every project: the template, the look, the global rules, the skills, two agents (the designer and the design critic), the saved workflows and the wiki.
 _Avoid_: global config
 
 **Global rules**:
@@ -195,6 +195,28 @@ A second model a session can consult before it reports done, switched on for one
 **Auto-memory**:
 Claude Code's own memory across sessions, kept here for who the user is and how they want the agent to work.
 _Avoid_: wiki (project history goes there)
+
+### The designer
+
+**Designer**:
+A personal graphic-designer agent the user starts with the designer launcher, in any project, as the session's main agent: it interviews, draws in SVG, reviews its renders, exports icon sets and edits pictures through Photoshop.
+_Avoid_: design agent, art agent
+
+**Design critic**:
+The read-only agent the designer sends its finalists to, which judges them against a rubric and the user's taste words and changes no file.
+_Avoid_: reviewer (a review here is the pre-merge one)
+
+**Designer launcher**:
+The `designer` command every shell gets, which starts a session as the designer with the designer settings.
+_Avoid_: alias, shortcut
+
+**Designer plugins**:
+The plugins installed at user level but turned off there, turned on only in designer sessions.
+_Avoid_: design plugins
+
+**Taste notes**:
+The user's dated picks and rejections, with reasons, kept in the synced OneDrive folder so both PCs' designers know them; a preference becomes a rule only when it recurs.
+_Avoid_: preferences, memory (auto-memory is Claude Code's own)
 
 ### The project toolset
 

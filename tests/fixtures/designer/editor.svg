@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 64 64">
+  <!-- An editor's comment, a gradient and a symbol reached by id, and a named group: what an optimiser must keep. -->
+  <defs>
+    <linearGradient id="grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2563eb"/>
+      <stop offset="1" stop-color="#7c3aed"/>
+    </linearGradient>
+    <circle id="dot" r="5" fill="#ffffff"/>
+  </defs>
+  <g id="mark">
+    <rect x="4.000" y="4.000" width="56.000" height="56.000" rx="12" fill="url(#grad)"/>
+    <use xlink:href="#dot" x="22" y="32"/>
+    <use href="#dot" x="42" y="32"/>
+    <g><g><path d="M 16.000 46.000 L 48.000 46.000" stroke="#fff" stroke-width="4" stroke-linecap="round" fill="none"/></g></g>
+  </g>
+</svg>
