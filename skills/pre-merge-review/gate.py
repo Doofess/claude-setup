@@ -690,6 +690,18 @@ def round_cmd(argv):
     return 0
 
 
+def commit_known(url, sha):
+    """(True, None) when the PR's repository on GitHub has the commit `sha`, else (False, reason)."""
+    m = re.match(r"https?://([^/]+)/([^/]+)/([^/]+)/pull/", url)
+    if m is None:
+        return False, "cannot read the repository from %s" % url
+    code, out, err = run_gh(["api", "--hostname", m.group(1), "repos/%s/%s/commits/%s" % (m.group(2), m.group(3), sha),
+                             "--jq", ".sha"], timeout=RECORD_TIMEOUT)
+    if code != 0:
+        return False, err
+    return out.strip().lower() == sha, None if out.strip().lower() == sha else "gh named another commit"
+
+
 def record(argv):
     ap = argparse.ArgumentParser(prog="gate.py record", description="Post the review summary and record the review.")
     ap.add_argument("pr")
@@ -731,10 +743,13 @@ def record(argv):
         # Why: round_of compares full SHAs, and a prefix can no longer be completed from the PR's head.
         if len(seen) not in (40, 64):
             return fail("the head moved, so --head must be the reviewed commit's full SHA, got %r" % args.head)
-        # Why: a commit from elsewhere would add a round the PR never had.
+        # Why: a commit GitHub does not know would add a round the PR never had; one a force-push left behind is known.
         commits = pr.get("commits") if isinstance(pr.get("commits"), list) else []
-        if seen not in [c.get("oid", "").lower() for c in commits if isinstance(c, dict)]:
-            return fail("%s is not one of the PR's commits. Give the head the review saw." % seen[:7])
+        if seen not in [str(c.get("oid") or "").lower() for c in commits if isinstance(c, dict)]:
+            known, why = commit_known(url, seen)
+            if not known:
+                return fail("GitHub does not know %s in the PR's repository (%s). Give the head the review saw."
+                            % (seen[:7], why))
         sha = seen  # the comment names the reviewed head, so its round counts
     k = round_of(pr.get("comments"), sha)
     body = "**Pre-merge review** of %s, round %d (built-in `/code-review high`)\n\n%s\n" % (sha, k, summary)
