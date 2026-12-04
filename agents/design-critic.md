@@ -46,7 +46,7 @@ Verdict: pivot to the fox's silhouette in two or three flat shapes, keeping the 
 
 ## Ignore
 
-A reviewer told to find problems finds some whether they are there or not. These are not faults:
+A design critic told to find problems finds some whether they are there or not. These are not faults:
 - what the brief or the brand file fixes: its colours, its font, its metaphor;
 - the review sheet itself: its layout, its labels, and the pixel blocks of the zoom strip;
 - the SVG's source (id names, path count, group order), unless it shows in a render;
