@@ -21,11 +21,12 @@ are the whole procedure; the gate rows further down apply only where it is wired
 Name the PR by its URL: a bare number resolves against the session's own repository, which may be another one.
 
 1. **Auto-merge off.** Check it even on a PR you just opened:
-   `gh pr view <PR url> --json url,autoMergeRequest,headRefOid,headRefName`. If `autoMergeRequest` is not null, run
-   `gh pr merge <PR url> --disable-auto`.
+   `gh pr view <PR url> --json url,autoMergeRequest,headRefOid,headRefName,isCrossRepository`. If `autoMergeRequest`
+   is not null, run `gh pr merge <PR url> --disable-auto`.
 2. **Everything pushed.** Where a checkout has the PR's branch: if `git status -sb` shows no upstream,
-   `git push -u origin <branch>:<headRefName>`; then `git pull` there, again before step 5 commits on it, and push the
-   branch if `git status -sb` shows `ahead`. If a pull or push fails, ask the user. Note the PR's `url` and
+   `git push -u origin <branch>:<headRefName>` on a same-repository PR (`isCrossRepository` false) and ask the user on
+   a fork's; then `git pull` there, again before step 5 commits on it, and push the branch if `git status -sb` shows
+   `ahead`. If a pull or push fails, ask the user. Note the PR's `url` and
    `headRefOid`: the head is the commit the review sees, and `record` needs it. If the session's checkout is of the
    PR's repository but not at that head, no agent works in it, and the switch is clean (`git status --porcelain`
    prints nothing, and `git fetch origin pull/<n>/head` finds the head if it is not local), note its branch, or its

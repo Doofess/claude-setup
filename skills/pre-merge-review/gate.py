@@ -664,16 +664,17 @@ RECORD_HEAD_RE = re.compile(r"\s*\*\*Pre-merge review\*\* of ([0-9a-fA-F]{7,64})
 
 
 def round_of(comments, sha):
-    """The review round of `sha`, from the record comments the gh user posted on the PR, in order: a run of comments
-    at one head is one round. If the last run is at `sha`, that is its round; otherwise `sha` starts the next one.
+    """The review round of `sha`, from the record comments the gh user posted on the PR, in order: each head is one
+    round, numbered where it is first recorded. A recorded `sha` keeps its round; otherwise it starts the next one.
+    Why first: a late record of an earlier head (`--pending` after the head moved) must not shift later rounds up.
     Why the user's own: anyone can comment, and a quoted record would raise the count."""
-    runs = []
+    heads = []
     for c in comments if isinstance(comments, list) else []:
         if isinstance(c, dict) and c.get("viewerDidAuthor") is True and isinstance(c.get("body"), str):
             m = RECORD_HEAD_RE.match(c["body"])
-            if m and (not runs or runs[-1] != m.group(1).lower()):
-                runs.append(m.group(1).lower())
-    return len(runs) if runs and runs[-1] == sha.lower() else len(runs) + 1
+            if m and m.group(1).lower() not in heads:
+                heads.append(m.group(1).lower())
+    return heads.index(sha.lower()) + 1 if sha.lower() in heads else len(heads) + 1
 
 
 def round_cmd(argv):

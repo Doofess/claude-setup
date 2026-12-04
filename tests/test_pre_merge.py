@@ -908,9 +908,11 @@ class RoundTest(GateCase):
             ([record_comment(SHA_A), record_comment(SHA_A, rest=", round 1 (built-in)\n\nfixed: x\n")], 2),
             ([record_comment(SHA_A), record_comment(sha_c)], 3),
             ([record_comment(SHA_A), record_comment(SHA_B)], 2),  # the current head's own record adds none
-            # PR #170 round 1: rounds go in order, and a head reviewed again after another is a new round
-            ([record_comment(SHA_B), record_comment(SHA_A)], 3),
-            ([record_comment(SHA_B), record_comment(SHA_A), record_comment(SHA_B)], 3),
+            # PR #170 round 1: rounds go in order. #175 item 1, the owner's ruling: a head recorded before keeps its
+            # round, so a late record of an earlier head shifts no later one.
+            ([record_comment(SHA_B), record_comment(SHA_A)], 1),
+            ([record_comment(SHA_B), record_comment(SHA_A), record_comment(SHA_B)], 1),
+            ([record_comment(SHA_A), record_comment(sha_c), record_comment(SHA_A)], 3),
             ([record_comment(SHA_A), {"body": "LGTM", "viewerDidAuthor": True}, record_comment(SHA_A),
               record_comment(sha_c), record_comment(SHA_B), record_comment(SHA_B)], 3),
             ([record_comment(SHA_A, mine=False), {"body": "Pre-merge review of " + sha_c, "viewerDidAuthor": True},
@@ -1000,6 +1002,19 @@ class RoundTest(GateCase):
         (call,) = [c for c in self.calls() if c["args"][:1] == ["api"]]
         self.assertIn("repos/o/r/commits/" + SHA_A, call["args"])
         self.assertEqual(self.run_gate(["round", URL]).stdout.strip(), "round 2 at bbbbbbb")
+
+    def test_a_late_record_of_an_earlier_head_keeps_its_round(self):
+        # #175 item 1: a late `--pending` at A after records at A and B counted as round 3, and every later head one
+        # higher. The owner's ruling: a head already recorded keeps that round.
+        sha_c = "c" * 40
+        moved = pr(sha=sha_c)
+        moved["commits"] = [{"oid": SHA_A}, {"oid": SHA_B}, {"oid": sha_c}]
+        moved["comments"] = [record_comment(SHA_A), record_comment(SHA_B)]
+        self.set_state([moved])
+        p = self.record(URL, SHA_A, None, "--pending")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertIn("posted round 1 at aaaaaaa", p.stdout)
+        self.assertEqual(self.run_gate(["round", URL]).stdout.strip(), "round 3 at ccccccc")
 
 
 class PatternTimeTest(unittest.TestCase):
@@ -1175,10 +1190,14 @@ class FixStepTest(unittest.TestCase):
         # between commands, so the switch waits for it.
         # PR #170 round 1: `git pull` with no upstream fails, so the upstream comes first. Round 2: a local name other
         # than the PR's head branch would push a new remote branch, so the push names the head branch.
-        self.assertIn("headrefname", self.step("1. **Auto-merge off.**"))
+        # #175 item 2 (the owner's decision of 2026-12-04): on a fork's PR `origin` is the base repository, so that
+        # push makes a stray branch there and the head never moves; the line is for a same-repository PR only.
+        for field in ("headrefname", "iscrossrepository"):
+            self.assertIn(field, self.step("1. **Auto-merge off.**"))
         pushed = self.step("2. **Everything pushed.**")
         for anchor in (("where a checkout has the pr's branch: if `git status -sb` shows no upstream, "
-                        "`git push -u origin <branch>:<headrefname>`; then `git pull` there, again before step 5 "
+                        "`git push -u origin <branch>:<headrefname>` on a same-repository pr (`iscrossrepository` "
+                        "false) and ask the user on a fork's; then `git pull` there, again before step 5 "
                         "commits on it"),
                        "if a pull or push fails, ask the user",
                        "of the pr's repository but not at that head, no agent works in it,",
