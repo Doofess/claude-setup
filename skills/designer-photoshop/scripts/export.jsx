@@ -26,16 +26,8 @@ runJob(A[4], function () {
                 dup.resizeImage(new UnitValue(Math.round(w * s), 'px'), new UnitValue(Math.round(h * s), 'px'), null, ResampleMethod.BICUBIC);
                 if (dup.mode != DocumentMode.RGB) dup.changeMode(ChangeMode.RGB);
                 if (dup.bitsPerChannel != BitsPerChannelType.EIGHT) dup.bitsPerChannel = BitsPerChannelType.EIGHT;
-                // Save for Web rewrites file names (a space became '-'), so export to a safe temp
-                // name and rename to the exact name wanted.
-                var want = base + '-' + px + '.png';
-                var tmp = new File(outDir.fsName + '/sfw-tmp-' + px + '.png');
-                if (tmp.exists) throw new Error('Refused: ' + tmp.fsName + ' exists, and the export deletes no file it did not write');
-                dup.exportDocument(tmp, ExportType.SAVEFORWEB, opts);
-                if (!tmp.exists) throw new Error('Save for Web wrote no file for ' + want);
-                var f = new File(outDir.fsName + '/' + want);
-                if (f.exists && !f.remove()) throw new Error('Cannot replace ' + f.fsName);
-                if (!tmp.rename(want)) throw new Error('Rename failed: ' + want);
+                // photoshop.ps1 refuses an export whose sfw-tmp-<px>.png is already there: keep the two names alike.
+                var f = saveForWebAs(dup, outDir, base + '-' + px + '.png', opts, 'sfw-tmp-' + px + '.png');
                 return { file: f.fsName, width: dup.width.as('px'), height: dup.height.as('px') };
             }));
         }

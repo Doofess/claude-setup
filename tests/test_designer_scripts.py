@@ -440,6 +440,91 @@ class GuardedChildTest(WrapperCase):
         self.assertLess(time.monotonic() - started, 30)
 
 
+LIB = os.path.join(os.path.dirname(PHOTOSHOP), "lib.jsxinc")
+# Runs lib.jsxinc's saveForWebAs under node against stand-ins for ExtendScript's File and a duplicate, on an in-memory
+# folder /out. JSX_CASE: {disk: {name: content}, locked: [names whose remove fails, as a file open in a viewer],
+# renameFails, exportFails (after writing part of the file)}. Prints {error, disk}.
+SAVE_FOR_WEB_AS = r"""
+const fs = require('node:fs'), vm = require('node:vm');
+const c = JSON.parse(process.env.JSX_CASE), disk = {};
+for (const [name, content] of Object.entries(c.disk)) disk['/out/' + name] = content;
+const locked = (c.locked || []).map((name) => '/out/' + name);
+class File {
+    constructor(path) { this.fsName = path; }
+    get exists() { return this.fsName in disk; }
+    remove() {
+        if (!(this.fsName in disk) || locked.includes(this.fsName)) return false;
+        delete disk[this.fsName];
+        return true;
+    }
+    rename(name) {  // as ExtendScript's: false when it fails, and the object names the new file when it works
+        const to = this.fsName.slice(0, this.fsName.lastIndexOf('/') + 1) + name;
+        if (c.renameFails || to in disk || !(this.fsName in disk)) return false;
+        disk[to] = disk[this.fsName];
+        delete disk[this.fsName];
+        this.fsName = to;
+        return true;
+    }
+}
+const dup = {
+    exportDocument(file, type, opts) {
+        if (type !== 'SAVEFORWEB' || opts !== 'png24') throw new Error('not a Save for Web export');
+        disk[file.fsName] = c.exportFails ? 'part' : 'new';
+        if (c.exportFails) throw new Error('Save for Web failed');
+    },
+};
+const box = { File, dup, folder: { fsName: '/out' }, ExportType: { SAVEFORWEB: 'SAVEFORWEB' }, out: {} };
+vm.runInNewContext(fs.readFileSync(process.env.JSX_LIB, 'utf8') +
+    '\ntry { out.file = saveForWebAs(dup, folder, "icon-512.png", "png24", "sfw-tmp-512.png").fsName; }' +
+    '\ncatch (e) { out.error = String(e); }', box);
+const left = {};
+for (const [path, content] of Object.entries(disk)) left[path.slice('/out/'.length)] = content;
+console.log(JSON.stringify({ file: box.out.file || null, error: box.out.error || null, disk: left }));
+"""
+
+
+class SaveForWebAsTest(ToolCase):
+    """lib.jsxinc's saveForWebAs, the export's write to an exact name, under node with stand-ins for ExtendScript's
+    File and a duplicate: no Photoshop. Save for Web writes sfw-tmp-<px>.png first, which the export then renames."""
+
+    def export(self, disk, **case):
+        """{file, error, disk} after one export of icon-512.png into a folder holding disk."""
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("missing tool: node")
+        r = run(node, "-e", SAVE_FOR_WEB_AS,
+                env={**os.environ, "JSX_LIB": LIB, "JSX_CASE": json.dumps({"disk": disk, **case})})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_an_export_replaces_the_file_of_its_name(self):
+        self.assertEqual(self.export({"icon-512.png": "old"}),
+                         {"file": "/out/icon-512.png", "error": None, "disk": {"icon-512.png": "new"}})
+
+    def test_a_temporary_file_it_did_not_write_is_refused_and_kept(self):
+        out = self.export({"sfw-tmp-512.png": "the user's own file"})
+        self.assertIn("Refused", out["error"])
+        self.assertEqual(out["disk"], {"sfw-tmp-512.png": "the user's own file"})
+
+    def test_an_old_file_it_cannot_replace_leaves_no_temporary_file(self):
+        # #204 review: the temporary file stayed, and every later export of that size into the folder was refused.
+        out = self.export({"icon-512.png": "old"}, locked=["icon-512.png"])
+        self.assertIn("Cannot replace", out["error"])
+        self.assertEqual(out["disk"], {"icon-512.png": "old"})
+
+    def test_a_failed_rename_or_save_for_web_leaves_no_temporary_file(self):
+        # Both passed on the fix above when written.
+        for case, error in (({"renameFails": True}, "Rename failed"), ({"exportFails": True}, "Save for Web failed")):
+            out = self.export({}, **case)
+            self.assertIn(error, out["error"], case)
+            self.assertEqual(out["disk"], {}, case)
+
+    def test_a_temporary_file_it_cannot_remove_is_named_in_the_error(self):
+        out = self.export({"icon-512.png": "old"}, locked=["icon-512.png", "sfw-tmp-512.png"])
+        self.assertIn("Cannot replace", out["error"])
+        self.assertIn("delete /out/sfw-tmp-512.png by hand", out["error"])
+
+
 class PhotoshopTest(WrapperCase):
     """The wrapper's preview and export against a throwaway PSD in the newest Photoshop (#195). Opt-in: they start the
     user's Photoshop, or attach to their open one, and it takes focus. Run them with the variable set to 1."""
@@ -496,6 +581,23 @@ class PhotoshopTest(WrapperCase):
             self.assertEqual(rows[h // 2][w // 2][3], 255, size)  # inside it: opaque
         self.assertEqual(fingerprint(psd), before)
         self.assertEqual(self.documents(), open_before)
+
+    def test_an_export_that_cannot_replace_its_file_leaves_no_temporary_file(self):
+        # #204 review: a size whose old PNG was open in a viewer left sfw-tmp-<px>.png behind, and the wrapper then
+        # refused every export of that size into the folder. Written with its fix and never run red.
+        psd, folder = self.document(), os.path.join(self.out, "png")
+        self.ok("export", psd, folder, "512", "icon")
+        old = os.path.join(folder, "icon-512.png")
+        before = fingerprint(old)
+        with open(old, "rb"):  # held open, as a viewer does: Python opens without delete sharing, so it cannot go
+            r = self.ps("export", psd, folder, "512", "icon")
+        if r.returncode == MISSING_TOOL:
+            self.skipTest(r.stderr.strip())
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("Cannot replace", r.stderr)
+        self.assertEqual(os.listdir(folder), ["icon-512.png"])
+        self.assertEqual(fingerprint(old), before)
+        self.assertEqual(self.ok("export", psd, folder, "512", "icon")["files"][0]["width"], 512)  # the way is clear
 
     def test_a_source_the_user_holds_open_stays_open_with_its_change_under_any_form_of_its_path(self):
         # #204 review: the source lookup missed the user's open copy under another spelling of its path, and app.open
