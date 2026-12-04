@@ -1235,9 +1235,11 @@ class FixStepTest(unittest.TestCase):
         pushed = self.step("2. **Everything pushed.**")
         push = "`git push origin head:<headrefname>`"
         # PR #184 round 2: a branch tracking another remote branch (`worktree add -b x <p> origin/main`) pulled main
-        # and counted `ahead` against it, so any other upstream is replaced too.
+        # and counted `ahead` against it, so any other upstream is replaced too. Round 3: on a single-branch clone a
+        # plain fetch writes only FETCH_HEAD, so the fetch names the tracking ref the upstream needs.
         for anchor in (("where a checkout has the pr's branch: if `git status -sb` shows no upstream or one other "
-                        "than `origin/<headrefname>`, `git fetch origin <headrefname>` and `git branch --set-upstream-to=origin/<headrefname>`; "
+                        "than `origin/<headrefname>`, "
+                        "`git fetch origin <headrefname>:refs/remotes/origin/<headrefname>` and `git branch --set-upstream-to=origin/<headrefname>`; "
                         "then `git pull` there, again before step 5 commits on it, and " + push + " if "
                         "`git status -sb` shows `ahead`"),
                        "if any of these commands fails, ask the user",
