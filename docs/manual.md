@@ -468,10 +468,12 @@ value is read as Claude Code 2.1.336 reads it (engine probes, 2026-12-04, in the
 only an integer from 100000 to 2^53-1 (or `auto` in a `modelSettings` entry) and drops anything else, `"400k"`,
 `"400000"` and `400` included, falling back to the next source, and reads its keys only in their exact case
 (`AutoCompactWindow` is no window, alone or beside `autoCompactWindow`). A `modelSettings` key names the model when,
-lowercased and with `[1m]` or `[2m]` removed, it holds the model's id with no digit right after it
-(`claude-opus-5-5[1m]`, `CLAUDE-OPUS-5-5`, `claude-opus-5-5-20251101` and `my-claude-opus-5-5` do, `claude-opus-5-50`
-does not); the exact key wins, else the first such key. The engine also resolves a bare `opus` or `sonnet` key, which
-the row does not read. The variable takes the `k` and `M` suffixes, as in `400k` or `0.4M`,
+lowercased and with `[1m]` or `[2m]` removed, it holds the model's id with no digit and no version segment (`-` and
+one or two digits) right after it (`claude-opus-5-5[1m]`, `CLAUDE-OPUS-5-5`, `claude-opus-5-5-20251101` and
+`my-claude-opus-5-5` do; `claude-opus-5-50` does not, nor `claude-opus-5-5` for `claude-opus-5`). The key that is the
+model's canonical id (lowercase, no `[1m]` and no date: `claude-opus-5-5`) wins in either file order, else the first
+such key in file order. The engine also resolves a bare `opus` or `sonnet` key and applies the junk keys
+`claude-opus-5-5-1` and `-0`, which the row does not read. The variable takes the `k` and `M` suffixes, as in `400k` or `0.4M`,
 thousands separators (`400,000`) and exponents (`4e5`), and reads a bare number as tokens, so `400` (or `400abc`) is
 raised to the 100000 minimum, while one such as `abc`, `0.5` or `auto` is ignored; an empty one is passed over with no FAIL, though an
 empty entry in `env` still hides the shell's value. A non-string value in `env` is read as its text: the number

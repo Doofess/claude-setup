@@ -2305,9 +2305,10 @@ function Get-ExactProperty($object, [string]$name) {
 # 400000), the window the user settings give it. The order, probed on Claude Code 2.1.332:
 # CLAUDE_CODE_AUTO_COMPACT_WINDOW (settings.json's env, which Claude Code puts over the shell's $shellEnv), then the
 # model's modelSettings entry, then the top-level autoCompactWindow, else auto. Within modelSettings, read from 2.1.336's
-# binary: the exact key, else the first other key that names the model (probed on 2.1.336, agent-wiki
-# shared/notes/claude-code/2026-12-04-auto-compact-window-parsing-2.md, sections 3 and 4; the match is the owner's rule
-# of 2026-12-04, below), skipping an entry whose value is dropped. Each source is read as 2.1.336 reads it
+# binary and probed on 2.1.336: the key that is the model's canonical id ($modelId) in either file order, else the
+# first key in file order that names the model, the model's own spelling (dated, another case) given no preference
+# (agent-wiki shared/notes/claude-code/2026-12-04-auto-compact-window-parsing-2.md, sections 3 and 4, and -3, sections
+# 2 and 3; the match is the owner's rule of 2026-12-04, below), skipping an entry whose value is dropped. Each source is read as 2.1.336 reads it
 # (ConvertTo-EnvText, ConvertFrom-EnvWindow, ConvertFrom-SettingsWindow), so 400k passes for 400000 only in the env
 # variable. The settings keys (env, modelSettings, autoCompactWindow) count only in their exact case
 # (Get-ExactProperty); the variable's name inside env, as Windows reads it, in any case, and the row names it as spelled.
@@ -2328,6 +2329,8 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
   foreach ($m in @(if ($tplModels -and (Test-IsObject $tplModels.Value)) { $tplModels.Value.PSObject.Properties })) {
     if (-not (Test-IsObject $m.Value) -or -not $m.Value.PSObject.Properties['autoCompactWindow']) { continue }
     $wantWindow = [string]$m.Value.autoCompactWindow
+    # The model's canonical id, as 2.1.336 looks it up: lowercased, with [1m] or [2m] (any case) and a date gone.
+    $modelId = (($m.Name -replace '\[[12]m\]', '').ToLowerInvariant()) -creplace '-[0-9]{8}$', ''
     $window = $null; $source = ''; $tokens = $null; $notes = @()
     $envObj = Get-ExactProperty $settings 'env'
     $envSet = if ($envObj -and (Test-IsObject $envObj.Value)) { $envObj.Value.PSObject.Properties[$envName] } else { $null }
@@ -2347,14 +2350,16 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
     }
     if ($null -eq $window) {
       $per = Get-ExactProperty $settings 'modelSettings'
-      # A dropped entry is noted only where, kept, it would have been the window: the exact key, or another spelling
-      # ahead of the first kept one, and neither when the exact key is kept.
-      $exact = $null; $alias = $null; $exactValue = $null; $aliasValue = $null; $exactNote = @(); $aliasNotes = @()
+      # A dropped entry is noted only where, kept, it would have been the window: the canonical key, or another
+      # spelling ahead of the first kept one, and neither when the canonical key is kept.
+      $canon = $null; $alias = $null; $canonValue = $null; $aliasValue = $null; $canonNote = @(); $aliasNotes = @()
       # A key applies when, lowercased with [1m] and [2m] gone (-replace ignores case), it holds the model's id with no
-      # digit right after it: my-claude-opus-5-5, claude-opus-5-5-20251101 and CLAUDE-OPUS-5-5[1M] do, claude-opus-5-50
-      # does not. Known limit: the engine also resolves a bare alias key (opus, sonnet), which this does not.
-      $modelId = ($m.Name -replace '\[[12]m\]', '').ToLowerInvariant()
-      $holds = [regex]::Escape($modelId) + '(?![0-9])'
+      # digit right after it, nor a version segment (- and one or two digits, then a non-digit or the end):
+      # my-claude-opus-5-5, claude-opus-5-5-20251101 and CLAUDE-OPUS-5-5[1M] do; claude-opus-5-50, and for claude-opus-5
+      # claude-opus-5-5, do not (probed on 2.1.336: the -2 notes, section 4, and the -3 notes, section 1). Known
+      # limits: the engine also resolves a bare alias key (opus, sonnet), and applies the junk keys claude-opus-5-5-1
+      # and claude-opus-5-5-0, neither of which the row reads.
+      $holds = [regex]::Escape($modelId) + '(?![0-9])(?!-[0-9]{1,2}(?![0-9]))'
       if ($per -and (Test-IsObject $per.Value)) {
         foreach ($e in Get-ExactProperties $per.Value) {
           if (-not (Test-IsObject $e.Value)) { continue }
@@ -2364,16 +2369,17 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
           $value = $acw.Value
           $kept = $null -ne (ConvertFrom-SettingsWindow $value $true)
           $note = "modelSettings.$($e.Name) $(ConvertTo-NoteJson $value) $droppedModel"
-          if ($e.Name -ceq $m.Name) { if ($kept) { $exact = $e; $exactValue = $value } else { $exactNote = @($note) } }
+          if ($e.Name -ceq $modelId) { if ($kept) { $canon = $e; $canonValue = $value } else { $canonNote = @($note) } }
           elseif ($null -eq $alias) { if ($kept) { $alias = $e; $aliasValue = $value } else { $aliasNotes += $note } }
         }
       }
-      if ($null -eq $exact) { $notes += $exactNote + $aliasNotes }
+      if ($null -eq $canon) { $notes += $canonNote + $aliasNotes }
       $top = Get-ExactProperty $settings 'autoCompactWindow'
-      if ($exact) {
-        $window = $exactValue; $tokens = ConvertFrom-SettingsWindow $window $true; $source = 'modelSettings'
-      } elseif ($alias) {
-        $window = $aliasValue; $tokens = ConvertFrom-SettingsWindow $window $true; $source = "modelSettings $($alias.Name)"
+      $used = if ($canon) { $canon } else { $alias }
+      if ($used) {
+        $window = if ($canon) { $canonValue } else { $aliasValue }
+        $tokens = ConvertFrom-SettingsWindow $window $true
+        $source = if ($used.Name -ceq $m.Name) { 'modelSettings' } else { "modelSettings $($used.Name)" }
       } elseif ($top -and $null -ne (ConvertFrom-SettingsWindow $top.Value $false)) {
         $window = $top.Value; $source = 'top level'; $tokens = ConvertFrom-SettingsWindow $window $false
       } else {
@@ -2384,8 +2390,8 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
     $want += "$($m.Name): $wantWindow"
     $have += (@("$($m.Name): $window ($source)") + $notes) -join ', '
     $wantTokens = ConvertFrom-SettingsWindow $m.Value.autoCompactWindow $true
-    if ("$tokens" -ceq 'auto' -and $autoWindows.Contains($m.Name)) { $tokens = $autoWindows[$m.Name] }
-    if ("$wantTokens" -ceq 'auto' -and $autoWindows.Contains($m.Name)) { $wantTokens = $autoWindows[$m.Name] }
+    if ("$tokens" -ceq 'auto' -and $autoWindows.Contains($modelId)) { $tokens = $autoWindows[$modelId] }
+    if ("$wantTokens" -ceq 'auto' -and $autoWindows.Contains($modelId)) { $wantTokens = $autoWindows[$modelId] }
     if ($notes.Count -or $null -eq $wantTokens -or "$tokens" -cne "$wantTokens") { $ok = $false }
   }
   [pscustomobject]@{ Expected = ($want -join '; '); Actual = ($have -join '; '); Ok = $ok }
