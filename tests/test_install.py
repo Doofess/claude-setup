@@ -3772,6 +3772,32 @@ class NewPcBase:
                 r, _ = self.read_for_merge('{"%s": 1, "env": {"A": "1"}, "Env": {"B": "2"}}' % key)
                 self.assertIn("differ only in case: env / Env.", r["Error"])
 
+    def test_the_install_refuses_a_lone_mis_cased_env_block(self):
+        # #179 (#176 item 3): with no env beside it, Env held no case duplicate, so the merge put CLAUDE_CODE_PLUGIN_DIRS
+        # into Env, which Claude Code does not read, and -Check failed the Session cards mod row after every install.
+        for key in ("Env", "ENV"):
+            with self.subTest(key=key):
+                r, path = self.read_for_merge('{"theme": "x", "%s": {"A": "1"}}' % key)
+                self.assertIsNone(r["Settings"])
+                self.assertIn(path, r["Error"])
+                self.assertIn("its env block under the key %s, which Claude Code does not read" % key, r["Error"])
+                self.assertIn("rename %s to env" % key, r["Error"])
+
+    def test_the_install_reads_a_blank_settings_file_as_an_empty_object(self):
+        # #179 (#176 item 4): a blank file crashed the merge ($null on 5.1, a raw Newtonsoft message on pwsh).
+        for text in ("", "  \n\t\n "):
+            with self.subTest(text=text):
+                r, _ = self.read_for_merge(text)
+                self.assertEqual(r, {"Settings": {}, "Error": ""})
+
+    def test_the_install_refuses_a_settings_file_that_is_not_an_object(self):
+        # #179 (#176 item 4): a non-object crashed the merge with an error that did not name the file.
+        for text in ("[1, 2]", "[]", '"x"', "3", "true", "null"):
+            with self.subTest(text=text):
+                r, path = self.read_for_merge(text)
+                self.assertIsNone(r["Settings"])
+                self.assertIn("%s is not a JSON object" % path, r["Error"])
+
     def test_the_install_reads_a_settings_file_whose_keys_differ_in_more_than_case(self):
         text = '{"env": {"A": "1", "B": "2"}, "theme": "x", "z": [{"a": 1}, {"a": 2}]}'
         r, _ = self.read_for_merge(text)

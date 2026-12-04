@@ -662,7 +662,9 @@ retiring one needs an explicit step in `install.ps1`.
 The merge matches keys ignoring case, so it refuses a `settings.json` with two keys at any depth that differ only in
 case (`env` and `Env`): the install stops at its merge step, names the keys, and leaves the file as it is. Keep one
 spelling of each (Claude Code reads only the one in its own case) and run it again. `-Check` still reads such a file, and its
-`Claude Code settings` row fails it, naming the keys.
+`Claude Code settings` row fails it, naming the keys. For the same reason it refuses a lone mis-cased `env` block
+(`Env` with no `env`), which the merge would fill and Claude Code would not read: the install names the key and asks
+you to rename it to `env`. A blank `settings.json` reads as `{}`; one that is not a JSON object is refused, named.
 
 Within one settings file Claude Code (2.1.332) takes a model's `modelSettings` window over the top-level
 `autoCompactWindow`, and clamps either to the model's context. A top-level `autoCompactWindow` applies to Sonnet 5.5
