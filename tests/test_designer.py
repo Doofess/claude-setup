@@ -49,6 +49,40 @@ class AgentsFolderTest(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(AGENTS)), ["design-critic.md", "designer.md"])
 
 
+# The install.ps1 functions that make the designer's -Check rows: #197's tools and Photoshop, #198's Python 3.13, rembg
+# and Playwright, #196's agent files, settings file, launcher, one row per shell, and taste-notes folder.
+DESIGNER_ROW_FUNCTIONS = ("Get-DesignerTools", "Get-PhotoshopRow", "Get-DesignerToolRows", "Get-AgentFilesRow",
+                          "Get-DesignerSettingsRow", "Get-DesignerCommandRows", "Install-TasteNotesFolder")
+
+
+def designer_check_rows():
+    """Each designer -Check row label in install.ps1: every `Name = '...'` in the row functions' bodies, and the per-shell
+    `designer in <shell>` rows expanded from Get-DesignerCommandRows' shell list."""
+    with open(os.path.join(ROOT, "install.ps1"), encoding="utf-8") as f:
+        text = f.read().replace("\r\n", "\n")
+    rows = []
+    for name in DESIGNER_ROW_FUNCTIONS:
+        start = text.index("\nfunction %s(" % name)
+        body = text[start:text.index("\n}\n", start)]
+        rows += re.findall(r"Name = '([^']+)'", body)
+        for prefix in re.findall(r'Name = "([^"$]*)\$\(\$s\[1\]\)"', body):
+            rows += [prefix + shell for shell in re.findall(r"@\('[\w-]+', '([^']+)', \d+\)", body)]
+        # A label built any other way would slip past this helper: teach it the new form.
+        assert len(re.findall(r'Name = "', body)) == len(re.findall(r'Name = "[^"$]*\$\(\$s\[1\]\)"', body)), name
+    return rows
+
+
+class SetupCheckDesignerRowsTest(unittest.TestCase):
+    def test_setup_check_names_every_designer_check_row(self):
+        # #205: a FAIL in the shell matrix leads to setup-check, which says what the row means and how to fix it.
+        rows = designer_check_rows()
+        for known in ("vtracer", "Photoshop", "Python 3.13", "Agent files", "designer in Git Bash", "Taste notes folder"):
+            self.assertIn(known, rows)
+        with open(os.path.join(ROOT, "skills", "setup-check", "SKILL.md"), encoding="utf-8") as f:
+            skill = f.read()
+        self.assertEqual([row for row in rows if "`%s`" % row not in skill], [])
+
+
 class DesignerAgentTest(unittest.TestCase):
     def setUp(self):
         self.keys, self.body = agent("designer")
@@ -264,15 +298,18 @@ class DesignerLoopTest(unittest.TestCase):
         self.assertTrue(calls)
         self.assertEqual(set(calls), {r"$env:ProgramFiles\Inkscape\bin\inkscape.com"})
 
-    def test_every_script_a_designer_skill_names_is_in_the_loops_scripts_folder(self):
-        # #191: a renamed script would leave a skill calling a file that is not there.
-        scripts = os.path.join(ROOT, "skills", "designer-loop", "scripts")
-        named = set()
+    def test_every_script_a_designer_skill_names_is_in_a_designer_skills_scripts_folder(self):
+        # #191: a renamed script would leave a skill calling a file that is not there. #194: a skill's scripts folder
+        # sits beside its SKILL.md, and a skill may call the loop's scripts by name.
+        named, present = set(), set()
         for skill in os.listdir(os.path.join(ROOT, "skills")):
             if skill.startswith("designer-"):
                 with open(os.path.join(ROOT, "skills", skill, "SKILL.md"), encoding="utf-8") as f:
                     named |= set(re.findall(r"`(?:[^`]*/scripts/)?(\w+\.(?:py|js))[`\"]", f.read()))
-        self.assertEqual(named, {n for n in os.listdir(scripts) if n.endswith((".py", ".js"))})
+                scripts = os.path.join(ROOT, "skills", skill, "scripts")
+                if os.path.isdir(scripts):
+                    present |= {n for n in os.listdir(scripts) if n.endswith((".py", ".js"))}
+        self.assertEqual(named, present)
 
     def test_the_design_folder_keeps_concepts_iterations_and_exports_apart(self):
         layout = self.section("Design folder")
@@ -362,6 +399,46 @@ class DesignerTasteTest(unittest.TestCase):
             template = f.read()
         self.assertEqual(re.findall(r"(?m)^## (.+)$", template), ["Rules", "Avoid", "Log"])
         self.assertRegex(template, r"(?m)^### \d{4}-\d{2}-\d{2} ")  # each log entry opens with its date
+
+
+APP_ICONS = os.path.join(ROOT, "skills", "designer-app-icons")
+
+
+class DesignerAppIconsTest(unittest.TestCase):
+    """#194: each platform's icon set, from one glyph and one background, checked before it reaches a build."""
+
+    def setUp(self):
+        front, self.body = front_and_body(os.path.join(APP_ICONS, "SKILL.md"))
+        self.keys = top(front)
+
+    def section(self, heading):
+        return self.body.split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
+
+    def test_the_skill_resolves_by_the_name_the_loop_calls(self):
+        self.assertEqual(self.keys["name"], "designer-app-icons")  # designer-loop's export step names it
+        self.assertGreater(len(self.keys["description"]), 60)
+        self.assertNotIn(": ", self.keys["description"])
+
+    def test_each_platform_has_its_own_reference(self):
+        # The spec's targets (#182): one reference per platform, read only for the platforms the user ships to.
+        for platform in ("tauri", "electron", "windows", "android", "apple", "web"):
+            self.assertIn("`platforms/%s.md`" % platform, self.section("Platforms"))
+            self.assertTrue(os.path.isfile(os.path.join(APP_ICONS, "platforms", platform + ".md")), platform)
+
+    def test_apple_ships_flat_with_numbered_layers_for_icon_composer(self):
+        # The user's decision of 2026-12-04: a flat 1024 px image now, layers ready for when they have a Mac.
+        with open(os.path.join(APP_ICONS, "platforms", "apple.md"), encoding="utf-8") as f:
+            apple = f.read()
+        for token in ("1024", "opaque", "Icon Composer", "layers/1-background.svg", "layers/2-glyph.svg"):
+            self.assertIn(token, apple)
+
+    def test_the_hard_rules_each_hold_their_rule(self):
+        rules = self.section("Hard rules")
+        for tokens in (
+            ("paths", "check", "passed"),  # a broken icon never reaches a build
+            ("app", "yes", "design/export/"),  # the export writes only in the design folder
+        ):
+            self.assertEqual(len(bullets(rules, *tokens)), 1, tokens)
 
 
 if __name__ == "__main__":

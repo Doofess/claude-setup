@@ -140,9 +140,13 @@ and sign in again. Recraft is on its free allowance only.
   32 and 64 px renders. Everything lands in the project's `design/` folder: `concepts/`, `iterations/` and `export/`.
 - **The critic.** The finalists go to the design critic, which scores each against the brief, a rubric and your taste
   words. You see the sheets beside the scores and choose; only the one you pick gets an asset set.
-- **Icon sets per platform.** The `designer-app-icons` skill builds the sets for Tauri 2, Electron, Windows, Android
-  (adaptive), Apple and web/PWA, and a checker tests each before it reaches a build. Apple gets a flat 1024 px image for
-  now, plus numbered SVG layers ready for Icon Composer. The session lists the path of every file it wrote.
+- **Icon sets per platform.** The `designer-app-icons` skill splits the chosen design into a glyph and a background,
+  places the glyph inside each platform's safe zone, and writes the sets for Tauri 2, Electron, Windows, Android
+  (adaptive), Apple and web/PWA into `design/export/<platform>/`. Where 16 to 32 px turn the glyph to mush, it draws a
+  simpler glyph for those sizes. A checker tests each set before it reaches a build: every file at its size, each `.ico`
+  with its layers, no live text or filters, and the glyph inside the safe zone. Apple gets a flat 1024 px image for
+  now, plus numbered SVG layers ready for Icon Composer. The session lists the path of every file it wrote, and copies
+  them into the app's own folders only after your yes.
 - **Photoshop edits.** The `designer-photoshop` skill edits pictures through the newest Photoshop installed, by its
   COM interface, always on a duplicate: its `photoshop.ps1` refuses to write over a source file. The designer tells you
   before its first call, since Photoshop starts and takes focus. After each step it reads a small JPEG preview; exports
