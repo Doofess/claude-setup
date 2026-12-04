@@ -1015,9 +1015,11 @@ class FixStepTest(unittest.TestCase):
     def test_the_follow_up_issue_is_filed_in_the_prs_repository_from_a_body_file(self):
         # #160: a session reviewing another repository's PR, as step 3 allows, filed in its own repository; and a body
         # quoting a merge command, written in the shell, was refused by the gate. The project's tracker may be other
-        # than GitHub Issues (docs/agents/issue-tracker.md), so the `gh` form is for that tracker only.
+        # than GitHub Issues (docs/agents/issue-tracker.md), so the `gh` form is for that tracker only. Without a TTY,
+        # gh refuses the call without `--title` (gh 2.101.0, PR #164 round 3).
         fixes = self.step("5. **Fixes.**")
-        for anchor in ("in the project's tracker (on github issues", "gh issue create -r <owner>/<repo> --body-file <file>",
+        for anchor in ("in the project's tracker (on github issues",
+                       "gh issue create -r <owner>/<repo> --title <title> --body-file <file>",
                        "the pr's owner and repository",
                        "a separate file in the temp folder, written with the file-writing tool as step 6's is"):
             self.assertIn(anchor, fixes)
@@ -1035,32 +1037,38 @@ class FixStepTest(unittest.TestCase):
         # PR #164 round 2: the ban names what an agent does to this checkout, so the review agent plainly still runs;
         # a skipped switch leaves the checkout's files stale, so step 4 reads the head's; a branch behind or diverged
         # (#152 items 1 and 5) is pulled before step 2 pushes it and before step 5 commits on it.
+        # PR #164 round 3: the switch back is an order of its own, not implied by the ban; the pull runs only where a
+        # checkout has the PR's branch, and a conflict goes to the user; a head that is not local is read by its diff.
         pushed = self.step("2. **Everything pushed.**")
-        for anchor in ("the pr's branch is up to date (`git pull`, again before step 5 commits on it) and pushed",
+        for anchor in (("where a checkout has the pr's branch: `git pull` there, again before step 5 commits on it; "
+                        "if the pull stops on a conflict, ask the user"),
                        "of the pr's repository but not at that head",
                        "`git status --porcelain` prints nothing", "git fetch origin pull/<n>/head",
                        "note its branch", "its commit if it has none", "git switch --detach <headrefoid>",
-                       ("start no agent that writes in this checkout or starts a worktree from its head "
-                        "(a builder, the merger)"),
-                       "once step 4 is done or if you stop sooner", "otherwise skip the switch", "the diff alone",
-                       "step 4 reads files at the head (`git show <headrefoid>:<path>`)"):
+                       ("switch back there once step 4 is done, or if you stop sooner; until then, start no agent that "
+                        "writes in this checkout or starts a worktree from its head (a builder, the merger)"),
+                       "otherwise skip the switch", "the diff alone",
+                       ("step 4 reads files at the head (`git show <headrefoid>:<path>`, or `gh pr diff <pr url>` if "
+                        "the head is not local)")):
             self.assertIn(anchor, pushed)
         self.assertLess(pushed.index("prints nothing"), pushed.index("git switch --detach"))
-        for gone in ("ask the user", "`behind`"):
+        for gone in ("otherwise ask the user how to go on", "`behind`"):
             self.assertNotIn(gone, pushed)
 
     def test_the_round_count_is_kept_in_a_verdict_file_named_after_the_pr(self):
         # #160: the cap counts rounds, but nothing said where, so a compacted or new session could restart at round 1.
         # Each round's verdicts go into a file the PR names, as its step 4 ends, so the count outlives the session. A
         # round is a head, so a rerun at that head adds no round line; the name is lowercase, so one PR has one file,
-        # and a dot joins owner and repository, which a hyphen in either cannot fake (PR #164 round 2). Step 4 writes
-        # the round line before its verdicts, so it heads them.
+        # and a dot joins owner and repository, which a hyphen in either cannot fake (PR #164 round 2). Step 6 alone
+        # owns the round line, written before the round's first verdict; step 4 points at it (PR #164 round 3).
         record = self.step("6. **Record.**")
-        for anchor in ("pre-merge-<owner>.<repo>-<n>.txt", "in lowercase", "round <k>", "a rerun at that head adds none",
-                       "recorded <url> at <sha7>"):
+        for anchor in ("pre-merge-<owner>.<repo>-<n>.txt", "in lowercase",
+                       "each round starts with a line `round <k> <sha7>`, written before its first verdict",
+                       "a rerun at that head adds none", "recorded <url> at <sha7>"):
             self.assertIn(anchor, record)
-        self.assertIn("added to step 6's verdict file under this round's `round <k> <sha7>` line, written first",
-                      self.step("4. **Check the findings.**"))
+        check = self.step("4. **Check the findings.**")
+        self.assertIn("added under this round's line in step 6's verdict file", check)
+        self.assertNotIn("round <k>", check)
         self.assertIn("step 6's verdict file counts them", self.step("5. **Fixes.**"))
 
     def test_the_record_names_the_pr_by_its_url(self):
