@@ -969,8 +969,8 @@ function Test-VsCode([string]$folder, [string]$exe, [string]$command) {
 # Runs $command (statusLine.command from the installed settings) the way Claude Code does on Windows: Git Bash
 # `-c` (a non-login shell: Claude Code spawns hooks with execa's shell option, which never reads the bash profile,
 # so python must be on the Windows PATH itself), the session JSON on stdin, COLUMNS=160. CLAUDE_CODE_AUTO_COMPACT_WINDOW is pinned to
-# 1000000, Opus 5.5's window and the demo sample's (the environment outranks every settings file), so the context
-# meter reads the same on every machine. The
+# 1000000, the demo sample's whole context, not the template's Opus window (the environment outranks every settings
+# file), so the context meter reads the same on every machine. The
 # environment and the console encodings (the bar prints UTF-8) are put back afterwards. The input encoding is UTF-8
 # without a BOM for the pipe: at code page 65001 Windows PowerShell 5.1 writes the console's UTF-8 BOM in front of the
 # sample, and the bar's JSON parse refuses it (#86). 5.1 also encodes the piped text in $OutputEncoding (ASCII), so a
@@ -2187,7 +2187,7 @@ function ConvertTo-WindowTokens($value) {
   [long][Math]::Truncate([double]$value)
 }
 
-# The `Auto-compact window` row: for each model the template's modelSettings gives a window (Opus 5.5's 1M), the
+# The `Auto-compact window` row: for each model the template's modelSettings gives a window (Opus 5.5's 400k), the
 # window the user settings give it, in Claude Code 2.1.332's order: CLAUDE_CODE_AUTO_COMPACT_WINDOW (settings.json's
 # env, which Claude Code puts over the shell's $shellEnv), then the model's modelSettings entry (its exact key, else a
 # [1m] or dated spelling), then the top-level autoCompactWindow, else auto. The two windows are compared as token counts

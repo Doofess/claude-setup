@@ -10,7 +10,7 @@
   },
   "statusLine": { "type": "command", "command": "python -I -S ~/.claude/statusbar.py", "refreshInterval": 60 },
   "autoCompactWindow": 300000,
-  "modelSettings": { "claude-opus-5-5": { "autoCompactWindow": 1000000 } },
+  "modelSettings": { "claude-opus-5-5": { "autoCompactWindow": 400000 } },
   "feedbackDrafts": "off",
   "autoUpdatesChannel": "latest",
   "skipDangerousModePermissionPrompt": true,

@@ -149,7 +149,8 @@ class InstallerTest(unittest.TestCase):
         line = next(l for l in read("install.ps1").splitlines() if l.strip().startswith("$missing = @("))
         needles = re.findall(r"'([^']*)'", line)
         self.assertIn("Opus", needles)
-        # The pinned window is Opus 5.5's 1M (#92), the demo sample's own (#93): 112k of the 967k compact point is 12%.
+        # The pinned window is the demo sample's 1M context (#92, #93), not the template's Opus window (400k since #151):
+        # 112k of the 967k compact point is 12%.
         self.assertIn("12%", needles)
         text = read("install.ps1")
         self.assertIn("$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW = '1000000'", text)
@@ -3573,7 +3574,7 @@ class NewPcBase:
         r = self.version_row("", "", home)
         self.assertEqual((r["Actual"], r["Ok"]), ("unknown, not the native installer: claude not found", False))
 
-    # Opus 5.5's 1M auto-compact window, a modelSettings entry beside the user's own per-model keys (item 6).
+    # Opus 5.5's 400k auto-compact window, a modelSettings entry beside the user's own per-model keys (item 6).
     MERGE = ("Test-IsObject", "Test-IsArray", "Merge-Json", "Format-DirKey", "Merge-PluginDirs", "Merge-ClaudeSettings")
 
     def merge(self, current):
@@ -3589,13 +3590,13 @@ class NewPcBase:
             "claude-opus-5-5": {"effortLevel": "high", "maxEffortLevel": "xhigh", "autoCompactWindow": 300000},
             "claude-sonnet-5-5": {"effortLevel": "medium", "autoCompactWindow": 500000}}})
         self.assertEqual(merged["modelSettings"], {
-            "claude-opus-5-5": {"effortLevel": "high", "maxEffortLevel": "xhigh", "autoCompactWindow": 1000000},
+            "claude-opus-5-5": {"effortLevel": "high", "maxEffortLevel": "xhigh", "autoCompactWindow": 400000},
             "claude-sonnet-5-5": {"effortLevel": "medium", "autoCompactWindow": 500000}})
         self.assertEqual(merged["autoCompactWindow"], 300000)
 
     def test_a_pc_without_model_settings_gets_the_templates_and_a_second_merge_changes_nothing(self):
         once = self.merge({"theme": "x"})
-        self.assertEqual(once["modelSettings"], {"claude-opus-5-5": {"autoCompactWindow": 1000000}})
+        self.assertEqual(once["modelSettings"], {"claude-opus-5-5": {"autoCompactWindow": 400000}})
         self.assertEqual(self.merge(once), once)
         twice = self.merge({"modelSettings": {"claude-opus-5-5": {"effortLevel": "low"}}})
         self.assertEqual(self.merge(twice), twice)
@@ -3607,8 +3608,8 @@ class NewPcBase:
                            settings=settings, shell=shell_env, template=os.path.join(ROOT, "settings.json"))
 
     def test_the_window_row_reads_opus_window_from_its_model_settings(self):
-        r = self.window_row({"autoCompactWindow": 300000, "modelSettings": {"claude-opus-5-5": {"effortLevel": "xhigh", "autoCompactWindow": 1000000}}})
-        self.assertEqual(r, {"Expected": "claude-opus-5-5: 1000000", "Actual": "claude-opus-5-5: 1000000 (modelSettings)", "Ok": True})
+        r = self.window_row({"autoCompactWindow": 300000, "modelSettings": {"claude-opus-5-5": {"effortLevel": "xhigh", "autoCompactWindow": 400000}}})
+        self.assertEqual(r, {"Expected": "claude-opus-5-5: 400000", "Actual": "claude-opus-5-5: 400000 (modelSettings)", "Ok": True})
 
     def test_the_window_row_falls_back_to_the_top_level_then_auto(self):
         r = self.window_row({"autoCompactWindow": 300000, "modelSettings": {"claude-sonnet-5-5": {"autoCompactWindow": 1000000}}})
@@ -3617,41 +3618,42 @@ class NewPcBase:
         self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: auto (unset)", False))
 
     def test_the_exact_model_key_beats_a_dated_or_1m_spelling(self):
-        r = self.window_row({"modelSettings": {"claude-opus-5-5[1m]": {"autoCompactWindow": 1000000}}})
-        self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 1000000 (modelSettings claude-opus-5-5[1m])", True))
-        r = self.window_row({"modelSettings": {"claude-opus-5-5-20261101": {"autoCompactWindow": 1000000},
-                                               "claude-opus-5-5": {"autoCompactWindow": 400000}}})
-        self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 400000 (modelSettings)", False))
+        r = self.window_row({"modelSettings": {"claude-opus-5-5[1m]": {"autoCompactWindow": 400000}}})
+        self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 400000 (modelSettings claude-opus-5-5[1m])", True))
+        r = self.window_row({"modelSettings": {"claude-opus-5-5-20261101": {"autoCompactWindow": 400000},
+                                               "claude-opus-5-5": {"autoCompactWindow": 1000000}}})
+        self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 1000000 (modelSettings)", False))
 
     def test_the_window_row_compares_token_counts_as_statusbar_parses_them(self):
-        # Claude Code and statusbar.py's _parse_window read 1M, 1000k and 1000000.0 as the same window (PR #96 review).
-        for value in ("1M", " 1000k ", "1000000.0", 1000000.0, "1000000"):
+        # Claude Code and statusbar.py's _parse_window read 400k, 0.4M, 400000.0 and the string "400" (a bare number
+        # under 1000 is thousands) as the same window (PR #96 review).
+        for value in ("400k", " 400K ", "0.4M", "400000.0", 400000.0, "400000", "400"):
             r = self.window_row({"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": value}}})
             self.assertTrue(r["Ok"], (value, r))
-        for value in ("1000", "999", "1G", True, "auto"):
+        for value in ("1000", "999", "1M", "1G", True, "auto"):
             r = self.window_row({"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": value}}})
             self.assertFalse(r["Ok"], (value, r))
-        r = self.window_row({}, "1m")
-        self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 1m (CLAUDE_CODE_AUTO_COMPACT_WINDOW in the environment)", True))
+        r = self.window_row({}, "400K")
+        self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 400K (CLAUDE_CODE_AUTO_COMPACT_WINDOW in the environment)", True))
 
     def test_the_env_variable_beats_every_setting_and_settings_env_beats_the_shells(self):
-        opus = {"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 1000000}}}
+        opus = {"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 400000}}}
         r = self.window_row(opus, "500000")
         self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 500000 (CLAUDE_CODE_AUTO_COMPACT_WINDOW in the environment)", False))
-        r = self.window_row(dict(opus, env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"}), "1000000")
+        r = self.window_row(dict(opus, env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"}), "400000")
         self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 300000 (env.CLAUDE_CODE_AUTO_COMPACT_WINDOW)", False))
 
     def test_an_env_value_the_status_bar_cannot_parse_is_skipped_for_model_settings(self):
         # statusbar.py's _parse_window drops "abc" or "0" and reads modelSettings (#98 item 6). A settings.json env value
         # still hides the shell's, as Claude Code puts it over the shell's, so the bar never sees the shell's either.
-        opus = {"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 1000000}}}
+        opus = {"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 400000}}}
         for value in ("abc", "0", "-5"):
             with self.subTest(value=value):
                 for settings, shell in ((dict(opus, env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": value}), ""),
                                         (dict(opus, env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": value}), "500000"),
                                         (opus, value)):
                     r = self.window_row(settings, shell)
-                    self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 1000000 (modelSettings)", True), (settings, shell))
+                    self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 400000 (modelSettings)", True), (settings, shell))
 
 
 per_engine(NewPcBase, globals())
