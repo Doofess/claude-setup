@@ -96,9 +96,101 @@ class SpanTest(unittest.TestCase):
 
 
 class CompactWindowTest(unittest.TestCase):
-    def test_model_key_strips_date_and_1m(self):
-        self.assertEqual(statusbar.model_key("claude-opus-5-5-20260101"), "claude-opus-5-5")
-        self.assertEqual(statusbar.model_key("claude-fable-5-1[1m]"), "claude-fable-5-1")
+    # Engine 2.1.336, agent-wiki notes/claude-code/2026-12-04-auto-compact-window-parsing-2.md, sections 3 and 4: the
+    # engine canonicalises the modelSettings key and the running model alike. The bar applies the owner's rule (#168):
+    # lowercase both, strip [1m]/[2m] anywhere in any case, an entry applies when its key contains the running model's
+    # id with no digit or version segment right after it, the canonical key wins, else the first in file order (see
+    # ...-parsing-3.md below). Bare aliases (opus, sonnet) are a known limit.
+    def model_window(self, key, model="claude-opus-5-5", others=None):
+        entries = {key: {"autoCompactWindow": 200_000}, **(others or {})}
+        return statusbar.compact_window(model, 1_000_000, {}, [{"modelSettings": entries}])
+
+    def test_a_model_entry_applies_when_its_key_spells_the_running_model_another_way(self):
+        for key, model in (
+            ("claude-opus-5-5[1m]", "claude-opus-5-5"), ("claude-opus-5-5", "claude-opus-5-5[1m]"), ("[1m]", "[1m]"),
+            ("claude-opus-5-5[1M]", "claude-opus-5-5"), ("claude-opus-5-5", "claude-opus-5-5[1M]"), ("[1M]", "[1m]"),
+            ("claude-opus-5-5[2m]", "claude-opus-5-5"), ("claude-opus-5-5[1m", "claude-opus-5-5"),
+            ("CLAUDE-OPUS-5-5", "claude-opus-5-5"), ("Claude-Opus-5-5[1m]", "claude-opus-5-5"), ("claude-opus-5-5", "Claude-Opus-5-5"),
+            ("claude-opus-5-[1m]5", "claude-opus-5-5"),
+        ):
+            with self.subTest(key=key, model=model):
+                self.assertEqual(self.model_window(key, model), 200_000)
+
+    def test_a_model_entry_applies_when_its_key_continues_the_running_model_without_a_digit(self):
+        for key in (
+            "claude-opus-5-5-20251101", "claude-opus-5-5-20991231", "claude-opus-5-5-2099123", "claude-opus-5-5-209912311",
+            "claude-opus-5-5-２０９９１２３１", "claude-opus-5-5-foo", "my-claude-opus-5-5",
+        ):
+            with self.subTest(key=key):
+                self.assertEqual(self.model_window(key), 200_000)
+
+    def test_a_dated_running_model_still_finds_the_undated_entry(self):
+        self.assertEqual(self.model_window("claude-opus-5-5", "claude-opus-5-5-20251101"), 200_000)
+        self.assertEqual(self.model_window("claude-opus-5-5-20991231", "claude-opus-5-5-20251101[1m]"), 200_000)
+
+    def test_a_model_entry_does_not_apply_to_another_model_or_a_digit_after_the_id(self):
+        for key in ("claude-opus-4-5", "claude-opus-5", "claude-opus-5-50", "sonnet", "opus"):
+            with self.subTest(key=key):
+                self.assertEqual(self.model_window(key), 1_000_000)
+
+    # Engine 2.1.336, agent-wiki notes/claude-code/2026-12-04-auto-compact-window-parsing-3.md, section 1: a key that
+    # adds a version segment to the running id is another model. (The engine does apply the junk keys
+    # claude-opus-5-5-1 and claude-opus-5-5-0, which the bar does not: a known limit.)
+    def test_a_key_that_adds_a_version_segment_to_the_running_id_is_another_model(self):
+        for key, model in (
+            ("claude-opus-4-1", "claude-opus-4"), ("claude-sonnet-4-5", "claude-sonnet-4"),
+            ("claude-sonnet-5-5", "claude-sonnet-5"), ("claude-opus-5-5", "claude-opus-5"), ("claude-opus-5-5[1m]", "claude-opus-5"),
+            ("claude-opus-5-12", "claude-opus-5"),
+        ):
+            with self.subTest(key=key, model=model):
+                self.assertEqual(self.model_window(key, model), 1_000_000)
+
+    def test_a_date_or_other_tail_after_the_running_id_is_not_a_version_segment(self):
+        for key, model in (("claude-opus-4-20250514", "claude-opus-4"), ("claude-opus-5-5-20251101", "claude-opus-5-5"), ("claude-opus-4-x", "claude-opus-4")):
+            with self.subTest(key=key, model=model):
+                self.assertEqual(self.model_window(key, model), 200_000)
+
+    # Section 2: the key already in canonical form beats a variant spelling, in either file order, even one spelled like
+    # the running model.
+    def test_the_canonical_key_beats_a_variant_in_either_file_order(self):
+        variant, plain = {"autoCompactWindow": 200_000}, {"autoCompactWindow": 300_000}
+        for entries in ({"claude-opus-5-5[1m]": variant, "claude-opus-5-5": plain}, {"claude-opus-5-5": plain, "claude-opus-5-5[1m]": variant}):
+            with self.subTest(first=next(iter(entries))):
+                self.assertEqual(statusbar.compact_window("claude-opus-5-5[1m]", 1_000_000, {}, [{"modelSettings": entries}]), 300_000)
+        others = {"my-claude-opus-5-5": {"autoCompactWindow": 150_000}, "claude-opus-5-5-20251101": {"autoCompactWindow": 250_000}}
+        self.assertEqual(self.model_window("claude-opus-5-5", others=others), 200_000)
+        self.assertEqual(self.model_window("claude-opus-5-5", "claude-opus-5-5-20251101", others=others), 200_000)
+
+    # Section 3: among variants the first in file order wins, whatever the running spelling.
+    def test_the_first_variant_in_file_order_wins_and_the_running_spelling_gets_no_preference(self):
+        mine, dated = {"autoCompactWindow": 150_000}, {"autoCompactWindow": 250_000}
+        for entries, expected in (
+            ({"my-claude-opus-5-5": mine, "Claude-Opus-5-5-20251101": dated}, 150_000),
+            ({"Claude-Opus-5-5-20251101": dated, "my-claude-opus-5-5": mine}, 250_000),
+        ):
+            with self.subTest(first=next(iter(entries))):
+                self.assertEqual(statusbar.compact_window("claude-opus-5-5-20251101", 1_000_000, {}, [{"modelSettings": entries}]), expected)
+
+    # Engine 2.1.336 (mPn read, then observed in agent-wiki notes/claude-code/2026-12-04-auto-compact-window-parsing-4.md):
+    # each file picks its own winner for the model, then a later file overrides an earlier one whatever the spelling.
+    def test_a_later_file_overrides_an_earlier_one_whatever_the_key_spelling(self):
+        for earlier, later, expected in (
+            ("claude-opus-5-5", "claude-opus-5-5[1m]", 200_000),
+            ("my-claude-opus-5-5", "claude-opus-5-5-20251101", 250_000),
+        ):
+            with self.subTest(earlier=earlier, later=later):
+                files = [{"modelSettings": {earlier: {"autoCompactWindow": 400_000 if expected == 200_000 else 150_000}}},
+                         {"modelSettings": {later: {"autoCompactWindow": expected}}}]
+                self.assertEqual(statusbar.compact_window("claude-opus-5-5", 1_000_000, {}, files), expected)
+
+    def test_a_file_without_an_entry_for_the_model_leaves_an_earlier_files_entry(self):
+        files = [{"modelSettings": {"claude-opus-5-5[1m]": {"autoCompactWindow": 200_000}}}, {"modelSettings": {"claude-sonnet-5-5": {"autoCompactWindow": 150_000}}}]
+        self.assertEqual(statusbar.compact_window("claude-opus-5-5", 1_000_000, {}, files), 200_000)
+
+    def test_an_empty_model_id_matches_only_an_empty_key(self):
+        self.assertEqual(self.model_window("claude-opus-5-5", ""), 1_000_000)
+        self.assertEqual(self.model_window("", ""), 200_000)
+        self.assertEqual(self.model_window("[1m]", ""), 200_000)
 
     def test_env_wins_and_is_capped_at_the_model_window(self):
         self.assertEqual(statusbar.compact_window("m", 200_000, {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "150000"}, [{"autoCompactWindow": 300_000}]), 150_000)
@@ -170,7 +262,7 @@ class CompactWindowTest(unittest.TestCase):
                 self.assertEqual(self.env_window(text), tokens)
 
     def test_env_reads_the_leading_digits_of_trailing_text_as_tokens(self):
-        for text in ("400abc", "1,5", "1e-1"):
+        for text in ("400abc", "1,5"):
             with self.subTest(text=text):
                 self.assertEqual(self.env_window(text), 100_000)
 
@@ -178,6 +270,20 @@ class CompactWindowTest(unittest.TestCase):
         for text in ("0.5", "auto", "", "-400000", "1e999k"):
             with self.subTest(text=text):
                 self.assertEqual(self.env_window(text), 300_000)
+
+    # Engine 2.1.336, agent-wiki notes/claude-code/2026-12-04-auto-compact-window-parsing.md, last follow-up: an exponent
+    # form whose value is not an integer is unusable (not read as its leading integer), and the "at least 1" check runs
+    # on the unrounded number. 1e-1 follows the same code path (read, not probed).
+    def test_env_with_a_non_integer_exponent_value_is_ignored(self):
+        for text in ("1.5e0", "4.00005e4", "1e-1"):
+            with self.subTest(text=text):
+                self.assertEqual(self.env_window(text), 300_000)
+
+    def test_env_suffixed_value_below_one_token_before_rounding_is_ignored(self):
+        for text in ("0.0007k", "0.0004k"):
+            with self.subTest(text=text):
+                self.assertEqual(self.env_window(text), 300_000)
+        self.assertEqual(self.env_window("0.001k"), 100_000)  # exactly 1 token: usable, raised to the 100,000 minimum
 
     def test_a_settings_integer_above_the_safe_integer_limit_is_dropped(self):
         self.assertEqual(self.window_from_files({"autoCompactWindow": 300_000}, {"autoCompactWindow": 9_007_199_254_740_991}), 1_000_000)
