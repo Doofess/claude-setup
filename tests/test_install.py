@@ -3315,6 +3315,34 @@ class SetupCheckStaticTest(unittest.TestCase):
         self.assertNotIn("claude plugin install", layer)
         self.assertNotIn("checkout --", layer)
 
+    def clean_slate_step(self):
+        text = read("skills", "setup-check", "SKILL.md")
+        return text[text.index("**Clean slate.**"):text.index("\n8. ")]
+
+    def test_hooks_are_listed_as_theirs_never_an_unfinished_reset(self):
+        # #210: another app's hooks entries are the user's: a normal install keeps them, so calling them an unfinished
+        # reset failed every check and the repair never cleared it.
+        step = self.clean_slate_step()
+        leftovers = re.search(r"must have no (.+?)\.\s", step, re.DOTALL).group(1)
+        self.assertNotIn("`hooks`", leftovers)
+        for key in ("`enabledPlugins`", "`deniedMcpServers`"):
+            self.assertIn(key, leftovers)
+        rest = step[step.index(leftovers) + len(leftovers):]
+        self.assertIn("`hooks`", rest)   # listed after the leftovers and their repair, each entry with its command
+        theirs = rest[rest.index("`hooks`"):]
+        self.assertIn("command", theirs)
+        self.assertNotIn("step 5", theirs)
+
+    def test_a_kept_status_line_is_fine_and_named(self):
+        # #210, with #209: the installer keeps another app's statusLine and its row reads `kept`, the command in the
+        # row's Actual. The matrix passes a kept row; the skill names that command and repairs nothing.
+        text = read("skills", "setup-check", "SKILL.md")
+        rows = [l for l in text.splitlines() if l.lstrip().startswith("|") and "`Status line command`" in l and "`kept`" in l]
+        self.assertEqual(len(rows), 1, "one handover row for a kept status line")
+        handover = rows[0].rstrip(" |").rsplit("|", 1)[1]
+        self.assertIn("Actual", handover)
+        self.assertNotIn("step 5", handover)
+
     def test_installer_records_repo_inside_the_write_block(self):
         text = read("install.ps1").replace("\r\n", "\n")
         start = text.index(INSTALL_BLOCK)

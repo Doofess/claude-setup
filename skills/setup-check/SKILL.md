@@ -38,15 +38,18 @@ the machine is fixed by the installer, not by editing the repo.
    | GitHub CLI not signed in (`agent-wiki` reads `unreachable`) | `gh auth login`, then step 5. |
    | `agent-wiki` reads `kept` (dirty, ahead, diverged or detached) | Their own work, left alone: commit and push it with `git -C <wiki> ...`. |
    | `agent-wiki` reads `kept` (behind) | Nothing to do: the other PC pushed, and the next full install fast-forwards it. |
+   | `Status line command` reads `kept` | Nothing to do: another app's status line, kept by the installer. Name its command from the row's Actual as theirs. |
 
 7. **Clean slate.** The `cleanSlate` key in the state file (read it like `repo` in step 1) must equal `$cleanSlateId` in
    the clone's `install.ps1` (another value is an older reset), and `cleanSlateSteps` must be gone (it lists the steps
    of an unfinished reset). Then `claude plugin list --json` must show no user-scope plugin besides the ones the
    installer leaves alone: `@builtin` (Claude Code's own), `@inline` (session) and `@synced` (claude.ai); `~/.claude/skills`
    must hold every folder of `<repo>\skills` (and claude.ai's `synced`), with no `underwater-photoshop`, `find-skills`
-   or `codex`; `~/.claude/agents` must hold no file; `~/.claude/settings.json` must have no `hooks`, `enabledPlugins` or
+   or `codex`; `~/.claude/agents` must hold no file; `~/.claude/settings.json` must have no `enabledPlugins` or
    `deniedMcpServers`. A missing key or a leftover means the one-time reset did not finish: repair with step 5 and read
-   its `Clean slate` lines. A plugin or agent the user adds on purpose later is theirs; report it, do not remove it.
+   its `Clean slate` lines. A plugin or agent the user adds on purpose later is theirs, and so is every `hooks` entry
+   in `settings.json` (the user's or another app's): report each one and leave it. Name each hook by its event,
+   matcher and command (`(Get-Content "$HOME\.claude\settings.json" -Raw | ConvertFrom-Json).hooks`).
 8. **Global layer.** The matrix's `Global rules file`, `Saved workflows`, `agent-wiki`, `Repo commit identity`,
    `Wiki commit identity`, `Pre-merge gate`, `Matt Pocock plugin` and the OneDrive sync's `OneDrive folder`,
    `Shared memory`, `Keybindings sync` and `Memory conflicts` rows cover it (the last four read kept on a PC without

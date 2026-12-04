@@ -461,7 +461,9 @@ checks the global layer: `~/.claude/CLAUDE.md` matches `global/CLAUDE.md`, the w
 work waiting, and the installed pre-merge gate script exists (the gate hook ends in `; exit 0`, so without the script
 every merge would go through unchecked), and Matt Pocock's plugin is installed for the clone. It asks before pulling, and it never edits the repo. What the installer can't
 do (a group-policy pin, a shell winget couldn't install, signing in to `claude` and `gh`, local work in the wiki) it
-hands to you with the exact command.
+hands to you with the exact command. What you or another app added it lists as yours and leaves alone, never as a
+failure: each `hooks` entry in `~/.claude/settings.json`, with its command, and another app's status line (the
+`Status line command` row reads `kept`, with that command in its actual).
 
 ### Same screen on every PC
 
