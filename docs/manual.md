@@ -331,6 +331,14 @@ font and colour scheme. On a PC that still has the old setup, its first run also
   from, when `claude plugin list --json` there does not show it installed, after adding the `claude-plugins-official`
   marketplace (`claude plugin marketplace add anthropics/claude-plugins-official --scope user`) when Claude Code's
   marketplaces lack it. It is the one plugin a run without `-Project` installs; see [In claude-setup itself](#in-claude-setup-itself);
+- installs the designer's command-line tools, each only when it is missing (on the PATH or where its install puts it):
+  resvg (`winget install -e --id linebender.resvg`), ImageMagick 7 (`ImageMagick.ImageMagick`; any ImageMagick 7 already
+  there counts, so a PC never gets a second copy), Inkscape (`Inkscape.Inkscape`; the designer calls
+  `C:\Program Files\Inkscape\bin\inkscape.com`, which is on no PATH), pastel (`sharkdp.pastel`), svgo
+  (`npm install -g svgo`) and the vtracer CLI (its 1.0.0 release zip from GitHub, checked against the SHA-256 GitHub
+  lists for it, into `%LOCALAPPDATA%\designer-tools\bin`, which joins your user Path). ImageMagick and Inkscape have only
+  an all-users installer, so Windows asks for permission for each; a refusal leaves that tool's row failing until the
+  next run. Photoshop is yours to install and update: the installer only reads which version is newest;
 - syncs what the PCs share through OneDrive, in one folder, `<OneDrive>\Claude` (`<OneDrive>` is the PC's own
   `OneDrive` variable). It makes the folder and pins it and all it holds (`attrib -U +P` with `/S /D`, OneDrive's
   documented form, which is Explorer's "Always keep on this device"; the pin is read back, so a failed one fails). It
@@ -517,6 +525,9 @@ sample data and prints it, so a broken bar or a mangled meter glyph stops the in
 Two rows cover the linters: `ruff` (found, with its version) and `Biome` (the Biome the edit check runs, from the
 clone's `node_modules` or, in a worktree, the main checkout's, is the version that folder's `package.json` pins; the
 row names the folder, and another version is a FAIL until the next install's `npm ci` there).
+Seven rows cover the designer: one per tool, `resvg`, `ImageMagick 7`, `Inkscape`, `pastel`, `svgo` and `vtracer`
+(the path it was found at; `not found` is a FAIL), and `Photoshop` (the newest `Photoshop.Application.<n>` ProgID in
+the registry, which the designer drives; a PC without Photoshop shows `not installed`, `kept`).
 Six rows cover the global layer, and read only too: `Global rules file` (`~/.claude/CLAUDE.md` byte for byte the
 same as `global/CLAUDE.md`; `missing` or `differs` is a FAIL, and so is a clone without the source), `Saved workflows`
 (each `workflows/*.js` and its state in `~/.claude/workflows/`; one `missing` or `differs` is a FAIL), `agent-wiki`

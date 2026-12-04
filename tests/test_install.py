@@ -10,6 +10,7 @@ import tempfile
 import unittest
 import uuid
 import winreg
+import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -1923,6 +1924,293 @@ class LintToolsBase:
 
 
 per_engine(LintToolsBase, globals())
+
+
+# The designer's command-line tools (#197): each case lifts these functions, gives them scratch folders for
+# %LOCALAPPDATA%, %ProgramFiles% and %APPDATA%, and fakes for winget, npm, the download, the PATH lookup and the user
+# Path. The fake winget puts each id's exe where $in.lands says that id's real install puts it.
+DESIGNER_FUNCTIONS = ("Format-DirKey", "Add-UserPathEntry", "Get-DesignerTools", "Find-DesignerTool",
+                      "Install-DesignerTool", "Get-DesignerToolRow", "Get-PhotoshopRow")
+DESIGNER_FAKES = r"""
+$fakeWinget = {
+  Add-Content -LiteralPath $in.log -Value ('winget ' + ($args -join ' '))
+  if ($in.winget -eq 'missing') { throw [System.Management.Automation.CommandNotFoundException]::new('winget') }
+  if ($in.winget -eq 'fail') { Write-Output 'Installer failed with exit code: 1602'; $global:LASTEXITCODE = 1602; return }
+  $id = $args[[array]::IndexOf($args, '--id') + 1]
+  $file = [string]$in.lands.$id
+  New-Item -ItemType Directory -Force -Path (Split-Path $file) | Out-Null
+  Set-Content -LiteralPath $file -Value 'x'
+  $global:LASTEXITCODE = 0
+}
+$fakeNpm = {
+  Add-Content -LiteralPath $in.log -Value ('npm ' + ($args -join ' '))
+  if ($in.npm -eq 'missing') { throw [System.Management.Automation.CommandNotFoundException]::new('npm.cmd') }
+  if ($in.npm -eq 'fail') { Write-Output 'npm ERR! network'; $global:LASTEXITCODE = 1; return }
+  New-Item -ItemType Directory -Force -Path (Join-Path $in.ad 'npm') | Out-Null
+  Set-Content -LiteralPath (Join-Path $in.ad 'npm\svgo.cmd') -Value 'x'
+  $global:LASTEXITCODE = 0
+}
+$fakeDownload = {
+  param([string]$url, [string]$out)
+  Add-Content -LiteralPath $in.log -Value ('download ' + $url)
+  if ($in.download -eq 'fail') { throw 'The remote name could not be resolved' }
+  Copy-Item -LiteralPath $in.zip -Destination $out
+}
+$fakeWhich = { param([string]$name) if ($in.which -and $in.which.PSObject.Properties[$name]) { [string]$in.which.$name } }
+$fakePath = { param([string]$dir) Add-Content -LiteralPath $in.log -Value ('path ' + $dir) }
+$tools = @(Get-DesignerTools $in.lad $in.pf $in.ad)
+if ($in.sha) { ($tools | Where-Object { $_.Route -eq 'zip' }).Sha256 = $in.sha }
+function Invoke-Tool([string]$name) {
+  $t = $tools | Where-Object { $_.Name -eq $name }
+  Install-DesignerTool $t -which $fakeWhich -winget $fakeWinget -npm $fakeNpm -download $fakeDownload -addPath $fakePath
+}
+"""
+
+
+class DesignerToolsBase:
+    """resvg, ImageMagick 7, Inkscape, svgo, pastel and vtracer: installed when missing, skipped when present."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = os.path.realpath(tempfile.mkdtemp())
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.lad, self.pf, self.ad = (os.path.join(self.work, n) for n in ("LocalAppData", "ProgramFiles", "AppData"))
+        for d in (self.lad, self.pf, self.ad):
+            os.makedirs(d)
+        self.log = os.path.join(self.work, "calls.log")
+        open(self.log, "w").close()
+        self.lands = {
+            "linebender.resvg": os.path.join(self.lad, "Microsoft", "WinGet", "Links", "resvg.exe"),
+            "ImageMagick.ImageMagick": os.path.join(self.pf, "ImageMagick-7.1.2-Q16-HDRI", "magick.exe"),
+            "Inkscape.Inkscape": os.path.join(self.pf, "Inkscape", "bin", "inkscape.com"),
+            # No link for pastel: its exe stays in a folder named after the version, under the package's (2026-12-04).
+            "sharkdp.pastel": os.path.join(self.lad, "Microsoft", "WinGet", "Packages",
+                                           "sharkdp.pastel_Microsoft.Winget.Source_8wekyb3d8bbwe",
+                                           "pastel-v0.12.0-x86_64-pc-windows-msvc", "pastel.exe"),
+        }
+
+    def run_fn(self, body, **inputs):
+        driver = tempfile.mkdtemp(dir=self.tmp)   # outside self.work, which the tests snapshot
+        script = os.path.join(driver, "case.ps1")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*DESIGNER_FUNCTIONS)).replace("{BODY}", DESIGNER_FAKES + body))
+        path = os.path.join(driver, "in.json")
+        inputs = {"log": self.log, "lad": self.lad, "pf": self.pf, "ad": self.ad, "lands": self.lands, **inputs}
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(inputs, f)
+        r = run_engine(self.engine, script, path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "")
+        return json.loads(r.stdout)
+
+    def install(self, name, **inputs):
+        return self.run_fn("Invoke-Tool %s" % json.dumps(name).replace('"', "'"), **inputs)
+
+    def calls(self):
+        with open(self.log, encoding="utf-8") as f:
+            return [line.strip() for line in f if line.strip()]
+
+    @staticmethod
+    def files(root):
+        """The files under root, relative to it and sorted; [] when root is missing."""
+        return sorted(os.path.relpath(os.path.join(d, n), root) for d, _, names in os.walk(root) for n in names)
+
+    def winget(self, tool_id, scope=""):
+        return ("winget install -e --id %s%s --source winget --silent --accept-package-agreements "
+                "--accept-source-agreements --disable-interactivity" % (tool_id, " --scope " + scope if scope else ""))
+
+    def test_a_missing_resvg_is_installed_through_winget_once(self):
+        out = self.install("resvg")
+        self.assertEqual((out["Action"], out["Path"], out["Error"]), ("installed", self.lands["linebender.resvg"], ""), out)
+        self.assertEqual(self.calls(), [self.winget("linebender.resvg")])
+        out = self.install("resvg")
+        self.assertEqual((out["Action"], out["Path"]), ("none", self.lands["linebender.resvg"]), out)
+        self.assertEqual(len(self.calls()), 1)   # the second run calls no winget
+
+    def test_imagemagick_and_inkscape_install_at_machine_scope(self):
+        # Both have only a machine installer, so winget runs it through the UAC prompt, as PowerShell 7's install does.
+        for name, tool_id, exe in (("ImageMagick 7", "ImageMagick.ImageMagick", "magick.exe"),
+                                   ("Inkscape", "Inkscape.Inkscape", "inkscape.com")):
+            with self.subTest(name=name):
+                out = self.install(name)
+                self.assertEqual((out["Action"], out["Path"]), ("installed", self.lands[tool_id]), out)
+                self.assertEqual(os.path.basename(out["Path"]), exe)
+                self.assertEqual(self.calls()[-1], self.winget(tool_id, "machine"))
+
+    def test_an_imagemagick_7_from_another_package_is_kept_not_installed_twice(self):
+        # ImageMagick.Q16 (or a hand install) is still ImageMagick 7; a second id would add a second copy.
+        magick = os.path.join(self.pf, "ImageMagick-7.1.1-Q16", "magick.exe")
+        os.makedirs(os.path.dirname(magick))
+        open(magick, "w").close()
+        out = self.install("ImageMagick 7")
+        self.assertEqual((out["Action"], out["Path"]), ("none", magick), out)
+        self.assertEqual(self.calls(), [])
+
+    def test_pastel_is_found_in_its_package_folder_which_has_no_link(self):
+        out = self.install("pastel")
+        self.assertEqual((out["Action"], out["Path"]), ("installed", self.lands["sharkdp.pastel"]), out)
+        self.assertEqual(self.calls(), [self.winget("sharkdp.pastel")])
+        self.assertEqual(self.install("pastel")["Action"], "none")
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_a_tool_on_path_is_kept_whatever_installed_it(self):
+        # This PC's resvg and vtracer are cargo copies in ~\.cargo\bin.
+        cargo = os.path.join(self.work, "cargo", "resvg.exe")
+        out = self.install("resvg", which={"resvg": cargo})
+        self.assertEqual((out["Action"], out["Path"]), ("none", cargo), out)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_failed_or_missing_winget_is_a_failure_with_its_reason(self):
+        for winget, reason in (("fail", "1602"), ("missing", "winget")):
+            with self.subTest(winget=winget):
+                out = self.install("Inkscape", winget=winget)
+                self.assertEqual((out["Action"], out["Path"]), ("failed", ""), out)
+                self.assertIn("Inkscape.Inkscape", out["Error"])
+                self.assertIn(reason, out["Error"])
+
+    def test_a_missing_svgo_is_installed_through_npm_once(self):
+        out = self.install("svgo")
+        svgo = os.path.join(self.ad, "npm", "svgo.cmd")
+        self.assertEqual((out["Action"], out["Path"]), ("installed", svgo), out)
+        self.assertEqual(self.calls(), ["npm install -g svgo"])
+        self.assertEqual(self.install("svgo")["Action"], "none")
+        self.assertEqual(len(self.calls()), 1)
+        os.remove(svgo)
+        for npm, reason in (("fail", "npm ERR! network"), ("missing", "npm.cmd")):
+            with self.subTest(npm=npm):
+                out = self.install("svgo", npm=npm)
+                self.assertEqual(out["Action"], "failed", out)
+                self.assertIn(reason, out["Error"])
+
+    VTRACER_ZIP = "https://github.com/visioncortex/vtracer/releases/download/1.0.0/vtracer-x86_64-pc-windows-msvc.zip"
+
+    def vtracer_zip(self):
+        """A release-shaped zip (one vtracer.exe at its root) and its SHA-256."""
+        path = os.path.join(tempfile.mkdtemp(dir=self.tmp), "vtracer.zip")
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("vtracer.exe", b"MZ vtracer 1.0.0")
+        return path, sha(path)
+
+    def test_a_missing_vtracer_comes_from_the_pinned_release_zip_once(self):
+        # No winget package and no cargo on a fresh PC: the release's CLI zip, checked against its SHA-256.
+        zip_path, digest = self.vtracer_zip()
+        out = self.install("vtracer", zip=zip_path, sha=digest)
+        bin_dir = os.path.join(self.lad, "designer-tools", "bin")
+        exe = os.path.join(bin_dir, "vtracer.exe")
+        self.assertEqual((out["Action"], out["Path"], out["Error"]), ("installed", exe, ""), out)
+        with open(exe, "rb") as f:
+            self.assertEqual(f.read(), b"MZ vtracer 1.0.0")
+        # The folder goes on the user Path, so a new shell runs `vtracer`; the download leaves nothing behind.
+        self.assertEqual(self.calls(), ["download " + self.VTRACER_ZIP, "path " + bin_dir])
+        self.assertEqual(self.files(os.path.join(self.lad, "designer-tools")), [os.path.join("bin", "vtracer.exe")])
+        self.assertEqual(self.install("vtracer", zip=zip_path, sha=digest)["Action"], "none")
+        self.assertEqual(len(self.calls()), 2)
+
+    def test_a_vtracer_zip_that_is_not_the_pinned_one_installs_nothing(self):
+        zip_path, _ = self.vtracer_zip()
+        for download in ("ok", "fail"):
+            with self.subTest(download=download):
+                out = self.install("vtracer", zip=zip_path, sha="0" * 64, download=download)
+                self.assertEqual((out["Action"], out["Path"]), ("failed", ""), out)
+                self.assertIn("SHA-256" if download == "ok" else "could not be resolved", out["Error"])
+                self.assertEqual(self.files(os.path.join(self.lad, "designer-tools")), [])
+                self.assertFalse(any(c.startswith("path ") for c in self.calls()))
+
+    def scratch_key(self, path=None, kind=winreg.REG_EXPAND_SZ):
+        """A scratch HKCU key standing in for HKCU\\Environment, with a Path value when one is given."""
+        sub = r"Software\claude-setup-test-%s" % uuid.uuid4().hex
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, sub) as k:
+            if path is not None:
+                winreg.SetValueEx(k, "Path", 0, kind, path)
+        self.addCleanup(winreg.DeleteKey, winreg.HKEY_CURRENT_USER, sub)
+        return sub
+
+    def user_path(self, sub):
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sub) as k:
+            return winreg.QueryValueEx(k, "Path")
+
+    def add_path(self, sub, entry):
+        return self.run_fn("Add-UserPathEntry $in.entry $in.subKey", entry=entry, subKey=sub)
+
+    def test_the_tools_folder_joins_the_user_path_once(self):
+        sub = self.scratch_key(r"%USERPROFILE%\bin;C:\Tools")
+        tools = os.path.join(self.lad, "designer-tools", "bin")
+        self.assertIs(self.add_path(sub, tools), True)
+        self.assertEqual(self.user_path(sub), (r"%USERPROFILE%\bin;C:\Tools;" + tools, winreg.REG_EXPAND_SZ))
+        # Already there, in any slash style, case or trailing slash: no write.
+        self.assertIs(self.add_path(sub, tools.upper().replace("\\", "/") + "/"), False)
+        self.assertEqual(self.user_path(sub), (r"%USERPROFILE%\bin;C:\Tools;" + tools, winreg.REG_EXPAND_SZ))
+
+    def test_a_plain_string_path_stays_one_and_a_missing_path_is_made(self):
+        sub = self.scratch_key("C:\\a;", winreg.REG_SZ)
+        self.add_path(sub, r"C:\b")
+        self.assertEqual(self.user_path(sub), (r"C:\a;C:\b", winreg.REG_SZ))
+        sub = self.scratch_key()
+        self.add_path(sub, r"C:\b")
+        self.assertEqual(self.user_path(sub), (r"C:\b", winreg.REG_EXPAND_SZ))
+
+    ROWS = "@($tools | ForEach-Object { Get-DesignerToolRow $_ (Find-DesignerTool $_ $fakeWhich) })"
+
+    def test_the_check_has_a_row_per_tool_that_fails_while_it_is_missing_and_writes_nothing(self):
+        before = snapshot(self.work)
+        rows = self.run_fn(self.ROWS)
+        self.assertEqual(snapshot(self.work), before)
+        self.assertEqual([r["Name"] for r in rows], ["resvg", "ImageMagick 7", "Inkscape", "pastel", "svgo", "vtracer"])
+        self.assertEqual({(r["Actual"], r["Status"]) for r in rows}, {("not found", "FAIL")})
+        self.assertEqual(self.calls(), [])
+        cargo = os.path.join(self.work, "cargo", "vtracer.exe")
+        for exe in self.lands.values():   # where each winget install puts its exe
+            os.makedirs(os.path.dirname(exe))
+            open(exe, "w").close()
+        rows = self.run_fn(self.ROWS, which={"vtracer": cargo})
+        self.assertEqual([(r["Name"], r["Actual"], r["Status"]) for r in rows if r["Name"] != "svgo"], [
+            ("resvg", self.lands["linebender.resvg"], "ok"), ("ImageMagick 7", self.lands["ImageMagick.ImageMagick"], "ok"),
+            ("Inkscape", self.lands["Inkscape.Inkscape"], "ok"), ("pastel", self.lands["sharkdp.pastel"], "ok"),
+            ("vtracer", cargo, "ok")])
+        self.assertTrue(all(r["Expected"] for r in rows), rows)
+
+    def photoshop_row(self, names):
+        return self.run_fn("Get-PhotoshopRow @($in.names)", names=names)
+
+    def test_the_photoshop_row_names_the_newest_versioned_progid(self):
+        # This PC's HKLM classes on 2026-12-04, plus an older side-by-side install's: the number, not the text, decides.
+        names = ["PhotoDraw", "Photoshop.Application", "Photoshop.Application.99", "Photoshop.Application.210",
+                 "Photoshop.Application.210.1", "Photoshop.Application.200", "Photoshop.Application.200"]
+        row = self.photoshop_row(names)
+        self.assertEqual((row["Name"], row["Actual"], row["Status"]), ("Photoshop", "Photoshop.Application.210", "ok"), row)
+
+    def test_a_pc_without_photoshop_keeps_its_row_and_installs_nothing(self):
+        # Photoshop is the user's own install: its absence is no failure the install could fix.
+        for names in ([], ["Photoshop.Application", "Photoshop.Application.210.1", "PhotoDraw"]):
+            with self.subTest(names=names):
+                row = self.photoshop_row(names)
+                self.assertEqual((row["Actual"], row["Status"]), ("not installed", "kept"), row)
+        self.assertEqual(self.calls(), [])
+
+
+per_engine(DesignerToolsBase, globals())
+
+
+class DesignerToolsStaticTest(unittest.TestCase):
+    def test_the_install_runs_only_without_check_and_the_rows_in_both(self):
+        text = read("install.ps1")
+        start = text.index(INSTALL_BLOCK)
+        table = text.index("Write-Step 'Same experience'")
+        self.assertTrue(start < text.index("Install-DesignerTool $", start) < table)
+        tail = text[table:]
+        self.assertIn("Get-DesignerToolRow $", tail)
+        self.assertIn("Get-PhotoshopRow ", tail)
+
+    def test_nothing_installs_or_updates_photoshop(self):
+        code = [line for line in read("install.ps1").splitlines() if not line.lstrip().startswith("#")]
+        hits = [line for line in code if re.search(r"(?i)\b(winget|npm|download)\b.*\b(photoshop|adobe)", line)]
+        self.assertEqual(hits, [])
 
 
 MATT = "mattpocock-skills@claude-plugins-official"
@@ -4983,7 +5271,7 @@ class OneDriveSyncStaticTest(unittest.TestCase):
         self.assertEqual([int(n) for n, _ in helps], list(range(1, 14)))
         labels = re.findall(r"(?m)^ {0,2}# (\d+[a-z]?)\. ", text[text.index(INSTALL_BLOCK):])
         self.assertEqual(labels, ["1", "2", "3", "3b", "3c", "3d", "4", "4b", "5", "6", "6b", "7", "8", "9", "10", "10b",
-                                  "10c", "11"])
+                                  "10c", "10d", "11"])
         block = text[text.index(INSTALL_BLOCK):]
         for label, words in (("2", "Clean slate"), ("4", "Merge settings.json"), ("4b", "The OneDrive sync"),
                              ("5", "The visual setup"), ("6", "Nerd Font"), ("11", "Verify")):
