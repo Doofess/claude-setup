@@ -255,6 +255,8 @@ class DesignerLoopTest(unittest.TestCase):
             ("`python`", "`python3`"),  # python3 is the Store stub on Windows
             ("subagent", "`design-critic`"),  # the designer's context and cost stay predictable
             ("rembg", "`-m birefnet-general`", "commercial"),  # rembg's default model is not the licence-checked one
+            ("`trace.py`", "`cutout.py`", "Recraft"),  # stories 31 and 32 of #182: the local tools cost nothing
+            ("`optimize.py`", "export"),  # story 34: shipped SVGs are small and keep their viewBox and ids
         ):
             self.assertEqual(len(bullets(rules, *tokens)), 1, tokens)
 
@@ -282,12 +284,6 @@ class DesignerLoopTest(unittest.TestCase):
             ("three", "round", "every iteration"),  # gains flatten by round three; a middle one may be best
         ):
             self.step(*tokens)
-
-    def test_the_method_traces_and_cuts_out_locally_and_optimises_before_the_export(self):
-        # #191 review: stories 31, 32 and 34 of #182. The local tools cost nothing, so they come before Recraft.
-        draw = self.step("`trace.py`", "`cutout.py`", "Recraft")
-        self.assertEqual(self.step("SVG", "simple shapes", "integer grid"), draw)
-        self.assertEqual(self.step("`optimize.py`"), self.step("`designer-app-icons`"))
 
     def test_the_rubric_holds_the_logo_ui_icon_and_windows_icon_rules(self):
         rubric = self.section("Rubric")

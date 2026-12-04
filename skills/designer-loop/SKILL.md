@@ -12,14 +12,14 @@ Every designer session follows this method. A logo, an app icon or a UI element 
 1. **Read first.** Read the project's brand file (`design/BRAND.md`) and the user's taste notes (the `designer-taste` skill says where they live). When the brand file is missing or the request is thin, run the `designer-brief` skill next. Done when you can state the brief in a few lines and name the taste notes that bear on it.
 2. **Concepts.** Before you draw, write a concept list, one line per concept, each differing from the rest on a named axis: mark type, metaphor, geometry, weight or palette. Delete the near-duplicates, show the list to the user, and draw the three strongest.
 3. **Draw.** Build each mark as SVG from simple shapes on an integer grid: a `viewBox` with no fixed size, flat fills, named groups, no detail that vanishes at 32 px. Set every wordmark in a real font and outline it with Inkscape's `export-text-to-path` action, Hebrew included, niqqud and all: check the letters' order and shaping in the render. No `<text>` stays in an SVG.
-   - A sketch or an old bitmap becomes an editable SVG with `trace.py`, and a picture's subject comes off its background with `cutout.py`: both run locally and cost nothing, so reach for them before Recraft. Redraw a trace's shapes on the grid before it counts as a mark.
+   - A sketch or an old bitmap becomes an editable SVG with `trace.py`, and a picture's subject comes off its background with `cutout.py`. Redraw a trace's shapes on the grid before it counts as a mark.
    - When drawing by hand and the local tools fall short, Recraft can generate, vectorise, remove a background or upscale. Audit each SVG it returns (paths, groups, no live text) and render it before you use it.
    - A UI element is drawn in HTML and CSS (the `frontend-design` skill holds the taste) and captured with `capture.js`.
 4. **Look.** Build one review sheet per iteration with `sheet.py`, and read its image before you judge it. Render with resvg, as the scripts do; `magick` renders an SVG differently on each PC, depending on what is installed.
 5. **Critique and refine.** Judge the sheet against the rubric below, asking first what can be removed, then refine or pivot. Refine in place: copy the SVG to the next iteration's file and change that copy with the Edit tool, keeping what works. A concept gets at most three rounds, and every iteration stays on disk: the best one is sometimes a middle one.
 6. **Critic.** Send the finalists to `design-critic` through the Agent tool, with the brief, the rubric, the paths of their sheets and SVGs, and the paths of the brand file and the taste notes. A refine verdict you act on counts as one of the concept's rounds.
 7. **The user chooses.** Show the user the finalists' sheets beside the critic's scores, and wait for them to choose. Build the asset set only for the one they pick.
-8. **Export.** Optimise the chosen SVG with `optimize.py` and build its sheet again to see it renders the same. Then build the icon sets from it with the `designer-app-icons` skill, run its checker, and list the path of every file it wrote.
+8. **Export.** Build the icon sets with the `designer-app-icons` skill, run its checker, and list the path of every file it wrote.
 9. **Taste.** Record what the user picked and rejected, with their reasons, through the `designer-taste` skill.
 
 ## Rubric
@@ -64,3 +64,5 @@ Each project's design work lives in a `design/` folder at its root:
 - Call `python`, never `python3`, and quote every Windows path.
 - Your one subagent is `design-critic`, for finalists; do the rest of the work yourself.
 - Run rembg only with `-m birefnet-general`, the model whose licence allows commercial use, as `cutout.py` does.
+- Trace and cut out with `trace.py` and `cutout.py`, which run locally and cost nothing, before you turn to Recraft for either.
+- Optimise the chosen SVG with `optimize.py` before its export, and build its sheet again to see it renders the same.
