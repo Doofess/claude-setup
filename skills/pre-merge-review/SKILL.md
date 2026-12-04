@@ -22,11 +22,12 @@ are the whole procedure; the gate rows further down apply only where it is wired
    If `autoMergeRequest` is not null, run `gh pr merge <n> --disable-auto`.
 2. **Everything pushed.** The PR's branch is pushed: `git status -sb` on it shows no `ahead`; push if it does. Note the
    PR's `url` and `headRefOid`: the head is the commit the review sees, and `record` needs it. If the session's
-   checkout is of the PR's repository but not at that head: with a clean tree (`git status --porcelain` prints nothing;
-   otherwise ask the user how to go on), note its branch, or its commit if it has none, and
-   `git switch --detach <headRefOid>` (after `git fetch origin pull/<n>/head` if it is not local), so the review and
-   step 4 read the files they judge; switch back there once step 4 is done, or if you stop sooner. Do not push again
-   until step 5.
+   checkout is of the PR's repository but not at that head, and the switch is clean (`git status --porcelain` prints
+   nothing, `git status -sb` shows no `behind`, and `git fetch origin pull/<n>/head` finds the head if it is not
+   local), note its branch, or its commit if it has none, and `git switch --detach <headRefOid>`, so the review and
+   step 4 read the files they judge; start no agent (one may start from this HEAD) until you switch back there, once
+   step 4 is done, or if you stop sooner. Otherwise skip the switch: the review judges from the diff alone. Do not push
+   again until step 5.
 3. **Review.** Skill tool, skill `code-review`, args `high <the PR's url>` (the full URL, never the bare number: the
    review resolves a number against the session's own repository, which may be another one; no `--comment`: `record`
    posts the summary). It runs in the background: wait for its result notification. Do not merge, and do not start a
@@ -37,28 +38,31 @@ are the whole procedure; the gate rows further down apply only where it is wired
    and what they depend on (callers, tests, the spec or issue), and decide from the code whether the claim holds; a
    claim about what another program does (a shell, git, the OS) is decided by running that program locally, in a
    scratch folder under the temp directory if the run writes anything, the verdict quoting the command and its output;
-   a claim only a merge, a push or a GitHub call could settle goes to the user. Accept none on the reviewer's say-so,
+   a claim only a merge, a push or a GitHub write could settle goes to the user. Accept none on the reviewer's say-so,
    and dismiss none as "probably fine". A finding about workflow or policy, not about what the code does, goes to the
-   user (from round 3 on, step 5 files it): their decision is its verdict's reason. Each finding ends as one of:
+   user (from round 3 on, step 5 files it): their decision is its verdict's reason. Each finding ends as one of these,
+   added to step 6's verdict file:
    - **fixed**: the code showed the problem, or the user decided to change it; say what changed.
    - **not changed**: the code shows the finding is wrong or harmless, or the user decided to leave it; name the
-     line, test or user decision that shows it.
+     line, test, program run or user decision that shows it.
 5. **Fixes.** On prose (rules, skills, docs), fix a finding by removing redundant text or pointing at what already
    says it before adding a clause; on code and config, by a change with a test that fails without it, named in the
    verdict. A fix no test can show goes to the user: built if they decide so, otherwise its finding is named as a
    known limit in the PR's description. Each added clause or code path draws the next round's findings. Commit the
    fixes on the PR's branch, in the checkout or worktree that has it, run the project's checks, push. New commits are
    a new head: back to step 2 for it (note the new `headRefOid`), however small the change. Stop when a review leaves
-   nothing that needs a change. A round is a head's review (a step-3 rerun is the same round). From round 3 on, fix
-   only a **defect the PR introduces** (something the PR, a fix round included, makes work wrongly; not a case it
-   leaves uncovered), and file the other findings step 4 found real, and its workflow or policy ones, in one follow-up
-   issue for the PR, in the project's tracker, each **not changed**, left to #N (step 4's user decision, made in
-   advance). Go on to step 6 once a round leaves no such defect, without asking about the filed ones. Ask the user if
-   round 4 or later still finds a defect, or if there is no tracker to file in.
-6. **Record.** Write the verdicts to a file outside the repository (the system temp folder) with the file-writing tool,
-   not a shell heredoc or `echo`: the gate refuses any shell command whose text holds a merge, even as data.
-   One line per finding (`fixed` or `not changed`, `file:line`, what changed or why not), every round, newest
-   round last; for a review with no findings, the line `no findings`. Then, from inside the repository:
+   nothing that needs a change. A round is a head's review (a step-3 rerun is the same round; step 6's verdict file
+   counts them). From round 3 on, fix only a **defect the PR introduces** (something the PR, a fix round included,
+   makes work wrongly; not a case it leaves uncovered), and file the other findings step 4 found real, and its
+   workflow or policy ones, in one follow-up issue for the PR, in the PR's repository
+   (`gh issue create -R <owner>/<repo> --body-file <file>`, the file written as step 6's is), each **not changed**,
+   left to #N (step 4's user decision, made in advance). Go on to step 6 once a round leaves no such defect, without
+   asking about the filed ones. Ask the user if round 4 or later still finds a defect, or if there is no tracker to
+   file in.
+6. **Record.** The verdict file is `pre-merge-<owner>-<repo>-<n>.txt` in the system temp folder, written with the
+   file-writing tool, not a shell heredoc or `echo`: the gate refuses any shell command whose text holds a merge, even
+   as data. Each round adds a line `round <k> <its head's sha7>`, then one line per finding (`fixed` or `not changed`,
+   `file:line`, what changed or why not), or the line `no findings`. Then, from inside the repository:
 
    ```bash
    python "<this skill's folder>/gate.py" record <n> --head <headRefOid from step 2> --summary <file>
