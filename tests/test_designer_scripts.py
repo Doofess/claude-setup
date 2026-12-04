@@ -1,6 +1,6 @@
 """The designer skills' scripts (spec #182), each run as a command on fixtures and judged by what it writes:
 `designer-loop`'s (#191) PNGs' sizes and pixels, the review sheet's dimensions, the capture's scale and alpha, the
-contrast ratio; `designer-photoshop`'s (#195) preview and export of a throwaway PSD. A script that cannot find its tool
+contrast ratio, a trace's viewBox, an optimised SVG's ids and render, a cut-out's alpha; `designer-photoshop`'s (#195) preview and export of a throwaway PSD. A script that cannot find its tool
 exits 3 and names it on stderr; its case then skips with that line. The Photoshop cases run only with
 DESIGNER_PHOTOSHOP_TESTS=1, so a plain run never starts Photoshop (the user's decision of 2026-12-04)."""
 import hashlib
@@ -198,6 +198,84 @@ class ContrastTest(unittest.TestCase):
         r = python("contrast.py", "blue", "#ffffff")
         self.assertEqual(r.returncode, 2)
         self.assertIn("blue", r.stderr)
+
+
+def close(colour, target, tolerance=8):
+    return all(abs(a - b) <= tolerance for a, b in zip(colour, target))
+
+
+def root_tag(svg_path):
+    with open(svg_path, encoding="utf-8") as f:
+        text = f.read()
+    return re.search(r"<svg\b[^>]*>", text).group(0), text
+
+
+class TraceTest(ToolCase):
+    def test_a_raster_traces_to_an_svg_that_scales(self):
+        # disc.png: a red disc on white, 128 px. vtracer writes a fixed width and height with no viewBox; the trace
+        # comes back with a viewBox and no fixed size, as every mark is drawn.
+        out = os.path.join(self.out, "disc.svg")
+        self.assertEqual(self.ran(python("trace.py", os.path.join(FIXTURES, "disc.png"), out)), [out])
+        root, text = root_tag(out)
+        self.assertIn('viewBox="0 0 128 128"', root)
+        self.assertNotRegex(root, r"\s(width|height)=")
+        fills = [tuple(int(h[i:i + 2], 16) for i in (0, 2, 4)) for h in re.findall(r'fill="#([0-9A-Fa-f]{6})"', text)]
+        self.assertTrue([f for f in fills if close(f, RED[:3])], fills)  # the disc, give or take a trace's rounding
+
+    def test_without_vtracer_it_exits_3_and_names_it(self):
+        env = {**os.environ, "PATH": "", "LOCALAPPDATA": self.out}
+        r = python("trace.py", os.path.join(FIXTURES, "disc.png"), os.path.join(self.out, "disc.svg"), env=env)
+        self.assertEqual(r.returncode, MISSING_TOOL, r.stderr)
+        self.assertIn("vtracer", r.stderr)
+
+
+class OptimizeTest(ToolCase):
+    def test_it_shrinks_the_svg_and_keeps_its_viewbox_ids_and_render(self):
+        # editor.svg carries an editor's comment, a gradient and a symbol reached by id, and a named group.
+        source, out = os.path.join(FIXTURES, "editor.svg"), os.path.join(self.out, "editor.min.svg")
+        self.assertEqual(self.ran(python("optimize.py", source, out)), [out])
+        root, text = root_tag(out)
+        self.assertIn('viewBox="0 0 64 64"', root)
+        for name in ("grad", "dot", "mark"):
+            self.assertRegex(text, r'\bid="%s"' % name)
+        self.assertNotIn("<!--", text)
+        self.assertLess(os.path.getsize(out), os.path.getsize(source))
+        before = self.ran(python("render.py", source, os.path.join(self.out, "before"), "64"))
+        after = self.ran(python("render.py", out, os.path.join(self.out, "after"), "64"))
+        self.assertEqual(read_png(after[0]), read_png(before[0]))
+
+    def test_without_svgo_it_exits_3_and_names_it(self):
+        env = {**os.environ, "PATH": "", "APPDATA": self.out}
+        r = python("optimize.py", os.path.join(FIXTURES, "editor.svg"), os.path.join(self.out, "e.svg"), env=env)
+        self.assertEqual(r.returncode, MISSING_TOOL, r.stderr)
+        self.assertIn("svgo", r.stderr)
+
+
+def rembg_model():
+    """Whether rembg's birefnet-general model is on this PC: without it the first run downloads 928 MB."""
+    homes = [os.environ.get("U2NET_HOME", ""), os.path.expanduser(os.path.join("~", ".rembg")),
+             os.path.expanduser(os.path.join("~", ".u2net"))]
+    return any(os.path.isfile(os.path.join(home, *parts)) for home in homes if home
+               for parts in (("birefnet-general.onnx",), ("models", "birefnet-general", "birefnet-general.onnx")))
+
+
+class CutoutTest(ToolCase):
+    def test_the_background_comes_off_and_the_subject_stays(self):
+        if not rembg_model():
+            self.skipTest("missing tool: rembg's birefnet-general model (928 MB, fetched on its first real use)")
+        out = os.path.join(self.out, "disc-cut.png")
+        self.assertEqual(self.ran(run(sys.executable, os.path.join(SCRIPTS, "cutout.py"),
+                                      os.path.join(FIXTURES, "disc.png"), out, timeout=600)), [out])
+        width, height, rows = read_png(out)
+        self.assertEqual((width, height), (128, 128))
+        self.assertEqual(rows[2][2][3], 0)  # the white background is gone
+        self.assertTrue(close(rows[64][64], RED), rows[64][64])  # the red disc is not
+
+    def test_without_rembg_it_exits_3_and_names_it(self):
+        env = {**os.environ, "PATH": ""}  # no py launcher
+        r = python("cutout.py", os.path.join(FIXTURES, "disc.png"), os.path.join(self.out, "cut.png"), env=env)
+        self.assertEqual(r.returncode, MISSING_TOOL, r.stderr)
+        self.assertIn("rembg", r.stderr)
 
 
 PHOTOSHOP = os.path.join(ROOT, "skills", "designer-photoshop", "scripts", "photoshop.ps1")
