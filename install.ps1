@@ -2214,12 +2214,14 @@ function Get-CaseDuplicateKeys($value, [string]$path) {
 # settings.json for the install's merge (an empty object when there is none or it is blank). The merge and its
 # clean-ups look keys up ignoring case, so on a file whose keys differ only in case they would merge into, or remove,
 # the wrong spelling: such a file is refused, with a throw naming the keys, and left as it is. Claude Code reads it,
-# and so does -Check (Read-InstalledSettings). So is a lone mis-cased env block (Env), named with its fix, and a file
-# that is not a JSON object, named.
+# and so does -Check (Read-InstalledSettings). So is a lone mis-cased block of a key the merge merges into (Env, no
+# env), named with its fix, and a file that is not a JSON object, named.
 function Read-SettingsForMerge([string]$path) {
   if (-not (Test-Path -LiteralPath $path)) { return [pscustomobject]@{} }
   $text = Read-Utf8 $path
-  if (-not $text.Trim()) { return [pscustomobject]@{} }   # blank: neither parser reads it (#179)
+  # Blank: neither parser reads it (#179). Only JSON's whitespace (space, tab, CR, LF): Trim() would take a no-break
+  # space or a line separator for blank too, and the merge would overwrite the file (PR #185).
+  if (-not $text.Trim([char[]](32, 9, 13, 10))) { return [pscustomobject]@{} }
   $s = ConvertFrom-JsonExact $text
   if (-not (Test-IsObject $s)) {
     throw "$path is not a JSON object, which is what Claude Code reads settings from, so the install leaves the file as it is: make it an object ({} at the least) or delete it, then run the install again."
@@ -2228,12 +2230,18 @@ function Read-SettingsForMerge([string]$path) {
   if ($dup.Count) {
     throw "$path has keys that differ only in case: $($dup -join '; '). The install merges keys ignoring case, so it leaves the file as it is: keep one spelling of each (Claude Code reads only the one in its own case), then run the install again."
   }
-  # A lone mis-cased env block (Env, no env): the merge would put CLAUDE_CODE_PLUGIN_DIRS into it, which Claude Code
-  # does not read (#179). With the case duplicates refused above, the lookup finds the one spelling there is.
-  $envProp = $s.PSObject.Properties['env']
-  if ($envProp -and $envProp.Name -cne 'env') {
-    $k = $envProp.Name
-    throw "$path has its env block under the key $k, which Claude Code does not read (its settings keys are case-sensitive). The install would merge into it, so it leaves the file as it is: rename $k to env, then run the install again."
+  # A lone mis-cased block of a key Merge-ClaudeSettings merges into (Env, no env): the merge would put
+  # CLAUDE_CODE_PLUGIN_DIRS into an Env that Claude Code does not read (#179), and would read a Permissions,
+  # ModelSettings or SkillOverrides block as the user's own and write it back under the key in its own case, so rules
+  # Claude Code never read would apply (PR #185). A value that is no object is replaced by the template's, which fixes
+  # the file, so only an object is refused. With the case duplicates refused above, the lookup finds the one spelling
+  # there is.
+  foreach ($want in @('env', 'permissions', 'modelSettings', 'skillOverrides')) {
+    $p = $s.PSObject.Properties[$want]
+    if ($p -and $p.Name -cne $want -and (Test-IsObject $p.Value)) {
+      $k = $p.Name
+      throw "$path has its $want block under the key $k, which Claude Code does not read (its settings keys are case-sensitive). The install would merge into it, so it leaves the file as it is: rename $k to $want, or delete it, then run the install again."
+    }
   }
   $s
 }
@@ -2246,7 +2254,8 @@ function Read-InstalledSettings([string]$path) {
   if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return [pscustomobject]@{ Settings = $none; State = 'missing' } }
   try {
     $text = Read-Utf8 $path
-    if (-not $text.Trim()) { return [pscustomobject]@{ Settings = $none; State = 'unreadable: the file is empty' } }
+    # Only JSON's whitespace (space, tab, CR, LF), as Read-SettingsForMerge: Trim() takes U+00A0 and the like too.
+    if (-not $text.Trim([char[]](32, 9, 13, 10))) { return [pscustomobject]@{ Settings = $none; State = 'unreadable: the file is empty' } }
     $s = ConvertFrom-JsonExact $text
   } catch {
     return [pscustomobject]@{ Settings = $none; State = "unreadable: $($_.Exception.Message)" }
@@ -3222,7 +3231,7 @@ if (-not $Check) {
 
   # 4. Merge settings.json
   Write-Step 'Merging settings.json'
-  # Refused, untouched, when its keys differ only in case, its env block is mis-cased or it is not a JSON object
+  # Refused, untouched, when its keys differ only in case, a merged block is mis-cased or it is not a JSON object
   # (Read-SettingsForMerge), which ends the install here; the later reads get the file this step writes.
   $current = Read-SettingsForMerge $settingsPath
 
