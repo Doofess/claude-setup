@@ -305,8 +305,9 @@ class SkillCopyTest(unittest.TestCase):
         for phrase in ("start on the integration branch (base check)",
                        "bring in the integration branch's tip last (tip merge)"):
             self.assertIn(phrase, sentence(check[0], "no branch is integrated stale"))
+        # #174 item 4: a SIM fix may rewrite the file mid-run, so the file is checked again after any change to it.
         for phrase in ("each builder's agent file", "the base check and the tip merge", "before its first brief",
-                       "a review fix", "a SIM fix to another builder's file"):
+                       "again after any change to it", "a review fix", "a SIM fix to another builder's file"):
             self.assertIn(phrase, sentence(check[0], "agent file"))
         for phrase in ("SIM attempt", "`sim-records.md`"):
             self.assertIn(phrase, sentence(check[0], "missing step's fix"))
@@ -317,6 +318,10 @@ class SkillCopyTest(unittest.TestCase):
         briefs = sentence(check[0], "every brief to that builder")
         self.assertTrue(briefs.startswith("Until the fix is on your checkout's branch, "), briefs)
         self.assertNotIn("decline", briefs)
+        # #174 item 3: the check's window ends with the run, but a builder briefed later (a fresh builder after a
+        # failed post-install live check) still needs the step, so a sentence of its own carries it past the run.
+        for phrase in ("every later brief to that builder", "after the `implement-spec` run too"):
+            self.assertIn(phrase, sentence(check[0], "declines"))
         # Round 3: the resume rule is its own sentence, outside the "until" scope, for the case it is for.
         self.assertIn("its resumes carry the step even after the fix lands",
                       sentence(check[0], "spawned before the fix landed"))
@@ -369,7 +374,12 @@ class SkillCopyTest(unittest.TestCase):
         for phrase in (PROJECT_RULES, "asks you where when it names no place"):
             self.assertIn(phrase, adr)
         roster = paragraph("`roster-routing.md`")
-        for phrase in ("start on the integration branch and bring in the integration branch's tip last",
+        # #174 item 5: the file is the skill's, not the project's, and the check's window ends with the run.
+        # Item 4: the check runs again after any change to the file.
+        for phrase in ("the `chief-of-staff` skill's `roster-routing.md`",
+                       "From the tickets' creation to the end of the `implement-spec` run",
+                       "and again after any change to that file",
+                       "start on the integration branch and bring in the integration branch's tip last",
                        "checks its agent file for both steps", "a review fix or a SIM fix to another builder's file",
                        "offers you each missing step's fix as a SIM attempt", "each builder the tickets route to",
                        "until each missing step's fix is on the branch the lead's checkout is on or you decline it",

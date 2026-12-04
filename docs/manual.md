@@ -151,12 +151,13 @@ enables his plugin, and starts large work with `/mattpocock-skills:grill-with-do
 the doc its Domain docs entry points to, puts decisions somewhere other than `docs/adr/`, the lead writes each ADR
 there, or asks you where when it names no place.
 
-In a project with a roster, its `roster-routing.md` has the lead hold `to-tickets`' breakdown to the project's ticket
-routing rule before you approve it, give each ticket to the builder whose area it touches, and send each of
-`implement-spec`'s review fixes back to the builder of the ticket whose change it touches, resumed, where the project's
-rules resume builders (elsewhere, one builder per area). Each builder's ticket loop must start on the integration branch
-and bring in the integration branch's tip last. Before a builder's first brief from the tickets on, whether a ticket, a
-review fix or a SIM fix to another builder's file, the lead checks its agent file for both steps and offers you each
+In a project with a roster, the `chief-of-staff` skill's `roster-routing.md` has the lead hold `to-tickets`' breakdown
+to the project's ticket routing rule before you approve it, give each ticket to the builder whose area it touches, and
+send each of `implement-spec`'s review fixes back to the builder of the ticket whose change it touches, resumed, where
+the project's rules resume builders (elsewhere, one builder per area). Each builder's ticket loop must start on the
+integration branch and bring in the integration branch's tip last. From the tickets' creation to the end of the
+`implement-spec` run, before a builder's first brief, whether a ticket, a review fix or a SIM fix to another builder's
+file, and again after any change to that file, the lead checks its agent file for both steps and offers you each
 missing step's fix as a SIM attempt. It checks each builder the tickets route to before the run, and holds the
 `implement-spec` cue until each missing step's fix is on the branch the lead's checkout is on or you decline it. Every
 brief to that builder carries the step, the brief for its own fix included, until the fix lands, and for good after a
