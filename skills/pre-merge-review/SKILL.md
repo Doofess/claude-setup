@@ -48,10 +48,13 @@ are the whole procedure; the gate rows further down apply only where it is wired
    verdict. A fix no test can show goes to the user: built if they decide so, otherwise its finding is named as a
    known limit in the PR's description. Each added clause or code path draws the next round's findings. Commit the
    fixes on the PR's branch, in the checkout or worktree that has it, run the project's checks, push. New commits are
-   a new head: back to step 2 for it (note the new `headRefOid`). Stop when a review leaves nothing that needs a
-   change. From round 3 on, fix only a **regression** (the PR broke what worked before it): file the rest in one
-   follow-up issue as **not changed**, left to #N (step 4's user decision, made in advance), and go on to step 6
-   without asking. Ask the user only if a round after the third still finds a regression.
+   a new head: back to step 2 for it (note the new `headRefOid`), however small the change. Stop when a review leaves
+   nothing that needs a change. A round is one review of one head. From round 3 on, fix only a
+   **defect the PR introduces** (something the PR, a fix round included, makes work wrongly; not a case it leaves
+   uncovered), and file the other findings step 4 found real in one follow-up issue for the PR, in the project's
+   tracker, each **not changed**, left to #N (step 4's user decision, made in advance). Go on to step 6 once a round
+   leaves no such defect, without asking about the filed ones. Ask the user if round 4 or later still finds a defect,
+   or if there is no tracker to file in.
 6. **Record.** Write the verdicts to a file outside the repository (the system temp folder) with the file-writing tool,
    not a shell heredoc or `echo`: the gate refuses any shell command whose text holds a merge, even as data.
    One line per finding (`fixed` or `not changed`, `file:line`, what changed or why not), every round, newest
