@@ -123,7 +123,8 @@ judges its finalists and changes no file. It is the one exception to "no agents 
 It runs `claude --agent designer --settings ~/.claude/designer-settings.json` and passes on whatever else you type
 after it. The settings file sets high effort, which a session started with `--agent` would otherwise ignore, and turns
 on the designer plugins (below). The command lives in `%LOCALAPPDATA%\designer-tools\bin`, a folder the installer adds
-to your user Path, so a terminal opened before the install does not find `designer`: open a new one.
+to your user Path, and then tells Windows the Path changed (a `WM_SETTINGCHANGE` broadcast). A new Windows Terminal tab, or a shell
+started from Start or Win+R, finds `designer`; a shell already open keeps its old Path, so open a new one.
 
 **Its plugins, off everywhere else.** Three plugins load only in a designer session: `logo-design` (a logo process, SVG
 audit and preview scripts, and a library of logos for study), `frontend-design` (the taste behind UI elements drawn in
@@ -431,7 +432,8 @@ font and colour scheme. On a PC that still has the old setup, its first run also
 - installs the designer plugins, on every run and after the clean slate (whose reset would remove them): first the
   checkout of `kaankiziltug/logo-design-skill` at `e9eaddc`, the commit read, in
   `%LOCALAPPDATA%\designer-tools\logo-design-skill` (cloned with no checkout, then switched to that commit, so no
-  other commit's files are written; a tracked file changed there fails and is left as it is). It adds that folder as the
+  other commit's files are written; a tracked file changed there, or an untracked or ignored file, which Claude Code
+  would copy into the installed plugin, fails and is left as it is). It adds that folder as the
   `logo-design-skill` marketplace, removing one known from anywhere else first (and the `logo-design` installed from
   it), and the `claude-plugins-official` marketplace when Claude Code's marketplaces lack it. Then it installs
   `logo-design@logo-design-skill`, `frontend-design@claude-plugins-official` and a user-scope record of
@@ -634,8 +636,9 @@ Ten rows cover the designer's local tools. Six are its command-line tools, `resv
 `pastel`, `svgo` and `vtracer` (the path each was found at; `not found` is a FAIL). Three more are each a FAIL while it
 is missing: `Python 3.13` (the version `py -3.13` runs), `rembg` (the version `py -3.13 -m pip show rembg` shows;
 `no Python 3.13` without it) and `Playwright` (its version in `%LOCALAPPDATA%\designer-tools`, and whether the Chromium
-it names is there). The last is `Photoshop` (the newest `Photoshop.Application.<n>` ProgID in the registry, which the
-designer drives; a PC without Photoshop shows `not installed`, `kept`).
+it names is there). The last is `Photoshop` (the newest `Photoshop.Application.<n>` ProgID in the registry whose
+LocalServer32 exe is there, which the designer drives; a PC without Photoshop, or with only stale entries, shows
+`not installed`, `kept`).
 Nine rows cover the designer itself, and read only too. `Agent files` (each `agents/*.md` byte for byte the same in
 `~/.claude/agents/`; one `missing` or `differs` is a FAIL), `Designer settings` (`~/.claude/designer-settings.json` the
 same as the installer writes it) and `Designer launcher` (`designer.cmd` and `designer` the same as the installer writes
@@ -645,10 +648,12 @@ it runs for `designer`. The launcher's own file is ok; `not found`, or another `
 shell the PC lacks shows `kept`, since its own row fails. Then `Taste notes folder` (`<OneDrive>\Claude\designer`
 there; `kept` without OneDrive). Last, `Designer plugins`: `claude plugin list --json` shows each of the three at user
 scope with no error, `~/.claude/settings.json` sets each `false` in `enabledPlugins`, the checkout in
-`%LOCALAPPDATA%\designer-tools\logo-design-skill` is at `e9eaddc` with no tracked file changed, and
-`~/.claude/plugins/known_marketplaces.json` records `logo-design-skill` as that folder. Each gap is named (a plugin not
-installed or on at user scope, the checkout `missing`, `changed` or at another commit, the marketplace known from
-elsewhere) and is a FAIL until the next full install.
+`%LOCALAPPDATA%\designer-tools\logo-design-skill` is at `e9eaddc` with no tracked file changed and no untracked or
+ignored file, and `~/.claude/plugins/known_marketplaces.json` records `logo-design-skill` as that folder. Each gap is
+named (a plugin not installed or on at user scope, a plugin's error in its own words, the checkout
+`missing`, `changed` or at another commit, the marketplace known from elsewhere) and is a FAIL until the next full
+install, but for a plugin's error: only `plugin-not-installed` and `plugin-cache-miss` mean it is missing and get it
+installed again; another error, such as a load failure or a deprecation warning, stays a FAIL until it is fixed by hand.
 Seven rows cover the global layer, and read only too: `Global rules file` (`~/.claude/CLAUDE.md` byte for byte the
 same as `global/CLAUDE.md`; `missing` or `differs` is a FAIL, and so is a clone without the source), `Saved workflows`
 (each `workflows/*.js` and its state in `~/.claude/workflows/`; one `missing` or `differs` is a FAIL), `agent-wiki`

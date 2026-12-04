@@ -1185,24 +1185,47 @@ function Remove-RetiredSkills([string[]]$names, [string]$skillsDir, [string]$bac
   return [pscustomobject]@{ Removed = $removed; Row = $row }
 }
 
-# A ';'-separated Path without $entry: every entry equal to it (ignoring slash style, trailing slash and case) is dropped.
-# Other entries keep their order and spelling; empty ones go.
+# A ';'-separated Path without $entry: every entry equal to it (ignoring slash style, trailing slash and case, %VARS%
+# expanded on both sides) is dropped. Other entries keep their order and spelling; empty ones go.
 function Remove-PathEntry([string]$current, [string]$entry) {
-  $key = Format-DirKey $entry
-  (@(($current -split ';') | Where-Object { $_.Trim() -and (Format-DirKey $_) -ne $key })) -join ';'
+  $key = Format-DirKey ([Environment]::ExpandEnvironmentVariables($entry))
+  (@(($current -split ';') | Where-Object { $_.Trim() -and (Format-DirKey ([Environment]::ExpandEnvironmentVariables($_))) -ne $key })) -join ';'
+}
+
+# The user32 SendMessageTimeout that Send-EnvironmentChange calls, made once per process (C# that compiles under Windows
+# PowerShell 5.1 and 7). Returns the type.
+function Add-EnvironmentBroadcastType {
+  $name = 'ClaudeSetup.EnvironmentBroadcast'
+  if (-not ($name -as [type])) {
+    $sig = '[DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);'
+    Add-Type -Namespace ClaudeSetup -Name EnvironmentBroadcast -MemberDefinition $sig
+  }
+  return ($name -as [type])
+}
+
+# Tells every top-level window the environment changed (WM_SETTINGCHANGE with "Environment"), as Microsoft's docs ask
+# after a registry environment write: Explorer reloads it, so a shell started from Start or Win+R sees the new user Path.
+# A hung window is skipped (SMTO_ABORTIFHUNG) and each other one gets 5 s. Returns $false when it could not send.
+function Send-EnvironmentChange {
+  try {
+    $t = Add-EnvironmentBroadcastType
+    $r = [UIntPtr]::Zero
+    return ($t::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$r) -ne [IntPtr]::Zero)
+  } catch { return $false }
 }
 
 # Takes $dir off the USER Path (HKCU\<subKey>\Path, read and written raw, in its own registry kind, so %VARS% in other
 # entries stay unexpanded; never the machine Path) and, for the real Environment key, off this process's Path. Returns $true when the
-# registry changed. $subKey is a parameter so a test can use a scratch key.
-function Remove-UserPathEntry([string]$dir, [string]$subKey = 'Environment') {
+# registry changed. $subKey is a parameter so a test can use a scratch key. A change runs $notify, or with none, for the
+# real Environment key only, Send-EnvironmentChange (a test's scratch key never tells every window).
+function Remove-UserPathEntry([string]$dir, [string]$subKey = 'Environment', [scriptblock]$notify = $null) {
   $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($subKey, $true)
   if (-not $key) { return $false }
   $changed = $false
   try {
     $cur = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-    $want = Format-DirKey $dir
-    if (@($cur -split ';' | Where-Object { $_.Trim() -and (Format-DirKey $_) -eq $want }).Count -gt 0) {
+    $want = Format-DirKey ([Environment]::ExpandEnvironmentVariables($dir))
+    if (@($cur -split ';' | Where-Object { $_.Trim() -and (Format-DirKey ([Environment]::ExpandEnvironmentVariables($_))) -eq $want }).Count -gt 0) {
       # Written back as the kind it was: a plain string stays one, anything else is the usual ExpandString.
       $kind = $key.GetValueKind('Path')
       if ($kind -ne [Microsoft.Win32.RegistryValueKind]::String) { $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString }
@@ -1211,19 +1234,21 @@ function Remove-UserPathEntry([string]$dir, [string]$subKey = 'Environment') {
     }
   } finally { $key.Close() }
   if ($subKey -eq 'Environment') { $env:Path = Remove-PathEntry $env:Path $dir }
+  if ($changed) { if ($notify) { & $notify } elseif ($subKey -eq 'Environment') { [void](Send-EnvironmentChange) } }
   return $changed
 }
 
 # Puts $dir at the end of the USER Path, as Remove-UserPathEntry takes it off: read and written raw in its own kind (a
 # missing value is made an ExpandString), never the machine Path, and for the real Environment key this process's Path
-# too. An entry equal to it in any slash style, case or trailing slash counts as there. Returns $true when the registry changed.
-function Add-UserPathEntry([string]$dir, [string]$subKey = 'Environment') {
+# too. An entry equal to it in any slash style, case or trailing slash, or once its %VARS% are expanded, counts as
+# there. Returns $true when the registry changed, and tells Windows of a change as Remove-UserPathEntry does.
+function Add-UserPathEntry([string]$dir, [string]$subKey = 'Environment', [scriptblock]$notify = $null) {
   $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($subKey)
   $changed = $false
   try {
     $cur = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-    $want = Format-DirKey $dir
-    if (@($cur -split ';' | Where-Object { $_.Trim() -and (Format-DirKey $_) -eq $want }).Count -eq 0) {
+    $want = Format-DirKey ([Environment]::ExpandEnvironmentVariables($dir))
+    if (@($cur -split ';' | Where-Object { $_.Trim() -and (Format-DirKey ([Environment]::ExpandEnvironmentVariables($_))) -eq $want }).Count -eq 0) {
       $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString
       if ($null -ne $key.GetValue('Path') -and $key.GetValueKind('Path') -eq [Microsoft.Win32.RegistryValueKind]::String) { $kind = [Microsoft.Win32.RegistryValueKind]::String }
       $key.SetValue('Path', ((@($cur -split ';' | Where-Object { $_.Trim() }) + $dir) -join ';'), $kind)
@@ -1231,6 +1256,7 @@ function Add-UserPathEntry([string]$dir, [string]$subKey = 'Environment') {
     }
   } finally { $key.Close() }
   if ($subKey -eq 'Environment' -and @($env:Path -split ';' | Where-Object { $_.Trim() -and (Format-DirKey $_) -eq (Format-DirKey $dir) }).Count -eq 0) { $env:Path = "$env:Path;$dir" }
+  if ($changed) { if ($notify) { & $notify } elseif ($subKey -eq 'Environment') { [void](Send-EnvironmentChange) } }
   return $changed
 }
 
@@ -1620,11 +1646,13 @@ function Get-DesignerTools([string]$localAppData, [string]$programFiles, [string
 
 # Where $tool is: the first match of its Command on PATH ($which gets the name and returns a path or nothing), else the
 # newest match of its Paths. '' when neither finds it. Reads only, so -Check uses it.
+# Newest by the numbers in the folder names, compared as numbers (each run of digits padded to 20), so 7.1.10 beats 7.1.9.
 function Find-DesignerTool([pscustomobject]$tool, [scriptblock]$which) {
   $onPath = @(& $which $tool.Command | Where-Object { $_ })
   if ($onPath.Count) { return [string]$onPath[0] }
   foreach ($p in @($tool.Paths)) {
-    $hit = @(Get-Item -Path $p -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer } | Sort-Object FullName -Descending)
+    $hit = @(Get-Item -Path $p -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer } |
+      Sort-Object { [regex]::Replace($_.FullName, '\d+', { $args[0].Value.PadLeft(20, '0') }) } -Descending)
     if ($hit.Count) { return $hit[0].FullName }
   }
   return ''
@@ -1712,15 +1740,21 @@ function Get-DesignerToolRow([pscustomobject]$tool, [string]$path) {
 
 # The Photoshop row: the newest versioned ProgID (Photoshop.Application.<n>, highest n) among $classNames, the key names
 # under HKLM's and HKCU's Software\Classes. The designer calls Photoshop through it, since the version-independent key
-# can be missing (2026-12-04). A PC with none reads `kept`: Photoshop is the user's own install, never this script's.
-function Get-PhotoshopRow([string[]]$classNames) {
+# can be missing (2026-12-04). A ProgID counts only when its exe is there, by the rule of Get-LatestPhotoshopProgId in
+# skills/designer-photoshop/scripts/PsCom.ps1: $serverOf gets the ProgID and returns its CLSID's LocalServer32 command
+# (or nothing), which may be quoted and carry switches. A side-by-side uninstall can leave a ProgID whose exe is gone.
+# A PC with none reads `kept`: Photoshop is the user's own install, never this script's.
+function Get-PhotoshopRow([string[]]$classNames, [scriptblock]$serverOf) {
   $best = $null
   foreach ($n in @($classNames)) {
     $m = [regex]::Match([string]$n, '^Photoshop\.Application\.(\d+)$', 'IgnoreCase')
-    if ($m.Success -and ($null -eq $best -or [long]$m.Groups[1].Value -gt [long]$best.Groups[1].Value)) { $best = $m }
+    if (-not $m.Success -or ($null -ne $best -and [long]$m.Groups[1].Value -le [long]$best.Groups[1].Value)) { continue }
+    $server = [string](@(& $serverOf $m.Value) | Select-Object -First 1)
+    if ($server -match '^\s*"([^"]+)"') { $exe = $Matches[1] } else { $exe = ($server -split '\s+/')[0].Trim() }
+    if ($exe -and (Test-Path -LiteralPath $exe -PathType Leaf)) { $best = $m }
   }
   [pscustomobject]@{
-    Name = 'Photoshop'; Expected = 'Photoshop.Application.<n> registered (the newest)'
+    Name = 'Photoshop'; Expected = 'Photoshop.Application.<n> registered with its exe there (the newest)'
     Actual = $(if ($best) { $best.Value } else { 'not installed' }); Status = $(if ($best) { 'ok' } else { 'kept' })
   }
 }
@@ -2466,9 +2500,11 @@ function Get-DesignerPin([string]$designerTools) {
     Commit = 'e9eaddc07895575253d6663320354a708f53e955'; Dir = (Join-Path $designerTools 'logo-design-skill') }
 }
 
-# Where the checkout $dir stands against commit $commit: State 'same' (HEAD is $commit and no tracked file differs),
-# 'missing' (no folder), 'moved' (HEAD is another commit), 'changed' (a tracked file differs) or 'unreadable' (no git
-# checkout of its own); Head, the commit it is at. Reads only: git's optional index refresh is off.
+# Where the checkout $dir stands against commit $commit: State 'same' (HEAD is $commit and its files are the commit's,
+# no more), 'missing' (no folder), 'moved' (HEAD is another commit), 'changed' (a tracked file differs, or an untracked
+# or ignored file is there: Claude Code copies a directory marketplace's folder whole but for its root .git, 2.1.336,
+# so any such file would reach the installed plugin) or 'unreadable' (no git checkout of its own); Head, the commit it
+# is at. Reads only: git's optional index refresh is off.
 function Get-PinnedCheckoutState([string]$dir, [string]$commit, [scriptblock]$git = { & git @args }) {
   $s = [pscustomobject]@{ State = 'missing'; Head = '' }
   if (-not (Test-Path -LiteralPath $dir)) { return $s }
@@ -2478,21 +2514,21 @@ function Get-PinnedCheckoutState([string]$dir, [string]$commit, [scriptblock]$gi
   if ($h.Code -ne 0 -or $h.Text -notmatch '^[0-9a-f]{40}$') { return $s }
   $s.Head = $h.Text
   if ($s.Head -ne $commit) { $s.State = 'moved'; return $s }
-  $c = Invoke-Git $git @('--no-optional-locks', '-C', $dir, 'status', '--porcelain', '--untracked-files=no')
+  $c = Invoke-Git $git @('--no-optional-locks', '-C', $dir, 'status', '--porcelain', '--untracked-files=all', '--ignored')
   if ($c.Code -ne 0) { return $s }
   if ($c.Text) { $s.State = 'changed' } else { $s.State = 'same' }
   return $s
 }
 
 # Puts the checkout $dir at commit $commit of the repo at $url: cloned with no checkout when missing (so no other
-# commit's files are written), fetched when it lacks the commit, then switched to it, detached. A changed tracked file
-# or a folder that is no checkout is left as it is, and fails. Returns Action ('', 'cloned', 'moved' or 'failed'),
+# commit's files are written), fetched when it lacks the commit, then switched to it, detached. A checkout 'changed'
+# (a changed tracked file, or an untracked or ignored one) or a folder that is no checkout is left as it is, and fails. Returns Action ('', 'cloned', 'moved' or 'failed'),
 # Error, and State, the Get-PinnedCheckoutState it leaves.
 function Install-PinnedCheckout([string]$dir, [string]$url, [string]$commit, [scriptblock]$git = { & git @args }) {
   $r = [pscustomobject]@{ Action = ''; Error = ''; State = (Get-PinnedCheckoutState $dir $commit $git) }
   $fail = { param([string]$why) $r.Action = 'failed'; $r.Error = "${dir}: $why"; $r }
   if ($r.State.State -eq 'same') { return $r }
-  if ($r.State.State -eq 'changed') { return (& $fail "a tracked file differs from commit $commit; left as it is") }
+  if ($r.State.State -eq 'changed') { return (& $fail "a file differs from commit $commit (changed, untracked or ignored); left as it is") }
   if ($r.State.State -eq 'unreadable') { return (& $fail 'not a git checkout; move it away, then run the installer again') }
   if ($r.State.State -eq 'missing') {
     New-Item -ItemType Directory -Force (Split-Path $dir) | Out-Null
@@ -2513,24 +2549,33 @@ function Install-PinnedCheckout([string]$dir, [string]$url, [string]$commit, [sc
 
 # The designer plugins as this PC holds them, read only: Checkout (Get-PinnedCheckoutState of $pin's), Market ($pin's
 # marketplace record in $knownPath against its checkout, as Get-MarketplaceGap gives it: $null with no record, Source ''
-# when it is the checkout), Listed (each of $ids `claude plugin list --json` shows at user scope with no error), Off
-# (each the user settings file $userSettingsFile sets false in enabledPlugins, keys in their exact case, as
-# ConvertFrom-JsonExact reads them) and ListError.
+# when it is the checkout), Listed (each of $ids `claude plugin list --json` shows at user scope, but for an entry whose
+# errorDetails say it is absent: plugin-not-installed or plugin-cache-miss, 2.1.336), Errors (Id and Error, the first of
+# its errors, for each listed one with another error: a load failure or a deprecation warning, which a reinstall would
+# not clear; an error with no errorDetails counts here too), Off (each the user settings file $userSettingsFile sets
+# false in enabledPlugins, keys in their exact case, as ConvertFrom-JsonExact reads them) and ListError.
 function Get-DesignerPluginsState([string[]]$ids, $pin, [string]$knownPath, [string]$userSettingsFile, [scriptblock]$claude = { & claude @args }, [scriptblock]$git = { & git @args }) {
-  $s = [pscustomobject]@{ Checkout = (Get-PinnedCheckoutState $pin.Dir $pin.Commit $git); Market = $null; Listed = @(); Off = @(); ListError = '' }
+  $s = [pscustomobject]@{ Checkout = (Get-PinnedCheckoutState $pin.Dir $pin.Commit $git); Market = $null; Listed = @(); Errors = @(); Off = @(); ListError = '' }
   $s.Market = Get-MarketplaceGap $knownPath $pin.Marketplace ([pscustomobject]@{ source = 'directory'; path = $pin.Dir }) @()
   $c = Invoke-Git $claude @('plugin', 'list', '--json')   # UTF-8, as git's output (Invoke-Git)
   $text = ($c.Lines -join "`n").Trim()
   $user = @()
+  $faults = @()
   try {
     if ($c.Code -ne 0 -or -not $text) { throw 'no list' }
     foreach ($p in @($text | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_ -and $_.id })) {   # 5.1 returns a JSON array as one object
+      if ($p.scope -ne 'user') { continue }
       $errors = @()
       if ($p.PSObject.Properties['errors']) { $errors = @($p.errors | Where-Object { $_ }) }
-      if ($p.scope -eq 'user' -and $errors.Count -eq 0) { $user += [string]$p.id }
+      $kinds = @()
+      if ($p.PSObject.Properties['errorDetails']) { $kinds = @($p.errorDetails | Where-Object { $_ -and $_.PSObject.Properties['type'] } | ForEach-Object { [string]$_.type }) }
+      if (@($kinds | Where-Object { $_ -eq 'plugin-not-installed' -or $_ -eq 'plugin-cache-miss' }).Count) { continue }
+      $user += [string]$p.id
+      if ($errors.Count) { $faults += [pscustomobject]@{ Id = [string]$p.id; Error = [string]$errors[0] } }
     }
   } catch { $s.ListError = 'claude plugin list --json printed no readable JSON' }
   $s.Listed = @($ids | Where-Object { $user -ccontains $_ })
+  $s.Errors = @($faults | Where-Object { $ids -ccontains $_.Id })
   $set = $null
   if ($userSettingsFile -and (Test-Path -LiteralPath $userSettingsFile -PathType Leaf)) { try { $set = ConvertFrom-JsonExact (Read-Utf8 $userSettingsFile) } catch { $set = $null } }
   $enabled = $null
@@ -2605,9 +2650,9 @@ function Install-DesignerPlugins([string[]]$ids, $pin, [string]$knownPath, [stri
   return $r
 }
 
-# The `Designer plugins` row from Get-DesignerPluginsState's $s: ok when each of $ids is installed and off at user scope,
-# and $pin's checkout is at its commit with no tracked file changed and is its marketplace's record. Actual names each
-# gap. Reads only.
+# The `Designer plugins` row from Get-DesignerPluginsState's $s: ok when each of $ids is installed and off at user scope
+# with no error, and $pin's checkout is at its commit with no file changed or added and is its marketplace's record.
+# Actual names each gap, a listed plugin's error among them. Reads only.
 function Get-DesignerPluginsRow($s, [string[]]$ids, $pin) {
   $short = $pin.Commit.Substring(0, 7)
   $gaps = @()
@@ -2618,8 +2663,9 @@ function Get-DesignerPluginsRow($s, [string[]]$ids, $pin) {
   if ($s.ListError) { $gaps += $s.ListError }
   else {
     foreach ($id in $ids) {
-      if ($s.Listed -cnotcontains $id) { $gaps += "$id not installed at user scope" }
-      elseif ($s.Off -cnotcontains $id) { $gaps += "$id on at user scope" }
+      if ($s.Listed -cnotcontains $id) { $gaps += "$id not installed at user scope"; continue }
+      foreach ($e in @($s.Errors | Where-Object { $_.Id -ceq $id })) { $gaps += "$id at user scope: $($e.Error)" }
+      if ($s.Off -cnotcontains $id) { $gaps += "$id on at user scope" }
     }
   }
   $names = @($ids | ForEach-Object { ($_ -split '@')[0] }) -join ', '
@@ -4040,7 +4086,7 @@ if (-not $Check) {
     foreach ($f in @(Install-DesignerLauncher $designerBin $designerSettings { param([string]$dir) $script:pathAdded = Add-UserPathEntry $dir })) {
       if ($f.State -ne 'same') { Write-Host "    wrote $($f.Path)" }
     }
-    if ($pathAdded) { Write-Color "    added $designerBin to your user Path: type designer in a terminal opened after this run" 228 }
+    if ($pathAdded) { Write-Color "    added $designerBin to your user Path: type designer in a new Windows Terminal tab or a shell started from Start or Win+R (a shell open now keeps its old Path)" 228 }
   } catch { Write-Color "    designer launcher: $($_.Exception.Message)" 203 }
   try {
     $taste = Install-TasteNotesFolder $syncDir
@@ -4517,8 +4563,29 @@ try {
     $classesKey = $hive.OpenSubKey('Software\Classes')
     if ($classesKey) { try { $psClasses += @($classesKey.GetSubKeyNames() | Where-Object { $_ -like 'Photoshop.Application*' }) } finally { $classesKey.Close() } }
   }
-  $sameRows += Get-PhotoshopRow $psClasses
-} catch { Add-SameRow 'Photoshop' 'Photoshop.Application.<n> registered (the newest)' "unreadable: $($_.Exception.Message)" $false }
+  # A ProgID's LocalServer32 command, as PsCom.ps1 finds it: <ProgID>\CLSID's default value in either hive's classes,
+  # then CLSID\<clsid> or WOW6432Node\CLSID\<clsid> in either hive. A missing key gives nothing; each key opened is closed.
+  $psServerOf = {
+    param([string]$progId)
+    $hives = @([Microsoft.Win32.Registry]::LocalMachine, [Microsoft.Win32.Registry]::CurrentUser)
+    $clsid = ''
+    foreach ($hive in $hives) {
+      $k = $hive.OpenSubKey("Software\Classes\$progId\CLSID")
+      if ($k) { try { $clsid = [string]$k.GetValue('') } finally { $k.Close() } }
+      if ($clsid) { break }
+    }
+    if (-not $clsid) { return }
+    foreach ($hive in $hives) {
+      foreach ($sub in @("Software\Classes\CLSID\$clsid\LocalServer32", "Software\Classes\WOW6432Node\CLSID\$clsid\LocalServer32")) {
+        $k = $hive.OpenSubKey($sub)
+        $server = ''
+        if ($k) { try { $server = [string]$k.GetValue('') } finally { $k.Close() } }
+        if ($server) { return $server }
+      }
+    }
+  }
+  $sameRows += Get-PhotoshopRow $psClasses $psServerOf
+} catch { Add-SameRow 'Photoshop' 'Photoshop.Application.<n> registered with its exe there (the newest)' "unreadable: $($_.Exception.Message)" $false }
 # The designer (#196): its agent files, its settings file, the launcher's files and which file each shell of the shell
 # matrix runs for `designer` (each shell started from its exe; one the PC lacks reads kept), and the taste-notes folder.
 try { $sameRows += Get-AgentFilesRow @(Get-AgentFilesState $agentsSource $agentsDir) } catch { Add-SameRow 'Agent files' 'each agents/*.md the same in ~/.claude/agents' "unreadable: $($_.Exception.Message)" $false }

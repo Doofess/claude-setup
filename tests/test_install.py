@@ -2283,7 +2283,8 @@ class DesignerToolsStaticTest(unittest.TestCase):
 # The designer's command-line tools (#197): each case lifts these functions, gives them scratch folders for
 # %LOCALAPPDATA%, %ProgramFiles% and %APPDATA%, and fakes for winget, npm, the download, the PATH lookup and the user
 # Path. The fake winget puts each id's exe where $in.lands says that id's real install puts it.
-DESIGNER_CLI_FUNCTIONS = ("Format-DirKey", "Add-UserPathEntry", "Get-DesignerTools", "Find-DesignerTool",
+DESIGNER_CLI_FUNCTIONS = ("Format-DirKey", "Add-UserPathEntry", "Remove-PathEntry", "Remove-UserPathEntry",
+                          "Add-EnvironmentBroadcastType", "Get-DesignerTools", "Find-DesignerTool",
                       "Install-DesignerTool", "Get-DesignerToolRow", "Get-PhotoshopRow")
 DESIGNER_CLI_FAKES = r"""
 $fakeWinget = {
@@ -2466,6 +2467,16 @@ class DesignerCliToolsBase:
         self.assertEqual(self.install("pastel")["Action"], "none")
         self.assertEqual(len(self.calls()), 1)
 
+    def test_the_newest_versioned_folder_is_found_by_its_numbers_not_its_text(self):
+        # As text, 7.1.9 sorts after 7.1.10; the versions are compared as numbers (one Sort-Object covers pastel's too).
+        for version in ("7.1.9-Q16-HDRI", "7.1.10-Q16-HDRI", "7.0.11-Q16-HDRI"):
+            magick = os.path.join(self.pf, "ImageMagick-" + version, "magick.exe")
+            os.makedirs(os.path.dirname(magick))
+            open(magick, "w").close()
+        found = self.run_fn("Find-DesignerTool ($tools | Where-Object { $_.Name -eq 'ImageMagick 7' }) $fakeWhich")
+        self.assertEqual(found, os.path.join(self.pf, "ImageMagick-7.1.10-Q16-HDRI", "magick.exe"))
+        self.assertEqual(self.calls(), [])
+
     def test_a_tool_on_path_is_kept_whatever_installed_it(self):
         # This PC's resvg and vtracer are cargo copies in ~\.cargo\bin.
         cargo = os.path.join(self.work, "cargo", "resvg.exe")
@@ -2542,8 +2553,55 @@ class DesignerCliToolsBase:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sub) as k:
             return winreg.QueryValueEx(k, "Path")
 
-    def add_path(self, sub, entry):
-        return self.run_fn("Add-UserPathEntry $in.entry $in.subKey", entry=entry, subKey=sub)
+    # A fake for the WM_SETTINGCHANGE broadcast: it logs, so a test never tells every window the Path changed.
+    NOTIFY = "{ Add-Content -LiteralPath $in.log -Value 'notify' }"
+
+    def add_path(self, sub, entry, **inputs):
+        return self.run_fn("Add-UserPathEntry $in.entry $in.subKey " + self.NOTIFY, entry=entry, subKey=sub, **inputs)
+
+    def test_a_path_write_tells_windows_once_and_a_no_op_does_not(self):
+        sub = self.scratch_key(r"C:\Tools")
+        self.assertIs(self.add_path(sub, r"C:\b"), True)
+        self.assertEqual(self.calls(), ["notify"])
+        self.assertIs(self.add_path(sub, r"C:\b"), False)
+        self.assertEqual(self.calls(), ["notify"])
+
+    def remove_path(self, sub, entry, **inputs):
+        return self.run_fn("Remove-UserPathEntry $in.entry $in.subKey " + self.NOTIFY, entry=entry, subKey=sub, **inputs)
+
+    def test_taking_an_entry_off_tells_windows_once_and_a_no_op_does_not(self):
+        sub = self.scratch_key(r"C:\a;C:\b")
+        self.assertIs(self.remove_path(sub, r"c:/B/"), True)
+        self.assertEqual((self.user_path(sub), self.calls()), ((r"C:\a", winreg.REG_EXPAND_SZ), ["notify"]))
+        self.assertIs(self.remove_path(sub, r"C:\b"), False)
+        self.assertEqual((self.user_path(sub), self.calls()), ((r"C:\a", winreg.REG_EXPAND_SZ), ["notify"]))
+
+    # An entry written with a %VARIABLE% is the folder it expands to (here CS_T, set to the scratch %LOCALAPPDATA%).
+    SET_VAR = "$env:CS_T = $in.lad; "
+
+    def test_an_entry_spelled_with_a_variable_counts_as_there(self):
+        sub = self.scratch_key(r"C:\a;%CS_T%\designer-tools\bin")
+        tools = os.path.join(self.lad, "designer-tools", "bin")
+        self.assertIs(self.run_fn(self.SET_VAR + "Add-UserPathEntry $in.entry $in.subKey " + self.NOTIFY,
+                                  entry=tools, subKey=sub), False)
+        self.assertEqual(self.user_path(sub), (r"C:\a;%CS_T%\designer-tools\bin", winreg.REG_EXPAND_SZ))
+        self.assertEqual(self.calls(), [])
+
+    def test_an_entry_spelled_with_a_variable_is_taken_off(self):
+        sub = self.scratch_key(r"C:\a;%CS_T%\designer-tools\bin;%CS_T%\other")
+        tools = os.path.join(self.lad, "designer-tools", "bin")
+        self.assertIs(self.run_fn(self.SET_VAR + "Remove-UserPathEntry $in.entry $in.subKey " + self.NOTIFY,
+                                  entry=tools, subKey=sub), True)
+        self.assertEqual(self.user_path(sub), (r"C:\a;%CS_T%\other", winreg.REG_EXPAND_SZ))
+        self.assertEqual(self.calls(), ["notify"])
+
+    def test_the_broadcast_compiles_in_this_engine(self):
+        # Only the type is made; nothing is sent. Twice, as one run adds more than one folder.
+        body = ("$t = Add-EnvironmentBroadcastType; $u = Add-EnvironmentBroadcastType; "
+                "[pscustomobject]@{ Same = [object]::ReferenceEquals($t, $u); "
+                "Params = @($t.GetMethod('SendMessageTimeout').GetParameters() | ForEach-Object { $_.ParameterType.Name }) }")
+        out = self.run_fn(body)
+        self.assertEqual(out, {"Same": True, "Params": ["IntPtr", "UInt32", "UIntPtr", "String", "UInt32", "UInt32", "UIntPtr&"]})
 
     def test_the_tools_folder_joins_the_user_path_once(self):
         sub = self.scratch_key(r"%USERPROFILE%\bin;C:\Tools")
@@ -2582,21 +2640,46 @@ class DesignerCliToolsBase:
             ("vtracer", cargo, "ok")])
         self.assertTrue(all(r["Expected"] for r in rows), rows)
 
-    def photoshop_row(self, names):
-        return self.run_fn("Get-PhotoshopRow @($in.names)", names=names)
+    def photoshop_row(self, names, servers=None):
+        """The row for these class key names; servers maps a ProgID to its LocalServer32 command (none: no server)."""
+        lookup = "{ param([string]$progId) if ($in.servers.PSObject.Properties[$progId]) { [string]$in.servers.$progId } }"
+        return self.run_fn("Get-PhotoshopRow @($in.names) %s" % lookup, names=names, servers=servers or {})
+
+    def photoshop_exe(self, version):
+        """A scratch Photoshop.exe in its own version's folder."""
+        exe = os.path.join(self.pf, "Adobe", "Adobe Photoshop %s" % version, "Photoshop.exe")
+        os.makedirs(os.path.dirname(exe))
+        open(exe, "w").close()
+        return exe
 
     def test_the_photoshop_row_names_the_newest_versioned_progid(self):
         # This PC's HKLM classes on 2026-12-04, plus an older side-by-side install's: the number, not the text, decides.
         names = ["PhotoDraw", "Photoshop.Application", "Photoshop.Application.99", "Photoshop.Application.210",
                  "Photoshop.Application.210.1", "Photoshop.Application.200", "Photoshop.Application.200"]
-        row = self.photoshop_row(names)
+        servers = {"Photoshop.Application.99": self.photoshop_exe("2018"),
+                   "Photoshop.Application.210": '"%s" /automation' % self.photoshop_exe("2026"),
+                   "Photoshop.Application.200": self.photoshop_exe("2025")}
+        row = self.photoshop_row(names, servers)
         self.assertEqual((row["Name"], row["Actual"], row["Status"]), ("Photoshop", "Photoshop.Application.210", "ok"), row)
 
+    def test_a_progid_whose_exe_is_gone_is_passed_over(self):
+        # A side-by-side uninstall can leave the newer ProgID registered with no exe; the designer, as PsCom.ps1 does,
+        # drives the newest one whose LocalServer32 exe is there.
+        gone = os.path.join(self.pf, "Adobe", "Adobe Photoshop 2026", "Photoshop.exe")
+        servers = {"Photoshop.Application.210": '"%s" /automation' % gone,
+                   "Photoshop.Application.200": '"%s" /automation' % self.photoshop_exe("2025")}
+        row = self.photoshop_row(["Photoshop.Application.210", "Photoshop.Application.200"], servers)
+        self.assertEqual((row["Actual"], row["Status"]), ("Photoshop.Application.200", "ok"), row)
+
     def test_a_pc_without_photoshop_keeps_its_row_and_installs_nothing(self):
-        # Photoshop is the user's own install: its absence is no failure the install could fix.
-        for names in ([], ["Photoshop.Application", "Photoshop.Application.210.1", "PhotoDraw"]):
+        # Photoshop is the user's own install: its absence is no failure the install could fix. Stale entries alone
+        # (an exe that is gone, a ProgID with no server) are no Photoshop either.
+        gone = os.path.join(self.pf, "Adobe", "Adobe Photoshop 2026", "Photoshop.exe")
+        for names, servers in (([], {}), (["Photoshop.Application", "Photoshop.Application.210.1", "PhotoDraw"], {}),
+                               (["Photoshop.Application.210", "Photoshop.Application.220"],
+                                {"Photoshop.Application.210": gone + " /automation"})):
             with self.subTest(names=names):
-                row = self.photoshop_row(names)
+                row = self.photoshop_row(names, servers)
                 self.assertEqual((row["Actual"], row["Status"]), ("not installed", "kept"), row)
         self.assertEqual(self.calls(), [])
 
@@ -2613,6 +2696,17 @@ class DesignerCliToolsStaticTest(unittest.TestCase):
         tail = text[table:]
         self.assertIn("Get-DesignerToolRow $", tail)
         self.assertIn("Get-PhotoshopRow ", tail)
+
+    def test_a_real_path_write_is_broadcast_and_a_scratch_one_is_not(self):
+        # The tests' scratch keys and fake notifiers keep every test from telling every window the Path changed.
+        text = read("install.ps1")
+        send = text.split("function Send-EnvironmentChange")[1].split("\n}")[0]
+        self.assertIn("::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]", send)
+        for fn in ("Add-UserPathEntry", "Remove-UserPathEntry"):
+            with self.subTest(fn=fn):
+                body = text.split("function " + fn)[1].split("\n}")[0]
+                self.assertIn("if ($changed) { if ($notify) { & $notify } "
+                              "elseif ($subKey -eq 'Environment') { [void](Send-EnvironmentChange) } }", body)
 
     def test_nothing_installs_or_updates_photoshop(self):
         code = [line for line in read("install.ps1").splitlines() if not line.lstrip().startswith("#")]
@@ -2933,7 +3027,7 @@ $fakeClaude = {
   $global:LASTEXITCODE = 0
   if ($cmd -eq 'plugin list --json') {
     if ($in.listFail) { $global:LASTEXITCODE = 1; return }
-    Write-Output (ConvertTo-Json -InputObject @(@($list) + [pscustomobject]@{ id = 'cc-plugin-privacy@builtin'; scope = 'user'; enabled = $true }) -Compress)
+    Write-Output (ConvertTo-Json -InputObject @(@($list) + [pscustomobject]@{ id = 'cc-plugin-privacy@builtin'; scope = 'user'; enabled = $true }) -Depth 5 -Compress)
   } elseif ($cmd -eq 'plugin marketplace list --json') {
     Write-Output (ConvertTo-Json -InputObject @($known.PSObject.Properties | ForEach-Object { [pscustomobject]@{ name = [string]$_.Name } }) -Compress)
   } elseif ($args.Count -eq 6 -and $cmd -like 'plugin marketplace add * --scope user') {
@@ -3115,6 +3209,64 @@ class DesignerPluginsBase:
             json.dump(settings, f)
         self.assert_row_reads_only("%s on at user scope" % DESIGNER_IDS[1])
         self.assert_row_reads_only_with_list_failure()
+
+    def drop_logo_design(self):
+        listed = os.path.join(self.state, "plugins.json")
+        kept = [p for p in self.load(listed) if p["id"] != DESIGNER_IDS[0]]
+        with open(listed, "w", encoding="utf-8") as f:
+            json.dump(kept, f)
+
+    def test_an_untracked_or_ignored_file_in_the_checkout_is_a_change_and_logo_design_is_not_installed_from_it(self):
+        # Claude Code copies a directory marketplace's folder whole but for its root .git (2.1.336), so a file git does
+        # not track would reach the installed plugin unread.
+        self.install()
+        refused = "%s: a file differs from commit %s (changed, untracked or ignored); left as it is" % (self.checkout, self.pinned)
+        stray = os.path.join(self.checkout, "notes.py")
+        with open(stray, "w", encoding="utf-8") as f:
+            f.write("print('not read')\n")
+        self.assert_row_reads_only("%s changed" % self.checkout)
+        self.drop_logo_design()
+        out = self.install()
+        self.assertIn(refused, out["Failures"])
+        self.assertEqual([c for c in self.calls() if " install " in c], [])
+        os.remove(stray)
+        self.install()
+        self.assertEqual(self.row()[1], "ok")
+        with open(os.path.join(self.checkout, ".git", "info", "exclude"), "a", encoding="utf-8") as f:
+            f.write("secret.env\n")
+        with open(os.path.join(self.checkout, "secret.env"), "w", encoding="utf-8") as f:
+            f.write("KEY=1\n")
+        self.assert_row_reads_only("%s changed" % self.checkout)
+        self.drop_logo_design()
+        out = self.install()
+        self.assertIn(refused, out["Failures"])
+        self.assertEqual([c for c in self.calls() if " install " in c], [])
+
+    def give_error(self, id, message, kind):
+        listed = os.path.join(self.state, "plugins.json")
+        entries = self.load(listed)
+        for p in entries:
+            if p["id"] == id:
+                p["errors"], p["errorDetails"] = [message], [{"type": kind}]
+        with open(listed, "w", encoding="utf-8") as f:
+            json.dump(entries, f)
+
+    def test_a_plugin_with_an_error_is_installed_and_named_in_the_row_and_only_an_absent_one_is_installed_again(self):
+        # 2.1.336 lists a load failure (generic-error) or a deprecation warning as an error of an installed plugin: a
+        # reinstall would not clear it, so the row names it. Only plugin-not-installed and plugin-cache-miss mean absent.
+        self.install()
+        failed = "Plugin frontend-design failed to load: hooks.json is not valid JSON"
+        self.give_error(DESIGNER_IDS[1], failed, "generic-error")
+        self.assert_row_reads_only("%s at user scope: %s" % (DESIGNER_IDS[1], failed))
+        out = self.install()
+        self.assertEqual((out["Failures"], self.calls()), ([], []))
+        self.give_error(DESIGNER_IDS[1], "Plugin frontend-design is not loaded: not in the cache", "plugin-cache-miss")
+        self.assert_row_reads_only("%s not installed at user scope" % DESIGNER_IDS[1])
+        out = self.install()
+        self.assertEqual(out["Failures"], [], out)
+        self.assertEqual(self.calls(), ["claude plugin install %s --scope user" % DESIGNER_IDS[1],
+                                        "claude plugin disable %s --scope user" % DESIGNER_IDS[1]])
+        self.assertEqual(self.row()[1], "ok")
 
     def test_the_off_switches_are_read_in_their_exact_case_as_claude_code_reads_them(self):
         # ConvertFrom-Json throws on keys that differ only in case (PR #172), and Claude Code reads only the exact key.
