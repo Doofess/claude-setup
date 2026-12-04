@@ -6,31 +6,21 @@
 // photoshop.ps1 always passes all five: reading past the end throws.
 var A = arguments; // captured at the top: inside a function, `arguments` is that function's own
 runJob(A[4], function () {
-    var oldUnits = app.preferences.rulerUnits;
-    app.preferences.rulerUnits = Units.PIXELS;
-    var src = null, srcWasOpen = false, outFiles = [];
-    try {
-        var srcFile = new File(A[0]);
-        if (!srcFile.exists) throw new Error('Not found: ' + A[0]);
-        for (var i = 0; i < app.documents.length; i++) {
-            if (app.documents[i].fullName && app.documents[i].fullName.fsName == srcFile.fsName) { src = app.documents[i]; srcWasOpen = true; break; }
-        }
-        if (!src) src = app.open(srcFile);
+    return withSource(A[0], function (src) {
         var outDir = new Folder(A[1]);
         if (!outDir.exists) outDir.create();
-        var base = A[3] || src.name.replace(/\.[^.]+$/, '');
-        var sizes = String(A[2]).split(',');
+        var base = A[3] || stem(src);
         var opts = new ExportOptionsSaveForWeb();
         opts.format = SaveDocumentType.PNG;
         opts.PNG8 = false;          // PNG-24
         opts.transparency = true;
         opts.interlaced = false;
         opts.includeProfile = false;
+        var sizes = String(A[2]).split(','), outFiles = [];
         for (var k = 0; k < sizes.length; k++) {
             var px = parseInt(sizes[k], 10);
             if (!px) continue;
-            var dup = src.duplicate(base + '-' + px, false); // keep layers; merged on export
-            try {
+            outFiles.push(withDuplicate(src, base + '-' + px, false, function (dup) { // keep layers; merged on export
                 var w = dup.width.as('px'), h = dup.height.as('px');
                 var s = px / Math.max(w, h);
                 dup.resizeImage(new UnitValue(Math.round(w * s), 'px'), new UnitValue(Math.round(h * s), 'px'), null, ResampleMethod.BICUBIC);
@@ -46,14 +36,9 @@ runJob(A[4], function () {
                 var f = new File(outDir.fsName + '/' + want);
                 if (f.exists && !f.remove()) throw new Error('Cannot replace ' + f.fsName);
                 if (!tmp.rename(want)) throw new Error('Rename failed: ' + want);
-                outFiles.push({ file: f.fsName, width: dup.width.as('px'), height: dup.height.as('px') });
-            } finally {
-                dup.close(SaveOptions.DONOTSAVECHANGES);
-            }
+                return { file: f.fsName, width: dup.width.as('px'), height: dup.height.as('px') };
+            }));
         }
         return { files: outFiles };
-    } finally {
-        if (src && !srcWasOpen) src.close(SaveOptions.DONOTSAVECHANGES);
-        app.preferences.rulerUnits = oldUnits;
-    }
+    });
 });

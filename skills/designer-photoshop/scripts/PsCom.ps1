@@ -60,14 +60,6 @@ function Invoke-PsMember {
     , $r
 }
 
-function Get-PsProperty {
-    <# Reads a property path late-bound, e.g. Get-PsProperty $ps 'Documents.Count'. #>
-    param([Parameter(Mandatory, Position = 0)]$Object, [Parameter(Mandatory, Position = 1)][string]$Path)
-    $cur = $Object
-    foreach ($part in $Path -split '\.') { $cur = Invoke-PsMember $cur $part -Property }
-    , $cur
-}
-
 function Test-PsBusyError {
     param($ErrorRecord)
     $ex = $ErrorRecord.Exception
