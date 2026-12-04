@@ -663,11 +663,11 @@ def body_posted(comments, body):
 RECORD_HEAD_RE = re.compile(r"\s*\*\*Pre-merge review\*\* of ([0-9a-fA-F]{7,64})(?![0-9a-fA-F])(?:, round (\d+))?")
 
 
-def round_of(comments, sha, pending=False):
+def round_of(comments, sha, late=False):
     """The review round of `sha`, from the record comments the gh user posted on the PR, in order: a run of comments
     at one head is one round, and so is a comment naming an earlier run's head and round (a late `--pending`). If the
-    last run is at `sha`, that is its round; a `pending` record of a head with an earlier run keeps that run's round;
-    otherwise `sha` starts the next one.
+    last run is at `sha`, that is its round; a `late` record (`--pending` after the head moved) of a head with an
+    earlier run keeps that run's round; otherwise `sha` starts the next one.
     Why the user's own: anyone can comment, and a quoted record would raise the count.
     Why a late --pending keeps its round (#175): a new round there would shift every later head up one."""
     runs = []
@@ -682,7 +682,7 @@ def round_of(comments, sha, pending=False):
     sha = sha.lower()
     if runs and runs[-1] == sha:
         return len(runs)
-    if pending and sha in runs:
+    if late and sha in runs:
         return len(runs) - runs[::-1].index(sha)
     return len(runs) + 1
 
@@ -748,7 +748,8 @@ def record(argv):
     if pr.get("state") != "OPEN":
         return fail("PR #%s is %s, not OPEN. Only an open PR is reviewed and recorded (%s)."
                     % (pr.get("number"), pr.get("state"), SKILL))
-    if not sha.lower().startswith(seen):
+    moved = not sha.lower().startswith(seen)
+    if moved:
         if not args.pending:
             return fail("the head moved since the review: it saw %s, the PR is now at %s. Review the new head with %s "
                         "(--pending still posts this round's comment)." % (seen[:7], sha[:7], SKILL))
@@ -763,9 +764,10 @@ def record(argv):
                 return fail("GitHub resolves no commit %s in the PR's repository or its forks (%s). Give the head "
                             "the review saw." % (seen[:7], why))
         sha = seen  # the comment names the reviewed head, so its round counts
-    k = round_of(pr.get("comments"), sha, args.pending)
+    k = round_of(pr.get("comments"), sha, moved)  # moved implies --pending: a plain record refused above
     body = "**Pre-merge review** of %s, round %d (built-in `/code-review high`)\n\n%s\n" % (sha, k, summary)
-    if body_posted(pr.get("comments"), body):  # a retry after a timeout or a failed record write: post it once
+    posted = not body_posted(pr.get("comments"), body)
+    if not posted:  # a retry after a timeout or a failed record write: post it once
         print("the same review comment is already on the PR; not posting it again")
     else:
         fd, tmp = tempfile.mkstemp(prefix="pre-merge-review-", suffix=".md")
@@ -789,7 +791,8 @@ def record(argv):
         except OSError as e:
             return fail("the comment is posted but the earlier gate record of %s could not be removed (%s)"
                         % (sha[:7], e))
-        print("posted round %d at %s for %s; no gate record (--pending)" % (k, sha[:7], url))
+        print("%s round %d at %s for %s; no gate record (--pending)"
+              % ("posted" if posted else "kept", k, sha[:7], url))
         return 0
     try:
         os.makedirs(record_dir(), exist_ok=True)

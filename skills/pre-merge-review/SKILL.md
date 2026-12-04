@@ -19,16 +19,17 @@ are the whole procedure; the gate rows further down apply only where it is wired
 ## Steps
 
 Name the PR by its URL: a bare number resolves against the session's own repository, which may be another one.
+Every pull and push below is for a same-repository PR (`isCrossRepository` false); on a fork's PR `origin` is the base
+repository, so ask the user instead.
 
 1. **Auto-merge off.** Check it even on a PR you just opened:
    `gh pr view <PR url> --json url,autoMergeRequest,headRefOid,headRefName,isCrossRepository`. If `autoMergeRequest`
    is not null, run `gh pr merge <PR url> --disable-auto`.
-2. **Everything pushed.** Where a checkout has the PR's branch: if `git status -sb` shows no upstream, on a
-   same-repository PR (`isCrossRepository` false) `git fetch origin <headRefName>` and
-   `git branch --set-upstream-to=origin/<headRefName>`, and ask the user on a fork's; then `git pull` there, again
-   before step 5 commits on it, and `git push origin HEAD:<headRefName>` if `git status -sb` shows `ahead`. Every push
-   names that refspec: a local branch named otherwise fails a plain `git push`. If a pull or push fails, ask the user. Note the PR's `url` and
-   `headRefOid`: the head is the commit the review sees, and `record` needs it. If the session's checkout is of the
+2. **Everything pushed.** Where a checkout has the PR's branch: if `git status -sb` shows no upstream,
+   `git fetch origin <headRefName>` and `git branch --set-upstream-to=origin/<headRefName>`; then `git pull` there,
+   again before step 5 commits on it, and `git push origin HEAD:<headRefName>` if `git status -sb` shows `ahead`.
+   Every push names that refspec: a local branch named otherwise fails a plain `git push`. If any of these commands
+   fails, ask the user. Note the PR's `url` and `headRefOid`: the head is the commit the review sees, and `record` needs it. If the session's checkout is of the
    PR's repository but not at that head, no agent works in it, and the switch is clean (`git status --porcelain`
    prints nothing, and `git fetch origin pull/<n>/head` finds the head if it is not local), note its branch, or its
    commit if it has none, and `git switch --detach <headRefOid>`, so the review and step 4 read the files they judge.
@@ -121,4 +122,5 @@ findings, what was fixed, what was left and why); when GitHub has merged it, tha
 | "The review is slow; record `no findings` and merge" | The gate checks the record, not the review, so it can't stop this. The PR comment would tell the user a review ran that didn't. |
 
 Not covered by the gate: merges through the browser, a `gh api` merge whose endpoint or mutation is assembled at run time
-or read from a file, `gh` run through a locator subshell (`$(command -v gh) pr merge`), a push of a branch other than the current one, `gh` aliases, and the user's own `!` commands. The steps still apply to all but the last.
+or read from a file, `gh` run through a locator subshell (`$(command -v gh) pr merge`), a push of a branch other than the current one, a
+push from a branch with no upstream named other than the PR's head (the gate finds the PR by the branch), `gh` aliases, and the user's own `!` commands. The steps still apply to all but the last.
