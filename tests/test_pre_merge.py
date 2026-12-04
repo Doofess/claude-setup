@@ -961,33 +961,36 @@ class FixStepTest(unittest.TestCase):
 
     def test_a_workflow_or_policy_finding_is_settled_by_the_users_decision(self):
         # SIM 0016 (#126): a hidden process question converged only once the user answered it. Its verdict's reason
-        # is that decision, so step 4, the not-changed reason and the Red flags row all admit it.
+        # is that decision, so step 4 and its not-changed reason admit it, and the Red flags row points at step 4.
         check = self.step("4. **Check the findings.**")
         self.assertIn("workflow or policy", check)
         self.assertIn("the line, test or user decision", check[check.index("**not changed**"):])
         row = [line for line in self.text().splitlines() if line.startswith("| \"`not changed: fine`")]
         self.assertEqual(len(row), 1)
-        self.assertIn("user decision", self.flat(row[0]))
+        self.assertIn("as step 4 says", self.flat(row[0]))
 
     def test_a_claim_about_another_program_is_settled_by_running_it(self):
         # SIM 0024 (#148): a finding's claim about how bash reads a quote was "verified" by reading the guard, never
-        # by running bash, and the fix built on it reopened a bypass.
+        # by running bash, and the fix built on it reopened a bypass. What the run writes stays out of the checkout.
         check = self.step("4. **Check the findings.**")
-        for anchor in ("another program", "running that program", "the command and its output"):
+        for anchor in ("another program", "running that program", "the command and its output",
+                       "scratch folder under the temp directory"):
             self.assertIn(anchor, check)
 
     def test_a_code_finding_is_fixed_only_by_a_change_a_failing_test_shows(self):
         # SIM 0016 attempt 3 (#148): a round-1 code fix no test could show (it never fired on Windows) drew every
-        # important finding of round 2, which removed it. A fix no test shows is left out and said so, or asked.
+        # important finding of round 2, which removed it. A fix no test shows is built only on the user's decision.
         fixes = self.step("5. **Fixes.**")
-        for anchor in ("on code", "a test that fails without it", "known limit", "to the user"):
+        for anchor in ("on code", "a test that fails without it", "only on the user's decision", "known limit"):
             self.assertIn(anchor, fixes)
 
     def test_the_review_reads_a_checkout_at_the_prs_head(self):
         # SIM 0026 (#148): reviews ran in a checkout at an older commit, so one judged from the diff alone and
-        # another searched the old files.
+        # another searched the old files. The checkout returns to its branch after triage, as a detached HEAD hides
+        # `ahead` from `git status -sb` and the gate's push check.
         pushed = self.step("2. **Everything pushed.**")
-        for anchor in ("not at that head", "git switch --detach <headrefoid>", "clean tree"):
+        for anchor in ("not at that head", "note its branch", "git switch --detach <headrefoid>",
+                       "once step 4 is done, switch back to that branch", "not clean, ask the user"):
             self.assertIn(anchor, pushed)
 
 

@@ -516,7 +516,7 @@ The install records the keep flags it ran with in `~/.claude/claude-setup-state.
    `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`. Leave the worktree directory
    first, or its removal fails.
 4. Install from `main`, never from a worktree (a worktree's install points `CLAUDE_CODE_PLUGIN_DIRS` at the worktree):
-   `git switch main` and `git pull` in `C:\dev\claude-setup`, then `pwsh -NoProfile -File install.ps1`.
+   `git pull` in `C:\dev\claude-setup`, then `pwsh -NoProfile -File install.ps1`.
 
 On the other machine: `git pull` on `main`, then the same install. From Claude Code's `!` prompt (Git Bash, so use
 forward slashes):
