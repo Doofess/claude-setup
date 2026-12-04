@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -936,9 +937,6 @@ class FailClosedTest(unittest.TestCase):
 class FixStepTest(unittest.TestCase):
     """The skill's own rules, pinned by their anchors: prose may change freely around them."""
 
-    HEADINGS = ("2. **Everything pushed.**", "3. **Review.**", "4. **Check the findings.**", "5. **Fixes.**",
-                "6. **Record.**")
-
     def text(self):
         with open(os.path.join(ROOT, "skills", "pre-merge-review", "SKILL.md"), encoding="utf-8") as f:
             return f.read()
@@ -949,8 +947,9 @@ class FixStepTest(unittest.TestCase):
     def step(self, heading):
         text = self.text()
         start = text.index("\n" + heading)
-        following = self.HEADINGS[self.HEADINGS.index(heading) + 1]
-        return self.flat(text[start:text.index("\n" + following, start)])
+        # A step runs to the next unindented numbered step or section heading, so the last step reads too.
+        end = re.compile(r"\n(\d+\. \*\*|## )").search(text, start + 1)
+        return self.flat(text[start:end.start() if end else len(text)])
 
     def test_a_prose_finding_is_fixed_by_removing_redundant_text_or_pointing_before_adding(self):
         # SIM 0016 (#126): on prose rules, each clause added to answer a finding drew new findings the next round;
@@ -965,19 +964,21 @@ class FixStepTest(unittest.TestCase):
         check = self.step("4. **Check the findings.**")
         self.assertIn("workflow or policy", check)
         not_changed = check[check.index("**not changed**"):]
-        for anchor in ("or the user decided to leave it", "the line, test or user decision"):
+        # #152: step 4's program rule settles a claim by a run, so a run is a reason too.
+        for anchor in ("or the user decided to leave it", "the line, test, program run or user decision"):
             self.assertIn(anchor, not_changed)
         row = [line for line in self.text().splitlines() if line.startswith("| \"`not changed: fine`")]
         self.assertEqual(len(row), 1)
-        self.assertIn("as step 4 says", self.flat(row[0]))
+        self.assertIn("each reason names what settles the finding, as step 4 says", self.flat(row[0]))
 
     def test_a_claim_about_another_program_is_settled_by_running_it(self):
         # SIM 0024 (#148): a finding's claim about how bash reads a quote was "verified" by reading the guard, never
         # by running bash, and the fix built on it reopened a bypass. The run is local: what it writes stays out of the
-        # checkout, and a claim only a merge, a push or a GitHub call could settle goes to the user.
+        # checkout, and a claim only a merge, a push or a GitHub write could settle goes to the user (#152: a read is a
+        # run, as steps 1 and 3 make).
         check = self.step("4. **Check the findings.**")
         for anchor in ("another program", "running that program locally", "the command and its output",
-                       "scratch folder under the temp directory", "a merge, a push or a github call"):
+                       "scratch folder under the temp directory", "a merge, a push or a github write"):
             self.assertIn(anchor, check)
 
     def test_a_code_finding_is_fixed_only_by_a_change_a_failing_test_shows(self):
@@ -997,32 +998,85 @@ class FixStepTest(unittest.TestCase):
         # of a defect that survives or of a project with no tracker. A defect fix is a new head, so it goes back to
         # step 2 and its own round; step 6 waits for a round with no such defect.
         fixes = self.step("5. **Fixes.**")
-        for anchor in ("however small the change", "a round is a head's review (a step-3 rerun is the same round)",
+        for anchor in ("however small the change", "a round is a head's review (a step-3 rerun is the same round",
                        "from round 3 on, fix only a **defect the pr introduces**", "a fix round included",
                        "not a case it leaves uncovered", "findings step 4 found real, and its workflow or policy ones,",
                        "one follow-up issue for the pr",
-                       "the project's tracker", "**not changed**, left to #n", "step 4's user decision, made in advance",
+                       "**not changed**, left to #n", "step 4's user decision, made in advance",
                        "go on to step 6 once a round leaves no such defect", "without asking about the filed ones",
                        "round 4 or later still finds a defect", "no tracker to file in"):
             self.assertIn(anchor, fixes)
         for gone in ("stop and ask the user how to go on", "fix only a **regression**", "or would send to the user"):
             self.assertNotIn(gone, fixes)
         # Step 4 sends a workflow or policy finding to the user; read in order, it points at step 5's filing. A claim
-        # only a merge, a push or a GitHub call could settle still goes to the user.
+        # only a merge, a push or a GitHub write could settle still goes to the user.
         self.assertIn("goes to the user (from round 3 on, step 5 files it)", self.step("4. **Check the findings.**"))
+
+    def test_the_follow_up_issue_is_filed_in_the_prs_repository_from_a_body_file(self):
+        # #160: a session reviewing another repository's PR, as step 3 allows, filed in its own repository; and a body
+        # quoting a merge command, written in the shell, was refused by the gate. The project's tracker may be other
+        # than GitHub Issues (docs/agents/issue-tracker.md), so the `gh` form is for that tracker only. Without a TTY,
+        # gh refuses the call without `--title` (gh 2.101.0, PR #164 round 3).
+        fixes = self.step("5. **Fixes.**")
+        for anchor in ("in the project's tracker (on github issues",
+                       "gh issue create -r <owner>/<repo> --title <title> --body-file <file>",
+                       "the pr's owner and repository",
+                       "a separate file in the temp folder, written with the file-writing tool as step 6's is"):
+            self.assertIn(anchor, fixes)
 
     def test_the_review_reads_a_checkout_at_the_prs_head(self):
         # SIM 0026 (#148): reviews ran in a checkout at an older commit, so one judged from the diff alone and
         # another searched the old files. The checkout returns to its branch after triage, as a detached HEAD hides
         # `ahead` from `git status -sb` and the gate's push check. The switch carries untracked files along, so the
         # clean-tree condition comes before it.
+        # #152 (the user's decision of 2026-12-04): a detached checkout misleads an agent that starts from its HEAD or
+        # works in it (a builder's worktree based on HEAD, a merger in this checkout), so none starts until the switch
+        # back; step 3's review agent still runs. A switch that cannot be made cleanly (a dirty tree, a fork's origin
+        # without the PR's ref) is skipped, and the review judges from the diff alone. A checkout merely behind its
+        # upstream switches and returns cleanly, and skipping it would bring the stale checkout back (PR #164 round 1).
+        # PR #164 round 2: the ban names what an agent does to this checkout, so the review agent plainly still runs;
+        # a skipped switch leaves the checkout's files stale, so step 4 reads the head's; a branch behind or diverged
+        # (#152 items 1 and 5) is pulled before step 2 pushes it and before step 5 commits on it.
+        # PR #164 round 3: the switch back is an order of its own, not implied by the ban; the pull runs only where a
+        # checkout has the PR's branch, and a conflict goes to the user; a head that is not local is read by its diff.
         pushed = self.step("2. **Everything pushed.**")
-        for anchor in ("the pr's branch is pushed", "of the pr's repository but not at that head", "with a clean tree",
-                       "`git status --porcelain` prints nothing", "otherwise ask the user", "note its branch",
-                       "its commit if it has none", "git fetch origin pull/<n>/head", "git switch --detach <headrefoid>",
-                       "once step 4 is done, or if you stop sooner"):
+        for anchor in (("where a checkout has the pr's branch: `git pull` there, again before step 5 commits on it; "
+                        "if the pull stops on a conflict, ask the user"),
+                       "of the pr's repository but not at that head",
+                       "`git status --porcelain` prints nothing", "git fetch origin pull/<n>/head",
+                       "note its branch", "its commit if it has none", "git switch --detach <headrefoid>",
+                       ("switch back there once step 4 is done, or if you stop sooner; until then, start no agent that "
+                        "writes in this checkout or starts a worktree from its head (a builder, the merger)"),
+                       "otherwise skip the switch", "the diff alone",
+                       ("step 4 reads files at the head (`git show <headrefoid>:<path>`, or `gh pr diff <pr url>` if "
+                        "the head is not local)")):
             self.assertIn(anchor, pushed)
-        self.assertLess(pushed.index("clean tree"), pushed.index("git switch --detach"))
+        self.assertLess(pushed.index("prints nothing"), pushed.index("git switch --detach"))
+        for gone in ("otherwise ask the user how to go on", "`behind`"):
+            self.assertNotIn(gone, pushed)
+
+    def test_the_round_count_is_kept_in_a_verdict_file_named_after_the_pr(self):
+        # #160: the cap counts rounds, but nothing said where, so a compacted or new session could restart at round 1.
+        # Each round's verdicts go into a file the PR names, as its step 4 ends, so the count outlives the session. A
+        # round is a head, so a rerun at that head adds no round line; the name is lowercase, so one PR has one file,
+        # and a dot joins owner and repository, which a hyphen in either cannot fake (PR #164 round 2). Step 6 alone
+        # owns the round line, written before the round's first verdict; step 4 points at it (PR #164 round 3).
+        record = self.step("6. **Record.**")
+        for anchor in ("pre-merge-<owner>.<repo>-<n>.txt", "in lowercase",
+                       "each round starts with a line `round <k> <sha7>`, written before its first verdict",
+                       "a rerun at that head adds none", "recorded <url> at <sha7>"):
+            self.assertIn(anchor, record)
+        check = self.step("4. **Check the findings.**")
+        self.assertIn("added under this round's line in step 6's verdict file", check)
+        self.assertNotIn("round <k>", check)
+        self.assertIn("step 6's verdict file counts them", self.step("5. **Fixes.**"))
+
+    def test_the_record_names_the_pr_by_its_url(self):
+        # PR #164 round 2: a bare number resolves against the session's own repository, which may be another one,
+        # as step 3 says of the review; gate.py's record passes its selector to `gh pr view`, which takes a URL.
+        record = self.step("6. **Record.**")
+        self.assertIn("record <pr url> --head", record)
+        self.assertNotIn("record <n>", record)
 
 
 if __name__ == "__main__":
