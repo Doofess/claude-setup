@@ -168,7 +168,7 @@ def _canonical_model(name: str) -> str:
     turned into a hyphen (claude-sonnet-5.5 is claude-sonnet-5-5; the engine's own rewrite, unanchored, run with any
     [1m] still in the string, so claude-sonnet-5[1m].5 keeps its dot; agent-wiki
     notes/claude-code/2026-12-04-auto-compact-window-parsing-5.md, section 4), then [1m] and [2m] removed anywhere."""
-    rewritten = re.sub(r"(claude-(?:[a-z]+-)?\d{1,2})\.(?=\d)", r"\1-", name.lower())
+    rewritten = re.sub(r"(claude-(?:[a-z]+-)?[0-9]{1,2})\.(?=[0-9])", r"\1-", name.lower())
     return re.sub(r"\[[12]m\]", "", rewritten)
 
 
@@ -191,13 +191,16 @@ def model_entry(by_model: dict, model_id: str):
     prefix (xclaude-opus-5-5) still match, as the engine finds the id inside the key (-5.md sections 2 and 3).
     Known limits: a bare alias key (opus, sonnet) is not found, though the engine resolves it; the engine applies the
     junk keys claude-opus-5-5-1 and claude-opus-5-5-0 to claude-opus-5-5, the bar does not (-3.md section 1, -5.md
-    section 4); the engine strips [1m] only at the end of a key, the bar anywhere, so claude-opus-5-5[1m]5 applies in
-    the engine and not in the bar, which sees a digit after the id (-5.md section 2); a key that holds an earlier
+    section 4); the engine strips [1m] only at the end of a key, the bar anywhere (the owner's #168 rule, kept), and the
+    engine's family lookup sees an inner one, so the two differ both ways (-5.md section 2): claude-opus-5-5[1m]5
+    applies to Opus 5.5 in the engine and not in the bar, which sees a digit after the id, and claude-opus-5-[1m]5
+    goes to Opus 5 in the engine but to Opus 5.5 in the bar, while claude-sonnet-[1m]5.5 holds no family in the engine
+    and applies to Sonnet 5 in the bar; a key that holds an earlier
     family of the engine's fixed list beside the id (claude-opus-5-5-claude-sonnet-5 for a running Sonnet) goes to that
     family in the engine and to the running one in the bar (-5.md section 2); a Bedrock or Vertex id
     (claude-opus-5-5@20251101, us.anthropic.claude-opus-5-5-20251101-v1:0) is not reduced to its model id, so it
     finds only a key that contains it."""
-    model = re.sub(r"-\d{8}$", "", _canonical_model(model_id))
+    model = re.sub(r"-[0-9]{8}$", "", _canonical_model(model_id))
     if model in by_model:
         return by_model[model]
     contained = re.compile(re.escape(model) + r"(?![0-9]|-[0-9]{1,2}(?![0-9]))")

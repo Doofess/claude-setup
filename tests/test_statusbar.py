@@ -111,10 +111,23 @@ class CompactWindowTest(unittest.TestCase):
             ("claude-opus-5-5[1M]", "claude-opus-5-5"), ("claude-opus-5-5", "claude-opus-5-5[1M]"), ("[1M]", "[1m]"),
             ("claude-opus-5-5[2m]", "claude-opus-5-5"), ("claude-opus-5-5[1m", "claude-opus-5-5"),
             ("CLAUDE-OPUS-5-5", "claude-opus-5-5"), ("Claude-Opus-5-5[1m]", "claude-opus-5-5"), ("claude-opus-5-5", "Claude-Opus-5-5"),
-            ("claude-opus-5-[1m]5", "claude-opus-5-5"),
         ):
             with self.subTest(key=key, model=model):
                 self.assertEqual(self.model_window(key, model), 200_000)
+
+    # A deliberate difference from the engine (the owner's #168 rule: [1m]/[2m] come out anywhere in a key). The engine
+    # strips [1m] only at the end of a key and its family lookup sees an inner one (-5.md section 2): it gives
+    # claude-opus-5-[1m]5 to Opus 5 and finds no family in claude-sonnet-[1m]5.5. The bar reads them as
+    # claude-opus-5-5 and claude-sonnet-5.5, so the first applies to Opus 5.5 and not Opus 5, the second to Sonnet 5.
+    def test_an_inner_1m_in_a_key_comes_out_where_the_engine_keeps_it(self):
+        self.assertEqual(self.model_window("claude-opus-5-[1m]5", "claude-opus-5-5"), 200_000)
+        self.assertEqual(self.model_window("claude-opus-5-[1m]5", "claude-opus-5"), 1_000_000)
+        self.assertEqual(self.model_window("claude-sonnet-[1m]5.5", "claude-sonnet-5"), 200_000)
+
+    # The engine's \d matches ASCII digits only, so a dot after a non-ASCII digit is no major-and-minor and stays a dot.
+    def test_a_dot_after_a_non_ascii_digit_is_not_rewritten(self):
+        self.assertEqual(self.model_window("claude-opus-٥.5", "claude-opus-٥"), 200_000)
+        self.assertEqual(self.model_window("claude-opus-5.٥", "claude-opus-5-٥"), 1_000_000)
 
     def test_a_model_entry_applies_when_its_key_continues_the_running_model_without_a_digit(self):
         for key in (
@@ -127,6 +140,10 @@ class CompactWindowTest(unittest.TestCase):
     def test_a_dated_running_model_still_finds_the_undated_entry(self):
         self.assertEqual(self.model_window("claude-opus-5-5", "claude-opus-5-5-20251101"), 200_000)
         self.assertEqual(self.model_window("claude-opus-5-5-20991231", "claude-opus-5-5-20251101[1m]"), 200_000)
+
+    def test_a_trailing_date_of_non_ascii_digits_is_not_a_date(self):
+        # the engine's \d is ASCII only, so eight Arabic-Indic digits stay part of the running id
+        self.assertEqual(self.model_window("claude-opus-5-5", "claude-opus-5-5-٢٠٢٥١١٠١"), 1_000_000)
 
     def test_a_model_entry_does_not_apply_to_another_model_or_a_digit_after_the_id(self):
         for key in ("claude-opus-4-5", "claude-opus-5", "claude-opus-5-50", "sonnet", "opus"):
