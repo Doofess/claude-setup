@@ -42,6 +42,41 @@ function writeText(path, text) {
     f.write(text);
     f.close();
 }
+// Runs fn() with ruler units in pixels, restoring the user's units after.
+function withPixels(fn) {
+    var oldUnits = app.preferences.rulerUnits;
+    app.preferences.rulerUnits = Units.PIXELS;
+    try { return fn(); }
+    finally { app.preferences.rulerUnits = oldUnits; }
+}
+// Runs fn(src) in pixels on the source document at path: the user's open copy when they have it open, left open,
+// or else opened for the run and closed unsaved after it.
+function withSource(path, fn) {
+    var file = new File(path);
+    if (!file.exists) throw new Error('Not found: ' + path);
+    return withPixels(function () {
+        var src = null, opened = false;
+        for (var i = 0; i < app.documents.length && !src; i++) {
+            // An unsaved document has no file: reading its fullName throws.
+            try { if (app.documents[i].fullName.fsName == file.fsName) src = app.documents[i]; } catch (e) {}
+        }
+        if (!src) { src = app.open(file); opened = true; }
+        try { return fn(src); }
+        finally { if (opened) src.close(SaveOptions.DONOTSAVECHANGES); }
+    });
+}
+// Runs fn(dup) on a duplicate of doc named name (merged into one layer when merged is true), and closes the duplicate
+// unsaved after: save what it makes with saveAs(..., true) or exportDocument, under a new name.
+function withDuplicate(doc, name, merged, fn) {
+    var dup = doc.duplicate(name, merged);
+    try { return fn(dup); }
+    finally { dup.close(SaveOptions.DONOTSAVECHANGES); }
+}
+// A document's name without its extension.
+function stem(doc) {
+    var n = doc.name, dot = n.lastIndexOf('.');
+    return dot > 0 ? n.substring(0, dot) : n;
+}
 // Runs fn with dialogs off, writes {ok, result|error} to resultPath (if not empty) and returns the JSON string, which
 // photoshop.ps1 prints. Why dialogs off: a dialog a script opens blocks the COM call until someone closes it by hand.
 function runJob(resultPath, fn) {

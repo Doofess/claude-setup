@@ -30,7 +30,7 @@ A step the commands lack (a crop, an adjustment, a mask) is an ExtendScript `.js
 - Start with `#include "lib.jsxinc"`, then `var A = arguments;` at the top: inside a function, `arguments` is that function's own.
 - Wrap the work in `runJob(<result path or ''>, function () { ... return { ... }; })`. It sets `displayDialogs` to NO for the run, catches errors, and returns `{ok, result}` or `{ok, error, line}` as JSON.
 - Pass each path as an argument, never inside the script's text, and pass every argument the script reads: reading past the end of `arguments` throws (Error 41).
-- Open the source, work on `src.duplicate()`, save with `saveAs(<new file>, <options>, true)` (as a copy), and close the duplicate with `SaveOptions.DONOTSAVECHANGES`; close the source the same way when your script opened it.
+- Reach the source through the lib: `withSource(<path>, function (src) { ... })` gives you the document in pixel units (the user's open copy when they have it open), and `withDuplicate(src, <name>, <merged>, function (dup) { ... })` a duplicate it closes unsaved after. Do the work on `dup` and save it with `saveAs(<new file>, <options>, true)` (as a copy) or `exportDocument`.
 - ExtendScript is ES3: build JSON with the lib's `toJson`, and write a regex that would hold a quote or a backslash as a character loop instead (the lib's `quoteStr` shows how), since such a literal breaks the parser.
 - To learn a step's script code, ask the user to install Adobe's ScriptingListener plug-in, do the step by hand once, and give you the code it logs.
 
