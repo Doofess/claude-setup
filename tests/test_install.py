@@ -2283,7 +2283,8 @@ class DesignerToolsStaticTest(unittest.TestCase):
 # The designer's command-line tools (#197): each case lifts these functions, gives them scratch folders for
 # %LOCALAPPDATA%, %ProgramFiles% and %APPDATA%, and fakes for winget, npm, the download, the PATH lookup and the user
 # Path. The fake winget puts each id's exe where $in.lands says that id's real install puts it.
-DESIGNER_CLI_FUNCTIONS = ("Format-DirKey", "Add-UserPathEntry", "Get-DesignerTools", "Find-DesignerTool",
+DESIGNER_CLI_FUNCTIONS = ("Format-DirKey", "Add-UserPathEntry", "Remove-PathEntry", "Remove-UserPathEntry",
+                          "Add-EnvironmentBroadcastType", "Get-DesignerTools", "Find-DesignerTool",
                       "Install-DesignerTool", "Get-DesignerToolRow", "Get-PhotoshopRow")
 DESIGNER_CLI_FAKES = r"""
 $fakeWinget = {
@@ -2542,8 +2543,55 @@ class DesignerCliToolsBase:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sub) as k:
             return winreg.QueryValueEx(k, "Path")
 
-    def add_path(self, sub, entry):
-        return self.run_fn("Add-UserPathEntry $in.entry $in.subKey", entry=entry, subKey=sub)
+    # A fake for the WM_SETTINGCHANGE broadcast: it logs, so a test never tells every window the Path changed.
+    NOTIFY = "{ Add-Content -LiteralPath $in.log -Value 'notify' }"
+
+    def add_path(self, sub, entry, **inputs):
+        return self.run_fn("Add-UserPathEntry $in.entry $in.subKey " + self.NOTIFY, entry=entry, subKey=sub, **inputs)
+
+    def test_a_path_write_tells_windows_once_and_a_no_op_does_not(self):
+        sub = self.scratch_key(r"C:\Tools")
+        self.assertIs(self.add_path(sub, r"C:\b"), True)
+        self.assertEqual(self.calls(), ["notify"])
+        self.assertIs(self.add_path(sub, r"C:\b"), False)
+        self.assertEqual(self.calls(), ["notify"])
+
+    def remove_path(self, sub, entry, **inputs):
+        return self.run_fn("Remove-UserPathEntry $in.entry $in.subKey " + self.NOTIFY, entry=entry, subKey=sub, **inputs)
+
+    def test_taking_an_entry_off_tells_windows_once_and_a_no_op_does_not(self):
+        sub = self.scratch_key(r"C:\a;C:\b")
+        self.assertIs(self.remove_path(sub, r"c:/B/"), True)
+        self.assertEqual((self.user_path(sub), self.calls()), ((r"C:\a", winreg.REG_EXPAND_SZ), ["notify"]))
+        self.assertIs(self.remove_path(sub, r"C:\b"), False)
+        self.assertEqual((self.user_path(sub), self.calls()), ((r"C:\a", winreg.REG_EXPAND_SZ), ["notify"]))
+
+    # An entry written with a %VARIABLE% is the folder it expands to (here CS_T, set to the scratch %LOCALAPPDATA%).
+    SET_VAR = "$env:CS_T = $in.lad; "
+
+    def test_an_entry_spelled_with_a_variable_counts_as_there(self):
+        sub = self.scratch_key(r"C:\a;%CS_T%\designer-tools\bin")
+        tools = os.path.join(self.lad, "designer-tools", "bin")
+        self.assertIs(self.run_fn(self.SET_VAR + "Add-UserPathEntry $in.entry $in.subKey " + self.NOTIFY,
+                                  entry=tools, subKey=sub), False)
+        self.assertEqual(self.user_path(sub), (r"C:\a;%CS_T%\designer-tools\bin", winreg.REG_EXPAND_SZ))
+        self.assertEqual(self.calls(), [])
+
+    def test_an_entry_spelled_with_a_variable_is_taken_off(self):
+        sub = self.scratch_key(r"C:\a;%CS_T%\designer-tools\bin;%CS_T%\other")
+        tools = os.path.join(self.lad, "designer-tools", "bin")
+        self.assertIs(self.run_fn(self.SET_VAR + "Remove-UserPathEntry $in.entry $in.subKey " + self.NOTIFY,
+                                  entry=tools, subKey=sub), True)
+        self.assertEqual(self.user_path(sub), (r"C:\a;%CS_T%\other", winreg.REG_EXPAND_SZ))
+        self.assertEqual(self.calls(), ["notify"])
+
+    def test_the_broadcast_compiles_in_this_engine(self):
+        # Only the type is made; nothing is sent. Twice, as one run adds more than one folder.
+        body = ("$t = Add-EnvironmentBroadcastType; $u = Add-EnvironmentBroadcastType; "
+                "[pscustomobject]@{ Same = [object]::ReferenceEquals($t, $u); "
+                "Params = @($t.GetMethod('SendMessageTimeout').GetParameters() | ForEach-Object { $_.ParameterType.Name }) }")
+        out = self.run_fn(body)
+        self.assertEqual(out, {"Same": True, "Params": ["IntPtr", "UInt32", "UIntPtr", "String", "UInt32", "UInt32", "UIntPtr&"]})
 
     def test_the_tools_folder_joins_the_user_path_once(self):
         sub = self.scratch_key(r"%USERPROFILE%\bin;C:\Tools")
@@ -2613,6 +2661,17 @@ class DesignerCliToolsStaticTest(unittest.TestCase):
         tail = text[table:]
         self.assertIn("Get-DesignerToolRow $", tail)
         self.assertIn("Get-PhotoshopRow ", tail)
+
+    def test_a_real_path_write_is_broadcast_and_a_scratch_one_is_not(self):
+        # The tests' scratch keys and fake notifiers keep every test from telling every window the Path changed.
+        text = read("install.ps1")
+        send = text.split("function Send-EnvironmentChange")[1].split("\n}")[0]
+        self.assertIn("::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]", send)
+        for fn in ("Add-UserPathEntry", "Remove-UserPathEntry"):
+            with self.subTest(fn=fn):
+                body = text.split("function " + fn)[1].split("\n}")[0]
+                self.assertIn("if ($changed) { if ($notify) { & $notify } "
+                              "elseif ($subKey -eq 'Environment') { [void](Send-EnvironmentChange) } }", body)
 
     def test_nothing_installs_or_updates_photoshop(self):
         code = [line for line in read("install.ps1").splitlines() if not line.lstrip().startswith("#")]

@@ -123,7 +123,8 @@ judges its finalists and changes no file. It is the one exception to "no agents 
 It runs `claude --agent designer --settings ~/.claude/designer-settings.json` and passes on whatever else you type
 after it. The settings file sets high effort, which a session started with `--agent` would otherwise ignore, and turns
 on the designer plugins (below). The command lives in `%LOCALAPPDATA%\designer-tools\bin`, a folder the installer adds
-to your user Path, so a terminal opened before the install does not find `designer`: open a new one.
+to your user Path, and then tells Windows the Path changed (a `WM_SETTINGCHANGE` broadcast). A new Windows Terminal tab, or a shell
+started from Start or Win+R, finds `designer`; a shell already open keeps its old Path, so open a new one.
 
 **Its plugins, off everywhere else.** Three plugins load only in a designer session: `logo-design` (a logo process, SVG
 audit and preview scripts, and a library of logos for study), `frontend-design` (the taste behind UI elements drawn in
