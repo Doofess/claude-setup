@@ -147,8 +147,8 @@ enables his plugin, and starts large work with `/mattpocock-skills:grill-with-do
 `docs/adr/` current while it grills. Where the Domain docs entry of the project's `## Agent skills` block names another
 decision record, the lead writes each ADR there instead. In a project with a roster, its `roster-routing.md` has the
 lead hold `to-tickets`' breakdown to the project's ticket routing rule before you approve it, check that the ticket loop
-of each builder the tickets route to starts from the integration branch and merges its tip (holding `implement-spec`
-until a missing step is added), give each ticket to the builder whose area it touches, and
+of each builder the tickets route to starts on the integration branch and brings in its tip last (dispatching no
+builder until a missing step's fix is on the lead's branch), give each ticket to the builder whose area it touches, and
 send each of `implement-spec`'s review fixes back to the builder of the ticket whose change it touches, resumed, where
 the project's rules resume builders (elsewhere, one builder per area).
 

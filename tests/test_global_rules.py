@@ -233,6 +233,11 @@ class SkillCopyTest(unittest.TestCase):
         # global Memory rule is project history, not that record), and it covers each ADR the skill offers.
         for token in ("Domain docs", "`## Agent skills`", "ADR it offers", "there instead"):
             self.assertIn(token, large[0])
+        # PR #162 review round 1: the Domain docs clause itself redirects the ADR, inside grill-with-docs' bracket.
+        bracket = re.search(r"\(([^()]*Domain docs[^()]*)\)", large[0])
+        self.assertIsNotNone(bracket, large[0])
+        for token in ("ADR", "instead"):
+            self.assertIn(token, bracket.group(1))
 
     def test_large_work_in_a_roster_project_routes_tickets_and_review_fixes_by_area(self):
         # #120: to-tickets cuts slices through every layer and implement-spec sends every code-review fix to one
@@ -256,9 +261,17 @@ class SkillCopyTest(unittest.TestCase):
         # #157: the check covers the builders the tickets route to (item 12), says what each step does, a merge of the
         # tip (item 1), and offers the fix by SKILL.md's After friction (items 4 and 7), holding the run until the fix
         # is on the branch the lead's checkout runs, where the run's agents come from (item 8).
-        for token in ("route to", "integration branch", "merges", "After friction", "`SKILL.md`", "checkout's branch"):
+        # PR #162 review round 1: the tip is brought in, a rebase too (item 1); the reason names no one repo's role;
+        # the fix is offered as a SIM attempt, and no builder is dispatched before it lands, whoever started the run.
+        for token in ("route to", "integration branch", "brings in", "SIM attempt", "After friction", "`SKILL.md`",
+                      "dispatch no builder", "checkout's branch"):
             self.assertIn(token, bullets[before[0]])
+        self.assertNotIn("merger", bullets[before[0]])
         self.assertIn("After friction", sections(read(SKILL)))
+        # The check names the two steps once, and the implement-spec bullet's list uses the same names.
+        for name in ("base check", "tip merge"):
+            self.assertIn(name, bullets[before[0]])
+            self.assertIn(name, bullets[during[0]])
         self.assertIn("`tdd`", bullets[during[0]])
         # PR #121 review (SIM 0006): Matt's steps renumber, so the step is named by what it does, never by its number.
         self.assertNotRegex(text, r"(?i)\bsteps? \d", text)
