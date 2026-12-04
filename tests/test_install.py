@@ -564,6 +564,18 @@ class ParseBase:
 per_engine(ParseBase, globals())
 
 
+class AsciiTest(unittest.TestCase):
+    """install.ps1 is ASCII: the bytes alone, so it runs once, not per engine."""
+
+    def test_install_ps1_is_ascii(self):
+        # Windows PowerShell 5.1 reads a file without a BOM in the PC's ANSI code page, so a non-ASCII character parses
+        # as something else on most PCs, though not on one whose ANSI code page is UTF-8, where the parse test runs fine.
+        with open(os.path.join(ROOT, "install.ps1"), "rb") as f:
+            lines = f.read().split(b"\n")
+        bad = [n for n, line in enumerate(lines, 1) if any(b > 0x7F for b in line)]
+        self.assertEqual(bad, [], "non-ASCII bytes on these lines of install.ps1")
+
+
 ROW_DRIVER = """param([string]$ListPath, [string]$FontKept, [string]$KeepScheme)
 $ErrorActionPreference = 'Stop'
 {HELPERS}
@@ -3601,11 +3613,25 @@ class NewPcBase:
         twice = self.merge({"modelSettings": {"claude-opus-5-5": {"effortLevel": "low"}}})
         self.assertEqual(self.merge(twice), twice)
 
+    WINDOW = ("Test-IsObject", "Get-ExactProperty", "ConvertFrom-SettingsWindow", "ConvertFrom-EnvWindow", "Get-AutoCompactRow")
+
+    def window_rows(self, cases):
+        """The row for each (settings, shell_env) case, in one engine process."""
+        out = self.run_fn(self.WINDOW, "$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
+                          "@(foreach ($c in $in.cases) { Get-AutoCompactRow $c.settings $tpl ([string]$c.shell) })",
+                          cases=[{"settings": s, "shell": e} for s, e in cases], template=os.path.join(ROOT, "settings.json"))
+        return out if isinstance(out, list) else [out]
+
     def window_row(self, settings, shell_env=""):
-        return self.run_fn(("Test-IsObject", "ConvertTo-WindowTokens", "Get-AutoCompactRow"),
-                           "$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
-                           "Get-AutoCompactRow $in.settings $tpl $in.shell",
-                           settings=settings, shell=shell_env, template=os.path.join(ROOT, "settings.json"))
+        return self.window_rows([(settings, shell_env)])[0]
+
+    def assert_window_rows(self, cases):
+        """cases: (settings, shell_env, Actual, Ok); an Actual of None checks only Ok."""
+        rows = self.window_rows([(s, e) for s, e, _, _ in cases])
+        self.assertEqual(len(rows), len(cases))
+        for (settings, shell, actual, ok), r in zip(cases, rows, strict=True):
+            got = (r["Actual"], r["Ok"]) if actual is not None else (None, r["Ok"])
+            self.assertEqual(got, (actual, ok), (settings, shell))
 
     def test_the_window_row_reads_opus_window_from_its_model_settings(self):
         r = self.window_row({"autoCompactWindow": 300000, "modelSettings": {"claude-opus-5-5": {"effortLevel": "xhigh", "autoCompactWindow": 400000}}})
@@ -3624,23 +3650,134 @@ class NewPcBase:
                                                "claude-opus-5-5": {"autoCompactWindow": 1000000}}})
         self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 1000000 (modelSettings)", False))
 
-    def test_the_window_row_compares_token_counts_as_statusbar_parses_them(self):
-        # Only cases the engine agrees with (2.1.336, probed 2026-12-04; C:\dev\agent-wiki\shared\notes\claude-code\
-        # 2026-12-04-auto-compact-window-parsing.md). A settings file keeps only an integer of 100000 or more (or "auto"
-        # in a model entry) and drops every string, "400k" and "400000" too; JSON reads 400000.0 as that integer. In
-        # CLAUDE_CODE_AUTO_COMPACT_WINDOW, 400k, 400K and 0.4M are 400000, but a bare 400 is 400 tokens, clamped to the
-        # 100000 minimum. The row's parser reads settings strings and a bare 400 otherwise, so no case pins those here.
-        for value in (400000, 400000.0):
-            r = self.window_row({"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": value}}})
-            self.assertTrue(r["Ok"], (value, r))
-        for value in ("1000", "999", "1M", "1G", True, "auto", 400, 1000000):
-            r = self.window_row({"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": value}}})
-            self.assertFalse(r["Ok"], (value, r))
-        for value in ("400k", "400K", "0.4M", "400000"):
-            r = self.window_row({}, value)
-            self.assertTrue(r["Ok"], (value, r))
-        r = self.window_row({}, "400K")
-        self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 400K (CLAUDE_CODE_AUTO_COMPACT_WINDOW in the environment)", True))
+    # The value forms, as Claude Code 2.1.336 reads them (engine probe, 2026-12-04: C:\dev\agent-wiki\shared\notes\
+    # claude-code\2026-12-04-auto-compact-window-parsing.md). A model entry of "auto" is not pinned: what window Opus
+    # 5.5's "auto" gives is unprobed (#155).
+    DROPPED = "dropped: not an integer from 100000 to 9007199254740991"
+    DROPPED_MODEL = 'dropped: not "auto" or an integer from 100000 to 9007199254740991'
+
+    def test_a_mis_cased_settings_key_is_not_read(self):
+        # The engine's settings keys are case-sensitive; PowerShell's property lookup is not, so the row checks the case.
+        opus = {"autoCompactWindow": 400000}
+        self.assert_window_rows([
+            ({"AutoCompactWindow": 400000}, "", "claude-opus-5-5: auto (unset)", False),
+            ({"modelSettings": {"claude-opus-5-5": {"AutoCompactWindow": 400000}}}, "", "claude-opus-5-5: auto (unset)", False),
+            ({"ModelSettings": {"claude-opus-5-5": opus}}, "", "claude-opus-5-5: auto (unset)", False),
+            ({"modelSettings": {"Claude-Opus-5-5": opus}}, "", "claude-opus-5-5: auto (unset)", False)])
+
+    def test_a_mis_cased_env_block_is_not_read_though_the_variable_name_is_any_case(self):
+        # "Env" is no env block to the engine, so it neither feeds the row nor hides the shell's value; inside "env"
+        # the variable's name counts in any case, as Windows reads it.
+        opus = {"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 400000}}}
+        self.assert_window_rows([
+            (dict(opus, Env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "500000"}), "", "claude-opus-5-5: 400000 (modelSettings)", True),
+            ({"Env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"}}, "400000",
+             "claude-opus-5-5: 400000 (CLAUDE_CODE_AUTO_COMPACT_WINDOW in the environment)", True),
+            (dict(opus, env={"claude_code_auto_compact_window": "500000"}), "",
+             "claude-opus-5-5: 500000 (env.CLAUDE_CODE_AUTO_COMPACT_WINDOW)", False)])
+
+    def test_a_settings_file_keeps_only_an_integer_of_at_least_100000(self):
+        # Probed: a model entry's "400k", "0.4M" and "400000" fall back to the top level; so does the integer 400, with
+        # no clamp. A value the engine drops fails the row, even where the top level it falls back to is right.
+        def opus(value, top):
+            return {"autoCompactWindow": top, "modelSettings": {"claude-opus-5-5": {"autoCompactWindow": value}}}
+        cases = [(opus(400000, 300000), "", "claude-opus-5-5: 400000 (modelSettings)", True),
+                 (opus(400000.0, 300000), "", None, True),
+                 (opus(1000000, 300000), "", "claude-opus-5-5: 1000000 (modelSettings)", False)]
+        for value, shown in (("400k", '"400k"'), ("0.4M", '"0.4M"'), ("400000", '"400000"'), (400, "400"),
+                             (99999, "99999"), ("1M", '"1M"'), (True, "true")):
+            cases.append((opus(value, 300000), "",
+                           f"claude-opus-5-5: 300000 (top level), modelSettings.claude-opus-5-5 {shown} {self.DROPPED_MODEL}", False))
+        cases.append((opus("400k", 400000), "",
+                      f'claude-opus-5-5: 400000 (top level), modelSettings.claude-opus-5-5 "400k" {self.DROPPED_MODEL}', False))
+        self.assert_window_rows(cases)
+
+    def test_the_top_level_drops_auto_and_every_string(self):
+        # Probed: a top-level "400k", "auto", "400000" or 400 is dropped, as in a model entry; the top level takes no "auto".
+        cases = [({"autoCompactWindow": 400000}, "", "claude-opus-5-5: 400000 (top level)", True)]
+        for value, shown in (("400k", '"400k"'), ("auto", '"auto"'), ("400000", '"400000"'), (400, "400")):
+            cases.append(({"autoCompactWindow": value}, "",
+                          f"claude-opus-5-5: auto (unset), top-level autoCompactWindow {shown} {self.DROPPED}", False))
+        self.assert_window_rows(cases)
+
+    def test_a_dropped_model_entry_falls_to_its_1m_or_dated_spelling(self):
+        # Read from 2.1.336's binary, not observed: the lookup skips a dropped entry, so another spelling of the model's
+        # key still counts.
+        self.assert_window_rows([({"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": "400k"},
+                                                     "claude-opus-5-5[1m]": {"autoCompactWindow": 400000}}}, "",
+                                  ("claude-opus-5-5: 400000 (modelSettings claude-opus-5-5[1m]), "
+                                   f'modelSettings.claude-opus-5-5 "400k" {self.DROPPED_MODEL}'), False)])
+
+    def test_a_dropped_spelling_counts_only_where_it_would_have_been_used(self):
+        # Read from 2.1.336's binary: the exact key wins, else the first other spelling with a kept value. A dropped
+        # entry fails the row only where, kept, it would have been the window, as a dropped top level does.
+        def per(entries):
+            return {"modelSettings": {k: {"autoCompactWindow": v} for k, v in entries}}
+        self.assert_window_rows([
+            (per([("claude-opus-5-5", 400000), ("claude-opus-5-5[1m]", "400k")]), "", "claude-opus-5-5: 400000 (modelSettings)", True),
+            (per([("claude-opus-5-5[1m]", "400k"), ("claude-opus-5-5", 400000)]), "", "claude-opus-5-5: 400000 (modelSettings)", True),
+            (per([("claude-opus-5-5[1m]", 400000), ("claude-opus-5-5-20261101", "400k")]), "",
+             "claude-opus-5-5: 400000 (modelSettings claude-opus-5-5[1m])", True),
+            (per([("claude-opus-5-5[1m]", "400k"), ("claude-opus-5-5-20261101", 400000)]), "",
+             f'claude-opus-5-5: 400000 (modelSettings claude-opus-5-5-20261101), modelSettings.claude-opus-5-5[1m] "400k" {self.DROPPED_MODEL}',
+             False)])
+
+    def test_the_env_variable_reads_suffixes_and_a_bare_number_as_tokens(self):
+        # Probed: 400k and 0.4M are 400000 and 1000000.0 is 1000000; a bare 400 or 99999 is that many tokens, raised to
+        # the 100000 minimum. 400K is read from the binary (it lowercases the suffix).
+        env = "CLAUDE_CODE_AUTO_COMPACT_WINDOW in the environment"
+        cases = [({}, value, f"claude-opus-5-5: {value} ({env})", True) for value in ("400k", "0.4M", "400K", "400000")]
+        cases += [({}, "1000000.0", f"claude-opus-5-5: 1000000.0 ({env})", False),
+                  ({}, "400", f"claude-opus-5-5: 400 ({env}), 400 tokens raised to the 100000 minimum", False),
+                  ({}, "99999", f"claude-opus-5-5: 99999 ({env}), 99999 tokens raised to the 100000 minimum", False)]
+        self.assert_window_rows(cases)
+
+    def test_the_env_variable_reads_separators_and_exponents_as_the_engine_does(self):
+        # Probed (the notes' follow-up table): a bare value takes an exponent or one kind of thousands separator, else
+        # its leading integer, as JavaScript's parseInt (400abc is 400); a suffixed one its leading decimal, as
+        # parseFloat ("400 k"), rounded (100.0006k is 100001); the value is trimmed. 0.5k, 4.5e4 and 400000abc are read
+        # from the binary, not observed.
+        env = "CLAUDE_CODE_AUTO_COMPACT_WINDOW in the environment"
+        # The no-break spaces (U+00A0, U+202F) are read from the binary too; under Windows PowerShell 5.1 they match only
+        # if install.ps1 spells them in ASCII, as it reads a file without a BOM as ANSI.
+        cases = [({}, value, f"claude-opus-5-5: {value} ({env})", True)
+                 for value in ("400,000", "400_000", "400 000", "400 000", "400 000", "4e5", "+400000", "400 k",
+                               "400000abc")]
+        cases += [({}, "  400k  ", f"claude-opus-5-5: 400k ({env})", True),
+                  ({}, "1e6", f"claude-opus-5-5: 1e6 ({env})", False),
+                  ({}, "100.0006k", f"claude-opus-5-5: 100.0006k ({env})", False),
+                  ({}, "400abc", f"claude-opus-5-5: 400abc ({env}), 400 tokens raised to the 100000 minimum", False),
+                  ({}, "0.5k", f"claude-opus-5-5: 0.5k ({env}), 500 tokens raised to the 100000 minimum", False),
+                  ({}, "4.5e4", f"claude-opus-5-5: 4.5e4 ({env}), 45000 tokens raised to the 100000 minimum", False)]
+        self.assert_window_rows(cases)
+
+    def test_the_env_variable_rounds_a_fraction(self):
+        # Probed: the engine rounds a fraction rather than truncating it, so 399.9996k is the template's 400000.
+        env = "CLAUDE_CODE_AUTO_COMPACT_WINDOW in the environment"
+        self.assert_window_rows([({}, "399.9996k", f"claude-opus-5-5: 399.9996k ({env})", True)])
+
+    def test_an_empty_env_value_is_passed_over_silently_and_still_hides_the_shells(self):
+        # Probed: the engine ignores an empty value with no warning, so the row reads on with no fail note. An empty
+        # settings.json entry still hides the shell's value: with the shell's 400000 and the top level's 300000, the
+        # engine used 300000.
+        opus = {"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 400000}}}
+        empty = {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": ""}
+        self.assert_window_rows([(opus, "", "claude-opus-5-5: 400000 (modelSettings)", True),
+                                 (dict(opus, env=empty), "", "claude-opus-5-5: 400000 (modelSettings)", True),
+                                 (dict(opus, env=empty), "500000", "claude-opus-5-5: 400000 (modelSettings)", True),
+                                 ({"autoCompactWindow": 300000, "env": empty}, "400000", "claude-opus-5-5: 300000 (top level)", False)])
+
+    def test_a_settings_integer_above_the_safe_limit_is_dropped(self):
+        # Probed at the top level: 9007199254740991 (2**53 - 1) is kept (the model clamps it), 9007199254740993 and
+        # 10**20 are dropped.
+        self.assert_window_rows([
+            ({"autoCompactWindow": 2**53 - 1}, "", "claude-opus-5-5: 9007199254740991 (top level)", False),
+            ({"autoCompactWindow": 2**53 + 1}, "",
+             f"claude-opus-5-5: auto (unset), top-level autoCompactWindow 9007199254740993 {self.DROPPED}", False)])
+        r = self.window_row({"autoCompactWindow": 10**20})
+        self.assertTrue(r["Actual"].startswith("claude-opus-5-5: auto (unset), top-level autoCompactWindow "), r)
+        self.assertTrue(r["Actual"].endswith(self.DROPPED), r)
+        self.assertFalse(r["Ok"])
 
     def test_the_env_variable_beats_every_setting_and_settings_env_beats_the_shells(self):
         opus = {"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 400000}}}
@@ -3649,17 +3786,23 @@ class NewPcBase:
         r = self.window_row(dict(opus, env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"}), "400000")
         self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 300000 (env.CLAUDE_CODE_AUTO_COMPACT_WINDOW)", False))
 
-    def test_an_env_value_the_status_bar_cannot_parse_is_skipped_for_model_settings(self):
-        # statusbar.py's _parse_window drops "abc" or "0" and reads modelSettings (#98 item 6). A settings.json env value
-        # still hides the shell's, as Claude Code puts it over the shell's, so the bar never sees the shell's either.
+    def test_an_env_value_the_engine_ignores_falls_back_and_fails_the_row(self):
+        # Probed: Claude Code ignores "abc", "0.5" and "auto" ("isn't a usable size") and reads modelSettings; so too a
+        # non-integer exponent form ("1.5e0", "4.00005e4": no fall-through to parseInt) and a suffixed value under 1
+        # before rounding ("0.0007k", "0.0004k"), probed on 2.1.336, 2026-12-04. "0", "-5"
+        # and the infinite "1e400" and "1e400k" are read from the binary (under 1, or not a safe integer, is unusable;
+        # Windows PowerShell 5.1's [double]::Parse throws on 1e400, which must not end the check). A settings.json env
+        # value still hides the shell's, as Claude Code puts it over the shell's.
         opus = {"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 400000}}}
-        for value in ("abc", "0", "-5"):
-            with self.subTest(value=value):
-                for settings, shell in ((dict(opus, env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": value}), ""),
-                                        (dict(opus, env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": value}), "500000"),
-                                        (opus, value)):
-                    r = self.window_row(settings, shell)
-                    self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 400000 (modelSettings)", True), (settings, shell))
+        cases = []
+        for value in ("abc", "0.5", "auto", "1.5e0", "4.00005e4", "0.0007k", "0.0004k", "0", "-5", "1e400", "1e400k"):
+            in_env = dict(opus, env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": value})
+            for settings, shell, where in ((in_env, "", "env.CLAUDE_CODE_AUTO_COMPACT_WINDOW"),
+                                           (in_env, "500000", "env.CLAUDE_CODE_AUTO_COMPACT_WINDOW"),
+                                           (opus, value, "CLAUDE_CODE_AUTO_COMPACT_WINDOW in the environment")):
+                cases.append((settings, shell,
+                              f'claude-opus-5-5: 400000 (modelSettings), {where} "{value}" ignored: not a usable size', False))
+        self.assert_window_rows(cases)
 
 
 per_engine(NewPcBase, globals())

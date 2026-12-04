@@ -16,8 +16,8 @@ The line along the bottom of Claude Code, read left to right:
 - **Where you are**: the repo (GitHub in violet, GitLab in its orange with its own icon, read from the origin remote) and the branch (Claude Code shows the PR badge itself; on the hint line the mod draws its `#` yellow and the number white and underlined, still a link to the PR).
 - **Who is working**: the model and the effort level. Each model and each effort level has its own colour, so you can
   tell at a glance whether you're on Opus (Claude orange) or Sonnet, at high or medium. Fable's name is a gold gradient, and a running Fable subagent's row pulses.
-- **How full the context is**: a meter that reaches 100% at the auto-compact point (about 367k of Opus 5.5's 400k window,
-  267k of the 300k window other models get), not at the end of the window. When it's full, it's time to `/clear`.
+- **How full the context is**: a meter that reaches 100% at the auto-compact point (about 367k of Opus 5.5's 400k auto-compact
+  window, in its 1M context; 267k of the 300k auto-compact window other models get), not at the end of the window. When it's full, it's time to `/clear`.
 - **How much plan is left**: the 5-hour and 7-day usage meters, each with the time until it resets.
 - **What the session has cost**, in green.
 - **How long the session has run**, beside a clock, both in the repo name's violet.
@@ -460,10 +460,20 @@ row is wrong. It checks everything that decides what the screen looks like: the 
 face and `cellHeight`, the `Campbell` colour scheme, `Claude Code settings` (`~/.claude/settings.json` there and a
 JSON object; before the first install it reads `missing`, a FAIL, and the rows that read the file fail with it, with
 no raw error), Claude Code's theme (`custom:clear` with its file), the status line command (ending in `--labels`
-exactly when the PC has no Nerd Font), `Auto-compact window` (the window `~/.claude/settings.json` gives Opus 5.5, in
-Claude Code's order: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in its `env` or the shell's, then the model's `modelSettings`
-entry, then the top-level `autoCompactWindow`; a value the status bar cannot read, such as `abc` or `0`, is skipped
-as the bar skips it, though one in `env` still hides the shell's; compared as a token count against the template's 400000, and any other window is a FAIL; the `k` and `M` suffixes, as in `400k` or `0.4M`, count only in the `CLAUDE_CODE_AUTO_COMPACT_WINDOW` variable, while a settings file needs the integer 400000, as Claude Code 2.1.336 drops any string there (engine probe, 2026-12-04, in the agent-wiki's `shared/notes/claude-code/2026-12-04-auto-compact-window-parsing.md`)), the session-cards mod
+exactly when the PC has no Nerd Font), `Auto-compact window` (the auto-compact window `~/.claude/settings.json` gives
+Opus 5.5, in Claude Code's order, probed on 2.1.332: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in its `env` or the shell's
+(one in `env` hides the shell's), then the model's `modelSettings` entry, then the top-level `autoCompactWindow`. Each
+value is read as Claude Code 2.1.336 reads it (engine probe, 2026-12-04, in the agent-wiki's
+`shared/notes/claude-code/2026-12-04-auto-compact-window-parsing.md`): a settings file keeps only an integer from
+100000 to 2^53-1 (or `auto` in a `modelSettings` entry) and drops anything else, `"400k"`, `"400000"` and `400`
+included, falling back to the next source, and reads its keys only in their exact case (`AutoCompactWindow` is no
+window); the variable takes the `k` and `M` suffixes, as in `400k` or `0.4M`,
+thousands separators (`400,000`) and exponents (`4e5`), and reads a bare number as tokens, so `400` (or `400abc`) is
+raised to the 100000 minimum, while one such as `abc`, `0.5` or `auto` is ignored; an empty one is passed over with no FAIL, though an
+empty entry in `env` still hides the shell's value. The window is
+compared as a token count against the template's 400000, and any other window is a FAIL; so is a value Claude Code
+drops, ignores or raises, with the reason beside the window. An `auto` or unset window is a FAIL too: what window it
+gives Opus 5.5 is unprobed), the session-cards mod
 being loaded (from the clone's `mods/session-cards`, or for a worktree's `-Check` its main checkout's, which the
 install from main listed; the `claude plugin validate --strict` before the table runs on the worktree's own folder, so
 a branch's mod errors fail its `-Check`), and Claude Code 2.1.308+ from the native installer (`claude` resolving to `~/.local/bin/claude.exe`,
@@ -534,7 +544,7 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 ## Daily habits
 
 - `/clear` when the context meter nears 100% (the auto-compact point), or when `/context` shows usage near 367k on
-  Opus 5.5 (267k on a model with the 300k window).
+  Opus 5.5 (267k on a model with the 300k auto-compact window).
 - `/usage` weekly; `/context` when a session feels heavy; `/skill-doctor` monthly to spot skills that load but never run.
 - Start sessions from the repo folder, not `C:\Windows\System32`. Windows Terminal opens in `C:\dev`, and the
   PowerShell 7 profile moves a shell started in System32 (Start menu, taskbar) to `C:\dev`.
@@ -587,7 +597,7 @@ The user level (written into `~/.claude/` on every PC) holds only:
 
 - the template (`settings.json` here, written into `~/.claude/settings.json`): the status line, the `custom:clear`
   theme, the session-cards mod, permissions (`bypassPermissions`), the model (`opus`) at `xhigh` effort, the 11 skills
-  no project uses turned off, and a few preferences (`autoCompactWindow` at 300k, with Opus 5.5's own 400k in
+  no project uses turned off, and a few preferences (`autoCompactWindow` at 300k, with Opus 5.5's own 400k auto-compact window in
   `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run);
 - the global rules (`global/CLAUDE.md` here, written as `~/.claude/CLAUDE.md`; see [The team lead](#the-team-lead));
 - skills: `advisor-switch`, `chief-of-staff`, `setup-check` and `pre-merge-review`;
