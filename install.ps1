@@ -1185,13 +1185,13 @@ function Remove-RetiredSkills([string[]]$names, [string]$skillsDir, [string]$bac
   return [pscustomobject]@{ Removed = $removed; Row = $row }
 }
 
-# Rebuilds this process's Path after an install changed the registry's: the machine Path, then the user Path, then the
-# entries only this process had. Each folder comes once (as Format-DirKey compares, %VARS% expanded) and empty entries
-# go, so a run that refreshes it many times keeps it the same length. $machine and $user are parameters for the tests.
-function Update-ProcessPath([string]$machine = [Environment]::GetEnvironmentVariable('Path', 'Machine'), [string]$user = [Environment]::GetEnvironmentVariable('Path', 'User')) {
+# Two ';'-separated Paths joined: $first's entries in their order, then each of $more's that $first lacks. Each folder
+# comes once (as Format-DirKey compares, %VARS% expanded; an entry is written expanded) and empty entries go, so joining
+# the same Path again changes nothing.
+function Join-PathEntries([string]$first, [string]$more) {
   $seen = @{}
   $out = New-Object 'System.Collections.Generic.List[string]'
-  foreach ($e in @(($machine -split ';') + ($user -split ';') + ($env:Path -split ';'))) {
+  foreach ($e in @(($first -split ';') + ($more -split ';'))) {
     $full = [Environment]::ExpandEnvironmentVariables($e.Trim())
     if (-not $full) { continue }
     $k = Format-DirKey $full
@@ -1199,7 +1199,20 @@ function Update-ProcessPath([string]$machine = [Environment]::GetEnvironmentVari
     $seen[$k] = $true
     $out.Add($full)
   }
-  $env:Path = $out -join ';'
+  $out -join ';'
+}
+
+# The Path a shell Explorer starts now gets: the registry's machine Path, then its user Path. $machine and $user are
+# parameters for the tests. Reads only.
+function Get-RegistryPath([string]$machine = [Environment]::GetEnvironmentVariable('Path', 'Machine'), [string]$user = [Environment]::GetEnvironmentVariable('Path', 'User')) {
+  Join-PathEntries $machine $user
+}
+
+# Refreshes this process's Path after an install changed the registry's: its own entries stay first, in their order (a
+# venv or a version manager's shims keep their priority), then each registry entry it lacks. $registryPath is
+# Get-RegistryPath's, a parameter for the tests.
+function Update-ProcessPath([string]$registryPath = (Get-RegistryPath)) {
+  $env:Path = Join-PathEntries $env:Path $registryPath
 }
 
 # A ';'-separated Path without $entry: every entry equal to it (ignoring slash style, trailing slash and case, %VARS%
@@ -2044,20 +2057,46 @@ function Install-TasteNotesFolder([string]$syncDir, [switch]$DryRun) {
   return $r
 }
 
+# Runs $exe with $argv, $path as its Path (when given; this process's stays as it is), on this console, and returns its
+# stdout's lines, read as UTF-8; its stderr is dropped. Sets $LASTEXITCODE. An argument with a space is double-quoted, so
+# none may hold a double quote or end in a backslash.
+function Invoke-NativeWithPath([string]$exe, [string]$path, [string[]]$argv) {
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $exe
+  $psi.Arguments = (@($argv | ForEach-Object { if ($_ -eq '' -or $_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' ')
+  $psi.UseShellExecute = $false
+  $psi.CreateNoWindow = $false
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
+  if ($path) { $psi.EnvironmentVariables['Path'] = $path }
+  $p = [System.Diagnostics.Process]::Start($psi)
+  try {
+    $err = $p.StandardError.ReadToEndAsync()   # read alongside stdout, so neither pipe fills and stalls the child
+    $out = $p.StandardOutput.ReadToEnd()
+    $p.WaitForExit()
+    [void]$err.Result
+    $global:LASTEXITCODE = $p.ExitCode
+  } finally { $p.Dispose() }
+  $out -split "`r?`n"
+}
+
 # The file $shell ('powershell', 'pwsh', 'git-bash' or 'cmd'), started from $exe, runs for the command $name (a bare
 # word): its full Windows path, '' when it finds none, or $null when $exe is not there. Each shell looks it up by its own
 # rules: PowerShell's Get-Command, Git Bash's `command -v` (a login shell, as Windows Terminal starts it), and for cmd the
 # first `where` match whose extension is in PATHEXT (`where` lists a file with no extension too, which cmd never runs).
-# No profile or AutoRun runs, so a check runs none of the user's code but Git Bash's login files. Changes nothing.
-function Resolve-ShellCommand([string]$shell, [string]$exe, [string]$name) {
+# No profile or AutoRun runs, so a check runs none of the user's code but Git Bash's login files. The shell starts with
+# $path as its Path (Get-RegistryPath's: what a shell opened after the install gets, not this process's older one), set
+# on the shell alone. Changes nothing.
+function Resolve-ShellCommand([string]$shell, [string]$exe, [string]$name, [string]$path) {
   if (-not $exe -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) { return $null }
   # No double quote in any argument: Windows PowerShell 5.1 passes one to a native command unescaped.
   if ($shell -eq 'git-bash') { $a = @('-l', '-c', "command -v $name | cygpath -w -f -") }
   elseif ($shell -eq 'cmd') { $a = @('/d', '/c', 'where', $name) }
   else { $a = @('-NoProfile', '-NonInteractive', '-Command', "(Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1).Source") }
   # UTF-8 output, stderr apart, never throws. No GetNewClosure: its module scope keeps the caller's 'Stop', and
-  # Windows PowerShell 5.1 then throws on `where`'s stderr; $exe is found up the call stack.
-  $c = Invoke-Git { & $exe @args } $a
+  # Windows PowerShell 5.1 then throws on `where`'s stderr; $exe and $path are found up the call stack.
+  $c = Invoke-Git { Invoke-NativeWithPath $exe $path $args } $a
   $lines = @($c.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ })
   if ($shell -eq 'cmd') {
     $exts = @($env:PATHEXT -split ';' | Where-Object { $_ })
@@ -4611,7 +4650,10 @@ $designerShells = @{
   'powershell' = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'); 'pwsh' = $pwshPath
   'git-bash' = $(if (Test-Path -LiteralPath $gitBash -PathType Leaf) { $gitBash } else { '' }); 'cmd' = $env:ComSpec
 }
-try { $sameRows += Get-DesignerCommandRows $designerBin $designerSettings { param([string]$shell) Resolve-ShellCommand $shell $designerShells[$shell] 'designer' } } catch { Add-SameRow 'Designer launcher' "designer.cmd and designer in $designerBin" "unreadable: $($_.Exception.Message)" $false }
+# Each shell is asked with the Path a shell opened now gets, so a check run from a terminal older than the install
+# still finds designer; this process's own Path stays as it is.
+$designerPath = Get-RegistryPath
+try { $sameRows += Get-DesignerCommandRows $designerBin $designerSettings { param([string]$shell) Resolve-ShellCommand $shell $designerShells[$shell] 'designer' $designerPath } } catch { Add-SameRow 'Designer launcher' "designer.cmd and designer in $designerBin" "unreadable: $($_.Exception.Message)" $false }
 try { $sameRows += (Install-TasteNotesFolder $syncDir -DryRun).Row } catch { Add-SameRow 'Taste notes folder' "$syncDir\designer" "unreadable: $($_.Exception.Message)" $false }
 # The designer plugins (#201): each installed and off at user scope, and logo-design-skill's checkout at the pin and
 # known as its marketplace. Reads only.
