@@ -164,15 +164,22 @@ ENV_WINDOW = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 
 
 def _canonical_model(name: str) -> str:
-    """A model id or modelSettings key as the engine reads it: lowercase, [1m] and [2m] removed anywhere, in any case."""
-    return re.sub(r"\[[12]m\]", "", name, flags=re.IGNORECASE).lower()
+    """A model id or modelSettings key as the engine reads it, in its order: lowercase, then a dot right after the major
+    turned into a hyphen (claude-sonnet-5.5 is claude-sonnet-5-5; the engine's own rewrite, unanchored, run with any
+    [1m] still in the string, so claude-sonnet-5[1m].5 keeps its dot; agent-wiki
+    notes/claude-code/2026-12-04-auto-compact-window-parsing-5.md, section 4), then [1m] and [2m] removed anywhere."""
+    # Unicode \d on purpose: the engine reads ASCII digits here, but its substring fallback then gives the outcomes
+    # this \d gives (-5.md section 4; tests: gives_the_engines_outcome_through_its_fallback). Do not make it [0-9].
+    rewritten = re.sub(r"(claude-(?:[a-z]+-)?\d{1,2})\.(?=\d)", r"\1-", name.lower())
+    return re.sub(r"\[[12]m\]", "", rewritten)
 
 
 def model_entry(by_model: dict, model_id: str):
     """The modelSettings value for the running model, or None. Engine 2.1.336 canonicalises the key and the model, then
     resolves the model family inside the key (agent-wiki notes/claude-code/2026-12-04-auto-compact-window-parsing-2.md,
     sections 3 and 4, and -3.md). The bar has no family table, so by the owner's rule (#168) the running model is
-    canonicalised (lowercase, [1m]/[2m] stripped, a trailing -YYYYMMDD dropped, so a dated id finds its undated key) and:
+    canonicalised (lowercase, a dot right after the major rewritten to a hyphen, [1m]/[2m] stripped, in the engine's
+    order, then a trailing -YYYYMMDD dropped, so a dated id finds its undated key) and:
     - a key that already is that canonical id wins, whatever the file order or the running spelling (-3.md section 2);
     - else the first key in file order that contains the id applies, the exact running spelling getting no preference
       (-3.md section 3). Right after the id, a digit or a version segment (-1, -12) makes it another model (-3.md
@@ -180,11 +187,22 @@ def model_entry(by_model: dict, model_id: str):
     One settings file's entries go in at a time (compact_window): the engine picks a winner per file, then the higher
     priority file's entry overrides a lower one whatever either key's spelling (observed, agent-wiki
     notes/claude-code/2026-12-04-auto-compact-window-parsing-4.md).
+    A dot right after the major is a hyphen in the model and in each key, before any matching (the engine's own rewrite,
+    -5.md sections 1 and 4): claude-sonnet-5.5 is claude-sonnet-5-5, another model from claude-sonnet-5, and
+    claude-opus-5.5 is claude-opus-5-5. Every other tail (a dot after the minor, _, -x, -latest, x) and any left
+    prefix (xclaude-opus-5-5) still match, as the engine finds the id inside the key (-5.md sections 2 and 3).
     Known limits: a bare alias key (opus, sonnet) is not found, though the engine resolves it; the engine applies the
-    junk keys claude-opus-5-5-1 and claude-opus-5-5-0 to claude-opus-5-5, the bar does not; a Bedrock or Vertex id
+    junk keys claude-opus-5-5-1 and claude-opus-5-5-0 to claude-opus-5-5, the bar does not (-3.md section 1, -5.md
+    section 4); the engine strips [1m] only at the end of a key, the bar anywhere (the owner's #168 rule, kept), and the
+    engine's family lookup sees an inner one, so the two differ both ways (-5.md section 2): claude-opus-5-5[1m]5
+    applies to Opus 5.5 in the engine and not in the bar, which sees a digit after the id, and claude-opus-5-[1m]5
+    goes to Opus 5 in the engine but to Opus 5.5 in the bar, while claude-sonnet-[1m]5.5 holds no family in the engine
+    and applies to Sonnet 5 in the bar; a key that holds an earlier
+    family of the engine's fixed list beside the id (claude-opus-5-5-claude-sonnet-5 for a running Sonnet) goes to that
+    family in the engine and to the running one in the bar (-5.md section 2); a Bedrock or Vertex id
     (claude-opus-5-5@20251101, us.anthropic.claude-opus-5-5-20251101-v1:0) is not reduced to its model id, so it
     finds only a key that contains it."""
-    model = re.sub(r"-\d{8}$", "", _canonical_model(model_id))
+    model = re.sub(r"-\d{8}$", "", _canonical_model(model_id))  # Unicode \d on purpose, as in _canonical_model
     if model in by_model:
         return by_model[model]
     contained = re.compile(re.escape(model) + r"(?![0-9]|-[0-9]{1,2}(?![0-9]))")

@@ -111,10 +111,27 @@ class CompactWindowTest(unittest.TestCase):
             ("claude-opus-5-5[1M]", "claude-opus-5-5"), ("claude-opus-5-5", "claude-opus-5-5[1M]"), ("[1M]", "[1m]"),
             ("claude-opus-5-5[2m]", "claude-opus-5-5"), ("claude-opus-5-5[1m", "claude-opus-5-5"),
             ("CLAUDE-OPUS-5-5", "claude-opus-5-5"), ("Claude-Opus-5-5[1m]", "claude-opus-5-5"), ("claude-opus-5-5", "Claude-Opus-5-5"),
-            ("claude-opus-5-[1m]5", "claude-opus-5-5"),
         ):
             with self.subTest(key=key, model=model):
                 self.assertEqual(self.model_window(key, model), 200_000)
+
+    # A deliberate difference from the engine (the owner's #168 rule: [1m]/[2m] come out anywhere in a key). The engine
+    # strips [1m] only at the end of a key and its family lookup sees an inner one (-5.md section 2): it gives
+    # claude-opus-5-[1m]5 to Opus 5 and finds no family in claude-sonnet-[1m]5.5. The bar reads them as
+    # claude-opus-5-5 and claude-sonnet-5.5, so the first applies to Opus 5.5 and not Opus 5, the second to Sonnet 5.
+    def test_an_inner_1m_in_a_key_comes_out_where_the_engine_keeps_it(self):
+        self.assertEqual(self.model_window("claude-opus-5-[1m]5", "claude-opus-5-5"), 200_000)
+        self.assertEqual(self.model_window("claude-opus-5-[1m]5", "claude-opus-5"), 1_000_000)
+        self.assertEqual(self.model_window("claude-sonnet-[1m]5.5", "claude-sonnet-5"), 200_000)
+
+    # Non-ASCII digits (Arabic-Indic here), traced through the engine in -5.md section 4: its dot rewrite and its date
+    # check read ASCII digits only, but its substring fallback (path B) then reaches what the bar's Unicode \d gives
+    # directly, so the bar keeps \d in the dot rewrite and the date drop on purpose.
+    def test_a_dot_between_non_ascii_digits_gives_the_engines_outcome_through_its_fallback(self):
+        # no family in the key or the model, the exact match fails, the dot is not rewritten by the engine: no entry
+        self.assertEqual(self.model_window("claude-opus-٥.5", "claude-opus-٥"), 1_000_000)
+        # the engine finds claude-opus-5 in both: an entry
+        self.assertEqual(self.model_window("claude-opus-5.٥", "claude-opus-5-٥"), 200_000)
 
     def test_a_model_entry_applies_when_its_key_continues_the_running_model_without_a_digit(self):
         for key in (
@@ -127,6 +144,10 @@ class CompactWindowTest(unittest.TestCase):
     def test_a_dated_running_model_still_finds_the_undated_entry(self):
         self.assertEqual(self.model_window("claude-opus-5-5", "claude-opus-5-5-20251101"), 200_000)
         self.assertEqual(self.model_window("claude-opus-5-5-20991231", "claude-opus-5-5-20251101[1m]"), 200_000)
+
+    def test_a_trailing_date_of_non_ascii_digits_gives_the_engines_outcome_through_its_fallback(self):
+        # the engine's trailer check fails on the eight Arabic-Indic digits, then path B finds claude-opus-5-5: an entry
+        self.assertEqual(self.model_window("claude-opus-5-5", "claude-opus-5-5-٢٠٢٥١١٠١"), 200_000)
 
     def test_a_model_entry_does_not_apply_to_another_model_or_a_digit_after_the_id(self):
         for key in ("claude-opus-4-5", "claude-opus-5", "claude-opus-5-50", "sonnet", "opus"):
@@ -149,6 +170,46 @@ class CompactWindowTest(unittest.TestCase):
         for key, model in (("claude-opus-4-20250514", "claude-opus-4"), ("claude-opus-5-5-20251101", "claude-opus-5-5"), ("claude-opus-4-x", "claude-opus-4")):
             with self.subTest(key=key, model=model):
                 self.assertEqual(self.model_window(key, model), 200_000)
+
+    # Engine 2.1.336, agent-wiki notes/claude-code/2026-12-04-auto-compact-window-parsing-5.md, sections 1 and 4: the
+    # engine rewrites a dot right after the major to a hyphen in the running model and in every key, before it matches
+    # (claude-sonnet-5.5 is claude-sonnet-5-5, a different model from claude-sonnet-5).
+    def test_a_dot_after_the_major_makes_a_key_another_model(self):
+        for key, model in (
+            ("claude-sonnet-5.5", "claude-sonnet-5"), ("claude-sonnet-5.1", "claude-sonnet-5"),
+            ("claude-sonnet-5.5[1m]", "claude-sonnet-5"), ("claude-sonnet-5-5.5", "claude-sonnet-5"),
+        ):
+            with self.subTest(key=key, model=model):
+                self.assertEqual(self.model_window(key, model), 1_000_000)
+
+    def test_a_dot_after_the_major_is_a_hyphen_in_the_key_and_in_the_running_model(self):
+        for key, model in (
+            ("claude-opus-5.5", "claude-opus-5-5"), ("claude-opus-5-5", "claude-opus-5.5"),
+            ("claude-sonnet-5.5", "claude-sonnet-5-5"), ("claude-sonnet-5-5", "claude-sonnet-5.5"),
+            ("claude-opus-5.5[1m]", "claude-opus-5-5"), ("claude-opus-5.5-20251101", "claude-opus-5.5"),
+        ):
+            with self.subTest(key=key, model=model):
+                self.assertEqual(self.model_window(key, model), 200_000)
+
+    # The engine runs the dot rewrite with [1m] still in the string and strips it only afterwards (-5.md section 4), so a
+    # [1m] between the major and the dot leaves the dot alone: the key is claude-sonnet-5.5, which still holds
+    # claude-sonnet-5 (a dot after the minor is only a tail), not the other model claude-sonnet-5-5.
+    def test_a_1m_between_the_major_and_the_dot_keeps_the_dot_a_tail(self):
+        for key in ("claude-sonnet-5[1m].5", "claude-sonnet-5.[1m]5", "claude-sonnet-5[1M].5"):
+            with self.subTest(key=key):
+                self.assertEqual(self.model_window(key, "claude-sonnet-5"), 200_000)
+        self.assertEqual(self.model_window("claude-sonnet-5-5", "claude-sonnet-5"), 1_000_000)
+
+    # Same notes, sections 2 and 3: a dot after the minor, `_`, `-x`, `-latest`, a bare letter or a left prefix of any
+    # length is only a tail or a prefix, so the key applies (the engine finds the id inside it).
+    def test_other_tails_and_any_left_prefix_do_not_make_a_key_another_model(self):
+        for key in (
+            "claude-opus-5-5.1", "claude-opus-5-5.1[1m]", "claude-opus-5-5_5", "claude-opus-5-5-x", "claude-opus-5-5-latest",
+            "claude-opus-5-5x", "claude-opus-5-5-v2", "claude-opus-5-5@20251101", "xclaude-opus-5-5", "x-claude-opus-5-5",
+            "anthropic/claude-opus-5-5",
+        ):
+            with self.subTest(key=key):
+                self.assertEqual(self.model_window(key), 200_000)
 
     # Section 2: the key already in canonical form beats a variant spelling, in either file order, even one spelled like
     # the running model.
