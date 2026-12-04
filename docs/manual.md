@@ -147,7 +147,7 @@ The `chief-of-staff` skill (`skills/chief-of-staff/`, adapted from Matt's, with 
 folder) holds the procedures the lead runs and the wiki's conventions. The lead loads it before a session's first brief
 or wiki read, after friction, and before it changes its own setup. It cues Matt's commands only in a project that
 enables his plugin, and starts large work with `/mattpocock-skills:grill-with-docs`, which keeps `GLOSSARY.md` and
-`docs/adr/` current while it grills. Where the project's own CLAUDE.md (its AGENTS.md where it has no CLAUDE.md), or
+`docs/adr/` current while it grills. Where the project's own CLAUDE.md, or its AGENTS.md where it has no CLAUDE.md, or
 the doc its Domain docs entry points to, puts decisions somewhere other than `docs/adr/`, the lead writes each ADR
 there, or asks you where when it names no place.
 
@@ -157,12 +157,12 @@ send each of `implement-spec`'s review fixes back to the builder of the ticket w
 the project's rules resume builders (elsewhere, one builder per area). Each builder's ticket loop must start on the
 integration branch and bring in the integration branch's tip last. From the tickets' creation to the end of the
 `implement-spec` run, before a builder's first brief, whether a ticket, a review fix or a SIM fix to another builder's
-file, and again after any change to that file, the lead checks its agent file for both steps and offers you each
-missing step's fix as a SIM attempt. It checks each builder the tickets route to before the run, and holds the
+file, and again after any change to that builder's agent file, the lead checks its agent file for both steps and offers
+you each missing step's fix as a SIM attempt. It checks each builder the tickets route to before the run, and holds the
 `implement-spec` cue until each missing step's fix is on the branch the lead's checkout is on or you decline it. Every
-brief to that builder carries the step, the brief for its own fix included, until the fix lands, and for good after a
-decline. A builder spawned before the fix landed may still run its old agent file, so its resumes carry the step even
-after the fix lands.
+brief to that builder carries the step, the brief for its own fix included, until a fix lands, even after a decline
+and after the run. A builder spawned before the fix landed may still run its old agent file, so its resumes carry the
+step even after the fix lands.
 
 ### The wiki
 
