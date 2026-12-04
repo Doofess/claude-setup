@@ -74,6 +74,26 @@ function withDuplicate(doc, name, merged, fn) {
     try { return fn(dup); }
     finally { dup.close(SaveOptions.DONOTSAVECHANGES); }
 }
+// Exports dup through Save for Web as folder/name exactly, replacing a file of that name, and returns its File. Save
+// for Web rewrites file names (a space becomes '-'), so it writes tmpName first and renames that to name. A failed
+// export removes the tmpName it wrote, so the next export of that name finds the way clear.
+function saveForWebAs(dup, folder, name, opts, tmpName) {
+    var tmp = new File(folder.fsName + '/' + tmpName), f = new File(folder.fsName + '/' + name);
+    if (tmp.exists) throw new Error('Refused: ' + tmp.fsName + ' exists, and the export deletes no file it did not write');
+    try {
+        dup.exportDocument(tmp, ExportType.SAVEFORWEB, opts);
+        if (!tmp.exists) throw new Error('Save for Web wrote no file for ' + name);
+        if (f.exists && !f.remove()) throw new Error('Cannot replace ' + f.fsName);
+        if (!tmp.rename(name)) throw new Error('Rename failed: ' + name); // the last step that can fail
+    } catch (e) {
+        // Why only here: past the refusal above, a file named tmpName is this run's. Why a fresh File: a rename that
+        // worked points tmp at the finished file.
+        var left = new File(folder.fsName + '/' + tmpName);
+        if (left.exists && !left.remove()) e.message += '; delete ' + left.fsName + ' by hand';
+        throw e;
+    }
+    return f;
+}
 // A document's name without its extension.
 function stem(doc) {
     var n = doc.name, dot = n.lastIndexOf('.');
