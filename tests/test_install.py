@@ -2989,8 +2989,8 @@ class DesignerLauncherBase:
 
     @unittest.skipUnless(GIT_BASH, "Git Bash is not on this PC")
     def test_git_bash_finds_designer_on_the_given_path_under_a_login_git_bash_parent(self):
-        # A login Git Bash exports ORIGINAL_PATH, its PATH as it started, and a nested login one's /etc/profile builds its
-        # PATH from that copy, not from the Path it was handed. The shell matrix runs -Check from such a shell, which
+        # A login Git Bash exports ORIGINAL_PATH, its PATH as it started, and a nested login one's /etc/profile builds
+        # its PATH from that copy, not from the Path it was handed. The shell matrix runs -Check from such a shell, which
         # predates the install, so the probe found no designer there (#196 live check, 2026-12-05).
         bin_dir, _ = self.launcher()
         stale = os.path.expandvars(r"%SystemRoot%\System32")
