@@ -225,10 +225,11 @@ class SkillCopyTest(unittest.TestCase):
         self.assertEqual(len(large), 1, large)
         cues = re.findall(r"/mattpocock-skills:([a-z-]+)", large[0])
         self.assertEqual(cues, ["grill-with-docs", "to-spec", "to-tickets", "implement-spec"])
-        # #150: some projects keep their decisions elsewhere and forbid `docs/adr/`, so the line defers to the project's.
-        for token in ("GLOSSARY.md", "the project's own decision record"):
+        for token in ("GLOSSARY.md", "docs/adr/"):
             self.assertIn(token, large[0])
-        self.assertNotIn("docs/adr/", large[0])
+        # #150, PR #153 review: domain-modeling always writes ADRs to docs/adr/; some projects record decisions
+        # elsewhere and forbid that folder, so the lead steers it there.
+        self.assertTrue(lines_with(large[0], "records decisions elsewhere", "tell it"), large[0])
 
     def test_large_work_in_a_roster_project_routes_tickets_and_review_fixes_by_area(self):
         # #120: to-tickets cuts slices through every layer and implement-spec sends every code-review fix to one
@@ -242,9 +243,9 @@ class SkillCopyTest(unittest.TestCase):
         # PR #121 review: a builder has no Skill call for tdd (docs-writer has neither), so its own loop does those steps.
         self.assertTrue(lines_with(text, "builder whose area", "ticket loop", "stands in"), text)
         # #150: a project's builder files may lack the base check or the tip merge; the owner ruled they must carry
-        # both, so the lead checks each builder file before an implement-spec run rather than assuming it.
-        self.assertTrue(lines_with(text, "`implement-spec`", "must carry", "base check", "integration-tip merge",
-                                   "check each builder file", "before you cue"), text)
+        # both, so the lead checks each builder file before an implement-spec run and has a lacking one fixed.
+        self.assertTrue(lines_with(text, "`implement-spec`", "`tdd`", "base check", "tip merge", "builder file",
+                                   "fixed"), text)
         # PR #121 review (SIM 0006): Matt's steps renumber, so the step is named by what it does, never by its number.
         self.assertNotRegex(text, r"(?i)\bsteps? \d", text)
         sentences = [s for line in text.splitlines() for s in re.split(r"(?<=\.)\s+", line)]
