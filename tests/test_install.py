@@ -2714,6 +2714,48 @@ class DesignerCliToolsStaticTest(unittest.TestCase):
         self.assertEqual(hits, [])
 
 
+# The process PATH after an install (#204 review): rebuilt from a scratch machine and user Path, never the real ones.
+class ProcessPathBase:
+    def refresh(self, process, machine, user, times=1, **env):
+        body = ("foreach ($p in $in.env.PSObject.Properties) { Set-Item -LiteralPath ('env:' + $p.Name) -Value $p.Value }; "
+                "$env:Path = $in.process; "
+                "@(1..$in.times | ForEach-Object { Update-ProcessPath $in.machine $in.user; $env:Path })")
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        script, path = os.path.join(d, "case.ps1"), os.path.join(d, "in.json")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions("Format-DirKey", "Update-ProcessPath")).replace("{BODY}", body))
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"process": process, "machine": machine, "user": user, "times": times, "env": env}, f)
+        r = run_engine(self.engine, script, path)
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout + r.stderr)
+        out = json.loads(r.stdout)   # the Path after each call; one call's comes back unwrapped
+        return out if isinstance(out, list) else [out]
+
+    def test_machine_then_user_then_the_process_own_entries(self):
+        out = self.refresh(r"C:\Own;C:\Windows;C:\Users\u\bin", r"C:\Windows;C:\Tools", r"C:\Users\u\bin;C:\New")
+        self.assertEqual(out, [r"C:\Windows;C:\Tools;C:\Users\u\bin;C:\New;C:\Own"])
+
+    def test_repeated_calls_leave_the_path_as_it_was(self):
+        out = self.refresh(r"C:\Own;C:\Windows", r"C:\Windows;C:\Tools;", r"C:\New", times=8)
+        self.assertEqual(set(out), {r"C:\Windows;C:\Tools;C:\New;C:\Own"})
+
+    def test_an_entry_in_any_spelling_is_there_once(self):
+        # Slash style, case, trailing slash, an empty entry, a %VARIABLE%: each counts as the folder it names.
+        out = self.refresh(r"c:/tools/;C:\Own;;c:\own", r"%CS_T%\Tools;C:\Windows\\", r"C:\windows;C:\New", CS_T="C:")
+        self.assertEqual(out, [r"C:\Tools;C:\Windows\\;C:\New;C:\Own"])
+
+
+per_engine(ProcessPathBase, globals())
+
+
+class ProcessPathStaticTest(unittest.TestCase):
+    def test_every_refresh_after_an_install_rebuilds_the_path(self):
+        code = [line for line in read("install.ps1").splitlines() if not line.lstrip().startswith("#")]
+        self.assertEqual([line for line in code if '"$env:Path;" +' in line], [])
+        self.assertEqual(len([line for line in code if re.search(r"\{ Update-ProcessPath \}", line)]), 3)
+
+
 # The designer launcher (#196): the designer's agent files in ~/.claude/agents, the designer settings file, the `designer`
 # command for every shell of the shell matrix, and the taste-notes folder. Each case runs the named install.ps1 functions
 # on a scratch ~/.claude, a scratch bin folder and a scratch OneDrive folder.

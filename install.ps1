@@ -1185,6 +1185,23 @@ function Remove-RetiredSkills([string[]]$names, [string]$skillsDir, [string]$bac
   return [pscustomobject]@{ Removed = $removed; Row = $row }
 }
 
+# Rebuilds this process's Path after an install changed the registry's: the machine Path, then the user Path, then the
+# entries only this process had. Each folder comes once (as Format-DirKey compares, %VARS% expanded) and empty entries
+# go, so a run that refreshes it many times keeps it the same length. $machine and $user are parameters for the tests.
+function Update-ProcessPath([string]$machine = [Environment]::GetEnvironmentVariable('Path', 'Machine'), [string]$user = [Environment]::GetEnvironmentVariable('Path', 'User')) {
+  $seen = @{}
+  $out = New-Object 'System.Collections.Generic.List[string]'
+  foreach ($e in @(($machine -split ';') + ($user -split ';') + ($env:Path -split ';'))) {
+    $full = [Environment]::ExpandEnvironmentVariables($e.Trim())
+    if (-not $full) { continue }
+    $k = Format-DirKey $full
+    if ($seen.ContainsKey($k)) { continue }
+    $seen[$k] = $true
+    $out.Add($full)
+  }
+  $env:Path = $out -join ';'
+}
+
 # A ';'-separated Path without $entry: every entry equal to it (ignoring slash style, trailing slash and case, %VARS%
 # expanded on both sides) is dropped. Other entries keep their order and spelling; empty ones go.
 function Remove-PathEntry([string]$current, [string]$entry) {
@@ -4246,7 +4263,7 @@ if (-not $Check) {
     & winget install --id Microsoft.PowerShell -e --silent --accept-package-agreements --accept-source-agreements 2>&1 | Out-Null
     $ErrorActionPreference = $savedEap
     # winget put it on the PATH in the registry; this process still has the old one
-    $env:Path = "$env:Path;" + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+    Update-ProcessPath
     $ps7Installed = Test-Pwsh
     if ($ps7Installed) { Write-Host '    installed PowerShell 7' } else { Write-Color '    winget could not install Microsoft.PowerShell; install PowerShell 7 by hand (https://aka.ms/powershell)' 228 }
   } else {
@@ -4306,7 +4323,7 @@ if (-not $Check) {
   # check finds it). The ruff and Biome rows below fail when either is still missing.
   Write-Step 'Lint tools (ruff, Biome)'
   try {
-    $ruffNow = Install-Ruff $ruffCli $wingetCli { $env:Path = "$env:Path;" + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
+    $ruffNow = Install-Ruff $ruffCli $wingetCli { Update-ProcessPath }
   } catch {
     $ruffNow = [pscustomobject]@{ Action = 'failed'; Version = ''; Error = $_.Exception.Message }
   }
@@ -4331,7 +4348,7 @@ if (-not $Check) {
   # rows below fail while one is still missing.
   Write-Step 'Designer tools (Python 3.13, rembg, Playwright)'
   try {
-    $py313Now = Install-Py313 $pyCli $wingetCli { $env:Path = "$env:Path;" + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
+    $py313Now = Install-Py313 $pyCli $wingetCli { Update-ProcessPath }
   } catch { $py313Now = [pscustomobject]@{ Action = 'failed'; Version = ''; Error = $_.Exception.Message } }
   if ($py313Now.Action -eq 'installed') { Write-Host "    installed Python $($py313Now.Version) (py -3.13)" }
   elseif ($py313Now.Action -eq 'failed') { Write-Color "    $($py313Now.Error)" 203 }
@@ -4362,7 +4379,7 @@ if (-not $Check) {
       Write-Color "    $($tool.Name) upgrades for every user when winget has a newer version: accept the Windows permission prompt if one shows" 228
     }
     try {
-      $toolNow = Install-DesignerTool $tool $designerWhich $wingetCli $npmCli $designerDownload { param([string]$dir) [void](Add-UserPathEntry $dir) } { $env:Path = "$env:Path;" + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
+      $toolNow = Install-DesignerTool $tool $designerWhich $wingetCli $npmCli $designerDownload { param([string]$dir) [void](Add-UserPathEntry $dir) } { Update-ProcessPath }
     } catch {
       $toolNow = [pscustomobject]@{ Name = $tool.Name; Action = 'failed'; Path = ''; Error = $_.Exception.Message }
     }
