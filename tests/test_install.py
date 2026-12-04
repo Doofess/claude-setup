@@ -3545,6 +3545,35 @@ class NewPcBase:
                                      "permissions / Permissions")
         self.assertEqual(r["Settings"], {"Env": {"B": "2"}, "Permissions": {"deny": ["j"]}})
 
+    def test_keys_that_differ_only_by_culture_are_not_case_duplicates(self):
+        # #177: PowerShell's property names compare ordinal, ignoring case, and so must the case groups. Windows
+        # PowerShell 5.1's [ordered]@{} compared by the culture, where "straße" is "strasse", so it alone refused them.
+        text = '{"straße": 1, "strasse": 2, "env": {"straße": 3, "STRASSE": 4}}'
+        r = self.read_settings(self.scratch("settings.json", text))
+        self.assertEqual(r, {"State": "ok", "Settings": json.loads(text)})
+
+    def test_a_case_group_edits_its_own_key_whatever_the_culture(self):
+        # #177: Get-ExactProperties' case groups compare ordinal too. On 5.1 the culture put "straße" in the
+        # group of "strasse", so after an edit it came back as read, not as the object now holds it.
+        text = '{"a": 1, "A": 2, "straße": 3, "strasse": 4}'
+        r = self.run_fn(self.READER, "$s = (Read-InstalledSettings $in.path).Settings; $s.('stra' + [char]0xDF + 'e') = 9; "
+                        "@(Get-ExactProperties $s | ForEach-Object { ,@($_.Name, $_.Value) })",
+                        path=self.scratch("settings.json", text))
+        self.assertEqual(r, [["a", 1], ["A", 2], ["straße", 9], ["strasse", 4]])
+
+    def test_a_key_named_like_the_exact_key_list_is_kept(self):
+        # #177: the keys in their own case were a member set named ExactProperties, which took the place of a key of
+        # that name; any name could be a JSON key, so the list is kept off the object.
+        for name in ("ExactProperties", "exactproperties"):
+            with self.subTest(name=name):
+                text = '{"%s": 1, "b": 1, "B": 2, "o": {"%s": {"x": 1}, "c": 1, "C": 2}}' % (name, name)
+                r = self.run_fn(self.READER, "$s = (Read-InstalledSettings $in.path).Settings; "
+                                "@(Get-ExactProperties $s | ForEach-Object { ,@($_.Name, $_.Value) }) + "
+                                "@(Get-ExactProperties $s.o | ForEach-Object { ,@($_.Name, $_.Value) })",
+                                path=self.scratch("settings.json", text))
+                self.assertEqual(r, [[name, 1], ["b", 1], ["B", 2], ["o", {name: {"x": 1}, "C": 2}],
+                                     [name, {"x": 1}], ["c", 1], ["C", 2]])
+
     def test_the_reader_takes_a_leading_comment_where_convertfrom_json_does(self):
         # PR #172 round 2: on pwsh, JToken.ReadFrom took a leading comment as the whole value, then refused the object
         # after it, which pwsh's ConvertFrom-Json reads; Windows PowerShell 5.1's refuses a comment anywhere.
