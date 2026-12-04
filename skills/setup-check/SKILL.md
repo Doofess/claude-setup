@@ -5,9 +5,8 @@ description: Use when setting up this Claude Code configuration on a PC, after i
 
 # Prove and repair the setup
 
-Proves that every shell on this PC shows the same setup, and repairs what drifted. Run every command with the
-PowerShell tool (`<repo>` is the clone path, with backslashes). Never edit the repo's files from this skill: drift on
-the machine is fixed by the installer, not by editing the repo.
+Proves every shell on this PC shows the same setup, and repairs drift. Run every command with the PowerShell tool
+(`<repo>` is the clone path, with backslashes). Never edit the repo's files here: the installer repairs the machine.
 
 1. **Find the clone.** Read `repo` from `~/.claude/claude-setup-state.json`:
    `(Get-Content "$HOME\.claude\claude-setup-state.json" -Raw | ConvertFrom-Json).repo`.
@@ -38,15 +37,16 @@ the machine is fixed by the installer, not by editing the repo.
    | GitHub CLI not signed in (`agent-wiki` reads `unreachable`) | `gh auth login`, then step 5. |
    | `agent-wiki` reads `kept` (dirty, ahead, diverged or detached) | Their own work, left alone: commit and push it with `git -C <wiki> ...`. |
    | `agent-wiki` reads `kept` (behind) | Nothing to do: the other PC pushed, and the next full install fast-forwards it. |
+   | `Photoshop` reads `kept` (`not installed`) | Nothing to do: Photoshop is theirs to install, and the installer only reads which is newest. |
 
 7. **Clean slate.** The `cleanSlate` key in the state file (read it like `repo` in step 1) must equal `$cleanSlateId` in
    the clone's `install.ps1` (another value is an older reset), and `cleanSlateSteps` must be gone (it lists the steps
    of an unfinished reset). Then `claude plugin list --json` must show no user-scope plugin besides the ones the
    installer leaves alone: `@builtin` (Claude Code's own), `@inline` (session) and `@synced` (claude.ai); `~/.claude/skills`
    must hold every folder of `<repo>\skills` (and claude.ai's `synced`), with no `underwater-photoshop`, `find-skills`
-   or `codex`; `~/.claude/agents` must hold no file; `~/.claude/settings.json` must have no `hooks`, `enabledPlugins` or
-   `deniedMcpServers`. A missing key or a leftover means the one-time reset did not finish: repair with step 5 and read
-   its `Clean slate` lines. A plugin or agent the user adds on purpose later is theirs; report it, do not remove it.
+   or `codex`; `~/.claude/agents` must hold only the repo's `agents/*.md`; `~/.claude/settings.json` must have no `hooks`,
+   `enabledPlugins` or `deniedMcpServers`. A missing key or a leftover means the one-time reset did not finish: repair
+   with step 5 and read its `Clean slate` lines. A plugin or agent the user adds on purpose later is theirs; report it, do not remove it.
 8. **Global layer.** The matrix's `Global rules file`, `Saved workflows`, `agent-wiki`, `Repo commit identity`,
    `Wiki commit identity`, `Pre-merge gate`, `Matt Pocock plugin` and the OneDrive sync's `OneDrive folder`,
    `Shared memory`, `Keybindings sync` and `Memory conflicts` rows cover it (the last four read kept on a PC without
@@ -69,6 +69,11 @@ the machine is fixed by the installer, not by editing the repo.
      their preloaded `tdd`, with only a debug-log warning. Repair only with step 5: the plugin's install rewrites the
      tracked `.claude/settings.json`, and the installer puts its bytes back. If the row still fails, report it with
      the installer's own `install it by hand` line, for the user; run none of it from this skill.
+   - The designer's rows, each a repair with step 5. A missing tool fails `resvg`, `ImageMagick 7`, `Inkscape` (both need
+     the user to accept Windows' prompt), `pastel`, `svgo`, `vtracer`, `Python 3.13`, `rembg` or `Playwright`; a file unlike
+     the installer's fails `Agent files`, `Designer settings` or `Designer launcher`; a missing folder `Taste notes folder`;
+     a shell that runs another `designer` or none its own row, `designer in Windows PowerShell`, `designer in PowerShell 7`,
+     `designer in Git Bash` or `designer in cmd` (`not found` after step 5 passes once Claude Code restarts with the new PATH).
 9. **Done only when step 4 exits 0.** Quote its last line verbatim. Restart notes: Windows Terminal picks up profile
    changes live (a new tab is enough); Claude Code needs a restart for `settings.json` changes, so tell the user to
    restart it if step 5 ran.
