@@ -106,6 +106,8 @@ class Exporter:
                           for other in SETS[platform] if other.sizes)
         if small and self.small and drawn_small:
             paths.append(self.svg(small.variant, small.part, small.at(folder), small=True))
+        elif small and os.path.isfile(small.at(folder)):
+            os.remove(small.at(folder))  # an earlier export's: the checker would check it as part of this set
         return paths
 
 

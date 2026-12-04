@@ -137,32 +137,17 @@ def lint(path, item):
     return sorted(set(found))
 
 
-def alpha(path):
-    """(width, height, rows of alpha values) of an 8-bit PNG; rows is None when the PNG has no alpha channel."""
-    with open(path, "rb") as f:
-        data = f.read()
-    if data[:8] != b"\x89PNG\r\n\x1a\n":
-        raise ValueError("not a PNG")
-    pos, idat, header = 8, b"", None
-    while pos < len(data):
-        length = struct.unpack(">I", data[pos:pos + 4])[0]
-        kind, body = data[pos + 4:pos + 8], data[pos + 8:pos + 8 + length]
-        if kind == b"IHDR":
-            header = struct.unpack(">IIBBBBB", body)
-        elif kind == b"IDAT":
-            idat += body
-        pos += 12 + length
-    width, height, depth, colour, _, _, interlace = header
-    if colour in (0, 2):
-        return width, height, None
-    if depth != 8 or colour not in (4, 6) or interlace:
-        raise ValueError("a PNG this checker cannot read (bit depth %d, colour type %d)" % (depth, colour))
-    bpp, at = (2, 1) if colour == 4 else (4, 3)
-    raw, stride, rows, prev = zlib.decompress(idat), width * bpp + 1, [], [0] * width
+def unfiltered(raw, height, length, bpp, columns):
+    """Each scanline's bytes at `columns` (byte offsets that repeat every bpp bytes), unfiltered. PNG filters work on
+    each byte position apart, so a channel unfilters without the others."""
+    if len(raw) < height * (length + 1):
+        raise ValueError("the image data ends early")
+    rows, prev = [], bytearray(length)
     for y in range(height):
-        line, kind, cur = raw[y * stride + 1:(y + 1) * stride], raw[y * stride], [0] * width
-        for x in range(width):  # each channel unfilters on its own: only the alpha bytes are needed
-            value, a, b = line[x * bpp + at], cur[x - 1] if x else 0, prev[x]
+        start = y * (length + 1)
+        kind, line, cur = raw[start], raw[start + 1:start + 1 + length], bytearray(length)
+        for i in columns:
+            value, a, b = line[i], cur[i - bpp] if i >= bpp else 0, prev[i]
             if kind == 1:
                 value += a
             elif kind == 2:
@@ -170,14 +155,67 @@ def alpha(path):
             elif kind == 3:
                 value += (a + b) // 2
             elif kind == 4:
-                c = prev[x - 1] if x else 0
+                c = prev[i - bpp] if i >= bpp else 0
                 p = a + b - c
                 pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
                 value += a if pa <= pb and pa <= pc else b if pb <= pc else c
-            cur[x] = value & 255
+            cur[i] = value & 255
         rows.append(cur)
         prev = cur
-    return width, height, rows
+    return rows
+
+
+def alpha(path):
+    """(width, height, rows of 8-bit alpha values) of a PNG; rows is None when the PNG has no alpha channel and no
+    tRNS palette entries. ValueError when it cannot be read."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    try:
+        return pixels_alpha(data)
+    except (struct.error, zlib.error, IndexError) as e:  # a truncated file
+        raise ValueError("cut short (%s)" % e) from e
+
+
+def pixels_alpha(data):
+    pos, idat, header, trns = 8, b"", None, None
+    while pos < len(data):
+        length = struct.unpack(">I", data[pos:pos + 4])[0]
+        kind, body = data[pos + 4:pos + 8], data[pos + 8:pos + 8 + length]
+        if kind == b"IHDR":
+            header = struct.unpack(">IIBBBBB", body)
+        elif kind == b"tRNS":
+            trns = body
+        elif kind == b"IDAT":
+            idat += body
+        pos += 12 + length
+    if header is None:
+        raise ValueError("no IHDR")
+    width, height, depth, colour, _, _, interlace = header
+    if colour in (0, 2) or (colour == 3 and trns is None):  # a palette without tRNS is opaque
+        return width, height, None
+    if interlace or (colour == 3 and depth not in (1, 2, 4, 8)) or (colour in (4, 6) and depth not in (8, 16)) \
+            or colour not in (3, 4, 6):
+        raise ValueError("a PNG this checker cannot read (bit depth %d, colour type %d, interlace %d)"
+                         % (depth, colour, interlace))
+    raw = zlib.decompress(idat)
+    if colour == 3:  # each pixel a palette index of `depth` bits, its alpha in tRNS (255 past its end)
+        length = (width * depth + 7) // 8
+        per_byte, mask = 8 // depth, (1 << depth) - 1
+        rows = []
+        for line in unfiltered(raw, height, length, 1, range(length)):
+            indices = [(line[x // per_byte] >> (8 - depth * (x % per_byte + 1))) & mask for x in range(width)]
+            rows.append([trns[i] if i < len(trns) else 255 for i in indices])
+        return width, height, rows
+    size = depth // 8
+    bpp = (2 if colour == 4 else 4) * size
+    at = bpp - size  # alpha is the last sample
+    lines = unfiltered(raw, height, width * bpp, bpp, [x * bpp + at + k for x in range(width) for k in range(size)])
+    if size == 1:
+        return width, height, [[line[x * bpp + at] for x in range(width)] for line in lines]
+    return width, height, [[(line[x * bpp + at] << 8 | line[x * bpp + at + 1]) * 255 // 65535 for x in range(width)]
+                           for line in lines]
 
 
 def past_zone(path, item, work):
@@ -213,7 +251,7 @@ def png_problems(path, item, work):
     try:
         width, height, rows = alpha(path)
     except ValueError as e:
-        return [str(e)]
+        return ["unreadable: %s" % e]
     size = item.sizes[0]
     if (width, height) != (size, size):
         return ["%d x %d, not %d x %d" % (width, height, size, size)]

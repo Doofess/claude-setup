@@ -29,7 +29,7 @@ def number(value):
 def prefixed(svg, prefix):
     """The SVG text with each id, and each reference to one, prefixed: two documents in one file keep their ids apart."""
     svg = re.sub(r"(\sid\s*=\s*)([\"'])([^\"']+)\2", r"\1\2%s\3\2" % prefix, svg)
-    svg = re.sub(r"url\(\s*#([^)\s]+)\s*\)", r"url(#%s\1)" % prefix, svg)
+    svg = re.sub(r"url\(\s*([\"']?)#([^)\s\"']+)\1\s*\)", r"url(\1#%s\2\1)" % prefix, svg)  # url(#a), url('#a'), url("#a")
     return re.sub(r"((?:xlink:)?href\s*=\s*)([\"'])#([^\"']+)\2", r"\1\2#%s\3\2" % prefix, svg)
 
 

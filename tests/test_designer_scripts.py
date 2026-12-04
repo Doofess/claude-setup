@@ -544,6 +544,16 @@ class ComposeTest(ToolCase):
                              glyph=svg("disc.svg", '<circle id="a" cx="4" cy="4" r="4" fill="#ffffff"/>'))
         self.assertEqual((rows[32][32], rows[0][0], rows[5][32]), (WHITE_INK, RED, RED))
 
+    def test_a_quoted_url_reference_still_reaches_its_gradient(self):
+        # #204 review: the ids were prefixed but a quoted url('#g') was not, so the gradient went missing unreported.
+        for fill in ("fill=\"url('#g')\"", "fill='url(\"#g\")'", 'fill="url( #g )"'):
+            path = os.path.join(self.out, "gradient.svg")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><defs><linearGradient id="g">'
+                        '<stop offset="0" stop-color="#ff0000"/><stop offset="1" stop-color="#ff0000"/>'
+                        '</linearGradient></defs><circle cx="4" cy="4" r="4" %s/></svg>' % fill)
+            self.assertEqual(self.composed("full", glyph=path)[32][32], RED, fill)
+
 
 def ico_layers(path):
     """An .ico's layer sizes, in the file's order, from its directory (a width byte of 0 means 256)."""
@@ -559,6 +569,16 @@ def png_size(path):
         head = f.read(24)
     assert head[:8] == b"\x89PNG\r\n\x1a\n", path
     return struct.unpack(">II", head[16:24])
+
+
+def png_bytes(side, depth, colour, line, plte=b"", trns=None):
+    """A square PNG whose every scanline is `line` (filter 0), with an optional palette and tRNS chunk."""
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    header = struct.pack(">IIBBBBB", side, side, depth, colour, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + (chunk(b"PLTE", plte) if plte else b"")
+            + (chunk(b"tRNS", trns) if trns is not None else b"")
+            + chunk(b"IDAT", zlib.compress((b"\x00" + line) * side)) + chunk(b"IEND", b""))
 
 
 class ExportTest(ToolCase):
@@ -617,6 +637,14 @@ class ExportTest(ToolCase):
         centre = {name: read_png(os.path.join(self.out, "tauri", name))[2] for name in ("32x32.png", "128x128.png")}
         self.assertEqual(centre["32x32.png"][16][16], RED)
         self.assertEqual(centre["128x128.png"][64][64], WHITE_INK)
+
+    def test_an_export_without_a_small_glyph_leaves_no_small_source_from_an_earlier_one(self):
+        # #204 review: the earlier run's plate-small.svg stayed, and the checker checked it as part of the new set.
+        self.assertIn("windows/source/plate-small.svg", self.listed("windows", "--small", GLYPH))
+        self.assertEqual(self.listed("windows"), {"windows/source/plate.svg", "windows/icon.ico"})
+        on_disk = {os.path.relpath(os.path.join(d, n), self.out).replace(os.sep, "/")
+                   for d, _, names in os.walk(self.out) for n in names}
+        self.assertEqual(on_disk, {"windows/source/plate.svg", "windows/icon.ico"})
 
     def test_without_resvg_it_exits_3_and_names_it_before_writing(self):
         r = run(sys.executable, os.path.join(ICONS, "export.py"), GLYPH, "#2563eb", self.out, "apple",
@@ -701,6 +729,39 @@ class CheckTest(ToolCase):
         folder = self.exported("web")
         shutil.copy(os.path.join(folder, "icon-192.png"), os.path.join(folder, "icon-512.png"))
         self.assertRegex(self.failed(icons("check.py", "web", folder)), r"icon-512\.png: .*192")
+
+    def test_a_palette_or_16_bit_png_is_read_and_judged_by_its_alpha(self):
+        # #204 review: oxipng and pngquant rewrite an icon as a palette PNG, and other tools write 16 bits a channel;
+        # the checker failed both as unreadable. Each here fills apple's 1024 px icon, which must be opaque.
+        folder = self.exported("apple")
+        icon = os.path.join(folder, "icon-1024.png")
+        red = b"\xff\x00\x00"
+        for name, png, passes in (
+                ("8-bit palette", png_bytes(1024, 8, 3, b"\x00" * 1024, plte=red), True),
+                ("4-bit palette", png_bytes(1024, 4, 3, b"\x00" * 512, plte=red), True),
+                ("palette, opaque tRNS", png_bytes(1024, 8, 3, b"\x00" * 1024, plte=red, trns=b"\xff"), True),
+                ("palette, clear tRNS", png_bytes(1024, 8, 3, b"\x00" * 1024, plte=red, trns=b"\x00"), False),
+                ("16-bit RGBA, opaque", png_bytes(1024, 16, 6, b"\xff\xff\x00\x00\x00\x00\xff\xff" * 1024), True),
+                ("16-bit RGBA, nearly", png_bytes(1024, 16, 6, b"\xff\xff\x00\x00\x00\x00\xff\xfe" * 1024), False)):
+            with open(icon, "wb") as f:
+                f.write(png)
+            r = icons("check.py", "apple", folder)
+            if passes:
+                self.assertEqual(self.ran(r), ["apple: all 4 files pass"], name)
+            else:
+                self.assertRegex(self.failed(r), r"icon-1024\.png: not opaque", name)
+
+    def test_a_truncated_png_is_reported_unreadable(self):
+        folder = self.exported("apple")
+        icon = os.path.join(folder, "icon-1024.png")
+        with open(icon, "rb") as f:
+            data = f.read()
+        for cut in (len(data) // 2, 20):  # inside the image data, and inside the header
+            with open(icon, "wb") as f:
+                f.write(data[:cut])
+            report = self.failed(icons("check.py", "apple", folder))
+            self.assertRegex(report, r"icon-1024\.png: unreadable", cut)
+            self.assertNotIn("Traceback", report, cut)
 
     def test_an_apple_icon_with_transparency_fails(self):
         # Apple wants an opaque square, so a set with no background fails where it must be opaque.
