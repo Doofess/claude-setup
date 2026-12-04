@@ -230,11 +230,10 @@ def probe(shell, flags=None):
 
 # install.ps1's Get-StatusLineOwner, the same patterns (PowerShell's -match ignores case): 'ours' when python runs the
 # statusbar.py the installer copies (~/.claude/statusbar.py or <home>/.claude/statusbar.py, either slash form), 'retired'
-# for the retired statusline.py commands, else 'other', another app's (#209, PR #211 review).
-# tests/test_shell_matrix.py's OwnerParityTest runs both on the same commands.
+# for any command naming a statusline.py right under .claude or importing statusline, else 'other', another app's
+# (#209, PR #211 review). tests/test_shell_matrix.py's OwnerParityTest runs both on the same commands.
 _PYTHON = r'^\s*("[^"]*[\\/]python[0-9.]*(\.exe)?"|(\S*[\\/])?python[0-9.]*(\.exe)?)(\s+-[A-Za-z]+)*\s+'
-_RETIRED = re.compile(_PYTHON + r'((\S*[\\/])?statusline\.py|-c\s+"[^"]*\bimport statusline;statusline\.main\(\)")'
-                      r"(\s+--icons nerd)?\s*$", re.IGNORECASE)
+_RETIRED = re.compile(r"\.claude[\\/]statusline\.py(?![\w.])|\bimport\s+statusline\b", re.IGNORECASE)
 
 
 def status_line_owner(command, home=None):

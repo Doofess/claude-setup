@@ -2296,11 +2296,13 @@ function Read-InstalledSettings([string]$path) {
 
 # Whose status line command $command is (#209): 'ours' when python (a bare name or a path, quoted when it has a space)
 # runs the statusbar.py the installer copies, ~/.claude/statusbar.py or <$homeDir>/.claude/statusbar.py in either slash
-# form (quoted or not), with or without --labels: the template's command; 'retired' for the statusline.py commands the
-# retired visual setup wrote (the template's, and its own installer's, which quoted an interpreter path with a space);
-# else 'other': another app's, a wrapper around statusbar.py and a statusbar.py in any other folder included, which the
-# install keeps and -Check reads as kept (PR #211 review). shell_matrix.py's status_line_owner is the same rule;
-# tests/test_shell_matrix.py's OwnerParityTest holds them together.
+# form (quoted or not), with or without --labels: the template's command; 'retired' for any command of the retired
+# visual setup: one naming a statusline.py right under a .claude folder (any interpreter, flags or path form, quoted or
+# not), or importing statusline (its own installer's -c form, whatever folder it named), since step 5 deletes that file
+# (PR #211 review round 2); else 'other': another app's, a wrapper around statusbar.py, a statusbar.py in any other
+# folder and tools whose names only contain statusline (ccstatusline) included, which the install keeps and -Check reads
+# as kept. shell_matrix.py's status_line_owner is the same rule; tests/test_shell_matrix.py's OwnerParityTest holds them
+# together.
 function Get-StatusLineOwner([string]$command, [string]$homeDir = $HOME) {
   $python = '^\s*("[^"]*[\\/]python[0-9.]*(\.exe)?"|(\S*[\\/])?python[0-9.]*(\.exe)?)(\s+-[A-Za-z]+)*\s+'
   $homes = '~'
@@ -2308,7 +2310,7 @@ function Get-StatusLineOwner([string]$command, [string]$homeDir = $HOME) {
   if ($h) { $homes += '|' + ([regex]::Escape($h) -replace '\\\\|/', '[\\/]') }
   $bar = '(' + $homes + ')[\\/]\.claude[\\/]statusbar\.py'
   if ($command -match ($python + '("' + $bar + '"|' + $bar + ')(\s+--labels)?\s*$')) { return 'ours' }
-  if ($command -match ($python + '((\S*[\\/])?statusline\.py|-c\s+"[^"]*\bimport statusline;statusline\.main\(\)")(\s+--icons nerd)?\s*$')) { return 'retired' }
+  if ($command -match '\.claude[\\/]statusline\.py(?![\w.])|\bimport\s+statusline\b') { return 'retired' }
   'other'
 }
 
@@ -2338,9 +2340,10 @@ function Set-StatusLineLabels($settings, [bool]$hasNerdFont) {
   if (-not $sl -or -not $sl.Value -or -not $sl.Value.PSObject.Properties['command']) { return '' }
   $cmd = [string]$sl.Value.command
   if ((Get-StatusLineOwner $cmd) -ne 'ours') { return '' }
-  $has = $cmd -match ' --labels$'
-  if ($hasNerdFont -and $has) { $sl.Value.command = $cmd -replace ' --labels$', ''; return 'removed' }
-  if (-not $hasNerdFont -and -not $has) { $sl.Value.command = "$cmd --labels"; return 'added' }
+  # A trailing space still counts (PR #211 review round 2): Get-StatusLineOwner takes it as ours.
+  $has = $cmd -match '\s--labels\s*$'
+  if ($hasNerdFont -and $has) { $sl.Value.command = $cmd -replace '\s+--labels\s*$', ''; return 'removed' }
+  if (-not $hasNerdFont -and -not $has) { $sl.Value.command = $cmd.TrimEnd() + ' --labels'; return 'added' }
   return ''
 }
 
@@ -2653,11 +2656,12 @@ function Get-StatusLineRow($settings, [bool]$hasNerdFont) {
   $sl = Get-ExactProperty $settings 'statusLine'
   $c = if ($sl -and (Test-IsObject $sl.Value)) { Get-ExactProperty $sl.Value 'command' } else { $null }
   $cmd = if ($c) { [string]$c.Value } else { '' }
-  $want = if ($hasNerdFont) { 'statusbar\.py$' } else { 'statusbar\.py --labels$' }
+  # Ok for every spelling of ours (Get-StatusLineOwner), with --labels exactly when there is no Nerd Font (PR #211).
+  $labels = $cmd -match '\s--labels\s*$'
   [pscustomobject]@{
     Expected = 'ends with statusbar.py' + $(if ($hasNerdFont) { '' } else { ' --labels' })
     Actual = $(if ($cmd) { $cmd } else { 'unset' })
-    Ok = [bool]($cmd -match $want)
+    Ok = [bool]($cmd -and (Get-StatusLineOwner $cmd) -eq 'ours' -and $labels -ne $hasNerdFont)
     Kept = [bool](Get-ForeignStatusLine $settings)
   }
 }
