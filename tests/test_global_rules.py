@@ -229,9 +229,10 @@ class SkillCopyTest(unittest.TestCase):
             self.assertIn(token, large[0])
         # #150, PR #153 review: domain-modeling always writes ADRs to docs/adr/; some projects record decisions
         # elsewhere and forbid that folder. The phase skill runs in the lead's context, so the lead writes them there.
-        elsewhere = [c for c in re.split(r"[;.]\s", large[0]) if "records decisions elsewhere" in c]
-        self.assertEqual(len(elsewhere), 1, large[0])
-        self.assertIn("write the decisions there instead of in `docs/adr/`", elsewhere[0])
+        # #157 items 5, 9 and 10: the condition is the record the project's Domain docs block names (the wiki of the
+        # global Memory rule is project history, not that record), and it covers each ADR the skill offers.
+        for token in ("Domain docs", "`## Agent skills`", "ADR it offers", "there instead"):
+            self.assertIn(token, large[0])
 
     def test_large_work_in_a_roster_project_routes_tickets_and_review_fixes_by_area(self):
         # #120: to-tickets cuts slices through every layer and implement-spec sends every code-review fix to one
@@ -252,8 +253,12 @@ class SkillCopyTest(unittest.TestCase):
         during = [i for i, l in enumerate(bullets) if l.startswith("- **When the user runs `implement-spec`**")]
         self.assertEqual((len(before), len(during)), (1, 1), text)
         self.assertEqual(before[0] + 1, during[0], text)
-        for token in ("builder file", "the base check", "the integration-tip merge", "fixed"):
+        # #157: the check covers the builders the tickets route to (item 12), says what each step does, a merge of the
+        # tip (item 1), and offers the fix by SKILL.md's After friction (items 4 and 7), holding the run until the fix
+        # is on the branch the lead's checkout runs, where the run's agents come from (item 8).
+        for token in ("route to", "integration branch", "merges", "After friction", "`SKILL.md`", "checkout's branch"):
             self.assertIn(token, bullets[before[0]])
+        self.assertIn("After friction", sections(read(SKILL)))
         self.assertIn("`tdd`", bullets[during[0]])
         # PR #121 review (SIM 0006): Matt's steps renumber, so the step is named by what it does, never by its number.
         self.assertNotRegex(text, r"(?i)\bsteps? \d", text)
