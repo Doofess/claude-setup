@@ -660,7 +660,7 @@ def body_posted(comments, body):
     return isinstance(comments, list) and any(isinstance(c, dict) and norm(c.get("body")) == want for c in comments)
 
 
-RECORD_HEAD_RE = re.compile(r"\s*\*\*Pre-merge review\*\* of ([0-9a-fA-F]{7,64})(?![0-9a-fA-F])(?:, round (\d+))?")
+RECORD_HEAD_RE = re.compile(r"\s*\*\*Pre-merge review\*\* of ([0-9a-fA-F]{7,64})(?![0-9a-fA-F])(?:, round (\d{1,6})(?!\d))?")
 
 
 def round_of(comments, sha, late=False):
@@ -669,7 +669,10 @@ def round_of(comments, sha, late=False):
     last run is at `sha`, that is its round; a `late` record (`--pending` after the head moved) of a head with an
     earlier run keeps that run's round; otherwise `sha` starts the next one.
     Why the user's own: anyone can comment, and a quoted record would raise the count.
-    Why a late --pending keeps its round (#175): a new round there would shift every later head up one."""
+    Why a late --pending keeps its round (#175): a new round there would shift every later head up one.
+    Known limits: a head force-pushed back to, reviewed again and moved from before its record gets, recorded late,
+    its earlier run's round, not a new one; a late record of a head with no earlier run starts a round, shifting the
+    current head's up one."""
     runs = []
     for c in comments if isinstance(comments, list) else []:
         if isinstance(c, dict) and c.get("viewerDidAuthor") is True and isinstance(c.get("body"), str):

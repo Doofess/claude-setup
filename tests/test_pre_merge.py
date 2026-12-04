@@ -926,6 +926,13 @@ class RoundTest(GateCase):
                 self.assertEqual((p.returncode, p.stderr), (0, ""))
                 self.assertEqual(p.stdout.strip(), "round %d at bbbbbbb" % want)
 
+    def test_a_round_number_too_long_for_int_is_read_as_none(self):
+        # PR #184 round 2: int() of over 4300 digits raises ValueError on Python 3.11 and later.
+        self.with_comments(SHA_B, [record_comment(SHA_A, rest=", round %s (x)\n" % ("9" * 5000))])
+        p = self.run_gate(["round", URL])
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertEqual(p.stdout.strip(), "round 2 at bbbbbbb")
+
     def test_round_reads_the_pr_through_the_repo_flag_and_fails_when_gh_does(self):
         self.assertEqual(self.run_gate(["round", "7", "-R", "o/r"]).returncode, 0)
         (call,) = self.view_calls()
@@ -1227,8 +1234,10 @@ class FixStepTest(unittest.TestCase):
                       "fork's pr `origin` is the base repository, so ask the user instead", steps)
         pushed = self.step("2. **Everything pushed.**")
         push = "`git push origin head:<headrefname>`"
-        for anchor in (("where a checkout has the pr's branch: if `git status -sb` shows no upstream, "
-                        "`git fetch origin <headrefname>` and `git branch --set-upstream-to=origin/<headrefname>`; "
+        # PR #184 round 2: a branch tracking another remote branch (`worktree add -b x <p> origin/main`) pulled main
+        # and counted `ahead` against it, so any other upstream is replaced too.
+        for anchor in (("where a checkout has the pr's branch: if `git status -sb` shows no upstream or one other "
+                        "than `origin/<headrefname>`, `git fetch origin <headrefname>` and `git branch --set-upstream-to=origin/<headrefname>`; "
                         "then `git pull` there, again before step 5 commits on it, and " + push + " if "
                         "`git status -sb` shows `ahead`"),
                        "if any of these commands fails, ask the user",
@@ -1244,11 +1253,17 @@ class FixStepTest(unittest.TestCase):
         self.assertLess(pushed.index("prints nothing"), pushed.index("git switch --detach"))
         for gone in ("otherwise ask the user how to go on", "`behind`", "stops on a conflict", "push -u"):
             self.assertNotIn(gone, pushed)
-        self.assertIn("push the fixes, if any, with " + push, self.step("6. **Record.**"))
-        self.assertIn("then " + push, self.step("8. **New commits after the merge is on**"))
-        # PR #184 round 1: the gate's push check finds the PR by the current branch, so this push escapes it.
+        # PR #184 round 2: a push from another checkout (detached, or the integration branch) pushes the wrong HEAD,
+        # so steps 6 and 8 push where the PR's branch is.
+        self.assertIn("push the fixes, if any, where step 5 committed them, with " + push, self.step("6. **Record.**"))
+        new = self.step("8. **New commits after the merge is on**")
+        self.assertIn("commit on the pr's branch, in the checkout or worktree that has it", new)
+        self.assertIn("then " + push + " there", new)
+        # PR #184 round 1: the gate's push check finds the PR by the current branch, so this push escapes it; round 2:
+        # so does one from a detached HEAD.
         uncovered = self.flat(self.text().split("\nNot covered by the gate:", 1)[1])
-        self.assertIn("a push from a branch with no upstream named other than the pr's head", uncovered)
+        self.assertIn("a push from a detached head, or from a branch with no upstream named other than the pr's head",
+                      uncovered)
 
     def test_the_round_count_comes_from_the_prs_record_comments(self):
         # #160: the cap counts rounds, but nothing said where, so a compacted or new session could restart at round 1.
@@ -1268,6 +1283,9 @@ class FixStepTest(unittest.TestCase):
         (row,) = [line for line in self.text().splitlines() if line.startswith("| the head moved since the review")]
         self.assertIn("record --pending` with the full reviewed sha, then step 2 for the new head", self.flat(row))
         self.assertLess(record.index("record <pr url> --head"), record.index("push the fixes"))
+        # PR #184 round 2: a late `--pending` of a head recorded before keeps its round and posts no duplicate.
+        self.assertIn("a late one of a head recorded before keeps that round, and an identical comment is not posted "
+                      "again", record)
         tell = self.flat(self.text().split("\nTell the user:", 1)[1].split("\n\n", 1)[0])
         self.assertIn("from the pr's record comments", tell)
         self.assertIn("do not push again until step 6", self.step("2. **Everything pushed.**"))
