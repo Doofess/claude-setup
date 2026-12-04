@@ -2,6 +2,7 @@
 writes: the PNGs' sizes and pixels, the review sheet's dimensions, the capture's scale and alpha, the contrast ratio. A
 script that cannot find its tool exits 3 and names it on stderr; its case then skips with that line."""
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -191,6 +192,188 @@ class ContrastTest(unittest.TestCase):
         r = python("contrast.py", "blue", "#ffffff")
         self.assertEqual(r.returncode, 2)
         self.assertIn("blue", r.stderr)
+
+
+# The `designer-app-icons` skill's scripts (ticket #194): the composer, the export and its checker.
+ICONS = os.path.join(ROOT, "skills", "designer-app-icons", "scripts")
+GLYPH = os.path.join(FIXTURES, "glyph.svg")  # a white disc filling its viewBox
+WHITE_INK = (255, 255, 255, 255)
+
+
+def icons(script, *args, env=None):
+    return run(sys.executable, os.path.join(ICONS, script), *args, env=env)
+
+
+class ComposeTest(ToolCase):
+    def composed(self, variant, background="#2563eb", glyph=GLYPH):
+        out = os.path.join(self.out, variant + ".svg")
+        r = icons("compose.py", glyph, background, variant, out)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        png = self.ran(python("render.py", out, self.out, "64"))[0]
+        return read_png(png)[2]
+
+    def test_the_glyph_fills_the_safe_zone_on_a_full_bleed_background(self):
+        # Apple's safe zone, as the old app-icon skill kept it: a centred circle of radius 400 in 1024, 25 px of 64.
+        rows = self.composed("full")
+        self.assertEqual(rows[32][32], WHITE_INK)
+        self.assertEqual(rows[8][32], WHITE_INK)  # 23.5 px from the centre: inside the disc
+        self.assertEqual(rows[5][32], BLUE)  # 26.5 px: the background
+        self.assertEqual(rows[0][0], BLUE)  # full bleed: the corners too
+
+    def test_a_desktop_plate_leaves_the_canvas_corners_clear(self):
+        rows = self.composed("plate")
+        self.assertEqual((rows[32][32], rows[12][12]), (WHITE_INK, BLUE))  # the plate's corner, beside the disc
+        self.assertEqual((rows[0][0], rows[32][3]), (CLEAR, CLEAR))
+
+    def test_a_background_svg_and_the_glyph_keep_their_own_ids(self):
+        # Both define `a`: one file holding both would draw one with the other's shape unless the ids are kept apart.
+        def svg(name, shape):
+            path = os.path.join(self.out, name)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><defs>%s</defs>'
+                        '<use href="#a"/></svg>' % shape)
+            return path
+        rows = self.composed("full", background=svg("bg.svg", '<rect id="a" width="8" height="8" fill="#ff0000"/>'),
+                             glyph=svg("disc.svg", '<circle id="a" cx="4" cy="4" r="4" fill="#ffffff"/>'))
+        self.assertEqual((rows[32][32], rows[0][0], rows[5][32]), (WHITE_INK, RED, RED))
+
+
+def ico_layers(path):
+    """An .ico's layer sizes, in the file's order, from its directory (a width byte of 0 means 256)."""
+    with open(path, "rb") as f:
+        data = f.read()
+    reserved, kind, count = struct.unpack("<HHH", data[:6])
+    assert (reserved, kind) == (0, 1), path
+    return [(data[6 + 16 * i] or 256, data[7 + 16 * i] or 256) for i in range(count)]
+
+
+def png_size(path):
+    with open(path, "rb") as f:
+        head = f.read(24)
+    assert head[:8] == b"\x89PNG\r\n\x1a\n", path
+    return struct.unpack(">II", head[16:24])
+
+
+class ExportTest(ToolCase):
+    def export(self, *platforms, background="#2563eb", glyph=GLYPH):
+        return icons("export.py", glyph, background, self.out, *platforms)
+
+    def listed(self, *platforms, **kwargs):
+        """The export's own list of the files it wrote, relative to its folder, each one checked to exist."""
+        paths = self.ran(self.export(*platforms, **kwargs))
+        for path in paths:
+            self.assertTrue(os.path.isfile(path), path)
+        return {os.path.relpath(p, self.out).replace(os.sep, "/") for p in paths}
+
+    def test_windows_gets_one_ico_with_every_layer_from_16_to_256(self):
+        self.assertEqual(self.listed("windows"), {"windows/source/plate.svg", "windows/icon.ico"})
+        sizes = (16, 20, 24, 32, 40, 48, 64, 256)  # the old app-icon skill's frames, a superset of Windows' minimum
+        self.assertEqual(ico_layers(os.path.join(self.out, "windows", "icon.ico")), [(s, s) for s in sizes])
+
+    def test_every_platform_gets_its_set_and_the_list_names_each_file(self):
+        listed = self.listed("all")
+        self.assertEqual({p.split("/")[0] for p in listed}, {"windows", "tauri", "electron", "android", "apple", "web"})
+        on_disk = {os.path.relpath(os.path.join(d, n), self.out).replace(os.sep, "/")
+                   for d, _, names in os.walk(self.out) for n in names}
+        self.assertEqual(listed, on_disk)
+        # Each platform's own numbers (the spec's sources, #182): a sample of sizes per set.
+        for path, size in (("tauri/32x32.png", 32), ("tauri/128x128@2x.png", 256), ("tauri/icon.png", 512),
+                           ("electron/icon.png", 1024), ("apple/icon-1024.png", 1024),
+                           ("android/mipmap-xxxhdpi/ic_launcher_foreground.png", 432),  # 108 dp at 4x
+                           ("android/mipmap-hdpi/ic_launcher.png", 72), ("android/playstore-icon.png", 512),
+                           ("web/apple-touch-icon.png", 180), ("web/icon-192.png", 192),
+                           ("web/icon-maskable-512.png", 512)):
+            self.assertEqual(png_size(os.path.join(self.out, *path.split("/"))), (size, size), path)
+        self.assertEqual(ico_layers(os.path.join(self.out, "tauri", "icon.ico"))[0], (32, 32))  # Tauri reads it first
+        self.assertEqual(ico_layers(os.path.join(self.out, "web", "favicon.ico")), [(16, 16), (32, 32), (48, 48)])
+        self.assertTrue(os.path.isfile(os.path.join(self.out, "apple", "layers", "1-background.svg")))
+        self.assertTrue(os.path.isfile(os.path.join(self.out, "apple", "layers", "2-glyph.svg")))
+
+    def test_a_small_glyph_draws_every_size_up_to_32_px(self):
+        # The old app-icon skill's small variant: fewer, thicker parts where 16 to 32 px would turn the glyph to mush.
+        small = os.path.join(self.out, "small.svg")
+        with open(small, "w", encoding="utf-8") as f:
+            f.write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+                    '<circle cx="32" cy="32" r="32" fill="#ff0000"/></svg>')
+        listed = self.listed("tauri", "--small", small)
+        self.assertIn("tauri/source/plate-small.svg", listed)
+        centre = {name: read_png(os.path.join(self.out, "tauri", name))[2] for name in ("32x32.png", "128x128.png")}
+        self.assertEqual(centre["32x32.png"][16][16], RED)
+        self.assertEqual(centre["128x128.png"][64][64], WHITE_INK)
+
+    def test_without_resvg_it_exits_3_and_names_it_before_writing(self):
+        r = run(sys.executable, os.path.join(ICONS, "export.py"), GLYPH, "#2563eb", self.out, "apple",
+                env={**os.environ, "PATH": "", "LOCALAPPDATA": self.out})
+        self.assertEqual(r.returncode, MISSING_TOOL, r.stderr)
+        self.assertIn("resvg", r.stderr)
+        self.assertEqual(os.listdir(self.out), [])
+
+
+class CheckTest(ToolCase):
+    """The export checker, run as a command on a set the export wrote, then on that set with one fault in it."""
+
+    def glyph(self, body):
+        path = os.path.join(self.out, "glyph.svg")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">%s</svg>' % body)
+        return path
+
+    def exported(self, platform, glyph=GLYPH):
+        """The platform's folder, after an export that passed its check."""
+        self.ran(icons("export.py", glyph, "#2563eb", self.out, platform))
+        return os.path.join(self.out, platform)
+
+    def failed(self, r):
+        """A run that ran its tools and found a fault: exit 1, the report on stdout and stderr together."""
+        if r.returncode == MISSING_TOOL:
+            self.skipTest(r.stderr.strip())
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        return r.stdout + r.stderr
+
+    def test_a_glyph_with_live_text_fails_the_export_and_the_check(self):
+        text = self.glyph('<text x="8" y="40" font-size="32" fill="#ffffff">Ab</text>')
+        self.assertIn("<text>", self.failed(icons("export.py", text, "#2563eb", self.out, "windows")))
+        report = self.failed(icons("check.py", "windows", os.path.join(self.out, "windows")))
+        self.assertRegex(report, r"source/plate\.svg: .*<text>")
+
+    def test_a_good_set_passes(self):
+        folder = self.exported("apple")  # the disc touches the zone's circle; its layers hold no mask
+        self.assertEqual(self.ran(icons("check.py", "apple", folder)), ["apple: all 4 files pass"])
+
+    def test_a_glyph_past_the_safe_zone_fails(self):
+        # A square filling its viewBox: its corners reach past the circle inscribed in it, so past the zone.
+        square = self.glyph('<rect width="64" height="64" fill="#ffffff"/>')
+        self.assertIn("safe zone", self.failed(icons("export.py", square, "#2563eb", self.out, "android")))
+        report = self.failed(icons("check.py", "android", os.path.join(self.out, "android")))
+        for source in ("source/adaptive.svg", "source/plate.svg", "source/full.svg"):
+            self.assertRegex(report, re.escape(source) + ": .*safe zone")
+
+    def test_a_small_glyph_past_the_safe_zone_fails(self):
+        square = self.glyph('<rect width="64" height="64" fill="#ffffff"/>')
+        report = self.failed(icons("export.py", GLYPH, "#2563eb", self.out, "windows", "--small", square))
+        self.assertRegex(report, r"source/plate-small\.svg: .*safe zone")
+        self.assertNotIn("source/plate.svg:", report)
+
+    def test_an_ico_missing_a_layer_fails(self):
+        folder = self.exported("windows")
+        ico = os.path.join(folder, "icon.ico")
+        with open(ico, "rb") as f:
+            data = bytearray(f.read())
+        data[4] -= 1  # the directory now counts one layer fewer: the 256 px layer is gone
+        with open(ico, "wb") as f:
+            f.write(data)
+        self.assertEqual(ico_layers(ico)[-1], (64, 64))
+        self.assertRegex(self.failed(icons("check.py", "windows", folder)), r"icon\.ico: .*256")
+
+    def test_a_png_at_the_wrong_size_fails(self):
+        folder = self.exported("web")
+        shutil.copy(os.path.join(folder, "icon-192.png"), os.path.join(folder, "icon-512.png"))
+        self.assertRegex(self.failed(icons("check.py", "web", folder)), r"icon-512\.png: .*192")
+
+    def test_an_apple_icon_with_transparency_fails(self):
+        # Apple wants an opaque square, so a set with no background fails where it must be opaque.
+        r = icons("export.py", GLYPH, "none", self.out, "apple")
+        self.assertRegex(self.failed(r), r"icon-1024\.png: .*opaque")
 
 
 if __name__ == "__main__":
