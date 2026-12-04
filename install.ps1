@@ -2454,10 +2454,14 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
   $models = @(foreach ($m in @(if ($tplModels -and (Test-IsObject $tplModels.Value)) { $tplModels.Value.PSObject.Properties })) {
     if ((Test-IsObject $m.Value) -and $m.Value.PSObject.Properties['autoCompactWindow']) { $m }
   })
-  # A model name or key as 2.1.336 reads it, in its order (agent-wiki shared/notes/claude-code/
+  # A model name or key, read in 2.1.336's order (agent-wiki shared/notes/claude-code/
   # 2026-12-04-auto-compact-window-parsing-5.md, section 4 and "Rule for model_entry"): lowercased; then a dot right
   # after the major is a hyphen (claude-sonnet-5.5 is claude-sonnet-5-5, a dot after the minor stays); only then [1m]
-  # and [2m] gone, so in claude-sonnet-5[1m].5 the dot follows the [1m], not the major, and stays.
+  # and [2m] gone, so in claude-sonnet-5[1m].5 the dot follows the [1m], not the major, and stays. Known limit: the
+  # engine strips [1m] and [2m] only at the end of a key and the row anywhere (the owner's #168 rule, kept), so the two
+  # differ on an inner one both ways (-5 notes, section 2): claude-opus-5-5[1m]5 applies to Opus 5.5 in the engine and
+  # not in the row, which sees a digit after the id, and claude-opus-5-[1m]5 goes to Opus 5 in the engine but to Opus
+  # 5.5 in the row.
   $readKey = { param([string]$name) ($name.ToLowerInvariant() -creplace '(claude-(?:[a-z]+-)?[0-9]{1,2})\.(?=[0-9])', '$1-') -creplace '\[[12]m\]', '' }
   # Each model's canonical id, as 2.1.336 looks it up: read so, and with a date gone.
   $ids = @(foreach ($m in $models) { (& $readKey $m.Name) -creplace '-[0-9]{8}$', '' })
@@ -2498,16 +2502,19 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
       # gone), it holds the model's id with no digit right after it, nor a version segment (- and one or two digits,
       # then a non-digit or the end): my-claude-opus-5-5, claude-opus-5-5-20251101, CLAUDE-OPUS-5-5[1M], claude-opus-5.5
       # and claude-opus-5-5.1 do; claude-opus-5-50, and for claude-opus-5 claude-opus-5-5 or claude-opus-5.5, do not
-      # (probed on 2.1.336: the -2 notes, section 4, the -3 notes, section 1, and the -5 notes, section 1). The engine
-      # also resolves a bare alias key (opus, sonnet), and applies the junk keys claude-opus-5-5-1 and claude-opus-5-5-0,
-      # none of which the row places. So a window entry that no model of the template claims, that could resolve to
-      # this model and whose value the engine keeps fails the row ($unread): the model's family word alone ($family: opus
-      # for claude-opus-5-5), or its id with a version tail ($tail: claude-opus-5-5-1). A dropped value (null, "400k")
+      # (probed on 2.1.336: the -2 notes, section 4, the -3 notes, section 1, and the -5 notes, section 1; an inner [1m]
+      # aside, $readKey's limit). The engine also resolves a bare alias key (opus, sonnet), and applies the junk keys
+      # claude-opus-5-5-1 and claude-opus-5-5-0, none of which the row places. So a window entry that no model of the
+      # template claims, that could resolve to this model and whose value the engine keeps fails the row ($unread): the
+      # model's family word alone ($family: opus for claude-opus-5-5), or, for an id with a minor, its id with a version
+      # tail ($tail: claude-opus-5-5-1; for claude-sonnet-5, claude-sonnet-5-5 is Sonnet 5.5, the engine's exact id
+      # read, the -5 notes, section 4, so no note). A dropped value (null, "400k")
       # can never be the window, so it is not noted. Another model's key (claude-sonnet-5-5, sonnet,
       # claude-3-opus-20240229) does not. Neither counts when the canonical key is kept, which wins over every other
       # spelling (the -3 notes, section 2).
       $holds = [regex]::Escape($modelId) + $idEnd
-      $tail = [regex]::Escape($modelId) + '-[0-9]{1,2}(?![0-9])'
+      # Only past a minor: for an id with only a major (claude-sonnet-5) a version tail is the minor, another model.
+      $tail = if ($modelId -cmatch '^claude-[a-z]+-[0-9]{1,2}-[0-9]{1,2}(?![0-9])') { [regex]::Escape($modelId) + '-[0-9]{1,2}(?![0-9])' } else { '' }
       $family = if ($modelId -cmatch '^claude-([a-z]+)-') { $Matches[1] } else { '' }
       $unread = @()
       if ($per -and (Test-IsObject $per.Value)) {
@@ -2518,7 +2525,7 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
           $key = & $readKey $e.Name
           if (-not $modelId -or $key -cnotmatch $holds) {
             $claimed = @($ids | Where-Object { $_ -and $key -cmatch ([regex]::Escape($_) + $idEnd) }).Count
-            $couldBe = ($family -and $key -ceq $family) -or ($modelId -and $key -cmatch $tail)
+            $couldBe = ($family -and $key -ceq $family) -or ($tail -and $key -cmatch $tail)
             $keptHere = $null -ne (ConvertFrom-SettingsWindow $acw.Value $true)
             if ($couldBe -and $keptHere -and -not $claimed) { $unread += "modelSettings.$($e.Name) $(ConvertTo-NoteJson $acw.Value) not read: Claude Code may apply it" }
             continue
