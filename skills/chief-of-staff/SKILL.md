@@ -44,6 +44,7 @@ His model-invocable skills (`tdd`, `mattpocock-skills:code-review` and the like)
 
 - **Retro** (`/mattpocock-skills:retro`): on about one in five of your subagents' sessions, including those an `implement-spec` run dispatches, propose one: which session, and why. Pick first the ones where something went wrong; the user starts it. Afterwards offer each candidate worth pursuing as an environment fix (see After friction).
 - **Large work**: cue `/mattpocock-skills:grill-with-docs` first (it keeps `GLOSSARY.md` and `docs/adr/` current; where the project's own CLAUDE.md, or its AGENTS.md where it has no CLAUDE.md, or the doc its Domain docs entry points to, puts decisions somewhere other than `docs/adr/`, write each ADR `grill-with-docs` offers there instead of in `docs/adr/`, asking the user where when it names no place), `/mattpocock-skills:to-spec` once grilling reaches a shared understanding, `/mattpocock-skills:to-tickets` once the spec is in GitHub Issues, then `/mattpocock-skills:implement-spec` once the tickets are. In a project with a roster, read `roster-routing.md` in this folder first.
+- **Builder briefs**: in a project with a roster, run the step check in `roster-routing.md` before every brief to a builder.
 
 ## After friction
 

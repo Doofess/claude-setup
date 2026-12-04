@@ -260,7 +260,11 @@ class SkillCopyTest(unittest.TestCase):
         # implementer, so neither fits builders that each own an area. Only a project with a roster takes this branch, so
         # it sits in a file beside the skill, behind a pointer under Large work. SIM 0002: the user starts each phase skill.
         procedures = sections(read(SKILL))["Procedures"]
-        self.assertEqual(len(lines_with(procedures, "roster", "`roster-routing.md`")), 1, procedures)
+        self.assertEqual(len(lines_with(procedures, "**Large work**", "roster", "`roster-routing.md`")), 1, procedures)
+        # PR #183 review round 3: the step check runs before every brief to a builder, large work or not, so a pointer
+        # of its own sends the lead there.
+        self.assertEqual(len(lines_with(procedures, "roster", "before every brief to a builder",
+                                        "`roster-routing.md`", "step check")), 1, procedures)
         text = read(os.path.join(SKILL_DIR, "roster-routing.md"))
         self.assertTrue(lines_with(text, "`to-tickets`", "routing rule", "before the user approves"), text)
         self.assertTrue(lines_with(text, "each ticket", "builder whose area"), text)
@@ -322,9 +326,12 @@ class SkillCopyTest(unittest.TestCase):
         # sim-records.md writes it, so it offers no declined fix again.
         # Round 2: with a check before every brief, an accepted fix not yet landed would be offered again too, so an
         # attempt counts as a decline does, matched on the file and the step, as a later session words it anew.
-        for phrase in ("SIM attempt", "`sim-records.md`", "an attempt", "`## Declined offers`",
-                       "that step in that builder's agent file", "whatever their wording"):
+        # Round 3: only a `current` attempt counts, so a regression after a removed or revised one is offered again,
+        # and the match names the project, as `sim/` is one store for every project.
+        for phrase in ("SIM attempt", "`sim-records.md`", "a `current` attempt", "`## Declined offers`",
+                       "that step in that builder's agent file in this project", "whatever their wording"):
             self.assertIn(phrase, sentence(check[0], "step's fix"))
+        self.assertIn("- status: current", read(os.path.join(SKILL_DIR, "sim-records.md")))
         self.assertIn("`## Declined offers`", read(os.path.join(SKILL_DIR, "sim-records.md")))
         # Round 3: the resume rule is its own sentence, outside the "until" scope, for the case it is for.
         self.assertIn("its resumes carry the step even after the fix lands",
@@ -386,8 +393,10 @@ class SkillCopyTest(unittest.TestCase):
                        "start on the integration branch and bring in the integration branch's tip last",
                        "checks its agent file for both steps", "a review fix or a SIM fix to another builder's file",
                        "writes each missing step into that brief, the brief for its own fix included",
-                       ("offers you its fix as a SIM attempt unless the SIM records already hold one for that step in "
-                        "that file, accepted or declined, however worded"),
+                       # Round 3: a decline is a Declined offers line, not an attempt; the attempt is a current one,
+                       # and the match names the project.
+                       ("offers you its fix as a SIM attempt unless the SIM records already hold a current attempt or "
+                        "a declined offer for that step in that file in this project, however worded"),
                        "each builder the tickets route to",
                        "until each missing step's fix is on the branch the lead's checkout is on or you decline it"):
             self.assertIn(phrase, roster)
