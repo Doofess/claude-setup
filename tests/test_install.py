@@ -3498,6 +3498,16 @@ class NewPcBase:
                 self.assertTrue(r["State"].startswith("unreadable"), r)
                 self.assertEqual(r["Settings"], {})
 
+    def test_a_settings_file_of_whitespace_json_does_not_take_is_not_empty(self):
+        # PR #185 round 1: Trim() took a no-break space or a line separator for blank, so the row said it was empty.
+        for text in (" ", " ", "  \n", "　", "\x0b", "\x0c"):
+            with self.subTest(text=text):
+                r = self.read_settings(self.scratch("settings.json", text))
+                self.assertTrue(r["State"].startswith("unreadable: "), r)
+                self.assertNotEqual(r["State"], "unreadable: the file is empty")
+        r = self.read_settings(self.scratch("settings.json", " \t\n"))
+        self.assertEqual(r["State"], "unreadable: the file is empty")
+
     def test_a_settings_file_that_is_not_an_object_reads_as_unreadable(self):
         for text in ("[1, 2]", "[]", '[{"a": 1}]', "5", "null", '"x"'):
             with self.subTest(text=text):
@@ -3783,12 +3793,47 @@ class NewPcBase:
                 self.assertIn("its env block under the key %s, which Claude Code does not read" % key, r["Error"])
                 self.assertIn("rename %s to env" % key, r["Error"])
 
+    def test_the_install_refuses_every_lone_mis_cased_key_the_merge_merges_into(self):
+        # PR #185 round 1: the merge reads a lone Permissions, ModelSettings or SkillOverrides block as its own and
+        # writes the result under the key in its own case, so rules Claude Code never read would start to apply.
+        for key, want in (("Permissions", "permissions"), ("PERMISSIONS", "permissions"),
+                          ("ModelSettings", "modelSettings"), ("modelsettings", "modelSettings"),
+                          ("SkillOverrides", "skillOverrides"), ("skilloverrides", "skillOverrides")):
+            with self.subTest(key=key):
+                r, path = self.read_for_merge('{"theme": "x", "%s": {"a": ["b"]}}' % key)
+                self.assertIsNone(r["Settings"])
+                self.assertIn(path, r["Error"])
+                self.assertIn("its %s block under the key %s, which Claude Code does not read" % (want, key), r["Error"])
+                self.assertIn("rename %s to %s" % (key, want), r["Error"])
+
+    def test_the_install_reads_a_lone_mis_cased_merged_key_that_holds_no_object(self):
+        # PR #185 round 1: the merge replaces a value that is no object with the template's, under the key in its own
+        # case (Add-Member -Force renames it), so the install fixes such a file and must not refuse it.
+        for key, value in (("Env", '"x"'), ("ENV", "3"), ("Env", "null"), ("Permissions", "[1]"),
+                           ("ModelSettings", "true"), ("SkillOverrides", '"off"')):
+            with self.subTest(key=key, value=value):
+                text = '{"theme": "x", "%s": %s}' % (key, value)
+                r, _ = self.read_for_merge(text)
+                self.assertEqual(r, {"Settings": json.loads(text), "Error": ""})
+
     def test_the_install_reads_a_blank_settings_file_as_an_empty_object(self):
         # #179 (#176 item 4): a blank file crashed the merge ($null on 5.1, a raw Newtonsoft message on pwsh).
         for text in ("", "  \n\t\n "):
             with self.subTest(text=text):
                 r, _ = self.read_for_merge(text)
                 self.assertEqual(r, {"Settings": {}, "Error": ""})
+
+    # Characters .NET's Trim() removes and JSON does not take as whitespace: no-break space, line and paragraph
+    # separators, ideographic space, vertical tab, form feed.
+    NON_JSON_SPACE = (" ", " ", "  \n", "　", "\x0b", "\x0c")
+
+    def test_the_install_refuses_a_settings_file_of_whitespace_json_does_not_take(self):
+        # PR #185 round 1: Trim() read such a file as blank, so the install merged into {} and overwrote it.
+        for text in self.NON_JSON_SPACE:
+            with self.subTest(text=text):
+                r, _ = self.read_for_merge(text)
+                self.assertIsNone(r["Settings"])
+                self.assertTrue(r["Error"])
 
     def test_the_install_refuses_a_settings_file_that_is_not_an_object(self):
         # #179 (#176 item 4): a non-object crashed the merge with an error that did not name the file.
