@@ -1009,15 +1009,17 @@ class FixStepTest(unittest.TestCase):
         for gone in ("stop and ask the user how to go on", "fix only a **regression**", "or would send to the user"):
             self.assertNotIn(gone, fixes)
         # Step 4 sends a workflow or policy finding to the user; read in order, it points at step 5's filing. A claim
-        # only a merge, a push or a GitHub call could settle still goes to the user.
+        # only a merge, a push or a GitHub write could settle still goes to the user.
         self.assertIn("goes to the user (from round 3 on, step 5 files it)", self.step("4. **Check the findings.**"))
 
     def test_the_follow_up_issue_is_filed_in_the_prs_repository_from_a_body_file(self):
         # #160: a session reviewing another repository's PR, as step 3 allows, filed in its own repository; and a body
-        # quoting a merge command, written in the shell, was refused by the gate.
+        # quoting a merge command, written in the shell, was refused by the gate. The project's tracker may be other
+        # than GitHub Issues (docs/agents/issue-tracker.md), so the `gh` form is for that tracker only.
         fixes = self.step("5. **Fixes.**")
-        for anchor in ("in the pr's repository", "gh issue create -r <owner>/<repo> --body-file <file>",
-                       "written as step 6's is"):
+        for anchor in ("in the project's tracker (on github issues", "gh issue create -r <owner>/<repo> --body-file <file>",
+                       "the pr's owner and repository",
+                       "a separate file in the temp folder, written with the file-writing tool as step 6's is"):
             self.assertIn(anchor, fixes)
 
     def test_the_review_reads_a_checkout_at_the_prs_head(self):
@@ -1025,27 +1027,30 @@ class FixStepTest(unittest.TestCase):
         # another searched the old files. The checkout returns to its branch after triage, as a detached HEAD hides
         # `ahead` from `git status -sb` and the gate's push check. The switch carries untracked files along, so the
         # clean-tree condition comes before it.
-        # #152 (the user's decision of 2026-12-04): a detached checkout misleads what starts from it (a builder's
-        # worktree based on HEAD, a merger in this checkout), so no agent starts until the switch back. A switch that
-        # cannot be made cleanly (a dirty tree, a branch behind or diverged, a fork's origin without the PR's ref) is
-        # skipped, and the review judges from the diff alone.
+        # #152 (the user's decision of 2026-12-04): a detached checkout misleads an agent that starts from its HEAD or
+        # works in it (a builder's worktree based on HEAD, a merger in this checkout), so none starts until the switch
+        # back; step 3's review agent still runs. A switch that cannot be made cleanly (a dirty tree, a fork's origin
+        # without the PR's ref) is skipped, and the review judges from the diff alone. A checkout merely behind its
+        # upstream switches and returns cleanly, and skipping it would bring the stale checkout back (PR #164 round 1).
         pushed = self.step("2. **Everything pushed.**")
         for anchor in ("the pr's branch is pushed", "of the pr's repository but not at that head",
-                       "`git status --porcelain` prints nothing", "no `behind`", "git fetch origin pull/<n>/head",
+                       "`git status --porcelain` prints nothing", "git fetch origin pull/<n>/head",
                        "note its branch", "its commit if it has none", "git switch --detach <headrefoid>",
-                       "start no agent", "once step 4 is done, or if you stop sooner", "otherwise skip the switch",
-                       "the diff alone"):
+                       "start no agent that works in this checkout or from its head (a builder, the merger)",
+                       "once step 4 is done, or if you stop sooner", "otherwise skip the switch", "the diff alone"):
             self.assertIn(anchor, pushed)
         self.assertLess(pushed.index("prints nothing"), pushed.index("git switch --detach"))
-        self.assertNotIn("ask the user", pushed)
+        for gone in ("ask the user", "`behind`"):
+            self.assertNotIn(gone, pushed)
 
     def test_the_round_count_is_kept_in_a_verdict_file_named_after_the_pr(self):
         # #160: the cap counts rounds, but nothing said where, so a compacted or new session could restart at round 1.
-        # Each round's verdicts go into a file the PR names, as its step 4 ends, so the count outlives the session.
+        # Each round's verdicts go into a file the PR names, as its step 4 ends, so the count outlives the session. A
+        # round is a head, so a rerun at that head adds no round line; the name is lowercase, so one PR has one file.
         record = self.step("6. **Record.**")
-        for anchor in ("pre-merge-<owner>-<repo>-<n>.txt", "round <k>"):
+        for anchor in ("pre-merge-<owner>-<repo>-<n>.txt", "in lowercase", "round <k>", "a rerun at that head adds none"):
             self.assertIn(anchor, record)
-        self.assertNotIn("7. **merge.**", record)
+        self.assertNotIn("7. **merge**", record)
         self.assertIn("added to step 6's verdict file", self.step("4. **Check the findings.**"))
         self.assertIn("step 6's verdict file counts them", self.step("5. **Fixes.**"))
 

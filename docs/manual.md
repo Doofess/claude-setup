@@ -93,7 +93,7 @@ Nothing to look at here, but it shapes every session:
   checks every finding against the code and fixes the real ones (from the third round on, only defects the PR
   introduces, the other real ones and the workflow or policy ones going to one follow-up issue, asking the user if
   round 4 or later still finds one or there is no tracker), new commits are reviewed again, then it merges with
-  `gh pr merge <PR url> --squash --delete-branch`. The skill also holds `gate.py`, a `PreToolUse` hook script that
+  `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`. The skill also holds `gate.py`, a `PreToolUse` hook script that
   refuses `gh pr merge`, and the same merge through `gh api` (the REST merge endpoint, a GraphQL merge or auto-merge
   mutation), until the review is recorded for the PR's current head (`gate.py record`, which also posts the
   summary as a PR comment, writes the record in `~/.claude/pre-merge-review/`) and the merge names that head with
