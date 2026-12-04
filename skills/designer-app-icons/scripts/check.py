@@ -16,15 +16,34 @@ import zlib
 
 from compose import VARIANTS
 
+# The designer-loop skill's scripts sit beside this skill's folder, installed as in the repo: render.py finds resvg.
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "designer-loop", "scripts"))
-from render import resvg  # the loop's resvg finder, which exits 3 when it is missing
+from render import resvg
 
 SVG, XLINK = "http://www.w3.org/2000/svg", "http://www.w3.org/1999/xlink"
 ET.register_namespace("", SVG)
 ET.register_namespace("xlink", XLINK)
 ZONE_PX = 256  # the safe-zone check's render size: one pixel is 4 units of the 1024 canvas
 
-File = collections.namedtuple("File", "path variant sizes part opaque")
+
+class File(collections.namedtuple("File", "path variant sizes part opaque")):
+    """One file of a set, as the export writes it and the checker checks it."""
+
+    __slots__ = ()
+
+    @property
+    def kind(self):
+        """Its format, `svg`, `png`, `ico` or `xml`: what the export writes and what the checker checks."""
+        return self.path.rsplit(".", 1)[-1]
+
+    def at(self, folder):
+        return os.path.join(folder, *self.path.split("/"))
+
+    def small(self):
+        """A source's sibling drawn from the export's --small glyph, `source/<variant>-small.svg`; None for the rest."""
+        if self.kind == "svg" and self.path.startswith("source/"):
+            return self._replace(path=self.path[:-len(".svg")] + "-small.svg")
+        return None
 
 
 def entry(path, variant=None, sizes=(), part="all", opaque=False):
@@ -190,7 +209,7 @@ def svg_problems(path, item, work):
     return found
 
 
-def png_problems(path, item):
+def png_problems(path, item, work):
     try:
         width, height, rows = alpha(path)
     except ValueError as e:
@@ -222,7 +241,7 @@ def ico_layers(path):
     return layers
 
 
-def ico_problems(path, item):
+def ico_problems(path, item, work):
     try:
         layers = ico_layers(path)
     except (ValueError, struct.error) as e:
@@ -233,24 +252,21 @@ def ico_problems(path, item):
     return []
 
 
+CHECKS = {"svg": svg_problems, "png": png_problems, "ico": ico_problems, "xml": lambda path, item, work: []}
+
+
 def check(platform, folder):
     """Every problem with the platform's set in `folder`, one line each; none when it passes."""
     problems = []
     with tempfile.TemporaryDirectory() as work:
         for item in SETS[platform]:
-            path = os.path.join(folder, *item.path.split("/"))
-            if not os.path.isfile(path):
+            if not os.path.isfile(item.at(folder)):
                 problems.append("%s: missing" % item.path)
-            elif item.path.endswith(".svg"):
-                problems += ["%s: %s" % (item.path, p) for p in svg_problems(path, item, work)]
-                small = item._replace(path=item.path[:-len(".svg")] + "-small.svg")  # the export's --small glyph
-                if item.path.startswith("source/") and os.path.isfile(os.path.join(folder, *small.path.split("/"))):
-                    small_path = os.path.join(folder, *small.path.split("/"))
-                    problems += ["%s: %s" % (small.path, p) for p in svg_problems(small_path, small, work)]
-            elif item.path.endswith(".png"):
-                problems += ["%s: %s" % (item.path, p) for p in png_problems(path, item)]
-            elif item.path.endswith(".ico"):
-                problems += ["%s: %s" % (item.path, p) for p in ico_problems(path, item)]
+                continue
+            small = item.small()
+            # A small sibling is there only when the export drew one, so it is checked only when there.
+            for each in (item, small) if small and os.path.isfile(small.at(folder)) else (item,):
+                problems += ["%s: %s" % (each.path, p) for p in CHECKS[each.kind](each.at(folder), each, work)]
     return problems
 
 

@@ -455,6 +455,16 @@ class ExportTest(ToolCase):
         self.assertTrue(os.path.isfile(os.path.join(self.out, "apple", "layers", "1-background.svg")))
         self.assertTrue(os.path.isfile(os.path.join(self.out, "apple", "layers", "2-glyph.svg")))
 
+    def test_apple_ships_flat_with_its_layers_apart_for_icon_composer(self):
+        # The user's decision of 2026-12-04: a flat 1024 px image now, and numbered layers, back to front, ready for
+        # Icon Composer once they have a Mac.
+        self.listed("apple")
+        layers = os.path.join(self.out, "apple", "layers")
+        back = read_png(self.ran(python("render.py", os.path.join(layers, "1-background.svg"), self.out, "64"))[0])[2]
+        front = read_png(self.ran(python("render.py", os.path.join(layers, "2-glyph.svg"), self.out, "64"))[0])[2]
+        self.assertEqual((back[32][32], back[0][0]), (BLUE, BLUE))  # the background alone, full bleed
+        self.assertEqual((front[32][32], front[0][0]), (WHITE_INK, CLEAR))  # the glyph alone
+
     def test_a_small_glyph_draws_every_size_up_to_32_px(self):
         # The old app-icon skill's small variant: fewer, thicker parts where 16 to 32 px would turn the glyph to mush.
         small = os.path.join(self.out, "small.svg")

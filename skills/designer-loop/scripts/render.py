@@ -11,14 +11,20 @@ import sys
 MISSING_TOOL = 3
 
 
-def resvg():
-    """resvg's path: on PATH, or where winget links it (a session started before the install has the old PATH)."""
-    links = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WinGet", "Links", "resvg.exe")
-    found = shutil.which("resvg") or (links if os.path.isfile(links) else None)
+def tool(name, installed, how):
+    """A tool's path: on PATH, or at `installed` (a session started before the install has the old PATH). Without it,
+    name it and how install.ps1 installs it on stderr, and exit MISSING_TOOL."""
+    found = shutil.which(name) or (installed if installed and os.path.isfile(installed) else None)
     if not found:
-        print("missing tool: resvg (install.ps1 installs it with winget, linebender.resvg)", file=sys.stderr)
+        print("missing tool: %s (install.ps1 installs it %s)" % (name, how), file=sys.stderr)
         sys.exit(MISSING_TOOL)
     return found
+
+
+def resvg():
+    """resvg's path, on PATH or where winget links it."""
+    links = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WinGet", "Links", "resvg.exe")
+    return tool("resvg", links, "with winget, linebender.resvg")
 
 
 def render(svg, out_dir, sizes):
