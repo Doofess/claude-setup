@@ -457,7 +457,7 @@ no raw error), Claude Code's theme (`custom:clear` with its file), the status li
 exactly when the PC has no Nerd Font), `Auto-compact window` (the window `~/.claude/settings.json` gives Opus 5.5, in
 Claude Code's order: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in its `env` or the shell's, then the model's `modelSettings`
 entry, then the top-level `autoCompactWindow`; a value the status bar cannot read, such as `abc` or `0`, is skipped
-as the bar skips it, though one in `env` still hides the shell's; compared as a token count, so `400k` or `0.4M` passes for the template's 400000 and any other window is a FAIL), the session-cards mod
+as the bar skips it, though one in `env` still hides the shell's; compared as a token count against the template's 400000, and any other window is a FAIL; the `k` and `M` suffixes, as in `400k` or `0.4M`, count only in the `CLAUDE_CODE_AUTO_COMPACT_WINDOW` variable, while a settings file needs the integer 400000, as Claude Code 2.1.336 drops any string there (engine probe, 2026-12-04, in the agent-wiki's `shared/notes/claude-code/2026-12-04-auto-compact-window-parsing.md`)), the session-cards mod
 being loaded (from the clone's `mods/session-cards`, or for a worktree's `-Check` its main checkout's, which the
 install from main listed; the `claude plugin validate --strict` before the table runs on the worktree's own folder, so
 a branch's mod errors fail its `-Check`), and Claude Code 2.1.308+ from the native installer (`claude` resolving to `~/.local/bin/claude.exe`,
@@ -615,9 +615,9 @@ unioned, and every other key replaced by the repo's value. A key removed from th
 retiring one needs an explicit step in `install.ps1`.
 
 Within one settings file Claude Code (2.1.332) takes a model's `modelSettings` window over the top-level
-`autoCompactWindow`, and clamps either to the model's context. Sonnet 5.5 and Haiku 5.5 have a 1M context too, so a
-top-level window reaches them as well (probed with `/context`, 2026-11-30); Opus 5.5's 400k is its own entry, and the
-other models keep the top-level 300k.
+`autoCompactWindow`, and clamps either to the model's context. A top-level `autoCompactWindow` applies to Sonnet 5.5
+and Haiku 5.5 as well (probed with `/context`, 2026-11-30), so Opus 5.5's 400k is its own `modelSettings` entry, and
+the other models keep the top-level 300k.
 
 `skillOverrides` is the exception: its overrides retire themselves. Each run records the overrides it wrote (the
 template's) as `skillOverrides` in `~/.claude/claude-setup-state.json`, rewriting the record only when it changes. On
