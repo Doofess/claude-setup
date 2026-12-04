@@ -2232,8 +2232,8 @@ function Get-ExactProperty($object, [string]$name) {
 # model's modelSettings entry, then the top-level autoCompactWindow, else auto. Within modelSettings, read from 2.1.336's
 # binary: the exact key, else a [1m] or dated spelling, skipping an entry whose value is dropped. Each source is read as
 # 2.1.336 reads it (ConvertFrom-EnvWindow, ConvertFrom-SettingsWindow), so 400k passes for 400000 only in the env
-# variable. The settings keys (modelSettings, autoCompactWindow, the model's) count only in their exact case
-# (Get-ExactProperty); the env variable's name, as Windows reads it, in any case. A value the engine ignores or drops is passed over, as the engine passes over it, and one it raises to the
+# variable. The settings keys (env, modelSettings, autoCompactWindow, the model's) count only in their exact case
+# (Get-ExactProperty); the variable's name inside env, as Windows reads it, in any case. A value the engine ignores or drops is passed over, as the engine passes over it, and one it raises to the
 # 100000 minimum is used so; either fails the row, with the reason after the window. What window an "auto" (or unset)
 # gives Opus 5.5 is unprobed (a Sonnet entry's "auto" gave 400000 on 2.1.336), so the row reads auto as no token count
 # and fails it. A project's or local settings file outranks the user file in a session there; those are not read.
@@ -2247,7 +2247,7 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
     if (-not (Test-IsObject $m.Value) -or -not $m.Value.PSObject.Properties['autoCompactWindow']) { continue }
     $wantWindow = [string]$m.Value.autoCompactWindow
     $window = $null; $source = ''; $tokens = $null; $notes = @()
-    $envObj = $settings.PSObject.Properties['env']
+    $envObj = Get-ExactProperty $settings 'env'
     $envSet = if ($envObj -and (Test-IsObject $envObj.Value)) { $envObj.Value.PSObject.Properties[$envName] } else { $null }
     # An entry in settings.json hides the shell's value, even one the engine ignores, as Claude Code puts it over the
     # shell's. An empty one is then passed over with no warning, so with no fail note (probed on 2.1.336, 2026-12-04:

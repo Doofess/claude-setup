@@ -3665,6 +3665,17 @@ class NewPcBase:
             ({"ModelSettings": {"claude-opus-5-5": opus}}, "", "claude-opus-5-5: auto (unset)", False),
             ({"modelSettings": {"Claude-Opus-5-5": opus}}, "", "claude-opus-5-5: auto (unset)", False)])
 
+    def test_a_mis_cased_env_block_is_not_read_though_the_variable_name_is_any_case(self):
+        # "Env" is no env block to the engine, so it neither feeds the row nor hides the shell's value; inside "env"
+        # the variable's name counts in any case, as Windows reads it.
+        opus = {"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 400000}}}
+        self.assert_window_rows([
+            (dict(opus, Env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "500000"}), "", "claude-opus-5-5: 400000 (modelSettings)", True),
+            ({"Env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"}}, "400000",
+             "claude-opus-5-5: 400000 (CLAUDE_CODE_AUTO_COMPACT_WINDOW in the environment)", True),
+            (dict(opus, env={"claude_code_auto_compact_window": "500000"}), "",
+             "claude-opus-5-5: 500000 (env.CLAUDE_CODE_AUTO_COMPACT_WINDOW)", False)])
+
     def test_a_settings_file_keeps_only_an_integer_of_at_least_100000(self):
         # Probed: a model entry's "400k", "0.4M" and "400000" fall back to the top level; so does the integer 400, with
         # no clamp. A value the engine drops fails the row, even where the top level it falls back to is right.
@@ -3776,13 +3787,15 @@ class NewPcBase:
         self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 300000 (env.CLAUDE_CODE_AUTO_COMPACT_WINDOW)", False))
 
     def test_an_env_value_the_engine_ignores_falls_back_and_fails_the_row(self):
-        # Probed: Claude Code ignores "abc", "0.5" and "auto" ("isn't a usable size") and reads modelSettings; "0", "-5"
+        # Probed: Claude Code ignores "abc", "0.5" and "auto" ("isn't a usable size") and reads modelSettings; so too a
+        # non-integer exponent form ("1.5e0", "4.00005e4": no fall-through to parseInt) and a suffixed value under 1
+        # before rounding ("0.0007k", "0.0004k"), probed on 2.1.336, 2026-12-04. "0", "-5"
         # and the infinite "1e400" and "1e400k" are read from the binary (under 1, or not a safe integer, is unusable;
         # Windows PowerShell 5.1's [double]::Parse throws on 1e400, which must not end the check). A settings.json env
         # value still hides the shell's, as Claude Code puts it over the shell's.
         opus = {"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 400000}}}
         cases = []
-        for value in ("abc", "0.5", "auto", "0", "-5", "1e400", "1e400k"):
+        for value in ("abc", "0.5", "auto", "1.5e0", "4.00005e4", "0.0007k", "0.0004k", "0", "-5", "1e400", "1e400k"):
             in_env = dict(opus, env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": value})
             for settings, shell, where in ((in_env, "", "env.CLAUDE_CODE_AUTO_COMPACT_WINDOW"),
                                            (in_env, "500000", "env.CLAUDE_CODE_AUTO_COMPACT_WINDOW"),
