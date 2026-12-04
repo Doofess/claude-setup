@@ -111,8 +111,61 @@ class CompactWindowTest(unittest.TestCase):
         self.assertEqual(statusbar.compact_window("m", 1_000_000, {}, files), 150_000)
 
     def test_auto_and_nothing_mean_the_model_window(self):
-        self.assertEqual(statusbar.compact_window("m", 200_000, {}, [{"autoCompactWindow": "auto"}]), 200_000)
+        self.assertEqual(statusbar.compact_window("m", 200_000, {}, [{"modelSettings": {"m": {"autoCompactWindow": "auto"}}}]), 200_000)
         self.assertEqual(statusbar.compact_window("m", 200_000, {}, []), 200_000)
+
+    # Engine 2.1.336 (probe of 2026-12-04, agent-wiki notes/claude-code/2026-12-04-auto-compact-window-parsing.md).
+    def window_from_files(self, *files):
+        return statusbar.compact_window("m", 1_000_000, {}, list(files))
+
+    def test_a_settings_file_keeps_only_an_integer_of_100k_or_more(self):
+        self.assertEqual(self.window_from_files({"autoCompactWindow": 350_000}), 350_000)
+        self.assertEqual(self.window_from_files({"autoCompactWindow": 150_000}), 150_000)
+        self.assertEqual(self.window_from_files({"autoCompactWindow": 100_000}), 100_000)
+
+    def test_a_top_level_string_or_small_integer_is_dropped_so_the_earlier_file_stands(self):
+        earlier = {"autoCompactWindow": 300_000}
+        for dropped in ("400k", "0.4M", "400000", "auto", 400, 99_999, 0, True, None):
+            with self.subTest(dropped=dropped):
+                self.assertEqual(self.window_from_files(earlier, {"autoCompactWindow": dropped}), 300_000)
+
+    def test_a_dropped_top_level_value_leaves_the_model_window_alone(self):
+        files = [{"modelSettings": {"m": {"autoCompactWindow": 150_000}}}, {"autoCompactWindow": "auto"}]
+        self.assertEqual(self.window_from_files(*files), 150_000)
+
+    def test_a_dropped_top_level_value_alone_means_the_model_window(self):
+        for dropped in ("400k", "auto", 400):
+            with self.subTest(dropped=dropped):
+                self.assertEqual(self.window_from_files({"autoCompactWindow": dropped}), 1_000_000)
+
+    def test_a_model_entry_takes_an_integer_of_100k_or_more(self):
+        files = [{"autoCompactWindow": 300_000, "modelSettings": {"m": {"autoCompactWindow": 400_000}}}]
+        self.assertEqual(self.window_from_files(*files), 400_000)
+
+    def test_a_model_entry_of_auto_is_the_model_window(self):
+        files = [{"autoCompactWindow": 300_000, "modelSettings": {"m": {"autoCompactWindow": "auto"}}}]
+        self.assertEqual(self.window_from_files(*files), 1_000_000)
+
+    def test_a_dropped_model_entry_falls_back_to_the_top_level_value(self):
+        for dropped in ("400k", "0.4M", "400000", 400, 99_999):
+            with self.subTest(dropped=dropped):
+                files = [{"autoCompactWindow": 350_000, "modelSettings": {"m": {"autoCompactWindow": dropped}}}]
+                self.assertEqual(self.window_from_files(*files), 350_000)
+
+    def test_env_reads_k_and_m_suffixes(self):
+        for text, tokens in (("400k", 400_000), ("0.4M", 400_000), ("400K", 400_000), ("1m", 1_000_000), ("150000", 150_000), ("1000000.0", 1_000_000)):
+            with self.subTest(text=text):
+                self.assertEqual(statusbar.compact_window("m", 1_000_000, {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": text}, []), tokens)
+
+    def test_env_bare_number_is_tokens_clamped_to_100k(self):
+        for text in ("400", "99999", "1000"):
+            with self.subTest(text=text):
+                self.assertEqual(statusbar.compact_window("m", 1_000_000, {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": text}, [{"autoCompactWindow": 300_000}]), 100_000)
+
+    def test_env_that_is_unusable_falls_through_to_the_settings(self):
+        for text in ("abc", "0"):
+            with self.subTest(text=text):
+                self.assertEqual(statusbar.compact_window("m", 1_000_000, {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": text}, [{"autoCompactWindow": 300_000}]), 300_000)
 
     def test_ceiling_is_33k_below_the_window(self):
         self.assertEqual(statusbar.ceiling(300_000), 267_000)

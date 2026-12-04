@@ -167,24 +167,29 @@ def model_key(model_id: str) -> str:
     return re.sub(r"-\d{8}$", "", re.sub(r"\[1m\]$", "", model_id))
 
 
-def _parse_window(value) -> int | str | None:
-    """A window setting as tokens, "auto", or None when it is absent or unusable.
-    Strings may be 200k or 1M; a bare number under 1000 in a string means thousands."""
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        return int(value) if value > 0 else None
-    if not isinstance(value, str):
-        return None
-    text = value.strip().lower()
-    if text == "auto":
+MIN_WINDOW = 100_000
+
+
+def _setting_window(value, allow_auto: bool = False) -> int | str | None:
+    """A window from a settings file, as Claude Code keeps it: an integer of at least 100,000, or "auto" in a
+    modelSettings entry. Everything else (strings such as "400k", smaller integers, "auto" at the top level) is dropped."""
+    if allow_auto and value == "auto":
         return "auto"
-    m = re.fullmatch(r"(\d+(?:\.\d+)?)([km]?)", text)
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)  # JSON has one number type: 400000.0 is the integer 400000
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if value >= MIN_WINDOW else None
+
+
+def _env_window(value) -> int | None:
+    """The window in CLAUDE_CODE_AUTO_COMPACT_WINDOW: a number with an optional k or m suffix, in tokens
+    (a bare 400 is 400 tokens), clamped up to 100,000. None when it is unusable."""
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)([km]?)", value.strip().lower()) if isinstance(value, str) else None
     if not m:
         return None
-    number = float(m.group(1))
-    n = number * {"k": 1_000, "m": 1_000_000}.get(m.group(2), 1_000 if number < 1000 else 1)
-    return int(n) if n > 0 else None
+    tokens = int(float(m.group(1)) * {"k": 1_000, "m": 1_000_000}.get(m.group(2), 1))
+    return max(tokens, MIN_WINDOW) if tokens > 0 else None
 
 
 def compact_window(model_id: str, window_size: int, env: dict, files: list[dict]) -> int:
@@ -194,15 +199,15 @@ def compact_window(model_id: str, window_size: int, env: dict, files: list[dict]
     for f in files:
         if not isinstance(f, dict):
             continue
-        top = _parse_window(f.get("autoCompactWindow"))
+        top = _setting_window(f.get("autoCompactWindow"))
         if top is not None:
             default, by_model = top, {}  # a top-level value discards earlier per-model values
         per_model = f.get("modelSettings")
         for key, entry in (per_model.items() if isinstance(per_model, dict) else []):
-            w = _parse_window(entry.get("autoCompactWindow")) if isinstance(entry, dict) else None
+            w = _setting_window(entry.get("autoCompactWindow"), allow_auto=True) if isinstance(entry, dict) else None
             if w is not None:
                 by_model[key] = w
-    value = _parse_window(env.get(ENV_WINDOW))
+    value = _env_window(env.get(ENV_WINDOW))
     if value is None:
         value = by_model.get(model_key(model_id), default)
     return window_size if value is None or value == "auto" else min(value, window_size)
