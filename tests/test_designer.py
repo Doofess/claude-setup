@@ -258,5 +258,54 @@ class DesignerLoopTest(unittest.TestCase):
             self.assertIn(folder, layout)
 
 
+def taste():
+    front, body = front_and_body(os.path.join(ROOT, "skills", "designer-taste", "SKILL.md"))
+    return top(front), body
+
+
+class DesignerTasteTest(unittest.TestCase):
+    """#193: the taste-notes protocol, what the designer reads first and writes after each pick."""
+
+    def setUp(self):
+        self.keys, self.body = taste()
+
+    def section(self, heading):
+        return self.body.split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
+
+    def test_the_loop_reads_and_records_taste_through_this_skill(self):
+        self.assertEqual(self.keys["name"], "designer-taste")
+        self.assertGreater(len(self.keys["description"]), 60)
+        self.assertNotIn(": ", self.keys["description"])  # an unquoted `: ` would break the YAML
+        method = loop()[1].split("\n## Method\n", 1)[1].split("\n## ", 1)[0]
+        steps = re.split(r"(?m)^\d+\. ", method)[1:]
+        for step in (steps[0], steps[-1]):  # read first, record last
+            self.assertIn("`designer-taste`", step)
+
+    def test_the_notes_live_in_the_synced_onedrive_folder(self):
+        # Both PCs' designers read one file (#193, the user's decision of 2026-12-04). `memory: user` keeps a fixed
+        # folder under ~/.claude that does not sync, so the designer agent sets no memory key (DesignerAgentTest).
+        where = self.section("Where")
+        self.assertIn(r"`$env:OneDrive\Claude\designer\taste.md`", where)
+        self.assertIn("install.ps1", where)  # it creates the designer folder (#196)
+        self.assertNotIn("memory", KEYS)
+
+    def test_the_protocol_holds_each_rule(self):
+        protocol = self.section("Protocol")
+        for tokens in (
+            ("dated", "reason"),  # the designer learns why, not only what
+            ("rule", "only when", "recur"),  # one-off reactions don't harden into rules
+            ("rejection", "avoid list"),
+        ):
+            self.assertEqual(len(bullets(protocol, *tokens)), 1, tokens)
+
+    def test_the_template_keeps_rules_the_avoid_list_and_the_dated_log_apart(self):
+        # The design critic reads the same file for the user's taste words and the avoid list (agents/design-critic.md).
+        self.assertIn("`template.md`", self.section("Where"))  # a first note starts the file from the template
+        with open(os.path.join(ROOT, "skills", "designer-taste", "template.md"), encoding="utf-8") as f:
+            template = f.read()
+        self.assertEqual(re.findall(r"(?m)^## (.+)$", template), ["Rules", "Avoid", "Log"])
+        self.assertRegex(template, r"(?m)^### \d{4}-\d{2}-\d{2} ")  # each log entry opens with its date
+
+
 if __name__ == "__main__":
     unittest.main()
