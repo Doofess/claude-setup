@@ -2101,7 +2101,7 @@ function Invoke-NativeWithPath([string]$exe, [string]$path, [string[]]$argv) {
 # rules: PowerShell's Get-Command, Git Bash's `command -v` (a login shell, as Windows Terminal starts it), and for cmd the
 # first `where` match whose extension is in PATHEXT (`where` lists a file with no extension too, which cmd never runs).
 # No profile or AutoRun runs, so a check runs none of the user's code but Git Bash's login files (/etc/profile, then the
-# user's ~/.bash_profile, which can change PATH as it does in their terminal). The shell starts with
+# user's first of ~/.bash_profile, ~/.bash_login and ~/.profile, which can change PATH as in their terminal). The shell starts with
 # $path as its Path (Get-RegistryPath's: what a shell opened after the install gets, not this process's older one), set
 # on the shell alone, and without a parent login Git Bash's ORIGINAL_PATH (Invoke-NativeWithPath). Changes nothing.
 function Resolve-ShellCommand([string]$shell, [string]$exe, [string]$name, [string]$path) {
