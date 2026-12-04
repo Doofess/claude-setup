@@ -406,7 +406,9 @@ font and colour scheme. On a PC that still has the old setup, its first run also
   the cache every Playwright on the PC shares. A run that finds all three changes nothing;
 - installs the designer's command-line tools, each only when it is missing (on the PATH or where its install puts it):
   resvg (`winget install -e --id linebender.resvg`), ImageMagick 7 (`ImageMagick.ImageMagick`; any ImageMagick 7 already
-  there counts, so a PC never gets a second copy), Inkscape (`Inkscape.Inkscape`; the designer calls
+  there counts, so a PC never gets a second copy, and on every run `winget upgrade -e --id ImageMagick.ImageMagick`
+  upgrades it in place; with nothing newer, a copy from another package, or a failed upgrade, the copy there stays and
+  the install says why), Inkscape (`Inkscape.Inkscape`; the designer calls
   `C:\Program Files\Inkscape\bin\inkscape.com`, which is on no PATH), pastel (`sharkdp.pastel`), svgo
   (`npm install -g svgo`) and the vtracer CLI (its 1.0.0 release zip from GitHub, checked against the SHA-256 GitHub
   lists for it, into `%LOCALAPPDATA%\designer-tools\bin`, which joins your user Path). ImageMagick and Inkscape have only
@@ -729,7 +731,7 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 | `terminal/profile.json` | not copied; its font and `colorScheme` are written into Windows Terminal's `profiles.defaults`, and a `colorScheme` on the default profile itself is removed (see [`terminal/README.md`](../terminal/README.md)) |
 | `clean_slate.py` | not copied; the one-time reset runs it to edit `~/.claude.json` and the state file |
 | `package.json`, `package-lock.json` | not copied; `npm ci` installs the pinned Biome into the clone's `node_modules/` (a worktree's main checkout's) when it is missing or another version |
-| none (the designer's local tools) | Python 3.13 for this user, off PATH (`py -3.13`), with rembg under it; Playwright in `%LOCALAPPDATA%\designer-tools`, with its Chromium in `%LOCALAPPDATA%\ms-playwright`; resvg, ImageMagick 7, Inkscape and pastel (winget), svgo (`npm install -g`) and the vtracer CLI in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path); each installed when missing |
+| none (the designer's local tools) | Python 3.13 for this user, off PATH (`py -3.13`), with rembg under it; Playwright in `%LOCALAPPDATA%\designer-tools`, with its Chromium in `%LOCALAPPDATA%\ms-playwright`; resvg, ImageMagick 7, Inkscape and pastel (winget), svgo (`npm install -g`) and the vtracer CLI in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path); each installed when missing, and ImageMagick 7 upgraded in place when winget has a newer one |
 
 Not versioned on purpose: `~/.claude.json` (login state; the reset edits two toggles in it), `.credentials.json`,
 `history.jsonl`. Synced plugins and claude.ai connectors follow the account, so they need no setup here.
