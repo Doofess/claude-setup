@@ -617,7 +617,7 @@ class PushTest(GateCase):
     def test_refused_for_an_open_pr_with_auto_merge_on(self):
         self.set_state([pr(auto={"enabledBy": {"login": "x"}, "mergeMethod": "MERGE"})])
         reason = self.denial("git push")
-        self.assertIn("gh pr merge 7 --disable-auto", reason)
+        self.assertIn("gh pr merge %s --disable-auto" % URL, reason)  # PR #170 round 2: the skill names PRs by URL
         self.assertIn("pre-merge-review skill", reason)
         self.assertEqual(self.view_calls()[0]["args"][-1], "url,number,state,autoMergeRequest")
 
@@ -954,12 +954,28 @@ class RoundTest(GateCase):
         (comment,) = [c for c in self.calls() if c["args"][:2] == ["pr", "comment"]]
         self.assertTrue(comment["body"].startswith("**Pre-merge review** of %s, round 1 " % SHA_A))
 
+    def test_a_pending_round_withdraws_an_earlier_gate_record_of_its_head(self):
+        # PR #170 round 2: a record at A, then fixes found at A, left A mergeable.
+        self.assertEqual(self.record(URL, SHA_A).returncode, 0)
+        self.assertIsNone(self.check("gh pr merge 7" + PIN))
+        p = self.record(URL, SHA_A, self.write_summary("fixed: x.py:1, now pending."), "--pending")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertEqual(self.record_files(), [])
+        self.assertIn("#7", self.denial("gh pr merge 7" + PIN))
+
     def test_a_pending_round_counts_for_a_head_that_moved(self):
         # PR #170 round 1: a head that moved before step 6 left its round uncounted, so the cap could be put off.
-        self.set_state([pr(sha=SHA_B)])
+        # Round 2: only a commit of the PR's own counts.
+        moved = pr(sha=SHA_B)
+        moved["commits"] = [{"oid": SHA_A}, {"oid": SHA_B}]
+        self.set_state([moved])
         p = self.record(URL, SHA_A[:7], None, "--pending")  # a prefix cannot name a head the PR no longer has
         self.assertEqual(p.returncode, 1)
         self.assertIn("full", p.stderr)
+        p = self.record(URL, "c" * 40, None, "--pending")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("not one of the PR's commits", p.stderr)
+        self.assertEqual([c for c in self.calls() if c["args"][:2] == ["pr", "comment"]], [])
         p = self.record(URL, SHA_A, None, "--pending")
         self.assertEqual((p.returncode, p.stderr), (0, ""))
         self.assertEqual(self.record_files(), [])
@@ -1137,10 +1153,13 @@ class FixStepTest(unittest.TestCase):
         # #167: a pull fails without a conflict too (diverged with no pull.rebase, no upstream, local changes), a
         # branch with no upstream shows no `ahead`, and a merger running in this checkout leaves its tree clean
         # between commands, so the switch waits for it.
-        # PR #170 round 1: `git pull` with no upstream fails, so the upstream comes first.
+        # PR #170 round 1: `git pull` with no upstream fails, so the upstream comes first. Round 2: a local name other
+        # than the PR's head branch would push a new remote branch, so the push names the head branch.
+        self.assertIn("headrefname", self.step("1. **Auto-merge off.**"))
         pushed = self.step("2. **Everything pushed.**")
         for anchor in (("where a checkout has the pr's branch: if `git status -sb` shows no upstream, "
-                        "`git push -u origin <branch>`; then `git pull` there, again before step 5 commits on it"),
+                        "`git push -u origin <branch>:<headrefname>`; then `git pull` there, again before step 5 "
+                        "commits on it"),
                        "if a pull or push fails, ask the user",
                        "of the pr's repository but not at that head, no agent works in it,",
                        "`git status --porcelain` prints nothing", "git fetch origin pull/<n>/head",
@@ -1165,8 +1184,13 @@ class FixStepTest(unittest.TestCase):
         # PR #170 round 1: one verdict file per round, as the file-writing tool will not overwrite a file the session
         # has not read, and the closing report reads every round from the PR's record comments.
         record = self.step("6. **Record.**")
-        for anchor in ("each round", "pre-merge-<owner>.<repo>-<n>-r<k>.txt", "recorded <url> at <sha7>, round <k>"):
+        # Round 2: a rerun in a new session finds the round's file, which the tool overwrites only once read.
+        for anchor in ("each round", "pre-merge-<owner>.<repo>-<n>-r<k>.txt", "recorded <url> at <sha7>, round <k>",
+                       "owner and repository in lowercase", "if it exists, read it first"):
             self.assertIn(anchor, record)
+        # Round 2: a head that moved before the record still posts its round, then the new head is reviewed.
+        (row,) = [line for line in self.text().splitlines() if line.startswith("| the head moved since the review")]
+        self.assertIn("record --pending` with the full reviewed sha, then step 2 for the new head", self.flat(row))
         self.assertLess(record.index("record <pr url> --head"), record.index("push the fixes"))
         tell = self.flat(self.text().split("\nTell the user:", 1)[1].split("\n\n", 1)[0])
         self.assertIn("from the pr's record comments", tell)
