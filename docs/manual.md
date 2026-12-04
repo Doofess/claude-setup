@@ -483,7 +483,9 @@ one or two digits) right after it (`claude-opus-5-5[1m]`, `CLAUDE-OPUS-5-5`, `cl
 `my-claude-opus-5-5` do; `claude-opus-5-50` does not, nor `claude-opus-5-5` for `claude-opus-5`). The key that is the
 model's canonical id (lowercase, no `[1m]` and no date: `claude-opus-5-5`) wins in either file order, else the first
 such key in file order. The engine also resolves a bare `opus` or `sonnet` key and applies the junk keys
-`claude-opus-5-5-1` and `-0`, which the row does not read. The variable takes the `k` and `M` suffixes, as in `400k` or `0.4M`,
+`claude-opus-5-5-1` and `-0`, which the row does not read: an entry with a window that no model of the template
+claims is a FAIL (`not read: Claude Code may apply it`), unless the canonical key is kept, which wins over every other
+spelling. The variable takes the `k` and `M` suffixes, as in `400k` or `0.4M`,
 thousands separators (`400,000`) and exponents (`4e5`), and reads a bare number as tokens, so `400` (or `400abc`) is
 raised to the 100000 minimum, while one such as `abc`, `0.5` or `auto` is ignored; an empty one is passed over with no FAIL, though an
 empty entry in `env` still hides the shell's value. A non-string value in `env` is read as its text: the number
@@ -647,6 +649,10 @@ by key (the template's `claude-opus-5-5.autoCompactWindow` wins; the per-model `
 windows that `/effort` and `/autocompact` save, and every other model's entry, stay), `permissions` with arrays
 unioned, and every other key replaced by the repo's value. A key removed from the repo stays on the machine, so
 retiring one needs an explicit step in `install.ps1`.
+
+The merge matches keys ignoring case, so it refuses a `settings.json` with two keys at any depth that differ only in
+case (`env` and `Env`): the install stops at its merge step, names the keys, and leaves the file as it is. Keep one
+spelling of each (Claude Code reads only the one in its own case) and run it again. `-Check` still reads such a file.
 
 Within one settings file Claude Code (2.1.332) takes a model's `modelSettings` window over the top-level
 `autoCompactWindow`, and clamps either to the model's context. A top-level `autoCompactWindow` applies to Sonnet 5.5

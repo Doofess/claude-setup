@@ -3535,6 +3535,17 @@ class NewPcBase:
             with self.subTest(text=text):
                 self.assertTrue(self.read_settings(self.scratch("settings.json", text))["State"].startswith("unreadable"))
 
+    def test_the_reader_takes_a_leading_comment_where_convertfrom_json_does(self):
+        # PR #172 round 2: on pwsh, JToken.ReadFrom took a leading comment as the whole value, then refused the object
+        # after it, which pwsh's ConvertFrom-Json reads; Windows PowerShell 5.1's refuses a comment anywhere.
+        for text in ('// my settings\n{"a": 1}', '/* x */ /* y */\n{"a": 1}'):
+            with self.subTest(text=text):
+                r = self.read_settings(self.scratch("settings.json", text))
+                if self.engine[0] == "pwsh":
+                    self.assertEqual(r, {"State": "ok", "Settings": {"a": 1}})
+                else:
+                    self.assertTrue(r["State"].startswith("unreadable"), r)
+
     def test_the_reader_takes_the_nesting_convertfrom_json_takes(self):
         # PR #172 round 1: Windows PowerShell 5.1's ConvertFrom-Json reads 101 levels of objects (its serializer's
         # RecursionLimit is 102), so the case-sensitive reader must too; the bare serializer stopped at 100.
@@ -3688,6 +3699,39 @@ class NewPcBase:
                          [("Foo", 1), ("foo", [("a", 1), ("A", 2)]), ("theme", "new"),
                           ("env", [("X", "t"), ("Y", "3")]), ("added", True)])
 
+    # PR #172 round 2: the merge and its clean-ups look keys up ignoring case, so on a file whose keys differ only in
+    # case they merged into the wrong spelling and dropped the user's keys. The install refuses such a file, untouched.
+    MERGE_READ = READER + ("Test-IsObject", "Test-IsArray", "Get-ExactProperties", "Get-CaseDuplicateKeys", "Read-SettingsForMerge")
+
+    def read_for_merge(self, text):
+        path = self.scratch("settings.json", text)
+        r = self.run_fn(self.MERGE_READ, "try { [pscustomobject]@{ Settings = Read-SettingsForMerge $in.path; Error = '' } } "
+                        "catch { [pscustomobject]@{ Settings = $null; Error = $_.Exception.Message } }", path=path)
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), text)
+        return r, path
+
+    def test_the_install_refuses_a_settings_file_whose_keys_differ_only_in_case(self):
+        text = '{"env":{"A":"1"},"Env":{"B":"2"},"permissions":{"allow":["mine"]},"Permissions":{"deny":["j"]}}'
+        r, path = self.read_for_merge(text)
+        self.assertIsNone(r["Settings"])
+        self.assertIn(path, r["Error"])
+        self.assertIn("differ only in case: env / Env; permissions / Permissions.", r["Error"])
+
+    def test_the_install_refuses_keys_that_differ_only_in_case_at_any_depth(self):
+        text = ('{"env": {"A": "1", "a": "2"}, "modelSettings": {"m": {"autoCompactWindow": 1, "AutoCompactWindow": 2}}, '
+                '"permissions": {"allow": [{"x": 1, "X": 2}]}}')
+        r, _ = self.read_for_merge(text)
+        self.assertIn("differ only in case: env.A / env.a; modelSettings.m.autoCompactWindow / "
+                      "modelSettings.m.AutoCompactWindow; permissions.allow[0].x / permissions.allow[0].X.", r["Error"])
+
+    def test_the_install_reads_a_settings_file_whose_keys_differ_in_more_than_case(self):
+        text = '{"env": {"A": "1", "B": "2"}, "theme": "x", "z": [{"a": 1}, {"a": 2}]}'
+        r, _ = self.read_for_merge(text)
+        self.assertEqual(r, {"Settings": json.loads(text), "Error": ""})
+        r = self.run_fn(self.MERGE_READ, "Read-SettingsForMerge $in.path", path=self.scratch("settings.json"))
+        self.assertEqual(r, {})
+
     def test_the_merge_sets_opus_window_and_keeps_the_users_per_model_keys(self):
         merged = self.merge({"modelSettings": {
             "claude-opus-5-5": {"effortLevel": "high", "maxEffortLevel": "xhigh", "autoCompactWindow": 300000},
@@ -3738,7 +3782,8 @@ class NewPcBase:
 
     def test_the_window_row_falls_back_to_the_top_level_then_auto(self):
         r = self.window_row({"autoCompactWindow": 300000, "modelSettings": {"claude-sonnet-5-5": {"autoCompactWindow": 1000000}}})
-        self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 300000 (top level)", False))
+        self.assertEqual((r["Actual"], r["Ok"]),
+                         (f"claude-opus-5-5: 300000 (top level), modelSettings.claude-sonnet-5-5 1000000 {self.UNREAD}", False))
         r = self.window_row({})
         self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: auto (unset)", True))
 
@@ -3772,18 +3817,52 @@ class NewPcBase:
                    "claude-opus-5-5-٢٠٢٥١١٠١", "claude-opus-5-5-2025110",
                    "claude-opus-5-5-202511011", "claude-opus-5-5-foo", "my-claude-opus-5-5", "claude-opus-5-5[1m",
                    "claude-[1m]opus-5-5"]
+        # A key the row does not apply fails it (PR #172 round 2): the engine resolves the alias opus to Opus 5.5.
         not_applied = ["claude-opus-5-50", "claude-opus-5", "claude-opus-4-5", "opus"]
         cases = [({"modelSettings": {key: {"autoCompactWindow": 300000}}}, "", f"claude-opus-5-5: 300000 (modelSettings {key})", False)
                  for key in applied]
-        cases += [({"modelSettings": {key: {"autoCompactWindow": 300000}}}, "", "claude-opus-5-5: auto (unset)", True)
+        cases += [({"modelSettings": {key: {"autoCompactWindow": 300000}}}, "",
+                   f"claude-opus-5-5: auto (unset), modelSettings.{key} 300000 {self.UNREAD}", False)
                   for key in not_applied]
         self.assert_window_rows(cases)
+
+    UNREAD = "not read: Claude Code may apply it"
+
+    def test_a_window_entry_no_template_model_claims_fails_the_row_unless_the_canonical_key_is_kept(self):
+        # PR #172 round 2: the row passed {"opus": {"autoCompactWindow": 300000}} as unset, where the engine applies it.
+        # A kept canonical key wins over every other spelling (the -3 notes, section 2), so beside one no other key can
+        # be the window; nor beside a settings.json env value, which beats modelSettings.
+        opus = {"claude-opus-5-5": {"autoCompactWindow": 400000}}
+        self.assert_window_rows([
+            ({"modelSettings": {"opus": {"autoCompactWindow": 300000}}}, "",
+             f"claude-opus-5-5: auto (unset), modelSettings.opus 300000 {self.UNREAD}", False),
+            ({"modelSettings": {"opus": {"autoCompactWindow": "400k"}, "claude-opus-5-5-1": {"autoCompactWindow": 400000}}}, "",
+             (f'claude-opus-5-5: auto (unset), modelSettings.opus "400k" {self.UNREAD}, '
+              f"modelSettings.claude-opus-5-5-1 400000 {self.UNREAD}"), False),
+            ({"modelSettings": {"opus": {"autoCompactWindow": 300000}, "claude-opus-5-5[1m]": {"autoCompactWindow": 400000}}}, "",
+             f"claude-opus-5-5: 400000 (modelSettings claude-opus-5-5[1m]), modelSettings.opus 300000 {self.UNREAD}", False),
+            ({"modelSettings": {"opus": {"effortLevel": "high"}, "sonnet": {"autoCompactWindow": None}}}, "",
+             f"claude-opus-5-5: auto (unset), modelSettings.sonnet null {self.UNREAD}", False),
+            ({"modelSettings": dict(opus, opus={"autoCompactWindow": 300000}, **{"claude-sonnet-5-5": {"autoCompactWindow": 500000}})}, "",
+             "claude-opus-5-5: 400000 (modelSettings)", True),
+            ({"modelSettings": {"opus": {"autoCompactWindow": 300000}}, "env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "400000"}}, "",
+             "claude-opus-5-5: 400000 (env.CLAUDE_CODE_AUTO_COMPACT_WINDOW)", True)])
+
+    def test_an_entry_another_template_model_claims_is_not_noted(self):
+        template = self.scratch("settings.json", json.dumps({"modelSettings": {
+            "claude-opus-5-5": {"autoCompactWindow": 400000}, "claude-sonnet-5-5": {"autoCompactWindow": 400000}}}))
+        r = self.run_fn(self.WINDOW, "$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
+                        "Get-AutoCompactRow $in.settings $tpl ''",
+                        settings={"modelSettings": {"claude-sonnet-5-5[1m]": {"autoCompactWindow": 400000}}}, template=template)
+        self.assertEqual((r["Actual"], r["Ok"]),
+                         ("claude-opus-5-5: auto (unset); claude-sonnet-5-5: 400000 (modelSettings claude-sonnet-5-5[1m])", True))
 
     def test_a_version_segment_after_the_id_is_another_model(self):
         # Probed on 2.1.336 (the -3 notes, section 1): claude-opus-4-1 does not apply to claude-opus-4, nor
         # claude-sonnet-4-5 to claude-sonnet-4, nor claude-opus-5-5 to claude-opus-5. The row reads a - and one or two
         # digits right after the id as a version; an 8-digit date is not one. Known limit: the engine applies the junk
-        # keys claude-opus-5-5-1 and claude-opus-5-5-0, which the row reads as versions too.
+        # keys claude-opus-5-5-1 and claude-opus-5-5-0, which the row reads as versions too, so, with no model of the
+        # template claiming them, they fail the row (PR #172 round 2).
         def entry(key):
             return {"modelSettings": {key: {"autoCompactWindow": 300000}}}
         for model, key in (("claude-opus-4", "claude-opus-4-1"), ("claude-sonnet-4", "claude-sonnet-4-5"),
@@ -3791,8 +3870,8 @@ class NewPcBase:
                            ("claude-opus-5", "claude-opus-5-5[1m]"), ("claude-opus-5", "claude-opus-5-5-20251101"),
                            ("claude-opus-5-5", "claude-opus-5-5-1"), ("claude-opus-5-5", "claude-opus-5-5-0")):
             with self.subTest(model=model, key=key):
-                # Unset, Opus 5.5's window is 400000; the retired models' auto windows are not known.
-                self.assert_window_rows([(entry(key), "", f"{model}: auto (unset)", model == "claude-opus-5-5")], model)
+                self.assert_window_rows([(entry(key), "", f"{model}: auto (unset), modelSettings.{key} 300000 {self.UNREAD}",
+                                          False)], model)
         for model, key in (("claude-opus-4", "claude-opus-4"), ("claude-opus-5", "claude-opus-5-20251101"),
                            ("claude-opus-5", "claude-opus-5-foo"), ("claude-opus-5", "claude-opus-5-555")):
             with self.subTest(model=model, key=key):
@@ -3836,7 +3915,8 @@ class NewPcBase:
         first_wins("claude-opus-5-5-20251101", "my-claude-opus-5-5", "claude-opus-5-5-20251101")
         first_wins("claude-opus-5-5", "my-claude-opus-5-5", "Claude-Opus-5-5")
         self.assert_key_order(None, [([("claude-opus-5-50", 300000), ("claude-opus-5-5-foo", 400000)],
-                                      "claude-opus-5-5: 400000 (modelSettings claude-opus-5-5-foo)", True)])
+                                      f"claude-opus-5-5: 400000 (modelSettings claude-opus-5-5-foo), modelSettings.claude-opus-5-50 300000 {self.UNREAD}",
+                                      False)])
 
     # The value forms, as Claude Code 2.1.336 reads them (engine probe, 2026-12-04: C:\dev\agent-wiki\shared\notes\
     # claude-code\2026-12-04-auto-compact-window-parsing.md). A model entry of "auto": test_opus_auto_window_is_400000.
@@ -3876,7 +3956,7 @@ class NewPcBase:
                  (opus(400000.0, 300000), "", None, True),
                  (opus(1000000, 300000), "", "claude-opus-5-5: 1000000 (modelSettings)", False)]
         for value, shown in (("400k", '"400k"'), ("0.4M", '"0.4M"'), ("400000", '"400000"'), (400, "400"),
-                             (99999, "99999"), ("1M", '"1M"'), (True, "true")):
+                             (99999, "99999"), ("1M", '"1M"'), (True, "true"), (None, "null")):
             cases.append((opus(value, 300000), "",
                            f"claude-opus-5-5: 300000 (top level), modelSettings.claude-opus-5-5 {shown} {self.DROPPED_MODEL}", False))
         cases.append((opus("400k", 400000), "",
@@ -4022,6 +4102,15 @@ class NewPcBase:
                   ({"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": 400000}}, "", f"claude-opus-5-5: 400000 ({where})", True),
                   ({"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": 400000.0}}, "", f"claude-opus-5-5: 400000 ({where})", True)]
         self.assert_window_rows(cases)
+
+    def test_a_large_integral_env_value_is_read_in_full_on_both_engines(self):
+        # PR #172 round 2: from 9e18 on, Windows PowerShell 5.1 wrote the env text as 1E+19 where pwsh wrote it in full;
+        # JavaScript's String() writes an integral number below 1e21 in full.
+        where = "env.CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+        self.assert_window_rows([({"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": value}}, "",
+                                   f'claude-opus-5-5: auto (unset), {where} "{shown}" ignored: not a usable size', False)
+                                  for value, shown in ((1e19, "10000000000000000000"), (9e18, "9000000000000000000"),
+                                                       (9.5e18, "9500000000000000000"), (10**19, "10000000000000000000"))])
 
     def test_an_object_or_array_env_value_fails_the_row_and_still_hides_the_shells(self):
         # PR #172 round 1: [string] made {} an empty text, passed over with no note while it hid the shell's value. What
@@ -4743,7 +4832,9 @@ class NewPcStaticTest(unittest.TestCase):
         text = read("install.ps1")
         self.assertEqual(re.findall(r"Read-Utf8 \$settingsPath \| ConvertFrom-Json", text), [])
         reads = re.findall(r"ConvertFrom-JsonExact \(Read-Utf8 \$settingsPath\)", text)
-        self.assertEqual(len(reads), 3)
+        self.assertEqual(len(reads), 2)
+        # PR #172 round 2: the merge's read refuses keys that differ only in case; the two later reads get its output.
+        self.assertIn("$current = Read-SettingsForMerge $settingsPath\n", text.replace("\r\n", "\n"))
         writes = re.findall(r"Write-Utf8NoBom \$settingsPath (.*)", text)
         self.assertEqual(writes, ['((ConvertTo-SettingsJson $current) + "`n")', '((ConvertTo-SettingsJson $cur) + "`n")',
                                   '((ConvertTo-SettingsJson $barSettings) + "`n")'])
