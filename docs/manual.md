@@ -140,7 +140,8 @@ lead, an always-on adaptation of Matt Pocock's `chief-of-staff` skill:
 - **Guards say why.** Every hook, gate or refusal it writes carries a one-line reason, so a later agent doesn't "fix" a
   guard it thinks is broken.
 
-Only the main session is the lead. A subagent reads the same file, but it does its brief itself: it doesn't delegate
+Only the main session is the lead, and not one started as a named agent (`claude --agent`, such as the designer): its
+agent definition holds its job. A subagent reads the same file, but it does its brief itself: it doesn't delegate
 again, write the wiki or run a retro unless the brief says so.
 
 The `chief-of-staff` skill (`skills/chief-of-staff/`, adapted from Matt's, with the source commit and his licence in its

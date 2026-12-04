@@ -153,6 +153,12 @@ class RulesAnchorTest(unittest.TestCase):
         self.assertEqual(names[0], "Scope")
         self.assertIn("The lead", names)
 
+    def test_a_session_started_as_a_named_agent_is_not_the_lead(self):
+        # #203 (the user's line of 2026-12-04): a `claude --agent` session (the designer) is a main session, so the
+        # main-session rule alone would make it the lead and it would delegate everything.
+        scope = sections(read(RULES))["Scope"]
+        self.assertTrue(lines_with(scope, "`claude --agent`", "not the lead", "agent definition"), scope)
+
 
 def frontmatter(text):
     """The `key: value` lines between the opening and closing `---`. Skill frontmatter here is flat, one line per key."""
