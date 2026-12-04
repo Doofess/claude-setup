@@ -989,6 +989,18 @@ class FixStepTest(unittest.TestCase):
                        "commit the fixes on the pr's branch, in the checkout or worktree that has it"):
             self.assertIn(anchor, fixes)
 
+    def test_full_rounds_cap_at_two_then_only_a_regression_is_fixed_and_the_pr_merges(self):
+        # SIM 0016 (#158): on 2026-12-04 PRs #149, #153 and #154 ran 3 to 5 rounds, and at every stop the owner chose
+        # "merge and file the rest". That choice is now made in advance: from round 3 on only a regression is fixed,
+        # the rest is left to one follow-up issue as step 4's user decision, and the user hears only of a regression
+        # that survives. Any new head is still reviewed (step 2), so a regression fix gets its own round.
+        fixes = self.step("5. **Fixes.**")
+        for anchor in ("from round 3 on, fix only a **regression**", "the pr broke what worked before it",
+                       "one follow-up issue", "**not changed**, left to #n", "step 4's user decision, made in advance",
+                       "go on to step 6 without asking", "ask the user only if a round after the third"):
+            self.assertIn(anchor, fixes)
+        self.assertNotIn("stop and ask the user how to go on", fixes)
+
     def test_the_review_reads_a_checkout_at_the_prs_head(self):
         # SIM 0026 (#148): reviews ran in a checkout at an older commit, so one judged from the diff alone and
         # another searched the old files. The checkout returns to its branch after triage, as a detached HEAD hides
