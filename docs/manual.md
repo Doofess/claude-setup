@@ -144,14 +144,17 @@ The `chief-of-staff` skill (`skills/chief-of-staff/`, adapted from Matt's, with 
 folder) holds the procedures the lead runs and the wiki's conventions. The lead loads it before a session's first brief
 or wiki read, after friction, and before it changes its own setup. It cues Matt's commands only in a project that
 enables his plugin, and starts large work with `/mattpocock-skills:grill-with-docs`, which keeps `GLOSSARY.md` and
-`docs/adr/` current while it grills. Where the project's rules (its Domain docs entry, say) name another decision
-record, the lead writes each ADR there instead. In a project with a roster, its `roster-routing.md` has the lead hold
-`to-tickets`' breakdown to the project's ticket routing rule before you approve it, check that the ticket loop of each
-builder the tickets route to starts on the integration branch and brings in the integration branch's tip last (a
-missing step's fix holds the `implement-spec` cue and that builder's other tickets until it is on the lead's branch; if you decline the fix, the step goes
-in that builder's brief), give each ticket to the builder whose area it touches, and
-send each of `implement-spec`'s review fixes back to the builder of the ticket whose change it touches, resumed, where
-the project's rules resume builders (elsewhere, one builder per area).
+`docs/adr/` current while it grills. Where the project's own CLAUDE.md or AGENTS.md keeps decisions out of `docs/adr/`,
+the lead writes each ADR in the record it names, or asks you where when it names none.
+
+In a project with a roster, its `roster-routing.md` has the lead hold `to-tickets`' breakdown to the project's ticket
+routing rule before you approve it, and check that the ticket loop of each builder the tickets route to starts on the
+integration branch and brings in the integration branch's tip last (any other builder's, before it gets a review fix).
+A missing step's fix holds the `implement-spec` cue until it is on the branch the lead's checkout is on or you decline
+it; until that builder's file has the step, every brief it gets carries the step, the one for its own fix included.
+The lead then gives each ticket to the builder whose area it touches, and sends each of `implement-spec`'s review fixes
+back to the builder of the ticket whose change it touches, resumed, where the project's rules resume builders
+(elsewhere, one builder per area).
 
 ### The wiki
 

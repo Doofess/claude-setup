@@ -233,7 +233,10 @@ class SkillCopyTest(unittest.TestCase):
         # global Memory rule is project history, not that record), and it covers each ADR the skill offers.
         # PR #162 review round 2: any of the project's rules may name the record; the Domain docs entry is one example.
         # Round 3: the clause names its subject and its target.
-        for token in ("project's rules", "Domain docs", "ADR `grill-with-docs` offers", "instead of in `docs/adr/`"):
+        # #165 item 4: only the project's own files redirect it, so the global Memory rule's wiki is no such record.
+        # Item 6: a project that keeps decisions out of docs/adr/ but names no record has the lead ask the user.
+        for token in ("project's own CLAUDE.md or AGENTS.md", "Domain docs", "ADR `grill-with-docs` offers",
+                      "instead of in `docs/adr/`", "asking the user where"):
             self.assertIn(token, large[0])
         # PR #162 review round 1: the Domain docs clause itself redirects the ADR, inside grill-with-docs' bracket.
         # Round 2: the bracket holds a bracket of its own, so it is the text between the two cues.
@@ -270,10 +273,17 @@ class SkillCopyTest(unittest.TestCase):
         # the fix is on the lead's checkout's branch, the cue waits and that builder gets no ticket (the builder fixing
         # its file still runs); if the user declines, the missing step goes in that builder's brief. Round 3: the tip is
         # the integration branch's, and the held builder still takes the ticket that fixes its own file.
-        for token in ("route to", "brings in the integration branch's tip", "SIM attempt", "`sim-records.md`",
-                      "checkout's branch", "cue", "no other ticket", "decline", "brief"):
-            self.assertIn(token, bullets[before[0]])
-        for word in ("merger", "dispatch no builder"):
+        # #165, phrases rather than bare tokens (item 2): a builder no ticket routes to is checked before its review
+        # fix (item 1); a decline lifts the hold (item 3); until a builder's file has the step, each brief to it carries
+        # the step, the brief for its own fix included (items 3 and 5); "no other ticket" governed no dispatch (item 7).
+        for phrase in ("route to", "brings in the integration branch's tip", "SIM attempt", "`sim-records.md`",
+                       "before you give it a review fix", "every brief you give that builder", "its own fix"):
+            self.assertIn(phrase, bullets[before[0]])
+        hold = [s for s in re.split(r"(?<=\.)\s+", bullets[before[0]]) if "hold the cue" in s]
+        self.assertEqual(len(hold), 1, bullets[before[0]])
+        for phrase in ("on your checkout's branch", "or the user declines it"):
+            self.assertIn(phrase, hold[0])
+        for word in ("merger", "dispatch no builder", "no other ticket"):
             self.assertNotIn(word, bullets[before[0]])
         self.assertTrue(os.path.isfile(os.path.join(SKILL_DIR, "sim-records.md")))
         # The check names the two steps once, and the implement-spec bullet's list uses the same names.
