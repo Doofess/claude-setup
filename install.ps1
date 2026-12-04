@@ -2271,6 +2271,20 @@ function ConvertTo-NoteJson($value) {
   [regex]::Replace($json, '(?<!\\)((?:\\\\)*)\\u(0027|003[cCeE]|0026)', $plain)
 }
 
+# A settings.json env value as Claude Code 2.1.336 reads it: its schema makes each value a string, as JavaScript's
+# String() does, so null is "null" and true "true" (both then ignored, with a warning at every start) and the number
+# 150000 is "150000" (probed: agent-wiki shared/notes/claude-code/2026-12-04-auto-compact-window-parsing-2.md, section
+# 1). false and a fraction follow from the rule, not probed; a nested object or array is unprobed and keeps [string].
+function ConvertTo-EnvText($value) {
+  if ($null -eq $value) { return 'null' }
+  if ($value -is [bool]) { if ($value) { return 'true' } else { return 'false' } }
+  $inv = [Globalization.CultureInfo]::InvariantCulture
+  # 5.1 reads 400000.0 as the decimal 400000.0 and pwsh as a double; JavaScript writes either as 400000.
+  if ($value -is [double] -or $value -is [decimal]) { return ([double]$value).ToString('R', $inv) }
+  if ($value -is [IFormattable]) { return $value.ToString($null, $inv) }
+  [string]$value
+}
+
 # Every key of $object, each in its own case and order, as properties: keys that differ only in case share one
 # PowerShell property, and ConvertTo-ExactObject keeps each in the object's ExactProperties member set.
 function Get-ExactProperties($object) {
@@ -2291,17 +2305,24 @@ function Get-ExactProperty($object, [string]$name) {
 # 400000), the window the user settings give it. The order, probed on Claude Code 2.1.332:
 # CLAUDE_CODE_AUTO_COMPACT_WINDOW (settings.json's env, which Claude Code puts over the shell's $shellEnv), then the
 # model's modelSettings entry, then the top-level autoCompactWindow, else auto. Within modelSettings, read from 2.1.336's
-# binary: the exact key, else a [1m] or dated spelling, skipping an entry whose value is dropped. Each source is read as
-# 2.1.336 reads it (ConvertFrom-EnvWindow, ConvertFrom-SettingsWindow), so 400k passes for 400000 only in the env
-# variable. The settings keys (env, modelSettings, autoCompactWindow, the model's) count only in their exact case
-# (Get-ExactProperty); the variable's name inside env, as Windows reads it, in any case, and the row names it as spelled. A value the engine ignores or drops is passed over, as the engine passes over it, and one it raises to the
-# 100000 minimum is used so; either fails the row, with the reason after the window. What window an "auto" (or unset)
-# gives Opus 5.5 is unprobed (a Sonnet entry's "auto" gave 400000 on 2.1.336), so the row reads auto as no token count
-# and fails it. A project's or local settings file outranks the user file in a session there; those are not read.
+# binary: the exact key, else the first other key that names the model (probed on 2.1.336, agent-wiki
+# shared/notes/claude-code/2026-12-04-auto-compact-window-parsing-2.md, sections 3 and 4; the match is the owner's rule
+# of 2026-12-04, below), skipping an entry whose value is dropped. Each source is read as 2.1.336 reads it
+# (ConvertTo-EnvText, ConvertFrom-EnvWindow, ConvertFrom-SettingsWindow), so 400k passes for 400000 only in the env
+# variable. The settings keys (env, modelSettings, autoCompactWindow) count only in their exact case
+# (Get-ExactProperty); the variable's name inside env, as Windows reads it, in any case, and the row names it as spelled.
+# A value the engine ignores or drops is passed over, as the engine passes over it, and one it raises to the 100000
+# minimum is used so; either fails the row, with the reason after the window. An "auto" (or unset) window counts as the
+# window 2.1.336 gives it, where probed ($autoWindows: 400000 for Opus 5.5 and Sonnet 5.5); any other model's auto is
+# no token count and fails. A project's or local settings file outranks the user file in a session there; those are not
+# read.
 function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
   $envName = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'
   $dropped = 'dropped: not an integer from 100000 to 9007199254740991'
   $droppedModel = 'dropped: not "auto" or an integer from 100000 to 9007199254740991'
+  # The window "auto" (or nothing set) gives a model, where probed on 2.1.336: agent-wiki shared/notes/claude-code/
+  # 2026-12-04-auto-compact-window-parsing.md (Sonnet) and its -2 notes, section 2 (Opus). Any other model's is unknown.
+  $autoWindows = [ordered]@{ 'claude-opus-5-5' = 400000; 'claude-sonnet-5-5' = 400000 }
   $tplModels = $template.PSObject.Properties['modelSettings']
   $want = @(); $have = @(); $ok = $true
   foreach ($m in @(if ($tplModels -and (Test-IsObject $tplModels.Value)) { $tplModels.Value.PSObject.Properties })) {
@@ -2314,7 +2335,7 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
     # shell's. An empty one is then passed over with no warning, so with no fail note (probed on 2.1.336, 2026-12-04:
     # with the shell's 400000 and an empty entry the engine used the top level's 300000).
     $envText = ''; $envFrom = ''
-    if ($null -ne $envSet) { $envText = [string]$envSet.Value; $envFrom = "env.$($envSet.Name)" }
+    if ($null -ne $envSet) { $envText = ConvertTo-EnvText $envSet.Value; $envFrom = "env.$($envSet.Name)" }
     elseif ($shellEnv) { $envText = $shellEnv; $envFrom = "$envName in the environment" }
     if ($envText) {
       $read = ConvertFrom-EnvWindow $envText
@@ -2329,12 +2350,17 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
       # A dropped entry is noted only where, kept, it would have been the window: the exact key, or another spelling
       # ahead of the first kept one, and neither when the exact key is kept.
       $exact = $null; $alias = $null; $exactValue = $null; $aliasValue = $null; $exactNote = @(); $aliasNotes = @()
+      # A key applies when, lowercased with [1m] and [2m] gone (-replace ignores case), it holds the model's id with no
+      # digit right after it: my-claude-opus-5-5, claude-opus-5-5-20251101 and CLAUDE-OPUS-5-5[1M] do, claude-opus-5-50
+      # does not. Known limit: the engine also resolves a bare alias key (opus, sonnet), which this does not.
+      $modelId = ($m.Name -replace '\[[12]m\]', '').ToLowerInvariant()
+      $holds = [regex]::Escape($modelId) + '(?![0-9])'
       if ($per -and (Test-IsObject $per.Value)) {
         foreach ($e in Get-ExactProperties $per.Value) {
           if (-not (Test-IsObject $e.Value)) { continue }
           $acw = Get-ExactProperty $e.Value 'autoCompactWindow'
           if (-not $acw) { continue }
-          if ((($e.Name -replace '\[1m\]$', '') -replace '-\d{8}$', '') -cne $m.Name) { continue }
+          if (-not $modelId -or ($e.Name -replace '\[[12]m\]', '').ToLowerInvariant() -cnotmatch $holds) { continue }
           $value = $acw.Value
           $kept = $null -ne (ConvertFrom-SettingsWindow $value $true)
           $note = "modelSettings.$($e.Name) $(ConvertTo-NoteJson $value) $droppedModel"
@@ -2358,6 +2384,8 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
     $want += "$($m.Name): $wantWindow"
     $have += (@("$($m.Name): $window ($source)") + $notes) -join ', '
     $wantTokens = ConvertFrom-SettingsWindow $m.Value.autoCompactWindow $true
+    if ("$tokens" -ceq 'auto' -and $autoWindows.Contains($m.Name)) { $tokens = $autoWindows[$m.Name] }
+    if ("$wantTokens" -ceq 'auto' -and $autoWindows.Contains($m.Name)) { $wantTokens = $autoWindows[$m.Name] }
     if ($notes.Count -or $null -eq $wantTokens -or "$tokens" -cne "$wantTokens") { $ok = $false }
   }
   [pscustomobject]@{ Expected = ($want -join '; '); Actual = ($have -join '; '); Ok = $ok }
