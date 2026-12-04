@@ -2125,8 +2125,9 @@ function Get-CommitIdentityRow([string]$dir, [scriptblock]$git = { & git @args }
 # gives, for an object whose keys differ only in case too (ConvertFrom-Json throws on one in both engines; Claude Code's
 # settings keys are case-sensitive, so it reads such a file). PowerShell's property names ignore case, so those keys
 # share one property, holding the last of them, as Windows keeps one env variable whatever its case (not probed); each
-# key in its own case stays in the object's hidden ExactProperties member set, which Get-ExactProperties reads. An array
-# comes back whole, as one value.
+# key in its own case stays in $script:ExactKeyLists, a table keyed by the object, which Get-ExactProperties reads. The
+# list is kept off the object, where any member name could be a JSON key's (#177). An array comes back whole, as one
+# value.
 function ConvertTo-ExactObject($node) {
   if ($node -is [System.Collections.IDictionary]) {
     $o = [pscustomobject]@{}
@@ -2140,8 +2141,12 @@ function ConvertTo-ExactObject($node) {
       $o.PSObject.Properties.Add($p)
     }
     if ($shared) {
-      $list = New-Object System.Management.Automation.PSNoteProperty 'All', $all
-      $o.PSObject.Members.Add((New-Object System.Management.Automation.PSMemberSet 'ExactProperties', ([System.Management.Automation.PSMemberInfo[]]@($list))))
+      # Keyed by reference, and dropped with the object. $null -eq, not -not: pwsh's table enumerates, so an empty
+      # one is false.
+      if ($null -eq $script:ExactKeyLists) {
+        $script:ExactKeyLists = New-Object 'System.Runtime.CompilerServices.ConditionalWeakTable[object,object]'
+      }
+      $script:ExactKeyLists.Add($o, $all)
     }
     return $o
   }
@@ -2194,7 +2199,9 @@ function Get-CaseDuplicateKeys($value, [string]$path) {
   if (-not (Test-IsObject $value)) { return }
   $prefix = if ($path) { "$path." } else { '' }
   $props = @(Get-ExactProperties $value)
-  $groups = [ordered]@{}   # ignores case: each case group's paths
+  # Each case group's paths, keyed ordinal ignoring case as PowerShell's property names are: on Windows PowerShell
+  # 5.1 [ordered]@{} compares by the culture, which puts "strasse" with its sharp-s spelling (#177).
+  $groups = New-Object System.Collections.Specialized.OrderedDictionary ([StringComparer]::OrdinalIgnoreCase)
   foreach ($p in $props) {
     if (-not $groups.Contains($p.Name)) { $groups[$p.Name] = @() }
     $groups[$p.Name] += $prefix + $p.Name
@@ -2382,15 +2389,18 @@ function ConvertTo-EnvText($value) {
 }
 
 # Every key of $object, each in its own case and order, as properties: keys that differ only in case share one
-# PowerShell property, and ConvertTo-ExactObject keeps each in the object's ExactProperties member set.
+# PowerShell property, and ConvertTo-ExactObject keeps each in $script:ExactKeyLists, keyed by the object.
 # A case group's shown key, the last, is the one PowerShell edits (the settings merge replaces it): it comes back as
 # the object holds it now, or not at all once removed; the group's other spellings as read; then any key added since.
 function Get-ExactProperties($object) {
-  $set = @($object.PSObject.Members.Match('ExactProperties', [System.Management.Automation.PSMemberTypes]::MemberSet))
-  if (-not $set.Count) { return $object.PSObject.Properties }
-  # A member set's dot reaches its own members, so .All is the list (its .Members would be a member named Members).
-  $all = @($set[0].All)
-  $last = @{}   # ignores case: each case group's last index
+  $all = $null
+  if ($null -eq $object -or $null -eq $script:ExactKeyLists -or -not $script:ExactKeyLists.TryGetValue($object, [ref]$all)) {
+    return $object.PSObject.Properties
+  }
+  $all = @($all)
+  # Each case group's last index, keyed ordinal ignoring case as PowerShell's property names are (not @{}, which
+  # compares by the culture on Windows PowerShell 5.1; #177).
+  $last = New-Object System.Collections.Hashtable ([StringComparer]::OrdinalIgnoreCase)
   for ($i = 0; $i -lt $all.Count; $i++) { $last[$all[$i].Name] = $i }
   for ($i = 0; $i -lt $all.Count; $i++) {
     if ($last[$all[$i].Name] -ne $i) { $all[$i]; continue }
