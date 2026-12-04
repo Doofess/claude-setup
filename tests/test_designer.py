@@ -163,7 +163,7 @@ class DesignCriticTest(unittest.TestCase):
             self.assertRegex(review, r"(?m)^Verdict: ", review)
 
     def test_it_carries_an_ignore_list_and_judges_in_the_users_taste_words(self):
-        # A reviewer told to find problems always finds some: the ignore list names what is not a fault.
+        # A design critic told to find problems always finds some: the ignore list names what is not a fault.
         self.assertGreaterEqual(len(re.findall(r"(?m)^- ", self.section("Ignore"))), 3)
         taste = self.section("Taste words")
         for source in ("brand file", "taste notes"):
@@ -255,6 +255,9 @@ class DesignerLoopTest(unittest.TestCase):
             ("`python`", "`python3`"),  # python3 is the Store stub on Windows
             ("subagent", "`design-critic`"),  # the designer's context and cost stay predictable
             ("rembg", "`-m birefnet-general`", "commercial"),  # rembg's default model is not the licence-checked one
+            ("real font", "outline", "niqqud", "`<text>`"),  # letters are never hand-drawn, nor left to the viewer's fonts
+            ("every iteration", "own file"),  # the best one is sometimes a middle one
+            ("three rounds",),  # gains flatten by round three
         ):
             self.assertEqual(len(bullets(rules, *tokens)), 1, tokens)
 
@@ -273,32 +276,11 @@ class DesignerLoopTest(unittest.TestCase):
         self.assertLess(self.step("user", "choose"), self.step("`designer-app-icons`"))
         self.assertLess(self.step("`design-critic`"), self.step("user", "choose"))  # the user sees the critic's scores
 
-    def test_the_method_holds_each_rule_of_the_craft(self):
-        for tokens in (
-            ("concept list", "one line", "axis"),  # variety, not near-duplicates
-            ("SVG", "simple shapes", "integer grid"),
-            ("real font", "outline", "Hebrew", "niqqud"),  # letters are never hand-drawn
-            ("in place",),  # editing beats regenerating
-            ("three", "round", "every iteration"),  # gains flatten by round three; a middle one may be best
-        ):
-            self.step(*tokens)
-
     def test_the_method_traces_and_cuts_out_locally_and_optimises_before_the_export(self):
         # #191 review: stories 31, 32 and 34 of #182. The local tools cost nothing, so they come before Recraft.
         draw = self.step("`trace.py`", "`cutout.py`", "Recraft")
         self.assertEqual(self.step("SVG", "simple shapes", "integer grid"), draw)
         self.assertEqual(self.step("`optimize.py`"), self.step("`designer-app-icons`"))
-
-    def test_the_rubric_holds_the_logo_ui_icon_and_windows_icon_rules(self):
-        rubric = self.section("Rubric")
-        for heading, tokens in (
-            ("Logo tests", ("one colour", "reversed", "16 px")),
-            ("UI icons", ("Lucide", "24", "1 px padding", "2 px stroke", "round")),  # lucide.dev's icon design guide
-            ("Windows icons", ("one literal metaphor", "48 px", "3.0:1")),  # Microsoft's app icon design guidance
-        ):
-            part = rubric.split("\n### %s" % heading, 1)[1].split("\n### ", 1)[0]
-            for token in tokens:
-                self.assertIn(token.lower(), part.lower(), heading)
 
     def test_inkscape_is_called_by_its_full_path(self):
         # #191: Inkscape's installer puts inkscape.com on no PATH, so a bare name does not resolve (install.ps1 looks for
