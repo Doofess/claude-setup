@@ -3735,6 +3735,14 @@ class NewPcBase:
         self.assertIn("differ only in case: env.A / env.a; modelSettings.m.autoCompactWindow / "
                       "modelSettings.m.AutoCompactWindow; permissions.allow[0].x / permissions.allow[0].X.", r["Error"])
 
+    def test_the_install_refuses_case_duplicates_beside_a_key_named_like_a_dictionary_member(self):
+        # PR #172 round 4: $groups.Values read the dictionary's entry "values", not its values, so the env / Env pair
+        # beside a "values" key went unreported and the install merged the file.
+        for key in ("values", "Values", "keys", "Count"):
+            with self.subTest(key=key):
+                r, _ = self.read_for_merge('{"%s": 1, "env": {"A": "1"}, "Env": {"B": "2"}}' % key)
+                self.assertIn("differ only in case: env / Env.", r["Error"])
+
     def test_the_install_reads_a_settings_file_whose_keys_differ_in_more_than_case(self):
         text = '{"env": {"A": "1", "B": "2"}, "theme": "x", "z": [{"a": 1}, {"a": 2}]}'
         r, _ = self.read_for_merge(text)
@@ -3851,11 +3859,13 @@ class NewPcBase:
               f"modelSettings.claude-opus-5-5-1 400000 {self.UNREAD}"), False),
             ({"modelSettings": {"opus": {"autoCompactWindow": 300000}, "claude-opus-5-5[1m]": {"autoCompactWindow": 400000}}}, "",
              f"claude-opus-5-5: 400000 (modelSettings claude-opus-5-5[1m]), modelSettings.opus 300000 {self.UNREAD}", False),
-            ({"modelSettings": {"opus": {"effortLevel": "high"}, "sonnet": {"autoCompactWindow": None}}}, "",
-             f"claude-opus-5-5: auto (unset), modelSettings.sonnet null {self.UNREAD}", False),
-            # PR #172 round 3: only a key that could resolve to the model counts, one holding no claude- model id or
-            # holding this model's id with a tail the row cannot read; a key naming another model does not.
+            ({"modelSettings": {"sonnet": {"effortLevel": "high"}, "opus": {"autoCompactWindow": None}}}, "",
+             f"claude-opus-5-5: auto (unset), modelSettings.opus null {self.UNREAD}", False),
+            # PR #172 rounds 3 and 4: only a key that could resolve to the model counts, its family word (opus for
+            # claude-opus-5-5) or its id with a tail the row cannot read; a key naming another model does not.
             ({"modelSettings": {"claude-sonnet-5-5": {"autoCompactWindow": 1000000}, "claude-opus-4-5": {"autoCompactWindow": 1},
+                                "sonnet": {"autoCompactWindow": 1}, "haiku": {"autoCompactWindow": 1},
+                                "claude-3-opus-20240229": {"autoCompactWindow": 1},
                                 "My-Claude-Opus-5-5-0[1M]": {"autoCompactWindow": 300000}}}, "",
              f"claude-opus-5-5: auto (unset), modelSettings.My-Claude-Opus-5-5-0[1M] 300000 {self.UNREAD}", False),
             ({"modelSettings": dict(opus, opus={"autoCompactWindow": 300000}, **{"claude-sonnet-5-5": {"autoCompactWindow": 500000}})}, "",
