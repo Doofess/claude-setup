@@ -22,9 +22,9 @@ Name the PR by its URL: a bare number resolves against the session's own reposit
 
 1. **Auto-merge off.** Check it even on a PR you just opened: `gh pr view <PR url> --json url,autoMergeRequest,headRefOid`.
    If `autoMergeRequest` is not null, run `gh pr merge <PR url> --disable-auto`.
-2. **Everything pushed.** Where a checkout has the PR's branch: `git pull` there, again before step 5 commits on it,
-   and push the branch if `git status -sb` shows `ahead`; if it shows no upstream, `git push -u origin <branch>`
-   first. If a pull or push fails, ask the user. Note the PR's `url` and `headRefOid`: the head is the commit the
+2. **Everything pushed.** Where a checkout has the PR's branch: if `git status -sb` shows no upstream,
+   `git push -u origin <branch>`; then `git pull` there, again before step 5 commits on it, and push the branch if
+   `git status -sb` shows `ahead`. If a pull or push fails, ask the user. Note the PR's `url` and `headRefOid`: the head is the commit the
    review sees, and `record` needs it. If the session's checkout is of the PR's repository but not at that head, no
    agent works in it, and the switch is clean (`git status --porcelain` prints nothing, and
    `git fetch origin pull/<n>/head` finds the head if it is not local), note its branch, or its commit if it has none,
@@ -63,18 +63,20 @@ Name the PR by its URL: a bare number resolves against the session's own reposit
    written with the file-writing tool as step 6's is), each **not changed**, left to #N (step 4's user decision, made
    in advance). Ask the user if round 4 or later still finds a defect, or if there is no tracker to file in.
 6. **Record.** Each round records: the PR's record comments are what `round` counts. Write the round's verdicts to
-   `pre-merge-<owner>.<repo>-<n>.txt` in the system temp folder with the file-writing tool, not a shell heredoc or
-   `echo`: the gate refuses any shell command whose text holds a merge, even as data. One line per finding (`fixed` or
-   `not changed`, `file:line`, what changed or why not), or the line `no findings`. Then, from inside the repository:
+   `pre-merge-<owner>.<repo>-<n>-r<k>.txt` (`<k>` the round) in the system temp folder with the file-writing tool, not
+   a shell heredoc or `echo`: the gate refuses any shell command whose text holds a merge, even as data. One line per
+   finding (`fixed` or `not changed`, `file:line`, what changed or why not), or the line `no findings`. Then, from
+   inside the repository:
 
    ```bash
    python "<this skill's folder>/gate.py" record <PR url> --head <headRefOid from step 2> --summary <file>
    ```
 
-   It refuses when the PR's head is no longer the reviewed commit (review the new head). Otherwise it posts the summary
-   as a PR comment headed with the reviewed commit and its round, records that commit, and prints
-   `recorded <url> at <sha7>, round <k>`. If step 5 committed fixes, push them and go back to step 2 for the new head,
-   however small the change; otherwise go on to step 7, without asking about the filed ones.
+   It posts the summary as a PR comment headed with the reviewed commit and its round, records that commit for the
+   gate, and prints `recorded <url> at <sha7>, round <k>`; it refuses when the PR's head is no longer that commit.
+   Add `--pending` if step 5 committed fixes or the head moved since step 2: the comment is still posted, so the round
+   counts, and the gate gets no record; then push the fixes, if any, and go back to step 2 for the new head, however
+   small the change. Otherwise go on to step 7, without asking about the filed ones.
 7. **Merge** with the project's usual command and `--match-head-commit <full headRefOid>` (for example
    `gh pr merge <PR url> --auto --merge --match-head-commit <headRefOid>`): GitHub itself refuses the merge if the head
    moves after the gate's check. The gate lets it through only for the recorded head, with that flag naming it in full.
@@ -84,8 +86,8 @@ Name the PR by its URL: a bare number resolves against the session's own reposit
    runs, so `--disable-auto && git push` is still refused), then push and go back to step 2 for the new head. A
    lint-only or one-line fix is no exception.
 
-Tell the user: when auto-merge is on, that it is on and what the review found (how many findings, what was fixed, what
-was left and why); when GitHub has merged it, that it merged.
+Tell the user: when auto-merge is on, that it is on and what the review found, from the PR's record comments (how many
+findings, what was fixed, what was left and why); when GitHub has merged it, that it merged.
 
 ## When the gate refuses
 
