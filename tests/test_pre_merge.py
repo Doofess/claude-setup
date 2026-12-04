@@ -64,7 +64,7 @@ if args[:2] == ["api", "graphql"]:  # the gate looks a pull request up by its no
     sys.stderr.write("GraphQL: Could not resolve to a node with the global id of '%s'\n" % node_id)
     sys.exit(1)
 commit_paths = [a for a in args if a.startswith("repos/") and "/commits/" in a]
-if args[:1] == ["api"] and commit_paths:  # a commit GitHub knows: a PR's own, or one a force-push left behind
+if args[:1] == ["api"] and commit_paths:  # a commit GitHub resolves in the repository or its forks
     sha = commit_paths[0].rsplit("/", 1)[1]
     if sha in state.get("known_commits", []):
         print(sha if args[-2:] == ["--jq", ".sha"] else json.dumps({"sha": sha}))
@@ -911,6 +911,9 @@ class RoundTest(GateCase):
             # PR #170 round 1: rounds go in order, and a head reviewed again after another is a new round
             ([record_comment(SHA_B), record_comment(SHA_A)], 3),
             ([record_comment(SHA_B), record_comment(SHA_A), record_comment(SHA_B)], 3),
+            # #175 item 1: a comment naming an earlier run's head and round joins that run (a late `--pending`)
+            ([record_comment(SHA_A, rest=", round 1 (built-in)\n"), record_comment(sha_c, rest=", round 2 (x)\n"),
+              record_comment(SHA_A, rest=", round 1 (built-in)\n\nfixed: x\n")], 3),
             ([record_comment(SHA_A), {"body": "LGTM", "viewerDidAuthor": True}, record_comment(SHA_A),
               record_comment(sha_c), record_comment(SHA_B), record_comment(SHA_B)], 3),
             ([record_comment(SHA_A, mine=False), {"body": "Pre-merge review of " + sha_c, "viewerDidAuthor": True},
@@ -922,6 +925,13 @@ class RoundTest(GateCase):
                 p = self.run_gate(["round", URL])
                 self.assertEqual((p.returncode, p.stderr), (0, ""))
                 self.assertEqual(p.stdout.strip(), "round %d at bbbbbbb" % want)
+
+    def test_a_round_number_too_long_for_int_is_read_as_none(self):
+        # PR #184 round 2: int() of over 4300 digits raises ValueError on Python 3.11 and later.
+        self.with_comments(SHA_B, [record_comment(SHA_A, rest=", round %s (x)\n" % ("9" * 5000))])
+        p = self.run_gate(["round", URL])
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertEqual(p.stdout.strip(), "round 2 at bbbbbbb")
 
     def test_round_reads_the_pr_through_the_repo_flag_and_fails_when_gh_does(self):
         self.assertEqual(self.run_gate(["round", "7", "-R", "o/r"]).returncode, 0)
@@ -962,6 +972,16 @@ class RoundTest(GateCase):
         (comment,) = [c for c in self.calls() if c["args"][:2] == ["pr", "comment"]]
         self.assertTrue(comment["body"].startswith("**Pre-merge review** of %s, round 1 " % SHA_A))
 
+    def test_a_pending_retry_says_only_that_its_comment_is_already_posted(self):
+        # PR #184 round 1: a retry skipped the duplicate comment, then still printed "posted round 1".
+        self.assertEqual(self.record(URL, SHA_A, None, "--pending").returncode, 0)
+        p = self.record(URL, SHA_A, None, "--pending")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertIn("already on the PR", p.stdout)
+        self.assertNotIn("posted round", p.stdout)
+        self.assertIn("no gate record", p.stdout)
+        self.assertEqual(len([c for c in self.calls() if c["args"][:2] == ["pr", "comment"]]), 1)
+
     def test_a_pending_round_withdraws_an_earlier_gate_record_of_its_head(self):
         # PR #170 round 2: a record at A, then fixes found at A, left A mergeable.
         self.assertEqual(self.record(URL, SHA_A).returncode, 0)
@@ -973,7 +993,8 @@ class RoundTest(GateCase):
 
     def test_a_pending_round_counts_for_a_head_that_moved(self):
         # PR #170 round 1: a head that moved before step 6 left its round uncounted, so the cap could be put off.
-        # Round 2: only a commit of the PR's own counts.
+        # Round 2: only a commit GitHub resolves in the PR's repository or its forks counts (#175 item 5: not only a
+        # head the PR had).
         moved = pr(sha=SHA_B)
         moved["commits"] = [{"oid": SHA_A}, {"oid": SHA_B}]
         self.set_state([moved])
@@ -982,7 +1003,8 @@ class RoundTest(GateCase):
         self.assertIn("full", p.stderr)
         p = self.record(URL, "c" * 40, None, "--pending")
         self.assertEqual(p.returncode, 1)
-        self.assertIn("GitHub does not know", p.stderr)
+        self.assertIn("GitHub resolves no commit cccccc", p.stderr)
+        self.assertIn("in the PR's repository or its forks", p.stderr)
         self.assertEqual([c for c in self.calls() if c["args"][:2] == ["pr", "comment"]], [])
         p = self.record(URL, SHA_A, None, "--pending")
         self.assertEqual((p.returncode, p.stderr), (0, ""))
@@ -1000,6 +1022,54 @@ class RoundTest(GateCase):
         (call,) = [c for c in self.calls() if c["args"][:1] == ["api"]]
         self.assertIn("repos/o/r/commits/" + SHA_A, call["args"])
         self.assertEqual(self.run_gate(["round", URL]).stdout.strip(), "round 2 at bbbbbbb")
+
+    def test_a_late_record_of_an_earlier_head_keeps_its_round(self):
+        # #175 item 1: a late `--pending` at A after records at A and B counted as round 3, and every later head one
+        # higher. The owner's ruling: a head already recorded keeps that round.
+        sha_c = "c" * 40
+        moved = pr(sha=sha_c)
+        moved["commits"] = [{"oid": SHA_A}, {"oid": SHA_B}, {"oid": sha_c}]
+        moved["comments"] = [record_comment(SHA_A), record_comment(SHA_B)]
+        self.set_state([moved])
+        p = self.record(URL, SHA_A, None, "--pending")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertIn("posted round 1 at aaaaaaa", p.stdout)
+        self.assertEqual(self.run_gate(["round", URL]).stdout.strip(), "round 3 at ccccccc")
+
+    def late(self, comments):
+        sha_c = "c" * 40
+        moved = pr(sha=sha_c)
+        moved["commits"] = [{"oid": SHA_A}, {"oid": SHA_B}, {"oid": sha_c}]
+        moved["comments"] = comments
+        self.set_state([moved])
+
+    def test_a_late_record_of_a_head_with_two_runs_keeps_the_last_ones_round(self):
+        # PR #184 round 4: A, B, A, C, then a late record of A is round 3, and C keeps round 4.
+        sha_c = "c" * 40
+        self.late([record_comment(SHA_A), record_comment(SHA_B), record_comment(SHA_A), record_comment(sha_c)])
+        p = self.record(URL, SHA_A, None, "--pending")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertIn("posted round 3 at aaaaaaa", p.stdout)
+        self.assertEqual(self.run_gate(["round", URL]).stdout.strip(), "round 4 at ccccccc")
+
+    def test_a_late_retry_says_only_that_its_comment_is_already_posted(self):
+        # PR #184 round 4: the retry of a late record, not only of one at the current head, posts once.
+        self.late([record_comment(SHA_A), record_comment(SHA_B)])
+        self.assertEqual(self.record(URL, SHA_A, None, "--pending").returncode, 0)
+        p = self.record(URL, SHA_A, None, "--pending")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertIn("kept round 1 at aaaaaaa", p.stdout)
+        self.assertEqual(len([c for c in self.calls() if c["args"][:2] == ["pr", "comment"]]), 1)
+
+    def test_a_pending_record_of_the_current_head_seen_before_is_a_new_round(self):
+        # PR #184 round 1: a force-push back to A after B, then fixes at A, recorded `--pending` as round 1. Only a
+        # late record (the head moved) keeps an earlier round.
+        back = pr(sha=SHA_A)
+        back["comments"] = [record_comment(SHA_A), record_comment(SHA_B)]
+        self.set_state([back])
+        p = self.record(URL, SHA_A, None, "--pending")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertIn("posted round 3 at aaaaaaa", p.stdout)
 
 
 class PatternTimeTest(unittest.TestCase):
@@ -1175,12 +1245,36 @@ class FixStepTest(unittest.TestCase):
         # between commands, so the switch waits for it.
         # PR #170 round 1: `git pull` with no upstream fails, so the upstream comes first. Round 2: a local name other
         # than the PR's head branch would push a new remote branch, so the push names the head branch.
-        self.assertIn("headrefname", self.step("1. **Auto-merge off.**"))
+        # #175 item 2 (the owner's decision of 2026-12-04): on a fork's PR `origin` is the base repository, so that
+        # push makes a stray branch there and the head never moves; the line is for a same-repository PR only.
+        # #175 item 4: a branch behind its remote one was refused at that push before the pull ran, so the upstream
+        # is set without a push. Item 3: an upstream named other than the local branch fails a plain `git push`
+        # under push.default=simple, so every push names the head branch.
+        # PR #184 round 1: steps 6 and 8 pushed on a fork's PR too, so the fork rule covers every pull and push; and
+        # the fetch and upstream commands fail too (a single-branch clone), so any failing command goes to the user.
+        for field in ("headrefname", "iscrossrepository"):
+            self.assertIn(field, self.step("1. **Auto-merge off.**"))
+        steps = self.flat(self.text().split("## Steps", 1)[1].split("\n1. **", 1)[0])
+        # PR #184 round 4: step 2's fetch and upstream commands would retarget a fork's branch too.
+        self.assertIn("every command below that fetches, tracks, pulls or pushes the pr's branch is for a "
+                      "same-repository pr (`iscrossrepository` false); on a fork's pr `origin` is the base repository, "
+                      "so ask the user instead", steps)
         pushed = self.step("2. **Everything pushed.**")
-        for anchor in (("where a checkout has the pr's branch: if `git status -sb` shows no upstream, "
-                        "`git push -u origin <branch>:<headrefname>`; then `git pull` there, again before step 5 "
-                        "commits on it"),
-                       "if a pull or push fails, ask the user",
+        push = "`git push origin head:<headrefname>`"
+        # PR #184 round 2: a branch tracking another remote branch (`worktree add -b x <p> origin/main`) pulled main
+        # and counted `ahead` against it, so any other upstream is replaced too. Round 3: on a single-branch clone a
+        # plain fetch writes only FETCH_HEAD, and `--set-upstream-to` refuses a tracking ref the remote's fetch
+        # refspec does not cover (git 2.55), so the branch is added to that refspec there; elsewhere that line would
+        # be redundant. Round 4: a local name may differ from the head's, so the PR's branch is told by its commits.
+        for anchor in (("where a checkout has the pr's branch (the local branch its commits are made on, at, ahead of "
+                        "or behind `headrefoid`, whatever its name): if `git status -sb` shows no upstream or one other "
+                        "than `origin/<headrefname>`, `git fetch origin <headrefname>` (if it leaves no "
+                        "`origin/<headrefname>`, as on a single-branch clone, "
+                        "`git remote set-branches --add origin <headrefname>` and fetch again) and "
+                        "`git branch --set-upstream-to=origin/<headrefname>`; "
+                        "then `git pull` there, again before step 5 commits on it, and " + push + " if "
+                        "`git status -sb` shows `ahead`"),
+                       "if any of these commands fails, ask the user",
                        "of the pr's repository but not at that head, no agent works in it,",
                        "`git status --porcelain` prints nothing", "git fetch origin pull/<n>/head",
                        "note its branch", "its commit if it has none", "git switch --detach <headrefoid>",
@@ -1191,8 +1285,21 @@ class FixStepTest(unittest.TestCase):
                         "the head is not local)")):
             self.assertIn(anchor, pushed)
         self.assertLess(pushed.index("prints nothing"), pushed.index("git switch --detach"))
-        for gone in ("otherwise ask the user how to go on", "`behind`", "stops on a conflict"):
+        for gone in ("otherwise ask the user how to go on", "`behind`", "stops on a conflict", "push -u"):
             self.assertNotIn(gone, pushed)
+        # PR #184 round 2: a push from another checkout (detached, or the integration branch) pushes the wrong HEAD,
+        # so steps 6 and 8 push where the PR's branch is.
+        self.assertIn("push the fixes, if any, where step 5 committed them, with " + push, self.step("6. **Record.**"))
+        new = self.step("8. **New commits after the merge is on**")
+        self.assertIn("commit on the pr's branch, in the checkout or worktree that has it", new)
+        self.assertIn("then " + push + " there", new)
+        # PR #184 round 1: the gate's push check finds the PR by the current branch, so this push escapes it; round 2:
+        # so does one from a detached HEAD. Round 4: gh 2.101 finds no PR for a branch named otherwise even when it
+        # tracks the head branch (the lead's probe), so the upstream does not matter.
+        uncovered = self.flat(self.text().split("\nNot covered by the gate:", 1)[1])
+        self.assertIn("a push from a detached head or from a branch named other than the pr's head (the gate finds the "
+                      "pr by the current branch's name)", uncovered)
+        self.assertNotIn("no upstream", uncovered)
 
     def test_the_round_count_comes_from_the_prs_record_comments(self):
         # #160: the cap counts rounds, but nothing said where, so a compacted or new session could restart at round 1.
@@ -1212,6 +1319,9 @@ class FixStepTest(unittest.TestCase):
         (row,) = [line for line in self.text().splitlines() if line.startswith("| the head moved since the review")]
         self.assertIn("record --pending` with the full reviewed sha, then step 2 for the new head", self.flat(row))
         self.assertLess(record.index("record <pr url> --head"), record.index("push the fixes"))
+        # PR #184 round 2: a late `--pending` of a head recorded before keeps its round and posts no duplicate.
+        self.assertIn("a late one of a head recorded before keeps that round, and an identical comment is not posted "
+                      "again", record)
         tell = self.flat(self.text().split("\nTell the user:", 1)[1].split("\n\n", 1)[0])
         self.assertIn("from the pr's record comments", tell)
         self.assertIn("do not push again until step 6", self.step("2. **Everything pushed.**"))

@@ -19,14 +19,20 @@ are the whole procedure; the gate rows further down apply only where it is wired
 ## Steps
 
 Name the PR by its URL: a bare number resolves against the session's own repository, which may be another one.
+Every command below that fetches, tracks, pulls or pushes the PR's branch is for a same-repository PR
+(`isCrossRepository` false); on a fork's PR `origin` is the base repository, so ask the user instead.
 
 1. **Auto-merge off.** Check it even on a PR you just opened:
-   `gh pr view <PR url> --json url,autoMergeRequest,headRefOid,headRefName`. If `autoMergeRequest` is not null, run
-   `gh pr merge <PR url> --disable-auto`.
-2. **Everything pushed.** Where a checkout has the PR's branch: if `git status -sb` shows no upstream,
-   `git push -u origin <branch>:<headRefName>`; then `git pull` there, again before step 5 commits on it, and push the
-   branch if `git status -sb` shows `ahead`. If a pull or push fails, ask the user. Note the PR's `url` and
-   `headRefOid`: the head is the commit the review sees, and `record` needs it. If the session's checkout is of the
+   `gh pr view <PR url> --json url,autoMergeRequest,headRefOid,headRefName,isCrossRepository`. If `autoMergeRequest`
+   is not null, run `gh pr merge <PR url> --disable-auto`.
+2. **Everything pushed.** Where a checkout has the PR's branch (the local branch its commits are made on, at, ahead
+   of or behind `headRefOid`, whatever its name): if `git status -sb` shows no upstream or one other than
+   `origin/<headRefName>`, `git fetch origin <headRefName>` (if it leaves no `origin/<headRefName>`, as on a
+   single-branch clone, `git remote set-branches --add origin <headRefName>` and fetch again) and
+   `git branch --set-upstream-to=origin/<headRefName>`; then `git pull` there, again before step 5 commits on it, and
+   `git push origin HEAD:<headRefName>` if `git status -sb` shows `ahead`. Every push names that refspec: a local
+   branch named otherwise fails a plain `git push`. If any of these commands fails, ask the user. Note the PR's `url`
+   and `headRefOid`: the head is the commit the review sees, and `record` needs it. If the session's checkout is of the
    PR's repository but not at that head, no agent works in it, and the switch is clean (`git status --porcelain`
    prints nothing, and `git fetch origin pull/<n>/head` finds the head if it is not local), note its branch, or its
    commit if it has none, and `git switch --detach <headRefOid>`, so the review and step 4 read the files they judge.
@@ -76,16 +82,18 @@ Name the PR by its URL: a bare number resolves against the session's own reposit
    It posts the summary as a PR comment headed with the reviewed commit and its round, records that commit for the
    gate, and prints `recorded <url> at <sha7>, round <k>`; it refuses when the PR's head is no longer that commit.
    Add `--pending` if step 5 committed fixes or the head moved since step 2: the comment is still posted, so the round
-   counts, and the gate gets no record; then push the fixes, if any, and go back to step 2 for the new head, however
-   small the change. Otherwise go on to step 7, without asking about the filed ones.
+   counts (a late one of a head recorded before keeps that round, and an identical comment is not posted again), and
+   the gate gets no record; then push the fixes, if any, where step 5 committed them, with
+   `git push origin HEAD:<headRefName>`, and go back to step 2 for the new head, however small the change. Otherwise go
+   on to step 7, without asking about the filed ones.
 7. **Merge** with the project's usual command and `--match-head-commit <full headRefOid>` (for example
    `gh pr merge <PR url> --auto --merge --match-head-commit <headRefOid>`): GitHub itself refuses the merge if the head
    moves after the gate's check. The gate lets it through only for the recorded head, with that flag naming it in full.
    With `--auto`, the PR is not merged yet: say so, and watch it until GitHub merges it or CI fails.
-8. **New commits after the merge is on** (a failed CI run, a late fix): commit locally as needed, but run
-   `gh pr merge <PR url> --disable-auto` as its own command before the push (the gate reads auto-merge before a command
-   runs, so `--disable-auto && git push` is still refused), then push and go back to step 2 for the new head. A
-   lint-only or one-line fix is no exception.
+8. **New commits after the merge is on** (a failed CI run, a late fix): commit on the PR's branch, in the checkout or
+   worktree that has it, as needed, but run `gh pr merge <PR url> --disable-auto` as its own command before the push
+   (the gate reads auto-merge before a command runs, so `--disable-auto && git push` is still refused), then
+   `git push origin HEAD:<headRefName>` there and go back to step 2 for the new head. A lint-only or one-line fix is no exception.
 
 Tell the user: when auto-merge is on, that it is on and what the review found, from the PR's record comments (how many
 findings, what was fixed, what was left and why); when GitHub has merged it, that it merged.
@@ -118,4 +126,6 @@ findings, what was fixed, what was left and why); when GitHub has merged it, tha
 | "The review is slow; record `no findings` and merge" | The gate checks the record, not the review, so it can't stop this. The PR comment would tell the user a review ran that didn't. |
 
 Not covered by the gate: merges through the browser, a `gh api` merge whose endpoint or mutation is assembled at run time
-or read from a file, `gh` run through a locator subshell (`$(command -v gh) pr merge`), a push of a branch other than the current one, `gh` aliases, and the user's own `!` commands. The steps still apply to all but the last.
+or read from a file, `gh` run through a locator subshell (`$(command -v gh) pr merge`), a push of a branch other than the current one, a
+push from a detached HEAD or from a branch named other than the PR's head (the gate finds the PR by the current
+branch's name), `gh` aliases, and the user's own `!` commands. The steps still apply to all but the last.
