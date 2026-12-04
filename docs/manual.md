@@ -143,9 +143,13 @@ and sign in again. Recraft is on its free allowance only.
 - **Icon sets per platform.** The `designer-app-icons` skill builds the sets for Tauri 2, Electron, Windows, Android
   (adaptive), Apple and web/PWA, and a checker tests each before it reaches a build. Apple gets a flat 1024 px image for
   now, plus numbered SVG layers ready for Icon Composer. The session lists the path of every file it wrote.
-- **Photoshop edits.** The `designer-photoshop` skill edits pictures through Photoshop's COM interface, on a duplicate
-  and never over a source file. A PC without Photoshop shows `not installed` in `-Check`, and the installer never
-  installs or updates Photoshop.
+- **Photoshop edits.** The `designer-photoshop` skill edits pictures through the newest Photoshop installed, by its
+  COM interface, always on a duplicate: its `photoshop.ps1` refuses to write over a source file. The designer tells you
+  before its first call, since Photoshop starts and takes focus. After each step it reads a small JPEG preview; exports
+  are PNGs with real alpha at the sizes it asks for; its own edit scripts go in the project's `design/photoshop/`. A call
+  that Photoshop leaves unanswered, most often behind an open dialog, is abandoned after 5 minutes, naming the dialog
+  for you to close. A PC without Photoshop shows `not installed` in `-Check`, and the installer never installs or
+  updates Photoshop.
 - **Taste notes.** After each pick or rejection, the `designer-taste` skill appends it, with your reason, to
   `<OneDrive>\Claude\designer\taste.md`. OneDrive syncs it, so both PCs' designers read the same file. A preference
   becomes a rule only when it recurs in two different jobs; every rejection goes on the avoid list at once.
