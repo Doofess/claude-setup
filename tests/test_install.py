@@ -4024,15 +4024,20 @@ class NewPcBase:
     def test_a_version_segment_after_the_id_is_another_model(self):
         # Probed on 2.1.336 (the -3 notes, section 1): claude-opus-4-1 does not apply to claude-opus-4, nor
         # claude-sonnet-4-5 to claude-sonnet-4, nor claude-opus-5-5 to claude-opus-5. The row reads a - and one or two
-        # digits right after the id as a version; an 8-digit date is not one. Known limit: the engine applies the junk
-        # keys claude-opus-5-5-1 and claude-opus-5-5-0, which the row reads as versions too, so, with no model of the
-        # template claiming them, they fail the row (PR #172 round 2).
+        # digits right after the id as a version; an 8-digit date is not one. For an id with only a major that version
+        # is the minor, so the key names another model and is no note (PR #185 round 1: the engine's path A reads it
+        # so, the -5 notes, section 4). Known limit: the engine applies the junk keys claude-opus-5-5-1 and
+        # claude-opus-5-5-0, which the row reads as versions too, so, past the minor, with no model of the template
+        # claiming them, they fail the row (PR #172 round 2).
         def entry(key):
             return {"modelSettings": {key: {"autoCompactWindow": 300000}}}
         for model, key in (("claude-opus-4", "claude-opus-4-1"), ("claude-sonnet-4", "claude-sonnet-4-5"),
                            ("claude-opus-5", "claude-opus-5-5"), ("claude-opus-5", "claude-opus-5-55"),
-                           ("claude-opus-5", "claude-opus-5-5[1m]"), ("claude-opus-5", "claude-opus-5-5-20251101"),
-                           ("claude-opus-5-5", "claude-opus-5-5-1"), ("claude-opus-5-5", "claude-opus-5-5-0")):
+                           ("claude-opus-5", "claude-opus-5-5[1m]"), ("claude-opus-5", "claude-opus-5-5-20251101")):
+            with self.subTest(model=model, key=key):
+                self.assert_window_rows([(entry(key), "", f"{model}: auto (unset)", False)], model)
+        for model, key in (("claude-opus-5-5", "claude-opus-5-5-1"), ("claude-opus-5-5", "claude-opus-5-5-0"),
+                           ("claude-sonnet-4-5", "claude-sonnet-4-5-12")):
             with self.subTest(model=model, key=key):
                 self.assert_window_rows([(entry(key), "", f"{model}: auto (unset), modelSettings.{key} 300000 {self.UNREAD}",
                                           False)], model)
@@ -4045,12 +4050,12 @@ class NewPcBase:
     def test_a_dot_right_after_the_major_is_a_hyphen(self):
         # #180, probed on 2.1.336 (the -5 notes, section 1 and "Rule for model_entry"): the engine lowercases a key, then
         # reads a dot right after the major as a hyphen, and only then strips [1m] and [2m]. So claude-sonnet-5.5 is
-        # Sonnet 5.5, not Sonnet 5 (and, its id with a version segment, fails a claude-sonnet-5 row as unread), and
-        # claude-opus-5.5 is Opus 5.5. A dot after the minor is a tail; one behind a [1m] is not right after the major.
+        # Sonnet 5.5, another model from Sonnet 5 and no note on its row, and claude-opus-5.5 is Opus 5.5. A dot after
+        # the minor is a tail; one behind a [1m] is not right after the major.
         def entry(key):
             return {"modelSettings": {key: {"autoCompactWindow": 300000}}}
         for model, key, actual in (
-                ("claude-sonnet-5", "claude-sonnet-5.5", f"claude-sonnet-5: auto (unset), modelSettings.claude-sonnet-5.5 300000 {self.UNREAD}"),
+                ("claude-sonnet-5", "claude-sonnet-5.5", "claude-sonnet-5: auto (unset)"),
                 ("claude-opus-5-5", "claude-opus-5.5", "claude-opus-5-5: 300000 (modelSettings claude-opus-5.5)"),
                 ("claude-opus-5-5", "Claude-Opus-5.5[1m]", "claude-opus-5-5: 300000 (modelSettings Claude-Opus-5.5[1m])"),
                 ("claude-opus-5-5", "claude-opus-5-5.1", "claude-opus-5-5: 300000 (modelSettings claude-opus-5-5.1)"),

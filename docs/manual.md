@@ -472,33 +472,37 @@ JSON object; before the first install it reads `missing`, a FAIL, and the rows t
 no raw error; keys that differ only in case and a lone mis-cased block, which the install refuses (see the merge
 rules), fail it too, named, while the other rows still read the file), Claude Code's theme (`custom:clear` with its file), the status line command (ending in `--labels`
 exactly when the PC has no Nerd Font), `Auto-compact window` (the auto-compact window `~/.claude/settings.json` gives
-Opus 5.5, in Claude Code's order, probed on 2.1.332: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in its `env` or the shell's
-(one in `env` hides the shell's), then the model's `modelSettings` entry, then the top-level `autoCompactWindow`. Each
-value is read as Claude Code 2.1.336 reads it (engine probes, 2026-12-04, in the agent-wiki's
-`shared/notes/claude-code/2026-12-04-auto-compact-window-parsing.md` and its `-2`, `-3` and `-5` follow-ups): a settings file keeps
-only an integer from 100000 to 2^53-1 (or `auto` in a `modelSettings` entry) and drops anything else, `"400k"`,
-`"400000"` and `400` included, falling back to the next source, and reads its keys only in their exact case
+Opus 5.5, in Claude Code's order, probed on 2.1.332: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in its `env` or the shell's (one
+in `env` hides the shell's), then the model's `modelSettings` entry, then the top-level `autoCompactWindow`. Each value
+is read as Claude Code 2.1.336 reads it (engine probes, 2026-12-04, in the agent-wiki's
+`shared/notes/claude-code/2026-12-04-auto-compact-window-parsing.md` and its `-2`, `-3` and `-5` follow-ups): a settings
+file keeps only an integer from 100000 to 2^53-1 (or `auto` in a `modelSettings` entry) and drops anything else,
+`"400k"`, `"400000"` and `400` included, falling back to the next source, and reads its keys only in their exact case
 (`AutoCompactWindow` is no window, alone or beside `autoCompactWindow`). A `modelSettings` key names the model when,
-lowercased, with a dot right after the major read as a hyphen, and only then with `[1m]` or `[2m]` removed, it holds
-the model's id with no digit and no version segment (`-` and one or two digits) right after it (`claude-opus-5-5[1m]`,
+lowercased, with a dot right after the major read as a hyphen, and only then with `[1m]` or `[2m]` removed, it holds the
+model's id with no digit and no version segment (`-` and one or two digits) right after it (`claude-opus-5-5[1m]`,
 `CLAUDE-OPUS-5-5`, `claude-opus-5-5-20251101`, `my-claude-opus-5-5`, `claude-opus-5.5` and `claude-opus-5-5.1` do;
 `claude-opus-5-50` does not, nor `claude-opus-5-5` or `claude-opus-5.5` for `claude-opus-5`, while
 `claude-sonnet-5[1m].5`, whose dot follows the `[1m]`, still names `claude-sonnet-5`). The template's model ids are read
-the same way. The key that is the
-model's canonical id (lowercase, no `[1m]` and no date: `claude-opus-5-5`) wins in either file order, else the first
-such key in file order. The engine also resolves a bare `opus` or `sonnet` key and applies the junk keys
-`claude-opus-5-5-1` and `-0`, which the row does not read: an entry with a window that no model of the template
-claims, that could be the model's (its family word alone, `opus` for `claude-opus-5-5`, or its id with a version
-tail, such as `claude-opus-5-5-1`) and whose value Claude Code keeps (a dropped `null` or `"400k"` never applies) is a FAIL (`not read: Claude Code may apply it`), unless the canonical key is kept,
-which wins over every other spelling; another model's key (`claude-sonnet-5-5`, `sonnet`) is not. The variable takes the `k` and `M` suffixes, as in `400k` or `0.4M`,
-thousands separators (`400,000`) and exponents (`4e5`), and reads a bare number as tokens, so `400` (or `400abc`) is
-raised to the 100000 minimum, while one such as `abc`, `0.5` or `auto` is ignored; an empty one is passed over with no FAIL, though an
-empty entry in `env` still hides the shell's value. A non-string value in `env` is read as its text: the number
-`150000` as `"150000"`, and `null` or `true` as `"null"` or `"true"`, which Claude Code ignores with a warning; an
-object or array there is a FAIL too (unprobed), and still hides the shell's value. The
-window is compared as a token count against the template's 400000, and any other window is a FAIL; so is a value
-Claude Code drops, ignores or raises, with the reason beside the window. An `auto` or unset window counts as 400000
-for Opus 5.5, the window Claude Code 2.1.336 gives it), the session-cards mod
+the same way. One known difference: Claude Code removes `[1m]` and `[2m]` only at the end of a key and the row anywhere,
+so a key with one inside reads differently (`claude-opus-5-5[1m]5` applies to Opus 5.5 in Claude Code, not in the row;
+`claude-opus-5-[1m]5` to Opus 5 in Claude Code, to Opus 5.5 in the row). The key that is the model's canonical id
+(lowercase, no `[1m]` and no date: `claude-opus-5-5`) wins in either file order, else the first such key in file order.
+The engine also resolves a bare `opus` or `sonnet` key and applies the junk keys `claude-opus-5-5-1` and `-0`, which the
+row does not read: an entry with a window that no model of the template claims, that could be the model's (its family
+word alone, `opus` for `claude-opus-5-5`, or, for an id with a minor, its id with a version tail, such as
+`claude-opus-5-5-1`) and whose value Claude Code keeps (a dropped `null` or `"400k"` never applies) is a FAIL
+(`not read: Claude Code may apply it`), unless the canonical key is kept, which wins over every other spelling; another
+model's key (`claude-sonnet-5-5`, `sonnet`, and for `claude-sonnet-5` also `claude-sonnet-5-5` and `claude-sonnet-5.5`,
+which name Sonnet 5.5) is not. The variable takes the `k` and `M` suffixes, as in `400k` or `0.4M`, thousands separators
+(`400,000`) and exponents (`4e5`), and reads a bare number as tokens, so `400` (or `400abc`) is raised to the 100000
+minimum, while one such as `abc`, `0.5` or `auto` is ignored; an empty one is passed over with no FAIL, though an empty
+entry in `env` still hides the shell's value. A non-string value in `env` is read as its text: the number `150000` as
+`"150000"`, and `null` or `true` as `"null"` or `"true"`, which Claude Code ignores with a warning; an object or array
+there is a FAIL too (unprobed), and still hides the shell's value. The window is compared as a token count against the
+template's 400000, and any other window is a FAIL; so is a value Claude Code drops, ignores or raises, with the reason
+beside the window. An `auto` or unset window counts as 400000 for Opus 5.5, the window Claude Code 2.1.336 gives it),
+the session-cards mod
 being loaded (from the clone's `mods/session-cards`, or for a worktree's `-Check` its main checkout's, which the
 install from main listed; the `claude plugin validate --strict` before the table runs on the worktree's own folder, so
 a branch's mod errors fail its `-Check`), and Claude Code 2.1.308+ from the native installer (`claude` resolving to `~/.local/bin/claude.exe`,
