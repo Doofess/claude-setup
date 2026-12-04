@@ -163,9 +163,30 @@ HEADROOM = 33_000
 ENV_WINDOW = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 
 
-def model_key(model_id: str) -> str:
-    """Key of modelSettings: the model id without a [1m] suffix and a trailing -YYYYMMDD."""
-    return re.sub(r"-\d{8}$", "", re.sub(r"\[1m\]$", "", model_id))
+def _canonical_model(name: str) -> str:
+    """A model id or modelSettings key as the engine reads it: lowercase, [1m] and [2m] removed anywhere, in any case."""
+    return re.sub(r"\[[12]m\]", "", name, flags=re.IGNORECASE).lower()
+
+
+def model_entry(by_model: dict, model_id: str):
+    """The modelSettings value for the running model, or None. Engine 2.1.336 canonicalises the key and the model, then
+    resolves the model family inside the key (agent-wiki notes/claude-code/2026-12-04-auto-compact-window-parsing-2.md,
+    sections 3 and 4). The bar has no family table, so by the owner's rule (#168) an entry applies when its key contains
+    the running model's id with no digit right after it, and an exact key wins. Known limit: a bare alias key (opus,
+    sonnet) is not found, though the engine resolves it. A trailing -YYYYMMDD on the running id is dropped first, so a
+    dated id finds its undated key."""
+    if model_id in by_model:
+        return by_model[model_id]
+    model = re.sub(r"-\d{8}$", "", _canonical_model(model_id))
+    contained = re.compile(re.escape(model) + r"(?![0-9])")
+    found = None
+    for key, entry in by_model.items():
+        canonical = _canonical_model(key)
+        if canonical == model:
+            return entry
+        if model and found is None and contained.search(canonical):  # an empty id is contained in every key
+            found = entry
+    return found
 
 
 MIN_WINDOW = 100_000
@@ -192,12 +213,12 @@ def _setting_window(value, allow_auto: bool = False) -> int | str | None:
 
 def _env_number(text: str) -> float | None:
     """Claude Code's reading of a size without a suffix: an exponent form (4e5), digit groups (400,000 or 400 000),
-    else the leading integer of the text (400abc is 400). None when there is none."""
+    else the leading integer of the text (400abc is 400). None when there is none, and when an exponent form is not an
+    integer (1.5e0, 4.00005e4): it is unusable, not read as its leading integer (engine 2.1.336)."""
     if len(text) <= 32:
         if _EXPONENT.fullmatch(text):
             number = float(text)
-            if number.is_integer():
-                return number
+            return number if number.is_integer() else None
         grouped = _GROUPED.fullmatch(text)
         if grouped:
             return float(re.sub(r"[_,\u00a0\u202f ]", "", text))
@@ -217,10 +238,10 @@ def _env_window(value) -> int | None:
         number = float(lead.group(1)) * (1_000 if text[-1].lower() == "k" else 1_000_000) if lead else None
     else:
         number = _env_number(text)
-    if number is None or not math.isfinite(number):
+    if number is None or not math.isfinite(number) or number < 1:  # "at least 1" is judged before rounding (0.0007k is 0.7: unusable)
         return None
     tokens = math.floor(number + 0.5)  # JavaScript's Math.round
-    if not 1 <= tokens <= SAFE_INTEGER:
+    if tokens > SAFE_INTEGER:
         return None
     return max(tokens, MIN_WINDOW)
 
@@ -242,7 +263,9 @@ def compact_window(model_id: str, window_size: int, env: dict, files: list[dict]
                 by_model[key] = w
     value = _env_window(env.get(ENV_WINDOW))
     if value is None:
-        value = by_model.get(model_key(model_id), default)
+        value = model_entry(by_model, model_id)
+        if value is None:
+            value = default
     return window_size if value is None or value == "auto" else min(value, window_size)
 
 
