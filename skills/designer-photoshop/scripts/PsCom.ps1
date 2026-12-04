@@ -136,7 +136,12 @@ function Invoke-PsJsx {
 }
 
 function Get-PsWindows {
-    <# Lists the visible top-level windows of a process as "class | title", to show which dialog is in the way. #>
+    <#
+      Lists the visible top-level windows of a process as "class | title", to show which dialog is in the way.
+      Why InternalGetWindowText, not GetWindowText: GetWindowText sends WM_GETTEXT and waits for the window's thread,
+      which a script running in Photoshop keeps busy, so the listing would wait out the very call it reports on (41 s
+      for a 5 s timeout on Photoshop 28.0, 2026-12-04). InternalGetWindowText reads the title without a message.
+    #>
     param([int]$ProcessId)
     if (-not ('PsWin' -as [type])) {
         Add-Type @'
@@ -146,13 +151,13 @@ public static class PsWin {
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int InternalGetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   public static List<string> List(uint target) {
     var r = new List<string>();
     EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p);
       if (p == target && IsWindowVisible(h)) { var t = new StringBuilder(256); var c = new StringBuilder(256);
-        GetWindowText(h, t, 256); GetClassName(h, c, 256); r.Add(c + " | " + t); } return true; }, IntPtr.Zero);
+        InternalGetWindowText(h, t, 256); GetClassName(h, c, 256); r.Add(c + " | " + t); } return true; }, IntPtr.Zero);
     return r;
   }
 }
@@ -163,10 +168,12 @@ public static class PsWin {
 
 function Invoke-PsJsxGuarded {
     <#
-      Invoke-PsJsx in a child job, abandoned after HangTimeoutSec with a TimeoutException. Why: a COM call into Photoshop
-      blocks with no timeout of its own while a modal dialog is open, and Ctrl+C cannot break it, so the child job is
-      the only way to free the caller. The call may stay stuck in Photoshop until the dialog is closed by hand; the
-      error lists Photoshop's visible windows to show what is in the way.
+      Invoke-PsJsx in a child pwsh process, ended after HangTimeoutSec with a TimeoutException. Why: a COM call into
+      Photoshop blocks with no timeout of its own while a dialog is open or a script runs, and Ctrl+C cannot break it, so
+      a child the caller can end is the only way to free it. Why a process, not Start-Job: Stop-Job waits for the
+      blocked call to return (30 s for a 5 s timeout, 2026-12-04), so only ending the process frees the caller at once.
+      The call may stay stuck in Photoshop until the dialog is closed by hand; the error lists Photoshop's visible
+      windows to show what is in the way.
     #>
     [CmdletBinding()] param(
         [Parameter(Mandatory)][string]$ProgId,
@@ -175,26 +182,46 @@ function Invoke-PsJsxGuarded {
         [int]$HangTimeoutSec = 300,
         [int]$BusyTimeoutSec = 120
     )
-    $lib = $MyInvocation.MyCommand.ScriptBlock.File   # this file, wherever it was dot-sourced from
-    $full = (Resolve-Path -LiteralPath $JsxPath).Path
-    $job = Start-Job -ScriptBlock {
-        param($lib, $progId, $jsx, $argv, $busy)
-        $ErrorActionPreference = 'Stop'
-        . $lib
-        $ps = Get-Photoshop -ProgId $progId
-        Invoke-PsJsx -Ps $ps -JsxPath $jsx -Arguments $argv -TimeoutSec $busy
-    } -ArgumentList $lib, $ProgId, $full, $Arguments, $BusyTimeoutSec
+    $call = @{
+        Lib = $MyInvocation.MyCommand.ScriptBlock.File   # this file, wherever it was dot-sourced from
+        ProgId = $ProgId; Jsx = (Resolve-Path -LiteralPath $JsxPath).Path; Arguments = @($Arguments); Busy = $BusyTimeoutSec
+    }
+    # The call goes in an environment variable as JSON, so no argument needs quoting for a command line.
+    $child = @'
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
+$c = $env:DESIGNER_PSCOM_CALL | ConvertFrom-Json
+try {
+    . $c.Lib
+    $ps = Get-Photoshop -ProgId $c.ProgId
+    [Console]::Out.Write([string](Invoke-PsJsx -Ps $ps -JsxPath $c.Jsx -Arguments @($c.Arguments) -TimeoutSec $c.Busy))
+} catch { [Console]::Error.Write($_.Exception.Message); exit 1 }
+'@
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = (Get-Process -Id $PID).Path   # the engine running this script
+    foreach ($a in '-NoProfile', '-NonInteractive', '-Command', $child) { $psi.ArgumentList.Add($a) }
+    $psi.Environment['DESIGNER_PSCOM_CALL'] = $call | ConvertTo-Json -Compress
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = New-Object Text.UTF8Encoding $false
+    $proc = [Diagnostics.Process]::Start($psi)
     try {
-        if (Wait-Job $job -Timeout $HangTimeoutSec) {
-            return Receive-Job $job -ErrorAction Stop
+        $out = $proc.StandardOutput.ReadToEndAsync()
+        $err = $proc.StandardError.ReadToEndAsync()
+        if ($proc.WaitForExit($HangTimeoutSec * 1000)) {
+            $proc.WaitForExit()   # the redirected streams are complete only after this second wait
+            if ($proc.ExitCode -ne 0) { throw $err.Result.Trim() }
+            return $out.Result
         }
+        $proc.Kill()   # ends only this child pwsh, at once; Photoshop keeps running
         $wins = ''
         try {
             $wins = (Get-Process Photoshop -ErrorAction SilentlyContinue | ForEach-Object { Get-PsWindows $_.Id }) -join ' ;; '
         } catch { $wins = "(not listed: $($_.Exception.Message))" }
         throw [TimeoutException]::new("Photoshop did not answer within $HangTimeoutSec s (modal dialog open?). Visible windows: $wins")
     } finally {
-        Stop-Job $job -ErrorAction SilentlyContinue
-        Remove-Job $job -Force -ErrorAction SilentlyContinue
+        $proc.Dispose()
     }
 }
