@@ -176,7 +176,8 @@ class InstallerTest(unittest.TestCase):
 
     def test_installer_copies_the_global_rules_file_and_no_agents_or_presets(self):
         text = read("install.ps1")
-        for gone in ("agents", "mcp-presets", "plugins", ".claude-plugin", "mcp_off.py", "chrome_off.py"):
+        # agents/ is back since #190, holding only the designer's two agent files (spec #182), which #196 installs.
+        for gone in ("mcp-presets", "plugins", ".claude-plugin", "mcp_off.py", "chrome_off.py"):
             self.assertFalse(os.path.exists(os.path.join(ROOT, gone)), gone)
         # From global/, only the rules file: the rest of the folder (if any) is not the installer's.
         self.assertEqual(re.findall(r"Join-Path \$repo 'global[^']*'", text), ["Join-Path $repo 'global\\CLAUDE.md'"])
