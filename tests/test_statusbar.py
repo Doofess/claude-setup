@@ -171,8 +171,8 @@ class CompactWindowTest(unittest.TestCase):
             with self.subTest(first=next(iter(entries))):
                 self.assertEqual(statusbar.compact_window("claude-opus-5-5-20251101", 1_000_000, {}, [{"modelSettings": entries}]), expected)
 
-    # Engine 2.1.336 (mPn, read; PR #171 review): each file picks its own winner for the model, then a later file
-    # overrides an earlier one whatever the spelling of either key.
+    # Engine 2.1.336 (mPn read, then observed in agent-wiki notes/claude-code/2026-12-04-auto-compact-window-parsing-4.md):
+    # each file picks its own winner for the model, then a later file overrides an earlier one whatever the spelling.
     def test_a_later_file_overrides_an_earlier_one_whatever_the_key_spelling(self):
         for earlier, later, expected in (
             ("claude-opus-5-5", "claude-opus-5-5[1m]", 200_000),

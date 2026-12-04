@@ -177,8 +177,9 @@ def model_entry(by_model: dict, model_id: str):
     - else the first key in file order that contains the id applies, the exact running spelling getting no preference
       (-3.md section 3). Right after the id, a digit or a version segment (-1, -12) makes it another model (-3.md
       section 1: claude-opus-4-1 is not claude-opus-4); a date (-20251101) or other tail does not.
-    One settings file's entries go in at a time (compact_window): the engine picks a winner per file, then a later file
-    overrides an earlier one.
+    One settings file's entries go in at a time (compact_window): the engine picks a winner per file, then the higher
+    priority file's entry overrides a lower one whatever either key's spelling (observed, agent-wiki
+    notes/claude-code/2026-12-04-auto-compact-window-parsing-4.md).
     Known limits: a bare alias key (opus, sonnet) is not found, though the engine resolves it; the engine applies the
     junk keys claude-opus-5-5-1 and claude-opus-5-5-0 to claude-opus-5-5, the bar does not; a Bedrock or Vertex id
     (claude-opus-5-5@20251101, us.anthropic.claude-opus-5-5-20251101-v1:0) is not reduced to its model id, so it
