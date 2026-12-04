@@ -164,18 +164,20 @@ ENV_WINDOW = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 
 
 def _canonical_model(name: str) -> str:
-    """A model id or modelSettings key as the engine reads it: lowercase, [1m] and [2m] removed anywhere, in any case,
-    and a dot right after the major turned into a hyphen (claude-sonnet-5.5 is claude-sonnet-5-5, as the engine's own
-    rewrite does it, unanchored; agent-wiki notes/claude-code/2026-12-04-auto-compact-window-parsing-5.md, section 4)."""
-    lowered = re.sub(r"\[[12]m\]", "", name, flags=re.IGNORECASE).lower()
-    return re.sub(r"(claude-(?:[a-z]+-)?\d{1,2})\.(?=\d)", r"\1-", lowered)
+    """A model id or modelSettings key as the engine reads it, in its order: lowercase, then a dot right after the major
+    turned into a hyphen (claude-sonnet-5.5 is claude-sonnet-5-5; the engine's own rewrite, unanchored, run with any
+    [1m] still in the string, so claude-sonnet-5[1m].5 keeps its dot; agent-wiki
+    notes/claude-code/2026-12-04-auto-compact-window-parsing-5.md, section 4), then [1m] and [2m] removed anywhere."""
+    rewritten = re.sub(r"(claude-(?:[a-z]+-)?\d{1,2})\.(?=\d)", r"\1-", name.lower())
+    return re.sub(r"\[[12]m\]", "", rewritten)
 
 
 def model_entry(by_model: dict, model_id: str):
     """The modelSettings value for the running model, or None. Engine 2.1.336 canonicalises the key and the model, then
     resolves the model family inside the key (agent-wiki notes/claude-code/2026-12-04-auto-compact-window-parsing-2.md,
     sections 3 and 4, and -3.md). The bar has no family table, so by the owner's rule (#168) the running model is
-    canonicalised (lowercase, [1m]/[2m] stripped, a trailing -YYYYMMDD dropped, so a dated id finds its undated key) and:
+    canonicalised (lowercase, a dot right after the major rewritten to a hyphen, [1m]/[2m] stripped, in the engine's
+    order, then a trailing -YYYYMMDD dropped, so a dated id finds its undated key) and:
     - a key that already is that canonical id wins, whatever the file order or the running spelling (-3.md section 2);
     - else the first key in file order that contains the id applies, the exact running spelling getting no preference
       (-3.md section 3). Right after the id, a digit or a version segment (-1, -12) makes it another model (-3.md

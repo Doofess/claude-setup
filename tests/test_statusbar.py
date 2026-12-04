@@ -170,6 +170,15 @@ class CompactWindowTest(unittest.TestCase):
             with self.subTest(key=key, model=model):
                 self.assertEqual(self.model_window(key, model), 200_000)
 
+    # The engine runs the dot rewrite with [1m] still in the string and strips it only afterwards (-5.md section 4), so a
+    # [1m] between the major and the dot leaves the dot alone: the key is claude-sonnet-5.5, which still holds
+    # claude-sonnet-5 (a dot after the minor is only a tail), not the other model claude-sonnet-5-5.
+    def test_a_1m_between_the_major_and_the_dot_keeps_the_dot_a_tail(self):
+        for key in ("claude-sonnet-5[1m].5", "claude-sonnet-5.[1m]5", "claude-sonnet-5[1M].5"):
+            with self.subTest(key=key):
+                self.assertEqual(self.model_window(key, "claude-sonnet-5"), 200_000)
+        self.assertEqual(self.model_window("claude-sonnet-5-5", "claude-sonnet-5"), 1_000_000)
+
     # Same notes, sections 2 and 3: a dot after the minor, `_`, `-x`, `-latest`, a bare letter or a left prefix of any
     # length is only a tail or a prefix, so the key applies (the engine finds the id inside it).
     def test_other_tails_and_any_left_prefix_do_not_make_a_key_another_model(self):
