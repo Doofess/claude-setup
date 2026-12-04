@@ -9,16 +9,17 @@ when resvg or ImageMagick is not installed.
 """
 import glob
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
 
-from check import SETS, check  # check.py also puts the loop's scripts on the path, for render.py
+from check import SETS, check
 from compose import compose, valid_background
-from render import resvg
 
-MISSING_TOOL = 3
+# The designer-loop skill's scripts sit beside this skill's folder, installed as in the repo: render.py finds the tools.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "designer-loop", "scripts"))
+from render import resvg, tool
+
 SMALL = 32  # the largest size the small glyph draws
 ANDROID_XML = """<?xml version="1.0" encoding="utf-8"?>
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
@@ -29,13 +30,9 @@ ANDROID_XML = """<?xml version="1.0" encoding="utf-8"?>
 
 
 def magick():
-    """ImageMagick's path: on PATH, or in its install folder (a session started before the install has the old PATH)."""
+    """ImageMagick's path, on PATH or in its newest install folder."""
     installed = sorted(glob.glob(os.path.join(os.environ.get("ProgramFiles", ""), "ImageMagick-7*", "magick.exe")))
-    found = shutil.which("magick") or (installed[-1] if installed else None)
-    if not found:
-        print("missing tool: magick (install.ps1 installs ImageMagick 7 with winget)", file=sys.stderr)
-        sys.exit(MISSING_TOOL)
-    return found
+    return tool("magick", installed[-1] if installed else None, "with winget, as ImageMagick 7")
 
 
 def fail(message, code=1):
@@ -80,24 +77,28 @@ class Exporter:
             fail("magick failed packing %s: %s" % (path, r.stderr.strip()))
         return path
 
-    def write(self, folder, platform, item):
-        """The paths written for one file of the set: a source also gets its small sibling where the set needs one."""
-        path = os.path.join(folder, *item.path.split("/"))
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        if path.endswith(".svg"):
-            paths = [self.svg(item.variant, item.part, path)]
-            drawn_small = any(other.variant == item.variant and min(other.sizes) <= SMALL
-                              for other in SETS[platform] if other.sizes)
-            if item.path.startswith("source/") and self.small and drawn_small:
-                paths.append(self.svg(item.variant, item.part, path[:-len(".svg")] + "-small.svg", small=True))
-            return paths
-        if path.endswith(".png"):
-            return [self.png(item.variant, item.part, item.sizes[0], path)]
-        if path.endswith(".ico"):
-            return [self.ico(item.variant, item.sizes, path)]
+    def xml(self, path):
         with open(path, "w", encoding="utf-8") as f:
             f.write(ANDROID_XML)
-        return [path]
+        return path
+
+    def write(self, folder, platform, item):
+        """The paths written for one file of the set: a source also gets its small sibling where the set needs one."""
+        path = item.at(folder)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        writers = {
+            "svg": lambda: self.svg(item.variant, item.part, path),
+            "png": lambda: self.png(item.variant, item.part, item.sizes[0], path),
+            "ico": lambda: self.ico(item.variant, item.sizes, path),
+            "xml": lambda: self.xml(path),
+        }
+        paths = [writers[item.kind]()]
+        small = item.small()
+        drawn_small = any(other.variant == item.variant and min(other.sizes) <= SMALL
+                          for other in SETS[platform] if other.sizes)
+        if small and self.small and drawn_small:
+            paths.append(self.svg(small.variant, small.part, small.at(folder), small=True))
+        return paths
 
 
 def main(argv):

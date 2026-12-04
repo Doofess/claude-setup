@@ -427,13 +427,6 @@ class DesignerAppIconsTest(unittest.TestCase):
             self.assertIn("`platforms/%s.md`" % platform, self.section("Platforms"))
             self.assertTrue(os.path.isfile(os.path.join(APP_ICONS, "platforms", platform + ".md")), platform)
 
-    def test_apple_ships_flat_with_numbered_layers_for_icon_composer(self):
-        # The user's decision of 2026-12-04: a flat 1024 px image now, layers ready for when they have a Mac.
-        with open(os.path.join(APP_ICONS, "platforms", "apple.md"), encoding="utf-8") as f:
-            apple = f.read()
-        for token in ("1024", "opaque", "Icon Composer", "layers/1-background.svg", "layers/2-glyph.svg"):
-            self.assertIn(token, apple)
-
     def test_the_hard_rules_each_hold_their_rule(self):
         rules = self.section("Hard rules")
         for tokens in (

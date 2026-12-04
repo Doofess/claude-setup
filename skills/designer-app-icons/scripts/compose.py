@@ -20,7 +20,6 @@ VARIANTS = {
     "maskable": ("full", 0.4),  # web maskable: a circle of radius 40%
 }
 PLATE = (100, 824, 184)  # the rounded plate's inset, side and corner radius
-PARTS = ("all", "glyph", "background")
 
 
 def number(value):
