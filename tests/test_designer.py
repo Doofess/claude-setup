@@ -134,6 +134,65 @@ class DesignCriticTest(unittest.TestCase):
             self.assertIn(source, taste)
 
 
+BRIEF = os.path.join(ROOT, "skills", "designer-brief")
+
+
+class DesignerBriefTest(unittest.TestCase):
+    """#192: from a thin request to a brief, without the user having to word art."""
+
+    def setUp(self):
+        front, self.body = front_and_body(os.path.join(BRIEF, "SKILL.md"))
+        self.keys = top(front)
+
+    def section(self, heading):
+        return self.body.split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
+
+    def test_the_skill_resolves_by_the_name_the_loop_calls(self):
+        self.assertEqual(self.keys["name"], "designer-brief")
+        self.assertGreater(len(self.keys["description"]), 40)
+        self.assertNotIn(": ", self.keys["description"])
+        self.assertIn("`designer-brief`", loop()[1])
+
+    def test_the_hard_rules_each_hold_their_rule(self):
+        rules = self.section("Hard rules")
+        for tokens in (
+            ("AskUserQuestion",),  # questions go through dialogs: art is hard for the user to put into words
+            ("restrained", "medium", "bold"),  # the user reacts to three composed directions, not to a question
+            ("reaction", "brand file"),  # saved for the next session
+        ):
+            self.assertEqual(len(bullets(rules, *tokens)), 1, tokens)
+
+    def step(self, *tokens):
+        """The index of the one method step that carries every token."""
+        steps = re.split(r"(?m)^\d+\. ", self.section("Method"))[1:]
+        found = [i for i, text in enumerate(steps) if all(t.lower() in text.lower() for t in tokens)]
+        self.assertEqual(len(found), 1, (tokens, found))
+        return found[0]
+
+    def test_the_method_scans_asks_shows_and_saves_in_that_order(self):
+        scan = self.step("README", "manifest")  # the facts come from the repo, so the user is asked only what it lacks
+        ask = self.step("audience", "problem", "five adjectives", "competitors")  # the handoff's strategy questions
+        show = self.step("restrained", "medium", "bold", "design/concepts/")  # designer-loop's folder for the sheet
+        save = self.step("`design/BRAND.md`", "template")
+        self.assertEqual([scan, ask, show, save], sorted({scan, ask, show, save}))
+
+    def test_it_captures_the_sheet_and_measures_contrast_with_the_loops_scripts_by_name(self):
+        # #191: the loop's scripts are named where they are called, and every name resolves (DesignerLoopTest).
+        self.assertIn("directions.png", " ".join(line for line in self.body.splitlines() if "`capture.js`" in line))
+        self.assertIn("`contrast.py`", self.section("Method"))
+
+    def test_the_brand_file_template_holds_every_section_the_skill_names(self):
+        self.assertIn("`brand-template.md`", self.body)
+        with open(os.path.join(BRIEF, "brand-template.md"), encoding="utf-8") as f:
+            headings = [line for line in f.read().splitlines() if line.startswith("## ")]
+        named = set(re.findall(r"`(## [^`]+)`", self.body))
+        self.assertIn("## Reactions", named)  # where the hard rule saves the user's reactions
+        self.assertLessEqual(named, set(headings))
+        # The spec's template (#182): colour and type tokens, do's and don'ts, logo usage.
+        for token in ("colour tokens", "type tokens", "don't", "logo usage"):
+            self.assertEqual(len([h for h in headings if token in h.lower()]), 1, token)
+
+
 def loop():
     front, body = front_and_body(os.path.join(ROOT, "skills", "designer-loop", "SKILL.md"))
     return top(front), body
@@ -198,10 +257,76 @@ class DesignerLoopTest(unittest.TestCase):
             for token in tokens:
                 self.assertIn(token.lower(), part.lower(), heading)
 
+    def test_inkscape_is_called_by_its_full_path(self):
+        # #191: Inkscape's installer puts inkscape.com on no PATH, so a bare name does not resolve (install.ps1 looks for
+        # it at this path too). inkscape.com is the console wrapper PowerShell waits for; inkscape.exe returns at once.
+        calls = re.findall(r"[^\s`\"']*inkscape\.(?:com|exe)", self.body, re.IGNORECASE)
+        self.assertTrue(calls)
+        self.assertEqual(set(calls), {r"$env:ProgramFiles\Inkscape\bin\inkscape.com"})
+
+    def test_every_script_a_designer_skill_names_is_in_the_loops_scripts_folder(self):
+        # #191: a renamed script would leave a skill calling a file that is not there.
+        scripts = os.path.join(ROOT, "skills", "designer-loop", "scripts")
+        named = set()
+        for skill in os.listdir(os.path.join(ROOT, "skills")):
+            if skill.startswith("designer-"):
+                with open(os.path.join(ROOT, "skills", skill, "SKILL.md"), encoding="utf-8") as f:
+                    named |= set(re.findall(r"`(?:[^`]*/scripts/)?(\w+\.(?:py|js))[`\"]", f.read()))
+        self.assertEqual(named, {n for n in os.listdir(scripts) if n.endswith((".py", ".js"))})
+
     def test_the_design_folder_keeps_concepts_iterations_and_exports_apart(self):
         layout = self.section("Design folder")
         for folder in ("design/BRAND.md", "design/concepts/", "design/iterations/", "design/export/"):
             self.assertIn(folder, layout)
+
+
+def taste():
+    front, body = front_and_body(os.path.join(ROOT, "skills", "designer-taste", "SKILL.md"))
+    return top(front), body
+
+
+class DesignerTasteTest(unittest.TestCase):
+    """#193: the taste-notes protocol, what the designer reads first and writes after each pick."""
+
+    def setUp(self):
+        self.keys, self.body = taste()
+
+    def section(self, heading):
+        return self.body.split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
+
+    def test_the_loop_reads_and_records_taste_through_this_skill(self):
+        self.assertEqual(self.keys["name"], "designer-taste")
+        self.assertGreater(len(self.keys["description"]), 60)
+        self.assertNotIn(": ", self.keys["description"])  # an unquoted `: ` would break the YAML
+        method = loop()[1].split("\n## Method\n", 1)[1].split("\n## ", 1)[0]
+        steps = re.split(r"(?m)^\d+\. ", method)[1:]
+        for step in (steps[0], steps[-1]):  # read first, record last
+            self.assertIn("`designer-taste`", step)
+
+    def test_the_notes_live_in_the_synced_onedrive_folder(self):
+        # Both PCs' designers read one file (#193, the user's decision of 2026-12-04). `memory: user` keeps a fixed
+        # folder under ~/.claude that does not sync, so the designer agent sets no memory key (DesignerAgentTest).
+        where = self.section("Where")
+        self.assertIn(r"`$env:OneDrive\Claude\designer\taste.md`", where)
+        self.assertIn("install.ps1", where)  # it creates the designer folder (#196)
+        self.assertNotIn("memory", KEYS)
+
+    def test_the_protocol_holds_each_rule(self):
+        protocol = self.section("Protocol")
+        for tokens in (
+            ("dated", "reason"),  # the designer learns why, not only what
+            ("rule", "only when", "recur"),  # one-off reactions don't harden into rules
+            ("rejection", "avoid list"),
+        ):
+            self.assertEqual(len(bullets(protocol, *tokens)), 1, tokens)
+
+    def test_the_template_keeps_rules_the_avoid_list_and_the_dated_log_apart(self):
+        # The design critic reads the same file for the user's taste words and the avoid list (agents/design-critic.md).
+        self.assertIn("`template.md`", self.section("Where"))  # a first note starts the file from the template
+        with open(os.path.join(ROOT, "skills", "designer-taste", "template.md"), encoding="utf-8") as f:
+            template = f.read()
+        self.assertEqual(re.findall(r"(?m)^## (.+)$", template), ["Rules", "Avoid", "Log"])
+        self.assertRegex(template, r"(?m)^### \d{4}-\d{2}-\d{2} ")  # each log entry opens with its date
 
 
 if __name__ == "__main__":
