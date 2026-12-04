@@ -19,14 +19,15 @@ are the whole procedure; the gate rows further down apply only where it is wired
 ## Steps
 
 Name the PR by its URL: a bare number resolves against the session's own repository, which may be another one.
-Every pull and push below is for a same-repository PR (`isCrossRepository` false); on a fork's PR `origin` is the base
-repository, so ask the user instead.
+Every command below that fetches, tracks, pulls or pushes the PR's branch is for a same-repository PR
+(`isCrossRepository` false); on a fork's PR `origin` is the base repository, so ask the user instead.
 
 1. **Auto-merge off.** Check it even on a PR you just opened:
    `gh pr view <PR url> --json url,autoMergeRequest,headRefOid,headRefName,isCrossRepository`. If `autoMergeRequest`
    is not null, run `gh pr merge <PR url> --disable-auto`.
-2. **Everything pushed.** Where a checkout has the PR's branch: if `git status -sb` shows no upstream or one other
-   than `origin/<headRefName>`, `git fetch origin <headRefName>` (if it leaves no `origin/<headRefName>`, as on a
+2. **Everything pushed.** Where a checkout has the PR's branch (the local branch its commits are made on, at, ahead
+   of or behind `headRefOid`, whatever its name): if `git status -sb` shows no upstream or one other than
+   `origin/<headRefName>`, `git fetch origin <headRefName>` (if it leaves no `origin/<headRefName>`, as on a
    single-branch clone, `git remote set-branches --add origin <headRefName>` and fetch again) and
    `git branch --set-upstream-to=origin/<headRefName>`; then `git pull` there, again before step 5 commits on it, and
    `git push origin HEAD:<headRefName>` if `git status -sb` shows `ahead`. Every push names that refspec: a local
@@ -126,5 +127,5 @@ findings, what was fixed, what was left and why); when GitHub has merged it, tha
 
 Not covered by the gate: merges through the browser, a `gh api` merge whose endpoint or mutation is assembled at run time
 or read from a file, `gh` run through a locator subshell (`$(command -v gh) pr merge`), a push of a branch other than the current one, a
-push from a detached HEAD, or from a branch with no upstream named other than the PR's head (the gate finds the PR by
-the branch), `gh` aliases, and the user's own `!` commands. The steps still apply to all but the last.
+push from a detached HEAD or from a branch named other than the PR's head (the gate finds the PR by the current
+branch's name), `gh` aliases, and the user's own `!` commands. The steps still apply to all but the last.
