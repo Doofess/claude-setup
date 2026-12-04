@@ -1130,7 +1130,8 @@ MERGE_FIXTURE = os.path.join(ROOT, "tests", "fixtures", "settings", "current.jso
 def merge_helpers():
     source = read("install.ps1").replace("\r\n", "\n")
     out = []
-    for name in ("Test-IsObject", "Test-IsArray", "Merge-Json", "Format-DirKey", "Merge-PluginDirs", "Merge-ClaudeSettings"):
+    for name in ("Test-IsObject", "Test-IsArray", "Merge-Json", "Format-DirKey", "Merge-PluginDirs", "Get-ExactProperties",
+                 "Get-ExactProperty", "Get-StatusLineOwner", "Get-ForeignStatusLine", "Merge-ClaudeSettings"):
         m = re.search(r"^function %s.*?(?:^}|\Z)" % name, source, re.DOTALL | re.MULTILINE)
         assert m is not None, name
         out.append(m.group(0))
@@ -3631,7 +3632,7 @@ class NewPcBase:
     BAR = "python -I -S ~/.claude/statusbar.py"
 
     def labels(self, settings, font):
-        return self.run_fn(("Set-StatusLineLabels",), "$s = $in.settings; $r = Set-StatusLineLabels $s ([bool]$in.font); "
+        return self.run_fn(self.STATUS_LINE + ("Set-StatusLineLabels",), "$s = $in.settings; $r = Set-StatusLineLabels $s ([bool]$in.font); "
                            "[pscustomobject]@{ Result = $r; Settings = $s }", settings=settings, font=font)
 
     def test_a_pc_without_a_nerd_font_gets_labels(self):
@@ -3650,12 +3651,54 @@ class NewPcBase:
                 r = self.labels({"statusLine": {"command": command}, "theme": "x"}, font)
                 self.assertEqual(r, {"Result": "", "Settings": {"statusLine": {"command": command}, "theme": "x"}})
 
+    def test_labels_leave_another_apps_command_alone(self):
+        for command in self.FOREIGN:
+            for font in (True, False):
+                with self.subTest(command=command, font=font):
+                    r = self.labels({"statusLine": {"command": command}}, font)
+                    self.assertEqual(r, {"Result": "", "Settings": {"statusLine": {"command": command}}})
+
+    def test_the_retired_visual_setup_takes_only_its_own_status_line(self):
+        # Step 5 runs after the merge: a match on "statusline" anywhere took another app's (ccstatusline) too.
+        def remove(settings):
+            return self.run_fn(self.STATUS_LINE + ("Remove-VisualSettings",), "$s = $in.settings; $d = @(Remove-VisualSettings $s); "
+                               "[pscustomobject]@{ Done = $d; Settings = $s }", settings=settings)
+        for command in self.FOREIGN:
+            with self.subTest(command=command):
+                self.assertEqual(remove({"statusLine": {"command": command}}),
+                                 {"Done": [], "Settings": {"statusLine": {"command": command}}})
+        for command in ("python -S ~/.claude/statusline.py --icons nerd",
+                        "python -I -S -c \"import sys;import statusline;statusline.main()\" --icons nerd"):
+            with self.subTest(command=command):
+                self.assertEqual(remove({"statusLine": {"command": command}, "x": 1}), {"Done": ["statusLine"], "Settings": {"x": 1}})
+
     def test_no_status_line_is_left_alone(self):
         for font in (True, False):
             self.assertEqual(self.labels({"theme": "x"}, font), {"Result": "", "Settings": {"theme": "x"}})
 
+    STATUS_LINE = ("Test-IsObject", "Get-ExactProperties", "Get-ExactProperty", "Get-StatusLineOwner", "Get-ForeignStatusLine")
+
     def bar_row(self, settings, font):
-        return self.run_fn(("Test-IsObject", "Get-ExactProperties", "Get-ExactProperty", "Get-StatusLineRow"), "Get-StatusLineRow $in.settings ([bool]$in.font)", settings=settings, font=font)
+        return self.run_fn(self.STATUS_LINE + ("Get-StatusLineRow",), "Get-StatusLineRow $in.settings ([bool]$in.font)", settings=settings, font=font)
+
+    # #209: another app's statusLine (one an app's onboarding wrote) is kept, and -Check reads it as kept, never FAIL.
+    # Its command may wrap statusbar.py; only python running statusbar.py itself is ours.
+    FOREIGN = ('other-app statusline --wrap "python -I -S ~/.claude/statusbar.py"', "npx -y ccstatusline@latest",
+               "python -I -S ~/.claude/statusbar.py | tee -a C:\\\\log\\\\bar.txt", "bash ~/.claude/statusline.sh")
+
+    def test_the_status_line_row_reads_kept_for_another_apps_command(self):
+        for command in self.FOREIGN:
+            for font in (True, False):
+                with self.subTest(command=command, font=font):
+                    r = self.bar_row({"statusLine": {"type": "command", "command": command}}, font)
+                    self.assertEqual((r["Actual"], r["Kept"]), (command, True))
+        for command in (self.BAR, self.BAR + " --labels", "python ~/.claude/statusbar.py"):
+            with self.subTest(command=command):
+                self.assertFalse(self.bar_row({"statusLine": {"command": command}}, True)["Kept"])
+        for settings in ({}, {"statusLine": "x"}, {"statusLine": {"type": "command"}}, {"statusLine": {"command": ""}}):
+            with self.subTest(settings=settings):
+                r = self.bar_row(settings, True)
+                self.assertEqual((r["Actual"], r["Ok"], r["Kept"]), ("unset", False, False))
 
     def test_the_status_line_row_wants_labels_only_without_a_nerd_font(self):
         for command, font, ok in ((self.BAR, True, True), (self.BAR + " --labels", True, False),
@@ -3676,7 +3719,7 @@ class NewPcBase:
                  ('{"statusLine": {"command": "%s", "Command": "foo"}}' % self.BAR, self.BAR, True),
                  ('{"StatusLine": %s}' % bar, "unset", False),
                  ('{"statusLine": {"Command": "%s"}}' % self.BAR, "unset", False)]
-        out = self.run_fn(self.READER + ("Test-IsObject", "Get-ExactProperties", "Get-ExactProperty", "Get-StatusLineRow"),
+        out = self.run_fn(self.READER + self.STATUS_LINE + ("Get-StatusLineRow",),
                           "@(foreach ($p in $in.paths) { Get-StatusLineRow (Read-InstalledSettings $p).Settings $true })",
                           paths=[self.scratch("settings.json", t) for t, _, _ in cases])
         for (text, actual, ok), r in zip(cases, out, strict=True):
@@ -3724,7 +3767,8 @@ class NewPcBase:
         self.assertEqual((r["Actual"], r["Ok"]), ("unknown, not the native installer: claude not found", False))
 
     # Opus 5.5's 400k auto-compact window, a modelSettings entry beside the user's own per-model keys (item 6).
-    MERGE = ("Test-IsObject", "Test-IsArray", "Merge-Json", "Format-DirKey", "Merge-PluginDirs", "Merge-ClaudeSettings")
+    MERGE = ("Test-IsObject", "Test-IsArray", "Merge-Json", "Format-DirKey", "Merge-PluginDirs", "Get-ExactProperties",
+             "Get-ExactProperty", "Get-StatusLineOwner", "Get-ForeignStatusLine", "Merge-ClaudeSettings")
 
     def merge(self, current):
         out = self.run_fn(self.MERGE, "$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
@@ -3733,6 +3777,25 @@ class NewPcBase:
                           current=current, template=os.path.join(ROOT, "settings.json"))
         self.assertFalse(out["TemplateChanged"])
         return out["Merged"]
+
+    TEMPLATE_BAR = {"type": "command", "command": "python -I -S ~/.claude/statusbar.py", "refreshInterval": 60}
+
+    def test_the_merge_keeps_another_apps_status_line(self):
+        for command in self.FOREIGN:
+            with self.subTest(command=command):
+                mine = {"padding": 2, "command": command, "type": "command"}
+                self.assertEqual(self.merge({"statusLine": mine})["statusLine"], mine)
+
+    def test_the_merge_sets_a_missing_ours_or_retired_status_line_to_the_templates(self):
+        retired = ["python ~/.claude/statusline.py", "python -S ~/.claude/statusline.py --icons nerd",
+                   ("python -I -S -c \"import os,sys;sys.path.insert(0,os.path.expanduser('~/.claude'));"
+                    "import statusline;statusline.main()\" --icons nerd")]
+        currents = [{}, {"statusLine": "x"}, {"statusLine": {"type": "command"}}, {"statusLine": {"command": ""}}]
+        currents += [{"statusLine": {"type": "command", "command": c, "refreshInterval": 1}}
+                     for c in [self.BAR, self.BAR + " --labels", "python ~/.claude/statusbar.py"] + retired]
+        for current in currents:
+            with self.subTest(current=current):
+                self.assertEqual(self.merge(current)["statusLine"], self.TEMPLATE_BAR)
 
     # PR #172 round 1: the install read settings.json with ConvertFrom-Json, which throws on keys that differ only in
     # case, and wrote it with ConvertTo-Json, which writes one of them. It reads and writes them all now.
@@ -3749,6 +3812,35 @@ class NewPcBase:
                         "[pscustomobject]@{ Same = ($old -ceq $new); New = $new }",
                         text=text, template=os.path.join(ROOT, "settings.json"))
         self.assertTrue(r["Same"], r["New"])
+
+    def test_another_apps_status_line_survives_an_install_byte_for_byte_and_is_named(self):
+        # #209: steps 4 (merge), 5 (the retired visual setup) and 6b (--labels, with and without a Nerd Font), each
+        # reading the file the step before wrote, as the install does; then the line the install prints.
+        mine = {"refreshInterval": 5, "command": 'other-app bar --wrap "python -I -S C:\\Users\\\u00e9\\.claude\\statusbar.py"',
+                "padding": 0, "type": "command"}
+        text = json.dumps({"theme": "x", "statusLine": mine})
+        for font in (True, False):
+            with self.subTest(font=font):
+                r = self.run_fn(self.SETTINGS_IO + ("Remove-VisualSettings", "Set-StatusLineLabels", "Get-StatusLineNote"),
+                                "$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
+                                "$before = ConvertTo-SettingsJson (ConvertFrom-JsonExact $in.text); "
+                                "$t = ConvertTo-SettingsJson (Merge-ClaudeSettings (ConvertFrom-JsonExact $before) $tpl 'C:\\r'); "
+                                "$s = ConvertFrom-JsonExact $t; [void](Remove-VisualSettings $s); $t = ConvertTo-SettingsJson $s; "
+                                "$s = ConvertFrom-JsonExact $t; [void](Set-StatusLineLabels $s ([bool]$in.font)); "
+                                "$t = ConvertTo-SettingsJson $s; "
+                                "[pscustomobject]@{ Before = $before; After = $t; Note = Get-StatusLineNote (ConvertFrom-JsonExact $t) }",
+                                text=text, font=font, template=os.path.join(ROOT, "settings.json"))
+
+                def block(t):
+                    at = re.search(r'"statusLine":\s*\{', t).start()   # 5.1's writer puts two spaces after the colon
+                    return t[at:t.index("}", at) + 1]
+                self.assertEqual(block(r["After"]), block(r["Before"]))
+                after = dict(json.loads(r["After"], object_pairs_hook=lambda kv: kv))
+                self.assertEqual(after["statusLine"], list(mine.items()))
+                self.assertEqual(r["Note"], "kept another app's status line: " + mine["command"])
+        r = self.run_fn(self.STATUS_LINE + ("Get-StatusLineNote",), "@(foreach ($s in $in.all) { Get-StatusLineNote $s })",
+                        all=[{}, {"statusLine": {"command": self.BAR}}, {"statusLine": {"command": self.BAR + " --labels"}}])
+        self.assertEqual(r, ["", "", ""])
 
     def test_keys_that_differ_only_in_case_survive_the_merge(self):
         # Each case group's shown key (its last) is the one the merge reads and replaces; the other spellings are
@@ -5072,6 +5164,25 @@ class NewPcStaticTest(unittest.TestCase):
         rows = [l for l in verify_tail().splitlines() if l.startswith("Add-SameRow 'Status line command' ")]
         self.assertEqual(len(rows), 1)
         self.assertIn("Get-StatusLineRow $installed (@(Get-NerdFontFiles).Count -gt 0)", verify_tail())
+
+    def test_another_apps_status_line_is_neither_run_nor_failed(self):
+        # #209: the row reads kept with the command, and the status bar check runs only our own command, so another
+        # app's adds no failure.
+        tail = verify_tail()
+        rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow 'Status line command' ")]
+        self.assertEqual(rows, ["Add-SameRow 'Status line command' $slRow.Expected $slRow.Actual $slRow.Ok $slRow.Kept"])
+        check = tail[tail.index("Write-Step 'Status bar check'"):tail.index("Write-Step 'Session cards mod'")]
+        self.assertIn("$keptBar = Get-ForeignStatusLine $installed", check)
+        guard = check.index("} elseif ($keptBar) {")
+        self.assertLess(check.index("if (-not $barCommand) {"), guard)
+        self.assertLess(guard, check.index("$bar = Test-StatusBar $barCommand $sample"))
+        self.assertEqual(check.count("$failures +="), 3)
+        # The install names the kept command at step 6b, from the file it leaves.
+        text = read("install.ps1").replace("\r\n", "\n")
+        block = text[text.index(INSTALL_BLOCK):text.index("# 11. Verify")]
+        step = block[block.index("# 6b."):block.index("# 7.")]
+        self.assertIn("$barNote = Get-StatusLineNote $barSettings\n", step)
+        self.assertIn('if ($barNote) { Write-Color "    $barNote" 228 }', step)
 
     def test_the_version_row_checks_where_claude_resolves(self):
         tail = verify_tail()
