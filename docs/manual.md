@@ -475,13 +475,16 @@ exactly when the PC has no Nerd Font), `Auto-compact window` (the auto-compact w
 Opus 5.5, in Claude Code's order, probed on 2.1.332: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in its `env` or the shell's
 (one in `env` hides the shell's), then the model's `modelSettings` entry, then the top-level `autoCompactWindow`. Each
 value is read as Claude Code 2.1.336 reads it (engine probes, 2026-12-04, in the agent-wiki's
-`shared/notes/claude-code/2026-12-04-auto-compact-window-parsing.md` and its `-2` and `-3` follow-ups): a settings file keeps
+`shared/notes/claude-code/2026-12-04-auto-compact-window-parsing.md` and its `-2`, `-3` and `-5` follow-ups): a settings file keeps
 only an integer from 100000 to 2^53-1 (or `auto` in a `modelSettings` entry) and drops anything else, `"400k"`,
 `"400000"` and `400` included, falling back to the next source, and reads its keys only in their exact case
 (`AutoCompactWindow` is no window, alone or beside `autoCompactWindow`). A `modelSettings` key names the model when,
-lowercased and with `[1m]` or `[2m]` removed, it holds the model's id with no digit and no version segment (`-` and
-one or two digits) right after it (`claude-opus-5-5[1m]`, `CLAUDE-OPUS-5-5`, `claude-opus-5-5-20251101` and
-`my-claude-opus-5-5` do; `claude-opus-5-50` does not, nor `claude-opus-5-5` for `claude-opus-5`). The key that is the
+lowercased, with a dot right after the major read as a hyphen, and only then with `[1m]` or `[2m]` removed, it holds
+the model's id with no digit and no version segment (`-` and one or two digits) right after it (`claude-opus-5-5[1m]`,
+`CLAUDE-OPUS-5-5`, `claude-opus-5-5-20251101`, `my-claude-opus-5-5`, `claude-opus-5.5` and `claude-opus-5-5.1` do;
+`claude-opus-5-50` does not, nor `claude-opus-5-5` or `claude-opus-5.5` for `claude-opus-5`, while
+`claude-sonnet-5[1m].5`, whose dot follows the `[1m]`, still names `claude-sonnet-5`). The template's model ids are read
+the same way. The key that is the
 model's canonical id (lowercase, no `[1m]` and no date: `claude-opus-5-5`) wins in either file order, else the first
 such key in file order. The engine also resolves a bare `opus` or `sonnet` key and applies the junk keys
 `claude-opus-5-5-1` and `-0`, which the row does not read: an entry with a window that no model of the template
