@@ -3334,6 +3334,23 @@ class SetupCheckStaticTest(unittest.TestCase):
         self.assertIn("command", theirs)
         self.assertNotIn("step 5", theirs)
 
+    @unittest.skipUnless(PWSH, "pwsh is not on PATH")
+    def test_the_hooks_command_prints_each_hooks_event_matcher_and_command(self):
+        # #211 review: the skill's listing ran through PowerShell's default formatting, which prints a nested hook as
+        # `hooks=System.Object[]`, so the commands never showed. The skill's own command runs on a fixture here.
+        listing = re.search(r"`(\([^`]*\.hooks[^`]*)`", self.clean_slate_step()).group(1)
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        os.makedirs(os.path.join(tmp, ".claude"))
+        with open(os.path.join(tmp, ".claude", "settings.json"), "w", encoding="utf-8") as f:
+            json.dump({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+                {"type": "command", "command": "other-app guard --check"}]}]}}, f)
+        self.assertIn("$HOME", listing)
+        r = run_ps([PWSH, "-NoProfile", "-NonInteractive", "-Command", listing.replace("$HOME", tmp)])
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+        for shown in ("PreToolUse", "Bash", "other-app guard --check"):
+            self.assertIn(shown, r.stdout)
+
     def test_a_kept_status_line_is_fine_and_named(self):
         # #210, with #209: the installer keeps another app's statusLine and its row reads `kept`, the command in the
         # row's Actual. The matrix passes a kept row; the skill names that command and repairs nothing.
