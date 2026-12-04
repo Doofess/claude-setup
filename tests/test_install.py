@@ -2987,6 +2987,20 @@ class DesignerLauncherBase:
                 self.assertEqual(out[shell + " none"], "")
                 self.assertEqual(out[shell + " process only"], "")
 
+    @unittest.skipUnless(GIT_BASH, "Git Bash is not on this PC")
+    def test_git_bash_finds_designer_on_the_given_path_under_a_login_git_bash_parent(self):
+        # A login Git Bash exports ORIGINAL_PATH, its PATH as it started, and a nested login one's /etc/profile builds
+        # its PATH from that copy, not from the Path it was handed. The shell matrix runs -Check from such a shell, which
+        # predates the install, so the probe found no designer there (#196 live check, 2026-12-05).
+        bin_dir, _ = self.launcher()
+        stale = os.path.expandvars(r"%SystemRoot%\System32")
+        body = ("$env:ORIGINAL_PATH = $in.stale; "
+                "$found = Resolve-ShellCommand 'git-bash' $in.bash 'designer' (Get-RegistryPath $in.machine $in.bin); "
+                "[pscustomobject]@{ Found = $found; Mine = $env:ORIGINAL_PATH }")
+        out = self.run_fn(body, bin=bin_dir, bash=GIT_BASH, stale=stale, machine=r"%SystemRoot%\System32")
+        self.assertEqual(os.path.normcase(out["Found"]), os.path.normcase(os.path.join(bin_dir, "designer")))
+        self.assertEqual(out["Mine"], stale)   # this process's own copy stays
+
     def taste(self, onedrive, dry=False):
         return self.run_fn("Install-TasteNotesFolder (Get-SyncFolder $in.od) -DryRun:([bool]$in.dry)", od=onedrive, dry=dry)
 
