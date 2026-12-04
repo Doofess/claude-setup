@@ -91,8 +91,8 @@ Nothing to look at here, but it shapes every session:
   once.
 - **`pre-merge-review`**: the review a pull request gets before it is merged: the built-in `/code-review` at `high`, Claude
   checks every finding against the code and fixes the real ones (from the third round on, only defects the PR
-  introduces, the other real ones going to one follow-up issue, asking the user only if round 4 still finds one or
-  there is no tracker), new commits are reviewed again, then it merges with
+  introduces, the other real ones and the workflow or policy ones going to one follow-up issue, asking the user only
+  if round 4 or later still finds one or there is no tracker), new commits are reviewed again, then it merges with
   `gh pr merge <PR url> --squash --delete-branch`. The skill also holds `gate.py`, a `PreToolUse` hook script that
   refuses `gh pr merge`, and the same merge through `gh api` (the REST merge endpoint, a GraphQL merge or auto-merge
   mutation), until the review is recorded for the PR's current head (`gate.py record`, which also posts the

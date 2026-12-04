@@ -999,14 +999,17 @@ class FixStepTest(unittest.TestCase):
         fixes = self.step("5. **Fixes.**")
         for anchor in ("however small the change", "a round is a head's review (a step-3 rerun is the same round)",
                        "from round 3 on, fix only a **defect the pr introduces**", "a fix round included",
-                       "not a case it leaves uncovered", "findings step 4 found real or would send to the user",
+                       "not a case it leaves uncovered", "findings step 4 found real, and its workflow or policy ones,",
                        "one follow-up issue for the pr",
                        "the project's tracker", "**not changed**, left to #n", "step 4's user decision, made in advance",
                        "go on to step 6 once a round leaves no such defect", "without asking about the filed ones",
                        "round 4 or later still finds a defect", "no tracker to file in"):
             self.assertIn(anchor, fixes)
-        for gone in ("stop and ask the user how to go on", "fix only a **regression**"):
+        for gone in ("stop and ask the user how to go on", "fix only a **regression**", "or would send to the user"):
             self.assertNotIn(gone, fixes)
+        # Step 4 sends a workflow or policy finding to the user; read in order, it points at step 5's filing. A claim
+        # only a merge, a push or a GitHub call could settle still goes to the user.
+        self.assertIn("goes to the user (from round 3 on, step 5 files it)", self.step("4. **Check the findings.**"))
 
     def test_the_review_reads_a_checkout_at_the_prs_head(self):
         # SIM 0026 (#148): reviews ran in a checkout at an older commit, so one judged from the diff alone and
