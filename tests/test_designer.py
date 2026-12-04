@@ -50,9 +50,11 @@ class AgentsFolderTest(unittest.TestCase):
 
 
 # The install.ps1 functions that make the designer's -Check rows: #197's tools and Photoshop, #198's Python 3.13, rembg
-# and Playwright, #196's agent files, settings file, launcher, one row per shell, and taste-notes folder.
+# and Playwright, #196's agent files, settings file, launcher, one row per shell, and taste-notes folder, and #201's
+# designer plugins.
 DESIGNER_ROW_FUNCTIONS = ("Get-DesignerTools", "Get-PhotoshopRow", "Get-DesignerToolRows", "Get-AgentFilesRow",
-                          "Get-DesignerSettingsRow", "Get-DesignerCommandRows", "Install-TasteNotesFolder")
+                          "Get-DesignerSettingsRow", "Get-DesignerCommandRows", "Install-TasteNotesFolder",
+                          "Get-DesignerPluginsRow")
 
 
 def designer_check_rows():

@@ -31,7 +31,7 @@
      when git does not ignore it; never at user level) and keeps ~/.claude/keybindings.json in step with
      <OneDrive>\Claude\keybindings.json, the newer winning and the overwritten side backed up; step 5's change to the
      file is sent on after it. Then installs the designer: agents/*.md into ~/.claude/agents (a file of the user's there
-     stays), ~/.claude/designer-settings.json (effortLevel high), the `designer` command (designer.cmd for cmd and both
+     stays), ~/.claude/designer-settings.json (effortLevel high, the designer plugins on), the `designer` command (designer.cmd for cmd and both
      PowerShells, designer for Git Bash, each running claude --agent designer --settings <that file> with the arguments
      typed after it) in %LOCALAPPDATA%\designer-tools\bin, put on the user Path, and the taste-notes folder
      <OneDrive>\Claude\designer
@@ -58,7 +58,11 @@
      Windows asks for permission), svgo (npm) and the vtracer CLI (its pinned release zip, into
      %LOCALAPPDATA%\designer-tools\bin, added to the user Path); never Photoshop. Then installs Matt Pocock's plugin
      (mattpocock-skills@claude-plugins-official, which this repo's .claude/settings.json enables) at project scope from
-     this clone when it is not installed for it, adding the claude-plugins-official marketplace first when it is missing
+     this clone when it is not installed for it, adding the claude-plugins-official marketplace first when it is missing.
+     Then, on every run and after step 2, the designer plugins: a checkout of logo-design-skill's repo at the commit
+     read (e9eaddc) in %LOCALAPPDATA%\designer-tools, added as the logo-design-skill marketplace (one known from
+     anywhere else is removed first), then logo-design, frontend-design and mattpocock-skills installed at user scope
+     and turned off there
  11. Runs the status bar command from the installed settings.json on sample data and fails when its line is wrong
  12. Checks the session-cards mod is in CLAUDE_CODE_PLUGIN_DIRS (this clone's, or a worktree's main checkout's) and
      that this clone's own mods/session-cards (a worktree's, not main's) passes `claude plugin validate --strict`
@@ -67,7 +71,7 @@
      the saved workflows, the agent-wiki clone, this clone's and the wiki's commit identities, the pre-merge gate
      script, no retired skill folder, ruff, Biome, Matt Pocock's plugin, the designer's tools and the newest Photoshop ProgID, the designer's agent
      files, settings file, launcher, the file each shell (Windows PowerShell, PowerShell 7, Git Bash, cmd) runs for
-     `designer` and the taste-notes folder, and the OneDrive sync's folder, shared memory, keybindings and memory
+     `designer`, the taste-notes folder and the designer plugins, and the OneDrive sync's folder, shared memory, keybindings and memory
      conflicts) and fails when a row is FAIL
 
 .PARAMETER SkipFont
@@ -1906,9 +1910,17 @@ function Install-TextFile([string]$path, [string]$text) {
   return $state
 }
 
+# The designer plugins (#201, spec #182), each as <name>@<marketplace>: installed at user scope and turned off there
+# (Install-DesignerPlugins), so only a session the designer settings file turns them on in loads them.
+function Get-DesignerPlugins { @('logo-design@logo-design-skill', 'frontend-design@claude-plugins-official', 'mattpocock-skills@claude-plugins-official') }
+
 # The designer settings file, which the designer command passes to `claude --settings`. Effort comes from here: a main
-# session started with --agent ignores the agent's own effort key (2.1.336).
-function Get-DesignerSettingsText { "{`n  `"effortLevel`": `"high`"`n}`n" }
+# session started with --agent ignores the agent's own effort key (2.1.336). It turns the designer plugins on, which
+# works over their user-scope off for that session alone (probed on 2.1.336, 2026-12-04).
+function Get-DesignerSettingsText {
+  $on = @(Get-DesignerPlugins | ForEach-Object { "    `"$_`": true" }) -join ",`n"
+  "{`n  `"effortLevel`": `"high`",`n  `"enabledPlugins`": {`n$on`n  }`n}`n"
+}
 
 # The `Designer settings` row: $path (~/.claude/designer-settings.json) the same as Get-DesignerSettingsText. Reads only.
 function Get-DesignerSettingsRow([string]$path) {
@@ -2414,6 +2426,187 @@ function Invoke-ProjectPlugins([string]$projectDir, [scriptblock]$claude = { & c
     $rows += [pscustomobject]@{ Name = $p.Id; Expected = 'at project scope'; Actual = $actual; Status = $status }
   }
   return [pscustomobject]@{ Lines = $lines; Rows = $rows }
+}
+
+# ---- The designer plugins ----
+# The designer plugins (Get-DesignerPlugins, #201) live at user scope, turned off there; the designer settings file turns
+# them on for a designer session alone. logo-design is third-party code, so it runs only at the commit that was read
+# before it was installed (agent-wiki claude-setup/2026-12-04-designer-agent.md): the installer keeps a checkout of its
+# repo at that commit and adds the checkout as a local marketplace. Claude Code's own pin, a `#<ref>` on the add, cannot
+# hold it: 2.1.336 clones a ref with `git clone --branch`, which takes no commit id (a full one only behind a feature
+# flag), and the repo has no tag at that commit. The step runs on every run, after the clean slate, which uninstalls
+# every user plugin and removes every marketplace but claude-plugins-official once per PC. Each function takes the CLI,
+# git and the paths as parameters, so the tests run them on a fake `claude`, a scratch repo and scratch folders.
+
+# logo-design's marketplace, its repo, the commit read on 2026-12-04 and the checkout in $designerTools. Moving the pin
+# needs a fresh read of the new commit's scripts first.
+function Get-DesignerPin([string]$designerTools) {
+  [pscustomobject]@{ Marketplace = 'logo-design-skill'; Url = 'https://github.com/kaankiziltug/logo-design-skill'
+    Commit = 'e9eaddc07895575253d6663320354a708f53e955'; Dir = (Join-Path $designerTools 'logo-design-skill') }
+}
+
+# Where the checkout $dir stands against commit $commit: State 'same' (HEAD is $commit and no tracked file differs),
+# 'missing' (no folder), 'moved' (HEAD is another commit), 'changed' (a tracked file differs) or 'unreadable' (no git
+# checkout of its own); Head, the commit it is at. Reads only: git's optional index refresh is off.
+function Get-PinnedCheckoutState([string]$dir, [string]$commit, [scriptblock]$git = { & git @args }) {
+  $s = [pscustomobject]@{ State = 'missing'; Head = '' }
+  if (-not (Test-Path -LiteralPath $dir)) { return $s }
+  $s.State = 'unreadable'
+  if (-not (Test-Path -LiteralPath (Join-Path $dir '.git'))) { return $s }
+  $h = Invoke-Git $git @('--no-optional-locks', '-C', $dir, 'rev-parse', 'HEAD')
+  if ($h.Code -ne 0 -or $h.Text -notmatch '^[0-9a-f]{40}$') { return $s }
+  $s.Head = $h.Text
+  if ($s.Head -ne $commit) { $s.State = 'moved'; return $s }
+  $c = Invoke-Git $git @('--no-optional-locks', '-C', $dir, 'status', '--porcelain', '--untracked-files=no')
+  if ($c.Code -ne 0) { return $s }
+  if ($c.Text) { $s.State = 'changed' } else { $s.State = 'same' }
+  return $s
+}
+
+# Puts the checkout $dir at commit $commit of the repo at $url: cloned with no checkout when missing (so no other
+# commit's files are written), fetched when it lacks the commit, then switched to it, detached. A changed tracked file
+# or a folder that is no checkout is left as it is, and fails. Returns Action ('', 'cloned', 'moved' or 'failed'),
+# Error, and State, the Get-PinnedCheckoutState it leaves.
+function Install-PinnedCheckout([string]$dir, [string]$url, [string]$commit, [scriptblock]$git = { & git @args }) {
+  $r = [pscustomobject]@{ Action = ''; Error = ''; State = (Get-PinnedCheckoutState $dir $commit $git) }
+  $fail = { param([string]$why) $r.Action = 'failed'; $r.Error = "${dir}: $why"; $r }
+  if ($r.State.State -eq 'same') { return $r }
+  if ($r.State.State -eq 'changed') { return (& $fail "a tracked file differs from commit $commit; left as it is") }
+  if ($r.State.State -eq 'unreadable') { return (& $fail 'not a git checkout; move it away, then run the installer again') }
+  if ($r.State.State -eq 'missing') {
+    New-Item -ItemType Directory -Force (Split-Path $dir) | Out-Null
+    $c = Invoke-Git $git @('clone', '--quiet', '--no-checkout', '--', $url, $dir)
+    if ($c.Code -ne 0) { return (& $fail "git clone $url failed: $($c.Message)") }
+    $r.Action = 'cloned'
+  } else { $r.Action = 'moved' }
+  if ((Invoke-Git $git @('-C', $dir, 'cat-file', '-e', "$commit^{commit}")).Code -ne 0) {
+    $f = Invoke-Git $git @('-C', $dir, 'fetch', '--quiet', 'origin')
+    if ($f.Code -ne 0) { return (& $fail "git fetch failed: $($f.Message)") }
+  }
+  $co = Invoke-Git $git @('-C', $dir, 'checkout', '--quiet', '--detach', $commit)
+  if ($co.Code -ne 0) { return (& $fail "git checkout $commit failed: $($co.Message)") }
+  $r.State = Get-PinnedCheckoutState $dir $commit $git
+  if ($r.State.State -ne 'same') { return (& $fail "$($r.State.State) after the checkout of $commit") }
+  return $r
+}
+
+# The designer plugins as this PC holds them, read only: Checkout (Get-PinnedCheckoutState of $pin's), Market ($pin's
+# marketplace record in $knownPath against its checkout, as Get-MarketplaceGap gives it: $null with no record, Source ''
+# when it is the checkout), Listed (each of $ids `claude plugin list --json` shows at user scope with no error), Off
+# (each the user settings file $userSettingsFile sets false in enabledPlugins, keys in their exact case, as
+# ConvertFrom-JsonExact reads them) and ListError.
+function Get-DesignerPluginsState([string[]]$ids, $pin, [string]$knownPath, [string]$userSettingsFile, [scriptblock]$claude = { & claude @args }, [scriptblock]$git = { & git @args }) {
+  $s = [pscustomobject]@{ Checkout = (Get-PinnedCheckoutState $pin.Dir $pin.Commit $git); Market = $null; Listed = @(); Off = @(); ListError = '' }
+  $s.Market = Get-MarketplaceGap $knownPath $pin.Marketplace ([pscustomobject]@{ source = 'directory'; path = $pin.Dir }) @()
+  $c = Invoke-Git $claude @('plugin', 'list', '--json')   # UTF-8, as git's output (Invoke-Git)
+  $text = ($c.Lines -join "`n").Trim()
+  $user = @()
+  try {
+    if ($c.Code -ne 0 -or -not $text) { throw 'no list' }
+    foreach ($p in @($text | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_ -and $_.id })) {   # 5.1 returns a JSON array as one object
+      $errors = @()
+      if ($p.PSObject.Properties['errors']) { $errors = @($p.errors | Where-Object { $_ }) }
+      if ($p.scope -eq 'user' -and $errors.Count -eq 0) { $user += [string]$p.id }
+    }
+  } catch { $s.ListError = 'claude plugin list --json printed no readable JSON' }
+  $s.Listed = @($ids | Where-Object { $user -ccontains $_ })
+  $set = $null
+  if ($userSettingsFile -and (Test-Path -LiteralPath $userSettingsFile -PathType Leaf)) { try { $set = ConvertFrom-JsonExact (Read-Utf8 $userSettingsFile) } catch { $set = $null } }
+  $enabled = $null
+  if (Test-IsObject $set) { $enabled = Get-ExactProperty $set 'enabledPlugins' }
+  if ($enabled -and (Test-IsObject $enabled.Value)) {
+    foreach ($id in $ids) {
+      $v = Get-ExactProperty $enabled.Value $id
+      if ($v -and $v.Value -is [bool] -and -not $v.Value) { $s.Off += $id }
+    }
+  }
+  return $s
+}
+
+# Installs the designer plugins $ids at user scope and turns each off there; a second run changes nothing. First $pin's
+# checkout (Install-PinnedCheckout). Then the marketplaces: $pin's is added from the checkout, once a record of it from
+# anywhere else is removed (the 2026-12-04 probe added it from GitHub, unpinned), and claude-plugins-official from
+# anthropics/claude-plugins-official when Claude Code's marketplaces (Get-MarketplaceNames) lack it. A plugin of $pin's
+# marketplace installed from anything but the checkout at the pin is uninstalled first, and it is installed only once
+# the checkout is at the pin and is its marketplace's record, so unread code is never installed. Then each plugin not at
+# user scope is installed (`claude plugin install <id> --scope user`, which turns it on there) and each one not off
+# there is turned off (`claude plugin disable <id> --scope user`). The CLI runs in the checkout's parent folder, not the
+# folder the install started in: a plugin install in a clone can rewrite its tracked .claude/settings.json, as a
+# project-scope one does (2.1.332). Returns Done (each change) and Failures (each with its reason); the
+# `Designer plugins` row reads the result.
+function Install-DesignerPlugins([string[]]$ids, $pin, [string]$knownPath, [string]$userSettingsFile, [scriptblock]$claude = { & claude @args }, [scriptblock]$git = { & git @args }) {
+  $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
+  $r = [pscustomobject]@{ Done = @(); Failures = @() }
+  $short = $pin.Commit.Substring(0, 7)
+  $here = Split-Path $pin.Dir
+  New-Item -ItemType Directory -Force $here | Out-Null
+  Push-Location -LiteralPath $here
+  try {
+    # Runs one CLI command; returns whether it worked, and records it in Done or, with its last line, in Failures.
+    $run = {
+      param([string[]]$a)
+      $global:LASTEXITCODE = 0
+      $o = @(& $claude @a 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+      if ($LASTEXITCODE -eq 0) { $r.Done += "claude $($a -join ' ')"; return $true }
+      $r.Failures += "claude $($a -join ' ') failed: $(@($o)[-1])"
+      return $false
+    }
+    $co = Install-PinnedCheckout $pin.Dir $pin.Url $pin.Commit $git
+    if ($co.Action -eq 'failed') { $r.Failures += $co.Error }
+    elseif ($co.Action) { $r.Done += "$($co.Action) $($pin.Dir) at $short" }
+    $st = Get-DesignerPluginsState $ids $pin $knownPath $userSettingsFile $claude $git
+    if ($st.ListError) { $r.Failures += $st.ListError; return $r }
+    $mine = @($ids | Where-Object { ($_ -split '@')[-1] -eq $pin.Marketplace })
+    if ($co.Action -eq 'moved' -or $null -eq $st.Market -or $st.Market.Source) {
+      foreach ($id in @($mine | Where-Object { $st.Listed -ccontains $_ })) { [void](& $run @('plugin', 'uninstall', $id, '--scope', 'user')) }
+    }
+    $names = Get-MarketplaceNames $claude $knownPath
+    if ($co.State.State -eq 'same') {
+      $there = ($null -ne $st.Market) -or ($null -ne $names -and @($names) -ccontains $pin.Marketplace)
+      if ($there -and ($null -eq $st.Market -or $st.Market.Source)) {
+        if (& $run @('plugin', 'marketplace', 'remove', $pin.Marketplace)) { $there = $false }
+      }
+      if (-not $there) { [void](& $run @('plugin', 'marketplace', 'add', $pin.Dir, '--scope', 'user')) }
+    }
+    if (@($ids | Where-Object { $_ -like '*@claude-plugins-official' }).Count -and ($null -eq $names -or @($names) -notcontains 'claude-plugins-official')) {
+      [void](& $run @('plugin', 'marketplace', 'add', 'anthropics/claude-plugins-official', '--scope', 'user'))
+    }
+    $st = Get-DesignerPluginsState $ids $pin $knownPath $userSettingsFile $claude $git
+    $pinned = $st.Checkout.State -eq 'same' -and $null -ne $st.Market -and -not $st.Market.Source
+    foreach ($id in $ids) {
+      if ($st.Listed -ccontains $id) { continue }
+      if ($mine -ccontains $id -and -not $pinned) { $r.Failures += "${id}: not installed while the $($pin.Marketplace) marketplace is not $($pin.Dir) at $short"; continue }
+      [void](& $run @('plugin', 'install', $id, '--scope', 'user'))
+    }
+    $st = Get-DesignerPluginsState $ids $pin $knownPath $userSettingsFile $claude $git
+    foreach ($id in @($st.Listed | Where-Object { $st.Off -cnotcontains $_ })) { [void](& $run @('plugin', 'disable', $id, '--scope', 'user')) }
+  } finally { Pop-Location }
+  return $r
+}
+
+# The `Designer plugins` row from Get-DesignerPluginsState's $s: ok when each of $ids is installed and off at user scope,
+# and $pin's checkout is at its commit with no tracked file changed and is its marketplace's record. Actual names each
+# gap. Reads only.
+function Get-DesignerPluginsRow($s, [string[]]$ids, $pin) {
+  $short = $pin.Commit.Substring(0, 7)
+  $gaps = @()
+  if ($s.Checkout.State -eq 'moved') { $gaps += "$($pin.Dir) at $($s.Checkout.Head.Substring(0, 7)), not $short" }
+  elseif ($s.Checkout.State -ne 'same') { $gaps += "$($pin.Dir) $($s.Checkout.State)" }
+  if ($null -eq $s.Market) { $gaps += "no record of the $($pin.Marketplace) marketplace" }
+  elseif ($s.Market.Source) { $gaps += "the $($pin.Marketplace) marketplace is known from $($s.Market.Source), not the checkout" }
+  if ($s.ListError) { $gaps += $s.ListError }
+  else {
+    foreach ($id in $ids) {
+      if ($s.Listed -cnotcontains $id) { $gaps += "$id not installed at user scope" }
+      elseif ($s.Off -cnotcontains $id) { $gaps += "$id on at user scope" }
+    }
+  }
+  $names = @($ids | ForEach-Object { ($_ -split '@')[0] }) -join ', '
+  $actual = "installed and off; $($pin.Marketplace) at $short"
+  if ($gaps.Count) { $actual = $gaps -join '; ' }
+  $status = 'ok'
+  if ($gaps.Count) { $status = 'FAIL' }
+  [pscustomobject]@{ Name = 'Designer plugins'; Expected = "$names installed and off at user scope; $($pin.Marketplace) from $($pin.Dir) at $short"; Actual = $actual; Status = $status }
 }
 
 # ---- agent-wiki ----
@@ -3607,6 +3800,10 @@ $agentsSource = Join-Path $repo 'agents'
 $agentsDir = Join-Path $claudeDir 'agents'
 $designerSettings = Join-Path $claudeDir 'designer-settings.json'
 $designerBin = Join-Path $designerTools 'bin'
+# The designer plugins (#201): logo-design's pin and its checkout in designer-tools, and Claude Code's record of the
+# marketplaces, where the row reads where logo-design-skill comes from.
+$designerPin = Get-DesignerPin $designerTools
+$knownMarketplaces = Join-Path $claudeDir 'plugins\known_marketplaces.json'
 # The one plugin a run without -Project installs (the user's decision, 2026-11-30): Matt Pocock's, which this repo's
 # .claude/settings.json turns on at project scope, from the marketplace it comes from.
 $mattPlugin = 'mattpocock-skills@claude-plugins-official'
@@ -4116,6 +4313,21 @@ if (-not $Check) {
   foreach ($l in @(Get-ProjectPluginReport $mattNow $repo $mattPlugin $mattMarketplace $mattMarketplaceSource)) {
     if ($l.Color -eq 0) { Write-Host $l.Text } else { Write-Color $l.Text $l.Color }
   }
+
+  # 10d. The designer plugins (#201), on every run: after the clean slate (step 2), which uninstalls every user plugin,
+  # removes every marketplace but claude-plugins-official and writes settings.json fresh once per PC, and after every
+  # settings.json write above. logo-design from its checkout at the pin, frontend-design and a user-scope record of
+  # mattpocock-skills, each installed and off at user scope; the designer settings file turns them on. A failure is the
+  # `Designer plugins` row's.
+  Write-Step 'Designer plugins (logo-design, frontend-design, mattpocock-skills)'
+  try {
+    $designerPlugins = Install-DesignerPlugins @(Get-DesignerPlugins) $designerPin $knownMarketplaces $settingsPath
+  } catch {
+    $designerPlugins = [pscustomobject]@{ Done = @(); Failures = @("designer plugins: $($_.Exception.Message)") }
+  }
+  foreach ($d in @($designerPlugins.Done)) { Write-Host "    $d" }
+  foreach ($f in @($designerPlugins.Failures)) { Write-Color "    $f" 203 }
+  if (-not @($designerPlugins.Done).Count -and -not @($designerPlugins.Failures).Count) { Write-Color "    installed and off at user scope; $($designerPin.Marketplace) at $($designerPin.Commit.Substring(0, 7))" 244 }
 }
 
 # 11. Verify (help steps 11 to 13)
@@ -4290,6 +4502,9 @@ $designerShells = @{
 }
 try { $sameRows += Get-DesignerCommandRows $designerBin $designerSettings { param([string]$shell) Resolve-ShellCommand $shell $designerShells[$shell] 'designer' } } catch { Add-SameRow 'Designer launcher' "designer.cmd and designer in $designerBin" "unreadable: $($_.Exception.Message)" $false }
 try { $sameRows += (Install-TasteNotesFolder $syncDir -DryRun).Row } catch { Add-SameRow 'Taste notes folder' "$syncDir\designer" "unreadable: $($_.Exception.Message)" $false }
+# The designer plugins (#201): each installed and off at user scope, and logo-design-skill's checkout at the pin and
+# known as its marketplace. Reads only.
+try { $sameRows += Get-DesignerPluginsRow (Get-DesignerPluginsState @(Get-DesignerPlugins) $designerPin $knownMarketplaces $settingsPath) @(Get-DesignerPlugins) $designerPin } catch { Add-SameRow 'Designer plugins' 'installed and off at user scope' "unreadable: $($_.Exception.Message)" $false }
 # Matt Pocock's plugin, as `claude plugin list --json` run in this clone shows it: without it the builders lose their
 # preloaded tdd and the lead its /mattpocock-skills:* commands, with only a debug-log warning.
 try { $matt = Get-ProjectPluginState $repo $mattPlugin } catch { $matt = [pscustomobject]@{ State = 'unreadable'; Detail = $_.Exception.Message } }

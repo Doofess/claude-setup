@@ -41,16 +41,15 @@ Proves every shell on this PC shows the same setup, and repairs drift. Run every
 
 7. **Clean slate.** The `cleanSlate` key in the state file (read it like `repo` in step 1) must equal `$cleanSlateId` in
    the clone's `install.ps1` (another value is an older reset), and `cleanSlateSteps` must be gone (it lists the steps
-   of an unfinished reset). Then `claude plugin list --json` must show no user-scope plugin besides the ones the
-   installer leaves alone: `@builtin` (Claude Code's own), `@inline` (session) and `@synced` (claude.ai); `~/.claude/skills`
-   must hold every folder of `<repo>\skills` (and claude.ai's `synced`), with no `underwater-photoshop`, `find-skills`
-   or `codex`; `~/.claude/agents` must hold only the repo's `agents/*.md`; `~/.claude/settings.json` must have no `hooks`,
-   `enabledPlugins` or `deniedMcpServers`. A missing key or a leftover means the one-time reset did not finish: repair
-   with step 5 and read its `Clean slate` lines. A plugin or agent the user adds on purpose later is theirs; report it, do not remove it.
+   of an unfinished reset). Then `claude plugin list --json` must show no user-scope plugin besides the designer plugins
+   (`Get-DesignerPlugins` in `install.ps1`) and `@builtin` (Claude Code's own), `@inline` (session) and `@synced` (claude.ai);
+   `~/.claude/skills` must hold every folder of `<repo>\skills` (and claude.ai's `synced`), with no `underwater-photoshop`,
+   `find-skills` or `codex`; `~/.claude/agents` only the repo's `agents/*.md`; `~/.claude/settings.json` no `hooks` or
+   `deniedMcpServers`, and in `enabledPlugins` only the designer plugins, each `false`. A missing key or a leftover means
+   the reset did not finish: repair with step 5 and read its `Clean slate` lines. A plugin or agent the user adds on purpose later is theirs; report it, do not remove it.
 8. **Global layer.** The matrix's `Global rules file`, `Saved workflows`, `agent-wiki`, `Repo commit identity`,
    `Wiki commit identity`, `Pre-merge gate`, `Matt Pocock plugin` and the OneDrive sync's `OneDrive folder`,
-   `Shared memory`, `Keybindings sync` and `Memory conflicts` rows cover it (the last four read kept on a PC without
-   OneDrive); confirm by hand:
+   `Shared memory`, `Keybindings sync` and `Memory conflicts` rows cover it (the last four read kept without OneDrive); confirm by hand:
    - `~/.claude/CLAUDE.md` exists and is byte for byte `<repo>\global\CLAUDE.md` (the installer writes it every run):
      `(Get-FileHash "$HOME\.claude\CLAUDE.md").Hash -eq (Get-FileHash "<repo>\global\CLAUDE.md").Hash`.
    - Each `<repo>\workflows\*.js` is byte for byte the same name in `~/.claude/workflows` (written every run; any
@@ -72,7 +71,8 @@ Proves every shell on this PC shows the same setup, and repairs drift. Run every
    - The designer's rows, each a repair with step 5. A missing tool fails `resvg`, `ImageMagick 7`, `Inkscape` (both need
      the user to accept Windows' prompt), `pastel`, `svgo`, `vtracer`, `Python 3.13`, `rembg` or `Playwright`; a file unlike
      the installer's fails `Agent files`, `Designer settings` or `Designer launcher`; a missing folder `Taste notes folder`;
-     a shell that runs another `designer` or none its own row, `designer in Windows PowerShell`, `designer in PowerShell 7`,
+     a designer plugin not installed or not off at user scope, or `logo-design-skill` not from its checkout at the pin,
+     `Designer plugins`; a shell that runs another `designer` or none its own row, `designer in Windows PowerShell`, `designer in PowerShell 7`,
      `designer in Git Bash` or `designer in cmd` (`not found` after step 5 passes once Claude Code restarts with the new PATH).
 9. **Done only when step 4 exits 0.** Quote its last line verbatim. Restart notes: Windows Terminal picks up profile
    changes live (a new tab is enough); Claude Code needs a restart for `settings.json` changes, so tell the user to

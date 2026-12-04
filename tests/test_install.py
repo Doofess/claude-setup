@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import uuid
@@ -70,9 +71,20 @@ class InstallerTest(unittest.TestCase):
         # The user's decision (2026-11-30): the one plugin the setup installs is Matt Pocock's, at project scope from the
         # clone, plus the official marketplace it comes from when the config lacks it. The one-time reset uninstalls
         # user-scope plugins, and nothing enables, disables or updates one. Without --scope, the CLI would pick a
-        # project's scope when run inside a repo that has one.
+        # project's scope when run inside a repo that has one. Spec #182 (2026-12-04) adds the designer plugins:
+        # Install-DesignerPlugins alone installs, uninstalls and turns off those, each at user scope (DesignerPluginsTest).
         text = read("install.ps1")
-        self.assertNotRegex(text, r"claude plugin (enable|disable|update)\b")
+        flat = text.replace("\r\n", "\n")
+        start = flat.index("# Installs the designer plugins $ids at user scope")
+        end = flat.index("\n}\n", flat.index("function Install-DesignerPlugins(", start))
+        designer, rest = flat[start:end], flat[:start] + flat[end:]
+        self.assertNotRegex(text, r"claude plugin (enable|update)\b")
+        self.assertNotRegex(rest, r"claude plugin disable\b|'plugin', 'disable'")
+        runs = re.findall(r"& \$run @\('plugin', ([^)]*)\)", designer)
+        self.assertEqual(sorted({a.split(", ")[0].strip("'") for a in runs}), ["disable", "install", "marketplace", "uninstall"])
+        for args in runs:
+            if not args.startswith("'marketplace'"):
+                self.assertTrue(args.endswith("'--scope', 'user'"), args)
         lines = text.splitlines()
         # Every plugin command runs through a $claude scriptblock: the JSON lists through Invoke-Git, which reads them as
         # UTF-8 whatever the console's code page (#115).
@@ -2559,7 +2571,7 @@ class DesignerCliToolsStaticTest(unittest.TestCase):
 # command for every shell of the shell matrix, and the taste-notes folder. Each case runs the named install.ps1 functions
 # on a scratch ~/.claude, a scratch bin folder and a scratch OneDrive folder.
 DESIGNER_FUNCTIONS = ("Read-Utf8", "Write-Utf8NoBom", "Invoke-Git", "Get-AgentFilesState", "Install-AgentFiles",
-                      "Get-AgentFilesRow", "Get-TextFileState", "Install-TextFile", "Get-DesignerSettingsText",
+                      "Get-AgentFilesRow", "Get-TextFileState", "Install-TextFile", "Get-DesignerPlugins", "Get-DesignerSettingsText",
                       "Get-DesignerSettingsRow", "Get-DesignerLauncherFiles", "Install-DesignerLauncher",
                       "Get-DesignerCommandRows", "Resolve-ShellCommand", "Get-SyncFolder", "Install-TasteNotesFolder")
 
@@ -2658,12 +2670,15 @@ class DesignerLauncherBase:
         step = "''" if check else "Install-TextFile $in.path (Get-DesignerSettingsText)"
         return path, self.run_fn("[pscustomobject]@{ Found = %s; Row = Get-DesignerSettingsRow $in.path }" % step, path=path)
 
-    def test_the_designer_settings_file_sets_high_effort(self):
-        # effort in the agent's frontmatter is ignored in --agent mode, so the settings file sets it (2.1.336).
+    def test_the_designer_settings_file_sets_high_effort_and_turns_the_designer_plugins_on(self):
+        # effort in the agent's frontmatter is ignored in --agent mode, so the settings file sets it (2.1.336). The
+        # designer plugins are off at user scope (#201): this file, which only a designer session loads, turns them on.
         path, out = self.settings()
         self.assertEqual(out["Found"], "missing")
         with open(path, encoding="utf-8") as f:
-            self.assertEqual(json.load(f), {"effortLevel": "high"})
+            self.assertEqual(json.load(f), {"effortLevel": "high", "enabledPlugins": {
+                "logo-design@logo-design-skill": True, "frontend-design@claude-plugins-official": True,
+                "mattpocock-skills@claude-plugins-official": True}})
         self.assertEqual(self.row(out["Row"]), ("Designer settings", "same", "ok"))
         before = snapshot(self.claude)
         _, out = self.settings()
@@ -2821,6 +2836,362 @@ class DesignerLauncherStaticTest(unittest.TestCase):
         for name in ("Install-AgentFiles", "Install-TextFile", "Install-DesignerLauncher"):
             self.assertNotIn(name, tail)   # -Check writes nothing
         self.assertEqual(re.findall(r"Install-TasteNotesFolder \$syncDir(?! -DryRun)", tail), [])
+
+
+# The designer plugins (#201): install.ps1's functions, the clean slate's too, on a scratch ~/.claude, a fake claude CLI
+# and a scratch git repo standing in for logo-design-skill's.
+DESIGNER_PLUGIN_FUNCTIONS = (
+    "Read-Utf8", "Write-Utf8NoBom", "Test-IsObject", "Test-IsArray", "Invoke-Git", "Get-ExactProperties",
+    "Get-ExactProperty", "ConvertTo-ExactObject", "ConvertFrom-JToken", "ConvertFrom-JsonExact", "Get-MarketplaceNames", "Get-MarketplacePins", "Get-MarketplaceSourceName", "Resolve-LinkedPath",
+    "Test-SameMarketplacePlace", "Get-MarketplaceGap", "Get-DesignerPlugins", "Get-DesignerPin", "Get-PinnedCheckoutState",
+    "Install-PinnedCheckout", "Get-DesignerPluginsState", "Install-DesignerPlugins", "Get-DesignerPluginsRow",
+    # the clean slate's
+    "Merge-Json", "Format-DirKey", "Merge-PluginDirs", "Merge-ClaudeSettings", "Get-StateValue", "Set-StateValue",
+    "Remove-StateValue", "Test-CleanSlateStep", "Set-CleanSlateStep", "Remove-AllUserPlugins", "Remove-Marketplaces",
+    "Remove-ClaudeAgentsAndRules", "Remove-NamedFolders", "Remove-PathEntry", "Remove-UserPathEntry", "Remove-KotlinLsp",
+    "Clear-ClaudeJson", "Get-MainCheckout", "Test-UnderFolder", "Invoke-CleanSlate")
+DESIGNER_IDS = ("logo-design@logo-design-skill", "frontend-design@claude-plugins-official",
+                "mattpocock-skills@claude-plugins-official")
+# A fake claude CLI with 2.1.336's plugin commands, its state in $in.state (known_marketplaces.json and plugins.json, the
+# list `plugin list --json` prints) and the user settings file $in.settings, which install, uninstall and disable edit as
+# the real CLI does. A marketplace added from a folder takes the name its .claude-plugin/marketplace.json gives; one
+# from owner/repo, the repo's. Adding a name the config has already changes nothing and exits 0 (2.1.332).
+FAKE_PLUGIN_CLI = r"""
+$fakeClaude = {
+  Add-Content -LiteralPath $in.log -Value ('claude ' + ($args -join ' '))
+  Add-Content -LiteralPath $in.cwdLog -Value (Get-Location).Path
+  $knownFile = Join-Path $in.state 'known_marketplaces.json'
+  $listFile = Join-Path $in.state 'plugins.json'
+  $known = [pscustomobject]@{}
+  if (Test-Path -LiteralPath $knownFile) { $known = [IO.File]::ReadAllText($knownFile) | ConvertFrom-Json }
+  $list = @()
+  if (Test-Path -LiteralPath $listFile) { $list = @([IO.File]::ReadAllText($listFile) | ConvertFrom-Json | ForEach-Object { $_ }) }
+  $turn = {
+    param([string]$id, $on)
+    $set = [pscustomobject]@{}
+    if (Test-Path -LiteralPath $in.settings) { $set = [IO.File]::ReadAllText($in.settings) | ConvertFrom-Json }
+    if (-not $set.PSObject.Properties['enabledPlugins']) { $set | Add-Member -NotePropertyName enabledPlugins -NotePropertyValue ([pscustomobject]@{}) }
+    if ($null -eq $on) { $set.enabledPlugins.PSObject.Properties.Remove($id) }
+    else { $set.enabledPlugins | Add-Member -NotePropertyName $id -NotePropertyValue $on -Force }
+    [IO.File]::WriteAllText($in.settings, (ConvertTo-Json -InputObject $set -Depth 5))
+  }
+  $saveList = { param($l) [IO.File]::WriteAllText($listFile, (ConvertTo-Json -InputObject @($l) -Depth 5)) }
+  $cmd = $args -join ' '
+  $global:LASTEXITCODE = 0
+  if ($cmd -eq 'plugin list --json') {
+    if ($in.listFail) { $global:LASTEXITCODE = 1; return }
+    Write-Output (ConvertTo-Json -InputObject @(@($list) + [pscustomobject]@{ id = 'cc-plugin-privacy@builtin'; scope = 'user'; enabled = $true }) -Compress)
+  } elseif ($cmd -eq 'plugin marketplace list --json') {
+    Write-Output (ConvertTo-Json -InputObject @($known.PSObject.Properties | ForEach-Object { [pscustomobject]@{ name = [string]$_.Name } }) -Compress)
+  } elseif ($args.Count -eq 6 -and $cmd -like 'plugin marketplace add * --scope user') {
+    $at = $args[3]
+    if ($at -match '^[\w.-]+/[\w.-]+$') { $name = ($at -split '/')[-1]; $src = [pscustomobject]@{ source = 'github'; repo = $at } }
+    else {
+      $manifest = Join-Path $at '.claude-plugin\marketplace.json'
+      if (-not (Test-Path -LiteralPath $manifest)) { Write-Output "no marketplace.json in $at"; $global:LASTEXITCODE = 1; return }
+      $name = ([IO.File]::ReadAllText($manifest) | ConvertFrom-Json).name
+      $src = [pscustomobject]@{ source = 'directory'; path = [IO.Path]::GetFullPath($at) }
+    }
+    if ($known.PSObject.Properties[$name]) { return }
+    $known | Add-Member -NotePropertyName $name -NotePropertyValue ([pscustomobject]@{ source = $src })
+    [IO.File]::WriteAllText($knownFile, (ConvertTo-Json -InputObject $known -Depth 5))
+  } elseif ($args.Count -eq 4 -and $cmd -like 'plugin marketplace remove *') {
+    if (-not $known.PSObject.Properties[$args[3]]) { Write-Output "Marketplace '$($args[3])' not found"; $global:LASTEXITCODE = 1; return }
+    $known.PSObject.Properties.Remove($args[3])
+    [IO.File]::WriteAllText($knownFile, (ConvertTo-Json -InputObject $known -Depth 5))
+  } elseif ($args.Count -eq 5 -and $cmd -like 'plugin install * --scope user') {
+    $id = $args[2]
+    $m = ($id -split '@')[-1]
+    if ($in.installFail -and $id -eq $in.installFail) { Write-Output 'Failed to install plugin: request timed out'; $global:LASTEXITCODE = 1; return }
+    if (-not $known.PSObject.Properties[$m]) { Write-Output "Plugin $id not found in marketplace $m"; $global:LASTEXITCODE = 1; return }
+    $entry = [pscustomobject]@{ id = $id; scope = 'user'; enabled = $true }
+    if ($known.$m.source.source -eq 'directory') {
+      # What it was installed from: the checkout's commit then, as installed_plugins.json's gitCommitSha would say.
+      $entry | Add-Member -NotePropertyName from -NotePropertyValue ((& git -C $known.$m.source.path rev-parse HEAD) -join '')
+    }
+    & $saveList (@($list | Where-Object { -not ($_.id -eq $id -and $_.scope -eq 'user') }) + $entry)
+    & $turn $id $true
+  } elseif ($args.Count -eq 5 -and $cmd -like 'plugin uninstall * --scope user') {
+    $id = $args[2]   # a scriptblock below has $args of its own
+    & $saveList @($list | Where-Object { -not ($_.id -eq $id -and $_.scope -eq 'user') })
+    & $turn $id $null
+  } elseif ($args.Count -eq 5 -and $cmd -like 'plugin disable * --scope user') {
+    & $turn $args[2] $false
+  } else { Write-Output "unknown command: $cmd"; $global:LASTEXITCODE = 2 }
+}
+$ids = [string[]]@(Get-DesignerPlugins)
+"""
+
+
+class DesignerPluginsBase:
+    """The designer plugins (#201): logo-design from a checkout pinned at the commit read, frontend-design and a user-scope
+    record of mattpocock-skills, each installed and off at user scope, after the clean slate, and the -Check row."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = os.path.realpath(tempfile.mkdtemp())
+        # logo-design-skill's repo, with the commit that was read and a later one that was not.
+        cls.remote = os.path.join(cls.tmp, "logo-design-skill")
+        os.makedirs(os.path.join(cls.remote, ".claude-plugin"))
+        with open(os.path.join(cls.remote, ".claude-plugin", "marketplace.json"), "w", encoding="utf-8") as f:
+            json.dump({"name": "logo-design-skill", "plugins": [{"name": "logo-design", "source": "./"}]}, f)
+        cls.git(cls.remote, "init", "-q")
+        cls.git(cls.remote, "add", ".")
+        cls.git(cls.remote, "commit", "-q", "-m", "read")
+        cls.pinned = cls.git(cls.remote, "rev-parse", "HEAD")
+        with open(os.path.join(cls.remote, "unread.py"), "w", encoding="utf-8") as f:
+            f.write("print('not read')\n")
+        cls.git(cls.remote, "add", ".")
+        cls.git(cls.remote, "commit", "-q", "-m", "unread")
+        cls.unread = cls.git(cls.remote, "rev-parse", "HEAD")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    @staticmethod
+    def git(repo, *args):
+        r = subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t"] + list(args),
+                           check=True, capture_output=True, text=True)
+        return r.stdout.strip()
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.claude = os.path.join(self.work, ".claude")
+        self.state = os.path.join(self.work, "cli")
+        os.makedirs(self.state)
+        os.makedirs(self.claude)
+        self.settings = os.path.join(self.claude, "settings.json")
+        self.known = os.path.join(self.state, "known_marketplaces.json")
+        self.checkout = os.path.join(self.work, "designer tools", "logo-design-skill")
+        self.pin = {"Marketplace": "logo-design-skill", "Url": self.remote, "Commit": self.pinned, "Dir": self.checkout}
+        self.log = os.path.join(self.work, "calls.log")
+        self.cwd_log = os.path.join(self.work, "cwd.log")   # where each CLI call ran
+        for log in (self.log, self.cwd_log):
+            open(log, "w").close()
+
+    def run_fn(self, body, **inputs):
+        driver = tempfile.mkdtemp(dir=self.tmp)   # outside self.work, which the tests snapshot
+        script = os.path.join(driver, "case.ps1")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*DESIGNER_PLUGIN_FUNCTIONS))
+                    .replace("{BODY}", FAKE_PLUGIN_CLI + body))
+        path = os.path.join(driver, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"state": self.state, "settings": self.settings, "known": self.known, "log": self.log,
+                       "cwdLog": self.cwd_log, "pin": self.pin, **inputs}, f)
+        r = run_engine(self.engine, script, path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "")
+        return json.loads(r.stdout)
+
+    def install(self, **inputs):
+        return self.run_fn("Install-DesignerPlugins $ids $in.pin $in.known $in.settings $fakeClaude", **inputs)
+
+    def row(self, **inputs):
+        r = self.run_fn("Get-DesignerPluginsRow (Get-DesignerPluginsState $ids $in.pin $in.known $in.settings $fakeClaude) $ids $in.pin",
+                        **inputs)
+        return r["Actual"], r["Status"]
+
+    def calls(self, writes_only=True):
+        with open(self.log, encoding="utf-8") as f:
+            calls = [line.strip() for line in f if line.strip()]
+        open(self.log, "w").close()
+        return [c for c in calls if not (writes_only and c.endswith("list --json"))]
+
+    def load(self, path):
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_a_fresh_pc_gets_the_pinned_checkout_and_the_three_plugins_off_at_user_scope(self):
+        out = self.install()
+        self.assertEqual(out["Failures"], [], out)
+        self.assertEqual(self.git(self.checkout, "rev-parse", "HEAD"), self.pinned)   # the commit read, not the tip
+        self.assertEqual(self.calls(), [
+            "claude plugin marketplace add %s --scope user" % self.checkout,
+            "claude plugin marketplace add anthropics/claude-plugins-official --scope user"]
+            + ["claude plugin install %s --scope user" % i for i in DESIGNER_IDS]
+            + ["claude plugin disable %s --scope user" % i for i in DESIGNER_IDS])
+        self.assertEqual(self.load(self.settings)["enabledPlugins"], {i: False for i in DESIGNER_IDS})
+        logo = [p for p in self.load(os.path.join(self.state, "plugins.json")) if p["id"] == DESIGNER_IDS[0]]
+        self.assertEqual([p["from"] for p in logo], [self.pinned])
+        self.assertEqual(self.row()[1], "ok")
+        before = snapshot(self.work)
+        out = self.install()
+        self.assertEqual((out["Failures"], self.calls()), ([], []))   # a second run changes nothing
+        self.assertEqual({k: v for k, v in snapshot(self.work).items() if not k.endswith(".log")},
+                         {k: v for k, v in before.items() if not k.endswith(".log")})
+
+    def test_the_cli_runs_in_the_designer_tools_folder_not_in_the_folder_the_install_started_in(self):
+        # The installer runs from the claude-setup clone, and an install there could rewrite its tracked
+        # .claude/settings.json, as `--scope project` does (2.1.332): the designer step runs the CLI in a folder of its own.
+        clone = os.path.join(self.work, "claude-setup")
+        os.makedirs(clone)
+        self.run_fn("Push-Location -LiteralPath $in.clone; try { Install-DesignerPlugins $ids $in.pin $in.known $in.settings $fakeClaude } finally { Pop-Location }",
+                    clone=clone)
+        with open(self.cwd_log, encoding="utf-8") as f:
+            cwds = {os.path.normcase(line.strip()) for line in f if line.strip()}
+        self.assertEqual(cwds, {os.path.normcase(os.path.dirname(self.checkout))})
+
+    def assert_row_reads_only(self, want):
+        self.calls()
+        before = snapshot(self.work)
+        actual, status = self.row()
+        self.assertEqual((actual, status), (want, "FAIL"))
+        self.assertEqual(self.calls(writes_only=False), ["claude plugin list --json"])
+        self.assertEqual({k: v for k, v in snapshot(self.work).items() if not k.endswith(".log")},
+                         {k: v for k, v in before.items() if not k.endswith(".log")})
+
+    def test_the_row_names_each_gap_and_reads_only(self):
+        short, unread = self.pinned[:7], self.unread[:7]
+        self.assert_row_reads_only("; ".join(["%s missing" % self.checkout, "no record of the logo-design-skill marketplace"]
+                                             + ["%s not installed at user scope" % i for i in DESIGNER_IDS]))
+        self.install()
+        self.calls()
+        self.assertEqual(self.row(), ("installed and off; logo-design-skill at %s" % short, "ok"))
+        self.git(self.checkout, "checkout", "-q", "--detach", self.unread)   # code nobody read
+        self.assert_row_reads_only("%s at %s, not %s" % (self.checkout, unread, short))
+        self.git(self.checkout, "checkout", "-q", "--detach", self.pinned)
+        with open(os.path.join(self.checkout, ".claude-plugin", "marketplace.json"), "a", encoding="utf-8") as f:
+            f.write("\n")
+        self.assert_row_reads_only("%s changed" % self.checkout)
+        self.git(self.checkout, "checkout", "-q", "--", ".")
+        settings = self.load(self.settings)
+        settings["enabledPlugins"][DESIGNER_IDS[1]] = True   # on in every session
+        with open(self.settings, "w", encoding="utf-8") as f:
+            json.dump(settings, f)
+        self.assert_row_reads_only("%s on at user scope" % DESIGNER_IDS[1])
+        self.assert_row_reads_only_with_list_failure()
+
+    def test_the_off_switches_are_read_in_their_exact_case_as_claude_code_reads_them(self):
+        # ConvertFrom-Json throws on keys that differ only in case (PR #172), and Claude Code reads only the exact key.
+        self.install()
+        off = {i: False for i in DESIGNER_IDS}
+        with open(self.settings, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"EnabledPlugins": {i: True for i in DESIGNER_IDS}, "enabledPlugins": off}))
+        self.assertEqual(self.row()[1], "ok")
+        with open(self.settings, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"EnabledPlugins": off}))
+        self.assertEqual(self.row()[0], "; ".join("%s on at user scope" % i for i in DESIGNER_IDS))
+
+    def assert_row_reads_only_with_list_failure(self):
+        actual, status = self.row(listFail=True)
+        self.assertEqual((actual, status), ("claude plugin list --json printed no readable JSON", "FAIL"))
+
+    def test_a_marketplace_known_from_elsewhere_and_its_plugin_are_replaced_by_the_pinned_checkout(self):
+        # The 2026-12-04 probe added logo-design-skill from GitHub with no pin, and installed logo-design from its tip.
+        with open(self.known, "w", encoding="utf-8") as f:
+            json.dump({"logo-design-skill": {"source": {"source": "github", "repo": "kaankiziltug/logo-design-skill"}},
+                       "claude-plugins-official": {"source": {"source": "github", "repo": "anthropics/claude-plugins-official"}}}, f)
+        with open(os.path.join(self.state, "plugins.json"), "w", encoding="utf-8") as f:
+            json.dump([{"id": DESIGNER_IDS[0], "scope": "user", "enabled": False, "from": self.unread}], f)
+        self.assertEqual(self.row()[0].split("; ")[1],
+                         "the logo-design-skill marketplace is known from github kaankiziltug/logo-design-skill, not the checkout")
+        self.calls()
+        out = self.install()
+        self.assertEqual(out["Failures"], [], out)
+        writes = self.calls()
+        self.assertEqual(writes[:3], ["claude plugin uninstall %s --scope user" % DESIGNER_IDS[0],
+                                      "claude plugin marketplace remove logo-design-skill",
+                                      "claude plugin marketplace add %s --scope user" % self.checkout])
+        self.assertNotIn("claude plugin marketplace add anthropics/claude-plugins-official --scope user", writes)
+        logo = [p for p in self.load(os.path.join(self.state, "plugins.json")) if p["id"] == DESIGNER_IDS[0]]
+        self.assertEqual([p["from"] for p in logo], [self.pinned])
+        self.assertEqual(self.row()[1], "ok")
+
+    def test_a_checkout_that_fails_installs_no_logo_design_and_the_other_two_still_install(self):
+        self.pin["Url"] = os.path.join(self.work, "no such repo")
+        out = self.install()
+        self.assertTrue(any(f.startswith(self.checkout + ": git clone ") for f in out["Failures"]), out)
+        self.assertIn("%s: not installed while the logo-design-skill marketplace is not %s at %s"
+                      % (DESIGNER_IDS[0], self.checkout, self.pinned[:7]), out["Failures"])
+        writes = self.calls()
+        self.assertEqual([c for c in writes if "logo-design" in c], [])
+        self.assertEqual([c for c in writes if " install " in c],
+                         ["claude plugin install %s --scope user" % i for i in DESIGNER_IDS[1:]])
+        self.assertEqual(self.load(self.settings)["enabledPlugins"], {i: False for i in DESIGNER_IDS[1:]})
+        self.assertEqual(self.row()[1], "FAIL")
+
+    def test_a_moved_pin_moves_the_checkout_and_installs_logo_design_again_from_it(self):
+        self.pin["Commit"] = self.unread   # as if the pin moved on, after a fresh read
+        self.install()
+        self.pin["Commit"] = self.pinned
+        self.calls()
+        out = self.install()
+        self.assertEqual(out["Failures"], [], out)
+        self.assertEqual(self.git(self.checkout, "rev-parse", "HEAD"), self.pinned)
+        self.assertEqual(self.calls(), ["claude plugin uninstall %s --scope user" % DESIGNER_IDS[0],
+                                        "claude plugin install %s --scope user" % DESIGNER_IDS[0],
+                                        "claude plugin disable %s --scope user" % DESIGNER_IDS[0]])
+        logo = [p for p in self.load(os.path.join(self.state, "plugins.json")) if p["id"] == DESIGNER_IDS[0]]
+        self.assertEqual([p["from"] for p in logo], [self.pinned])
+
+    def new_pc(self, order):
+        """A PC the old setup left a user plugin and a marketplace on, run through the clean slate and the designer step in
+        `order`; returns both steps' failures and the row after them."""
+        with open(self.known, "w", encoding="utf-8") as f:
+            json.dump({"good-css": {"source": {"source": "github", "repo": "someone/good-css"}}}, f)
+        with open(os.path.join(self.state, "plugins.json"), "w", encoding="utf-8") as f:
+            json.dump([{"id": "superpowers@claude-plugins-official", "scope": "user", "enabled": True}], f)
+        body = r"""
+$template = Read-Utf8 $in.template | ConvertFrom-Json
+$slate = { Invoke-CleanSlate '2026-11-28' $in.claude $in.claudeJson $in.statePath $in.repo $template $in.kotlin $in.pyScript `
+  $fakeClaude { & $in.python -S @args } $in.subKey '' }
+$designer = { Install-DesignerPlugins $ids $in.pin $in.known $in.settings $fakeClaude }
+if ($in.order -eq 'clean slate first') { $cs = & $slate; $dp = & $designer } else { $dp = & $designer; $cs = & $slate }
+$row = Get-DesignerPluginsRow (Get-DesignerPluginsState $ids $in.pin $in.known $in.settings $fakeClaude) $ids $in.pin
+[pscustomobject]@{ Slate = @($cs.Failures); Designer = @($dp.Failures); Actual = $row.Actual; Status = $row.Status }
+"""
+        return self.run_fn(body, order=order, template=os.path.join(ROOT, "settings.json"), claude=self.claude,
+                           claudeJson=os.path.join(self.work, ".claude.json"), repo=self.work,
+                           statePath=os.path.join(self.claude, "claude-setup-state.json"),
+                           kotlin=os.path.join(self.work, "Programs", "kotlin-lsp"),
+                           pyScript=os.path.join(ROOT, "clean_slate.py"), python=sys.executable,
+                           subKey=r"Software\claude-setup-test-absent-%s" % uuid.uuid4().hex)   # never created
+
+    def test_on_a_new_pc_the_clean_slate_runs_first_and_the_designer_plugins_survive_it(self):
+        out = self.new_pc("clean slate first")
+        self.assertEqual((out["Slate"], out["Designer"], out["Status"]), ([], [], "ok"), out)
+        self.assertEqual(sorted(self.load(self.known)), ["claude-plugins-official", "logo-design-skill"])   # good-css went
+        self.assertEqual(sorted(p["id"] for p in self.load(os.path.join(self.state, "plugins.json"))), sorted(DESIGNER_IDS))
+        self.assertEqual(self.load(self.settings)["enabledPlugins"], {i: False for i in DESIGNER_IDS})
+
+    def test_the_other_order_would_lose_them_to_the_reset(self):
+        # Why install.ps1 runs the designer step after the clean slate: the reset uninstalls every user plugin, removes
+        # every marketplace but the official one and writes settings.json fresh from the template.
+        out = self.new_pc("designer first")
+        self.assertEqual((out["Slate"], out["Designer"], out["Status"]), ([], [], "FAIL"), out)
+        self.assertIn("no record of the logo-design-skill marketplace", out["Actual"])
+        self.assertIn("%s not installed at user scope" % DESIGNER_IDS[0], out["Actual"])
+
+    def test_the_pin_is_the_commit_read_in_logo_design_skills_repo(self):
+        pin = self.run_fn("Get-DesignerPin 'C:\\Users\\me\\AppData\\Local\\designer-tools'")
+        self.assertEqual(pin, {"Marketplace": "logo-design-skill", "Url": "https://github.com/kaankiziltug/logo-design-skill",
+                               "Commit": "e9eaddc07895575253d6663320354a708f53e955",
+                               "Dir": "C:\\Users\\me\\AppData\\Local\\designer-tools\\logo-design-skill"})
+
+
+per_engine(DesignerPluginsBase, globals())
+
+
+class DesignerPluginsStaticTest(unittest.TestCase):
+    def test_every_run_installs_the_designer_plugins_after_the_reset_and_the_check_only_reads_them(self):
+        text = read("install.ps1").replace("\r\n", "\n")
+        start = text.index(INSTALL_BLOCK)
+        block = text[start:text.index("# 11. Verify")]
+        self.assertIn("$designerPin = Get-DesignerPin $designerTools\n", text[:start])
+        self.assertIn("$knownMarketplaces = Join-Path $claudeDir 'plugins\\known_marketplaces.json'\n", text[:start])
+        # The reset (once per PC) comes first; the designer step is in no branch of it, so it runs on every run.
+        call = "Install-DesignerPlugins @(Get-DesignerPlugins) $designerPin $knownMarketplaces $settingsPath"
+        self.assertEqual(block.count(call), 1)
+        self.assertLess(block.index("= Invoke-CleanSlate "), block.index(call))
+        self.assertLess(block.index("Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $current)"), block.index(call))
+        tail = text[text.index("# 11. Verify"):]
+        self.assertIn("Get-DesignerPluginsRow (Get-DesignerPluginsState @(Get-DesignerPlugins) $designerPin $knownMarketplaces"
+                      " $settingsPath) @(Get-DesignerPlugins) $designerPin", tail)
+        for name in ("Install-DesignerPlugins", "Install-PinnedCheckout"):
+            self.assertNotIn(name, tail)   # -Check writes nothing
+
 
 MATT ="mattpocock-skills@claude-plugins-official"
 # A fake claude CLI with 2.1.332's output shapes: a fresh config lists no marketplace and no plugin, and an install without
@@ -5880,7 +6251,7 @@ class OneDriveSyncStaticTest(unittest.TestCase):
         self.assertEqual([int(n) for n, _ in helps], list(range(1, 14)))
         labels = re.findall(r"(?m)^ {0,2}# (\d+[a-z]?)\. ", text[text.index(INSTALL_BLOCK):])
         self.assertEqual(labels, ["1", "2", "3", "3b", "3c", "3d", "4", "4b", "4c", "5", "6", "6b", "7", "8", "9", "10",
-                                  "10b", "10c", "11"])
+                                  "10b", "10c", "10d", "11"])
         block = text[text.index(INSTALL_BLOCK):]
         for label, words in (("2", "Clean slate"), ("4", "Merge settings.json"), ("4b", "The OneDrive sync"), ("4c", "The designer"),
                              ("5", "The visual setup"), ("6", "Nerd Font"), ("11", "Verify")):
