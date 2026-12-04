@@ -664,10 +664,10 @@ case (`env` and `Env`): the install stops at its merge step, names the keys, and
 spelling of each (Claude Code reads only the one in its own case) and run it again. `-Check` still reads such a file, and its
 `Claude Code settings` row fails it, naming the keys. For the same reason it refuses a lone mis-cased object under a
 key it merges into (`Env` with no `env`; `permissions`, `modelSettings` and `skillOverrides` likewise), which Claude
-Code does not read and the merge would treat as its own: the install names the key and asks you to rename it (`Env`
-to `env`) or delete it; `-Check`'s row fails it, naming the key. Such a key holding no object is replaced, as any
-value that is no object is. A `settings.json` that is blank (only spaces, tabs and line breaks) reads as `{}`; one
-that is not valid JSON, or not a JSON object, is refused, named.
+Code does not read and the merge would treat as its own: the install names every such key and asks you to rename
+each (`Env` to `env`) or delete it; `-Check`'s row fails it, naming them. Such a key holding no object is replaced, as
+any value that is no object is. A `settings.json` that is blank (only spaces, tabs and line breaks) reads as `{}`;
+one that cannot be read as JSON (the parser's message says why), or is not a JSON object, is refused, named.
 
 Within one settings file Claude Code (2.1.332) takes a model's `modelSettings` window over the top-level
 `autoCompactWindow`, and clamps either to the model's context. A top-level `autoCompactWindow` applies to Sonnet 5.5
