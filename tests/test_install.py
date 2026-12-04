@@ -4850,6 +4850,17 @@ class SetupCheckStaticTest(unittest.TestCase):
         text = read("skills", "setup-check", "SKILL.md")
         return text[text.index("**Clean slate.**"):text.index("\n8. ")]
 
+    def test_every_skill_folder_the_installer_removes_is_named_gone(self):
+        # #199 review 4: the clean slate's folders and the retired skills (`Retired skills` row) must be absent, so the
+        # step that lists what `~/.claude/skills` holds names each one.
+        text = read("install.ps1")
+        names = []
+        for var in ("cleanSlateSkills", "retiredSkills"):
+            names += re.findall(r"'([^']+)'", re.search(r"\$%s = @\(([^)]*)\)" % var, text).group(1))
+        self.assertIn("app-icon", names)
+        step = self.clean_slate_step()
+        self.assertEqual([n for n in names if "`%s`" % n not in step], [])
+
     def test_hooks_are_listed_as_theirs_never_an_unfinished_reset(self):
         # #210: another app's hooks entries are the user's: a normal install keeps them, so calling them an unfinished
         # reset failed every check and the repair never cleared it.

@@ -45,7 +45,8 @@ Proves every shell on this PC shows the same setup, and repairs drift. Run every
    of an unfinished reset). Then `claude plugin list --json` must show no user-scope plugin besides the designer plugins
    (`Get-DesignerPlugins` in `install.ps1`) and the ones the installer leaves alone: `@builtin` (Claude Code's own),
    `@inline` (session) and `@synced` (claude.ai); `~/.claude/skills` must hold every folder of `<repo>\skills` (and
-   claude.ai's `synced`), with no `underwater-photoshop`, `find-skills` or `codex`; `~/.claude/agents` only the repo's `agents/*.md`;
+   claude.ai's `synced`), with no `underwater-photoshop`, `find-skills` or `codex`, nor `app-icon` (the `Retired skills`
+   row: step 5 backs it up and removes it); `~/.claude/agents` only the repo's `agents/*.md`;
    `~/.claude/settings.json` must have no `deniedMcpServers`, and in `enabledPlugins` only the designer plugins, each
    `false`. A missing key or a leftover means the one-time reset did not finish: repair with step 5 and read
    its `Clean slate` lines. A plugin or agent the user adds on purpose later is theirs, and so is every `hooks` entry

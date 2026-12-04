@@ -50,11 +50,11 @@ class AgentsFolderTest(unittest.TestCase):
 
 
 # The install.ps1 functions that make the designer's -Check rows: #197's tools and Photoshop, #198's Python 3.13, rembg
-# and Playwright, #196's agent files, settings file, launcher, one row per shell, and taste-notes folder, and #201's
-# designer plugins.
+# and Playwright, #196's agent files, settings file, launcher, one row per shell, and taste-notes folder, #199's retired
+# skills and #201's designer plugins.
 DESIGNER_ROW_FUNCTIONS = ("Get-DesignerTools", "Get-PhotoshopRow", "Get-DesignerToolRows", "Get-AgentFilesRow",
                           "Get-DesignerSettingsRow", "Get-DesignerCommandRows", "Install-TasteNotesFolder",
-                          "Get-DesignerPluginsRow")
+                          "Remove-RetiredSkills", "Get-DesignerPluginsRow")
 
 
 def designer_check_rows():
@@ -78,7 +78,8 @@ class SetupCheckDesignerRowsTest(unittest.TestCase):
     def test_setup_check_names_every_designer_check_row(self):
         # #205: a FAIL in the shell matrix leads to setup-check, which says what the row means and how to fix it.
         rows = designer_check_rows()
-        for known in ("vtracer", "Photoshop", "Python 3.13", "Agent files", "designer in Git Bash", "Taste notes folder"):
+        for known in ("vtracer", "Photoshop", "Python 3.13", "Agent files", "designer in Git Bash", "Taste notes folder",
+                      "Retired skills"):
             self.assertIn(known, rows)
         with open(os.path.join(ROOT, "skills", "setup-check", "SKILL.md"), encoding="utf-8") as f:
             skill = f.read()
