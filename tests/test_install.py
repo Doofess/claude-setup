@@ -3805,8 +3805,8 @@ class NewPcBase:
                 r, path = self.read_for_merge('{"theme": "x", "%s": {"A": "1"}}' % key)
                 self.assertIsNone(r["Settings"])
                 self.assertIn(path, r["Error"])
-                self.assertIn("its env block under the key %s, which Claude Code does not read" % key, r["Error"])
-                self.assertIn("rename %s to env" % key, r["Error"])
+                self.assertIn("mis-cased blocks that Claude Code does not read", r["Error"])
+                self.assertIn(": %s (rename it to env)." % key, r["Error"])
 
     def test_the_install_refuses_every_lone_mis_cased_key_the_merge_merges_into(self):
         # PR #185 round 1: the merge reads a lone Permissions, ModelSettings or SkillOverrides block as its own and
@@ -3818,8 +3818,15 @@ class NewPcBase:
                 r, path = self.read_for_merge('{"theme": "x", "%s": {"a": ["b"]}}' % key)
                 self.assertIsNone(r["Settings"])
                 self.assertIn(path, r["Error"])
-                self.assertIn("its %s block under the key %s, which Claude Code does not read" % (want, key), r["Error"])
-                self.assertIn("rename %s to %s" % (key, want), r["Error"])
+                self.assertIn("mis-cased blocks that Claude Code does not read", r["Error"])
+                self.assertIn(": %s (rename it to %s)." % (key, want), r["Error"])
+
+    def test_the_install_names_every_lone_mis_cased_block_at_once(self):
+        # PR #185 round 3: the refusal named only the first block, while -Check's row named them all.
+        r, path = self.read_for_merge('{"Env": {"A": "1"}, "theme": "x", "Permissions": {"allow": ["m"]}}')
+        self.assertIsNone(r["Settings"])
+        self.assertIn(path, r["Error"])
+        self.assertIn("Env (rename it to env); Permissions (rename it to permissions).", r["Error"])
 
     def test_the_install_reads_a_lone_mis_cased_merged_key_that_holds_no_object(self):
         # PR #185 round 1: the merge replaces a value that is no object with the template's, under the key in its own
@@ -3856,14 +3863,22 @@ class NewPcBase:
             with self.subTest(text=text):
                 r, path = self.read_for_merge(text)
                 self.assertIsNone(r["Settings"])
-                self.assertIn("%s is not valid JSON" % path, r["Error"])
-                self.assertIn("make it valid JSON, or delete it", r["Error"])
+                self.assertIn("%s could not be read (" % path, r["Error"])
+                self.assertIn("if it is not valid JSON, make it so, or delete it", r["Error"])
         # A trailing comma: each engine's parser reads it as its ConvertFrom-Json does, or refuses it, named.
         r, path = self.read_for_merge('{"theme": "x",}')
         if r["Error"]:
-            self.assertIn("%s is not valid JSON" % path, r["Error"])
+            self.assertIn("%s could not be read (" % path, r["Error"])
         else:
             self.assertEqual(r["Settings"], {"theme": "x"})
+
+    def test_the_install_refuses_json_too_deep_to_read_without_calling_it_invalid(self):
+        # PR #185 round 3: a parser's own limit (5.1's RecursionLimit, pwsh's MaxDepth) is no parse error, but the
+        # refusal called it "not valid JSON".
+        r, path = self.read_for_merge('{"a": %s%s}' % ("[" * 1100, "]" * 1100))
+        self.assertIsNone(r["Settings"])
+        self.assertIn("%s could not be read (" % path, r["Error"])
+        self.assertNotIn("not valid JSON (", r["Error"])
 
     def test_the_install_refuses_a_settings_file_that_is_not_an_object(self):
         # #179 (#176 item 4): a non-object crashed the merge with an error that did not name the file.

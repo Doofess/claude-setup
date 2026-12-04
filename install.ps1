@@ -2215,7 +2215,7 @@ function Get-CaseDuplicateKeys($value, [string]$path) {
 # clean-ups look keys up ignoring case, so on a file whose keys differ only in case they would merge into, or remove,
 # the wrong spelling: such a file is refused, with a throw naming the keys, and left as it is. Claude Code reads it,
 # and so does -Check (Read-InstalledSettings). So is a lone mis-cased block of a key the merge merges into (Env, no
-# env), named with its fix, and a file that is not valid JSON or not a JSON object, named.
+# env), each named with its fix, and a file that cannot be read as JSON or is not a JSON object, named.
 function Read-SettingsForMerge([string]$path) {
   if (-not (Test-Path -LiteralPath $path)) { return [pscustomobject]@{} }
   $text = Read-Utf8 $path
@@ -2223,12 +2223,13 @@ function Read-SettingsForMerge([string]$path) {
   # space or a line separator for blank too, and the merge would overwrite the file (PR #185).
   if (-not $text.Trim([char[]](32, 9, 13, 10))) { return [pscustomobject]@{} }
   # The parser's own error names no file (PR #185): rethrown with the path, and the innermost message, the parser's.
+  # Not every failure is a parse error (a parser's depth limit, a failed Add-Type), so it says "could not be read".
   try {
     $s = ConvertFrom-JsonExact $text
   } catch {
     $e = $_.Exception
     while ($e.InnerException) { $e = $e.InnerException }
-    throw "$path is not valid JSON ($($e.Message)), so the install leaves the file as it is: make it valid JSON, or delete it, then run the install again."
+    throw "$path could not be read ($($e.Message)), so the install leaves the file as it is: if it is not valid JSON, make it so, or delete it; then run the install again."
   }
   if (-not (Test-IsObject $s)) {
     throw "$path is not a JSON object, which is what Claude Code reads settings from, so the install leaves the file as it is: make it an object ({} at the least) or delete it, then run the install again."
@@ -2237,8 +2238,10 @@ function Read-SettingsForMerge([string]$path) {
   if ($dup.Count) {
     throw "$path has keys that differ only in case: $($dup -join '; '). The install merges keys ignoring case, so it leaves the file as it is: keep one spelling of each (Claude Code reads only the one in its own case), then run the install again."
   }
-  foreach ($m in @(Get-MisCasedMergedKeys $s)) {
-    throw "$path has its $($m.Want) block under the key $($m.Key), which Claude Code does not read (its settings keys are case-sensitive). The install would merge into it, so it leaves the file as it is: rename $($m.Key) to $($m.Want), or delete it, then run the install again."
+  # Every block at once, as -Check's row names them (PR #185).
+  $mis = @(Get-MisCasedMergedKeys $s | ForEach-Object { "$($_.Key) (rename it to $($_.Want))" })
+  if ($mis.Count) {
+    throw "$path has mis-cased blocks that Claude Code does not read (its settings keys are case-sensitive): $($mis -join '; '). The install would merge into them, so it leaves the file as it is: rename each, or delete it, then run the install again."
   }
   $s
 }
