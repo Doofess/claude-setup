@@ -92,7 +92,7 @@ Claude Code runs `statusbar.py` every 60 s: session JSON in, one line out. The c
 
 ## Testing
 
-Python `unittest` files under `tests/`, and the mod's own test files. `unittest` reports more tests than there are methods, because the installer-helper tests (and the 5.1 parse check) run once under each PowerShell engine. The installer tests check its functions and source text; two opt-in tests run `-Check` on the real machine. The designer's Photoshop tests start Photoshop, which takes focus, so they run only with `DESIGNER_PHOTOSHOP_TESTS=1` set (`python -m unittest tests.test_designer_scripts.PhotoshopTest`). There is no CI. `tests/run.py` runs the tests `python -m unittest discover -s tests` finds, in slices of each test class shared out to one worker process per CPU, and reports as unittest does.
+Python `unittest` files under `tests/`, and the mod's own test files. `unittest` reports more tests than there are methods, because the installer-helper tests (and the 5.1 parse check) run once under each PowerShell engine. The installer tests check its functions and source text; two opt-in tests run `-Check` on the real machine. The designer's Photoshop tests start Photoshop, which takes focus, so they run only with `DESIGNER_PHOTOSHOP_TESTS=1` set (`python -m unittest tests.test_designer_scripts.PhotoshopTest`). The background-removal test runs only when rembg's 928 MB `birefnet-general` model is already downloaded, so the suite never fetches it. There is no CI. `tests/run.py` runs the tests `python -m unittest discover -s tests` finds, in slices of each test class shared out to one worker process per CPU, and reports as unittest does.
 
 ```powershell
 python tests/run.py
