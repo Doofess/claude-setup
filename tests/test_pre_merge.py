@@ -63,13 +63,21 @@ if args[:2] == ["api", "graphql"]:  # the gate looks a pull request up by its no
             sys.exit(0)
     sys.stderr.write("GraphQL: Could not resolve to a node with the global id of '%s'\n" % node_id)
     sys.exit(1)
+commit_paths = [a for a in args if a.startswith("repos/") and "/commits/" in a]
+if args[:1] == ["api"] and commit_paths:  # a commit GitHub knows: a PR's own, or one a force-push left behind
+    sha = commit_paths[0].rsplit("/", 1)[1]
+    if sha in state.get("known_commits", []):
+        print(sha if args[-2:] == ["--jq", ".sha"] else json.dumps({"sha": sha}))
+        sys.exit(0)
+    sys.stderr.write("gh: No commit found for SHA: %s (HTTP 422)\n" % sha)
+    sys.exit(1)
 if args[:2] == ["pr", "comment"]:
     if state.get("comment_fail"):
         sys.stderr.write("gh: comment refused\n")
         sys.exit(1)
     for pr in state["prs"]:  # GitHub keeps the comment: later views list it
         if args[2] in (str(pr["number"]), pr["url"]):
-            pr.setdefault("comments", []).append({"body": call["body"].replace("\n", "\r\n")})
+            pr.setdefault("comments", []).append({"body": call["body"].replace("\n", "\r\n"), "viewerDidAuthor": True})
     with open(state_path, "w", encoding="utf-8") as f:
         json.dump(state, f)
     sys.exit(0)
@@ -617,7 +625,7 @@ class PushTest(GateCase):
     def test_refused_for_an_open_pr_with_auto_merge_on(self):
         self.set_state([pr(auto={"enabledBy": {"login": "x"}, "mergeMethod": "MERGE"})])
         reason = self.denial("git push")
-        self.assertIn("gh pr merge 7 --disable-auto", reason)
+        self.assertIn("gh pr merge %s --disable-auto" % URL, reason)  # PR #170 round 2: the skill names PRs by URL
         self.assertIn("pre-merge-review skill", reason)
         self.assertEqual(self.view_calls()[0]["args"][-1], "url,number,state,autoMergeRequest")
 
@@ -770,11 +778,11 @@ class RecordTest(GateCase):
     def test_posts_the_comment_and_writes_the_record(self):
         p = self.record("7", SHA_A, self.write_summary("Found two things.\nBoth fixed."))
         self.assertEqual((p.returncode, p.stderr), (0, ""))
-        self.assertEqual(p.stdout.strip(), "recorded %s at aaaaaaa" % URL)
+        self.assertEqual(p.stdout.strip(), "recorded %s at aaaaaaa, round 1" % URL)
         (comment,) = [c for c in self.calls() if c["args"][:2] == ["pr", "comment"]]
         self.assertEqual(comment["args"][2], "7")
         first, _, rest = comment["body"].partition("\n")
-        self.assertEqual(first, "**Pre-merge review** of %s (built-in `/code-review high`)" % SHA_A)
+        self.assertEqual(first, "**Pre-merge review** of %s, round 1 (built-in `/code-review high`)" % SHA_A)
         self.assertIn("Found two things.\nBoth fixed.", rest)
         name = "%s-%s.json" % (hashlib.sha256(URL.encode()).hexdigest()[:16], SHA_A)
         self.assertEqual(self.record_files(), [name])
@@ -877,6 +885,121 @@ class RecordTest(GateCase):
         self.assertEqual(p.returncode, 1)
         self.assertIn("network down", p.stderr)
         self.assertEqual(self.record_files(), [])
+
+
+def record_comment(sha, mine=True, rest=" (built-in `/code-review high`)\n\nno findings\n"):
+    return {"body": "**Pre-merge review** of %s%s" % (sha, rest), "viewerDidAuthor": mine}
+
+
+class RoundTest(GateCase):
+    """#167: the round count lives in the PR's own record comments, one per round, so a temp cleanup or another PC
+    keeps it. A round is a head: a second record at one head is the same round."""
+
+    def with_comments(self, sha, comments):
+        p = pr(sha=sha)
+        p["comments"] = comments
+        self.set_state([p])
+
+    def test_round_counts_the_other_heads_the_viewers_record_comments_name(self):
+        sha_c = "c" * 40
+        cases = [
+            ([], 1),
+            ([record_comment(SHA_A)], 2),
+            ([record_comment(SHA_A), record_comment(SHA_A, rest=", round 1 (built-in)\n\nfixed: x\n")], 2),
+            ([record_comment(SHA_A), record_comment(sha_c)], 3),
+            ([record_comment(SHA_A), record_comment(SHA_B)], 2),  # the current head's own record adds none
+            # PR #170 round 1: rounds go in order, and a head reviewed again after another is a new round
+            ([record_comment(SHA_B), record_comment(SHA_A)], 3),
+            ([record_comment(SHA_B), record_comment(SHA_A), record_comment(SHA_B)], 3),
+            ([record_comment(SHA_A), {"body": "LGTM", "viewerDidAuthor": True}, record_comment(SHA_A),
+              record_comment(sha_c), record_comment(SHA_B), record_comment(SHA_B)], 3),
+            ([record_comment(SHA_A, mine=False), {"body": "Pre-merge review of " + sha_c, "viewerDidAuthor": True},
+              {"body": "LGTM", "viewerDidAuthor": True}], 1),
+        ]
+        for comments, want in cases:
+            with self.subTest(comments=comments):
+                self.with_comments(SHA_B, comments)
+                p = self.run_gate(["round", URL])
+                self.assertEqual((p.returncode, p.stderr), (0, ""))
+                self.assertEqual(p.stdout.strip(), "round %d at bbbbbbb" % want)
+
+    def test_round_reads_the_pr_through_the_repo_flag_and_fails_when_gh_does(self):
+        self.assertEqual(self.run_gate(["round", "7", "-R", "o/r"]).returncode, 0)
+        (call,) = self.view_calls()
+        self.assertEqual(call["args"][call["args"].index("-R") + 1], "o/r")
+        self.set_state([pr()], fail=True)
+        p = self.run_gate(["round", URL])
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("network down", p.stderr)
+
+    def test_each_record_names_its_round_and_the_next_head_counts_it(self):
+        p = self.record(URL, SHA_A)
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertEqual(p.stdout.strip(), "recorded %s at aaaaaaa, round 1" % URL)
+        with open(self.state_path, encoding="utf-8") as f:
+            state = json.load(f)
+        state["prs"][0]["headRefOid"] = SHA_B  # the fixes are pushed: a new head
+        with open(self.state_path, "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        self.assertEqual(self.run_gate(["round", URL]).stdout.strip(), "round 2 at bbbbbbb")
+        p = self.record(URL, SHA_B)
+        self.assertEqual(p.stdout.strip(), "recorded %s at bbbbbbb, round 2" % URL)
+        bodies = [c["body"] for c in self.calls() if c["args"][:2] == ["pr", "comment"]]
+        self.assertEqual([b.partition("\n")[0] for b in bodies],
+                         ["**Pre-merge review** of %s, round %d (built-in `/code-review high`)" % (sha, k)
+                          for sha, k in ((SHA_A, 1), (SHA_B, 2))])
+        self.assertIsNone(self.check("gh pr merge 7" + " --match-head-commit " + SHA_B))
+
+    def test_a_pending_round_posts_its_comment_and_writes_no_gate_record(self):
+        # PR #170 round 1: a round whose fixes are still to be pushed counts, but its head must not merge if the
+        # push fails or the session stops.
+        p = self.record(URL, SHA_A, None, "--pending")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertIn("round 1", p.stdout)
+        self.assertIn("no gate record", p.stdout)
+        self.assertEqual(self.record_files(), [])
+        self.assertIn("#7", self.denial("gh pr merge 7" + PIN))
+        (comment,) = [c for c in self.calls() if c["args"][:2] == ["pr", "comment"]]
+        self.assertTrue(comment["body"].startswith("**Pre-merge review** of %s, round 1 " % SHA_A))
+
+    def test_a_pending_round_withdraws_an_earlier_gate_record_of_its_head(self):
+        # PR #170 round 2: a record at A, then fixes found at A, left A mergeable.
+        self.assertEqual(self.record(URL, SHA_A).returncode, 0)
+        self.assertIsNone(self.check("gh pr merge 7" + PIN))
+        p = self.record(URL, SHA_A, self.write_summary("fixed: x.py:1, now pending."), "--pending")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertEqual(self.record_files(), [])
+        self.assertIn("#7", self.denial("gh pr merge 7" + PIN))
+
+    def test_a_pending_round_counts_for_a_head_that_moved(self):
+        # PR #170 round 1: a head that moved before step 6 left its round uncounted, so the cap could be put off.
+        # Round 2: only a commit of the PR's own counts.
+        moved = pr(sha=SHA_B)
+        moved["commits"] = [{"oid": SHA_A}, {"oid": SHA_B}]
+        self.set_state([moved])
+        p = self.record(URL, SHA_A[:7], None, "--pending")  # a prefix cannot name a head the PR no longer has
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("full", p.stderr)
+        p = self.record(URL, "c" * 40, None, "--pending")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("GitHub does not know", p.stderr)
+        self.assertEqual([c for c in self.calls() if c["args"][:2] == ["pr", "comment"]], [])
+        p = self.record(URL, SHA_A, None, "--pending")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertEqual(self.record_files(), [])
+        self.assertEqual(self.run_gate(["round", URL]).stdout.strip(), "round 2 at bbbbbbb")
+
+    def test_a_pending_round_counts_for_a_head_a_force_push_left_behind(self):
+        # PR #170 round 3: after a rebase the reviewed head is gone from the PR's commits but GitHub still has it,
+        # and a null oid in the list must not crash the record.
+        moved = pr(sha=SHA_B)
+        moved["commits"] = [{"oid": None}, {"oid": SHA_B}]
+        self.set_state([moved], known_commits=[SHA_A])
+        p = self.record(URL, SHA_A, None, "--pending")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        (call,) = [c for c in self.calls() if c["args"][:1] == ["api"]]
+        self.assertIn("repos/o/r/commits/" + SHA_A, call["args"])
+        self.assertEqual(self.run_gate(["round", URL]).stdout.strip(), "round 2 at bbbbbbb")
 
 
 class PatternTimeTest(unittest.TestCase):
@@ -997,17 +1120,25 @@ class FixStepTest(unittest.TestCase):
         # other real findings go to one follow-up issue for the PR as step 4's user decision, and the user hears only
         # of a defect that survives or of a project with no tracker. A defect fix is a new head, so it goes back to
         # step 2 and its own round; step 6 waits for a round with no such defect.
+        # #167: every round records, so step 6, after the record, sends a round with fix commits back to step 2 and
+        # one without to the merge. PR #170 round 1: a round with fixes, or whose head moved, records `--pending`, so
+        # it counts and its head gets no gate record; only the round that goes on to step 7 writes one.
         fixes = self.step("5. **Fixes.**")
-        for anchor in ("however small the change", "a round is a head's review (a step-3 rerun is the same round",
+        for anchor in ("a round is a head's review (a step-3 rerun is the same round",
                        "from round 3 on, fix only a **defect the pr introduces**", "a fix round included",
                        "not a case it leaves uncovered", "findings step 4 found real, and its workflow or policy ones,",
                        "one follow-up issue for the pr",
                        "**not changed**, left to #n", "step 4's user decision, made in advance",
-                       "go on to step 6 once a round leaves no such defect", "without asking about the filed ones",
                        "round 4 or later still finds a defect", "no tracker to file in"):
             self.assertIn(anchor, fixes)
         for gone in ("stop and ask the user how to go on", "fix only a **regression**", "or would send to the user"):
             self.assertNotIn(gone, fixes)
+        record = self.step("6. **Record.**")
+        for anchor in ("add `--pending` if step 5 committed fixes or the head moved since step 2",
+                       "the gate gets no record", "go back to step 2 for the new head, however small the change",
+                       "otherwise go on to step 7, without asking about the filed ones"):
+            self.assertIn(anchor, record)
+        self.assertLess(record.index("--pending"), record.index("step 7"))
         # Step 4 sends a workflow or policy finding to the user; read in order, it points at step 5's filing. A claim
         # only a merge, a push or a GitHub write could settle still goes to the user.
         self.assertIn("goes to the user (from round 3 on, step 5 files it)", self.step("4. **Check the findings.**"))
@@ -1016,11 +1147,11 @@ class FixStepTest(unittest.TestCase):
         # #160: a session reviewing another repository's PR, as step 3 allows, filed in its own repository; and a body
         # quoting a merge command, written in the shell, was refused by the gate. The project's tracker may be other
         # than GitHub Issues (docs/agents/issue-tracker.md), so the `gh` form is for that tracker only. Without a TTY,
-        # gh refuses the call without `--title` (gh 2.101.0, PR #164 round 3).
+        # gh refuses the call without `--title` (gh 2.101.0, PR #164 round 3), and the gate reads that title (#167).
         fixes = self.step("5. **Fixes.**")
         for anchor in ("in the project's tracker (on github issues",
                        "gh issue create -r <owner>/<repo> --title <title> --body-file <file>",
-                       "the pr's owner and repository",
+                       "the pr's owner and repository", "a title that quotes no merge command",
                        "a separate file in the temp folder, written with the file-writing tool as step 6's is"):
             self.assertIn(anchor, fixes)
 
@@ -1039,10 +1170,18 @@ class FixStepTest(unittest.TestCase):
         # (#152 items 1 and 5) is pulled before step 2 pushes it and before step 5 commits on it.
         # PR #164 round 3: the switch back is an order of its own, not implied by the ban; the pull runs only where a
         # checkout has the PR's branch, and a conflict goes to the user; a head that is not local is read by its diff.
+        # #167: a pull fails without a conflict too (diverged with no pull.rebase, no upstream, local changes), a
+        # branch with no upstream shows no `ahead`, and a merger running in this checkout leaves its tree clean
+        # between commands, so the switch waits for it.
+        # PR #170 round 1: `git pull` with no upstream fails, so the upstream comes first. Round 2: a local name other
+        # than the PR's head branch would push a new remote branch, so the push names the head branch.
+        self.assertIn("headrefname", self.step("1. **Auto-merge off.**"))
         pushed = self.step("2. **Everything pushed.**")
-        for anchor in (("where a checkout has the pr's branch: `git pull` there, again before step 5 commits on it; "
-                        "if the pull stops on a conflict, ask the user"),
-                       "of the pr's repository but not at that head",
+        for anchor in (("where a checkout has the pr's branch: if `git status -sb` shows no upstream, "
+                        "`git push -u origin <branch>:<headrefname>`; then `git pull` there, again before step 5 "
+                        "commits on it"),
+                       "if a pull or push fails, ask the user",
+                       "of the pr's repository but not at that head, no agent works in it,",
                        "`git status --porcelain` prints nothing", "git fetch origin pull/<n>/head",
                        "note its branch", "its commit if it has none", "git switch --detach <headrefoid>",
                        ("switch back there once step 4 is done, or if you stop sooner; until then, start no agent that "
@@ -1052,31 +1191,42 @@ class FixStepTest(unittest.TestCase):
                         "the head is not local)")):
             self.assertIn(anchor, pushed)
         self.assertLess(pushed.index("prints nothing"), pushed.index("git switch --detach"))
-        for gone in ("otherwise ask the user how to go on", "`behind`"):
+        for gone in ("otherwise ask the user how to go on", "`behind`", "stops on a conflict"):
             self.assertNotIn(gone, pushed)
 
-    def test_the_round_count_is_kept_in_a_verdict_file_named_after_the_pr(self):
+    def test_the_round_count_comes_from_the_prs_record_comments(self):
         # #160: the cap counts rounds, but nothing said where, so a compacted or new session could restart at round 1.
-        # Each round's verdicts go into a file the PR names, as its step 4 ends, so the count outlives the session. A
-        # round is a head, so a rerun at that head adds no round line; the name is lowercase, so one PR has one file,
-        # and a dot joins owner and repository, which a hyphen in either cannot fake (PR #164 round 2). Step 6 alone
-        # owns the round line, written before the round's first verdict; step 4 points at it (PR #164 round 3).
+        # #167 (the owner's decision of 2026-12-04): a file in the temp folder still lost the count to a cleanup or the
+        # other PC, so each round posts its record and `gate.py round` counts the heads those comments name (RoundTest).
+        # The record runs before the fixes are pushed, while the PR's head is still the reviewed one.
+        self.assertIn('`python "<this skill\'s folder>/gate.py" round <pr url>` prints its number',
+                      self.step("5. **Fixes.**"))
+        # PR #170 round 1: one verdict file per round, as the file-writing tool will not overwrite a file the session
+        # has not read, and the closing report reads every round from the PR's record comments.
         record = self.step("6. **Record.**")
-        for anchor in ("pre-merge-<owner>.<repo>-<n>.txt", "in lowercase",
-                       "each round starts with a line `round <k> <sha7>`, written before its first verdict",
-                       "a rerun at that head adds none", "recorded <url> at <sha7>"):
+        # Round 2: a rerun in a new session finds the round's file, which the tool overwrites only once read.
+        for anchor in ("each round", "pre-merge-<owner>.<repo>-<n>-r<k>.txt", "recorded <url> at <sha7>, round <k>",
+                       "owner and repository in lowercase", "if it exists, read it first"):
             self.assertIn(anchor, record)
-        check = self.step("4. **Check the findings.**")
-        self.assertIn("added under this round's line in step 6's verdict file", check)
-        self.assertNotIn("round <k>", check)
-        self.assertIn("step 6's verdict file counts them", self.step("5. **Fixes.**"))
+        # Round 2: a head that moved before the record still posts its round, then the new head is reviewed.
+        (row,) = [line for line in self.text().splitlines() if line.startswith("| the head moved since the review")]
+        self.assertIn("record --pending` with the full reviewed sha, then step 2 for the new head", self.flat(row))
+        self.assertLess(record.index("record <pr url> --head"), record.index("push the fixes"))
+        tell = self.flat(self.text().split("\nTell the user:", 1)[1].split("\n\n", 1)[0])
+        self.assertIn("from the pr's record comments", tell)
+        self.assertIn("do not push again until step 6", self.step("2. **Everything pushed.**"))
+        text = self.flat(self.text())
+        for gone in ("round <k> <sha7>", "verdict file counts", "this round's line"):
+            self.assertNotIn(gone, text)
 
-    def test_the_record_names_the_pr_by_its_url(self):
-        # PR #164 round 2: a bare number resolves against the session's own repository, which may be another one,
-        # as step 3 says of the review; gate.py's record passes its selector to `gh pr view`, which takes a URL.
-        record = self.step("6. **Record.**")
-        self.assertIn("record <pr url> --head", record)
-        self.assertNotIn("record <n>", record)
+    def test_every_gh_pr_call_names_the_pr_by_its_url(self):
+        # PR #164 round 2 and #167 item 1: a bare number resolves against the session's own repository, which may be
+        # another one, so it reads or changes that repository's PR of the number.
+        text = self.flat(self.text())
+        for anchor in ("gh pr view <pr url> --json", "gh pr merge <pr url> --disable-auto",
+                       "gh pr diff <pr url> --name-only", "record <pr url> --head"):
+            self.assertIn(anchor, text)
+        self.assertIsNone(re.search(r"(gh pr \w+|record) <n>", text))
 
 
 if __name__ == "__main__":

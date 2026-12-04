@@ -89,15 +89,18 @@ Nothing to look at here, but it shapes every session:
   its `.claude/settings.local.json`. Claude runs it itself before and after large work (an `implement-spec` run or a
   multi-ticket batch); the installer removes a user-level `advisorModel`, so the advisor is never on in every project at
   once.
-- **`pre-merge-review`**: the review a pull request gets before it is merged: the built-in `/code-review` at `high`, Claude
-  checks every finding against the code and fixes the real ones (from the third round on, only defects the PR
+- **`pre-merge-review`**: the review a pull request gets before it is merged: the built-in `/code-review` at `high`,
+  Claude checks every finding against the code and fixes the real ones (from the third round on, only defects the PR
   introduces, the other real ones and the workflow or policy ones going to one follow-up issue, asking the user if
   round 4 or later still finds one or there is no tracker), new commits are reviewed again, then it merges with
-  `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`. The skill also holds `gate.py`, a `PreToolUse` hook script that
-  refuses `gh pr merge`, and the same merge through `gh api` (the REST merge endpoint, a GraphQL merge or auto-merge
-  mutation), until the review is recorded for the PR's current head (`gate.py record`, which also posts the
-  summary as a PR comment, writes the record in `~/.claude/pre-merge-review/`) and the merge names that head with
-  `--match-head-commit` (`-f sha=` through REST, `expectedHeadOid` through GraphQL), and refuses any `git push` from a branch whose open PR has auto-merge on. The installer does
+  `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`. Each round posts its findings
+  as a PR comment (`gate.py record`), and `gate.py round` counts the rounds from those comments, so the count survives
+  a new session or the other PC. The skill also holds `gate.py`, a `PreToolUse` hook script that refuses
+  `gh pr merge`, and the same merge through `gh api` (the REST merge endpoint, a GraphQL merge or auto-merge
+  mutation), until the review is recorded for the PR's current head (`gate.py record` writes the record in
+  `~/.claude/pre-merge-review/`; with `--pending`, for a round whose fixes are still to be pushed, it posts the comment
+  only) and the merge names that head with `--match-head-commit` (`-f sha=` through REST, `expectedHeadOid` through
+  GraphQL), and refuses any `git push` from a branch whose open PR has auto-merge on. The installer does
   not register it (the template has no hooks); a project that wants the enforcement adds
   `python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit 0` as a `PreToolUse` hook on `Bash|PowerShell|Monitor`,
   as claude-setup's own `.claude/settings.json` does. Without it the procedure is a rule Claude follows, not a check on

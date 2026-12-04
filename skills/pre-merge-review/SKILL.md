@@ -18,23 +18,26 @@ are the whole procedure; the gate rows further down apply only where it is wired
 
 ## Steps
 
-1. **Auto-merge off.** Check it even on a PR you just opened: `gh pr view <n> --json url,autoMergeRequest,headRefOid`.
-   If `autoMergeRequest` is not null, run `gh pr merge <n> --disable-auto`.
-2. **Everything pushed.** Where a checkout has the PR's branch: `git pull` there, again before step 5 commits on it;
-   if the pull stops on a conflict, ask the user. Push the branch if `git status -sb` on it shows `ahead`. Note the
-   PR's `url` and `headRefOid`: the head is the commit the review sees, and `record` needs it. If the session's
-   checkout is of the PR's repository but not at that head, and the switch is clean (`git status --porcelain` prints
-   nothing, and `git fetch origin pull/<n>/head` finds the head if it is not local), note its branch, or its commit if
-   it has none, and `git switch --detach <headRefOid>`, so the review and step 4 read the files they judge. Switch back
-   there once step 4 is done, or if you stop sooner; until then, start no agent that writes in this checkout or starts
-   a worktree from its HEAD (a builder, the merger). Otherwise skip the switch: the review judges from the diff alone,
-   and step 4 reads files at the head (`git show <headRefOid>:<path>`, or `gh pr diff <PR url>` if the head is not
-   local). Do not push again until step 5.
-3. **Review.** Skill tool, skill `code-review`, args `high <the PR's url>` (the full URL, never the bare number: the
-   review resolves a number against the session's own repository, which may be another one; no `--comment`: `record`
-   posts the summary). It runs in the background: wait for its result notification. Do not merge, and do not start a
-   second review, while it runs. Check that its findings name files the PR changes (`gh pr diff <n> --name-only`); if
-   they don't, it reviewed something else: run it again. If it fails or never reports, run it once more; if that fails
+Name the PR by its URL: a bare number resolves against the session's own repository, which may be another one.
+
+1. **Auto-merge off.** Check it even on a PR you just opened:
+   `gh pr view <PR url> --json url,autoMergeRequest,headRefOid,headRefName`. If `autoMergeRequest` is not null, run
+   `gh pr merge <PR url> --disable-auto`.
+2. **Everything pushed.** Where a checkout has the PR's branch: if `git status -sb` shows no upstream,
+   `git push -u origin <branch>:<headRefName>`; then `git pull` there, again before step 5 commits on it, and push the
+   branch if `git status -sb` shows `ahead`. If a pull or push fails, ask the user. Note the PR's `url` and
+   `headRefOid`: the head is the commit the review sees, and `record` needs it. If the session's checkout is of the
+   PR's repository but not at that head, no agent works in it, and the switch is clean (`git status --porcelain`
+   prints nothing, and `git fetch origin pull/<n>/head` finds the head if it is not local), note its branch, or its
+   commit if it has none, and `git switch --detach <headRefOid>`, so the review and step 4 read the files they judge.
+   Switch back there once step 4 is done, or if you stop sooner; until then, start no agent that writes in this
+   checkout or starts a worktree from its HEAD (a builder, the merger). Otherwise skip the switch: the review judges
+   from the diff alone, and step 4 reads files at the head (`git show <headRefOid>:<path>`, or `gh pr diff <PR url>`
+   if the head is not local). Do not push again until step 6.
+3. **Review.** Skill tool, skill `code-review`, args `high <PR url>` (no `--comment`: `record` posts the summary). It
+   runs in the background: wait for its result notification. Do not merge, and do not start a second review, while it
+   runs. Check that its findings name files the PR changes (`gh pr diff <PR url> --name-only`); if they don't, it
+   reviewed something else: run it again. If it fails or never reports, run it once more; if that fails
    too, stop and tell the user. Never merge without it.
 4. **Check the findings.** A finding is a claim to check, not an instruction. For each one, read the lines it names
    and what they depend on (callers, tests, the spec or issue), and decide from the code whether the claim holds; a
@@ -43,7 +46,7 @@ are the whole procedure; the gate rows further down apply only where it is wired
    a claim only a merge, a push or a GitHub write could settle goes to the user. Accept none on the reviewer's say-so,
    and dismiss none as "probably fine". A finding about workflow or policy, not about what the code does, goes to the
    user (from round 3 on, step 5 files it): their decision is its verdict's reason. Each finding ends as one of these,
-   added under this round's line in step 6's verdict file:
+   a line in step 6's verdict file:
    - **fixed**: the code showed the problem, or the user decided to change it; say what changed.
    - **not changed**: the code shows the finding is wrong or harmless, or the user decided to leave it; name the
      line, test, program run or user decision that shows it.
@@ -51,46 +54,48 @@ are the whole procedure; the gate rows further down apply only where it is wired
    says it before adding a clause; on code and config, by a change with a test that fails without it, named in the
    verdict. A fix no test can show goes to the user: built if they decide so, otherwise its finding is named as a
    known limit in the PR's description. Each added clause or code path draws the next round's findings. Commit the
-   fixes on the PR's branch, in the checkout or worktree that has it, run the project's checks, push. New commits are
-   a new head: back to step 2 for it (note the new `headRefOid`), however small the change. Stop when a review leaves
-   nothing that needs a change. A round is a head's review (a step-3 rerun is the same round; step 6's verdict file
-   counts them). From round 3 on, fix only a **defect the PR introduces** (something the PR, a fix round included,
-   makes work wrongly; not a case it leaves uncovered), and file the other findings step 4 found real, and its
-   workflow or policy ones, in one follow-up issue for the PR, in the project's tracker (on GitHub Issues,
-   `gh issue create -R <owner>/<repo> --title <title> --body-file <file>`: the PR's owner and repository, the body a
-   separate file in the temp folder, written with the file-writing tool as step 6's is), each **not changed**, left to
-   #N (step 4's user decision, made in advance). Go on to step 6 once a round leaves no such defect, without asking
-   about the filed ones. Ask the user if round 4 or later still finds a defect, or if there is no tracker to file in.
-6. **Record.** The verdict file is `pre-merge-<owner>.<repo>-<n>.txt` (owner and repository in lowercase) in the
-   system temp folder, written with the file-writing tool, not a shell heredoc or `echo`: the gate refuses any shell
-   command whose text holds a merge, even as data. Each round starts with a line `round <k> <sha7>`, written before its
-   first verdict (`<sha7>` its head's; a rerun at that head adds none), then one line per finding (`fixed` or
-   `not changed`, `file:line`, what changed or why not), or the line `no findings`. Then, from inside the repository:
+   fixes on the PR's branch, in the checkout or worktree that has it, and run the project's checks; step 6 pushes them.
+   A round is a head's review (a step-3 rerun is the same round);
+   `python "<this skill's folder>/gate.py" round <PR url>` prints its number. From round 3 on, fix only a **defect the
+   PR introduces** (something the PR, a fix round included, makes work wrongly; not a case it leaves uncovered), and
+   file the other findings step 4 found real, and its workflow or policy ones, in one follow-up issue for the PR, in
+   the project's tracker (on GitHub Issues, `gh issue create -R <owner>/<repo> --title <title> --body-file <file>`: the
+   PR's owner and repository, a title that quotes no merge command, the body a separate file in the temp folder,
+   written with the file-writing tool as step 6's is), each **not changed**, left to #N (step 4's user decision, made
+   in advance). Ask the user if round 4 or later still finds a defect, or if there is no tracker to file in.
+6. **Record.** Each round records: the PR's record comments are what `round` counts. Write the round's verdicts to
+   `pre-merge-<owner>.<repo>-<n>-r<k>.txt` (`<k>` the round, owner and repository in lowercase; if it exists, read it
+   first) in the system temp folder with the file-writing tool, not a shell heredoc or `echo`: the gate refuses any
+   shell command whose text holds a merge, even as data. One line per finding (`fixed` or `not changed`, `file:line`,
+   what changed or why not), or the line `no findings`. Then, from inside the repository:
 
    ```bash
    python "<this skill's folder>/gate.py" record <PR url> --head <headRefOid from step 2> --summary <file>
    ```
 
-   It refuses when the PR's head is no longer the reviewed commit (review the new head). Otherwise it posts the summary
-   as a PR comment headed with the reviewed commit, records that commit, and prints `recorded <url> at <sha7>`.
-7. **Merge** with the project's usual command, the PR's URL as the selector and `--match-head-commit <full headRefOid>`
-   (for example `gh pr merge <url> --auto --merge --match-head-commit <headRefOid>`): the URL needs no folder to find
-   the PR, and GitHub itself refuses the merge if the head moves after the gate's check. The gate lets it through only for the recorded head, with that flag naming it in full.
+   It posts the summary as a PR comment headed with the reviewed commit and its round, records that commit for the
+   gate, and prints `recorded <url> at <sha7>, round <k>`; it refuses when the PR's head is no longer that commit.
+   Add `--pending` if step 5 committed fixes or the head moved since step 2: the comment is still posted, so the round
+   counts, and the gate gets no record; then push the fixes, if any, and go back to step 2 for the new head, however
+   small the change. Otherwise go on to step 7, without asking about the filed ones.
+7. **Merge** with the project's usual command and `--match-head-commit <full headRefOid>` (for example
+   `gh pr merge <PR url> --auto --merge --match-head-commit <headRefOid>`): GitHub itself refuses the merge if the head
+   moves after the gate's check. The gate lets it through only for the recorded head, with that flag naming it in full.
    With `--auto`, the PR is not merged yet: say so, and watch it until GitHub merges it or CI fails.
 8. **New commits after the merge is on** (a failed CI run, a late fix): commit locally as needed, but run
-   `gh pr merge <n> --disable-auto` as its own command before the push (the gate reads auto-merge before a command runs,
-   so `--disable-auto && git push` is still refused), then push and go back to step 2 for the new head. A lint-only or
-   one-line fix is no exception.
+   `gh pr merge <PR url> --disable-auto` as its own command before the push (the gate reads auto-merge before a command
+   runs, so `--disable-auto && git push` is still refused), then push and go back to step 2 for the new head. A
+   lint-only or one-line fix is no exception.
 
-Tell the user: when auto-merge is on, that it is on and what the review found (how many findings, what was fixed, what
-was left and why); when GitHub has merged it, that it merged.
+Tell the user: when auto-merge is on, that it is on and what the review found, from the PR's record comments (how many
+findings, what was fixed, what was left and why); when GitHub has merged it, that it merged.
 
 ## When the gate refuses
 
 | Refusal | Do |
 |---|---|
 | no review recorded for the head | steps 1 to 7 for that head |
-| the head moved since the review | step 2 again for the new head; the record is per commit |
+| the head moved since the review | post the round with step 6's `record --pending` with the full reviewed SHA, then step 2 for the new head; the record is per commit |
 | `gh pr merge` and `git push` in one command | run them separately, with the review between |
 | push refused: auto-merge is on | step 8 |
 | the PR could not be read (`gh` failed) | fix `gh` (auth, network, the selector); do not merge another way |
