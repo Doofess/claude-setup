@@ -22,7 +22,7 @@
      GitHub account gh is signed in to (the name, else the login, and <id>+<login>@users.noreply.github.com), and a
      wiki clone with none gets this clone's, in its own .git/config
   4. Merges settings.json keys into the existing file (env and skillOverrides per key, modelSettings per model and key;
-     machine-local keys survive). The skill overrides it wrote are recorded in the state file (`skillOverrides`), and
+     machine-local keys survive; statusLine only when it is missing or runs statusbar.py, so another app's is kept). The skill overrides it wrote are recorded in the state file (`skillOverrides`), and
      one the template later drops is removed while the machine still holds the recorded value. Then, with OneDrive on
      the PC ($env:OneDrive), makes and pins <OneDrive>\Claude (attrib -U +P /S /D), shares this clone's auto-memory through
      <OneDrive>\Claude\memory (its memory so far copied in without overwriting, from where Claude Code keeps it now,
@@ -35,7 +35,8 @@
   6. Installs a Nerd Font through winget when the machine has none, and sets terminal/profile.json's font (face and
      cellHeight) as the Windows Terminal default font whenever it differs, and drops a font face or cellHeight set
      on any profile, so every profile looks the same. Then the status line command ends in --labels exactly when the
-     machine still has no Nerd Font, so the run that installs one gives icons
+     machine still has no Nerd Font, so the run that installs one gives icons; another app's command is left as it
+     is, and named
   7. Sets the Windows Terminal default colour scheme to terminal/profile.json's (Campbell) and drops a colorScheme
      set on any profile, so the default applies
   8. Sets the Windows Terminal start folder, adds a profile block that leaves System32 for C:\dev to both the PowerShell 7
@@ -51,6 +52,7 @@
      (mattpocock-skills@claude-plugins-official, which this repo's .claude/settings.json enables) at project scope from
      this clone when it is not installed for it, adding the claude-plugins-official marketplace first when it is missing
  11. Runs the status bar command from the installed settings.json on sample data and fails when its line is wrong
+     (only our own command: another app's is not run, and its `Status line command` row reads kept)
  12. Checks the session-cards mod is in CLAUDE_CODE_PLUGIN_DIRS (this clone's, or a worktree's main checkout's) and
      that this clone's own mods/session-cards (a worktree's, not main's) passes `claude plugin validate --strict`
  13. Prints the `Same experience` table (font, colour scheme, the settings file, Claude Code theme, status line, Opus
@@ -190,6 +192,8 @@ function Merge-PluginDirs([string]$current, [string]$ours) {
 #   permissions     arrays unioned, scalars repo
 #   modelSettings   per model and per key (repo wins): other models and the keys the template doesn't set survive;
 #                   a key it sets (claude-opus-5-5's autoCompactWindow) is put back on every install
+#   statusLine      another app's (Get-ForeignStatusLine) kept as it is; a missing one, ours or the retired one's is
+#                   replaced by the repo's (#209)
 #   everything else replaced wholesale by the repo's value
 # CLAUDE_CODE_PLUGIN_DIRS inside env is a union (see Merge-PluginDirs), so a machine's own mod folders survive.
 # "<repo>" in a template string value stands for this clone's path (forward slashes).
@@ -227,6 +231,8 @@ function Merge-ClaudeSettings($current, $template, [string]$repoDir) {
     } elseif ($prop.Name -eq 'permissions' -and $hasObj) {
       $merged = Merge-Json $existing.Value $prop.Value
       $current | Add-Member -NotePropertyName 'permissions' -NotePropertyValue $merged -Force
+    } elseif ($prop.Name -eq 'statusLine' -and (Get-ForeignStatusLine $current)) {
+      # Another app's status line, kept as it is (#209).
     } else {
       $current | Add-Member -NotePropertyName $prop.Name -NotePropertyValue $prop.Value -Force
     }
@@ -887,7 +893,8 @@ function Remove-UserAdvisor($current) {
 
 # Retired visual setup, as it sits on a machine that installed it. Each function changes the object it is given and
 # returns the lines to print (none when there was nothing to remove).
-# settings.json: theme only when it is ours, statusLine only when it launches statusline, and the readable-session
+# settings.json: theme only when it is ours, statusLine only when it is the retired one (Get-StatusLineOwner; another
+# app's command may name statusline too, #209), and the readable-session
 # mod's folder from CLAUDE_CODE_PLUGIN_DIRS (';'-separated; compared ignoring slash style, trailing slash and case).
 # Other entries stay, and the variable goes when nothing is left.
 function Remove-VisualSettings($current) {
@@ -895,7 +902,7 @@ function Remove-VisualSettings($current) {
   $t = $current.PSObject.Properties['theme']
   if ($t -and $t.Value -eq 'custom:readable') { $current.PSObject.Properties.Remove('theme'); $done += 'theme custom:readable' }
   $sl = $current.PSObject.Properties['statusLine']
-  if ($sl -and ([string]$sl.Value.command) -like '*statusline*') { $current.PSObject.Properties.Remove('statusLine'); $done += 'statusLine' }
+  if ($sl -and (Get-StatusLineOwner ([string]$sl.Value.command)) -eq 'retired') { $current.PSObject.Properties.Remove('statusLine'); $done += 'statusLine' }
   $envProp = $current.PSObject.Properties['env']
   $pd = if ($envProp -and (Test-IsObject $envProp.Value)) { $envProp.Value.PSObject.Properties['CLAUDE_CODE_PLUGIN_DIRS'] } else { $null }
   if ($pd) {
@@ -1025,6 +1032,8 @@ function Backup-ClaudeConfig([string]$claudeDir, [string]$claudeJson, [string]$b
 # agents, the global CLAUDE.md, settings.json, ~/.claude.json, the state file and the plugin and marketplace records
 # (known_marketplaces.json, installed_plugins.json). The plugins themselves, the retired skill folders, ~/.claude/photo-edit
 # and the Kotlin server are not backed up.
+# Bumping the id runs the clean slate again on every PC, and its fresh settings.json wipes other apps' entries again,
+# another app's statusLine included, which every other install keeps (#209).
 $cleanSlateId = '2026-11-28'
 
 function Get-StateValue([string]$statePath, [string]$name) {
@@ -2284,13 +2293,43 @@ function Read-InstalledSettings([string]$path) {
   [pscustomobject]@{ Settings = $s; State = 'ok' }
 }
 
+# Whose status line command $command is (#209): 'ours' when python runs statusbar.py itself (the template's command, with
+# or without --labels), 'retired' for the statusline.py commands the retired visual setup wrote (Remove-VisualSettings),
+# else 'other': another app's, a wrapper around statusbar.py included, which the install keeps and -Check reads as kept.
+# shell_matrix.py's status_line_owner is the same rule; tests/test_shell_matrix.py's OwnerParityTest holds them together.
+function Get-StatusLineOwner([string]$command) {
+  $python = '^\s*(\S*[\\/])?python[0-9.]*(\.exe)?(\s+-[A-Za-z]+)*\s+'
+  if ($command -match ($python + '(\S*[\\/])?statusbar\.py(\s+--labels)?\s*$')) { return 'ours' }
+  if ($command -match ($python + '((\S*[\\/])?statusline\.py|-c\s+"[^"]*\bimport statusline;statusline\.main\(\)")(\s+--icons nerd)?\s*$')) { return 'retired' }
+  'other'
+}
+
+# The statusLine.command of another app in $settings (Get-StatusLineOwner's 'other'), or '' when the command is ours,
+# retired, or missing (no statusLine object, or no non-empty string command in it). Keys in their exact case, as Claude
+# Code reads them.
+function Get-ForeignStatusLine($settings) {
+  $sl = Get-ExactProperty $settings 'statusLine'
+  $c = if ($sl -and (Test-IsObject $sl.Value)) { Get-ExactProperty $sl.Value 'command' } else { $null }
+  if (-not $c -or -not ($c.Value -is [string]) -or -not $c.Value.Trim()) { return '' }
+  if ((Get-StatusLineOwner $c.Value) -ne 'other') { return '' }
+  $c.Value
+}
+
+# The line an install prints for a status line it kept (#209): '' unless $settings hold another app's.
+function Get-StatusLineNote($settings) {
+  $kept = Get-ForeignStatusLine $settings
+  if ($kept) { "kept another app's status line: $kept" } else { '' }
+}
+
 # The status bar draws Nerd Font icons; on a PC without a Nerd Font its command ends in --labels (short words instead
 # of glyphs), so the bar reads in whatever font the terminal uses. Runs after the font step, so the run that installs
-# the font gives icons. Changes $settings in place; returns 'added', 'removed' or '' (nothing to change).
+# the font gives icons. Changes $settings in place; returns 'added', 'removed' or '' (nothing to change). Only our own
+# command (Get-StatusLineOwner): another app's is kept as it is (#209).
 function Set-StatusLineLabels($settings, [bool]$hasNerdFont) {
   $sl = $settings.PSObject.Properties['statusLine']
   if (-not $sl -or -not $sl.Value -or -not $sl.Value.PSObject.Properties['command']) { return '' }
   $cmd = [string]$sl.Value.command
+  if ((Get-StatusLineOwner $cmd) -ne 'ours') { return '' }
   $has = $cmd -match ' --labels$'
   if ($hasNerdFont -and $has) { $sl.Value.command = $cmd -replace ' --labels$', ''; return 'removed' }
   if (-not $hasNerdFont -and -not $has) { $sl.Value.command = "$cmd --labels"; return 'added' }
@@ -2600,7 +2639,8 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
 }
 
 # The `Status line command` row: --labels exactly when the PC has no Nerd Font, as Set-StatusLineLabels leaves it. Its
-# keys count only in their exact case, as Claude Code reads them.
+# keys count only in their exact case, as Claude Code reads them. Another app's command (Get-ForeignStatusLine) is Kept,
+# neither run nor judged (#209).
 function Get-StatusLineRow($settings, [bool]$hasNerdFont) {
   $sl = Get-ExactProperty $settings 'statusLine'
   $c = if ($sl -and (Test-IsObject $sl.Value)) { Get-ExactProperty $sl.Value 'command' } else { $null }
@@ -2610,6 +2650,7 @@ function Get-StatusLineRow($settings, [bool]$hasNerdFont) {
     Expected = 'ends with statusbar.py' + $(if ($hasNerdFont) { '' } else { ' --labels' })
     Actual = $(if ($cmd) { $cmd } else { 'unset' })
     Ok = [bool]($cmd -match $want)
+    Kept = [bool](Get-ForeignStatusLine $settings)
   }
 }
 
@@ -3388,6 +3429,9 @@ if (-not $Check) {
     if ($barChange -eq 'added') { Write-Color '    no Nerd Font: the status bar shows words (--labels) instead of icons' 228 }
     else { Write-Host '    a Nerd Font is installed: the status bar shows icons (--labels removed)' }
   }
+  # Another app's status line, kept by the merge (#209): named, so the summary says why the bar is not ours.
+  $barNote = Get-StatusLineNote $barSettings
+  if ($barNote) { Write-Color "    $barNote" 228 }
 
   # 7. Colour scheme. The status bar's and the session-cards mod's colours are the terminal's own 16, so every machine
   # runs the scheme in terminal/profile.json (Campbell). A colorScheme set on the default profile itself would outrank
@@ -3561,8 +3605,12 @@ if (("$py").Trim() -ne 'True') {
   $slProp = Get-ExactProperty $installed 'statusLine'   # the keys in their exact case, as Claude Code reads them
   $slCommand = if ($slProp -and (Test-IsObject $slProp.Value)) { Get-ExactProperty $slProp.Value 'command' } else { $null }
   $barCommand = if ($slCommand) { [string]$slCommand.Value } else { '' }
+  # Another app's command is kept (#209): not run, not judged; its `Status line command` row reads kept.
+  $keptBar = Get-ForeignStatusLine $installed
   if (-not $barCommand) {
     $failures += 'status bar: ~/.claude/settings.json has no statusLine.command'
+  } elseif ($keptBar) {
+    if (-not $quiet) { Write-Color "    kept, not run (another app's): $keptBar" 228 }
   } else {
     $sample = (& python -I -S (Join-Path $repo 'statusbar.py') --demo-json) -join "`n"
     $bar = Test-StatusBar $barCommand $sample
@@ -3617,7 +3665,7 @@ $wantTheme = [string]$template.theme
 $themeFileOk = -not $wantTheme.StartsWith('custom:') -or (Test-Path (Join-Path $claudeDir "themes\$($wantTheme.Substring(7)).json"))
 Add-SameRow 'Claude Code theme' $wantTheme $(if ($themeProp) { [string]$themeProp.Value } else { 'unset' }) ([bool]($themeProp -and $themeProp.Value -eq $wantTheme -and $themeFileOk))
 $slRow = Get-StatusLineRow $installed (@(Get-NerdFontFiles).Count -gt 0)
-Add-SameRow 'Status line command' $slRow.Expected $slRow.Actual $slRow.Ok
+Add-SameRow 'Status line command' $slRow.Expected $slRow.Actual $slRow.Ok $slRow.Kept
 $windowRow = Get-AutoCompactRow $installed $template ([string]$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW)
 Add-SameRow 'Auto-compact window' $windowRow.Expected $windowRow.Actual $windowRow.Ok
 Add-SameRow 'Session cards mod' $modDir $(if ($modListed) { 'in CLAUDE_CODE_PLUGIN_DIRS' } else { 'not in CLAUDE_CODE_PLUGIN_DIRS' }) ([bool]$modListed)

@@ -5,7 +5,8 @@ Usage: python shell_matrix.py [--json] [--print-commands]
 For each of Windows PowerShell, PowerShell 7, Git Bash and cmd it starts the shell the way Windows
 Terminal does (profiles load, Git Bash as a login shell, plain `cmd /c`) and runs, inside it:
 install.cmd -Check -Json (install.sh in Git Bash), `claude --version`, the python that shell
-resolves, and the installed status line fed the demo session. It prints one column per shell and
+resolves, and the installed status line fed the demo session (when it is ours: another app's is
+kept, named, and not run, as install.ps1 -Check does). It prints one column per shell and
 exits 1 when any shell is missing or differs. Run it only from main after install.cmd: it proves the
 setup that install put on this PC, and a branch's own check is install.ps1 -Check from its worktree.
 """
@@ -185,7 +186,8 @@ def probe(shell, flags=None):
     if not SHELLS.get(shell):
         return {"missing": True}
     cmds = commands(shell, recorded_flags() if flags is None else flags)
-    res = {"missing": False, "exit": -1, "rows": [], "failures": [], "claude": "", "python": "", "bar_text": "", "bar_sgr": [], "errors": []}
+    res = {"missing": False, "exit": -1, "rows": [], "failures": [], "claude": "", "python": "", "bar_text": "", "bar_sgr": [],
+           "bar_kept": "", "errors": []}
 
     def attempt(label, command):
         try:
@@ -222,19 +224,42 @@ def probe(shell, flags=None):
         if doc:
             res["bar_text"] = doc.get("text", "")
             res["bar_sgr"] = doc.get("sgr", [])
+            res["bar_kept"] = doc.get("kept", "")
     return res
 
 
-def bar_child():
+# install.ps1's Get-StatusLineOwner, the same patterns (PowerShell's -match ignores case): 'ours' when python runs
+# statusbar.py itself, 'retired' for the retired statusline.py commands, else 'other', another app's (#209).
+# tests/test_shell_matrix.py's OwnerParityTest runs both on the same commands.
+_PYTHON = r"^\s*(\S*[\\/])?python[0-9.]*(\.exe)?(\s+-[A-Za-z]+)*\s+"
+_OURS = re.compile(_PYTHON + r"(\S*[\\/])?statusbar\.py(\s+--labels)?\s*$", re.IGNORECASE)
+_RETIRED = re.compile(_PYTHON + r'((\S*[\\/])?statusline\.py|-c\s+"[^"]*\bimport statusline;statusline\.main\(\)")'
+                      r"(\s+--icons nerd)?\s*$", re.IGNORECASE)
+
+
+def status_line_owner(command):
+    if _OURS.search(command):
+        return "ours"
+    if _RETIRED.search(command):
+        return "retired"
+    return "other"
+
+
+def bar_child(settings_path=None):
     """Runs inside a probed shell: feeds the demo session to the installed statusLine.command like
-    install.ps1's Test-StatusBar (Git Bash -c, COLUMNS=160, pinned compact window) and prints one JSON line."""
+    install.ps1's Test-StatusBar (Git Bash -c, COLUMNS=160, pinned compact window) and prints one JSON line.
+    Another app's command is not run, as -Check does not run it: the line is {"ok": true, "kept": <command>}."""
     out = {"ok": False}
     try:
+        path = Path(settings_path) if settings_path else Path.home() / ".claude" / "settings.json"
+        settings = json.loads(path.read_text(encoding="utf-8-sig"))
+        command = settings["statusLine"]["command"]
+        if isinstance(command, str) and command.strip() and status_line_owner(command) == "other":
+            print(json.dumps({"ok": True, "kept": command}, ensure_ascii=True))
+            return 0
         sample = subprocess.run([sys.executable, "-I", str(REPO / "statusbar.py"), "--demo-json"],
                                 capture_output=True, encoding="utf-8", errors="replace", timeout=TIMEOUT,
                                 stdin=subprocess.DEVNULL).stdout
-        settings = json.loads((Path.home() / ".claude" / "settings.json").read_text(encoding="utf-8-sig"))
-        command = settings["statusLine"]["command"]
         bash = find_git_bash() or "bash"
         env = dict(os.environ, COLUMNS="160", CLAUDE_CODE_AUTO_COMPACT_WINDOW="1000000")
         proc = subprocess.run([bash, "-c", command], input=sample, capture_output=True, encoding="utf-8",
@@ -300,6 +325,7 @@ def compare(results):
     differs("claude", "claude version")
     differs("python", "python")
     differs("bar_text", "status bar text")
+    differs("bar_kept", "kept status line")
     sgrs = {s: sorted(r.get("bar_sgr", [])) for s, r in here.items()}
     if len({json.dumps(v) for v in sgrs.values()}) > 1:
         lines.append("status bar colours differ: " + ", ".join(f"{s} {' '.join(v)!r}" for s, v in sgrs.items()))
@@ -323,6 +349,8 @@ def format_table(results, diffs):
         if key == "python":
             return r.get("python", "") or "-"
         if key == "status bar":
+            if r.get("bar_kept"):   # another app's, not run (#209): named in full, as -Check's row names it
+                return "kept: " + r["bar_kept"]
             return (r.get("bar_text", "") or "-")[:40]
         found = [rw["status"] for rw in r.get("rows", []) if rw["name"] == key]
         return found[0] if found else "absent"
