@@ -247,7 +247,7 @@ class InstallerTest(unittest.TestCase):
         steps = ["$writtenOverrides = Get-StateValue $stateFile 'skillOverrides'",
                  "$current = Merge-ClaudeSettings $current $template $repo",
                  "@(Remove-DroppedSkillOverrides $current $template $writtenOverrides)",
-                 "Write-Utf8NoBom $settingsPath (($current | ConvertTo-Json -Depth 20) + \"`n\")",
+                 "Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $current) + \"`n\")",
                  "Save-SkillOverrides $stateFile $template"]
         at = [block.index(s) for s in steps]
         self.assertEqual(at, sorted(at))
@@ -3479,7 +3479,7 @@ class NewPcBase:
         return path
 
     # -Check before the first install: no ~/.claude/settings.json yet (item 4).
-    READER = ("Read-Utf8", "ConvertTo-ExactObject", "ConvertFrom-JsonExact", "Read-InstalledSettings")
+    READER = ("Read-Utf8", "ConvertTo-ExactObject", "ConvertFrom-JToken", "ConvertFrom-JsonExact", "Read-InstalledSettings")
 
     def read_settings(self, path, code_page=None):
         return self.run_fn(self.READER + ("Test-IsObject",), "Read-InstalledSettings $in.path", code_page=code_page, path=path)
@@ -3509,6 +3509,39 @@ class NewPcBase:
         self.assertEqual(r["State"], "ok")
         self.assertEqual(list(r["Settings"]), ["z", "b", "a", "s", "o"])
         self.assertEqual(r["Settings"], json.loads(text))
+
+    def test_the_reader_keeps_file_order_with_keys_that_differ_only_in_case(self):
+        # PR #172 round 1: pwsh's ConvertFrom-Json -AsHashtable keeps file order only from 7.3 (a Hashtable before), and
+        # the window row's first-key rule reads file order. ExactKeys: the object's keys in their own case and order.
+        keys = [f"k{i}" for i in range(40, 0, -1)] + ["Ab", "aB", "AB"]
+        text = json.dumps({k: i for i, k in enumerate(keys)})
+        r = self.run_fn(self.READER + ("Test-IsObject", "Get-ExactProperties"),
+                        "$s = (Read-InstalledSettings $in.path).Settings; @(Get-ExactProperties $s | ForEach-Object { $_.Name })",
+                        path=self.scratch("settings.json", text))
+        self.assertEqual(r, keys)
+
+    def test_the_reader_takes_what_each_engines_convertfrom_json_takes(self):
+        # pwsh's ConvertFrom-Json takes comments, trailing commas and single quotes, and refuses text after the value;
+        # Windows PowerShell 5.1's takes single quotes and unquoted names only. A date stays a string.
+        lenient = '{\n  // a note\n  "a": [1, 2,], /* b */ \'b\': {"c": "2026-12-04T10:00:00Z",},\n}'
+        r = self.read_settings(self.scratch("settings.json", lenient))
+        if self.engine[0] == "pwsh":
+            self.assertEqual(r, {"State": "ok", "Settings": {"a": [1, 2], "b": {"c": "2026-12-04T10:00:00Z"}}})
+        else:
+            self.assertTrue(r["State"].startswith("unreadable"), r)
+        r = self.read_settings(self.scratch("settings.json", "{'a': 1, b: \"2026-12-04T10:00:00Z\"}"))
+        self.assertEqual(r, {"State": "ok", "Settings": {"a": 1, "b": "2026-12-04T10:00:00Z"}})
+        for text in ('{"a": 1} x', '{"a": 1} {"b": 2}'):
+            with self.subTest(text=text):
+                self.assertTrue(self.read_settings(self.scratch("settings.json", text))["State"].startswith("unreadable"))
+
+    def test_the_reader_takes_the_nesting_convertfrom_json_takes(self):
+        # PR #172 round 1: Windows PowerShell 5.1's ConvertFrom-Json reads 101 levels of objects (its serializer's
+        # RecursionLimit is 102), so the case-sensitive reader must too; the bare serializer stopped at 100.
+        text = '{"a":' * 101 + "1" + "}" * 101
+        r = self.run_fn(self.READER + ("Test-IsObject",), "(Read-InstalledSettings $in.path).State",
+                        path=self.scratch("settings.json", text))
+        self.assertEqual(r, "ok")
 
     def test_a_settings_file_reads_as_ok(self):
         r = self.read_settings(self.scratch("settings.json", '{"theme": "custom:clear", "env": {"A": "\u00e9"}}'))
@@ -3547,7 +3580,7 @@ class NewPcBase:
             self.assertEqual(self.labels({"theme": "x"}, font), {"Result": "", "Settings": {"theme": "x"}})
 
     def bar_row(self, settings, font):
-        return self.run_fn(("Get-StatusLineRow",), "Get-StatusLineRow $in.settings ([bool]$in.font)", settings=settings, font=font)
+        return self.run_fn(("Test-IsObject", "Get-ExactProperties", "Get-ExactProperty", "Get-StatusLineRow"), "Get-StatusLineRow $in.settings ([bool]$in.font)", settings=settings, font=font)
 
     def test_the_status_line_row_wants_labels_only_without_a_nerd_font(self):
         for command, font, ok in ((self.BAR, True, True), (self.BAR + " --labels", True, False),
@@ -3558,6 +3591,21 @@ class NewPcBase:
                 self.assertEqual(r["Expected"], "ends with statusbar.py" + ("" if font else " --labels"))
         r = self.bar_row({}, True)
         self.assertEqual((r["Actual"], r["Ok"]), ("unset", False))
+
+    def test_the_status_line_row_reads_its_keys_in_their_exact_case(self):
+        # PR #172 round 1: keys that differ only in case share one property holding the last, so a later StatusLine
+        # hid statusLine. Claude Code reads only statusLine and its command.
+        bar = '{"command": "%s"}' % self.BAR
+        cases = [('{"statusLine": %s, "StatusLine": {"command": "foo"}}' % bar, self.BAR, True),
+                 ('{"StatusLine": {"command": "foo"}, "statusLine": %s}' % bar, self.BAR, True),
+                 ('{"statusLine": {"command": "%s", "Command": "foo"}}' % self.BAR, self.BAR, True),
+                 ('{"StatusLine": %s}' % bar, "unset", False),
+                 ('{"statusLine": {"Command": "%s"}}' % self.BAR, "unset", False)]
+        out = self.run_fn(self.READER + ("Test-IsObject", "Get-ExactProperties", "Get-ExactProperty", "Get-StatusLineRow"),
+                          "@(foreach ($p in $in.paths) { Get-StatusLineRow (Read-InstalledSettings $p).Settings $true })",
+                          paths=[self.scratch("settings.json", t) for t, _, _ in cases])
+        for (text, actual, ok), r in zip(cases, out, strict=True):
+            self.assertEqual((r["Actual"], r["Ok"]), (actual, ok), text)
 
     # The native installer: it updates itself, and keeps each version in ~/.local/share/claude/versions (item 1).
     def native_home(self, versions=("2.1.332",)):
@@ -3611,6 +3659,35 @@ class NewPcBase:
         self.assertFalse(out["TemplateChanged"])
         return out["Merged"]
 
+    # PR #172 round 1: the install read settings.json with ConvertFrom-Json, which throws on keys that differ only in
+    # case, and wrote it with ConvertTo-Json, which writes one of them. It reads and writes them all now.
+    SETTINGS_IO = READER + MERGE + ("Get-ExactProperties", "ConvertTo-JsNumber", "ConvertTo-JsonTree", "ConvertTo-SettingsJson")
+
+    def test_the_settings_writer_gives_a_merged_file_as_convertto_json_did(self):
+        text = json.dumps({"z": 1, "env": {"CLAUDE_CODE_PLUGIN_DIRS": "C:/x", "B": "2"}, "theme": "x", "a": [1, [2], {}],
+                           "permissions": {"allow": ["Bash(ls)"]}, "n": 400000.0, "s": "it's <a> & \u00e9",
+                           "modelSettings": {"claude-sonnet-5-5": {"effortLevel": "high"}}})
+        r = self.run_fn(self.SETTINGS_IO,
+                        "$tpl = { [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json }; "
+                        "$old = ConvertTo-Json -InputObject (Merge-ClaudeSettings ($in.text | ConvertFrom-Json) (& $tpl) 'C:\\r') -Depth 20; "
+                        "$new = ConvertTo-SettingsJson (Merge-ClaudeSettings (ConvertFrom-JsonExact $in.text) (& $tpl) 'C:\\r'); "
+                        "[pscustomobject]@{ Same = ($old -ceq $new); New = $new }",
+                        text=text, template=os.path.join(ROOT, "settings.json"))
+        self.assertTrue(r["Same"], r["New"])
+
+    def test_keys_that_differ_only_in_case_survive_the_merge(self):
+        # Each case group's shown key (its last) is the one the merge reads and replaces; the other spellings are
+        # written back as they were read.
+        text = '{"Foo": 1, "foo": {"a": 1, "A": 2}, "theme": "old", "Theme": "junk", "env": {"X": "1", "x": "2", "Y": "3"}}'
+        template = self.scratch("template.json", '{"theme": "new", "env": {"X": "t"}, "added": true}')
+        r = self.run_fn(self.SETTINGS_IO,
+                        "$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
+                        "ConvertTo-SettingsJson (Merge-ClaudeSettings (ConvertFrom-JsonExact $in.text) $tpl 'C:\\r')",
+                        text=text, template=template)
+        self.assertEqual(list(json.loads(r, object_pairs_hook=lambda kv: kv)),
+                         [("Foo", 1), ("foo", [("a", 1), ("A", 2)]), ("theme", "new"),
+                          ("env", [("X", "t"), ("Y", "3")]), ("added", True)])
+
     def test_the_merge_sets_opus_window_and_keeps_the_users_per_model_keys(self):
         merged = self.merge({"modelSettings": {
             "claude-opus-5-5": {"effortLevel": "high", "maxEffortLevel": "xhigh", "autoCompactWindow": 300000},
@@ -3627,7 +3704,8 @@ class NewPcBase:
         twice = self.merge({"modelSettings": {"claude-opus-5-5": {"effortLevel": "low"}}})
         self.assertEqual(self.merge(twice), twice)
 
-    WINDOW = ("Test-IsObject", "Get-ExactProperties", "Get-ExactProperty","ConvertFrom-SettingsWindow", "ConvertFrom-EnvWindow", "ConvertTo-NoteJson", "ConvertTo-EnvText",
+    WINDOW = ("Test-IsObject", "Get-ExactProperties", "Get-ExactProperty","ConvertFrom-SettingsWindow", "ConvertFrom-EnvWindow", "Test-IsArray", "ConvertTo-JsNumber", "ConvertTo-JsonTree",
+              "ConvertTo-NoteJson", "ConvertTo-EnvText",
               "Get-AutoCompactRow")
 
     def template_for(self, model):
@@ -3839,6 +3917,20 @@ class NewPcBase:
         for (text, actual, ok), r in zip(cases, rows, strict=True):
             self.assertEqual(r, {"State": "ok", "Command": "bar", "Actual": actual, "Ok": ok}, text)
 
+    def test_a_value_is_shown_with_every_key_and_an_integral_number_as_an_integer(self):
+        # PR #172 round 1: a note showed an object by its last key of those that differ only in case, and an integral
+        # double as 1E+15 or 50000.0, where JSON.stringify writes 1000000000000000 and 50000; the env text likewise.
+        rows = self.read_window_rows(['{"autoCompactWindow": {"a": 1, "A": [2, {"b": 3, "B": 4}]}}'])
+        self.assertEqual(rows[0]["Actual"],
+                         f'claude-opus-5-5: auto (unset), top-level autoCompactWindow {{"a":1,"A":[2,{{"b":3,"B":4}}]}} {self.DROPPED}')
+        self.assert_window_rows([
+            ({"autoCompactWindow": 300000, "modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 5e4}}}, "",
+             f"claude-opus-5-5: 300000 (top level), modelSettings.claude-opus-5-5 50000 {self.DROPPED_MODEL}", False),
+            ({"autoCompactWindow": 1e20}, "",
+             f"claude-opus-5-5: auto (unset), top-level autoCompactWindow 100000000000000000000 {self.DROPPED}", False),
+            ({"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": 1e15}}, "",
+             "claude-opus-5-5: 1000000000000000 (env.CLAUDE_CODE_AUTO_COMPACT_WINDOW)", False)])
+
     def test_a_dropped_value_is_shown_whole_and_the_same_on_both_engines(self):
         # #166 item 8: ConvertTo-Json's default depth cut a nested value off (with a warning on pwsh), and Windows
         # PowerShell 5.1 wrote ' < > & as \\u escapes where pwsh wrote them as they are. The note shows the value as
@@ -3929,6 +4021,18 @@ class NewPcBase:
                   ({"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": 150000}}, "", f"claude-opus-5-5: 150000 ({where})", False),
                   ({"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": 400000}}, "", f"claude-opus-5-5: 400000 ({where})", True),
                   ({"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": 400000.0}}, "", f"claude-opus-5-5: 400000 ({where})", True)]
+        self.assert_window_rows(cases)
+
+    def test_an_object_or_array_env_value_fails_the_row_and_still_hides_the_shells(self):
+        # PR #172 round 1: [string] made {} an empty text, passed over with no note while it hid the shell's value. What
+        # the engine does with one is unprobed, so the row fails it as ignored.
+        opus = {"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 400000}}}
+        where = "env.CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+        cases = []
+        for value, shown in (({}, "{}"), ([], "[]"), ({"a": 400000}, '{"a":400000}'), ([400000], "[400000]")):
+            for shell in ("", "500000"):
+                cases.append((dict(opus, env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": value}), shell,
+                              f"claude-opus-5-5: 400000 (modelSettings), {where} {shown} ignored: not a usable size", False))
         self.assert_window_rows(cases)
 
     def test_an_empty_env_value_is_passed_over_silently_and_still_hides_the_shells(self):
@@ -4620,6 +4724,30 @@ def verify_tail():
 
 
 class NewPcStaticTest(unittest.TestCase):
+    def test_the_installed_settings_are_read_by_their_keys_exact_case(self):
+        # PR #172 round 1: keys that differ only in case share one property holding the last, so a case-insensitive
+        # read can take a key Claude Code never reads (StatusLine for statusLine). The script's reads of the installed
+        # settings go through Get-ExactProperty.
+        text = read("install.ps1")
+        for name in ("installed", "userSettings"):
+            with self.subTest(name=name):
+                self.assertEqual(re.findall(r"\$%s\.PSObject\.Properties\[[^\]]*\]" % name, text), [])
+                self.assertEqual(re.findall(r"\$%s\.(?!PSObject)\w+" % name, text), [])
+        for line in ("$themeProp = Get-ExactProperty $installed 'theme'", "$envProp = Get-ExactProperty $installed 'env'",
+                     "$slProp = Get-ExactProperty $installed 'statusLine'",
+                     "$userMemoryProp = Get-ExactProperty $userSettings 'autoMemoryDirectory'"):
+            self.assertTrue(line in text, line)
+
+    def test_the_install_reads_and_writes_settings_json_with_every_key(self):
+        # PR #172 round 1: ConvertFrom-Json throws on keys that differ only in case, which -Check reads as fine.
+        text = read("install.ps1")
+        self.assertEqual(re.findall(r"Read-Utf8 \$settingsPath \| ConvertFrom-Json", text), [])
+        reads = re.findall(r"ConvertFrom-JsonExact \(Read-Utf8 \$settingsPath\)", text)
+        self.assertEqual(len(reads), 3)
+        writes = re.findall(r"Write-Utf8NoBom \$settingsPath (.*)", text)
+        self.assertEqual(writes, ['((ConvertTo-SettingsJson $current) + "`n")', '((ConvertTo-SettingsJson $cur) + "`n")',
+                                  '((ConvertTo-SettingsJson $barSettings) + "`n")'])
+
     def test_the_checks_read_the_settings_once_and_never_unguarded(self):
         # Before the first install there is no ~/.claude/settings.json: a raw read would print .NET exceptions (#92).
         tail = verify_tail()

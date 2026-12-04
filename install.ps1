@@ -2149,16 +2149,34 @@ function ConvertTo-ExactObject($node) {
   $node
 }
 
-# JSON text with its keys case-sensitive, as ConvertTo-ExactObject returns it; throws on text that is not JSON. pwsh's
-# ConvertFrom-Json -AsHashtable and Windows PowerShell 5.1's JavaScriptSerializer (which its ConvertFrom-Json wraps)
-# both keep keys that differ only in case, and their numbers are ConvertFrom-Json's own.
+# A Newtonsoft JToken as an ordered, case-sensitive dictionary for each object, an array, or its value. pwsh only:
+# 5.1 has no Newtonsoft.
+function ConvertFrom-JToken($token) {
+  if ($token -is [Newtonsoft.Json.Linq.JObject]) {
+    $d = New-Object System.Collections.Specialized.OrderedDictionary   # case-sensitive, unlike [ordered]@{}
+    foreach ($p in $token.Properties()) { $d[$p.Name] = ConvertFrom-JToken $p.Value }
+    return ,$d
+  }
+  if ($token -is [Newtonsoft.Json.Linq.JArray]) { return ,@(foreach ($item in $token) { ConvertFrom-JToken $item }) }
+  $token.Value
+}
+
+# JSON text with its keys case-sensitive, as ConvertTo-ExactObject returns it; throws on text that is not JSON. Each
+# engine reads with the parser its ConvertFrom-Json uses, so it takes the same text and gives the same numbers: on pwsh
+# Newtonsoft's JToken, in file order (ConvertFrom-Json -AsHashtable's Hashtable lost it before 7.3); on Windows
+# PowerShell 5.1 the JavaScriptSerializer. Both keep keys that differ only in case.
 function ConvertFrom-JsonExact([string]$text) {
   if ($PSVersionTable.PSVersion.Major -ge 6) {
-    $raw = ConvertFrom-Json -InputObject $text -AsHashtable -NoEnumerate -ErrorAction Stop
+    $reader = New-Object Newtonsoft.Json.JsonTextReader (New-Object System.IO.StringReader $text)
+    $reader.MaxDepth = 1024   # ConvertFrom-Json's default -Depth
+    $reader.DateParseHandling = [Newtonsoft.Json.DateParseHandling]::None   # a date stays the string it is
+    $raw = ConvertFrom-JToken ([Newtonsoft.Json.Linq.JToken]::ReadFrom($reader))
+    while ($reader.Read()) { if ($reader.TokenType -ne [Newtonsoft.Json.JsonToken]::Comment) { throw 'text after the JSON value' } }
   } else {
     Add-Type -AssemblyName System.Web.Extensions
     $js = New-Object System.Web.Script.Serialization.JavaScriptSerializer
     $js.MaxJsonLength = [int]::MaxValue
+    $js.RecursionLimit = 102   # ConvertFrom-Json's own: 101 levels of objects read, 102 do not
     $raw = $js.DeserializeObject($text)
   }
   ConvertTo-ExactObject $raw
@@ -2262,11 +2280,43 @@ function ConvertFrom-EnvWindow([string]$text) {
   [pscustomobject]@{ Kind = 'in_range'; Tokens = [long]$round; Read = [long]$round }
 }
 
+# A JSON number as JavaScript writes it: an integral one below 1e21 as an integer (1000000000000000, 50000), where
+# ConvertTo-Json writes a double as 1E+15 (5.1) or 50000.0 (pwsh). Anything else comes back as it is.
+function ConvertTo-JsNumber($n) {
+  if (-not ($n -is [double] -or $n -is [decimal])) { return $n }
+  if ($n -ne [Math]::Truncate($n) -or [Math]::Abs($n) -ge 1e21) { return $n }
+  if ([Math]::Abs($n) -lt 9e18) { return [long]$n }
+  # Past a long: pwsh writes a BigInteger as an integer and a decimal with .0; 5.1 a BigInteger as an object.
+  if ($PSVersionTable.PSVersion.Major -ge 6) { return [System.Numerics.BigInteger]$n }
+  [decimal]::Truncate([decimal]$n)
+}
+
+# $value as ConvertTo-Json writes it whole: each object as an ordered, case-sensitive dictionary of its keys in their
+# own case (Get-ExactProperties), so keys that differ only in case all appear. $jsNumbers: ConvertTo-JsNumber each number.
+function ConvertTo-JsonTree($value, [bool]$jsNumbers) {
+  if (Test-IsObject $value) {
+    $d = New-Object System.Collections.Specialized.OrderedDictionary   # case-sensitive, unlike [ordered]@{}
+    foreach ($p in Get-ExactProperties $value) { $d[$p.Name] = ConvertTo-JsonTree $p.Value $jsNumbers }
+    return ,$d
+  }
+  if (Test-IsArray $value) { return ,@(foreach ($item in $value) { ConvertTo-JsonTree $item $jsNumbers }) }
+  if ($jsNumbers) { return ConvertTo-JsNumber $value }
+  $value
+}
+
+# Settings (from ConvertFrom-JsonExact) as the install writes settings.json: as ConvertTo-Json -Depth 20 wrote them,
+# but with every key, those that differ only in case included.
+function ConvertTo-SettingsJson($settings) {
+  ConvertTo-Json -InputObject (ConvertTo-JsonTree $settings $false) -Depth 20
+}
+
 # A settings value in a -Check note, as JSON.stringify writes it: whole (ConvertTo-Json's default depth of 2 cuts a
-# nested value off), and with ' < > & as they are, where Windows PowerShell 5.1 writes ' < > & and
-# pwsh does not. A \u after an escaped backslash is text, and stays.
+# nested value off), with every key (ConvertTo-JsonTree) and integral numbers as integers. Windows PowerShell 5.1 writes
+# the four characters apostrophe, less-than, greater-than and ampersand as JSON escapes (a backslash, u, then 0027,
+# 003c, 003e or 0026), and pwsh writes them as they are; such an escape is turned back into its character here, unless
+# its backslash is itself escaped, which makes it text.
 function ConvertTo-NoteJson($value) {
-  $json = ConvertTo-Json -InputObject $value -Compress -Depth 20
+  $json = ConvertTo-Json -InputObject (ConvertTo-JsonTree $value $true) -Compress -Depth 20
   $plain = [Text.RegularExpressions.MatchEvaluator] { param($m) $m.Groups[1].Value + [char][Convert]::ToInt32($m.Groups[2].Value, 16) }
   [regex]::Replace($json, '(?<!\\)((?:\\\\)*)\\u(0027|003[cCeE]|0026)', $plain)
 }
@@ -2274,12 +2324,14 @@ function ConvertTo-NoteJson($value) {
 # A settings.json env value as Claude Code 2.1.336 reads it: its schema makes each value a string, as JavaScript's
 # String() does, so null is "null" and true "true" (both then ignored, with a warning at every start) and the number
 # 150000 is "150000" (probed: agent-wiki shared/notes/claude-code/2026-12-04-auto-compact-window-parsing-2.md, section
-# 1). false and a fraction follow from the rule, not probed; a nested object or array is unprobed and keeps [string].
+# 1). false and a fraction follow from the rule, not probed. A scalar only: Get-AutoCompactRow fails an object or array.
 function ConvertTo-EnvText($value) {
   if ($null -eq $value) { return 'null' }
   if ($value -is [bool]) { if ($value) { return 'true' } else { return 'false' } }
   $inv = [Globalization.CultureInfo]::InvariantCulture
-  # 5.1 reads 400000.0 as the decimal 400000.0 and pwsh as a double; JavaScript writes either as 400000.
+  # 5.1 reads 400000.0 as the decimal 400000.0 and pwsh as a double; JavaScript writes either as 400000, and 1e15 as
+  # 1000000000000000.
+  $value = ConvertTo-JsNumber $value
   if ($value -is [double] -or $value -is [decimal]) { return ([double]$value).ToString('R', $inv) }
   if ($value -is [IFormattable]) { return $value.ToString($null, $inv) }
   [string]$value
@@ -2287,10 +2339,21 @@ function ConvertTo-EnvText($value) {
 
 # Every key of $object, each in its own case and order, as properties: keys that differ only in case share one
 # PowerShell property, and ConvertTo-ExactObject keeps each in the object's ExactProperties member set.
+# A case group's shown key, the last, is the one PowerShell edits (the settings merge replaces it): it comes back as
+# the object holds it now, or not at all once removed; the group's other spellings as read; then any key added since.
 function Get-ExactProperties($object) {
   $set = @($object.PSObject.Members.Match('ExactProperties', [System.Management.Automation.PSMemberTypes]::MemberSet))
+  if (-not $set.Count) { return $object.PSObject.Properties }
   # A member set's dot reaches its own members, so .All is the list (its .Members would be a member named Members).
-  if ($set.Count) { $set[0].All } else { $object.PSObject.Properties }
+  $all = @($set[0].All)
+  $last = @{}   # ignores case: each case group's last index
+  for ($i = 0; $i -lt $all.Count; $i++) { $last[$all[$i].Name] = $i }
+  for ($i = 0; $i -lt $all.Count; $i++) {
+    if ($last[$all[$i].Name] -ne $i) { $all[$i]; continue }
+    $now = $object.PSObject.Properties[$all[$i].Name]
+    if ($now) { $now }
+  }
+  foreach ($p in $object.PSObject.Properties) { if (-not $last.ContainsKey($p.Name)) { $p } }
 }
 
 # A property of $object whose name is $name in the same case, or $null: PSObject.Properties[...] ignores case, and
@@ -2338,7 +2401,12 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
     # shell's. An empty one is then passed over with no warning, so with no fail note (probed on 2.1.336, 2026-12-04:
     # with the shell's 400000 and an empty entry the engine used the top level's 300000).
     $envText = ''; $envFrom = ''
-    if ($null -ne $envSet) { $envText = ConvertTo-EnvText $envSet.Value; $envFrom = "env.$($envSet.Name)" }
+    # An object or array in env is unprobed: it fails the row as ignored, and still hides the shell's value.
+    if ($null -ne $envSet) {
+      $envFrom = "env.$($envSet.Name)"
+      if ((Test-IsObject $envSet.Value) -or (Test-IsArray $envSet.Value)) { $notes += "$envFrom $(ConvertTo-NoteJson $envSet.Value) ignored: not a usable size" }
+      else { $envText = ConvertTo-EnvText $envSet.Value }
+    }
     elseif ($shellEnv) { $envText = $shellEnv; $envFrom = "$envName in the environment" }
     if ($envText) {
       $read = ConvertFrom-EnvWindow $envText
@@ -2397,10 +2465,12 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
   [pscustomobject]@{ Expected = ($want -join '; '); Actual = ($have -join '; '); Ok = $ok }
 }
 
-# The `Status line command` row: --labels exactly when the PC has no Nerd Font, as Set-StatusLineLabels leaves it.
+# The `Status line command` row: --labels exactly when the PC has no Nerd Font, as Set-StatusLineLabels leaves it. Its
+# keys count only in their exact case, as Claude Code reads them.
 function Get-StatusLineRow($settings, [bool]$hasNerdFont) {
-  $sl = $settings.PSObject.Properties['statusLine']
-  $cmd = if ($sl -and $sl.Value -and $sl.Value.PSObject.Properties['command']) { [string]$sl.Value.command } else { '' }
+  $sl = Get-ExactProperty $settings 'statusLine'
+  $c = if ($sl -and (Test-IsObject $sl.Value)) { Get-ExactProperty $sl.Value 'command' } else { $null }
+  $cmd = if ($c) { [string]$c.Value } else { '' }
   $want = if ($hasNerdFont) { 'statusbar\.py$' } else { 'statusbar\.py --labels$' }
   [pscustomobject]@{
     Expected = 'ends with statusbar.py' + $(if ($hasNerdFont) { '' } else { ' --labels' })
@@ -2919,7 +2989,8 @@ $repoMain = Get-MainCheckout $repo
 # A user-level autoMemoryDirectory, where a clone without its own keeps its memory: the first sync's source then.
 $userMemory = ''
 $userSettings = (Read-InstalledSettings $settingsPath).Settings
-if ($userSettings.PSObject.Properties['autoMemoryDirectory']) { $userMemory = [string]$userSettings.autoMemoryDirectory }
+$userMemoryProp = Get-ExactProperty $userSettings 'autoMemoryDirectory'   # its exact case, as Claude Code reads it
+if ($userMemoryProp) { $userMemory = [string]$userMemoryProp.Value }
 # -Project <path>: that clone's plugin step alone (see Invoke-ProjectPlugins), then its rows and the exit code. The rest
 # of a run is this PC's, which the run without -Project does; -Check makes it read only.
 if ($Project) {
@@ -3056,7 +3127,8 @@ if (-not $Check) {
 
   # 4. Merge settings.json
   Write-Step 'Merging settings.json'
-  $current = if (Test-Path $settingsPath) { Read-Utf8 $settingsPath | ConvertFrom-Json } else { [pscustomobject]@{} }
+  # Read and written with every key, those that differ only in case included (ConvertFrom-Json throws on them).
+  $current = if (Test-Path $settingsPath) { ConvertFrom-JsonExact (Read-Utf8 $settingsPath) } else { [pscustomobject]@{} }
 
   # Per-key rules (env and permissions merge; the rest is replaced) live in Merge-ClaudeSettings. A skill override the
   # template has dropped since the last run is taken back while it still holds the value that run wrote.
@@ -3065,7 +3137,7 @@ if (-not $Check) {
   foreach ($n in @(Remove-DroppedSkillOverrides $current $template $writtenOverrides)) { Write-Host "    removed from settings.json: skillOverrides.$n (the template no longer sets it)" }
   foreach ($d in @(Remove-UserAdvisor $current)) { Write-Host "    removed from settings.json: $d (the advisor is per project: advisor-switch skill)" }
   # The status line gets --labels or not after the font step (6b), once this run has installed the font or not.
-  Write-Utf8NoBom $settingsPath (($current | ConvertTo-Json -Depth 20) + "`n")
+  Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $current) + "`n")
   Save-SkillOverrides $stateFile $template   # only once settings.json holds them
 
   # 4b. The OneDrive sync (#143): <OneDrive>\Claude made and pinned, this clone's auto-memory shared through it (the
@@ -3095,10 +3167,10 @@ if (-not $Check) {
   # Step 1 backed up settings.json, statusline.py and keybindings.json; Windows Terminal settings are backed up below.
   Write-Step 'Removing the retired visual setup'
   $removed = 0
-  $cur = Read-Utf8 $settingsPath | ConvertFrom-Json
+  $cur = ConvertFrom-JsonExact (Read-Utf8 $settingsPath)
   $done = Remove-VisualSettings $cur
   if ($done.Count -gt 0) {
-    Write-Utf8NoBom $settingsPath (($cur | ConvertTo-Json -Depth 20) + "`n")
+    Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $cur) + "`n")
     Write-Host "    removed from settings.json: $($done -join ', ')"; $removed++
   }
   $gone = @()
@@ -3174,10 +3246,10 @@ if (-not $Check) {
 
   # 6b. Status bar icons, after the font step (and under -SkipFont too), so the run that installs the font gives icons.
   $hasNerdFont = @(Get-NerdFontFiles).Count -gt 0
-  $barSettings = Read-Utf8 $settingsPath | ConvertFrom-Json
+  $barSettings = ConvertFrom-JsonExact (Read-Utf8 $settingsPath)
   $barChange = Set-StatusLineLabels $barSettings $hasNerdFont
   if ($barChange) {
-    Write-Utf8NoBom $settingsPath (($barSettings | ConvertTo-Json -Depth 20) + "`n")
+    Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $barSettings) + "`n")
     if ($barChange -eq 'added') { Write-Color '    no Nerd Font: the status bar shows words (--labels) instead of icons' 228 }
     else { Write-Host '    a Nerd Font is installed: the status bar shows icons (--labels removed)' }
   }
@@ -3351,8 +3423,9 @@ $py = & python -c "import sys;print(sys.version_info[:2]>=(3,10))" 2>&1
 if (("$py").Trim() -ne 'True') {
   $failures += "status bar: python is not Python 3.10+ (the Windows Store alias?): $py"
 } else {
-  $slProp = $installed.PSObject.Properties['statusLine']
-  $barCommand = if ($slProp -and $slProp.Value) { [string]$slProp.Value.command } else { '' }
+  $slProp = Get-ExactProperty $installed 'statusLine'   # the keys in their exact case, as Claude Code reads them
+  $slCommand = if ($slProp -and (Test-IsObject $slProp.Value)) { Get-ExactProperty $slProp.Value 'command' } else { $null }
+  $barCommand = if ($slCommand) { [string]$slCommand.Value } else { '' }
   if (-not $barCommand) {
     $failures += 'status bar: ~/.claude/settings.json has no statusLine.command'
   } else {
@@ -3371,7 +3444,9 @@ if (("$py").Trim() -ne 'True') {
 # <repo>/mods/session-cards there). Prove the variable names this clone's folder (a worktree's main checkout's will do)
 # and that Claude Code accepts this clone's own folder (a worktree's, so a branch's -Check checks the branch's mod).
 Write-Step 'Session cards mod'
-$pdEnv = if ($installed.PSObject.Properties['env'] -and $installed.env) { $installed.env.PSObject.Properties['CLAUDE_CODE_PLUGIN_DIRS'] } else { $null }
+# env in its exact case, as Claude Code reads it; the variable's name in any case, as Windows reads it.
+$envProp = Get-ExactProperty $installed 'env'
+$pdEnv = if ($envProp -and (Test-IsObject $envProp.Value)) { $envProp.Value.PSObject.Properties['CLAUDE_CODE_PLUGIN_DIRS'] } else { $null }
 $cards = Test-SessionCardsMod $repo $(if ($pdEnv) { [string]$pdEnv.Value } else { '' })
 $modDir = $cards.Dir
 $modListed = $cards.Listed
@@ -3401,7 +3476,7 @@ Add-SameRow 'Terminal cellHeight' "$wantHeight, none on the default profile" $he
 $schemeActual = if (-not $wtLook) { 'no Windows Terminal settings' } elseif ($wtLook.ProfileScheme) { "$($wtLook.Scheme); default profile sets $($wtLook.ProfileScheme)" } else { "$($wtLook.Scheme)" }
 Add-SameRow 'Terminal colour scheme' "$wantScheme, none on the default profile" $schemeActual ([bool]($wtLook -and $wtLook.Scheme -eq $wantScheme -and -not $wtLook.ProfileScheme)) ([bool]$KeepScheme)
 Add-SameRow 'Claude Code settings' '~/.claude/settings.json, a JSON object' $settingsRead.State ($settingsRead.State -eq 'ok')
-$themeProp = $installed.PSObject.Properties['theme']
+$themeProp = Get-ExactProperty $installed 'theme'
 $wantTheme = [string]$template.theme
 # A custom theme (custom:<slug>) also needs its file, or Claude Code falls back to its default theme.
 $themeFileOk = -not $wantTheme.StartsWith('custom:') -or (Test-Path (Join-Path $claudeDir "themes\$($wantTheme.Substring(7)).json"))
