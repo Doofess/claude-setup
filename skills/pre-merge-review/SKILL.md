@@ -21,10 +21,11 @@ are the whole procedure; the gate rows further down apply only where it is wired
 1. **Auto-merge off.** Check it even on a PR you just opened: `gh pr view <n> --json url,autoMergeRequest,headRefOid`.
    If `autoMergeRequest` is not null, run `gh pr merge <n> --disable-auto`.
 2. **Everything pushed.** `git status -sb` shows no `ahead`; push if it does. Note the PR's `url` and `headRefOid`: the
-   head is the commit the review sees, and `record` needs it. If the session's checkout is not at that head, note its
-   branch and `git switch --detach <headRefOid>` (fetch the commit first if it is not local), so the review and step 4
-   read the files they judge; once step 4 is done, switch back to that branch. If the tree is not clean, ask the user
-   how to go on. Do not push again until step 5.
+   head is the commit the review sees, and `record` needs it. If the session's checkout is not at that head: with a
+   clean tree (otherwise ask the user how to go on), note its branch, or its commit if it has none, and
+   `git switch --detach <headRefOid>` (after `git fetch origin pull/<n>/head` if it is not local), so the review and
+   step 4 read the files they judge; switch back there once step 4 is done, or if you stop sooner. Do not push again
+   until step 5.
 3. **Review.** Skill tool, skill `code-review`, args `high <the PR's url>` (the full URL, never the bare number: the
    review resolves a number against the session's own repository, which may be another one; no `--comment`: `record`
    posts the summary). It runs in the background: wait for its result notification. Do not merge, and do not start a
@@ -42,11 +43,11 @@ are the whole procedure; the gate rows further down apply only where it is wired
      show its fix (step 5); name the line, test or user decision that shows it, or the known limit.
 5. **Fixes.** On prose (rules, skills, docs), fix a finding by removing redundant text or pointing at what already
    says it before adding a clause; on code, by a change with a test that fails without it, named in the verdict. A fix
-   no test can show is built only on the user's decision; otherwise its finding is named as a known limit in the PR's
-   description. Each added clause or code path draws the next round's findings. Commit the fixes, run the project's
-   checks, push. New commits are a new head: back to step 2 for it (note the new `headRefOid`), however small the
-   change. Stop when a review leaves nothing that needs a change. If a third round still finds something that needs a
-   change, stop and ask the user how to go on.
+   no test can show goes to the user: built if they decide so, otherwise its finding is named as a known limit in the
+   PR's description. Each added clause or code path draws the next round's findings. Commit the fixes on the PR's
+   branch, run the project's checks, push. New commits are a new head: back to step 2 for it (note the new
+   `headRefOid`), however small the change. Stop when a review leaves nothing that needs a change. If a third round
+   still finds something that needs a change, stop and ask the user how to go on.
 6. **Record.** Write the verdicts to a file outside the repository (the system temp folder) with the file-writing tool,
    not a shell heredoc or `echo`: the gate refuses any shell command whose text holds a merge, even as data.
    One line per finding (`fixed` or `not changed`, `file:line`, what changed or why not), every round, newest

@@ -979,19 +979,24 @@ class FixStepTest(unittest.TestCase):
 
     def test_a_code_finding_is_fixed_only_by_a_change_a_failing_test_shows(self):
         # SIM 0016 attempt 3 (#148): a round-1 code fix no test could show (it never fired on Windows) drew every
-        # important finding of round 2, which removed it. A fix no test shows is built only on the user's decision.
+        # important finding of round 2, which removed it. A fix no test shows goes to the user. Fixes land on the PR's
+        # branch, as step 2 may have returned the checkout elsewhere.
         fixes = self.step("5. **Fixes.**")
-        for anchor in ("on code", "a test that fails without it", "only on the user's decision", "known limit"):
+        for anchor in ("on code", "a test that fails without it", "no test can show goes to the user", "known limit",
+                       "commit the fixes on the pr's branch"):
             self.assertIn(anchor, fixes)
 
     def test_the_review_reads_a_checkout_at_the_prs_head(self):
         # SIM 0026 (#148): reviews ran in a checkout at an older commit, so one judged from the diff alone and
         # another searched the old files. The checkout returns to its branch after triage, as a detached HEAD hides
-        # `ahead` from `git status -sb` and the gate's push check.
+        # `ahead` from `git status -sb` and the gate's push check. The switch carries untracked files along, so the
+        # clean-tree condition comes before it.
         pushed = self.step("2. **Everything pushed.**")
-        for anchor in ("not at that head", "note its branch", "git switch --detach <headrefoid>",
-                       "once step 4 is done, switch back to that branch", "not clean, ask the user"):
+        for anchor in ("not at that head", "with a clean tree (otherwise ask the user", "note its branch",
+                       "its commit if it has none", "git fetch origin pull/<n>/head", "git switch --detach <headrefoid>",
+                       "once step 4 is done, or if you stop sooner"):
             self.assertIn(anchor, pushed)
+        self.assertLess(pushed.index("clean tree"), pushed.index("git switch --detach"))
 
 
 if __name__ == "__main__":
