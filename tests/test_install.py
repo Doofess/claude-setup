@@ -3699,6 +3699,16 @@ class NewPcBase:
                 r = self.labels({"statusLine": {"command": command}, "theme": "x"}, font)
                 self.assertEqual(r, {"Result": "", "Settings": {"statusLine": {"command": command}, "theme": "x"}})
 
+    def test_labels_follow_the_font_on_every_spelling_of_ours(self):
+        # PR #211 review round 2: a trailing space hid --labels, so a second one was added and the command was no
+        # longer ours.
+        for command, font, result, after in ((self.BAR + " --labels ", True, "removed", self.BAR),
+                                             (self.BAR + " --labels ", False, "", self.BAR + " --labels "),
+                                             (self.BAR + " ", False, "added", self.BAR + " --labels")):
+            with self.subTest(command=command, font=font):
+                r = self.labels({"statusLine": {"command": command}}, font)
+                self.assertEqual((r["Result"], r["Settings"]["statusLine"]["command"]), (result, after))
+
     def test_labels_leave_another_apps_command_alone(self):
         for command in self.FOREIGN:
             for font in (True, False):
@@ -3758,6 +3768,14 @@ class NewPcBase:
                 self.assertEqual(r["Expected"], "ends with statusbar.py" + ("" if font else " --labels"))
         r = self.bar_row({}, True)
         self.assertEqual((r["Actual"], r["Ok"]), ("unset", False))
+        # PR #211 review round 2: Ok follows Get-StatusLineOwner, so every spelling of ours passes, and none of another.
+        quoted = 'python -I -S "~/.claude/statusbar.py"'
+        for command, font, ok in ((quoted, True, True), (quoted + " --labels", False, True), (quoted, False, False),
+                                  (self.BAR + " ", True, True), (self.BAR + " --labels ", False, True),
+                                  (self.BAR + " --labels ", True, False), ("python ~/.claude/statusline.py", True, False)):
+            with self.subTest(command=command, font=font):
+                r = self.bar_row({"statusLine": {"command": command}}, font)
+                self.assertEqual((r["Actual"], r["Ok"], r["Kept"]), (command, ok, False))
 
     def test_the_status_line_row_reads_its_keys_in_their_exact_case(self):
         # PR #172 round 1: keys that differ only in case share one property holding the last, so a later StatusLine
