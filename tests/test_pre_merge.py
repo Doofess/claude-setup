@@ -900,6 +900,11 @@ class RoundTest(GateCase):
             ([record_comment(SHA_A), record_comment(SHA_A, rest=", round 1 (built-in)\n\nfixed: x\n")], 2),
             ([record_comment(SHA_A), record_comment(sha_c)], 3),
             ([record_comment(SHA_A), record_comment(SHA_B)], 2),  # the current head's own record adds none
+            # PR #170 round 1: rounds go in order, and a head reviewed again after another is a new round
+            ([record_comment(SHA_B), record_comment(SHA_A)], 3),
+            ([record_comment(SHA_B), record_comment(SHA_A), record_comment(SHA_B)], 3),
+            ([record_comment(SHA_A), {"body": "LGTM", "viewerDidAuthor": True}, record_comment(SHA_A),
+              record_comment(sha_c), record_comment(SHA_B), record_comment(SHA_B)], 3),
             ([record_comment(SHA_A, mine=False), {"body": "Pre-merge review of " + sha_c, "viewerDidAuthor": True},
               {"body": "LGTM", "viewerDidAuthor": True}], 1),
         ]
@@ -936,6 +941,29 @@ class RoundTest(GateCase):
                          ["**Pre-merge review** of %s, round %d (built-in `/code-review high`)" % (sha, k)
                           for sha, k in ((SHA_A, 1), (SHA_B, 2))])
         self.assertIsNone(self.check("gh pr merge 7" + " --match-head-commit " + SHA_B))
+
+    def test_a_pending_round_posts_its_comment_and_writes_no_gate_record(self):
+        # PR #170 round 1: a round whose fixes are still to be pushed counts, but its head must not merge if the
+        # push fails or the session stops.
+        p = self.record(URL, SHA_A, None, "--pending")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertIn("round 1", p.stdout)
+        self.assertIn("no gate record", p.stdout)
+        self.assertEqual(self.record_files(), [])
+        self.assertIn("#7", self.denial("gh pr merge 7" + PIN))
+        (comment,) = [c for c in self.calls() if c["args"][:2] == ["pr", "comment"]]
+        self.assertTrue(comment["body"].startswith("**Pre-merge review** of %s, round 1 " % SHA_A))
+
+    def test_a_pending_round_counts_for_a_head_that_moved(self):
+        # PR #170 round 1: a head that moved before step 6 left its round uncounted, so the cap could be put off.
+        self.set_state([pr(sha=SHA_B)])
+        p = self.record(URL, SHA_A[:7], None, "--pending")  # a prefix cannot name a head the PR no longer has
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("full", p.stderr)
+        p = self.record(URL, SHA_A, None, "--pending")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertEqual(self.record_files(), [])
+        self.assertEqual(self.run_gate(["round", URL]).stdout.strip(), "round 2 at bbbbbbb")
 
 
 class PatternTimeTest(unittest.TestCase):
@@ -1057,7 +1085,8 @@ class FixStepTest(unittest.TestCase):
         # of a defect that survives or of a project with no tracker. A defect fix is a new head, so it goes back to
         # step 2 and its own round; step 6 waits for a round with no such defect.
         # #167: every round records, so step 6, after the record, sends a round with fix commits back to step 2 and
-        # one without to the merge.
+        # one without to the merge. PR #170 round 1: a round with fixes, or whose head moved, records `--pending`, so
+        # it counts and its head gets no gate record; only the round that goes on to step 7 writes one.
         fixes = self.step("5. **Fixes.**")
         for anchor in ("a round is a head's review (a step-3 rerun is the same round",
                        "from round 3 on, fix only a **defect the pr introduces**", "a fix round included",
@@ -1068,9 +1097,12 @@ class FixStepTest(unittest.TestCase):
             self.assertIn(anchor, fixes)
         for gone in ("stop and ask the user how to go on", "fix only a **regression**", "or would send to the user"):
             self.assertNotIn(gone, fixes)
-        self.assertIn("if step 5 committed fixes, push them and go back to step 2 for the new head, however small the "
-                      "change; otherwise go on to step 7, without asking about the filed ones",
-                      self.step("6. **Record.**"))
+        record = self.step("6. **Record.**")
+        for anchor in ("add `--pending` if step 5 committed fixes or the head moved since step 2",
+                       "the gate gets no record", "go back to step 2 for the new head, however small the change",
+                       "otherwise go on to step 7, without asking about the filed ones"):
+            self.assertIn(anchor, record)
+        self.assertLess(record.index("--pending"), record.index("step 7"))
         # Step 4 sends a workflow or policy finding to the user; read in order, it points at step 5's filing. A claim
         # only a merge, a push or a GitHub write could settle still goes to the user.
         self.assertIn("goes to the user (from round 3 on, step 5 files it)", self.step("4. **Check the findings.**"))
@@ -1105,9 +1137,10 @@ class FixStepTest(unittest.TestCase):
         # #167: a pull fails without a conflict too (diverged with no pull.rebase, no upstream, local changes), a
         # branch with no upstream shows no `ahead`, and a merger running in this checkout leaves its tree clean
         # between commands, so the switch waits for it.
+        # PR #170 round 1: `git pull` with no upstream fails, so the upstream comes first.
         pushed = self.step("2. **Everything pushed.**")
-        for anchor in ("where a checkout has the pr's branch: `git pull` there, again before step 5 commits on it",
-                       "if it shows no upstream, `git push -u origin <branch>` first",
+        for anchor in (("where a checkout has the pr's branch: if `git status -sb` shows no upstream, "
+                        "`git push -u origin <branch>`; then `git pull` there, again before step 5 commits on it"),
                        "if a pull or push fails, ask the user",
                        "of the pr's repository but not at that head, no agent works in it,",
                        "`git status --porcelain` prints nothing", "git fetch origin pull/<n>/head",
@@ -1129,10 +1162,14 @@ class FixStepTest(unittest.TestCase):
         # The record runs before the fixes are pushed, while the PR's head is still the reviewed one.
         self.assertIn('`python "<this skill\'s folder>/gate.py" round <pr url>` prints its number',
                       self.step("5. **Fixes.**"))
+        # PR #170 round 1: one verdict file per round, as the file-writing tool will not overwrite a file the session
+        # has not read, and the closing report reads every round from the PR's record comments.
         record = self.step("6. **Record.**")
-        for anchor in ("each round", "pre-merge-<owner>.<repo>-<n>.txt", "recorded <url> at <sha7>, round <k>"):
+        for anchor in ("each round", "pre-merge-<owner>.<repo>-<n>-r<k>.txt", "recorded <url> at <sha7>, round <k>"):
             self.assertIn(anchor, record)
-        self.assertLess(record.index("record <pr url> --head"), record.index("push them"))
+        self.assertLess(record.index("record <pr url> --head"), record.index("push the fixes"))
+        tell = self.flat(self.text().split("\nTell the user:", 1)[1].split("\n\n", 1)[0])
+        self.assertIn("from the pr's record comments", tell)
         self.assertIn("do not push again until step 6", self.step("2. **Everything pushed.**"))
         text = self.flat(self.text())
         for gone in ("round <k> <sha7>", "verdict file counts", "this round's line"):

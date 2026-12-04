@@ -6,11 +6,11 @@ check   PreToolUse hook (Bash, PowerShell and Monitor). Refuses a merge unless t
         `gh api` call), or a GraphQL `mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest` (the merge
         queue) with its `pullRequestId` written out in its own input (pinned by `expectedHeadOid` there). Refusal = a
         deny JSON on stdout, exit 0.
-record  `gate.py record <pr> --head <sha> --summary <file> [-R repo]`: posts the review summary as a PR comment and
-        writes the record for the PR's head, provided that head is still the commit the review saw (--head). The
-        comment names the review's round.
+record  `gate.py record <pr> --head <sha> --summary <file> [-R repo] [--pending]`: posts the review summary as a PR
+        comment and writes the record for the PR's head, provided that head is still the commit the review saw (--head).
+        The comment names the review's round. --pending posts the comment only (the head may have moved).
 round   `gate.py round <pr> [-R repo]`: prints the round of a review of the PR's head, counted from the record comments
-        on the PR: one round per head.
+        on the PR in order: one round per run of comments at one head.
 
 Choices: a `gh pr merge` or `git push` is found anywhere in the command text, quoted or not, so `bash -c "gh pr merge 3"`
 is caught and `grep 'gh pr merge' README.md` is refused too (a false refusal is cheap, a missed merge is not; telling
@@ -664,15 +664,16 @@ RECORD_HEAD_RE = re.compile(r"\s*\*\*Pre-merge review\*\* of ([0-9a-fA-F]{7,64})
 
 
 def round_of(comments, sha):
-    """The review round of `sha`: 1 + the other heads named by the record comments the gh user posted on the PR.
+    """The review round of `sha`, from the record comments the gh user posted on the PR, in order: a run of comments
+    at one head is one round. If the last run is at `sha`, that is its round; otherwise `sha` starts the next one.
     Why the user's own: anyone can comment, and a quoted record would raise the count."""
-    heads = set()
+    runs = []
     for c in comments if isinstance(comments, list) else []:
         if isinstance(c, dict) and c.get("viewerDidAuthor") is True and isinstance(c.get("body"), str):
             m = RECORD_HEAD_RE.match(c["body"])
-            if m and m.group(1).lower() != sha.lower():
-                heads.add(m.group(1).lower())
-    return len(heads) + 1
+            if m and (not runs or runs[-1] != m.group(1).lower()):
+                runs.append(m.group(1).lower())
+    return len(runs) if runs and runs[-1] == sha.lower() else len(runs) + 1
 
 
 def round_cmd(argv):
@@ -695,6 +696,8 @@ def record(argv):
     ap.add_argument("--head", required=True, help="the commit the review saw (full SHA or a prefix of 7+ characters)")
     ap.add_argument("--summary", required=True)
     ap.add_argument("-R", "--repo")
+    ap.add_argument("--pending", action="store_true",
+                    help="post the comment only, so the round counts, with no gate record; the head may have moved")
     args = ap.parse_args(argv)
 
     def fail(msg):
@@ -722,8 +725,12 @@ def record(argv):
         return fail("PR #%s is %s, not OPEN. Only an open PR is reviewed and recorded (%s)."
                     % (pr.get("number"), pr.get("state"), SKILL))
     if not sha.lower().startswith(seen):
-        return fail("the head moved since the review: it saw %s, the PR is now at %s. Review the new head with %s."
-                    % (seen[:7], sha[:7], SKILL))
+        if not args.pending:
+            return fail("the head moved since the review: it saw %s, the PR is now at %s. Review the new head with %s "
+                        "(--pending still posts this round's comment)." % (seen[:7], sha[:7], SKILL))
+        if len(seen) not in (40, 64):
+            return fail("the head moved, so --head must be the reviewed commit's full SHA, got %r" % args.head)
+        sha = seen  # the comment names the reviewed head, so its round counts
     k = round_of(pr.get("comments"), sha)
     body = "**Pre-merge review** of %s, round %d (built-in `/code-review high`)\n\n%s\n" % (sha, k, summary)
     if body_posted(pr.get("comments"), body):  # a retry after a timeout or a failed record write: post it once
@@ -742,6 +749,9 @@ def record(argv):
                 pass
         if code != 0:
             return fail("the PR comment was not posted, so nothing is recorded (%s)" % err)
+    if args.pending:  # Why: a head with fixes still to push must not pass the gate if the push fails
+        print("posted round %d at %s for %s; no gate record (--pending)" % (k, sha[:7], url))
+        return 0
     try:
         os.makedirs(record_dir(), exist_ok=True)
         path = record_path(url, sha)
@@ -762,8 +772,8 @@ def main(argv):
         return record(argv[2:])
     if len(argv) >= 2 and argv[1] == "round":
         return round_cmd(argv[2:])
-    print("usage: gate.py check | gate.py record <pr> --head <sha> --summary <file> [-R repo] | gate.py round <pr> "
-          "[-R repo]", file=sys.stderr)
+    print("usage: gate.py check | gate.py record <pr> --head <sha> --summary <file> [-R repo] [--pending] | "
+          "gate.py round <pr> [-R repo]", file=sys.stderr)
     return 2
 
 
