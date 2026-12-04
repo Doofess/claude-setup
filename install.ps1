@@ -2125,7 +2125,7 @@ function Get-CommitIdentityRow([string]$dir, [scriptblock]$git = { & git @args }
 # gives, for an object whose keys differ only in case too (ConvertFrom-Json throws on one in both engines; Claude Code's
 # settings keys are case-sensitive, so it reads such a file). PowerShell's property names ignore case, so those keys
 # share one property, holding the last of them, as Windows keeps one env variable whatever its case (not probed); each
-# key in its own case stays in the object's hidden ExactProperties member set, which Get-ExactProperty reads. An array
+# key in its own case stays in the object's hidden ExactProperties member set, which Get-ExactProperties reads. An array
 # comes back whole, as one value.
 function ConvertTo-ExactObject($node) {
   if ($node -is [System.Collections.IDictionary]) {
@@ -2217,8 +2217,9 @@ function Read-SettingsForMerge([string]$path) {
   $s
 }
 
-# The installed ~/.claude/settings.json for the checks: Settings (an empty object unless State is ok) and State (ok,
-# missing, or unreadable: why). -Check runs before the first install too, when the file is not there yet.
+# The installed ~/.claude/settings.json for the checks: Settings (an empty object unless the file is a JSON object) and
+# State (ok, missing, unreadable: why, or the keys that differ only in case). -Check runs before the first install too,
+# when the file is not there yet.
 function Read-InstalledSettings([string]$path) {
   $none = [pscustomobject]@{}
   if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return [pscustomobject]@{ Settings = $none; State = 'missing' } }
@@ -2230,6 +2231,10 @@ function Read-InstalledSettings([string]$path) {
     return [pscustomobject]@{ Settings = $none; State = "unreadable: $($_.Exception.Message)" }
   }
   if (-not (Test-IsObject $s)) { return [pscustomobject]@{ Settings = $none; State = 'unreadable: not a JSON object' } }
+  # Keys that differ only in case: the install refuses the file (Read-SettingsForMerge), so the State fails while the
+  # Settings are still read, as Claude Code reads them.
+  $dup = @(Get-CaseDuplicateKeys $s '')
+  if ($dup.Count) { return [pscustomobject]@{ Settings = $s; State = "keys that differ only in case, which the install refuses: $($dup -join '; ')" } }
   [pscustomobject]@{ Settings = $s; State = 'ok' }
 }
 
@@ -2469,9 +2474,12 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
       # my-claude-opus-5-5, claude-opus-5-5-20251101 and CLAUDE-OPUS-5-5[1M] do; claude-opus-5-50, and for claude-opus-5
       # claude-opus-5-5, do not (probed on 2.1.336: the -2 notes, section 4, and the -3 notes, section 1). The engine
       # also resolves a bare alias key (opus, sonnet), and applies the junk keys claude-opus-5-5-1 and claude-opus-5-5-0,
-      # none of which the row places. So a window entry that no model of the template claims fails the row ($unread),
-      # unless the canonical key is kept, which wins over every other spelling (the -3 notes, section 2).
+      # none of which the row places. So a window entry that no model of the template claims and that could resolve to
+      # this model fails the row ($unread): one holding no claude- model id (opus), or this model's id with a version
+      # tail ($tail: claude-opus-5-5-1). A key naming another model (claude-sonnet-5-5) does not. Neither counts when
+      # the canonical key is kept, which wins over every other spelling (the -3 notes, section 2).
       $holds = [regex]::Escape($modelId) + $idEnd
+      $tail = [regex]::Escape($modelId) + '-[0-9]{1,2}(?![0-9])'
       $unread = @()
       if ($per -and (Test-IsObject $per.Value)) {
         foreach ($e in Get-ExactProperties $per.Value) {
@@ -2481,7 +2489,8 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
           $key = ($e.Name -replace '\[[12]m\]', '').ToLowerInvariant()
           if (-not $modelId -or $key -cnotmatch $holds) {
             $claimed = @($ids | Where-Object { $_ -and $key -cmatch ([regex]::Escape($_) + $idEnd) }).Count
-            if (-not $claimed) { $unread += "modelSettings.$($e.Name) $(ConvertTo-NoteJson $acw.Value) not read: Claude Code may apply it" }
+            $couldBe = ($key -cnotmatch 'claude-[a-z0-9]+-[0-9]') -or ($modelId -and $key -cmatch $tail)
+            if ($couldBe -and -not $claimed) { $unread += "modelSettings.$($e.Name) $(ConvertTo-NoteJson $acw.Value) not read: Claude Code may apply it" }
             continue
           }
           $value = $acw.Value

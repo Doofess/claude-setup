@@ -469,7 +469,8 @@ After installing, the installer prints a `Same experience` table (`name  expecte
 row is wrong. It checks everything that decides what the screen looks like: the Nerd Font and Windows Terminal's font
 face and `cellHeight`, the `Campbell` colour scheme, `Claude Code settings` (`~/.claude/settings.json` there and a
 JSON object; before the first install it reads `missing`, a FAIL, and the rows that read the file fail with it, with
-no raw error), Claude Code's theme (`custom:clear` with its file), the status line command (ending in `--labels`
+no raw error; keys that differ only in case, which the install refuses (see the merge rules), fail it too, named, while
+the other rows still read the file), Claude Code's theme (`custom:clear` with its file), the status line command (ending in `--labels`
 exactly when the PC has no Nerd Font), `Auto-compact window` (the auto-compact window `~/.claude/settings.json` gives
 Opus 5.5, in Claude Code's order, probed on 2.1.332: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in its `env` or the shell's
 (one in `env` hides the shell's), then the model's `modelSettings` entry, then the top-level `autoCompactWindow`. Each
@@ -484,8 +485,9 @@ one or two digits) right after it (`claude-opus-5-5[1m]`, `CLAUDE-OPUS-5-5`, `cl
 model's canonical id (lowercase, no `[1m]` and no date: `claude-opus-5-5`) wins in either file order, else the first
 such key in file order. The engine also resolves a bare `opus` or `sonnet` key and applies the junk keys
 `claude-opus-5-5-1` and `-0`, which the row does not read: an entry with a window that no model of the template
-claims is a FAIL (`not read: Claude Code may apply it`), unless the canonical key is kept, which wins over every other
-spelling. The variable takes the `k` and `M` suffixes, as in `400k` or `0.4M`,
+claims and that could be the model's (a key holding no `claude-` model id, such as `opus`, or the model's id with a
+version tail, such as `claude-opus-5-5-1`) is a FAIL (`not read: Claude Code may apply it`), unless the canonical key
+is kept, which wins over every other spelling; a key naming another model (`claude-sonnet-5-5`) is not. The variable takes the `k` and `M` suffixes, as in `400k` or `0.4M`,
 thousands separators (`400,000`) and exponents (`4e5`), and reads a bare number as tokens, so `400` (or `400abc`) is
 raised to the 100000 minimum, while one such as `abc`, `0.5` or `auto` is ignored; an empty one is passed over with no FAIL, though an
 empty entry in `env` still hides the shell's value. A non-string value in `env` is read as its text: the number
@@ -652,7 +654,8 @@ retiring one needs an explicit step in `install.ps1`.
 
 The merge matches keys ignoring case, so it refuses a `settings.json` with two keys at any depth that differ only in
 case (`env` and `Env`): the install stops at its merge step, names the keys, and leaves the file as it is. Keep one
-spelling of each (Claude Code reads only the one in its own case) and run it again. `-Check` still reads such a file.
+spelling of each (Claude Code reads only the one in its own case) and run it again. `-Check` still reads such a file, and its
+`Claude Code settings` row fails it, naming the keys.
 
 Within one settings file Claude Code (2.1.332) takes a model's `modelSettings` window over the top-level
 `autoCompactWindow`, and clamps either to the model's context. A top-level `autoCompactWindow` applies to Sonnet 5.5

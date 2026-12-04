@@ -3479,7 +3479,8 @@ class NewPcBase:
         return path
 
     # -Check before the first install: no ~/.claude/settings.json yet (item 4).
-    READER = ("Read-Utf8", "ConvertTo-ExactObject", "ConvertFrom-JToken", "ConvertFrom-JsonExact", "Read-InstalledSettings")
+    READER = ("Read-Utf8", "ConvertTo-ExactObject", "ConvertFrom-JToken", "ConvertFrom-JsonExact", "Test-IsObject",
+              "Test-IsArray", "Get-ExactProperties", "Get-CaseDuplicateKeys", "Read-InstalledSettings")
 
     def read_settings(self, path, code_page=None):
         return self.run_fn(self.READER + ("Test-IsObject",), "Read-InstalledSettings $in.path", code_page=code_page, path=path)
@@ -3534,6 +3535,15 @@ class NewPcBase:
         for text in ('{"a": 1} x', '{"a": 1} {"b": 2}'):
             with self.subTest(text=text):
                 self.assertTrue(self.read_settings(self.scratch("settings.json", text))["State"].startswith("unreadable"))
+
+    def test_keys_that_differ_only_in_case_fail_the_settings_state_and_are_still_read(self):
+        # PR #172 round 3: the install refuses such a file (Read-SettingsForMerge), so -Check's Claude Code settings row
+        # fails it, naming the keys; the other rows still read it, as Claude Code does.
+        text = '{"env":{"A":"1"},"Env":{"B":"2"},"permissions":{"allow":["mine"]},"Permissions":{"deny":["j"]}}'
+        r = self.read_settings(self.scratch("settings.json", text))
+        self.assertEqual(r["State"], "keys that differ only in case, which the install refuses: env / Env; "
+                                     "permissions / Permissions")
+        self.assertEqual(r["Settings"], {"Env": {"B": "2"}, "Permissions": {"deny": ["j"]}})
 
     def test_the_reader_takes_a_leading_comment_where_convertfrom_json_does(self):
         # PR #172 round 2: on pwsh, JToken.ReadFrom took a leading comment as the whole value, then refused the object
@@ -3782,8 +3792,7 @@ class NewPcBase:
 
     def test_the_window_row_falls_back_to_the_top_level_then_auto(self):
         r = self.window_row({"autoCompactWindow": 300000, "modelSettings": {"claude-sonnet-5-5": {"autoCompactWindow": 1000000}}})
-        self.assertEqual((r["Actual"], r["Ok"]),
-                         (f"claude-opus-5-5: 300000 (top level), modelSettings.claude-sonnet-5-5 1000000 {self.UNREAD}", False))
+        self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 300000 (top level)", False))
         r = self.window_row({})
         self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: auto (unset)", True))
 
@@ -3817,13 +3826,14 @@ class NewPcBase:
                    "claude-opus-5-5-٢٠٢٥١١٠١", "claude-opus-5-5-2025110",
                    "claude-opus-5-5-202511011", "claude-opus-5-5-foo", "my-claude-opus-5-5", "claude-opus-5-5[1m",
                    "claude-[1m]opus-5-5"]
-        # A key the row does not apply fails it (PR #172 round 2): the engine resolves the alias opus to Opus 5.5.
-        not_applied = ["claude-opus-5-50", "claude-opus-5", "claude-opus-4-5", "opus"]
+        not_applied = ["claude-opus-5-50", "claude-opus-5", "claude-opus-4-5"]
         cases = [({"modelSettings": {key: {"autoCompactWindow": 300000}}}, "", f"claude-opus-5-5: 300000 (modelSettings {key})", False)
                  for key in applied]
-        cases += [({"modelSettings": {key: {"autoCompactWindow": 300000}}}, "",
-                   f"claude-opus-5-5: auto (unset), modelSettings.{key} 300000 {self.UNREAD}", False)
+        cases += [({"modelSettings": {key: {"autoCompactWindow": 300000}}}, "", "claude-opus-5-5: auto (unset)", True)
                   for key in not_applied]
+        # The alias opus the row does not apply, so it fails it (PR #172 round 2): the engine resolves it to Opus 5.5.
+        cases.append(({"modelSettings": {"opus": {"autoCompactWindow": 300000}}}, "",
+                      f"claude-opus-5-5: auto (unset), modelSettings.opus 300000 {self.UNREAD}", False))
         self.assert_window_rows(cases)
 
     UNREAD = "not read: Claude Code may apply it"
@@ -3843,6 +3853,11 @@ class NewPcBase:
              f"claude-opus-5-5: 400000 (modelSettings claude-opus-5-5[1m]), modelSettings.opus 300000 {self.UNREAD}", False),
             ({"modelSettings": {"opus": {"effortLevel": "high"}, "sonnet": {"autoCompactWindow": None}}}, "",
              f"claude-opus-5-5: auto (unset), modelSettings.sonnet null {self.UNREAD}", False),
+            # PR #172 round 3: only a key that could resolve to the model counts, one holding no claude- model id or
+            # holding this model's id with a tail the row cannot read; a key naming another model does not.
+            ({"modelSettings": {"claude-sonnet-5-5": {"autoCompactWindow": 1000000}, "claude-opus-4-5": {"autoCompactWindow": 1},
+                                "My-Claude-Opus-5-5-0[1M]": {"autoCompactWindow": 300000}}}, "",
+             f"claude-opus-5-5: auto (unset), modelSettings.My-Claude-Opus-5-5-0[1M] 300000 {self.UNREAD}", False),
             ({"modelSettings": dict(opus, opus={"autoCompactWindow": 300000}, **{"claude-sonnet-5-5": {"autoCompactWindow": 500000}})}, "",
              "claude-opus-5-5: 400000 (modelSettings)", True),
             ({"modelSettings": {"opus": {"autoCompactWindow": 300000}}, "env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "400000"}}, "",
@@ -3887,7 +3902,9 @@ class NewPcBase:
         runs = [(per(order), actual, ok) for entries, actual, ok in cases for order in orders(entries)]
         rows = self.read_window_rows([t for t, _, _ in runs], model)
         for (text, actual, ok), r in zip(runs, rows, strict=True):
-            self.assertEqual((r["State"], r["Actual"], r["Ok"]), ("ok", actual, ok), text)
+            # Read: ok, or keys that differ only in case (CLAUDE-OPUS-5-5 beside claude-opus-5-5), which the row reads.
+            self.assertFalse(r["State"].startswith(("missing", "unreadable")), text)
+            self.assertEqual((r["Actual"], r["Ok"]), (actual, ok), text)
 
     def test_the_canonical_key_wins_in_either_order(self):
         # Probed on 2.1.336 (the -3 notes, section 2): running claude-opus-5-5[1m], the key claude-opus-5-5 beat the
@@ -3915,8 +3932,7 @@ class NewPcBase:
         first_wins("claude-opus-5-5-20251101", "my-claude-opus-5-5", "claude-opus-5-5-20251101")
         first_wins("claude-opus-5-5", "my-claude-opus-5-5", "Claude-Opus-5-5")
         self.assert_key_order(None, [([("claude-opus-5-50", 300000), ("claude-opus-5-5-foo", 400000)],
-                                      f"claude-opus-5-5: 400000 (modelSettings claude-opus-5-5-foo), modelSettings.claude-opus-5-50 300000 {self.UNREAD}",
-                                      False)])
+                                      "claude-opus-5-5: 400000 (modelSettings claude-opus-5-5-foo)", True)])
 
     # The value forms, as Claude Code 2.1.336 reads them (engine probe, 2026-12-04: C:\dev\agent-wiki\shared\notes\
     # claude-code\2026-12-04-auto-compact-window-parsing.md). A model entry of "auto": test_opus_auto_window_is_400000.
@@ -3993,9 +4009,11 @@ class NewPcBase:
             ('{"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000", "claude_code_auto_compact_window": "400k"}, '
              '"Env": {}, "modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 1000000}}, %s}' % bar,
              "claude-opus-5-5: 400k (env.claude_code_auto_compact_window)", True)]
+        # The Claude Code settings row fails each (PR #172 round 3: the install refuses them).
         rows = self.read_window_rows([t for t, _, _ in cases])
         for (text, actual, ok), r in zip(cases, rows, strict=True):
-            self.assertEqual(r, {"State": "ok", "Command": "bar", "Actual": actual, "Ok": ok}, text)
+            self.assertTrue(r.pop("State").startswith("keys that differ only in case, which the install refuses: "), text)
+            self.assertEqual(r, {"Command": "bar", "Actual": actual, "Ok": ok}, text)
 
     def test_a_value_is_shown_with_every_key_and_an_integral_number_as_an_integer(self):
         # PR #172 round 1: a note showed an object by its last key of those that differ only in case, and an integral
