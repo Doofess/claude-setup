@@ -3630,19 +3630,25 @@ class NewPcBase:
     WINDOW = ("Test-IsObject", "Get-ExactProperties", "Get-ExactProperty","ConvertFrom-SettingsWindow", "ConvertFrom-EnvWindow", "ConvertTo-NoteJson", "ConvertTo-EnvText",
               "Get-AutoCompactRow")
 
-    def window_rows(self, cases):
+    def template_for(self, model):
+        """A scratch template whose modelSettings gives only `model` the window 400000; None is the repo's template."""
+        if model is None:
+            return os.path.join(ROOT, "settings.json")
+        return self.scratch("settings.json", json.dumps({"modelSettings": {model: {"autoCompactWindow": 400000}}}))
+
+    def window_rows(self, cases, model=None):
         """The row for each (settings, shell_env) case, in one engine process."""
         out = self.run_fn(self.WINDOW, "$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
                           "@(foreach ($c in $in.cases) { Get-AutoCompactRow $c.settings $tpl ([string]$c.shell) })",
-                          cases=[{"settings": s, "shell": e} for s, e in cases], template=os.path.join(ROOT, "settings.json"))
+                          cases=[{"settings": s, "shell": e} for s, e in cases], template=self.template_for(model))
         return out if isinstance(out, list) else [out]
 
     def window_row(self, settings, shell_env=""):
         return self.window_rows([(settings, shell_env)])[0]
 
-    def assert_window_rows(self, cases):
-        """cases: (settings, shell_env, Actual, Ok); an Actual of None checks only Ok."""
-        rows = self.window_rows([(s, e) for s, e, _, _ in cases])
+    def assert_window_rows(self, cases, model=None):
+        """cases: (settings, shell_env, Actual, Ok); an Actual of None checks only Ok. model: the template's one model."""
+        rows = self.window_rows([(s, e) for s, e, _, _ in cases], model)
         self.assertEqual(len(rows), len(cases))
         for (settings, shell, actual, ok), r in zip(cases, rows, strict=True):
             got = (r["Actual"], r["Ok"]) if actual is not None else (None, r["Ok"])
@@ -3671,7 +3677,7 @@ class NewPcBase:
             ({"autoCompactWindow": "auto"}, "",
              f'claude-opus-5-5: auto (unset), top-level autoCompactWindow "auto" {self.DROPPED}', False)])
 
-    def test_the_exact_model_key_beats_a_dated_or_1m_spelling(self):
+    def test_the_canonical_model_key_beats_a_dated_or_1m_spelling(self):
         r = self.window_row({"modelSettings": {"claude-opus-5-5[1m]": {"autoCompactWindow": 400000}}})
         self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 400000 (modelSettings claude-opus-5-5[1m])", True))
         r = self.window_row({"modelSettings": {"claude-opus-5-5-20261101": {"autoCompactWindow": 400000},
@@ -3695,19 +3701,64 @@ class NewPcBase:
                   for key in not_applied]
         self.assert_window_rows(cases)
 
-    def test_the_exact_key_wins_else_the_first_that_applies(self):
-        # Read from 2.1.336's binary (the -2 notes, section 3): an exact spelling wins over a canonicalised one, else
-        # the first seen. Read from a file, as the driver's ConvertFrom-Json refuses keys that differ only in case.
+    def test_a_version_segment_after_the_id_is_another_model(self):
+        # Probed on 2.1.336 (the -3 notes, section 1): claude-opus-4-1 does not apply to claude-opus-4, nor
+        # claude-sonnet-4-5 to claude-sonnet-4, nor claude-opus-5-5 to claude-opus-5. The row reads a - and one or two
+        # digits right after the id as a version; an 8-digit date is not one. Known limit: the engine applies the junk
+        # keys claude-opus-5-5-1 and claude-opus-5-5-0, which the row reads as versions too.
+        def entry(key):
+            return {"modelSettings": {key: {"autoCompactWindow": 300000}}}
+        for model, key in (("claude-opus-4", "claude-opus-4-1"), ("claude-sonnet-4", "claude-sonnet-4-5"),
+                           ("claude-opus-5", "claude-opus-5-5"), ("claude-opus-5", "claude-opus-5-55"),
+                           ("claude-opus-5", "claude-opus-5-5[1m]"), ("claude-opus-5", "claude-opus-5-5-20251101"),
+                           ("claude-opus-5-5", "claude-opus-5-5-1"), ("claude-opus-5-5", "claude-opus-5-5-0")):
+            with self.subTest(model=model, key=key):
+                # Unset, Opus 5.5's window is 400000; the retired models' auto windows are not known.
+                self.assert_window_rows([(entry(key), "", f"{model}: auto (unset)", model == "claude-opus-5-5")], model)
+        for model, key in (("claude-opus-4", "claude-opus-4"), ("claude-opus-5", "claude-opus-5-20251101"),
+                           ("claude-opus-5", "claude-opus-5-foo"), ("claude-opus-5", "claude-opus-5-555")):
+            with self.subTest(model=model, key=key):
+                self.assert_window_rows([(entry(key), "", f"{model}: 300000 (modelSettings{'' if key == model else ' ' + key})",
+                                          False)], model)
+
+    def assert_key_order(self, model, cases, reversed_too=True):
+        """cases: (entries in file order, Actual, Ok), each also run in the reverse order with the same result unless
+        reversed_too is False. Read from a file, as the driver's ConvertFrom-Json refuses keys that differ only in case."""
         def per(entries):
             return json.dumps({"modelSettings": {k: {"autoCompactWindow": v} for k, v in entries}})
-        cases = [(per([("CLAUDE-OPUS-5-5", 300000), ("claude-opus-5-5", 400000)]), "claude-opus-5-5: 400000 (modelSettings)"),
-                 (per([("my-claude-opus-5-5", 400000), ("Claude-Opus-5-5", 300000)]),
-                  "claude-opus-5-5: 400000 (modelSettings my-claude-opus-5-5)"),
-                 (per([("claude-opus-5-50", 300000), ("claude-opus-5-5-foo", 400000)]),
-                  "claude-opus-5-5: 400000 (modelSettings claude-opus-5-5-foo)")]
-        rows = self.read_window_rows([t for t, _ in cases])
-        for (text, actual), r in zip(cases, rows, strict=True):
-            self.assertEqual((r["State"], r["Actual"], r["Ok"]), ("ok", actual, True), text)
+        orders = (lambda e: (e, e[::-1])) if reversed_too else (lambda e: (e,))
+        runs = [(per(order), actual, ok) for entries, actual, ok in cases for order in orders(entries)]
+        rows = self.read_window_rows([t for t, _, _ in runs], model)
+        for (text, actual, ok), r in zip(runs, rows, strict=True):
+            self.assertEqual((r["State"], r["Actual"], r["Ok"]), ("ok", actual, ok), text)
+
+    def test_the_canonical_key_wins_in_either_order(self):
+        # Probed on 2.1.336 (the -3 notes, section 2): running claude-opus-5-5[1m], the key claude-opus-5-5 beat the
+        # key claude-opus-5-5[1m] in both file orders. A key that is the model's id lowercased, with [1m], [2m] and a
+        # date gone, wins over every other spelling.
+        self.assert_key_order("claude-opus-5-5[1m]", [
+            ([("claude-opus-5-5[1m]", 300000), ("claude-opus-5-5", 400000)],
+             "claude-opus-5-5[1m]: 400000 (modelSettings claude-opus-5-5)", True)])
+        self.assert_key_order("claude-opus-5-5-20251101", [
+            ([("claude-opus-5-5-20251101", 300000), ("claude-opus-5-5", 400000)],
+             "claude-opus-5-5-20251101: 400000 (modelSettings claude-opus-5-5)", True)])
+        self.assert_key_order(None, [
+            ([("CLAUDE-OPUS-5-5", 300000), ("claude-opus-5-5", 400000)], "claude-opus-5-5: 400000 (modelSettings)", True),
+            ([("claude-opus-5-5[1m]", 300000), ("claude-opus-5-5", 400000)], "claude-opus-5-5: 400000 (modelSettings)", True)])
+
+    def test_else_the_first_key_that_applies_wins_and_the_models_own_spelling_gets_no_preference(self):
+        # Probed on 2.1.336 (the -3 notes, section 3): running claude-opus-5-5-20251101, with my-claude-opus-5-5 and
+        # Claude-Opus-5-5-20251101, the first in file order won, in both orders.
+        def first_wins(model, a, b):
+            cases = [([(first, 400000), (second, 300000)],
+                      f"{model}: 400000 (modelSettings{'' if first == model else ' ' + first})", True)
+                     for first, second in ((a, b), (b, a))]
+            self.assert_key_order(model, cases, reversed_too=False)
+        first_wins("claude-opus-5-5-20251101", "my-claude-opus-5-5", "Claude-Opus-5-5-20251101")
+        first_wins("claude-opus-5-5-20251101", "my-claude-opus-5-5", "claude-opus-5-5-20251101")
+        first_wins("claude-opus-5-5", "my-claude-opus-5-5", "Claude-Opus-5-5")
+        self.assert_key_order(None, [([("claude-opus-5-50", 300000), ("claude-opus-5-5-foo", 400000)],
+                                      "claude-opus-5-5: 400000 (modelSettings claude-opus-5-5-foo)", True)])
 
     # The value forms, as Claude Code 2.1.336 reads them (engine probe, 2026-12-04: C:\dev\agent-wiki\shared\notes\
     # claude-code\2026-12-04-auto-compact-window-parsing.md). A model entry of "auto": test_opus_auto_window_is_400000.
@@ -3762,13 +3813,13 @@ class NewPcBase:
                           f"claude-opus-5-5: auto (unset), top-level autoCompactWindow {shown} {self.DROPPED}", False))
         self.assert_window_rows(cases)
 
-    def read_window_rows(self, texts):
+    def read_window_rows(self, texts, model=None):
         """For each settings.json text: Read-InstalledSettings's State, its statusLine.command and the window row."""
         out = self.run_fn(self.READER + self.WINDOW,
                           "$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
                           "@(foreach ($p in $in.paths) { $read = Read-InstalledSettings $p; $row = Get-AutoCompactRow $read.Settings $tpl ''; "
                           "[pscustomobject]@{ State = $read.State; Command = $read.Settings.statusLine.command; Actual = $row.Actual; Ok = $row.Ok } })",
-                          paths=[self.scratch("settings.json", t) for t in texts], template=os.path.join(ROOT, "settings.json"))
+                          paths=[self.scratch("settings.json", t) for t in texts], template=self.template_for(model))
         return out if isinstance(out, list) else [out]
 
     def test_keys_that_differ_only_in_case_load_and_each_counts_in_its_own_case(self):
@@ -3817,7 +3868,7 @@ class NewPcBase:
                                    f'modelSettings.claude-opus-5-5 "400k" {self.DROPPED_MODEL}'), False)])
 
     def test_a_dropped_spelling_counts_only_where_it_would_have_been_used(self):
-        # Read from 2.1.336's binary: the exact key wins, else the first other spelling with a kept value. A dropped
+        # Read from 2.1.336's binary: the canonical key wins, else the first other spelling with a kept value. A dropped
         # entry fails the row only where, kept, it would have been the window, as a dropped top level does.
         def per(entries):
             return {"modelSettings": {k: {"autoCompactWindow": v} for k, v in entries}}
