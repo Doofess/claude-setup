@@ -47,7 +47,11 @@
  10. Sets VS Code's integrated terminal (and VS Code Insiders' when installed) from terminal/vscode.json in the user
      settings.json: the Nerd Font, Campbell's colours and a minimum contrast ratio of 1; every other key stays, then
      installs the linters the builders' check hooks run when missing: ruff (winget) and package.json's Biome (npm ci,
-     in the main checkout when this clone is a worktree), and installs Matt Pocock's plugin
+     in the main checkout when this clone is a worktree), then each of the designer's tools that is missing: Python
+     3.13 (winget, off PATH), rembg under it (pip), Playwright with Chromium in %LOCALAPPDATA%\designer-tools (npm),
+     resvg, ImageMagick 7, Inkscape and pastel (winget; the ImageMagick and Inkscape installers are machine-wide, so
+     Windows asks for permission), svgo (npm) and the vtracer CLI (its pinned release zip, into
+     %LOCALAPPDATA%\designer-tools\bin, added to the user Path); never Photoshop. Then installs Matt Pocock's plugin
      (mattpocock-skills@claude-plugins-official, which this repo's .claude/settings.json enables) at project scope from
      this clone when it is not installed for it, adding the claude-plugins-official marketplace first when it is missing
  11. Runs the status bar command from the installed settings.json on sample data and fails when its line is wrong
@@ -56,8 +60,8 @@
  13. Prints the `Same experience` table (font, colour scheme, the settings file, Claude Code theme, status line, Opus
      5.5's auto-compact window, mod folder, tool versions and the native Claude Code install, the global rules file,
      the saved workflows, the agent-wiki clone, this clone's and the wiki's commit identities, the pre-merge gate
-     script, ruff, Biome, Matt Pocock's plugin and the OneDrive sync's folder, shared memory, keybindings and memory
-     conflicts) and fails when a row is FAIL
+     script, ruff, Biome, Matt Pocock's plugin, the designer's tools and the newest Photoshop ProgID, and the OneDrive
+     sync's folder, shared memory, keybindings and memory conflicts) and fails when a row is FAIL
 
 .PARAMETER SkipFont
   Do not install a Nerd Font or touch the Windows Terminal font (the font rows of the check read `kept`).
@@ -1172,6 +1176,26 @@ function Remove-UserPathEntry([string]$dir, [string]$subKey = 'Environment') {
   return $changed
 }
 
+# Puts $dir at the end of the USER Path, as Remove-UserPathEntry takes it off: read and written raw in its own kind (a
+# missing value is made an ExpandString), never the machine Path, and for the real Environment key this process's Path
+# too. An entry equal to it in any slash style, case or trailing slash counts as there. Returns $true when the registry changed.
+function Add-UserPathEntry([string]$dir, [string]$subKey = 'Environment') {
+  $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($subKey)
+  $changed = $false
+  try {
+    $cur = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $want = Format-DirKey $dir
+    if (@($cur -split ';' | Where-Object { $_.Trim() -and (Format-DirKey $_) -eq $want }).Count -eq 0) {
+      $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString
+      if ($null -ne $key.GetValue('Path') -and $key.GetValueKind('Path') -eq [Microsoft.Win32.RegistryValueKind]::String) { $kind = [Microsoft.Win32.RegistryValueKind]::String }
+      $key.SetValue('Path', ((@($cur -split ';' | Where-Object { $_.Trim() }) + $dir) -join ';'), $kind)
+      $changed = $true
+    }
+  } finally { $key.Close() }
+  if ($subKey -eq 'Environment' -and @($env:Path -split ';' | Where-Object { $_.Trim() -and (Format-DirKey $_) -eq (Format-DirKey $dir) }).Count -eq 0) { $env:Path = "$env:Path;$dir" }
+  return $changed
+}
+
 # Removes the Kotlin language server the old installer put under $root (<root>\<version>, and the shim folder <root>\bin with
 # kotlin-lsp.cmd) and the shim folder from the user Path. Returns what it removed.
 function Remove-KotlinLsp([string]$root, [string]$subKey = 'Environment') {
@@ -1524,6 +1548,122 @@ function Install-Biome([string]$repoDir, [scriptblock]$biome, [scriptblock]$npm,
   if ($code -eq 0 -and $after.State -eq 'ok') { $r.Action = 'installed' }
   else { $r.Action = 'failed'; $r.Error = "npm ci in $($s.Dir) left Biome $($after.State) (want $($after.Want)): $(@($out)[-1])" }
   return $r
+}
+
+# ---- The designer's tools ----
+# The command-line tools the designer's skills run (#197): resvg, ImageMagick 7, Inkscape, svgo, pastel and the vtracer
+# CLI, each installed when missing and left as it is when present, by the route platform-scout confirmed on 2026-12-04
+# (agent-wiki shared/notes/windows/2026-12-04-designer-local-tools-install.md). Photoshop is the user's own install:
+# this script only reads which one is newest, and never installs or updates it.
+
+# One entry per tool: Name (its row), Command (looked up on PATH), Paths (where its route puts it, wildcards allowed: a
+# process started before the install has a stale PATH, and pastel's winget install makes no link), Route ('winget',
+# 'npm' or 'zip'), Id, and Scope ('machine' for the two winget packages that have only a machine installer).
+# $localAppData, $programFiles and $appData are the machine's folders, so the tests pass scratch ones.
+function Get-DesignerTools([string]$localAppData, [string]$programFiles, [string]$appData) {
+  $links = Join-Path $localAppData 'Microsoft\WinGet\Links'
+  @(
+    [pscustomobject]@{ Name = 'resvg'; Command = 'resvg'; Paths = @(Join-Path $links 'resvg.exe'); Route = 'winget'; Id = 'linebender.resvg'; Scope = '' }
+    # Any ImageMagick 7 counts (its folder is ImageMagick-<version>-<build>), whichever package put it there: only this
+    # one id is ever installed, so a PC never gets a second copy.
+    [pscustomobject]@{ Name = 'ImageMagick 7'; Command = 'magick'; Paths = @(Join-Path $programFiles 'ImageMagick-7*\magick.exe'); Route = 'winget'; Id = 'ImageMagick.ImageMagick'; Scope = 'machine' }
+    # inkscape.com, the console wrapper PowerShell waits for (inkscape.exe returns at once); the install puts it on no PATH.
+    [pscustomobject]@{ Name = 'Inkscape'; Command = 'inkscape.com'; Paths = @(Join-Path $programFiles 'Inkscape\bin\inkscape.com'); Route = 'winget'; Id = 'Inkscape.Inkscape'; Scope = 'machine' }
+    # pastel's package has no command alias, so winget makes no link: the exe stays in a folder named after its version.
+    [pscustomobject]@{ Name = 'pastel'; Command = 'pastel'; Paths = @(Join-Path $localAppData 'Microsoft\WinGet\Packages\sharkdp.pastel_*\*\pastel.exe'); Route = 'winget'; Id = 'sharkdp.pastel'; Scope = '' }
+    # A global npm package, in npm's default prefix (%APPDATA%\npm) unless the PATH finds it elsewhere.
+    [pscustomobject]@{ Name = 'svgo'; Command = 'svgo'; Paths = @(Join-Path $appData 'npm\svgo.cmd'); Route = 'npm'; Id = 'svgo'; Scope = '' }
+    # No winget package, and a fresh PC has no cargo: the release's CLI zip (one vtracer.exe at its root), checked against
+    # the SHA-256 GitHub lists for that asset, into designer-tools\bin, which goes on the user Path.
+    [pscustomobject]@{ Name = 'vtracer'; Command = 'vtracer'; Paths = @(Join-Path $localAppData 'designer-tools\bin\vtracer.exe'); Route = 'zip'; Id = 'https://github.com/visioncortex/vtracer/releases/download/1.0.0/vtracer-x86_64-pc-windows-msvc.zip'; Scope = ''; Sha256 = '3aa7a15f816c75d551915c743c01a5b44f042c632a193dd1b2738def5cff2008' }
+  )
+}
+
+# Where $tool is: the first match of its Command on PATH ($which gets the name and returns a path or nothing), else the
+# newest match of its Paths. '' when neither finds it. Reads only, so -Check uses it.
+function Find-DesignerTool([pscustomobject]$tool, [scriptblock]$which) {
+  $onPath = @(& $which $tool.Command | Where-Object { $_ })
+  if ($onPath.Count) { return [string]$onPath[0] }
+  foreach ($p in @($tool.Paths)) {
+    $hit = @(Get-Item -Path $p -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer } | Sort-Object FullName -Descending)
+    if ($hit.Count) { return $hit[0].FullName }
+  }
+  return ''
+}
+
+# Installs $tool by its Route when Find-DesignerTool finds none, then runs $refreshPath (an installer's PATH entry is only
+# in the registry) and looks again. $winget and $npm run the CLIs (scriptblocks that get the arguments). Returns Name,
+# Action ('none', 'installed' or 'failed'), Path and Error.
+function Install-DesignerTool([pscustomobject]$tool, [scriptblock]$which, [scriptblock]$winget, [scriptblock]$npm,
+                              [scriptblock]$download, [scriptblock]$addPath, [scriptblock]$refreshPath = {}) {
+  $r = [pscustomobject]@{ Name = $tool.Name; Action = 'none'; Path = (Find-DesignerTool $tool $which); Error = '' }
+  if ($r.Path) { return $r }
+  $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
+  $what = ''
+  try {
+    $global:LASTEXITCODE = 0
+    if ($tool.Route -eq 'npm') {
+      $what = "npm install -g $($tool.Id)"
+      $out = @(& $npm install -g $tool.Id 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    } elseif ($tool.Route -eq 'zip') {
+      # Downloaded and unpacked beside the bin folder, which gets the exe only once the hash matches.
+      $what = "the $($tool.Name) zip $($tool.Id)"
+      $out = @()
+      $exe = @($tool.Paths)[0]
+      $bin = Split-Path $exe
+      $stage = Join-Path (Split-Path $bin) ('download-' + [guid]::NewGuid().ToString('N'))
+      New-Item -ItemType Directory -Force -Path $stage -ErrorAction Stop | Out-Null
+      try {
+        $zip = Join-Path $stage 'tool.zip'
+        & $download $tool.Id $zip
+        # .NET's SHA-256 and zip reader, not Get-FileHash and Expand-Archive, which are module commands a PC's broken
+        # PSModulePath can hide from Windows PowerShell 5.1.
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $fs = [IO.File]::OpenRead($zip)
+        try { $hash = [BitConverter]::ToString($sha.ComputeHash($fs)) -replace '-', '' } finally { $fs.Dispose(); $sha.Dispose() }
+        if ($hash -ne $tool.Sha256) { throw "its SHA-256 is $hash, not the pinned $($tool.Sha256)" }   # -ne ignores case
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($zip, (Join-Path $stage 'unpacked'))
+        New-Item -ItemType Directory -Force -Path $bin -ErrorAction Stop | Out-Null
+        Copy-Item -LiteralPath (Join-Path $stage ('unpacked\' + (Split-Path $exe -Leaf))) -Destination $bin -ErrorAction Stop
+        & $addPath $bin
+      } finally { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    } else {
+      $a = @('install', '-e', '--id', $tool.Id)
+      if ($tool.Scope) { $a += @('--scope', $tool.Scope) }
+      $a += @('--source', 'winget', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+      $what = "winget install $($tool.Id)"
+      $out = @(& $winget @a 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    }
+  } catch { $out = @($_.Exception.Message) }
+  & $refreshPath
+  $r.Path = Find-DesignerTool $tool $which
+  if ($r.Path) { $r.Action = 'installed' }
+  else { $r.Action = 'failed'; $r.Error = "$what gave no $($tool.Name): $(@($out)[-1])" }
+  return $r
+}
+
+# The `Same experience` row for $tool, found at $path ('' when Find-DesignerTool found none): a FAIL while it is missing.
+function Get-DesignerToolRow([pscustomobject]$tool, [string]$path) {
+  [pscustomobject]@{
+    Name = $tool.Name; Expected = "$($tool.Command) on PATH, or $(@($tool.Paths)[0])"
+    Actual = $(if ($path) { $path } else { 'not found' }); Status = $(if ($path) { 'ok' } else { 'FAIL' })
+  }
+}
+
+# The Photoshop row: the newest versioned ProgID (Photoshop.Application.<n>, highest n) among $classNames, the key names
+# under HKLM's and HKCU's Software\Classes. The designer calls Photoshop through it, since the version-independent key
+# can be missing (2026-12-04). A PC with none reads `kept`: Photoshop is the user's own install, never this script's.
+function Get-PhotoshopRow([string[]]$classNames) {
+  $best = $null
+  foreach ($n in @($classNames)) {
+    $m = [regex]::Match([string]$n, '^Photoshop\.Application\.(\d+)$', 'IgnoreCase')
+    if ($m.Success -and ($null -eq $best -or [long]$m.Groups[1].Value -gt [long]$best.Groups[1].Value)) { $best = $m }
+  }
+  [pscustomobject]@{
+    Name = 'Photoshop'; Expected = 'Photoshop.Application.<n> registered (the newest)'
+    Actual = $(if ($best) { $best.Value } else { 'not installed' }); Status = $(if ($best) { 'ok' } else { 'kept' })
+  }
 }
 
 # ---- The designer's local tools ----
@@ -3249,6 +3389,15 @@ $ruffCli = { & ruff @args }
 $wingetCli = { & winget @args }
 $npmCli = { & npm.cmd @args }   # npm.cmd, not npm.ps1, which a strict execution policy blocks
 $biomeCli = { param([string]$dir) & (Join-Path $dir 'node_modules\.bin\biome.cmd') @args }   # $dir from Get-BiomeDir
+# The designer's tools (#197) in this PC's folders, how the install and its rows find one on PATH, and the vtracer download.
+$designerCliTools = @(Get-DesignerTools $env:LOCALAPPDATA $env:ProgramFiles $env:APPDATA)
+$designerWhich = { param([string]$name) Get-Command $name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source }
+$designerDownload = {
+  param([string]$url, [string]$out)
+  $ProgressPreference = 'SilentlyContinue'   # Windows PowerShell 5.1's progress bar slows the download many times over
+  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+  Invoke-WebRequest -Uri $url -OutFile $out -UseBasicParsing -ErrorAction Stop
+}
 # The designer's local tools (#198): Python 3.13 through the py launcher only, and Playwright in its own folder.
 $pyCli = { & py @args }
 $npxCli = { & npx.cmd @args }   # npx.cmd, as npm.cmd above
@@ -3700,6 +3849,25 @@ if (-not $Check) {
     else { Write-Color "    Playwright $($pwNow.Version) and Chromium are already installed" 244 }
   }
 
+  # 10b, continued. The designer's command-line tools (#197): each missing one is installed (winget, npm, or vtracer's
+  # release zip) and a present one is left as it is. ImageMagick and Inkscape have only a machine installer, so Windows
+  # asks for permission (UAC), as for PowerShell 7. Their rows below fail while one is still missing. Photoshop is the
+  # user's own: never installed here.
+  Write-Step 'Designer tools (resvg, ImageMagick, Inkscape, pastel, svgo, vtracer)'
+  foreach ($tool in $designerCliTools) {
+    if ($tool.Scope -eq 'machine' -and -not (Find-DesignerTool $tool $designerWhich)) {
+      Write-Color "    $($tool.Name) installs for every user: accept the Windows permission prompt" 228
+    }
+    try {
+      $toolNow = Install-DesignerTool $tool $designerWhich $wingetCli $npmCli $designerDownload { param([string]$dir) [void](Add-UserPathEntry $dir) } { $env:Path = "$env:Path;" + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
+    } catch {
+      $toolNow = [pscustomobject]@{ Name = $tool.Name; Action = 'failed'; Path = ''; Error = $_.Exception.Message }
+    }
+    if ($toolNow.Action -eq 'installed') { Write-Host "    installed $($tool.Name): $($toolNow.Path)" }
+    elseif ($toolNow.Action -eq 'failed') { Write-Color "    $($toolNow.Error)" 203 }
+    else { Write-Color "    $($tool.Name) is already installed: $($toolNow.Path)" 244 }
+  }
+
   # 10c. Matt Pocock's plugin, at project scope from this clone (one install covers its worktrees too), after every
   # settings.json write above: adding the marketplace declares it in ~/.claude/settings.json. The row below fails while
   # it is not installed here.
@@ -3861,6 +4029,19 @@ try { $biome = Get-BiomeState $repo $biomeCli } catch { $biome = [pscustomobject
 Add-SameRow 'Biome' "@biomejs/biome $($biome.Want) in $($biome.Dir)\node_modules" $(if ($biome.State -eq 'ok' -or $biome.State -eq 'differs') { "$($biome.Have)" } else { $biome.State }) ($biome.State -eq 'ok')
 # The designer's local tools (#198): Python 3.13 (py -3.13), rembg under it, and Playwright with Chromium.
 $sameRows += Get-DesignerToolRows $pyCli $designerTools $nodeCli
+# The designer's command-line tools (#197), found as the install step finds them, and the newest Photoshop ProgID from
+# both hives' classes (PowerShell 7 has no HKCR: drive). Reads only.
+foreach ($tool in $designerCliTools) {
+  try { $sameRows += Get-DesignerToolRow $tool (Find-DesignerTool $tool $designerWhich) } catch { Add-SameRow $tool.Name "$($tool.Command) found" "unreadable: $($_.Exception.Message)" $false }
+}
+try {
+  $psClasses = @()
+  foreach ($hive in @([Microsoft.Win32.Registry]::LocalMachine, [Microsoft.Win32.Registry]::CurrentUser)) {
+    $classesKey = $hive.OpenSubKey('Software\Classes')
+    if ($classesKey) { try { $psClasses += @($classesKey.GetSubKeyNames() | Where-Object { $_ -like 'Photoshop.Application*' }) } finally { $classesKey.Close() } }
+  }
+  $sameRows += Get-PhotoshopRow $psClasses
+} catch { Add-SameRow 'Photoshop' 'Photoshop.Application.<n> registered (the newest)' "unreadable: $($_.Exception.Message)" $false }
 # Matt Pocock's plugin, as `claude plugin list --json` run in this clone shows it: without it the builders lose their
 # preloaded tdd and the lead its /mattpocock-skills:* commands, with only a debug-log warning.
 try { $matt = Get-ProjectPluginState $repo $mattPlugin } catch { $matt = [pscustomobject]@{ State = 'unreadable'; Detail = $_.Exception.Message } }

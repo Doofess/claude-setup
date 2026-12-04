@@ -280,7 +280,8 @@ not the ones Claude Code loads itself (`@skills-dir`, from the clone's `.claude/
    the engine notes search the binary) and updates itself, so the template's `autoUpdatesChannel: latest` works. A
    winget or npm install does none of that, and `-Check`'s `Claude Code version` row fails on it. The installer adds
    the two linters itself: ruff and the repo's pinned Biome (below). It adds the designer's local tools too: Python
-   3.13 (kept off PATH, so `python` stays the 3.14 above), rembg and Playwright with Chromium.
+   3.13 (kept off PATH, so `python` stays the 3.14 above), rembg, Playwright with Chromium, resvg, ImageMagick 7,
+   Inkscape, pastel, svgo and the vtracer CLI. Photoshop is the one it leaves to you.
 
 2. Open a new terminal. Both installs change the PATH, and the shell that ran them keeps its old one, so `claude`,
    `gh` and `npm` are not found there.
@@ -337,6 +338,14 @@ font and colour scheme. On a PC that still has the old setup, its first run also
   `%LOCALAPPDATA%\designer-tools` (`npm install playwright` there, under a private `package.json` it writes when the
   folder has none), then `npx playwright install chromium` fetches its browser into `%LOCALAPPDATA%\ms-playwright`,
   the cache every Playwright on the PC shares. A run that finds all three changes nothing;
+- installs the designer's command-line tools, each only when it is missing (on the PATH or where its install puts it):
+  resvg (`winget install -e --id linebender.resvg`), ImageMagick 7 (`ImageMagick.ImageMagick`; any ImageMagick 7 already
+  there counts, so a PC never gets a second copy), Inkscape (`Inkscape.Inkscape`; the designer calls
+  `C:\Program Files\Inkscape\bin\inkscape.com`, which is on no PATH), pastel (`sharkdp.pastel`), svgo
+  (`npm install -g svgo`) and the vtracer CLI (its 1.0.0 release zip from GitHub, checked against the SHA-256 GitHub
+  lists for it, into `%LOCALAPPDATA%\designer-tools\bin`, which joins your user Path). ImageMagick and Inkscape have only
+  an all-users installer, so Windows asks for permission for each; a refusal leaves that tool's row failing until the
+  next run. Photoshop is yours to install and update: the installer only reads which version is newest;
 - installs Matt Pocock's plugin, `mattpocock-skills@claude-plugins-official`, at project scope for the clone it runs
   from, when `claude plugin list --json` there does not show it installed, after adding the `claude-plugins-official`
   marketplace (`claude plugin marketplace add anthropics/claude-plugins-official --scope user`) when Claude Code's
@@ -527,9 +536,12 @@ sample data and prints it, so a broken bar or a mangled meter glyph stops the in
 Two rows cover the linters: `ruff` (found, with its version) and `Biome` (the Biome the edit check runs, from the
 clone's `node_modules` or, in a worktree, the main checkout's, is the version that folder's `package.json` pins; the
 row names the folder, and another version is a FAIL until the next install's `npm ci` there).
-Three rows cover the designer's local tools, each a FAIL while it is missing: `Python 3.13` (the version `py -3.13`
-runs), `rembg` (the version `py -3.13 -m pip show rembg` shows; `no Python 3.13` without it) and `Playwright` (its
-version in `%LOCALAPPDATA%\designer-tools`, and whether the Chromium it names is there).
+Ten rows cover the designer's local tools. Six are its command-line tools, `resvg`, `ImageMagick 7`, `Inkscape`,
+`pastel`, `svgo` and `vtracer` (the path each was found at; `not found` is a FAIL). Three more are each a FAIL while it
+is missing: `Python 3.13` (the version `py -3.13` runs), `rembg` (the version `py -3.13 -m pip show rembg` shows;
+`no Python 3.13` without it) and `Playwright` (its version in `%LOCALAPPDATA%\designer-tools`, and whether the Chromium
+it names is there). The last is `Photoshop` (the newest `Photoshop.Application.<n>` ProgID in the registry, which the
+designer drives; a PC without Photoshop shows `not installed`, `kept`).
 Six rows cover the global layer, and read only too: `Global rules file` (`~/.claude/CLAUDE.md` byte for byte the
 same as `global/CLAUDE.md`; `missing` or `differs` is a FAIL, and so is a clone without the source), `Saved workflows`
 (each `workflows/*.js` and its state in `~/.claude/workflows/`; one `missing` or `differs` is a FAIL), `agent-wiki`
@@ -608,7 +620,7 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 | `terminal/profile.json` | not copied; its font and `colorScheme` are written into Windows Terminal's `profiles.defaults`, and a `colorScheme` on the default profile itself is removed (see [`terminal/README.md`](../terminal/README.md)) |
 | `clean_slate.py` | not copied; the one-time reset runs it to edit `~/.claude.json` and the state file |
 | `package.json`, `package-lock.json` | not copied; `npm ci` installs the pinned Biome into the clone's `node_modules/` (a worktree's main checkout's) when it is missing or another version |
-| none (the designer's local tools) | Python 3.13 for this user, off PATH (`py -3.13`), with rembg under it; Playwright in `%LOCALAPPDATA%\designer-tools`, with its Chromium in `%LOCALAPPDATA%\ms-playwright`; each installed when missing |
+| none (the designer's local tools) | Python 3.13 for this user, off PATH (`py -3.13`), with rembg under it; Playwright in `%LOCALAPPDATA%\designer-tools`, with its Chromium in `%LOCALAPPDATA%\ms-playwright`; resvg, ImageMagick 7, Inkscape and pastel (winget), svgo (`npm install -g`) and the vtracer CLI in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path); each installed when missing |
 
 Not versioned on purpose: `~/.claude.json` (login state; the reset edits two toggles in it), `.credentials.json`,
 `history.jsonl`. Synced plugins and claude.ai connectors follow the account, so they need no setup here.
