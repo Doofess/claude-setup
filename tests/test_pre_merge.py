@@ -1032,12 +1032,18 @@ class FixStepTest(unittest.TestCase):
         # back; step 3's review agent still runs. A switch that cannot be made cleanly (a dirty tree, a fork's origin
         # without the PR's ref) is skipped, and the review judges from the diff alone. A checkout merely behind its
         # upstream switches and returns cleanly, and skipping it would bring the stale checkout back (PR #164 round 1).
+        # PR #164 round 2: the ban names what an agent does to this checkout, so the review agent plainly still runs;
+        # a skipped switch leaves the checkout's files stale, so step 4 reads the head's; a branch behind or diverged
+        # (#152 items 1 and 5) is pulled before step 2 pushes it and before step 5 commits on it.
         pushed = self.step("2. **Everything pushed.**")
-        for anchor in ("the pr's branch is pushed", "of the pr's repository but not at that head",
+        for anchor in ("the pr's branch is up to date (`git pull`, again before step 5 commits on it) and pushed",
+                       "of the pr's repository but not at that head",
                        "`git status --porcelain` prints nothing", "git fetch origin pull/<n>/head",
                        "note its branch", "its commit if it has none", "git switch --detach <headrefoid>",
-                       "start no agent that works in this checkout or from its head (a builder, the merger)",
-                       "once step 4 is done, or if you stop sooner", "otherwise skip the switch", "the diff alone"):
+                       ("start no agent that writes in this checkout or starts a worktree from its head "
+                        "(a builder, the merger)"),
+                       "once step 4 is done or if you stop sooner", "otherwise skip the switch", "the diff alone",
+                       "step 4 reads files at the head (`git show <headrefoid>:<path>`)"):
             self.assertIn(anchor, pushed)
         self.assertLess(pushed.index("prints nothing"), pushed.index("git switch --detach"))
         for gone in ("ask the user", "`behind`"):
@@ -1046,13 +1052,23 @@ class FixStepTest(unittest.TestCase):
     def test_the_round_count_is_kept_in_a_verdict_file_named_after_the_pr(self):
         # #160: the cap counts rounds, but nothing said where, so a compacted or new session could restart at round 1.
         # Each round's verdicts go into a file the PR names, as its step 4 ends, so the count outlives the session. A
-        # round is a head, so a rerun at that head adds no round line; the name is lowercase, so one PR has one file.
+        # round is a head, so a rerun at that head adds no round line; the name is lowercase, so one PR has one file,
+        # and a dot joins owner and repository, which a hyphen in either cannot fake (PR #164 round 2). Step 4 writes
+        # the round line before its verdicts, so it heads them.
         record = self.step("6. **Record.**")
-        for anchor in ("pre-merge-<owner>-<repo>-<n>.txt", "in lowercase", "round <k>", "a rerun at that head adds none"):
+        for anchor in ("pre-merge-<owner>.<repo>-<n>.txt", "in lowercase", "round <k>", "a rerun at that head adds none",
+                       "recorded <url> at <sha7>"):
             self.assertIn(anchor, record)
-        self.assertNotIn("7. **merge**", record)
-        self.assertIn("added to step 6's verdict file", self.step("4. **Check the findings.**"))
+        self.assertIn("added to step 6's verdict file under this round's `round <k> <sha7>` line, written first",
+                      self.step("4. **Check the findings.**"))
         self.assertIn("step 6's verdict file counts them", self.step("5. **Fixes.**"))
+
+    def test_the_record_names_the_pr_by_its_url(self):
+        # PR #164 round 2: a bare number resolves against the session's own repository, which may be another one,
+        # as step 3 says of the review; gate.py's record passes its selector to `gh pr view`, which takes a URL.
+        record = self.step("6. **Record.**")
+        self.assertIn("record <pr url> --head", record)
+        self.assertNotIn("record <n>", record)
 
 
 if __name__ == "__main__":

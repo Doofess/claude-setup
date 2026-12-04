@@ -20,14 +20,15 @@ are the whole procedure; the gate rows further down apply only where it is wired
 
 1. **Auto-merge off.** Check it even on a PR you just opened: `gh pr view <n> --json url,autoMergeRequest,headRefOid`.
    If `autoMergeRequest` is not null, run `gh pr merge <n> --disable-auto`.
-2. **Everything pushed.** The PR's branch is pushed: `git status -sb` on it shows no `ahead`; push if it does. Note the
-   PR's `url` and `headRefOid`: the head is the commit the review sees, and `record` needs it. If the session's
-   checkout is of the PR's repository but not at that head, and the switch is clean (`git status --porcelain` prints
-   nothing, and `git fetch origin pull/<n>/head` finds the head if it is not local), note its branch, or its commit if
-   it has none, and `git switch --detach <headRefOid>`, so the review and step 4 read the files they judge; start no
-   agent that works in this checkout or from its HEAD (a builder, the merger) until you switch back there, once step 4
-   is done, or if you stop sooner. Otherwise skip the switch: the review judges from the diff alone. Do not push again
-   until step 5.
+2. **Everything pushed.** The PR's branch is up to date (`git pull`, again before step 5 commits on it) and pushed:
+   `git status -sb` on it shows no `ahead`; push if it does. Note the PR's `url` and `headRefOid`: the head is the
+   commit the review sees, and `record` needs it. If the session's checkout is of the PR's repository but not at that
+   head, and the switch is clean (`git status --porcelain` prints nothing, and `git fetch origin pull/<n>/head` finds
+   the head if it is not local), note its branch, or its commit if it has none, and `git switch --detach <headRefOid>`,
+   so the review and step 4 read the files they judge; until you switch back there, once step 4 is done or if you stop
+   sooner, start no agent that writes in this checkout or starts a worktree from its HEAD (a builder, the merger).
+   Otherwise skip the switch: the review judges from the diff alone, and step 4 reads files at the head
+   (`git show <headRefOid>:<path>`). Do not push again until step 5.
 3. **Review.** Skill tool, skill `code-review`, args `high <the PR's url>` (the full URL, never the bare number: the
    review resolves a number against the session's own repository, which may be another one; no `--comment`: `record`
    posts the summary). It runs in the background: wait for its result notification. Do not merge, and do not start a
@@ -41,7 +42,7 @@ are the whole procedure; the gate rows further down apply only where it is wired
    a claim only a merge, a push or a GitHub write could settle goes to the user. Accept none on the reviewer's say-so,
    and dismiss none as "probably fine". A finding about workflow or policy, not about what the code does, goes to the
    user (from round 3 on, step 5 files it): their decision is its verdict's reason. Each finding ends as one of these,
-   added to step 6's verdict file:
+   added to step 6's verdict file under this round's `round <k> <sha7>` line, written first:
    - **fixed**: the code showed the problem, or the user decided to change it; say what changed.
    - **not changed**: the code shows the finding is wrong or harmless, or the user decided to leave it; name the
      line, test, program run or user decision that shows it.
@@ -59,14 +60,14 @@ are the whole procedure; the gate rows further down apply only where it is wired
    the temp folder, written with the file-writing tool as step 6's is), each **not changed**, left to #N (step 4's
    user decision, made in advance). Go on to step 6 once a round leaves no such defect, without asking about the filed
    ones. Ask the user if round 4 or later still finds a defect, or if there is no tracker to file in.
-6. **Record.** The verdict file is `pre-merge-<owner>-<repo>-<n>.txt` (owner and repository in lowercase) in the
+6. **Record.** The verdict file is `pre-merge-<owner>.<repo>-<n>.txt` (owner and repository in lowercase) in the
    system temp folder, written with the file-writing tool, not a shell heredoc or `echo`: the gate refuses any shell
    command whose text holds a merge, even as data. Each round adds a line `round <k> <its head's sha7>` (a rerun at
    that head adds none), then one line per finding (`fixed` or `not changed`, `file:line`, what changed or why not),
    or the line `no findings`. Then, from inside the repository:
 
    ```bash
-   python "<this skill's folder>/gate.py" record <n> --head <headRefOid from step 2> --summary <file>
+   python "<this skill's folder>/gate.py" record <PR url> --head <headRefOid from step 2> --summary <file>
    ```
 
    It refuses when the PR's head is no longer the reviewed commit (review the new head). Otherwise it posts the summary
