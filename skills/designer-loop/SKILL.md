@@ -39,7 +39,7 @@ Each platform's own icon rules (sizes, safe zones, layers) are in the `designer-
 In this skill's `scripts/` folder. A script that exits 3 names its missing tool on stderr: tell the user, as `install.ps1` installs each one.
 - `python "<this skill's folder>/scripts/sheet.py" "<svg>"` writes the review sheet beside the SVG as `<name>-sheet.png`: light and dark backgrounds, full colour and one colour, the 16, 32 and 64 px renders at native size, and the 16 and 32 px renders in a nearest-neighbour zoom.
 - `python "<this skill's folder>/scripts/render.py" "<svg>" "<folder>" 16 32 64` renders the SVG alone at each size, as `<name>-<size>.png`.
-- `node "<this skill's folder>/scripts/capture.js" "<page.html>" "<out.png>" "<selector>"` captures that element at 2x on a transparent background; without a selector, the whole page in an 800 x 600 viewport.
+- `node "<this skill's folder>/scripts/capture.js" "<page.html>" "<out.png>" "<selector>"` captures that element at 2x on a transparent background; without a selector, the whole page, 800 px wide.
 - `python "<this skill's folder>/scripts/contrast.py" "#767676" "#ffffff"` prints the two colours' WCAG contrast ratio (`4.54:1`).
 - Inkscape is on no PATH: call it by its full path, `& "$env:ProgramFiles\Inkscape\bin\inkscape.com"`, the console wrapper PowerShell waits for.
 

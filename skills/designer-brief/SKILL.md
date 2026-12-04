@@ -28,13 +28,13 @@ When the brand file exists, read it and run only the steps whose sections it lea
    - Each direction is a panel: a two-word name and one line on its feel; a palette of three to five swatches with their hex values; the project's name set in the direction's font; and its shape language (corners, weight, geometry) as a few flat shapes, one of them on an app-icon tile at 64 px, light and dark.
    - A direction sets palette, type and shape language and holds no mark: the marks are the concepts the `designer-loop` method draws after the brief.
    - Set each name in a font you can later outline into a wordmark: installed on this PC (`C:\Windows\Fonts` or `%LOCALAPPDATA%\Microsoft\Windows\Fonts`), under a licence that allows a logo, such as the SIL Open Font License, and with Hebrew glyphs when the project has Hebrew.
-   - Build the sheet as one HTML page with its own background, `design/concepts/directions.html`, and capture it to `design/concepts/directions.png` as the `designer-loop` skill captures a UI element. Read the image and fix what reads wrong, then open it for the user with `Invoke-Item`.
+   - Build the sheet as one HTML page with its own background, `design/concepts/directions.html`, and capture it to `design/concepts/directions.png` with the `designer-loop` skill's `capture.js`, giving no selector. Read the image and fix what reads wrong, then open it for the user with `Invoke-Item`.
 
    Done when you have read the final image and it is open for the user.
 4. **Reactions.** Ask how the sheet lands: which direction is closest overall, then, for each of palette, type and shape, which direction's the user wants and which they reject. Each option names its direction and what that panel showed ("Bold: coral and ink, a heavy geometric sans"), so the dialog stands alone beside the sheet. When no direction comes close, compose one more sheet that moves from these reactions, and ask again.
 
    Done when the overall pick and each of the three axes is a "this, not that" pair.
-5. **Brand file.** Copy `brand-template.md` from this skill's folder to `design/BRAND.md`, or fill the brand file that is there, following the comment under each heading. Measure each colour pair's contrast with the `designer-loop` skill's contrast script. A reaction that speaks to the user's taste beyond this project goes to the taste notes as well, through the `designer-taste` skill.
+5. **Brand file.** Copy `brand-template.md` from this skill's folder to `design/BRAND.md`, or fill the brand file that is there, following the comment under each heading. Measure each colour pair's contrast with the `designer-loop` skill's `contrast.py`. A reaction that speaks to the user's taste beyond this project goes to the taste notes as well, through the `designer-taste` skill.
 
    Done when every section except `## Logo usage`, which waits for the mark the user picks, holds the project's content in place of its comment.
 

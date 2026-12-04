@@ -1,7 +1,7 @@
 // Capture an HTML file with Playwright's Chromium at 2x, on a transparent background, and print the PNG's path.
 //
 // Usage: node capture.js <page.html> <out.png> [selector]
-//   With a selector, the PNG is that element; without one, the whole page in an 800 x 600 viewport.
+//   With a selector, the PNG is that element; without one, the whole page, in an 800 px wide viewport at least 600 high.
 //   The page's own background shows; leave html and body without one for a transparent PNG.
 // Exit 3 when Playwright or its Chromium is not installed (install.ps1 puts both in %LOCALAPPDATA%\designer-tools).
 const fs = require("node:fs");
@@ -34,8 +34,8 @@ if (!fs.existsSync(chromium.executablePath())) missing("Playwright's Chromium");
   try {
     const tab = await browser.newPage({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 2 });
     await tab.goto(pathToFileURL(path.resolve(page)).href);
-    const target = selector ? tab.locator(selector) : tab;
-    await target.screenshot({ path: out, omitBackground: true });
+    const shot = { path: out, omitBackground: true };
+    await (selector ? tab.locator(selector).screenshot(shot) : tab.screenshot({ ...shot, fullPage: true }));
   } finally {
     await browser.close();
   }

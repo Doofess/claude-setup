@@ -176,6 +176,11 @@ class DesignerBriefTest(unittest.TestCase):
         save = self.step("`design/BRAND.md`", "template")
         self.assertEqual([scan, ask, show, save], sorted({scan, ask, show, save}))
 
+    def test_it_captures_the_sheet_and_measures_contrast_with_the_loops_scripts_by_name(self):
+        # #191: the loop's scripts are named where they are called, and every name resolves (DesignerLoopTest).
+        self.assertIn("directions.png", " ".join(line for line in self.body.splitlines() if "`capture.js`" in line))
+        self.assertIn("`contrast.py`", self.section("Method"))
+
     def test_the_brand_file_template_holds_every_section_the_skill_names(self):
         self.assertIn("`brand-template.md`", self.body)
         with open(os.path.join(BRIEF, "brand-template.md"), encoding="utf-8") as f:
@@ -258,6 +263,16 @@ class DesignerLoopTest(unittest.TestCase):
         calls = re.findall(r"[^\s`\"']*inkscape\.(?:com|exe)", self.body, re.IGNORECASE)
         self.assertTrue(calls)
         self.assertEqual(set(calls), {r"$env:ProgramFiles\Inkscape\bin\inkscape.com"})
+
+    def test_every_script_a_designer_skill_names_is_in_the_loops_scripts_folder(self):
+        # #191: a renamed script would leave a skill calling a file that is not there.
+        scripts = os.path.join(ROOT, "skills", "designer-loop", "scripts")
+        named = set()
+        for skill in os.listdir(os.path.join(ROOT, "skills")):
+            if skill.startswith("designer-"):
+                with open(os.path.join(ROOT, "skills", skill, "SKILL.md"), encoding="utf-8") as f:
+                    named |= set(re.findall(r"`(?:[^`]*/scripts/)?(\w+\.(?:py|js))[`\"]", f.read()))
+        self.assertEqual(named, {n for n in os.listdir(scripts) if n.endswith((".py", ".js"))})
 
     def test_the_design_folder_keeps_concepts_iterations_and_exports_apart(self):
         layout = self.section("Design folder")

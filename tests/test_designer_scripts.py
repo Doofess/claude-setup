@@ -146,11 +146,11 @@ BLUE = (37, 99, 235, 255)
 
 
 class CaptureTest(ToolCase):
-    def capture(self, *args, env=None):
+    def capture(self, *args, page="card.html", env=None):
         if not shutil.which("node"):
             self.skipTest("missing tool: node")
         out = os.path.join(self.out, "shot.png")
-        r = run("node", os.path.join(SCRIPTS, "capture.js"), os.path.join(FIXTURES, "card.html"), out, *args, env=env)
+        r = run("node", os.path.join(SCRIPTS, "capture.js"), os.path.join(FIXTURES, page), out, *args, env=env)
         return r if env else (self.ran(r), read_png(out))[1]
 
     def test_an_element_is_captured_at_2x_on_a_transparent_background(self):
@@ -164,6 +164,11 @@ class CaptureTest(ToolCase):
         self.assertEqual((width, height), (1600, 1200))  # the 800 x 600 viewport
         self.assertEqual(rows[50][100], BLUE)
         self.assertEqual(rows[600][800][3], 0)
+
+    def test_a_page_taller_than_the_viewport_is_captured_whole(self):
+        width, height, rows = self.capture(page="tall.html")
+        self.assertEqual((width, height), (1600, 2000))
+        self.assertEqual(rows[1990][100], BLUE)
 
     def test_without_playwright_it_exits_3_and_names_it(self):
         r = self.capture(env={**os.environ, "LOCALAPPDATA": self.out})
