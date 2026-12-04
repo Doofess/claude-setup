@@ -2328,8 +2328,11 @@ function ConvertFrom-EnvWindow([string]$text) {
   [pscustomobject]@{ Kind = 'in_range'; Tokens = [long]$round; Read = [long]$round }
 }
 
-# A JSON number as JavaScript writes it: an integral one below 1e21 as an integer (1000000000000000, 50000), where
-# ConvertTo-Json writes a double as 1E+15 (5.1) or 50000.0 (pwsh). Anything else comes back as it is.
+# An integral double or decimal below 1e21 as an integer, so ConvertTo-Json writes its digits (1000000000000000, 50000)
+# as JavaScript does, where it writes a double as 1E+15 (5.1) or 50000.0 (pwsh). Anything else comes back as it is, so
+# the text is not always JavaScript's: a small fraction or a number from 1e21 keeps .NET's form (1E-07, 1E+21, where
+# JavaScript writes 1e-7 and 1e+21), and an integer past 2^53 stays exact (9007199254740993, which JavaScript reads as
+# 9007199254740992).
 function ConvertTo-JsNumber($n) {
   if (-not ($n -is [double] -or $n -is [decimal])) { return $n }
   if ($n -ne [Math]::Truncate($n) -or [Math]::Abs($n) -ge 1e21) { return $n }
@@ -2358,8 +2361,9 @@ function ConvertTo-SettingsJson($settings) {
   ConvertTo-Json -InputObject (ConvertTo-JsonTree $settings $false) -Depth 20
 }
 
-# A settings value in a -Check note, as JSON.stringify writes it: whole (ConvertTo-Json's default depth of 2 cuts a
-# nested value off), with every key (ConvertTo-JsonTree) and integral numbers as integers. Windows PowerShell 5.1 writes
+# A settings value in a -Check note, as JSON: whole (ConvertTo-Json's default depth of 2 cuts a nested value off), with
+# every key (ConvertTo-JsonTree) and each number as ConvertTo-JsNumber gives it, so an integral one below 1e21 as
+# JSON.stringify writes it and any other in .NET's form (1E-07, 1E+21) or exact past 2^53. Windows PowerShell 5.1 writes
 # the four characters apostrophe, less-than, greater-than and ampersand as JSON escapes (a backslash, u, then 0027,
 # 003c, 003e or 0026), and pwsh writes them as they are; such an escape is turned back into its character here, unless
 # its backslash is itself escaped, which makes it text.
@@ -2374,6 +2378,10 @@ function ConvertTo-NoteJson($value) {
 # String() does, so null is "null" and true "true" (both then ignored, with a warning at every start) and the number
 # 150000 is "150000" (probed: agent-wiki shared/notes/claude-code/2026-12-04-auto-compact-window-parsing-2.md, section
 # 1). false and a fraction follow from the rule, not probed. A scalar only: Get-AutoCompactRow fails an object or array.
+# The text here is String()'s for null, a bool, a string and an integral number below 1e21 that a double holds exactly,
+# not for every number: a small fraction or a number from 1e21 comes out in .NET's form (1E-07, 1E+21, where String()
+# gives 1e-7 and 1e+21), and an integer past 2^53 exact (9007199254740993, which String() gives as 9007199254740992).
+# ConvertFrom-EnvWindow reads each of those as unusable in either spelling.
 function ConvertTo-EnvText($value) {
   if ($null -eq $value) { return 'null' }
   if ($value -is [bool]) { if ($value) { return 'true' } else { return 'false' } }
@@ -2485,9 +2493,10 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
       # my-claude-opus-5-5, claude-opus-5-5-20251101 and CLAUDE-OPUS-5-5[1M] do; claude-opus-5-50, and for claude-opus-5
       # claude-opus-5-5, do not (probed on 2.1.336: the -2 notes, section 4, and the -3 notes, section 1). The engine
       # also resolves a bare alias key (opus, sonnet), and applies the junk keys claude-opus-5-5-1 and claude-opus-5-5-0,
-      # none of which the row places. So a window entry that no model of the template claims and that could resolve to
-      # this model fails the row ($unread): the model's family word alone ($family: opus for claude-opus-5-5), or its id
-      # with a version tail ($tail: claude-opus-5-5-1). Another model's key (claude-sonnet-5-5, sonnet,
+      # none of which the row places. So a window entry that no model of the template claims, that could resolve to
+      # this model and whose value the engine keeps fails the row ($unread): the model's family word alone ($family: opus
+      # for claude-opus-5-5), or its id with a version tail ($tail: claude-opus-5-5-1). A dropped value (null, "400k")
+      # can never be the window, so it is not noted. Another model's key (claude-sonnet-5-5, sonnet,
       # claude-3-opus-20240229) does not. Neither counts when the canonical key is kept, which wins over every other
       # spelling (the -3 notes, section 2).
       $holds = [regex]::Escape($modelId) + $idEnd
@@ -2503,7 +2512,8 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
           if (-not $modelId -or $key -cnotmatch $holds) {
             $claimed = @($ids | Where-Object { $_ -and $key -cmatch ([regex]::Escape($_) + $idEnd) }).Count
             $couldBe = ($family -and $key -ceq $family) -or ($modelId -and $key -cmatch $tail)
-            if ($couldBe -and -not $claimed) { $unread += "modelSettings.$($e.Name) $(ConvertTo-NoteJson $acw.Value) not read: Claude Code may apply it" }
+            $keptHere = $null -ne (ConvertFrom-SettingsWindow $acw.Value $true)
+            if ($couldBe -and $keptHere -and -not $claimed) { $unread += "modelSettings.$($e.Name) $(ConvertTo-NoteJson $acw.Value) not read: Claude Code may apply it" }
             continue
           }
           $value = $acw.Value
