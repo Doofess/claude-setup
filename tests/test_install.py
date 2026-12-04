@@ -2719,12 +2719,13 @@ class ProcessPathBase:
     def refresh(self, process, machine, user, times=1, **env):
         body = ("foreach ($p in $in.env.PSObject.Properties) { Set-Item -LiteralPath ('env:' + $p.Name) -Value $p.Value }; "
                 "$env:Path = $in.process; "
-                "@(1..$in.times | ForEach-Object { Update-ProcessPath $in.machine $in.user; $env:Path })")
+                "@(1..$in.times | ForEach-Object { Update-ProcessPath (Get-RegistryPath $in.machine $in.user); $env:Path })")
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         script, path = os.path.join(d, "case.ps1"), os.path.join(d, "in.json")
+        helpers = ps_functions("Format-DirKey", "Join-PathEntries", "Get-RegistryPath", "Update-ProcessPath")
         with open(script, "w", encoding="utf-8") as f:
-            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions("Format-DirKey", "Update-ProcessPath")).replace("{BODY}", body))
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", helpers).replace("{BODY}", body))
         with open(path, "w", encoding="utf-8") as f:
             json.dump({"process": process, "machine": machine, "user": user, "times": times, "env": env}, f)
         r = run_engine(self.engine, script, path)
@@ -2732,18 +2733,19 @@ class ProcessPathBase:
         out = json.loads(r.stdout)   # the Path after each call; one call's comes back unwrapped
         return out if isinstance(out, list) else [out]
 
-    def test_machine_then_user_then_the_process_own_entries(self):
-        out = self.refresh(r"C:\Own;C:\Windows;C:\Users\u\bin", r"C:\Windows;C:\Tools", r"C:\Users\u\bin;C:\New")
-        self.assertEqual(out, [r"C:\Windows;C:\Tools;C:\Users\u\bin;C:\New;C:\Own"])
+    def test_the_process_entries_keep_their_place_and_the_registry_ones_follow(self):
+        # A venv or a version manager's shims at the front of the PATH stay in front of what winget put on it.
+        out = self.refresh(r"C:\venv\Scripts;C:\Windows;C:\Users\u\bin", r"C:\Windows;C:\Tools", r"C:\Users\u\bin;C:\New")
+        self.assertEqual(out, [r"C:\venv\Scripts;C:\Windows;C:\Users\u\bin;C:\Tools;C:\New"])
 
     def test_repeated_calls_leave_the_path_as_it_was(self):
         out = self.refresh(r"C:\Own;C:\Windows", r"C:\Windows;C:\Tools;", r"C:\New", times=8)
-        self.assertEqual(set(out), {r"C:\Windows;C:\Tools;C:\New;C:\Own"})
+        self.assertEqual(set(out), {r"C:\Own;C:\Windows;C:\Tools;C:\New"})
 
     def test_an_entry_in_any_spelling_is_there_once(self):
         # Slash style, case, trailing slash, an empty entry, a %VARIABLE%: each counts as the folder it names.
         out = self.refresh(r"c:/tools/;C:\Own;;c:\own", r"%CS_T%\Tools;C:\Windows\\", r"C:\windows;C:\New", CS_T="C:")
-        self.assertEqual(out, [r"C:\Tools;C:\Windows\\;C:\New;C:\Own"])
+        self.assertEqual(out, [r"c:/tools/;C:\Own;C:\Windows\\;C:\New"])
 
 
 per_engine(ProcessPathBase, globals())
@@ -2762,7 +2764,8 @@ class ProcessPathStaticTest(unittest.TestCase):
 DESIGNER_FUNCTIONS = ("Read-Utf8", "Write-Utf8NoBom", "Invoke-Git", "Get-AgentFilesState", "Install-AgentFiles",
                       "Get-AgentFilesRow", "Get-TextFileState", "Install-TextFile", "Get-DesignerPlugins", "Get-DesignerSettingsText",
                       "Get-DesignerSettingsRow", "Get-DesignerLauncherFiles", "Install-DesignerLauncher",
-                      "Get-DesignerCommandRows", "Resolve-ShellCommand", "Get-SyncFolder", "Install-TasteNotesFolder")
+                      "Get-DesignerCommandRows", "Resolve-ShellCommand", "Get-SyncFolder", "Install-TasteNotesFolder",
+                      "Format-DirKey", "Join-PathEntries", "Get-RegistryPath", "Invoke-NativeWithPath")
 
 
 class DesignerLauncherBase:
@@ -2957,21 +2960,31 @@ class DesignerLauncherBase:
         self.assertEqual(snapshot(self.work), before)   # the rows read only
 
     def test_each_shell_is_asked_which_file_it_runs_for_designer(self):
+        # Each shell starts with the Path a new shell gets from the registry (here a fake one: System32 for cmd's
+        # `where`, then the launcher's folder as the user Path), not this process's, which -Check never changes.
         bin_dir, _ = self.launcher()
         exes = {"powershell": POWERSHELL, "pwsh": PWSH, "git-bash": GIT_BASH, "cmd": os.environ["ComSpec"]}
-        body = ("$env:Path = $in.bin + ';' + $env:Path; $r = [ordered]@{}; "
+        body = ("$before = $env:Path; $probe = Get-RegistryPath $in.machine $in.bin; $r = [ordered]@{}; "
                 "foreach ($s in 'powershell', 'pwsh', 'git-bash', 'cmd') { "
-                "$r[$s] = Resolve-ShellCommand $s $in.exes.$s 'designer'; $r[$s + ' none'] = Resolve-ShellCommand $s $in.exes.$s 'no-such-designer' }; "
-                "$r['no shell'] = Resolve-ShellCommand 'pwsh' (Join-Path $in.bin 'nope.exe') 'designer'; [pscustomobject]$r")
-        out = self.run_fn(body, bin=bin_dir, exes=exes)
+                "$r[$s] = Resolve-ShellCommand $s $in.exes.$s 'designer' $probe; "
+                "$r[$s + ' none'] = Resolve-ShellCommand $s $in.exes.$s 'no-such-designer' $probe }; "
+                "$r['no shell'] = Resolve-ShellCommand 'pwsh' (Join-Path $in.bin 'nope.exe') 'designer' $probe; "
+                "$r['same'] = $env:Path -ceq $before; "
+                # Only this process has the folder: a new shell would not find designer, so neither does the probe.
+                "$env:Path = $in.bin + ';' + $before; $mine = $env:Path; "
+                "foreach ($s in 'powershell', 'pwsh', 'git-bash', 'cmd') { $r[$s + ' process only'] = Resolve-ShellCommand $s $in.exes.$s 'designer' $in.machine }; "
+                "$r['same after'] = $env:Path -ceq $mine; [pscustomobject]$r")
+        out = self.run_fn(body, bin=bin_dir, exes=exes, machine=r"%SystemRoot%\System32")
         cmd, sh = os.path.join(bin_dir, "designer.cmd"), os.path.join(bin_dir, "designer")
+        self.assertEqual((out["same"], out["same after"]), (True, True))
+        self.assertIsNone(out["no shell"])
         for shell, want in (("powershell", cmd), ("pwsh", cmd), ("git-bash", sh), ("cmd", cmd)):
             with self.subTest(shell=shell):
                 if not exes[shell]:
                     self.skipTest("%s is not on this PC" % shell)
                 self.assertEqual(os.path.normcase(out[shell]), os.path.normcase(want))
                 self.assertEqual(out[shell + " none"], "")
-        self.assertIsNone(out["no shell"])
+                self.assertEqual(out[shell + " process only"], "")
 
     def taste(self, onedrive, dry=False):
         return self.run_fn("Install-TasteNotesFolder (Get-SyncFolder $in.od) -DryRun:([bool]$in.dry)", od=onedrive, dry=dry)
@@ -3019,7 +3032,9 @@ class DesignerLauncherStaticTest(unittest.TestCase):
         tail = text[text.index("# 11. Verify"):]
         for call in ("Get-AgentFilesRow @(Get-AgentFilesState $agentsSource $agentsDir)",
                      "Get-DesignerSettingsRow $designerSettings", "Get-DesignerCommandRows $designerBin $designerSettings ",
-                     "Resolve-ShellCommand $shell $designerShells[$shell] 'designer'",
+                     # each shell gets the Path a new shell would, from the registry (#204 review)
+                     "$designerPath = Get-RegistryPath\n",
+                     "Resolve-ShellCommand $shell $designerShells[$shell] 'designer' $designerPath }",
                      "(Install-TasteNotesFolder $syncDir -DryRun).Row"):
             self.assertIn(call, tail)
         for name in ("Install-AgentFiles", "Install-TextFile", "Install-DesignerLauncher"):

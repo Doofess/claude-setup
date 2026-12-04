@@ -644,7 +644,8 @@ Nine rows cover the designer itself, and read only too. `Agent files` (each `age
 same as the installer writes it) and `Designer launcher` (`designer.cmd` and `designer` the same as the installer writes
 them). Then one row per shell, `designer in Windows PowerShell`, `designer in PowerShell 7`, `designer in Git Bash` and
 `designer in cmd`: the check starts that shell (no profile or AutoRun; Git Bash as a login shell) and asks it which file
-it runs for `designer`. The launcher's own file is ok; `not found`, or another `designer` found first, is a FAIL; a
+it runs for `designer`. The shell gets the PATH a shell opened now would, the machine Path then the user Path from the
+registry, so a check run from a terminal older than the install reads the same. The launcher's own file is ok; `not found`, or another `designer` found first, is a FAIL; a
 shell the PC lacks shows `kept`, since its own row fails. Then `Taste notes folder` (`<OneDrive>\Claude\designer`
 there; `kept` without OneDrive). Last, `Designer plugins`: `claude plugin list --json` shows each of the three at user
 scope with no error, `~/.claude/settings.json` sets each `false` in `enabledPlugins`, the checkout in
