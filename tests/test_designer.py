@@ -239,6 +239,8 @@ class DesignerLoopTest(unittest.TestCase):
             ("`python`", "`python3`"),  # python3 is the Store stub on Windows
             ("subagent", "`design-critic`"),  # the designer's context and cost stay predictable
             ("rembg", "`-m birefnet-general`", "commercial"),  # rembg's default model is not the licence-checked one
+            ("`trace.py`", "`cutout.py`", "Recraft"),  # stories 31 and 32 of #182: the local tools cost nothing
+            ("`optimize.py`", "export"),  # story 34: shipped SVGs are small and keep their viewBox and ids
             ("real font", "outline", "niqqud", "`<text>`"),  # letters are never hand-drawn, nor left to the viewer's fonts
             ("every iteration", "own file"),  # the best one is sometimes a middle one
             ("three rounds",),  # gains flatten by round three
@@ -260,11 +262,6 @@ class DesignerLoopTest(unittest.TestCase):
         self.assertLess(self.step("user", "choose"), self.step("`designer-app-icons`"))
         self.assertLess(self.step("`design-critic`"), self.step("user", "choose"))  # the user sees the critic's scores
 
-    def test_the_method_traces_and_cuts_out_locally_and_optimises_before_the_export(self):
-        # #191 review: stories 31, 32 and 34 of #182. The local tools cost nothing, so they come before Recraft.
-        draw = self.step("`trace.py`", "`cutout.py`", "Recraft")
-        self.assertEqual(self.step("SVG", "simple shapes", "integer grid"), draw)
-        self.assertEqual(self.step("`optimize.py`"), self.step("`designer-app-icons`"))
 
     def test_inkscape_is_called_by_its_full_path(self):
         # #191: Inkscape's installer puts inkscape.com on no PATH, so a bare name does not resolve (install.ps1 looks for
