@@ -56,12 +56,13 @@ class TemplatePolicyTest(unittest.TestCase):
         self.assertEqual(t["model"], "opus")
         self.assertEqual(t["effortLevel"], "xhigh")
 
-    def test_opus_5_5_alone_compacts_at_1m(self):
-        # The user's decision (2026-11-30): the lead's Opus 5.5 runs a 1,000,000-token auto-compact window. On 2.1.332 a
-        # top-level 1M gives Sonnet 5.5 and Haiku 5.5 1M too (each has a 1M context; probed with /context), so the 1M is
-        # Opus 5.5's own modelSettings entry, which beats the top level within the file, and the others keep 300k.
+    def test_opus_5_5_alone_compacts_at_400k(self):
+        # The user's decision (2026-12-04, #151, Anthropic's recommendation): the lead's Opus 5.5 runs a 400,000-token
+        # auto-compact window (1,000,000 from 2026-11-30). A top-level window reaches Sonnet 5.5 and Haiku 5.5 too
+        # (2.1.332, probed with /context), so the 400k is Opus 5.5's own modelSettings entry, which beats the top level
+        # within the file, and the others keep 300k.
         t = template()
-        self.assertEqual(t["modelSettings"], {"claude-opus-5-5": {"autoCompactWindow": 1000000}})
+        self.assertEqual(t["modelSettings"], {"claude-opus-5-5": {"autoCompactWindow": 400000}})
         self.assertEqual(t["autoCompactWindow"], 300000)
 
     def test_the_universal_skill_overrides_are_exactly_these_and_all_off(self):
