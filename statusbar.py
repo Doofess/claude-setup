@@ -177,8 +177,13 @@ def model_entry(by_model: dict, model_id: str):
     - else the first key in file order that contains the id applies, the exact running spelling getting no preference
       (-3.md section 3). Right after the id, a digit or a version segment (-1, -12) makes it another model (-3.md
       section 1: claude-opus-4-1 is not claude-opus-4); a date (-20251101) or other tail does not.
+    One settings file's entries go in at a time (compact_window): the engine picks a winner per file, then the higher
+    priority file's entry overrides a lower one whatever either key's spelling (observed, agent-wiki
+    notes/claude-code/2026-12-04-auto-compact-window-parsing-4.md).
     Known limits: a bare alias key (opus, sonnet) is not found, though the engine resolves it; the engine applies the
-    junk keys claude-opus-5-5-1 and claude-opus-5-5-0 to claude-opus-5-5, the bar does not."""
+    junk keys claude-opus-5-5-1 and claude-opus-5-5-0 to claude-opus-5-5, the bar does not; a Bedrock or Vertex id
+    (claude-opus-5-5@20251101, us.anthropic.claude-opus-5-5-20251101-v1:0) is not reduced to its model id, so it
+    finds only a key that contains it."""
     model = re.sub(r"-\d{8}$", "", _canonical_model(model_id))
     if model in by_model:
         return by_model[model]
@@ -250,23 +255,25 @@ def _env_window(value) -> int | None:
 def compact_window(model_id: str, window_size: int, env: dict, files: list[dict]) -> int:
     """The auto-compact window in tokens. files are parsed settings objects, lowest precedence first."""
     default = None
-    by_model: dict = {}
+    entry_value = None  # the running model's modelSettings window so far
     for f in files:
         if not isinstance(f, dict):
             continue
         top = _setting_window(f.get("autoCompactWindow"))
         if top is not None:
-            default, by_model = top, {}  # a top-level value discards earlier per-model values
+            default, entry_value = top, None  # a top-level value discards earlier per-model values
         per_model = f.get("modelSettings")
+        in_file: dict = {}
         for key, entry in (per_model.items() if isinstance(per_model, dict) else []):
             w = _setting_window(entry.get("autoCompactWindow"), allow_auto=True) if isinstance(entry, dict) else None
             if w is not None:
-                by_model[key] = w
+                in_file[key] = w
+        found = model_entry(in_file, model_id)  # each file picks its own entry first, then a later file overrides (engine mPn)
+        if found is not None:
+            entry_value = found
     value = _env_window(env.get(ENV_WINDOW))
     if value is None:
-        value = model_entry(by_model, model_id)
-        if value is None:
-            value = default
+        value = default if entry_value is None else entry_value
     return window_size if value is None or value == "auto" else min(value, window_size)
 
 

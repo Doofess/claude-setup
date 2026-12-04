@@ -171,6 +171,22 @@ class CompactWindowTest(unittest.TestCase):
             with self.subTest(first=next(iter(entries))):
                 self.assertEqual(statusbar.compact_window("claude-opus-5-5-20251101", 1_000_000, {}, [{"modelSettings": entries}]), expected)
 
+    # Engine 2.1.336 (mPn read, then observed in agent-wiki notes/claude-code/2026-12-04-auto-compact-window-parsing-4.md):
+    # each file picks its own winner for the model, then a later file overrides an earlier one whatever the spelling.
+    def test_a_later_file_overrides_an_earlier_one_whatever_the_key_spelling(self):
+        for earlier, later, expected in (
+            ("claude-opus-5-5", "claude-opus-5-5[1m]", 200_000),
+            ("my-claude-opus-5-5", "claude-opus-5-5-20251101", 250_000),
+        ):
+            with self.subTest(earlier=earlier, later=later):
+                files = [{"modelSettings": {earlier: {"autoCompactWindow": 400_000 if expected == 200_000 else 150_000}}},
+                         {"modelSettings": {later: {"autoCompactWindow": expected}}}]
+                self.assertEqual(statusbar.compact_window("claude-opus-5-5", 1_000_000, {}, files), expected)
+
+    def test_a_file_without_an_entry_for_the_model_leaves_an_earlier_files_entry(self):
+        files = [{"modelSettings": {"claude-opus-5-5[1m]": {"autoCompactWindow": 200_000}}}, {"modelSettings": {"claude-sonnet-5-5": {"autoCompactWindow": 150_000}}}]
+        self.assertEqual(statusbar.compact_window("claude-opus-5-5", 1_000_000, {}, files), 200_000)
+
     def test_an_empty_model_id_matches_only_an_empty_key(self):
         self.assertEqual(self.model_window("claude-opus-5-5", ""), 1_000_000)
         self.assertEqual(self.model_window("", ""), 200_000)
