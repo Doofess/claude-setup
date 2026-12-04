@@ -229,7 +229,9 @@ class SkillCopyTest(unittest.TestCase):
             self.assertIn(token, large[0])
         # #150, PR #153 review: domain-modeling always writes ADRs to docs/adr/; some projects record decisions
         # elsewhere and forbid that folder. The phase skill runs in the lead's context, so the lead writes them there.
-        self.assertTrue(lines_with(large[0], "records decisions elsewhere", "write them there"), large[0])
+        elsewhere = [c for c in re.split(r"[;.]\s", large[0]) if "records decisions elsewhere" in c]
+        self.assertEqual(len(elsewhere), 1, large[0])
+        self.assertIn("write the decisions there instead of in `docs/adr/`", elsewhere[0])
 
     def test_large_work_in_a_roster_project_routes_tickets_and_review_fixes_by_area(self):
         # #120: to-tickets cuts slices through every layer and implement-spec sends every code-review fix to one
@@ -243,9 +245,16 @@ class SkillCopyTest(unittest.TestCase):
         # PR #121 review: a builder has no Skill call for tdd (docs-writer has neither), so its own loop does those steps.
         self.assertTrue(lines_with(text, "builder whose area", "ticket loop", "stands in"), text)
         # #150: a project's builder files may lack the base check or the tip merge; the owner ruled they must carry
-        # both, so the lead checks each builder file before an implement-spec run and has a lacking one fixed.
-        self.assertTrue(lines_with(text, "`implement-spec`", "`tdd`", "base check", "tip merge", "builder file",
-                                   "fixed"), text)
+        # both, so before the run the lead checks each builder file and has a lacking one fixed, in a bullet of its own
+        # (PR #153 review round 3), above the implement-spec bullet, which then asserts nothing of the files.
+        bullets = [l for l in text.splitlines() if l.startswith("- **")]
+        before = [i for i, l in enumerate(bullets) if l.startswith("- **Before the user runs `implement-spec`**")]
+        during = [i for i, l in enumerate(bullets) if l.startswith("- **When the user runs `implement-spec`**")]
+        self.assertEqual((len(before), len(during)), (1, 1), text)
+        self.assertEqual(before[0] + 1, during[0], text)
+        for token in ("builder file", "the base check", "the integration-tip merge", "fixed"):
+            self.assertIn(token, bullets[before[0]])
+        self.assertNotIn("base check", bullets[during[0]])
         # PR #121 review (SIM 0006): Matt's steps renumber, so the step is named by what it does, never by its number.
         self.assertNotRegex(text, r"(?i)\bsteps? \d", text)
         sentences = [s for line in text.splitlines() for s in re.split(r"(?<=\.)\s+", line)]
