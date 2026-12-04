@@ -660,21 +660,31 @@ def body_posted(comments, body):
     return isinstance(comments, list) and any(isinstance(c, dict) and norm(c.get("body")) == want for c in comments)
 
 
-RECORD_HEAD_RE = re.compile(r"\s*\*\*Pre-merge review\*\* of ([0-9a-fA-F]{7,64})(?![0-9a-fA-F])")
+RECORD_HEAD_RE = re.compile(r"\s*\*\*Pre-merge review\*\* of ([0-9a-fA-F]{7,64})(?![0-9a-fA-F])(?:, round (\d+))?")
 
 
-def round_of(comments, sha):
-    """The review round of `sha`, from the record comments the gh user posted on the PR, in order: each head is one
-    round, numbered where it is first recorded. A recorded `sha` keeps its round; otherwise it starts the next one.
-    Why first: a late record of an earlier head (`--pending` after the head moved) must not shift later rounds up.
-    Why the user's own: anyone can comment, and a quoted record would raise the count."""
-    heads = []
+def round_of(comments, sha, pending=False):
+    """The review round of `sha`, from the record comments the gh user posted on the PR, in order: a run of comments
+    at one head is one round, and so is a comment naming an earlier run's head and round (a late `--pending`). If the
+    last run is at `sha`, that is its round; a `pending` record of a head with an earlier run keeps that run's round;
+    otherwise `sha` starts the next one.
+    Why the user's own: anyone can comment, and a quoted record would raise the count.
+    Why a late --pending keeps its round (#175): a new round there would shift every later head up one."""
+    runs = []
     for c in comments if isinstance(comments, list) else []:
         if isinstance(c, dict) and c.get("viewerDidAuthor") is True and isinstance(c.get("body"), str):
             m = RECORD_HEAD_RE.match(c["body"])
-            if m and m.group(1).lower() not in heads:
-                heads.append(m.group(1).lower())
-    return heads.index(sha.lower()) + 1 if sha.lower() in heads else len(heads) + 1
+            if m is None:
+                continue
+            head, k = m.group(1).lower(), int(m.group(2)) if m.group(2) else 0
+            if (not runs or runs[-1] != head) and not (0 < k <= len(runs) and runs[k - 1] == head):
+                runs.append(head)
+    sha = sha.lower()
+    if runs and runs[-1] == sha:
+        return len(runs)
+    if pending and sha in runs:
+        return len(runs) - runs[::-1].index(sha)
+    return len(runs) + 1
 
 
 def round_cmd(argv):
@@ -692,7 +702,8 @@ def round_cmd(argv):
 
 
 def commit_known(url, sha):
-    """(True, None) when the PR's repository on GitHub has the commit `sha`, else (False, reason)."""
+    """(True, None) when GitHub resolves the commit `sha` in the PR's repository, which includes its forks' commits,
+    else (False, reason). It does not check that the PR ever had the commit."""
     m = re.match(r"https?://([^/]+)/([^/]+)/([^/]+)/pull/", url)
     if m is None:
         return False, "cannot read the repository from %s" % url
@@ -744,15 +755,15 @@ def record(argv):
         # Why: round_of compares full SHAs, and a prefix can no longer be completed from the PR's head.
         if len(seen) not in (40, 64):
             return fail("the head moved, so --head must be the reviewed commit's full SHA, got %r" % args.head)
-        # Why: a commit GitHub does not know would add a round the PR never had; one a force-push left behind is known.
+        # Why: a commit GitHub cannot resolve would add a round the PR never had; one a force-push left behind resolves.
         commits = pr.get("commits") if isinstance(pr.get("commits"), list) else []
         if seen not in [str(c.get("oid") or "").lower() for c in commits if isinstance(c, dict)]:
             known, why = commit_known(url, seen)
             if not known:
-                return fail("GitHub does not know %s in the PR's repository (%s). Give the head the review saw."
-                            % (seen[:7], why))
+                return fail("GitHub resolves no commit %s in the PR's repository or its forks (%s). Give the head "
+                            "the review saw." % (seen[:7], why))
         sha = seen  # the comment names the reviewed head, so its round counts
-    k = round_of(pr.get("comments"), sha)
+    k = round_of(pr.get("comments"), sha, args.pending)
     body = "**Pre-merge review** of %s, round %d (built-in `/code-review high`)\n\n%s\n" % (sha, k, summary)
     if body_posted(pr.get("comments"), body):  # a retry after a timeout or a failed record write: post it once
         print("the same review comment is already on the PR; not posting it again")
