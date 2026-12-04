@@ -38,7 +38,7 @@ are the whole procedure; the gate rows further down apply only where it is wired
    reason. Each finding ends as one of:
    - **fixed**: the code showed the problem, or the user decided to change it; say what changed.
    - **not changed**: the code shows the finding is wrong or harmless, the user decided to leave it, or no test can
-     show its fix (step 5); name the line, test, user decision or known limit that shows it.
+     show its fix (step 5); name the line, test or user decision that shows it, or the known limit.
 5. **Fixes.** On prose (rules, skills, docs), fix a finding by removing redundant text or pointing at what already
    says it before adding a clause; on code, by a change with a test that fails without it, named in the verdict, and
    a fix no test can show stays unbuilt, its finding named as a known limit in the PR's description or taken to the
