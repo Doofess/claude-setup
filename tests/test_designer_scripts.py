@@ -404,6 +404,42 @@ class PhotoshopRefusalTest(WrapperCase):
             self.assertTrue(r.stderr.strip(), args)
 
 
+class GuardedChildTest(WrapperCase):
+    """The child pwsh every Photoshop call runs in (PsCom.ps1's Invoke-PsChild), given stand-in scripts: no Photoshop."""
+
+    def child(self, script, timeout=60):
+        """What Invoke-PsChild returned, or `threw: <exception type>: <message>`."""
+        call = ("$ErrorActionPreference = 'Stop'; . $env:PSCOM_LIB; "
+                "try { Invoke-PsChild -Script $env:PSCOM_CHILD -TimeoutSec %d } "
+                "catch { 'threw: ' + $_.Exception.GetType().Name + ': ' + $_.Exception.Message }" % timeout)
+        lib = os.path.join(os.path.dirname(PHOTOSHOP), "PsCom.ps1")
+        pwsh = shutil.which("pwsh")
+        if not pwsh:
+            self.skipTest("missing tool: pwsh")
+        r = run(pwsh, "-NoProfile", "-NonInteractive", "-Command", call,
+                env={**os.environ, "PSCOM_LIB": lib, "PSCOM_CHILD": script})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def test_a_child_that_dies_silently_is_reported_by_its_exit_code(self):
+        # #204 review: a crashed child left no stderr, and throwing its empty text read as "ScriptHalted".
+        self.assertEqual(self.child("exit 1"), "threw: RuntimeException: child pwsh exited 1")
+
+    def test_a_child_that_fails_is_reported_by_its_exit_code_and_its_stderr(self):
+        self.assertEqual(self.child("[Console]::Error.Write(' no licence '); exit 3"),
+                         "threw: RuntimeException: child pwsh exited 3: no licence")
+
+    def test_a_child_that_succeeds_returns_its_stdout(self):
+        self.assertEqual(self.child("[Console]::Out.Write('{\"ok\":true}')"), '{"ok":true}')
+
+    def test_a_child_that_outlasts_its_timeout_is_ended_with_a_timeout(self):
+        # The wrapper turns a TimeoutException into exit 4 and Photoshop's window list.
+        started = time.monotonic()
+        self.assertEqual(self.child("Start-Sleep -Seconds 60", timeout=3),
+                         "threw: TimeoutException: the child pwsh did not answer within 3 s")
+        self.assertLess(time.monotonic() - started, 30)
+
+
 class PhotoshopTest(WrapperCase):
     """The wrapper's preview and export against a throwaway PSD in the newest Photoshop (#195). Opt-in: they start the
     user's Photoshop, or attach to their open one, and it takes focus. Run them with the variable set to 1."""

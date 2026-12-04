@@ -189,10 +189,32 @@ try {
     [Console]::Out.Write([string](Invoke-PsJsx -Ps $ps -JsxPath $c.Jsx -Arguments @($c.Arguments) -TimeoutSec $c.Busy))
 } catch { [Console]::Error.Write($_.Exception.Message); exit 1 }
 '@
+    try {
+        return Invoke-PsChild -Script $child -Environment @{ DESIGNER_PSCOM_CALL = $call | ConvertTo-Json -Compress } -TimeoutSec $HangTimeoutSec
+    } catch [TimeoutException] {
+        $wins = ''
+        try {
+            $wins = (Get-Process Photoshop -ErrorAction SilentlyContinue | ForEach-Object { Get-PsWindows $_.Id }) -join ' ;; '
+        } catch { $wins = "(not listed: $($_.Exception.Message))" }
+        throw [TimeoutException]::new("Photoshop did not answer within $HangTimeoutSec s (modal dialog open?). Visible windows: $wins")
+    }
+}
+
+function Invoke-PsChild {
+    <#
+      Runs Script in a child pwsh with Environment added, and returns its stdout. A child that exits non-zero throws
+      "child pwsh exited <code>: <stderr>" (the stderr part only when there is some, as a crashed child writes none); a
+      child still running after TimeoutSec is ended and throws a TimeoutException.
+    #>
+    [CmdletBinding()] param(
+        [Parameter(Mandatory)][string]$Script,
+        [hashtable]$Environment = @{},
+        [Parameter(Mandatory)][int]$TimeoutSec
+    )
     $psi = New-Object Diagnostics.ProcessStartInfo
     $psi.FileName = (Get-Process -Id $PID).Path   # the engine running this script
-    foreach ($a in '-NoProfile', '-NonInteractive', '-Command', $child) { $psi.ArgumentList.Add($a) }
-    $psi.Environment['DESIGNER_PSCOM_CALL'] = $call | ConvertTo-Json -Compress
+    foreach ($a in '-NoProfile', '-NonInteractive', '-Command', $Script) { $psi.ArgumentList.Add($a) }
+    foreach ($k in $Environment.Keys) { $psi.Environment[$k] = $Environment[$k] }
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true
@@ -202,17 +224,16 @@ try {
     try {
         $out = $proc.StandardOutput.ReadToEndAsync()
         $err = $proc.StandardError.ReadToEndAsync()
-        if ($proc.WaitForExit($HangTimeoutSec * 1000)) {
+        if ($proc.WaitForExit($TimeoutSec * 1000)) {
             $proc.WaitForExit()   # the redirected streams are complete only after this second wait
-            if ($proc.ExitCode -ne 0) { throw $err.Result.Trim() }
+            if ($proc.ExitCode -ne 0) {
+                $text = $err.Result.Trim()
+                throw "child pwsh exited $($proc.ExitCode)$(if ($text) { ": $text" })"
+            }
             return $out.Result
         }
         $proc.Kill()   # ends only this child pwsh, at once; Photoshop keeps running
-        $wins = ''
-        try {
-            $wins = (Get-Process Photoshop -ErrorAction SilentlyContinue | ForEach-Object { Get-PsWindows $_.Id }) -join ' ;; '
-        } catch { $wins = "(not listed: $($_.Exception.Message))" }
-        throw [TimeoutException]::new("Photoshop did not answer within $HangTimeoutSec s (modal dialog open?). Visible windows: $wins")
+        throw [TimeoutException]::new("the child pwsh did not answer within $TimeoutSec s")
     } finally {
         $proc.Dispose()
     }
