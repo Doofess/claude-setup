@@ -936,7 +936,8 @@ class FailClosedTest(unittest.TestCase):
 class FixStepTest(unittest.TestCase):
     """The skill's own rules, pinned by their anchors: prose may change freely around them."""
 
-    HEADINGS = ("4. **Check the findings.**", "5. **Fixes.**", "6. **Record.**")
+    HEADINGS = ("2. **Everything pushed.**", "3. **Review.**", "4. **Check the findings.**", "5. **Fixes.**",
+                "6. **Record.**")
 
     def text(self):
         with open(os.path.join(ROOT, "skills", "pre-merge-review", "SKILL.md"), encoding="utf-8") as f:
@@ -967,6 +968,27 @@ class FixStepTest(unittest.TestCase):
         row = [line for line in self.text().splitlines() if line.startswith("| \"`not changed: fine`")]
         self.assertEqual(len(row), 1)
         self.assertIn("user decision", self.flat(row[0]))
+
+    def test_a_claim_about_another_program_is_settled_by_running_it(self):
+        # SIM 0024 (#148): a finding's claim about how bash reads a quote was "verified" by reading the guard, never
+        # by running bash, and the fix built on it reopened a bypass.
+        check = self.step("4. **Check the findings.**")
+        for anchor in ("another program", "running that program", "the command and its output"):
+            self.assertIn(anchor, check)
+
+    def test_a_code_finding_is_fixed_only_by_a_change_a_failing_test_shows(self):
+        # SIM 0016 attempt 3 (#148): a round-1 code fix no test could show (it never fired on Windows) drew every
+        # important finding of round 2, which removed it. A fix no test shows is left out and said so, or asked.
+        fixes = self.step("5. **Fixes.**")
+        for anchor in ("on code", "a test that fails without it", "known limit", "to the user"):
+            self.assertIn(anchor, fixes)
+
+    def test_the_review_reads_a_checkout_at_the_prs_head(self):
+        # SIM 0026 (#148): reviews ran in a checkout at an older commit, so one judged from the diff alone and
+        # another searched the old files.
+        pushed = self.step("2. **Everything pushed.**")
+        for anchor in ("not at that head", "git switch --detach <headrefoid>", "clean tree"):
+            self.assertIn(anchor, pushed)
 
 
 if __name__ == "__main__":

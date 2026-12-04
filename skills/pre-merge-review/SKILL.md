@@ -21,7 +21,9 @@ are the whole procedure; the gate rows further down apply only where it is wired
 1. **Auto-merge off.** Check it even on a PR you just opened: `gh pr view <n> --json url,autoMergeRequest,headRefOid`.
    If `autoMergeRequest` is not null, run `gh pr merge <n> --disable-auto`.
 2. **Everything pushed.** `git status -sb` shows no `ahead`; push if it does. Note the PR's `url` and `headRefOid`: the
-   head is the commit the review sees, and `record` needs it. Do not push again until step 5.
+   head is the commit the review sees, and `record` needs it. If the session's checkout is not at that head,
+   `git switch --detach <headRefOid>` on a clean tree (fetch the commit first if it is not local), so the review reads
+   the files it judges. Do not push again until step 5.
 3. **Review.** Skill tool, skill `code-review`, args `high <the PR's url>` (the full URL, never the bare number: the
    review resolves a number against the session's own repository, which may be another one; no `--comment`: `record`
    posts the summary). It runs in the background: wait for its result notification. Do not merge, and do not start a
@@ -29,17 +31,21 @@ are the whole procedure; the gate rows further down apply only where it is wired
    they don't, it reviewed something else: run it again. If it fails or never reports, run it once more; if that fails
    too, stop and tell the user. Never merge without it.
 4. **Check the findings.** A finding is a claim to check, not an instruction. For each one, read the lines it names
-   and what they depend on (callers, tests, the spec or issue), and decide from the code whether the claim holds.
-   Accept none on the reviewer's say-so, and dismiss none as "probably fine". A finding about workflow or policy, not
-   about what the code does, goes to the user: their decision is its verdict's reason. Each finding ends as one of:
+   and what they depend on (callers, tests, the spec or issue), and decide from the code whether the claim holds; a
+   claim about what another program does (a shell, git, the OS) is decided by running that program, the verdict
+   quoting the command and its output. Accept none on the reviewer's say-so, and dismiss none as "probably fine". A
+   finding about workflow or policy, not about what the code does, goes to the user: their decision is its verdict's
+   reason. Each finding ends as one of:
    - **fixed**: the code showed the problem, or the user decided to change it; say what changed.
    - **not changed**: the code shows the finding is wrong or harmless, or the user decided to leave it; name the
      line, test or user decision that shows it.
 5. **Fixes.** On prose (rules, skills, docs), fix a finding by removing redundant text or pointing at what already
-   says it before adding a clause: each added clause draws the next round's findings. Commit the fixes, run the
-   project's checks, push. New commits are a new head: back to step 2 for it (note the new `headRefOid`), however
-   small the change. Stop when a review leaves nothing that needs a change. If a third round still finds something
-   that needs a change, stop and ask the user how to go on.
+   says it before adding a clause; on code, by a change with a test that fails without it, named in the verdict, and
+   a fix no test can show stays unbuilt, its finding named as a known limit in the PR's description or taken to the
+   user. Each added clause or code path draws the next round's findings. Commit the fixes, run the project's checks,
+   push. New commits are a new head: back to step 2 for it (note the new `headRefOid`), however small the change. Stop
+   when a review leaves nothing that needs a change. If a third round still finds something that needs a change, stop
+   and ask the user how to go on.
 6. **Record.** Write the verdicts to a file outside the repository (the system temp folder) with the file-writing tool,
    not a shell heredoc or `echo`: the gate refuses any shell command whose text holds a merge, even as data.
    One line per finding (`fixed` or `not changed`, `file:line`, what changed or why not), every round, newest
