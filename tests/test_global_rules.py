@@ -232,7 +232,8 @@ class SkillCopyTest(unittest.TestCase):
         # #157 items 5, 9 and 10: the condition is the record the project's Domain docs block names (the wiki of the
         # global Memory rule is project history, not that record), and it covers each ADR the skill offers.
         # PR #162 review round 2: any of the project's rules may name the record; the Domain docs entry is one example.
-        for token in ("project's rules", "Domain docs", "ADR it offers", "there instead"):
+        # Round 3: the clause names its subject and its target.
+        for token in ("project's rules", "Domain docs", "ADR `grill-with-docs` offers", "instead of in `docs/adr/`"):
             self.assertIn(token, large[0])
         # PR #162 review round 1: the Domain docs clause itself redirects the ADR, inside grill-with-docs' bracket.
         # Round 2: the bracket holds a bracket of its own, so it is the text between the two cues.
@@ -253,8 +254,9 @@ class SkillCopyTest(unittest.TestCase):
         # PR #121 review: a builder has no Skill call for tdd (docs-writer has neither), so its own loop does those steps.
         self.assertTrue(lines_with(text, "builder whose area", "ticket loop", "stands in"), text)
         # #150: a project's builder files may lack the base check or the tip merge; the owner ruled they must carry
-        # both, so before the run the lead checks each builder file and has a lacking one fixed, in a bullet of its own
-        # (PR #153 review round 3), above the implement-spec bullet, which keeps the implementer's steps, `tdd` among them.
+        # both, so before the run the lead checks the builders the tickets route to and offers a fix for a lacking one,
+        # in a bullet of its own (PR #153 review round 3), above the implement-spec bullet, which keeps the
+        # implementer's steps, `tdd` among them.
         bullets = [l for l in text.splitlines() if l.startswith("- **")]
         before = [i for i, l in enumerate(bullets) if l.startswith("- **Before the user runs `implement-spec`**")]
         during = [i for i, l in enumerate(bullets) if l.startswith("- **When the user runs `implement-spec`**")]
@@ -266,9 +268,10 @@ class SkillCopyTest(unittest.TestCase):
         # PR #162 review round 1: the tip is brought in, a rebase too (item 1); the reason names no one repo's role;
         # the fix is offered as a SIM attempt. Round 2: by sim-records.md, which holds the offer and the record; until
         # the fix is on the lead's checkout's branch, the cue waits and that builder gets no ticket (the builder fixing
-        # its file still runs); if the user declines, the missing step goes in that builder's brief.
-        for token in ("route to", "integration branch", "brings in", "SIM attempt", "`sim-records.md`",
-                      "checkout's branch", "cue", "no ticket", "decline", "brief"):
+        # its file still runs); if the user declines, the missing step goes in that builder's brief. Round 3: the tip is
+        # the integration branch's, and the held builder still takes the ticket that fixes its own file.
+        for token in ("route to", "brings in the integration branch's tip", "SIM attempt", "`sim-records.md`",
+                      "checkout's branch", "cue", "no other ticket", "decline", "brief"):
             self.assertIn(token, bullets[before[0]])
         for word in ("merger", "dispatch no builder"):
             self.assertNotIn(word, bullets[before[0]])
