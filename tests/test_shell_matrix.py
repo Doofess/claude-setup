@@ -180,13 +180,28 @@ class FormatTest(unittest.TestCase):
         self.assertIn(" model", proc.stdout.decode("utf-8"))
 
 
+# The home folder the owner rule is given: a space in it, as on the dev PC, so an expanded path must be quoted.
+OWNER_HOME = "C:\\Users\\Home Office"
+RETIRED_CODE = "import os,sys;sys.path.insert(0,os.path.expanduser('~/.claude'));import statusline;statusline.main()"
 OWNER_CASES = [
     ("python -I -S ~/.claude/statusbar.py", "ours"),
     ("python -I -S ~/.claude/statusbar.py --labels", "ours"),
     ("python ~/.claude/statusbar.py", "ours"),
-    ("C:/Python313/python.exe -I -S C:\\Users\\me\\.claude\\statusbar.py", "ours"),
+    ("python -I -S ~\\.claude\\statusbar.py", "ours"),
+    ('C:/Python313/python.exe -I -S "C:\\Users\\Home Office\\.claude\\statusbar.py"', "ours"),
+    ('python -I -S "c:/users/home office/.claude/statusbar.py" --labels', "ours"),
+    ('"C:\\Program Files\\Python313\\python.exe" -I -S ~/.claude/statusbar.py', "ours"),
+    # PR #211 review: a statusbar.py anywhere else is the user's own, never ours.
+    ("python C:/tools/mybar/statusbar.py", "other"),
+    ("python -I -S statusbar.py", "other"),
+    ('python "C:\\Users\\Someone Else\\.claude\\statusbar.py"', "other"),
+    ("python ~/.claude/x/statusbar.py", "other"),
     ("python -S ~/.claude/statusline.py --icons nerd", "retired"),
     ("python -I -S -c \"import sys;import statusline;statusline.main()\" --icons nerd", "retired"),
+    # PR #211 review: the retired installer wrote its interpreter quoted when the path had a space (_find_python).
+    ('"C:\\Program Files\\Python313\\python.exe" -S -c "%s" --icons nerd' % RETIRED_CODE, "retired"),
+    ('"C:\\Program Files\\Python313\\python.exe" -S -c "%s"' % RETIRED_CODE, "retired"),
+    ("python3 -S -c \"%s\"" % RETIRED_CODE, "retired"),
     ('other-app statusline --wrap "python -I -S ~/.claude/statusbar.py"', "other"),
     ("python -I -S ~/.claude/statusbar.py | tee bar.txt", "other"),
     ("python ~/wrap.py ~/.claude/statusbar.py", "other"),
@@ -255,16 +270,16 @@ class OwnerParityTest(unittest.TestCase):
             with open(script, "w", encoding="utf-8") as f:
                 f.write("param([string]$InFile)\n$ErrorActionPreference = 'Stop'\n" + ps_functions("Get-StatusLineOwner") +
                         "\n$in = [IO.File]::ReadAllText($InFile, [Text.Encoding]::UTF8) | ConvertFrom-Json\n"
-                        "[Console]::Out.Write((ConvertTo-Json -InputObject @(foreach ($c in $in) { Get-StatusLineOwner $c }) -Compress))\n")
+                        "[Console]::Out.Write((ConvertTo-Json -InputObject @(foreach ($c in $in.cases) { Get-StatusLineOwner $c $in.home }) -Compress))\n")
             cases = os.path.join(d, "in.json")
             with open(cases, "w", encoding="utf-8") as f:
-                json.dump([c for c, _ in OWNER_CASES], f)
+                json.dump({"home": OWNER_HOME, "cases": [c for c, _ in OWNER_CASES]}, f)
             for engine in ENGINES:
                 with self.subTest(engine=engine[0]):
                     r = run_engine(engine, script, cases)
                     self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                     self.assertEqual(json.loads(r.stdout), [o for _, o in OWNER_CASES])
-        self.assertEqual([shell_matrix.status_line_owner(c) for c, _ in OWNER_CASES], [o for _, o in OWNER_CASES])
+        self.assertEqual([shell_matrix.status_line_owner(c, OWNER_HOME) for c, _ in OWNER_CASES], [o for _, o in OWNER_CASES])
 
 
 class LiveTest(unittest.TestCase):

@@ -22,7 +22,8 @@
      GitHub account gh is signed in to (the name, else the login, and <id>+<login>@users.noreply.github.com), and a
      wiki clone with none gets this clone's, in its own .git/config
   4. Merges settings.json keys into the existing file (env and skillOverrides per key, modelSettings per model and key;
-     machine-local keys survive; statusLine only when it is missing or runs statusbar.py, so another app's is kept). The skill overrides it wrote are recorded in the state file (`skillOverrides`), and
+     machine-local keys survive; statusLine only when it is missing, runs ~/.claude/statusbar.py or is the retired
+     statusline.py one, so another app's is kept). The skill overrides it wrote are recorded in the state file (`skillOverrides`), and
      one the template later drops is removed while the machine still holds the recorded value. Then, with OneDrive on
      the PC ($env:OneDrive), makes and pins <OneDrive>\Claude (attrib -U +P /S /D), shares this clone's auto-memory through
      <OneDrive>\Claude\memory (its memory so far copied in without overwriting, from where Claude Code keeps it now,
@@ -2293,13 +2294,20 @@ function Read-InstalledSettings([string]$path) {
   [pscustomobject]@{ Settings = $s; State = 'ok' }
 }
 
-# Whose status line command $command is (#209): 'ours' when python runs statusbar.py itself (the template's command, with
-# or without --labels), 'retired' for the statusline.py commands the retired visual setup wrote (Remove-VisualSettings),
-# else 'other': another app's, a wrapper around statusbar.py included, which the install keeps and -Check reads as kept.
-# shell_matrix.py's status_line_owner is the same rule; tests/test_shell_matrix.py's OwnerParityTest holds them together.
-function Get-StatusLineOwner([string]$command) {
-  $python = '^\s*(\S*[\\/])?python[0-9.]*(\.exe)?(\s+-[A-Za-z]+)*\s+'
-  if ($command -match ($python + '(\S*[\\/])?statusbar\.py(\s+--labels)?\s*$')) { return 'ours' }
+# Whose status line command $command is (#209): 'ours' when python (a bare name or a path, quoted when it has a space)
+# runs the statusbar.py the installer copies, ~/.claude/statusbar.py or <$homeDir>/.claude/statusbar.py in either slash
+# form (quoted or not), with or without --labels: the template's command; 'retired' for the statusline.py commands the
+# retired visual setup wrote (the template's, and its own installer's, which quoted an interpreter path with a space);
+# else 'other': another app's, a wrapper around statusbar.py and a statusbar.py in any other folder included, which the
+# install keeps and -Check reads as kept (PR #211 review). shell_matrix.py's status_line_owner is the same rule;
+# tests/test_shell_matrix.py's OwnerParityTest holds them together.
+function Get-StatusLineOwner([string]$command, [string]$homeDir = $HOME) {
+  $python = '^\s*("[^"]*[\\/]python[0-9.]*(\.exe)?"|(\S*[\\/])?python[0-9.]*(\.exe)?)(\s+-[A-Za-z]+)*\s+'
+  $homes = '~'
+  $h = $homeDir.TrimEnd('\', '/')
+  if ($h) { $homes += '|' + ([regex]::Escape($h) -replace '\\\\|/', '[\\/]') }
+  $bar = '(' + $homes + ')[\\/]\.claude[\\/]statusbar\.py'
+  if ($command -match ($python + '("' + $bar + '"|' + $bar + ')(\s+--labels)?\s*$')) { return 'ours' }
   if ($command -match ($python + '((\S*[\\/])?statusline\.py|-c\s+"[^"]*\bimport statusline;statusline\.main\(\)")(\s+--icons nerd)?\s*$')) { return 'retired' }
   'other'
 }

@@ -3729,7 +3729,8 @@ class NewPcBase:
     # #209: another app's statusLine (one an app's onboarding wrote) is kept, and -Check reads it as kept, never FAIL.
     # Its command may wrap statusbar.py; only python running statusbar.py itself is ours.
     FOREIGN = ('other-app statusline --wrap "python -I -S ~/.claude/statusbar.py"', "npx -y ccstatusline@latest",
-               "python -I -S ~/.claude/statusbar.py | tee -a C:\\\\log\\\\bar.txt", "bash ~/.claude/statusline.sh")
+               "python -I -S ~/.claude/statusbar.py | tee -a C:\\\\log\\\\bar.txt", "bash ~/.claude/statusline.sh",
+               "python C:/tools/mybar/statusbar.py")   # PR #211 review: a statusbar.py of the user's own
 
     def test_the_status_line_row_reads_kept_for_another_apps_command(self):
         for command in self.FOREIGN:
@@ -3834,7 +3835,10 @@ class NewPcBase:
     def test_the_merge_sets_a_missing_ours_or_retired_status_line_to_the_templates(self):
         retired = ["python ~/.claude/statusline.py", "python -S ~/.claude/statusline.py --icons nerd",
                    ("python -I -S -c \"import os,sys;sys.path.insert(0,os.path.expanduser('~/.claude'));"
-                    "import statusline;statusline.main()\" --icons nerd")]
+                    "import statusline;statusline.main()\" --icons nerd"),
+                   # PR #211 review: the retired installer quoted an interpreter path with a space in it.
+                   ("\"C:\\Program Files\\Python313\\python.exe\" -S -c \"import os,sys;"
+                    "sys.path.insert(0,os.path.expanduser('~/.claude'));import statusline;statusline.main()\"")]
         currents = [{}, {"statusLine": "x"}, {"statusLine": {"type": "command"}}, {"statusLine": {"command": ""}}]
         currents += [{"statusLine": {"type": "command", "command": c, "refreshInterval": 1}}
                      for c in [self.BAR, self.BAR + " --labels", "python ~/.claude/statusbar.py"] + retired]
