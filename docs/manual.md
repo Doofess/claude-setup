@@ -89,15 +89,18 @@ Nothing to look at here, but it shapes every session:
   its `.claude/settings.local.json`. Claude runs it itself before and after large work (an `implement-spec` run or a
   multi-ticket batch); the installer removes a user-level `advisorModel`, so the advisor is never on in every project at
   once.
-- **`pre-merge-review`**: the review a pull request gets before it is merged: the built-in `/code-review` at `high`, Claude
-  checks every finding against the code and fixes the real ones (from the third round on, only defects the PR
+- **`pre-merge-review`**: the review a pull request gets before it is merged: the built-in `/code-review` at `high`,
+  Claude checks every finding against the code and fixes the real ones (from the third round on, only defects the PR
   introduces, the other real ones and the workflow or policy ones going to one follow-up issue, asking the user if
   round 4 or later still finds one or there is no tracker), new commits are reviewed again, then it merges with
-  `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`. The skill also holds `gate.py`, a `PreToolUse` hook script that
-  refuses `gh pr merge`, and the same merge through `gh api` (the REST merge endpoint, a GraphQL merge or auto-merge
-  mutation), until the review is recorded for the PR's current head (`gate.py record`, which also posts the
-  summary as a PR comment, writes the record in `~/.claude/pre-merge-review/`) and the merge names that head with
-  `--match-head-commit` (`-f sha=` through REST, `expectedHeadOid` through GraphQL), and refuses any `git push` from a branch whose open PR has auto-merge on. The installer does
+  `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`. Each round posts its findings
+  as a PR comment (`gate.py record`), and `gate.py round` counts the rounds from those comments, so the count survives
+  a new session or the other PC. The skill also holds `gate.py`, a `PreToolUse` hook script that refuses
+  `gh pr merge`, and the same merge through `gh api` (the REST merge endpoint, a GraphQL merge or auto-merge
+  mutation), until the review is recorded for the PR's current head (`gate.py record` writes the record in
+  `~/.claude/pre-merge-review/`; with `--pending`, for a round whose fixes are still to be pushed, it posts the comment
+  only) and the merge names that head with `--match-head-commit` (`-f sha=` through REST, `expectedHeadOid` through
+  GraphQL), and refuses any `git push` from a branch whose open PR has auto-merge on. The installer does
   not register it (the template has no hooks); a project that wants the enforcement adds
   `python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit 0` as a `PreToolUse` hook on `Bash|PowerShell|Monitor`,
   as claude-setup's own `.claude/settings.json` does. Without it the procedure is a rule Claude follows, not a check on
@@ -144,14 +147,21 @@ The `chief-of-staff` skill (`skills/chief-of-staff/`, adapted from Matt's, with 
 folder) holds the procedures the lead runs and the wiki's conventions. The lead loads it before a session's first brief
 or wiki read, after friction, and before it changes its own setup. It cues Matt's commands only in a project that
 enables his plugin, and starts large work with `/mattpocock-skills:grill-with-docs`, which keeps `GLOSSARY.md` and
-`docs/adr/` current while it grills. Where the project's rules (its Domain docs entry, say) name another decision
-record, the lead writes each ADR there instead. In a project with a roster, its `roster-routing.md` has the lead hold
-`to-tickets`' breakdown to the project's ticket routing rule before you approve it, check that the ticket loop of each
-builder the tickets route to starts on the integration branch and brings in the integration branch's tip last (a
-missing step's fix holds the `implement-spec` cue and that builder's other tickets until it is on the lead's branch; if you decline the fix, the step goes
-in that builder's brief), give each ticket to the builder whose area it touches, and
-send each of `implement-spec`'s review fixes back to the builder of the ticket whose change it touches, resumed, where
-the project's rules resume builders (elsewhere, one builder per area).
+`docs/adr/` current while it grills. Where the project's own CLAUDE.md or AGENTS.md, or the doc its Domain docs entry
+points to, puts decisions somewhere other than `docs/adr/`, the lead writes each ADR there, or asks you where when it
+names no place.
+
+In a project with a roster, its `roster-routing.md` has the lead hold `to-tickets`' breakdown to the project's ticket
+routing rule before you approve it, give each ticket to the builder whose area it touches, and send each of
+`implement-spec`'s review fixes back to the builder of the ticket whose change it touches, resumed, where the project's
+rules resume builders (elsewhere, one builder per area). Each builder's ticket loop must start on the integration branch
+and bring in the integration branch's tip last. Before a builder's first brief from the tickets on, whether a ticket, a
+review fix or a SIM fix to another builder's file, the lead checks its agent file for both steps and offers you each
+missing step's fix as a SIM attempt. It checks each builder the tickets route to before the run, and holds the
+`implement-spec` cue until each missing step's fix is on the branch the lead's checkout is on or you decline it. Every
+brief to that builder carries the step, the brief for its own fix included, until the fix lands, and for good after a
+decline. A builder spawned before the fix landed may still run its old agent file, so its resumes carry the step even
+after the fix lands.
 
 ### The wiki
 
