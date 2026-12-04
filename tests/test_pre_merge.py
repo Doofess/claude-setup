@@ -936,7 +936,8 @@ class FailClosedTest(unittest.TestCase):
 class FixStepTest(unittest.TestCase):
     """The skill's own rules, pinned by their anchors: prose may change freely around them."""
 
-    HEADINGS = ("4. **Check the findings.**", "5. **Fixes.**", "6. **Record.**")
+    HEADINGS = ("2. **Everything pushed.**", "3. **Review.**", "4. **Check the findings.**", "5. **Fixes.**",
+                "6. **Record.**")
 
     def text(self):
         with open(os.path.join(ROOT, "skills", "pre-merge-review", "SKILL.md"), encoding="utf-8") as f:
@@ -960,13 +961,46 @@ class FixStepTest(unittest.TestCase):
 
     def test_a_workflow_or_policy_finding_is_settled_by_the_users_decision(self):
         # SIM 0016 (#126): a hidden process question converged only once the user answered it. Its verdict's reason
-        # is that decision, so step 4, the not-changed reason and the Red flags row all admit it.
+        # is that decision, so step 4 and its not-changed reason admit it, and the Red flags row points at step 4.
         check = self.step("4. **Check the findings.**")
         self.assertIn("workflow or policy", check)
-        self.assertIn("the line, test or user decision", check[check.index("**not changed**"):])
+        not_changed = check[check.index("**not changed**"):]
+        for anchor in ("or the user decided to leave it", "the line, test or user decision"):
+            self.assertIn(anchor, not_changed)
         row = [line for line in self.text().splitlines() if line.startswith("| \"`not changed: fine`")]
         self.assertEqual(len(row), 1)
-        self.assertIn("user decision", self.flat(row[0]))
+        self.assertIn("as step 4 says", self.flat(row[0]))
+
+    def test_a_claim_about_another_program_is_settled_by_running_it(self):
+        # SIM 0024 (#148): a finding's claim about how bash reads a quote was "verified" by reading the guard, never
+        # by running bash, and the fix built on it reopened a bypass. The run is local: what it writes stays out of the
+        # checkout, and a claim only a merge, a push or a GitHub call could settle goes to the user.
+        check = self.step("4. **Check the findings.**")
+        for anchor in ("another program", "running that program locally", "the command and its output",
+                       "scratch folder under the temp directory", "a merge, a push or a github call"):
+            self.assertIn(anchor, check)
+
+    def test_a_code_finding_is_fixed_only_by_a_change_a_failing_test_shows(self):
+        # SIM 0016 attempt 3 (#148): a round-1 code fix no test could show (it never fired on Windows) drew every
+        # important finding of round 2, which removed it. A fix no test shows goes to the user. Fixes land on the PR's
+        # branch, as step 2 may have returned the checkout elsewhere.
+        fixes = self.step("5. **Fixes.**")
+        for anchor in ("a test that fails without it", "no test can show goes to the user", "known limit",
+                       "commit the fixes on the pr's branch, in the checkout or worktree that has it"):
+            self.assertIn(anchor, fixes)
+
+    def test_the_review_reads_a_checkout_at_the_prs_head(self):
+        # SIM 0026 (#148): reviews ran in a checkout at an older commit, so one judged from the diff alone and
+        # another searched the old files. The checkout returns to its branch after triage, as a detached HEAD hides
+        # `ahead` from `git status -sb` and the gate's push check. The switch carries untracked files along, so the
+        # clean-tree condition comes before it.
+        pushed = self.step("2. **Everything pushed.**")
+        for anchor in ("the pr's branch is pushed", "of the pr's repository but not at that head", "with a clean tree",
+                       "`git status --porcelain` prints nothing", "otherwise ask the user", "note its branch",
+                       "its commit if it has none", "git fetch origin pull/<n>/head", "git switch --detach <headrefoid>",
+                       "once step 4 is done, or if you stop sooner"):
+            self.assertIn(anchor, pushed)
+        self.assertLess(pushed.index("clean tree"), pushed.index("git switch --detach"))
 
 
 if __name__ == "__main__":

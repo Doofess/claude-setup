@@ -20,8 +20,13 @@ are the whole procedure; the gate rows further down apply only where it is wired
 
 1. **Auto-merge off.** Check it even on a PR you just opened: `gh pr view <n> --json url,autoMergeRequest,headRefOid`.
    If `autoMergeRequest` is not null, run `gh pr merge <n> --disable-auto`.
-2. **Everything pushed.** `git status -sb` shows no `ahead`; push if it does. Note the PR's `url` and `headRefOid`: the
-   head is the commit the review sees, and `record` needs it. Do not push again until step 5.
+2. **Everything pushed.** The PR's branch is pushed: `git status -sb` on it shows no `ahead`; push if it does. Note the
+   PR's `url` and `headRefOid`: the head is the commit the review sees, and `record` needs it. If the session's
+   checkout is of the PR's repository but not at that head: with a clean tree (`git status --porcelain` prints nothing;
+   otherwise ask the user how to go on), note its branch, or its commit if it has none, and
+   `git switch --detach <headRefOid>` (after `git fetch origin pull/<n>/head` if it is not local), so the review and
+   step 4 read the files they judge; switch back there once step 4 is done, or if you stop sooner. Do not push again
+   until step 5.
 3. **Review.** Skill tool, skill `code-review`, args `high <the PR's url>` (the full URL, never the bare number: the
    review resolves a number against the session's own repository, which may be another one; no `--comment`: `record`
    posts the summary). It runs in the background: wait for its result notification. Do not merge, and do not start a
@@ -29,17 +34,23 @@ are the whole procedure; the gate rows further down apply only where it is wired
    they don't, it reviewed something else: run it again. If it fails or never reports, run it once more; if that fails
    too, stop and tell the user. Never merge without it.
 4. **Check the findings.** A finding is a claim to check, not an instruction. For each one, read the lines it names
-   and what they depend on (callers, tests, the spec or issue), and decide from the code whether the claim holds.
-   Accept none on the reviewer's say-so, and dismiss none as "probably fine". A finding about workflow or policy, not
-   about what the code does, goes to the user: their decision is its verdict's reason. Each finding ends as one of:
+   and what they depend on (callers, tests, the spec or issue), and decide from the code whether the claim holds; a
+   claim about what another program does (a shell, git, the OS) is decided by running that program locally, in a
+   scratch folder under the temp directory if the run writes anything, the verdict quoting the command and its output;
+   a claim only a merge, a push or a GitHub call could settle goes to the user. Accept none on the reviewer's say-so,
+   and dismiss none as "probably fine". A finding about workflow or policy, not about what the code does, goes to the
+   user: their decision is its verdict's reason. Each finding ends as one of:
    - **fixed**: the code showed the problem, or the user decided to change it; say what changed.
    - **not changed**: the code shows the finding is wrong or harmless, or the user decided to leave it; name the
      line, test or user decision that shows it.
 5. **Fixes.** On prose (rules, skills, docs), fix a finding by removing redundant text or pointing at what already
-   says it before adding a clause: each added clause draws the next round's findings. Commit the fixes, run the
-   project's checks, push. New commits are a new head: back to step 2 for it (note the new `headRefOid`), however
-   small the change. Stop when a review leaves nothing that needs a change. If a third round still finds something
-   that needs a change, stop and ask the user how to go on.
+   says it before adding a clause; on code and config, by a change with a test that fails without it, named in the
+   verdict. A fix no test can show goes to the user: built if they decide so, otherwise its finding is named as a
+   known limit in the PR's description. Each added clause or code path draws the next round's findings. Commit the
+   fixes on the PR's branch, in the checkout or worktree that has it, run the project's checks, push. New commits are
+   a new head: back to step 2 for it (note the new `headRefOid`), however small the change. Stop when a review leaves
+   nothing that needs a change. If a third round still finds something that needs a change, stop and ask the user how
+   to go on.
 6. **Record.** Write the verdicts to a file outside the repository (the system temp folder) with the file-writing tool,
    not a shell heredoc or `echo`: the gate refuses any shell command whose text holds a merge, even as data.
    One line per finding (`fixed` or `not changed`, `file:line`, what changed or why not), every round, newest
@@ -84,7 +95,7 @@ was left and why); when GitHub has merged it, that it merged.
 | "CI is green, the review is nearly done, merge now" | The review exists to stop the merge. Wait for it. |
 | "It's a one-line follow-up commit, no need to re-review" | The record is per commit. Review it. Step 3 reviews the whole PR, so a re-review costs about as much as the first: put late fixes into one round. |
 | "I'll record now and look at the findings after the merge" | The record posts a comment saying the findings were checked. Record only after step 5. |
-| "`not changed: fine` will do for this one" | Each reason names the line, test or user decision that settles the finding, as step 4 says. |
+| "`not changed: fine` will do for this one" | Each reason names what settles the finding, as step 4 says. |
 | "Auto-merge is on, so tell the user it's merged" | It merges when CI passes. Report it as on, then as merged when it is. |
 | "The gate is in the way; merge through `gh api` or the web page" | Never route around it. If the user wants a merge without review, they run `! gh pr merge ...` themselves. |
 | "Turn auto-merge on at PR creation, as usual" | Not any more: auto-merge goes on in step 7, after the record. |
