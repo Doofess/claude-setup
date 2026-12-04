@@ -4012,6 +4012,24 @@ class NewPcBase:
                 self.assert_window_rows([(entry(key), "", f"{model}: 300000 (modelSettings{'' if key == model else ' ' + key})",
                                           False)], model)
 
+    def test_a_dot_right_after_the_major_is_a_hyphen(self):
+        # #180, probed on 2.1.336 (the -5 notes, section 1 and "Rule for model_entry"): the engine lowercases a key, then
+        # reads a dot right after the major as a hyphen, and only then strips [1m] and [2m]. So claude-sonnet-5.5 is
+        # Sonnet 5.5, not Sonnet 5 (and, its id with a version segment, fails a claude-sonnet-5 row as unread), and
+        # claude-opus-5.5 is Opus 5.5. A dot after the minor is a tail; one behind a [1m] is not right after the major.
+        def entry(key):
+            return {"modelSettings": {key: {"autoCompactWindow": 300000}}}
+        for model, key, actual in (
+                ("claude-sonnet-5", "claude-sonnet-5.5", f"claude-sonnet-5: auto (unset), modelSettings.claude-sonnet-5.5 300000 {self.UNREAD}"),
+                ("claude-opus-5-5", "claude-opus-5.5", "claude-opus-5-5: 300000 (modelSettings claude-opus-5.5)"),
+                ("claude-opus-5-5", "Claude-Opus-5.5[1m]", "claude-opus-5-5: 300000 (modelSettings Claude-Opus-5.5[1m])"),
+                ("claude-opus-5-5", "claude-opus-5-5.1", "claude-opus-5-5: 300000 (modelSettings claude-opus-5-5.1)"),
+                ("claude-sonnet-5", "claude-sonnet-5[1m].5", "claude-sonnet-5: 300000 (modelSettings claude-sonnet-5[1m].5)"),
+                # The template's own model ids are read the same way.
+                ("claude-opus-5.5", "claude-opus-5-5", "claude-opus-5.5: 300000 (modelSettings claude-opus-5-5)")):
+            with self.subTest(model=model, key=key):
+                self.assert_window_rows([(entry(key), "", actual, False)], model)
+
     def assert_key_order(self, model, cases, reversed_too=True):
         """cases: (entries in file order, Actual, Ok), each also run in the reverse order with the same result unless
         reversed_too is False. Read from a file, as the driver's ConvertFrom-Json refuses keys that differ only in case."""

@@ -2454,8 +2454,9 @@ function Get-ExactProperty($object, [string]$name) {
 # model's modelSettings entry, then the top-level autoCompactWindow, else auto. Within modelSettings, read from 2.1.336's
 # binary and probed on 2.1.336: the key that is the model's canonical id ($modelId) in either file order, else the
 # first key in file order that names the model, the model's own spelling (dated, another case) given no preference
-# (agent-wiki shared/notes/claude-code/2026-12-04-auto-compact-window-parsing-2.md, sections 3 and 4, and -3, sections
-# 2 and 3; the match is the owner's rule of 2026-12-04, below), skipping an entry whose value is dropped. Each source is read as 2.1.336 reads it
+# (agent-wiki shared/notes/claude-code/2026-12-04-auto-compact-window-parsing-2.md, sections 3 and 4, -3, sections 2
+# and 3, and -5, section 4; the match is the owner's rule of 2026-12-04, below), skipping an entry whose value is
+# dropped. Each source is read as 2.1.336 reads it
 # (ConvertTo-EnvText, ConvertFrom-EnvWindow, ConvertFrom-SettingsWindow), so 400k passes for 400000 only in the env
 # variable. The settings keys (env, modelSettings, autoCompactWindow) count only in their exact case
 # (Get-ExactProperty); the variable's name inside env, as Windows reads it, in any case, and the row names it as spelled.
@@ -2475,8 +2476,13 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
   $models = @(foreach ($m in @(if ($tplModels -and (Test-IsObject $tplModels.Value)) { $tplModels.Value.PSObject.Properties })) {
     if ((Test-IsObject $m.Value) -and $m.Value.PSObject.Properties['autoCompactWindow']) { $m }
   })
-  # Each model's canonical id, as 2.1.336 looks it up: lowercased, with [1m] or [2m] (any case) and a date gone.
-  $ids = @(foreach ($m in $models) { (($m.Name -replace '\[[12]m\]', '').ToLowerInvariant()) -creplace '-[0-9]{8}$', '' })
+  # A model name or key as 2.1.336 reads it, in its order (agent-wiki shared/notes/claude-code/
+  # 2026-12-04-auto-compact-window-parsing-5.md, section 4 and "Rule for model_entry"): lowercased; then a dot right
+  # after the major is a hyphen (claude-sonnet-5.5 is claude-sonnet-5-5, a dot after the minor stays); only then [1m]
+  # and [2m] gone, so in claude-sonnet-5[1m].5 the dot follows the [1m], not the major, and stays.
+  $readKey = { param([string]$name) ($name.ToLowerInvariant() -creplace '(claude-(?:[a-z]+-)?[0-9]{1,2})\.(?=[0-9])', '$1-') -creplace '\[[12]m\]', '' }
+  # Each model's canonical id, as 2.1.336 looks it up: read so, and with a date gone.
+  $ids = @(foreach ($m in $models) { (& $readKey $m.Name) -creplace '-[0-9]{8}$', '' })
   # After a model's id in a key: no digit, nor a version segment (see $holds below).
   $idEnd = '(?![0-9])(?!-[0-9]{1,2}(?![0-9]))'
   $want = @(); $have = @(); $ok = $true
@@ -2510,10 +2516,11 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
       # A dropped entry is noted only where, kept, it would have been the window: the canonical key, or another
       # spelling ahead of the first kept one, and neither when the canonical key is kept.
       $canon = $null; $alias = $null; $canonValue = $null; $aliasValue = $null; $canonNote = @(); $aliasNotes = @()
-      # A key applies when, lowercased with [1m] and [2m] gone (-replace ignores case), it holds the model's id with no
-      # digit right after it, nor a version segment (- and one or two digits, then a non-digit or the end):
-      # my-claude-opus-5-5, claude-opus-5-5-20251101 and CLAUDE-OPUS-5-5[1M] do; claude-opus-5-50, and for claude-opus-5
-      # claude-opus-5-5, do not (probed on 2.1.336: the -2 notes, section 4, and the -3 notes, section 1). The engine
+      # A key applies when, read as $readKey reads it (lowercased, a dot right after the major a hyphen, [1m] and [2m]
+      # gone), it holds the model's id with no digit right after it, nor a version segment (- and one or two digits,
+      # then a non-digit or the end): my-claude-opus-5-5, claude-opus-5-5-20251101, CLAUDE-OPUS-5-5[1M], claude-opus-5.5
+      # and claude-opus-5-5.1 do; claude-opus-5-50, and for claude-opus-5 claude-opus-5-5 or claude-opus-5.5, do not
+      # (probed on 2.1.336: the -2 notes, section 4, the -3 notes, section 1, and the -5 notes, section 1). The engine
       # also resolves a bare alias key (opus, sonnet), and applies the junk keys claude-opus-5-5-1 and claude-opus-5-5-0,
       # none of which the row places. So a window entry that no model of the template claims, that could resolve to
       # this model and whose value the engine keeps fails the row ($unread): the model's family word alone ($family: opus
@@ -2530,7 +2537,7 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
           if (-not (Test-IsObject $e.Value)) { continue }
           $acw = Get-ExactProperty $e.Value 'autoCompactWindow'
           if (-not $acw) { continue }
-          $key = ($e.Name -replace '\[[12]m\]', '').ToLowerInvariant()
+          $key = & $readKey $e.Name
           if (-not $modelId -or $key -cnotmatch $holds) {
             $claimed = @($ids | Where-Object { $_ -and $key -cmatch ([regex]::Escape($_) + $idEnd) }).Count
             $couldBe = ($family -and $key -ceq $family) -or ($modelId -and $key -cmatch $tail)
