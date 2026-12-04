@@ -147,9 +147,9 @@ The `chief-of-staff` skill (`skills/chief-of-staff/`, adapted from Matt's, with 
 folder) holds the procedures the lead runs and the wiki's conventions. The lead loads it before a session's first brief
 or wiki read, after friction, and before it changes its own setup. It cues Matt's commands only in a project that
 enables his plugin, and starts large work with `/mattpocock-skills:grill-with-docs`, which keeps `GLOSSARY.md` and
-`docs/adr/` current while it grills. Where the project's own CLAUDE.md or AGENTS.md, or the doc its Domain docs entry
-points to, puts decisions somewhere other than `docs/adr/`, the lead writes each ADR there, or asks you where when it
-names no place.
+`docs/adr/` current while it grills. Where the project's own CLAUDE.md (its AGENTS.md where it has no CLAUDE.md), or
+the doc its Domain docs entry points to, puts decisions somewhere other than `docs/adr/`, the lead writes each ADR
+there, or asks you where when it names no place.
 
 In a project with a roster, its `roster-routing.md` has the lead hold `to-tickets`' breakdown to the project's ticket
 routing rule before you approve it, give each ticket to the builder whose area it touches, and send each of
