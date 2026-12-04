@@ -1646,11 +1646,13 @@ function Get-DesignerTools([string]$localAppData, [string]$programFiles, [string
 
 # Where $tool is: the first match of its Command on PATH ($which gets the name and returns a path or nothing), else the
 # newest match of its Paths. '' when neither finds it. Reads only, so -Check uses it.
+# Newest by the numbers in the folder names, compared as numbers (each run of digits padded to 20), so 7.1.10 beats 7.1.9.
 function Find-DesignerTool([pscustomobject]$tool, [scriptblock]$which) {
   $onPath = @(& $which $tool.Command | Where-Object { $_ })
   if ($onPath.Count) { return [string]$onPath[0] }
   foreach ($p in @($tool.Paths)) {
-    $hit = @(Get-Item -Path $p -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer } | Sort-Object FullName -Descending)
+    $hit = @(Get-Item -Path $p -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer } |
+      Sort-Object { [regex]::Replace($_.FullName, '\d+', { $args[0].Value.PadLeft(20, '0') }) } -Descending)
     if ($hit.Count) { return $hit[0].FullName }
   }
   return ''
@@ -1738,15 +1740,21 @@ function Get-DesignerToolRow([pscustomobject]$tool, [string]$path) {
 
 # The Photoshop row: the newest versioned ProgID (Photoshop.Application.<n>, highest n) among $classNames, the key names
 # under HKLM's and HKCU's Software\Classes. The designer calls Photoshop through it, since the version-independent key
-# can be missing (2026-12-04). A PC with none reads `kept`: Photoshop is the user's own install, never this script's.
-function Get-PhotoshopRow([string[]]$classNames) {
+# can be missing (2026-12-04). A ProgID counts only when its exe is there, by the rule of Get-LatestPhotoshopProgId in
+# skills/designer-photoshop/scripts/PsCom.ps1: $serverOf gets the ProgID and returns its CLSID's LocalServer32 command
+# (or nothing), which may be quoted and carry switches. A side-by-side uninstall can leave a ProgID whose exe is gone.
+# A PC with none reads `kept`: Photoshop is the user's own install, never this script's.
+function Get-PhotoshopRow([string[]]$classNames, [scriptblock]$serverOf) {
   $best = $null
   foreach ($n in @($classNames)) {
     $m = [regex]::Match([string]$n, '^Photoshop\.Application\.(\d+)$', 'IgnoreCase')
-    if ($m.Success -and ($null -eq $best -or [long]$m.Groups[1].Value -gt [long]$best.Groups[1].Value)) { $best = $m }
+    if (-not $m.Success -or ($null -ne $best -and [long]$m.Groups[1].Value -le [long]$best.Groups[1].Value)) { continue }
+    $server = [string](@(& $serverOf $m.Value) | Select-Object -First 1)
+    if ($server -match '^\s*"([^"]+)"') { $exe = $Matches[1] } else { $exe = ($server -split '\s+/')[0].Trim() }
+    if ($exe -and (Test-Path -LiteralPath $exe -PathType Leaf)) { $best = $m }
   }
   [pscustomobject]@{
-    Name = 'Photoshop'; Expected = 'Photoshop.Application.<n> registered (the newest)'
+    Name = 'Photoshop'; Expected = 'Photoshop.Application.<n> registered with its exe there (the newest)'
     Actual = $(if ($best) { $best.Value } else { 'not installed' }); Status = $(if ($best) { 'ok' } else { 'kept' })
   }
 }
@@ -4543,8 +4551,29 @@ try {
     $classesKey = $hive.OpenSubKey('Software\Classes')
     if ($classesKey) { try { $psClasses += @($classesKey.GetSubKeyNames() | Where-Object { $_ -like 'Photoshop.Application*' }) } finally { $classesKey.Close() } }
   }
-  $sameRows += Get-PhotoshopRow $psClasses
-} catch { Add-SameRow 'Photoshop' 'Photoshop.Application.<n> registered (the newest)' "unreadable: $($_.Exception.Message)" $false }
+  # A ProgID's LocalServer32 command, as PsCom.ps1 finds it: <ProgID>\CLSID's default value in either hive's classes,
+  # then CLSID\<clsid> or WOW6432Node\CLSID\<clsid> in either hive. A missing key gives nothing; each key opened is closed.
+  $psServerOf = {
+    param([string]$progId)
+    $hives = @([Microsoft.Win32.Registry]::LocalMachine, [Microsoft.Win32.Registry]::CurrentUser)
+    $clsid = ''
+    foreach ($hive in $hives) {
+      $k = $hive.OpenSubKey("Software\Classes\$progId\CLSID")
+      if ($k) { try { $clsid = [string]$k.GetValue('') } finally { $k.Close() } }
+      if ($clsid) { break }
+    }
+    if (-not $clsid) { return }
+    foreach ($hive in $hives) {
+      foreach ($sub in @("Software\Classes\CLSID\$clsid\LocalServer32", "Software\Classes\WOW6432Node\CLSID\$clsid\LocalServer32")) {
+        $k = $hive.OpenSubKey($sub)
+        $server = ''
+        if ($k) { try { $server = [string]$k.GetValue('') } finally { $k.Close() } }
+        if ($server) { return $server }
+      }
+    }
+  }
+  $sameRows += Get-PhotoshopRow $psClasses $psServerOf
+} catch { Add-SameRow 'Photoshop' 'Photoshop.Application.<n> registered with its exe there (the newest)' "unreadable: $($_.Exception.Message)" $false }
 # The designer (#196): its agent files, its settings file, the launcher's files and which file each shell of the shell
 # matrix runs for `designer` (each shell started from its exe; one the PC lacks reads kept), and the taste-notes folder.
 try { $sameRows += Get-AgentFilesRow @(Get-AgentFilesState $agentsSource $agentsDir) } catch { Add-SameRow 'Agent files' 'each agents/*.md the same in ~/.claude/agents' "unreadable: $($_.Exception.Message)" $false }
