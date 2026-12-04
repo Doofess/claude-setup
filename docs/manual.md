@@ -147,21 +147,21 @@ The `chief-of-staff` skill (`skills/chief-of-staff/`, adapted from Matt's, with 
 folder) holds the procedures the lead runs and the wiki's conventions. The lead loads it before a session's first brief
 or wiki read, after friction, and before it changes its own setup. It cues Matt's commands only in a project that
 enables his plugin, and starts large work with `/mattpocock-skills:grill-with-docs`, which keeps `GLOSSARY.md` and
-`docs/adr/` current while it grills. Where the project's own CLAUDE.md or AGENTS.md, or the doc its Domain docs entry
-points to, puts decisions somewhere other than `docs/adr/`, the lead writes each ADR there, or asks you where when it
-names no place.
+`docs/adr/` current while it grills. Where the project's own CLAUDE.md, or its AGENTS.md where it has no CLAUDE.md, or
+the doc its Domain docs entry points to, puts decisions somewhere other than `docs/adr/`, the lead writes each ADR
+there, or asks you where when it names no place.
 
-In a project with a roster, its `roster-routing.md` has the lead hold `to-tickets`' breakdown to the project's ticket
-routing rule before you approve it, give each ticket to the builder whose area it touches, and send each of
-`implement-spec`'s review fixes back to the builder of the ticket whose change it touches, resumed, where the project's
-rules resume builders (elsewhere, one builder per area). Each builder's ticket loop must start on the integration branch
-and bring in the integration branch's tip last. Before a builder's first brief from the tickets on, whether a ticket, a
-review fix or a SIM fix to another builder's file, the lead checks its agent file for both steps and offers you each
-missing step's fix as a SIM attempt. It checks each builder the tickets route to before the run, and holds the
-`implement-spec` cue until each missing step's fix is on the branch the lead's checkout is on or you decline it. Every
-brief to that builder carries the step, the brief for its own fix included, until the fix lands, and for good after a
-decline. A builder spawned before the fix landed may still run its old agent file, so its resumes carry the step even
-after the fix lands.
+In a project with a roster, the `chief-of-staff` skill's `roster-routing.md` has the lead hold `to-tickets`' breakdown
+to the project's ticket routing rule before you approve it, give each ticket to the builder whose area it touches, and
+send each of `implement-spec`'s review fixes back to the builder of the ticket whose change it touches, resumed, where
+the project's rules resume builders (elsewhere, one builder per area). Each builder's ticket loop must start on the
+integration branch and bring in the integration branch's tip last. Before every brief to a builder, whether a ticket,
+a review fix or a SIM fix to another builder's file, the lead checks its agent file for both steps, writes each missing
+step into that brief, the brief for its own fix included, and offers you its fix as a SIM attempt unless the SIM records
+already hold a current attempt or a declined offer for that step in that file in this project, however worded. It
+checks each builder the tickets route to before the run, and holds the `implement-spec` cue until each missing step's
+fix is on the branch the lead's checkout is on or you decline it. A builder spawned before the fix landed may still run
+its old agent file, so its resumes carry the step even after the fix lands.
 
 ### The wiki
 

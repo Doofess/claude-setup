@@ -16,6 +16,12 @@ SKILL = os.path.join(SKILL_DIR, "SKILL.md")
 RULES_BUDGET = 4096   # bytes, UTF-8 with LF line ends
 SKILL_BUDGET = 7168
 
+# The project's rules that redirect an ADR, the same in the skill and the manual. #174 item 2: CLAUDE.md first,
+# AGENTS.md only without one, as roster-routing.md reads them.
+# PR #183 review round 1: commas, as the skill's phrase sits inside a bracket already.
+PROJECT_RULES = ("project's own CLAUDE.md, or its AGENTS.md where it has no CLAUDE.md, "
+                 "or the doc its Domain docs entry points to")
+
 SOURCE_COMMIT = "255351f"   # mattpocock/skills, skills/in-progress/chief-of-staff/SKILL.md
 # The skills in mattpocock-skills@claude-plugins-official 1.3.1 (its plugin.json), the only names a /mattpocock-skills: call may use.
 MATT_SKILLS = {
@@ -238,7 +244,7 @@ class SkillCopyTest(unittest.TestCase):
         # PR #169 review round 1: Matt's Domain docs entry points to a doc that says where decisions go, so that doc
         # counts; one trigger covers a project that names another record and one that only forbids docs/adr/.
         # Round 2: only that doc, since CLAUDE.md also points to this skill and to the wiki (#165 item 4).
-        for token in ("project's own CLAUDE.md or AGENTS.md, or the doc its Domain docs entry points to",
+        for token in (PROJECT_RULES,
                       "puts decisions somewhere other than `docs/adr/`", "ADR `grill-with-docs` offers",
                       "instead of in `docs/adr/`", "asking the user where when it names no place"):
             self.assertIn(token, large[0])
@@ -254,7 +260,11 @@ class SkillCopyTest(unittest.TestCase):
         # implementer, so neither fits builders that each own an area. Only a project with a roster takes this branch, so
         # it sits in a file beside the skill, behind a pointer under Large work. SIM 0002: the user starts each phase skill.
         procedures = sections(read(SKILL))["Procedures"]
-        self.assertEqual(len(lines_with(procedures, "roster", "`roster-routing.md`")), 1, procedures)
+        self.assertEqual(len(lines_with(procedures, "**Large work**", "roster", "`roster-routing.md`")), 1, procedures)
+        # PR #183 review round 3: the step check runs before every brief to a builder, large work or not, so a pointer
+        # of its own sends the lead there.
+        self.assertEqual(len(lines_with(procedures, "roster", "before every brief to a builder",
+                                        "`roster-routing.md`", "step check")), 1, procedures)
         text = read(os.path.join(SKILL_DIR, "roster-routing.md"))
         self.assertTrue(lines_with(text, "`to-tickets`", "routing rule", "before the user approves"), text)
         self.assertTrue(lines_with(text, "each ticket", "builder whose area"), text)
@@ -289,24 +299,40 @@ class SkillCopyTest(unittest.TestCase):
             self.assertIn(phrase, sentence(bullets[before[0]], "hold the cue"))
         for word in ("merger", "dispatch no builder", "no other ticket", "review fix"):
             self.assertNotIn(word, bullets[before[0]])
-        # PR #169 review round 2: one step check, in a paragraph of its own that both bullets use. Any builder is
-        # checked by its agent file before its first brief, a review fix or a SIM fix to another builder's file too
-        # (#165 item 1); the fix is offered as a SIM attempt; until it is on the lead's checkout's branch, where agents
-        # load from, every brief to that builder carries the step, its own fix's brief included (items 3 and 5), and a
-        # builder spawned before then may run its old file, so its resumes carry the step too.
+        # PR #169 review round 2: one step check, in a paragraph of its own that both bullets use. Before every brief to
+        # a builder, a review fix or a SIM fix to another builder's file too (#165 item 1), the lead checks its agent
+        # file in the checkout agents load from; each missing step goes into that brief, its own fix's brief included
+        # (#165 items 3 and 5), and its fix is offered once as a SIM attempt. A builder spawned before the fix landed
+        # may run its old file, so its resumes carry the step too.
         check = [l for l in text.splitlines() if l.startswith("**Step check.**")]
         self.assertEqual(len(check), 1, text)
         self.assertIn("step check", bullets[before[0]])
         for phrase in ("start on the integration branch (base check)",
                        "bring in the integration branch's tip last (tip merge)"):
             self.assertIn(phrase, sentence(check[0], "no branch is integrated stale"))
-        for phrase in ("each builder's agent file", "the base check and the tip merge", "before its first brief",
-                       "a review fix", "a SIM fix to another builder's file"):
-            self.assertIn(phrase, sentence(check[0], "agent file"))
-        for phrase in ("SIM attempt", "`sim-records.md`"):
-            self.assertIn(phrase, sentence(check[0], "missing step's fix"))
-        for phrase in ("Until the fix is on your checkout's branch", "the brief for its own fix included"):
-            self.assertIn(phrase, sentence(check[0], "every brief to that builder"))
+        # #174 items 3 and 4, owner's decision on PR #183: no window. The file is checked before every brief, before
+        # the run (its own fix's brief) and after it (a fresh builder after a failed post-install live check), so a
+        # change to it is seen at the next one. Round 2: no qualifier, as one naming the run left out the briefs before.
+        self.assertTrue(sentence(check[0], "Before every brief to a builder").startswith(
+            "Before every brief to a builder, check its agent file in your checkout"), check[0])
+        for phrase in ("the base check and the tip merge", "a review fix", "a SIM fix to another builder's file"):
+            self.assertIn(phrase, sentence(check[0], "Before every brief to a builder"))
+        for window in ("end of the `implement-spec` run", "run or after it"):
+            self.assertNotIn(window, check[0])
+        # #174 item 1: the step goes into the brief on the check's result alone, so a decline, which lifts only the
+        # hold on the cue (above), leaves it in every brief.
+        self.assertIn("Write each missing step into that brief, the brief for its own fix included.", check[0])
+        # PR #183 review round 1: a later session (after /clear, on the other PC) learns of a decline where
+        # sim-records.md writes it, so it offers no declined fix again.
+        # Round 2: with a check before every brief, an accepted fix not yet landed would be offered again too, so an
+        # attempt counts as a decline does, matched on the file and the step, as a later session words it anew.
+        # Round 3: only a `current` attempt counts, so a regression after a removed or revised one is offered again,
+        # and the match names the project, as `sim/` is one store for every project.
+        for phrase in ("SIM attempt", "`sim-records.md`", "a `current` attempt", "`## Declined offers`",
+                       "that step in that builder's agent file in this project", "whatever their wording"):
+            self.assertIn(phrase, sentence(check[0], "step's fix"))
+        self.assertIn("- status: current", read(os.path.join(SKILL_DIR, "sim-records.md")))
+        self.assertIn("`## Declined offers`", read(os.path.join(SKILL_DIR, "sim-records.md")))
         # Round 3: the resume rule is its own sentence, outside the "until" scope, for the case it is for.
         self.assertIn("its resumes carry the step even after the fix lands",
                       sentence(check[0], "spawned before the fix landed"))
@@ -356,17 +382,26 @@ class SkillCopyTest(unittest.TestCase):
             return " ".join(found[0].split("\n"))
 
         adr = paragraph("puts decisions somewhere other than `docs/adr/`")
-        for phrase in ("project's own CLAUDE.md or AGENTS.md, or the doc its Domain docs entry points to",
-                       "asks you where when it names no place"):
+        for phrase in (PROJECT_RULES, "asks you where when it names no place"):
             self.assertIn(phrase, adr)
         roster = paragraph("`roster-routing.md`")
-        for phrase in ("start on the integration branch and bring in the integration branch's tip last",
+        # #174 item 5: the file is the skill's, not the project's. Items 1, 3 and 4 as the skill settles them: the
+        # check runs before every brief, and the step goes into the brief on its result alone. PR #183 review round 2:
+        # no qualifier on "every brief", and the fix is offered once, whether you accepted or declined it.
+        for phrase in ("the `chief-of-staff` skill's `roster-routing.md`",
+                       "Before every brief to a builder, whether a ticket",
+                       "start on the integration branch and bring in the integration branch's tip last",
                        "checks its agent file for both steps", "a review fix or a SIM fix to another builder's file",
-                       "offers you each missing step's fix as a SIM attempt", "each builder the tickets route to",
-                       "until each missing step's fix is on the branch the lead's checkout is on or you decline it",
-                       ("Every brief to that builder carries the step, the brief for its own fix included, until the "
-                        "fix lands, and for good after a decline")):
+                       "writes each missing step into that brief, the brief for its own fix included",
+                       # Round 3: a decline is a Declined offers line, not an attempt; the attempt is a current one,
+                       # and the match names the project.
+                       ("offers you its fix as a SIM attempt unless the SIM records already hold a current attempt or "
+                        "a declined offer for that step in that file in this project, however worded"),
+                       "each builder the tickets route to",
+                       "until each missing step's fix is on the branch the lead's checkout is on or you decline it"):
             self.assertIn(phrase, roster)
+        for window in ("end of the `implement-spec` run", "run or after it"):
+            self.assertNotIn(window, roster)
         # PR #169 review round 3: the resume rule is its own sentence, as in the skill.
         resumes = [s for s in re.split(r"(?<=\.)\s+", roster) if "spawned before the fix landed" in s]
         self.assertEqual(len(resumes), 1, roster)
