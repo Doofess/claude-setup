@@ -3346,6 +3346,9 @@ class SetupCheckStaticTest(unittest.TestCase):
             json.dump({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
                 {"type": "command", "command": "other-app guard --check"}]}]}}, f)
         self.assertIn("$HOME", listing)
+        # #211 review 2: Windows PowerShell 5.1 reads a BOM-less file in the ANSI code page, so a non-ASCII command
+        # garbles. Pinned as text: on a PC whose ANSI code page is UTF-8 (65001) a run cannot show the difference.
+        self.assertIn("-Encoding UTF8", listing)
         r = run_ps([PWSH, "-NoProfile", "-NonInteractive", "-Command", listing.replace("$HOME", tmp)])
         self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
         for shown in ("PreToolUse", "Bash", "other-app guard --check"):

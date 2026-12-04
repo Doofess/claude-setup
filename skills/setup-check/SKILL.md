@@ -49,8 +49,9 @@ the machine is fixed by the installer, not by editing the repo.
    `deniedMcpServers`. A missing key or a leftover means the one-time reset did not finish: repair with step 5 and read
    its `Clean slate` lines. A plugin or agent the user adds on purpose later is theirs, and so is every `hooks` entry
    in `settings.json` (the user's or another app's): report each one and leave it. Name each hook by its event,
-   matcher and command, which this prints in full:
-   `(Get-Content "$HOME\.claude\settings.json" -Raw | ConvertFrom-Json).hooks | ConvertTo-Json -Depth 10`.
+   matcher and command, which this prints in full (keys that differ only in case make it throw: fix those first, as
+   the `Claude Code settings` row names them):
+   `(Get-Content "$HOME\.claude\settings.json" -Raw -Encoding UTF8 | ConvertFrom-Json).hooks | ConvertTo-Json -Depth 10`.
 8. **Global layer.** The matrix's `Global rules file`, `Saved workflows`, `agent-wiki`, `Repo commit identity`,
    `Wiki commit identity`, `Pre-merge gate`, `Matt Pocock plugin` and the OneDrive sync's `OneDrive folder`,
    `Shared memory`, `Keybindings sync` and `Memory conflicts` rows cover it (the last four read kept on a PC without
