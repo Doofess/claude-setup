@@ -2296,6 +2296,7 @@ function Read-InstalledSettings([string]$path) {
 # Whose status line command $command is (#209): 'ours' when python runs statusbar.py itself (the template's command, with
 # or without --labels), 'retired' for the statusline.py commands the retired visual setup wrote (Remove-VisualSettings),
 # else 'other': another app's, a wrapper around statusbar.py included, which the install keeps and -Check reads as kept.
+# shell_matrix.py's status_line_owner is the same rule; tests/test_shell_matrix.py's OwnerParityTest holds them together.
 function Get-StatusLineOwner([string]$command) {
   $python = '^\s*(\S*[\\/])?python[0-9.]*(\.exe)?(\s+-[A-Za-z]+)*\s+'
   if ($command -match ($python + '(\S*[\\/])?statusbar\.py(\s+--labels)?\s*$')) { return 'ours' }

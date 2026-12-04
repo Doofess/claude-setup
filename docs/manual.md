@@ -665,7 +665,8 @@ retiring one needs an explicit step in `install.ps1`.
 command is ours: `python` running `statusbar.py` itself, with or without `--labels`. Another app's (one an app's
 onboarding wrote, say), a command that wraps `statusbar.py` included, is kept as it is, byte for byte: neither the merge nor
 the `--labels` step touches it, and the install prints `kept another app's status line: <command>`. `-Check`'s
-`Status line command` row then reads `kept` with that command, and the status bar check neither runs nor judges it.
+`Status line command` row then reads `kept` with that command, and the status bar check neither runs nor judges it;
+nor does `shell_matrix.py`, whose `status bar` row reads `kept: <command>` in each shell.
 The one-time clean slate still writes `settings.json` fresh, so a new clean-slate id would wipe it again.
 
 The merge matches keys ignoring case, so it refuses a `settings.json` with two keys at any depth that differ only in
