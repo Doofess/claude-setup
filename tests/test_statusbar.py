@@ -150,6 +150,37 @@ class CompactWindowTest(unittest.TestCase):
             with self.subTest(key=key, model=model):
                 self.assertEqual(self.model_window(key, model), 200_000)
 
+    # Engine 2.1.336, agent-wiki notes/claude-code/2026-12-04-auto-compact-window-parsing-5.md, sections 1 and 4: the
+    # engine rewrites a dot right after the major to a hyphen in the running model and in every key, before it matches
+    # (claude-sonnet-5.5 is claude-sonnet-5-5, a different model from claude-sonnet-5).
+    def test_a_dot_after_the_major_makes_a_key_another_model(self):
+        for key, model in (
+            ("claude-sonnet-5.5", "claude-sonnet-5"), ("claude-sonnet-5.1", "claude-sonnet-5"),
+            ("claude-sonnet-5.5[1m]", "claude-sonnet-5"), ("claude-sonnet-5-5.5", "claude-sonnet-5"),
+        ):
+            with self.subTest(key=key, model=model):
+                self.assertEqual(self.model_window(key, model), 1_000_000)
+
+    def test_a_dot_after_the_major_is_a_hyphen_in_the_key_and_in_the_running_model(self):
+        for key, model in (
+            ("claude-opus-5.5", "claude-opus-5-5"), ("claude-opus-5-5", "claude-opus-5.5"),
+            ("claude-sonnet-5.5", "claude-sonnet-5-5"), ("claude-sonnet-5-5", "claude-sonnet-5.5"),
+            ("claude-opus-5.5[1m]", "claude-opus-5-5"), ("claude-opus-5.5-20251101", "claude-opus-5.5"),
+        ):
+            with self.subTest(key=key, model=model):
+                self.assertEqual(self.model_window(key, model), 200_000)
+
+    # Same notes, sections 2 and 3: a dot after the minor, `_`, `-x`, `-latest`, a bare letter or a left prefix of any
+    # length is only a tail or a prefix, so the key applies (the engine finds the id inside it).
+    def test_other_tails_and_any_left_prefix_do_not_make_a_key_another_model(self):
+        for key in (
+            "claude-opus-5-5.1", "claude-opus-5-5.1[1m]", "claude-opus-5-5_5", "claude-opus-5-5-x", "claude-opus-5-5-latest",
+            "claude-opus-5-5x", "claude-opus-5-5-v2", "claude-opus-5-5@20251101", "xclaude-opus-5-5", "x-claude-opus-5-5",
+            "anthropic/claude-opus-5-5",
+        ):
+            with self.subTest(key=key):
+                self.assertEqual(self.model_window(key), 200_000)
+
     # Section 2: the key already in canonical form beats a variant spelling, in either file order, even one spelled like
     # the running model.
     def test_the_canonical_key_beats_a_variant_in_either_file_order(self):
