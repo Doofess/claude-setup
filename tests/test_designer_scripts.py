@@ -3,6 +3,7 @@
 contrast ratio, a trace's viewBox, an optimised SVG's ids and render, a cut-out's alpha; `designer-photoshop`'s (#195) preview and export of a throwaway PSD. A script that cannot find its tool
 exits 3 and names it on stderr; its case then skips with that line. The Photoshop cases run only with
 DESIGNER_PHOTOSHOP_TESTS=1, so a plain run never starts Photoshop (the user's decision of 2026-12-04)."""
+import ctypes
 import hashlib
 import json
 import os
@@ -313,6 +314,17 @@ def fingerprint(path):
         return hashlib.sha256(f.read()).hexdigest(), os.stat(path).st_mtime_ns
 
 
+def path_forms(path):
+    """(short, long) forms of an existing path, as Windows names it: the 8.3 form and the full names."""
+    buffer = ctypes.create_unicode_buffer(32768)
+    forms = []
+    for convert in (ctypes.windll.kernel32.GetShortPathNameW, ctypes.windll.kernel32.GetLongPathNameW):
+        if not convert(path, buffer, len(buffer)):
+            raise OSError("cannot convert %s" % path)
+        forms.append(buffer.value)
+    return tuple(forms)
+
+
 class WrapperCase(ToolCase):
     def ps(self, *args):
         r = photoshop(*args)
@@ -343,6 +355,44 @@ class PhotoshopRefusalTest(WrapperCase):
         r = self.ps("export", icon, self.out, "1024,512", "icon")
         self.assertEqual(r.returncode, REFUSED, r.stderr)
         self.assertIn("refused", r.stderr)
+
+    def test_an_output_naming_its_source_in_another_form_is_refused(self):
+        # #204 review: an 8.3 short form and its long form name one file. Written with its fix and never run red: past
+        # a missing refusal, the wrapper starts Photoshop.
+        folder = os.path.join(self.out, "long folder name")
+        os.makedirs(folder)
+        short, long = path_forms(self.source(os.path.join("long folder name", "designer photo.jpg")))
+        if short == long:
+            self.skipTest("no 8.3 names on this volume")
+        icon = path_forms(self.source(os.path.join("long folder name", "icon-512.png")))[1]
+        for args in (("preview", short, long), ("preview", long, short.lower()),
+                     ("export", icon, path_forms(folder)[0], "512", "icon")):
+            r = self.ps(*args)
+            self.assertEqual(r.returncode, REFUSED, (args, r.stderr))
+            self.assertIn("refused", r.stderr)
+        self.assertEqual(fingerprint(long)[0], hashlib.sha256(b"not a real picture").hexdigest())
+
+    def test_a_size_with_a_leading_zero_is_checked_as_the_number_it_writes(self):
+        # The export reads 0512 as 512, so icon-512.png is the file it would write. Written with its fix and never run
+        # red, as above.
+        icon = self.source("icon-512.png")
+        r = self.ps("export", icon, self.out, "0512", "icon")
+        self.assertEqual(r.returncode, REFUSED, r.stderr)
+        self.assertIn("refused", r.stderr)
+
+    def test_an_export_leaves_a_file_where_it_writes_its_temporary_one(self):
+        # #204 review: Save for Web writes each size to sfw-tmp-<px>.png first, and a file of that name was deleted.
+        # Written with its fix and never run red, as above.
+        source, folder = self.source("b.psd"), os.path.join(self.out, "png")
+        os.makedirs(folder)
+        tmp = os.path.join(folder, "sfw-tmp-512.png")
+        with open(tmp, "wb") as f:
+            f.write(b"the user's own file")
+        for sizes in ("512", "1024,0512"):
+            r = self.ps("export", source, folder, sizes)
+            self.assertEqual(r.returncode, REFUSED, (sizes, r.stderr))
+            self.assertIn("refused", r.stderr)
+        self.assertEqual(fingerprint(tmp)[0], hashlib.sha256(b"the user's own file").hexdigest())
 
     def test_a_missing_source_or_a_bad_size_is_a_usage_error(self):
         for args in (("preview", os.path.join(self.out, "none.psd"), os.path.join(self.out, "p.jpg")),
@@ -410,6 +460,19 @@ class PhotoshopTest(WrapperCase):
             self.assertEqual(rows[h // 2][w // 2][3], 255, size)  # inside it: opaque
         self.assertEqual(fingerprint(psd), before)
         self.assertEqual(self.documents(), open_before)
+
+    def test_a_source_the_user_holds_open_stays_open_with_its_change_under_any_form_of_its_path(self):
+        # #204 review: the source lookup missed the user's open copy under another spelling of its path, and app.open
+        # handed that copy back, so it was closed unsaved after the preview.
+        short, long = path_forms(self.document())
+        held = os.path.join(FIXTURES, "held-document.jsx")
+        layers = self.ok("run", held, "open", long)
+        self.addCleanup(self.ps, "run", held, "close", long)
+        open_before = self.documents()
+        for n, form in enumerate((long.upper(), short)):
+            self.ok("preview", form, os.path.join(self.out, "preview-%d.jpg" % n))
+            self.assertEqual(self.documents(), open_before, form)
+            self.assertEqual(self.ok("run", held, "layers", long), layers, form)  # the unsaved layer is still there
 
     def test_a_call_that_outlasts_its_timeout_is_abandoned(self):
         # A modal dialog hangs a COM call with no timeout of its own; a 15 s script stands in for one here.
@@ -561,6 +624,21 @@ class ExportTest(ToolCase):
         self.assertEqual(r.returncode, MISSING_TOOL, r.stderr)
         self.assertIn("resvg", r.stderr)
         self.assertEqual(os.listdir(self.out), [])
+
+    def test_off_path_it_takes_imagemagick_from_its_newest_install_folder_by_version_number(self):
+        # 7.1.10 is newer than 7.1.9, though it sorts before it as text (#204 review).
+        program_files = os.path.join(self.out, "Program Files")
+        for version in ("7.1.9", "7.1.10"):
+            folder = os.path.join(program_files, "ImageMagick-%s-Q16-HDRI" % version)
+            os.makedirs(folder)
+            with open(os.path.join(folder, "magick.exe"), "wb"):
+                pass
+        # Set inside the process: Windows resets a child's ProgramFiles to the real folder whatever its env says.
+        lookup = ("import os, sys; os.environ['ProgramFiles'] = sys.argv[2]; sys.path.insert(0, sys.argv[1]); "
+                  "import export; print(export.magick())")
+        r = run(sys.executable, "-I", "-c", lookup, ICONS, program_files, env={**os.environ, "PATH": ""})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(os.path.basename(os.path.dirname(r.stdout.strip())), "ImageMagick-7.1.10-Q16-HDRI")
 
 
 class CheckTest(ToolCase):

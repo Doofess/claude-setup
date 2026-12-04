@@ -30,7 +30,7 @@ runJob(A[4], function () {
                 // name and rename to the exact name wanted.
                 var want = base + '-' + px + '.png';
                 var tmp = new File(outDir.fsName + '/sfw-tmp-' + px + '.png');
-                if (tmp.exists) tmp.remove();
+                if (tmp.exists) throw new Error('Refused: ' + tmp.fsName + ' exists, and the export deletes no file it did not write');
                 dup.exportDocument(tmp, ExportType.SAVEFORWEB, opts);
                 if (!tmp.exists) throw new Error('Save for Web wrote no file for ' + want);
                 var f = new File(outDir.fsName + '/' + want);
