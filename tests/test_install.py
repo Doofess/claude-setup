@@ -177,12 +177,13 @@ class InstallerTest(unittest.TestCase):
 
     def test_installer_copies_the_global_rules_file_and_no_agents_or_presets(self):
         text = read("install.ps1")
-        # agents/ is back since #190, holding only the designer's two agent files (spec #182), which #196 installs.
+        # agents/ is back since #190, holding only the designer's two agent files (spec #182), which #196 installs
+        # (DesignerLauncherBase): the folder is named once, and only its *.md files are copied.
         for gone in ("mcp-presets", "plugins", ".claude-plugin", "mcp_off.py", "chrome_off.py"):
             self.assertFalse(os.path.exists(os.path.join(ROOT, gone)), gone)
         # From global/, only the rules file: the rest of the folder (if any) is not the installer's.
         self.assertEqual(re.findall(r"Join-Path \$repo 'global[^']*'", text), ["Join-Path $repo 'global\\CLAUDE.md'"])
-        self.assertNotIn("Join-Path $repo 'agents", text)
+        self.assertEqual(re.findall(r"Join-Path \$repo 'agents[^']*'", text), ["Join-Path $repo 'agents'"])
         for flag in ("SkipPlugins", "SkipLsp", "SkipKotlinLsp"):
             self.assertNotIn(flag, text)
 
@@ -306,6 +307,12 @@ class InstallerTest(unittest.TestCase):
 FIXTURES = os.path.join(ROOT, "tests", "fixtures", "terminal")
 PWSH = shutil.which("pwsh")
 POWERSHELL = shutil.which("powershell")
+_GIT = shutil.which("git")
+# Git Bash as shell_matrix.py finds it: bin\bash.exe beside git, or up to two folders above it.
+GIT_BASH = next((os.path.join(d, "bin", "bash.exe") for d in
+                 ([os.path.dirname(_GIT), os.path.dirname(os.path.dirname(_GIT)),
+                   os.path.dirname(os.path.dirname(os.path.dirname(_GIT)))] if _GIT else [])
+                 if os.path.exists(os.path.join(d, "bin", "bash.exe"))), None)
 ENGINE_SPECS = [
     ("pwsh", PWSH, ["-NoProfile", "-NonInteractive", "-File"]),
     ("powershell", POWERSHELL, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]),
@@ -2453,7 +2460,275 @@ class DesignerCliToolsStaticTest(unittest.TestCase):
         hits = [line for line in code if re.search(r"(?i)\b(winget|npm|download)\b.*\b(photoshop|adobe)", line)]
         self.assertEqual(hits, [])
 
-MATT = "mattpocock-skills@claude-plugins-official"
+
+# The designer launcher (#196): the designer's agent files in ~/.claude/agents, the designer settings file, the `designer`
+# command for every shell of the shell matrix, and the taste-notes folder. Each case runs the named install.ps1 functions
+# on a scratch ~/.claude, a scratch bin folder and a scratch OneDrive folder.
+DESIGNER_FUNCTIONS = ("Read-Utf8", "Write-Utf8NoBom", "Invoke-Git", "Get-AgentFilesState", "Install-AgentFiles",
+                      "Get-AgentFilesRow", "Get-TextFileState", "Install-TextFile", "Get-DesignerSettingsText",
+                      "Get-DesignerSettingsRow", "Get-DesignerLauncherFiles", "Install-DesignerLauncher",
+                      "Get-DesignerCommandRows", "Resolve-ShellCommand", "Get-SyncFolder", "Install-TasteNotesFolder")
+
+
+class DesignerLauncherBase:
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = os.path.realpath(tempfile.mkdtemp())
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.claude = os.path.join(self.work, ".claude")
+        self.source = os.path.join(self.work, "claude-setup", "agents")
+        self.agents = os.path.join(self.claude, "agents")
+        self.designer = "---\r\nname: designer\r\n---\r\n✔ CRLF and UTF-8 stay as they are\r\n".encode()
+        self.critic = b"---\nname: design-critic\n---\n"
+        self.put(os.path.join(self.source, "designer.md"), self.designer)
+        self.put(os.path.join(self.source, "design-critic.md"), self.critic)
+
+    def run_fn(self, body, **inputs):
+        driver = tempfile.mkdtemp(dir=self.tmp)   # outside self.work, which the tests snapshot
+        script = os.path.join(driver, "case.ps1")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*DESIGNER_FUNCTIONS)).replace("{BODY}", body))
+        path = os.path.join(driver, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"source": self.source, "agents": self.agents, **inputs}, f)
+        r = run_engine(self.engine, script, path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "")
+        return json.loads(r.stdout)
+
+    @staticmethod
+    def put(path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+
+    @staticmethod
+    def get(path):
+        with open(path, "rb") as f:
+            return f.read()
+
+    def agent_files(self, check=False):
+        """What the install step found (none under check) and the `Agent files` row after it."""
+        step = "@()" if check else "@(Install-AgentFiles $in.source $in.agents | ForEach-Object { \"$($_.Name) $($_.State)\" })"
+        return self.run_fn("[pscustomobject]@{ Found = %s; Row = Get-AgentFilesRow @(Get-AgentFilesState $in.source $in.agents) }" % step)
+
+    def row(self, r):
+        return (r["Name"], r["Actual"], r["Status"])
+
+    def test_each_agent_file_is_copied_to_the_user_agents_folder_byte_for_byte(self):
+        out = self.agent_files()
+        self.assertEqual(out["Found"], ["design-critic.md missing", "designer.md missing"])
+        self.assertEqual(self.get(os.path.join(self.agents, "designer.md")), self.designer)
+        self.assertEqual(self.get(os.path.join(self.agents, "design-critic.md")), self.critic)
+        self.assertEqual(self.row(out["Row"]), ("Agent files", "design-critic.md same; designer.md same", "ok"))
+
+    def test_a_changed_agent_file_is_replaced_and_the_users_own_agents_stay(self):
+        self.put(os.path.join(self.agents, "designer.md"), b"an older designer\n")
+        mine = os.path.join(self.agents, "mine.md")
+        self.put(mine, b"---\nname: mine\n---\n")
+        out = self.agent_files()
+        self.assertEqual(out["Found"], ["design-critic.md missing", "designer.md differs"])   # only ours are listed
+        self.assertEqual(self.get(os.path.join(self.agents, "designer.md")), self.designer)
+        self.assertEqual(self.get(mine), b"---\nname: mine\n---\n")
+        self.assertEqual(self.row(out["Row"])[2], "ok")
+        before = snapshot(self.agents)
+        self.assertEqual(self.agent_files()["Found"], ["design-critic.md same", "designer.md same"])
+        self.assertEqual(snapshot(self.agents), before)   # a second run writes nothing
+
+    def test_the_check_reads_a_missing_or_different_agent_file_as_a_fail_and_writes_nothing(self):
+        out = self.agent_files(check=True)
+        self.assertEqual(self.row(out["Row"]), ("Agent files", "design-critic.md missing; designer.md missing", "FAIL"))
+        self.assertFalse(os.path.exists(self.agents))
+        self.put(os.path.join(self.agents, "designer.md"), self.designer.replace(b"\r\n", b"\n"))   # other line ends
+        self.put(os.path.join(self.agents, "design-critic.md"), self.critic)
+        before = snapshot(self.agents)
+        out = self.agent_files(check=True)
+        self.assertEqual(self.row(out["Row"]), ("Agent files", "design-critic.md same; designer.md differs", "FAIL"))
+        self.assertEqual(snapshot(self.agents), before)
+
+    def test_the_repos_agent_files_are_the_designer_and_its_critic(self):
+        out = self.run_fn("@(Get-AgentFilesState $in.source $in.agents | ForEach-Object { $_.Name })",
+                          source=os.path.join(ROOT, "agents"))
+        self.assertEqual(out, ["design-critic.md", "designer.md"])
+        self.assertFalse(os.path.exists(self.agents))
+
+    def settings(self, check=False):
+        """What the install step found (none under check) and the `Designer settings` row after it."""
+        path = os.path.join(self.claude, "designer-settings.json")
+        step = "''" if check else "Install-TextFile $in.path (Get-DesignerSettingsText)"
+        return path, self.run_fn("[pscustomobject]@{ Found = %s; Row = Get-DesignerSettingsRow $in.path }" % step, path=path)
+
+    def test_the_designer_settings_file_sets_high_effort(self):
+        # effort in the agent's frontmatter is ignored in --agent mode, so the settings file sets it (2.1.336).
+        path, out = self.settings()
+        self.assertEqual(out["Found"], "missing")
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"effortLevel": "high"})
+        self.assertEqual(self.row(out["Row"]), ("Designer settings", "same", "ok"))
+        before = snapshot(self.claude)
+        _, out = self.settings()
+        self.assertEqual(out["Found"], "same")
+        self.assertEqual(snapshot(self.claude), before)
+
+    def test_a_changed_settings_file_fails_the_check_and_the_install_puts_it_back(self):
+        path, out = self.settings(check=True)
+        self.assertEqual(self.row(out["Row"]), ("Designer settings", "missing", "FAIL"))
+        self.assertFalse(os.path.exists(self.claude))
+        self.put(path, b'{"effortLevel": "medium"}\n')
+        before = snapshot(self.claude)
+        _, out = self.settings(check=True)
+        self.assertEqual(self.row(out["Row"]), ("Designer settings", "differs", "FAIL"))
+        self.assertEqual(snapshot(self.claude), before)
+        _, out = self.settings()
+        self.assertEqual((out["Found"], self.row(out["Row"])[2]), ("differs", "ok"))
+
+    def launcher(self):
+        """Installs the launcher into a scratch bin folder; returns the bin folder and what the step found."""
+        bin_dir = os.path.join(self.work, "designer-tools", "bin")
+        self.log = os.path.join(self.work, "calls.log")
+        open(self.log, "w").close()
+        out = self.run_fn("Install-DesignerLauncher $in.bin $in.settings { param([string]$dir) Add-Content -LiteralPath $in.log -Value ('path ' + $dir) }",
+                          bin=bin_dir, settings=os.path.join(self.claude, "designer-settings.json"), log=self.log)
+        return bin_dir, out
+
+    def calls(self):
+        with open(self.log, encoding="utf-8") as f:
+            return [line.strip() for line in f if line.strip()]
+
+    def typed(self, shell, bin_dir):
+        """The line a fake claude, first on PATH, prints when `designer a "b c"` is typed in the shell."""
+        fake = os.path.join(self.work, "fake claude")
+        self.put(os.path.join(fake, "claude.cmd"), b"@echo fake-claude %*\r\n")
+        self.put(os.path.join(fake, "claude"), b'#!/bin/sh\nprintf fake-claude\nfor a in "$@"; do printf \' [%s]\' "$a"; done\necho\n')
+        env = dict(engine_env("powershell"), PATH=os.pathsep.join([fake, bin_dir, os.environ["PATH"]]))
+        argv = {"cmd": '"%s" /d /c designer a "b c"' % os.environ["ComSpec"],
+                "powershell": [POWERSHELL, "-NoProfile", "-Command", "designer a 'b c'"],
+                "pwsh": [PWSH, "-NoProfile", "-Command", "designer a 'b c'"],
+                "git-bash": [GIT_BASH, "-l", "-c", 'designer a "b c"']}[shell]
+        r = run_ps(argv, env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return [line for line in r.stdout.splitlines() if line.strip()][-1]
+
+    def test_typing_designer_in_each_shell_starts_claude_as_the_designer_with_its_settings(self):
+        bin_dir, out = self.launcher()
+        settings = os.path.join(self.claude, "designer-settings.json")
+        self.assertEqual(self.calls(), ["path " + bin_dir])   # the folder goes on the user Path
+        for shell, exe in (("cmd", True), ("powershell", POWERSHELL), ("pwsh", PWSH), ("git-bash", GIT_BASH)):
+            with self.subTest(shell=shell):
+                if not exe:
+                    self.skipTest("%s is not on this PC" % shell)
+                line = self.typed(shell, bin_dir)
+                if shell == "git-bash":
+                    want = "fake-claude [--agent] [designer] [--settings] [%s] [a] [b c]" % settings.replace("\\", "/")
+                else:
+                    want = 'fake-claude --agent designer --settings "%s" a "b c"' % settings
+                self.assertEqual(line, want)
+
+    def command_rows(self, bin_dir, resolved):
+        """The launcher's rows, each shell's lookup faked: resolved maps a shell to the path it finds ('' none, None no shell)."""
+        body = ("Get-DesignerCommandRows $in.bin $in.settings { param([string]$shell) "
+                "$p = $in.resolved.PSObject.Properties[$shell]; if ($p) { $p.Value } }")
+        rows = self.run_fn(body, bin=bin_dir, settings=os.path.join(self.claude, "designer-settings.json"), resolved=resolved)
+        return {r["Name"]: (r["Expected"], r["Actual"], r["Status"]) for r in rows}
+
+    def test_each_shell_has_a_row_that_is_ok_only_when_designer_resolves_to_the_launcher(self):
+        bin_dir, _ = self.launcher()
+        cmd, sh = os.path.join(bin_dir, "designer.cmd"), os.path.join(bin_dir, "designer")
+        other = os.path.join(self.work, "elsewhere", "designer.cmd")
+        rows = self.command_rows(bin_dir, {"powershell": cmd.upper(), "pwsh": other, "git-bash": sh, "cmd": ""})
+        self.assertEqual(rows["Designer launcher"][1:], ("designer.cmd same; designer same", "ok"))
+        self.assertEqual(rows["designer in Windows PowerShell"], (cmd, cmd.upper(), "ok"))   # Windows paths ignore case
+        self.assertEqual(rows["designer in PowerShell 7"], (cmd, other, "FAIL"))   # another designer comes first
+        self.assertEqual(rows["designer in Git Bash"], (sh, sh, "ok"))
+        self.assertEqual(rows["designer in cmd"], (cmd, "not found", "FAIL"))
+        self.assertEqual(len(rows), 5)
+
+    def test_a_shell_the_pc_lacks_reads_kept_and_a_stale_launcher_fails(self):
+        bin_dir, _ = self.launcher()
+        self.put(os.path.join(bin_dir, "designer"), b"#!/bin/sh\nexec claude \"$@\"\n")
+        before = snapshot(self.work)
+        rows = self.command_rows(bin_dir, {"git-bash": None})
+        self.assertEqual(rows["designer in Git Bash"][1:], ("no Git Bash", "kept"))   # its own row is the Git Bash row's
+        self.assertEqual(rows["Designer launcher"][1:], ("designer.cmd same; designer differs", "FAIL"))
+        self.assertEqual(snapshot(self.work), before)   # the rows read only
+
+    def test_each_shell_is_asked_which_file_it_runs_for_designer(self):
+        bin_dir, _ = self.launcher()
+        exes = {"powershell": POWERSHELL, "pwsh": PWSH, "git-bash": GIT_BASH, "cmd": os.environ["ComSpec"]}
+        body = ("$env:Path = $in.bin + ';' + $env:Path; $r = [ordered]@{}; "
+                "foreach ($s in 'powershell', 'pwsh', 'git-bash', 'cmd') { "
+                "$r[$s] = Resolve-ShellCommand $s $in.exes.$s 'designer'; $r[$s + ' none'] = Resolve-ShellCommand $s $in.exes.$s 'no-such-designer' }; "
+                "$r['no shell'] = Resolve-ShellCommand 'pwsh' (Join-Path $in.bin 'nope.exe') 'designer'; [pscustomobject]$r")
+        out = self.run_fn(body, bin=bin_dir, exes=exes)
+        cmd, sh = os.path.join(bin_dir, "designer.cmd"), os.path.join(bin_dir, "designer")
+        for shell, want in (("powershell", cmd), ("pwsh", cmd), ("git-bash", sh), ("cmd", cmd)):
+            with self.subTest(shell=shell):
+                if not exes[shell]:
+                    self.skipTest("%s is not on this PC" % shell)
+                self.assertEqual(os.path.normcase(out[shell]), os.path.normcase(want))
+                self.assertEqual(out[shell + " none"], "")
+        self.assertIsNone(out["no shell"])
+
+    def taste(self, onedrive, dry=False):
+        return self.run_fn("Install-TasteNotesFolder (Get-SyncFolder $in.od) -DryRun:([bool]$in.dry)", od=onedrive, dry=dry)
+
+    def test_the_taste_notes_folder_is_made_in_the_synced_claude_folder(self):
+        # designer-taste (#193) keeps <OneDrive>\Claude\designer\taste.md, started from its template: only the folder is ours.
+        onedrive = os.path.join(self.work, "OneDrive")
+        os.makedirs(onedrive)
+        folder = os.path.join(onedrive, "Claude", "designer")
+        out = self.taste(onedrive, dry=True)
+        self.assertEqual((out["Action"], out["Row"]["Name"], out["Row"]["Expected"], out["Row"]["Actual"], out["Row"]["Status"]),
+                         ("", "Taste notes folder", folder, "missing", "FAIL"))
+        self.assertEqual(os.listdir(onedrive), [])   # the check makes nothing
+        out = self.taste(onedrive)
+        self.assertEqual((out["Action"], out["Row"]["Actual"], out["Row"]["Status"]), ("created", "present", "ok"))
+        self.assertEqual(os.listdir(folder), [])
+        out = self.taste(onedrive)
+        self.assertEqual((out["Action"], out["Row"]["Status"]), ("", "ok"))
+
+    def test_a_pc_without_onedrive_makes_no_taste_notes_folder_and_reads_kept(self):
+        out = self.taste(os.path.join(self.work, "no OneDrive"))
+        self.assertEqual((out["Action"], out["Row"]["Actual"], out["Row"]["Status"]), ("", "no OneDrive (OneDrive is unset)", "kept"))
+        self.assertFalse(os.path.exists(os.path.join(self.work, "no OneDrive")))
+
+
+per_engine(DesignerLauncherBase, globals())
+
+
+class DesignerLauncherStaticTest(unittest.TestCase):
+    def test_the_install_puts_the_designer_in_after_the_reset_and_the_check_only_reads_it(self):
+        text = read("install.ps1").replace("\r\n", "\n")
+        start = text.index(INSTALL_BLOCK)
+        block = text[start:text.index("# 11. Verify")]
+        for line in ("$agentsSource = Join-Path $repo 'agents'\n", "$agentsDir = Join-Path $claudeDir 'agents'\n",
+                     "$designerSettings = Join-Path $claudeDir 'designer-settings.json'\n",
+                     "$designerBin = Join-Path $designerTools 'bin'\n"):
+            self.assertIn(line, text[:start])
+        # The clean slate empties ~/.claude/agents once per PC, and step 4b makes <OneDrive>\Claude: both come first.
+        steps = [block.index(s) for s in ("= Invoke-CleanSlate ", "$folder = Install-SyncFolder $syncDir\n",
+                                          "Install-AgentFiles $agentsSource $agentsDir",
+                                          "Install-TextFile $designerSettings (Get-DesignerSettingsText)",
+                                          "Install-DesignerLauncher $designerBin $designerSettings ",
+                                          "Install-TasteNotesFolder $syncDir\n")]
+        self.assertEqual(steps, sorted(steps))
+        tail = text[text.index("# 11. Verify"):]
+        for call in ("Get-AgentFilesRow @(Get-AgentFilesState $agentsSource $agentsDir)",
+                     "Get-DesignerSettingsRow $designerSettings", "Get-DesignerCommandRows $designerBin $designerSettings ",
+                     "Resolve-ShellCommand $shell $designerShells[$shell] 'designer'",
+                     "(Install-TasteNotesFolder $syncDir -DryRun).Row"):
+            self.assertIn(call, tail)
+        for name in ("Install-AgentFiles", "Install-TextFile", "Install-DesignerLauncher"):
+            self.assertNotIn(name, tail)   # -Check writes nothing
+        self.assertEqual(re.findall(r"Install-TasteNotesFolder \$syncDir(?! -DryRun)", tail), [])
+
+MATT ="mattpocock-skills@claude-plugins-official"
 # A fake claude CLI with 2.1.332's output shapes: a fresh config lists no marketplace and no plugin, and an install without
 # the marketplace fails. FAKE_STATE holds 'marketplace' and 'installed' marks; the install rewrites the clone's
 # .claude/settings.json, as the real CLI does (key order, LF).
@@ -5510,10 +5785,10 @@ class OneDriveSyncStaticTest(unittest.TestCase):
         helps = re.findall(r"(?m)^ {1,2}(\d+)\. (\w+)", text[:text.index(".PARAMETER")])
         self.assertEqual([int(n) for n, _ in helps], list(range(1, 14)))
         labels = re.findall(r"(?m)^ {0,2}# (\d+[a-z]?)\. ", text[text.index(INSTALL_BLOCK):])
-        self.assertEqual(labels, ["1", "2", "3", "3b", "3c", "3d", "4", "4b", "5", "6", "6b", "7", "8", "9", "10", "10b",
-                                  "10c", "11"])
+        self.assertEqual(labels, ["1", "2", "3", "3b", "3c", "3d", "4", "4b", "4c", "5", "6", "6b", "7", "8", "9", "10",
+                                  "10b", "10c", "11"])
         block = text[text.index(INSTALL_BLOCK):]
-        for label, words in (("2", "Clean slate"), ("4", "Merge settings.json"), ("4b", "The OneDrive sync"),
+        for label, words in (("2", "Clean slate"), ("4", "Merge settings.json"), ("4b", "The OneDrive sync"), ("4c", "The designer"),
                              ("5", "The visual setup"), ("6", "Nerd Font"), ("11", "Verify")):
             self.assertIn("# %s. %s" % (label, words), block)
         help4 = text[text.index("\n  4. "):text.index("\n  5. ")]

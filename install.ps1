@@ -29,7 +29,11 @@
      then autoMemoryDirectory in its .claude/settings.local.json, the old file backed up and listed in .git/info/exclude
      when git does not ignore it; never at user level) and keeps ~/.claude/keybindings.json in step with
      <OneDrive>\Claude\keybindings.json, the newer winning and the overwritten side backed up; step 5's change to the
-     file is sent on after it
+     file is sent on after it. Then installs the designer: agents/*.md into ~/.claude/agents (a file of the user's there
+     stays), ~/.claude/designer-settings.json (effortLevel high), the `designer` command (designer.cmd for cmd and both
+     PowerShells, designer for Git Bash, each running claude --agent designer --settings <that file> with the arguments
+     typed after it) in %LOCALAPPDATA%\designer-tools\bin, put on the user Path, and the taste-notes folder
+     <OneDrive>\Claude\designer
   5. Removes the retired visual setup (custom theme, status line, readable-session mod, keybinding, Windows Terminal
      Readable scheme) from the machine
   6. Installs a Nerd Font through winget when the machine has none, and sets terminal/profile.json's font (face and
@@ -60,8 +64,10 @@
  13. Prints the `Same experience` table (font, colour scheme, the settings file, Claude Code theme, status line, Opus
      5.5's auto-compact window, mod folder, tool versions and the native Claude Code install, the global rules file,
      the saved workflows, the agent-wiki clone, this clone's and the wiki's commit identities, the pre-merge gate
-     script, ruff, Biome, Matt Pocock's plugin, the designer's tools and the newest Photoshop ProgID, and the OneDrive
-     sync's folder, shared memory, keybindings and memory conflicts) and fails when a row is FAIL
+     script, ruff, Biome, Matt Pocock's plugin, the designer's tools and the newest Photoshop ProgID, the designer's agent
+     files, settings file, launcher, the file each shell (Windows PowerShell, PowerShell 7, Git Bash, cmd) runs for
+     `designer` and the taste-notes folder, and the OneDrive sync's folder, shared memory, keybindings and memory
+     conflicts) and fails when a row is FAIL
 
 .PARAMETER SkipFont
   Do not install a Nerd Font or touch the Windows Terminal font (the font rows of the check read `kept`).
@@ -1809,6 +1815,170 @@ function Get-DesignerToolRows([scriptblock]$py, [string]$dir, [scriptblock]$node
   return $rows
 }
 
+# ---- The designer launcher ----
+# The designer (#196, spec #182): its two agent files from the repo's agents/ in ~/.claude/agents (the global layer's one
+# exception to no user-level agents), the designer settings file, the `designer` command that starts a session with both,
+# for every shell of the shell matrix, and the taste-notes folder in <OneDrive>\Claude. Each function takes the folders
+# as parameters, so the tests run them on scratch ones.
+
+# Each *.md file at the top of $sourceDir (the repo's agents/) against $destDir's file of the same name (~/.claude/agents),
+# byte for byte: Name, Source, Dest and State ('same', 'missing' or 'differs'). Another file in $destDir is the user's and
+# is not listed. Reads only, so -Check uses it.
+function Get-AgentFilesState([string]$sourceDir, [string]$destDir) {
+  if (-not (Test-Path -LiteralPath $sourceDir -PathType Container)) { return }
+  foreach ($f in @(Get-ChildItem -LiteralPath $sourceDir -File | Where-Object { $_.Extension -eq '.md' } | Sort-Object Name)) {
+    $dest = Join-Path $destDir $f.Name
+    $state = 'missing'
+    if (Test-Path -LiteralPath $dest -PathType Leaf) {
+      $want = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName))
+      $have = [Convert]::ToBase64String([IO.File]::ReadAllBytes($dest))
+      $state = if ($want -ceq $have) { 'same' } else { 'differs' }
+    }
+    [pscustomobject]@{ Name = $f.Name; Source = $f.FullName; Dest = $dest; State = $state }
+  }
+}
+
+# Copies each of the repo's agent files that is missing or differs into $destDir, overwriting only that file. Returns the
+# states it found (see Get-AgentFilesState).
+function Install-AgentFiles([string]$sourceDir, [string]$destDir) {
+  $found = @(Get-AgentFilesState $sourceDir $destDir)
+  foreach ($a in $found) {
+    if ($a.State -eq 'same') { continue }
+    New-Item -ItemType Directory -Force $destDir | Out-Null
+    Copy-Item -LiteralPath $a.Source -Destination $a.Dest -Force
+  }
+  return $found
+}
+
+# The `Agent files` row from Get-AgentFilesState's list: ok when every file is 'same'.
+function Get-AgentFilesRow([object[]]$states) {
+  $list = @($states | Where-Object { $_ })
+  $actual = @($list | ForEach-Object { "$($_.Name) $($_.State)" }) -join '; '
+  $ok = $list.Count -gt 0 -and @($list | Where-Object { $_.State -ne 'same' }).Count -eq 0
+  if ($list.Count -eq 0) { $actual = 'no agents/*.md in this clone' }
+  [pscustomobject]@{ Name = 'Agent files'; Expected = 'each agents/*.md the same in ~/.claude/agents'; Actual = $actual; Status = $(if ($ok) { 'ok' } else { 'FAIL' }) }
+}
+
+# $path against $text, as UTF-8 without a BOM, byte for byte: 'same', 'missing' or 'differs'. Reads only.
+function Get-TextFileState([string]$path, [string]$text) {
+  if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return 'missing' }
+  $want = [Convert]::ToBase64String([Text.UTF8Encoding]::new($false).GetBytes($text))
+  $have = [Convert]::ToBase64String([IO.File]::ReadAllBytes($path))
+  if ($want -ceq $have) { return 'same' }
+  return 'differs'
+}
+
+# Writes $text to $path (UTF-8, no BOM, its folder made) when the file is missing or differs. Returns the state it found.
+function Install-TextFile([string]$path, [string]$text) {
+  $state = Get-TextFileState $path $text
+  if ($state -ne 'same') {
+    New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
+    Write-Utf8NoBom $path $text
+  }
+  return $state
+}
+
+# The designer settings file, which the designer command passes to `claude --settings`. Effort comes from here: a main
+# session started with --agent ignores the agent's own effort key (2.1.336).
+function Get-DesignerSettingsText { "{`n  `"effortLevel`": `"high`"`n}`n" }
+
+# The `Designer settings` row: $path (~/.claude/designer-settings.json) the same as Get-DesignerSettingsText. Reads only.
+function Get-DesignerSettingsRow([string]$path) {
+  $state = Get-TextFileState $path (Get-DesignerSettingsText)
+  [pscustomobject]@{ Name = 'Designer settings'; Expected = "same as install.ps1 writes it, in $path"; Actual = $state; Status = $(if ($state -eq 'same') { 'ok' } else { 'FAIL' }) }
+}
+
+# The two files of the `designer` command in $binDir, a folder on the user Path, each running
+# `claude --agent designer --settings <$settingsPath>` with the arguments typed after it: designer.cmd, which cmd and both
+# PowerShells run (a .ps1 would be blocked by a strict execution policy), and designer, a shell script Git Bash runs
+# (bash finds no .cmd by its bare name; cmd and PowerShell skip a file with no extension). Path and Text of each.
+function Get-DesignerLauncherFiles([string]$binDir, [string]$settingsPath) {
+  $note = "the designer launcher, written by claude-setup's install.ps1, which overwrites it on its next run"
+  $cmdPath = $settingsPath.Replace('%', '%%')   # a batch file reads % as a variable
+  $shPath = "'" + ($settingsPath -replace '\\', '/').Replace("'", "'\''") + "'"   # C:/... reaches claude.exe as it is
+  @(
+    [pscustomobject]@{ Path = (Join-Path $binDir 'designer.cmd'); Text = "@rem $note`r`n@claude --agent designer --settings `"$cmdPath`" %*`r`n" }
+    [pscustomobject]@{ Path = (Join-Path $binDir 'designer'); Text = "#!/bin/sh`n# $note`nexec claude --agent designer --settings $shPath `"`$@`"`n" }
+  )
+}
+
+# Writes the launcher's files into $binDir when missing or different, then puts $binDir on the user Path ($addPath gets
+# the folder: Add-UserPathEntry, which adds it only once). Returns each file's Path and the State it found.
+function Install-DesignerLauncher([string]$binDir, [string]$settingsPath, [scriptblock]$addPath) {
+  $found = @()
+  foreach ($f in @(Get-DesignerLauncherFiles $binDir $settingsPath)) {
+    $found += [pscustomobject]@{ Path = $f.Path; State = (Install-TextFile $f.Path $f.Text) }
+  }
+  & $addPath $binDir
+  return $found
+}
+
+# Makes the taste-notes folder, <OneDrive>\Claude\designer ($syncDir is Get-SyncFolder's), when it is missing: the
+# designer-taste skill keeps the user's picks and rejections there (taste.md, which it starts itself), so both PCs share
+# them. A PC without OneDrive gets none, and its row reads kept. -DryRun changes nothing. Returns Action ('created' or '')
+# and the `Taste notes folder` row as the PC is left.
+function Install-TasteNotesFolder([string]$syncDir, [switch]$DryRun) {
+  $row = [pscustomobject]@{ Name = 'Taste notes folder'; Expected = '<OneDrive>\Claude\designer'; Actual = 'no OneDrive (OneDrive is unset)'; Status = 'kept' }
+  $r = [pscustomobject]@{ Action = ''; Row = $row }
+  if (-not $syncDir) { return $r }
+  $dir = Join-Path $syncDir 'designer'
+  $row.Expected = $dir
+  if (-not $DryRun -and -not (Test-Path -LiteralPath $dir -PathType Container)) {
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $r.Action = 'created'
+  }
+  $row.Actual = 'missing'; $row.Status = 'FAIL'
+  if (Test-Path -LiteralPath $dir -PathType Container) { $row.Actual = 'present'; $row.Status = 'ok' }
+  return $r
+}
+
+# The file $shell ('powershell', 'pwsh', 'git-bash' or 'cmd'), started from $exe, runs for the command $name (a bare
+# word): its full Windows path, '' when it finds none, or $null when $exe is not there. Each shell looks it up by its own
+# rules: PowerShell's Get-Command, Git Bash's `command -v` (a login shell, as Windows Terminal starts it), and for cmd the
+# first `where` match whose extension is in PATHEXT (`where` lists a file with no extension too, which cmd never runs).
+# No profile or AutoRun runs, so a check runs none of the user's code but Git Bash's login files. Changes nothing.
+function Resolve-ShellCommand([string]$shell, [string]$exe, [string]$name) {
+  if (-not $exe -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) { return $null }
+  # No double quote in any argument: Windows PowerShell 5.1 passes one to a native command unescaped.
+  if ($shell -eq 'git-bash') { $a = @('-l', '-c', "command -v $name | cygpath -w -f -") }
+  elseif ($shell -eq 'cmd') { $a = @('/d', '/c', 'where', $name) }
+  else { $a = @('-NoProfile', '-NonInteractive', '-Command', "(Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1).Source") }
+  # UTF-8 output, stderr apart, never throws. No GetNewClosure: its module scope keeps the caller's 'Stop', and
+  # Windows PowerShell 5.1 then throws on `where`'s stderr; $exe is found up the call stack.
+  $c = Invoke-Git { & $exe @args } $a
+  $lines = @($c.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+  if ($shell -eq 'cmd') {
+    $exts = @($env:PATHEXT -split ';' | Where-Object { $_ })
+    $lines = @($lines | Where-Object { $exts -contains [IO.Path]::GetExtension($_) })
+    if ($lines.Count) { return [string]$lines[0] }
+    return ''
+  }
+  if ($lines.Count) { return [string]$lines[-1] }   # the last line: a login file may print before it
+  return ''
+}
+
+# The launcher's rows: `Designer launcher` (both files the same as Get-DesignerLauncherFiles writes them), then one row per
+# shell of the shell matrix, ok when the shell finds the launcher's own file for `designer` (designer.cmd, or designer in
+# Git Bash) and not another one before it. $resolve gets a shell's name ('powershell', 'pwsh', 'git-bash' or 'cmd') and
+# returns the file it runs for `designer`, '' when it finds none, or $null when the PC has no such shell (kept: that
+# shell's own row fails). Reads only.
+function Get-DesignerCommandRows([string]$binDir, [string]$settingsPath, [scriptblock]$resolve) {
+  $files = @(Get-DesignerLauncherFiles $binDir $settingsPath)
+  $states = @($files | ForEach-Object { "$(Split-Path $_.Path -Leaf) $(Get-TextFileState $_.Path $_.Text)" })
+  $same = @($states | Where-Object { $_ -notlike '* same' }).Count -eq 0
+  [pscustomobject]@{ Name = 'Designer launcher'; Expected = "designer.cmd and designer in $binDir"; Actual = ($states -join '; '); Status = $(if ($same) { 'ok' } else { 'FAIL' }) }
+  foreach ($s in @(@('powershell', 'Windows PowerShell', 0), @('pwsh', 'PowerShell 7', 0), @('git-bash', 'Git Bash', 1), @('cmd', 'cmd', 0))) {
+    $want = $files[$s[2]].Path
+    $found = & $resolve $s[0]
+    $row = [pscustomobject]@{ Name = "designer in $($s[1])"; Expected = $want; Actual = "no $($s[1])"; Status = 'kept' }
+    if ($null -ne $found) {
+      $row.Actual = if ("$found") { "$found" } else { 'not found' }
+      $row.Status = if ("$found" -and [IO.Path]::GetFullPath("$found") -ieq [IO.Path]::GetFullPath($want)) { 'ok' } else { 'FAIL' }
+    }
+    $row
+  }
+}
+
 # ---- Matt Pocock's plugin ----
 # This repo's .claude/settings.json turns mattpocock-skills@claude-plugins-official on at project scope, but Claude Code
 # does not download a plugin that only project settings enable: each clone installs it once, at project scope, from the
@@ -3403,6 +3573,12 @@ $pyCli = { & py @args }
 $npxCli = { & npx.cmd @args }   # npx.cmd, as npm.cmd above
 $nodeCli = { & node @args }
 $designerTools = Join-Path $env:LOCALAPPDATA 'designer-tools'
+# The designer launcher (#196): the repo's agent files and where they go, the designer settings file, and the folder on
+# the user Path that holds the `designer` command (vtracer's too).
+$agentsSource = Join-Path $repo 'agents'
+$agentsDir = Join-Path $claudeDir 'agents'
+$designerSettings = Join-Path $claudeDir 'designer-settings.json'
+$designerBin = Join-Path $designerTools 'bin'
 # The one plugin a run without -Project installs (the user's decision, 2026-11-30): Matt Pocock's, which this repo's
 # .claude/settings.json turns on at project scope, from the marketplace it comes from.
 $mattPlugin = 'mattpocock-skills@claude-plugins-official'
@@ -3593,6 +3769,33 @@ if (-not $Check) {
       if ($l.Color -eq 0) { Write-Host $l.Text } else { Write-Color $l.Text $l.Color }
     } catch { Write-Color "    keybindings.json: $($_.Exception.Message)" 203 }
   }
+
+  # 4c. The designer (#196): its agent files into ~/.claude/agents (after the clean slate, which empties that folder once
+  # per PC; an agent file of the user's there stays), the designer settings file, the `designer` command in
+  # designer-tools\bin, put on the user Path, and the taste-notes folder in <OneDrive>\Claude (after 4b makes that
+  # folder). A failure is its row's.
+  Write-Step 'Designer (agent files, settings, launcher, taste notes)'
+  try {
+    foreach ($a in @(Install-AgentFiles $agentsSource $agentsDir)) {
+      if ($a.State -eq 'missing') { Write-Host "    wrote ~/.claude/agents/$($a.Name)" }
+      elseif ($a.State -eq 'differs') { Write-Host "    replaced ~/.claude/agents/$($a.Name) (the old one is in $backup)" }
+    }
+  } catch { Write-Color "    agent files: $($_.Exception.Message)" 203 }
+  try {
+    if ((Install-TextFile $designerSettings (Get-DesignerSettingsText)) -ne 'same') { Write-Host "    wrote $designerSettings" }
+  } catch { Write-Color "    designer settings: $($_.Exception.Message)" 203 }
+  try {
+    $pathAdded = $false
+    foreach ($f in @(Install-DesignerLauncher $designerBin $designerSettings { param([string]$dir) $script:pathAdded = Add-UserPathEntry $dir })) {
+      if ($f.State -ne 'same') { Write-Host "    wrote $($f.Path)" }
+    }
+    if ($pathAdded) { Write-Color "    added $designerBin to your user Path: type designer in a terminal opened after this run" 228 }
+  } catch { Write-Color "    designer launcher: $($_.Exception.Message)" 203 }
+  try {
+    $taste = Install-TasteNotesFolder $syncDir
+    if ($taste.Action) { Write-Host "    created $($taste.Row.Expected) (taste notes)" }
+    elseif (-not $syncDir) { Write-Color '    no OneDrive here (OneDrive is unset): no taste-notes folder' 228 }
+  } catch { Write-Color "    taste notes folder: $($_.Exception.Message)" 203 }
 
   # 5. The visual setup (theme, status line, readable-session mod, Windows Terminal Readable scheme) is retired. The
   # settings merge keeps machine keys the repo no longer has, so an earlier install is undone here, after the merge.
@@ -4042,6 +4245,16 @@ try {
   }
   $sameRows += Get-PhotoshopRow $psClasses
 } catch { Add-SameRow 'Photoshop' 'Photoshop.Application.<n> registered (the newest)' "unreadable: $($_.Exception.Message)" $false }
+# The designer (#196): its agent files, its settings file, the launcher's files and which file each shell of the shell
+# matrix runs for `designer` (each shell started from its exe; one the PC lacks reads kept), and the taste-notes folder.
+try { $sameRows += Get-AgentFilesRow @(Get-AgentFilesState $agentsSource $agentsDir) } catch { Add-SameRow 'Agent files' 'each agents/*.md the same in ~/.claude/agents' "unreadable: $($_.Exception.Message)" $false }
+try { $sameRows += Get-DesignerSettingsRow $designerSettings } catch { Add-SameRow 'Designer settings' $designerSettings "unreadable: $($_.Exception.Message)" $false }
+$designerShells = @{
+  'powershell' = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'); 'pwsh' = $pwshPath
+  'git-bash' = $(if (Test-Path -LiteralPath $gitBash -PathType Leaf) { $gitBash } else { '' }); 'cmd' = $env:ComSpec
+}
+try { $sameRows += Get-DesignerCommandRows $designerBin $designerSettings { param([string]$shell) Resolve-ShellCommand $shell $designerShells[$shell] 'designer' } } catch { Add-SameRow 'Designer launcher' "designer.cmd and designer in $designerBin" "unreadable: $($_.Exception.Message)" $false }
+try { $sameRows += (Install-TasteNotesFolder $syncDir -DryRun).Row } catch { Add-SameRow 'Taste notes folder' "$syncDir\designer" "unreadable: $($_.Exception.Message)" $false }
 # Matt Pocock's plugin, as `claude plugin list --json` run in this clone shows it: without it the builders lose their
 # preloaded tdd and the lead its /mattpocock-skills:* commands, with only a debug-log warning.
 try { $matt = Get-ProjectPluginState $repo $mattPlugin } catch { $matt = [pscustomobject]@{ State = 'unreadable'; Detail = $_.Exception.Message } }
