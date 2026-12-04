@@ -155,9 +155,10 @@ rules resume builders (elsewhere, one builder per area). Each builder's ticket l
 and bring in the integration branch's tip last. Before a builder's first brief from the tickets on, whether a ticket, a
 review fix or a SIM fix to another builder's file, the lead checks its agent file for both steps and offers you each
 missing step's fix as a SIM attempt. It checks each builder the tickets route to before the run, and holds the
-`implement-spec` cue until the fix is on the branch the lead's checkout is on or you decline it. Until then, every brief
-to that builder carries the step, the brief for its own fix included, and so do the resumes of a builder spawned before
-the fix landed.
+`implement-spec` cue until each missing step's fix is on the branch the lead's checkout is on or you decline it. Every
+brief to that builder carries the step, the brief for its own fix included, until the fix lands, and for good after a
+decline. A builder spawned before the fix landed may still run its old agent file, so its resumes carry the step even
+after the fix lands.
 
 ### The wiki
 

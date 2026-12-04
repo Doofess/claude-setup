@@ -305,9 +305,11 @@ class SkillCopyTest(unittest.TestCase):
             self.assertIn(phrase, sentence(check[0], "agent file"))
         for phrase in ("SIM attempt", "`sim-records.md`"):
             self.assertIn(phrase, sentence(check[0], "missing step's fix"))
-        for phrase in ("Until the fix is on your checkout's branch", "the brief for its own fix included",
-                       "its resumes carry the step"):
+        for phrase in ("Until the fix is on your checkout's branch", "the brief for its own fix included"):
             self.assertIn(phrase, sentence(check[0], "every brief to that builder"))
+        # Round 3: the resume rule is its own sentence, outside the "until" scope, for the case it is for.
+        self.assertIn("its resumes carry the step even after the fix lands",
+                      sentence(check[0], "spawned before the fix landed"))
         self.assertTrue(os.path.isfile(os.path.join(SKILL_DIR, "sim-records.md")))
         # The implement-spec bullet's list uses the step check's names.
         for name in ("base check", "tip merge"):
@@ -361,10 +363,14 @@ class SkillCopyTest(unittest.TestCase):
         for phrase in ("start on the integration branch and bring in the integration branch's tip last",
                        "checks its agent file for both steps", "a review fix or a SIM fix to another builder's file",
                        "offers you each missing step's fix as a SIM attempt", "each builder the tickets route to",
-                       "until the fix is on the branch the lead's checkout is on or you decline it",
-                       "every brief to that builder carries the step, the brief for its own fix included",
-                       "spawned before the fix landed"):
+                       "until each missing step's fix is on the branch the lead's checkout is on or you decline it",
+                       ("Every brief to that builder carries the step, the brief for its own fix included, until the "
+                        "fix lands, and for good after a decline")):
             self.assertIn(phrase, roster)
+        # PR #169 review round 3: the resume rule is its own sentence, as in the skill.
+        resumes = [s for s in re.split(r"(?<=\.)\s+", roster) if "spawned before the fix landed" in s]
+        self.assertEqual(len(resumes), 1, roster)
+        self.assertIn("its resumes carry the step even after the fix lands", resumes[0])
 
     def test_scout_notes_are_a_cited_source_folder_and_only_the_lead_commits(self):
         # The scouts write raw notes into shared/notes/ (a guard hook keeps them there) and never run git in the wiki.
