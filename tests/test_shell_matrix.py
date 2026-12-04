@@ -187,6 +187,7 @@ OWNER_CASES = [
     ("python -I -S ~/.claude/statusbar.py", "ours"),
     ("python -I -S ~/.claude/statusbar.py --labels", "ours"),
     ("python ~/.claude/statusbar.py", "ours"),
+    # Ours, so the merge replaces it, though Git Bash cannot run it: install.ps1's row fails it (Test-BashRunnable).
     ("python -I -S ~\\.claude\\statusbar.py", "ours"),
     ('C:/Python313/python.exe -I -S "C:\\Users\\Home Office\\.claude\\statusbar.py"', "ours"),
     ('python -I -S "c:/users/home office/.claude/statusbar.py" --labels', "ours"),
