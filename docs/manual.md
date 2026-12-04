@@ -461,7 +461,9 @@ checks the global layer: `~/.claude/CLAUDE.md` matches `global/CLAUDE.md`, the w
 work waiting, and the installed pre-merge gate script exists (the gate hook ends in `; exit 0`, so without the script
 every merge would go through unchecked), and Matt Pocock's plugin is installed for the clone. It asks before pulling, and it never edits the repo. What the installer can't
 do (a group-policy pin, a shell winget couldn't install, signing in to `claude` and `gh`, local work in the wiki) it
-hands to you with the exact command.
+hands to you with the exact command. What you or another app added it lists as yours and leaves alone, never as a
+failure: each `hooks` entry in `~/.claude/settings.json`, with its command, and another app's status line (the
+`Status line command` row reads `kept`, with that command in its actual).
 
 ### Same screen on every PC
 
@@ -471,7 +473,9 @@ face and `cellHeight`, the `Campbell` colour scheme, `Claude Code settings` (`~/
 JSON object; before the first install it reads `missing`, a FAIL, and the rows that read the file fail with it, with
 no raw error; keys that differ only in case and a lone mis-cased block, which the install refuses (see the merge
 rules), fail it too, named, while the other rows still read the file), Claude Code's theme (`custom:clear` with its file), the status line command (ending in `--labels`
-exactly when the PC has no Nerd Font), `Auto-compact window` (the auto-compact window `~/.claude/settings.json` gives
+exactly when the PC has no Nerd Font, and written so Git Bash runs it: no quoted `~`, no backslash outside quotes, a
+home path with a space only in quotes; another app's command shows `kept`, named, and is not run: see the merge
+rules), `Auto-compact window` (the auto-compact window `~/.claude/settings.json` gives
 Opus 5.5, in Claude Code's order, probed on 2.1.332: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in its `env` or the shell's (one
 in `env` hides the shell's), then the model's `modelSettings` entry, then the top-level `autoCompactWindow`. Each value
 is read as Claude Code 2.1.336 reads it (engine probes, 2026-12-04, in the agent-wiki's
@@ -512,7 +516,8 @@ with its version in `~/.local/share/claude/versions`), Python 3.10+ and Git Bash
 (RemoteSigned or looser; a group-policy pin that is stricter is a FAIL and named), `PowerShell profiles` (the
 claude-setup block in both profile files) and `VS Code terminal` (font, Campbell colours and contrast set; `no VS Code`
 shows `kept`). These rows only read, so they run under `-Check` too. It also runs the status bar on
-sample data and prints it, so a broken bar or a mangled meter glyph stops the install. Rows covered by `-KeepFont`,
+sample data and prints it, so a broken bar or a mangled meter glyph stops the install (only when the command is ours;
+another app's is kept, not run). Rows covered by `-KeepFont`,
 `-KeepScheme` or `-SkipFont` show `kept`.
 Two rows cover the linters: `ruff` (found, with its version) and `Biome` (the Biome the edit check runs, from the
 clone's `node_modules` or, in a worktree, the main checkout's, is the version that folder's `package.json` pins; the
@@ -658,6 +663,16 @@ by key (the template's `claude-opus-5-5.autoCompactWindow` wins; the per-model `
 windows that `/effort` and `/autocompact` save, and every other model's entry, stay), `permissions` with arrays
 unioned, and every other key replaced by the repo's value. A key removed from the repo stays on the machine, so
 retiring one needs an explicit step in `install.ps1`.
+
+`statusLine` is set to the template's only when it is missing (no `statusLine` object, or a command that is not a
+string or is blank), when its command is ours (`python` running the installed `~/.claude/statusbar.py`, written so or
+as the expanded home path in either slash form, with or without `--labels`), or when it is the retired `statusline.py`
+setup's command. Another app's (one an app's onboarding wrote, say), a command that wraps `statusbar.py` and a
+`statusbar.py` in any other folder included, is kept as it is, byte for byte: neither the merge nor
+the `--labels` step touches it, and the install prints `kept another app's status line: <command>`. `-Check`'s
+`Status line command` row then reads `kept` with that command, and the status bar check neither runs nor judges it;
+nor does `shell_matrix.py`, whose `status bar` row reads `kept: <command>` in each shell.
+The one-time clean slate still writes `settings.json` fresh, so a new clean-slate id would wipe it again.
 
 The merge matches keys ignoring case, so it refuses a `settings.json` with two keys at any depth that differ only in
 case (`env` and `Env`): the install stops at its merge step, names the keys, and leaves the file as it is. Keep one

@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -11,6 +13,10 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import shell_matrix
+
+# Why: `python -m unittest tests.test_shell_matrix` from the root puts the root on sys.path, not tests/ (#91).
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_install import ENGINES, ps_functions, run_engine
 
 
 def result(**over):
@@ -172,6 +178,118 @@ class FormatTest(unittest.TestCase):
                               capture_output=True, env=env)
         self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
         self.assertIn(" model", proc.stdout.decode("utf-8"))
+
+
+# The home folder the owner rule is given: a space in it, as on the dev PC, so an expanded path must be quoted.
+OWNER_HOME = "C:\\Users\\Home Office"
+RETIRED_CODE = "import os,sys;sys.path.insert(0,os.path.expanduser('~/.claude'));import statusline;statusline.main()"
+OWNER_CASES = [
+    ("python -I -S ~/.claude/statusbar.py", "ours"),
+    ("python -I -S ~/.claude/statusbar.py --labels", "ours"),
+    ("python ~/.claude/statusbar.py", "ours"),
+    # Ours, so the merge replaces it, though Git Bash cannot run it: install.ps1's row fails it (Test-BashRunnable).
+    ("python -I -S ~\\.claude\\statusbar.py", "ours"),
+    ('C:/Python313/python.exe -I -S "C:\\Users\\Home Office\\.claude\\statusbar.py"', "ours"),
+    ('python -I -S "c:/users/home office/.claude/statusbar.py" --labels', "ours"),
+    ('"C:\\Program Files\\Python313\\python.exe" -I -S ~/.claude/statusbar.py', "ours"),
+    # PR #211 review: a statusbar.py anywhere else is the user's own, never ours.
+    ("python C:/tools/mybar/statusbar.py", "other"),
+    ("python -I -S statusbar.py", "other"),
+    ('python "C:\\Users\\Someone Else\\.claude\\statusbar.py"', "other"),
+    ("python ~/.claude/x/statusbar.py", "other"),
+    ("python -S ~/.claude/statusline.py --icons nerd", "retired"),
+    ("python -I -S -c \"import sys;import statusline;statusline.main()\" --icons nerd", "retired"),
+    # PR #211 review: the retired installer wrote its interpreter quoted when the path had a space (_find_python).
+    ('"C:\\Program Files\\Python313\\python.exe" -S -c "%s" --icons nerd' % RETIRED_CODE, "retired"),
+    ('"C:\\Program Files\\Python313\\python.exe" -S -c "%s"' % RETIRED_CODE, "retired"),
+    ("python3 -S -c \"%s\"" % RETIRED_CODE, "retired"),
+    # PR #211 review round 2: any command naming a statusline.py under .claude, or importing statusline, is retired.
+    ('python "C:/Users/Home Office/.claude/statusline.py" --icons nerd', "retired"),
+    ("python -X utf8 ~/.claude/statusline.py", "retired"),
+    ("py -3 ~/.claude/statusline.py", "retired"),
+    ("python ~\\.claude\\statusline.py --icons none", "retired"),
+    ("python -S -c \"import os,sys;sys.path.insert(0,'D:/cfg');import statusline;statusline.main()\"", "retired"),
+    ("python ~/.claude/ccstatusline.py", "other"),
+    ("python ~/.claude/statusline.pyc", "other"),
+    ("python -c \"import statusline_extra\"", "other"),
+    ('other-app statusline --wrap "python -I -S ~/.claude/statusbar.py"', "other"),
+    ("python -I -S ~/.claude/statusbar.py | tee bar.txt", "other"),
+    ("python ~/wrap.py ~/.claude/statusbar.py", "other"),
+    ("npx -y ccstatusline@latest", "other"),
+    ("bash ~/.claude/statusline.sh", "other"),
+    ("python ~/.claude/mystatusbar.py", "other"),
+]
+
+
+class BarChildTest(unittest.TestCase):
+    """#209: another app's statusLine is not run; the shell's status bar reads kept, naming it, as -Check's row does."""
+
+    def child(self, settings):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "settings.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(settings, f)
+            ran = []
+
+            def fake_run(argv, **kw):
+                ran.append(argv)
+                return subprocess.CompletedProcess(argv, 0, stdout="model  ctx 10%", stderr="")
+
+            out = io.StringIO()
+            with mock.patch.object(shell_matrix.subprocess, "run", fake_run), contextlib.redirect_stdout(out):
+                shell_matrix.bar_child(settings_path=path)
+            return json.loads(out.getvalue()), ran
+
+    def test_another_apps_command_is_kept_and_not_run(self):
+        for command, owner in OWNER_CASES:
+            if owner != "other":
+                continue
+            with self.subTest(command=command):
+                doc, ran = self.child({"statusLine": {"type": "command", "command": command}})
+                self.assertEqual(doc, {"ok": True, "kept": command})
+                self.assertEqual(ran, [])
+
+    def test_our_command_still_runs(self):
+        doc, ran = self.child({"statusLine": {"command": "python -I -S ~/.claude/statusbar.py"}})
+        self.assertEqual(doc["ok"], True)
+        self.assertNotIn("kept", doc)
+        self.assertEqual(ran[-1][1:], ["-c", "python -I -S ~/.claude/statusbar.py"])
+
+    def test_probe_and_table_read_kept_with_the_command(self):
+        command = "npx -y ccstatusline@latest"
+
+        def fake(shell, cmd, timeout=shell_matrix.TIMEOUT):
+            if "--bar-child" in cmd:
+                return 0, json.dumps({"ok": True, "kept": command}), ""
+            return (0, '{"rows": [], "failures": []}', "") if "-Check" in cmd else (0, "", "")
+
+        with mock.patch.dict(shell_matrix.SHELLS, {"cmd": ["cmd", "/c"]}), mock.patch.object(shell_matrix, "run_in", fake):
+            res = shell_matrix.probe("cmd")
+        self.assertEqual((res["errors"], res["bar_kept"], res["bar_text"]), ([], command, ""))
+        res = matrix(**{s: result(bar_text="", bar_sgr=[], bar_kept=command) for s in shell_matrix.SHELLS})
+        self.assertEqual(shell_matrix.compare(res), [])
+        line = next(l for l in shell_matrix.format_table(res, []).splitlines() if l.startswith("status bar"))
+        self.assertEqual(line.split()[2:], ["kept:", *command.split()] * 4)   # after "status bar"
+
+
+@unittest.skipUnless(ENGINES, "no PowerShell engine on PATH")
+class OwnerParityTest(unittest.TestCase):
+    def test_the_owner_rule_is_install_ps1s(self):
+        with tempfile.TemporaryDirectory() as d:
+            script = os.path.join(d, "owner.ps1")
+            with open(script, "w", encoding="utf-8") as f:
+                f.write("param([string]$InFile)\n$ErrorActionPreference = 'Stop'\n" + ps_functions("Get-StatusLineOwner") +
+                        "\n$in = [IO.File]::ReadAllText($InFile, [Text.Encoding]::UTF8) | ConvertFrom-Json\n"
+                        "[Console]::Out.Write((ConvertTo-Json -InputObject @(foreach ($c in $in.cases) { Get-StatusLineOwner $c $in.home }) -Compress))\n")
+            cases = os.path.join(d, "in.json")
+            with open(cases, "w", encoding="utf-8") as f:
+                json.dump({"home": OWNER_HOME, "cases": [c for c, _ in OWNER_CASES]}, f)
+            for engine in ENGINES:
+                with self.subTest(engine=engine[0]):
+                    r = run_engine(engine, script, cases)
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    self.assertEqual(json.loads(r.stdout), [o for _, o in OWNER_CASES])
+        self.assertEqual([shell_matrix.status_line_owner(c, OWNER_HOME) for c, _ in OWNER_CASES], [o for _, o in OWNER_CASES])
 
 
 class LiveTest(unittest.TestCase):
