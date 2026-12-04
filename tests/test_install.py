@@ -560,6 +560,14 @@ class ParseBase:
         # "parsed" alone: ParseFile ran to the end (a throw would skip the line) and reported no error.
         self.assertEqual(r.stdout.strip(), "parsed", "parse errors:\n" + r.stdout + r.stderr)
 
+    def test_install_ps1_is_ascii(self):
+        # Windows PowerShell 5.1 reads a file without a BOM in the PC's ANSI code page, so a non-ASCII character parses
+        # as something else on most PCs, though not on one whose ANSI code page is UTF-8, where the parse test runs fine.
+        with open(os.path.join(ROOT, "install.ps1"), "rb") as f:
+            lines = f.read().split(b"\n")
+        bad = [n for n, line in enumerate(lines, 1) if any(b > 0x7F for b in line)]
+        self.assertEqual(bad, [], "non-ASCII bytes on these lines of install.ps1")
+
 
 per_engine(ParseBase, globals())
 
@@ -3675,6 +3683,20 @@ class NewPcBase:
                                   ("claude-opus-5-5: 400000 (modelSettings claude-opus-5-5[1m]), "
                                    f'modelSettings.claude-opus-5-5 "400k" {self.DROPPED}'), False)])
 
+    def test_a_dropped_spelling_counts_only_where_it_would_have_been_used(self):
+        # Read from 2.1.336's binary: the exact key wins, else the first other spelling with a kept value. A dropped
+        # entry fails the row only where, kept, it would have been the window, as a dropped top level does.
+        def per(entries):
+            return {"modelSettings": {k: {"autoCompactWindow": v} for k, v in entries}}
+        self.assert_window_rows([
+            (per([("claude-opus-5-5", 400000), ("claude-opus-5-5[1m]", "400k")]), "", "claude-opus-5-5: 400000 (modelSettings)", True),
+            (per([("claude-opus-5-5[1m]", "400k"), ("claude-opus-5-5", 400000)]), "", "claude-opus-5-5: 400000 (modelSettings)", True),
+            (per([("claude-opus-5-5[1m]", 400000), ("claude-opus-5-5-20261101", "400k")]), "",
+             "claude-opus-5-5: 400000 (modelSettings claude-opus-5-5[1m])", True),
+            (per([("claude-opus-5-5[1m]", "400k"), ("claude-opus-5-5-20261101", 400000)]), "",
+             f'claude-opus-5-5: 400000 (modelSettings claude-opus-5-5-20261101), modelSettings.claude-opus-5-5[1m] "400k" {self.DROPPED}',
+             False)])
+
     def test_the_env_variable_reads_suffixes_and_a_bare_number_as_tokens(self):
         # Probed: 400k and 0.4M are 400000 and 1000000.0 is 1000000; a bare 400 or 99999 is that many tokens, raised to
         # the 100000 minimum. 400K is read from the binary (it lowercases the suffix).
@@ -3691,8 +3713,11 @@ class NewPcBase:
         # parseFloat ("400 k"), rounded (100.0006k is 100001); the value is trimmed. 0.5k, 4.5e4 and 400000abc are read
         # from the binary, not observed.
         env = "CLAUDE_CODE_AUTO_COMPACT_WINDOW in the environment"
+        # The no-break spaces (U+00A0, U+202F) are read from the binary too; under Windows PowerShell 5.1 they match only
+        # if install.ps1 spells them in ASCII, as it reads a file without a BOM as ANSI.
         cases = [({}, value, f"claude-opus-5-5: {value} ({env})", True)
-                 for value in ("400,000", "400_000", "400 000", "4e5", "+400000", "400 k", "400000abc")]
+                 for value in ("400,000", "400_000", "400 000", "400 000", "400 000", "4e5", "+400000", "400 k",
+                               "400000abc")]
         cases += [({}, "  400k  ", f"claude-opus-5-5: 400k ({env})", True),
                   ({}, "1e6", f"claude-opus-5-5: 1e6 ({env})", False),
                   ({}, "100.0006k", f"claude-opus-5-5: 100.0006k ({env})", False),
@@ -3706,11 +3731,16 @@ class NewPcBase:
         env = "CLAUDE_CODE_AUTO_COMPACT_WINDOW in the environment"
         self.assert_window_rows([({}, "399.9996k", f"claude-opus-5-5: 399.9996k ({env})", True)])
 
-    def test_an_empty_env_value_counts_as_unset(self):
-        # Probed: the engine ignores an empty value with no warning, so the row reads on, as with no variable at all.
+    def test_an_empty_env_value_is_passed_over_silently_and_still_hides_the_shells(self):
+        # Probed: the engine ignores an empty value with no warning, so the row reads on with no fail note. An empty
+        # settings.json entry still hides the shell's value: with the shell's 400000 and the top level's 300000, the
+        # engine used 300000.
         opus = {"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 400000}}}
+        empty = {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": ""}
         self.assert_window_rows([(opus, "", "claude-opus-5-5: 400000 (modelSettings)", True),
-                                 (dict(opus, env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": ""}), "", "claude-opus-5-5: 400000 (modelSettings)", True)])
+                                 (dict(opus, env=empty), "", "claude-opus-5-5: 400000 (modelSettings)", True),
+                                 (dict(opus, env=empty), "500000", "claude-opus-5-5: 400000 (modelSettings)", True),
+                                 ({"autoCompactWindow": 300000, "env": empty}, "400000", "claude-opus-5-5: 300000 (top level)", False)])
 
     def test_a_settings_integer_above_the_safe_limit_is_dropped(self):
         # Probed at the top level: 9007199254740991 (2**53 - 1) is kept (the model clamps it), 9007199254740993 and
@@ -3732,12 +3762,13 @@ class NewPcBase:
         self.assertEqual((r["Actual"], r["Ok"]), ("claude-opus-5-5: 300000 (env.CLAUDE_CODE_AUTO_COMPACT_WINDOW)", False))
 
     def test_an_env_value_the_engine_ignores_falls_back_and_fails_the_row(self):
-        # Probed: Claude Code ignores "abc", "0.5" and "auto" ("isn't a usable size") and reads modelSettings; "0" and
-        # "-5" are read from the binary (under 1 is unusable). A settings.json env value still hides the shell's, as
-        # Claude Code puts it over the shell's.
+        # Probed: Claude Code ignores "abc", "0.5" and "auto" ("isn't a usable size") and reads modelSettings; "0", "-5"
+        # and the infinite "1e400" and "1e400k" are read from the binary (under 1, or not a safe integer, is unusable;
+        # Windows PowerShell 5.1's [double]::Parse throws on 1e400, which must not end the check). A settings.json env
+        # value still hides the shell's, as Claude Code puts it over the shell's.
         opus = {"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 400000}}}
         cases = []
-        for value in ("abc", "0.5", "auto", "0", "-5"):
+        for value in ("abc", "0.5", "auto", "0", "-5", "1e400", "1e400k"):
             in_env = dict(opus, env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": value})
             for settings, shell, where in ((in_env, "", "env.CLAUDE_CODE_AUTO_COMPACT_WINDOW"),
                                            (in_env, "500000", "env.CLAUDE_CODE_AUTO_COMPACT_WINDOW"),

@@ -2187,7 +2187,8 @@ function ConvertFrom-SettingsWindow($value, [bool]$perModel) {
 # separator (400,000, 400_000, 400 000), else its leading integer (parseInt, so 400abc is 400). The result is rounded
 # (100.0006k is 100001). Probed (same notes as above, with their follow-up table): each of those examples, 400 and
 # 99999 raised to 100000, 1000000.0, +400000, 1e6, "400 k" and a trimmed "  400k  " read; abc, 0.5, auto and an empty
-# value ignored. The other forms (0, -5, a non-integer exponent form) are read from the binary, not observed.
+# value ignored. The other forms (0, -5, a non-integer exponent form, an infinite 1e400) are read from the binary, not
+# observed. The comparison with the minimum is on the unrounded value, as the engine's is: 99.9996k is raised.
 function ConvertFrom-EnvWindow([string]$text) {
   $min = 100000
   $t = $text.Trim()
@@ -2195,16 +2196,20 @@ function ConvertFrom-EnvWindow([string]$text) {
   $scale = if ($suffix -ceq 'm') { 1000000 } elseif ($suffix -ceq 'k') { 1000 } else { 0 }
   $inv = [Globalization.CultureInfo]::InvariantCulture
   $float = [Globalization.NumberStyles]::Float
+  # TryParse, as Windows PowerShell 5.1's Parse throws on an overflow such as 1e400, where JavaScript gives Infinity.
+  $parse = { param($s) $v = 0.0; if ([double]::TryParse($s, $float, $inv, [ref]$v)) { $v } else { [double]::PositiveInfinity } }
+  # The separators: _ , space, and the no-break spaces U+00A0 and U+202F, as [char] codes to keep the file ASCII.
+  $sep = '_, ' + [char]0xA0 + [char]0x202F
   $n = [double]::NaN
   if ($scale) {
-    if ($t -cmatch '^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?') { $n = [double]::Parse($Matches[0], $float, $inv) * $scale }
+    if ($t -cmatch '^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?') { $n = (& $parse $Matches[0]) * $scale }
   } elseif ($t.Length -le 32 -and $t -cmatch '^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[eE][+-]?[0-9]+$') {
-    $v = [double]::Parse($t, $float, $inv)
+    $v = & $parse $t
     if ($v -eq [Math]::Floor($v)) { $n = $v }
-  } elseif ($t.Length -le 32 -and $t -cmatch '^[+-]?[0-9]{1,3}([_,   ])[0-9]{3}(?:\1[0-9]{3})*$') {
-    $n = [double]::Parse(($t -replace '[_,   ]', ''), $float, $inv)
+  } elseif ($t.Length -le 32 -and $t -cmatch ('^[+-]?[0-9]{1,3}([' + $sep + '])[0-9]{3}(?:\1[0-9]{3})*$')) {
+    $n = & $parse ($t -replace ('[' + $sep + ']'), '')
   } elseif ($t -cmatch '^[+-]?[0-9]+') {
-    $n = [double]::Parse($Matches[0], $float, $inv)
+    $n = & $parse $Matches[0]
   }
   $round = [Math]::Floor($n + 0.5)
   if ([double]::IsNaN($n) -or [double]::IsInfinity($n) -or [Math]::Abs($round) -gt 9007199254740991 -or $n -lt 1) {
@@ -2235,9 +2240,11 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
     $window = $null; $source = ''; $tokens = $null; $notes = @()
     $envObj = $settings.PSObject.Properties['env']
     $envSet = if ($envObj -and (Test-IsObject $envObj.Value)) { $envObj.Value.PSObject.Properties[$envName] } else { $null }
-    # One in settings.json hides the shell's, even one the engine ignores, as Claude Code puts it over the shell's.
+    # An entry in settings.json hides the shell's value, even one the engine ignores, as Claude Code puts it over the
+    # shell's. An empty one is then passed over with no warning, so with no fail note (probed on 2.1.336, 2026-12-04:
+    # with the shell's 400000 and an empty entry the engine used the top level's 300000).
     $envText = ''; $envFrom = ''
-    if ($envSet -and [string]$envSet.Value) { $envText = [string]$envSet.Value; $envFrom = "env.$envName" }
+    if ($null -ne $envSet) { $envText = [string]$envSet.Value; $envFrom = "env.$envName" }
     elseif ($shellEnv) { $envText = $shellEnv; $envFrom = "$envName in the environment" }
     if ($envText) {
       $read = ConvertFrom-EnvWindow $envText
@@ -2249,19 +2256,21 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
     }
     if ($null -eq $window) {
       $per = $settings.PSObject.Properties['modelSettings']
-      $exact = $null; $alias = $null
+      # A dropped entry is noted only where, kept, it would have been the window: the exact key, or another spelling
+      # ahead of the first kept one, and neither when the exact key is kept.
+      $exact = $null; $alias = $null; $exactNote = @(); $aliasNotes = @()
       if ($per -and (Test-IsObject $per.Value)) {
         foreach ($e in $per.Value.PSObject.Properties) {
           if (-not (Test-IsObject $e.Value) -or -not $e.Value.PSObject.Properties['autoCompactWindow']) { continue }
           if ((($e.Name -replace '\[1m\]$', '') -replace '-\d{8}$', '') -cne $m.Name) { continue }
           $value = $e.Value.autoCompactWindow
-          if ($null -eq (ConvertFrom-SettingsWindow $value $true)) {
-            $notes += "modelSettings.$($e.Name) $(ConvertTo-Json -InputObject $value -Compress) $dropped"; continue
-          }
-          if ($e.Name -ceq $m.Name) { if ($null -eq $exact) { $exact = $e } }
-          elseif ($null -eq $alias) { $alias = $e }
+          $kept = $null -ne (ConvertFrom-SettingsWindow $value $true)
+          $note = "modelSettings.$($e.Name) $(ConvertTo-Json -InputObject $value -Compress) $dropped"
+          if ($e.Name -ceq $m.Name) { if ($kept) { $exact = $e } else { $exactNote = @($note) } }
+          elseif ($null -eq $alias) { if ($kept) { $alias = $e } else { $aliasNotes += $note } }
         }
       }
+      if ($null -eq $exact) { $notes += $exactNote + $aliasNotes }
       $entry = if ($exact) { $exact } else { $alias }
       $top = $settings.PSObject.Properties['autoCompactWindow']
       if ($entry) {
