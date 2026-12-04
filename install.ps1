@@ -1185,24 +1185,47 @@ function Remove-RetiredSkills([string[]]$names, [string]$skillsDir, [string]$bac
   return [pscustomobject]@{ Removed = $removed; Row = $row }
 }
 
-# A ';'-separated Path without $entry: every entry equal to it (ignoring slash style, trailing slash and case) is dropped.
-# Other entries keep their order and spelling; empty ones go.
+# A ';'-separated Path without $entry: every entry equal to it (ignoring slash style, trailing slash and case, %VARS%
+# expanded on both sides) is dropped. Other entries keep their order and spelling; empty ones go.
 function Remove-PathEntry([string]$current, [string]$entry) {
-  $key = Format-DirKey $entry
-  (@(($current -split ';') | Where-Object { $_.Trim() -and (Format-DirKey $_) -ne $key })) -join ';'
+  $key = Format-DirKey ([Environment]::ExpandEnvironmentVariables($entry))
+  (@(($current -split ';') | Where-Object { $_.Trim() -and (Format-DirKey ([Environment]::ExpandEnvironmentVariables($_))) -ne $key })) -join ';'
+}
+
+# The user32 SendMessageTimeout that Send-EnvironmentChange calls, made once per process (C# that compiles under Windows
+# PowerShell 5.1 and 7). Returns the type.
+function Add-EnvironmentBroadcastType {
+  $name = 'ClaudeSetup.EnvironmentBroadcast'
+  if (-not ($name -as [type])) {
+    $sig = '[DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);'
+    Add-Type -Namespace ClaudeSetup -Name EnvironmentBroadcast -MemberDefinition $sig
+  }
+  return ($name -as [type])
+}
+
+# Tells every top-level window the environment changed (WM_SETTINGCHANGE with "Environment"), as Microsoft's docs ask
+# after a registry environment write: Explorer reloads it, so a shell started from Start or Win+R sees the new user Path.
+# A hung window is skipped (SMTO_ABORTIFHUNG) and each other one gets 5 s. Returns $false when it could not send.
+function Send-EnvironmentChange {
+  try {
+    $t = Add-EnvironmentBroadcastType
+    $r = [UIntPtr]::Zero
+    return ($t::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$r) -ne [IntPtr]::Zero)
+  } catch { return $false }
 }
 
 # Takes $dir off the USER Path (HKCU\<subKey>\Path, read and written raw, in its own registry kind, so %VARS% in other
 # entries stay unexpanded; never the machine Path) and, for the real Environment key, off this process's Path. Returns $true when the
-# registry changed. $subKey is a parameter so a test can use a scratch key.
-function Remove-UserPathEntry([string]$dir, [string]$subKey = 'Environment') {
+# registry changed. $subKey is a parameter so a test can use a scratch key. A change runs $notify, or with none, for the
+# real Environment key only, Send-EnvironmentChange (a test's scratch key never tells every window).
+function Remove-UserPathEntry([string]$dir, [string]$subKey = 'Environment', [scriptblock]$notify = $null) {
   $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($subKey, $true)
   if (-not $key) { return $false }
   $changed = $false
   try {
     $cur = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-    $want = Format-DirKey $dir
-    if (@($cur -split ';' | Where-Object { $_.Trim() -and (Format-DirKey $_) -eq $want }).Count -gt 0) {
+    $want = Format-DirKey ([Environment]::ExpandEnvironmentVariables($dir))
+    if (@($cur -split ';' | Where-Object { $_.Trim() -and (Format-DirKey ([Environment]::ExpandEnvironmentVariables($_))) -eq $want }).Count -gt 0) {
       # Written back as the kind it was: a plain string stays one, anything else is the usual ExpandString.
       $kind = $key.GetValueKind('Path')
       if ($kind -ne [Microsoft.Win32.RegistryValueKind]::String) { $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString }
@@ -1211,19 +1234,21 @@ function Remove-UserPathEntry([string]$dir, [string]$subKey = 'Environment') {
     }
   } finally { $key.Close() }
   if ($subKey -eq 'Environment') { $env:Path = Remove-PathEntry $env:Path $dir }
+  if ($changed) { if ($notify) { & $notify } elseif ($subKey -eq 'Environment') { [void](Send-EnvironmentChange) } }
   return $changed
 }
 
 # Puts $dir at the end of the USER Path, as Remove-UserPathEntry takes it off: read and written raw in its own kind (a
 # missing value is made an ExpandString), never the machine Path, and for the real Environment key this process's Path
-# too. An entry equal to it in any slash style, case or trailing slash counts as there. Returns $true when the registry changed.
-function Add-UserPathEntry([string]$dir, [string]$subKey = 'Environment') {
+# too. An entry equal to it in any slash style, case or trailing slash, or once its %VARS% are expanded, counts as
+# there. Returns $true when the registry changed, and tells Windows of a change as Remove-UserPathEntry does.
+function Add-UserPathEntry([string]$dir, [string]$subKey = 'Environment', [scriptblock]$notify = $null) {
   $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($subKey)
   $changed = $false
   try {
     $cur = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-    $want = Format-DirKey $dir
-    if (@($cur -split ';' | Where-Object { $_.Trim() -and (Format-DirKey $_) -eq $want }).Count -eq 0) {
+    $want = Format-DirKey ([Environment]::ExpandEnvironmentVariables($dir))
+    if (@($cur -split ';' | Where-Object { $_.Trim() -and (Format-DirKey ([Environment]::ExpandEnvironmentVariables($_))) -eq $want }).Count -eq 0) {
       $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString
       if ($null -ne $key.GetValue('Path') -and $key.GetValueKind('Path') -eq [Microsoft.Win32.RegistryValueKind]::String) { $kind = [Microsoft.Win32.RegistryValueKind]::String }
       $key.SetValue('Path', ((@($cur -split ';' | Where-Object { $_.Trim() }) + $dir) -join ';'), $kind)
@@ -1231,6 +1256,7 @@ function Add-UserPathEntry([string]$dir, [string]$subKey = 'Environment') {
     }
   } finally { $key.Close() }
   if ($subKey -eq 'Environment' -and @($env:Path -split ';' | Where-Object { $_.Trim() -and (Format-DirKey $_) -eq (Format-DirKey $dir) }).Count -eq 0) { $env:Path = "$env:Path;$dir" }
+  if ($changed) { if ($notify) { & $notify } elseif ($subKey -eq 'Environment') { [void](Send-EnvironmentChange) } }
   return $changed
 }
 
@@ -4040,7 +4066,7 @@ if (-not $Check) {
     foreach ($f in @(Install-DesignerLauncher $designerBin $designerSettings { param([string]$dir) $script:pathAdded = Add-UserPathEntry $dir })) {
       if ($f.State -ne 'same') { Write-Host "    wrote $($f.Path)" }
     }
-    if ($pathAdded) { Write-Color "    added $designerBin to your user Path: type designer in a terminal opened after this run" 228 }
+    if ($pathAdded) { Write-Color "    added $designerBin to your user Path: type designer in a new Windows Terminal tab or a shell started from Start or Win+R (a shell open now keeps its old Path)" 228 }
   } catch { Write-Color "    designer launcher: $($_.Exception.Message)" 203 }
   try {
     $taste = Install-TasteNotesFolder $syncDir
