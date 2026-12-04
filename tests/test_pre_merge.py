@@ -997,14 +997,15 @@ class FixStepTest(unittest.TestCase):
         # of a defect that survives or of a project with no tracker. A defect fix is a new head, so it goes back to
         # step 2 and its own round; step 6 waits for a round with no such defect.
         fixes = self.step("5. **Fixes.**")
-        for anchor in ("however small the change", "a round is one review of one head",
+        for anchor in ("however small the change", "a round is a head's review (a step-3 rerun is the same round)",
                        "from round 3 on, fix only a **defect the pr introduces**", "a fix round included",
-                       "not a case it leaves uncovered", "findings step 4 found real", "one follow-up issue for the pr",
+                       "not a case it leaves uncovered", "findings step 4 found real or would send to the user",
+                       "one follow-up issue for the pr",
                        "the project's tracker", "**not changed**, left to #n", "step 4's user decision, made in advance",
                        "go on to step 6 once a round leaves no such defect", "without asking about the filed ones",
                        "round 4 or later still finds a defect", "no tracker to file in"):
             self.assertIn(anchor, fixes)
-        for gone in ("stop and ask the user how to go on", "regression"):
+        for gone in ("stop and ask the user how to go on", "fix only a **regression**"):
             self.assertNotIn(gone, fixes)
 
     def test_the_review_reads_a_checkout_at_the_prs_head(self):
