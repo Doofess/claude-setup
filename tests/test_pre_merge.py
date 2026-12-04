@@ -965,6 +965,16 @@ class RoundTest(GateCase):
         (comment,) = [c for c in self.calls() if c["args"][:2] == ["pr", "comment"]]
         self.assertTrue(comment["body"].startswith("**Pre-merge review** of %s, round 1 " % SHA_A))
 
+    def test_a_pending_retry_says_only_that_its_comment_is_already_posted(self):
+        # PR #184 round 1: a retry skipped the duplicate comment, then still printed "posted round 1".
+        self.assertEqual(self.record(URL, SHA_A, None, "--pending").returncode, 0)
+        p = self.record(URL, SHA_A, None, "--pending")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertIn("already on the PR", p.stdout)
+        self.assertNotIn("posted round", p.stdout)
+        self.assertIn("no gate record", p.stdout)
+        self.assertEqual(len([c for c in self.calls() if c["args"][:2] == ["pr", "comment"]]), 1)
+
     def test_a_pending_round_withdraws_an_earlier_gate_record_of_its_head(self):
         # PR #170 round 2: a record at A, then fixes found at A, left A mergeable.
         self.assertEqual(self.record(URL, SHA_A).returncode, 0)
@@ -1018,6 +1028,16 @@ class RoundTest(GateCase):
         self.assertEqual((p.returncode, p.stderr), (0, ""))
         self.assertIn("posted round 1 at aaaaaaa", p.stdout)
         self.assertEqual(self.run_gate(["round", URL]).stdout.strip(), "round 3 at ccccccc")
+
+    def test_a_pending_record_of_the_current_head_seen_before_is_a_new_round(self):
+        # PR #184 round 1: a force-push back to A after B, then fixes at A, recorded `--pending` as round 1. Only a
+        # late record (the head moved) keeps an earlier round.
+        back = pr(sha=SHA_A)
+        back["comments"] = [record_comment(SHA_A), record_comment(SHA_B)]
+        self.set_state([back])
+        p = self.record(URL, SHA_A, None, "--pending")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertIn("posted round 3 at aaaaaaa", p.stdout)
 
 
 class PatternTimeTest(unittest.TestCase):
@@ -1198,16 +1218,20 @@ class FixStepTest(unittest.TestCase):
         # #175 item 4: a branch behind its remote one was refused at that push before the pull ran, so the upstream
         # is set without a push. Item 3: an upstream named other than the local branch fails a plain `git push`
         # under push.default=simple, so every push names the head branch.
+        # PR #184 round 1: steps 6 and 8 pushed on a fork's PR too, so the fork rule covers every pull and push; and
+        # the fetch and upstream commands fail too (a single-branch clone), so any failing command goes to the user.
         for field in ("headrefname", "iscrossrepository"):
             self.assertIn(field, self.step("1. **Auto-merge off.**"))
+        steps = self.flat(self.text().split("## Steps", 1)[1].split("\n1. **", 1)[0])
+        self.assertIn("every pull and push below is for a same-repository pr (`iscrossrepository` false); on a "
+                      "fork's pr `origin` is the base repository, so ask the user instead", steps)
         pushed = self.step("2. **Everything pushed.**")
         push = "`git push origin head:<headrefname>`"
-        for anchor in (("where a checkout has the pr's branch: if `git status -sb` shows no upstream, on a "
-                        "same-repository pr (`iscrossrepository` false) `git fetch origin <headrefname>` and "
-                        "`git branch --set-upstream-to=origin/<headrefname>`, and ask the user on a fork's; then "
-                        "`git pull` there, again before step 5 commits on it, and " + push + " if `git status -sb` "
-                        "shows `ahead`"),
-                       "if a pull or push fails, ask the user",
+        for anchor in (("where a checkout has the pr's branch: if `git status -sb` shows no upstream, "
+                        "`git fetch origin <headrefname>` and `git branch --set-upstream-to=origin/<headrefname>`; "
+                        "then `git pull` there, again before step 5 commits on it, and " + push + " if "
+                        "`git status -sb` shows `ahead`"),
+                       "if any of these commands fails, ask the user",
                        "of the pr's repository but not at that head, no agent works in it,",
                        "`git status --porcelain` prints nothing", "git fetch origin pull/<n>/head",
                        "note its branch", "its commit if it has none", "git switch --detach <headrefoid>",
@@ -1222,6 +1246,9 @@ class FixStepTest(unittest.TestCase):
             self.assertNotIn(gone, pushed)
         self.assertIn("push the fixes, if any, with " + push, self.step("6. **Record.**"))
         self.assertIn("then " + push, self.step("8. **New commits after the merge is on**"))
+        # PR #184 round 1: the gate's push check finds the PR by the current branch, so this push escapes it.
+        uncovered = self.flat(self.text().split("\nNot covered by the gate:", 1)[1])
+        self.assertIn("a push from a branch with no upstream named other than the pr's head", uncovered)
 
     def test_the_round_count_comes_from_the_prs_record_comments(self):
         # #160: the cap counts rounds, but nothing said where, so a compacted or new session could restart at round 1.
