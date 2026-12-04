@@ -141,6 +141,10 @@ class CompactWindowTest(unittest.TestCase):
         self.assertEqual(self.model_window("claude-opus-5-5", "claude-opus-5-5-20251101"), 200_000)
         self.assertEqual(self.model_window("claude-opus-5-5-20991231", "claude-opus-5-5-20251101[1m]"), 200_000)
 
+    def test_a_trailing_date_of_non_ascii_digits_is_not_a_date(self):
+        # the engine's \d is ASCII only, so eight Arabic-Indic digits stay part of the running id
+        self.assertEqual(self.model_window("claude-opus-5-5", "claude-opus-5-5-٢٠٢٥١١٠١"), 1_000_000)
+
     def test_a_model_entry_does_not_apply_to_another_model_or_a_digit_after_the_id(self):
         for key in ("claude-opus-4-5", "claude-opus-5", "claude-opus-5-50", "sonnet", "opus"):
             with self.subTest(key=key):

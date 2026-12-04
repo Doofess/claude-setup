@@ -200,7 +200,7 @@ def model_entry(by_model: dict, model_id: str):
     family in the engine and to the running one in the bar (-5.md section 2); a Bedrock or Vertex id
     (claude-opus-5-5@20251101, us.anthropic.claude-opus-5-5-20251101-v1:0) is not reduced to its model id, so it
     finds only a key that contains it."""
-    model = re.sub(r"-\d{8}$", "", _canonical_model(model_id))
+    model = re.sub(r"-[0-9]{8}$", "", _canonical_model(model_id))
     if model in by_model:
         return by_model[model]
     contained = re.compile(re.escape(model) + r"(?![0-9]|-[0-9]{1,2}(?![0-9]))")
