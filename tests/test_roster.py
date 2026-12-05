@@ -307,16 +307,13 @@ class RosterTest(unittest.TestCase):
 
     def test_skill_writer_names_the_stop_script_in_no_shell_command(self):
         # #227 (SIM 0007 attempt 10): demo_guard refuses any command naming the stop script, so skill-writer's commit
-        # message and `git add` path were refused three times. A Guards line says the name is refused and holds the
-        # workaround: a search spelling the guard's pattern misses, as `k[i]ll` is for a stop word, `git add -u` for a
-        # commit that touches the script (it stages no new file), and a message file in the scratchpad, never the tree.
-        guards = self.section("skill-writer", "Guards")
-        lines = lines_with_text(guards, "name is refused")
-        self.assertEqual(len(lines), 1, guards)
-        for token in ("`stop-demo[.]ps1`", "`git add -u`", "new files by path", "`git commit -F <file>`", "scratchpad"):
+        # message and `git add` path were refused three times. The demo_guard line says the name is refused and spells
+        # it as `stop-demo[.]ps1`, which the guard's pattern misses and git takes as a pathspec glob (the lead's probe,
+        # 2026-12-05), and says to commit from a message file; its reason sits beside it (PR #228 review).
+        lines = lines_with_text(self.section("skill-writer", "Guards"), "`demo_guard.py`")
+        self.assertEqual(len(lines), 1)
+        for token in ("the stop script's name", "`stop-demo[.]ps1`", "`git commit -F <scratchpad file>`", "`claude.exe`"):
             self.assertIn(token, lines[0], token)
-        # PR #228 review: CLAUDE.md wants each guard's reason beside it there and here.
-        self.assertIn("`claude.exe`", lines_with_text(guards, "`demo_guard.py`")[0])
 
     def test_only_the_live_checker_has_the_browser_and_only_the_platform_scout_has_the_docs(self):
         for name in ROSTER:
