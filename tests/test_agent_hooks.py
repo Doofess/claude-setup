@@ -1764,6 +1764,16 @@ class DemoGuardTest(GuardCase):
         ):
             self.refused_in_both(command)
 
+    def test_the_name_as_data_is_refused_with_the_spelling_that_passes(self):
+        # #229: the name in a commit message or a path triggers the refusal; the refusal teaches the bracketed spelling
+        # with the full path, and a message file.
+        err = self.refused_in_both('git commit -m "fix stop-demo.ps1"')
+        self.assertIn(".claude/skills/live-check/stop-demo[.]ps1", err)
+        self.assertIn("commit -F", err)
+        for command in ("rg -n stop-demo[.]ps1 .claude", "git add .claude/skills/live-check/stop-demo[.]ps1"):
+            self.allowed(command, tool="PowerShell")
+            self.allowed(command)
+
     def test_every_stop_verb_is_refused_wherever_it_stands(self):
         for command in (
             "Stop-Process -Id 1234 -Force",
