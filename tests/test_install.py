@@ -1809,6 +1809,8 @@ $fakeRuff = {
 $fakeWinget = {
   Write-Log ('winget ' + ($args -join ' '))
   if ($env:FAKE_WINGET -eq 'missing') { throw [System.Management.Automation.CommandNotFoundException]::new('winget') }
+  # winget refusing a user-scope package from an administrator token, in words the install must not read.
+  if ($env:FAKE_WINGET -eq 'admin') { Write-Output 'Vorgang nicht zulaessig'; $global:LASTEXITCODE = -1978335107; return }
   if ($env:FAKE_WINGET -eq 'ok') { Set-Content -LiteralPath $env:FAKE_RUFF_MARK -Value '0.17.1'; $global:LASTEXITCODE = 0 } else { Write-Output 'No package found'; $global:LASTEXITCODE = 1 }
 }
 $fakeNpm = {
@@ -1830,7 +1832,7 @@ $fakeBiome = {
 $git = if ($env:FAKE_GIT_WARN) { {WARN_GIT} } else { { & git @args } }
 $r = switch ($Mode) {
   'ruff-version' { [pscustomobject]@{ Version = (Get-RuffVersion $fakeRuff) } }
-  'ruff-install' { Install-Ruff $fakeRuff $fakeWinget { Write-Log 'refresh path' } }
+  'ruff-install' { Install-Ruff $fakeRuff $fakeWinget { Write-Log 'refresh path' } -elevated ($env:FAKE_ELEVATED -eq '1') }
   'biome-state' { Get-BiomeState $Repo $fakeBiome $git }
   'biome-install' { Install-Biome $Repo $fakeBiome $fakeNpm $git }
 }
@@ -1864,7 +1866,8 @@ class LintToolsBase:
         cls.script = os.path.join(cls.tmp, "lint.ps1")
         with open(cls.script, "w", encoding="utf-8") as f:
             f.write(LINT_DRIVER.replace("{HELPERS}", ps_functions(
-                "Read-Utf8", "Invoke-Git", "Get-MainCheckout", "Get-RuffVersion", "Install-Ruff", "Get-BiomeDir",
+                "Read-Utf8", "Invoke-Git", "Get-MainCheckout", "Get-RuffVersion", "Get-WingetAdminRefusal", "Install-Ruff",
+                "Get-BiomeDir",
                 "Get-BiomeState", "Install-Biome")).replace("{WARN_GIT}", WARN_GIT))
         # The machine's git config stays out, as in WikiBase.
         cls.gitconfig = os.path.join(cls.tmp, "gitconfig")
@@ -1946,6 +1949,21 @@ class LintToolsBase:
                 out = self.run_lint("ruff-install", FAKE_WINGET=winget)
                 self.assertEqual((out["Action"], out["Version"]), ("failed", ""), out)
                 self.assertTrue(out["Error"], out)
+
+    def test_winget_refusing_ruff_from_an_administrator_token_names_the_cause(self):
+        # astral-sh.ruff is a user-scope portable, as resvg and pastel are (#197 review): winget's 0x8A15007D, matched by
+        # the code, gets the designer tools' wording, by whether this run is elevated. An elevated run with UAC off still
+        # lets winget try, and install.
+        for elevated, start in (("1", ("ruff: the install runs as administrator, and winget installs ruff only for your "
+                                       "user from a normal terminal: open one without admin and run the install again")),
+                                ("", "ruff: winget ran as administrator (0x8A15007D) though the install does not")):
+            with self.subTest(elevated=elevated):
+                out = self.run_lint("ruff-install", FAKE_WINGET="admin", FAKE_ELEVATED=elevated)
+                self.assertEqual((out["Action"], out["Version"]), ("refused", ""), out)
+                self.assertTrue(out["Error"].startswith(start), out)
+        out = self.run_lint("ruff-install", FAKE_WINGET="ok", FAKE_ELEVATED="1")
+        self.assertEqual((out["Action"], out["Version"]), ("installed", "0.17.1"), out)
+        self.assertEqual(len(self.calls("winget")), 3)
 
     def test_a_fresh_clone_gets_biome_through_npm_ci_once(self):
         out = self.run_lint("biome-state")
@@ -2286,12 +2304,14 @@ class DesignerToolsStaticTest(unittest.TestCase):
 # Path. The fake winget puts each id's exe where $in.lands says that id's real install puts it.
 DESIGNER_CLI_FUNCTIONS = ("Format-DirKey", "Add-UserPathEntry", "Remove-PathEntry", "Remove-UserPathEntry",
                           "Add-EnvironmentBroadcastType", "Get-DesignerTools", "Find-DesignerTool",
-                      "Install-DesignerTool", "Get-DesignerToolRow", "Get-PhotoshopRow")
+                      "Get-WingetAdminRefusal", "Install-DesignerTool", "Get-DesignerToolRow", "Get-PhotoshopRow")
 DESIGNER_CLI_FAKES = r"""
 $fakeWinget = {
   Add-Content -LiteralPath $in.log -Value ('winget ' + ($args -join ' '))
   if ($in.winget -eq 'missing') { throw [System.Management.Automation.CommandNotFoundException]::new('winget') }
   if ($in.winget -eq 'fail') { Write-Output 'Installer failed with exit code: 1602'; $global:LASTEXITCODE = 1602; return }
+  # winget refusing a user-scope package from an administrator token, in words the install must not read.
+  if ($in.winget -eq 'admin') { Write-Output 'Vorgang nicht zulaessig'; $global:LASTEXITCODE = -1978335107; return }
   if ($args[0] -eq 'upgrade') {
     # The exit codes winget gave on this PC on 2026-12-04 (agent-wiki shared/notes/windows, designer local tools).
     if ($in.upgrade -eq 'current') { Write-Output 'No available upgrade found.'; $global:LASTEXITCODE = -1978335189; return }
@@ -2326,7 +2346,7 @@ $tools = @(Get-DesignerTools $in.lad $in.pf $in.ad)
 if ($in.sha) { ($tools | Where-Object { $_.Route -eq 'zip' }).Sha256 = $in.sha }
 function Invoke-Tool([string]$name) {
   $t = $tools | Where-Object { $_.Name -eq $name }
-  Install-DesignerTool $t -which $fakeWhich -winget $fakeWinget -npm $fakeNpm -download $fakeDownload -addPath $fakePath
+  Install-DesignerTool $t -which $fakeWhich -winget $fakeWinget -npm $fakeNpm -download $fakeDownload -addPath $fakePath -elevated ([bool]$in.elevated)
 }
 """
 
@@ -2492,6 +2512,51 @@ class DesignerCliToolsBase:
                 self.assertEqual((out["Action"], out["Path"]), ("failed", ""), out)
                 self.assertIn("Inkscape.Inkscape", out["Error"])
                 self.assertIn(reason, out["Error"])
+
+    # The run from an elevated terminal (#197 live check, 2026-12-05): winget refuses a user-scope portable there
+    # (0x8A15007D), and the install says how to get it. winget decides: with UAC off (EnableLUA=0) the token is an
+    # administrator's too, and winget installs portables there.
+    def test_an_elevated_run_still_lets_winget_install_a_user_scope_tool(self):
+        out = self.install("resvg", elevated=True)
+        self.assertEqual((out["Action"], out["Path"], out["Error"]), ("installed", self.lands["linebender.resvg"], ""), out)
+        self.assertEqual(self.calls(), [self.winget("linebender.resvg")])
+
+    def test_winget_refusing_an_elevated_run_says_to_run_the_install_from_a_normal_terminal(self):
+        for name, tool_id in (("resvg", "linebender.resvg"), ("pastel", "sharkdp.pastel")):
+            with self.subTest(name=name):
+                out = self.install(name, elevated=True, winget="admin")
+                self.assertEqual((out["Action"], out["Path"]), ("refused", ""), out)
+                self.assertEqual(out["Error"], "%s: the install runs as administrator, and winget installs %s only for "
+                                 "your user from a normal terminal: open one without admin and run the install again"
+                                 % (name, name))
+                self.assertEqual(self.calls()[-1], self.winget(tool_id))
+
+    def test_an_elevated_run_keeps_a_found_tool_and_installs_the_others_as_before(self):
+        # The machine installers, npm and the zip run elevated as they do from a normal terminal.
+        resvg = self.lands["linebender.resvg"]
+        os.makedirs(os.path.dirname(resvg))
+        open(resvg, "w").close()
+        out = self.install("resvg", elevated=True)
+        self.assertEqual((out["Action"], out["Path"], out["Error"]), ("none", resvg, ""), out)
+        self.assertEqual(self.calls(), [])
+        out = self.install("Inkscape", elevated=True)
+        self.assertEqual((out["Action"], out["Path"]), ("installed", self.lands["Inkscape.Inkscape"]), out)
+        self.assertEqual(self.install("svgo", elevated=True)["Action"], "installed")
+        zip_path, digest = self.vtracer_zip()
+        self.assertEqual(self.install("vtracer", zip=zip_path, sha=digest, elevated=True)["Action"], "installed")
+        bin_dir = os.path.join(self.lad, "designer-tools", "bin")
+        self.assertEqual(self.calls(), [self.winget("Inkscape.Inkscape", "machine"), "npm install -g svgo",
+                                        "download " + self.VTRACER_ZIP, "path " + bin_dir])
+
+    def test_winget_refusing_an_admin_context_in_a_normal_run_names_the_cause(self):
+        # winget-cli #6701: an auto-elevation tool runs winget elevated from a terminal that is not. Matched by the
+        # exit code (0x8A15007D), whatever language winget prints in.
+        out = self.install("pastel", winget="admin")
+        self.assertEqual((out["Action"], out["Path"]), ("refused", ""), out)
+        self.assertEqual(out["Error"], "pastel: winget ran as administrator (0x8A15007D) though the install does not "
+                         "(an auto-elevation tool can do that), and winget installs pastel only for your user from a "
+                         "normal terminal: run the install again where winget is not elevated")
+        self.assertEqual(self.calls(), [self.winget("sharkdp.pastel")])
 
     def test_a_missing_svgo_is_installed_through_npm_once(self):
         out = self.install("svgo")
@@ -2697,6 +2762,23 @@ class DesignerCliToolsStaticTest(unittest.TestCase):
         tail = text[table:]
         self.assertIn("Get-DesignerToolRow $", tail)
         self.assertIn("Get-PhotoshopRow ", tail)
+
+    def test_the_run_passes_its_own_elevation_and_prints_each_refusal_once(self):
+        # The real run reads its token (true for any full administrator one, UAC off included) and hands it to the
+        # winget installs of user-scope packages, for the refusal's wording. A refusal is printed in red above the
+        # tool's row, which fails on its own: DONE WITH FAILURES lists each missing tool once (#220 review).
+        text = read("install.ps1")
+        self.assertIn("$runElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]"
+                      "::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)", text)
+        block = text[text.index(INSTALL_BLOCK):text.index("Write-Step 'Same experience'")]
+        start = block.index("Install-DesignerTool $")
+        step = block[start:block.index("\n  }", start)]
+        self.assertIn("-elevated $runElevated", step)
+        self.assertIn("elseif ($toolNow.Action -eq 'refused') { Write-Color \"    $($toolNow.Error)\" 203 }", step)
+        self.assertNotIn("$failures", step)
+        self.assertIn("$ruffNow = Install-Ruff $ruffCli $wingetCli { Update-ProcessPath } -elevated $runElevated", block)
+        # Not "install it by hand": winget refuses that the same way.
+        self.assertIn("elseif ($ruffNow.Action -eq 'refused') { Write-Color \"    $($ruffNow.Error)\" 203 }", block)
 
     def test_a_real_path_write_is_broadcast_and_a_scratch_one_is_not(self):
         # The tests' scratch keys and fake notifiers keep every test from telling every window the Path changed.
