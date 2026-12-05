@@ -305,6 +305,19 @@ class RosterTest(unittest.TestCase):
             self.assertRegex(guards[0][3], r"^# Why: .{30,}", file)
             self.assertIn("stop-demo.ps1", body.split("\n## Guards\n", 1)[-1], file)
 
+    def test_skill_writer_names_the_stop_script_in_no_shell_command(self):
+        # #227 (SIM 0007 attempt 10): demo_guard refuses any command naming the stop script, so skill-writer's commit
+        # message and `git add` path were refused three times. The demo_guard line says the name is refused and spells
+        # it as `stop-demo[.]ps1`, which the guard's pattern misses and git takes as a pathspec glob (the lead's probe,
+        # 2026-12-05), and says to commit from a message file; its reason sits beside it (PR #228 review). Round 3: the
+        # brackets reach a literal-path command as typed, so the spelling is for a pattern and an exact path goes through
+        # the file tools; the message file sits in the ticket's scratch subfolder, as the Commands section says.
+        lines = lines_with_text(self.section("skill-writer", "Guards"), "`demo_guard.py`")
+        self.assertEqual(len(lines), 1)
+        for token in ("the stop script's name", "`stop-demo[.]ps1` where a pattern is read", "Read or Grep tool",
+                      "`git commit -F`", "`<scratchpad>/<ticket>/`", "`claude.exe`"):
+            self.assertIn(token, lines[0], token)
+
     def test_only_the_live_checker_has_the_browser_and_only_the_platform_scout_has_the_docs(self):
         for name in ROSTER:
             keys = self.agents[name][0]
