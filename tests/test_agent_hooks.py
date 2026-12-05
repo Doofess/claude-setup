@@ -2171,7 +2171,8 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         # #223: -Then is typed once the first turn ends, so a demo with no -Prompt or -Agent has nothing to wait for.
         # PR #225 review round 1 finding 5: a typed line that starts with ! is a shell command, which no mode gates.
         for args in (("-Then", "/context"), ("-Prompt", "hi", "-Then", "/context", "-Mode", "bypassPermissions"),
-                     ("-Prompt", "hi", "-Then", "'!dir'"), ("-Agent", "designer", "-Then", "' !dir'")):
+                     ("-Prompt", "hi", "-Then", "'!dir'"), ("-Agent", "designer", "-Then", "' !dir'"),
+                     ("-Prompt", "'!dir'"), ("-Prompt", "' !dir'")):
             p, png = self.run_capture(*args, window=False)
             out = p.stdout + p.stderr
             self.assertNotEqual(p.returncode, 0, out)

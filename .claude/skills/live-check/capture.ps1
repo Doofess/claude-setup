@@ -14,8 +14,8 @@ if ($Then -and -not $turns) {
   exit 1
 }
 # Why no leading ! (PR #225 review): typed, it runs as a shell command in bash mode, which no permission mode gates.
-if ($Then.TrimStart().StartsWith('!')) {
-  Write-Output 'refused: a -Then that starts with ! runs as a shell command, which dontAsk cannot refuse.'
+if ($Prompt.TrimStart().StartsWith('!') -or $Then.TrimStart().StartsWith('!')) {
+  Write-Output 'refused: a -Prompt or -Then that starts with ! runs as a shell command, which dontAsk cannot refuse.'
   exit 1
 }
 if (-not $Mode) { $Mode = if ($turns) { 'dontAsk' } else { 'bypassPermissions' } }
