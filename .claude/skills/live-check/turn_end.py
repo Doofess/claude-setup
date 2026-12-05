@@ -1,8 +1,8 @@
-"""The Stop hook capture.ps1 writes into a -Then demo's settings: python -I -S turn_end.py <marker file>.
+"""The Stop and SessionStart hooks capture.ps1 writes into a -Then demo's settings: python -I -S turn_end.py <marker>.
 
-At each turn's end it appends one line to the marker, the session's transcript path from the hook's input, so
-capture.ps1 counts the turns that ended and reads the transcript for a command's output. It always exits 0, so the
-demo shows no hook error.
+Each run appends one line to its marker, the session's transcript path from the hook's input: at each turn's end
+(Stop), so capture.ps1 counts the turns that ended, and at the session's start, so it can read the transcript for a
+first prompt's command output when no turn ran. It always exits 0, so the demo shows no hook error.
 """
 
 import json
