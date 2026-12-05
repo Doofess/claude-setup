@@ -5,11 +5,11 @@ description: Use for a "live check", to "screenshot the status bar" or the sessi
 
 # live-check
 
-Three scripts, run from the repo root with `pwsh -NoProfile -File`.
+Three scripts, run from the repo root with `pwsh -NoProfile -File`, and `empty_scratch.py` for a demo's project folder.
 
 ## capture.ps1: screenshot a demo session
 
-`.claude/skills/live-check/capture.ps1 -Out <png> [-Columns 120] [-Rows 30] [-Prompt <word>] [-Agent <name>] [-Then <prompt>] [-TurnWait 180] [-Worktree <path>] [-Mode <permission mode>] [-PluginDir <probe mod>] [-Keep]`
+`.claude/skills/live-check/capture.ps1 -Out <png> [-Columns 120] [-Rows 30] [-Prompt <word>] [-Agent <name>] [-Then <prompt>] [-TurnWait 180] [-Worktree <path>] [-Project <name>] [-Mode <permission mode>] [-PluginDir <probe mod>] [-Keep]`
 
 - Every demo runs with `--no-chrome`: in any mode but bypass, startup otherwise stops on the Claude in Chrome dialog, whose answer is written to the global `~/.claude.json` and so reaches the user's own sessions.
 - `-Agent <name>` starts the demo as `claude --agent <name>`: that agent is the session's main agent, and its `initialPrompt`, if it has one, runs as the first turn.
@@ -22,6 +22,7 @@ Three scripts, run from the repo root with `pwsh -NoProfile -File`.
 - Waits `-Wait` seconds (15 to 60) before the capture, so a prompt's turn can finish and the demo outlives the fullscreen boot canary: a launch killed within 10 s of its first frame is a strike, and two strikes turn fullscreen off machine-wide (`fullscreenAutoDisabled` in `~/.claude.json`) until `/tui fullscreen` or an update.
 - Starts a demo `claude.exe` in its own Windows Terminal window, with `NO_COLOR`, `CLAUDECODE`, `CLAUDE_PID` and all `CLAUDE_CODE_*` env vars stripped (otherwise it is colourless and warns that transcripts are off).
 - `-Worktree` writes a temp `--settings` file: `statusLine.command` runs the worktree's `statusbar.py`, `env.CLAUDE_CODE_PLUGIN_DIRS` loads the worktree's `mods/session-cards`. Use it to check a branch without merging or running its `install.ps1`.
+- `-Project <name>` starts the demo in `C:\dev\livecheck-scratch\<name>` (see "A project folder" below), with `-Worktree` too. Without it, the demo starts in the current folder or the `-Worktree`. A name with anything but letters, digits, `-` and `_`, or a subfolder that is missing, is refused (exit 1) before a window starts.
 - `-PluginDir` adds `--plugin-dir`: a probe mod beside the installed ones (say, a `session.start` hook that tries an API after a delay).
 - Finds the window with EnumWindows, captures with `PrintWindow` (never a screen grab: the user may be in a fullscreen game), then stops the demo through `stop-demo.ps1`. Exits 0 when the PNG was saved (and, with `-Then`, the second turn ended), even if the demo had already exited, and cleans up whatever failed. Never kill `WindowsTerminal.exe` or any other `claude.exe`: the live session is one.
 - `-Keep` leaves the demo running for further probing and prints its stop command, by the script's absolute path, so it works from any folder. Run that command as printed.
@@ -35,6 +36,18 @@ Three scripts, run from the repo root with `pwsh -NoProfile -File`.
 - Then, always, sends `WM_CLOSE` to its window (`LIVECHK` and the token's first 8 hex) and removes the temp settings file: also when the demo had already exited, or exited during the stop, or the stop was denied.
 - Exit 0 when the demo is stopped or was already gone. Exit 1 for a denied stop, and for more than one such process, where it stops and closes nothing.
 - The agents that preload this skill carry `demo_guard.py`. It allows this script only as the whole command, by its repo path or an absolute path ending in it, with the token written out, and refuses every other way of stopping a process.
+
+## A project folder: C:\dev\livecheck-scratch
+
+A demo that needs a project folder (an agent's session, the designer's above all) runs in a subfolder of `C:\dev\livecheck-scratch`, the one folder the owner trusts once for live checks. A fresh folder anywhere else stops at Claude Code's folder-trust prompt, so every check works in this one and makes no other folder under `C:\dev`.
+
+1. Empty it: `python -I -S .claude/skills/live-check/empty_scratch.py C:/dev/livecheck-scratch`. It removes the folder with all it holds and makes it again (the first run on a PC just makes it). It takes only that path, written out, and refuses any other (exit 1); exit 2 means it could not empty it, most likely a kept demo still running there: stop that demo first.
+2. Make the check's subfolder, `New-Item -ItemType Directory C:/dev/livecheck-scratch/<name>`, one per project the check needs, and write the project's files into it.
+3. Capture with `-Project <name>`.
+
+Trust covers the folder and its plain subfolders (2.1.337). A subfolder that is a git repo, one holding `.git` (from `git init` or a copied clone), is a trust root of its own and prompts again, so keep the subfolders plain; a check that needs a git project is beyond this folder: report it to the lead as unchecked.
+
+When a capture shows the folder-trust prompt, the folder is not trusted yet. Stop there: leave the prompt unanswered, stop a kept demo, and report to the lead that the owner must trust `C:\dev\livecheck-scratch` once (open `claude` in it and accept the prompt).
 
 ## engine.ps1: what does the engine do
 

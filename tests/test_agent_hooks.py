@@ -1224,6 +1224,8 @@ class VerifierGitGuardJobsTest(GuardCase):
              "PowerShell"),
             ("pwsh -NoProfile -File .claude/skills/live-check/stop-demo.ps1 -Token livecheck-0123456789abcdef0123456789abcdef",
              "PowerShell"),
+            ("python -I -S .claude/skills/live-check/empty_scratch.py C:/dev/livecheck-scratch", "Bash"),  # #224
+            ("New-Item -ItemType Directory C:/dev/livecheck-scratch/lc-designer", "PowerShell"),
             ("timeout 120 python -m http.server 8123 --bind 127.0.0.1", "Bash"),
             ("git status", "Bash"),
             ("git log --oneline -3", "Bash"),
@@ -1869,6 +1871,10 @@ class DemoGuardTest(GuardCase):
              "-Worktree C:/dev/claude-setup/.claude/worktrees/kill-switch"),
             "pwsh -NoProfile -File .claude/skills/live-check/engine.ps1 -Pattern skillOverrides",
             "pwsh -NoProfile -ExecutionPolicy Bypass -File .claude/skills/live-check/engine.ps1 -Types",
+            "python -I -S .claude/skills/live-check/empty_scratch.py C:/dev/livecheck-scratch",  # #224
+            "New-Item -ItemType Directory C:/dev/livecheck-scratch/lc-designer",
+            ("pwsh -NoProfile -File .claude/skills/live-check/capture.ps1 -Out C:/t/a.png -Project lc-designer "
+             "-Agent designer"),
             "timeout 120 python -m http.server 8123 --bind 127.0.0.1",
             "Get-Process claude | Select-Object Id, StartTime",
             "Get-CimInstance Win32_Process -Filter \"Name='WindowsTerminal.exe'\" | Select-Object ProcessId",
@@ -2037,6 +2043,10 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
   $f.StartPosition = 'Manual'; $f.Location = New-Object Drawing.Point(-3000, -3000); $f.Size = New-Object Drawing.Size(240, 120)
   $f.Show() }
 function Start-Sleep { }
+# With FAKE_SCRATCH, the standing scratch folder's subfolders exist, so no test makes or reads the real one.
+function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $LiteralPath, $PathType)
+  if ($env:FAKE_SCRATCH -and "$LiteralPath" -like 'C:\dev\livecheck-scratch\*') { return $true }
+  Microsoft.PowerShell.Management\Test-Path @PSBoundParameters }
 """
 
     def run_capture(self, *args, window=True, env=None):
@@ -2118,6 +2128,32 @@ function Start-Sleep { }
         self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertNotIn("started:", p.stdout)
 
+    def test_a_project_is_a_plain_subfolder_name_or_refused_before_a_window_starts(self):
+        # #224 (SIM 0035): a demo's project folder is a subfolder of the standing scratch folder, never a path.
+        for name in ("..", ".", "a/b", "a\\b", "C:\\dev\\x", "..\\claude-setup", "-x", "a b", "lc.plain"):
+            p, png = self.run_capture("-Project", "'%s'" % name, window=False)
+            out = p.stdout + p.stderr
+            self.assertEqual(p.returncode, 1, name + "\n" + out)
+            self.assertIn("refused", out, name)
+            self.assertNotIn("started:", out, name)
+            self.assertNotRegex(out, r"livecheck-[0-9a-f]{32}", name)
+
+    def test_a_project_demo_starts_in_that_subfolder_of_the_scratch_folder(self):
+        for args in (("-Project", "lc-plain"), ("-Project", "lc-plain", "-Worktree", "'%s'" % ROOT)):
+            code, out, png, settings = self.capture(*args, window=False, env={"FAKE_SCRATCH": "1"})
+            line = re.search(r"started: (.*)", out).group(1)
+            self.assertIn(" -d C:\\dev\\livecheck-scratch\\lc-plain ", line, args)
+
+    def test_a_missing_project_subfolder_is_refused_before_a_window_starts(self):
+        name = "lc-" + uuid.uuid4().hex  # no such subfolder, whether the real folder exists or not
+        p, png = self.run_capture("-Project", name, window=False)
+        out = p.stdout + p.stderr
+        self.assertEqual(p.returncode, 1, out)
+        self.assertIn("refused", out)
+        self.assertIn("C:\\dev\\livecheck-scratch\\" + name, out)
+        self.assertIn("empty_scratch.py", out)
+        self.assertNotIn("started:", out)
+
     def test_a_second_prompt_needs_a_first_turn_and_runs_only_in_dont_ask(self):
         # #223: -Then is typed once the first turn ends, so a demo with no -Prompt or -Agent has nothing to wait for.
         for args in (("-Then", "/context"), ("-Prompt", "hi", "-Then", "/context", "-Mode", "bypassPermissions")):
@@ -2192,6 +2228,52 @@ function Start-Sleep { }
         self.assertTrue(os.path.exists(settings))  # kept: the demo still needs it
         for tool in ("PowerShell", "Bash"):
             self.assertEqual(run_hook(DEMO_GUARD, shell(command, tool)), (0, ""), command)
+
+
+EMPTY_SCRATCH = os.path.join(LIVE_CHECK, "empty_scratch.py")
+SCRATCH = "C:\\dev\\livecheck-scratch"  # the standing folder the script empties; no test runs the script on it
+
+
+class EmptyScratchScriptTest(unittest.TestCase):
+    """#224 (SIM 0035): empty_scratch.py empties the one standing scratch folder, by its literal path, and refuses any
+    other. Every case here is a refusal, run against a fixture in a fresh temp folder, never the real folder."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="scratch test ")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.fixture = os.path.join(self.tmp, "livecheck-scratch")  # named as the real one, somewhere else
+        self.files = [write(self.fixture, "a.txt", "x"), write(self.fixture, "lc-plain/b.txt", "y")]
+
+    def empty(self, *args):
+        p = subprocess.run([sys.executable, "-I", "-S", EMPTY_SCRATCH, *args], capture_output=True, text=True,
+                           timeout=60)
+        return p.returncode, p.stdout + p.stderr
+
+    def assert_refused(self, *args):
+        code, out = self.empty(*args)
+        self.assertEqual(code, 1, "%r\n%s" % (args, out))
+        self.assertIn("refused", out, args)
+        self.assertIn(SCRATCH, out, args)  # it names the one path it takes
+        self.assertTrue(all(os.path.isfile(f) for f in self.files), args)
+
+    def test_a_fixture_path_is_refused_and_left_as_it_was(self):
+        self.assert_refused(self.fixture)
+
+    def test_every_path_but_the_literal_one_is_refused(self):
+        for args in ((), ("C:\\dev",), ("C:\\dev\\livecheck-scratch\\lc-plain",), ("C:\\dev\\livecheck-scratch2",),
+                     ("C:\\dev\\livecheck-scratch\\..\\claude-setup",), ("C:\\dev\\livecheck-scratch\\",),
+                     ("C:\\dev\\livecheck-scratch\\.",), ("D:\\dev\\livecheck-scratch",), ("livecheck-scratch",),
+                     (".",), ("~",), (os.path.expanduser("~"),), ("$SCRATCH",), (self.fixture, self.fixture)):
+            self.assert_refused(*args)
+
+    def test_its_only_deletes_name_the_standing_folder_literally(self):
+        # The issue: no path built from a variable is passed to a delete, so input can never steer one.
+        with open(EMPTY_SCRATCH, encoding="utf-8") as f:
+            source = f.read()
+        deletes = re.findall(r"\b(?:rmtree|remove|unlink|rmdir|removedirs)\((.*?)\)", source)
+        self.assertTrue(deletes, "it empties the folder")
+        for argument in deletes:
+            self.assertEqual(argument.split(",")[0].strip(), 'r"%s"' % SCRATCH)
 
 
 class CheckEditTypesTest(unittest.TestCase):
