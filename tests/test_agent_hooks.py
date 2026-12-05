@@ -2043,13 +2043,20 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
     # file's name, and stop.cmd, which runs the settings file's Stop hook as the engine does at a turn's end.
     # Why the windowless console: nothing a test starts takes focus.
     $settings = [regex]::Match($ArgumentList, '--settings ("[^"]+"|\S+)').Groups[1].Value.Trim('"')
-    $hook = (Get-Content -Raw $settings | ConvertFrom-Json).hooks.Stop[0].hooks[0].command
+    # With FAKE_FIRST_ROW the first prompt is a built-in command: no Stop hook, its output row in the transcript.
+    $hooks = (Get-Content -Raw $settings | ConvertFrom-Json).hooks
     $stop = Join-Path (Split-Path $env:FAKE_CLAUDE) 'stop.cmd'
-    [IO.File]::WriteAllText($stop, "@$hook < `"$env:FAKE_STOP_INPUT`"`r`n")
+    [IO.File]::WriteAllText($stop, "@$($hooks.Stop[0].hooks[0].command) < `"$env:FAKE_STOP_INPUT`"`r`n")
     $psi = New-Object Diagnostics.ProcessStartInfo $env:FAKE_CLAUDE, "/d /k rem --settings $(Split-Path -Leaf $settings)"
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
     [void][Diagnostics.Process]::Start($psi)
-    & cmd.exe /d /c "call `"$stop`""   # the first turn ends
+    if ($hooks.SessionStart) {
+      $start = Join-Path (Split-Path $env:FAKE_CLAUDE) 'start.cmd'
+      [IO.File]::WriteAllText($start, "@$($hooks.SessionStart[0].hooks[0].command) < `"$env:FAKE_STOP_INPUT`"`r`n")
+      & cmd.exe /d /c "call `"$start`""
+    }
+    if ($env:FAKE_FIRST_ROW) { [IO.File]::AppendAllText($env:FAKE_TRANSCRIPT, $env:FAKE_FIRST_ROW) }
+    else { & cmd.exe /d /c "call `"$stop`"" }   # the first turn ends
   }
   if (-not $env:QUIET_WINDOW) { return }
   $f = New-Object QuietForm
@@ -2142,6 +2149,30 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertNotIn("started:", p.stdout)
 
+    def test_a_designer_demo_takes_the_designer_settings_under_its_own(self):
+        # PR #225 review round 2 finding 3: the designer command passes ~/.claude/designer-settings.json too, so a demo
+        # without it measures less than the real session. The demo's own keys win a clash.
+        home = tempfile.mkdtemp(prefix="capture home ")
+        self.addCleanup(shutil.rmtree, home, True)
+        os.mkdir(os.path.join(home, ".claude"))
+        write(os.path.join(home, ".claude"), "designer-settings.json", json.dumps(
+            {"effortLevel": "high", "enabledPlugins": {"p@m": True}, "statusLine": {"type": "command", "command": "x"}}))
+        env = {"USERPROFILE": home}
+        code, out, png, settings = self.capture("-Agent", "designer", "-Worktree", "'%s'" % ROOT, "-Keep",
+                                                window=False, env=env)
+        with open(settings, encoding="utf-8") as f:
+            cfg = json.load(f)
+        self.assertEqual(cfg["effortLevel"], "high", out)
+        self.assertEqual(cfg["enabledPlugins"], {"p@m": True})
+        self.assertIn("statusbar.py", cfg["statusLine"]["command"])  # the demo's
+        code, out, png, settings = self.capture("-Agent", "other", "-Keep", window=False, env=env)
+        with open(settings, encoding="utf-8") as f:
+            self.assertNotIn("effortLevel", json.load(f))
+        os.remove(os.path.join(home, ".claude", "designer-settings.json"))
+        code, out, png, settings = self.capture("-Agent", "designer", window=False, env=env)
+        self.assertIn("designer-settings.json", out)  # missing: said, and the demo still starts
+        self.assertIn("started:", out)
+
     def test_a_project_is_a_plain_subfolder_name_or_refused_before_a_window_starts(self):
         # #224 (SIM 0035): a demo's project folder is a subfolder of the standing scratch folder, never a path.
         for name in ("..", ".", "a/b", "a\\b", "C:\\dev\\x", "..\\claude-setup", "-x", "a b", "lc.plain"):
@@ -2180,6 +2211,33 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
             self.assertIn("refused", out, args)
             self.assertNotIn("started:", out, args)
 
+    def test_a_prompt_with_a_control_character_is_refused_before_a_window_starts(self):
+        # PR #225 review round 2 finding 1: -Then is typed key by key, so a line break submits what comes before it
+        # and types the rest (here a ! line) into a fresh prompt, past the leading-! check.
+        for args in (("-Prompt", "hi", "-Then", '"hi`r!dir"'), ("-Prompt", "hi", "-Then", '"hi`n!dir"'),
+                     ("-Prompt", '"a`tb"'), ("-Prompt", '"a$([char]1)b"'), ("-Agent", "designer", "-Then", '"a$([char]0x1f)b"')):
+            p, png = self.run_capture(*args, window=False)
+            out = p.stdout + p.stderr
+            self.assertNotEqual(p.returncode, 0, out)
+            self.assertIn("refused", out, args)
+            self.assertNotIn("started:", out, args)
+
+    def test_only_a_read_only_slash_command_is_sent_as_a_prompt(self):
+        # PR #225 review round 2 finding 2: a built-in command runs in no turn, so no mode gates it, and /theme and
+        # /config save to the user's own config. A skill's command is refused too: a skill is prompted in words.
+        for args in (("-Prompt", "/theme"), ("-Prompt", "' /config'"), ("-Prompt", "/Context"),
+                     ("-Prompt", "hi", "-Then", "/config"), ("-Agent", "designer", "-Then", "/designer-loop"),
+                     ("-Prompt", "'/context x'")):
+            p, png = self.run_capture(*args, window=False)
+            out = p.stdout + p.stderr
+            self.assertNotEqual(p.returncode, 0, out)
+            self.assertIn("refused", out, args)
+            self.assertNotIn("started:", out, args)
+        for args in (("-Prompt", "/context"), ("-Prompt", "hi", "-Then", "/cost"), ("-Agent", "designer", "-Then", "/status"),
+                     ("-Prompt", "/help"), ("-Prompt", "'what does /theme do'")):
+            code, out, png, settings = self.capture(*args, window=False)
+            self.assertIn("started:", out, args)
+
     # Why well inside run_capture's timeout: a capture that times out never reaches its stop, and the fake demo it
     # leaves holds the test's output pipes open.
     GIVE_UP = ("-TurnWait", "30")
@@ -2193,7 +2251,8 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         shutil.copy(os.path.join(os.environ["SystemRoot"], "System32", "cmd.exe"), fake)
         transcript = write(folder, "transcript.jsonl", '{"type":"user"}\n')
         write(folder, "stop.json", json.dumps({"hook_event_name": "Stop", "transcript_path": transcript}))
-        return {"FAKE_CLAUDE": fake, "FAKE_STOP_INPUT": os.path.join(folder, "stop.json")}, folder
+        return {"FAKE_CLAUDE": fake, "FAKE_STOP_INPUT": os.path.join(folder, "stop.json"),
+                "FAKE_TRANSCRIPT": transcript}, folder
 
     def test_a_second_prompt_is_typed_after_the_first_turn_and_captured_after_its_command_output(self):
         # #223 (SIM 0034): /context after a designer's initialPrompt. A built-in command runs no turn, so no Stop hook
@@ -2222,6 +2281,17 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, *self.GIVE_UP, env=env)
         self.assertEqual(code, 0, out)
         self.assertRegex(out, r"(?s)first turn ended.*second turn ended: its Stop hook ran.*saved ")
+
+    def test_a_first_prompt_that_runs_no_turn_ends_at_its_command_output(self):
+        # PR #225 review round 2 finding 4: a -Prompt such as /context runs no turn, so no Stop hook marks its end.
+        env, folder = self.fake_engine()
+        env["FAKE_FIRST_ROW"] = ('{"type":"system","subtype":"local_command",'
+                                 '"content":"<local-command-stdout>Context usage</local-command-stdout>"}\n')
+        then = 'call "%s" & exit' % os.path.join(folder, "stop.cmd")
+        code, out, png, settings = self.capture("-Prompt", "/context", "-Then", "'%s'" % then, *self.GIVE_UP, env=env)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"(?s)first turn ended.*second turn ended: its Stop hook ran.*saved ")
+        self.assertEqual(glob.glob(settings[:-len(".json")] + ".*"), [])  # no marker of the demo's stays
 
     def test_a_kept_second_prompt_demo_keeps_its_turn_marker(self):
         # PR #225 review round 1 finding 2: the kept demo's Stop hook still writes it; the stop script removes it.
