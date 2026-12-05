@@ -75,7 +75,10 @@ def problem(command):
     if STOP_DEMO.fullmatch(command.strip()):
         return None
     if STOP_DEMO_RUN.search(command):
-        return "a stop-demo.ps1 call that is not the whole command, by its repo or absolute path, with the token written out"
+        return ("the stop script's name, stop-demo.ps1, outside the whole stop command. Where the name is data, write it as "
+                "stop-demo[.]ps1 where a pattern is read (an rg pattern, a glob; a git pathspec takes "
+                "':(top).claude/skills/live-check/stop-demo[.]ps1'), read the script with the Read or Grep tool, and commit a message "
+                "naming it with git commit -F and a message file")
     found = STOP.search(command)
     if found:
         return "a command that stops processes (%s)" % found.group().strip()

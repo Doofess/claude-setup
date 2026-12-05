@@ -1764,6 +1764,18 @@ class DemoGuardTest(GuardCase):
         ):
             self.refused_in_both(command)
 
+    def test_the_name_as_data_is_refused_with_the_spelling_that_passes(self):
+        # #229: the name in a commit message or a path triggers the refusal; the refusal teaches the bracketed spelling
+        # with the full path, and a message file.
+        err = self.refused_in_both('git commit -m "fix stop-demo.ps1"')
+        self.assertIn("':(top).claude/skills/live-check/stop-demo[.]ps1'", err)  # a pathspec from any folder
+        self.assertIn("commit -F", err)
+        self.assertIn("Read or Grep tool", err)
+        for command in ("rg -n stop-demo[.]ps1 .claude", "git add .claude/skills/live-check/stop-demo[.]ps1",
+                        "git log -- ':(top).claude/skills/live-check/stop-demo[.]ps1'"):
+            self.allowed(command, tool="PowerShell")
+            self.allowed(command)
+
     def test_every_stop_verb_is_refused_wherever_it_stands(self):
         for command in (
             "Stop-Process -Id 1234 -Force",
@@ -2060,12 +2072,16 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
     $hooks = (Get-Content -Raw $settings | ConvertFrom-Json).hooks
     $stop = Join-Path (Split-Path $env:FAKE_CLAUDE) 'stop.cmd'
     [IO.File]::WriteAllText($stop, "@$($hooks.Stop[0].hooks[0].command) < `"$env:FAKE_STOP_INPUT`"`r`n")
-    $psi = New-Object Diagnostics.ProcessStartInfo $env:FAKE_CLAUDE, "/d /k rem --settings $(Split-Path -Leaf $settings)"
+    # With FAKE_CONTEXT, a typed /context runs that file: a doskey macro in the fake's console, under cmd.exe, the
+    # name cmd reads its input as whatever its file is called.
+    $macro = if ($env:FAKE_CONTEXT) { "doskey /exename=cmd.exe /context=call `"$env:FAKE_CONTEXT`" & " } else { '' }
+    $psi = New-Object Diagnostics.ProcessStartInfo $env:FAKE_CLAUDE, "/d /k $macro rem --settings $(Split-Path -Leaf $settings)"
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
     [void][Diagnostics.Process]::Start($psi)
     if ($hooks.SessionStart) {
       $start = Join-Path (Split-Path $env:FAKE_CLAUDE) 'start.cmd'
-      [IO.File]::WriteAllText($start, "@$($hooks.SessionStart[0].hooks[0].command) < `"$env:FAKE_STOP_INPUT`"`r`n")
+      $startInput = if ($env:FAKE_START_INPUT) { $env:FAKE_START_INPUT } else { $env:FAKE_STOP_INPUT }
+      [IO.File]::WriteAllText($start, "@$($hooks.SessionStart[0].hooks[0].command) < `"$startInput`"`r`n")
       & cmd.exe /d /c "call `"$start`""
     }
     if ($env:FAKE_FIRST_ROW) { [IO.File]::AppendAllText($env:FAKE_TRANSCRIPT, $env:FAKE_FIRST_ROW) }
@@ -2083,18 +2099,30 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
   Microsoft.PowerShell.Management\Test-Path @PSBoundParameters }
 """
 
-    def run_capture(self, *args, window=True, env=None):
+    TOP_USAGE = "Usage: claude [options] [command] [prompt]"
+
+    def fake_claude(self, script):
+        """A PATH whose claude is a claude.cmd running script: capture.ps1 asks it whether a one-word -Prompt is one."""
+        folder = tempfile.mkdtemp(prefix="fake claude ")
+        self.addCleanup(shutil.rmtree, folder, True)
+        write(folder, "claude.cmd", "@echo off\r\n" + script)
+        return folder + os.pathsep + os.environ["PATH"]
+
+    def run_capture(self, *args, window=True, env=None, shell="powershell.exe"):
         folder = tempfile.mkdtemp(prefix="capture test ")
         self.addCleanup(shutil.rmtree, folder, True)
         png = os.path.join(folder, "a.png")
         command = self.QUIET_WINDOW + "& '%s' -Out '%s' -Wait 2 %s; exit $LASTEXITCODE" % (CAPTURE, png, " ".join(args))
         env = dict(os.environ, QUIET_WINDOW="1" if window else "", **(env or {}))
-        p = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command], env=env,
+        # Why a stub claude by default: a one-word -Prompt is checked with claude --help, never the installed engine's.
+        if env["PATH"] == os.environ["PATH"]:
+            env["PATH"] = self.fake_claude("echo %s\r\n" % self.TOP_USAGE)
+        p = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", command], env=env,
                            capture_output=True, text=True, timeout=180, creationflags=OWN_CONSOLE)
         return p, png
 
-    def capture(self, *args, window=True, env=None):
-        p, png = self.run_capture(*args, window=window, env=env)
+    def capture(self, *args, window=True, env=None, shell="powershell.exe"):
+        p, png = self.run_capture(*args, window=window, env=env, shell=shell)
         token = re.search(r"livecheck-([0-9a-f]{32})", p.stdout)
         self.assertIsNotNone(token, p.stdout + p.stderr)
         settings = os.path.join(StopDemoScriptTest.temp_path(), "livecheck-%s.json" % token.group(1))
@@ -2185,6 +2213,20 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         code, out, png, settings = self.capture("-Agent", "designer", window=False, env=env)
         self.assertIn("designer-settings.json", out)  # missing: said, and the demo still starts
         self.assertIn("started:", out)
+        write(os.path.join(home, ".claude"), "designer-settings.json", "{")  # #226 item 4: malformed, the same
+        code, out, png, settings = self.capture("-Agent", "designer", window=False, env=env)
+        self.assertIn("designer-settings.json", out)
+        self.assertIn("started:", out)
+        write(os.path.join(home, ".claude"), "designer-settings.json", '"x"')  # PR #230 review 4: JSON, no object
+        code, out, png, settings = self.capture("-Agent", "designer", "-Keep", window=False, env=env)
+        self.assertIn("designer-settings.json", out)
+        with open(settings, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {})  # a string's Length is no key
+        # PR #230 review round 2: pwsh 7 unrolls a top-level [{...}] into its one object.
+        write(os.path.join(home, ".claude"), "designer-settings.json", '[{"effortLevel": "high"}]')
+        code, out, png, settings = self.capture("-Agent", "designer", "-Keep", window=False, env=env, shell="pwsh")
+        with open(settings, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {}, out)
 
     def test_a_project_is_a_plain_subfolder_name_or_refused_before_a_window_starts(self):
         # #224 (SIM 0035): a demo's project folder is a subfolder of the standing scratch folder, never a path.
@@ -2228,12 +2270,56 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         # PR #225 review round 2 finding 1: -Then is typed key by key, so a line break submits what comes before it
         # and types the rest (here a ! line) into a fresh prompt, past the leading-! check.
         for args in (("-Prompt", "hi", "-Then", '"hi`r!dir"'), ("-Prompt", "hi", "-Then", '"hi`n!dir"'),
-                     ("-Prompt", '"a`tb"'), ("-Prompt", '"a$([char]1)b"'), ("-Agent", "designer", "-Then", '"a$([char]0x1f)b"')):
+                     ("-Prompt", '"a`tb"'), ("-Prompt", '"a$([char]1)b"'), ("-Agent", "designer", "-Then", '"a$([char]0x1f)b"'),
+                     ("-Prompt", '"a$([char]0x7f)b"'), ("-Prompt", "hi", "-Then", '"a$([char]0x9b)b"')):  # #226: DEL, C1
             p, png = self.run_capture(*args, window=False)
             out = p.stdout + p.stderr
             self.assertNotEqual(p.returncode, 0, out)
             self.assertIn("refused", out, args)
             self.assertNotIn("started:", out, args)
+
+    def assert_refused_before_a_window(self, *args):
+        p, png = self.run_capture(*args, window=False)
+        out = p.stdout + p.stderr
+        self.assertEqual(p.returncode, 1, "%r\n%s" % (args, out))
+        self.assertIn("refused", out, args)
+        self.assertNotIn("started:", out, args)
+
+    def test_a_prompt_that_starts_with_a_tui_prefix_or_an_option_dash_is_refused(self):
+        # #226 items 1 and 2: claude.exe reads a -Prompt that starts with - as an option; & and #, beside !, are refused
+        # unprobed. -Then is typed into the TUI, so the rule is the same for both.
+        for args in (("-Prompt", "'- list skills'"), ("-Prompt", "'&web'"), ("-Prompt", "' #note'"),
+                     ("-Prompt", "hi", "-Then", "'&web'"), ("-Prompt", "hi", "-Then", "'#note'"),
+                     ("-Prompt", "hi", "-Then", "'-x'")):
+            self.assert_refused_before_a_window(*args)
+
+    def test_a_prompt_that_is_a_claude_subcommand_name_is_refused(self):
+        # PR #230 review rounds 1 and 2: claude.exe runs a whole -Prompt that names a subcommand, listed (update) or
+        # hidden (rc, Remote Control), as that subcommand, with no session (2.1.337). Each one-word -Prompt is asked:
+        # `claude <word> --help` prints the top-level usage only for a prompt. Here a fake answers.
+        env = {"PATH": self.fake_claude(
+            'if "%1"=="rc" (echo.& echo Remote Control - Control local sessions& exit /b 0)\r\n'
+            'if "%1"=="update" (echo Usage: claude update^|upgrade [options]& exit /b 0)\r\n'
+            'if "%1"=="silent" exit /b 1\r\n'
+            "echo " + self.TOP_USAGE + "\r\n")}
+        for prompt in ("rc", "' update'", "silent"):  # silent: no answer, or a failed call, is refused too
+            p, png = self.run_capture("-Prompt", prompt, window=False, env=env)
+            out = p.stdout + p.stderr
+            self.assertEqual(p.returncode, 1, "%s\n%s" % (prompt, out))
+            self.assertIn("refused", out, prompt)
+            self.assertNotIn("started:", out, prompt)
+        for prompt in ("hello", "'update the docs'"):  # a prompt, or not the whole argument
+            code, out, png, settings = self.capture("-Prompt", prompt, window=False, env=env)
+            self.assertIn("started:", out, prompt)
+
+    def test_a_second_prompt_that_ends_in_a_backslash_is_refused(self):
+        # #226 item 5: typed last, a \ makes Enter a new line, so -Then is never sent.
+        self.assert_refused_before_a_window("-Prompt", "hi", "-Then", "'C:\\x\\'")
+
+    def test_a_second_prompt_after_both_an_agent_and_a_prompt_is_refused(self):
+        # #226 item 8: whether the agent's initialPrompt and -Prompt run as two first turns is unprobed; if they do,
+        # -Then is typed mid-turn.
+        self.assert_refused_before_a_window("-Agent", "designer", "-Prompt", "hi", "-Then", "/context")
 
     def test_only_a_read_only_slash_command_is_sent_as_a_prompt(self):
         # PR #225 review round 2 finding 2: a built-in command runs in no turn, so no mode gates it, and /theme and
@@ -2269,6 +2355,14 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         return {"FAKE_CLAUDE": fake, "FAKE_STOP_INPUT": os.path.join(folder, "stop.json"),
                 "FAKE_TRANSCRIPT": transcript}, folder
 
+    def context_row(self, env, folder, stream="stdout"):
+        """A typed /context appends a command-output row to the fake's transcript, then ends the fake."""
+        row = write(folder, "row.jsonl", '{"type":"system","subtype":"local_command",'
+                    '"content":"<local-command-%s>Context usage</local-command-%s>"}\n' % (stream, stream))
+        env["FAKE_CONTEXT"] = write(folder, "context.cmd", '@type "%s" >> "%s"\r\nexit\r\n' % (
+            row, os.path.join(folder, "transcript.jsonl")))
+        return row
+
     def test_a_second_prompt_is_typed_after_the_first_turn_and_captured_after_its_command_output(self):
         # #223 (SIM 0034): /context after a designer's initialPrompt. A built-in command runs no turn, so no Stop hook
         # fires; its output row in the transcript ends it. The typed line appends that row, then ends the fake.
@@ -2276,11 +2370,8 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         for stream in ("stdout", "stderr"):
             with self.subTest(stream=stream):
                 env, folder = self.fake_engine()
-                row = write(folder, "row.jsonl", '{"type":"system","subtype":"local_command",'
-                            '"content":"<local-command-%s>Context usage</local-command-%s>"}\n' % (stream, stream))
-                then = 'type "%s" >> "%s" & exit' % (row, os.path.join(folder, "transcript.jsonl"))
-                code, out, png, settings = self.capture("-Agent", "designer", "-Then", "'%s'" % then, *self.GIVE_UP,
-                                                        env=env)
+                self.context_row(env, folder, stream)
+                code, out, png, settings = self.capture("-Agent", "designer", "-Then", "/context", *self.GIVE_UP, env=env)
                 self.assertEqual(code, 0, out)
                 with open(os.path.join(folder, "transcript.jsonl")) as f:
                     self.assertIn("Context usage", f.read())  # typed and run
@@ -2318,6 +2409,26 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertEqual(code, 1, out)
         self.assertIn("-Then was not typed", out)
         self.assertNotIn("second turn", out)
+
+    def test_an_ordinary_second_turn_ends_only_at_its_stop_hook(self):
+        # #226 item 10: the second wait took any command-output row as its end, a plain -Then's too.
+        env, folder = self.fake_engine()
+        row = self.context_row(env, folder)
+        then = 'type "%s" >> "%s" & exit' % (row, os.path.join(folder, "transcript.jsonl"))
+        code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, "-TurnWait", "5", env=env)
+        self.assertEqual(code, 1, out)
+        self.assertIn("the second turn did not end", out)
+
+    def test_an_empty_transcript_path_at_the_first_turns_end_falls_back_to_the_sessions_start(self):
+        # #226 item 7: the second wait read the transcript the Stop hook named, '' here, so /context's row never counted.
+        env, folder = self.fake_engine()
+        self.context_row(env, folder)
+        env["FAKE_START_INPUT"] = env["FAKE_STOP_INPUT"]
+        env["FAKE_STOP_INPUT"] = write(folder, "stop-empty.json", json.dumps({"hook_event_name": "Stop",
+                                                                             "transcript_path": ""}))
+        code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "/context", *self.GIVE_UP, env=env)
+        self.assertEqual(code, 0, out)
+        self.assertIn("second turn ended: its command output", out)
 
     def test_a_kept_second_prompt_demo_keeps_its_turn_marker(self):
         # PR #225 review round 1 finding 2: the kept demo's Stop hook still writes it; the stop script removes it.
@@ -2456,7 +2567,31 @@ class EmptyScratchScriptTest(unittest.TestCase):
         self.assertTrue(all(os.path.isfile(f) for f in self.files))
         self.assertTrue(os.path.exists(junction))
 
-    def empty_redirected(self, target):
+    def test_a_folder_still_pending_delete_is_made_on_a_retry(self):
+        # #226 item 6: a folder just deleted can stay pending-delete while an indexer holds a handle (access denied).
+        fails = [PermissionError(13, "Access is denied")] * 2
+
+        def mkdir(path, *args, real=os.mkdir, **kwargs):  # the real one: empty_redirected patches os.mkdir itself
+            if fails:
+                raise fails.pop()
+            return real(path, *args, **kwargs)
+        code, out = self.empty_redirected(self.fixture, mkdir=mkdir)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(os.listdir(self.fixture), [])
+
+    def test_a_delete_still_pending_is_retried(self):
+        # PR #230 review 2: the same race hits rmtree: WinError 145 (not empty) while a file inside is pending delete.
+        fails = [OSError(41, "The directory is not empty", SCRATCH, 145)]
+
+        def rmtree(path, *args, real=shutil.rmtree, **kwargs):
+            if fails:
+                raise fails.pop()
+            return real(path, *args, **kwargs)
+        code, out = self.empty_redirected(self.fixture, rmtree=rmtree)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(os.listdir(self.fixture), [])
+
+    def empty_redirected(self, target, mkdir=os.mkdir, rmtree=shutil.rmtree):
         """Run main() on the literal path, with the script's own two calls on it (rmtree, mkdir) sent to target."""
         module = load(EMPTY_SCRATCH, "empty_scratch")
 
@@ -2466,8 +2601,8 @@ class EmptyScratchScriptTest(unittest.TestCase):
                 return real(target, *args, **kwargs)
             return call
 
-        with mock.patch.object(module.shutil, "rmtree", to_target(shutil.rmtree)), \
-                mock.patch.object(module.os, "mkdir", to_target(os.mkdir)), \
+        with mock.patch.object(module.shutil, "rmtree", to_target(rmtree)), \
+                mock.patch.object(module.os, "mkdir", to_target(mkdir)), \
                 mock.patch.object(sys, "stdout", io.StringIO()) as out:
             code = module.main([SCRATCH])
         return code, out.getvalue()

@@ -14,14 +14,27 @@ if ($Then -and -not $turns) {
   Write-Output 'refused: -Then is typed once the first turn ends, and a demo with no -Prompt or -Agent runs none. Pass the prompt as -Prompt.'
   exit 1
 }
-# Why no leading ! (PR #225 review): typed, it runs as a shell command in bash mode, which no permission mode gates.
-if ($Prompt.TrimStart().StartsWith('!') -or $Then.TrimStart().StartsWith('!')) {
-  Write-Output 'refused: a -Prompt or -Then that starts with ! runs as a shell command, which dontAsk cannot refuse.'
+# Why not with both (#226): whether an agent's initialPrompt and -Prompt run as two first turns is unprobed; if they do,
+# -Then is typed into a busy session.
+if ($Then -and $Agent -and $Prompt) {
+  Write-Output 'refused: -Then waits for one first turn, and -Agent with -Prompt may run two. Drop -Agent or -Prompt.'
   exit 1
 }
-# Why no control character (PR #225 review round 2): type_prompt.py types each one as a key, so a line break submits
-# what comes before it and types the rest into an empty prompt, past the check above.
-if ("$Prompt$Then" -match '[\x00-\x1f]') {
+# Why no leading !, &, # or - (PR #225 review; #226): a typed ! runs a shell command no permission mode gates, & and #
+# are refused unprobed as TUI prefixes too, and claude.exe reads a -Prompt's leading - as an option and does not start.
+if ($Prompt.TrimStart() -match '^[!&#-]' -or $Then.TrimStart() -match '^[!&#-]') {
+  Write-Output ('refused: a -Prompt or -Then that starts with !, &, # or - is not sent: ! runs a shell command, which ' +
+    'dontAsk cannot refuse, & and # are the TUI''s own prefixes, and claude.exe reads a leading - as an option.')
+  exit 1
+}
+# Why no trailing \ (#226): typed last, it makes Enter a new line, so -Then is never sent and its wait runs out.
+if ($Then.EndsWith('\')) {
+  Write-Output 'refused: a -Then that ends in \ is never sent: the \ makes Enter a new line.'
+  exit 1
+}
+# Why no control character (PR #225 review round 2; DEL and C1, #226): type_prompt.py types each one as a key, so a
+# line break submits what comes before it and types the rest into an empty prompt, past the leading-! check.
+if ("$Prompt$Then" -match '[\x00-\x1f\x7f-\x9f]') {
   Write-Output 'refused: a -Prompt or -Then holds a control character (a line break, a tab): pass one line of plain text.'
   exit 1
 }
@@ -32,6 +45,16 @@ foreach ($typed in $Prompt, $Then) {
   if ($typed.Trim().StartsWith('/') -and $typed.Trim() -cne '/context') {
     Write-Output ("refused: '$($typed.Trim())' runs as a command, which no permission mode gates. Of the slash commands " +
       'only /context, which only reads and whose end shows in the transcript, is sent; prompt a skill in words.')
+    exit 1
+  }
+}
+# Why each one-word -Prompt is asked first (PR #230 review): claude.exe runs one that names a subcommand, listed or
+# hidden (update, rc for Remote Control), as that subcommand (2.1.337); only the top-level usage marks a prompt.
+$word = $Prompt.Trim()
+if ($word -and $word -notmatch '\s') {
+  $first = try { @(& claude $word --help 2>$null | Where-Object { "$_".Trim() })[0] } catch { '' }
+  if ("$first".Trim() -cne 'Usage: claude [options] [command] [prompt]') {
+    Write-Output "refused: claude.exe may run a -Prompt of '$word' as a subcommand, not a prompt. Say it in more words."
     exit 1
   }
 }
@@ -106,16 +129,27 @@ if ($Then) {
 # --settings, so a demo without its keys measures less than the real session. The demo's own keys win a clash.
 if ($Agent -eq 'designer') {
   $designerSettings = Join-Path $HOME '.claude\designer-settings.json'
-  if (Test-Path -LiteralPath $designerSettings) {
-    foreach ($key in ([IO.File]::ReadAllText($designerSettings) | ConvertFrom-Json).PSObject.Properties) {
+  # Why caught, and only an object (#226, PR #230 review): a missing or malformed file, or JSON that is no object (a
+  # string's Length would merge as a key; pwsh 7 unrolls a [{...}] into its object), is reported, and the demo starts.
+  $designer = try {
+    $raw = [IO.File]::ReadAllText($designerSettings)
+    if ($raw.Trim().StartsWith('{')) { $raw | ConvertFrom-Json }
+  } catch { $null }
+  if ($designer -is [Management.Automation.PSCustomObject]) {
+    foreach ($key in $designer.PSObject.Properties) {
       if (-not $cfg.Contains($key.Name)) { $cfg[$key.Name] = $key.Value }
     }
-  } else { Write-Output "$designerSettings is missing: the demo runs without the designer's settings" }
+  } else { Write-Output "$designerSettings is missing or not a JSON object: the demo runs without the designer's settings" }
 }
 # The transcript path of each turn that ended, one line each, as turn_end.py wrote them; none while the hook writes.
 function Read-Turns {
   try { if (Test-Path -LiteralPath $marker) { return , @([IO.File]::ReadAllLines($marker)) } } catch { }
   return , @()
+}
+# The transcript path the SessionStart hook noted, or '' while it has none.
+function Read-Started {
+  try { if (Test-Path -LiteralPath $startMarker) { return [string][IO.File]::ReadAllLines($startMarker)[0] } } catch { }
+  return ''
 }
 # Whether a command's output row (`<local-command-stdout>`, or `-stderr` for one that fails, 2.1.337) reached the
 # transcript past byte $from: a built-in command such as /context runs no turn, so no Stop hook marks its end.
@@ -134,14 +168,17 @@ function Test-CommandOutput([string]$path, [long]$from) {
 function Send-Then {
   $deadline = (Get-Date).AddSeconds($TurnWait)
   $started = ''
-  # Why a command's output row ends only a /context first step (PR #225 review round 5): during an ordinary first turn
-  # an early row would have -Then typed mid-turn, and that turn's own Stop counted as the second turn's end.
+  # Why a command's output row ends only a /context step (PR #225 review round 5; the second, #226): during an ordinary
+  # first turn an early row would have -Then typed mid-turn, and that turn's own Stop counted as the second turn's end.
   $noTurn = $Prompt.Trim() -ceq '/context'
+  $thenNoTurn = $Then.Trim() -ceq '/context'
   while ((Read-Turns).Count -lt 1 -and (Get-Date) -lt $deadline) {
-    try { if (-not $started -and (Test-Path -LiteralPath $startMarker)) { $started = [IO.File]::ReadAllLines($startMarker)[0] } } catch { }
+    if (-not $started) { $started = Read-Started }
     if ($noTurn -and (Test-CommandOutput $started 0)) { break }
     Start-Sleep -Milliseconds 500
   }
+  # Why read once more (PR #230 review): the wait may have ended before the start marker was read.
+  if (-not $started) { $started = Read-Started }
   $ended = Read-Turns
   if ($ended.Count -lt 1 -and -not ($noTurn -and (Test-CommandOutput $started 0))) {
     Write-Output "the first turn did not end within $TurnWait s: -Then was not typed"; return
@@ -150,7 +187,8 @@ function Send-Then {
     Where-Object { $_.CommandLine -and $_.CommandLine.Contains("livecheck-$token.json") })
   # Why exactly one: typing into any other claude.exe could reach the owner's own session.
   if ($demo.Count -ne 1) { Write-Output "-Then was not typed: $($demo.Count) claude.exe processes carry livecheck-$token.json"; return }
-  $transcript = if ($ended.Count) { $ended[-1] } else { $started }
+  # Why the fallback (#226): a Stop hook given an empty transcript_path notes '', where no output row is ever found.
+  $transcript = if ($ended.Count -and $ended[-1]) { $ended[-1] } else { $started }
   $from = if ($transcript -and (Test-Path -LiteralPath $transcript)) { (Get-Item -LiteralPath $transcript).Length } else { 0 }
   Write-Output "first turn ended: typing -Then into claude.exe $($demo[0].ProcessId)"
   $text = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Then))
@@ -159,7 +197,7 @@ function Send-Then {
   $deadline = (Get-Date).AddSeconds($TurnWait)
   while ((Get-Date) -lt $deadline) {
     if ((Read-Turns).Count -gt $ended.Count) { Write-Output 'second turn ended: its Stop hook ran'; $script:thenEnded = $true; return }
-    if (Test-CommandOutput $transcript $from) { Write-Output 'second turn ended: its command output reached the transcript'; $script:thenEnded = $true; return }
+    if ($thenNoTurn -and (Test-CommandOutput $transcript $from)) { Write-Output 'second turn ended: its command output reached the transcript'; $script:thenEnded = $true; return }
     Start-Sleep -Milliseconds 500
   }
   Write-Output "the second turn did not end within $TurnWait s"

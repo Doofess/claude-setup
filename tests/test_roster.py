@@ -311,10 +311,13 @@ class RosterTest(unittest.TestCase):
         # it as `stop-demo[.]ps1`, which the guard's pattern misses and git takes as a pathspec glob (the lead's probe,
         # 2026-12-05), and says to commit from a message file; its reason sits beside it (PR #228 review). Round 3: the
         # brackets reach a literal-path command as typed, so the spelling is for a pattern and an exact path goes through
-        # the file tools; the message file sits in the ticket's scratch subfolder, as the Commands section says.
+        # the file tools; the message file sits in the ticket's scratch subfolder, as the Commands section says. #229: git
+        # reads a pathspec from the current folder, so the bare name, or a repo path from a subfolder, matches nothing,
+        # silently; `:(top)` reads it from the repo root (the lead's probe, 2026-12-05).
         lines = lines_with_text(self.section("skill-writer", "Guards"), "`demo_guard.py`")
         self.assertEqual(len(lines), 1)
-        for token in ("the stop script's name", "`stop-demo[.]ps1` where a pattern is read", "Read or Grep tool",
+        for token in ("the stop script's name", "`stop-demo[.]ps1` where a pattern is read",
+                      "git pathspec takes `':(top).claude/skills/live-check/stop-demo[.]ps1'`", "Read or Grep tool",
                       "`git commit -F`", "`<scratchpad>/<ticket>/`", "`claude.exe`"):
             self.assertIn(token, lines[0], token)
 
