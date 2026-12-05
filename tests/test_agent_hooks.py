@@ -2099,18 +2099,30 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
   Microsoft.PowerShell.Management\Test-Path @PSBoundParameters }
 """
 
-    def run_capture(self, *args, window=True, env=None):
+    TOP_USAGE = "Usage: claude [options] [command] [prompt]"
+
+    def fake_claude(self, script):
+        """A PATH whose claude is a claude.cmd running script: capture.ps1 asks it whether a one-word -Prompt is one."""
+        folder = tempfile.mkdtemp(prefix="fake claude ")
+        self.addCleanup(shutil.rmtree, folder, True)
+        write(folder, "claude.cmd", "@echo off\r\n" + script)
+        return folder + os.pathsep + os.environ["PATH"]
+
+    def run_capture(self, *args, window=True, env=None, shell="powershell.exe"):
         folder = tempfile.mkdtemp(prefix="capture test ")
         self.addCleanup(shutil.rmtree, folder, True)
         png = os.path.join(folder, "a.png")
         command = self.QUIET_WINDOW + "& '%s' -Out '%s' -Wait 2 %s; exit $LASTEXITCODE" % (CAPTURE, png, " ".join(args))
         env = dict(os.environ, QUIET_WINDOW="1" if window else "", **(env or {}))
-        p = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command], env=env,
+        # Why a stub claude by default: a one-word -Prompt is checked with claude --help, never the installed engine's.
+        if env["PATH"] == os.environ["PATH"]:
+            env["PATH"] = self.fake_claude("echo %s\r\n" % self.TOP_USAGE)
+        p = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", command], env=env,
                            capture_output=True, text=True, timeout=180, creationflags=OWN_CONSOLE)
         return p, png
 
-    def capture(self, *args, window=True, env=None):
-        p, png = self.run_capture(*args, window=window, env=env)
+    def capture(self, *args, window=True, env=None, shell="powershell.exe"):
+        p, png = self.run_capture(*args, window=window, env=env, shell=shell)
         token = re.search(r"livecheck-([0-9a-f]{32})", p.stdout)
         self.assertIsNotNone(token, p.stdout + p.stderr)
         settings = os.path.join(StopDemoScriptTest.temp_path(), "livecheck-%s.json" % token.group(1))
@@ -2210,6 +2222,11 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertIn("designer-settings.json", out)
         with open(settings, encoding="utf-8") as f:
             self.assertEqual(json.load(f), {})  # a string's Length is no key
+        # PR #230 review round 2: pwsh 7 unrolls a top-level [{...}] into its one object.
+        write(os.path.join(home, ".claude"), "designer-settings.json", '[{"effortLevel": "high"}]')
+        code, out, png, settings = self.capture("-Agent", "designer", "-Keep", window=False, env=env, shell="pwsh")
+        with open(settings, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {}, out)
 
     def test_a_project_is_a_plain_subfolder_name_or_refused_before_a_window_starts(self):
         # #224 (SIM 0035): a demo's project folder is a subfolder of the standing scratch folder, never a path.
@@ -2277,23 +2294,21 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
             self.assert_refused_before_a_window(*args)
 
     def test_a_prompt_that_is_a_claude_subcommand_name_is_refused(self):
-        # PR #230 review 1: claude.exe runs a whole -Prompt that names a subcommand (update, install) as that
-        # subcommand, with no session (2.1.337). The names are read from claude --help: here a fake's.
-        folder = tempfile.mkdtemp(prefix="fake help ")
-        self.addCleanup(shutil.rmtree, folder, True)
-        write(folder, "claude.cmd", "@echo off\r\necho Usage: claude [options] [command] [prompt]\r\necho.\r\n"
-              "echo Arguments:\r\necho   prompt   Your prompt\r\necho.\r\necho Commands:\r\n"
-              "echo   mcp                       Configure MCP servers\r\n"
-              "echo   update^|upgrade            Check for updates and\r\n"
-              "echo                             install if available\r\n")
-        env = {"PATH": folder + os.pathsep + os.environ["PATH"]}
-        for prompt in ("mcp", "' Upgrade'", "update", "help"):
+        # PR #230 review rounds 1 and 2: claude.exe runs a whole -Prompt that names a subcommand, listed (update) or
+        # hidden (rc, Remote Control), as that subcommand, with no session (2.1.337). Each one-word -Prompt is asked:
+        # `claude <word> --help` prints the top-level usage only for a prompt. Here a fake answers.
+        env = {"PATH": self.fake_claude(
+            'if "%1"=="rc" (echo.& echo Remote Control - Control local sessions& exit /b 0)\r\n'
+            'if "%1"=="update" (echo Usage: claude update^|upgrade [options]& exit /b 0)\r\n'
+            'if "%1"=="silent" exit /b 1\r\n'
+            "echo " + self.TOP_USAGE + "\r\n")}
+        for prompt in ("rc", "' update'", "silent"):  # silent: no answer, or a failed call, is refused too
             p, png = self.run_capture("-Prompt", prompt, window=False, env=env)
             out = p.stdout + p.stderr
             self.assertEqual(p.returncode, 1, "%s\n%s" % (prompt, out))
             self.assertIn("refused", out, prompt)
             self.assertNotIn("started:", out, prompt)
-        for prompt in ("prompt", "install", "'update the docs'"):  # not a command here, or not the whole argument
+        for prompt in ("hello", "'update the docs'"):  # a prompt, or not the whole argument
             code, out, png, settings = self.capture("-Prompt", prompt, window=False, env=env)
             self.assertIn("started:", out, prompt)
 
