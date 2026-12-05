@@ -1979,6 +1979,19 @@ class StopDemoScriptTest(unittest.TestCase):
         self.assertFalse(os.path.exists(settings))
         self.assertFalse(os.path.exists(marker))
 
+    def test_a_late_start_marker_goes_with_its_settings_file(self):
+        # PR #225 review round 3 finding 1: a SessionStart hook that runs after capture.ps1 removed livecheck-<token>.start
+        # (a slow start-up, a trust prompt, a kept demo still booting) writes it again.
+        token = uuid.uuid4().hex
+        settings = self.settings_file(token)
+        marker = settings[:-len(".json")] + ".start"
+        with open(marker, "w") as f:
+            f.write("transcript.jsonl\n")
+        self.addCleanup(lambda: os.path.exists(marker) and os.remove(marker))
+        code, out = self.stop_demo("livecheck-" + token)
+        self.assertEqual(code, 0, out)
+        self.assertFalse(os.path.exists(marker))
+
     def test_the_one_demo_is_stopped_named_and_cleaned_up(self):
         token = uuid.uuid4().hex
         demo, settings = self.fake_demo(token), self.settings_file(token)

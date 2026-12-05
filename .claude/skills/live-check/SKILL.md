@@ -34,7 +34,7 @@ Three scripts, run from the repo root with `pwsh -NoProfile -File`, and `empty_s
 
 - The token is the one `capture.ps1 -Keep` printed, written out. Shell state does not carry between tool calls, so a `$token` there is empty, and `livecheck-` alone would match every demo on the PC. Anything but `livecheck-` and 32 lowercase hex is refused (exit 1).
 - Stops only the `claude.exe` whose command line carries `livecheck-<token>.json` and prints what it stopped. It never stops Windows Terminal, OpenConsole, conhost or a parent.
-- Then, always, sends `WM_CLOSE` to its window (`LIVECHK` and the token's first 8 hex) and removes the temp settings file and a `-Then` demo's turn marker beside it: also when the demo had already exited, or exited during the stop, or the stop was denied.
+- Then, always, sends `WM_CLOSE` to its window (`LIVECHK` and the token's first 8 hex) and removes the temp settings file and a `-Then` demo's markers beside it: also when the demo had already exited, or exited during the stop, or the stop was denied.
 - Exit 0 when the demo is stopped or was already gone. Exit 1 for a denied stop, and for more than one such process, where it stops and closes nothing.
 - The agents that preload this skill carry `demo_guard.py`. It allows this script only as the whole command, by its repo path or an absolute path ending in it, with the token written out, and refuses every other way of stopping a process.
 
