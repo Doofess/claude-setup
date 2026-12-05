@@ -409,6 +409,8 @@ class RosterTest(unittest.TestCase):
         # Why (#111, SIM 0008 and 0006): no timeout lifts the cap, so with three or four agents at once a whole run
         # moves to the background, and an agent that polls it or reports early loses its result. Its runtime grows
         # with the suite, so the note states none (the copies drifted twice) and is the same in every file.
+        # Why (#222, SIM 0008 attempt 7): notices came early with empty output, and the agent started three more
+        # whole runs at once, so the note says a result counts only with its counts line and one run goes at a time.
         notes = {}
         for name in ROSTER:
             for line in lines_with_text(self.agents[name][1], "`%s`" % SUITE):
@@ -420,6 +422,9 @@ class RosterTest(unittest.TestCase):
         note = next(iter(notes.values()))
         self.assertEqual(re.findall(r"\b(\d+) s\b", note), [str(SUBAGENT_FOREGROUND_CAP_S)], note)
         self.assertIn("completion notice", note)
+        for promise in ("counts line", "`Ran N tests` with `OK`", "`claude plugin test`", "empty output",
+                        "one whole run of yours", "say so in the report"):
+            self.assertIn(promise, note)
 
     def test_an_agent_with_both_shells_is_told_which_runs_each_shell_only_command(self):
         # #94: `< /dev/null` or `timeout 120` fails in PowerShell, `$PSVersionTable` in Bash. In an agent that holds both,

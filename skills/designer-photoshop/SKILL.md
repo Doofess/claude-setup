@@ -19,7 +19,7 @@ Each prints the script's JSON. Its exit code says what happened:
 - 0: done.
 - 1: the script failed; the JSON's `error` and `line` say where.
 - 2: a usage error or a refused path, before Photoshop is touched.
-- 3: no Photoshop on this PC. Tell the user: Photoshop is theirs to install, and `install.ps1` never does.
+- 3: no Photoshop on this PC. Tell the user that edits through Photoshop need the PC that has it, and offer what this PC does meanwhile: a cut-out with the loop's `cutout.py` (rembg), or a resize or format change with ImageMagick (`magick`).
 - 4: Photoshop gave no answer within `-TimeoutSec` (default 300), most often because a dialog is open. The message lists Photoshop's open windows: ask the user to close the one it names, then run the step again.
 
 The first call of a session starts Photoshop, which takes up to half a minute and takes focus: tell the user before you make it.
