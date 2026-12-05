@@ -1701,8 +1701,8 @@ function Find-DesignerTool([pscustomobject]$tool, [scriptblock]$which) {
 # Installs $tool by its Route when Find-DesignerTool finds none, or, for a tool marked Upgrade that it finds, runs
 # `winget upgrade` of its id; then runs $refreshPath (an installer's PATH entry is only in the registry) and looks again.
 # $winget and $npm run the CLIs (scriptblocks that get the arguments). Returns Name, Action ('none', 'installed',
-# 'upgraded', 'kept' (an upgrade failed and the copy that was there stays), 'skipped' (see $elevated) or 'failed'),
-# Path, Error and Note (why an upgrade changed nothing).
+# 'upgraded', 'kept' (an upgrade failed and the copy that was there stays), 'skipped' (see $elevated), 'refused'
+# (winget's 0x8A15007D in a run that is not elevated) or 'failed'), Path, Error and Note (why an upgrade changed nothing).
 # $elevated: this run holds an administrator token. winget then refuses a user-scope (no Scope) package with
 # 0x8A15007D (#197 live check, 2026-12-05; agent-wiki shared/notes/windows/2026-12-05-winget-portable-admin-context.md),
 # so a missing one is skipped, not tried, and Error says to run the install from a normal terminal. The user's call:
