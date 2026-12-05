@@ -2292,6 +2292,8 @@ $fakeWinget = {
   Add-Content -LiteralPath $in.log -Value ('winget ' + ($args -join ' '))
   if ($in.winget -eq 'missing') { throw [System.Management.Automation.CommandNotFoundException]::new('winget') }
   if ($in.winget -eq 'fail') { Write-Output 'Installer failed with exit code: 1602'; $global:LASTEXITCODE = 1602; return }
+  # winget refusing a user-scope package from an administrator token, in words the install must not read.
+  if ($in.winget -eq 'admin') { Write-Output 'Vorgang nicht zulaessig'; $global:LASTEXITCODE = -1978335107; return }
   if ($args[0] -eq 'upgrade') {
     # The exit codes winget gave on this PC on 2026-12-04 (agent-wiki shared/notes/windows, designer local tools).
     if ($in.upgrade -eq 'current') { Write-Output 'No available upgrade found.'; $global:LASTEXITCODE = -1978335189; return }
@@ -2326,7 +2328,7 @@ $tools = @(Get-DesignerTools $in.lad $in.pf $in.ad)
 if ($in.sha) { ($tools | Where-Object { $_.Route -eq 'zip' }).Sha256 = $in.sha }
 function Invoke-Tool([string]$name) {
   $t = $tools | Where-Object { $_.Name -eq $name }
-  Install-DesignerTool $t -which $fakeWhich -winget $fakeWinget -npm $fakeNpm -download $fakeDownload -addPath $fakePath
+  Install-DesignerTool $t -which $fakeWhich -winget $fakeWinget -npm $fakeNpm -download $fakeDownload -addPath $fakePath -elevated ([bool]$in.elevated)
 }
 """
 
@@ -2492,6 +2494,45 @@ class DesignerCliToolsBase:
                 self.assertEqual((out["Action"], out["Path"]), ("failed", ""), out)
                 self.assertIn("Inkscape.Inkscape", out["Error"])
                 self.assertIn(reason, out["Error"])
+
+    # The run from an elevated terminal (#197 live check, 2026-12-05): winget refuses a user-scope portable there
+    # (0x8A15007D), so the install does not try one, and says how to get it.
+    def test_an_elevated_run_skips_a_missing_user_scope_winget_tool_and_says_why(self):
+        for name in ("resvg", "pastel"):
+            with self.subTest(name=name):
+                out = self.install(name, elevated=True)
+                self.assertEqual((out["Action"], out["Path"]), ("skipped", ""), out)
+                self.assertEqual(out["Error"], "%s: install.cmd runs as administrator, and winget installs %s only for "
+                                 "your user from a normal terminal: open one without admin and run install.cmd again"
+                                 % (name, name))
+        self.assertEqual(self.calls(), [])
+
+    def test_an_elevated_run_keeps_a_found_tool_and_installs_the_others_as_before(self):
+        # Only a missing user-scope winget tool is skipped: the machine installers, npm and the zip run elevated too.
+        resvg = self.lands["linebender.resvg"]
+        os.makedirs(os.path.dirname(resvg))
+        open(resvg, "w").close()
+        out = self.install("resvg", elevated=True)
+        self.assertEqual((out["Action"], out["Path"], out["Error"]), ("none", resvg, ""), out)
+        self.assertEqual(self.calls(), [])
+        out = self.install("Inkscape", elevated=True)
+        self.assertEqual((out["Action"], out["Path"]), ("installed", self.lands["Inkscape.Inkscape"]), out)
+        self.assertEqual(self.install("svgo", elevated=True)["Action"], "installed")
+        zip_path, digest = self.vtracer_zip()
+        self.assertEqual(self.install("vtracer", zip=zip_path, sha=digest, elevated=True)["Action"], "installed")
+        bin_dir = os.path.join(self.lad, "designer-tools", "bin")
+        self.assertEqual(self.calls(), [self.winget("Inkscape.Inkscape", "machine"), "npm install -g svgo",
+                                        "download " + self.VTRACER_ZIP, "path " + bin_dir])
+
+    def test_winget_refusing_an_admin_context_in_a_normal_run_names_the_cause(self):
+        # winget-cli #6701: an auto-elevation tool runs winget elevated from a terminal that is not. Matched by the
+        # exit code (0x8A15007D), whatever language winget prints in.
+        out = self.install("pastel", winget="admin")
+        self.assertEqual((out["Action"], out["Path"]), ("refused", ""), out)
+        self.assertEqual(out["Error"], "pastel: winget ran as administrator (0x8A15007D) though install.cmd does not "
+                         "(an auto-elevation tool can do that), and winget installs pastel only for your user from a "
+                         "normal terminal: run install.cmd again where winget is not elevated")
+        self.assertEqual(self.calls(), [self.winget("sharkdp.pastel")])
 
     def test_a_missing_svgo_is_installed_through_npm_once(self):
         out = self.install("svgo")
@@ -2697,6 +2738,19 @@ class DesignerCliToolsStaticTest(unittest.TestCase):
         tail = text[table:]
         self.assertIn("Get-DesignerToolRow $", tail)
         self.assertIn("Get-PhotoshopRow ", tail)
+
+    def test_the_run_passes_its_own_elevation_and_lists_each_skipped_tool_at_the_end(self):
+        # The real run reads its token (true only for a full administrator one) and hands it to the install; a tool it
+        # skipped or winget refused joins the DONE WITH FAILURES list in its own words.
+        text = read("install.ps1")
+        self.assertIn("$designerElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]"
+                      "::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)", text)
+        start = text.index("Install-DesignerTool $", text.index(INSTALL_BLOCK))
+        step = text[start:text.index("\n  }", start)]
+        self.assertIn("-elevated $designerElevated", step)
+        self.assertIn("elseif ($toolNow.Action -eq 'skipped' -or $toolNow.Action -eq 'refused') "
+                      "{ Write-Color \"    $($toolNow.Error)\" 203; $failures += \"designer tools: $($toolNow.Error)\" }",
+                      step)
 
     def test_a_real_path_write_is_broadcast_and_a_scratch_one_is_not(self):
         # The tests' scratch keys and fake notifiers keep every test from telling every window the Path changed.

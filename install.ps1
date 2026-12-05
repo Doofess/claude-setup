@@ -1701,12 +1701,22 @@ function Find-DesignerTool([pscustomobject]$tool, [scriptblock]$which) {
 # Installs $tool by its Route when Find-DesignerTool finds none, or, for a tool marked Upgrade that it finds, runs
 # `winget upgrade` of its id; then runs $refreshPath (an installer's PATH entry is only in the registry) and looks again.
 # $winget and $npm run the CLIs (scriptblocks that get the arguments). Returns Name, Action ('none', 'installed',
-# 'upgraded', 'kept' (an upgrade failed and the copy that was there stays) or 'failed'), Path, Error and Note (why an
-# upgrade changed nothing).
+# 'upgraded', 'kept' (an upgrade failed and the copy that was there stays), 'skipped' (see $elevated) or 'failed'),
+# Path, Error and Note (why an upgrade changed nothing).
+# $elevated: this run holds an administrator token. winget then refuses a user-scope (no Scope) package with
+# 0x8A15007D (#197 live check, 2026-12-05; agent-wiki shared/notes/windows/2026-12-05-winget-portable-admin-context.md),
+# so a missing one is skipped, not tried, and Error says to run the install from a normal terminal. The user's call:
+# no `--scope machine` for them.
 function Install-DesignerTool([pscustomobject]$tool, [scriptblock]$which, [scriptblock]$winget, [scriptblock]$npm,
-                              [scriptblock]$download, [scriptblock]$addPath, [scriptblock]$refreshPath = {}) {
+                              [scriptblock]$download, [scriptblock]$addPath, [scriptblock]$refreshPath = {},
+                              [bool]$elevated = $false) {
   $r = [pscustomobject]@{ Name = $tool.Name; Action = 'none'; Path = (Find-DesignerTool $tool $which); Error = ''; Note = '' }
   if ($r.Path -and -not $tool.Upgrade) { return $r }
+  if ($elevated -and -not $r.Path -and $tool.Route -eq 'winget' -and -not $tool.Scope) {
+    $r.Action = 'skipped'
+    $r.Error = "$($tool.Name): install.cmd runs as administrator, and winget installs $($tool.Name) only for your user from a normal terminal: open one without admin and run install.cmd again"
+    return $r
+  }
   $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
   if ($r.Path) {
     # Upgraded in place by its own id, never installed beside: an upgrade that fails keeps the copy that is there.
@@ -1727,6 +1737,7 @@ function Install-DesignerTool([pscustomobject]$tool, [scriptblock]$which, [scrip
     return $r
   }
   $what = ''
+  $code = $null   # winget's exit code; set only by the winget route
   try {
     $global:LASTEXITCODE = 0
     if ($tool.Route -eq 'npm') {
@@ -1761,11 +1772,18 @@ function Install-DesignerTool([pscustomobject]$tool, [scriptblock]$which, [scrip
       $a += @('--source', 'winget', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
       $what = "winget install $($tool.Id)"
       $out = @(& $winget @a 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+      $code = $LASTEXITCODE
     }
   } catch { $out = @($_.Exception.Message) }
   & $refreshPath
   $r.Path = Find-DesignerTool $tool $which
   if ($r.Path) { $r.Action = 'installed' }
+  elseif ($code -eq -1978335107) {
+    # 0x8A15007D, winget's own admin-context refusal, in a run that holds no administrator token: something elevated
+    # winget alone (winget-cli #6701). Matched by the code, as winget words it in the PC's language.
+    $r.Action = 'refused'
+    $r.Error = "$($tool.Name): winget ran as administrator (0x8A15007D) though install.cmd does not (an auto-elevation tool can do that), and winget installs $($tool.Name) only for your user from a normal terminal: run install.cmd again where winget is not elevated"
+  }
   else { $r.Action = 'failed'; $r.Error = "$what gave no $($tool.Name): $(@($out)[-1])" }
   return $r
 }
@@ -3978,6 +3996,9 @@ $npmCli = { & npm.cmd @args }   # npm.cmd, not npm.ps1, which a strict execution
 $biomeCli = { param([string]$dir) & (Join-Path $dir 'node_modules\.bin\biome.cmd') @args }   # $dir from Get-BiomeDir
 # The designer's tools (#197) in this PC's folders, how the install and its rows find one on PATH, and the vtracer download.
 $designerCliTools = @(Get-DesignerTools $env:LOCALAPPDATA $env:ProgramFiles $env:APPDATA)
+# True only when this run holds a full administrator token (an elevated terminal), not for mere Administrators
+# membership: winget then refuses the user-scope tools (resvg, pastel), so the install skips them (#197 live check).
+$designerElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $designerWhich = { param([string]$name) Get-Command $name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source }
 $designerDownload = {
   param([string]$url, [string]$out)
@@ -4484,7 +4505,9 @@ if (-not $Check) {
   # 10b, continued. The designer's command-line tools (#197): each missing one is installed (winget, npm, or vtracer's
   # release zip) and a present one is left as it is, but for ImageMagick 7, which winget upgrades in place. ImageMagick
   # and Inkscape have only a machine installer, so Windows asks for permission (UAC), as for PowerShell 7. Their rows
-  # below fail while one is still missing. Photoshop is the user's own: never installed here.
+  # below fail while one is still missing. Photoshop is the user's own: never installed here. A run from an elevated
+  # terminal skips a missing resvg or pastel (winget installs those only for the user, and refuses that elevated) and
+  # names each in DONE WITH FAILURES.
   Write-Step 'Designer tools (resvg, ImageMagick, Inkscape, pastel, svgo, vtracer)'
   foreach ($tool in $designerCliTools) {
     $toolThere = Find-DesignerTool $tool $designerWhich
@@ -4494,13 +4517,14 @@ if (-not $Check) {
       Write-Color "    $($tool.Name) upgrades for every user when winget has a newer version: accept the Windows permission prompt if one shows" 228
     }
     try {
-      $toolNow = Install-DesignerTool $tool $designerWhich $wingetCli $npmCli $designerDownload { param([string]$dir) [void](Add-UserPathEntry $dir) } { Update-ProcessPath }
+      $toolNow = Install-DesignerTool $tool $designerWhich $wingetCli $npmCli $designerDownload { param([string]$dir) [void](Add-UserPathEntry $dir) } { Update-ProcessPath } -elevated $designerElevated
     } catch {
       $toolNow = [pscustomobject]@{ Name = $tool.Name; Action = 'failed'; Path = ''; Error = $_.Exception.Message }
     }
     if ($toolNow.Action -eq 'installed') { Write-Host "    installed $($tool.Name): $($toolNow.Path)" }
     elseif ($toolNow.Action -eq 'upgraded') { Write-Host "    upgraded $($tool.Name): $($toolNow.Path)" }
     elseif ($toolNow.Action -eq 'kept') { Write-Color "    $($toolNow.Error)" 228 }
+    elseif ($toolNow.Action -eq 'skipped' -or $toolNow.Action -eq 'refused') { Write-Color "    $($toolNow.Error)" 203; $failures += "designer tools: $($toolNow.Error)" }
     elseif ($toolNow.Action -eq 'failed') { Write-Color "    $($toolNow.Error)" 203 }
     elseif ($toolNow.Note) { Write-Color "    $($tool.Name) is already installed ($($toolNow.Note)): $($toolNow.Path)" 244 }
     else { Write-Color "    $($tool.Name) is already installed: $($toolNow.Path)" 244 }
