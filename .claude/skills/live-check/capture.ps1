@@ -13,6 +13,11 @@ if ($Then -and -not $turns) {
   Write-Output 'refused: -Then is typed once the first turn ends, and a demo with no -Prompt or -Agent runs none. Pass the prompt as -Prompt.'
   exit 1
 }
+# Why no leading ! (PR #225 review): typed, it runs as a shell command in bash mode, which no permission mode gates.
+if ($Then.TrimStart().StartsWith('!')) {
+  Write-Output 'refused: a -Then that starts with ! runs as a shell command, which dontAsk cannot refuse.'
+  exit 1
+}
 if (-not $Mode) { $Mode = if ($turns) { 'dontAsk' } else { 'bypassPermissions' } }
 if ($turns -and $Mode -cne 'dontAsk') {
   Write-Output "refused: a demo with -Prompt, -Agent or -Then runs only in dontAsk, not '$Mode'. Drop -Mode, or drop those to draw another mode's label."
@@ -75,8 +80,8 @@ function Read-Turns {
   try { if (Test-Path -LiteralPath $marker) { return , @([IO.File]::ReadAllLines($marker)) } } catch { }
   return , @()
 }
-# Whether a command's output row (`<local-command-stdout>`) reached the transcript past byte $from: a built-in command
-# such as /context runs no turn, so no Stop hook marks its end.
+# Whether a command's output row (`<local-command-stdout>`, or `-stderr` for one that fails, 2.1.337) reached the
+# transcript past byte $from: a built-in command such as /context runs no turn, so no Stop hook marks its end.
 function Test-CommandOutput([string]$path, [long]$from) {
   if (-not $path -or -not (Test-Path -LiteralPath $path)) { return $false }
   try {
@@ -84,7 +89,7 @@ function Test-CommandOutput([string]$path, [long]$from) {
     try {
       if ($fs.Length -le $from) { return $false }
       [void]$fs.Seek($from, 'Begin')
-      return (New-Object IO.StreamReader $fs, ([Text.Encoding]::UTF8)).ReadToEnd().Contains('<local-command-stdout>')
+      return (New-Object IO.StreamReader $fs, ([Text.Encoding]::UTF8)).ReadToEnd() -cmatch '<local-command-std(out|err)>'
     } finally { $fs.Dispose() }
   } catch { return $false }
 }
@@ -169,7 +174,6 @@ try {
     # Why caught: the PNG is the result. A stop that goes wrong is reported, and the capture still counts.
     try { & $stopScript -Token "livecheck-$token" } catch { Write-Output "stop-demo.ps1 failed: $($_.Exception.Message)" }
   }
-  Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
 }
 if (-not $saved -or ($Then -and -not $thenEnded)) { exit 1 }
 exit 0
