@@ -134,17 +134,21 @@ function Test-CommandOutput([string]$path, [long]$from) {
 function Send-Then {
   $deadline = (Get-Date).AddSeconds($TurnWait)
   $started = ''
+  # Why a command's output row ends only a /context first step (PR #225 review round 5): during an ordinary first turn
+  # an early row would have -Then typed mid-turn, and that turn's own Stop counted as the second turn's end.
+  $noTurn = $Prompt.Trim() -ceq '/context'
   while ((Read-Turns).Count -lt 1 -and (Get-Date) -lt $deadline) {
     try { if (-not $started -and (Test-Path -LiteralPath $startMarker)) { $started = [IO.File]::ReadAllLines($startMarker)[0] } } catch { }
-    if (Test-CommandOutput $started 0) { break }
+    if ($noTurn -and (Test-CommandOutput $started 0)) { break }
     Start-Sleep -Milliseconds 500
   }
   $ended = Read-Turns
-  if ($ended.Count -lt 1 -and -not (Test-CommandOutput $started 0)) {
+  if ($ended.Count -lt 1 -and -not ($noTurn -and (Test-CommandOutput $started 0))) {
     Write-Output "the first turn did not end within $TurnWait s: -Then was not typed"; return
   }
   $demo = @(Get-CimInstance Win32_Process -Filter "Name='claude.exe'" |
     Where-Object { $_.CommandLine -and $_.CommandLine.Contains("livecheck-$token.json") })
+  # Why exactly one: typing into any other claude.exe could reach the owner's own session.
   if ($demo.Count -ne 1) { Write-Output "-Then was not typed: $($demo.Count) claude.exe processes carry livecheck-$token.json"; return }
   $transcript = if ($ended.Count) { $ended[-1] } else { $started }
   $from = if ($transcript -and (Test-Path -LiteralPath $transcript)) { (Get-Item -LiteralPath $transcript).Length } else { 0 }
