@@ -1,6 +1,6 @@
 param([Parameter(Mandatory)][string]$Out, [int]$Columns = 120, [int]$Rows = 30, [string]$Prompt = '',
       [string]$Worktree = '', [string]$Mode = '', [int]$Wait = 20, [string]$PluginDir = '', [string]$Agent = '',
-      [string]$Then = '', [int]$TurnWait = 180, [switch]$Keep)
+      [string]$Then = '', [int]$TurnWait = 180, [string]$Project = '', [switch]$Keep)
 # Starts a demo claude.exe in its own Windows Terminal window, captures it with PrintWindow, then stops only that
 # claude.exe through stop-demo.ps1 (with -Keep, prints the stop command instead).
 $ErrorActionPreference = 'Stop'
@@ -16,6 +16,18 @@ if ($Then -and -not $turns) {
 if (-not $Mode) { $Mode = if ($turns) { 'dontAsk' } else { 'bypassPermissions' } }
 if ($turns -and $Mode -cne 'dontAsk') {
   Write-Output "refused: a demo with -Prompt, -Agent or -Then runs only in dontAsk, not '$Mode'. Drop -Mode, or drop those to draw another mode's label."
+  exit 1
+}
+# Why a plain name (#224): a demo's project folder is a subfolder of the one standing scratch folder the owner trusted,
+# so a check never starts in, or makes, a folder anywhere else under C:\dev.
+if ($Project -and $Project -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_-]*$') {
+  Write-Output "refused: -Project takes a subfolder name of C:\dev\livecheck-scratch (letters, digits, - and _), not '$Project'."
+  exit 1
+}
+$projectDir = if ($Project) { 'C:\dev\livecheck-scratch\' + $Project } else { '' }
+if ($projectDir -and -not (Test-Path -LiteralPath $projectDir -PathType Container)) {
+  Write-Output ("refused: $projectDir is missing. Empty the scratch folder with empty_scratch.py, then make the " +
+    'subfolder: the skill says how.')
   exit 1
 }
 Add-Type -AssemblyName System.Drawing
@@ -49,6 +61,7 @@ if ($Worktree) {
   }
   $dir = (Resolve-Path $Worktree).Path
 } else { $cfg = [ordered]@{}; $dir = (Get-Location).Path }
+if ($projectDir) { $dir = $projectDir }
 # Why a Stop hook for -Then (#223): the engine runs it at each turn's end, with the transcript's path (2.1.337, probed
 # from a --settings file in a dontAsk print session), so -Then is typed once the first turn has ended, not after a guess.
 $marker = Join-Path ([IO.Path]::GetTempPath()) "livecheck-$token.turns"

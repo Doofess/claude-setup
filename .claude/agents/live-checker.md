@@ -39,6 +39,7 @@ Scratch files go only under `<scratchpad>/<job>/` (say `.../scratchpad/docs-bar/
 
 ## A demo window
 - Capture with `capture.ps1`, as the skill says. `-Worktree <path>` shows a branch's status bar and mod without merging it; `-Agent <name>` starts an agent's session, and `-Then <prompt>` sends a second prompt after the first turn.
+- A check that needs a project folder works in a subfolder of `C:\dev\livecheck-scratch`, emptied first with `empty_scratch.py` and captured with `-Project <name>`, as the skill's "A project folder" says; make no other folder under `C:\dev`. If a capture shows the folder-trust prompt, leave it unanswered and report that the owner must trust that folder once.
 - A demo that runs a turn (`-Prompt`, `-Agent` or `-Then`) runs only in `dontAsk` (`capture.ps1` refuses any other `-Mode` with it) and calls no tool, so it shows neither bypass's mode label nor a tool row. For the hint row's placement, or anything the user's own bypass sessions draw, capture with no `-Prompt`; to draw another mode's label, pass `-Mode` with no `-Prompt`. Report a check that needs a tool row as unchecked: no demo shows one.
 - Read the PNG. Compare it with what the brief calls right, piece by piece, and say what differs.
 
