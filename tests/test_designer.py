@@ -319,6 +319,19 @@ class DesignerPhotoshopTest(unittest.TestCase):
         ):
             self.assertEqual(len(bullets(rules, *tokens)), 1, tokens)
 
+    def test_a_pc_without_photoshop_gets_this_pcs_tools_never_an_install(self):
+        # #221: a PC may be unable to run Photoshop, so exit 3 offers rembg and ImageMagick meanwhile, and the
+        # setup-check row for the same state agrees with it.
+        with open(os.path.join(ROOT, "skills", "setup-check", "SKILL.md"), encoding="utf-8") as f:
+            row = [line.split("|")[2] for line in f.read().splitlines()  # the advice cell, after the row's state
+                   if line.lstrip().startswith("| `Photoshop`")]
+        exit3 = [line for line in self.section("Commands").splitlines() if line.startswith("- 3:")]
+        for lines in (exit3, row):
+            self.assertEqual(len(lines), 1, lines)
+            for tool in ("`cutout.py`", "ImageMagick"):
+                self.assertIn(tool, lines[0])
+            self.assertNotIn("install", lines[0].lower())
+
     def test_every_script_it_names_is_in_its_scripts_folder(self):
         named = set(re.findall(r"`(\w+\.(?:ps1|jsx|jsxinc))`", self.body)) - {"install.ps1"}  # the repo's, not the skill's
         self.assertIn("photoshop.ps1", named)
