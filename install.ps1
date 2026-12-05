@@ -1584,19 +1584,38 @@ function Get-RuffVersion([scriptblock]$ruff) {
   return ''
 }
 
+# What a winget install that exits -1978335107 (0x8A15007D, APPINSTALLER_CLI_ERROR_ADMIN_CONTEXT_ACTION_PROHIBITED)
+# tells the user about $name, a user-scope package (#197 live check, 2026-12-05; agent-wiki
+# shared/notes/windows/2026-12-05-winget-portable-admin-context.md). winget refuses those from an elevated token, so
+# the code is matched, never its text (the PC's language). $elevated (this run's own token) picks the wording: an
+# elevated run is the user's terminal; otherwise something elevated winget alone (winget-cli #6701). The install never
+# skips such a package itself: with UAC off (EnableLUA=0) the token is an administrator's and winget installs it fine.
+# No launcher is named: the install may start from install.cmd, install.sh or install.ps1.
+function Get-WingetAdminRefusal([string]$name, [bool]$elevated) {
+  if ($elevated) {
+    return "${name}: the install runs as administrator, and winget installs $name only for your user from a normal terminal: open one without admin and run the install again"
+  }
+  return "${name}: winget ran as administrator (0x8A15007D) though the install does not (an auto-elevation tool can do that), and winget installs $name only for your user from a normal terminal: run the install again where winget is not elevated"
+}
+
 # Installs ruff through winget when $ruff finds none, then runs $refreshPath (winget's PATH entry is only in the
-# registry) and reads the version again. Returns Action ('none', 'installed' or 'failed'), Version and Error.
-function Install-Ruff([scriptblock]$ruff, [scriptblock]$winget, [scriptblock]$refreshPath = {}) {
+# registry) and reads the version again. Returns Action ('none', 'installed', 'refused' (winget's 0x8A15007D:
+# astral-sh.ruff is a user-scope portable, refused from an administrator token) or 'failed'), Version and Error.
+# $elevated (this run holds an administrator token) only picks the refusal's wording, Get-WingetAdminRefusal's.
+function Install-Ruff([scriptblock]$ruff, [scriptblock]$winget, [scriptblock]$refreshPath = {}, [bool]$elevated = $false) {
   $r = [pscustomobject]@{ Action = 'none'; Version = (Get-RuffVersion $ruff); Error = '' }
   if ($r.Version) { return $r }
   $ErrorActionPreference = 'Continue'
+  $code = $null
   try {
     $global:LASTEXITCODE = 0
     $out = @(& $winget install --id astral-sh.ruff -e --silent --accept-package-agreements --accept-source-agreements 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    $code = $LASTEXITCODE
   } catch { $out = @($_.Exception.Message) }
   & $refreshPath
   $r.Version = Get-RuffVersion $ruff
   if ($r.Version) { $r.Action = 'installed' }
+  elseif ($code -eq -1978335107) { $r.Action = 'refused'; $r.Error = Get-WingetAdminRefusal 'ruff' $elevated }
   else { $r.Action = 'failed'; $r.Error = "winget install astral-sh.ruff gave no ruff: $(@($out)[-1])" }
   return $r
 }
@@ -1701,22 +1720,15 @@ function Find-DesignerTool([pscustomobject]$tool, [scriptblock]$which) {
 # Installs $tool by its Route when Find-DesignerTool finds none, or, for a tool marked Upgrade that it finds, runs
 # `winget upgrade` of its id; then runs $refreshPath (an installer's PATH entry is only in the registry) and looks again.
 # $winget and $npm run the CLIs (scriptblocks that get the arguments). Returns Name, Action ('none', 'installed',
-# 'upgraded', 'kept' (an upgrade failed and the copy that was there stays), 'skipped' (see $elevated), 'refused'
-# (winget's 0x8A15007D in a run that is not elevated) or 'failed'), Path, Error and Note (why an upgrade changed nothing).
-# $elevated: this run holds an administrator token. winget then refuses a user-scope (no Scope) package with
-# 0x8A15007D (#197 live check, 2026-12-05; agent-wiki shared/notes/windows/2026-12-05-winget-portable-admin-context.md),
-# so a missing one is skipped, not tried, and Error says to run the install from a normal terminal. The user's call:
-# no `--scope machine` for them.
+# 'upgraded', 'kept' (an upgrade failed and the copy that was there stays), 'refused' (winget's 0x8A15007D: a
+# user-scope package from an administrator token) or 'failed'), Path, Error and Note (why an upgrade changed nothing).
+# $elevated (this run holds an administrator token) only picks the refusal's wording, Get-WingetAdminRefusal's: winget
+# decides. The user's call: no `--scope machine` for the user-scope tools.
 function Install-DesignerTool([pscustomobject]$tool, [scriptblock]$which, [scriptblock]$winget, [scriptblock]$npm,
                               [scriptblock]$download, [scriptblock]$addPath, [scriptblock]$refreshPath = {},
                               [bool]$elevated = $false) {
   $r = [pscustomobject]@{ Name = $tool.Name; Action = 'none'; Path = (Find-DesignerTool $tool $which); Error = ''; Note = '' }
   if ($r.Path -and -not $tool.Upgrade) { return $r }
-  if ($elevated -and -not $r.Path -and $tool.Route -eq 'winget' -and -not $tool.Scope) {
-    $r.Action = 'skipped'
-    $r.Error = "$($tool.Name): install.cmd runs as administrator, and winget installs $($tool.Name) only for your user from a normal terminal: open one without admin and run install.cmd again"
-    return $r
-  }
   $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
   if ($r.Path) {
     # Upgraded in place by its own id, never installed beside: an upgrade that fails keeps the copy that is there.
@@ -1778,12 +1790,7 @@ function Install-DesignerTool([pscustomobject]$tool, [scriptblock]$which, [scrip
   & $refreshPath
   $r.Path = Find-DesignerTool $tool $which
   if ($r.Path) { $r.Action = 'installed' }
-  elseif ($code -eq -1978335107) {
-    # 0x8A15007D, winget's own admin-context refusal, in a run that holds no administrator token: something elevated
-    # winget alone (winget-cli #6701). Matched by the code, as winget words it in the PC's language.
-    $r.Action = 'refused'
-    $r.Error = "$($tool.Name): winget ran as administrator (0x8A15007D) though install.cmd does not (an auto-elevation tool can do that), and winget installs $($tool.Name) only for your user from a normal terminal: run install.cmd again where winget is not elevated"
-  }
+  elseif ($code -eq -1978335107) { $r.Action = 'refused'; $r.Error = Get-WingetAdminRefusal $tool.Name $elevated }
   else { $r.Action = 'failed'; $r.Error = "$what gave no $($tool.Name): $(@($out)[-1])" }
   return $r
 }
@@ -3996,9 +4003,10 @@ $npmCli = { & npm.cmd @args }   # npm.cmd, not npm.ps1, which a strict execution
 $biomeCli = { param([string]$dir) & (Join-Path $dir 'node_modules\.bin\biome.cmd') @args }   # $dir from Get-BiomeDir
 # The designer's tools (#197) in this PC's folders, how the install and its rows find one on PATH, and the vtracer download.
 $designerCliTools = @(Get-DesignerTools $env:LOCALAPPDATA $env:ProgramFiles $env:APPDATA)
-# True only when this run holds a full administrator token (an elevated terminal), not for mere Administrators
-# membership: winget then refuses the user-scope tools (resvg, pastel), so the install skips them (#197 live check).
-$designerElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+# True when this run holds a full administrator token: an elevated terminal, or any terminal of an administrator with
+# UAC off (EnableLUA=0), where winget still installs user-scope packages. Not for mere Administrators membership under
+# UAC. It only picks the wording when winget refuses ruff, resvg or pastel (0x8A15007D; Get-WingetAdminRefusal).
+$runElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $designerWhich = { param([string]$name) Get-Command $name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source }
 $designerDownload = {
   param([string]$url, [string]$out)
@@ -4459,11 +4467,12 @@ if (-not $Check) {
   # check finds it). The ruff and Biome rows below fail when either is still missing.
   Write-Step 'Lint tools (ruff, Biome)'
   try {
-    $ruffNow = Install-Ruff $ruffCli $wingetCli { Update-ProcessPath }
+    $ruffNow = Install-Ruff $ruffCli $wingetCli { Update-ProcessPath } -elevated $runElevated
   } catch {
     $ruffNow = [pscustomobject]@{ Action = 'failed'; Version = ''; Error = $_.Exception.Message }
   }
   if ($ruffNow.Action -eq 'installed') { Write-Host "    installed ruff $($ruffNow.Version)" }
+  elseif ($ruffNow.Action -eq 'refused') { Write-Color "    $($ruffNow.Error)" 203 }
   elseif ($ruffNow.Action -eq 'failed') { Write-Color "    $($ruffNow.Error); install it by hand: winget install --id astral-sh.ruff -e" 203 }
   else { Write-Color "    ruff $($ruffNow.Version) is already installed" 244 }
   if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
@@ -4505,9 +4514,8 @@ if (-not $Check) {
   # 10b, continued. The designer's command-line tools (#197): each missing one is installed (winget, npm, or vtracer's
   # release zip) and a present one is left as it is, but for ImageMagick 7, which winget upgrades in place. ImageMagick
   # and Inkscape have only a machine installer, so Windows asks for permission (UAC), as for PowerShell 7. Their rows
-  # below fail while one is still missing. Photoshop is the user's own: never installed here. A run from an elevated
-  # terminal skips a missing resvg or pastel (winget installs those only for the user, and refuses that elevated) and
-  # names each in DONE WITH FAILURES.
+  # below fail while one is still missing. Photoshop is the user's own: never installed here. winget refuses resvg and
+  # pastel, which install only for the user, from an elevated terminal: the red line says why, and the row fails.
   Write-Step 'Designer tools (resvg, ImageMagick, Inkscape, pastel, svgo, vtracer)'
   foreach ($tool in $designerCliTools) {
     $toolThere = Find-DesignerTool $tool $designerWhich
@@ -4517,14 +4525,14 @@ if (-not $Check) {
       Write-Color "    $($tool.Name) upgrades for every user when winget has a newer version: accept the Windows permission prompt if one shows" 228
     }
     try {
-      $toolNow = Install-DesignerTool $tool $designerWhich $wingetCli $npmCli $designerDownload { param([string]$dir) [void](Add-UserPathEntry $dir) } { Update-ProcessPath } -elevated $designerElevated
+      $toolNow = Install-DesignerTool $tool $designerWhich $wingetCli $npmCli $designerDownload { param([string]$dir) [void](Add-UserPathEntry $dir) } { Update-ProcessPath } -elevated $runElevated
     } catch {
       $toolNow = [pscustomobject]@{ Name = $tool.Name; Action = 'failed'; Path = ''; Error = $_.Exception.Message }
     }
     if ($toolNow.Action -eq 'installed') { Write-Host "    installed $($tool.Name): $($toolNow.Path)" }
     elseif ($toolNow.Action -eq 'upgraded') { Write-Host "    upgraded $($tool.Name): $($toolNow.Path)" }
     elseif ($toolNow.Action -eq 'kept') { Write-Color "    $($toolNow.Error)" 228 }
-    elseif ($toolNow.Action -eq 'skipped' -or $toolNow.Action -eq 'refused') { Write-Color "    $($toolNow.Error)" 203; $failures += "designer tools: $($toolNow.Error)" }
+    elseif ($toolNow.Action -eq 'refused') { Write-Color "    $($toolNow.Error)" 203 }
     elseif ($toolNow.Action -eq 'failed') { Write-Color "    $($toolNow.Error)" 203 }
     elseif ($toolNow.Note) { Write-Color "    $($tool.Name) is already installed ($($toolNow.Note)): $($toolNow.Path)" 244 }
     else { Write-Color "    $($tool.Name) is already installed: $($toolNow.Path)" 244 }
