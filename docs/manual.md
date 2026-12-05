@@ -361,7 +361,9 @@ not the ones Claude Code loads itself (`@skills-dir`, from the clone's `.claude/
    ```
 
    `install.cmd` runs `install.ps1` under PowerShell 7 when it is installed, else Windows PowerShell, past 5.1's
-   blocked-scripts policy. From Git Bash, run `./install.sh`, which picks the engine the same way. `-Check` before
+   blocked-scripts policy. From Git Bash, run `./install.sh`, which picks the engine the same way. Run it from a normal
+   terminal, not one opened as administrator: winget installs resvg and pastel only for your user and refuses that
+   from an elevated one, so an elevated run skips each that is missing and ends DONE WITH FAILURES. `-Check` before
    the first install changes nothing and shows what the install will fix: with no `~/.claude/settings.json` yet, its
    `Claude Code settings` row and the rows that read that file fail.
 
@@ -410,7 +412,10 @@ font and colour scheme. On a PC that still has the old setup, its first run also
   there counts, so a PC never gets a second copy, and on every run `winget upgrade -e --id ImageMagick.ImageMagick`
   upgrades it in place; with nothing newer, a copy from another package, or a failed upgrade, the copy there stays and
   the install says why), Inkscape (`Inkscape.Inkscape`; the designer calls
-  `C:\Program Files\Inkscape\bin\inkscape.com`, which is on no PATH), pastel (`sharkdp.pastel`), svgo
+  `C:\Program Files\Inkscape\bin\inkscape.com`, which is on no PATH), pastel (`sharkdp.pastel`; resvg and pastel
+  install for your user only, which winget refuses from an elevated terminal, so a run as administrator skips each
+  that is missing and names it in DONE WITH FAILURES; a winget that still exits `0x8A15007D` in a normal run, elevated
+  on its own by some tool, is named there the same way), svgo
   (`npm install -g svgo`) and the vtracer CLI (its 1.0.0 release zip from GitHub, checked against the SHA-256 GitHub
   lists for it, into `%LOCALAPPDATA%\designer-tools\bin`, which joins your user Path). ImageMagick and Inkscape have only
   an all-users installer, so Windows asks for permission for each; a refusal leaves that tool's row failing until the
