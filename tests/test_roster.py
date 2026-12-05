@@ -432,7 +432,9 @@ class RosterTest(unittest.TestCase):
         # PR #118 review: PowerShell reads an unquoted `{owner}` in an argument as a script block and splits the argv.
         unquoted_braces = r"`[^`]*\s[^\s'\"`]*\{\w+\}[^`]*`"
         only = {"Bash": (r"/dev/null", r"`timeout \d", r"`grep ", r"`sed ", r"`cygpath ", unquoted_braces),
-                "PowerShell": (r"\$PSVersionTable", r"`\(?Get-[A-Z]\w+")}
+                # PR #225 review round 1 item 2: any Verb-Noun cmdlet run with arguments, not Get- alone (`New-Item
+                # -ItemType` slipped through); a function named bare (`Merge-ClaudeSettings`) is no command.
+                "PowerShell": (r"\$PSVersionTable", r"`\(?Get-[A-Z]\w+", r"`\(?[A-Z][a-z]+-[A-Z][a-z]\w* ")}
         for name, (_, _, tools, skills, _) in ROSTER.items():
             if not {"Bash", "PowerShell"} <= set(tools.split(", ")):
                 continue
