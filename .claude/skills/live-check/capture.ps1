@@ -1,14 +1,21 @@
 param([Parameter(Mandatory)][string]$Out, [int]$Columns = 120, [int]$Rows = 30, [string]$Prompt = '',
-      [string]$Worktree = '', [string]$Mode = '', [int]$Wait = 20, [string]$PluginDir = '', [switch]$Keep)
+      [string]$Worktree = '', [string]$Mode = '', [int]$Wait = 20, [string]$PluginDir = '', [string]$Agent = '',
+      [string]$Then = '', [int]$TurnWait = 180, [switch]$Keep)
 # Starts a demo claude.exe in its own Windows Terminal window, captures it with PrintWindow, then stops only that
 # claude.exe through stop-demo.ps1 (with -Keep, prints the stop command instead).
 $ErrorActionPreference = 'Stop'
-# Why dontAsk, and only dontAsk, with a prompt (#113): the prompt runs a turn in a session with none of the calling
-# agent's guards, so it refuses every tool call it would ask about (a plan-mode demo with a prompt acted as the lead in
-# the real checkout on 2026-11-30). With no prompt no turn runs, and -Mode draws any mode's label as before.
-if (-not $Mode) { $Mode = if ($Prompt) { 'dontAsk' } else { 'bypassPermissions' } }
-if ($Prompt -and $Mode -cne 'dontAsk') {
-  Write-Output "refused: a demo with -Prompt runs only in dontAsk, not '$Mode'. Drop -Mode, or drop -Prompt to draw another mode's label."
+# Why dontAsk, and only dontAsk, when a turn runs (#113): the turn runs in a session with none of the calling agent's
+# guards, so it refuses every tool call it would ask about (a plan-mode demo with a prompt acted as the lead in the real
+# checkout on 2026-11-30). An -Agent counts (#223): its initialPrompt runs a turn. With neither no turn runs, and -Mode
+# draws any mode's label as before.
+$turns = [bool]($Prompt -or $Agent)
+if ($Then -and -not $turns) {
+  Write-Output 'refused: -Then is typed once the first turn ends, and a demo with no -Prompt or -Agent runs none. Pass the prompt as -Prompt.'
+  exit 1
+}
+if (-not $Mode) { $Mode = if ($turns) { 'dontAsk' } else { 'bypassPermissions' } }
+if ($turns -and $Mode -cne 'dontAsk') {
+  Write-Output "refused: a demo with -Prompt, -Agent or -Then runs only in dontAsk, not '$Mode'. Drop -Mode, or drop those to draw another mode's label."
   exit 1
 }
 Add-Type -AssemblyName System.Drawing
@@ -42,6 +49,55 @@ if ($Worktree) {
   }
   $dir = (Resolve-Path $Worktree).Path
 } else { $cfg = [ordered]@{}; $dir = (Get-Location).Path }
+# Why a Stop hook for -Then (#223): the engine runs it at each turn's end, with the transcript's path (2.1.337, probed
+# from a --settings file in a dontAsk print session), so -Then is typed once the first turn has ended, not after a guess.
+$marker = Join-Path ([IO.Path]::GetTempPath()) "livecheck-$token.turns"
+if ($Then) {
+  $hook = 'python -I -S "{0}" "{1}"' -f (Join-Path $PSScriptRoot 'turn_end.py').Replace([string][char]92, '/'),
+    $marker.Replace([string][char]92, '/')
+  $cfg['hooks'] = [ordered]@{ Stop = @([ordered]@{ hooks = @([ordered]@{ type = 'command'; command = $hook }) }) }
+}
+# The transcript path of each turn that ended, one line each, as turn_end.py wrote them; none while the hook writes.
+function Read-Turns {
+  try { if (Test-Path -LiteralPath $marker) { return , @([IO.File]::ReadAllLines($marker)) } } catch { }
+  return , @()
+}
+# Whether a command's output row (`<local-command-stdout>`) reached the transcript past byte $from: a built-in command
+# such as /context runs no turn, so no Stop hook marks its end.
+function Test-CommandOutput([string]$path, [long]$from) {
+  if (-not $path -or -not (Test-Path -LiteralPath $path)) { return $false }
+  try {
+    $fs = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
+    try {
+      if ($fs.Length -le $from) { return $false }
+      [void]$fs.Seek($from, 'Begin')
+      return (New-Object IO.StreamReader $fs, ([Text.Encoding]::UTF8)).ReadToEnd().Contains('<local-command-stdout>')
+    } finally { $fs.Dispose() }
+  } catch { return $false }
+}
+# Types -Then into the demo once its first turn has ended, then waits for the second turn's end ($thenEnded).
+function Send-Then {
+  $deadline = (Get-Date).AddSeconds($TurnWait)
+  while ((Read-Turns).Count -lt 1 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+  $ended = Read-Turns
+  if ($ended.Count -lt 1) { Write-Output "the first turn did not end within $TurnWait s: -Then was not typed"; return }
+  $demo = @(Get-CimInstance Win32_Process -Filter "Name='claude.exe'" |
+    Where-Object { $_.CommandLine -and $_.CommandLine.Contains("livecheck-$token.json") })
+  if ($demo.Count -ne 1) { Write-Output "-Then was not typed: $($demo.Count) claude.exe processes carry livecheck-$token.json"; return }
+  $transcript = $ended[-1]
+  $from = if ($transcript -and (Test-Path -LiteralPath $transcript)) { (Get-Item -LiteralPath $transcript).Length } else { 0 }
+  Write-Output "first turn ended: typing -Then into claude.exe $($demo[0].ProcessId)"
+  $text = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Then))
+  & python -I -S (Join-Path $PSScriptRoot 'type_prompt.py') $demo[0].ProcessId $text
+  if ($LASTEXITCODE -ne 0) { Write-Output "-Then was not typed: type_prompt.py exited $LASTEXITCODE"; return }
+  $deadline = (Get-Date).AddSeconds($TurnWait)
+  while ((Get-Date) -lt $deadline) {
+    if ((Read-Turns).Count -gt $ended.Count) { Write-Output 'second turn ended: its Stop hook ran'; $script:thenEnded = $true; return }
+    if (Test-CommandOutput $transcript $from) { Write-Output 'second turn ended: its command output reached the transcript'; $script:thenEnded = $true; return }
+    Start-Sleep -Milliseconds 500
+  }
+  Write-Output "the second turn did not end within $TurnWait s"
+}
 # One verbatim command line: Start-Process would join an array without quoting, and wt treats ';' as its own separator.
 function ConvertTo-WtArg([string]$a) {
   $bs = [string][char]92; $q = [string][char]34
@@ -53,24 +109,26 @@ function ConvertTo-WtArg([string]$a) {
 }
 $stopScript = Join-Path $PSScriptRoot 'stop-demo.ps1'
 $saved = $false
+$thenEnded = $false
 # Why one try from the settings file on: whatever fails after it, the demo is stopped and the file removed.
 try {
-  [IO.File]::WriteAllText($settings, ($cfg | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
+  [IO.File]::WriteAllText($settings, ($cfg | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
   # Why --no-chrome (2026-11-30): outside bypass, startup stops on the Claude in Chrome dialog, and its answer is
   # written to the global ~/.claude.json, so a demo could turn Chrome on in the user's own sessions.
   $wtArgs = @('-w', 'new', '--size', "$Columns,$Rows", '--title', $title, '--suppressApplicationTitle', '-d', $dir,
               'claude.exe', '--no-chrome', '--permission-mode', $Mode, '--settings', $settings)
   if ($PluginDir) { $wtArgs += '--plugin-dir', (Resolve-Path $PluginDir).Path }   # a probe mod, beside the installed ones
+  if ($Agent) { $wtArgs += '--agent', $Agent }
   # Why the appended prompt (2026-11-30): a prompted demo loaded the rules of the folder it ran in and took up that
   # session's work. It answers in one line, so the screenshot shows the turn and nothing else runs.
   # Why --disallowedTools Agent (#119): dontAsk let an unlisted Agent call run (2.1.332), its subagent unguarded; the
   # list takes every word up to the next option, so it stays before --append-system-prompt.
-  if ($Prompt) {
+  if ($turns) {
     $wtArgs += '--disallowedTools', 'Agent'
     $wtArgs += '--append-system-prompt', ('This session is a screenshot demo. Answer the user''s prompt in one line ' +
       'of plain text and end your turn. Call no tool, load no skill and ask no question.')
-    $wtArgs += $Prompt
   }
+  if ($Prompt) { $wtArgs += $Prompt }
   Start-Process wt -ArgumentList (($wtArgs | ForEach-Object { ConvertTo-WtArg $_ }) -join ' ')
   $h = [IntPtr]::Zero
   for ($i = 0; $i -lt $Wait -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Seconds 1; $h = [LiveW]::Find($title) }
@@ -80,6 +138,7 @@ try {
 
   if ($h -eq [IntPtr]::Zero) { Write-Output 'window not found' }
   else {
+    if ($Then) { Send-Then; if ($thenEnded) { Start-Sleep -Seconds 2 } }   # 2 s for the TUI to draw the second turn
     [void][LiveW]::ShowWindow($h, 4)   # SW_SHOWNOACTIVATE
     $r = New-Object LiveW+RECT; [void][LiveW]::GetWindowRect($h, [ref]$r)
     $bmp = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
@@ -97,6 +156,7 @@ try {
     # Why caught: the PNG is the result. A stop that goes wrong is reported, and the capture still counts.
     try { & $stopScript -Token "livecheck-$token" } catch { Write-Output "stop-demo.ps1 failed: $($_.Exception.Message)" }
   }
+  Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
 }
-if (-not $saved) { exit 1 }
+if (-not $saved -or ($Then -and -not $thenEnded)) { exit 1 }
 exit 0

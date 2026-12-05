@@ -1,5 +1,6 @@
 """The roster's hook scripts (.claude/hooks): each is fed the JSON Claude Code gives a hook on stdin.
 Exit 2 with a reason on stderr is a refusal (a guard) or feedback (the edit check); exit 0 lets the call through."""
+import glob
 import importlib.util
 import io
 import json
@@ -2017,6 +2018,19 @@ public class QuietForm : System.Windows.Forms.Form {
 '@
 function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePath, $ArgumentList)
   Write-Output "started: $ArgumentList"
+  if ($env:FAKE_CLAUDE) {
+    # The engine's part: a cmd.exe named claude.exe, in a console of its own with no window, carrying the settings
+    # file's name, and stop.cmd, which runs the settings file's Stop hook as the engine does at a turn's end.
+    # Why the windowless console: nothing a test starts takes focus.
+    $settings = [regex]::Match($ArgumentList, '--settings ("[^"]+"|\S+)').Groups[1].Value.Trim('"')
+    $hook = (Get-Content -Raw $settings | ConvertFrom-Json).hooks.Stop[0].hooks[0].command
+    $stop = Join-Path (Split-Path $env:FAKE_CLAUDE) 'stop.cmd'
+    [IO.File]::WriteAllText($stop, "@$hook < `"$env:FAKE_STOP_INPUT`"`r`n")
+    $psi = New-Object Diagnostics.ProcessStartInfo $env:FAKE_CLAUDE, "/d /k rem --settings $(Split-Path -Leaf $settings)"
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    [void][Diagnostics.Process]::Start($psi)
+    & cmd.exe /d /c "call `"$stop`""   # the first turn ends
+  }
   if (-not $env:QUIET_WINDOW) { return }
   $f = New-Object QuietForm
   $f.Text = [regex]::Match($ArgumentList, 'LIVECHK[0-9a-f]{8}').Value
@@ -2025,18 +2039,18 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
 function Start-Sleep { }
 """
 
-    def run_capture(self, *args, window=True):
+    def run_capture(self, *args, window=True, env=None):
         folder = tempfile.mkdtemp(prefix="capture test ")
         self.addCleanup(shutil.rmtree, folder, True)
         png = os.path.join(folder, "a.png")
         command = self.QUIET_WINDOW + "& '%s' -Out '%s' -Wait 2 %s; exit $LASTEXITCODE" % (CAPTURE, png, " ".join(args))
-        env = dict(os.environ, QUIET_WINDOW="1" if window else "")
+        env = dict(os.environ, QUIET_WINDOW="1" if window else "", **(env or {}))
         p = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command], env=env,
                            capture_output=True, text=True, timeout=180, creationflags=OWN_CONSOLE)
         return p, png
 
-    def capture(self, *args, window=True):
-        p, png = self.run_capture(*args, window=window)
+    def capture(self, *args, window=True, env=None):
+        p, png = self.run_capture(*args, window=window, env=env)
         token = re.search(r"livecheck-([0-9a-f]{32})", p.stdout)
         self.assertIsNotNone(token, p.stdout + p.stderr)
         settings = os.path.join(StopDemoScriptTest.temp_path(), "livecheck-%s.json" % token.group(1))
@@ -2091,6 +2105,74 @@ function Start-Sleep { }
         self.assertTrue(line.endswith(" hello"), line)
         code, out, png, settings = self.capture(window=False)
         self.assertNotIn("--append-system-prompt", out)  # no prompt, no turn to steer
+
+    def test_an_agent_demo_starts_that_agent_and_runs_as_a_prompted_one(self):
+        # #223 (SIM 0034): a check needed a fresh designer session, whose initialPrompt runs a turn of its own.
+        code, out, png, settings = self.capture("-Agent", "designer", window=False)
+        line = re.search(r"started: (.*)", out).group(1)
+        self.assertIn(" --agent designer ", line)
+        self.assertIn(" --permission-mode dontAsk ", line)
+        self.assertRegex(line, r" --disallowedTools Agent --")
+        self.assertIn("--append-system-prompt", line)
+        p, png = self.run_capture("-Agent", "designer", "-Mode", "bypassPermissions", window=False)
+        self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertNotIn("started:", p.stdout)
+
+    def test_a_second_prompt_needs_a_first_turn_and_runs_only_in_dont_ask(self):
+        # #223: -Then is typed once the first turn ends, so a demo with no -Prompt or -Agent has nothing to wait for.
+        for args in (("-Then", "/context"), ("-Prompt", "hi", "-Then", "/context", "-Mode", "bypassPermissions")):
+            p, png = self.run_capture(*args, window=False)
+            out = p.stdout + p.stderr
+            self.assertNotEqual(p.returncode, 0, out)
+            self.assertIn("refused", out, args)
+            self.assertNotIn("started:", out, args)
+
+    # Why well inside run_capture's timeout: a capture that times out never reaches its stop, and the fake demo it
+    # leaves holds the test's output pipes open.
+    GIVE_UP = ("-TurnWait", "30")
+
+    def fake_engine(self):
+        """A fake demo for the stand-in Start-Process: claude.exe (cmd.exe) that runs what is typed into its console,
+        a transcript, and the Stop hook's input naming it, its first turn ended. Returns the env and the folder."""
+        folder = tempfile.mkdtemp(prefix="fake engine ")
+        self.addCleanup(shutil.rmtree, folder, True)
+        fake = os.path.join(folder, "claude.exe")
+        shutil.copy(os.path.join(os.environ["SystemRoot"], "System32", "cmd.exe"), fake)
+        transcript = write(folder, "transcript.jsonl", '{"type":"user"}\n')
+        write(folder, "stop.json", json.dumps({"hook_event_name": "Stop", "transcript_path": transcript}))
+        return {"FAKE_CLAUDE": fake, "FAKE_STOP_INPUT": os.path.join(folder, "stop.json")}, folder
+
+    def test_a_second_prompt_is_typed_after_the_first_turn_and_captured_after_its_command_output(self):
+        # #223 (SIM 0034): /context after a designer's initialPrompt. A built-in command runs no turn, so no Stop hook
+        # fires; its output row in the transcript ends it. The typed line appends that row, then ends the fake.
+        env, folder = self.fake_engine()
+        row = write(folder, "row.jsonl", '{"type":"system","subtype":"local_command",'
+                    '"content":"<local-command-stdout>Context usage</local-command-stdout>"}\n')
+        then = 'type "%s" >> "%s" & exit' % (row, os.path.join(folder, "transcript.jsonl"))
+        code, out, png, settings = self.capture("-Agent", "designer", "-Then", "'%s'" % then, *self.GIVE_UP, env=env)
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(folder, "transcript.jsonl")) as f:
+            self.assertIn("Context usage", f.read())  # typed and run
+        self.assertRegex(out, r"(?s)first turn ended.*second turn ended.*saved ")  # the capture comes last
+        self.assertTrue(os.path.isfile(png))
+        self.assertFalse(os.path.exists(settings))
+        self.assertEqual(glob.glob(settings[:-len(".json")] + ".*"), [])  # the turn marker goes with it
+
+    def test_a_second_prompt_that_runs_a_turn_is_captured_after_its_stop_hook(self):
+        # The typed line runs stop.cmd, the engine's Stop hook at the second turn's end, then ends the fake.
+        env, folder = self.fake_engine()
+        then = 'call "%s" & exit' % os.path.join(folder, "stop.cmd")
+        code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, *self.GIVE_UP, env=env)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"(?s)first turn ended.*second turn ended: its Stop hook ran.*saved ")
+
+    def test_a_first_turn_that_never_ends_leaves_the_second_prompt_untyped_and_exits_1(self):
+        code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "x", "-TurnWait", "1")
+        self.assertEqual(code, 1, out)
+        self.assertIn("-Then was not typed", out)
+        self.assertNotIn("second turn", out)
+        self.assertIn("saved " + png, out)  # the picture still shows where the demo stood
+        self.assertFalse(os.path.exists(settings))
 
     def test_no_window_exits_1_and_still_cleans_up(self):
         code, out, png, settings = self.capture(window=False)
