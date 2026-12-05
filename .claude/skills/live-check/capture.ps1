@@ -48,17 +48,13 @@ foreach ($typed in $Prompt, $Then) {
     exit 1
   }
 }
-# Why no subcommand's name (PR #230 review): claude.exe runs a -Prompt that is one whole name (update, install) as that
-# subcommand, with no session (2.1.337). The names come from claude --help, as they change between versions.
-if ($Prompt.Trim() -and $Prompt.Trim() -notmatch '\s') {
-  $commands = @('help'); $inCommands = $false
-  try { $help = & claude --help 2>$null } catch { $help = @() }
-  foreach ($line in $help) {
-    if ($line -match '^\S') { $inCommands = $line -ceq 'Commands:' }
-    elseif ($inCommands -and $line -match '^  (\S+)') { $commands += $Matches[1] -split '\|' }
-  }
-  if ($commands -contains $Prompt.Trim()) {
-    Write-Output "refused: claude.exe runs a -Prompt of '$($Prompt.Trim())' as its subcommand, not a prompt. Say it in more words."
+# Why each one-word -Prompt is asked first (PR #230 review): claude.exe runs one that names a subcommand, listed or
+# hidden (update, rc for Remote Control), as that subcommand (2.1.337); only the top-level usage marks a prompt.
+$word = $Prompt.Trim()
+if ($word -and $word -notmatch '\s') {
+  $first = try { @(& claude $word --help 2>$null | Where-Object { "$_".Trim() })[0] } catch { '' }
+  if ("$first".Trim() -cne 'Usage: claude [options] [command] [prompt]') {
+    Write-Output "refused: claude.exe may run a -Prompt of '$word' as a subcommand, not a prompt. Say it in more words."
     exit 1
   }
 }
@@ -134,8 +130,11 @@ if ($Then) {
 if ($Agent -eq 'designer') {
   $designerSettings = Join-Path $HOME '.claude\designer-settings.json'
   # Why caught, and only an object (#226, PR #230 review): a missing or malformed file, or JSON that is no object (a
-  # string's Length would merge as a key), is reported, and the demo still starts.
-  $designer = try { [IO.File]::ReadAllText($designerSettings) | ConvertFrom-Json } catch { $null }
+  # string's Length would merge as a key; pwsh 7 unrolls a [{...}] into its object), is reported, and the demo starts.
+  $designer = try {
+    $raw = [IO.File]::ReadAllText($designerSettings)
+    if ($raw.Trim().StartsWith('{')) { $raw | ConvertFrom-Json }
+  } catch { $null }
   if ($designer -is [Management.Automation.PSCustomObject]) {
     foreach ($key in $designer.PSObject.Properties) {
       if (-not $cfg.Contains($key.Name)) { $cfg[$key.Name] = $key.Value }
