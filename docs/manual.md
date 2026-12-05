@@ -164,6 +164,7 @@ and sign in again. Recraft is on its free allowance only. The designer plugins n
   that Photoshop leaves unanswered, most often behind an open dialog, is abandoned after 5 minutes, naming the dialog
   for you to close. A PC without Photoshop shows `not installed` in `-Check`; there the designer tells you Photoshop edits
   need the PC that has it, and meanwhile offers a cut-out through rembg or a resize or format change through ImageMagick.
+  The installer only reads which Photoshop is newest, and never installs or updates it.
 - **Taste notes.** After each pick or rejection, the `designer-taste` skill appends it, with your reason, to
   `<OneDrive>\Claude\designer\taste.md`. OneDrive syncs it, so both PCs' designers read the same file. A preference
   becomes a rule only when it recurs in two different jobs; every rejection goes on the avoid list at once.
