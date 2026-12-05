@@ -305,6 +305,15 @@ class RosterTest(unittest.TestCase):
             self.assertRegex(guards[0][3], r"^# Why: .{30,}", file)
             self.assertIn("stop-demo.ps1", body.split("\n## Guards\n", 1)[-1], file)
 
+    def test_skill_writer_names_the_stop_script_in_no_shell_command(self):
+        # #227 (SIM 0007 attempt 10): demo_guard refuses any command naming the stop script, so skill-writer's commit
+        # message and `git add` path were refused three times. Its Guards line holds the workaround and points at
+        # CLAUDE.md's Guards table for the reason.
+        lines = lines_with_text(self.section("skill-writer", "Guards"), "`demo_guard.py`")
+        self.assertEqual(len(lines), 1)
+        for token in ("`git add -u`", "`git commit -F <file>`", "CLAUDE.md's Guards table"):
+            self.assertIn(token, lines[0], token)
+
     def test_only_the_live_checker_has_the_browser_and_only_the_platform_scout_has_the_docs(self):
         for name in ROSTER:
             keys = self.agents[name][0]
