@@ -14,8 +14,11 @@ def main(argv):
         path = json.loads(sys.stdin.buffer.read().decode("utf-8")).get("transcript_path") or ""
     except (ValueError, AttributeError):
         path = ""
-    with open(argv[1], "a", encoding="utf-8") as f:
-        f.write(path + "\n")
+    try:
+        with open(argv[1], "a", encoding="utf-8") as f:
+            f.write(path + "\n")
+    except (OSError, IndexError):
+        pass  # capture.ps1 then reports that the turn did not end, which is what it can tell
     return 0
 
 

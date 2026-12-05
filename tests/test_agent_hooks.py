@@ -1966,6 +1966,19 @@ class StopDemoScriptTest(unittest.TestCase):
         self.assertIn("no demo running", out)
         self.assertFalse(os.path.exists(settings))
 
+    def test_a_kept_second_prompt_demos_turn_marker_goes_with_its_settings_file(self):
+        # PR #225 review round 1 finding 2: a -Then demo's Stop hook writes livecheck-<token>.turns while it runs.
+        token = uuid.uuid4().hex
+        settings = self.settings_file(token)
+        marker = settings[:-len(".json")] + ".turns"
+        with open(marker, "w") as f:
+            f.write("transcript.jsonl\n")
+        self.addCleanup(lambda: os.path.exists(marker) and os.remove(marker))
+        code, out = self.stop_demo("livecheck-" + token)
+        self.assertEqual(code, 0, out)
+        self.assertFalse(os.path.exists(settings))
+        self.assertFalse(os.path.exists(marker))
+
     def test_the_one_demo_is_stopped_named_and_cleaned_up(self):
         token = uuid.uuid4().hex
         demo, settings = self.fake_demo(token), self.settings_file(token)
@@ -2157,7 +2170,10 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
 
     def test_a_second_prompt_needs_a_first_turn_and_runs_only_in_dont_ask(self):
         # #223: -Then is typed once the first turn ends, so a demo with no -Prompt or -Agent has nothing to wait for.
-        for args in (("-Then", "/context"), ("-Prompt", "hi", "-Then", "/context", "-Mode", "bypassPermissions")):
+        # PR #225 review round 1 finding 5: a typed line that starts with ! is a shell command, which no mode gates.
+        for args in (("-Then", "/context"), ("-Prompt", "hi", "-Then", "/context", "-Mode", "bypassPermissions"),
+                     ("-Prompt", "hi", "-Then", "'!dir'"), ("-Agent", "designer", "-Then", "' !dir'"),
+                     ("-Prompt", "'!dir'"), ("-Prompt", "' !dir'")):
             p, png = self.run_capture(*args, window=False)
             out = p.stdout + p.stderr
             self.assertNotEqual(p.returncode, 0, out)
@@ -2182,18 +2198,22 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
     def test_a_second_prompt_is_typed_after_the_first_turn_and_captured_after_its_command_output(self):
         # #223 (SIM 0034): /context after a designer's initialPrompt. A built-in command runs no turn, so no Stop hook
         # fires; its output row in the transcript ends it. The typed line appends that row, then ends the fake.
-        env, folder = self.fake_engine()
-        row = write(folder, "row.jsonl", '{"type":"system","subtype":"local_command",'
-                    '"content":"<local-command-stdout>Context usage</local-command-stdout>"}\n')
-        then = 'type "%s" >> "%s" & exit' % (row, os.path.join(folder, "transcript.jsonl"))
-        code, out, png, settings = self.capture("-Agent", "designer", "-Then", "'%s'" % then, *self.GIVE_UP, env=env)
-        self.assertEqual(code, 0, out)
-        with open(os.path.join(folder, "transcript.jsonl")) as f:
-            self.assertIn("Context usage", f.read())  # typed and run
-        self.assertRegex(out, r"(?s)first turn ended.*second turn ended.*saved ")  # the capture comes last
-        self.assertTrue(os.path.isfile(png))
-        self.assertFalse(os.path.exists(settings))
-        self.assertEqual(glob.glob(settings[:-len(".json")] + ".*"), [])  # the turn marker goes with it
+        # PR #225 review round 1 finding 1: a command that fails writes its row as <local-command-stderr> (2.1.337).
+        for stream in ("stdout", "stderr"):
+            with self.subTest(stream=stream):
+                env, folder = self.fake_engine()
+                row = write(folder, "row.jsonl", '{"type":"system","subtype":"local_command",'
+                            '"content":"<local-command-%s>Context usage</local-command-%s>"}\n' % (stream, stream))
+                then = 'type "%s" >> "%s" & exit' % (row, os.path.join(folder, "transcript.jsonl"))
+                code, out, png, settings = self.capture("-Agent", "designer", "-Then", "'%s'" % then, *self.GIVE_UP,
+                                                        env=env)
+                self.assertEqual(code, 0, out)
+                with open(os.path.join(folder, "transcript.jsonl")) as f:
+                    self.assertIn("Context usage", f.read())  # typed and run
+                self.assertRegex(out, r"(?s)first turn ended.*second turn ended.*saved ")  # the capture comes last
+                self.assertTrue(os.path.isfile(png))
+                self.assertFalse(os.path.exists(settings))
+                self.assertEqual(glob.glob(settings[:-len(".json")] + ".*"), [])  # the turn marker goes with it
 
     def test_a_second_prompt_that_runs_a_turn_is_captured_after_its_stop_hook(self):
         # The typed line runs stop.cmd, the engine's Stop hook at the second turn's end, then ends the fake.
@@ -2202,6 +2222,18 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, *self.GIVE_UP, env=env)
         self.assertEqual(code, 0, out)
         self.assertRegex(out, r"(?s)first turn ended.*second turn ended: its Stop hook ran.*saved ")
+
+    def test_a_kept_second_prompt_demo_keeps_its_turn_marker(self):
+        # PR #225 review round 1 finding 2: the kept demo's Stop hook still writes it; the stop script removes it.
+        env, folder = self.fake_engine()
+        then = 'call "%s" & exit' % os.path.join(folder, "stop.cmd")
+        code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, "-Keep", *self.GIVE_UP,
+                                                env=env)
+        marker = settings[:-len(".json")] + ".turns"
+        self.addCleanup(lambda: os.path.exists(marker) and os.remove(marker))
+        self.assertEqual(code, 0, out)
+        self.assertIn("kept: stop it with", out)
+        self.assertTrue(os.path.exists(marker))
 
     def test_a_first_turn_that_never_ends_leaves_the_second_prompt_untyped_and_exits_1(self):
         code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "x", "-TurnWait", "1")
@@ -2229,6 +2261,31 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertTrue(os.path.exists(settings))  # kept: the demo still needs it
         for tool in ("PowerShell", "Bash"):
             self.assertEqual(run_hook(DEMO_GUARD, shell(command, tool)), (0, ""), command)
+
+
+TURN_END = os.path.join(LIVE_CHECK, "turn_end.py")
+
+
+class TurnEndScriptTest(unittest.TestCase):
+    """turn_end.py, a -Then demo's Stop hook, notes each turn's end and always exits 0, so the demo shows no hook
+    error (PR #225 review round 1 finding 3)."""
+
+    def run_hook_args(self, *args):
+        p = subprocess.run([sys.executable, "-I", "-S", TURN_END, *args], capture_output=True,
+                           input=json.dumps({"hook_event_name": "Stop", "transcript_path": "C:/t/x.jsonl"}).encode())
+        return p.returncode
+
+    def test_it_appends_the_transcript_path(self):
+        folder = tempfile.mkdtemp(prefix="turn end ")
+        self.addCleanup(shutil.rmtree, folder, True)
+        marker = os.path.join(folder, "m.turns")
+        self.assertEqual((self.run_hook_args(marker), self.run_hook_args(marker)), (0, 0))
+        with open(marker, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "C:/t/x.jsonl\nC:/t/x.jsonl\n")
+
+    def test_a_marker_it_cannot_write_or_a_missing_one_still_exits_0(self):
+        self.assertEqual(self.run_hook_args(), 0)
+        self.assertEqual(self.run_hook_args(os.path.join(tempfile.gettempdir(), uuid.uuid4().hex, "m.turns")), 0)
 
 
 EMPTY_SCRATCH = os.path.join(LIVE_CHECK, "empty_scratch.py")

@@ -62,5 +62,7 @@ if ($window -ne [IntPtr]::Zero) {
   Write-Output "closed its window, $title"
 }
 Remove-Item -LiteralPath $settingsFile -ErrorAction SilentlyContinue
+# A -Then demo's turn marker, which its Stop hook writes while it runs, so a kept demo's stays until this stop.
+Remove-Item -LiteralPath ([IO.Path]::ChangeExtension($settingsFile, '.turns')) -ErrorAction SilentlyContinue
 if ($failed) { exit 1 }
 exit 0
