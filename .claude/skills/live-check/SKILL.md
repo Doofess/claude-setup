@@ -40,7 +40,7 @@ Three scripts, run from the repo root with `pwsh -NoProfile -File`, and `empty_s
 
 ## A project folder: C:\dev\livecheck-scratch
 
-A demo that needs a project folder (an agent's session, the designer's above all) runs in a subfolder of `C:\dev\livecheck-scratch`, the one folder the owner trusts once for live checks. A fresh folder anywhere else stops at Claude Code's folder-trust prompt, so every check works in this one and makes no other folder under `C:\dev`.
+A demo that needs a project folder (an agent's session, the designer's above all) runs in a subfolder of `C:\dev\livecheck-scratch`, the one folder the owner trusts once for live checks. A fresh folder anywhere else stops at Claude Code's folder-trust prompt, so every check works in this one, one at a time since `empty_scratch.py` empties all of it, and makes no other folder under `C:\dev`.
 
 1. Empty it: `python -I -S .claude/skills/live-check/empty_scratch.py C:/dev/livecheck-scratch`. It removes the folder with all it holds and makes it again (the first run on a PC just makes it). It takes only that path, written out, and refuses any other (exit 1); exit 2 means it could not empty it, most likely a kept demo still running there: stop that demo first.
 2. Make the check's subfolder with the PowerShell tool, `New-Item -ItemType Directory C:/dev/livecheck-scratch/<name>`, one per project the check needs, and write the project's files into it.
