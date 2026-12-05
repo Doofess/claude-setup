@@ -8,6 +8,7 @@ import sys
 import time
 
 USAGE = "python -I -S .claude/skills/live-check/empty_scratch.py C:/dev/livecheck-scratch"
+RETRY_WAITS = (0.1, 0.2, 0.4, 0.8, None)  # seconds before each retry; None: the last try
 
 
 def retry_writable(func, path, exc):
@@ -31,17 +32,22 @@ def main(args):
         print("refused: this script empties only C:\\dev\\livecheck-scratch, given as its one argument: " + USAGE)
         return 1
     handler = {"onexc": retry_writable} if sys.version_info >= (3, 12) else {"onerror": retry_writable}
-    try:
-        # rmtree removes a junction inside without following it, and refuses one in the folder's own place.
-        shutil.rmtree(r"C:\dev\livecheck-scratch", **handler)
-    except FileNotFoundError:
-        pass  # the first check on this PC: nothing to empty
-    except OSError as e:
-        held = " (a demo still running there holds it; what it did not hold may be gone)" if isinstance(e, PermissionError) else ""
-        print("could not empty C:\\dev\\livecheck-scratch%s: %s" % (held, e))
-        return 2
-    # Why retried (#226): a folder just deleted can stay pending-delete while an indexer or antivirus holds a handle.
-    for wait in (0.1, 0.2, 0.4, 0.8, None):
+    # Why retried (#226, PR #230 review): what was just deleted can stay pending-delete while an indexer or antivirus
+    # holds a handle, so rmtree meets access denied or WinError 145 (not empty), and mkdir access denied.
+    for wait in RETRY_WAITS:
+        try:
+            # rmtree removes a junction inside without following it, and refuses one in the folder's own place.
+            shutil.rmtree(r"C:\dev\livecheck-scratch", **handler)
+            break
+        except FileNotFoundError:
+            break  # the first check on this PC: nothing to empty
+        except OSError as e:
+            if wait is None or not (isinstance(e, PermissionError) or getattr(e, "winerror", None) == 145):
+                held = " (a demo still running there holds it; the rest may be gone)" if isinstance(e, PermissionError) else ""
+                print("could not empty C:\\dev\\livecheck-scratch%s: %s" % (held, e))
+                return 2
+            time.sleep(wait)
+    for wait in RETRY_WAITS:
         try:
             os.mkdir(r"C:\dev\livecheck-scratch")
             break
