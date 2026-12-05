@@ -2308,6 +2308,17 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertRegex(out, r"(?s)first turn ended.*second turn ended: its Stop hook ran.*saved ")
         self.assertEqual(glob.glob(settings[:-len(".json")] + ".*"), [])  # no marker of the demo's stays
 
+    def test_an_ordinary_first_turn_ends_only_at_its_stop_hook(self):
+        # PR #225 review round 5 finding 1: a command-output row during an ordinary first turn had -Then typed mid-turn.
+        env, folder = self.fake_engine()
+        env["FAKE_FIRST_ROW"] = ('{"type":"system","subtype":"local_command",'
+                                 '"content":"<local-command-stdout>early</local-command-stdout>"}\n')
+        then = 'call "%s" & exit' % os.path.join(folder, "stop.cmd")
+        code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, "-TurnWait", "5", env=env)
+        self.assertEqual(code, 1, out)
+        self.assertIn("-Then was not typed", out)
+        self.assertNotIn("second turn", out)
+
     def test_a_kept_second_prompt_demo_keeps_its_turn_marker(self):
         # PR #225 review round 1 finding 2: the kept demo's Stop hook still writes it; the stop script removes it.
         env, folder = self.fake_engine()
