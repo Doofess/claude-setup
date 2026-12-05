@@ -1770,6 +1770,7 @@ class DemoGuardTest(GuardCase):
         err = self.refused_in_both('git commit -m "fix stop-demo.ps1"')
         self.assertIn("':(top).claude/skills/live-check/stop-demo[.]ps1'", err)  # a pathspec from any folder
         self.assertIn("commit -F", err)
+        self.assertIn("Read or Grep tool", err)
         for command in ("rg -n stop-demo[.]ps1 .claude", "git add .claude/skills/live-check/stop-demo[.]ps1",
                         "git log -- ':(top).claude/skills/live-check/stop-demo[.]ps1'"):
             self.allowed(command, tool="PowerShell")
