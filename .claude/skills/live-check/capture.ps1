@@ -47,6 +47,7 @@ if ($Project -and $Project -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_-]*$') {
   exit 1
 }
 $projectDir = if ($Project) { 'C:\dev\livecheck-scratch\' + $Project } else { '' }
+# Why refused when missing: Windows Terminal would open the window on an error, and the capture would show that.
 if ($projectDir -and -not (Test-Path -LiteralPath $projectDir -PathType Container)) {
   Write-Output ("refused: $projectDir is missing. Empty the scratch folder with empty_scratch.py, then make the " +
     'subfolder: the skill says how.')

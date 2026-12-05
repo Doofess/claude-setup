@@ -13,6 +13,10 @@ def retry_writable(func, path, exc):
     """rmtree's error handler: clear the read-only bit on what it could not remove, and try once more."""
     # Why: rmtree stops at a read-only file (a copied clone's .git objects, WinError 5). The path is one rmtree's own
     # walk of the literal folder reached, never input; what fails again is raised and reported.
+    # Why only a delete is retried: rmtree reports a junction in the folder's place through os.path.islink, and a
+    # chmod there would follow the junction to its target and swallow the refusal.
+    if func not in (os.unlink, os.rmdir, os.remove):
+        raise exc if isinstance(exc, BaseException) else exc[1]  # onerror (before 3.12) passes sys.exc_info()
     os.chmod(path, stat.S_IWRITE)
     func(path)
 
@@ -30,7 +34,8 @@ def main(args):
     except FileNotFoundError:
         pass  # the first check on this PC: nothing to empty
     except OSError as e:
-        print("could not empty C:\\dev\\livecheck-scratch (a demo still running there holds it): %s" % e)
+        held = " (a demo still running there holds it)" if isinstance(e, PermissionError) else ""
+        print("could not empty C:\\dev\\livecheck-scratch%s: %s" % (held, e))
         return 2
     try:
         os.mkdir(r"C:\dev\livecheck-scratch")
