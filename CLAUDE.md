@@ -72,7 +72,7 @@ The roster: 11 agents in `.claude/agents/`, each made for a job that recurs in t
 | `docs-writer` | Sonnet, medium | when the docs are the ticket (`README.md`, `docs/`: a rewrite, a restructure, pictures); a code ticket's own doc lines belong to its builder |
 | `engine-scout` | Sonnet, medium | before a design leans on something Claude Code does, after an engine update, or when a mod or agent lever misbehaves |
 | `platform-scout` | Sonnet, medium | before the installer leans on Windows Terminal, PowerShell, Git Bash, VS Code or winget behaviour, or when the two PCs differ |
-| `live-checker` | Sonnet, medium | when a builder reports "needs a live check" (when and where: `## Flow`), and for docs pictures |
+| `live-checker` | Sonnet, medium | when a builder reports "needs a live check" (when and where: `## Flow`; one needing a project folder at a time, as `empty_scratch.py` empties all of `C:\dev\livecheck-scratch`), and for docs pictures |
 | `machine-checker` | Sonnet, medium | after every install, for a pending live check (`## Flow`), after a merge that touches the installer, or when shells or PCs differ; it repairs only when the brief says "repair" |
 | `test-runner` | Haiku, low | for a suite's result when no builder or merger is already running it |
 | `merger` | Sonnet, medium | each time a builder reports done and the live checks its worktree shows have passed (`## Flow`): it merges the branch into the integration branch, runs both suites, and pushes only when told |

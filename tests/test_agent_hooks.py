@@ -2419,6 +2419,19 @@ class EmptyScratchScriptTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(os.listdir(self.fixture), [])
 
+    def test_a_read_only_link_is_never_made_writable_through(self):
+        # PR #225 review round 5 item 1: os.chmod follows a link, so the retry would clear the read-only bit on a
+        # target outside the folder. A file symlink needs elevation on this PC (WinError 1314), so a mocked islink
+        # marks the read-only file as one.
+        link = self.files[0]
+        os.chmod(link, stat.S_IREAD)
+        self.addCleanup(lambda: os.path.exists(link) and os.chmod(link, stat.S_IWRITE))
+        islink = os.path.islink
+        with mock.patch.object(os.path, "islink", lambda p: os.path.normcase(p) == os.path.normcase(link) or islink(p)):
+            code, out = self.empty_redirected(self.fixture)
+        self.assertEqual(code, 2, out)  # the retry failed and was reported
+        self.assertFalse(os.access(link, os.W_OK))  # never made writable
+
     @unittest.skipUnless(os.name == "nt", "junctions are Windows'")
     def test_a_junction_in_the_folders_place_is_reported_and_its_target_kept(self):
         # PR #225 review round 3 item 1: the read-only retry swallowed rmtree's own refusal of a junction, so the

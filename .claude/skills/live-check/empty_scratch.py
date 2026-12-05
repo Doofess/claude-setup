@@ -17,7 +17,9 @@ def retry_writable(func, path, exc):
     # chmod there would follow the junction to its target and swallow the refusal.
     if func not in (os.unlink, os.rmdir, os.remove):
         raise exc if isinstance(exc, BaseException) else exc[1]  # onerror (before 3.12) passes sys.exc_info()
-    os.chmod(path, stat.S_IWRITE)
+    # Why no chmod on a link: os.chmod follows it, and would clear the bit on a target outside the folder.
+    if not (os.path.islink(path) or getattr(os.path, "isjunction", lambda p: False)(path)):
+        os.chmod(path, stat.S_IWRITE)
     func(path)
 
 
