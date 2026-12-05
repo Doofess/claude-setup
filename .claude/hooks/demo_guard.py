@@ -77,7 +77,7 @@ def problem(command):
     if STOP_DEMO_RUN.search(command):
         return ("the stop script's name, stop-demo.ps1, outside the whole stop command. Where the name is data, write it as "
                 "stop-demo[.]ps1 where a pattern is read (an rg pattern, a glob; a git pathspec takes "
-                "':(top).claude/skills/live-check/stop-demo[.]ps1'), read the script with the Read tool, and commit a message "
+                "':(top).claude/skills/live-check/stop-demo[.]ps1'), read the script with the Read or Grep tool, and commit a message "
                 "naming it with git commit -F and a message file")
     found = STOP.search(command)
     if found:
