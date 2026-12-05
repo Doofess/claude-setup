@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -2293,7 +2294,8 @@ SCRATCH = "C:\\dev\\livecheck-scratch"  # the standing folder the script empties
 
 class EmptyScratchScriptTest(unittest.TestCase):
     """#224 (SIM 0035): empty_scratch.py empties the one standing scratch folder, by its literal path, and refuses any
-    other. Every case here is a refusal, run against a fixture in a fresh temp folder, never the real folder."""
+    other. Every case runs against a fixture in a fresh temp folder, never the real folder: the refusals at the command
+    line, the emptying with the script's own two calls on its literal path (rmtree, mkdir) redirected to the fixture."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="scratch test ")
@@ -2322,6 +2324,26 @@ class EmptyScratchScriptTest(unittest.TestCase):
                      ("C:\\dev\\livecheck-scratch\\.",), ("D:\\dev\\livecheck-scratch",), ("livecheck-scratch",),
                      (".",), ("~",), (os.path.expanduser("~"),), ("$SCRATCH",), (self.fixture, self.fixture)):
             self.assert_refused(*args)
+
+    def test_a_read_only_file_is_emptied_too(self):
+        # PR #225 review round 1 item 1: rmtree stopped at a read-only file (a copied clone's .git objects, WinError 5),
+        # blamed a running demo and left the folder half emptied.
+        os.chmod(self.files[0], stat.S_IREAD)
+        self.addCleanup(lambda: os.path.exists(self.files[0]) and os.chmod(self.files[0], stat.S_IWRITE))
+        module = load(EMPTY_SCRATCH, "empty_scratch")
+
+        def to_fixture(real):
+            def call(path, *args, **kwargs):
+                self.assertEqual(path, SCRATCH)  # the script's own literal path, and only that, comes here
+                return real(self.fixture, *args, **kwargs)
+            return call
+
+        with mock.patch.object(module.shutil, "rmtree", to_fixture(shutil.rmtree)), \
+                mock.patch.object(module.os, "mkdir", to_fixture(os.mkdir)), \
+                mock.patch.object(sys, "stdout", io.StringIO()) as out:
+            code = module.main([SCRATCH])
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertEqual(os.listdir(self.fixture), [])
 
     def test_its_only_deletes_name_the_standing_folder_literally(self):
         # The issue: no path built from a variable is passed to a delete, so input can never steer one.
