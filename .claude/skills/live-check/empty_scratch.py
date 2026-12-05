@@ -5,6 +5,7 @@ import os
 import shutil
 import stat
 import sys
+import time
 
 USAGE = "python -I -S .claude/skills/live-check/empty_scratch.py C:/dev/livecheck-scratch"
 
@@ -36,14 +37,19 @@ def main(args):
     except FileNotFoundError:
         pass  # the first check on this PC: nothing to empty
     except OSError as e:
-        held = " (a demo still running there holds it)" if isinstance(e, PermissionError) else ""
+        held = " (a demo still running there holds it; what it did not hold may be gone)" if isinstance(e, PermissionError) else ""
         print("could not empty C:\\dev\\livecheck-scratch%s: %s" % (held, e))
         return 2
-    try:
-        os.mkdir(r"C:\dev\livecheck-scratch")
-    except OSError as e:
-        print("could not make C:\\dev\\livecheck-scratch again: %s" % e)
-        return 2
+    # Why retried (#226): a folder just deleted can stay pending-delete while an indexer or antivirus holds a handle.
+    for wait in (0.1, 0.2, 0.4, 0.8, None):
+        try:
+            os.mkdir(r"C:\dev\livecheck-scratch")
+            break
+        except OSError as e:
+            if wait is None or not isinstance(e, PermissionError):
+                print("could not make C:\\dev\\livecheck-scratch again: %s" % e)
+                return 2
+            time.sleep(wait)
     print("emptied C:\\dev\\livecheck-scratch")
     return 0
 
