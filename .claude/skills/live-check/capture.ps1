@@ -9,6 +9,7 @@ $ErrorActionPreference = 'Stop'
 # checkout on 2026-11-30). An -Agent counts (#223): its initialPrompt runs a turn. With neither no turn runs, and -Mode
 # draws any mode's label as before.
 $turns = [bool]($Prompt -or $Agent)
+# Why -Then needs a first turn (#223): it is typed once the first turn ends, so with none it would wait out -TurnWait.
 if ($Then -and -not $turns) {
   Write-Output 'refused: -Then is typed once the first turn ends, and a demo with no -Prompt or -Agent runs none. Pass the prompt as -Prompt.'
   exit 1
