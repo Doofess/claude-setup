@@ -2425,6 +2425,15 @@ class EmptyScratchScriptTest(unittest.TestCase):
         self.assertTrue(deletes, "it empties the folder")
         for argument in deletes:
             self.assertEqual(argument.split(",")[0].strip(), 'r"%s"' % SCRATCH)
+        # PR #225 review round 2: the one other delete is the read-only retry, `func(path)`, inside the error handler
+        # rmtree is given, so it runs rmtree's own delete on a path rmtree's walk of that folder reached.
+        handler = re.search(r'\{"onexc": (\w+)\} if .+ else \{"onerror": (\w+)\}', source)
+        self.assertIsNotNone(handler, "rmtree is given an error handler")
+        self.assertEqual(handler.group(1), handler.group(2))
+        body = re.search(r"\ndef %s\(func, path, exc\):\n(.*?)(?=\n\S)" % handler.group(1), source, re.DOTALL)
+        self.assertIsNotNone(body, "the handler takes rmtree's (func, path, exc)")
+        self.assertEqual(re.findall(r"\bfunc\([^)]*\)", source), ["func(path)"])
+        self.assertIn("func(path)", body.group(1))
 
 
 class CheckEditTypesTest(unittest.TestCase):
