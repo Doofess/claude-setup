@@ -330,7 +330,9 @@ class DesignerPhotoshopTest(unittest.TestCase):
             self.assertEqual(len(lines), 1, lines)
             for tool in ("`cutout.py`", "ImageMagick"):
                 self.assertIn(tool, lines[0])
-            self.assertNotIn("install", lines[0].lower())
+            # Never advice to install Photoshop ("theirs to install", "install Photoshop"); a statement about what the
+            # installer does ("never installs or updates it") stays.
+            self.assertNotRegex(lines[0], r"(?i)\binstall\b")
 
     def test_every_script_it_names_is_in_its_scripts_folder(self):
         named = set(re.findall(r"`(\w+\.(?:ps1|jsx|jsxinc))`", self.body)) - {"install.ps1"}  # the repo's, not the skill's
