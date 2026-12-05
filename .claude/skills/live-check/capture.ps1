@@ -24,12 +24,13 @@ if ("$Prompt$Then" -match '[\x00-\x1f]') {
   Write-Output 'refused: a -Prompt or -Then holds a control character (a line break, a tab): pass one line of plain text.'
   exit 1
 }
-# Why only these four slash commands (PR #225 review round 2): a built-in command runs in no turn, so no permission
-# mode gates it, and some save to the user's own config (/theme, /config), which reaches their real sessions.
+# Why only /context (PR #225 review round 2): a built-in command runs in no turn, so no permission mode gates it, and
+# some save to the user's own config (/theme, /config), which reaches their real sessions. /context only reads, and
+# its output row ends its wait; /cost opens a dialog that writes none (live check, 2.1.337).
 foreach ($typed in $Prompt, $Then) {
-  if ($typed.Trim().StartsWith('/') -and @('/context', '/cost', '/status', '/help') -cnotcontains $typed.Trim()) {
+  if ($typed.Trim().StartsWith('/') -and $typed.Trim() -cne '/context') {
     Write-Output ("refused: '$($typed.Trim())' runs as a command, which no permission mode gates. Of the slash commands " +
-      'only /context, /cost, /status and /help, which only read, are sent; prompt a skill in words.')
+      'only /context, which only reads and whose end shows in the transcript, is sent; prompt a skill in words.')
     exit 1
   }
 }

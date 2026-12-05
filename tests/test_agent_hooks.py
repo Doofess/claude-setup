@@ -2227,14 +2227,16 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         # /config save to the user's own config. A skill's command is refused too: a skill is prompted in words.
         for args in (("-Prompt", "/theme"), ("-Prompt", "' /config'"), ("-Prompt", "/Context"),
                      ("-Prompt", "hi", "-Then", "/config"), ("-Agent", "designer", "-Then", "/designer-loop"),
-                     ("-Prompt", "'/context x'")):
+                     ("-Prompt", "'/context x'"), ("-Prompt", "hi", "-Then", "/cost"), ("-Prompt", "/status"),
+                     ("-Prompt", "/help")):
+            # Live check on 8b14c3a: /cost opens a dialog that writes no output row, so its end never came.
             p, png = self.run_capture(*args, window=False)
             out = p.stdout + p.stderr
             self.assertNotEqual(p.returncode, 0, out)
             self.assertIn("refused", out, args)
             self.assertNotIn("started:", out, args)
-        for args in (("-Prompt", "/context"), ("-Prompt", "hi", "-Then", "/cost"), ("-Agent", "designer", "-Then", "/status"),
-                     ("-Prompt", "/help"), ("-Prompt", "'what does /theme do'")):
+        for args in (("-Prompt", "/context"), ("-Agent", "designer", "-Then", "/context"),
+                     ("-Prompt", "'what does /theme do'")):
             code, out, png, settings = self.capture(*args, window=False)
             self.assertIn("started:", out, args)
 
