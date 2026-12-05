@@ -37,7 +37,7 @@ Proves every shell on this PC shows the same setup, and repairs drift. Run every
    | GitHub CLI not signed in (`agent-wiki` reads `unreachable`) | `gh auth login`, then step 5. |
    | `agent-wiki` reads `kept` (dirty, ahead, diverged or detached) | Their own work, left alone: commit and push it with `git -C <wiki> ...`. |
    | `agent-wiki` reads `kept` (behind) | Nothing to do: the other PC pushed, and the next full install fast-forwards it. |
-   | `Photoshop` reads `kept` (`not installed`) | Nothing to do: Photoshop is theirs to install, and the installer only reads which is newest. |
+   | `Photoshop` reads `kept` (`not installed`) | Nothing to do: the designer's Photoshop edits need the PC that has it. On this PC it still cuts out with `cutout.py` (rembg) and resizes or converts with ImageMagick. The installer only reads which Photoshop is newest, and never installs or updates it. |
    | `Status line command` reads `kept` | Nothing to do: another app's status line, kept by the installer. Name its command from the row's Actual as theirs. |
 
 7. **Clean slate.** The `cleanSlate` key in the state file (read it like `repo` in step 1) must equal `$cleanSlateId` in

@@ -62,5 +62,10 @@ if ($window -ne [IntPtr]::Zero) {
   Write-Output "closed its window, $title"
 }
 Remove-Item -LiteralPath $settingsFile -ErrorAction SilentlyContinue
+# A -Then demo's markers, which its hooks write while it runs, so a kept demo's stay until this stop: the turn marker,
+# and the start marker, which a SessionStart hook that ran after capture.ps1's own removal writes again.
+foreach ($ext in '.turns', '.start') {
+  Remove-Item -LiteralPath ([IO.Path]::ChangeExtension($settingsFile, $ext)) -ErrorAction SilentlyContinue
+}
 if ($failed) { exit 1 }
 exit 0

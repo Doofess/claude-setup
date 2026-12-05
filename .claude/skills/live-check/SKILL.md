@@ -5,21 +5,27 @@ description: Use for a "live check", to "screenshot the status bar" or the sessi
 
 # live-check
 
-Three scripts, run from the repo root with `pwsh -NoProfile -File`.
+Three scripts, run from the repo root with `pwsh -NoProfile -File`, and `empty_scratch.py` for a demo's project folder.
 
 ## capture.ps1: screenshot a demo session
 
-`.claude/skills/live-check/capture.ps1 -Out <png> [-Columns 120] [-Rows 30] [-Prompt <word>] [-Worktree <path>] [-Mode <permission mode>] [-PluginDir <probe mod>] [-Keep]`
+`.claude/skills/live-check/capture.ps1 -Out <png> [-Columns 120] [-Rows 30] [-Prompt <word>] [-Agent <name>] [-Then <prompt>] [-TurnWait 180] [-Worktree <path>] [-Project <name>] [-Mode <permission mode>] [-PluginDir <probe mod>] [-Keep]`
 
 - Every demo runs with `--no-chrome`: in any mode but bypass, startup otherwise stops on the Claude in Chrome dialog, whose answer is written to the global `~/.claude.json` and so reaches the user's own sessions.
-- `-Mode` defaults to `bypassPermissions`. A `-Prompt` demo runs only in `dontAsk`: the prompt's turn runs in a session with none of your guards (what `dontAsk` refuses there: the live-probe step of `.claude/agents/engine-scout.md`). With a `-Prompt`, any other `-Mode` is refused (exit 1) before a window starts. A prompted demo also gets an appended system prompt saying it is a screenshot demo: it answers in one line and calls no tool or skill.
-- So a prompted demo differs from the user's own bypass sessions: its row draws the `dontAsk` label (18 cells against bypass's 27; widths under Engine surfaces) and it shows no tool row. Check the hint row's placement, or anything else bypass draws, with no `-Prompt`. To draw another mode's label, pass `-Mode` with no `-Prompt`. A check that needs a tool row is beyond a demo: report it as unchecked.
+- `-Agent <name>` starts the demo as `claude --agent <name>`: that agent is the session's main agent, and its `initialPrompt`, if it has one, runs as the first turn. `-Agent designer` also takes the keys of `~/.claude/designer-settings.json`, as the `designer` command does, under the demo's own.
+- `-Then <prompt>` is a second prompt, typed into the demo once the first turn (the `-Prompt`'s or the agent's `initialPrompt`) has ended; the capture follows the second turn's end. A built-in command such as `/context` runs no turn: its end, first or second, is its output or error reaching the transcript. It needs a first turn, so a demo with no `-Prompt` or `-Agent` refuses it (exit 1); with `-Agent`, the agent needs an `initialPrompt` whose turn ends; for one prompt, use `-Prompt`. Each wait gives up after `-TurnWait` seconds and still captures, exit 1. Pass `-Agent` with no `-Then` only for an agent whose first turn is the picture: the capture is taken after `-Wait`, ended or not.
+- A `-Prompt` or `-Then` is one line of plain text. One that holds a control character, starts with `!` (a shell command) or is a slash command other than `/context` is refused (exit 1) before a window starts: no permission mode gates a command. Prompt a skill in words, not by its slash command.
+- Git Bash rewrites an argument that starts with `/` into a Windows path (`/context` arrives as `C:/Program Files/Git/context`): run a `-Then /<command>` capture from PowerShell, or prefix `MSYS_NO_PATHCONV=1`.
+- How: hooks in the demo's settings file (`turn_end.py`) note the transcript's path at the session's start and each turn's end, and `type_prompt.py` writes the keys into the demo `claude.exe`'s own console, so no window takes focus.
+- `-Mode` defaults to `bypassPermissions`. A demo that runs a turn (`-Prompt`, `-Agent` or `-Then`) runs only in `dontAsk`: the turn runs in a session with none of your guards (what `dontAsk` refuses there: the live-probe step of `.claude/agents/engine-scout.md`). There any other `-Mode` is refused (exit 1) before a window starts. Such a demo also gets an appended system prompt saying it is a screenshot demo: it answers in one line and calls no tool or skill.
+- So such a demo differs from the user's own bypass sessions: its row draws the `dontAsk` label (18 cells against bypass's 27; widths under Engine surfaces) and it shows no tool row. Check the hint row's placement, or anything else bypass draws, with a demo that runs no turn; to draw another mode's label, pass that one `-Mode`. A check that needs a tool row is beyond a demo: report it as unchecked.
 
 - Waits `-Wait` seconds (15 to 60) before the capture, so a prompt's turn can finish and the demo outlives the fullscreen boot canary: a launch killed within 10 s of its first frame is a strike, and two strikes turn fullscreen off machine-wide (`fullscreenAutoDisabled` in `~/.claude.json`) until `/tui fullscreen` or an update.
 - Starts a demo `claude.exe` in its own Windows Terminal window, with `NO_COLOR`, `CLAUDECODE`, `CLAUDE_PID` and all `CLAUDE_CODE_*` env vars stripped (otherwise it is colourless and warns that transcripts are off).
 - `-Worktree` writes a temp `--settings` file: `statusLine.command` runs the worktree's `statusbar.py`, `env.CLAUDE_CODE_PLUGIN_DIRS` loads the worktree's `mods/session-cards`. Use it to check a branch without merging or running its `install.ps1`.
+- `-Project <name>` starts the demo in `C:\dev\livecheck-scratch\<name>` (see "A project folder" below), with `-Worktree` too. Without it, the demo starts in the current folder or the `-Worktree`. A name with anything but letters, digits, `-` and `_`, or a subfolder that is missing, is refused (exit 1) before a window starts.
 - `-PluginDir` adds `--plugin-dir`: a probe mod beside the installed ones (say, a `session.start` hook that tries an API after a delay).
-- Finds the window with EnumWindows, captures with `PrintWindow` (never a screen grab: the user may be in a fullscreen game), then stops the demo through `stop-demo.ps1`. Exits 0 when the PNG was saved, even if the demo had already exited, and cleans up whatever failed. Never kill `WindowsTerminal.exe` or any other `claude.exe`: the live session is one.
+- Finds the window with EnumWindows, captures with `PrintWindow` (never a screen grab: the user may be in a fullscreen game), then stops the demo through `stop-demo.ps1`. Exits 0 when the PNG was saved (and, with `-Then`, the second turn ended), even if the demo had already exited, and cleans up whatever failed. Never kill `WindowsTerminal.exe` or any other `claude.exe`: the live session is one.
 - `-Keep` leaves the demo running for further probing and prints its stop command, by the script's absolute path, so it works from any folder. Run that command as printed.
 
 ## stop-demo.ps1: stop a kept demo
@@ -28,9 +34,21 @@ Three scripts, run from the repo root with `pwsh -NoProfile -File`.
 
 - The token is the one `capture.ps1 -Keep` printed, written out. Shell state does not carry between tool calls, so a `$token` there is empty, and `livecheck-` alone would match every demo on the PC. Anything but `livecheck-` and 32 lowercase hex is refused (exit 1).
 - Stops only the `claude.exe` whose command line carries `livecheck-<token>.json` and prints what it stopped. It never stops Windows Terminal, OpenConsole, conhost or a parent.
-- Then, always, sends `WM_CLOSE` to its window (`LIVECHK` and the token's first 8 hex) and removes the temp settings file: also when the demo had already exited, or exited during the stop, or the stop was denied.
+- Then, always, sends `WM_CLOSE` to its window (`LIVECHK` and the token's first 8 hex) and removes the temp settings file and a `-Then` demo's markers beside it: also when the demo had already exited, or exited during the stop, or the stop was denied.
 - Exit 0 when the demo is stopped or was already gone. Exit 1 for a denied stop, and for more than one such process, where it stops and closes nothing.
 - The agents that preload this skill carry `demo_guard.py`. It allows this script only as the whole command, by its repo path or an absolute path ending in it, with the token written out, and refuses every other way of stopping a process.
+
+## A project folder: C:\dev\livecheck-scratch
+
+A demo that needs a project folder (an agent's session, the designer's above all) runs in a subfolder of `C:\dev\livecheck-scratch`, the one folder the owner trusts once for live checks. A fresh folder anywhere else stops at Claude Code's folder-trust prompt, so every check works in this one, one at a time since `empty_scratch.py` empties all of it, and makes no other folder under `C:\dev`.
+
+1. Empty it: `python -I -S .claude/skills/live-check/empty_scratch.py C:/dev/livecheck-scratch`. It removes the folder with all it holds and makes it again (the first run on a PC just makes it). It takes only that path, written out, and refuses any other (exit 1); exit 2 means it could not empty it, most likely a kept demo still running there: stop that demo first.
+2. Make the check's subfolder with the PowerShell tool, `New-Item -ItemType Directory C:/dev/livecheck-scratch/<name>`, one per project the check needs, and write the project's files into it.
+3. Capture with `-Project <name>`.
+
+Trust covers the folder and its plain subfolders (2.1.337). A subfolder that is a git repo, one holding `.git` (from `git init` or a copied clone), is a trust root of its own and prompts again, so keep the subfolders plain; a check that needs a git project is beyond this folder: report it to the lead as unchecked.
+
+When a capture shows the folder-trust prompt, the folder is not trusted yet. Stop there: leave the prompt unanswered, stop a kept demo, and report to the lead that the owner must trust `C:\dev\livecheck-scratch` once (open `claude` in it and accept the prompt).
 
 ## engine.ps1: what does the engine do
 
