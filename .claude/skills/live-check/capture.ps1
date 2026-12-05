@@ -48,6 +48,20 @@ foreach ($typed in $Prompt, $Then) {
     exit 1
   }
 }
+# Why no subcommand's name (PR #230 review): claude.exe runs a -Prompt that is one whole name (update, install) as that
+# subcommand, with no session (2.1.337). The names come from claude --help, as they change between versions.
+if ($Prompt.Trim() -and $Prompt.Trim() -notmatch '\s') {
+  $commands = @('help'); $inCommands = $false
+  try { $help = & claude --help 2>$null } catch { $help = @() }
+  foreach ($line in $help) {
+    if ($line -match '^\S') { $inCommands = $line -ceq 'Commands:' }
+    elseif ($inCommands -and $line -match '^  (\S+)') { $commands += $Matches[1] -split '\|' }
+  }
+  if ($commands -contains $Prompt.Trim()) {
+    Write-Output "refused: claude.exe runs a -Prompt of '$($Prompt.Trim())' as its subcommand, not a prompt. Say it in more words."
+    exit 1
+  }
+}
 if (-not $Mode) { $Mode = if ($turns) { 'dontAsk' } else { 'bypassPermissions' } }
 if ($turns -and $Mode -cne 'dontAsk') {
   Write-Output "refused: a demo with -Prompt, -Agent or -Then runs only in dontAsk, not '$Mode'. Drop -Mode, or drop those to draw another mode's label."
@@ -119,18 +133,24 @@ if ($Then) {
 # --settings, so a demo without its keys measures less than the real session. The demo's own keys win a clash.
 if ($Agent -eq 'designer') {
   $designerSettings = Join-Path $HOME '.claude\designer-settings.json'
-  # Why caught (#226): a missing or malformed file is reported, and the demo still starts.
+  # Why caught, and only an object (#226, PR #230 review): a missing or malformed file, or JSON that is no object (a
+  # string's Length would merge as a key), is reported, and the demo still starts.
   $designer = try { [IO.File]::ReadAllText($designerSettings) | ConvertFrom-Json } catch { $null }
-  if ($designer) {
+  if ($designer -is [Management.Automation.PSCustomObject]) {
     foreach ($key in $designer.PSObject.Properties) {
       if (-not $cfg.Contains($key.Name)) { $cfg[$key.Name] = $key.Value }
     }
-  } else { Write-Output "$designerSettings is missing or not JSON: the demo runs without the designer's settings" }
+  } else { Write-Output "$designerSettings is missing or not a JSON object: the demo runs without the designer's settings" }
 }
 # The transcript path of each turn that ended, one line each, as turn_end.py wrote them; none while the hook writes.
 function Read-Turns {
   try { if (Test-Path -LiteralPath $marker) { return , @([IO.File]::ReadAllLines($marker)) } } catch { }
   return , @()
+}
+# The transcript path the SessionStart hook noted, or '' while it has none.
+function Read-Started {
+  try { if (Test-Path -LiteralPath $startMarker) { return [string][IO.File]::ReadAllLines($startMarker)[0] } } catch { }
+  return ''
 }
 # Whether a command's output row (`<local-command-stdout>`, or `-stderr` for one that fails, 2.1.337) reached the
 # transcript past byte $from: a built-in command such as /context runs no turn, so no Stop hook marks its end.
@@ -153,11 +173,13 @@ function Send-Then {
   # first turn an early row would have -Then typed mid-turn, and that turn's own Stop counted as the second turn's end.
   $noTurn = $Prompt.Trim() -ceq '/context'
   $thenNoTurn = $Then.Trim() -ceq '/context'
-  do {   # once at least, so $started is read when the first turn had already ended
-    try { if (-not $started -and (Test-Path -LiteralPath $startMarker)) { $started = [IO.File]::ReadAllLines($startMarker)[0] } } catch { }
-    if ((Read-Turns).Count -ge 1 -or ($noTurn -and (Test-CommandOutput $started 0))) { break }
+  while ((Read-Turns).Count -lt 1 -and (Get-Date) -lt $deadline) {
+    if (-not $started) { $started = Read-Started }
+    if ($noTurn -and (Test-CommandOutput $started 0)) { break }
     Start-Sleep -Milliseconds 500
-  } while ((Get-Date) -lt $deadline)
+  }
+  # Why read once more (PR #230 review): the wait may have ended before the start marker was read.
+  if (-not $started) { $started = Read-Started }
   $ended = Read-Turns
   if ($ended.Count -lt 1 -and -not ($noTurn -and (Test-CommandOutput $started 0))) {
     Write-Output "the first turn did not end within $TurnWait s: -Then was not typed"; return

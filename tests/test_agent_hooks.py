@@ -2203,6 +2203,11 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         code, out, png, settings = self.capture("-Agent", "designer", window=False, env=env)
         self.assertIn("designer-settings.json", out)
         self.assertIn("started:", out)
+        write(os.path.join(home, ".claude"), "designer-settings.json", '"x"')  # PR #230 review 4: JSON, no object
+        code, out, png, settings = self.capture("-Agent", "designer", "-Keep", window=False, env=env)
+        self.assertIn("designer-settings.json", out)
+        with open(settings, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {})  # a string's Length is no key
 
     def test_a_project_is_a_plain_subfolder_name_or_refused_before_a_window_starts(self):
         # #224 (SIM 0035): a demo's project folder is a subfolder of the standing scratch folder, never a path.
@@ -2268,6 +2273,27 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
                      ("-Prompt", "hi", "-Then", "'&web'"), ("-Prompt", "hi", "-Then", "'#note'"),
                      ("-Prompt", "hi", "-Then", "'-x'")):
             self.assert_refused_before_a_window(*args)
+
+    def test_a_prompt_that_is_a_claude_subcommand_name_is_refused(self):
+        # PR #230 review 1: claude.exe runs a whole -Prompt that names a subcommand (update, install) as that
+        # subcommand, with no session (2.1.337). The names are read from claude --help: here a fake's.
+        folder = tempfile.mkdtemp(prefix="fake help ")
+        self.addCleanup(shutil.rmtree, folder, True)
+        write(folder, "claude.cmd", "@echo off\r\necho Usage: claude [options] [command] [prompt]\r\necho.\r\n"
+              "echo Arguments:\r\necho   prompt   Your prompt\r\necho.\r\necho Commands:\r\n"
+              "echo   mcp                       Configure MCP servers\r\n"
+              "echo   update^|upgrade            Check for updates and\r\n"
+              "echo                             install if available\r\n")
+        env = {"PATH": folder + os.pathsep + os.environ["PATH"]}
+        for prompt in ("mcp", "' Upgrade'", "update", "help"):
+            p, png = self.run_capture("-Prompt", prompt, window=False, env=env)
+            out = p.stdout + p.stderr
+            self.assertEqual(p.returncode, 1, "%s\n%s" % (prompt, out))
+            self.assertIn("refused", out, prompt)
+            self.assertNotIn("started:", out, prompt)
+        for prompt in ("prompt", "install", "'update the docs'"):  # not a command here, or not the whole argument
+            code, out, png, settings = self.capture("-Prompt", prompt, window=False, env=env)
+            self.assertIn("started:", out, prompt)
 
     def test_a_second_prompt_that_ends_in_a_backslash_is_refused(self):
         # #226 item 5: typed last, a \ makes Enter a new line, so -Then is never sent.
@@ -2536,7 +2562,19 @@ class EmptyScratchScriptTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(os.listdir(self.fixture), [])
 
-    def empty_redirected(self, target, mkdir=os.mkdir):
+    def test_a_delete_still_pending_is_retried(self):
+        # PR #230 review 2: the same race hits rmtree: WinError 145 (not empty) while a file inside is pending delete.
+        fails = [OSError(41, "The directory is not empty", SCRATCH, 145)]
+
+        def rmtree(path, *args, real=shutil.rmtree, **kwargs):
+            if fails:
+                raise fails.pop()
+            return real(path, *args, **kwargs)
+        code, out = self.empty_redirected(self.fixture, rmtree=rmtree)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(os.listdir(self.fixture), [])
+
+    def empty_redirected(self, target, mkdir=os.mkdir, rmtree=shutil.rmtree):
         """Run main() on the literal path, with the script's own two calls on it (rmtree, mkdir) sent to target."""
         module = load(EMPTY_SCRATCH, "empty_scratch")
 
@@ -2546,7 +2584,7 @@ class EmptyScratchScriptTest(unittest.TestCase):
                 return real(target, *args, **kwargs)
             return call
 
-        with mock.patch.object(module.shutil, "rmtree", to_target(shutil.rmtree)), \
+        with mock.patch.object(module.shutil, "rmtree", to_target(rmtree)), \
                 mock.patch.object(module.os, "mkdir", to_target(mkdir)), \
                 mock.patch.object(sys, "stdout", io.StringIO()) as out:
             code = module.main([SCRATCH])
