@@ -317,6 +317,32 @@ test('only the last 200 records are kept, and a row keeps its record when the ol
   await gone.unmount()
 })
 
+test("a row whose record dropped out stays the engine's, and never takes a newer record of the same length", async ($, on) => {
+  const time = mock.clock(on, { now: AT })
+  engine(on)
+
+  await finish($, 5000)
+  const old = await $.ui.mount(ROW('old', { durationMs: 5000 }))
+  expect(await line(old)).toBe('✻Brewed for 5s · done 12:34 PM')
+  await old.unmount()
+
+  // 200 more turns push the old record out; then a turn of the same length ends at 3:55 PM.
+  for (let i = 0; i < 200; i++) {
+    await time.advance(60_000)
+    await finish($, 1000 + i)
+  }
+  await time.advance(60_000)
+  await finish($, 5000)
+
+  const redrawn = await $.ui.mount(ROW('old', { durationMs: 5000 }))
+  expect(await line(redrawn)).toBe('engine')
+  await redrawn.unmount()
+
+  const newest = await $.ui.mount(ROW('new', { durationMs: 5000 }))
+  expect(await line(newest)).toBe('✻Brewed for 5s · done 3:55 PM')
+  await newest.unmount()
+})
+
 test('turnLine holds the words', () => {
   expect(turnLine({ seq: 0, durationMs: 1_016_000, endedAt: AT })).toEqual({ duration: fmtElapsed(1_016_000), done: '12:34 PM' })
 })

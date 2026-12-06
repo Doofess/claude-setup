@@ -1,3 +1,4 @@
+import type { ThemeKey } from 'claude-code'
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 import { neon, NEON_MS } from '../hooks/neon'
@@ -9,8 +10,8 @@ test('modelColour names the family colour', () => {
   expect(modelColour('claude-opus-5-5')).toBe('claude')
   expect(modelColour('Sonnet')).toBe('ide')
   expect(modelColour('haiku')).toBe('planMode')
-  expect(modelColour('claude-fable-5-1')).toBe('warning')
-  expect(modelColour('Mythos')).toBe('success')
+  expect(modelColour('claude-fable-5-1')).toBe('bashBorder')
+  expect(modelColour('Mythos')).toBe('remember')
   expect(modelColour('other')).toBeUndefined()
 })
 
@@ -24,7 +25,8 @@ test('effortColour names the level colour', () => {
 })
 
 test('xhigh and max are the effort picker\'s still frames, letter by letter', () => {
-  // The status bar's frames: xhigh's shimmer lit on its middle letter, max's rainbow going on from the bolt's red.
+  // The status bar's frames: xhigh's shimmer lit on its middle letter, max's rainbow going on from the bolt's red
+  // (yellow, green, blue: orange is Opus's key, so the rainbow leaves it out).
   expect(effortLetters('xhigh')).toEqual([
     { text: 'x', color: 'autoAccept' },
     { text: 'h', color: 'autoAccept' },
@@ -33,9 +35,9 @@ test('xhigh and max are the effort picker\'s still frames, letter by letter', ()
     { text: 'h', color: 'autoAccept' },
   ])
   expect(effortLetters('max')).toEqual([
-    { text: 'm', color: 'claude' },
-    { text: 'a', color: 'warning' },
-    { text: 'x', color: 'success' },
+    { text: 'm', color: 'warning' },
+    { text: 'a', color: 'success' },
+    { text: 'x', color: 'permission' },
   ])
   expect(effortLetters('high')).toEqual([{ text: 'high', color: 'error' }])
   expect(effortLetters('7')).toEqual([{ text: '7', color: 'text' }])
@@ -456,7 +458,33 @@ test('only a running row reads the tick, so a finished one is not redrawn each s
   await stopped.unmount()
 })
 
-test('a step bumps the tick once, whatever it changed', async ($, on) => {
+test("a subagent's effort shows while its first step still streams", async ($, on) => {
+  mock.clock(on)
+  on('session.cwd', () => ({ value: 'C:/dev' }))
+  on('agent.spawn', () => ({ model: 'claude-sonnet-5-5', agentId: 'a1' }))
+  on('turn.step', async function* () {
+    yield { kind: 'text', index: 0, text: 'thinking it over' }
+
+    return { turnId: 'u1', index: 0, answer: '', toolUses: [], stopReason: 'end_turn', usage: null } as never
+  })
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>engine</Text>
+  })
+
+  const { agentId } = await spawn($)
+  const stream = $.turn.step({ turnId: 'u1', index: 0, model: 'claude-sonnet-5-5', effort: 'high', messageCount: 1, agentId: agentId as string })
+  const first = await stream[Symbol.asyncIterator]().next()
+  expect(first.done).toBe(false)
+
+  // The step has not ended: the row already carries the effort the step was asked for.
+  const ui = await $.ui.mount(ROW(TU))
+  expect(await line(ui)).toMatch(/Sonnet .*high {2}Implement Task 1 {3}0s · 0$/)
+  await ui.unmount()
+})
+
+test('a step bumps the tick once at its end, and once more at its start when it brings a new effort', async ($, on) => {
   let writes = 0
   on('*', (_, e, next) => {
     if (next.is('state.set', e) && e.key === 'agentTick') {
@@ -470,12 +498,17 @@ test('a step bumps the tick once, whatever it changed', async ($, on) => {
 
   const { agentId } = await spawn($)
   writes = 0
-  // The step sets the effort, the tokens and the action.
+  // The first step sets the effort as it starts, then the tokens and the action as it ends.
   await step($, agentId as string)
-  expect(writes).toBe(1)
+  expect(writes).toBe(2)
 
-  // A main-loop step changes no row and writes nothing.
+  // The same effort again, and the same tokens and action: nothing the row shows changed.
   writes = 0
+  await step($, agentId as string)
+  expect(writes).toBe(0)
+
+  // A step with no agentId (the main loop's) writes nothing. Whether the hook's `{ agentId: /./ }` matcher keeps it
+  // from the hook at all is not visible from here: the hook would find no record for it either way.
   await step($, undefined as never)
   expect(writes).toBe(0)
 
@@ -529,12 +562,20 @@ test('each model and effort level has a colour of its own beside its neighbours'
   for (let i = 1; i < looks.length; i++) {
     expect(looks[i]).not.toBe(looks[i - 1])
   }
+
+  // A row reads model, bolt, effort side by side: no model shares a key with any level's bolt or letters.
+  for (const model of MODELS) {
+    for (const level of EFFORTS) {
+      const levelKeys = new Set([effortColour(level), ...effortLetters(level).map(run => run.color)])
+      expect([model, level, levelKeys.has(modelColour(model) as ThemeKey)]).toEqual([model, level, false])
+    }
+  }
 })
 
-test('neon is the chalk-animation neon effect in the theme warning gold', () => {
+test('neon is the chalk-animation neon effect in the Fable family key', () => {
   expect(NEON_MS).toBe(500)
-  expect(neon(0)).toEqual({ color: 'warning', bold: false, dimColor: true })
-  expect(neon(1)).toEqual({ color: 'warning', bold: true, dimColor: false })
+  expect(neon(0)).toEqual({ color: 'bashBorder', bold: false, dimColor: true })
+  expect(neon(1)).toEqual({ color: 'bashBorder', bold: true, dimColor: false })
   expect(neon(2)).toEqual(neon(0))
 })
 
@@ -550,12 +591,12 @@ test('a running Fable row pulses dim and bold, a finished one is plain bold, Opu
   await step($, agentId as string)
 
   const at0 = await $.ui.mount(ROW(TU))
-  expect(await modelText(at0, /Fable/)).toMatchObject({ color: 'warning', dimColor: true })
+  expect(await modelText(at0, /Fable/)).toMatchObject({ color: 'bashBorder', dimColor: true })
   await at0.unmount()
 
   await time.advance(NEON_MS)
   const at1 = await $.ui.mount(ROW(TU))
-  expect(await modelText(at1, /Fable/)).toMatchObject({ color: 'warning', bold: true })
+  expect(await modelText(at1, /Fable/)).toMatchObject({ color: 'bashBorder', bold: true })
   expect((await modelText(at1, /Fable/))?.dimColor).toBeFalsy()
   await at1.unmount()
 
@@ -564,7 +605,7 @@ test('a running Fable row pulses dim and bold, a finished one is plain bold, Opu
     await time.advance(NEON_MS)
     const done = await $.ui.mount(ROW(TU, { isRunning: false }))
     const props = await modelText(done, /Fable/)
-    expect(props).toMatchObject({ color: 'warning', bold: true })
+    expect(props).toMatchObject({ color: 'bashBorder', bold: true })
     expect(props?.dimColor).toBeFalsy()
     await done.unmount()
   }

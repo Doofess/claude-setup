@@ -108,6 +108,42 @@ test("the session's command names are asked for once, and again only for a name 
   expect(lists).toBe(2)
 })
 
+test('a path prompt asks for the command names once, and a new session forgets a removed command', async ($, on) => {
+  let lists = 0
+  const commands = ['compact']
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.list', () => {
+    lists++
+    return { value: commands.map(name => ({ name, description: '', source: 'builtin' as const })) }
+  })
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>engine</Text>
+  })
+
+  // A name already found not to be a command is not asked about again on each redraw.
+  for (const id of ['p1', 'p1', 'p2']) {
+    const ui = await $.ui.mount(MESSAGE(id, '/tmp is full, why?'))
+    expect((await ui.find({ type: 'Box' }))?.props.borderColor).toBe('claude')
+    await ui.unmount()
+  }
+  expect(lists).toBe(1)
+
+  const card = await $.ui.mount(MESSAGE('c1', '/compact'))
+  expect((await card.find({ type: 'Box' }))?.props.borderColor).toBe('permission')
+  await card.unmount()
+  expect(lists).toBe(1)
+
+  // The command goes (a plugin turned off), and a session starts (/clear, /resume): the names are asked for again.
+  commands.length = 0
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const gone = await $.ui.mount(MESSAGE('c2', '/compact'))
+  expect((await gone.find({ type: 'Box' }))?.props.borderColor).toBe('claude')
+  await gone.unmount()
+  expect(lists).toBe(2)
+})
+
 test('a row with no recorded time has no clock', async ($, on) => {
   mock.clock(on)
   engine(on)
@@ -141,6 +177,35 @@ test('test_repeated_prompt_keeps_both_times', async ($, on) => {
   expect(await head(again)).toBe(`${HEADER} · ${clock(first)}`)
   await two.unmount()
   await again.unmount()
+})
+
+test("a row whose claim went past the cap never takes a newer row's time when it redraws", { timeoutMs: 60_000 }, async ($, on) => {
+  const time = mock.clock(on, { now: new Date(2026, 11, 6, 9, 5).getTime() })
+  engine(on)
+
+  await $.prompt.submit({ text: 'again', wait: false, origin: { kind: 'composer' } })
+  const old = await $.ui.mount(MESSAGE('old', 'again'))
+  await old.unmount()
+
+  // A thousand and more rows drawn since push the old row's claim past the cap.
+  for (let i = 0; i < 1100; i++) {
+    const row = await $.ui.mount(MESSAGE(`r${i}`, `p${i}`))
+    await row.unmount()
+  }
+
+  await time.advance(3 * 60 * 60 * 1000)
+  const later = time.now()
+  await $.prompt.submit({ text: 'again', wait: false, origin: { kind: 'composer' } })
+
+  const head = async (ui: { find: (q: { type: 'Text'; text: RegExp }) => Promise<{ text: string } | undefined> }) =>
+    (await ui.find({ type: 'Text', text: /You prompted/ }))?.text
+  const redrawn = await $.ui.mount(MESSAGE('old', 'again'))
+  expect(await head(redrawn)).not.toBe(`${HEADER} · ${clock(later)}`)
+  await redrawn.unmount()
+
+  const newest = await $.ui.mount(MESSAGE('new', 'again'))
+  expect(await head(newest)).toBe(`${HEADER} · ${clock(later)}`)
+  await newest.unmount()
 })
 
 test('only a prompt typed in the composer gives a card its time', async ($, on) => {

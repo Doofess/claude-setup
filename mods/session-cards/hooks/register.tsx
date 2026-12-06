@@ -69,6 +69,22 @@ function cut(text: string, width: number): string {
 
 const firstLine = (text: string): string => (text.split(/\r?\n/)[0] ?? '').trim()
 
+/** Drops a map's or set's oldest entries (by first insertion) until it holds `cap`; returns what it dropped. */
+function capMap(map: Map<string, unknown> | Set<string>, cap: number): string[] {
+  const dropped: string[] = []
+
+  for (const key of map.keys()) {
+    if (map.size <= cap) {
+      break
+    }
+
+    map.delete(key)
+    dropped.push(key)
+  }
+
+  return dropped
+}
+
 /** An icon, a verb pair (present, past) and a detail for one tool call, in plain words. */
 export function describeTool(tool: string, input: unknown, cwd: string): Described {
   const path = (value: unknown) => relative(asString(value), cwd)
@@ -137,8 +153,10 @@ const FAMILY_COLOURS: Record<(typeof FAMILIES)[number], ThemeKey> = {
   opus: 'claude',
   sonnet: 'ide', // the one plain blue that stays blue in every theme
   haiku: 'planMode',
-  fable: 'warning',
-  mythos: 'success',
+  // Keys no effort level uses, so model, bolt and effort never run together (warning and success are medium's and
+  // low's). The colour module replaces these.
+  fable: 'bashBorder',
+  mythos: 'remember',
 }
 const EFFORT_COLOURS: Record<string, ThemeKey> = {
   low: 'success',
@@ -152,7 +170,8 @@ const EFFORT_COLOURS: Record<string, ThemeKey> = {
 }
 /** The status bar's model icon (md-robot), drawn before an agent's model in the model's colour. */
 const ROBOT = '\u{F06A9}'
-const RAINBOW: ThemeKey[] = ['claude', 'warning', 'success'] // orange, yellow, green: the steps after the bolt's red
+// Yellow, green, blue: the steps after the bolt's red. Orange is left out, as it is Opus's (`claude`).
+const RAINBOW: ThemeKey[] = ['warning', 'success', 'permission']
 
 const familyOf = (model: string) => FAMILIES.find(family => model.toLowerCase().includes(family))
 
@@ -590,12 +609,16 @@ export const register: Register = on => {
   let overflowFolder: string | null | undefined
   let overflowText: string | undefined
   let overflowRecord: Overflow | null = null
-  // The session's slash command names, as a UserMessage row last asked for them.
+  // The session's slash command names, as a UserMessage row last asked for them, and the names already asked about
+  // and found not to be commands (a path such as `/tmp`), so a redraw does not ask again. A session start forgets both.
   let commandNames = new Set<string>()
+  const notCommands = new Set<string>()
 
   on('session.start', async ($, e, next) => {
     interactive = e.isInteractive
     overflowFolder = undefined
+    commandNames = new Set()
+    notCommands.clear()
 
     // The status bar rewrites the overflow file about once a minute; the hint
     // line only redraws on its own events, so a tick makes it read the file again.
@@ -694,17 +717,20 @@ export const register: Register = on => {
   // it by (seen in `claude plugin test` on 2.1.337), so the main loop's steps do not reach the hooks worker at all.
   on('turn.step', { agentId: /./ }, async function* ($, e, next) {
     const record = known(e.agentId)
+
+    // The effort is the step's own, known before it streams: the row shows it from the first step's start.
+    if (record !== undefined && e.effort !== undefined && record.effort !== String(e.effort)) {
+      record.effort = String(e.effort)
+      await update($, agentTick, n => n + 1)
+    }
+
     const result = yield* next(e)
 
     if (record === undefined) {
       return result
     }
 
-    const before = `${record.effort}|${record.tokens}|${record.action}`
-
-    if (e.effort !== undefined) {
-      record.effort = String(e.effort)
-    }
+    const before = `${record.tokens}|${record.action}`
 
     if (result.usage !== null) {
       const u = result.usage
@@ -721,8 +747,8 @@ export const register: Register = on => {
       record.action = `${d.verb[0]} ${d.detail}`
     }
 
-    // One bump per step, and none when the step changed nothing the row shows.
-    if (`${record.effort}|${record.tokens}|${record.action}` !== before) {
+    // One bump when the step ends, and none when it changed nothing the row shows.
+    if (`${record.tokens}|${record.action}` !== before) {
       await update($, agentTick, n => n + 1)
     }
 
@@ -738,14 +764,17 @@ export const register: Register = on => {
       const kept = [...value, { seq, durationMs: e.durationMs, endedAt: await $.clock.now() }].slice(-TURNS_KEPT)
       await $.state.set(key, kept)
 
-      // A claim on a record that dropped out pins nothing any more.
+      // A row whose record dropped out keeps a marker, not nothing: with no claim it would claim again on its next
+      // redraw, and take a newer record of the same length. The markers go only past the cap, the oldest first.
       const oldest = kept[0]?.seq ?? 0
 
       for (const [row, at] of claimedTurns) {
-        if (at < oldest) {
-          claimedTurns.delete(row)
+        if (at < oldest && at !== DROPPED) {
+          claimedTurns.set(row, DROPPED)
         }
       }
+
+      capMap(claimedTurns, MARKS_KEPT)
     }
 
     const record = known(e.agentId)
@@ -835,6 +864,8 @@ export const register: Register = on => {
   // its own record on every redraw, and as the cap drops the oldest.
   const TURNS_KEPT = 200
   const claimedTurns = new Map<string, number>()
+  /** The claim of a turn-end row whose record dropped out: the row is the engine's line from then on. */
+  const DROPPED = -1
 
   on('ui.render', { component: 'TurnDuration' }, async ($, e, next) => {
     const { word, durationMs, isExpanded, waitingFor } = e.props
@@ -845,6 +876,10 @@ export const register: Register = on => {
 
     const { value = [] } = await $.state.get({ plugin: 'session-cards', key: 'turns' })
     let at = claimedTurns.get(e.requestId)
+
+    if (at === DROPPED) {
+      return next(e)
+    }
 
     if (at === undefined) {
       const used = new Set(claimedTurns.values())
@@ -900,10 +935,15 @@ export const register: Register = on => {
   // `seq` of the last record it handed out, the cursor into promptTimes. So two
   // identical prompts show their own times, the earlier row the earlier time.
   // A hot reload empties both; rows are then claimed again in draw order,
-  // which is their order in the log.
+  // which is their order in the log. A claim pushed past the cap leaves its row
+  // in `dropped`: that row draws no time from then on, rather than claim again
+  // and take a newer row's. The markers (ids alone) have a cap of their own,
+  // MARKS_KEPT, far past a session's rows; so do the turn-end rows' (above).
   const PROMPTS_KEPT = 200
   const CLAIMS_KEPT = 1000
+  const MARKS_KEPT = 10_000
   const claimed = new Map<string, number | null>()
+  const dropped = new Set<string>()
   const taken = new Map<string, number>()
 
   on('prompt.submit', async ($, e, next) => {
@@ -945,9 +985,14 @@ export const register: Register = on => {
     // permission blue of the command output cards. A prompt that starts with a path (`/tmp is full`) names no command.
     const name = /^\/(\S+)/.exec(text)?.[1]
 
-    // The names are kept for redraws; a name they lack (a command added since, or a path) asks the engine again.
-    if (name !== undefined && !commandNames.has(name)) {
+    // The names are kept for redraws; a name they lack (a command added since, or a path) asks the engine again, once.
+    if (name !== undefined && !commandNames.has(name) && !notCommands.has(name)) {
       commandNames = new Set((await $.command.list()).map(c => c.name))
+
+      if (!commandNames.has(name)) {
+        notCommands.add(name)
+        capMap(notCommands, MARKS_KEPT)
+      }
     }
 
     if (name !== undefined && commandNames.has(name)) {
@@ -960,7 +1005,7 @@ export const register: Register = on => {
       )
     }
 
-    let at = claimed.get(e.requestId)
+    let at = dropped.has(e.requestId) ? null : claimed.get(e.requestId)
 
     if (at === undefined) {
       const { value } = await $.state.get({ plugin: 'session-cards', key: 'promptTimes' })
@@ -983,13 +1028,11 @@ export const register: Register = on => {
         }
       }
 
-      for (const row of claimed.keys()) {
-        if (claimed.size <= CLAIMS_KEPT) {
-          break
-        }
-
-        claimed.delete(row)
+      for (const row of capMap(claimed, CLAIMS_KEPT)) {
+        dropped.add(row)
       }
+
+      capMap(dropped, MARKS_KEPT)
     }
 
     const header = `  You prompted${at === null ? '' : ` · ${clock(at)}`}`
@@ -1080,7 +1123,7 @@ export const register: Register = on => {
       const row = agentRow(record, now)
       const pulsing = row.verb === 'Running' && familyOf(row.model ?? '') === 'fable'
       const frame = pulsing ? await read($, neonTick) : 0
-      const modelStyle = pulsing ? neon(frame) : familyOf(row.model ?? '') === 'fable' ? { color: 'warning', bold: true } : {}
+      const modelStyle = pulsing ? neon(frame) : familyOf(row.model ?? '') === 'fable' ? { bold: true } : {}
       const mark = isInterrupted ? ' (stopped)' : isErrored ? ' ✗' : ''
       const tail = `   ${row.elapsed} · ${row.tokens}`
       const fixed =
@@ -1243,7 +1286,7 @@ export const register: Register = on => {
       ]
     })
 
-    // The hint dim, but the PR badge: its mark yellow and its number white and underlined, a link to the PR when the
+    // The hint dim, but the PR badge: its mark in the `warning` key and its number in `text`, underlined, a link to the PR when the
     // status bar knows the repo (the engine's badge is one, and a rewritten line would lose it).
     const run = (part: Exclude<HintPiece, { kind: 'pill' }>) => {
       if (part.kind === 'text') {
