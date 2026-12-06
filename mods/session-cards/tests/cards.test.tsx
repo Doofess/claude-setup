@@ -222,6 +222,56 @@ test('300 rows of one text drawn with no claims (as after a hot reload) pair wit
   expect(heads[299]).toBe(`${HEADER} · ${clock(start + 299 * 60_000)}`)
 })
 
+test('a row with no submitted prompt behind it (claude --continue, an older store) leaves the next one its time', async ($, on) => {
+  const time = mock.clock(on, { now: new Date(2026, 11, 6, 9, 5).getTime() })
+  engine(on)
+  // What the mod kept before this store, { text: times }, until the mod writes its own: that store starts over.
+  let older = true
+  on('state.get', (_, e, next) => (older && e.key === 'promptTimes' ? ({ value: { 'go on': [time.now() - 60_000] } } as never) : next(e)))
+  on('state.set', (_, e, next) => {
+    older &&= e.key !== 'promptTimes'
+
+    return next(e)
+  })
+
+  // The earlier session's row is drawn first, with nothing submitted behind it: no time.
+  const old = await $.ui.mount(MESSAGE('old', 'go on'))
+  expect((await old.find({ type: 'Text', text: /You prompted/ }))?.text).toBe(HEADER)
+  await old.unmount()
+
+  // The person types the same text again: its row has its time.
+  await time.advance(60_000)
+  await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+  const typed = await $.ui.mount(MESSAGE('new', 'go on'))
+  expect((await typed.find({ type: 'Text', text: /You prompted/ }))?.text).toBe(`${HEADER} · ${clock(time.now())}`)
+  await typed.unmount()
+})
+
+test("a text whose count was evicted starts again with its rows' count", { timeoutMs: 60_000 }, async ($, on) => {
+  const time = mock.clock(on, { now: new Date(2026, 11, 6, 9, 5).getTime() })
+  engine(on)
+  const draw = async (id: string, text: string) => {
+    const ui = await $.ui.mount(MESSAGE(id, text))
+    const head = (await ui.find({ type: 'Text', text: /You prompted/ }))?.text
+    await ui.unmount()
+
+    return head
+  }
+
+  await $.prompt.submit({ text: 'again', wait: false, origin: { kind: 'composer' } })
+  await draw('a0', 'again')
+
+  // A thousand and more other texts, each drawn: 'again' is the least recently used, its count evicted.
+  for (let i = 0; i < 1100; i++) {
+    await $.prompt.submit({ text: `p${i}`, wait: false, origin: { kind: 'composer' } })
+    await draw(`r${i}`, `p${i}`)
+  }
+
+  await time.advance(60_000)
+  await $.prompt.submit({ text: 'again', wait: false, origin: { kind: 'composer' } })
+  expect(await draw('a1', 'again')).toBe(`${HEADER} · ${clock(time.now())}`)
+})
+
 test('only a prompt typed in the composer gives a card its time', async ($, on) => {
   const time = mock.clock(on, { now: new Date(2026, 11, 6, 9, 5).getTime() })
   engine(on)

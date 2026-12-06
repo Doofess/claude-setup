@@ -80,9 +80,9 @@ the Nerd Font gives icons, and a later run that finds one takes the words away. 
   and searches, and in the fullscreen view every shell command, even a lone one, keep Claude Code's own one-line
   summary ("Searched for 1 pattern, read 1 file…", "Ran 1 shell command"), as in the picture below; the mod leaves
   those lines as they are.
-- **Agents** get a row showing the agent type, its model and effort (each model and level in a colour of its own, as
-  on the status bar), what it's doing right now, how long it has been running and how many tokens it has used. Its icon
-  and verb are in the permission colour too.
+- **Agents** get a row showing the agent type, its model and effort (each model and level in a colour of its own,
+  drawn in Claude Code's theme colours, so they differ from the status bar's), what it's doing right now, how long it
+  has been running and how many tokens it has used. Its icon and verb are in the permission colour too.
 
 Every colour the mod draws itself is one of Claude Code's theme colours, so the cards follow a light, dark,
 colour-blind or ANSI theme alike; only the pieces it moves from the status bar keep the bar's colours.
