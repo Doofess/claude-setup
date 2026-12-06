@@ -779,9 +779,10 @@ Not versioned on purpose: `~/.claude.json` (login state; the reset edits two tog
 - Reset times and the session time leave out a zero hour count past a day: `5d`, not `5d0h`.
 - Most of the bar's colours are the colour scheme's own 16; Claude orange, the repo's violet and high effort's red (the
   red of `bypass permissions on`) are Claude Code's exact theme colours. The mod's own colours are all theme keys
-  (Sonnet `ide`, Haiku `planMode`, Fable `bashBorder`, its running row pulsing in it, Mythos `remember`; effort
-  `success`, `warning`, `error`, xhigh `autoAccept` with its middle letter bold, max `warning`, `success`,
-  `permission`; no model shares a key with an effort level), so they change with the theme. The
+  (Sonnet `ide`, Haiku `planMode`, Fable `remember`, its running row pulsing in it, Mythos `text`; effort `success`,
+  `warning`, `error`, xhigh `autoAccept` with its middle letter bold, max `warning` and `success` in turn; in every
+  built-in theme no model shares a colour with an effort level, but for Opus beside high's red in `dark-ansi`, where
+  both are bright red), so they change with the theme. The
   icons depend on the Nerd Font's glyph widths, so a different scheme or font gives a different screen.
 
 ### User level vs project level

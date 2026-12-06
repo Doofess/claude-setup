@@ -153,10 +153,11 @@ const FAMILY_COLOURS: Record<(typeof FAMILIES)[number], ThemeKey> = {
   opus: 'claude',
   sonnet: 'ide', // the one plain blue that stays blue in every theme
   haiku: 'planMode',
-  // Keys no effort level uses, so model, bolt and effort never run together (warning and success are medium's and
-  // low's). The colour module replaces these.
-  fable: 'bashBorder',
-  mythos: 'remember',
+  // Keys whose colours no effort level and no other model share in any built-in theme (checked against the 2.1.337
+  // palettes in agents.test.tsx): magenta is xhigh's in the ansi themes, and the other blues are `permission`'s or
+  // `ide`'s, so one model is the blue `remember` and the other plain text. The colour module replaces these.
+  fable: 'remember',
+  mythos: 'text',
 }
 const EFFORT_COLOURS: Record<string, ThemeKey> = {
   low: 'success',
@@ -170,8 +171,8 @@ const EFFORT_COLOURS: Record<string, ThemeKey> = {
 }
 /** The status bar's model icon (md-robot), drawn before an agent's model in the model's colour. */
 const ROBOT = '\u{F06A9}'
-// Yellow, green, blue: the steps after the bolt's red. Orange is left out, as it is Opus's (`claude`).
-const RAINBOW: ThemeKey[] = ['warning', 'success', 'permission']
+// Yellow and green, the steps after the bolt's red, in turn. Orange is Opus's (`claude`) and blue Fable's, so neither.
+const RAINBOW: ThemeKey[] = ['warning', 'success']
 
 const familyOf = (model: string) => FAMILIES.find(family => model.toLowerCase().includes(family))
 
@@ -575,8 +576,9 @@ export const register: Register = on => {
   const any = (test: (a: AgentRecord) => boolean) => [...agents.values()].some(test)
 
   // The newest AGENTS_KEPT finished records stay, and every running one; an older finished row is then drawn as the
-  // kind the mod never saw, on the rare redraw that reaches it.
-  const AGENTS_KEPT = 100
+  // kind the mod never saw, on a redraw that reaches it (a resize redraws the whole transcript). A record is a few
+  // hundred bytes, so the cap matches the rows' claims (CLAIMS_KEPT).
+  const AGENTS_KEPT = 1000
   const prune = () => {
     let finished = [...agents.values()].filter(a => !runs(a)).length
 
@@ -609,16 +611,16 @@ export const register: Register = on => {
   let overflowFolder: string | null | undefined
   let overflowText: string | undefined
   let overflowRecord: Overflow | null = null
-  // The session's slash command names, as a UserMessage row last asked for them, and the names already asked about
-  // and found not to be commands (a path such as `/tmp`), so a redraw does not ask again. A session start forgets both.
+  // The session's slash command names, asked for at most once a turn: the first row that needs them asks, and they
+  // go stale at the main loop's turn end (or a session start), as commands come and go between turns (a skill
+  // written, a plugin turned off; /clear, /resume and /branch raise no session.start).
   let commandNames = new Set<string>()
-  const notCommands = new Set<string>()
+  let commandsFresh = false
 
   on('session.start', async ($, e, next) => {
     interactive = e.isInteractive
     overflowFolder = undefined
-    commandNames = new Set()
-    notCommands.clear()
+    commandsFresh = false
 
     // The status bar rewrites the overflow file about once a minute; the hint
     // line only redraws on its own events, so a tick makes it read the file again.
@@ -713,8 +715,9 @@ export const register: Register = on => {
     return result
   })
 
-  // Subagents' steps only: a main-loop step has no agentId, and the RegExp, which tests the value as a string, passes
-  // it by (seen in `claude plugin test` on 2.1.337), so the main loop's steps do not reach the hooks worker at all.
+  // Meant for subagents' steps: a main-loop step has no agentId. The d.ts says a RegExp matcher tests the value as a
+  // string, so an absent agentId is tested as `undefined`, which /./ matches; whether the matcher keeps main-loop
+  // steps from the hook is unchecked. Either way such a step finds no record below and changes nothing.
   on('turn.step', { agentId: /./ }, async function* ($, e, next) {
     const record = known(e.agentId)
 
@@ -758,6 +761,8 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     // A subagent's turn is not the main loop's: no turn-end line, so no record.
     if (e.agentId === undefined) {
+      commandsFresh = false
+
       const key = { plugin: 'session-cards', key: 'turns' } as const
       const { value = [] } = await $.state.get(key)
       const seq = (value.at(-1)?.seq ?? -1) + 1
@@ -985,14 +990,9 @@ export const register: Register = on => {
     // permission blue of the command output cards. A prompt that starts with a path (`/tmp is full`) names no command.
     const name = /^\/(\S+)/.exec(text)?.[1]
 
-    // The names are kept for redraws; a name they lack (a command added since, or a path) asks the engine again, once.
-    if (name !== undefined && !commandNames.has(name) && !notCommands.has(name)) {
+    if (name !== undefined && !commandsFresh) {
       commandNames = new Set((await $.command.list()).map(c => c.name))
-
-      if (!commandNames.has(name)) {
-        notCommands.add(name)
-        capMap(notCommands, MARKS_KEPT)
-      }
+      commandsFresh = true
     }
 
     if (name !== undefined && commandNames.has(name)) {

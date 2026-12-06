@@ -80,9 +80,10 @@ test('a slash command row is a blue You ran card, a path is not', async ($, on) 
   await path.unmount()
 })
 
-test("the session's command names are asked for once, and again only for a name they lack", async ($, on) => {
+test('the command names are asked for at most once a turn, and afresh after each turn ends', async ($, on) => {
   let lists = 0
   const commands = ['compact']
+  on('turn.complete', () => ({ text: '' }))
   on('command.list', () => {
     lists++
     return { value: commands.map(name => ({ name, description: '', source: 'builtin' as const })) }
@@ -92,56 +93,38 @@ test("the session's command names are asked for once, and again only for a name 
 
     return <Text>engine</Text>
   })
+  const card = async (id: string, text: string) => {
+    const ui = await $.ui.mount(MESSAGE(id, text))
+    const colour = (await ui.find({ type: 'Box' }))?.props.borderColor
+    await ui.unmount()
 
+    return colour
+  }
+  const endTurn = () => $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+
+  // Commands, redrawn, and a path (`/tmp`), redrawn: one list for the whole turn.
   for (const id of ['c1', 'c2', 'c1']) {
-    const ui = await $.ui.mount(MESSAGE(id, '/compact'))
-    expect((await ui.find({ type: 'Box' }))?.props.borderColor).toBe('permission')
-    await ui.unmount()
+    expect(await card(id, '/compact')).toBe('permission')
   }
-  expect(lists).toBe(1)
-
-  // A command added since (a new skill) is found: a name the kept list lacks asks again.
-  commands.push('fresh')
-  const fresh = await $.ui.mount(MESSAGE('f1', '/fresh'))
-  expect((await fresh.find({ type: 'Box' }))?.props.borderColor).toBe('permission')
-  await fresh.unmount()
-  expect(lists).toBe(2)
-})
-
-test('a path prompt asks for the command names once, and a new session forgets a removed command', async ($, on) => {
-  let lists = 0
-  const commands = ['compact']
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('command.list', () => {
-    lists++
-    return { value: commands.map(name => ({ name, description: '', source: 'builtin' as const })) }
-  })
-  on('ui.render', ($, e) => {
-    const { Text } = $.ui.resolve(e)
-
-    return <Text>engine</Text>
-  })
-
-  // A name already found not to be a command is not asked about again on each redraw.
   for (const id of ['p1', 'p1', 'p2']) {
-    const ui = await $.ui.mount(MESSAGE(id, '/tmp is full, why?'))
-    expect((await ui.find({ type: 'Box' }))?.props.borderColor).toBe('claude')
-    await ui.unmount()
+    expect(await card(id, '/tmp is full, why?')).toBe('claude')
   }
   expect(lists).toBe(1)
 
-  const card = await $.ui.mount(MESSAGE('c1', '/compact'))
-  expect((await card.find({ type: 'Box' }))?.props.borderColor).toBe('permission')
-  await card.unmount()
+  // A command added mid-turn (a new skill) is found once the turn ends: then the names are asked for again.
+  commands.push('fresh')
+  expect(await card('f1', '/fresh')).toBe('claude')
   expect(lists).toBe(1)
-
-  // The command goes (a plugin turned off), and a session starts (/clear, /resume): the names are asked for again.
-  commands.length = 0
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  const gone = await $.ui.mount(MESSAGE('c2', '/compact'))
-  expect((await gone.find({ type: 'Box' }))?.props.borderColor).toBe('claude')
-  await gone.unmount()
+  await endTurn()
+  expect(await card('f1', '/fresh')).toBe('permission')
   expect(lists).toBe(2)
+
+  // A command that goes (a plugin turned off; /clear, /resume and /branch start no session.start) is a prompt card
+  // after the next turn's end.
+  commands.splice(0, commands.length)
+  await endTurn()
+  expect(await card('c3', '/compact')).toBe('claude')
+  expect(lists).toBe(3)
 })
 
 test('a row with no recorded time has no clock', async ($, on) => {
