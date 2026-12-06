@@ -150,7 +150,7 @@ const AGENT_ROW = (toolUseId: string, isRunning: boolean) =>
 const rowText = async (ui: { findAll: (q: { type: 'Text' }) => Promise<{ text: string }[]> }) =>
   (await ui.findAll({ type: 'Text' })).map(t => t.text).join('')
 
-test('a thousand finished agents keep only the newest records; a running one keeps its own', { timeoutMs: 60_000 }, async ($, on) => {
+test('past a thousand finished agents only the newest thousand keep their records; a running one keeps its own', { timeoutMs: 60_000 }, async ($, on) => {
   const time = mock.clock(on)
   on('agent.spawn', (_, e) => ({ model: 'claude-sonnet-5-5', agentId: `a-${e.tool_use_id}` }))
   on('turn.complete', () => ({ text: '' }))
@@ -166,7 +166,7 @@ test('a thousand finished agents keep only the newest records; a running one kee
 
   await spawn('long')
 
-  for (let i = 0; i < 1000; i++) {
+  for (let i = 0; i < 1100; i++) {
     await spawn(`t${i}`)
     await time.advance(1000)
     await finish(`t${i}`)
@@ -177,13 +177,18 @@ test('a thousand finished agents keep only the newest records; a running one kee
   expect(await rowText(oldest)).toBe(' Ran worker  the call')
   await oldest.unmount()
 
-  const newest = await $.ui.mount(AGENT_ROW('t999', false))
+  // A redraw (a resize redraws the whole transcript) of a row 950 agents back still has its model and time.
+  const back = await $.ui.mount(AGENT_ROW('t150', false))
+  expect(await rowText(back)).toMatch(/Ran worker · .*Sonnet {2}done {3}1s · 0$/)
+  await back.unmount()
+
+  const newest = await $.ui.mount(AGENT_ROW('t1099', false))
   expect(await rowText(newest)).toMatch(/Ran worker · .*Sonnet {2}done {3}1s · 0$/)
   await newest.unmount()
 
   // The agent still running from the start keeps its record and its time.
   const running = await $.ui.mount(AGENT_ROW('long', false))
-  expect(await rowText(running)).toMatch(/Running worker · .*Sonnet {2}task long {3}16m 40s · 0$/)
+  expect(await rowText(running)).toMatch(/Running worker · .*Sonnet {2}task long {3}18m 20s · 0$/)
   await running.unmount()
 })
 

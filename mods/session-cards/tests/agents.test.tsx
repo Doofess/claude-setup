@@ -10,8 +10,8 @@ test('modelColour names the family colour', () => {
   expect(modelColour('claude-opus-5-5')).toBe('claude')
   expect(modelColour('Sonnet')).toBe('ide')
   expect(modelColour('haiku')).toBe('planMode')
-  expect(modelColour('claude-fable-5-1')).toBe('bashBorder')
-  expect(modelColour('Mythos')).toBe('remember')
+  expect(modelColour('claude-fable-5-1')).toBe('remember')
+  expect(modelColour('Mythos')).toBe('text')
   expect(modelColour('other')).toBeUndefined()
 })
 
@@ -26,7 +26,7 @@ test('effortColour names the level colour', () => {
 
 test('xhigh and max are the effort picker\'s still frames, letter by letter', () => {
   // The status bar's frames: xhigh's shimmer lit on its middle letter, max's rainbow going on from the bolt's red
-  // (yellow, green, blue: orange is Opus's key, so the rainbow leaves it out).
+  // (yellow and green in turn: orange is Opus's key and blue Fable's, so the rainbow leaves them out).
   expect(effortLetters('xhigh')).toEqual([
     { text: 'x', color: 'autoAccept' },
     { text: 'h', color: 'autoAccept' },
@@ -37,7 +37,7 @@ test('xhigh and max are the effort picker\'s still frames, letter by letter', ()
   expect(effortLetters('max')).toEqual([
     { text: 'm', color: 'warning' },
     { text: 'a', color: 'success' },
-    { text: 'x', color: 'permission' },
+    { text: 'x', color: 'warning' },
   ])
   expect(effortLetters('high')).toEqual([{ text: 'high', color: 'error' }])
   expect(effortLetters('7')).toEqual([{ text: '7', color: 'text' }])
@@ -563,19 +563,56 @@ test('each model and effort level has a colour of its own beside its neighbours'
     expect(looks[i]).not.toBe(looks[i - 1])
   }
 
-  // A row reads model, bolt, effort side by side: no model shares a key with any level's bolt or letters.
-  for (const model of MODELS) {
-    for (const level of EFFORTS) {
-      const levelKeys = new Set([effortColour(level), ...effortLetters(level).map(run => run.color)])
-      expect([model, level, levelKeys.has(modelColour(model) as ThemeKey)]).toEqual([model, level, false])
+})
+
+/**
+ * The built-in themes' colours for the keys an agent row uses, read from the Claude Code 2.1.337 binary: the theme
+ * objects `cce()` returns (`case "light": return k`, "light-ansi" A, "dark-ansi" R, "light-daltonized" y,
+ * "dark-daltonized" E, any other name u, the dark theme).
+ */
+const PALETTES: Record<string, Partial<Record<ThemeKey, string>>> = {
+  light: { text: 'rgb(0,0,0)', success: 'rgb(44,122,57)', error: 'rgb(171,43,63)', warning: 'rgb(150,108,30)', claude: 'rgb(215,119,87)', permission: 'rgb(87,105,247)', planMode: 'rgb(0,102,102)', autoAccept: 'rgb(135,0,255)', ide: 'rgb(71,130,200)', remember: 'rgb(0,0,255)', bashBorder: 'rgb(255,0,135)' },
+  dark: { text: 'rgb(255,255,255)', success: 'rgb(78,186,101)', error: 'rgb(255,107,128)', warning: 'rgb(255,193,7)', claude: 'rgb(215,119,87)', permission: 'rgb(177,185,249)', planMode: 'rgb(72,150,140)', autoAccept: 'rgb(175,135,255)', ide: 'rgb(71,130,200)', remember: 'rgb(177,185,249)', bashBorder: 'rgb(253,93,177)' },
+  'light-daltonized': { text: 'rgb(0,0,0)', success: 'rgb(0,102,153)', error: 'rgb(204,0,0)', warning: 'rgb(255,153,0)', claude: 'rgb(255,153,51)', permission: 'rgb(51,102,255)', planMode: 'rgb(51,102,102)', autoAccept: 'rgb(135,0,255)', ide: 'rgb(71,130,200)', remember: 'rgb(51,102,255)', bashBorder: 'rgb(0,102,204)' },
+  'dark-daltonized': { text: 'rgb(255,255,255)', success: 'rgb(51,153,255)', error: 'rgb(255,102,102)', warning: 'rgb(255,204,0)', claude: 'rgb(255,153,51)', permission: 'rgb(153,204,255)', planMode: 'rgb(102,153,153)', autoAccept: 'rgb(175,135,255)', ide: 'rgb(71,130,200)', remember: 'rgb(153,204,255)', bashBorder: 'rgb(51,153,255)' },
+  'light-ansi': { text: 'ansi:black', success: 'ansi:green', error: 'ansi:red', warning: 'ansi:yellow', claude: 'ansi:redBright', permission: 'ansi:blue', planMode: 'ansi:cyan', autoAccept: 'ansi:magenta', ide: 'ansi:blueBright', remember: 'ansi:blue', bashBorder: 'ansi:magenta' },
+  'dark-ansi': { text: 'ansi:whiteBright', success: 'ansi:greenBright', error: 'ansi:redBright', warning: 'ansi:yellowBright', claude: 'ansi:redBright', permission: 'ansi:blueBright', planMode: 'ansi:cyanBright', autoAccept: 'ansi:magentaBright', ide: 'ansi:blue', remember: 'ansi:blueBright', bashBorder: 'ansi:magentaBright' },
+}
+
+// The one pair no key choice can part: dark-ansi draws `claude` and `error` both as redBright, and has no other red,
+// so Opus beside high's bolt (or max's) is one colour there. The colour module, which draws exact colours, ends it.
+const SAME_IN = (theme: string, model: string, colour: string) =>
+  theme === 'dark-ansi' && model === 'claude-opus-5-5' && colour === 'ansi:redBright'
+
+test('in every built-in theme, no model is drawn in a colour of any effort level, nor of another model', () => {
+  for (const [theme, palette] of Object.entries(PALETTES)) {
+    const resolve = (key: ThemeKey | undefined) => {
+      const colour = palette[key ?? 'text']
+      expect([theme, key, colour === undefined]).toEqual([theme, key, false])
+
+      return colour as string
+    }
+
+    const models = MODELS.map(model => resolve(modelColour(model)))
+    expect([theme, new Set(models).size]).toEqual([theme, models.length])
+
+    for (const model of MODELS) {
+      const own = resolve(modelColour(model))
+
+      for (const level of EFFORTS) {
+        // The bolt and each letter of the level: a row reads model, bolt and effort side by side.
+        const colours = [effortColour(level), ...effortLetters(level).map(run => run.color)].map(resolve)
+        const clash = colours.some(colour => colour === own && !SAME_IN(theme, model, colour))
+        expect([theme, model, level, clash]).toEqual([theme, model, level, false])
+      }
     }
   }
 })
 
 test('neon is the chalk-animation neon effect in the Fable family key', () => {
   expect(NEON_MS).toBe(500)
-  expect(neon(0)).toEqual({ color: 'bashBorder', bold: false, dimColor: true })
-  expect(neon(1)).toEqual({ color: 'bashBorder', bold: true, dimColor: false })
+  expect(neon(0)).toEqual({ color: 'remember', bold: false, dimColor: true })
+  expect(neon(1)).toEqual({ color: 'remember', bold: true, dimColor: false })
   expect(neon(2)).toEqual(neon(0))
 })
 
@@ -591,12 +628,12 @@ test('a running Fable row pulses dim and bold, a finished one is plain bold, Opu
   await step($, agentId as string)
 
   const at0 = await $.ui.mount(ROW(TU))
-  expect(await modelText(at0, /Fable/)).toMatchObject({ color: 'bashBorder', dimColor: true })
+  expect(await modelText(at0, /Fable/)).toMatchObject({ color: 'remember', dimColor: true })
   await at0.unmount()
 
   await time.advance(NEON_MS)
   const at1 = await $.ui.mount(ROW(TU))
-  expect(await modelText(at1, /Fable/)).toMatchObject({ color: 'bashBorder', bold: true })
+  expect(await modelText(at1, /Fable/)).toMatchObject({ color: 'remember', bold: true })
   expect((await modelText(at1, /Fable/))?.dimColor).toBeFalsy()
   await at1.unmount()
 
@@ -605,7 +642,7 @@ test('a running Fable row pulses dim and bold, a finished one is plain bold, Opu
     await time.advance(NEON_MS)
     const done = await $.ui.mount(ROW(TU, { isRunning: false }))
     const props = await modelText(done, /Fable/)
-    expect(props).toMatchObject({ color: 'bashBorder', bold: true })
+    expect(props).toMatchObject({ color: 'remember', bold: true })
     expect(props?.dimColor).toBeFalsy()
     await done.unmount()
   }
