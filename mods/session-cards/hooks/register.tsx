@@ -163,9 +163,9 @@ const EFFORT_COLOURS: Record<string, ThemeKey> = {
   low: 'success',
   medium: 'warning',
   high: 'error', // the red of `bypass permissions on`, as the status bar draws it
-  // xhigh and max are still frames of the /effort picker's animations, as the status bar holds them: xhigh's
-  // shimmer lit on its middle letter (bold, as no key is a lighter violet in light themes too), max's rainbow
-  // starting at the bolt (red) and running on through the word.
+  // xhigh and max are still frames of the /effort picker's animations, drawn in theme keys that differ from the
+  // status bar's colours: xhigh's shimmer lit on its middle letter (bold, as no key is a lighter violet in light
+  // themes too), max's rainbow starting at the bolt (red) and running on through the word.
   xhigh: 'autoAccept',
   max: 'error',
 }
@@ -176,7 +176,7 @@ const RAINBOW: ThemeKey[] = ['warning', 'success']
 
 const familyOf = (model: string) => FAMILIES.find(family => model.toLowerCase().includes(family))
 
-/** The theme key for a model name or id (as the status bar colours it), undefined when unknown. */
+/** The theme key for a model name or id, undefined when unknown: theme keys, which differ from the status bar's colours. */
 export function modelColour(model: string): ThemeKey | undefined {
   const family = familyOf(model)
 
@@ -954,7 +954,8 @@ export const register: Register = on => {
   // null, the last CLAIMS_KEPT rows, and `drawn` counts the rows of each key
   // claimed so far: the next row of a key takes the record whose `n` is that
   // count. So identical prompts show their own times, the earlier row the
-  // earlier time, and rows whose records dropped out show none.
+  // earlier time, and rows whose records dropped out show none. `drawn` holds
+  // only keys `promptCounts` holds, and loses one when the counts do.
   // A hot reload empties both; rows are then claimed again in draw order,
   // which is their order in the log. A claim pushed past the cap leaves its row
   // in `dropped`: that row draws no time from then on, rather than claim again
@@ -983,8 +984,15 @@ export const register: Register = on => {
       const { value: counts = {} } = await $.state.get(countsRef)
       const n = counts[key] ?? 0
       const { [key]: _, ...others } = counts
-      const recent = Object.entries({ ...others, [key]: n + 1 }).slice(-CLAIMS_KEPT)
-      await $.state.set(countsRef, Object.fromEntries(recent))
+      const recent = Object.fromEntries(Object.entries({ ...others, [key]: n + 1 }).slice(-CLAIMS_KEPT))
+      await $.state.set(countsRef, recent)
+
+      // The rows' counts go with the prompts' counts, so a key that comes back starts again at 0 on both sides.
+      for (const k of drawn.keys()) {
+        if (!(k in recent)) {
+          drawn.delete(k)
+        }
+      }
 
       await $.state.set(ref, [...kept, { seq, key, n, at: await $.clock.now() }].slice(-PROMPTS_KEPT))
     }
@@ -1038,13 +1046,18 @@ export const register: Register = on => {
       const { value } = await $.state.get({ plugin: 'session-cards', key: 'promptTimes' })
       const kept = Array.isArray(value) ? value : []
       const key = promptKey(text)
+      const { value: counts = {} } = await $.state.get({ plugin: 'session-cards', key: 'promptCounts' })
       // This row is its key's next one in draw order: it takes the record of that number, or no time once that
-      // record has dropped out, never a later row's.
+      // record has dropped out, never a later row's. A row with no prompt submitted behind it (a row from before
+      // `claude --continue` or an older store) moves nothing, so the next prompt's row still finds its own.
       const n = drawn.get(key) ?? 0
-      drawn.delete(key)
-      drawn.set(key, n + 1)
-      capMap(drawn, MARKS_KEPT)
-      at = kept.find(r => r.key === key && r.n === n)?.at ?? null
+
+      if (n < (counts[key] ?? 0)) {
+        drawn.set(key, n + 1)
+        at = kept.find(r => r.key === key && r.n === n)?.at ?? null
+      } else {
+        at = null
+      }
       claimed.set(e.requestId, at)
 
       for (const row of capMap(claimed, CLAIMS_KEPT)) {
@@ -1167,7 +1180,7 @@ export const register: Register = on => {
           {row.model !== undefined && <Text color={modelColour(row.model) ?? 'text'} {...modelStyle}>
               {row.model}
             </Text>}
-          {/* The bolt between model and effort takes the level's colour, as on the status bar. */}
+          {/* The bolt between model and effort takes the level's colour (its theme key, not the status bar's colour). */}
           {row.effort !== undefined && <Text color={effortColour(row.effort) ?? 'text'}>{'  '}</Text>}
           {row.effort !== undefined && effortLetters(row.effort).map(run => <Text color={run.color} bold={run.bold}>{run.text}</Text>)}
           <Text color="text">{`  ${cut(row.action, columns - fixed)}`}</Text>
