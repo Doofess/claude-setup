@@ -523,6 +523,7 @@ class RosterTest(unittest.TestCase):
             return self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
 
         extra = re.search(r"\n4\. \*\*Red, then green\.\*\*[^\n]*(\n   [^\n]+)", loop("mod-dev"))
+        self.assertIsNotNone(extra, "mod-dev's engine-event line, indented 3 spaces under step 4, is missing")
         self.assertTrue(extra.group(1).startswith("\n   A test that fakes an engine event "), extra.group(1))
         shared = loop("mod-dev").replace(extra.group(1), "", 1)
         for name in CODE_BUILDERS:
