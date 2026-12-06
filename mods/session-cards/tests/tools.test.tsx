@@ -68,17 +68,17 @@ test('test_long_command_is_cut_to_the_row', () => {
   expect(rowText(d, 'done', 40)).not.toContain('second')
 })
 
-test('a running row and a done row', async ($, on) => {
+test('a running row and a done row: the icon and the verb in the permission key, the detail in text', async ($, on) => {
   engine(on)
 
   const running = await $.ui.mount(TOOL('Bash', BASH, { isRunning: true }))
   const box = await running.find({ type: 'Box' })
   expect(box?.props.flexDirection).toBe('row')
-  expect((await running.find({ type: 'Text', text: /^\uf120 $/ }))?.props.color).toBe('text')
+  expect((await running.find({ type: 'Text', text: /^\uf120 $/ }))?.props.color).toBe('permission')
 
   const verb = await running.find({ type: 'Text', text: /^Running$/ })
   expect(verb?.props.bold).toBe(true)
-  expect(verb?.props.color).toBe('text')
+  expect(verb?.props.color).toBe('permission')
   expect((await running.find({ type: 'Text', text: /Show status/ }))?.props.color).toBe('text')
   expect(await running.find({ type: 'Text', text: /✗|stopped/ })).toBeUndefined()
   await running.unmount()
@@ -86,7 +86,7 @@ test('a running row and a done row', async ($, on) => {
   const done = await $.ui.mount(TOOL('Bash', BASH))
   const ran = await done.find({ type: 'Text', text: /^Ran$/ })
   expect(ran?.props.bold).toBe(true)
-  expect(ran?.props.color).toBe('text')
+  expect(ran?.props.color).toBe('permission')
   expect(await done.find({ type: 'Text', text: /^Running$/ })).toBeUndefined()
   await done.unmount()
 })
@@ -108,7 +108,7 @@ test('test_failed_call_adds_a_mark', async ($, on) => {
   const mark = await failed.find({ type: 'Text', text: /✗/ })
   expect(mark?.text).toBe(' ✗')
   expect(mark?.props.color).toBe('error')
-  expect((await failed.find({ type: 'Text', text: /^Ran$/ }))?.props.color).toBe('text')
+  expect((await failed.find({ type: 'Text', text: /^Ran$/ }))?.props.color).toBe('permission')
   await failed.unmount()
 
   const stopped = await $.ui.mount(TOOL('Bash', BASH, { isInterrupted: true }))

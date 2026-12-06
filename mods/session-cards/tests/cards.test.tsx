@@ -80,6 +80,34 @@ test('a slash command row is a blue You ran card, a path is not', async ($, on) 
   await path.unmount()
 })
 
+test("the session's command names are asked for once, and again only for a name they lack", async ($, on) => {
+  let lists = 0
+  const commands = ['compact']
+  on('command.list', () => {
+    lists++
+    return { value: commands.map(name => ({ name, description: '', source: 'builtin' as const })) }
+  })
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>engine</Text>
+  })
+
+  for (const id of ['c1', 'c2', 'c1']) {
+    const ui = await $.ui.mount(MESSAGE(id, '/compact'))
+    expect((await ui.find({ type: 'Box' }))?.props.borderColor).toBe('permission')
+    await ui.unmount()
+  }
+  expect(lists).toBe(1)
+
+  // A command added since (a new skill) is found: a name the kept list lacks asks again.
+  commands.push('fresh')
+  const fresh = await $.ui.mount(MESSAGE('f1', '/fresh'))
+  expect((await fresh.find({ type: 'Box' }))?.props.borderColor).toBe('permission')
+  await fresh.unmount()
+  expect(lists).toBe(2)
+})
+
 test('a row with no recorded time has no clock', async ($, on) => {
   mock.clock(on)
   engine(on)
@@ -113,6 +141,21 @@ test('test_repeated_prompt_keeps_both_times', async ($, on) => {
   expect(await head(again)).toBe(`${HEADER} · ${clock(first)}`)
   await two.unmount()
   await again.unmount()
+})
+
+test('only a prompt typed in the composer gives a card its time', async ($, on) => {
+  const time = mock.clock(on, { now: new Date(2026, 11, 6, 9, 5).getTime() })
+  engine(on)
+
+  // The same text sent by another origin first (a queued command, a notification) takes no time from the card.
+  await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'task-notification' } } as never)
+  await time.advance(60 * 60 * 1000)
+  const typed = time.now()
+  await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+
+  const ui = await $.ui.mount(MESSAGE('m1', 'go on'))
+  expect((await ui.find({ type: 'Text', text: /You prompted/ }))?.text).toBe(`${HEADER} · ${clock(typed)}`)
+  await ui.unmount()
 })
 
 test('test_paste_wrapper_lines_are_hidden', () => {

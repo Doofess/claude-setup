@@ -7,19 +7,19 @@ type On = Parameters<TestBody>[1]
 
 test('modelColour names the family colour', () => {
   expect(modelColour('claude-opus-5-5')).toBe('claude')
-  expect(modelColour('Sonnet')).toBe('blue')
-  expect(modelColour('haiku')).toBe('cyan')
-  expect(modelColour('claude-fable-5-1')).toBe('yellowBright')
-  expect(modelColour('Mythos')).toBe('greenBright')
+  expect(modelColour('Sonnet')).toBe('ide')
+  expect(modelColour('haiku')).toBe('planMode')
+  expect(modelColour('claude-fable-5-1')).toBe('warning')
+  expect(modelColour('Mythos')).toBe('success')
   expect(modelColour('other')).toBeUndefined()
 })
 
 test('effortColour names the level colour', () => {
-  expect(effortColour('low')).toBe('green')
-  expect(effortColour('medium')).toBe('yellow')
+  expect(effortColour('low')).toBe('success')
+  expect(effortColour('medium')).toBe('warning')
   expect(effortColour('high')).toBe('error')
   expect(effortColour('xhigh')).toBe('autoAccept')
-  expect(effortColour('max')).toBe('#eb5f57')
+  expect(effortColour('max')).toBe('error')
   expect(effortColour('7')).toBeUndefined()
 })
 
@@ -28,14 +28,14 @@ test('xhigh and max are the effort picker\'s still frames, letter by letter', ()
   expect(effortLetters('xhigh')).toEqual([
     { text: 'x', color: 'autoAccept' },
     { text: 'h', color: 'autoAccept' },
-    { text: 'i', color: '#d0b4ff' },
+    { text: 'i', color: 'autoAccept', bold: true },
     { text: 'g', color: 'autoAccept' },
     { text: 'h', color: 'autoAccept' },
   ])
   expect(effortLetters('max')).toEqual([
-    { text: 'm', color: '#f58b57' },
-    { text: 'a', color: '#fac35f' },
-    { text: 'x', color: '#91c882' },
+    { text: 'm', color: 'claude' },
+    { text: 'a', color: 'warning' },
+    { text: 'x', color: 'success' },
   ])
   expect(effortLetters('high')).toEqual([{ text: 'high', color: 'error' }])
   expect(effortLetters('7')).toEqual([{ text: '7', color: 'text' }])
@@ -158,9 +158,9 @@ test('test_agent_row_shows_type_model_effort_and_action', async ($, on) => {
   const verb = await ui.find({ type: 'Text', text: /^Running$/ })
   expect(verb?.props.bold).toBe(true)
   expect(verb?.props.color).toBe('text')
-  expect((await ui.find({ type: 'Text', text: /Sonnet/ }))?.props.color).toBe('blue')
+  expect((await ui.find({ type: 'Text', text: /Sonnet/ }))?.props.color).toBe('ide')
   // The status bar's robot (md-robot) goes before the model, in the model's colour.
-  expect((await ui.find({ type: 'Text', text: /^\u{F06A9} $/u }))?.props.color).toBe('blue')
+  expect((await ui.find({ type: 'Text', text: /^\u{F06A9} $/u }))?.props.color).toBe('ide')
   expect((await ui.find({ type: 'Text', text: /^  $/ }))?.props.color).toBe('error')
   expect((await ui.find({ type: 'Text', text: /^high$/ }))?.props.color).toBe('error')
 
@@ -417,10 +417,117 @@ test('a step without usage or tool uses leaves the row as it was', async ($, on)
   await ui.unmount()
 })
 
-test('neon is the chalk-animation neon effect in Fable gold', () => {
+test('only a running row reads the tick, so a finished one is not redrawn each second', async ($, on) => {
+  const reads: string[] = []
+  on('*', (_, e, next) => {
+    if (next.is('state.get', e)) {
+      reads.push(e.key)
+    }
+
+    return next(e as never)
+  })
+  const time = mock.clock(on)
+  engine(on)
+
+  const { agentId } = await spawn($)
+  const running = await $.ui.mount(ROW(TU))
+  expect(reads).toContain('agentTick')
+  await running.unmount()
+
+  await time.advance(5000)
+  await finish($, agentId as string)
+  reads.length = 0
+  const done = await $.ui.mount(ROW(TU, { isRunning: false }))
+  expect(await line(done)).toMatch(/ Ran worker .* done {3}5s · /)
+  expect(reads).not.toContain('agentTick')
+  await done.unmount()
+
+  // A row the mod never saw spawn reads it while it runs, as its record may come; once stopped, never.
+  reads.length = 0
+  const stopped = await $.ui.mount(ROW('never-seen', { isRunning: false }))
+  expect(reads).not.toContain('agentTick')
+  await stopped.unmount()
+})
+
+test('a step bumps the tick once, whatever it changed', async ($, on) => {
+  let writes = 0
+  on('*', (_, e, next) => {
+    if (next.is('state.set', e) && e.key === 'agentTick') {
+      writes++
+    }
+
+    return next(e as never)
+  })
+  mock.clock(on)
+  engine(on, { toolUses: [{ name: 'Grep', input: { pattern: 'cwd', path: 'reference.md' } }] })
+
+  const { agentId } = await spawn($)
+  writes = 0
+  // The step sets the effort, the tokens and the action.
+  await step($, agentId as string)
+  expect(writes).toBe(1)
+
+  // A main-loop step changes no row and writes nothing.
+  writes = 0
+  await step($, undefined as never)
+  expect(writes).toBe(0)
+
+  const ui = await $.ui.mount(ROW(TU))
+  expect(await line(ui)).toMatch(/Sonnet .*high {2}Searching cwd in reference\.md {3}0s · 72k$/)
+  await ui.unmount()
+})
+
+/** ThemeKey in claude-code.d.ts (2.1.337): the colours that follow the person's theme, light, dark, daltonized or ansi. */
+const THEME_KEYS = new Set([
+  'text', 'inverseText', 'inactive', 'subtle', 'suggestion', 'remember', 'success', 'error', 'warning', 'merged', 'claude',
+  'permission', 'planMode', 'autoAccept', 'promptBorder', 'bashBorder', 'ide', 'diffAdded', 'diffRemoved',
+  'diffAddedDimmed', 'diffRemovedDimmed', 'diffAddedWord', 'diffRemovedWord',
+])
+
+const MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5', 'claude-fable-5-1', 'claude-mythos-1'] as const
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+
+for (const model of MODELS) {
+  test(`every colour on a ${model} row is a theme key, at each effort, running and done`, async ($, on) => {
+    mock.clock(on)
+    engine(on, {}, { status: 'completed' }, model)
+
+    const { agentId } = await spawn($)
+    const colours = new Set<unknown>()
+
+    for (const effort of EFFORTS) {
+      for await (const _ of $.turn.step({ turnId: 'u1', index: 0, model, effort, messageCount: 1, agentId: agentId as string })) {
+        // the chunks are the engine's
+      }
+
+      for (const isRunning of [true, false]) {
+        const ui = await $.ui.mount(ROW(TU, { isRunning, isErrored: !isRunning }))
+        for (const t of await ui.findAll({ type: 'Text' })) {
+          colours.add(t.props.color)
+        }
+        await ui.unmount()
+      }
+    }
+
+    expect([...colours].filter(c => c !== undefined && !THEME_KEYS.has(c as string))).toEqual([])
+  })
+}
+
+test('each model and effort level has a colour of its own beside its neighbours', () => {
+  const models = MODELS.map(modelColour)
+  expect(new Set(models).size).toBe(models.length)
+
+  // Each level's runs as one picture: the colour, or the run of colours and bold letters.
+  const looks = EFFORTS.map(level => JSON.stringify(effortLetters(level).map(run => [run.color, run.bold === true])))
+  for (let i = 1; i < looks.length; i++) {
+    expect(looks[i]).not.toBe(looks[i - 1])
+  }
+})
+
+test('neon is the chalk-animation neon effect in the theme warning gold', () => {
   expect(NEON_MS).toBe(500)
-  expect(neon(0)).toEqual({ color: 'yellowBright', bold: false, dimColor: true })
-  expect(neon(1)).toEqual({ color: 'yellowBright', bold: true, dimColor: false })
+  expect(neon(0)).toEqual({ color: 'warning', bold: false, dimColor: true })
+  expect(neon(1)).toEqual({ color: 'warning', bold: true, dimColor: false })
   expect(neon(2)).toEqual(neon(0))
 })
 
@@ -436,12 +543,12 @@ test('a running Fable row pulses dim and bold, a finished one is plain bold, Opu
   await step($, agentId as string)
 
   const at0 = await $.ui.mount(ROW(TU))
-  expect(await modelText(at0, /Fable/)).toMatchObject({ color: 'yellowBright', dimColor: true })
+  expect(await modelText(at0, /Fable/)).toMatchObject({ color: 'warning', dimColor: true })
   await at0.unmount()
 
   await time.advance(NEON_MS)
   const at1 = await $.ui.mount(ROW(TU))
-  expect(await modelText(at1, /Fable/)).toMatchObject({ color: 'yellowBright', bold: true })
+  expect(await modelText(at1, /Fable/)).toMatchObject({ color: 'warning', bold: true })
   expect((await modelText(at1, /Fable/))?.dimColor).toBeFalsy()
   await at1.unmount()
 
@@ -450,7 +557,7 @@ test('a running Fable row pulses dim and bold, a finished one is plain bold, Opu
     await time.advance(NEON_MS)
     const done = await $.ui.mount(ROW(TU, { isRunning: false }))
     const props = await modelText(done, /Fable/)
-    expect(props).toMatchObject({ color: 'yellowBright', bold: true })
+    expect(props).toMatchObject({ color: 'warning', bold: true })
     expect(props?.dimColor).toBeFalsy()
     await done.unmount()
   }

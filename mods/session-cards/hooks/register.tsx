@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { Register } from 'claude-code'
+import type { Register, ThemeKey, Timer } from 'claude-code'
 
 import type { TurnRecord } from '../types'
 import { neon, NEON_MS } from './neon'
@@ -13,6 +13,18 @@ const WRAPPER = /^[ \t]*<\/?pasted_content\b[^>\n]*>[ \t]*(?:\r?\n|$)/gm
 /** The prompt as typed, with the paste wrapper lines taken out. */
 export function promptText(text: string): string {
   return text.replace(WRAPPER, '')
+}
+
+
+/** A prompt's key in the store: its length and the 32-bit FNV-1a hash of its text, so the store never holds the text. */
+function promptKey(text: string): string {
+  let hash = 0x811c9dc5
+
+  for (let i = 0; i < text.length; i++) {
+    hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193)
+  }
+
+  return `${text.length}:${(hash >>> 0).toString(36)}`
 }
 
 
@@ -118,52 +130,56 @@ export function rowText(d: Described, state: RowState, width: number): string {
   return cut(`${d.icon} ${verb} ${d.detail}${MARK[state]}`, width)
 }
 
+// Every colour the mod draws itself is a theme key (ThemeKey in claude-code.d.ts), so the rows follow the light,
+// dark, daltonized, ansi and custom themes with no code of their own.
 const FAMILIES = ['opus', 'sonnet', 'haiku', 'fable', 'mythos'] as const
-const FAMILY_COLOURS: Record<(typeof FAMILIES)[number], string> = {
+const FAMILY_COLOURS: Record<(typeof FAMILIES)[number], ThemeKey> = {
   opus: 'claude',
-  sonnet: 'blue',
-  haiku: 'cyan',
-  fable: 'yellowBright',
-  mythos: 'greenBright',
+  sonnet: 'ide', // the one plain blue that stays blue in every theme
+  haiku: 'planMode',
+  fable: 'warning',
+  mythos: 'success',
 }
-const EFFORT_COLOURS: Record<string, string> = {
-  low: 'green',
-  medium: 'yellow',
+const EFFORT_COLOURS: Record<string, ThemeKey> = {
+  low: 'success',
+  medium: 'warning',
   high: 'error', // the red of `bypass permissions on`, as the status bar draws it
   // xhigh and max are still frames of the /effort picker's animations, as the status bar holds them: xhigh's
-  // autoAccept shimmer lit on its middle letter, max's rainbow starting at the bolt (red) and running on through the word.
+  // shimmer lit on its middle letter (bold, as no key is a lighter violet in light themes too), max's rainbow
+  // starting at the bolt (red) and running on through the word.
   xhigh: 'autoAccept',
-  max: '#eb5f57',
+  max: 'error',
 }
 /** The status bar's model icon (md-robot), drawn before an agent's model in the model's colour. */
 const ROBOT = '\u{F06A9}'
-const SHIMMER = '#d0b4ff'
-const RAINBOW = ['#f58b57', '#fac35f', '#91c882'] // orange, yellow, green: the steps after the bolt's red
+const RAINBOW: ThemeKey[] = ['claude', 'warning', 'success'] // orange, yellow, green: the steps after the bolt's red
 
 const familyOf = (model: string) => FAMILIES.find(family => model.toLowerCase().includes(family))
 
-/** The colour name for a model name or id (as the status bar colours it), undefined when unknown. */
-export function modelColour(model: string): string | undefined {
+/** The theme key for a model name or id (as the status bar colours it), undefined when unknown. */
+export function modelColour(model: string): ThemeKey | undefined {
   const family = familyOf(model)
 
   return family === undefined ? undefined : FAMILY_COLOURS[family]
 }
 
-/** The colour name for an effort level, undefined when unknown. */
-export function effortColour(level: string): string | undefined {
+/** The theme key for an effort level, undefined when unknown. */
+export function effortColour(level: string): ThemeKey | undefined {
   return EFFORT_COLOURS[level]
 }
 
 /** An effort level as coloured runs: xhigh and max letter by letter, as the /effort picker draws them, held still. */
-export function effortLetters(level: string): { text: string; color: string }[] {
+export function effortLetters(level: string): { text: string; color: ThemeKey; bold?: true }[] {
   const letters = [...level]
 
   if (level === 'xhigh') {
-    return letters.map((text, i) => ({ text, color: i === Math.floor(letters.length / 2) ? SHIMMER : 'autoAccept' }))
+    return letters.map((text, i) =>
+      i === Math.floor(letters.length / 2) ? { text, color: 'autoAccept', bold: true } : { text, color: 'autoAccept' },
+    )
   }
 
   if (level === 'max') {
-    return letters.map((text, i) => ({ text, color: RAINBOW[i % RAINBOW.length] as string }))
+    return letters.map((text, i) => ({ text, color: RAINBOW[i % RAINBOW.length] as ThemeKey }))
   }
 
   return [{ text: level, color: effortColour(level) ?? 'text' }]
@@ -303,9 +319,9 @@ const PILL = new RegExp(
 /** The PR badge as the hint line reads it: `PR #12`, or GitLab's `MR !12`. */
 const PR_BADGE = /^([PM]R) ([#!])(\d+)$/
 
-/** The PR badge's mark in the status bar's meter yellow, its number in the bar's white. */
-const BADGE_MARK = '#EBC83C'
-const BADGE_NUMBER = '#FFFFFF'
+/** The PR badge's mark in the theme's yellow, its number in its text colour: both follow light and dark. */
+const BADGE_MARK: ThemeKey = 'warning'
+const BADGE_NUMBER: ThemeKey = 'text'
 
 /** One part of a hint the hook draws: dim text, the PR badge, or the background-tasks pill. */
 export type HintPiece =
@@ -530,33 +546,65 @@ export function fitPieces(pieces: Span[][], hintWidth: number, room: number): Sp
 }
 
 export const register: Register = on => {
-  on('session.start', async ($, e, next) => {
-    // The status bar rewrites the overflow file about once a minute; the hint
-    // line only redraws on its own events, so a tick makes it read the file again.
-    $.clock.every(60_000, () => update($, overflowTick, n => n + 1))
-
-    // Agent rows show elapsed time: redraw them each second while a subagent runs.
-    $.clock.every(1000, () => {
-      if ([...agents.values()].some(a => a.finishedAt === undefined)) {
-        return update($, agentTick, n => n + 1)
-      }
-    })
-
-    // A running Fable agent's row pulses (neon): one tick per frame.
-    $.clock.every(NEON_MS, () => {
-      if ([...agents.values()].some(a => a.finishedAt === undefined && familyOf(a.model ?? '') === 'fable')) {
-        return update($, neonTick, n => n + 1)
-      }
-    })
-
-    return next(e)
-  })
-
   // What the mod knows of each subagent, by the Agent call's tool_use_id, and
   // the subagent id its loop's events carry, mapped back to that tool_use_id.
   // A hot reload empties both; rows are then the unknown kind until the next spawn.
   const agents = new Map<string, AgentRecord>()
   const byAgentId = new Map<string, string>()
+  const runs = (a: AgentRecord) => a.finishedAt === undefined
+  const pulses = (a: AgentRecord) => runs(a) && familyOf(a.model ?? '') === 'fable'
+  const any = (test: (a: AgentRecord) => boolean) => [...agents.values()].some(test)
+
+  // The newest AGENTS_KEPT finished records stay, and every running one; an older finished row is then drawn as the
+  // kind the mod never saw, on the rare redraw that reaches it.
+  const AGENTS_KEPT = 100
+  const prune = () => {
+    let finished = [...agents.values()].filter(a => !runs(a)).length
+
+    for (const [id, a] of agents) {
+      if (finished <= AGENTS_KEPT) {
+        break
+      }
+
+      if (!runs(a)) {
+        agents.delete(id)
+        finished--
+      }
+    }
+
+    for (const [agentId, id] of byAgentId) {
+      if (!agents.has(id)) {
+        byAgentId.delete(agentId)
+      }
+    }
+  }
+
+  // Each timer period is a dispatch through the host, so a timer runs only while something needs it, and none in a
+  // session no one sees. `every` stops at a hot reload, which starts these over too.
+  let interactive = true
+  let seconds: Timer | undefined
+  let pulse: Timer | undefined
+
+  // The hint line's lookups, kept for its redraws: the overflow file's path (null: no home folder; undefined: not
+  // looked up since the session started), and the last text read from it with what it parsed to.
+  let overflowPath: string | null | undefined
+  let overflowText: string | undefined
+  let overflowRecord: Overflow | null = null
+  // The session's slash command names, as a UserMessage row last asked for them.
+  let commandNames = new Set<string>()
+
+  on('session.start', async ($, e, next) => {
+    interactive = e.isInteractive
+    overflowPath = undefined
+
+    // The status bar rewrites the overflow file about once a minute; the hint
+    // line only redraws on its own events, so a tick makes it read the file again.
+    if (interactive) {
+      $.clock.every(60_000, () => update($, overflowTick, n => n + 1))
+    }
+
+    return next(e)
+  })
 
   const known = (agentId: string | undefined) => {
     const toolUseId = agentId === undefined ? undefined : byAgentId.get(agentId)
@@ -611,35 +659,70 @@ export const register: Register = on => {
       byAgentId.set(result.agentId, e.tool_use_id)
     }
 
+    prune()
+
+    // A running agent's row shows its elapsed time: a tick each second while one runs, which lapses once none does.
+    if (interactive && seconds === undefined) {
+      seconds = $.clock.every(1000, () => {
+        if (any(runs)) {
+          return update($, agentTick, n => n + 1)
+        }
+
+        seconds?.cancel()
+        seconds = undefined
+      })
+    }
+
+    // A running Fable agent's row pulses (neon): one tick per frame, while one runs.
+    if (interactive && pulse === undefined && any(pulses)) {
+      pulse = $.clock.every(NEON_MS, () => {
+        if (any(pulses)) {
+          return update($, neonTick, n => n + 1)
+        }
+
+        pulse?.cancel()
+        pulse = undefined
+      })
+    }
+
     await update($, agentTick, n => n + 1)
 
     return result
   })
 
-  on('turn.step', async function* ($, e, next) {
+  // Subagents' steps only: a main-loop step has no agentId, and the RegExp, which tests the value as a string, passes
+  // it by (seen in `claude plugin test` on 2.1.337), so the main loop's steps do not reach the hooks worker at all.
+  on('turn.step', { agentId: /./ }, async function* ($, e, next) {
     const record = known(e.agentId)
-
-    if (record !== undefined && e.effort !== undefined) {
-      record.effort = String(e.effort)
-      await update($, agentTick, n => n + 1)
-    }
-
     const result = yield* next(e)
 
-    if (record !== undefined && result.usage !== null) {
+    if (record === undefined) {
+      return result
+    }
+
+    const before = `${record.effort}|${record.tokens}|${record.action}`
+
+    if (e.effort !== undefined) {
+      record.effort = String(e.effort)
+    }
+
+    if (result.usage !== null) {
       const u = result.usage
       // The latest step's counts: each call reads the whole context again, so a sum would count it once per step.
       record.tokens = u.input_tokens + u.output_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens
-      await update($, agentTick, n => n + 1)
     }
 
     // A subagent runs nested inside this mod's own tool.call frame for the Agent
     // call, so its tool.call never reaches a hook: the step's tool uses say what it does.
-    const last = record === undefined ? undefined : result.toolUses.at(-1)
+    const last = result.toolUses.at(-1)
 
-    if (record !== undefined && last !== undefined) {
+    if (last !== undefined) {
       const d = describeTool(last.name, last.input as Record<string, unknown>, await $.session.cwd())
       record.action = `${d.verb[0]} ${d.detail}`
+    }
+
+    // One bump per step, and none when the step changed nothing the row shows.
+    if (`${record.effort}|${record.tokens}|${record.action}` !== before) {
       await update($, agentTick, n => n + 1)
     }
 
@@ -652,8 +735,17 @@ export const register: Register = on => {
       const key = { plugin: 'session-cards', key: 'turns' } as const
       const { value = [] } = await $.state.get(key)
       const seq = (value.at(-1)?.seq ?? -1) + 1
-      const all = [...value, { seq, durationMs: e.durationMs, endedAt: await $.clock.now() }]
-      await $.state.set(key, all.slice(-TURNS_KEPT))
+      const kept = [...value, { seq, durationMs: e.durationMs, endedAt: await $.clock.now() }].slice(-TURNS_KEPT)
+      await $.state.set(key, kept)
+
+      // A claim on a record that dropped out pins nothing any more.
+      const oldest = kept[0]?.seq ?? 0
+
+      for (const [row, at] of claimedTurns) {
+        if (at < oldest) {
+          claimedTurns.delete(row)
+        }
+      }
     }
 
     const record = known(e.agentId)
@@ -714,6 +806,27 @@ export const register: Register = on => {
     }
 
     return answer
+  })
+
+  // A shell whose notification never came (the engine lost it, or the mod reloaded between) must not run on here
+  // forever: the engine's Stop lists the background work still in flight, so a shell missing there has ended.
+  on('classic.Stop', async ($, e, next) => {
+    const tasks = e.background_tasks
+
+    if (tasks !== undefined) {
+      const live = new Set(tasks.map(task => task.id))
+      const gone = all().filter(id => !live.has(id))
+
+      if (gone.length > 0) {
+        for (const id of gone) {
+          shells.delete(id)
+        }
+
+        await update($, runningShells, all)
+      }
+    }
+
+    return next(e)
   })
 
   // Rows of the turn-end line pair with `turns` the way prompts pair with their times:
@@ -782,17 +895,26 @@ export const register: Register = on => {
   // A row's time is settled at its first draw and kept for every redraw. A
   // ui.render hook may not write $.state, so the claims live here, in the
   // module: `claimed` maps a row (e.requestId, the message id) to its time or
-  // null, and `taken` counts the times each text has handed out, which is the
-  // cursor into promptTimes[text]. So two identical prompts show their own
-  // times, the earlier row the earlier time. A hot reload empties both; rows
-  // are then claimed again in draw order, which is their order in the log.
+  // null, the last CLAIMS_KEPT rows, and `taken` maps a prompt's key to the
+  // `seq` of the last record it handed out, the cursor into promptTimes. So two
+  // identical prompts show their own times, the earlier row the earlier time.
+  // A hot reload empties both; rows are then claimed again in draw order,
+  // which is their order in the log.
+  const PROMPTS_KEPT = 200
+  const CLAIMS_KEPT = 1000
   const claimed = new Map<string, number | null>()
   const taken = new Map<string, number>()
 
   on('prompt.submit', async ($, e, next) => {
-    const now = await $.clock.now()
-    const { value = {} } = await $.state.get({ plugin: 'session-cards', key: 'promptTimes' })
-    await $.state.set({ plugin: 'session-cards', key: 'promptTimes' }, { ...value, [e.text]: [...(value[e.text] ?? []), now] })
+    // Only the composer's prompts get a card, so only theirs are kept.
+    if (e.origin.kind === 'composer') {
+      const ref = { plugin: 'session-cards', key: 'promptTimes' } as const
+      const { value } = await $.state.get(ref)
+      // An older copy of the mod kept { text: times }: that store starts over.
+      const kept = Array.isArray(value) ? value : []
+      const seq = (kept.at(-1)?.seq ?? -1) + 1
+      await $.state.set(ref, [...kept, { seq, key: promptKey(e.text), at: await $.clock.now() }].slice(-PROMPTS_KEPT))
+    }
 
     // A finished background task reaches the session as a notification naming it.
     const ended = e.origin.kind === 'task-notification' ? /<task-id>([^<]+)<\/task-id>/.exec(e.text)?.[1] : undefined
@@ -822,7 +944,12 @@ export const register: Register = on => {
     // permission blue of the command output cards. A prompt that starts with a path (`/tmp is full`) names no command.
     const name = /^\/(\S+)/.exec(text)?.[1]
 
-    if (name !== undefined && (await $.command.list()).some(c => c.name === name)) {
+    // The names are kept for redraws; a name they lack (a command added since, or a path) asks the engine again.
+    if (name !== undefined && !commandNames.has(name)) {
+      commandNames = new Set((await $.command.list()).map(c => c.name))
+    }
+
+    if (name !== undefined && commandNames.has(name)) {
       return (
         <Box borderStyle="round" borderColor="permission" paddingX={1}>
           <Text color="permission" bold>
@@ -835,13 +962,32 @@ export const register: Register = on => {
     let at = claimed.get(e.requestId)
 
     if (at === undefined) {
-      const { value = {} } = await $.state.get({ plugin: 'session-cards', key: 'promptTimes' })
-      const used = taken.get(text) ?? 0
-      at = value[text]?.[used] ?? null
+      const { value } = await $.state.get({ plugin: 'session-cards', key: 'promptTimes' })
+      const kept = Array.isArray(value) ? value : []
+      const key = promptKey(text)
+      const after = taken.get(key) ?? -1
+      const found = kept.find(r => r.key === key && r.seq > after)
+      at = found?.at ?? null
       claimed.set(e.requestId, at)
 
-      if (at !== null) {
-        taken.set(text, used + 1)
+      if (found !== undefined) {
+        taken.set(key, found.seq)
+      }
+
+      // A cursor behind the oldest kept record finds nothing either way; the oldest rows' claims go past the cap.
+      const oldest = kept[0]?.seq ?? 0
+      for (const [k, seq] of taken) {
+        if (seq < oldest) {
+          taken.delete(k)
+        }
+      }
+
+      for (const row of claimed.keys()) {
+        if (claimed.size <= CLAIMS_KEPT) {
+          break
+        }
+
+        claimed.delete(row)
       }
     }
 
@@ -894,11 +1040,15 @@ export const register: Register = on => {
     const { Box, Text } = $.ui.resolve(e)
 
     if (tool === 'Agent') {
-      await read($, agentTick)
-
       const columns = e.viewport?.columns ?? 120
       const running = isRunning === true
       const record = agents.get(e.props.tool_use_id)
+
+      // Only a running row reads the tick, so a finished one is not drawn again each second: the bump that
+      // finishes its record draws it a last time.
+      if (record === undefined ? running : runs(record)) {
+        await read($, agentTick)
+      }
 
       // A spawn the mod never saw: the call's description and nothing else.
       if (record === undefined) {
@@ -927,7 +1077,7 @@ export const register: Register = on => {
       const row = agentRow(record, now)
       const pulsing = row.verb === 'Running' && familyOf(row.model ?? '') === 'fable'
       const frame = pulsing ? await read($, neonTick) : 0
-      const modelStyle = pulsing ? neon(frame) : familyOf(row.model ?? '') === 'fable' ? { color: 'yellowBright', bold: true } : {}
+      const modelStyle = pulsing ? neon(frame) : familyOf(row.model ?? '') === 'fable' ? { color: 'warning', bold: true } : {}
       const mark = isInterrupted ? ' (stopped)' : isErrored ? ' ✗' : ''
       const tail = `   ${row.elapsed} · ${row.tokens}`
       const fixed =
@@ -952,7 +1102,7 @@ export const register: Register = on => {
             </Text>}
           {/* The bolt between model and effort takes the level's colour, as on the status bar. */}
           {row.effort !== undefined && <Text color={effortColour(row.effort) ?? 'text'}>{'  '}</Text>}
-          {row.effort !== undefined && effortLetters(row.effort).map(run => <Text color={run.color}>{run.text}</Text>)}
+          {row.effort !== undefined && effortLetters(row.effort).map(run => <Text color={run.color} bold={run.bold}>{run.text}</Text>)}
           <Text color="text">{`  ${cut(row.action, columns - fixed)}`}</Text>
           {mark === ' ✗' && <Text color="error">{mark}</Text>}
           {mark === ' (stopped)' && <Text color="text">{mark}</Text>}
@@ -967,10 +1117,11 @@ export const register: Register = on => {
     const mark = MARK[state]
     const room = (e.viewport?.columns ?? 120) - `${d.icon} ${verb} `.length - mark.length
 
+    // The icon and the verb in the permission key (blue-violet in light themes, lavender in dark), the detail in text.
     return (
       <Box flexDirection="row">
-        <Text color="text">{`${d.icon} `}</Text>
-        <Text color="text" bold>
+        <Text color="permission">{`${d.icon} `}</Text>
+        <Text color="permission" bold>
           {verb}
         </Text>
         <Text color="text">{` ${cut(d.detail, room)}`}</Text>
@@ -993,21 +1144,31 @@ export const register: Register = on => {
     const withShield = (label: number) => (label === 0 || !plain ? hint : `${SHIELD} ${hint}`)
     const pass = (shown: string) => next(shown === hint ? e : { ...e, props: { ...e.props, hint: shown } })
 
-    // statusbar.py writes under Python's expanduser("~"), which on Windows is USERPROFILE.
-    const home = (await $.env.get('USERPROFILE')) || (await $.env.get('HOME'))
     const guess = withShield(defaultHint ? 0 : MODE_LABEL)
 
-    if (!home) {
+    if (overflowPath === undefined) {
+      // statusbar.py writes under Python's expanduser("~"), which on Windows is USERPROFILE.
+      const home = (await $.env.get('USERPROFILE')) || (await $.env.get('HOME'))
+      overflowPath = home ? `${home}/.claude/statusbar-overflow/${await $.session.id()}.json` : null
+    }
+
+    if (overflowPath === null) {
       return pass(guess)
     }
 
-    let record: Overflow | null
-
     try {
-      record = parseOverflow(await $.fs.read(`${home}/.claude/statusbar-overflow/${await $.session.id()}.json`))
+      const text = await $.fs.read(overflowPath)
+
+      // The file changes about once a minute and the line redraws far more often: parse only new text.
+      if (text !== overflowText) {
+        overflowText = text
+        overflowRecord = parseOverflow(text)
+      }
     } catch {
       return pass(guess)
     }
+
+    const record = overflowRecord
 
     if (record === null) {
       return pass(guess)
@@ -1063,6 +1224,7 @@ export const register: Register = on => {
     const { Box, Text, Link, Button } = $.ui.resolve(e)
     let at = cells
 
+    // The record's spans keep the colours statusbar.py gave them until the status bar moves into the mod.
     const rest = placed.map(piece => {
       const gap = piece.col - at
       at = piece.col + widthOf(piece.spans)
@@ -1106,6 +1268,8 @@ export const register: Register = on => {
     }
 
     // The pill inverted at rest, as the engine's is under the pointer; a press opens the background tasks list.
+    // `background` is not in ThemeKey but is a token of every built-in palette (dark rgb(0,204,204), light
+    // rgb(0,153,153), the ansi ones cyan, 2.1.337), so it follows the theme as a key does: the pill's own colour.
     return (
       <Box flexDirection="row">
         {parts.map(part =>
