@@ -149,10 +149,16 @@ class RulesAnchorTest(unittest.TestCase):
         rules = read(RULES)
         self.assertNotIn("Grilling", sections(rules))
         self.assertNotIn("AskUserQuestion", rules)
-        # Without his plugin the lead still grills, in his skill's format, and points at no section that is gone.
+        # PR #241 review round 1: the lead often grills before it loads chief-of-staff, so the always-loaded rules say
+        # how, with or without his plugin.
+        lead = sections(rules)["The lead"]
+        self.assertEqual(len(lines_with(lead, "`grilling`", "plugin", "numbered", "recommended", "frontier",
+                                        "facts", "agents", "decisions", "confirms")), 1, lead)
+        # The skill's no-plugin branch points at that line, never a section that is gone, and never repeats it.
         first = next(l for l in sections(read(SKILL))["Procedures"].splitlines() if l.strip())
         self.assertNotIn("Grilling rules", first)
-        self.assertIn("`grilling`", first)
+        self.assertIn("`## The lead`", first)
+        self.assertNotIn("numbered", first)
 
     def test_the_scope_comes_first_so_a_subagent_reads_it_before_the_lead_rules(self):
         names = list(sections(read(RULES)))
