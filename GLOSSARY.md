@@ -165,7 +165,7 @@ The message that starts a subagent: the goal, what is ruled out, the scope, and 
 _Avoid_: prompt, instructions (an agent's instructions are its definition, not its brief)
 
 **Grilling**:
-Questioning the user, round by round, until the lead and the user share one understanding of a plan; here every question goes through Claude Code's question dialog.
+Questioning the user, round by round, until the lead and the user share one understanding of a plan; each round asks its questions as chat text, each with a recommended answer, in the format of Matt's `grilling` skill.
 _Avoid_: interview, Q&A
 
 **Frontier**:
