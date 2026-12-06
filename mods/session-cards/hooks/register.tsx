@@ -686,20 +686,39 @@ export const register: Register = on => {
     const result = await next(e)
     const now = await $.clock.now()
 
-    agents.set(e.tool_use_id, {
-      type: e.subagentType,
-      description: e.description,
-      model: result.model,
-      background: e.background,
-      startedAt: now,
-      tokens: 0,
-    })
+    // A SendMessage resume raises the spawn again, with `resume` naming the agent (d.ts, 2.1.337) and, by the resumed
+    // run's notification, the SendMessage call's tool_use_id: the run belongs to the record its Agent row already
+    // draws, found by the agent id, which runs again from now, in
+    // the background (the message's answer comes as a notification). A resume of an agent the mod never saw (spawned
+    // before a reload) makes no record: no Agent row of this session would draw it.
+    if (e.resume !== undefined) {
+      const record = known(e.resume.agentId)
 
-    if (result.agentId !== undefined) {
-      byAgentId.set(result.agentId, e.tool_use_id)
+      if (record === undefined) {
+        return result
+      }
+
+      record.finishedAt = undefined
+      record.background = true
+      record.startedAt = now
+      // The finished row reads agentChange, not the tick: this draws it again, running, and from then on it reads the tick.
+      await update($, agentChange, n => n + 1)
+    } else {
+      agents.set(e.tool_use_id, {
+        type: e.subagentType,
+        description: e.description,
+        model: result.model,
+        background: e.background,
+        startedAt: now,
+        tokens: 0,
+      })
+
+      if (result.agentId !== undefined) {
+        byAgentId.set(result.agentId, e.tool_use_id)
+      }
+
+      prune()
     }
-
-    prune()
 
     // A running agent's row shows its elapsed time: a tick each second while one runs, which lapses once none does.
     if (interactive && seconds === undefined) {
