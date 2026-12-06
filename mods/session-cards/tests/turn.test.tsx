@@ -236,6 +236,35 @@ test('stopping a shell ends it', async ($, on) => {
   await ui.unmount()
 })
 
+test("a shell whose notification never came ends when the turn's end no longer lists it", async ($, on) => {
+  mock.clock(on, { now: AT })
+  engine(on)
+  on('classic.Stop', () => ({}))
+  await background($, 'b1')
+  await background($, 'b2')
+  await finish($, 4000)
+
+  const ui = await $.ui.mount(ROW('r1', { durationMs: 4000 }))
+  expect(await line(ui)).toBe('✻Brewed for 4s · done 12:34 PM · 2 shells still running')
+
+  // `background_tasks` is optional: a Stop without it says nothing of the shells, so none ends.
+  await $.classic.Stop({ stop_hook_active: false } as never)
+  expect(await line(ui)).toBe('✻Brewed for 4s · done 12:34 PM · 2 shells still running')
+
+  // The engine's Stop lists the background work still in flight: b1 is gone from it, b2 runs on.
+  const shell = (id: string) => ({ id, type: 'shell', status: 'running', description: 'sleep 120' })
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: [shell('b2')] } as never)
+  expect(await line(ui)).toBe('✻Brewed for 4s · done 12:34 PM · 1 shell still running')
+
+  // A Stop from an engine that does not list its tasks changes nothing.
+  await $.classic.Stop({ stop_hook_active: false } as never)
+  expect(await line(ui)).toBe('✻Brewed for 4s · done 12:34 PM · 1 shell still running')
+
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: [] } as never)
+  expect(await line(ui)).toBe('✻Brewed for 4s · done 12:34 PM')
+  await ui.unmount()
+})
+
 test('a call that did not go to the background is not a running shell', async ($, on) => {
   mock.clock(on, { now: AT })
   engine(on)
@@ -286,6 +315,32 @@ test('only the last 200 records are kept, and a row keeps its record when the ol
   const gone = await $.ui.mount(ROW('r1', { durationMs: 1005 }))
   expect(await line(gone)).toBe('engine')
   await gone.unmount()
+})
+
+test("a row whose record dropped out stays the engine's, and never takes a newer record of the same length", async ($, on) => {
+  const time = mock.clock(on, { now: AT })
+  engine(on)
+
+  await finish($, 5000)
+  const old = await $.ui.mount(ROW('old', { durationMs: 5000 }))
+  expect(await line(old)).toBe('✻Brewed for 5s · done 12:34 PM')
+  await old.unmount()
+
+  // 200 more turns push the old record out; then a turn of the same length ends at 3:55 PM.
+  for (let i = 0; i < 200; i++) {
+    await time.advance(60_000)
+    await finish($, 1000 + i)
+  }
+  await time.advance(60_000)
+  await finish($, 5000)
+
+  const redrawn = await $.ui.mount(ROW('old', { durationMs: 5000 }))
+  expect(await line(redrawn)).toBe('engine')
+  await redrawn.unmount()
+
+  const newest = await $.ui.mount(ROW('new', { durationMs: 5000 }))
+  expect(await line(newest)).toBe('✻Brewed for 5s · done 3:55 PM')
+  await newest.unmount()
 })
 
 test('turnLine holds the words', () => {

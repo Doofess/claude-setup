@@ -14,7 +14,7 @@ plugins but the designer's, which are off in every session but the designer's: a
 
 The line along the bottom of Claude Code, read left to right:
 
-- **Where you are**: the repo (GitHub in violet, GitLab in its orange with its own icon, read from the origin remote) and the branch (Claude Code shows the PR badge itself; on the hint line the mod draws its `#` yellow and the number white and underlined, still a link to the PR).
+- **Where you are**: the repo (GitHub in violet, GitLab in its orange with its own icon, read from the origin remote) and the branch (Claude Code shows the PR badge itself; on the hint line the mod draws its `#` in the theme's yellow and the number in its text colour, underlined, still a link to the PR).
 - **Who is working**: the model and the effort level. Each model and each effort level has its own colour, so you can
   tell at a glance whether you're on Opus (Claude orange) or Sonnet, at high or medium. Fable's name is a gold gradient, and a running Fable subagent's row pulses.
 - **How full the context is**: a meter that reaches 100% at the auto-compact point (about 367k of Opus 5.5's 400k auto-compact
@@ -75,10 +75,17 @@ the Nerd Font gives icons, and a later run that finds one takes the words away. 
   While background shells run, every such line ends in a dim `· 1 shell still running`, which goes away when the
   shell's notification arrives. While a background agent runs, Claude Code's own line stays, since only it knows when
   the agent ends.
-- **Tool calls** shrink to one short row each: an icon and a few words. Runs of reads, searches and shell commands
-  keep Claude Code's own one-line summary ("Searched for 1 pattern, read 1 file…"), as in the picture below.
-- **Agents** get a row showing the agent type, its model and effort (in the same colours as the status bar), what it's
-  doing right now, how long it has been running and how many tokens it has used.
+- **Tool calls** shrink to one short row each: an icon and a few words, the icon and the verb in Claude Code's
+  permission colour (blue-violet on a light theme, lavender on a dark one), the rest in the text colour. Runs of reads
+  and searches, and in the fullscreen view every shell command, even a lone one, keep Claude Code's own one-line
+  summary ("Searched for 1 pattern, read 1 file…", "Ran 1 shell command"), as in the picture below; the mod leaves
+  those lines as they are.
+- **Agents** get a row showing the agent type, its model and effort (each model and level in a colour of its own,
+  drawn in Claude Code's theme colours, so they differ from the status bar's), what it's doing right now, how long it
+  has been running and how many tokens it has used. Its icon and verb are in the permission colour too.
+
+Every colour the mod draws itself is one of Claude Code's theme colours, so the cards follow a light, dark,
+colour-blind or ANSI theme alike; only the pieces it moves from the status bar keep the bar's colours.
 
 ![A real session: the prompt card with its time, Claude Code's summary of three tool calls, and an Explore agent row showing Haiku, low effort, 4 s and 7k tokens](images/session-cards.png)
 
@@ -770,9 +777,13 @@ Not versioned on purpose: `~/.claude.json` (login state; the reset edits two tog
   hint it hands the pieces to Claude Code's `tail`, since a rewritten hint turns the engine's pills into dead text. In a
   GitHub repo the file also holds `pull`, the PR address the mod links the badge's number to.
 - Reset times and the session time leave out a zero hour count past a day: `5d`, not `5d0h`.
-- Most of the bar's and the mod's colours are the colour scheme's own 16; Claude orange, the repo's violet and high
-  effort's red (the red of `bypass permissions on`) are Claude Code's exact theme colours. The icons depend on the Nerd
-  Font's glyph widths, so a different scheme or font gives a different screen.
+- Most of the bar's colours are the colour scheme's own 16; Claude orange, the repo's violet and high effort's red (the
+  red of `bypass permissions on`) are Claude Code's exact theme colours. The mod's own colours are all theme keys
+  (Sonnet `ide`, Haiku `planMode`, Fable `remember`, its running row pulsing in it, Mythos `text`; effort `success`,
+  `warning`, `error`, xhigh `autoAccept` with its middle letter bold, max `warning` and `success` in turn; in every
+  built-in theme no model shares a colour with an effort level, but for Opus beside the red bolt of high or max in
+  `dark-ansi`, where both are bright red), so they change with the theme. The icons depend on the Nerd Font's glyph
+  widths, so a different scheme or font gives a different screen.
 
 ### User level vs project level
 

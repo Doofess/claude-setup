@@ -80,6 +80,53 @@ test('a slash command row is a blue You ran card, a path is not', async ($, on) 
   await path.unmount()
 })
 
+test('the command names are asked for at most once a turn, and afresh after each turn ends', async ($, on) => {
+  let lists = 0
+  const commands = ['compact']
+  on('turn.complete', () => ({ text: '' }))
+  on('command.list', () => {
+    lists++
+    return { value: commands.map(name => ({ name, description: '', source: 'builtin' as const })) }
+  })
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>engine</Text>
+  })
+  const card = async (id: string, text: string) => {
+    const ui = await $.ui.mount(MESSAGE(id, text))
+    const colour = (await ui.find({ type: 'Box' }))?.props.borderColor
+    await ui.unmount()
+
+    return colour
+  }
+  const endTurn = () => $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+
+  // Commands, redrawn, and a path (`/tmp`), redrawn: one list for the whole turn.
+  for (const id of ['c1', 'c2', 'c1']) {
+    expect(await card(id, '/compact')).toBe('permission')
+  }
+  for (const id of ['p1', 'p1', 'p2']) {
+    expect(await card(id, '/tmp is full, why?')).toBe('claude')
+  }
+  expect(lists).toBe(1)
+
+  // A command added mid-turn (a new skill) is found once the turn ends: then the names are asked for again.
+  commands.push('fresh')
+  expect(await card('f1', '/fresh')).toBe('claude')
+  expect(lists).toBe(1)
+  await endTurn()
+  expect(await card('f1', '/fresh')).toBe('permission')
+  expect(lists).toBe(2)
+
+  // A command that goes (a plugin turned off; /clear, /resume and /branch start no session.start) is a prompt card
+  // after the next turn's end.
+  commands.splice(0, commands.length)
+  await endTurn()
+  expect(await card('c3', '/compact')).toBe('claude')
+  expect(lists).toBe(3)
+})
+
 test('a row with no recorded time has no clock', async ($, on) => {
   mock.clock(on)
   engine(on)
@@ -113,6 +160,131 @@ test('test_repeated_prompt_keeps_both_times', async ($, on) => {
   expect(await head(again)).toBe(`${HEADER} · ${clock(first)}`)
   await two.unmount()
   await again.unmount()
+})
+
+test("a row whose claim went past the cap never takes a newer row's time when it redraws", { timeoutMs: 60_000 }, async ($, on) => {
+  const time = mock.clock(on, { now: new Date(2026, 11, 6, 9, 5).getTime() })
+  engine(on)
+
+  await $.prompt.submit({ text: 'again', wait: false, origin: { kind: 'composer' } })
+  const old = await $.ui.mount(MESSAGE('old', 'again'))
+  await old.unmount()
+
+  // A thousand and more rows drawn since push the old row's claim past the cap.
+  for (let i = 0; i < 1100; i++) {
+    const row = await $.ui.mount(MESSAGE(`r${i}`, `p${i}`))
+    await row.unmount()
+  }
+
+  await time.advance(3 * 60 * 60 * 1000)
+  const later = time.now()
+  await $.prompt.submit({ text: 'again', wait: false, origin: { kind: 'composer' } })
+
+  const head = async (ui: { find: (q: { type: 'Text'; text: RegExp }) => Promise<{ text: string } | undefined> }) =>
+    (await ui.find({ type: 'Text', text: /You prompted/ }))?.text
+  const redrawn = await $.ui.mount(MESSAGE('old', 'again'))
+  expect(await head(redrawn)).not.toBe(`${HEADER} · ${clock(later)}`)
+  await redrawn.unmount()
+
+  const newest = await $.ui.mount(MESSAGE('new', 'again'))
+  expect(await head(newest)).toBe(`${HEADER} · ${clock(later)}`)
+  await newest.unmount()
+})
+
+test('300 rows of one text drawn with no claims (as after a hot reload) pair with their own kept times', { timeoutMs: 60_000 }, async ($, on) => {
+  const start = new Date(2026, 11, 6, 8, 0).getTime()
+  const time = mock.clock(on, { now: start })
+  engine(on)
+
+  // The store keeps the last 200; the module has claimed no row yet, as after a reload, when the whole transcript
+  // is drawn again from its first row.
+  for (let i = 0; i < 300; i++) {
+    await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+    await time.advance(60_000)
+  }
+
+  const head = async (id: string) => {
+    const ui = await $.ui.mount(MESSAGE(id, 'go on'))
+    const text = (await ui.find({ type: 'Text', text: /You prompted/ }))?.text
+    await ui.unmount()
+
+    return text
+  }
+  const heads: (string | undefined)[] = []
+  for (let i = 0; i < 300; i++) {
+    heads.push(await head(`r${i}`))
+  }
+
+  // The first 100 rows' times dropped out: no time, rather than a later row's. The rest are their own.
+  expect(heads[0]).toBe(HEADER)
+  expect(heads[99]).toBe(HEADER)
+  expect(heads[100]).toBe(`${HEADER} · ${clock(start + 100 * 60_000)}`)
+  expect(heads[299]).toBe(`${HEADER} · ${clock(start + 299 * 60_000)}`)
+})
+
+test('a row with no submitted prompt behind it (claude --continue, an older store) leaves the next one its time', async ($, on) => {
+  const time = mock.clock(on, { now: new Date(2026, 11, 6, 9, 5).getTime() })
+  engine(on)
+  // What the mod kept before this store, { text: times }, until the mod writes its own: that store starts over.
+  let older = true
+  on('state.get', (_, e, next) => (older && e.key === 'promptTimes' ? ({ value: { 'go on': [time.now() - 60_000] } } as never) : next(e)))
+  on('state.set', (_, e, next) => {
+    older &&= e.key !== 'promptTimes'
+
+    return next(e)
+  })
+
+  // The earlier session's row is drawn first, with nothing submitted behind it: no time.
+  const old = await $.ui.mount(MESSAGE('old', 'go on'))
+  expect((await old.find({ type: 'Text', text: /You prompted/ }))?.text).toBe(HEADER)
+  await old.unmount()
+
+  // The person types the same text again: its row has its time.
+  await time.advance(60_000)
+  await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+  const typed = await $.ui.mount(MESSAGE('new', 'go on'))
+  expect((await typed.find({ type: 'Text', text: /You prompted/ }))?.text).toBe(`${HEADER} · ${clock(time.now())}`)
+  await typed.unmount()
+})
+
+test("a text whose count was evicted starts again with its rows' count", { timeoutMs: 60_000 }, async ($, on) => {
+  const time = mock.clock(on, { now: new Date(2026, 11, 6, 9, 5).getTime() })
+  engine(on)
+  const draw = async (id: string, text: string) => {
+    const ui = await $.ui.mount(MESSAGE(id, text))
+    const head = (await ui.find({ type: 'Text', text: /You prompted/ }))?.text
+    await ui.unmount()
+
+    return head
+  }
+
+  await $.prompt.submit({ text: 'again', wait: false, origin: { kind: 'composer' } })
+  await draw('a0', 'again')
+
+  // A thousand and more other texts, each drawn: 'again' is the least recently used, its count evicted.
+  for (let i = 0; i < 1100; i++) {
+    await $.prompt.submit({ text: `p${i}`, wait: false, origin: { kind: 'composer' } })
+    await draw(`r${i}`, `p${i}`)
+  }
+
+  await time.advance(60_000)
+  await $.prompt.submit({ text: 'again', wait: false, origin: { kind: 'composer' } })
+  expect(await draw('a1', 'again')).toBe(`${HEADER} · ${clock(time.now())}`)
+})
+
+test('only a prompt typed in the composer gives a card its time', async ($, on) => {
+  const time = mock.clock(on, { now: new Date(2026, 11, 6, 9, 5).getTime() })
+  engine(on)
+
+  // The same text sent by another origin first (a queued command, a notification) takes no time from the card.
+  await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'task-notification' } } as never)
+  await time.advance(60 * 60 * 1000)
+  const typed = time.now()
+  await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+
+  const ui = await $.ui.mount(MESSAGE('m1', 'go on'))
+  expect((await ui.find({ type: 'Text', text: /You prompted/ }))?.text).toBe(`${HEADER} · ${clock(typed)}`)
+  await ui.unmount()
 })
 
 test('test_paste_wrapper_lines_are_hidden', () => {
