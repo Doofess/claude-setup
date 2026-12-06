@@ -64,7 +64,7 @@ test('thousands of prompts, 20 KB ones among them, keep the prompt store small, 
   expect(sizes.most.promptTimes ?? 0).toBeLessThan(32 * 1024)
   expect(sizes.total()).toBeLessThan(STATE_LIMIT)
 
-  // The last prompt, a 20 KB one, was submitted 60 s before the clock's time now.
+  // The last 20 KB prompt, p1996, was submitted four prompts (4 minutes) before the clock's time now.
   const last = await $.ui.mount(MESSAGE('m-last', text(1996)))
   expect(await header(last)).toBe(`${HEADER} · ${clock(time.now() - 4 * 60_000)}`)
   await last.unmount()
