@@ -39,6 +39,6 @@ When the brand file exists, read it and run only the steps whose sections it lea
 
 ## Hard rules
 
-- Scan the repo before your first question: a fact it holds is yours to find. Ask the user every question in chat, in Matt Pocock's `grilling` format: all the open questions in one round, each numbered with your recommended answer.
+- Scan the repo before your first question: a fact it holds is yours to find. Ask the user every question in chat, in Matt Pocock's `grilling` format: the whole frontier each round, each question numbered with your recommended answer.
 - Ask about looks only through a rendered three-direction sheet, restrained, medium and bold, composed from the strategy answers, that the user reacts to.
 - Save every reaction to the brand file's `## Reactions` section, dated, as a "this, not that" pair in the user's words, before the first concept.

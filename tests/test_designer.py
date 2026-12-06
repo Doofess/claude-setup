@@ -196,8 +196,9 @@ class DesignerBriefTest(unittest.TestCase):
         rules = self.section("Hard rules")
         for tokens in (
             # Questions come in chat in the `grilling` format (#240, the user's decision of 2026-12-07), after the repo
-            # scan: the user is asked only what the repo cannot say.
-            ("`grilling`", "repo", "before"),
+            # scan: the user is asked only what the repo cannot say. The whole frontier each round, as his format asks
+            # (PR #241 review round 2): a question that hangs on another waits for a later round.
+            ("`grilling`", "frontier", "repo", "before"),
             # The user reacts to three composed directions, built on the strategy answers, not to a question about art.
             ("restrained", "medium", "bold", "strategy"),
             # Saved where the template keeps them, for the next session and the critic, before any concept is drawn.
