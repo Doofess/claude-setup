@@ -236,6 +236,35 @@ test('stopping a shell ends it', async ($, on) => {
   await ui.unmount()
 })
 
+test("a shell whose notification never came ends when the turn's end no longer lists it", async ($, on) => {
+  mock.clock(on, { now: AT })
+  engine(on)
+  on('classic.Stop', () => ({}))
+  await background($, 'b1')
+  await background($, 'b2')
+  await finish($, 4000)
+
+  const ui = await $.ui.mount(ROW('r1', { durationMs: 4000 }))
+  expect(await line(ui)).toBe('✻Brewed for 4s · done 12:34 PM · 2 shells still running')
+
+  // `background_tasks` is optional: a Stop without it says nothing of the shells, so none ends.
+  await $.classic.Stop({ stop_hook_active: false } as never)
+  expect(await line(ui)).toBe('✻Brewed for 4s · done 12:34 PM · 2 shells still running')
+
+  // The engine's Stop lists the background work still in flight: b1 is gone from it, b2 runs on.
+  const shell = (id: string) => ({ id, type: 'shell', status: 'running', description: 'sleep 120' })
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: [shell('b2')] } as never)
+  expect(await line(ui)).toBe('✻Brewed for 4s · done 12:34 PM · 1 shell still running')
+
+  // A Stop from an engine that does not list its tasks changes nothing.
+  await $.classic.Stop({ stop_hook_active: false } as never)
+  expect(await line(ui)).toBe('✻Brewed for 4s · done 12:34 PM · 1 shell still running')
+
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: [] } as never)
+  expect(await line(ui)).toBe('✻Brewed for 4s · done 12:34 PM')
+  await ui.unmount()
+})
+
 test('a call that did not go to the background is not a running shell', async ($, on) => {
   mock.clock(on, { now: AT })
   engine(on)

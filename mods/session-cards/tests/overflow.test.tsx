@@ -235,6 +235,67 @@ test('the file is read again when the minute ticks', async ($, on) => {
   await ui.unmount()
 })
 
+test('a redraw asks the engine only for the tick, the session id and the file: the home folder is kept', async ($, on) => {
+  const calls: string[] = []
+  on('*', (_, e, next) => {
+    for (const name of ['env.get', 'session.id', 'fs.read', 'state.get'] as const) {
+      if (next.is(name, e)) {
+        calls.push(name)
+      }
+    }
+
+    return next(e as never)
+  })
+  engine(on, JSON.stringify({ written_at: 1, columns: 160, pieces: [[span('$1.23', 'green')]] }))
+
+  const first = await $.ui.mount(HINT_ROW(HINT, 160))
+  expect(await line(first)).toBe(`${HINT}  $1.23`)
+  await first.unmount()
+
+  calls.length = 0
+  const again = await $.ui.mount(HINT_ROW(HINT, 160))
+  expect(await line(again)).toBe(`${HINT}  $1.23`)
+  expect(calls.sort()).toEqual(['fs.read', 'session.id', 'state.get'])
+  await again.unmount()
+})
+
+test('after /clear or /resume binds another session, the line reads that session\'s file', async ($, on) => {
+  // session.start never fires on /clear, /resume, /branch or a rewind (2.1.337), and the kit cannot complete a
+  // session.load, so the test changes the id the engine answers, as those commands do.
+  let id = 's1'
+  const files: Record<string, string> = {
+    s1: JSON.stringify({ written_at: 1, columns: 160, pieces: [[span('$1.00')]] }),
+    s2: JSON.stringify({ written_at: 1, columns: 160, pieces: [[span('$2.00')]] }),
+  }
+  mock.env(on, { HOME: 'C:/Users/me' })
+  on('session.id', () => ({ value: id }))
+  on('fs.read', (_, e) => {
+    const file = /statusbar-overflow\/(\w+)\.json$/.exec(e.path.replace(/\\/g, '/'))?.[1]
+    const text = file === undefined ? undefined : files[file]
+
+    if (text === undefined) {
+      throw new Error('ENOENT')
+    }
+
+    return { value: text }
+  })
+  on('ui.render', { component: 'PromptHint' }, ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>{`engine ${e.props.hint}`}</Text>
+  })
+
+  const ui = await $.ui.mount(HINT_ROW(HINT, 160))
+  expect(await line(ui)).toBe(`${HINT}  $1.00`)
+
+  await ui.unmount()
+
+  id = 's2'
+  const again = await $.ui.mount(HINT_ROW(HINT, 160))
+  expect(await line(again)).toBe(`${HINT}  $2.00`)
+  await again.unmount()
+})
+
 test('the folder is looked up under USERPROFILE before HOME', async ($, on) => {
   engine(on, JSON.stringify({ written_at: 1, columns: 160, pieces: [[span('$1.23', 'green')]] }), {
     HOME: 'C:/msys/home/me',
@@ -498,6 +559,7 @@ test('idle, a pill hint keeps the placed row, its pill the hook\'s own inverted 
   expect(await ui.find({ type: 'Text', text: /^engine / })).toBeUndefined()
   const pill = await ui.find({ type: 'Text', text: /^1 shell$/ })
   expect(pill?.props.inverse).toBe(true)
+  // The one colour outside ThemeKey: `background` is a token of every built-in palette, so it follows the theme too.
   expect(pill?.props.color).toBe('background')
   // The cost ends at the margin, as on a plain hint's row: 120 - 4 - HINT_X - 27 cells, the pill's 7 and the cost's 5 in it.
   expect((await ui.find({ type: 'Text', text: /^ +$/ }))?.text.length).toBe(120 - 4 - HINT_X - 27 - 7 - 5)
@@ -516,7 +578,7 @@ test('a pill hint beside a part the hook does not know keeps the engine\'s line'
   await ui.unmount()
 })
 
-test('the PR badge: its mark yellow, its number white and underlined, a link to the PR', async ($, on) => {
+test('the PR badge: its mark in the warning key, its number in text and underlined, a link to the PR', async ($, on) => {
   const pull = 'https://github.com/Doofess/claude-setup/pull/'
   const right = [{ rank: 5, spans: [span('$0.12')] }]
   let file = JSON.stringify(record({ label: 0, right, pull }))
@@ -527,9 +589,9 @@ test('the PR badge: its mark yellow, its number white and underlined, a link to 
   expect(await line(ui)).toMatch(/^\? for shortcuts · PR .*#66 +\$0\.12$/)
   expect((await ui.find({ type: 'Text', text: /^\? for shortcuts · $/ }))?.props.dimColor).toBe(true)
   expect((await ui.find({ type: 'Text', text: /^PR $/ }))?.props.dimColor).toBe(true)
-  expect((await ui.find({ type: 'Text', text: /^#$/ }))?.props.color).toBe('#EBC83C')
+  expect((await ui.find({ type: 'Text', text: /^#$/ }))?.props.color).toBe('warning')
   const number = await ui.find({ type: 'Text', text: /^66$/ })
-  expect(number?.props.color).toBe('#FFFFFF')
+  expect(number?.props.color).toBe('text')
   expect(number?.props.underline).toBe(true)
   expect((await ui.find({ type: 'Link' }))?.props.href).toBe(`${pull}66`)
   await ui.unmount()
@@ -537,7 +599,7 @@ test('the PR badge: its mark yellow, its number white and underlined, a link to 
   // Beside the pill, idle, too; no address the status bar wrote (or one that is not https), no link.
   file = JSON.stringify(record({ label: 0, right, pull: 'javascript:alert(1)' }))
   const pill = await $.ui.mount(HINT_ROW('PR #66 · 1 shell', 120))
-  expect((await pill.find({ type: 'Text', text: /^#$/ }))?.props.color).toBe('#EBC83C')
+  expect((await pill.find({ type: 'Text', text: /^#$/ }))?.props.color).toBe('warning')
   expect((await pill.find({ type: 'Text', text: /^1 shell$/ }))?.props.inverse).toBe(true)
   expect(await pill.find({ type: 'Link' })).toBeUndefined()
   await pill.unmount()

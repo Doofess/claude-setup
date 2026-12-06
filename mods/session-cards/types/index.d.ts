@@ -1,5 +1,8 @@
-/** Prompt text -> the times (ms since the epoch) prompt.submit saw it, oldest first. */
-export type PromptTimes = Record<string, number[]>
+/**
+ * The composer prompts prompt.submit saw, oldest first, the last 200: each one's number (counting from the session's
+ * first), its key (its length and a hash of its text, never the text) and when it came (ms since the epoch).
+ */
+export type PromptTimes = { seq: number; key: string; at: number }[]
 
 /** One finished main-loop turn: its number (counting from the session's first), how long it ran and when it ended (ms since the epoch). */
 export type TurnRecord = { seq: number; durationMs: number; endedAt: number }

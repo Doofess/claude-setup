@@ -68,17 +68,17 @@ test('test_long_command_is_cut_to_the_row', () => {
   expect(rowText(d, 'done', 40)).not.toContain('second')
 })
 
-test('a running row and a done row', async ($, on) => {
+test('a running row and a done row: the icon and the verb in the permission key, the detail in text', async ($, on) => {
   engine(on)
 
   const running = await $.ui.mount(TOOL('Bash', BASH, { isRunning: true }))
   const box = await running.find({ type: 'Box' })
   expect(box?.props.flexDirection).toBe('row')
-  expect((await running.find({ type: 'Text', text: /^\uf120 $/ }))?.props.color).toBe('text')
+  expect((await running.find({ type: 'Text', text: /^\uf120 $/ }))?.props.color).toBe('permission')
 
   const verb = await running.find({ type: 'Text', text: /^Running$/ })
   expect(verb?.props.bold).toBe(true)
-  expect(verb?.props.color).toBe('text')
+  expect(verb?.props.color).toBe('permission')
   expect((await running.find({ type: 'Text', text: /Show status/ }))?.props.color).toBe('text')
   expect(await running.find({ type: 'Text', text: /✗|stopped/ })).toBeUndefined()
   await running.unmount()
@@ -86,9 +86,32 @@ test('a running row and a done row', async ($, on) => {
   const done = await $.ui.mount(TOOL('Bash', BASH))
   const ran = await done.find({ type: 'Text', text: /^Ran$/ })
   expect(ran?.props.bold).toBe(true)
-  expect(ran?.props.color).toBe('text')
+  expect(ran?.props.color).toBe('permission')
   expect(await done.find({ type: 'Text', text: /^Running$/ })).toBeUndefined()
   await done.unmount()
+})
+
+test('rows that never fold into a count line: the icon and the verb in the permission key', async ($, on) => {
+  // Reads, searches and (in fullscreen) shell commands fold into the engine's ToolGroup line, which the mod leaves
+  // alone (the user's decision of 2026-12-06); these rows stay the mod's, AskUserQuestion's among them.
+  engine(on)
+
+  const rows: [string, unknown, RegExp, RegExp][] = [
+    ['AskUserQuestion', { questions: [{ question: 'Which?' }] }, /^\uf059 $/, /^Asked you$/],
+    ['Edit', { file_path: 'C:/dev/a.py' }, /^\uf040 $/, /^Edited$/],
+    ['Write', { file_path: 'C:/dev/n.md' }, /^\uf15c $/, /^Wrote$/],
+    ['Skill', { skill: 'tdd' }, /^\uf0e7 $/, /^Used skill$/],
+    ['WebFetch', { url: 'https://a.b/c' }, /^\uf0ac $/, /^Fetched$/],
+    // The fallback for a tool with no words of its own, as `Used SendMessage afeff8eb4d7280f44` was drawn.
+    ['SendMessage', { to: 'afeff8eb4d7280f44', message: 'x'.repeat(80) }, /^\uf111 $/, /^Used$/],
+  ]
+
+  for (const [tool, input, icon, verb] of rows) {
+    const ui = await $.ui.mount(TOOL(tool, input))
+    expect([tool, (await ui.find({ type: 'Text', text: icon }))?.props.color]).toEqual([tool, 'permission'])
+    expect([tool, (await ui.find({ type: 'Text', text: verb }))?.props.color]).toEqual([tool, 'permission'])
+    await ui.unmount()
+  }
 })
 
 test('the detail is cut to the viewport width', async ($, on) => {
@@ -108,7 +131,7 @@ test('test_failed_call_adds_a_mark', async ($, on) => {
   const mark = await failed.find({ type: 'Text', text: /✗/ })
   expect(mark?.text).toBe(' ✗')
   expect(mark?.props.color).toBe('error')
-  expect((await failed.find({ type: 'Text', text: /^Ran$/ }))?.props.color).toBe('text')
+  expect((await failed.find({ type: 'Text', text: /^Ran$/ }))?.props.color).toBe('permission')
   await failed.unmount()
 
   const stopped = await $.ui.mount(TOOL('Bash', BASH, { isInterrupted: true }))
