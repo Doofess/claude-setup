@@ -496,12 +496,25 @@ test('a finished row redraws when its agent is resumed (SendMessage), and not ea
   await time.advance(1000)
   expect(reads).toEqual([])
 
-  // Resumed: the same agent id takes new steps and ends again; the row on screen follows.
+  // Resumed, as the engine does it (2.1.337): SendMessage raises agent.spawn again with `resume` naming the agent
+  // (d.ts), under the SendMessage call's tool_use_id (the one the resumed run's notification names, seen in a live
+  // transcript); then the same agent id takes new steps and ends again.
+  // The row on screen runs again and then shows the resumed run.
+  await $.agent.spawn({
+    prompt: 'Reply with the word two, then stop.',
+    description: 'Reply one and stop',
+    subagentType: 'worker',
+    tool_use_id: 'send1',
+    background: true,
+    resume: { agentId },
+  } as never)
+  expect(await line(ui)).toMatch(/^\S+ Running worker /)
+
   tokens = 72_000
   await step($, agentId as string)
-  await time.advance(10_000)
+  await time.advance(3000)
   await finish($, agentId as string)
-  expect(await line(ui)).toMatch(/done {3}16s · 72k$/)
+  expect(await line(ui)).toMatch(/Ran worker .*done {3}3s · 72k$/)
   await ui.unmount()
 })
 
