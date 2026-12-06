@@ -1,8 +1,12 @@
 /**
  * The composer prompts prompt.submit saw, oldest first, the last 200: each one's number (counting from the session's
- * first), its key (its length and a hash of its text, never the text) and when it came (ms since the epoch).
+ * first), its key (its length and a hash of its text, never the text), its number among the prompts with that key
+ * (`n`, from 0) and when it came (ms since the epoch).
  */
-export type PromptTimes = { seq: number; key: string; at: number }[]
+export type PromptTimes = { seq: number; key: string; n: number; at: number }[]
+
+/** How many composer prompts each key has had this session, the 1000 keys used last: where each new `n` comes from. */
+export type PromptCounts = Record<string, number>
 
 /** One finished main-loop turn: its number (counting from the session's first), how long it ran and when it ended (ms since the epoch). */
 export type TurnRecord = { seq: number; durationMs: number; endedAt: number }
@@ -11,10 +15,13 @@ declare module 'claude-code' {
   interface PluginState {
     'session-cards': {
       promptTimes: PromptTimes
+      promptCounts: PromptCounts
       /** Bumped every minute so the hint line reads the status bar's overflow file again. */
       overflowTick: number
       /** Bumped when an agent record changes and each second while a subagent runs, so Agent rows redraw. */
       agentTick: number
+      /** Bumped when a finished agent's record changes (a resume, its end): finished Agent rows redraw on it alone. */
+      agentChange: number
       /** Bumped every 500 ms while a Fable subagent runs: the frame of neon on its row. */
       neonTick: number
       /** The main loop's finished turns, oldest first, the last 200: what the turn-end line draws. */
