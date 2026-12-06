@@ -54,7 +54,7 @@ The lead's section: "you" is the main session, never a subagent.
 - What a builder reports as "needs a live check": when a worktree shows it (the status bar, the session-cards mod), send `live-checker` to the builder's worktree before the merger takes the branch; otherwise, after the PR merges and `install.ps1` runs from main, send `machine-checker` or `live-checker`. What the PR closes meanwhile: `docs/agents/issue-tracker.md`, "How work closes". A check that fails on the builder's worktree goes back as a review finding does (above); one that fails after the install goes to a fresh builder of that area on the same ticket, on a new integration branch cut from main; then the check runs again.
 
 ## Engine facts
-- Binary: `$USERPROFILE/.local/share/claude/versions/<version>`, search it with `rg -a`.
+- Binary: `$USERPROFILE/.local/share/claude/versions/<version>`, search it with `rg -a -b` (`-b` prints each match's byte offset).
 - Mod API types: `$LOCALAPPDATA/Temp/claude/bundled-skills/<version>/*/plugin-authoring/types/claude-code.d.ts`.
 - The `live-check` skill does both, plus the demo-window capture.
 
