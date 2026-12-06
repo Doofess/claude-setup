@@ -247,6 +247,10 @@ test("a shell whose notification never came ends when the turn's end no longer l
   const ui = await $.ui.mount(ROW('r1', { durationMs: 4000 }))
   expect(await line(ui)).toBe('✻Brewed for 4s · done 12:34 PM · 2 shells still running')
 
+  // `background_tasks` is optional: a Stop without it says nothing of the shells, so none ends.
+  await $.classic.Stop({ stop_hook_active: false } as never)
+  expect(await line(ui)).toBe('✻Brewed for 4s · done 12:34 PM · 2 shells still running')
+
   // The engine's Stop lists the background work still in flight: b1 is gone from it, b2 runs on.
   const shell = (id: string) => ({ id, type: 'shell', status: 'running', description: 'sleep 120' })
   await $.classic.Stop({ stop_hook_active: false, background_tasks: [shell('b2')] } as never)

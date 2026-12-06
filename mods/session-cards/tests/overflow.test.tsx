@@ -235,7 +235,7 @@ test('the file is read again when the minute ticks', async ($, on) => {
   await ui.unmount()
 })
 
-test('a redraw asks the engine only for the tick and the file: the home and the session id are kept', async ($, on) => {
+test('a redraw asks the engine only for the tick, the session id and the file: the home folder is kept', async ($, on) => {
   const calls: string[] = []
   on('*', (_, e, next) => {
     for (const name of ['env.get', 'session.id', 'fs.read', 'state.get'] as const) {
@@ -255,7 +255,44 @@ test('a redraw asks the engine only for the tick and the file: the home and the 
   calls.length = 0
   const again = await $.ui.mount(HINT_ROW(HINT, 160))
   expect(await line(again)).toBe(`${HINT}  $1.23`)
-  expect(calls.sort()).toEqual(['fs.read', 'state.get'])
+  expect(calls.sort()).toEqual(['fs.read', 'session.id', 'state.get'])
+  await again.unmount()
+})
+
+test('after /clear or /resume binds another session, the line reads that session\'s file', async ($, on) => {
+  // session.start never fires on /clear, /resume, /branch or a rewind (2.1.337), and the kit cannot complete a
+  // session.load, so the test changes the id the engine answers, as those commands do.
+  let id = 's1'
+  const files: Record<string, string> = {
+    s1: JSON.stringify({ written_at: 1, columns: 160, pieces: [[span('$1.00')]] }),
+    s2: JSON.stringify({ written_at: 1, columns: 160, pieces: [[span('$2.00')]] }),
+  }
+  mock.env(on, { HOME: 'C:/Users/me' })
+  on('session.id', () => ({ value: id }))
+  on('fs.read', (_, e) => {
+    const file = /statusbar-overflow\/(\w+)\.json$/.exec(e.path.replace(/\\/g, '/'))?.[1]
+    const text = file === undefined ? undefined : files[file]
+
+    if (text === undefined) {
+      throw new Error('ENOENT')
+    }
+
+    return { value: text }
+  })
+  on('ui.render', { component: 'PromptHint' }, ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>{`engine ${e.props.hint}`}</Text>
+  })
+
+  const ui = await $.ui.mount(HINT_ROW(HINT, 160))
+  expect(await line(ui)).toBe(`${HINT}  $1.00`)
+
+  await ui.unmount()
+
+  id = 's2'
+  const again = await $.ui.mount(HINT_ROW(HINT, 160))
+  expect(await line(again)).toBe(`${HINT}  $2.00`)
   await again.unmount()
 })
 

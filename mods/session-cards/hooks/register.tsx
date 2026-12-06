@@ -585,9 +585,9 @@ export const register: Register = on => {
   let seconds: Timer | undefined
   let pulse: Timer | undefined
 
-  // The hint line's lookups, kept for its redraws: the overflow file's path (null: no home folder; undefined: not
-  // looked up since the session started), and the last text read from it with what it parsed to.
-  let overflowPath: string | null | undefined
+  // The hint line's lookups, kept for its redraws: the overflow files' folder (null: no home folder; undefined: not
+  // looked up since the session started), and the last text read with what it parsed to.
+  let overflowFolder: string | null | undefined
   let overflowText: string | undefined
   let overflowRecord: Overflow | null = null
   // The session's slash command names, as a UserMessage row last asked for them.
@@ -595,7 +595,7 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     interactive = e.isInteractive
-    overflowPath = undefined
+    overflowFolder = undefined
 
     // The status bar rewrites the overflow file about once a minute; the hint
     // line only redraws on its own events, so a tick makes it read the file again.
@@ -809,7 +809,8 @@ export const register: Register = on => {
   })
 
   // A shell whose notification never came (the engine lost it, or the mod reloaded between) must not run on here
-  // forever: the engine's Stop lists the background work still in flight, so a shell missing there has ended.
+  // forever: the engine's Stop lists the background work still in flight, so a shell missing there has ended (its
+  // `id` is the Bash result's backgroundTaskId, observed on 2.1.337). The field is optional: absent, it says nothing.
   on('classic.Stop', async ($, e, next) => {
     const tasks = e.background_tasks
 
@@ -1146,18 +1147,20 @@ export const register: Register = on => {
 
     const guess = withShield(defaultHint ? 0 : MODE_LABEL)
 
-    if (overflowPath === undefined) {
+    if (overflowFolder === undefined) {
       // statusbar.py writes under Python's expanduser("~"), which on Windows is USERPROFILE.
       const home = (await $.env.get('USERPROFILE')) || (await $.env.get('HOME'))
-      overflowPath = home ? `${home}/.claude/statusbar-overflow/${await $.session.id()}.json` : null
+      overflowFolder = home ? `${home}/.claude/statusbar-overflow` : null
     }
 
-    if (overflowPath === null) {
+    if (overflowFolder === null) {
       return pass(guess)
     }
 
     try {
-      const text = await $.fs.read(overflowPath)
+      // The id is asked for at each draw: /clear, /resume, /branch and a rewind bind another session with no
+      // session.start (2.1.337), and the kit cannot complete the session.load that would say so.
+      const text = await $.fs.read(`${overflowFolder}/${await $.session.id()}.json`)
 
       // The file changes about once a minute and the line redraws far more often: parse only new text.
       if (text !== overflowText) {
