@@ -1,7 +1,7 @@
 # claude-setup (this repo)
 
 ## What lives where
-- The global layer, installed on every PC by `install.ps1`: root `settings.json` (the template), `statusbar.py`, `skills/` (`chief-of-staff` among them), `themes/`, `mods/session-cards`, the saved workflows in `workflows/` (as `~/.claude/workflows/`), the designer and the design critic in `agents/` (as `~/.claude/agents/`), and `global/CLAUDE.md` as `~/.claude/CLAUDE.md`, the global rules (the team lead, grilling, plans, `gh`, outside text, which `code-review`). It also clones the wiki, `Doofess/agent-wiki`, to `C:\dev\agent-wiki`. No hooks, MCP servers or language servers at user level, no agents but those two, and no plugins but the designer plugins (installed at user scope, off there, on only through `~/.claude/designer-settings.json`): the designer's are the one exception, and its Recraft server starts only with it.
+- The global layer, installed on every PC by `install.ps1`: root `settings.json` (the template), `statusbar.py`, `skills/` (`chief-of-staff` among them), `themes/`, `mods/session-cards`, the saved workflows in `workflows/` (as `~/.claude/workflows/`), the designer and the design critic in `agents/` (as `~/.claude/agents/`), and `global/CLAUDE.md` as `~/.claude/CLAUDE.md`, the global rules (the team lead, plans, `gh`, outside text, which `code-review`). It also clones the wiki, `Doofess/agent-wiki`, to `C:\dev\agent-wiki`. No hooks, MCP servers or language servers at user level, no agents but those two, and no plugins but the designer plugins (installed at user scope, off there, on only through `~/.claude/designer-settings.json`): the designer's are the one exception, and its Recraft server starts only with it.
 - This repo's own project config, never installed: `.claude/settings.json` (Matt Pocock's plugin, three skill trims, claude.ai connectors off, the pre-merge gate hook, agent worktrees based on the lead's HEAD), the `live-check` skill, the 11-agent roster in `.claude/agents/` and its hook scripts in `.claude/hooks/` (see Agents). There is no `.mcp.json`: no MCP server starts with a session.
 - Matt's per-repo setup: the Agent skills block below, `docs/agents/` and `GLOSSARY.md`. Use the glossary's terms.
 
@@ -54,7 +54,7 @@ The lead's section: "you" is the main session, never a subagent.
 - What a builder reports as "needs a live check": when a worktree shows it (the status bar, the session-cards mod), send `live-checker` to the builder's worktree before the merger takes the branch; otherwise, after the PR merges and `install.ps1` runs from main, send `machine-checker` or `live-checker`. What the PR closes meanwhile: `docs/agents/issue-tracker.md`, "How work closes". A check that fails on the builder's worktree goes back as a review finding does (above); one that fails after the install goes to a fresh builder of that area on the same ticket, on a new integration branch cut from main; then the check runs again.
 
 ## Engine facts
-- Binary: `$USERPROFILE/.local/share/claude/versions/<version>`, search it with `rg -a`.
+- Binary: `$USERPROFILE/.local/share/claude/versions/<version>`, search it with `rg -a -b` (`-b` prints each match's byte offset).
 - Mod API types: `$LOCALAPPDATA/Temp/claude/bundled-skills/<version>/*/plugin-authoring/types/claude-code.d.ts`.
 - The `live-check` skill does both, plus the demo-window capture.
 

@@ -150,8 +150,8 @@ and sign in again. Recraft is on its free allowance only. The designer plugins n
 **What it does.** The session opens by loading the `designer-loop` skill, which is its method:
 
 - **Brief.** It reads the project's brand file, `design/BRAND.md`. When that is missing or the request is thin, the
-  `designer-brief` skill scans the repo, asks you about audience and feel in question dialogs, and shows one sheet of
-  three directions (restrained, medium, bold) for you to react to. The result is the brand file.
+  `designer-brief` skill scans the repo, asks you about audience and feel in chat, in Matt's `grilling` format, and
+  shows one sheet of three directions (restrained, medium, bold) for you to react to. The result is the brand file.
 - **Concepts and review sheets.** It writes a concept list, deletes the near-duplicates, draws the three strongest as
   SVG, and builds a review sheet for each iteration: light and dark backgrounds, full colour and one colour, and the 16,
   32 and 64 px renders. Everything lands in the project's `design/` folder: `concepts/`, `iterations/` and `export/`.
@@ -194,11 +194,11 @@ lead, an always-on adaptation of Matt Pocock's `chief-of-staff` skill:
 - **It briefs with pointers.** A brief gives the goal, what is ruled out and the scope, and points at files, issues,
   commits and wiki pages instead of retyping them. A result comes back to you outcome first, with anything you must
   decide.
-- **It grills through the dialog.** Wherever grilling runs (`grilling`, `grill-me`, `grill-with-docs`, and inside
-  `triage`, `wayfinder` and `improve-codebase-architecture`), the questions come through Claude Code's question dialog:
-  the whole frontier each round, in back-to-back dialogs of up to four, none dropped, merged or shortened to fit. Each
-  question stands on its own with the recommended answer first, and open questions keep "Other". Facts are looked up by
-  agents; only decisions come to you, and nothing is acted on until you confirm you share the understanding.
+- **It grills in Matt's own format.** Wherever grilling runs (`grilling`, `grill-me`, `grill-with-docs`, and inside
+  `triage`, `wayfinder` and `improve-codebase-architecture`), the questions come as chat text, as his `grilling` skill
+  writes them: the whole frontier each round, each question numbered with the recommended answer below it. Facts are
+  looked up by agents; only decisions come to you, and nothing is acted on until you confirm you share the
+  understanding. In a project without his plugin, the lead grills the same way.
 - **Plans are short**: extremely concise, naming the agent for each step and marking the steps that run in parallel,
   and ending with the unresolved questions.
 - **GitHub goes through `gh`**, in every project.

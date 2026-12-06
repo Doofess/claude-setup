@@ -36,7 +36,7 @@ The wiki is a historical record. It never claims to describe how things are now,
 
 ## Procedures
 
-Matt's skills come from his `mattpocock-skills` plugin, enabled per project, installed per clone: use and cue them only where your skill list shows `mattpocock-skills:` names. Elsewhere, offer to enable it there or, where enabled, to run claude-setup's `install.ps1 -Project <path>`; until then, grill by the global Grilling rules and agree each next phase with the user.
+Matt's skills come from his `mattpocock-skills` plugin, enabled per project, installed per clone: use and cue them only where your skill list shows `mattpocock-skills:` names. Elsewhere, offer to enable it there or, where enabled, to run claude-setup's `install.ps1 -Project <path>`; until then, grill as the global rules' `## The lead` says and agree each next phase with the user.
 
 His phase skills (`grill-with-docs`, `to-spec`, `to-tickets`, `implement-spec`, `retro`, and any other that turns model invocation off) are the user's to type. The Skill tool refuses them, and they are his phase gates. Never recreate one by other means, such as reading its SKILL.md and following it. Get the context ready, then tell the user exactly which command to type and why now: "Type `/mattpocock-skills:to-tickets` now; the spec is #75 and the conversation has the breakdown."
 

@@ -68,11 +68,6 @@ RULE_ANCHORS = {
         "three to four", "background", "standing instruction", "When in doubt, don't spawn",
         "friction", "offer",
     ],
-    "Grilling": [
-        "AskUserQuestion", "`grilling`", "`grill-me`", "`grill-with-docs`", "`triage`", "`wayfinder`",
-        "`improve-codebase-architecture`", "frontier", "four", "back to back", "no cap", "stands alone",
-        "(Recommended)", "Other", "Facts go to agents", "confirms",
-    ],
     "Plans": [
         # Matt Pocock's two plan lines, verbatim from aihero.dev/my-agents-md-file-for-building-plans-you-actually-read
         "- Make the plan extremely concise. Sacrifice grammar for the sake of concision.",
@@ -147,6 +142,23 @@ class RulesAnchorTest(unittest.TestCase):
         for token in ("issues", "PR comments", "web pages", "scout notes", "information", "user's own request"):
             self.assertIn(token, rule)
         self.assertTrue(lines_with(rule, "author", "owner", "point out"), rule)
+
+    def test_grilling_asks_in_chat_as_matts_own_skill_writes_it(self):
+        # #240 (the user's decision of 2026-12-07): grilling goes back to the `grilling` skill's own rounds in chat, so
+        # no rule in any session sends it through the AskUserQuestion dialog.
+        rules = read(RULES)
+        self.assertNotIn("Grilling", sections(rules))
+        self.assertNotIn("AskUserQuestion", rules)
+        # PR #241 review round 1: the lead often grills before it loads chief-of-staff, so the always-loaded rules say
+        # how, with or without his plugin.
+        lead = sections(rules)["The lead"]
+        self.assertEqual(len(lines_with(lead, "`grilling`", "plugin", "numbered", "recommended", "frontier",
+                                        "facts", "agents", "decisions", "confirms")), 1, lead)
+        # The skill's no-plugin branch points at that line, never a section that is gone, and never repeats it.
+        first = next(l for l in sections(read(SKILL))["Procedures"].splitlines() if l.strip())
+        self.assertNotIn("Grilling rules", first)
+        self.assertIn("`## The lead`", first)
+        self.assertNotIn("numbered", first)
 
     def test_the_scope_comes_first_so_a_subagent_reads_it_before_the_lead_rules(self):
         names = list(sections(read(RULES)))

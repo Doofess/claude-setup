@@ -517,9 +517,18 @@ class RosterTest(unittest.TestCase):
             self.assertEqual(self.agents[name][0].get("omitClaudeMd"), "true" if name in OMIT_CLAUDE_MD else None, name)
 
     def test_the_code_builders_share_one_ticket_loop(self):
-        loops = {name: self.agents[name][1].split("\n## Ticket loop\n", 1)[1] for name in CODE_BUILDERS}
+        # #239: mod-dev alone adds one indented line under its test step, the engine-event rule that
+        # test_mod_dev_fakes_an_engine_event_in_a_shape_it_cites pins; every other line is shared word for word.
+        def loop(name):
+            return self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
+
+        extra = re.search(r"\n4\. \*\*Red, then green\.\*\*[^\n]*(\n   [^\n]+)", loop("mod-dev"))
+        self.assertIsNotNone(extra, "mod-dev's engine-event line, indented 3 spaces under step 4, is missing")
+        self.assertTrue(extra.group(1).startswith("\n   A test that fakes an engine event "), extra.group(1))
+        shared = loop("mod-dev").replace(extra.group(1), "", 1)
         for name in CODE_BUILDERS:
-            self.assertEqual(loops[name], loops["statusbar-dev"], name)
+            if name != "mod-dev":
+                self.assertEqual(loop(name), shared, name)
 
     def test_every_builders_step_one_is_the_tracker_docs_read_with_comments_and_authors(self):
         # Why (#101, SIM 0006): a bare `gh issue view` in a shell with no TTY prints the body and no comments, so a
@@ -696,6 +705,20 @@ class RosterTest(unittest.TestCase):
             headings = [h for h in f.read().splitlines() if h.startswith("## ")]
         self.assertEqual(len([h for h in headings if h[3:].startswith(section)]), 1, section)
         self.assertIn("report", line)
+
+    def test_mod_dev_fakes_an_engine_event_in_a_shape_it_cites(self):
+        # #239 (SIM 0040): a resume test faked a SendMessage resume as more turn.steps, but engine 2.1.337 raises
+        # agent.spawn again, so the test passed while the window failed. The rule sits at the step that writes the test
+        # and points at the d.ts, the binary and engine-scout, through a CLAUDE.md heading that resolves.
+        loop = self.agents["mod-dev"][1].split("\n## Ticket loop\n", 1)[1]
+        step = loop[loop.index("**Red, then green.**"):loop.index("**Docs.**")]
+        # Only `rg -a -b` prints the byte offset the citation needs; with no shape to cite, the builder stops (as at step 3).
+        for token in ("d.ts", "`rg -a -b`", "stop and report it as a question for engine-scout", "`## Engine facts`"):
+            self.assertIn(token, step, token)
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            facts = f.read().split("\n## Engine facts\n", 1)[1].split("\n## ", 1)[0]
+        for token in ("claude-code.d.ts", "`rg -a -b`"):
+            self.assertIn(token, facts, token)
 
     def test_every_test_module_is_a_code_builders_seam(self):
         # #103 (SIM 0006): #96 gave workflows/ to skill-writer but not tests/test_workflows.py, so a workflow ticket stopped

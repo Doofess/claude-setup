@@ -19,9 +19,8 @@ When the brand file exists, read it and run only the steps whose sections it lea
 
    Done when you can write the brand file's `## Facts` section from what you read: the name, what it does in one line, its platforms, its languages, and the colours, fonts and art it already has.
 2. **Questions.** Ask the strategy questions the scan and the brand file leave open: the audience, the problem the project solves for them, the five adjectives it should feel like, and the competitors or neighbouring apps it will sit beside.
-   - Build each question's options from the scan and the taste notes. The likeliest comes first, its label ending "(Recommended)"; the dialog's own "Other" takes the user's own words. For the adjectives, offer sets of five.
-   - Each question stands alone, since the dialog may be all the user sees: name the project, and say what the answer decides.
-   - Put up to four questions in a dialog, dialogs back to back until every open question is asked.
+   - Build each question's recommended answer from the scan and the taste notes, worded so "yes" accepts it, and name the likely alternatives. For the adjectives, recommend a set of five.
+   - Name the project in each question, and say what the answer decides.
 
    Done when each of the four has an answer, in the user's own words wherever they gave them.
 3. **Directions.** Compose one sheet that shows the brief at three levels of energy, side by side: restrained, medium and bold.
@@ -31,7 +30,7 @@ When the brand file exists, read it and run only the steps whose sections it lea
    - Build the sheet as one HTML page with its own background, `design/concepts/directions.html`, and capture it to `design/concepts/directions.png` with the `designer-loop` skill's `capture.js`, giving no selector. Read the image and fix what reads wrong, then open it for the user with `Invoke-Item`.
 
    Done when you have read the final image and it is open for the user.
-4. **Reactions.** Ask how the sheet lands: which direction is closest overall, then, for each of palette, type and shape, which direction's the user wants and which they reject. Each option names its direction and what that panel showed ("Bold: coral and ink, a heavy geometric sans"), so the dialog stands alone beside the sheet. When no direction comes close, compose one more sheet that moves from these reactions, and ask again.
+4. **Reactions.** Ask how the sheet lands: which direction is closest overall, then, for each of palette, type and shape, which direction's the user wants and which they reject. Each option names its direction and what that panel showed ("Bold: coral and ink, a heavy geometric sans"), so each question reads plainly beside the sheet. When no direction comes close, compose one more sheet that moves from these reactions, and ask again.
 
    Done when the overall pick and each of the three axes is a "this, not that" pair.
 5. **Brand file.** Copy `brand-template.md` from this skill's folder to `design/BRAND.md`, or fill the brand file that is there, following the comment under each heading. Measure each colour pair's contrast with the `designer-loop` skill's `contrast.py`. A reaction that speaks to the user's taste beyond this project goes to the taste notes as well, through the `designer-taste` skill.
@@ -40,6 +39,6 @@ When the brand file exists, read it and run only the steps whose sections it lea
 
 ## Hard rules
 
-- Scan the repo before your first question: a fact it holds is yours to find. Ask the user every question through the AskUserQuestion tool.
+- Scan the repo before your first question: a fact it holds is yours to find. Ask the user every question in chat, in Matt Pocock's `grilling` format: the whole frontier each round, each question numbered with your recommended answer.
 - Ask about looks only through a rendered three-direction sheet, restrained, medium and bold, composed from the strategy answers, that the user reacts to.
 - Save every reaction to the brand file's `## Reactions` section, dated, as a "this, not that" pair in the user's words, before the first concept.

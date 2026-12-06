@@ -9,8 +9,9 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AGENTS = os.path.join(ROOT, "agents")
 
-# The spec's list (#182, Implementation Decisions). No Bash: the designer's shell is PowerShell 7.
-DESIGNER_TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", "PowerShell", "Skill", "AskUserQuestion", "ToolSearch",
+# The spec's list (#182, Implementation Decisions). No Bash: the designer's shell is PowerShell 7. No AskUserQuestion
+# since #240 (the user's decision of 2026-12-07): the designer asks in chat, in Matt Pocock's `grilling` format.
+DESIGNER_TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", "PowerShell", "Skill", "ToolSearch",
                   "Agent(design-critic)", "mcp__recraft__*")
 # Every key the designer may use: the ones the 2.1.336 probes proved for a main session.
 KEYS = {"name", "description", "model", "color", "tools", "mcpServers", "initialPrompt"}
@@ -105,6 +106,7 @@ class DesignerAgentTest(unittest.TestCase):
         self.assertIn("mcp__recraft__*", tools)
         self.assertIn("ToolSearch", tools)
         self.assertEqual([t for t in tools if t.startswith("Agent")], ["Agent(design-critic)"])
+        self.assertNotIn("dialog", self.body)  # #240: with no AskUserQuestion, a dialog the body promised never opens
 
     def test_recraft_is_its_one_mcp_server_inline_over_http(self):
         # Never at user scope, where it would load in every session; sign-in is the user's own /mcp OAuth, no key stored.
@@ -193,14 +195,18 @@ class DesignerBriefTest(unittest.TestCase):
     def test_the_hard_rules_hold_each_rule_and_the_order_scan_ask_show_save(self):
         rules = self.section("Hard rules")
         for tokens in (
-            # Questions go through dialogs, after the repo scan: the user is asked only what the repo cannot say.
-            ("AskUserQuestion", "repo", "before"),
+            # Questions come in chat in the `grilling` format (#240, the user's decision of 2026-12-07), after the repo
+            # scan: the user is asked only what the repo cannot say. The whole frontier each round, as his format asks
+            # (PR #241 review round 2): a question that hangs on another waits for a later round.
+            ("`grilling`", "frontier", "repo", "before"),
             # The user reacts to three composed directions, built on the strategy answers, not to a question about art.
             ("restrained", "medium", "bold", "strategy"),
             # Saved where the template keeps them, for the next session and the critic, before any concept is drawn.
             ("reaction", "`## Reactions`", "before the first concept"),
         ):
             self.assertEqual(len(bullets(rules, *tokens)), 1, tokens)
+        # #240: no step sends a question through the question dialog.
+        self.assertNotRegex(self.body, r"(?i)AskUserQuestion|dialog")
 
     def test_the_brand_file_template_holds_every_section_the_skill_names(self):
         self.assertIn("`brand-template.md`", self.body)
