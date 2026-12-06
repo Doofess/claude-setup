@@ -1040,6 +1040,8 @@ export const register: Register = on => {
 
     const { Box, Text } = $.ui.resolve(e)
 
+    // Every row the mod draws here puts its icon and verb in the permission key, an Agent row's too. Reads, searches
+    // and (in fullscreen) shell commands fold into the engine's ToolGroup count line, which the mod leaves as it is.
     if (tool === 'Agent') {
       const columns = e.viewport?.columns ?? 120
       const running = isRunning === true
@@ -1058,8 +1060,8 @@ export const register: Register = on => {
 
         return (
           <Box flexDirection="row">
-            <Text color="text">{' '}</Text>
-            <Text color="text" bold>
+            <Text color="permission">{' '}</Text>
+            <Text color="permission" bold>
               {running ? 'Running' : 'Ran'}
             </Text>
             <Text color="text">{` ${type}  ${cut(asString(field(input, 'description')), columns - head.length)}`}</Text>
@@ -1091,8 +1093,8 @@ export const register: Register = on => {
 
       return (
         <Box flexDirection="row">
-          <Text color="text">{' '}</Text>
-          <Text color="text" bold>
+          <Text color="permission">{' '}</Text>
+          <Text color="permission" bold>
             {row.verb}
           </Text>
           <Text color="text">{` ${row.type}`}</Text>

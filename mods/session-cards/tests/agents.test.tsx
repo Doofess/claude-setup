@@ -155,9 +155,12 @@ test('test_agent_row_shows_type_model_effort_and_action', async ($, on) => {
   expect(await line(ui)).toBe('\uf0c0 Running worker · \u{F06A9} Sonnet  high  Searching cwd in reference.md   48s · 72k')
   expect((await ui.find({ type: 'Box' }))?.props.flexDirection).toBe('row')
 
+  // An Agent row never folds into the engine's count line, so its icon and verb take the permission key, as the
+  // other tool rows do (the user's decision of 2026-12-06).
+  expect((await ui.find({ type: 'Text', text: /^ $/ }))?.props.color).toBe('permission')
   const verb = await ui.find({ type: 'Text', text: /^Running$/ })
   expect(verb?.props.bold).toBe(true)
-  expect(verb?.props.color).toBe('text')
+  expect(verb?.props.color).toBe('permission')
   expect((await ui.find({ type: 'Text', text: /Sonnet/ }))?.props.color).toBe('ide')
   // The status bar's robot (md-robot) goes before the model, in the model's colour.
   expect((await ui.find({ type: 'Text', text: /^\u{F06A9} $/u }))?.props.color).toBe('ide')
@@ -165,7 +168,7 @@ test('test_agent_row_shows_type_model_effort_and_action', async ($, on) => {
   expect((await ui.find({ type: 'Text', text: /^high$/ }))?.props.color).toBe('error')
 
   for (const t of await ui.findAll({ type: 'Text' })) {
-    if (!/^(\u{F06A9} |Sonnet|  |high)$/u.test(t.text)) {
+    if (!/^( |Running|\u{F06A9} |Sonnet|  |high)$/u.test(t.text)) {
       expect(t.props.color).toBe('text')
     }
   }
@@ -234,10 +237,14 @@ test('test_unknown_agent_row_shows_the_description', async ($, on) => {
   const running = await $.ui.mount(ROW('never-seen'))
   expect(await line(running)).toBe('\uf0c0 Running worker  Implement Task 1')
   expect((await running.find({ type: 'Text', text: /^Running$/ }))?.props.bold).toBe(true)
+  expect((await running.find({ type: 'Text', text: /^Running$/ }))?.props.color).toBe('permission')
+  expect((await running.find({ type: 'Text', text: /^\uf0c0 $/ }))?.props.color).toBe('permission')
+  expect((await running.find({ type: 'Text', text: /Implement Task 1/ }))?.props.color).toBe('text')
   await running.unmount()
 
   const done = await $.ui.mount(ROW('never-seen', { isRunning: false, isErrored: true }))
   expect(await line(done)).toBe('\uf0c0 Ran worker  Implement Task 1')
+  expect((await done.find({ type: 'Text', text: /^Ran$/ }))?.props.color).toBe('permission')
   await done.unmount()
 })
 
