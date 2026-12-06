@@ -781,9 +781,9 @@ Not versioned on purpose: `~/.claude.json` (login state; the reset edits two tog
   red of `bypass permissions on`) are Claude Code's exact theme colours. The mod's own colours are all theme keys
   (Sonnet `ide`, Haiku `planMode`, Fable `remember`, its running row pulsing in it, Mythos `text`; effort `success`,
   `warning`, `error`, xhigh `autoAccept` with its middle letter bold, max `warning` and `success` in turn; in every
-  built-in theme no model shares a colour with an effort level, but for Opus beside high's red in `dark-ansi`, where
-  both are bright red), so they change with the theme. The
-  icons depend on the Nerd Font's glyph widths, so a different scheme or font gives a different screen.
+  built-in theme no model shares a colour with an effort level, but for Opus beside the red bolt of high or max in
+  `dark-ansi`, where both are bright red), so they change with the theme. The icons depend on the Nerd Font's glyph
+  widths, so a different scheme or font gives a different screen.
 
 ### User level vs project level
 

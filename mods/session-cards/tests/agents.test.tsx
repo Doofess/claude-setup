@@ -458,6 +458,53 @@ test('only a running row reads the tick, so a finished one is not redrawn each s
   await stopped.unmount()
 })
 
+test('a finished row redraws when its agent is resumed (SendMessage), and not each second', async ($, on) => {
+  const reads: string[] = []
+  on('*', (_, e, next) => {
+    if (next.is('state.get', e)) {
+      reads.push(e.key)
+    }
+
+    return next(e as never)
+  })
+  const time = mock.clock(on)
+  let tokens = 1000
+  on('session.cwd', () => ({ value: 'C:/dev' }))
+  on('agent.spawn', () => ({ model: 'claude-sonnet-5-5', agentId: 'a1' }))
+  on('turn.step', async function* () {
+    return { turnId: 'u1', index: 0, answer: '', toolUses: [], stopReason: 'end_turn', usage: { input_tokens: tokens, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, model: 'claude-sonnet-5-5' } } as never
+  })
+  on('turn.complete', () => ({ text: '' }))
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>engine</Text>
+  })
+
+  const { agentId } = await spawn($)
+  await step($, agentId as string)
+  await time.advance(5000)
+  await finish($, agentId as string)
+
+  reads.length = 0
+  const ui = await $.ui.mount(ROW(TU, { isRunning: false }))
+  expect(await line(ui)).toMatch(/done {3}5s · 1k$/)
+  expect(reads).not.toContain('agentTick')
+
+  // A second of nothing: the finished row is not drawn again.
+  reads.length = 0
+  await time.advance(1000)
+  expect(reads).toEqual([])
+
+  // Resumed: the same agent id takes new steps and ends again; the row on screen follows.
+  tokens = 72_000
+  await step($, agentId as string)
+  await time.advance(10_000)
+  await finish($, agentId as string)
+  expect(await line(ui)).toMatch(/done {3}16s · 72k$/)
+  await ui.unmount()
+})
+
 test("a subagent's effort shows while its first step still streams", async ($, on) => {
   mock.clock(on)
   on('session.cwd', () => ({ value: 'C:/dev' }))

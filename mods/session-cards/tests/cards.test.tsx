@@ -191,6 +191,37 @@ test("a row whose claim went past the cap never takes a newer row's time when it
   await newest.unmount()
 })
 
+test('300 rows of one text drawn with no claims (as after a hot reload) pair with their own kept times', { timeoutMs: 60_000 }, async ($, on) => {
+  const start = new Date(2026, 11, 6, 8, 0).getTime()
+  const time = mock.clock(on, { now: start })
+  engine(on)
+
+  // The store keeps the last 200; the module has claimed no row yet, as after a reload, when the whole transcript
+  // is drawn again from its first row.
+  for (let i = 0; i < 300; i++) {
+    await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+    await time.advance(60_000)
+  }
+
+  const head = async (id: string) => {
+    const ui = await $.ui.mount(MESSAGE(id, 'go on'))
+    const text = (await ui.find({ type: 'Text', text: /You prompted/ }))?.text
+    await ui.unmount()
+
+    return text
+  }
+  const heads: (string | undefined)[] = []
+  for (let i = 0; i < 300; i++) {
+    heads.push(await head(`r${i}`))
+  }
+
+  // The first 100 rows' times dropped out: no time, rather than a later row's. The rest are their own.
+  expect(heads[0]).toBe(HEADER)
+  expect(heads[99]).toBe(HEADER)
+  expect(heads[100]).toBe(`${HEADER} · ${clock(start + 100 * 60_000)}`)
+  expect(heads[299]).toBe(`${HEADER} · ${clock(start + 299 * 60_000)}`)
+})
+
 test('only a prompt typed in the composer gives a card its time', async ($, on) => {
   const time = mock.clock(on, { now: new Date(2026, 11, 6, 9, 5).getTime() })
   engine(on)

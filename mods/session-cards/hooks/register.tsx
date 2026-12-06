@@ -278,6 +278,21 @@ export function turnLine(r: TurnRecord): { duration: string; done: string } {
 /** Bumped on every change to an agent record and once a second while one runs. */
 const agentTick = atom({ plugin: 'session-cards', key: 'agentTick' } as const, 0)
 
+/**
+ * Bumped when a finished agent's record changes (a SendMessage resume brings it new steps and a second end), and
+ * at the finish itself. Finished rows read this one, not the tick, so they redraw then and not every second.
+ */
+const agentChange = atom({ plugin: 'session-cards', key: 'agentChange' } as const, 0)
+
+/** A record changed: running rows redraw on the tick; a finished record's change reaches its row through agentChange. */
+async function bump($: Parameters<typeof update>[0], record: AgentRecord): Promise<void> {
+  await update($, agentTick, n => n + 1)
+
+  if (record.finishedAt !== undefined) {
+    await update($, agentChange, n => n + 1)
+  }
+}
+
 /** One run of the status bar's overflow: `colour` is a colour name, a hex string, or null for the default. */
 type Span = { text: string; colour: string | null; bold: boolean; underline?: boolean }
 
@@ -661,7 +676,7 @@ export const register: Register = on => {
         record.finishedAt ??= now
       }
 
-      await update($, agentTick, n => n + 1)
+      await bump($, record)
     }
 
     return answer
@@ -724,7 +739,7 @@ export const register: Register = on => {
     // The effort is the step's own, known before it streams: the row shows it from the first step's start.
     if (record !== undefined && e.effort !== undefined && record.effort !== String(e.effort)) {
       record.effort = String(e.effort)
-      await update($, agentTick, n => n + 1)
+      await bump($, record)
     }
 
     const result = yield* next(e)
@@ -752,7 +767,7 @@ export const register: Register = on => {
 
     // One bump when the step ends, and none when it changed nothing the row shows.
     if (`${record.tokens}|${record.action}` !== before) {
-      await update($, agentTick, n => n + 1)
+      await bump($, record)
     }
 
     return result
@@ -786,7 +801,7 @@ export const register: Register = on => {
 
     if (record !== undefined) {
       record.finishedAt = await $.clock.now()
-      await update($, agentTick, n => n + 1)
+      await bump($, record)
     }
 
     return next(e)
@@ -936,9 +951,10 @@ export const register: Register = on => {
   // A row's time is settled at its first draw and kept for every redraw. A
   // ui.render hook may not write $.state, so the claims live here, in the
   // module: `claimed` maps a row (e.requestId, the message id) to its time or
-  // null, the last CLAIMS_KEPT rows, and `taken` maps a prompt's key to the
-  // `seq` of the last record it handed out, the cursor into promptTimes. So two
-  // identical prompts show their own times, the earlier row the earlier time.
+  // null, the last CLAIMS_KEPT rows, and `drawn` counts the rows of each key
+  // claimed so far: the next row of a key takes the record whose `n` is that
+  // count. So identical prompts show their own times, the earlier row the
+  // earlier time, and rows whose records dropped out show none.
   // A hot reload empties both; rows are then claimed again in draw order,
   // which is their order in the log. A claim pushed past the cap leaves its row
   // in `dropped`: that row draws no time from then on, rather than claim again
@@ -949,7 +965,7 @@ export const register: Register = on => {
   const MARKS_KEPT = 10_000
   const claimed = new Map<string, number | null>()
   const dropped = new Set<string>()
-  const taken = new Map<string, number>()
+  const drawn = new Map<string, number>()
 
   on('prompt.submit', async ($, e, next) => {
     // Only the composer's prompts get a card, so only theirs are kept.
@@ -959,7 +975,18 @@ export const register: Register = on => {
       // An older copy of the mod kept { text: times }: that store starts over.
       const kept = Array.isArray(value) ? value : []
       const seq = (kept.at(-1)?.seq ?? -1) + 1
-      await $.state.set(ref, [...kept, { seq, key: promptKey(e.text), at: await $.clock.now() }].slice(-PROMPTS_KEPT))
+      const key = promptKey(e.text)
+
+      // The prompt's number among those with its key, counted past the records that dropped out: a row pairs with
+      // the record of its own number, however many of its key there are. The counts keep the keys used last.
+      const countsRef = { plugin: 'session-cards', key: 'promptCounts' } as const
+      const { value: counts = {} } = await $.state.get(countsRef)
+      const n = counts[key] ?? 0
+      const { [key]: _, ...others } = counts
+      const recent = Object.entries({ ...others, [key]: n + 1 }).slice(-CLAIMS_KEPT)
+      await $.state.set(countsRef, Object.fromEntries(recent))
+
+      await $.state.set(ref, [...kept, { seq, key, n, at: await $.clock.now() }].slice(-PROMPTS_KEPT))
     }
 
     // A finished background task reaches the session as a notification naming it.
@@ -1011,22 +1038,14 @@ export const register: Register = on => {
       const { value } = await $.state.get({ plugin: 'session-cards', key: 'promptTimes' })
       const kept = Array.isArray(value) ? value : []
       const key = promptKey(text)
-      const after = taken.get(key) ?? -1
-      const found = kept.find(r => r.key === key && r.seq > after)
-      at = found?.at ?? null
+      // This row is its key's next one in draw order: it takes the record of that number, or no time once that
+      // record has dropped out, never a later row's.
+      const n = drawn.get(key) ?? 0
+      drawn.delete(key)
+      drawn.set(key, n + 1)
+      capMap(drawn, MARKS_KEPT)
+      at = kept.find(r => r.key === key && r.n === n)?.at ?? null
       claimed.set(e.requestId, at)
-
-      if (found !== undefined) {
-        taken.set(key, found.seq)
-      }
-
-      // A cursor behind the oldest kept record finds nothing either way; the oldest rows' claims go past the cap.
-      const oldest = kept[0]?.seq ?? 0
-      for (const [k, seq] of taken) {
-        if (seq < oldest) {
-          taken.delete(k)
-        }
-      }
 
       for (const row of capMap(claimed, CLAIMS_KEPT)) {
         dropped.add(row)
@@ -1090,10 +1109,12 @@ export const register: Register = on => {
       const running = isRunning === true
       const record = agents.get(e.props.tool_use_id)
 
-      // Only a running row reads the tick, so a finished one is not drawn again each second: the bump that
-      // finishes its record draws it a last time.
+      // Only a running row reads the tick, so a finished one is not drawn again each second. A finished row with a
+      // record reads agentChange: its end, and any change after it (a SendMessage resume), draw it again.
       if (record === undefined ? running : runs(record)) {
         await read($, agentTick)
+      } else if (record !== undefined) {
+        await read($, agentChange)
       }
 
       // A spawn the mod never saw: the call's description and nothing else.
