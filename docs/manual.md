@@ -257,7 +257,7 @@ Before the first brief for work that adds or reworks a rule, hook, skill or agen
 by its brief, lists the cases the design leaves open, and the lead grills you on all of them in one round. For large
 work it runs after the grilling and before `to-spec`, so the spec carries the answers; otherwise they go in one
 decisions comment on the issue, or the work's wiki page, and the brief points there. A one-line fix, a wording change
-and a review fix skip it; a SIM attempt takes it like any rule change.
+and a review fix skip it, a SIM attempt's too; any other SIM attempt takes it.
 
 ### The wiki
 

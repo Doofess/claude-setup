@@ -602,7 +602,9 @@ class SkillCopyTest(unittest.TestCase):
 
         # When it applies, so a one-line fix doesn't pay for it. Round 2: a SIM attempt is a rule change too.
         when = bullet("When")
-        for token in ("one-line", "`to-spec`", "the spec carries the answers", "hook", "SIM attempt"):
+        # Round 3: with the same skips as any other change.
+        for token in ("one-line", "`to-spec`", "the spec carries the answers", "hook", "a SIM attempt included",
+                      "Skip it, SIM attempt or not, for a one-line fix"):
             self.assertIn(token, when)
         # A fresh agent that cannot edit gets the design and the files it touches, and returns the open cases.
         # PR #257 review round 1: it has a shell and no guard, so its brief keeps the shell to reads. Round 2: it lacks
@@ -625,8 +627,9 @@ class SkillCopyTest(unittest.TestCase):
                        "without Edit, Write or NotebookEdit", "its shell kept to reads by its brief",
                        "grills you on all of them in one round", "before `to-spec`, so the spec carries the answers",
                        "one decisions comment on the issue, or the work's wiki page",
-                       "A one-line fix, a wording change and a review fix skip it",
-                       "a SIM attempt takes it like any rule change"):
+                       # Round 3: a SIM attempt has the same skips as any other change.
+                       "A one-line fix, a wording change and a review fix skip it, a SIM attempt's too",
+                       "any other SIM attempt takes it"):
             self.assertIn(phrase, manual)
         # Generic: the skill runs in every project.
         self.assertNotRegex(text, r"Doofess|[A-Z]:\\|#\d")
