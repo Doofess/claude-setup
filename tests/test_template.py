@@ -10,6 +10,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REMOVED_KEYS = (
     "enabledPlugins", "extraKnownMarketplaces", "hooks", "deniedMcpServers",
     "enableArtifact", "enableWorkflows",
+    # The owner's ruling (2026-12-09): it also turns off Claude in Chrome's tab reading and /schedule's connector setup.
+    "disableClaudeAiConnectors",
 )
 REMOVED_ENV = ("CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_DISABLE_FAST_MODE")
 # The skills no project uses, off for every project. deep-research's bare name is reserved in 2.1.332: an override
@@ -40,6 +42,7 @@ class TemplatePolicyTest(unittest.TestCase):
             "permissions", "model", "effortLevel", "theme", "env", "statusLine", "autoCompactWindow", "feedbackDrafts",
             "autoUpdatesChannel", "skipDangerousModePermissionPrompt", "switchModelsOnFlag", "agentPushNotifEnabled",
             "tui", "editorMode", "remoteControlAtStartup", "skillOverrides", "modelSettings",
+            "syncClaudeAiPlugins", "syncClaudeAiSkills",
         ]))
         self.assertEqual(t["permissions"], {"defaultMode": "bypassPermissions"})
         self.assertEqual(sorted(t["env"]), ["CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION", "CLAUDE_CODE_NATIVE_CURSOR", "CLAUDE_CODE_PLUGIN_DIRS"])
@@ -50,6 +53,13 @@ class TemplatePolicyTest(unittest.TestCase):
         self.assertEqual(t["theme"], "custom:clear")
         self.assertEqual(t["env"]["CLAUDE_CODE_PLUGIN_DIRS"], "<repo>/mods/session-cards")
         self.assertEqual(t["feedbackDrafts"], "off")
+
+    def test_no_cli_session_loads_claude_ais_synced_plugins_or_skills(self):
+        # Both are for claude.ai chat, not Claude Code sessions; connectors stay on (REMOVED_KEYS). assertIs, so a
+        # "false" string or a 0 fails.
+        t = template()
+        self.assertIs(t["syncClaudeAiPlugins"], False)
+        self.assertIs(t["syncClaudeAiSkills"], False)
 
     def test_the_main_agent_runs_opus_at_xhigh(self):
         t = template()
@@ -87,6 +97,7 @@ class ProjectConfigTest(unittest.TestCase):
     def test_the_project_settings_keys_are_exactly_these(self):
         s = load(".claude", "settings.json")
         self.assertEqual(sorted(s), sorted(["$schema", "disableClaudeAiConnectors", "worktree", "skillOverrides", "hooks", "enabledPlugins"]))
+        # This repo's own switch: the template leaves connectors alone (REMOVED_KEYS).
         self.assertIs(s["disableClaudeAiConnectors"], True)
         # Matt Pocock's skills, at project scope: `claude plugin install ... --scope project` writes this.
         self.assertEqual(s["enabledPlugins"], {"mattpocock-skills@claude-plugins-official": True})
@@ -101,6 +112,11 @@ class ProjectConfigTest(unittest.TestCase):
         # Overrides from both scopes apply here, key by key (2.1.332), so a skill the template turns off stays off.
         project = load(".claude", "settings.json")["skillOverrides"]
         self.assertEqual(set(project) & set(template().get("skillOverrides", {})), set())
+
+    def test_no_template_key_is_repeated_in_the_project(self):
+        # The template sets them at user level on every PC (the claude.ai sync switches among them); skillOverrides is
+        # the one key both hold, as each level's overrides apply key by key (above).
+        self.assertEqual((set(load(".claude", "settings.json")) & set(template())) - {"skillOverrides"}, set())
 
     def test_matts_per_repo_setup_is_in_place(self):
         # What his setup-matt-pocock-skills writes: the Agent skills block in CLAUDE.md points at each docs/agents file.
