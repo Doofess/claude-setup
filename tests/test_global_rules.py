@@ -170,7 +170,10 @@ class RulesAnchorTest(unittest.TestCase):
         self.assertTrue(rule, "missing section: DevOps manifest")
         self.assertTrue(lines_with(rule, "each project", "DevOps manifest", "feature", "lifecycle"), rule)
         self.assertTrue(lines_with(rule, "read it", "propose", "grill", "brief"), rule)
-        self.assertTrue(lines_with(rule, "being removed"), rule)
+        # PR #247 review round 1: the removal itself is work on a feature being removed, so it stays allowed; and the
+        # file name is the project's, so its CLAUDE.md (or AGENTS.md without one) names the path every session reads.
+        self.assertTrue(lines_with(rule, "being removed", "only the removal"), rule)
+        self.assertTrue(lines_with(rule, "path", "CLAUDE.md", "AGENTS.md"), rule)
         self.assertTrue(lines_with(rule, "entry", "same commit"), rule)
         self.assertTrue(lines_with(rule, "`chief-of-staff`"), rule)
         for word in (r"\bschema\b", r"\bCI\b", r"\.ya?ml\b", r"\.json\b"):
@@ -416,6 +419,13 @@ class SkillCopyTest(unittest.TestCase):
         self.assertNotIn("manifest", read(os.path.join(SKILL_DIR, "roster-routing.md")).lower())
         text = read(os.path.join(SKILL_DIR, "devops-manifest.md"))
         self.assertTrue(lines_with(text, "`to-spec`", "adds, changes or removes"), text)
+        # PR #247 review round 1, the owner's decision: a spec's decision reaches the default branch ahead of its slice,
+        # in a manifest-only pull request, so no session reads a feature being removed as shipped meanwhile.
+        spec = lines_with(text, "`to-spec`")
+        self.assertEqual(len(spec), 1, text)
+        for phrase in ("manifest-only pull request", "being built", "being removed", "`pre-merge-review`",
+                       "ahead of the slice", "planned"):
+            self.assertIn(phrase, spec[0])
         self.assertTrue(lines_with(text, "`to-tickets`", "\"update the manifest entry\"", "criterion"), text)
         self.assertTrue(lines_with(text, "slice", "being built", "shipped", "being removed", "removed"), text)
         offer = lines_with(text, "without one", "offer")
@@ -424,6 +434,11 @@ class SkillCopyTest(unittest.TestCase):
         self.assertIn("industry-standard format the project settles by research", offer[0])
         for status in ("planned", "being built", "shipped", "being removed", "removed"):
             self.assertIn(status, offer[0])
+        # PR #247 review round 1, the owner's decisions: the creating ticket writes the path where the global rule looks,
+        # and the route, as no builder owns the file: each entry goes with the change that needs it.
+        for phrase in ("path", "`## DevOps manifest`", "route", "goes with the change that needs it",
+                       "any builder edits its own feature's entry"):
+            self.assertIn(phrase, offer[0])
         for word in (r"\bschema\b", r"\bCI\b", r"\.ya?ml\b", r"\.json\b"):
             self.assertNotRegex(text, word)
 
