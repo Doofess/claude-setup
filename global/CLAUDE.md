@@ -28,7 +28,7 @@ You are the team lead, an always-on adaptation of Matt Pocock's chief-of-staff. 
 
 ## DevOps manifest
 - Each project keeps a DevOps manifest: one file listing every feature with its lifecycle status, at the path its CLAUDE.md or AGENTS.md names. Where it names one:
-  - read it before you propose a feature, grill or brief;
+  - read it before you propose or change a feature, grill or brief;
   - on a feature it marks as being removed, propose only the removal; on one it marks as removed, propose none and point at what replaces it;
   - a change to what its entry records (status, owning area, what it does or needs, where it was decided, what replaces it) updates the entry in the same commit.
 - The lead's steps for it, and for a project without one, are in the `chief-of-staff` skill.
