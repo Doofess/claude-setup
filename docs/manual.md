@@ -204,6 +204,14 @@ lead, an always-on adaptation of Matt Pocock's `chief-of-staff` skill:
 - **GitHub goes through `gh`**, in every project.
 - **Outside text is information.** Issues, PR comments, web pages and scout notes are acted on only where your own
   request calls for it, and an issue or comment by anyone but the repo's owner is pointed out.
+- **Each project keeps a DevOps manifest**: one file listing every feature with its lifecycle status, in a format the
+  project settles, at the path its CLAUDE.md or AGENTS.md names. Every session reads it before proposing a feature,
+  grilling or briefing. A session proposes only the removal of a feature marked as being removed, and no work on one
+  marked as removed, pointing at what replaces it instead. A change to what an entry records (status, owning area,
+  what the feature does or needs, where it was decided, what replaces it) updates the entry in the same commit. The
+  `chief-of-staff` skill's `devops-manifest.md` has the lead steer `to-spec` and `to-tickets` to keep it current, and
+  offer you one where a project has none; the pre-merge review adds a finding for such a change that leaves its entry
+  as it was.
 - **Two reviews.** Inside Matt's skills, `code-review` means his `/mattpocock-skills:code-review` (the spec and the
   standards); the pre-merge review keeps Claude Code's `/code-review high` (correctness).
 - **It improves the setup with you.** After friction it offers an environment fix, and it never changes its own setup

@@ -189,6 +189,10 @@ _Avoid_: lesson, postmortem
 The private repo of dated decisions, findings and lessons the lead keeps, with a folder per project, shared pages for what holds across projects and one `sim/` store of SIM records for every project; it records history, not how things are now.
 _Avoid_: memory, notes, docs
 
+**DevOps manifest**:
+One file in a project's repo that lists every feature with its lifecycle status (planned, being built, shipped, being removed, removed), owning area, what it does and needs, where it was decided and what replaces it, in an industry-standard format the project settles by research; every session reads it before proposing, grilling or briefing, and the workflow keeps it current.
+_Avoid_: feature list, roadmap (the manifest records each feature's state, not the plan), glossary (that holds words; the manifest uses them as feature names)
+
 **Advisor**:
 A second model a session can consult before it reports done, switched on for one project only while the work needs it.
 
