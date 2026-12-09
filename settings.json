@@ -21,6 +21,7 @@
   "remoteControlAtStartup": true,
   "disableClaudeAiConnectors": true,
   "syncClaudeAiPlugins": false,
+  "syncClaudeAiSkills": false,
   "skillOverrides": {
     "docx": "off",
     "pdf": "off",

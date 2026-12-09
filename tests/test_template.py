@@ -40,7 +40,7 @@ class TemplatePolicyTest(unittest.TestCase):
             "permissions", "model", "effortLevel", "theme", "env", "statusLine", "autoCompactWindow", "feedbackDrafts",
             "autoUpdatesChannel", "skipDangerousModePermissionPrompt", "switchModelsOnFlag", "agentPushNotifEnabled",
             "tui", "editorMode", "remoteControlAtStartup", "skillOverrides", "modelSettings",
-            "disableClaudeAiConnectors", "syncClaudeAiPlugins",
+            "disableClaudeAiConnectors", "syncClaudeAiPlugins", "syncClaudeAiSkills",
         ]))
         self.assertEqual(t["permissions"], {"defaultMode": "bypassPermissions"})
         self.assertEqual(sorted(t["env"]), ["CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION", "CLAUDE_CODE_NATIVE_CURSOR", "CLAUDE_CODE_PLUGIN_DIRS"])
@@ -52,11 +52,12 @@ class TemplatePolicyTest(unittest.TestCase):
         self.assertEqual(t["env"]["CLAUDE_CODE_PLUGIN_DIRS"], "<repo>/mods/session-cards")
         self.assertEqual(t["feedbackDrafts"], "off")
 
-    def test_no_cli_session_loads_claude_ais_synced_plugins_or_connectors(self):
-        # Both belong to the desktop app, not the CLI. assertIs, so a "false" string or a 0 fails.
+    def test_no_cli_session_loads_claude_ais_synced_plugins_skills_or_connectors(self):
+        # All three belong to the desktop app, not the CLI. assertIs, so a "false" string or a 0 fails.
         t = template()
         self.assertIs(t["disableClaudeAiConnectors"], True)
         self.assertIs(t["syncClaudeAiPlugins"], False)
+        self.assertIs(t["syncClaudeAiSkills"], False)
 
     def test_the_main_agent_runs_opus_at_xhigh(self):
         t = template()

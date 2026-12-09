@@ -5594,7 +5594,8 @@ class NewPcBase:
                 "$once = ConvertTo-SettingsJson (Merge-ClaudeSettings (ConvertFrom-JsonExact $in.text) $tpl 'C:\\r'); "
                 "$twice = ConvertTo-SettingsJson (Merge-ClaudeSettings (ConvertFrom-JsonExact $once) $tpl 'C:\\r'); "
                 "[pscustomobject]@{ Once = $once; Twice = $twice }")
-        for current in ({}, {"theme": "x", "disableClaudeAiConnectors": False, "syncClaudeAiPlugins": True}):
+        for current in ({}, {"theme": "x", "disableClaudeAiConnectors": False, "syncClaudeAiPlugins": True,
+                             "syncClaudeAiSkills": True}):
             with self.subTest(current=current):
                 r = self.run_fn(self.SETTINGS_IO, body, text=json.dumps(current), template=os.path.join(ROOT, "settings.json"))
                 # Parsed, not byte for byte: a rerun replaces each template key, which moves it to the end.
@@ -5602,6 +5603,7 @@ class NewPcBase:
                 written = json.loads(r["Once"])
                 self.assertIs(written["disableClaudeAiConnectors"], True)
                 self.assertIs(written["syncClaudeAiPlugins"], False)
+                self.assertIs(written["syncClaudeAiSkills"], False)
 
     # PR #172 round 2: the merge and its clean-ups look keys up ignoring case, so on a file whose keys differ only in
     # case they merged into the wrong spelling and dropped the user's keys. The install refuses such a file, untouched.
