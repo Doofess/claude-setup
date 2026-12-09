@@ -4949,7 +4949,8 @@ class SetupCheckStaticTest(unittest.TestCase):
     def test_claude_ais_synced_skills_and_plugins_are_allowed_never_required(self):
         # The template sets syncClaudeAiSkills and syncClaudeAiPlugins false, so a correct install has neither.
         step = " ".join(self.clean_slate_step().split())
-        self.assertIn("`synced` allowed but never required, as are `@synced` plugins", step)
+        self.assertIn("`synced` allowed but never required", step)
+        self.assertIn("leaves alone: `@builtin` (Claude Code's own), `@inline` (session) and `@synced` (claude.ai)", step)
         self.assertNotIn("(and claude.ai's `synced`)", step)
 
     def test_every_skill_folder_the_installer_removes_is_named_gone(self):
