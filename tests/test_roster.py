@@ -510,11 +510,13 @@ class RosterTest(unittest.TestCase):
         # carries it, with a reason: check_edit.py runs only on Edit and Write, and docs-writer, which has no
         # check_edit.py, gets the emptied file (PR #257 review round 1, item 1). It covers a file's text: a generated
         # file comes from its tool, and a delete or rename goes through git, as a delete by Write would empty the file
-        # (round 2).
+        # (round 2). git refuses to remove or rename an untracked file, so a file made in the ticket goes through the
+        # shell (round 3).
         for name in BUILDERS:
             loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
             opening = loop[:loop.index("1. **Ticket.**")]
-            for token in ("text with Edit or Write", "generated file", "`git rm`", "`git mv`"):
+            for token in ("text with Edit or Write", "generated file", "tracked file's delete or rename", "`git rm`",
+                          "`git mv`", "untracked one's through the shell"):
                 self.assertIn(token, opening, name)
             self.assertIn("bypass-mode note", opening, name)
             self.assertEqual(loop.count("bypass-mode note"), 1, name)  # one place, the opening
