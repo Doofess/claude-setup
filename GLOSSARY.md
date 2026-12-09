@@ -190,7 +190,7 @@ The private repo of dated decisions, findings and lessons the lead keeps, with a
 _Avoid_: memory, notes, docs
 
 **DevOps manifest**:
-One file in a project's repo that lists every feature with its lifecycle status (planned, being built, shipped, being removed, removed), any spec changing it, owning area, what it does and needs, where it was decided and what replaces it, in an industry-standard format the project settles by research; every session reads it before proposing or changing a feature, grilling or briefing, and the workflow keeps it current.
+One file in a project's repo that lists every feature with its lifecycle status (planned, being built, shipped, being removed, removed), any spec tied to it, owning area, what it does and needs, where it was decided and what replaces it, in an industry-standard format the project settles by research; every session reads it before proposing or changing a feature, grilling or briefing, and the workflow keeps it current.
 _Avoid_: feature list, roadmap (the manifest records each feature's state, not the plan), glossary (that holds words; the manifest uses them as feature names)
 
 **Advisor**:
