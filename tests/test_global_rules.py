@@ -578,6 +578,39 @@ class SkillCopyTest(unittest.TestCase):
         for word in (r"\bschema\b", r"\bCI\b", r"\.ya?ml\b", r"\.json\b"):
             self.assertNotRegex(text, word)
 
+    def test_a_case_pass_settles_a_rule_changes_open_cases_before_its_brief(self):
+        # #255 (the owner's decision of 2026-12-09, SIM 0016 attempt 5): three prose PRs each took four review rounds
+        # on design gaps, while a brief that had the hard cases checked first drew five nits. The pointer names the
+        # triggers; the step sits in case-pass.md beside the skill.
+        procedures = sections(read(SKILL))["Procedures"]
+        pointer = lines_with(procedures, "`case-pass.md`")
+        self.assertEqual(len(pointer), 1, procedures)
+        for token in ("brief", "`to-tickets`", "rule", "skill", "agent"):
+            self.assertIn(token, pointer[0])
+        text = read(os.path.join(SKILL_DIR, "case-pass.md"))
+
+        def bullet(head):
+            found = [l for l in text.splitlines() if l.startswith("- **" + head + ".**")]
+            self.assertEqual(len(found), 1, head)
+            return found[0]
+
+        # When it applies, so a one-line fix doesn't pay for it; a spec runs it once, before its tickets are cut.
+        when = bullet("When")
+        for token in ("one-line", "`to-tickets`"):
+            self.assertIn(token, when)
+        # A fresh agent that cannot edit gets the design and the files it touches, and returns the open cases.
+        run = bullet("The pass")
+        for token in ("fresh", "read-only", "Edit", "Write", "design", "files", "open cases"):
+            self.assertIn(token, run)
+        # The lead grills the owner on all of them at once, in the global rules' format, and files the answers where
+        # the builder's ticket loop reads them.
+        grill = bullet("The grilling")
+        for token in ("every case", "one round", "`## The lead`", "comment"):
+            self.assertIn(token, grill)
+        self.assertIn("comment", bullet("The brief"))
+        # Generic: the skill runs in every project.
+        self.assertNotRegex(text, r"Doofess|[A-Z]:\\|#\d")
+
     def manual_paragraph(self, phrase):
         # PR #169 review round 1: the manual retells the rules for the user; pinning its key phrases keeps it from
         # drifting from the skill. #165 item 8: its lines stay within 120 columns.
