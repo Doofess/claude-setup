@@ -182,7 +182,9 @@ class RulesAnchorTest(unittest.TestCase):
         self.assertNotIn("where it has no", rule)
         self.assertTrue(lines_with(rule, "marked removed", "what replaces it"), rule)
         # #252 decision 2: the user may still bring a removed feature back, through a new spec.
-        self.assertTrue(lines_with(rule, "marked removed", "propose none unless the user decides to bring it back"),
+        # PR #253 review round 2: through a spec, so the bring-back takes the manifest's own steps.
+        self.assertTrue(lines_with(rule, "marked removed",
+                                   "propose none unless the user decides to bring it back through a spec"),
                         rule)
         # Round 3: the list of what an entry records agrees with the glossary's.
         self.assertTrue(lines_with(rule, "what its entry records", "where it was decided", "same commit"), rule)
@@ -469,12 +471,15 @@ class SkillCopyTest(unittest.TestCase):
         self.assertIn("or brings back (removed) as being built", spec)
         # #252 decision 1: one spec per entry at a time. A clash goes to the user before the pull request opens, and
         # the user drops or finishes the other spec; an open manifest-only pull request counts, as main lacks it yet.
-        for phrase in ("one spec at a time", "another spec's pointer, on the fetched default branch",
-                       "manifest-only pull request still open", "raise the clash with the user",
+        for phrase in ("one spec at a time", "run the clash check",
+                       # PR #253 review round 2: an open manifest-only pull request is found by its title.
+                       "`gh pr list --state open --search \"Manifest: in:title\"`, then each one's diff",
+                       "another spec's pointer, on the fetched default branch",
+                       "manifest-only pull request still open", "Raise a pointer clash with the user",
                        "drops or finishes that spec first",
                        # PR #253 review round 1: a feature decided without a slice has no pointer, so the open pull
                        # request that carries it, a spec's or its own, holds it, or a second spec could add it twice.
-                       "A feature decided without a slice (below) is held",
+                       "a feature decided without a slice (below), held",
                        "held by the open manifest-only pull request that carries it until that one merges",
                        "wait for that merge or raise the clash"):
             self.assertIn(phrase, spec)
@@ -508,6 +513,11 @@ class SkillCopyTest(unittest.TestCase):
                        "`<path>` in a folder the project's git ignores (`.claude/worktrees/` where ignored)",
                        "or outside the checkout, so the checkout stays clean",
                        "Edit, commit and open it from that worktree",
+                       # PR #253 review round 2: the title the clash check searches for, and the check again before
+                       # the merge, as another session's may have opened or merged meanwhile.
+                       "with a title starting \"Manifest:\"",
+                       "Just before merging it, run the clash check again on its features, its own pull request aside",
+                       "on a clash, stop and raise it with the user",
                        "`pre-merge-review`",
                        # Round 3: the merge needs the worktree left first, and a squash leaves the branch unmerged.
                        "leave that worktree before merging",
@@ -543,7 +553,11 @@ class SkillCopyTest(unittest.TestCase):
         # end-to-end check.
         for phrase in ("settle that format first", "filed in the wiki", "project's own routing", "chain of tickets",
                        "a first ticket creates the file", "one ticket per area", "\"Blocked by\" the one before",
-                       "The chain's last ticket carries the end-to-end check", "every feature has an entry"):
+                       "The chain's last ticket carries the end-to-end check", "every feature has an entry",
+                       # PR #253 review round 2: no entry being built or removed lacks a pointer, so the clash check
+                       # sees every one, and only a removed feature is brought back.
+                       "Each entry the fill writes as being built or being removed carries the pointer",
+                       "pointer (\"#N\") of the spec or issue that decided it"):
             self.assertIn(phrase, offer[0])
         self.assertNotIn("a ticket of its own", offer[0])
         # PR #247 review round 1, the owner's decisions: the creating ticket writes the path where the global rule looks,
@@ -586,7 +600,7 @@ class SkillCopyTest(unittest.TestCase):
                        "(status, any spec tied to it, owning area",
                        "on one tied to a spec, it reads that spec first and proposes nothing that conflicts with it",
                        # #252 decisions 1 to 3: a removed feature may come back; one spec per entry at a time.
-                       "no work on one marked as removed unless you decide to bring it back",
+                       "no work on one marked as removed unless you decide to bring it back through a spec",
                        "Every entry a spec touches carries that spec's number", "one spec at a time",
                        "drop or finish that one first",
                        "`chief-of-staff` skill's `devops-manifest.md`",
@@ -595,7 +609,10 @@ class SkillCopyTest(unittest.TestCase):
                        "one more for each slice dropped or reversed before it lands",
                        # Round 2: as the skill words it, one may carry several such features. #252 decision 4: they
                        # ride in the next spec's pull request when one is due soon.
-                       "one for features decided without a slice when no spec is due soon to carry them"):
+                       "one for features decided without a slice when no spec is due soon to carry them",
+                       # PR #253 review round 2: the skill's held-up case, and the hold such a pull request keeps.
+                       "or that spec's is held up",
+                       "until such a pull request merges, it holds its features against any other spec"):
             self.assertIn(phrase, manifest)
         self.assertNotIn("being changed", manifest)
         # PR #251 review round 3: the delegation bullet names the manifest-only pull request, as the global rules' The
