@@ -179,7 +179,8 @@ class RulesAnchorTest(unittest.TestCase):
         self.assertTrue(lines_with(rule, "path", "CLAUDE.md or AGENTS.md names"), rule)
         self.assertNotIn("where it has no", rule)
         self.assertTrue(lines_with(rule, "marks as removed", "what replaces it"), rule)
-        self.assertTrue(lines_with(rule, "what its entry records", "same commit"), rule)
+        # Round 3: the list of what an entry records agrees with the glossary's.
+        self.assertTrue(lines_with(rule, "what its entry records", "where it was decided", "same commit"), rule)
         self.assertTrue(lines_with(rule, "`chief-of-staff`"), rule)
         for word in (r"\bschema\b", r"\bCI\b", r"\.ya?ml\b", r"\.json\b"):
             self.assertNotRegex(rule, word)
@@ -419,7 +420,9 @@ class SkillCopyTest(unittest.TestCase):
         procedures = sections(read(SKILL))["Procedures"]
         pointer = lines_with(procedures, "`devops-manifest.md`")
         self.assertEqual(len(pointer), 1, procedures)
-        for token in ("`to-spec`", "`to-tickets`", "without one"):
+        # PR #247 review round 3: the pointer reaches the file's other branches too, a feature decided without a slice
+        # and a dropped or reversed slice.
+        for token in ("`to-spec`", "`to-tickets`", "without one", "without a slice", "dropped or reversed"):
             self.assertIn(token, pointer[0])
         self.assertNotIn("manifest", read(os.path.join(SKILL_DIR, "roster-routing.md")).lower())
         text = read(os.path.join(SKILL_DIR, "devops-manifest.md"))
@@ -431,7 +434,7 @@ class SkillCopyTest(unittest.TestCase):
         # Round 2, the owner's decisions: a changed feature is being built too; the pull request merges before the
         # slice's integration branch is cut, so its builders read it; a dropped or reversed slice moves its entries back.
         for phrase in ("manifest-only pull request", "adds or changes as being built", "being removed",
-                       "`pre-merge-review`", "before the slice's integration branch is cut", "planned",
+                       "`pre-merge-review`", "before the spec's integration branch is cut", "planned",
                        "dropped", "reversed", "moves its entries back"):
             self.assertIn(phrase, spec[0])
         # Round 2: only a ticket whose change alters what an entry records carries the criterion, so an early ticket of
@@ -440,13 +443,14 @@ class SkillCopyTest(unittest.TestCase):
         self.assertEqual(len(tickets), 1, text)
         self.assertIn("alters what an entry records", tickets[0])
         self.assertNotIn("adds, changes or removes", tickets[0])
-        self.assertTrue(lines_with(text, "slice", "being built", "shipped", "being removed", "removed"), text)
+        # PR #247 review round 3: "removed" alone matches inside "being removed", so the moves are pinned whole.
+        self.assertIn("being built to shipped and being removed to removed", tickets[0])
+        self.assertIn("slice's last ticket", tickets[0])
         offer = lines_with(text, "without one", "offer")
         self.assertEqual(len(offer), 1, text)
         # Item 1: format-neutral; the project settles its format, so the file names none.
         self.assertIn("industry-standard format the project settles by research", offer[0])
-        for status in ("planned", "being built", "shipped", "being removed", "removed"):
-            self.assertIn(status, offer[0])
+        self.assertIn("(planned, being built, shipped, being removed, removed)", offer[0])
         # PR #247 review round 1, the owner's decisions: the creating ticket writes the path where the global rule looks,
         # and the route, as no builder owns the file: each entry goes with the change that needs it.
         for phrase in ("path", "`## DevOps manifest`", "route", "goes with the change that needs it",
