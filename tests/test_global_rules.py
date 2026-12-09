@@ -587,8 +587,12 @@ class SkillCopyTest(unittest.TestCase):
         self.assertEqual(len(pointer), 1, procedures)
         # PR #257 review round 1: the first brief, as the file says; hooks too, as the global rules load the skill
         # before a hook change.
-        for token in ("before the first brief", "`to-tickets`", "rule", "hook", "skill", "agent"):
+        # Round 2: large work runs it after the grilling and before `to-spec`, so the spec carries the answers, and the
+        # Large work sequence names it.
+        for token in ("before the first brief", "`to-spec`", "rule", "hook", "skill", "agent"):
             self.assertIn(token, pointer[0])
+        large = lines_with(procedures, "**Large work**")
+        self.assertIn("case pass", large[0])
         text = read(os.path.join(SKILL_DIR, "case-pass.md"))
 
         def bullet(head):
@@ -596,24 +600,34 @@ class SkillCopyTest(unittest.TestCase):
             self.assertEqual(len(found), 1, head)
             return found[0]
 
-        # When it applies, so a one-line fix doesn't pay for it; a spec runs it once, before its tickets are cut.
+        # When it applies, so a one-line fix doesn't pay for it. Round 2: a SIM attempt is a rule change too.
         when = bullet("When")
-        for token in ("one-line", "`to-tickets`", "hook"):
+        for token in ("one-line", "`to-spec`", "the spec carries the answers", "hook", "SIM attempt"):
             self.assertIn(token, when)
         # A fresh agent that cannot edit gets the design and the files it touches, and returns the open cases.
-        # PR #257 review round 1: it has a shell and no guard, so its brief keeps the shell to reads.
+        # PR #257 review round 1: it has a shell and no guard, so its brief keeps the shell to reads. Round 2: it lacks
+        # NotebookEdit too.
         run = bullet("The pass")
-        for token in ("fresh", "read-only", "Edit", "Write", "shell", "design", "files", "open cases"):
+        for token in ("fresh", "read-only", "Edit", "Write", "NotebookEdit", "shell", "design", "files", "open cases"):
             self.assertIn(token, run)
         # The lead grills the owner on all of them at once, in the global rules' format, and files the answers where
         # the builder's ticket loop reads them.
         grill = bullet("The grilling")
         for token in ("every case", "one round", "`## The lead`", "comment"):
             self.assertIn(token, grill)
-        # PR #257 review round 1: a builder's ticket loop reads only its own ticket, so each ticket of a spec links the
-        # spec's comment; with no issue, the brief points at the wiki entry.
-        self.assertIn("each ticket's body", grill)
+        # PR #257 review round 1: with no issue, the brief points at the wiki entry. Round 2: a spec carries its
+        # answers, so its tickets need no link to a comment.
+        self.assertNotIn("each ticket's body", grill)
         self.assertIn("comment or wiki entry", bullet("The brief"))
+        # Round 2: the manual retells it, pinned against drift as its neighbours are.
+        manual = self.manual_paragraph("`case-pass.md`")
+        for phrase in ("the `chief-of-staff` skill's `case-pass.md`", "adds or reworks a rule, hook, skill or agent file",
+                       "without Edit, Write or NotebookEdit", "its shell kept to reads by its brief",
+                       "grills you on all of them in one round", "before `to-spec`, so the spec carries the answers",
+                       "one decisions comment on the issue, or the work's wiki page",
+                       "A one-line fix, a wording change and a review fix skip it",
+                       "a SIM attempt takes it like any rule change"):
+            self.assertIn(phrase, manual)
         # Generic: the skill runs in every project.
         self.assertNotRegex(text, r"Doofess|[A-Z]:\\|#\d")
 
