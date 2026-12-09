@@ -493,11 +493,37 @@ class RosterTest(unittest.TestCase):
 
     def test_the_strict_git_guard_profiles_say_to_edit_text_holding_their_words_with_the_edit_tool(self):
         # #94 item 13: builder and merger count a git or gh word anywhere in a command (the user kept them strict,
-        # 2026-11-30, sim 0007 attempt 3), so a sed or heredoc over such text is refused.
+        # 2026-11-30, sim 0007 attempt 3), so a sed or heredoc over such text is refused. A builder's editing step
+        # sends every file change through Edit or Write (#256), so a builder's guards point there and only the
+        # merger's name the Edit tool.
         for name in BUILDERS + ("merger",):
-            guards = self.agents[name][1].split("\n## Guards\n", 1)[1].split("\n## ", 1)[0]
+            guards = self.section(name, "Guards")
             self.assertIn("anywhere in a command", guards, name)
-            self.assertIn("Edit tool", guards, name)
+            self.assertEqual("Edit tool" in guards, name == "merger", name)
+            if name in BUILDERS:
+                self.assertIn("Edit or Write", lines_with_text(guards, "anywhere in a command")[0], name)
+
+    def test_every_builder_changes_a_files_text_with_edit_or_write_throughout_its_ticket_loop(self):
+        # #256 (SIM 0033): in bypass mode Claude Code's own note offers sed, heredocs or short scripts for small file
+        # changes, and on 2026-12-09 a builder emptied a test file with a scripted write. The line names that note, so
+        # it outranks it, in the loop's opening, so every step that edits (the build, the docs, a merge's conflicts)
+        # carries it, with a reason: check_edit.py runs only on Edit and Write, and docs-writer, which has no
+        # check_edit.py, gets the emptied file (PR #257 review round 1, item 1). It covers a file's text: a generated
+        # file comes from its tool, and a delete or rename goes through git, as a delete by Write would empty the file
+        # (round 2). git refuses to remove or rename an untracked file, so a file made in the ticket goes through the
+        # shell (round 3).
+        for name in BUILDERS:
+            loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
+            opening = loop[:loop.index("1. **Ticket.**")]
+            for token in ("text with Edit or Write", "generated file", "tracked file's delete or rename", "`git rm`",
+                          "`git mv`", "untracked one's through the shell"):
+                self.assertIn(token, opening, name)
+            self.assertIn("bypass-mode note", opening, name)
+            self.assertEqual(loop.count("bypass-mode note"), 1, name)  # one place, the opening
+            checked = CHECK_EDIT in ROSTER[name][4]
+            self.assertEqual("`check_edit.py`" in opening, checked, name)
+            if not checked:
+                self.assertIn("emptied", opening, name)
 
     def test_the_scout_profile_agents_say_to_search_for_git_and_gh_as_g_i_t(self):
         # PR #96 review round 4 (sim 0007 attempt 5): the scout profile counts a git or gh word anywhere too, a
