@@ -307,7 +307,8 @@ This repo is a project like any other, with a toolset of its own that is install
 - **Agent worktrees start at the lead's HEAD** (`worktree.baseRef` in `.claude/settings.json`), so a builder begins on
   the integration branch.
 - **The gate**: the pre-merge gate hook, wired in `.claude/settings.json`.
-- **No claude.ai connectors** in this repo's sessions.
+- **No claude.ai connectors** in this repo's sessions (`disableClaudeAiConnectors` in `.claude/settings.json`; the
+  template leaves connectors alone).
 
 ### The roster
 
@@ -766,7 +767,9 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 | none (the designer's local tools) | Python 3.13 for this user, off PATH (`py -3.13`), with rembg under it; Playwright in `%LOCALAPPDATA%\designer-tools`, with its Chromium in `%LOCALAPPDATA%\ms-playwright`; resvg, ImageMagick 7, Inkscape and pastel (winget), svgo (`npm install -g`) and the vtracer CLI in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path); each installed when missing, and ImageMagick 7 upgraded in place when winget has a newer one |
 
 Not versioned on purpose: `~/.claude.json` (login state; the reset edits two toggles in it), `.credentials.json`,
-`history.jsonl`. Synced plugins and claude.ai connectors follow the account, so they need no setup here.
+`history.jsonl`. Synced plugins, synced skills and claude.ai connectors follow the account. The template keeps the synced
+plugins and skills out of Claude Code sessions and leaves the connectors alone (see
+[User level vs project level](#user-level-vs-project-level)).
 
 ### Status bar details
 
@@ -800,7 +803,7 @@ The user level (written into `~/.claude/` on every PC) holds only:
 - the template (`settings.json` here, written into `~/.claude/settings.json`): the status line, the `custom:clear`
   theme, the session-cards mod, permissions (`bypassPermissions`), the model (`opus`) at `xhigh` effort, the 10 skills
   no project uses turned off, and a few preferences (`autoCompactWindow` at 300k, with Opus 5.5's own 400k auto-compact window in
-  `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run);
+  `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run), and `syncClaudeAiSkills: false` and `syncClaudeAiPlugins: false`: no Claude Code session on the PC (the CLI, the desktop app's Code tab, Remote Control) loads claude.ai's synced skills or synced plugins; only claude.ai chat (web and desktop) keeps them. By Claude Code 2.1.340, the setting's description, only `false` is honoured and a project's `.claude/settings.json` is not read for them; in user settings the synced skills and plugins are hidden and moved to `~/.claude/skills/.trash` and `~/.claude/plugins/.trash` at the next launch (turning sync back on downloads them again, it does not restore them), and in `.claude/settings.local.json` or `--settings` they are hidden for that workspace or run only. The template leaves claude.ai connectors alone: it has no `disableClaudeAiConnectors`, the installer leaves one a person set alone, and a project turns them off in its own settings, as this repo does. The installer writes both sync switches back on every run too;
 - the global rules (`global/CLAUDE.md` here, written as `~/.claude/CLAUDE.md`; see [The team lead](#the-team-lead));
 - skills: `advisor-switch`, `chief-of-staff`, `setup-check` and `pre-merge-review`, and the designer's `designer-loop`,
   `designer-brief`, `designer-taste`, `designer-app-icons` and `designer-photoshop`;

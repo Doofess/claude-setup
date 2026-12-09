@@ -4946,6 +4946,13 @@ class SetupCheckStaticTest(unittest.TestCase):
         text = read("skills", "setup-check", "SKILL.md")
         return text[text.index("**Clean slate.**"):text.index("\n8. ")]
 
+    def test_claude_ais_synced_skills_and_plugins_are_allowed_never_required(self):
+        # The template sets syncClaudeAiSkills and syncClaudeAiPlugins false, so a correct install has neither.
+        step = " ".join(self.clean_slate_step().split())
+        self.assertIn("`synced` allowed but never required", step)
+        self.assertIn("leaves alone: `@builtin` (Claude Code's own), `@inline` (session) and `@synced` (claude.ai)", step)
+        self.assertNotIn("(and claude.ai's `synced`)", step)
+
     def test_every_skill_folder_the_installer_removes_is_named_gone(self):
         # #199 review 4: the clean slate's folders and the retired skills (`Retired skills` row) must be absent, so the
         # step that lists what `~/.claude/skills` holds names each one.
@@ -5586,6 +5593,30 @@ class NewPcBase:
         self.assertEqual(list(json.loads(r, object_pairs_hook=lambda kv: kv)),
                          [("Foo", 1), ("foo", [("a", 1), ("A", 2)]), ("theme", "new"),
                           ("env", [("X", "t"), ("Y", "3")]), ("added", True)])
+
+    def test_the_claude_ai_switches_land_as_booleans_and_a_rerun_keeps_them(self):
+        # The template's top-level booleans through step 4's read, merge and write: over an empty object (the clean slate's
+        # fresh write merges into {} too), over the opposite values (the repo wins), and again over the result.
+        # disableClaudeAiConnectors left the template (the owner's ruling, 2026-12-09) and no install wrote it, so a
+        # value on the PC is the person's own: the merge leaves it as it is, and adds none where there was none.
+        body = ("$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
+                "$once = ConvertTo-SettingsJson (Merge-ClaudeSettings (ConvertFrom-JsonExact $in.text) $tpl 'C:\\r'); "
+                "$twice = ConvertTo-SettingsJson (Merge-ClaudeSettings (ConvertFrom-JsonExact $once) $tpl 'C:\\r'); "
+                "[pscustomobject]@{ Once = $once; Twice = $twice }")
+        for current in ({}, {"theme": "x", "disableClaudeAiConnectors": True, "syncClaudeAiPlugins": True,
+                             "syncClaudeAiSkills": True},
+                        {"disableClaudeAiConnectors": False}):
+            with self.subTest(current=current):
+                r = self.run_fn(self.SETTINGS_IO, body, text=json.dumps(current), template=os.path.join(ROOT, "settings.json"))
+                # Parsed, not byte for byte: a rerun replaces each template key, which moves it to the end.
+                self.assertEqual(json.loads(r["Twice"]), json.loads(r["Once"]))
+                written = json.loads(r["Once"])
+                if "disableClaudeAiConnectors" in current:
+                    self.assertIs(written["disableClaudeAiConnectors"], current["disableClaudeAiConnectors"])
+                else:
+                    self.assertNotIn("disableClaudeAiConnectors", written)
+                self.assertIs(written["syncClaudeAiPlugins"], False)
+                self.assertIs(written["syncClaudeAiSkills"], False)
 
     # PR #172 round 2: the merge and its clean-ups look keys up ignoring case, so on a file whose keys differ only in
     # case they merged into the wrong spelling and dropped the user's keys. The install refuses such a file, untouched.

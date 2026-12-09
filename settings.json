@@ -19,6 +19,8 @@
   "tui": "fullscreen",
   "editorMode": "normal",
   "remoteControlAtStartup": true,
+  "syncClaudeAiPlugins": false,
+  "syncClaudeAiSkills": false,
   "skillOverrides": {
     "docx": "off",
     "pdf": "off",
