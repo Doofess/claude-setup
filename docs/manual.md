@@ -213,7 +213,7 @@ lead, an always-on adaptation of Matt Pocock's `chief-of-staff` skill:
   in the same commit. The `chief-of-staff` skill's `devops-manifest.md` has the lead steer `to-spec` and `to-tickets`
   to keep it current, and offer you one where a project has none; the pre-merge review adds a finding for such a
   change that leaves its entry as it was. The lead opens the manifest's own pull requests itself, each with its
-  pre-merge review: one per spec, one more for each slice dropped or reversed before it lands, and one per feature
+  pre-merge review: one per spec, one more for each slice dropped or reversed before it lands, and one for features
   decided without a slice.
 - **Two reviews.** Inside Matt's skills, `code-review` means his `/mattpocock-skills:code-review` (the spec and the
   standards); the pre-merge review keeps Claude Code's `/code-review high` (correctness).
