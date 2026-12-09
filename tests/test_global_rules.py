@@ -463,7 +463,9 @@ class SkillCopyTest(unittest.TestCase):
                        "adds, edits or deletes entries", "worktree of your own", "default branch",
                        # Round 2: the command that bases it on the default branch, and its removal after the merge.
                        "`git worktree add -b <branch> <path> origin/<default branch>`", "`git fetch`",
-                       "remove it and its branch"):
+                       # Round 3: the merge needs the worktree left first, and a squash leaves the branch unmerged.
+                       "leave that worktree before merging",
+                       "remove the worktree and delete its branch with `git branch -D`"):
             self.assertIn(phrase, spec[0])
         # Round 2: a spec may bring back a feature marked removed or being removed; it is being built again.
         self.assertIn("or brings back (removed or being removed) as being built", spec[0])
@@ -479,7 +481,8 @@ class SkillCopyTest(unittest.TestCase):
         self.assertIn("slice's last ticket", tickets[0])
         # #248 item 4: the changed features' pointers clear when the slice lands. PR #251 review round 2: only this
         # spec's, on the default branch's current manifest, so another spec's pointer stays.
-        self.assertIn("first merges in the default branch", tickets[0])
+        # Round 3: the fetched default branch, so the merge is never of a stale local copy.
+        self.assertIn("after a `git fetch`, merges in `origin/<default branch>`", tickets[0])
         self.assertIn("clearing this spec's pointers, keeping any other spec's", tickets[0])
         offer = lines_with(text, "without one", "offer")
         self.assertEqual(len(offer), 1, text)
@@ -540,6 +543,10 @@ class SkillCopyTest(unittest.TestCase):
                        # Round 2: as the skill words it, one may carry several such features.
                        "one for features decided without a slice"):
             self.assertIn(phrase, manifest)
+        # PR #251 review round 3: the delegation bullet names the manifest-only pull request among what the lead
+        # still does itself, as the global rules' The lead does.
+        self.assertIn("A lookup, a one-line doc fix or a manifest-only pull request it still does itself",
+                      self.manual_paragraph("**It delegates.**"))
 
     def test_the_manual_carries_the_adr_redirect_and_the_pre_run_check(self):
         paragraph = self.manual_paragraph
