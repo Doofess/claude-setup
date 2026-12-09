@@ -471,12 +471,17 @@ class SkillCopyTest(unittest.TestCase):
         # the user drops or finishes the other spec; an open manifest-only pull request counts, as main lacks it yet.
         for phrase in ("one spec at a time", "another spec's pointer, on the fetched default branch",
                        "manifest-only pull request still open", "raise the clash with the user",
-                       "drops or finishes that spec first"):
+                       "drops or finishes that spec first",
+                       # PR #253 review round 1: a feature decided without a slice has no pointer, so the open pull
+                       # request that carries it, a spec's or its own, holds it, or a second spec could add it twice.
+                       "A feature decided without a slice (below) is held",
+                       "held by the open manifest-only pull request that carries it until that one merges",
+                       "wait for that merge or raise the clash"):
             self.assertIn(phrase, spec)
         # #252 decision 4: such a feature rides in the next spec's pull request, its own only with no spec near.
         unsliced = bullet("When a feature is decided without a slice")
-        for phrase in ("as planned", "in the next spec's manifest-only pull request", "it gets one of its own",
-                       "held up"):
+        for phrase in ("as planned, with no pointer", "in the next spec's manifest-only pull request",
+                       "it gets one of its own", "held up"):
             self.assertIn(phrase, unsliced)
         # Round 2: a dropped or reversed slice moves its entries back. PR #251 review round 1: only before it lands.
         dropped = bullet("When a slice is dropped, or its decision reversed, before it lands")
@@ -498,7 +503,10 @@ class SkillCopyTest(unittest.TestCase):
                        # Round 2: the command that bases it on the default branch, and its removal after the merge.
                        "`git worktree add -b <branch> <path> origin/<default branch>`", "`git fetch`",
                        # #252 item 8: the worktree's place, and the lead works from it.
-                       "`<path>` in the project's worktree folder", "`.claude/worktrees/`",
+                       # PR #253 review round 1: in an ignored folder, or outside, so the checkout a merger may be
+                       # running in shows no untracked worktree.
+                       "`<path>` in a folder the project's git ignores (`.claude/worktrees/` where ignored)",
+                       "or outside the checkout, so the checkout stays clean",
                        "Edit, commit and open it from that worktree",
                        "`pre-merge-review`",
                        # Round 3: the merge needs the worktree left first, and a squash leaves the branch unmerged.
