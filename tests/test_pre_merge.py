@@ -1172,7 +1172,8 @@ class FixStepTest(unittest.TestCase):
         check = self.step("4. **Check the findings.**")
         self.assertIn("where the project names a devops manifest", check)
         self.assertLess(check.index("devops manifest"), check.index("a finding is a claim to check"))
-        for anchor in ("`## devops manifest`", "adds, changes or removes", "entry", "a defect the pr introduces"):
+        # Round 2, the owner's decision: only a change to what an entry records needs its update.
+        for anchor in ("`## devops manifest`", "what an entry records", "a defect the pr introduces"):
             self.assertIn(anchor, check[:check.index("a finding is a claim to check")])
 
     def test_a_claim_about_another_program_is_settled_by_running_it(self):

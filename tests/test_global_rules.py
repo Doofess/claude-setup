@@ -173,8 +173,13 @@ class RulesAnchorTest(unittest.TestCase):
         # PR #247 review round 1: the removal itself is work on a feature being removed, so it stays allowed; and the
         # file name is the project's, so its CLAUDE.md (or AGENTS.md without one) names the path every session reads.
         self.assertTrue(lines_with(rule, "being removed", "only the removal"), rule)
-        self.assertTrue(lines_with(rule, "path", "CLAUDE.md", "AGENTS.md"), rule)
-        self.assertTrue(lines_with(rule, "entry", "same commit"), rule)
+        # Round 2, the owner's decisions: no precedence between the two files, as a CLAUDE.md may only import
+        # AGENTS.md; a removed feature takes no work and points at what replaces it; and only a change to what an
+        # entry records updates it, so a bug fix or a refactor that alters none of it needs no update.
+        self.assertTrue(lines_with(rule, "path", "CLAUDE.md or AGENTS.md names"), rule)
+        self.assertNotIn("where it has no", rule)
+        self.assertTrue(lines_with(rule, "marks as removed", "what replaces it"), rule)
+        self.assertTrue(lines_with(rule, "what its entry records", "same commit"), rule)
         self.assertTrue(lines_with(rule, "`chief-of-staff`"), rule)
         for word in (r"\bschema\b", r"\bCI\b", r"\.ya?ml\b", r"\.json\b"):
             self.assertNotRegex(rule, word)
@@ -423,10 +428,18 @@ class SkillCopyTest(unittest.TestCase):
         # in a manifest-only pull request, so no session reads a feature being removed as shipped meanwhile.
         spec = lines_with(text, "`to-spec`")
         self.assertEqual(len(spec), 1, text)
-        for phrase in ("manifest-only pull request", "being built", "being removed", "`pre-merge-review`",
-                       "ahead of the slice", "planned"):
+        # Round 2, the owner's decisions: a changed feature is being built too; the pull request merges before the
+        # slice's integration branch is cut, so its builders read it; a dropped or reversed slice moves its entries back.
+        for phrase in ("manifest-only pull request", "adds or changes as being built", "being removed",
+                       "`pre-merge-review`", "before the slice's integration branch is cut", "planned",
+                       "dropped", "reversed", "moves its entries back"):
             self.assertIn(phrase, spec[0])
-        self.assertTrue(lines_with(text, "`to-tickets`", "\"update the manifest entry\"", "criterion"), text)
+        # Round 2: only a ticket whose change alters what an entry records carries the criterion, so an early ticket of
+        # a removal slice, which moves no status, carries none.
+        tickets = lines_with(text, "`to-tickets`", "\"update the manifest entry\"", "criterion")
+        self.assertEqual(len(tickets), 1, text)
+        self.assertIn("alters what an entry records", tickets[0])
+        self.assertNotIn("adds, changes or removes", tickets[0])
         self.assertTrue(lines_with(text, "slice", "being built", "shipped", "being removed", "removed"), text)
         offer = lines_with(text, "without one", "offer")
         self.assertEqual(len(offer), 1, text)
