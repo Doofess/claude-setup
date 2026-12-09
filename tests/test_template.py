@@ -94,8 +94,7 @@ class ProjectConfigTest(unittest.TestCase):
 
     def test_the_project_settings_keys_are_exactly_these(self):
         s = load(".claude", "settings.json")
-        self.assertEqual(sorted(s), sorted(["$schema", "disableClaudeAiConnectors", "worktree", "skillOverrides", "hooks", "enabledPlugins"]))
-        self.assertIs(s["disableClaudeAiConnectors"], True)
+        self.assertEqual(sorted(s), sorted(["$schema", "worktree", "skillOverrides", "hooks", "enabledPlugins"]))
         # Matt Pocock's skills, at project scope: `claude plugin install ... --scope project` writes this.
         self.assertEqual(s["enabledPlugins"], {"mattpocock-skills@claude-plugins-official": True})
 
@@ -109,6 +108,11 @@ class ProjectConfigTest(unittest.TestCase):
         # Overrides from both scopes apply here, key by key (2.1.332), so a skill the template turns off stays off.
         project = load(".claude", "settings.json")["skillOverrides"]
         self.assertEqual(set(project) & set(template().get("skillOverrides", {})), set())
+
+    def test_no_template_key_is_repeated_in_the_project(self):
+        # The template sets them at user level on every PC (disableClaudeAiConnectors among them); skillOverrides is
+        # the one key both hold, as each level's overrides apply key by key (above).
+        self.assertEqual((set(load(".claude", "settings.json")) & set(template())) - {"skillOverrides"}, set())
 
     def test_matts_per_repo_setup_is_in_place(self):
         # What his setup-matt-pocock-skills writes: the Agent skills block in CLAUDE.md points at each docs/agents file.
