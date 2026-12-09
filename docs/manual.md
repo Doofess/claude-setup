@@ -758,7 +758,8 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 | none (the designer's local tools) | Python 3.13 for this user, off PATH (`py -3.13`), with rembg under it; Playwright in `%LOCALAPPDATA%\designer-tools`, with its Chromium in `%LOCALAPPDATA%\ms-playwright`; resvg, ImageMagick 7, Inkscape and pastel (winget), svgo (`npm install -g`) and the vtracer CLI in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path); each installed when missing, and ImageMagick 7 upgraded in place when winget has a newer one |
 
 Not versioned on purpose: `~/.claude.json` (login state; the reset edits two toggles in it), `.credentials.json`,
-`history.jsonl`. Synced plugins and claude.ai connectors follow the account, so they need no setup here.
+`history.jsonl`. Synced plugins and claude.ai connectors follow the account; the template keeps both out of CLI
+sessions (see [User level vs project level](#user-level-vs-project-level)).
 
 ### Status bar details
 
@@ -792,7 +793,7 @@ The user level (written into `~/.claude/` on every PC) holds only:
 - the template (`settings.json` here, written into `~/.claude/settings.json`): the status line, the `custom:clear`
   theme, the session-cards mod, permissions (`bypassPermissions`), the model (`opus`) at `xhigh` effort, the 10 skills
   no project uses turned off, and a few preferences (`autoCompactWindow` at 300k, with Opus 5.5's own 400k auto-compact window in
-  `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run);
+  `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run), and `syncClaudeAiPlugins: false` with `disableClaudeAiConnectors: true`: no CLI session loads claude.ai's synced plugins or its connectors, which stay in the desktop app (the installer writes both back on every run too);
 - the global rules (`global/CLAUDE.md` here, written as `~/.claude/CLAUDE.md`; see [The team lead](#the-team-lead));
 - skills: `advisor-switch`, `chief-of-staff`, `setup-check` and `pre-merge-review`, and the designer's `designer-loop`,
   `designer-brief`, `designer-taste`, `designer-app-icons` and `designer-photoshop`;

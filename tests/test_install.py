@@ -5587,6 +5587,22 @@ class NewPcBase:
                          [("Foo", 1), ("foo", [("a", 1), ("A", 2)]), ("theme", "new"),
                           ("env", [("X", "t"), ("Y", "3")]), ("added", True)])
 
+    def test_the_claude_ai_switches_land_as_booleans_and_a_rerun_keeps_them(self):
+        # The template's top-level booleans through step 4's read, merge and write: over no file (the clean slate's
+        # fresh write merges into {} too), over the opposite values (the repo wins), and again over the result.
+        body = ("$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
+                "$once = ConvertTo-SettingsJson (Merge-ClaudeSettings (ConvertFrom-JsonExact $in.text) $tpl 'C:\\r'); "
+                "$twice = ConvertTo-SettingsJson (Merge-ClaudeSettings (ConvertFrom-JsonExact $once) $tpl 'C:\\r'); "
+                "[pscustomobject]@{ Once = $once; Twice = $twice }")
+        for current in ({}, {"theme": "x", "disableClaudeAiConnectors": False, "syncClaudeAiPlugins": True}):
+            with self.subTest(current=current):
+                r = self.run_fn(self.SETTINGS_IO, body, text=json.dumps(current), template=os.path.join(ROOT, "settings.json"))
+                # Parsed, not byte for byte: a rerun replaces each template key, which moves it to the end.
+                self.assertEqual(json.loads(r["Twice"]), json.loads(r["Once"]))
+                written = json.loads(r["Once"])
+                self.assertIs(written["disableClaudeAiConnectors"], True)
+                self.assertIs(written["syncClaudeAiPlugins"], False)
+
     # PR #172 round 2: the merge and its clean-ups look keys up ignoring case, so on a file whose keys differ only in
     # case they merged into the wrong spelling and dropped the user's keys. The install refuses such a file, untouched.
     MERGE_READ = READER + ("Test-IsObject", "Test-IsArray", "Get-ExactProperties", "Get-CaseDuplicateKeys", "Read-SettingsForMerge")
