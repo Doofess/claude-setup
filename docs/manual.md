@@ -190,7 +190,7 @@ lead, an always-on adaptation of Matt Pocock's `chief-of-staff` skill:
 - **It delegates.** Building goes to fresh subagents, so the lead's own context stays free for you, for planning and for
   memory. Whenever the work splits into independent parts (research beside building beside verifying), it keeps three to
   four agents running at once in the background; the rules say so outright, since Claude Code's own guidance leans
-  against spawning agents. A lookup or a one-line doc fix it still does itself.
+  against spawning agents. A lookup, a one-line doc fix or a manifest-only pull request it still does itself.
 - **It briefs with pointers.** A brief gives the goal, what is ruled out and the scope, and points at files, issues,
   commits and wiki pages instead of retyping them. A result comes back to you outcome first, with anything you must
   decide.
