@@ -299,7 +299,6 @@ This repo is a project like any other, with a toolset of its own that is install
 - **Agent worktrees start at the lead's HEAD** (`worktree.baseRef` in `.claude/settings.json`), so a builder begins on
   the integration branch.
 - **The gate**: the pre-merge gate hook, wired in `.claude/settings.json`.
-- **No claude.ai connectors** in this repo's sessions, as in every project: the template turns them off at user level.
 
 ### The roster
 
@@ -758,8 +757,9 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 | none (the designer's local tools) | Python 3.13 for this user, off PATH (`py -3.13`), with rembg under it; Playwright in `%LOCALAPPDATA%\designer-tools`, with its Chromium in `%LOCALAPPDATA%\ms-playwright`; resvg, ImageMagick 7, Inkscape and pastel (winget), svgo (`npm install -g`) and the vtracer CLI in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path); each installed when missing, and ImageMagick 7 upgraded in place when winget has a newer one |
 
 Not versioned on purpose: `~/.claude.json` (login state; the reset edits two toggles in it), `.credentials.json`,
-`history.jsonl`. Synced plugins, synced skills and claude.ai connectors follow the account; the template keeps them out of Claude
-Code sessions (see [User level vs project level](#user-level-vs-project-level)).
+`history.jsonl`. Synced plugins, synced skills and claude.ai connectors follow the account. The template keeps only the
+synced plugins and skills out of Claude Code sessions, and the connectors stay on (see
+[User level vs project level](#user-level-vs-project-level)).
 
 ### Status bar details
 
@@ -793,7 +793,7 @@ The user level (written into `~/.claude/` on every PC) holds only:
 - the template (`settings.json` here, written into `~/.claude/settings.json`): the status line, the `custom:clear`
   theme, the session-cards mod, permissions (`bypassPermissions`), the model (`opus`) at `xhigh` effort, the 10 skills
   no project uses turned off, and a few preferences (`autoCompactWindow` at 300k, with Opus 5.5's own 400k auto-compact window in
-  `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run), and `syncClaudeAiSkills: false`, `syncClaudeAiPlugins: false` and `disableClaudeAiConnectors: true`: no Claude Code session on the PC (the CLI, the desktop app's Code tab, Remote Control) loads claude.ai's synced skills, synced plugins or connectors, which only claude.ai chat (web and desktop) keeps. The connectors switch has a cost, accepted by choice: in every project it also turns off Claude in Chrome's tab reading and the connector setup for scheduled tasks (`/schedule`). The installer writes all three back on every run too;
+  `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run), and `syncClaudeAiSkills: false` and `syncClaudeAiPlugins: false`: no Claude Code session on the PC (the CLI, the desktop app's Code tab, Remote Control) loads claude.ai's synced skills or synced plugins, which only claude.ai chat (web and desktop) keeps. Only those two are kept out: claude.ai connectors stay on, as Claude in Chrome's tab reading and the connector setup for scheduled tasks (`/schedule`) need them. The template has no `disableClaudeAiConnectors`, and the installer leaves one a person set alone. The installer writes both sync switches back on every run too;
 - the global rules (`global/CLAUDE.md` here, written as `~/.claude/CLAUDE.md`; see [The team lead](#the-team-lead));
 - skills: `advisor-switch`, `chief-of-staff`, `setup-check` and `pre-merge-review`, and the designer's `designer-loop`,
   `designer-brief`, `designer-taste`, `designer-app-icons` and `designer-photoshop`;

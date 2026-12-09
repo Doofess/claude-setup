@@ -5596,18 +5596,24 @@ class NewPcBase:
     def test_the_claude_ai_switches_land_as_booleans_and_a_rerun_keeps_them(self):
         # The template's top-level booleans through step 4's read, merge and write: over an empty object (the clean slate's
         # fresh write merges into {} too), over the opposite values (the repo wins), and again over the result.
+        # disableClaudeAiConnectors left the template (the owner's ruling, 2026-12-09) and no install wrote it, so a
+        # value on the PC is the person's own: the merge leaves it as it is, and adds none where there was none.
         body = ("$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
                 "$once = ConvertTo-SettingsJson (Merge-ClaudeSettings (ConvertFrom-JsonExact $in.text) $tpl 'C:\\r'); "
                 "$twice = ConvertTo-SettingsJson (Merge-ClaudeSettings (ConvertFrom-JsonExact $once) $tpl 'C:\\r'); "
                 "[pscustomobject]@{ Once = $once; Twice = $twice }")
-        for current in ({}, {"theme": "x", "disableClaudeAiConnectors": False, "syncClaudeAiPlugins": True,
-                             "syncClaudeAiSkills": True}):
+        for current in ({}, {"theme": "x", "disableClaudeAiConnectors": True, "syncClaudeAiPlugins": True,
+                             "syncClaudeAiSkills": True},
+                        {"disableClaudeAiConnectors": False}):
             with self.subTest(current=current):
                 r = self.run_fn(self.SETTINGS_IO, body, text=json.dumps(current), template=os.path.join(ROOT, "settings.json"))
                 # Parsed, not byte for byte: a rerun replaces each template key, which moves it to the end.
                 self.assertEqual(json.loads(r["Twice"]), json.loads(r["Once"]))
                 written = json.loads(r["Once"])
-                self.assertIs(written["disableClaudeAiConnectors"], True)
+                if "disableClaudeAiConnectors" in current:
+                    self.assertIs(written["disableClaudeAiConnectors"], current["disableClaudeAiConnectors"])
+                else:
+                    self.assertNotIn("disableClaudeAiConnectors", written)
                 self.assertIs(written["syncClaudeAiPlugins"], False)
                 self.assertIs(written["syncClaudeAiSkills"], False)
 
