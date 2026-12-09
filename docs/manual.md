@@ -208,10 +208,10 @@ lead, an always-on adaptation of Matt Pocock's `chief-of-staff` skill:
   request calls for it, and an issue or comment by anyone but the repo's owner is pointed out.
 - **Each project keeps a DevOps manifest**: one file listing every feature with its lifecycle status, in a format the
   project settles, at the path its CLAUDE.md or AGENTS.md names. Every session reads it before proposing or changing a
-  feature, grilling or briefing. A session proposes only the removal of a feature marked as being removed, and no work
-  on one marked as removed unless you decide to bring it back through a spec, pointing at what replaces it instead; on
-  one tied to a spec, it reads that spec first and proposes nothing that conflicts with it. A change to what an entry
-  records (status, any spec tied to it, owning area, what the feature does or needs, where it was decided, what
+  feature, grilling or briefing. A session proposes only the removal of a feature marked as being removed; on one
+  marked as removed, it points at what replaces it and proposes no work unless you decide to bring it back through a
+  spec; on one tied to a spec, it reads that spec first and proposes nothing that conflicts with it. A change to what an
+  entry records (status, any spec tied to it, owning area, what the feature does or needs, where it was decided, what
   replaces it) updates the entry in the same commit. The `chief-of-staff` skill's `devops-manifest.md` has the lead
   steer `to-spec` and `to-tickets` to keep it current, and offer you one where a project has none; the pre-merge review
   adds a finding for such a change that leaves its entry as it was. Every entry a spec touches carries that spec's

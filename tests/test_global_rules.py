@@ -444,7 +444,9 @@ class SkillCopyTest(unittest.TestCase):
         self.assertEqual(len(pointer), 1, procedures)
         # PR #247 review round 3: the pointer reaches the file's other branches too, a feature decided without a slice
         # and a dropped or reversed slice.
-        for token in ("`to-spec`", "`to-tickets`", "without one", "without a slice", "dropped or reversed"):
+        # PR #253 review round 3: and the clash check again before a manifest-only pull request merges.
+        for token in ("`to-spec`", "`to-tickets`", "without one", "without a slice", "dropped or reversed",
+                      "before opening or merging a manifest-only pull request"):
             self.assertIn(token, pointer[0])
         self.assertNotIn("manifest", read(os.path.join(SKILL_DIR, "roster-routing.md")).lower())
         text = read(os.path.join(SKILL_DIR, "devops-manifest.md"))
@@ -473,7 +475,10 @@ class SkillCopyTest(unittest.TestCase):
         # the user drops or finishes the other spec; an open manifest-only pull request counts, as main lacks it yet.
         for phrase in ("one spec at a time", "run the clash check",
                        # PR #253 review round 2: an open manifest-only pull request is found by its title.
-                       "`gh pr list --state open --search \"Manifest: in:title\"`, then each one's diff",
+                       # Round 3: a title search matches the word anywhere and returns 30 at most, so the titles are
+                       # filtered by their start.
+                       "`gh pr list --state open --limit 500 --json number,title`",
+                       "keeping the titles that start with \"Manifest:\", then each one's diff",
                        "another spec's pointer, on the fetched default branch",
                        "manifest-only pull request still open", "Raise a pointer clash with the user",
                        "drops or finishes that spec first",
@@ -486,7 +491,9 @@ class SkillCopyTest(unittest.TestCase):
         # #252 decision 4: such a feature rides in the next spec's pull request, its own only with no spec near.
         unsliced = bullet("When a feature is decided without a slice")
         for phrase in ("as planned, with no pointer", "in the next spec's manifest-only pull request",
-                       "it gets one of its own", "held up"):
+                       "it gets one of its own", "held up",
+                       # PR #253 review round 3: never carried by two pull requests at once.
+                       "taken out of the held one"):
             self.assertIn(phrase, unsliced)
         # Round 2: a dropped or reversed slice moves its entries back. PR #251 review round 1: only before it lands.
         dropped = bullet("When a slice is dropped, or its decision reversed, before it lands")
@@ -557,7 +564,10 @@ class SkillCopyTest(unittest.TestCase):
                        # PR #253 review round 2: no entry being built or removed lacks a pointer, so the clash check
                        # sees every one, and only a removed feature is brought back.
                        "Each entry the fill writes as being built or being removed carries the pointer",
-                       "pointer (\"#N\") of the spec or issue that decided it"):
+                       "pointer (\"#N\") of the spec or issue that decided it",
+                       # PR #253 review round 3: such a pointer has no slice end to clear it, unless a spec takes it.
+                       "where no slice's last ticket moves it on, move it on and clear the pointer",
+                       "in a manifest-only pull request when that work lands"):
             self.assertIn(phrase, offer[0])
         self.assertNotIn("a ticket of its own", offer[0])
         # PR #247 review round 1, the owner's decisions: the creating ticket writes the path where the global rule looks,
@@ -600,7 +610,9 @@ class SkillCopyTest(unittest.TestCase):
                        "(status, any spec tied to it, owning area",
                        "on one tied to a spec, it reads that spec first and proposes nothing that conflicts with it",
                        # #252 decisions 1 to 3: a removed feature may come back; one spec per entry at a time.
-                       "no work on one marked as removed unless you decide to bring it back through a spec",
+                       # PR #253 review round 3: in the global rule's order, so no clause dangles.
+                       "on one marked as removed, it points at what replaces it and proposes no work",
+                       "proposes no work unless you decide to bring it back through a spec",
                        "Every entry a spec touches carries that spec's number", "one spec at a time",
                        "drop or finish that one first",
                        "`chief-of-staff` skill's `devops-manifest.md`",
