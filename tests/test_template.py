@@ -96,7 +96,9 @@ class ProjectConfigTest(unittest.TestCase):
 
     def test_the_project_settings_keys_are_exactly_these(self):
         s = load(".claude", "settings.json")
-        self.assertEqual(sorted(s), sorted(["$schema", "worktree", "skillOverrides", "hooks", "enabledPlugins"]))
+        self.assertEqual(sorted(s), sorted(["$schema", "disableClaudeAiConnectors", "worktree", "skillOverrides", "hooks", "enabledPlugins"]))
+        # This repo's own switch: the template leaves connectors alone (REMOVED_KEYS).
+        self.assertIs(s["disableClaudeAiConnectors"], True)
         # Matt Pocock's skills, at project scope: `claude plugin install ... --scope project` writes this.
         self.assertEqual(s["enabledPlugins"], {"mattpocock-skills@claude-plugins-official": True})
 
