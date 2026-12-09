@@ -191,7 +191,11 @@ class RulesAnchorTest(unittest.TestCase):
         self.assertTrue(lines_with(rule, "`chief-of-staff`"), rule)
         for word in (r"\bschema\b", r"\bCI\b", r"\.ya?ml\b", r"\.json\b"):
             self.assertNotRegex(rule, word)
-        self.assertNotIn("manifest", found["The lead"].lower())
+        # PR #251 review round 2: the lead's trivial things name the skill's one exception, the manifest-only pull
+        # request, so "delegate all building" does not contradict the skill.
+        lead = found["The lead"]
+        self.assertEqual(len(lines_with(lead, "manifest")), 1, lead)
+        self.assertTrue(lines_with(lead, "trivial", "manifest-only pull request", "`chief-of-staff`"), lead)
 
     def test_the_scope_comes_first_so_a_subagent_reads_it_before_the_lead_rules(self):
         names = list(sections(read(RULES)))
@@ -442,7 +446,7 @@ class SkillCopyTest(unittest.TestCase):
         # slice's integration branch is cut, so its builders read it; a dropped or reversed slice moves its entries back.
         # #248 item 4 revises round 2: a changed feature keeps its status, so main never shows a working one as unbuilt,
         # and a pointer to the spec marks the change.
-        for phrase in ("manifest-only pull request", "adds (new or planned) as being built", "being removed",
+        for phrase in ("manifest-only pull request", "adds (new or planned)", "being removed",
                        "keeping its status", "\"being changed by #N\"",
                        "`pre-merge-review`", "before the spec's integration branch is cut", "planned",
                        "dropped", "reversed", "moves each entry back to its earlier status", "clears the slice's pointers",
@@ -456,8 +460,13 @@ class SkillCopyTest(unittest.TestCase):
         # PR #251 review round 1: it adds, edits or deletes entries, from a worktree of its own off the default branch,
         # as its checkout may hold the integration branch and a merger.
         for phrase in ("manifest-only pull request yourself", "exception", "\"delegate all building\"",
-                       "adds, edits or deletes entries", "worktree of your own", "default branch"):
+                       "adds, edits or deletes entries", "worktree of your own", "default branch",
+                       # Round 2: the command that bases it on the default branch, and its removal after the merge.
+                       "`git worktree add -b <branch> <path> origin/<default branch>`", "`git fetch`",
+                       "remove it and its branch"):
             self.assertIn(phrase, spec[0])
+        # Round 2: a spec may bring back a feature marked removed or being removed; it is being built again.
+        self.assertIn("or brings back (removed or being removed) as being built", spec[0])
         # Round 2: only a ticket whose change alters what an entry records carries the criterion, so an early ticket of
         # a removal slice, which moves no status, carries none.
         tickets = lines_with(text, "`to-tickets`", "\"update the manifest entry\"", "criterion")
@@ -468,8 +477,10 @@ class SkillCopyTest(unittest.TestCase):
         # PR #251 review round 1: only the two statuses the slice set move on, never a planned entry beside them.
         self.assertIn("marked being built to shipped and each it marked being removed to removed", tickets[0])
         self.assertIn("slice's last ticket", tickets[0])
-        # #248 item 4: the changed features' pointers clear when the slice lands.
-        self.assertIn("clearing that pull request's pointers", tickets[0])
+        # #248 item 4: the changed features' pointers clear when the slice lands. PR #251 review round 2: only this
+        # spec's, on the default branch's current manifest, so another spec's pointer stays.
+        self.assertIn("first merges in the default branch", tickets[0])
+        self.assertIn("clearing this spec's pointers, keeping any other spec's", tickets[0])
         offer = lines_with(text, "without one", "offer")
         self.assertEqual(len(offer), 1, text)
         # Item 1: format-neutral; the project settles its format, so the file names none.
@@ -480,8 +491,11 @@ class SkillCopyTest(unittest.TestCase):
         # #248 item 8: the format research is no ticket, and the build spans areas, so the lead settles the format
         # first and the build is cut into tickets by the project's routing. PR #251 review round 1: one ticket creates
         # the file no builder owns, and each area's ticket is blocked by it.
-        for phrase in ("settle that format first", "filed in the wiki", "project's own routing",
-                       "a first ticket creates the file", "one ticket per area", "\"Blocked by\" the first"):
+        # Round 2: a chain, not a fan-out, so no two tickets edit the one file at once; its last ticket carries the
+        # end-to-end check.
+        for phrase in ("settle that format first", "filed in the wiki", "project's own routing", "chain of tickets",
+                       "a first ticket creates the file", "one ticket per area", "\"Blocked by\" the one before",
+                       "The chain's last ticket carries the end-to-end check", "every feature has an entry"):
             self.assertIn(phrase, offer[0])
         self.assertNotIn("a ticket of its own", offer[0])
         # PR #247 review round 1, the owner's decisions: the creating ticket writes the path where the global rule looks,
@@ -523,7 +537,8 @@ class SkillCopyTest(unittest.TestCase):
                        # Round 1: a dropped or reversed slice adds a pull request to the spec's one.
                        "each with its pre-merge review: one per spec",
                        "one more for each slice dropped or reversed before it lands",
-                       "one per feature decided without a slice"):
+                       # Round 2: as the skill words it, one may carry several such features.
+                       "one for features decided without a slice"):
             self.assertIn(phrase, manifest)
 
     def test_the_manual_carries_the_adr_redirect_and_the_pre_run_check(self):
