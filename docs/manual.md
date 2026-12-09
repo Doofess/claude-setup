@@ -207,12 +207,14 @@ lead, an always-on adaptation of Matt Pocock's `chief-of-staff` skill:
 - **Each project keeps a DevOps manifest**: one file listing every feature with its lifecycle status, in a format the
   project settles, at the path its CLAUDE.md or AGENTS.md names. Every session reads it before proposing or changing a
   feature, grilling or briefing. A session proposes only the removal of a feature marked as being removed, and no work
-  on one marked as removed, pointing at what replaces it instead. A change to what an entry records (status, owning
-  area, what the feature does or needs, where it was decided, what replaces it) updates the entry in the same commit.
-  The `chief-of-staff` skill's `devops-manifest.md` has the lead steer `to-spec` and `to-tickets` to keep it current,
-  and offer you one where a project has none; the pre-merge review adds a finding for such a change that leaves its
-  entry as it was. Each spec adds one manifest-only pull request, with its pre-merge review, that the lead opens
-  itself; so does each feature decided without a slice and each slice dropped or reversed.
+  on one marked as removed, pointing at what replaces it instead; on one marked as being changed by a spec, it reads
+  that spec first and proposes nothing that conflicts with it. A change to what an entry records (status, any spec
+  changing it, owning area, what the feature does or needs, where it was decided, what replaces it) updates the entry
+  in the same commit. The `chief-of-staff` skill's `devops-manifest.md` has the lead steer `to-spec` and `to-tickets`
+  to keep it current, and offer you one where a project has none; the pre-merge review adds a finding for such a
+  change that leaves its entry as it was. The lead opens the manifest's own pull requests itself, each with its
+  pre-merge review: one per spec, one more for each slice dropped or reversed before it lands, and one per feature
+  decided without a slice.
 - **Two reviews.** Inside Matt's skills, `code-review` means his `/mattpocock-skills:code-review` (the spec and the
   standards); the pre-merge review keeps Claude Code's `/code-review high` (correctness).
 - **It improves the setup with you.** After friction it offers an environment fix, and it never changes its own setup
