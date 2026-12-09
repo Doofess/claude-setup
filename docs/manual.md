@@ -252,6 +252,13 @@ checks each builder the tickets route to before the run, and holds the `implemen
 fix is on the branch the lead's checkout is on or you decline it. A builder spawned before the fix landed may still run
 its old agent file, so its resumes carry the step even after the fix lands.
 
+Before the first brief for work that adds or reworks a rule, hook, skill or agent file, the `chief-of-staff` skill's
+`case-pass.md` has the lead run a case pass: a fresh agent without Edit, Write or NotebookEdit, its shell kept to reads
+by its brief, lists the cases the design leaves open, and the lead grills you on all of them in one round. For large
+work it runs after the grilling and before `to-spec`, so the spec carries the answers; otherwise they go in one
+decisions comment on the issue, or the work's wiki page, and the brief points there. A one-line fix, a wording change
+and a review fix skip it; a SIM attempt takes it like any rule change.
+
 ### The wiki
 
 The wiki is a private repo, `Doofess/agent-wiki`, that the installer clones to `C:\dev\agent-wiki` on every PC and
