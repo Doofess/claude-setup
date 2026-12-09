@@ -170,6 +170,8 @@ class RulesAnchorTest(unittest.TestCase):
         self.assertTrue(rule, "missing section: DevOps manifest")
         self.assertTrue(lines_with(rule, "each project", "DevOps manifest", "feature", "lifecycle"), rule)
         self.assertTrue(lines_with(rule, "read it", "propose", "grill", "brief"), rule)
+        # #248 item 3: a builder changes a feature without proposing, grilling or briefing, so a change reads it too.
+        self.assertTrue(lines_with(rule, "read it", "propose or change a feature"), rule)
         # PR #247 review round 1: the removal itself is work on a feature being removed, so it stays allowed; and the
         # file name is the project's, so its CLAUDE.md (or AGENTS.md without one) names the path every session reads.
         self.assertTrue(lines_with(rule, "being removed", "only the removal"), rule)
@@ -181,10 +183,19 @@ class RulesAnchorTest(unittest.TestCase):
         self.assertTrue(lines_with(rule, "marks as removed", "what replaces it"), rule)
         # Round 3: the list of what an entry records agrees with the glossary's.
         self.assertTrue(lines_with(rule, "what its entry records", "where it was decided", "same commit"), rule)
+        # PR #251 review round 1, the owner's decision: the spec pointer is a field of the entry, as in the glossary,
+        # and a feature a spec is changing takes no proposal that conflicts with that spec.
+        self.assertTrue(lines_with(rule, "what its entry records", "(status, any spec changing it, owning area"), rule)
+        self.assertTrue(lines_with(rule, "marks as being changed by a spec", "read that spec first",
+                                   "nothing that conflicts with it"), rule)
         self.assertTrue(lines_with(rule, "`chief-of-staff`"), rule)
         for word in (r"\bschema\b", r"\bCI\b", r"\.ya?ml\b", r"\.json\b"):
             self.assertNotRegex(rule, word)
-        self.assertNotIn("manifest", found["The lead"].lower())
+        # PR #251 review round 2: the lead's trivial things name the skill's one exception, the manifest-only pull
+        # request, so "delegate all building" does not contradict the skill.
+        lead = found["The lead"]
+        self.assertEqual(len(lines_with(lead, "manifest")), 1, lead)
+        self.assertTrue(lines_with(lead, "trivial", "manifest-only pull request", "`chief-of-staff`"), lead)
 
     def test_the_scope_comes_first_so_a_subagent_reads_it_before_the_lead_rules(self):
         names = list(sections(read(RULES)))
@@ -433,10 +444,31 @@ class SkillCopyTest(unittest.TestCase):
         self.assertEqual(len(spec), 1, text)
         # Round 2, the owner's decisions: a changed feature is being built too; the pull request merges before the
         # slice's integration branch is cut, so its builders read it; a dropped or reversed slice moves its entries back.
-        for phrase in ("manifest-only pull request", "adds or changes as being built", "being removed",
+        # #248 item 4 revises round 2: a changed feature keeps its status, so main never shows a working one as unbuilt,
+        # and a pointer to the spec marks the change.
+        for phrase in ("manifest-only pull request", "adds (new or planned)", "being removed",
+                       "keeping its status", "\"being changed by #N\"",
                        "`pre-merge-review`", "before the spec's integration branch is cut", "planned",
-                       "dropped", "reversed", "moves its entries back"):
+                       "dropped", "reversed", "moves each entry back to its earlier status", "clears the slice's pointers",
+                       # PR #251 review round 1: moving back is only for a slice not yet landed.
+                       "before it lands", "A reversal after the slice lands is a new spec"):
             self.assertIn(phrase, spec[0])
+        # #248 item 2: an entry the slice added as new has no earlier status; the user picks deletion or planned.
+        for phrase in ("added as new", "ask the user", "delete it", "the spec issue keeps its history", "mark it planned"):
+            self.assertIn(phrase, spec[0])
+        # #248 item 1: the lead opens these pull requests itself, a named exception to delegating all building.
+        # PR #251 review round 1: it adds, edits or deletes entries, from a worktree of its own off the default branch,
+        # as its checkout may hold the integration branch and a merger.
+        for phrase in ("manifest-only pull request yourself", "exception", "\"delegate all building\"",
+                       "adds, edits or deletes entries", "worktree of your own", "default branch",
+                       # Round 2: the command that bases it on the default branch, and its removal after the merge.
+                       "`git worktree add -b <branch> <path> origin/<default branch>`", "`git fetch`",
+                       # Round 3: the merge needs the worktree left first, and a squash leaves the branch unmerged.
+                       "leave that worktree before merging",
+                       "remove the worktree and delete its branch with `git branch -D`"):
+            self.assertIn(phrase, spec[0])
+        # Round 2: a spec may bring back a feature marked removed or being removed; it is being built again.
+        self.assertIn("or brings back (removed or being removed) as being built", spec[0])
         # Round 2: only a ticket whose change alters what an entry records carries the criterion, so an early ticket of
         # a removal slice, which moves no status, carries none.
         tickets = lines_with(text, "`to-tickets`", "\"update the manifest entry\"", "criterion")
@@ -444,13 +476,31 @@ class SkillCopyTest(unittest.TestCase):
         self.assertIn("alters what an entry records", tickets[0])
         self.assertNotIn("adds, changes or removes", tickets[0])
         # PR #247 review round 3: "removed" alone matches inside "being removed", so the moves are pinned whole.
-        self.assertIn("being built to shipped and being removed to removed", tickets[0])
+        # PR #251 review round 1: only the two statuses the slice set move on, never a planned entry beside them.
+        self.assertIn("marked being built to shipped and each it marked being removed to removed", tickets[0])
         self.assertIn("slice's last ticket", tickets[0])
+        # #248 item 4: the changed features' pointers clear when the slice lands. PR #251 review round 2: only this
+        # spec's, on the default branch's current manifest, so another spec's pointer stays.
+        # Round 3: the fetched default branch, so the merge is never of a stale local copy.
+        self.assertIn("after a `git fetch`, merges in `origin/<default branch>`", tickets[0])
+        self.assertIn("clearing this spec's pointers, keeping any other spec's", tickets[0])
         offer = lines_with(text, "without one", "offer")
         self.assertEqual(len(offer), 1, text)
         # Item 1: format-neutral; the project settles its format, so the file names none.
         self.assertIn("industry-standard format the project settles by research", offer[0])
-        self.assertIn("(planned, being built, shipped, being removed, removed)", offer[0])
+        # PR #251 review round 1: the spec pointer is a field of its own, as in the glossary.
+        self.assertIn("(planned, being built, shipped, being removed, removed), any spec changing it, its owning area",
+                      offer[0])
+        # #248 item 8: the format research is no ticket, and the build spans areas, so the lead settles the format
+        # first and the build is cut into tickets by the project's routing. PR #251 review round 1: one ticket creates
+        # the file no builder owns, and each area's ticket is blocked by it.
+        # Round 2: a chain, not a fan-out, so no two tickets edit the one file at once; its last ticket carries the
+        # end-to-end check.
+        for phrase in ("settle that format first", "filed in the wiki", "project's own routing", "chain of tickets",
+                       "a first ticket creates the file", "one ticket per area", "\"Blocked by\" the one before",
+                       "The chain's last ticket carries the end-to-end check", "every feature has an entry"):
+            self.assertIn(phrase, offer[0])
+        self.assertNotIn("a ticket of its own", offer[0])
         # PR #247 review round 1, the owner's decisions: the creating ticket writes the path where the global rule looks,
         # and the route, as no builder owns the file: each entry goes with the change that needs it.
         for phrase in ("path", "`## DevOps manifest`", "route", "goes with the change that needs it",
@@ -459,18 +509,47 @@ class SkillCopyTest(unittest.TestCase):
         for word in (r"\bschema\b", r"\bCI\b", r"\.ya?ml\b", r"\.json\b"):
             self.assertNotRegex(text, word)
 
-    def test_the_manual_carries_the_adr_redirect_and_the_pre_run_check(self):
-        # PR #169 review round 1: the manual retells both rules for the user; pinning its key phrases keeps it from
+    def manual_paragraph(self, phrase):
+        # PR #169 review round 1: the manual retells the rules for the user; pinning its key phrases keeps it from
         # drifting from the skill. #165 item 8: its lines stay within 120 columns.
         paragraphs = read(os.path.join(ROOT, "docs", "manual.md")).split("\n\n")
+        # A list item's lines are indented, so whitespace runs collapse to one space.
+        found = [p for p in paragraphs if phrase in " ".join(p.split())]
+        self.assertEqual(len(found), 1, phrase)
+        for line in found[0].split("\n"):
+            self.assertLessEqual(len(line), 120, line)
+        return " ".join(found[0].split())
 
-        def paragraph(phrase):
-            found = [p for p in paragraphs if phrase in " ".join(p.split("\n"))]
-            self.assertEqual(len(found), 1, phrase)
-            for line in found[0].split("\n"):
-                self.assertLessEqual(len(line), 120, line)
-            return " ".join(found[0].split("\n"))
+    def test_the_manual_carries_the_devops_manifest(self):
+        # #248 item 7: pinned as its neighbours are. Item 3: changing a feature reads it too. Item 6: you learn of the
+        # extra pull requests the manifest costs.
+        # PR #251 review round 1: the bullet sits in a list, so it is the lines from its own "- **" to the next one's.
+        paragraphs = read(os.path.join(ROOT, "docs", "manual.md")).split("\n\n")
+        bullets = [b for p in paragraphs for b in re.split(r"(?m)^(?=- \*\*)", p)]
+        found = [b for b in bullets if b.startswith("- **Each project keeps a DevOps manifest**")]
+        self.assertEqual(len(found), 1, bullets)
+        for line in found[0].splitlines():
+            self.assertLessEqual(len(line), 120, line)
+        manifest = " ".join(found[0].split())
+        for phrase in ("at the path its CLAUDE.md or AGENTS.md names",
+                       "before proposing or changing a feature, grilling or briefing",
+                       # PR #251 review round 1: the list and the spec pointer's rule match the global rule's.
+                       "(status, any spec changing it, owning area",
+                       "being changed by a spec, it reads that spec first and proposes nothing that conflicts with it",
+                       "`chief-of-staff` skill's `devops-manifest.md`",
+                       # Round 1: a dropped or reversed slice adds a pull request to the spec's one.
+                       "each with its pre-merge review: one per spec",
+                       "one more for each slice dropped or reversed before it lands",
+                       # Round 2: as the skill words it, one may carry several such features.
+                       "one for features decided without a slice"):
+            self.assertIn(phrase, manifest)
+        # PR #251 review round 3: the delegation bullet names the manifest-only pull request among what the lead
+        # still does itself, as the global rules' The lead does.
+        self.assertIn("A lookup, a one-line doc fix or a manifest-only pull request it still does itself",
+                      self.manual_paragraph("**It delegates.**"))
 
+    def test_the_manual_carries_the_adr_redirect_and_the_pre_run_check(self):
+        paragraph = self.manual_paragraph
         adr = paragraph("puts decisions somewhere other than `docs/adr/`")
         for phrase in (PROJECT_RULES, "asks you where when it names no place"):
             self.assertIn(phrase, adr)
