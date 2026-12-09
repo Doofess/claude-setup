@@ -1164,6 +1164,15 @@ class FixStepTest(unittest.TestCase):
         self.assertEqual(len(row), 1)
         self.assertIn("each reason names what settles the finding, as step 4 says", self.flat(row[0]))
 
+    def test_a_feature_change_without_its_manifest_update_is_a_finding_where_the_project_keeps_one(self):
+        # #246 item 4 (the owner's decision of 2026-12-09): the built-in review knows nothing of the DevOps manifest,
+        # so the session adds the finding itself, before step 4 checks every finding; a project without one has none.
+        check = self.step("4. **Check the findings.**")
+        self.assertIn("where the project keeps a devops manifest", check)
+        self.assertLess(check.index("devops manifest"), check.index("a finding is a claim to check"))
+        for anchor in ("adds, changes or removes", "entry", "finding"):
+            self.assertIn(anchor, check[:check.index("a finding is a claim to check")])
+
     def test_a_claim_about_another_program_is_settled_by_running_it(self):
         # SIM 0024 (#148): a finding's claim about how bash reads a quote was "verified" by reading the guard, never
         # by running bash, and the fix built on it reopened a bypass. The run is local: what it writes stays out of the

@@ -160,6 +160,23 @@ class RulesAnchorTest(unittest.TestCase):
         self.assertIn("`## The lead`", first)
         self.assertNotIn("numbered", first)
 
+    def test_every_session_keeps_the_devops_manifest_and_the_lead_steps_sit_in_the_skill(self):
+        # #246 (the owner's decisions of 2026-12-09, SIM 0044): a lead proposed work on a feature the owner had decided
+        # to remove, as the decision lived only in an issue. The section binds every session, subagents included: read
+        # before proposing, grilling or briefing; no work on a feature being removed; the entry updated in the change's
+        # own commit. The lead-only steps sit in the skill, and each project settles its format, so the rule names none.
+        found = sections(read(RULES))
+        rule = found.get("DevOps manifest", "")
+        self.assertTrue(rule, "missing section: DevOps manifest")
+        self.assertTrue(lines_with(rule, "each project", "DevOps manifest", "feature", "lifecycle"), rule)
+        self.assertTrue(lines_with(rule, "read it", "propose", "grill", "brief"), rule)
+        self.assertTrue(lines_with(rule, "being removed"), rule)
+        self.assertTrue(lines_with(rule, "entry", "same commit"), rule)
+        self.assertTrue(lines_with(rule, "`chief-of-staff`"), rule)
+        for word in (r"\bschema\b", r"\bCI\b", r"\.ya?ml\b", r"\.json\b"):
+            self.assertNotRegex(rule, word)
+        self.assertNotIn("manifest", found["The lead"].lower())
+
     def test_the_scope_comes_first_so_a_subagent_reads_it_before_the_lead_rules(self):
         names = list(sections(read(RULES)))
         self.assertEqual(names[0], "Scope")
@@ -386,6 +403,29 @@ class SkillCopyTest(unittest.TestCase):
         self.assertTrue(lines_with(text, "routing rule", "`CLAUDE.md`", "`AGENTS.md`"), text)
         for line in lines_with(text, "`to-tickets`") + lines_with(text, "`implement-spec`"):
             self.assertIn("the user", line)
+
+    def test_the_lead_steers_the_devops_manifest_from_a_file_beside_the_skill(self):
+        # #246 item 3 (the owner's decision of 2026-12-09): the lead's steering of `to-spec` and `to-tickets`, the slice
+        # end and the offer to a project without one sit in devops-manifest.md, behind one pointer under Procedures. A
+        # project without a roster takes them too, so they stay out of roster-routing.md.
+        procedures = sections(read(SKILL))["Procedures"]
+        pointer = lines_with(procedures, "`devops-manifest.md`")
+        self.assertEqual(len(pointer), 1, procedures)
+        for token in ("`to-spec`", "`to-tickets`", "without one"):
+            self.assertIn(token, pointer[0])
+        self.assertNotIn("manifest", read(os.path.join(SKILL_DIR, "roster-routing.md")).lower())
+        text = read(os.path.join(SKILL_DIR, "devops-manifest.md"))
+        self.assertTrue(lines_with(text, "`to-spec`", "adds, changes or removes"), text)
+        self.assertTrue(lines_with(text, "`to-tickets`", "\"update the manifest entry\"", "criterion"), text)
+        self.assertTrue(lines_with(text, "slice", "being built", "shipped", "being removed", "removed"), text)
+        offer = lines_with(text, "without one", "offer")
+        self.assertEqual(len(offer), 1, text)
+        # Item 1: format-neutral; the project settles its format, so the file names none.
+        self.assertIn("industry-standard format the project settles by research", offer[0])
+        for status in ("planned", "being built", "shipped", "being removed", "removed"):
+            self.assertIn(status, offer[0])
+        for word in (r"\bschema\b", r"\bCI\b", r"\.ya?ml\b", r"\.json\b"):
+            self.assertNotRegex(text, word)
 
     def test_the_manual_carries_the_adr_redirect_and_the_pre_run_check(self):
         # PR #169 review round 1: the manual retells both rules for the user; pinning its key phrases keeps it from
