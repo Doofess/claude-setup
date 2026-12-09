@@ -493,11 +493,28 @@ class RosterTest(unittest.TestCase):
 
     def test_the_strict_git_guard_profiles_say_to_edit_text_holding_their_words_with_the_edit_tool(self):
         # #94 item 13: builder and merger count a git or gh word anywhere in a command (the user kept them strict,
-        # 2026-11-30, sim 0007 attempt 3), so a sed or heredoc over such text is refused.
+        # 2026-11-30, sim 0007 attempt 3), so a sed or heredoc over such text is refused. A builder's editing step
+        # sends every file change through Edit or Write (#256), which covers it, so only the merger's guards say it.
         for name in BUILDERS + ("merger",):
-            guards = self.agents[name][1].split("\n## Guards\n", 1)[1].split("\n## ", 1)[0]
+            guards = self.section(name, "Guards")
             self.assertIn("anywhere in a command", guards, name)
-            self.assertIn("Edit tool", guards, name)
+            self.assertEqual("Edit tool" in guards, name == "merger", name)
+
+    def test_every_builder_changes_files_with_edit_or_write_at_its_editing_step(self):
+        # #256 (SIM 0033): in bypass mode Claude Code's own note offers sed, heredocs or short scripts for small file
+        # changes, and on 2026-12-09 a builder emptied a test file with a scripted write. The line names that note, so
+        # it outranks it, at the step where the builder edits, with a reason: check_edit.py runs only on Edit and
+        # Write, and docs-writer, which has no check_edit.py, gets the emptied file.
+        for name in BUILDERS:
+            loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
+            start, end = ("**Red, then green.**", "**Docs.**") if name in CODE_BUILDERS else ("**Write**", "**Whole suite")
+            step = loop[loop.index(start):loop.index(end)]
+            self.assertIn("Edit or Write", step, name)
+            self.assertIn("bypass-mode note", step, name)
+            checked = CHECK_EDIT in ROSTER[name][4]
+            self.assertEqual("`check_edit.py`" in step, checked, name)
+            if not checked:
+                self.assertIn("emptied", step, name)
 
     def test_the_scout_profile_agents_say_to_search_for_git_and_gh_as_g_i_t(self):
         # PR #96 review round 4 (sim 0007 attempt 5): the scout profile counts a git or gh word anywhere too, a
