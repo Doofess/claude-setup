@@ -1167,10 +1167,12 @@ class FixStepTest(unittest.TestCase):
     def test_a_feature_change_without_its_manifest_update_is_a_finding_where_the_project_keeps_one(self):
         # #246 item 4 (the owner's decision of 2026-12-09): the built-in review knows nothing of the DevOps manifest,
         # so the session adds the finding itself, before step 4 checks every finding; a project without one has none.
+        # PR #247 review round 1: the project names its manifest where the global rule says, and from round 3 on the
+        # missing update is fixed as a defect the PR introduces, not filed as an uncovered case.
         check = self.step("4. **Check the findings.**")
-        self.assertIn("where the project keeps a devops manifest", check)
+        self.assertIn("where the project names a devops manifest", check)
         self.assertLess(check.index("devops manifest"), check.index("a finding is a claim to check"))
-        for anchor in ("adds, changes or removes", "entry", "finding"):
+        for anchor in ("`## devops manifest`", "adds, changes or removes", "entry", "a defect the pr introduces"):
             self.assertIn(anchor, check[:check.index("a finding is a claim to check")])
 
     def test_a_claim_about_another_program_is_settled_by_running_it(self):
