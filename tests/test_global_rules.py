@@ -160,6 +160,32 @@ class RulesAnchorTest(unittest.TestCase):
         self.assertIn("`## The lead`", first)
         self.assertNotIn("numbered", first)
 
+    def test_every_session_keeps_the_devops_manifest_and_the_lead_steps_sit_in_the_skill(self):
+        # #246 (the owner's decisions of 2026-12-09, SIM 0044): a lead proposed work on a feature the owner had decided
+        # to remove, as the decision lived only in an issue. The section binds every session, subagents included: read
+        # before proposing, grilling or briefing; no work on a feature being removed; the entry updated in the change's
+        # own commit. The lead-only steps sit in the skill, and each project settles its format, so the rule names none.
+        found = sections(read(RULES))
+        rule = found.get("DevOps manifest", "")
+        self.assertTrue(rule, "missing section: DevOps manifest")
+        self.assertTrue(lines_with(rule, "each project", "DevOps manifest", "feature", "lifecycle"), rule)
+        self.assertTrue(lines_with(rule, "read it", "propose", "grill", "brief"), rule)
+        # PR #247 review round 1: the removal itself is work on a feature being removed, so it stays allowed; and the
+        # file name is the project's, so its CLAUDE.md (or AGENTS.md without one) names the path every session reads.
+        self.assertTrue(lines_with(rule, "being removed", "only the removal"), rule)
+        # Round 2, the owner's decisions: no precedence between the two files, as a CLAUDE.md may only import
+        # AGENTS.md; a removed feature takes no work and points at what replaces it; and only a change to what an
+        # entry records updates it, so a bug fix or a refactor that alters none of it needs no update.
+        self.assertTrue(lines_with(rule, "path", "CLAUDE.md or AGENTS.md names"), rule)
+        self.assertNotIn("where it has no", rule)
+        self.assertTrue(lines_with(rule, "marks as removed", "what replaces it"), rule)
+        # Round 3: the list of what an entry records agrees with the glossary's.
+        self.assertTrue(lines_with(rule, "what its entry records", "where it was decided", "same commit"), rule)
+        self.assertTrue(lines_with(rule, "`chief-of-staff`"), rule)
+        for word in (r"\bschema\b", r"\bCI\b", r"\.ya?ml\b", r"\.json\b"):
+            self.assertNotRegex(rule, word)
+        self.assertNotIn("manifest", found["The lead"].lower())
+
     def test_the_scope_comes_first_so_a_subagent_reads_it_before_the_lead_rules(self):
         names = list(sections(read(RULES)))
         self.assertEqual(names[0], "Scope")
@@ -386,6 +412,52 @@ class SkillCopyTest(unittest.TestCase):
         self.assertTrue(lines_with(text, "routing rule", "`CLAUDE.md`", "`AGENTS.md`"), text)
         for line in lines_with(text, "`to-tickets`") + lines_with(text, "`implement-spec`"):
             self.assertIn("the user", line)
+
+    def test_the_lead_steers_the_devops_manifest_from_a_file_beside_the_skill(self):
+        # #246 item 3 (the owner's decision of 2026-12-09): the lead's steering of `to-spec` and `to-tickets`, the slice
+        # end and the offer to a project without one sit in devops-manifest.md, behind one pointer under Procedures. A
+        # project without a roster takes them too, so they stay out of roster-routing.md.
+        procedures = sections(read(SKILL))["Procedures"]
+        pointer = lines_with(procedures, "`devops-manifest.md`")
+        self.assertEqual(len(pointer), 1, procedures)
+        # PR #247 review round 3: the pointer reaches the file's other branches too, a feature decided without a slice
+        # and a dropped or reversed slice.
+        for token in ("`to-spec`", "`to-tickets`", "without one", "without a slice", "dropped or reversed"):
+            self.assertIn(token, pointer[0])
+        self.assertNotIn("manifest", read(os.path.join(SKILL_DIR, "roster-routing.md")).lower())
+        text = read(os.path.join(SKILL_DIR, "devops-manifest.md"))
+        self.assertTrue(lines_with(text, "`to-spec`", "adds, changes or removes"), text)
+        # PR #247 review round 1, the owner's decision: a spec's decision reaches the default branch ahead of its slice,
+        # in a manifest-only pull request, so no session reads a feature being removed as shipped meanwhile.
+        spec = lines_with(text, "`to-spec`")
+        self.assertEqual(len(spec), 1, text)
+        # Round 2, the owner's decisions: a changed feature is being built too; the pull request merges before the
+        # slice's integration branch is cut, so its builders read it; a dropped or reversed slice moves its entries back.
+        for phrase in ("manifest-only pull request", "adds or changes as being built", "being removed",
+                       "`pre-merge-review`", "before the spec's integration branch is cut", "planned",
+                       "dropped", "reversed", "moves its entries back"):
+            self.assertIn(phrase, spec[0])
+        # Round 2: only a ticket whose change alters what an entry records carries the criterion, so an early ticket of
+        # a removal slice, which moves no status, carries none.
+        tickets = lines_with(text, "`to-tickets`", "\"update the manifest entry\"", "criterion")
+        self.assertEqual(len(tickets), 1, text)
+        self.assertIn("alters what an entry records", tickets[0])
+        self.assertNotIn("adds, changes or removes", tickets[0])
+        # PR #247 review round 3: "removed" alone matches inside "being removed", so the moves are pinned whole.
+        self.assertIn("being built to shipped and being removed to removed", tickets[0])
+        self.assertIn("slice's last ticket", tickets[0])
+        offer = lines_with(text, "without one", "offer")
+        self.assertEqual(len(offer), 1, text)
+        # Item 1: format-neutral; the project settles its format, so the file names none.
+        self.assertIn("industry-standard format the project settles by research", offer[0])
+        self.assertIn("(planned, being built, shipped, being removed, removed)", offer[0])
+        # PR #247 review round 1, the owner's decisions: the creating ticket writes the path where the global rule looks,
+        # and the route, as no builder owns the file: each entry goes with the change that needs it.
+        for phrase in ("path", "`## DevOps manifest`", "route", "goes with the change that needs it",
+                       "any builder edits its own feature's entry"):
+            self.assertIn(phrase, offer[0])
+        for word in (r"\bschema\b", r"\bCI\b", r"\.ya?ml\b", r"\.json\b"):
+            self.assertNotRegex(text, word)
 
     def test_the_manual_carries_the_adr_redirect_and_the_pre_run_check(self):
         # PR #169 review round 1: the manual retells both rules for the user; pinning its key phrases keeps it from
