@@ -503,16 +503,19 @@ class RosterTest(unittest.TestCase):
             if name in BUILDERS:
                 self.assertIn("Edit or Write", lines_with_text(guards, "anywhere in a command")[0], name)
 
-    def test_every_builder_changes_files_with_edit_or_write_throughout_its_ticket_loop(self):
+    def test_every_builder_changes_a_files_text_with_edit_or_write_throughout_its_ticket_loop(self):
         # #256 (SIM 0033): in bypass mode Claude Code's own note offers sed, heredocs or short scripts for small file
         # changes, and on 2026-12-09 a builder emptied a test file with a scripted write. The line names that note, so
         # it outranks it, in the loop's opening, so every step that edits (the build, the docs, a merge's conflicts)
         # carries it, with a reason: check_edit.py runs only on Edit and Write, and docs-writer, which has no
-        # check_edit.py, gets the emptied file (PR #257 review round 1, item 1).
+        # check_edit.py, gets the emptied file (PR #257 review round 1, item 1). It covers a file's text: a generated
+        # file comes from its tool, and a delete or rename goes through git, as a delete by Write would empty the file
+        # (round 2).
         for name in BUILDERS:
             loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
             opening = loop[:loop.index("1. **Ticket.**")]
-            self.assertIn("Edit or Write", opening, name)
+            for token in ("text with Edit or Write", "generated file", "`git rm`", "`git mv`"):
+                self.assertIn(token, opening, name)
             self.assertIn("bypass-mode note", opening, name)
             self.assertEqual(loop.count("bypass-mode note"), 1, name)  # one place, the opening
             checked = CHECK_EDIT in ROSTER[name][4]
