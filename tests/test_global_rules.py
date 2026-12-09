@@ -180,22 +180,31 @@ class RulesAnchorTest(unittest.TestCase):
         # entry records updates it, so a bug fix or a refactor that alters none of it needs no update.
         self.assertTrue(lines_with(rule, "path", "CLAUDE.md or AGENTS.md names"), rule)
         self.assertNotIn("where it has no", rule)
-        self.assertTrue(lines_with(rule, "marks as removed", "what replaces it"), rule)
+        self.assertTrue(lines_with(rule, "marked removed", "what replaces it"), rule)
+        # #252 decision 2: the user may still bring a removed feature back, through a new spec.
+        self.assertTrue(lines_with(rule, "marked removed", "propose none unless the user decides to bring it back"),
+                        rule)
         # Round 3: the list of what an entry records agrees with the glossary's.
         self.assertTrue(lines_with(rule, "what its entry records", "where it was decided", "same commit"), rule)
         # PR #251 review round 1, the owner's decision: the spec pointer is a field of the entry, as in the glossary,
-        # and a feature a spec is changing takes no proposal that conflicts with that spec.
-        self.assertTrue(lines_with(rule, "what its entry records", "(status, any spec changing it, owning area"), rule)
-        self.assertTrue(lines_with(rule, "marks as being changed by a spec", "read that spec first",
-                                   "nothing that conflicts with it"), rule)
+        # and a feature a spec is changing takes no proposal that conflicts with that spec. #252 decision 3: every entry
+        # a spec touches carries its pointer, being built, changed or being removed, so the clause covers them all.
+        self.assertTrue(lines_with(rule, "what its entry records", "(status, any spec tied to it, owning area"), rule)
+        self.assertTrue(lines_with(rule, "tied to a spec", "read that spec first", "nothing that conflicts with it"),
+                        rule)
+        self.assertNotIn("being changed", rule)
         self.assertTrue(lines_with(rule, "`chief-of-staff`"), rule)
         for word in (r"\bschema\b", r"\bCI\b", r"\.ya?ml\b", r"\.json\b"):
             self.assertNotRegex(rule, word)
-        # PR #251 review round 2: the lead's trivial things name the skill's one exception, the manifest-only pull
-        # request, so "delegate all building" does not contradict the skill.
+        # PR #251 review round 2: the lead names the skill's one exception, the manifest-only pull request, so
+        # "delegate all building" does not contradict the skill. #252 item 9: as an exception to delegating, never a
+        # trivial thing, so the lead keeps the skill's worktree and review.
         lead = found["The lead"]
-        self.assertEqual(len(lines_with(lead, "manifest")), 1, lead)
-        self.assertTrue(lines_with(lead, "trivial", "manifest-only pull request", "`chief-of-staff`"), lead)
+        line = lines_with(lead, "manifest")
+        self.assertEqual(len(line), 1, lead)
+        self.assertIn("Delegate all building to fresh subagents, except a manifest-only pull request", line[0])
+        self.assertIn("`chief-of-staff`", line[0])
+        self.assertNotIn("manifest", line[0].split("trivial", 1)[1])
 
     def test_the_scope_comes_first_so_a_subagent_reads_it_before_the_lead_rules(self):
         names = list(sections(read(RULES)))
@@ -437,59 +446,87 @@ class SkillCopyTest(unittest.TestCase):
             self.assertIn(token, pointer[0])
         self.assertNotIn("manifest", read(os.path.join(SKILL_DIR, "roster-routing.md")).lower())
         text = read(os.path.join(SKILL_DIR, "devops-manifest.md"))
-        self.assertTrue(lines_with(text, "`to-spec`", "adds, changes or removes"), text)
+
+        def bullet(head):
+            # #252: one bullet per branch the pointer names, plus the steps every manifest-only pull request shares.
+            found = [l for l in text.splitlines() if l.startswith("- **" + head)]
+            self.assertEqual(len(found), 1, head)
+            return found[0]
+
+        spec = bullet("When the user runs `to-spec`")
+        self.assertIn("adds, changes or removes", spec)
         # PR #247 review round 1, the owner's decision: a spec's decision reaches the default branch ahead of its slice,
         # in a manifest-only pull request, so no session reads a feature being removed as shipped meanwhile.
-        spec = lines_with(text, "`to-spec`")
-        self.assertEqual(len(spec), 1, text)
-        # Round 2, the owner's decisions: a changed feature is being built too; the pull request merges before the
-        # slice's integration branch is cut, so its builders read it; a dropped or reversed slice moves its entries back.
-        # #248 item 4 revises round 2: a changed feature keeps its status, so main never shows a working one as unbuilt,
-        # and a pointer to the spec marks the change.
-        for phrase in ("manifest-only pull request", "adds (new or planned)", "being removed",
-                       "keeping its status", "\"being changed by #N\"",
-                       "`pre-merge-review`", "before the spec's integration branch is cut", "planned",
-                       "dropped", "reversed", "moves each entry back to its earlier status", "clears the slice's pointers",
-                       # PR #251 review round 1: moving back is only for a slice not yet landed.
-                       "before it lands", "A reversal after the slice lands is a new spec"):
-            self.assertIn(phrase, spec[0])
-        # #248 item 2: an entry the slice added as new has no earlier status; the user picks deletion or planned.
-        for phrase in ("added as new", "ask the user", "delete it", "the spec issue keeps its history", "mark it planned"):
-            self.assertIn(phrase, spec[0])
+        # Round 2, the owner's decisions: the pull request merges before the slice's integration branch is cut, so its
+        # builders read it. #248 item 4 revises round 2: a changed feature keeps its status, so main never shows a
+        # working one as unbuilt. #252 decision 3: every entry the spec touches carries its pointer.
+        for phrase in ("manifest-only pull request", "adds (new or planned)", "as being removed",
+                       "leaves each it changes at its status", "gives every one the spec's pointer (\"#N\")",
+                       "before the spec's integration branch is cut"):
+            self.assertIn(phrase, spec)
+        # Round 2, #252 decision 1: a feature brought back is being built again; one being removed carries its removal
+        # spec's pointer, so only a removed one is brought back.
+        self.assertIn("or brings back (removed) as being built", spec)
+        # #252 decision 1: one spec per entry at a time. A clash goes to the user before the pull request opens, and
+        # the user drops or finishes the other spec; an open manifest-only pull request counts, as main lacks it yet.
+        for phrase in ("one spec at a time", "another spec's pointer, on the fetched default branch",
+                       "manifest-only pull request still open", "raise the clash with the user",
+                       "drops or finishes that spec first"):
+            self.assertIn(phrase, spec)
+        # #252 decision 4: such a feature rides in the next spec's pull request, its own only with no spec near.
+        unsliced = bullet("When a feature is decided without a slice")
+        for phrase in ("as planned", "in the next spec's manifest-only pull request", "it gets one of its own",
+                       "held up"):
+            self.assertIn(phrase, unsliced)
+        # Round 2: a dropped or reversed slice moves its entries back. PR #251 review round 1: only before it lands.
+        dropped = bullet("When a slice is dropped, or its decision reversed, before it lands")
+        for phrase in ("if its manifest-only pull request is still open, close it unmerged",
+                       "moves each of the slice's entries back to its earlier status", "clears the slice's pointers",
+                       # #252: a feature decided without a slice that rode along was never the slice's.
+                       "rode along stays planned", "in a pull request of its own if the closed one carried it",
+                       "A reversal after the slice lands is a new spec",
+                       # #248 item 2: an entry the slice added as new has no earlier status; the user picks.
+                       "added as new", "ask the user", "delete it", "the spec issue keeps its history",
+                       "mark it planned"):
+            self.assertIn(phrase, dropped)
         # #248 item 1: the lead opens these pull requests itself, a named exception to delegating all building.
         # PR #251 review round 1: it adds, edits or deletes entries, from a worktree of its own off the default branch,
         # as its checkout may hold the integration branch and a merger.
-        for phrase in ("manifest-only pull request yourself", "exception", "\"delegate all building\"",
+        each = bullet("Each manifest-only pull request")
+        for phrase in ("open it yourself", "exception", "\"delegate all building\"",
                        "adds, edits or deletes entries", "worktree of your own", "default branch",
                        # Round 2: the command that bases it on the default branch, and its removal after the merge.
                        "`git worktree add -b <branch> <path> origin/<default branch>`", "`git fetch`",
+                       # #252 item 8: the worktree's place, and the lead works from it.
+                       "`<path>` in the project's worktree folder", "`.claude/worktrees/`",
+                       "Edit, commit and open it from that worktree",
+                       "`pre-merge-review`",
                        # Round 3: the merge needs the worktree left first, and a squash leaves the branch unmerged.
                        "leave that worktree before merging",
                        "remove the worktree and delete its branch with `git branch -D`"):
-            self.assertIn(phrase, spec[0])
-        # Round 2: a spec may bring back a feature marked removed or being removed; it is being built again.
-        self.assertIn("or brings back (removed or being removed) as being built", spec[0])
+            self.assertIn(phrase, each)
         # Round 2: only a ticket whose change alters what an entry records carries the criterion, so an early ticket of
         # a removal slice, which moves no status, carries none.
-        tickets = lines_with(text, "`to-tickets`", "\"update the manifest entry\"", "criterion")
-        self.assertEqual(len(tickets), 1, text)
-        self.assertIn("alters what an entry records", tickets[0])
-        self.assertNotIn("adds, changes or removes", tickets[0])
+        tickets = bullet("When the user runs `to-tickets`")
+        for phrase in ("\"update the manifest entry\"", "criterion", "alters what an entry records"):
+            self.assertIn(phrase, tickets)
+        self.assertNotIn("adds, changes or removes", tickets)
         # PR #247 review round 3: "removed" alone matches inside "being removed", so the moves are pinned whole.
         # PR #251 review round 1: only the two statuses the slice set move on, never a planned entry beside them.
-        self.assertIn("marked being built to shipped and each it marked being removed to removed", tickets[0])
-        self.assertIn("slice's last ticket", tickets[0])
-        # #248 item 4: the changed features' pointers clear when the slice lands. PR #251 review round 2: only this
-        # spec's, on the default branch's current manifest, so another spec's pointer stays.
-        # Round 3: the fetched default branch, so the merge is never of a stale local copy.
-        self.assertIn("after a `git fetch`, merges in `origin/<default branch>`", tickets[0])
-        self.assertIn("clearing this spec's pointers, keeping any other spec's", tickets[0])
+        self.assertIn("marked being built to shipped and each it marked being removed to removed", tickets)
+        self.assertIn("slice's last ticket", tickets)
+        # #252: a feature brought back no longer points at a replacement once it ships.
+        self.assertIn("drops the replacement named on each entry the slice brought back", tickets)
+        # #248 item 4: the pointers clear when the slice lands, on the default branch's current manifest. #252 item 5:
+        # the fetch and merge are its builder's step.
+        self.assertIn("its builder, after a `git fetch`, merges in `origin/<default branch>`", tickets)
+        self.assertIn("clears this spec's pointers", tickets)
         offer = lines_with(text, "without one", "offer")
         self.assertEqual(len(offer), 1, text)
         # Item 1: format-neutral; the project settles its format, so the file names none.
         self.assertIn("industry-standard format the project settles by research", offer[0])
         # PR #251 review round 1: the spec pointer is a field of its own, as in the glossary.
-        self.assertIn("(planned, being built, shipped, being removed, removed), any spec changing it, its owning area",
+        self.assertIn("(planned, being built, shipped, being removed, removed), any spec tied to it, its owning area",
                       offer[0])
         # #248 item 8: the format research is no ticket, and the build spans areas, so the lead settles the format
         # first and the build is cut into tickets by the project's routing. PR #251 review round 1: one ticket creates
@@ -520,33 +557,46 @@ class SkillCopyTest(unittest.TestCase):
             self.assertLessEqual(len(line), 120, line)
         return " ".join(found[0].split())
 
+    def manual_bullet(self, head):
+        # PR #251 review round 1: a bullet in a list is the lines from its own "- **" to the next one's, as a paragraph
+        # holds the whole list. Its lines stay within 120 columns too.
+        paragraphs = read(os.path.join(ROOT, "docs", "manual.md")).split("\n\n")
+        bullets = [b for p in paragraphs for b in re.split(r"(?m)^(?=- \*\*)", p)]
+        found = [b for b in bullets if b.startswith("- **" + head)]
+        self.assertEqual(len(found), 1, head)
+        for line in found[0].splitlines():
+            self.assertLessEqual(len(line), 120, line)
+        return " ".join(found[0].split())
+
     def test_the_manual_carries_the_devops_manifest(self):
         # #248 item 7: pinned as its neighbours are. Item 3: changing a feature reads it too. Item 6: you learn of the
         # extra pull requests the manifest costs.
-        # PR #251 review round 1: the bullet sits in a list, so it is the lines from its own "- **" to the next one's.
-        paragraphs = read(os.path.join(ROOT, "docs", "manual.md")).split("\n\n")
-        bullets = [b for p in paragraphs for b in re.split(r"(?m)^(?=- \*\*)", p)]
-        found = [b for b in bullets if b.startswith("- **Each project keeps a DevOps manifest**")]
-        self.assertEqual(len(found), 1, bullets)
-        for line in found[0].splitlines():
-            self.assertLessEqual(len(line), 120, line)
-        manifest = " ".join(found[0].split())
+        manifest = self.manual_bullet("Each project keeps a DevOps manifest**")
         for phrase in ("at the path its CLAUDE.md or AGENTS.md names",
                        "before proposing or changing a feature, grilling or briefing",
                        # PR #251 review round 1: the list and the spec pointer's rule match the global rule's.
-                       "(status, any spec changing it, owning area",
-                       "being changed by a spec, it reads that spec first and proposes nothing that conflicts with it",
+                       "(status, any spec tied to it, owning area",
+                       "on one tied to a spec, it reads that spec first and proposes nothing that conflicts with it",
+                       # #252 decisions 1 to 3: a removed feature may come back; one spec per entry at a time.
+                       "no work on one marked as removed unless you decide to bring it back",
+                       "Every entry a spec touches carries that spec's number", "one spec at a time",
+                       "drop or finish that one first",
                        "`chief-of-staff` skill's `devops-manifest.md`",
                        # Round 1: a dropped or reversed slice adds a pull request to the spec's one.
-                       "each with its pre-merge review: one per spec",
+                       "each from its own worktree with its pre-merge review: one per spec",
                        "one more for each slice dropped or reversed before it lands",
-                       # Round 2: as the skill words it, one may carry several such features.
-                       "one for features decided without a slice"):
+                       # Round 2: as the skill words it, one may carry several such features. #252 decision 4: they
+                       # ride in the next spec's pull request when one is due soon.
+                       "one for features decided without a slice when no spec is due soon to carry them"):
             self.assertIn(phrase, manifest)
-        # PR #251 review round 3: the delegation bullet names the manifest-only pull request among what the lead
-        # still does itself, as the global rules' The lead does.
-        self.assertIn("A lookup, a one-line doc fix or a manifest-only pull request it still does itself",
-                      self.manual_paragraph("**It delegates.**"))
+        self.assertNotIn("being changed", manifest)
+        # PR #251 review round 3: the delegation bullet names the manifest-only pull request, as the global rules' The
+        # lead does. #252 items 6 and 9: pinned on its own bullet, as the one exception to delegating, never a trivial
+        # thing, so its worktree and review stay.
+        delegates = self.manual_bullet("It delegates.**")
+        self.assertIn("A lookup or a one-line doc fix it still does itself", delegates)
+        self.assertIn("a manifest-only pull request, the one exception the `chief-of-staff` skill makes to delegating, "
+                      "from its own worktree and with its pre-merge review", delegates)
 
     def test_the_manual_carries_the_adr_redirect_and_the_pre_run_check(self):
         paragraph = self.manual_paragraph

@@ -190,7 +190,9 @@ lead, an always-on adaptation of Matt Pocock's `chief-of-staff` skill:
 - **It delegates.** Building goes to fresh subagents, so the lead's own context stays free for you, for planning and for
   memory. Whenever the work splits into independent parts (research beside building beside verifying), it keeps three to
   four agents running at once in the background; the rules say so outright, since Claude Code's own guidance leans
-  against spawning agents. A lookup, a one-line doc fix or a manifest-only pull request it still does itself.
+  against spawning agents. A lookup or a one-line doc fix it still does itself. It also builds a manifest-only pull
+  request, the one exception the `chief-of-staff` skill makes to delegating, from its own worktree and with its
+  pre-merge review.
 - **It briefs with pointers.** A brief gives the goal, what is ruled out and the scope, and points at files, issues,
   commits and wiki pages instead of retyping them. A result comes back to you outcome first, with anything you must
   decide.
@@ -207,14 +209,16 @@ lead, an always-on adaptation of Matt Pocock's `chief-of-staff` skill:
 - **Each project keeps a DevOps manifest**: one file listing every feature with its lifecycle status, in a format the
   project settles, at the path its CLAUDE.md or AGENTS.md names. Every session reads it before proposing or changing a
   feature, grilling or briefing. A session proposes only the removal of a feature marked as being removed, and no work
-  on one marked as removed, pointing at what replaces it instead; on one marked as being changed by a spec, it reads
-  that spec first and proposes nothing that conflicts with it. A change to what an entry records (status, any spec
-  changing it, owning area, what the feature does or needs, where it was decided, what replaces it) updates the entry
-  in the same commit. The `chief-of-staff` skill's `devops-manifest.md` has the lead steer `to-spec` and `to-tickets`
-  to keep it current, and offer you one where a project has none; the pre-merge review adds a finding for such a
-  change that leaves its entry as it was. The lead opens the manifest's own pull requests itself, each with its
-  pre-merge review: one per spec, one more for each slice dropped or reversed before it lands, and one for features
-  decided without a slice.
+  on one marked as removed unless you decide to bring it back, pointing at what replaces it instead; on one tied to a
+  spec, it reads that spec first and proposes nothing that conflicts with it. A change to what an entry records
+  (status, any spec tied to it, owning area, what the feature does or needs, where it was decided, what replaces it)
+  updates the entry in the same commit. The `chief-of-staff` skill's `devops-manifest.md` has the lead steer `to-spec`
+  and `to-tickets` to keep it current, and offer you one where a project has none; the pre-merge review adds a finding
+  for such a change that leaves its entry as it was. Every entry a spec touches carries that spec's number, and an
+  entry takes one spec at a time: when a new spec names a feature another spec holds, the lead asks you to drop or
+  finish that one first. The lead opens the manifest's own pull requests itself, each from its own worktree with its
+  pre-merge review: one per spec, one more for each slice dropped or reversed before it lands (if the spec's is still
+  open, it is closed instead), and one for features decided without a slice when no spec is due soon to carry them.
 - **Two reviews.** Inside Matt's skills, `code-review` means his `/mattpocock-skills:code-review` (the spec and the
   standards); the pre-merge review keeps Claude Code's `/code-review high` (correctness).
 - **It improves the setup with you.** After friction it offers an environment fix, and it never changes its own setup
