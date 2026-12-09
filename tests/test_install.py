@@ -4946,6 +4946,12 @@ class SetupCheckStaticTest(unittest.TestCase):
         text = read("skills", "setup-check", "SKILL.md")
         return text[text.index("**Clean slate.**"):text.index("\n8. ")]
 
+    def test_claude_ais_synced_skills_and_plugins_are_allowed_never_required(self):
+        # The template sets syncClaudeAiSkills and syncClaudeAiPlugins false, so a correct install has neither.
+        step = " ".join(self.clean_slate_step().split())
+        self.assertIn("`synced` allowed but never required, as are `@synced` plugins", step)
+        self.assertNotIn("(and claude.ai's `synced`)", step)
+
     def test_every_skill_folder_the_installer_removes_is_named_gone(self):
         # #199 review 4: the clean slate's folders and the retired skills (`Retired skills` row) must be absent, so the
         # step that lists what `~/.claude/skills` holds names each one.
@@ -5588,7 +5594,7 @@ class NewPcBase:
                           ("env", [("X", "t"), ("Y", "3")]), ("added", True)])
 
     def test_the_claude_ai_switches_land_as_booleans_and_a_rerun_keeps_them(self):
-        # The template's top-level booleans through step 4's read, merge and write: over no file (the clean slate's
+        # The template's top-level booleans through step 4's read, merge and write: over an empty object (the clean slate's
         # fresh write merges into {} too), over the opposite values (the repo wins), and again over the result.
         body = ("$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
                 "$once = ConvertTo-SettingsJson (Merge-ClaudeSettings (ConvertFrom-JsonExact $in.text) $tpl 'C:\\r'); "

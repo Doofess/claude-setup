@@ -53,7 +53,7 @@ class TemplatePolicyTest(unittest.TestCase):
         self.assertEqual(t["feedbackDrafts"], "off")
 
     def test_no_cli_session_loads_claude_ais_synced_plugins_skills_or_connectors(self):
-        # All three belong to the desktop app, not the CLI. assertIs, so a "false" string or a 0 fails.
+        # All three are for claude.ai chat, not Claude Code sessions. assertIs, so a "false" string or a 0 fails.
         t = template()
         self.assertIs(t["disableClaudeAiConnectors"], True)
         self.assertIs(t["syncClaudeAiPlugins"], False)
