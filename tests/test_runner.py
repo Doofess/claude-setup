@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 
@@ -252,10 +253,62 @@ class RunnerTest(unittest.TestCase):
         self.assertIn("waiting", said)
         self.assertIn("pid %d" % holder.pid, said)
         self.assertIn(held, said)
-        self.assertNotIn("waiting", err, "the wait is said once")
+        self.assertNotIn("waiting", err, "the wait is said once in its first minute")
         self.assertEqual(p.returncode, 0, said + err)
         self.assertEqual(summary(out + err), ("1", "OK"), said + err)
         self.assertEqual(holder.wait(timeout=120), 0)
+
+    def test_a_long_wait_is_said_again_every_minute_with_the_holder_and_the_time_waited(self):
+        # PR #283 review: a hung holder blocks every whole run with no end, so the waiting run keeps saying so, for the
+        # agent to see and report. A clock 20 s further on at each reading: a minute passes every third reading.
+        holder, held, go = self.hold_the_lock()
+        write_fixture(self.folder, ["test_green.py"])
+        p = subprocess.Popen([*clocked(20), "-s", self.folder, "-j", "1"], cwd=ROOT, env=self.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        # Why a timer: a run that says its wait only once would leave the reads below waiting for good.
+        timer = threading.Timer(30, lambda: open(go, "w").close())
+        timer.start()
+        try:
+            said = [p.stderr.readline() for _ in range(3)]
+            open(go, "w").close()
+            out, err = p.communicate(timeout=120)
+        finally:
+            timer.cancel()
+            if p.poll() is None:
+                p.terminate()
+        text = "".join(said)
+        self.assertRegex(said[0], r"^@[\d.]+ run\.py: waiting ", text)
+        times = [float(said[0].split()[0][1:])]
+        for minutes, line in enumerate(said[1:], 1):
+            found = re.match(r"^@([\d.]+) run\.py: still waiting, (\d+) min so far, ", line)
+            self.assertTrue(found, text)
+            times.append(float(found.group(1)))
+            self.assertEqual(int(found.group(2)), minutes, text)
+            self.assertIn("pid %d" % holder.pid, line)
+            self.assertIn(held, line)
+        for before, after in itertools.pairwise(times):
+            self.assertGreaterEqual(after - before, 60, text)
+            self.assertLess(after - before, 80, "a due line was skipped:\n" + text)
+        self.assertEqual(summary(out + err), ("2", "OK"), text + err)
+
+    def test_a_whole_run_runs_the_tests_there_are_when_its_wait_ends(self):
+        # PR #283 review: the run found its tests before the wait and its workers found them again after it, so a test
+        # file added during a wait put each unit's index on another unit's tests.
+        _, _, go = self.hold_the_lock()
+        second = os.path.join(self.folder, "second")
+        write(second, "test_b.py", FIXTURE["test_green.py"])
+        p = subprocess.Popen([sys.executable, RUNNER, "-s", second, "-j", "1"], cwd=ROOT, env=self.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        try:
+            said = p.stderr.readline()
+            write(second, "test_a.py", FIXTURE["test_green.py"].replace("GreenTest", "AddedTest"))
+            open(go, "w").close()
+            out, err = p.communicate(timeout=120)
+        finally:
+            if p.poll() is None:
+                p.terminate()
+        self.assertIn("waiting", said)
+        self.assertEqual(summary(out + err), ("4", "OK"), said + err)
 
     def test_a_one_file_run_and_a_listing_take_no_lock(self):
         # #282: a builder's red-green run of one file (-p) goes on beside another agent's whole run.
@@ -295,6 +348,45 @@ class RunnerTest(unittest.TestCase):
             p = run(RUNNER, "-s", self.folder, env=self.env, timeout=60)
         except subprocess.TimeoutExpired:
             self.fail("the dead run's lock was never freed")
+        self.assertEqual(summary(p.stderr), ("2", "OK"), p.stderr)
+
+    def test_a_worker_left_behind_by_a_dead_run_holds_no_lock(self):
+        # PR #283 review: a forked worker shares its run's flock on POSIX, so a worker that outlived its run kept the
+        # lock. The worker ends its run, then stays until `go` and ends itself, so nothing is left behind. On Windows
+        # the pool's workers were always spawned, so there this test passes on the old code too.
+        folder = os.path.join(self.folder, "holder")
+        go = os.path.join(folder, "go")
+        write(folder, "test_outlives_its_run.py", """
+            import multiprocessing, os, signal, time, unittest
+
+            class OutlivesItsRunTest(unittest.TestCase):
+                def test_outlives_the_run_that_holds_the_lock(self):
+                    os.kill(multiprocessing.parent_process().pid, signal.SIGTERM)
+                    for _ in range(600):
+                        if os.path.exists(%r):
+                            break
+                        time.sleep(0.1)
+                    open(%r, "w").close()
+                    os._exit(0)
+        """ % (go, os.path.join(folder, "ended")))
+
+        def release():
+            open(go, "w").close()
+            for _ in range(300):
+                if os.path.exists(os.path.join(folder, "ended")):
+                    return
+                time.sleep(0.1)
+
+        self.addCleanup(release)
+        # Why no pipes: the worker left behind holds the run's stdout and stderr until it ends.
+        holder = subprocess.Popen([sys.executable, RUNNER, "-s", folder, "-j", "1"], cwd=ROOT, env=self.env,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.assertNotEqual(holder.wait(timeout=60), 0)
+        write_fixture(self.folder, ["test_green.py"])
+        try:
+            p = run(RUNNER, "-s", self.folder, env=self.env, timeout=60)
+        except subprocess.TimeoutExpired:
+            self.fail("the worker its dead run left behind still holds the lock")
         self.assertEqual(summary(p.stderr), ("2", "OK"), p.stderr)
 
     def test_a_whole_run_nested_in_one_that_holds_the_lock_goes_on(self):
