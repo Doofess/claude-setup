@@ -170,14 +170,6 @@ does = "docs/agents/issue-tracker.md, triage-labels.md and domain.md: how Matt P
 needs = ["feature:claude-md-agent-skills-block", "feature:project-matt-plugin"]
 decided = "#75, #79"
 
-[feature.docs-glossary]
-name = "Glossary"
-status = "shipped"
-area = "docs-writer"
-does = "GLOSSARY.md at the root, the repo's one domain glossary whose terms every doc and agent uses; Matt's domain-modeling writes it in the lead's grilling with the user, and NO_BUILDER in tests/test_roster.py routes it to no builder (the schema has no other area, so docs-writer, who reads it, holds the entry)."
-needs = ["feature:docs-agents-config"]
-decided = "#75, #79"
-
 [feature.docs-images]
 name = "Docs pictures"
 status = "shipped"
