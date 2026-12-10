@@ -256,8 +256,9 @@ Before the first brief for work that adds or reworks a rule, hook, skill or agen
 `case-pass.md` has the lead run a case pass: a fresh agent without Edit, Write or NotebookEdit, its shell kept to reads
 by its brief, lists the cases the design leaves open, and the lead grills you on all of them in one round. For large
 work it runs after the grilling and before `to-spec`, so the spec carries the answers; otherwise they go in one
-decisions comment on the issue, or the work's wiki page, and the brief points there. A one-line fix, a wording change
-and a review fix skip it, a SIM attempt's too; any other SIM attempt takes it.
+decisions comment on the issue, or the work's wiki page, and the brief points there. A wording change that leaves what
+agents do the same and a review fix skip it, a SIM attempt's too; a one-line change to what agents do (a new line, a new
+clause or a deleted line) takes at least its clash question, asked by a fresh agent too; any other SIM attempt takes it.
 
 ### The wiki
 

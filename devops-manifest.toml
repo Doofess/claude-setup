@@ -1061,9 +1061,9 @@ decided = "#75, #76, #90, #150, #165, #174"
 name = "Case pass"
 status = "shipped"
 area = "skill-writer"
-does = "case-pass.md: before the first brief for work that adds or reworks what a rule file, hook, guard, skill or agent file has agents do, a fresh read-only agent lists the cases the design leaves open, the user is grilled on them in one round, and the brief points at the dated decisions comment."
+does = "case-pass.md: before the first brief for work that adds or reworks what a rule file, hook, guard, skill or agent file has agents do, a fresh read-only agent lists the cases the design leaves open, the user is grilled on them in one round, and the brief points at the dated decisions comment. A one-line change to what agents do, a deleted rule line included, takes at least its clash question from a fresh agent; only a wording change that keeps behaviour and a review fix skip it."
 needs = ["feature:skill-chief-of-staff"]
-decided = "#255"
+decided = "#255, #275"
 
 [feature.skill-chief-of-staff-cleanest-solution]
 name = "Cleanest solution in every brief"
