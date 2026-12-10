@@ -594,11 +594,31 @@ class RosterTest(unittest.TestCase):
             self.assertIn(token, listing[0])
         self.assertIn("author", re.search(r"--json ([\w,]+)", listing[0]).group(1).split(","))
 
-    def test_every_builders_loop_checks_its_base_and_merges_the_integration_tip(self):
+    def test_a_fresh_builder_resets_to_the_integration_tip_before_anything_else(self):
+        # Why (#273, SIM 0004): a worktree starts at the lead's HEAD, so an ancestry check passed on another integration
+        # branch that descends from this one and the builder carried its commits. The reset is unconditional, after a
+        # check that the worktree is the builder's own and clean (decision 1), and done means HEAD is the tip (3).
+        steps = {}
         for name in BUILDERS:
             loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
-            self.assertIn("git merge-base --is-ancestor <integration branch> HEAD", loop, name)
-            self.assertIn("git reset --hard <integration branch>", loop, name)
+            base = loop[loop.index("2. **Base.**"):loop.index("3. **")]
+            self.assertNotIn("merge-base", base, name)
+            for token in ("`git status --porcelain`", "`git branch --show-current`", "stop and report"):
+                self.assertIn(token, base, name)
+            reset = base.index("`git reset --hard <integration branch>`")
+            self.assertLess(base.index("`git branch --show-current`"), reset, name)
+            self.assertLess(reset, base.index("git merge <"), name)
+            done = base.split("Done when", 1)[1]
+            for token in ("`git rev-parse HEAD`", "`git rev-parse <integration branch>`",
+                          "`git log --oneline <integration branch>..HEAD`"):
+                self.assertIn(token, done, name)
+            steps[name] = re.sub(r"\bstep \d+", "step N", base)
+        # Decision 5: one base step in five files, but for each file's own step numbers.
+        self.assertEqual(len(set(steps.values())), 1, steps)
+
+    def test_every_builders_loop_merges_the_integration_tip(self):
+        for name in BUILDERS:
+            loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
             self.assertIn("git merge <integration branch>", loop, name)
             self.assertLess(loop.index("**Commit**"), loop.index("git merge <integration branch>"), name)
             self.assertLess(loop.index("git merge <integration branch>"), loop.index("**Report**"), name)
