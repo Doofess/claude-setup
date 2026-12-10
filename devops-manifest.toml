@@ -2,3 +2,113 @@
 # The DevOps manifest: every feature with its lifecycle status, one [feature.<id>] table each, checked by the schema
 # above and tests/test_devops_manifest.py. Ids are lowercase-hyphenated and in sorted order; one line per key; one blank
 # line between entries; a key with no value is left out.
+
+[feature.statusbar-branch]
+name = "Status bar branch"
+status = "shipped"
+area = "statusbar-dev"
+does = "Shows the git branch (or the first 7 characters of a detached sha) in white with a yellow icon, read straight from .git/HEAD with no git subprocess, in a linked worktree too."
+needs = ["workspace.current_dir in Claude Code's session JSON, or the process's own directory"]
+decided = "#13"
+
+[feature.statusbar-compact-window]
+name = "Status bar auto-compact window"
+status = "shipped"
+area = "statusbar-dev"
+does = "Resolves the auto-compact window the way the engine does (2.1.336): CLAUDE_CODE_AUTO_COMPACT_WINDOW, then the user, project, local and managed settings files' autoCompactWindow and per-model modelSettings entries, else the model's own window."
+needs = ["agent-wiki notes/claude-code/2026-12-04-auto-compact-window-parsing-*.md, the engine's parsing as probed"]
+decided = "#156, #168, #173"
+
+[feature.statusbar-context-meter]
+name = "Status bar context meter"
+status = "shipped"
+area = "statusbar-dev"
+does = "Draws the 8-cell context meter with tokens used out of the auto-compact point (the window minus the 33k headroom), coloured green, yellow, orange or red by level; 100% means compaction is due."
+needs = ["feature:statusbar-compact-window", "context_window in Claude Code's session JSON"]
+decided = "#13"
+
+[feature.statusbar-cost]
+name = "Status bar cost"
+status = "shipped"
+area = "statusbar-dev"
+does = "Shows the session's cost as a green dollar sign and a white amount, dropped second after the session time on a narrow terminal."
+needs = ["cost.total_cost_usd in Claude Code's session JSON"]
+decided = "#13"
+
+[feature.statusbar-demo]
+name = "Status bar demo and demo JSON"
+status = "shipped"
+area = "statusbar-dev"
+does = "`--demo` prints a sample bar and `--demo-json` prints that sample as the session JSON Claude Code would send, both on a fixed Opus 5.5 1M-window sample, for the README pictures and the installer's check."
+decided = "#13, #93"
+
+[feature.statusbar-effort]
+name = "Status bar effort"
+status = "shipped"
+area = "statusbar-dev"
+does = "Shows the effort level after the model, a bolt and the word each in the level's own colour (xhigh a violet shimmer, max a rainbow, as the /effort picker draws them); it never drops, like the model."
+needs = ["feature:statusbar-model", "effort.level in Claude Code's session JSON"]
+decided = "#16"
+
+[feature.statusbar-labels]
+name = "Status bar text labels"
+status = "shipped"
+area = "statusbar-dev"
+does = "`--labels` swaps every Nerd Font icon for a short word (ctx, 5H, 7D, session) so the bar reads in a font without the glyphs."
+decided = "#13"
+
+[feature.statusbar-model]
+name = "Status bar model"
+status = "shipped"
+area = "statusbar-dev"
+does = "Shows the model name in bold in its family's colour (Opus in Claude orange, Fable a gold gradient) with a matching robot icon."
+needs = ["model in Claude Code's session JSON"]
+decided = "#15"
+
+[feature.statusbar-overflow]
+name = "Status bar overflow record"
+status = "shipped"
+area = "statusbar-dev"
+does = "Writes the pieces a narrow terminal dropped to ~/.claude/statusbar-overflow/<session_id>.json as colour spans, each with where the session-cards mod draws it (under, bars, right), its rank, the mode label's width and the PR link's address; removes files a day old."
+needs = ["feature:statusbar-width-fitting", "transcript_path in Claude Code's session JSON for the mode label"]
+decided = "#13, #40, #55"
+
+[feature.statusbar-plan-meters]
+name = "Status bar plan usage meters"
+status = "shipped"
+area = "statusbar-dev"
+does = "Draws the 5-hour and 7-day plan usage meters, each named 5H or 7D, with the time until it resets; a window the plan lacks is left out."
+needs = ["rate_limits in Claude Code's session JSON"]
+decided = "#13, #18"
+
+[feature.statusbar-pr-piece]
+name = "Status bar PR number"
+status = "removed"
+area = "statusbar-dev"
+does = "Showed the branch's pull request number in the bar, yellow and underlined."
+decided = "#29"
+replaced_by = "Claude Code's own PR badge beside the status line"
+
+[feature.statusbar-repo]
+name = "Status bar repo"
+status = "shipped"
+area = "statusbar-dev"
+does = "Opens the line with the repo as owner/name in Claude Code's violet, with the GitHub icon, GitLab's icon and orange, or the plain git glyph by the origin remote's host; it never drops and shortens when the line is too wide."
+needs = ["workspace.repo in Claude Code's session JSON, else the origin remote in the git config"]
+decided = "#13, #24"
+
+[feature.statusbar-session-time]
+name = "Status bar session time"
+status = "shipped"
+area = "statusbar-dev"
+does = "Shows how long the session has run (12m, 1h33m, 1d2h) with a clock icon, in the repo's violet, and is the first piece to drop."
+needs = ["cost.total_duration_ms in Claude Code's session JSON"]
+decided = "#24"
+
+[feature.statusbar-width-fitting]
+name = "Status bar width fitting"
+status = "shipped"
+area = "statusbar-dev"
+does = "Fits the line to the terminal's width less a margin: drops pieces by priority (session time, cost, reset times, meters), puts back any that still fit, and shortens the repo when the never-dropped pieces alone are too wide."
+needs = ["COLUMNS in the environment, default 120"]
+decided = "#13, #24"
