@@ -992,6 +992,24 @@ class RosterTest(unittest.TestCase):
             self.assertIsNotNone(heading, name)
             self.assertEqual(heading.group(1), "Seams." if name in CODE_BUILDERS else "Write", name)
 
+    def test_a_resume_never_reaches_the_base_steps_reset(self):
+        # PR #280 review round 2: step 2 resets whatever HEAD holds (#273), and the opening sent only a resume with
+        # findings past it, so a builder resumed with an answer or "go on" could rerun it and lose its commits. Every
+        # resume goes on from where it stopped (findings from the Seams or Write step), and step 2 opens on a fresh start.
+        resumes = set()
+        for name in BUILDERS:
+            loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
+            opening = loop[:loop.index("1. **Ticket.**")]
+            resume = next(s for s in re.split(r"(?<=\.) ", opening) if "resumes you" in s)
+            self.assertNotIn("resumes you with", resume, name)
+            self.assertIn("where you stopped", resume, name)
+            resumes.add(resume)
+            base = loop[loop.index("2. **Base.**"):loop.index("3. **")]
+            first = base[len("2. **Base.** "):].split(". ", 1)[0]
+            for token in ("fresh start", "resume"):
+                self.assertIn(token, first, name)
+        self.assertEqual(len(resumes), 1, resumes)
+
     def test_claude_md_lists_every_agent_and_every_guard(self):
         with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
             section = f.read().split("\n## Agents\n", 1)[1]
