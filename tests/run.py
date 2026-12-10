@@ -1,5 +1,6 @@
 """The whole Python suite in parallel: the tests `python -m unittest discover -s tests` finds, in slices of each test
-class shared out to a pool of worker processes, and unittest's own report and exit code at the end.
+class shared out to a pool of worker processes, a progress line on stderr as each slice finishes, and unittest's own
+report and exit code at the end.
 
     python tests/run.py            the suite, from the repo root
     python tests/run.py -j 8       with 8 workers (default: the CPU count)
@@ -134,8 +135,10 @@ def main(argv=None):
     def merge(result):
         # Called by TextTestRunner as the "test", so its report (errors, counts line, status) is unittest's own.
         fixtures = set()
+        done = 0
 
-        def add(part):
+        def add(part, finished=1):
+            nonlocal done
             result.testsRun += part["run"]
             for key in ("errors", "skipped"):  # a fixture's is reported once, as discover does
                 part[key] = [e for e in part[key] if e[0] not in fixtures]
@@ -143,6 +146,12 @@ def main(argv=None):
             for key in ("failures", "errors", "skipped", "expectedFailures"):
                 getattr(result, key).extend((Stand(name, doc), text) for name, doc, text in part[key])
             result.unexpectedSuccesses.extend(Stand(name, doc) for name, doc in part["unexpectedSuccesses"])
+            done += finished
+            # Why a flushed line per unit: the report comes only at the end, so a run the engine moved to the
+            # background showed an empty output file until it ended (#281). stderr, unittest's own stream, so every
+            # progress line lands before the report and its counts line stays last.
+            print("run.py: %d/%d done, %d failed" % (done, len(found), len(result.failures) + len(result.errors)),
+                  file=sys.stderr, flush=True)
 
         pending, fruitless = list(range(len(found))), 0
         while pending:
@@ -169,7 +178,7 @@ def main(argv=None):
             fruitless = fruitless + 1 if len(again) == len(pending) else 0
             pending = again
             if pending and fruitless == RETRIES:
-                add(not_run([found[i] for i in pending], error))
+                add(not_run([found[i] for i in pending], error), len(pending))
                 break
         for key in ("failures", "errors"):  # workers finish in any order; the report keeps one
             getattr(result, key).sort(key=lambda pair: str(pair[0]))

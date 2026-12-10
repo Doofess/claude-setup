@@ -226,9 +226,71 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(summary(out), ("15", "FAILED (errors=1, skipped=15)"), out)
         self.assertIn("15 tests not run", out)
 
+    def test_a_progress_line_reaches_stderr_while_a_later_unit_still_runs(self):
+        # #281: a run backgrounded at 180 s showed an empty output file until it ended (wiki SIM 0052). One worker: the
+        # green class finishes, then the waiting test holds the run open until this test has read the progress line.
+        go = os.path.join(self.folder, "go")
+        with open(os.path.join(self.folder, "test_wait.py"), "w", encoding="utf-8") as f:
+            f.write(textwrap.dedent("""
+                import os, time, unittest
+
+                class WaitTest(unittest.TestCase):
+                    def test_waits_to_be_released(self):
+                        for _ in range(300):
+                            if os.path.exists(%r):
+                                return
+                            time.sleep(0.1)
+                        self.fail("the progress line never came, so nothing released this test")
+            """ % go).lstrip())
+        write_fixture(self.folder, ["test_green.py"])
+        p = subprocess.Popen([sys.executable, RUNNER, "-s", self.folder, "-j", "1"], cwd=ROOT, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        try:
+            first = p.stderr.readline()
+            with open(go, "w"):
+                pass
+            out, err = p.communicate(timeout=120)
+        finally:
+            if p.poll() is None:
+                p.terminate()
+        self.assertEqual(first.rstrip("\n"), "run.py: 1/2 done, 0 failed", first + err)
+        self.assertEqual(p.returncode, 0, first + err)
+        self.assertEqual(summary(out + err), ("3", "OK"), first + err)
+
+    def assert_progress_then_report(self, err, last_progress):
+        lines = [line for line in err.splitlines() if line.strip()]
+        progress = [line for line in lines if line.startswith("run.py: ")]
+        self.assertEqual(lines[:len(progress)], progress, "a progress line came after the report began:\n" + err)
+        self.assertEqual(progress[-1], last_progress, err)
+        self.assertRegex(lines[-2], r"^Ran \d+ tests? in ", err)
+        self.assertRegex(lines[-1], r"^(OK|FAILED)", err)
+
+    def test_every_unit_reports_progress_before_the_report_and_the_counts_line_stays_last(self):
+        # 14 units: AlphaTest, SecondTest, BetaTest, test_broken's stand-in, test_green, and three slices each of
+        # GammaTest, DeltaTest and SkippedClassTest. 5 failed: two failures, three errors (as discover counts them).
+        write_fixture(self.folder, sorted(FIXTURE))
+        p = run(RUNNER, "-s", self.folder)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assert_progress_then_report(p.stderr, "run.py: 14/14 done, 5 failed")
+        self.assertEqual(len([line for line in p.stderr.splitlines() if line.startswith("run.py: ")]), 14, p.stderr)
+
+    def test_units_given_up_on_count_as_done_in_the_progress(self):
+        p, out = self.run_with_a_dying_worker("""
+            import multiprocessing, os, unittest
+
+            if multiprocessing.parent_process() is not None:
+                os._exit(3)
+
+            class DiesTest(unittest.TestCase):
+                def test_never_runs(self):
+                    pass
+        """, "-j", "2")
+        self.assert_progress_then_report(p.stderr, "run.py: 5/5 done, 1 failed")
+
     def test_it_finds_exactly_the_tests_discover_finds_in_this_suite(self):
         listed = run(RUNNER, "--list")
         self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertEqual(listed.stderr, "", "--list prints the ids and nothing else (#281)")
         ids = []
 
         def walk(suite):
