@@ -59,6 +59,8 @@ NO_BUILDER = {
     ".gitignore": "a line goes with the change that needs it, as a test does",
     ".gitattributes": "a line goes with the change that needs it, as a test does",
     ".worktreeinclude": "a line goes with the change that needs it, as a test does (#143: the shared memory setting)",
+    "devops-manifest.toml": "an entry goes with the change that needs it, so any builder edits its own feature's entry (#261)",
+    "devops-manifest.schema.json": "it changes with tests/test_devops_manifest.py, which checks the manifest by it (#261)",
 }
 # Files the user gave a builder on 2026-11-30 (#103): named in its description, scope line, standing seams and row.
 OWNED_FILES = {

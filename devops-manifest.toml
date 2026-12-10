@@ -1,0 +1,4 @@
+#:schema ./devops-manifest.schema.json
+# The DevOps manifest: every feature with its lifecycle status, one [feature.<id>] table each, checked by the schema
+# above and tests/test_devops_manifest.py. Ids are lowercase-hyphenated and in sorted order; one line per key; one blank
+# line between entries; a key with no value is left out.
