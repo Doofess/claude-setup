@@ -974,6 +974,11 @@ class RosterTest(unittest.TestCase):
         # 20: the answer lives on the issue, the fresh brief points at it, and the stopped builder's branch goes.
         for token in ("fresh builder", "dated comment", "issue", "brief", "`git branch -D`"):
             self.assertIn(token, rule[0])
+        # PR #280 review round 2: a worktree gone for another reason (a prune, a hand removal) can leave a branch holding
+        # the only copy of its commits, so the delete waits on an empty log past the integration branch, else the user.
+        delete = rule[0][rule[0].index("`git branch -D`"):]
+        for token in ("`git log --oneline <integration branch>..<branch>`", "prints nothing", "ask the user"):
+            self.assertIn(token, delete)
 
     def test_a_resumed_builder_fixes_review_findings_from_its_seams_step_in_the_same_worktree(self):
         # #129 item 2: the loop's opening points a resumed run at its own steps, so the fix is built, run, committed,
