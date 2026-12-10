@@ -588,6 +588,18 @@ class SkillCopyTest(unittest.TestCase):
         for phrase in ("path", "`## DevOps manifest`", "route", "goes with the change that needs it",
                        "any builder edits its own feature's entry"):
             self.assertIn(phrase, offer[0])
+        # #274 (wiki SIM 0049; the owner's decisions 8 to 11 of 2026-12-10): a decision filed only in the issue tracker
+        # is an answer too, so the offer waits on a search of the tracker the project names, all states, 200 deep.
+        for phrase in ("the issue tracker the project's `docs/agents/issue-tracker.md` names",
+                       "`gh issue list --state all --search manifest --limit 200`",
+                       "with no tracker named, the wiki check alone decides",
+                       # Decision 9: only a decision by the repo's own people is an answer; a proposal is cited.
+                       "a decision (accepted, declined or built) by OWNER, MEMBER or COLLABORATOR",
+                       "an open proposal: cite it in the offer",
+                       # Decision 10: filed in the wiki, then its state decides what follows.
+                       "file it in the wiki, then follow that decision's state", "make no offer",
+                       "no new chain of tickets where it already has tickets or has landed"):
+            self.assertIn(phrase, offer[0])
         for word in (r"\bschema\b", r"\bCI\b", r"\.ya?ml\b", r"\.json\b"):
             self.assertNotRegex(text, word)
 
