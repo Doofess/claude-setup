@@ -1841,15 +1841,11 @@ $r = switch ($Mode) {
 
 
 class LintTargetTest(unittest.TestCase):
-    def test_ruff_targets_the_oldest_python_the_installer_accepts(self):
+    def test_ruff_targets_the_oldest_python_the_status_bar_check_accepts(self):
         # #115 item 4: ruff at py313 let 3.12-only syntax (a reused quote inside an f-string) past the edit check, while
-        # the installer accepts 3.10, where the status bar would then fail to parse.
-        text = read("install.ps1")
-        floors = set(re.findall(r"sys\.version_info\[:2\]>=\((\d+),(\d+)\)", text))
-        [row] = re.findall(r"(?m)^Add-SameRow 'Python version' .*$", text)
-        found = [v for pair in re.findall(r"'>= (\d+\.\d+)'|\[version\]'(\d+\.\d+)'", row) for v in pair if v]
-        self.assertEqual(len(found), 2, row)   # the row's label and its comparison
-        floors |= {tuple(v.split(".")) for v in found}
+        # the installer accepts 3.10, where the status bar would then fail to parse. The `Python version` row holds the
+        # suite's floor, 3.11, since #250 decision 9; the status bar check still accepts 3.10 for statusbar.py.
+        floors = set(re.findall(r"sys\.version_info\[:2\]>=\((\d+),(\d+)\)", read("install.ps1")))
         self.assertEqual(len(floors), 1, floors)
         [(major, minor)] = floors
         target = re.search(r'(?m)^target-version = "py(\d+)"$', read("ruff.toml"))
@@ -5502,6 +5498,20 @@ class NewPcBase:
         r = self.version_row("", "", home)
         self.assertEqual((r["Actual"], r["Ok"]), ("unknown, not the native installer: claude not found", False))
 
+    # The `Python version` row holds the suite's floor, 3.11 (decision 9 on #250): tests/test_devops_manifest.py reads
+    # TOML with tomllib, new in 3.11. statusbar.py's own code still runs on 3.10, which the status bar check tests.
+    def test_the_python_row_holds_the_suites_floor(self):
+        cases = [("Python 3.11.0", "3.11.0", True), ("Python 3.13.1\r\n", "3.13.1", True), ("Python 3.11", "3.11", True),
+                 ("Python 3.10.11", "3.10.11", False), ("Python 3.10", "3.10", False),
+                 ("Python 3.9.13", "3.9.13", False),   # a version compare: as text, 3.9 sorts after 3.11
+                 ("", "unknown", False),
+                 ("Python was not found; run without arguments to install from the Microsoft Store", "unknown", False)]
+        out = self.run_fn(("Get-PythonVersionRow",), "@(foreach ($t in $in.texts) { Get-PythonVersionRow $t })",
+                          texts=[t for t, _, _ in cases])
+        for (text, actual, ok), r in zip(cases, out, strict=True):
+            with self.subTest(text=text):
+                self.assertEqual(r, {"Expected": ">= 3.11", "Actual": actual, "Ok": ok})
+
     # Opus 5.5's 400k auto-compact window, a modelSettings entry beside the user's own per-model keys (item 6).
     MERGE = ("Test-IsObject", "Test-IsArray", "Merge-Json", "Format-DirKey", "Merge-PluginDirs", "Get-ExactProperties",
              "Get-ExactProperty", "Get-StatusLineOwner", "Get-ForeignStatusLine", "Merge-ClaudeSettings")
@@ -6954,6 +6964,12 @@ class NewPcStaticTest(unittest.TestCase):
         self.assertIn("$claudeVersionRow = Get-ClaudeVersionRow $claudeVersionText $claudePath $HOME '2.1.308'", tail)
         rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow 'Claude Code version' ")]
         self.assertEqual(rows, ["Add-SameRow 'Claude Code version' $claudeVersionRow.Expected $claudeVersionRow.Actual $claudeVersionRow.Ok"])
+
+    def test_the_python_row_reads_python_on_path(self):
+        tail = verify_tail()
+        self.assertIn("$pythonRow = Get-PythonVersionRow (& python --version 2>&1 | Out-String)", tail)
+        rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow 'Python version' ")]
+        self.assertEqual(rows, ["Add-SameRow 'Python version' $pythonRow.Expected $pythonRow.Actual $pythonRow.Ok"])
 
     def test_the_window_row_reads_the_installed_settings_and_the_shells_variable(self):
         tail = verify_tail()
