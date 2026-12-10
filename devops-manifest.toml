@@ -1360,8 +1360,8 @@ decided = "#13, #24"
 name = "Suite runner"
 status = "shipped"
 area = "skill-writer"
-does = "tests/run.py runs the tests `python -m unittest discover -s tests` finds, each class in slices of four, across a pool of worker processes (one per CPU by default), and ends with unittest's own report and exit code; -p runs one file's tests, -s another folder's, and --list prints the test ids."
-decided = "#91, #104"
+does = "tests/run.py runs the tests `python -m unittest discover -s tests` finds, each class in slices of four, across a pool of worker processes (one per CPU by default), prints a progress line to stderr at most every 15 s, and ends with unittest's own report and exit code; -p runs one file's tests, -s another folder's, and --list prints the test ids."
+decided = "#91, #104, #281"
 
 [feature.visual-v1-readable-scheme]
 name = "Readable terminal scheme"
