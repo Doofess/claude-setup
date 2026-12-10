@@ -221,7 +221,7 @@ lead, an always-on adaptation of Matt Pocock's `chief-of-staff` skill:
   is still open, it is closed instead), and one for features decided without a slice when no spec is due soon to carry
   them or that spec's is held up; until such a pull request merges, it holds its features against any other spec.
 - **Two reviews.** Inside Matt's skills, `code-review` means his `/mattpocock-skills:code-review` (the spec and the
-  standards); the pre-merge review keeps Claude Code's `/code-review high` (correctness).
+  standards); the `pre-merge-review` skill runs Claude Code's own `/code-review high` (correctness).
 - **It improves the setup with you.** After friction it offers an environment fix, and it never changes its own setup
   without offering first. When a task recurs it offers a recurring job (`/loop` or `/schedule`). About one subagent
   session in five gets a retro, worst problems first.

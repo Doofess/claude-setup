@@ -74,7 +74,7 @@ RULE_ANCHORS = {
         "- At the end of each plan, give me a list of unresolved questions to answer, if any.",
     ],
     "GitHub": ["`gh`"],
-    "Matt Pocock's skills": ["`code-review`", "/mattpocock-skills:code-review", "pre-merge-review", "/code-review high"],
+    "Matt Pocock's skills": ["`code-review`", "/mattpocock-skills:code-review"],
     "Memory": ["Auto-memory", "preferences", "corrections", "wiki", "One fact, one place"],
 }
 
