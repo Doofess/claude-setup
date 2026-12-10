@@ -464,9 +464,12 @@ class RunnerTest(unittest.TestCase):
             self.assertLess(after - before, 30, "a due line was skipped:\n" + p.stderr)
 
     def test_a_run_under_15_seconds_prints_no_progress_line(self):
-        # The real clock: the fixture's 14 units finish in a few seconds. 5 failed is discover's count, unchanged.
+        # A clock 1 s further on at each reading: the fixture's 14 units end 14 s in, so no line is due. Not the real
+        # clock: under a busy whole run, starting the pool alone can take over 15 s (PR #283 review). 5 failed is
+        # discover's count, unchanged.
         write_fixture(self.folder, sorted(FIXTURE))
-        p = run(RUNNER, "-s", self.folder, env=self.env)
+        p = subprocess.run([*clocked(1), "-s", self.folder, "-j", "1"], cwd=ROOT, env=self.env, capture_output=True,
+                           text=True, encoding="utf-8", timeout=300)
         self.assertEqual(p.returncode, 1, p.stderr)
         self.assertEqual(progress_lines(p.stderr), [], p.stderr)
         self.assert_report_last(p.stderr)
