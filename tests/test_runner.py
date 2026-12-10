@@ -1,5 +1,6 @@
 """The suite itself: tests/run.py, the parallel whole-suite runner, at its command line, and the two ways a test module
 is run by hand (by its dotted name from the root, from a checkout anywhere). Ticket #91."""
+import itertools
 import os
 import re
 import shutil
@@ -7,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
+import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -123,18 +126,291 @@ def summary(output):
     return (ran[-1] if ran else None, status[-1] if status else None)
 
 
-def run(*args, cwd=ROOT):
-    return subprocess.run([sys.executable, *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", timeout=300)
+# The runner's command line with its clock injected: each reading is `step` seconds after the last, and each progress
+# line it prints is stamped `@<that reading> `, so a test sees the throttle without sleeping.
+CLOCKED = textwrap.dedent("""
+    import itertools, sys
+    sys.path.insert(0, sys.argv[1])
+    import run
+    ticks, now = itertools.count(0, float(sys.argv[2])), [0.0]
+
+    def clock():
+        now[0] = next(ticks)
+        return now[0]
+
+    class Stamped:
+        def __init__(self, stream):
+            self.stream = stream
+
+        def write(self, text):
+            return self.stream.write(("@%g " % now[0] if text.startswith("run.py: ") else "") + text)
+
+        def flush(self):
+            self.stream.flush()
+
+    sys.stderr = Stamped(sys.stderr)
+    sys.exit(run.main(sys.argv[3:], clock=clock))
+""")
+PROGRESS_LINE = re.compile(r"^(?:@[\d.]+ )?(run\.py: \d+/\d+ done, \d+ failed)$")
+
+
+def clocked(step):
+    return [sys.executable, "-c", CLOCKED, TESTS, str(step)]
+
+
+def progress_lines(err):
+    """The progress lines in a run's stderr, without the injected clock's stamp."""
+    return [m.group(1) for m in map(PROGRESS_LINE.match, err.splitlines()) if m]
+
+
+def private(folder):
+    """An environment whose whole runs take a lock in `folder`, so a test never waits on a real whole run on this PC
+    (#282)."""
+    return dict(os.environ, RUN_PY_LOCK=os.path.join(folder, "suite.lock"))
+
+
+def run(*args, cwd=ROOT, env=None, timeout=300):
+    return subprocess.run([sys.executable, *args], cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8",
+                          timeout=timeout)
+
+
+# A whole run's test that holds the run, and so its lock, open until the test that started it writes `go` beside it.
+HOLD = """
+    import os, time, unittest
+
+    HERE = os.path.dirname(os.path.abspath(__file__))
+
+    class HoldTest(unittest.TestCase):
+        def test_holds_until_released(self):
+            open(os.path.join(HERE, "started"), "w").close()
+            for _ in range(1200):
+                if os.path.exists(os.path.join(HERE, "go")):
+                    return
+                time.sleep(0.1)
+            self.fail("nothing released this test")
+"""
+
+
+def write(folder, name, source):
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+        f.write(textwrap.dedent(source).lstrip())
 
 
 class RunnerTest(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp(prefix="_runner_test_")
         self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
+        self.env = private(self.folder)
+
+    def hold_the_lock(self):
+        """A whole run started and holding the lock until `go` is written; the holder's process, folder and `go`."""
+        folder = os.path.join(self.folder, "holder")
+        write(folder, "test_hold.py", HOLD)
+        go = os.path.join(folder, "go")
+        holder = subprocess.Popen([sys.executable, RUNNER, "-s", folder, "-j", "1"], cwd=ROOT, env=self.env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+
+        def release():
+            open(go, "w").close()
+            try:
+                holder.communicate(timeout=120)
+            except subprocess.TimeoutExpired:
+                holder.terminate()
+                holder.wait(timeout=60)  # not communicate: a worker it left behind may hold its pipes
+
+        self.addCleanup(release)
+        for _ in range(600):
+            if os.path.exists(os.path.join(folder, "started")):
+                return holder, folder, go
+            if holder.poll() is not None:
+                break
+            time.sleep(0.1)
+        self.fail("the holding run never started its test")
+
+    def test_a_second_whole_run_waits_for_the_first_and_says_who_holds_it(self):
+        # #282, wiki SIM 0031: four or five whole runs at once failed timing tests that passed alone.
+        holder, held, go = self.hold_the_lock()
+        second = os.path.join(self.folder, "second")
+        # The second run's test passes only if it runs after the holder was released.
+        write(second, "test_after.py", """
+            import os, unittest
+
+            class AfterTest(unittest.TestCase):
+                def test_runs_after_the_first_run_was_released(self):
+                    self.assertTrue(os.path.exists(%r))
+        """ % go)
+        p = subprocess.Popen([sys.executable, RUNNER, "-s", second, "-j", "1"], cwd=ROOT, env=self.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        try:
+            said = p.stderr.readline()
+            self.assertIsNone(p.poll(), said)
+            open(go, "w").close()
+            out, err = p.communicate(timeout=120)
+        finally:
+            if p.poll() is None:
+                p.terminate()
+        self.assertIn("waiting", said)
+        self.assertIn("pid %d" % holder.pid, said)
+        self.assertIn(held, said)
+        self.assertNotIn("waiting", err, "the wait is said once in its first minute")
+        self.assertEqual(p.returncode, 0, said + err)
+        self.assertEqual(summary(out + err), ("1", "OK"), said + err)
+        self.assertEqual(holder.wait(timeout=120), 0)
+
+    def test_a_long_wait_is_said_again_every_minute_with_the_holder_and_the_time_waited(self):
+        # PR #283 review: a hung holder blocks every whole run with no end, so the waiting run keeps saying so, for the
+        # agent to see and report. A clock 20 s further on at each reading: a minute passes every third reading.
+        holder, held, go = self.hold_the_lock()
+        write_fixture(self.folder, ["test_green.py"])
+        p = subprocess.Popen([*clocked(20), "-s", self.folder, "-j", "1"], cwd=ROOT, env=self.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        # Why a timer: a run that says its wait only once would leave the reads below waiting for good.
+        timer = threading.Timer(30, lambda: open(go, "w").close())
+        timer.start()
+        try:
+            said = [p.stderr.readline() for _ in range(3)]
+            open(go, "w").close()
+            out, err = p.communicate(timeout=120)
+        finally:
+            timer.cancel()
+            if p.poll() is None:
+                p.terminate()
+        text = "".join(said)
+        self.assertRegex(said[0], r"^@[\d.]+ run\.py: waiting ", text)
+        times = [float(said[0].split()[0][1:])]
+        for minutes, line in enumerate(said[1:], 1):
+            found = re.match(r"^@([\d.]+) run\.py: still waiting, (\d+) min so far, ", line)
+            self.assertTrue(found, text)
+            times.append(float(found.group(1)))
+            self.assertEqual(int(found.group(2)), minutes, text)
+            self.assertIn("pid %d" % holder.pid, line)
+            self.assertIn(held, line)
+        for before, after in itertools.pairwise(times):
+            self.assertGreaterEqual(after - before, 60, text)
+            self.assertLess(after - before, 80, "a due line was skipped:\n" + text)
+        self.assertEqual(summary(out + err), ("2", "OK"), text + err)
+
+    def test_a_whole_run_runs_the_tests_there_are_when_its_wait_ends(self):
+        # PR #283 review: the run found its tests before the wait and its workers found them again after it, so a test
+        # file added during a wait put each unit's index on another unit's tests.
+        _, _, go = self.hold_the_lock()
+        second = os.path.join(self.folder, "second")
+        write(second, "test_b.py", FIXTURE["test_green.py"])
+        p = subprocess.Popen([sys.executable, RUNNER, "-s", second, "-j", "1"], cwd=ROOT, env=self.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        try:
+            said = p.stderr.readline()
+            write(second, "test_a.py", FIXTURE["test_green.py"].replace("GreenTest", "AddedTest"))
+            open(go, "w").close()
+            out, err = p.communicate(timeout=120)
+        finally:
+            if p.poll() is None:
+                p.terminate()
+        self.assertIn("waiting", said)
+        self.assertEqual(summary(out + err), ("4", "OK"), said + err)
+
+    def test_a_one_file_run_and_a_listing_take_no_lock(self):
+        # #282: a builder's red-green run of one file (-p) goes on beside another agent's whole run.
+        holder, _, _ = self.hold_the_lock()
+        write_fixture(self.folder, ["test_green.py"])
+        for args in (["-p", "test_green.py"], ["--list"]):
+            with self.subTest(args=args):
+                try:
+                    p = run(RUNNER, "-s", self.folder, *args, env=self.env, timeout=60)
+                except subprocess.TimeoutExpired:
+                    self.fail("%s waited on the whole run's lock" % args)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertNotIn("waiting", p.stderr)
+        self.assertEqual(summary(run(RUNNER, "-s", self.folder, "-p", "test_green.py", env=self.env).stderr),
+                         ("2", "OK"))
+        self.assertIsNone(holder.poll(), "the whole run still holds the lock")
+
+    def test_a_whole_run_that_dies_frees_the_lock(self):
+        # #282: the lock is the OS's, not the file's existence, so a crashed or ended run never blocks the next.
+        # The holder's own test ends the holder (TerminateProcess on Windows: none of its cleanup runs), then its own
+        # worker, so no worker is left behind holding the pipes.
+        folder = os.path.join(self.folder, "holder")
+        write(folder, "test_ends_its_run.py", """
+            import multiprocessing, os, signal, unittest
+
+            class EndsItsRunTest(unittest.TestCase):
+                def test_ends_the_run_that_holds_the_lock(self):
+                    os.kill(multiprocessing.parent_process().pid, signal.SIGTERM)
+                    os._exit(3)
+        """)
+        holder = run(RUNNER, "-s", folder, "-j", "1", env=self.env, timeout=60)
+        self.assertNotEqual(holder.returncode, 0, holder.stderr)
+        self.assertIsNone(summary(holder.stderr)[0], "the holder died before its report:\n" + holder.stderr)
+        self.assertTrue(os.path.exists(self.env["RUN_PY_LOCK"]), "the file outlives its holder")
+        write_fixture(self.folder, ["test_green.py"])
+        try:
+            p = run(RUNNER, "-s", self.folder, env=self.env, timeout=60)
+        except subprocess.TimeoutExpired:
+            self.fail("the dead run's lock was never freed")
+        self.assertEqual(summary(p.stderr), ("2", "OK"), p.stderr)
+
+    def test_a_worker_left_behind_by_a_dead_run_holds_no_lock(self):
+        # PR #283 review: a forked worker shares its run's flock on POSIX, so a worker that outlived its run kept the
+        # lock. The worker ends its run, then stays until `go` and ends itself, so nothing is left behind. On Windows
+        # the pool's workers were always spawned, so there this test passes on the old code too.
+        folder = os.path.join(self.folder, "holder")
+        go = os.path.join(folder, "go")
+        write(folder, "test_outlives_its_run.py", """
+            import multiprocessing, os, signal, time, unittest
+
+            class OutlivesItsRunTest(unittest.TestCase):
+                def test_outlives_the_run_that_holds_the_lock(self):
+                    os.kill(multiprocessing.parent_process().pid, signal.SIGTERM)
+                    for _ in range(600):
+                        if os.path.exists(%r):
+                            break
+                        time.sleep(0.1)
+                    open(%r, "w").close()
+                    os._exit(0)
+        """ % (go, os.path.join(folder, "ended")))
+
+        def release():
+            open(go, "w").close()
+            for _ in range(300):
+                if os.path.exists(os.path.join(folder, "ended")):
+                    return
+                time.sleep(0.1)
+
+        self.addCleanup(release)
+        # Why no pipes: the worker left behind holds the run's stdout and stderr until it ends.
+        holder = subprocess.Popen([sys.executable, RUNNER, "-s", folder, "-j", "1"], cwd=ROOT, env=self.env,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.assertNotEqual(holder.wait(timeout=60), 0)
+        write_fixture(self.folder, ["test_green.py"])
+        try:
+            p = run(RUNNER, "-s", self.folder, env=self.env, timeout=60)
+        except subprocess.TimeoutExpired:
+            self.fail("the worker its dead run left behind still holds the lock")
+        self.assertEqual(summary(p.stderr), ("2", "OK"), p.stderr)
+
+    def test_a_whole_run_nested_in_one_that_holds_the_lock_goes_on(self):
+        # #282: this file's tests run the runner inside a whole run, which holds the lock they would wait on.
+        inner = os.path.join(self.folder, "inner")
+        write(inner, "test_green.py", FIXTURE["test_green.py"])
+        outer = os.path.join(self.folder, "outer")
+        write(outer, "test_nests.py", """
+            import subprocess, sys, unittest
+
+            class NestsTest(unittest.TestCase):
+                def test_runs_a_whole_run_inside(self):
+                    p = subprocess.run([sys.executable, %r, "-s", %r], capture_output=True, text=True, timeout=30)
+                    self.assertEqual(p.returncode, 0, p.stderr)
+        """ % (RUNNER, inner))
+        try:
+            p = run(RUNNER, "-s", outer, env=self.env, timeout=120)
+        except subprocess.TimeoutExpired:
+            self.fail("the nested run waited on its parent's lock")
+        self.assertEqual(summary(p.stderr), ("1", "OK"), p.stderr)
 
     def compare_with_discover(self, names, *args):
         write_fixture(self.folder, names)
-        ours = run(RUNNER, "-s", self.folder, *args)
+        ours = run(RUNNER, "-s", self.folder, *args, env=self.env)
         theirs = run("-m", "unittest", "discover", "-s", self.folder, *args)
         self.assertEqual(summary(ours.stdout + ours.stderr), summary(theirs.stderr), ours.stdout + ours.stderr)
         self.assertEqual(ours.returncode, theirs.returncode, ours.stdout + ours.stderr)
@@ -171,8 +447,8 @@ class RunnerTest(unittest.TestCase):
                     "    def test_worker_dies(self):\n        os._exit(3)\n")
         write_fixture(self.folder, ["test_green.py"])
         try:
-            p = subprocess.run([sys.executable, RUNNER, "-s", self.folder, "-j", "2"], cwd=ROOT, capture_output=True,
-                               text=True, encoding="utf-8", timeout=60)
+            p = subprocess.run([sys.executable, RUNNER, "-s", self.folder, "-j", "2"], cwd=ROOT, env=self.env,
+                               capture_output=True, text=True, encoding="utf-8", timeout=60)
         except subprocess.TimeoutExpired:
             self.fail("the run hung on a dead worker")
         out = p.stdout + p.stderr
@@ -181,7 +457,7 @@ class RunnerTest(unittest.TestCase):
         self.assertTrue(summary(out)[1].startswith("FAILED (errors="), out)
         self.assertIn("test_dies.DiesTest.test_worker_dies", out)
 
-    def run_with_a_dying_worker(self, source, *args):
+    def run_with_a_dying_worker(self, source, *args, command=(sys.executable, RUNNER)):
         with open(os.path.join(self.folder, "test_dies.py"), "w", encoding="utf-8") as f:
             f.write(textwrap.dedent(source).lstrip())
         with open(os.path.join(self.folder, "test_many.py"), "w", encoding="utf-8") as f:
@@ -189,7 +465,7 @@ class RunnerTest(unittest.TestCase):
                     "for i in range(12):\n    setattr(ManyTest, 'test_%02d' % i, lambda self: None)\n")
         write_fixture(self.folder, ["test_green.py"])
         try:
-            p = subprocess.run([sys.executable, RUNNER, "-s", self.folder, *args], cwd=ROOT, capture_output=True,
+            p = subprocess.run([*command, "-s", self.folder, *args], cwd=ROOT, env=self.env, capture_output=True,
                                text=True, encoding="utf-8", timeout=120)
         except subprocess.TimeoutExpired:
             self.fail("the run hung on a dead worker")
@@ -226,9 +502,88 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(summary(out), ("15", "FAILED (errors=1, skipped=15)"), out)
         self.assertIn("15 tests not run", out)
 
+    def test_a_progress_line_reaches_stderr_while_a_later_unit_still_runs(self):
+        # #281: a run backgrounded at 180 s showed an empty output file until it ended (wiki SIM 0052). One worker: the
+        # green class finishes, then the waiting test holds the run open until this test has read the progress line.
+        go = os.path.join(self.folder, "go")
+        with open(os.path.join(self.folder, "test_wait.py"), "w", encoding="utf-8") as f:
+            f.write(textwrap.dedent("""
+                import os, time, unittest
+
+                class WaitTest(unittest.TestCase):
+                    def test_waits_to_be_released(self):
+                        for _ in range(300):
+                            if os.path.exists(%r):
+                                return
+                            time.sleep(0.1)
+                        self.fail("the progress line never came, so nothing released this test")
+            """ % go).lstrip())
+        write_fixture(self.folder, ["test_green.py"])
+        # A clock 15 s further on at each reading, so the first unit to finish is due its line.
+        p = subprocess.Popen([*clocked(15), "-s", self.folder, "-j", "1"], cwd=ROOT, env=self.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        try:
+            first = p.stderr.readline()
+            with open(go, "w"):
+                pass
+            out, err = p.communicate(timeout=120)
+        finally:
+            if p.poll() is None:
+                p.terminate()
+        self.assertEqual(progress_lines(first), ["run.py: 1/2 done, 0 failed"], first + err)
+        self.assertEqual(p.returncode, 0, first + err)
+        self.assertEqual(summary(out + err), ("3", "OK"), first + err)
+
+    def assert_report_last(self, err):
+        lines = [line for line in err.splitlines() if line.strip()]
+        progress = [line for line in lines if PROGRESS_LINE.match(line)]
+        self.assertEqual(lines[:len(progress)], progress, "a progress line came after the report began:\n" + err)
+        self.assertRegex(lines[-2], r"^Ran \d+ tests? in ", err)
+        self.assertRegex(lines[-1], r"^(OK|FAILED)", err)
+
+    def test_progress_comes_at_most_every_15_seconds_and_the_counts_line_stays_last(self):
+        # A clock 4 s further on at each reading: the fixture's 14 units span about a minute of it.
+        write_fixture(self.folder, sorted(FIXTURE))
+        p = subprocess.run([*clocked(4), "-s", self.folder, "-j", "1"], cwd=ROOT, env=self.env, capture_output=True,
+                           text=True, encoding="utf-8", timeout=300)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assert_report_last(p.stderr)
+        times = [float(t) for t in re.findall(r"^@([\d.]+) run\.py: \d+/14 done, \d+ failed$", p.stderr, re.MULTILINE)]
+        self.assertGreaterEqual(len(times), 2, p.stderr)
+        self.assertGreaterEqual(times[0], 15, p.stderr)
+        for before, after in itertools.pairwise(times):
+            self.assertGreaterEqual(after - before, 15, p.stderr)
+            self.assertLess(after - before, 30, "a due line was skipped:\n" + p.stderr)
+
+    def test_a_run_under_15_seconds_prints_no_progress_line(self):
+        # A clock 1 s further on at each reading: the fixture's 14 units end 14 s in, so no line is due. Not the real
+        # clock: under a busy whole run, starting the pool alone can take over 15 s (PR #283 review). 5 failed is
+        # discover's count, unchanged.
+        write_fixture(self.folder, sorted(FIXTURE))
+        p = subprocess.run([*clocked(1), "-s", self.folder, "-j", "1"], cwd=ROOT, env=self.env, capture_output=True,
+                           text=True, encoding="utf-8", timeout=300)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertEqual(progress_lines(p.stderr), [], p.stderr)
+        self.assert_report_last(p.stderr)
+
+    def test_units_given_up_on_count_as_done_in_the_progress(self):
+        p, out = self.run_with_a_dying_worker("""
+            import multiprocessing, os, unittest
+
+            if multiprocessing.parent_process() is not None:
+                os._exit(3)
+
+            class DiesTest(unittest.TestCase):
+                def test_never_runs(self):
+                    pass
+        """, "-j", "2", command=clocked(15))
+        self.assertEqual(progress_lines(p.stderr)[-1], "run.py: 5/5 done, 1 failed", p.stderr)
+        self.assert_report_last(p.stderr)
+
     def test_it_finds_exactly_the_tests_discover_finds_in_this_suite(self):
         listed = run(RUNNER, "--list")
         self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertEqual(listed.stderr, "", "--list prints the ids and nothing else (#281)")
         ids = []
 
         def walk(suite):
@@ -286,7 +641,7 @@ class RerunByIdTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         os.mkdir(os.path.join(root, "tests"))
         write_fixture(os.path.join(root, "tests"), ["test_beta.py", "test_green.py"])
-        first = run(RUNNER, "-s", "tests", cwd=root)
+        first = run(RUNNER, "-s", "tests", cwd=root, env=private(root))
         failed = sorted(set(re.findall(r"^(?:FAIL|ERROR): \w+ \(([\w.]+)\)", first.stdout + first.stderr, re.MULTILINE)))
         self.assertEqual(len(failed), 3, first.stdout + first.stderr)
         words = commands[0].split()
