@@ -156,12 +156,107 @@ decided = "#120, #122"
 
 [feature.devops-manifest]
 name = "claude-setup's DevOps manifest"
-status = "being built"
-spec = "#250"
+status = "shipped"
 area = "skill-writer"
-does = "This repo's own DevOps manifest: devops-manifest.toml at the root, one [feature.<id>] table per feature of every builder's area, checked against devops-manifest.schema.json by tests/test_devops_manifest.py with the standard library only, and named in CLAUDE.md, so the global rule binds here."
+does = "This repo's own DevOps manifest:devops-manifest.toml at the root, one [feature.<id>] table per feature of every builder's area, checked against devops-manifest.schema.json by tests/test_devops_manifest.py with the standard library only, and named in CLAUDE.md, so the global rule binds here."
 needs = ["feature:global-rule-devops-manifest", "Python 3.11 or later for its test (tomllib)"]
 decided = "#250, #261"
+
+[feature.docs-agents-config]
+name = "Matt's per-repo setup docs"
+status = "shipped"
+area = "docs-writer"
+does = "docs/agents/issue-tracker.md, triage-labels.md and domain.md: how Matt Pocock's skills use this repo (GitHub Issues through gh, how work closes, the five triage labels, the single-context glossary and the ADR folder from the first ADR on); the skills read them through CLAUDE.md's Agent skills block."
+needs = ["feature:claude-md-agent-skills-block", "feature:project-matt-plugin"]
+decided = "#75, #79"
+
+[feature.docs-glossary]
+name = "Glossary"
+status = "shipped"
+area = "docs-writer"
+does = "GLOSSARY.md at the root, the repo's one domain glossary whose terms every doc and agent uses; Matt's domain-modeling writes it in the lead's grilling with the user, and NO_BUILDER in tests/test_roster.py routes it to no builder (the schema has no other area, so docs-writer, who reads it, holds the entry)."
+needs = ["feature:docs-agents-config"]
+decided = "#75, #79"
+
+[feature.docs-images]
+name = "Docs pictures"
+status = "shipped"
+area = "docs-writer"
+does = "docs/images/: the status bar (statusbar.png, statusbar-busy.png, statusbar-narrow.png, hint-overflow.png) and session-cards.png the README and the manual show, each a real window from the live checker and never drawn by hand."
+needs = ["feature:agent-live-checker", "feature:skill-live-check-capture"]
+decided = "#23, #68"
+
+[feature.docs-manual]
+name = "The manual"
+status = "shipped"
+area = "docs-writer"
+does = "docs/manual.md, the full manual: what you see, the team lead and the roster, setting up a new Windows machine, the clean slate, the check, changing something, daily habits, a reference, and the dated history; the README stays short and points here."
+needs = ["feature:docs-readme"]
+decided = "#68"
+
+[feature.docs-manual-designer]
+name = "Manual: the designer section"
+status = "shipped"
+area = "docs-writer"
+does = "The manual's designer section: what the designer does for logos, app icons, UI elements and picture edits, how to start it with the designer command, signing in to Recraft through /mcp, Photoshop edits on duplicates and the asking before any step that costs money."
+needs = ["feature:docs-manual", "feature:agent-designer"]
+decided = "#200"
+
+[feature.docs-manual-history]
+name = "Manual: the History section"
+status = "shipped"
+area = "docs-writer"
+does = "The manual's dated History section, which only grows: the retired first visual setup (tag visual-v1), the clean slate of 2026-11-28 and the agent-workflow overhaul of 2026-11-29."
+needs = ["feature:docs-manual"]
+decided = "#68, #80"
+
+[feature.docs-manual-install-guide]
+name = "Manual: setting up a machine"
+status = "shipped"
+area = "docs-writer"
+does = "The manual's step-by-step setup of a new Windows PC, the clean slate, how to run the check and the same-screen-on-every-PC section, kept in line with what install.ps1 does."
+needs = ["feature:docs-manual", "feature:installer-check", "feature:installer-clean-slate"]
+decided = "#68, #117"
+
+[feature.docs-manual-reference]
+name = "Manual: the reference"
+status = "shipped"
+area = "docs-writer"
+does = "The manual's reference: what goes where, status bar details, user level against project level, the settings merge rules and the tool policy."
+needs = ["feature:docs-manual"]
+decided = "#68, #79"
+
+[feature.docs-readme]
+name = "The README"
+status = "shipped"
+area = "docs-writer"
+does = "README.md, the short front page: what the setup is, what is in it, the two layers, the engineered parts and the status bar picture, written in plain language with the detail left to the manual."
+needs = ["feature:docs-images"]
+decided = "#23, #68"
+
+[feature.docs-readme-roster]
+name = "README: the lead and the roster"
+status = "shipped"
+area = "docs-writer"
+does = "The README's section on the lead's toolset and the 11-agent roster table (job, model and effort, what each loads), with the per-project recipe, kept in line with the agent files and CLAUDE.md's roster."
+needs = ["feature:docs-readme", "feature:agent-docs-writer"]
+decided = "#79, #97"
+
+[feature.docs-superpowers-plans]
+name = "Superpowers-era plan files"
+status = "removed"
+area = "docs-writer"
+does = "docs/superpowers/plans/, ten dated plan files from the first visual setup and project-level work, written with the Superpowers writing-plans skill."
+decided = "#75, #80"
+replaced_by = "the wiki's dated pages (decisions, plans, findings) and the specs on GitHub issues"
+
+[feature.docs-terminal-readme]
+name = "Terminal profile note"
+status = "shipped"
+area = "docs-writer"
+does = "terminal/README.md, three lines on profile.json, this PC's measured Windows Terminal look (the font face and cell height, the Campbell scheme), how install.ps1 writes it (-KeepFont and -KeepScheme) and why a different scheme or font is a different screen."
+needs = ["feature:installer-terminal-font", "feature:installer-terminal-colour-scheme"]
+decided = "#17"
 
 [feature.global-rule-devops-manifest]
 name = "Global rule: the DevOps manifest"
