@@ -676,6 +676,22 @@ class SkillCopyTest(unittest.TestCase):
         # Generic: the skill runs in every project.
         self.assertNotRegex(text, r"Doofess|[A-Z]:\\|#\d")
 
+    def test_a_ticket_growing_the_rules_or_the_skill_names_what_moves_out(self):
+        # #277 (wiki SIM 0051; the owner's decisions 21 and 22 of 2026-12-10): #259 was filed 125 bytes over
+        # RULES_BUDGET, and its builder stopped. Before filing, the lead measures as BudgetTest does, on the branch the
+        # ticket lands on with other open tickets' growth, and the ticket names what moves out (an estimate where the
+        # line is not known) and any RULE_ANCHORS change. The budget is never raised.
+        procedures = sections(read(SKILL))["Procedures"]
+        line = lines_with(procedures, "**Budgets**")
+        self.assertEqual(len(line), 1, procedures)
+        for token in ("before filing a ticket", "`global/CLAUDE.md` or this file", "its branch's copy",
+                      "as `BudgetTest` does (UTF-8, LF)", "open tickets' growth", "what moves out", "estimate",
+                      "`RULE_ANCHORS`", "never rise"):
+            self.assertIn(token, line[0])
+        # The names the line calls by still resolve here, so a rename breaks this test rather than the pointer.
+        self.assertTrue(issubclass(BudgetTest, unittest.TestCase))
+        self.assertIsInstance(RULE_ANCHORS, dict)
+
     def manual_paragraph(self, phrase):
         # PR #169 review round 1: the manual retells the rules for the user; pinning its key phrases keeps it from
         # drifting from the skill. #165 item 8: its lines stay within 120 columns.
