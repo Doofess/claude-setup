@@ -430,6 +430,16 @@ class RosterTest(unittest.TestCase):
         # Why (#222, SIM 0008 attempt 7): notices came early with empty output, and the agent started three more
         # whole runs at once, so the note says a result counts only with its counts line and one run goes at a time.
         # PR #225 review: a failing run's counts line is a result too, so the agent reports the failures.
+        note = self.suite_note()
+        self.assertEqual(re.findall(r"\b(\d+) s\b", note), [str(SUBAGENT_FOREGROUND_CAP_S)], note)
+        self.assertIn("completion notice", note)
+        for promise in ("counts line", "`Ran N tests`", "empty output", "one whole run of yours", "say so in the report"):
+            self.assertIn(promise, note)
+        self.assertRegex(note, r"`Ran N tests` [^:;]*`OK` or `FAILED`", "a failing run is a result too")
+        self.assertRegex(note, r"pass or fail count of `claude plugin test`", "a failing mod run is a result too")
+
+    def suite_note(self):
+        """The parenthetical note beside every whole-suite run, the same in each file that runs it."""
         notes = {}
         for name in ROSTER:
             for line in lines_with_text(self.agents[name][1], "`%s`" % SUITE):
@@ -438,13 +448,25 @@ class RosterTest(unittest.TestCase):
                 notes[name] = note.group(1)
         self.assertGreaterEqual(len(notes), 7, notes)
         self.assertEqual(len(set(notes.values())), 1, notes)
-        note = next(iter(notes.values()))
-        self.assertEqual(re.findall(r"\b(\d+) s\b", note), [str(SUBAGENT_FOREGROUND_CAP_S)], note)
-        self.assertIn("completion notice", note)
-        for promise in ("counts line", "`Ran N tests`", "empty output", "one whole run of yours", "say so in the report"):
+        return next(iter(notes.values()))
+
+    def test_every_whole_suite_run_goes_unpiped_and_says_why(self):
+        # Why (#278, SIM 0052): a run through `tail` moved to the background at the cap and its output file stayed
+        # empty until it ended, though the runner already ends with its counts line. Decisions 23 to 25 on the issue:
+        # the shared note says unpiped (no redirect or `tee` either) and why, a long failing run's counts line is read
+        # from the end of the output file the tool names, and test-runner's saved log is a copy of that file.
+        note = self.suite_note()
+        for promise in ("unpiped", "redirect", "`tee`", "counts line", "output file the tool names"):
             self.assertIn(promise, note)
-        self.assertRegex(note, r"`Ran N tests` [^:;]*`OK` or `FAILED`", "a failing run is a result too")
-        self.assertRegex(note, r"pass or fail count of `claude plugin test`", "a failing mod run is a result too")
+        piped = re.compile(re.escape(SUITE) + r"[^`]*[|>]")
+        for name in ROSTER:
+            for line in self.agents[name][1].splitlines():
+                self.assertNotRegex(line, piped, name)
+        saved = lines_with_text(self.agents["test-runner"][1], "saved log")
+        self.assertTrue(saved)
+        for line in saved:
+            for promise in ("output file", "completion notice"):
+                self.assertIn(promise, line)
 
     def test_an_agent_with_both_shells_is_told_which_runs_each_shell_only_command(self):
         # #94: `< /dev/null` or `timeout 120` fails in PowerShell, `$PSVersionTable` in Bash. In an agent that holds both,
