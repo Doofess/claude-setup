@@ -142,9 +142,9 @@ decided = "#79, #120"
 name = "The lead's merge flow"
 status = "shipped"
 area = "skill-writer"
-does = "CLAUDE.md's `## Flow`: work in worktrees, open a PR, run pre-merge-review, merge with --squash --delete-branch --match-head-commit on the reviewed head; each finding goes back to the builder of the ticket it touches, resumed in its worktree; a pending live check runs on the builder's worktree before the merger, or after the install from main; builder worktrees and branches go once the PR merges or closes."
+does = "CLAUDE.md's `## Flow`: work in worktrees, open a PR, run pre-merge-review, merge with --squash --delete-branch --match-head-commit on the reviewed head; each finding goes back to the builder of the ticket it touches, resumed in its worktree; before resuming a stopped builder, the lead checks `git worktree list`, and with no worktree left sends a fresh builder briefed with the answer; a pending live check runs on the builder's worktree before the merger, or after the install from main; builder worktrees and branches go once the PR merges or closes."
 needs = ["feature:skill-pre-merge-review", "feature:agent-merger"]
-decided = "#75, #124, #129"
+decided = "#75, #124, #129, #276"
 
 [feature.claude-md-ticket-routing]
 name = "Ticket routing"
