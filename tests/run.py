@@ -7,8 +7,13 @@ and exit code at the end.
     python tests/run.py -s <dir>   another folder's tests
     python tests/run.py -p test_install.py   one file's tests (a glob, as discover's -p)
     python tests/run.py --list     the test ids, one per line, without running them
+
+A run without -p or --list is a whole run: it first takes this PC's whole-run lock, a file in the temp folder
+(RUN_PY_LOCK names another), and waits while another whole run holds it.
 """
 import argparse
+import contextlib
+import errno
 import os
 import sys
 import tempfile
@@ -16,6 +21,11 @@ import time
 import unittest
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
+
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Why: ProcessPoolExecutor refuses more than 61 workers on Windows (a WaitForMultipleObjects limit).
@@ -29,6 +39,12 @@ RETRIES = 3
 # Why a line at most this often: a line per unit put hundreds of lines into an agent's context on a foreground run;
 # one every 15 s still shows a backgrounded run's output file moving (#281).
 PROGRESS = 15
+# Why one whole run at a time on a PC: four or five agents' whole runs at once failed timing tests that passed alone
+# (#282, wiki SIM 0031). An OS file lock, so a holder that crashes or is ended frees it; the file itself stays.
+LOCK = os.path.join(tempfile.gettempdir(), "claude-setup-run-py.lock")
+# The holder's pid and folder sit before the locked byte, where a waiting run can read them.
+HOLDER = 1024
+HELD = "RUN_PY_LOCK_HELD"  # the lock a run's ancestor holds
 _units = []
 _marks = None  # this worker's folder for the files that say which units it started
 
@@ -121,15 +137,71 @@ def not_run(units, error):
             "fixtures": []}
 
 
+def take(fd):
+    """Lock the byte after the holder's text, or say it is held already."""
+    try:
+        if sys.platform == "win32":
+            os.lseek(fd, HOLDER, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError as e:
+        if e.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+            return False
+        raise
+
+
+@contextlib.contextmanager
+def whole_run(folder):
+    """Hold this PC's whole-run lock for the block, after saying once on stderr that it waits, and for whom."""
+    path = os.path.abspath(os.environ.get("RUN_PY_LOCK") or LOCK)
+    # Why: a test that runs the runner runs inside a whole run, so it would wait forever on its parent's lock. The
+    # holder names its lock in its environment, which its workers and their subprocesses inherit.
+    if os.environ.get(HELD) == path:
+        yield
+        return
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+    try:
+        said = False
+        while not take(fd):
+            if not said:
+                os.lseek(fd, 0, os.SEEK_SET)
+                who = os.read(fd, HOLDER).decode("utf-8", "replace").strip() or "a run that has not said who it is"
+                print("run.py: waiting for the whole run that holds this PC's lock to end: %s (lock: %s)" % (who, path),
+                      file=sys.stderr, flush=True)
+                said = True
+            time.sleep(0.5)
+        holder = "pid %d, %s, since %s" % (os.getpid(), folder, time.strftime("%H:%M"))
+        os.lseek(fd, 0, os.SEEK_SET)
+        os.write(fd, holder.encode("utf-8")[:HOLDER].ljust(HOLDER))
+        before = os.environ.get(HELD)
+        os.environ[HELD] = path
+        try:
+            yield
+        finally:
+            if before is None:
+                del os.environ[HELD]
+            else:
+                os.environ[HELD] = before
+            # Why unlock before closing: Windows frees a lock left at close only when it gets round to it.
+            if sys.platform == "win32":
+                os.lseek(fd, HOLDER, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    finally:
+        os.close(fd)
+
+
 def main(argv=None, clock=time.monotonic):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("-s", "--start", default=HERE, help="the folder to discover tests in (default: tests)")
     parser.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1, help="worker processes")
-    parser.add_argument("-p", "--pattern", default="test*.py", help="the files to run, as discover's -p (default: test*.py)")
+    parser.add_argument("-p", "--pattern", help="the files to run, as discover's -p (default: test*.py, a whole run)")
     parser.add_argument("--list", action="store_true", help="print the test ids and run nothing")
     args = parser.parse_args(argv)
     folder = os.path.abspath(args.start)
-    found = list(units(unittest.defaultTestLoader.discover(folder, args.pattern)))
+    pattern = args.pattern or "test*.py"
+    found = list(units(unittest.defaultTestLoader.discover(folder, pattern)))
     if args.list:
         for test in found:
             for case in cases([test]):
@@ -167,7 +239,7 @@ def main(argv=None, clock=time.monotonic):
             # Why an executor, not multiprocessing.Pool: a Pool replaces a worker that dies (os._exit, a native crash,
             # an OOM kill) but never reports its task, so the run waited forever and printed no counts (#98 item 3).
             with tempfile.TemporaryDirectory(prefix="run_py_", ignore_cleanup_errors=True) as marks:
-                with ProcessPoolExecutor(jobs, initializer=start, initargs=(folder, args.pattern, marks)) as pool:
+                with ProcessPoolExecutor(jobs, initializer=start, initargs=(folder, pattern, marks)) as pool:
                     futures = {pool.submit(work, index): index for index in pending}
                     for future in as_completed(futures):
                         try:
@@ -190,7 +262,8 @@ def main(argv=None, clock=time.monotonic):
         for key in ("failures", "errors"):  # workers finish in any order; the report keeps one
             getattr(result, key).sort(key=lambda pair: str(pair[0]))
 
-    result = unittest.TextTestRunner(verbosity=0).run(merge)
+    with whole_run(folder) if args.pattern is None else contextlib.nullcontext():
+        result = unittest.TextTestRunner(verbosity=0).run(merge)
     if result.testsRun == 0 and not result.skipped:
         return 5  # unittest's exit code for a run that found no tests
     return 0 if result.wasSuccessful() else 1
