@@ -430,6 +430,16 @@ class RosterTest(unittest.TestCase):
         # Why (#222, SIM 0008 attempt 7): notices came early with empty output, and the agent started three more
         # whole runs at once, so the note says a result counts only with its counts line and one run goes at a time.
         # PR #225 review: a failing run's counts line is a result too, so the agent reports the failures.
+        note = self.suite_note()
+        self.assertEqual(re.findall(r"\b(\d+) s\b", note), [str(SUBAGENT_FOREGROUND_CAP_S)], note)
+        self.assertIn("completion notice", note)
+        for promise in ("counts line", "`Ran N tests`", "empty output", "one whole run of yours", "say so in the report"):
+            self.assertIn(promise, note)
+        self.assertRegex(note, r"`Ran N tests` [^:;]*`OK` or `FAILED`", "a failing run is a result too")
+        self.assertRegex(note, r"pass or fail count of `claude plugin test`", "a failing mod run is a result too")
+
+    def suite_note(self):
+        """The parenthetical note beside every whole-suite run, the same in each file that runs it."""
         notes = {}
         for name in ROSTER:
             for line in lines_with_text(self.agents[name][1], "`%s`" % SUITE):
@@ -438,13 +448,25 @@ class RosterTest(unittest.TestCase):
                 notes[name] = note.group(1)
         self.assertGreaterEqual(len(notes), 7, notes)
         self.assertEqual(len(set(notes.values())), 1, notes)
-        note = next(iter(notes.values()))
-        self.assertEqual(re.findall(r"\b(\d+) s\b", note), [str(SUBAGENT_FOREGROUND_CAP_S)], note)
-        self.assertIn("completion notice", note)
-        for promise in ("counts line", "`Ran N tests`", "empty output", "one whole run of yours", "say so in the report"):
+        return next(iter(notes.values()))
+
+    def test_every_whole_suite_run_goes_unpiped_and_says_why(self):
+        # Why (#278, SIM 0052): a run through `tail` moved to the background at the cap and its output file stayed
+        # empty until it ended, though the runner already ends with its counts line. Decisions 23 to 25 on the issue:
+        # the shared note says unpiped (no redirect or `tee` either) and why, a long failing run's counts line is read
+        # from the end of the output file the tool names, and test-runner's saved log is a copy of that file.
+        note = self.suite_note()
+        for promise in ("unpiped", "redirect", "`tee`", "counts line", "output file the tool names"):
             self.assertIn(promise, note)
-        self.assertRegex(note, r"`Ran N tests` [^:;]*`OK` or `FAILED`", "a failing run is a result too")
-        self.assertRegex(note, r"pass or fail count of `claude plugin test`", "a failing mod run is a result too")
+        piped = re.compile(re.escape(SUITE) + r"[^`]*[|>]")
+        for name in ROSTER:
+            for line in self.agents[name][1].splitlines():
+                self.assertNotRegex(line, piped, name)
+        saved = lines_with_text(self.agents["test-runner"][1], "saved log")
+        self.assertTrue(saved)
+        for line in saved:
+            for promise in ("output file", "completion notice"):
+                self.assertIn(promise, line)
 
     def test_an_agent_with_both_shells_is_told_which_runs_each_shell_only_command(self):
         # #94: `< /dev/null` or `timeout 120` fails in PowerShell, `$PSVersionTable` in Bash. In an agent that holds both,
@@ -594,11 +616,31 @@ class RosterTest(unittest.TestCase):
             self.assertIn(token, listing[0])
         self.assertIn("author", re.search(r"--json ([\w,]+)", listing[0]).group(1).split(","))
 
-    def test_every_builders_loop_checks_its_base_and_merges_the_integration_tip(self):
+    def test_a_fresh_builder_resets_to_the_integration_tip_before_anything_else(self):
+        # Why (#273, SIM 0004): a worktree starts at the lead's HEAD, so an ancestry check passed on another integration
+        # branch that descends from this one and the builder carried its commits. The reset is unconditional, after a
+        # check that the worktree is the builder's own and clean (decision 1), and done means HEAD is the tip (3).
+        steps = {}
         for name in BUILDERS:
             loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
-            self.assertIn("git merge-base --is-ancestor <integration branch> HEAD", loop, name)
-            self.assertIn("git reset --hard <integration branch>", loop, name)
+            base = loop[loop.index("2. **Base.**"):loop.index("3. **")]
+            self.assertNotIn("merge-base", base, name)
+            for token in ("`git status --porcelain`", "`git branch --show-current`", "stop and report"):
+                self.assertIn(token, base, name)
+            reset = base.index("`git reset --hard <integration branch>`")
+            self.assertLess(base.index("`git branch --show-current`"), reset, name)
+            self.assertLess(reset, base.index("git merge <"), name)
+            done = base.split("Done when", 1)[1]
+            for token in ("`git rev-parse HEAD`", "`git rev-parse <integration branch>`",
+                          "`git log --oneline <integration branch>..HEAD`"):
+                self.assertIn(token, done, name)
+            steps[name] = re.sub(r"\bstep \d+", "step N", base)
+        # Decision 5: one base step in five files, but for each file's own step numbers.
+        self.assertEqual(len(set(steps.values())), 1, steps)
+
+    def test_every_builders_loop_merges_the_integration_tip(self):
+        for name in BUILDERS:
+            loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
             self.assertIn("git merge <integration branch>", loop, name)
             self.assertLess(loop.index("**Commit**"), loop.index("git merge <integration branch>"), name)
             self.assertLess(loop.index("git merge <integration branch>"), loop.index("**Report**"), name)
@@ -817,16 +859,17 @@ class RosterTest(unittest.TestCase):
             self.assertIn(token, rule[0])
         for token in ("Refs #", "Closes #"):
             self.assertNotIn(token, text)
-        # Work goes to a fresh builder on two routes only, both the lead's, in Flow: a builder that cannot be resumed,
-        # and a check that fails after the merge (#129, PR #130 review round 3). Every clause naming one is one of them.
+        # Work goes to a fresh builder on three routes only, all the lead's, in Flow: a builder that cannot be resumed,
+        # a check that fails after the merge (#129, PR #130 review round 3), and a stopped builder with no worktree
+        # left (#276 decision 17). Every clause naming one is one of them.
         routes = set()
         for clause in re.split(r"[;.] |\n", text):
             if "fresh builder" in clause:
                 self.assertIn(clause, flow, clause)
-                route = [r for r in ("cannot be resumed", "new integration branch") if r in clause]
+                route = [r for r in ("cannot be resumed", "new integration branch", "no worktree left") if r in clause]
                 self.assertEqual(len(route), 1, clause)
                 routes.update(route)
-        self.assertEqual(routes, {"cannot be resumed", "new integration branch"})
+        self.assertEqual(routes, {"cannot be resumed", "new integration branch", "no worktree left"})
         for name in ROSTER:
             self.assertNotIn("fresh builder", self.agents[name][1], name)
         # A builder's worktree starts at the lead's HEAD, so its Base step takes in the branch its brief names.
@@ -903,7 +946,7 @@ class RosterTest(unittest.TestCase):
         self.assertIn("resume check", fallback[:fallback.index("fresh builder")])
         builders = next(line for line in text.splitlines() if line.startswith("- **Builders**"))
         self.assertIn("one ticket, one spawn", builders)
-        # #127 item 1: Flow's two fresh-builder routes give a ticket a second spawn, so the bullet points there.
+        # #127 item 1: Flow's fresh-builder routes give a ticket a second spawn, so the bullet points there.
         self.assertIn("`## Flow`", builders)
         # The merger removes no worktree: a tidy after its first merge would take the worktree a fix round resumes in.
         merger = self.agents["merger"]
@@ -911,6 +954,31 @@ class RosterTest(unittest.TestCase):
         rows = {m.group(1): m.group(2) for m in re.finditer(r"^\| `([\w-]+)` \| [^|]+ \| (.+) \|$", text, re.MULTILINE)}
         for offer in (merger[0]["description"], rows["merger"]):
             self.assertNotRegex(offer, r"(?i)\b(tid(y|ies|ied|ying)|remov\w*)\b")
+
+    def test_a_stopped_builder_with_no_worktree_left_gives_way_to_a_fresh_builder_briefed_with_the_answer(self):
+        # #276 (SIM 0050), decisions 17 to 20 (the owner, 2026-12-10): the engine removes a builder worktree holding no
+        # commit, untracked file or edit, and a resume then runs in the lead's checkout (wiki engine facts, 2.1.341).
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            text = f.read()
+        flow = text.split("\n## Flow\n", 1)[1].split("\n## ", 1)[0]
+        rule = [line for line in flow.splitlines() if line.startswith("- ") and "no worktree left" in line]
+        self.assertEqual(len(rule), 1, flow)
+        # 17: a bullet of its own, beside the resume rule, which keeps the engine's resume lever to itself.
+        self.assertNotIn("SendMessage", rule[0])
+        # 18: the test is the worktree list the lead reads before resuming any stopped builder, not the commit count.
+        self.assertIn("`git worktree list`", rule[0][:rule[0].index("no worktree left")])
+        self.assertNotIn("first commit", rule[0])
+        # 19: any stop, under implement-spec too.
+        for token in ("any stopped builder", "`implement-spec`"):
+            self.assertIn(token, rule[0])
+        # 20: the answer lives on the issue, the fresh brief points at it, and the stopped builder's branch goes.
+        for token in ("fresh builder", "dated comment", "issue", "brief", "`git branch -D`"):
+            self.assertIn(token, rule[0])
+        # PR #280 review round 2: a worktree gone for another reason (a prune, a hand removal) can leave a branch holding
+        # the only copy of its commits, so the delete waits on an empty log past the integration branch, else the user.
+        delete = rule[0][rule[0].index("`git branch -D`"):]
+        for token in ("`git log --oneline <integration branch>..<branch>`", "prints nothing", "ask the user"):
+            self.assertIn(token, delete)
 
     def test_a_resumed_builder_fixes_review_findings_from_its_seams_step_in_the_same_worktree(self):
         # #129 item 2: the loop's opening points a resumed run at its own steps, so the fix is built, run, committed,
@@ -928,6 +996,27 @@ class RosterTest(unittest.TestCase):
             heading = re.search(r"^%s\. \*\*([^*]+)\*\*" % steps[0], loop, re.MULTILINE)
             self.assertIsNotNone(heading, name)
             self.assertEqual(heading.group(1), "Seams." if name in CODE_BUILDERS else "Write", name)
+
+    def test_a_resume_redoes_the_base_step_only_when_it_stopped_inside_it(self):
+        # PR #280 review round 2: step 2 resets whatever HEAD holds (#273), and the opening sent only a resume with
+        # findings past it, so a builder resumed with an answer or "go on" could rerun it and lose its commits. Every
+        # resume goes on from where it stopped (findings from the Seams or Write step). Round 3: one that stopped inside
+        # step 2 (a conflict merging the brief's branch) redoes it, as it has no commits yet, its own merge aborted first
+        # so the clean-status check passes; the test is where it stopped, as later commits make the Done line false.
+        resumes = set()
+        for name in BUILDERS:
+            loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
+            opening = loop[:loop.index("1. **Ticket.**")]
+            resume = next(s for s in re.split(r"(?<=\.) ", opening) if "resumes you" in s)
+            self.assertNotIn("resumes you with", resume, name)
+            self.assertIn("where you stopped", resume, name)
+            resumes.add(resume)
+            base = loop[loop.index("2. **Base.**"):loop.index("3. **")]
+            first = base[len("2. **Base.** "):].split(". ", 1)[0]
+            for token in ("resume", "stopped after this step", "stopped inside it", "Done line",
+                          "`git merge --abort`"):
+                self.assertIn(token, first, name)
+        self.assertEqual(len(resumes), 1, resumes)
 
     def test_claude_md_lists_every_agent_and_every_guard(self):
         with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:

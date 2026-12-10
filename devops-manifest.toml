@@ -126,9 +126,9 @@ replaced_by = "the roster's builders in .claude/agents (the agent-*-dev, agent-s
 name = "Builders' ticket loop"
 status = "shipped"
 area = "skill-writer"
-does = "Each builder's file's loop: read the ticket, building only from its body and owner, member or collaborator comments; check the base on the integration branch; red then green at its standing seams; fix the doc lines the change makes false; run the whole suite once, a result counting only with its counts line; commit with Refs #n; merge the integration tip; report under 150 words. It changes files with Edit or Write and never pushes."
+does = "Each builder's file's loop: read the ticket, building only from its body and owner, member or collaborator comments; on a clean worktree on its own branch, reset to the integration tip whatever HEAD holds, before any commit of its own (a resume checks its worktree and branch and goes on from where it stopped, redoing a base step it stopped inside); red then green at its standing seams; fix the doc lines the change makes false; run the whole suite once, unpiped, a result counting only with its counts line; commit with Refs #n; merge the integration tip; report under 150 words. It changes files with Edit or Write and never pushes."
 needs = ["feature:suite-runner", "feature:guard-git-builder"]
-decided = "#75, #101, #111, #222, #256"
+decided = "#75, #101, #111, #222, #256, #273, #278"
 
 [feature.claude-md-agent-skills-block]
 name = "Agent skills block"
@@ -142,9 +142,9 @@ decided = "#79, #120"
 name = "The lead's merge flow"
 status = "shipped"
 area = "skill-writer"
-does = "CLAUDE.md's `## Flow`: work in worktrees, open a PR, run pre-merge-review, merge with --squash --delete-branch --match-head-commit on the reviewed head; each finding goes back to the builder of the ticket it touches, resumed in its worktree; a pending live check runs on the builder's worktree before the merger, or after the install from main; builder worktrees and branches go once the PR merges or closes."
+does = "CLAUDE.md's `## Flow`: work in worktrees, open a PR, run pre-merge-review, merge with --squash --delete-branch --match-head-commit on the reviewed head; each finding goes back to the builder of the ticket it touches, resumed in its worktree; before resuming a stopped builder, the lead checks `git worktree list`, and with no worktree left sends a fresh builder briefed with the answer; a pending live check runs on the builder's worktree before the merger, or after the install from main; builder worktrees and branches go once the PR merges or closes."
 needs = ["feature:skill-pre-merge-review", "feature:agent-merger"]
-decided = "#75, #124, #129"
+decided = "#75, #124, #129, #276"
 
 [feature.claude-md-ticket-routing]
 name = "Ticket routing"
@@ -168,14 +168,6 @@ status = "shipped"
 area = "docs-writer"
 does = "docs/agents/issue-tracker.md, triage-labels.md and domain.md: how Matt Pocock's skills use this repo (GitHub Issues through gh, how work closes, the five triage labels, the single-context glossary and the ADR folder from the first ADR on); the skills read them through CLAUDE.md's Agent skills block."
 needs = ["feature:claude-md-agent-skills-block", "feature:project-matt-plugin"]
-decided = "#75, #79"
-
-[feature.docs-glossary]
-name = "Glossary"
-status = "shipped"
-area = "docs-writer"
-does = "GLOSSARY.md at the root, the repo's one domain glossary whose terms every doc and agent uses; Matt's domain-modeling writes it in the lead's grilling with the user, and NO_BUILDER in tests/test_roster.py routes it to no builder (the schema has no other area, so docs-writer, who reads it, holds the entry)."
-needs = ["feature:docs-agents-config"]
 decided = "#75, #79"
 
 [feature.docs-images]
@@ -918,8 +910,8 @@ replaced_by = "feature:builder-ticket-loop"
 name = "Project worktrees from the lead's HEAD"
 status = "shipped"
 area = "skill-writer"
-does = "worktree.baseRef head in this repo's .claude/settings.json starts each builder's worktree at the lead's HEAD instead of the default branch; each builder still checks its base first."
-decided = "#75"
+does = "worktree.baseRef head in this repo's .claude/settings.json starts each builder's worktree at the lead's HEAD instead of the default branch; each fresh builder then resets to its integration branch first."
+decided = "#75, #273"
 
 [feature.session-cards-agent-model-effort]
 name = "Session cards agent model and effort"
@@ -1061,17 +1053,17 @@ replaced_by = "nothing"
 name = "chief-of-staff skill"
 status = "shipped"
 area = "skill-writer"
-does = "The lead's skill, adapted from Matt Pocock's chief-of-staff: the agent-wiki conventions (pull before the first read, commit straight to main, index.md, dated history citing commits, ingest, query and lint), the phase commands it tells the user to type (grill-with-docs, to-spec, to-tickets, implement-spec), a retro proposed on about one in five subagent sessions, and environment fixes offered after friction."
+does = "The lead's skill, adapted from Matt Pocock's chief-of-staff: the agent-wiki conventions (pull before the first read, commit straight to main, index.md, dated history citing commits, ingest, query and lint), the phase commands it tells the user to type (grill-with-docs, to-spec, to-tickets, implement-spec), a retro proposed on about one in five subagent sessions, environment fixes offered after friction, and, before a ticket that grows the global rules or the skill is filed, the budget measured and what moves out named in it."
 needs = ["feature:installer-skills", "feature:installer-agent-wiki"]
-decided = "#75, #76, #90, #150, #165, #174"
+decided = "#75, #76, #90, #150, #165, #174, #277"
 
 [feature.skill-chief-of-staff-case-pass]
 name = "Case pass"
 status = "shipped"
 area = "skill-writer"
-does = "case-pass.md: before the first brief for work that adds or reworks what a rule file, hook, guard, skill or agent file has agents do, a fresh read-only agent lists the cases the design leaves open, the user is grilled on them in one round, and the brief points at the dated decisions comment."
+does = "case-pass.md: before the first brief for work that adds or reworks what a rule file, hook, guard, skill or agent file has agents do, a fresh read-only agent lists the cases the design leaves open, the user is grilled on them in one round, and the brief points at the dated decisions comment. A one-line change to what agents do, a deleted rule line included, takes at least its clash question from a fresh agent; only a wording change that keeps behaviour and a review fix skip it."
 needs = ["feature:skill-chief-of-staff"]
-decided = "#255"
+decided = "#255, #275"
 
 [feature.skill-chief-of-staff-cleanest-solution]
 name = "Cleanest solution in every brief"
@@ -1085,9 +1077,9 @@ decided = "#244"
 name = "The lead's DevOps manifest steps"
 status = "shipped"
 area = "skill-writer"
-does = "devops-manifest.md, the lead's steps around the global rule: a spec names each entry it touches and passes a clash check against the open manifest-only pull requests, which the lead opens itself from a worktree of its own; features decided without a slice, dropped or reversed slices, each ticket's entry update, and a manifest offered to a project without one."
+does = "devops-manifest.md, the lead's steps around the global rule: a spec names each entry it touches and passes a clash check against the open manifest-only pull requests, which the lead opens itself from a worktree of its own; features decided without a slice, dropped or reversed slices, each ticket's entry update, and a manifest offered to a project without one where neither the wiki nor the project's issue tracker holds a decision on it."
 needs = ["feature:skill-chief-of-staff"]
-decided = "#246, #248, #252"
+decided = "#246, #248, #252, #274"
 
 [feature.skill-chief-of-staff-roster-routing]
 name = "Roster routing for Matt's plan chain"

@@ -5,7 +5,7 @@ description: Use in the main session before a session's first brief or wiki read
 
 # Chief of staff
 
-Adapted from Matt Pocock's `chief-of-staff` at `mattpocock/skills@255351f` (`skills/in-progress/chief-of-staff/SKILL.md`), MIT License: see `LICENSE` in this folder. The role's core (delegate, brief, relay, parallel agents) is in the user's global rules. This skill holds the wiki and the procedures.
+Adapted from Matt Pocock's `chief-of-staff` at `mattpocock/skills@255351f` (`skills/in-progress/chief-of-staff/SKILL.md`), MIT License: see `LICENSE` in this folder. The role's core (delegate, brief, relay, parallel agents) is in the user's global rules.
 
 ## Remember
 
@@ -47,6 +47,7 @@ His model-invocable skills (`tdd`, `mattpocock-skills:code-review` and the like)
 - **Case pass**: read `case-pass.md` in this folder before the first brief, or a `to-spec` cue, for work that adds or reworks a rule, hook, skill or agent file.
 - **Builder briefs**: in a project with a roster, run the step check in `roster-routing.md` before every brief to a builder.
 - **DevOps manifest**: read `devops-manifest.md` in this folder before the user runs `to-spec` or `to-tickets`, when a feature is decided without a slice, when a slice is dropped or reversed, before opening or merging a manifest-only pull request, and in a project without one.
+- **Budgets**: before filing a ticket growing `global/CLAUDE.md` or this file, measure its branch's copy as `BudgetTest` does (UTF-8, LF) plus open tickets' growth; name in it what moves out (bytes or estimate) and any `RULE_ANCHORS` change. Budgets never rise.
 
 ## After friction
 

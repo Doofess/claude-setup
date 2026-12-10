@@ -588,6 +588,18 @@ class SkillCopyTest(unittest.TestCase):
         for phrase in ("path", "`## DevOps manifest`", "route", "goes with the change that needs it",
                        "any builder edits its own feature's entry"):
             self.assertIn(phrase, offer[0])
+        # #274 (wiki SIM 0049; the owner's decisions 8 to 11 of 2026-12-10): a decision filed only in the issue tracker
+        # is an answer too, so the offer waits on a search of the tracker the project names, all states, 200 deep.
+        for phrase in ("the issue tracker the project's `docs/agents/issue-tracker.md` names",
+                       "`gh issue list --state all --search manifest --limit 200`",
+                       "with no tracker named, the wiki check alone decides",
+                       # Decision 9: only a decision by the repo's own people is an answer; a proposal is cited.
+                       "a decision (accepted, declined or built) by OWNER, MEMBER or COLLABORATOR",
+                       "an open proposal: cite it in the offer",
+                       # Decision 10: filed in the wiki, then its state decides what follows.
+                       "file it in the wiki, then follow that decision's state", "make no offer",
+                       "no new chain of tickets where it already has tickets or has landed"):
+            self.assertIn(phrase, offer[0])
         for word in (r"\bschema\b", r"\bCI\b", r"\.ya?ml\b", r"\.json\b"):
             self.assertNotRegex(text, word)
 
@@ -617,14 +629,26 @@ class SkillCopyTest(unittest.TestCase):
         when = bullet("When")
         # Round 3: with the same skips as any other change.
         for token in ("one-line", "`to-spec`", "the spec carries the answers", "hook", "a SIM attempt included",
-                      "Skip it, SIM attempt or not, for a one-line fix"):
+                      "Skip it, SIM attempt or not, only for"):
             self.assertIn(token, when)
+        # #275 (the owner's decisions 12 to 14, SIM 0016 attempt 6): a skipped new rule line clashed with every builder
+        # file. A one-line change to what agents do, a new clause or a deleted line included, takes at least the clash
+        # question; only wording that keeps behaviour the same skips, beside a review fix, which the review governs.
+        for token in ("one-line change to what agents do", "a new line or a new clause in an old one",
+                      "at least the pass's clash question", "deleting a rule line", '"what leans on this line?"',
+                      "a change of wording alone, one that leaves what agents do the same",
+                      "a review fix, which the review's own steps govern, its round limits included"):
+            self.assertIn(token, when)
+        self.assertNotIn("one-line fix", when)
         # A fresh agent that cannot edit gets the design and the files it touches, and returns the open cases.
         # PR #257 review round 1: it has a shell and no guard, so its brief keeps the shell to reads. Round 2: it lacks
         # NotebookEdit too.
         run = bullet("The pass")
         for token in ("fresh", "read-only", "Edit", "Write", "NotebookEdit", "shell", "design", "files", "open cases"):
             self.assertIn(token, run)
+        # #275 decision 15: the clash question alone still goes to that fresh agent, briefed with only it, never to the
+        # lead's own judgment; its cases go through the grilling as a full pass's do.
+        self.assertIn("The clash question alone still goes to that fresh agent, briefed with only that question", run)
         # The lead grills the owner on all of them at once, in the global rules' format, and files the answers where
         # the builder's ticket loop reads them.
         grill = bullet("The grilling")
@@ -641,11 +665,32 @@ class SkillCopyTest(unittest.TestCase):
                        "grills you on all of them in one round", "before `to-spec`, so the spec carries the answers",
                        "one decisions comment on the issue, or the work's wiki page",
                        # Round 3: a SIM attempt has the same skips as any other change.
-                       "A one-line fix, a wording change and a review fix skip it, a SIM attempt's too",
+                       # #275: only wording that keeps behaviour, and a review fix, skip it; a one-line change to what
+                       # agents do takes at least the clash question, from a fresh agent too.
+                       "A wording change that leaves what agents do the same and a review fix skip it, a SIM attempt's too",
+                       "a one-line change to what agents do (a new line, a new clause or a deleted line) takes at least",
+                       "its clash question, asked by a fresh agent too",
                        "any other SIM attempt takes it"):
             self.assertIn(phrase, manual)
+        self.assertNotIn("A one-line fix", manual)
         # Generic: the skill runs in every project.
         self.assertNotRegex(text, r"Doofess|[A-Z]:\\|#\d")
+
+    def test_a_ticket_growing_the_rules_or_the_skill_names_what_moves_out(self):
+        # #277 (wiki SIM 0051; the owner's decisions 21 and 22 of 2026-12-10): #259 was filed 125 bytes over
+        # RULES_BUDGET, and its builder stopped. Before filing, the lead measures as BudgetTest does, on the branch the
+        # ticket lands on with other open tickets' growth, and the ticket names what moves out (an estimate where the
+        # line is not known) and any RULE_ANCHORS change. The budget is never raised.
+        procedures = sections(read(SKILL))["Procedures"]
+        line = lines_with(procedures, "**Budgets**")
+        self.assertEqual(len(line), 1, procedures)
+        for token in ("before filing a ticket", "`global/CLAUDE.md` or this file", "its branch's copy",
+                      "as `BudgetTest` does (UTF-8, LF)", "open tickets' growth", "what moves out", "estimate",
+                      "`RULE_ANCHORS`", "never rise"):
+            self.assertIn(token, line[0])
+        # The names the line calls by still resolve here, so a rename breaks this test rather than the pointer.
+        self.assertTrue(issubclass(BudgetTest, unittest.TestCase))
+        self.assertIsInstance(RULE_ANCHORS, dict)
 
     def manual_paragraph(self, phrase):
         # PR #169 review round 1: the manual retells the rules for the user; pinning its key phrases keeps it from
