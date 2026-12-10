@@ -444,6 +444,9 @@ class SkillCopyTest(unittest.TestCase):
         rule = [s for s in re.split(r"(?<=\.)\s+", check[0]) if "Edit or Write" in s]
         self.assertEqual(len(rule), 1, check[0])
         self.assertIn("every brief to a builder", rule[0].lower())
+        # PR #271 review round 1: the rule covers a file's text, so a builder's own exceptions (a generated file from
+        # its tool, a tracked delete or rename through git rm or git mv) still stand.
+        self.assertIn("a file's text with Edit or Write", rule[0])
 
     def test_the_lead_steers_the_devops_manifest_from_a_file_beside_the_skill(self):
         # #246 item 3 (the owner's decision of 2026-12-09): the lead's steering of `to-spec` and `to-tickets`, the slice
