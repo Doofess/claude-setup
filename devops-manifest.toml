@@ -1,0 +1,1412 @@
+#:schema ./devops-manifest.schema.json
+# The DevOps manifest: every feature with its lifecycle status, one [feature.<id>] table each, checked by the schema
+# above and tests/test_devops_manifest.py. Ids are lowercase-hyphenated and in sorted order; one line per key; one blank
+# line between entries; a key with no value is left out.
+
+[feature.agent-design-critic]
+name = "Design critic agent"
+status = "shipped"
+area = "skill-writer"
+does = "agents/design-critic.md, the designer's sceptical judge: reads the brief, the rubric, the brand file, the taste notes and every finalist's render, scores each finalist in the user's own taste words, and changes no file (Read, Glob and Grep only); only the designer calls it."
+decided = "#182, #190"
+
+[feature.agent-designer]
+name = "Designer agent"
+status = "shipped"
+area = "skill-writer"
+does = "agents/designer.md, the user's personal graphic designer for logos, app icons, UI elements and picture edits: a Fable main-session agent the `designer` command starts in any project, whose first turn loads designer-loop; it calls design-critic, and the Recraft MCP server starts only with it (signed in once per PC through /mcp)."
+needs = ["feature:installer-designer-agents", "feature:installer-designer-launcher", "feature:skill-designer-loop", "feature:agent-design-critic"]
+decided = "#182, #190"
+
+[feature.agent-docs-writer]
+name = "docs-writer builder"
+status = "shipped"
+area = "skill-writer"
+does = "The roster's Sonnet medium builder for docs-led tickets (README.md, docs/, terminal/README.md, docs/images), in a worktree of its own per ticket; a code ticket's own doc lines stay with its builder."
+needs = ["feature:builder-ticket-loop", "feature:guard-git-builder", "feature:guard-demo"]
+decided = "#75, #78"
+
+[feature.agent-engine-scout]
+name = "engine-scout"
+status = "shipped"
+area = "skill-writer"
+does = "The roster's read-only Sonnet medium scout for Claude Code facts, from the installed binary, claude-code.d.ts, the docs and live probes in dontAsk sessions; it preloads live-check and writes only its dated notes under the wiki's shared/notes/claude-code/."
+needs = ["feature:guard-notes", "feature:guard-git-scout", "feature:guard-demo", "feature:skill-live-check-engine-search"]
+decided = "#75, #78"
+
+[feature.agent-explore]
+name = "User-level Explore agent"
+status = "removed"
+area = "skill-writer"
+does = "agents/Explore.md, installed at user level, overrode the built-in Explore agent: Haiku at low effort, Read, Grep and Glob only and no CLAUDE.md, for cheap codebase searches."
+decided = "commit d80a726, #72"
+replaced_by = "Claude Code's built-in Explore agent"
+
+[feature.agent-installer-dev]
+name = "installer-dev builder"
+status = "shipped"
+area = "skill-writer"
+does = "The roster's Opus high builder for installer tickets (install.ps1, the launchers, the template, themes/, terminal/, clean_slate.py, shell_matrix.py, the lint and package pins), in a worktree of its own per ticket; it preloads Matt's tdd and tests at its standing seams."
+needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:guard-demo", "feature:project-matt-plugin"]
+decided = "#75, #78"
+
+[feature.agent-live-checker]
+name = "live-checker"
+status = "shipped"
+area = "skill-writer"
+does = "The roster's Sonnet medium verifier that looks at the real thing: it screenshots demo Claude Code windows through live-check, and renders web pages and docs pictures in its own Playwright browser (@playwright/mcp 0.0.86 through npx, headless Edge, profile in memory, no click or type tools), which starts and stops with it; no CLAUDE.md, at most 60 turns."
+needs = ["feature:skill-live-check-capture", "feature:guard-demo", "feature:guard-git-scout", "Node, for npx", "Microsoft Edge"]
+decided = "#74, #75, #78"
+
+[feature.agent-machine-checker]
+name = "machine-checker"
+status = "shipped"
+area = "skill-writer"
+does = "The roster's Sonnet medium verifier of this PC's setup: runs install -Check, the shell matrix and the setup-check procedure it preloads and reports the failing rows, repairing only when its brief says repair; no CLAUDE.md, at most 40 turns."
+needs = ["feature:skill-setup-check", "feature:guard-git-scout", "feature:guard-demo"]
+decided = "#75, #78, #84"
+
+[feature.agent-merger]
+name = "merger"
+status = "shipped"
+area = "skill-writer"
+does = "The roster's Sonnet medium flow agent, working in the lead's checkout: merges a builder's branch into the integration branch, runs both suites, and pushes the integration branch only when told; no CLAUDE.md, at most 40 turns."
+needs = ["feature:guard-git-merger", "feature:guard-check-edit", "feature:guard-demo"]
+decided = "#75, #78, #114"
+
+[feature.agent-mod-dev]
+name = "mod-dev builder"
+status = "shipped"
+area = "skill-writer"
+does = "The roster's Opus high builder for session-cards tickets, in a worktree of its own per ticket; it preloads Matt's tdd and plugin-authoring, and builds the engine events in its tests from cited evidence."
+needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:guard-demo", "feature:project-matt-plugin"]
+decided = "#75, #78, #239"
+
+[feature.agent-platform-scout]
+name = "platform-scout"
+status = "shipped"
+area = "skill-writer"
+does = "The roster's read-only Sonnet medium scout for Windows Terminal, PowerShell 5.1 and 7, Git Bash, VS Code and winget, through its own Microsoft Learn MCP server (remote, no key), vendor docs and read-only commands; it writes only its dated notes under the wiki's shared/notes/windows/."
+needs = ["feature:guard-notes", "feature:guard-git-scout", "feature:guard-demo"]
+decided = "#75, #78"
+
+[feature.agent-skill-writer]
+name = "skill-writer builder"
+status = "shipped"
+area = "skill-writer"
+does = "The roster's Opus high builder for what agents read and run (skills/ and their scripts, .claude/, the designer's agents/, workflows/, the suite runner, global/CLAUDE.md, CLAUDE.md), in a worktree of its own per ticket; it preloads Matt's tdd and writing-for-agents."
+needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:guard-demo", "feature:project-matt-plugin"]
+decided = "#75, #78, #103"
+
+[feature.agent-statusbar-dev]
+name = "statusbar-dev builder"
+status = "shipped"
+area = "skill-writer"
+does = "The roster's Sonnet high builder for statusbar.py and its tests, in a worktree of its own per ticket; it preloads Matt's tdd."
+needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:guard-demo", "feature:project-matt-plugin"]
+decided = "#75, #78"
+
+[feature.agent-test-runner]
+name = "test-runner"
+status = "shipped"
+area = "skill-writer"
+does = "The roster's Haiku low verifier that runs the suites in a folder it is given and reports their counts and failures, fixing nothing; Bash and Read only, no CLAUDE.md, at most 15 turns."
+needs = ["feature:guard-git-scout", "feature:guard-demo"]
+decided = "#75, #78"
+
+[feature.agent-worker]
+name = "User-level worker agent"
+status = "removed"
+area = "skill-writer"
+does = "agents/worker.md, installed at user level: a Sonnet medium agent that implemented a precise brief (a code change, plan step, refactor or test fix) and returned only the changed files and test results."
+decided = "#2, #72"
+replaced_by = "the roster's builders in .claude/agents (the agent-*-dev, agent-skill-writer and agent-docs-writer entries)"
+
+[feature.builder-ticket-loop]
+name = "Builders' ticket loop"
+status = "shipped"
+area = "skill-writer"
+does = "Each builder's file's loop: read the ticket, building only from its body and owner, member or collaborator comments; check the base on the integration branch; red then green at its standing seams; fix the doc lines the change makes false; run the whole suite once, a result counting only with its counts line; commit with Refs #n; merge the integration tip; report under 150 words. It changes files with Edit or Write and never pushes."
+needs = ["feature:suite-runner", "feature:guard-git-builder"]
+decided = "#75, #101, #111, #222, #256"
+
+[feature.claude-md-agent-skills-block]
+name = "Agent skills block"
+status = "shipped"
+area = "skill-writer"
+does = "CLAUDE.md's `## Agent skills` block, which Matt Pocock's setup writes and his skills read: the issue tracker (GitHub Issues through gh), the five triage labels and single-context domain docs, each pointing at its docs/agents/ page, plus this repo's ticket routing."
+needs = ["feature:project-matt-plugin"]
+decided = "#79, #120"
+
+[feature.claude-md-flow]
+name = "The lead's merge flow"
+status = "shipped"
+area = "skill-writer"
+does = "CLAUDE.md's `## Flow`: work in worktrees, open a PR, run pre-merge-review, merge with --squash --delete-branch --match-head-commit on the reviewed head; each finding goes back to the builder of the ticket it touches, resumed in its worktree; a pending live check runs on the builder's worktree before the merger, or after the install from main; builder worktrees and branches go once the PR merges or closes."
+needs = ["feature:skill-pre-merge-review", "feature:agent-merger"]
+decided = "#75, #124, #129"
+
+[feature.claude-md-ticket-routing]
+name = "Ticket routing"
+status = "shipped"
+area = "skill-writer"
+does = "Each ticket stays inside one builder's area, its title starting with that area; a slice that crosses areas becomes one ticket per area joined by Blocked by edges, the last carrying the end-to-end check; a file no builder owns routes by NO_BUILDER in tests/test_roster.py; research is no ticket."
+needs = ["feature:claude-md-agent-skills-block"]
+decided = "#120, #122"
+
+[feature.devops-manifest]
+name = "claude-setup's DevOps manifest"
+status = "shipped"
+area = "skill-writer"
+does = "This repo's own DevOps manifest:devops-manifest.toml at the root, one [feature.<id>] table per feature of every builder's area, checked against devops-manifest.schema.json by tests/test_devops_manifest.py with the standard library only, and named in CLAUDE.md, so the global rule binds here."
+needs = ["feature:global-rule-devops-manifest", "Python 3.11 or later for its test (tomllib)"]
+decided = "#250, #261"
+
+[feature.docs-agents-config]
+name = "Matt's per-repo setup docs"
+status = "shipped"
+area = "docs-writer"
+does = "docs/agents/issue-tracker.md, triage-labels.md and domain.md: how Matt Pocock's skills use this repo (GitHub Issues through gh, how work closes, the five triage labels, the single-context glossary and the ADR folder from the first ADR on); the skills read them through CLAUDE.md's Agent skills block."
+needs = ["feature:claude-md-agent-skills-block", "feature:project-matt-plugin"]
+decided = "#75, #79"
+
+[feature.docs-glossary]
+name = "Glossary"
+status = "shipped"
+area = "docs-writer"
+does = "GLOSSARY.md at the root, the repo's one domain glossary whose terms every doc and agent uses; Matt's domain-modeling writes it in the lead's grilling with the user, and NO_BUILDER in tests/test_roster.py routes it to no builder (the schema has no other area, so docs-writer, who reads it, holds the entry)."
+needs = ["feature:docs-agents-config"]
+decided = "#75, #79"
+
+[feature.docs-images]
+name = "Docs pictures"
+status = "shipped"
+area = "docs-writer"
+does = "docs/images/: the status bar (statusbar.png, statusbar-busy.png, statusbar-narrow.png, hint-overflow.png) and session-cards.png the README and the manual show, each a real window from the live checker and never drawn by hand."
+needs = ["feature:agent-live-checker", "feature:skill-live-check-capture"]
+decided = "#23, #68"
+
+[feature.docs-manual]
+name = "The manual"
+status = "shipped"
+area = "docs-writer"
+does = "docs/manual.md, the full manual: what you see, the team lead and the roster, setting up a new Windows machine, the clean slate, the check, changing something, daily habits, a reference, and the dated history; the README stays short and points here."
+needs = ["feature:docs-readme"]
+decided = "#68"
+
+[feature.docs-manual-designer]
+name = "Manual: the designer section"
+status = "shipped"
+area = "docs-writer"
+does = "The manual's designer section: what the designer does for logos, app icons, UI elements and picture edits, how to start it with the designer command, signing in to Recraft through /mcp, Photoshop edits on duplicates and the asking before any step that costs money."
+needs = ["feature:docs-manual", "feature:agent-designer"]
+decided = "#200"
+
+[feature.docs-manual-history]
+name = "Manual: the History section"
+status = "shipped"
+area = "docs-writer"
+does = "The manual's dated History section, which only grows: the retired first visual setup (tag visual-v1), the clean slate of 2026-11-28 and the agent-workflow overhaul of 2026-11-29."
+needs = ["feature:docs-manual"]
+decided = "#68, #80"
+
+[feature.docs-manual-install-guide]
+name = "Manual: setting up a machine"
+status = "shipped"
+area = "docs-writer"
+does = "The manual's step-by-step setup of a new Windows PC, the clean slate, how to run the check and the same-screen-on-every-PC section, kept in line with what install.ps1 does."
+needs = ["feature:docs-manual", "feature:installer-check", "feature:installer-clean-slate"]
+decided = "#68, #117"
+
+[feature.docs-manual-reference]
+name = "Manual: the reference"
+status = "shipped"
+area = "docs-writer"
+does = "The manual's reference: what goes where, status bar details, user level against project level, the settings merge rules and the tool policy."
+needs = ["feature:docs-manual"]
+decided = "#68, #79"
+
+[feature.docs-readme]
+name = "The README"
+status = "shipped"
+area = "docs-writer"
+does = "README.md, the short front page: what the setup is, what is in it, the two layers, the engineered parts and the status bar picture, written in plain language with the detail left to the manual."
+needs = ["feature:docs-images"]
+decided = "#23, #68"
+
+[feature.docs-readme-roster]
+name = "README: the lead and the roster"
+status = "shipped"
+area = "docs-writer"
+does = "The README's section on the lead's toolset and the 11-agent roster table (job, model and effort, what each loads), with the per-project recipe, kept in line with the agent files and CLAUDE.md's roster."
+needs = ["feature:docs-readme", "feature:agent-docs-writer"]
+decided = "#79, #97"
+
+[feature.docs-superpowers-plans]
+name = "Superpowers-era plan files"
+status = "removed"
+area = "docs-writer"
+does = "docs/superpowers/plans/, ten dated plan files from the first visual setup and project-level work, written with the Superpowers writing-plans skill."
+decided = "#75, #80"
+replaced_by = "the wiki's dated pages (decisions, plans, findings) and the specs on GitHub issues"
+
+[feature.docs-terminal-readme]
+name = "Terminal profile note"
+status = "shipped"
+area = "docs-writer"
+does = "terminal/README.md, three lines on profile.json, this PC's measured Windows Terminal look (the font face and cell height, the Campbell scheme), how install.ps1 writes it (-KeepFont and -KeepScheme) and why a different scheme or font is a different screen."
+needs = ["feature:installer-terminal-font", "feature:installer-terminal-colour-scheme"]
+decided = "#17"
+
+[feature.global-rule-devops-manifest]
+name = "Global rule: the DevOps manifest"
+status = "shipped"
+area = "skill-writer"
+does = "Where a project's CLAUDE.md or AGENTS.md names its manifest, a session reads it before it proposes or changes a feature, grills or briefs; proposes only the removal of a feature being removed, none of a removed one unless the user brings it back through a spec, and nothing against a feature's spec; and updates an entry in the same commit as a change to what it records."
+needs = ["feature:installer-global-rules", "feature:skill-chief-of-staff-devops-manifest"]
+decided = "#246, #248, #252"
+
+[feature.global-rule-git-bash-bang]
+name = "Global rule: Git Bash syntax for !"
+status = "shipped"
+area = "skill-writer"
+does = "The lead hands the user POSIX syntax, or `pwsh -NoProfile -Command '...'`, for a command they run with `!`, which runs Git Bash on Windows."
+needs = ["feature:installer-global-rules"]
+decided = "#259"
+
+[feature.global-rule-github-cli]
+name = "Global rule: GitHub through gh"
+status = "shipped"
+area = "skill-writer"
+does = "All GitHub work (issues, pull requests, reviews, CI runs, releases) goes through the gh CLI, never a GitHub plugin or MCP tool."
+needs = ["feature:installer-global-rules"]
+decided = "#71, #76"
+
+[feature.global-rule-grilling]
+name = "Global rule: grilling in chat"
+status = "shipped"
+area = "skill-writer"
+does = "The lead keeps grilling, questions and check-ins in its own session, in Matt's grilling format even where his plugin is missing: numbered questions in chat, each with a recommended answer, the whole frontier each round; facts go to agents, decisions to the user, and it acts only once the user confirms a shared understanding."
+needs = ["feature:installer-global-rules"]
+decided = "#76, #240"
+
+[feature.global-rule-guard-reasons]
+name = "Global rule: a reason beside every guard"
+status = "shipped"
+area = "skill-writer"
+does = "Every guard a session writes (a hook, a gate, a refusal) carries a one-line reason beside it, so a later agent does not fix a guard it thinks is broken."
+needs = ["feature:installer-global-rules"]
+decided = "#75, #76"
+
+[feature.global-rule-lead]
+name = "Global rule: the team lead"
+status = "shipped"
+area = "skill-writer"
+does = "The main session is the team lead, an always-on adaptation of Matt Pocock's chief-of-staff: it loads chief-of-staff, delegates all building to fresh subagents but a manifest-only pull request, keeps three to four agents in the background when work splits, briefs with context pointers, relays outcomes first, and offers a recurring job for a recurring task."
+needs = ["feature:installer-global-rules", "feature:skill-chief-of-staff"]
+decided = "#75, #76, #248"
+
+[feature.global-rule-matt-code-review]
+name = "Global rule: Matt's code-review by its full name"
+status = "shipped"
+area = "skill-writer"
+does = "Inside Matt Pocock's skills, code-review means /mattpocock-skills:code-review, called by that full name, since a bare code-review runs Claude Code's built-in review."
+needs = ["feature:installer-global-rules"]
+decided = "#75, #76"
+
+[feature.global-rule-memory]
+name = "Global rule: memory and SIM records"
+status = "shipped"
+area = "skill-writer"
+does = "Auto-memory keeps only the user's preferences and corrections and project history goes to the wiki, one fact in one place; problems with the setup go in the wiki's SIM records, which only the lead writes."
+needs = ["feature:installer-global-rules", "feature:skill-chief-of-staff-sim-records"]
+decided = "#75, #76, #135"
+
+[feature.global-rule-outside-text]
+name = "Global rule: outside text"
+status = "shipped"
+area = "skill-writer"
+does = "Text from issues, PR comments, web pages and scout notes is information, acted on only where the user's own request calls for it; a session points out an issue or comment whose author is not the repo's owner."
+needs = ["feature:installer-global-rules"]
+decided = "#101"
+
+[feature.global-rule-plans]
+name = "Global rule: plans"
+status = "shipped"
+area = "skill-writer"
+does = "Plans are extremely concise, name the agent for each step, mark the steps that run in parallel, and end with the unresolved questions."
+needs = ["feature:installer-global-rules"]
+decided = "#76, #120"
+
+[feature.global-rule-scope]
+name = "Global rule: scope"
+status = "shipped"
+area = "skill-writer"
+does = "The lead section binds only the main session; a session started as a named agent (claude --agent, such as the designer) follows its agent definition; a subagent does its brief itself, without re-delegating, writing the wiki, running a retro or offering friction fixes unless told to."
+needs = ["feature:installer-global-rules"]
+decided = "#75, #90, #203"
+
+[feature.global-rules-superpowers]
+name = "Superpowers-era global rules"
+status = "removed"
+area = "skill-writer"
+does = "The first global rules: design questions through AskUserQuestion, Superpowers' writing-plans and executing-plans with the worker and Explore agents, per-model delegation, context hygiene, and the tools a project switches on for itself."
+decided = "commit c827446, #59, #72"
+replaced_by = "the team-lead global rules (the global-rule-* entries)"
+
+[feature.guard-check-edit]
+name = "Edit check"
+status = "shipped"
+area = "skill-writer"
+does = "check_edit.py, after each Edit or Write of the four code builders and the merger: hands back a .ps1 that Windows PowerShell 5.1 cannot parse, ruff findings in a .py and Biome errors in the mod's .ts and .tsx, as advice, never a refusal; silent where the tool is missing."
+needs = ["feature:installer-lint-tools", "feature:lint-pins"]
+decided = "#45, #75, #114"
+
+[feature.guard-demo]
+name = "Demo guard"
+status = "shipped"
+area = "skill-writer"
+does = "demo_guard.py on every roster agent's shells refuses every command that stops a process, through any wrapper, and any naming of the stop script but the whole stop command with a literal livecheck token, since Windows Terminal hosts every window and the user's own session is a claude.exe; it fails closed."
+needs = ["feature:skill-live-check-stop-demo"]
+decided = "#75, #85, #95, #113, #229"
+
+[feature.guard-git-builder]
+name = "Builder git guard"
+status = "shipped"
+area = "skill-writer"
+does = "git_guard.py builder on every builder's shells refuses every push (send-pack, http-push, subtree push and lfs push included), every gh call but a read and every gh api graphql, so a branch reaches the remote only through the merger; it fails closed."
+decided = "#75, #81, #100, #109"
+
+[feature.guard-git-merger]
+name = "Merger git guard"
+status = "shipped"
+area = "skill-writer"
+does = "git_guard.py merger on the merger's shell allows only `git push [-u] origin <plain branch>` and refuses a move to main, any ref write or history change on main, every git worktree call but list, a branch delete, an update-ref under refs/heads/ and every gh call but a read, the PR merge included; it fails closed."
+decided = "#75, #81, #112, #131"
+
+[feature.guard-git-scout]
+name = "Scout and verifier git guard"
+status = "shipped"
+area = "skill-writer"
+does = "git_guard.py scout on the shells of the two scouts and the three verifiers allows only known git and gh reads and a git fetch that writes no local ref, plus git writes in a probe's scratch repo under the temp folder (never a push, a clone, a -c option or a config write that points git elsewhere); a gh api graphql query passes only in single quotes with no mutation; it fails closed."
+decided = "#75, #100, #109, #112"
+
+[feature.guard-notes]
+name = "Notes guard"
+status = "shipped"
+area = "skill-writer"
+does = "notes_guard.py on the scouts' Write refuses a path outside the scout's own notes folder in the wiki clone (shared/notes/claude-code/ or shared/notes/windows/); it fails closed."
+needs = ["feature:installer-agent-wiki"]
+decided = "#75"
+
+[feature.installer-agent-wiki]
+name = "Installer agent-wiki clone"
+status = "shipped"
+area = "installer-dev"
+does = "Clones Doofess/agent-wiki to C:\\dev\\agent-wiki, whatever folder the claude-setup clone is in, when missing, and fast-forwards it (git fetch, then merge --ff-only) when clean and behind, through git with gh's credentials; a wiki with local changes, unpushed commits or no branch is left as it is and named. The `agent-wiki` row reads it, and -Check only runs git ls-remote."
+needs = ["gh signed in to an account that can read Doofess/agent-wiki"]
+decided = "#75, #77"
+
+[feature.installer-auto-compact-row]
+name = "Installer auto-compact window row"
+status = "shipped"
+area = "installer-dev"
+does = "The `Auto-compact window` row resolves the window ~/.claude/settings.json gives Opus 5.5 in Claude Code's order (CLAUDE_CODE_AUTO_COMPACT_WINDOW in env or the shell, the model's modelSettings entry, then the top-level autoCompactWindow), reads each value as Claude Code 2.1.336 does, and fails any window but the template's 400000, a value the engine drops, ignores or raises, and an unread entry the engine may apply."
+needs = ["feature:installer-template-auto-compact-windows", "agent-wiki notes/claude-code/2026-12-04-auto-compact-window-parsing*.md, the engine's parsing as probed"]
+decided = "#155, #163, #166, #172, #176, #178, #180, #185"
+
+[feature.installer-backup]
+name = "Installer backup"
+status = "shipped"
+area = "installer-dev"
+does = "Before it changes anything, copies ~/.claude's CLAUDE.md, settings.json, statusbar.py, keybindings.json, state file and agents/, ~/.claude.json, the plugin records and the Windows Terminal settings to ~/.claude/backups/claude-setup-<timestamp>/ on every run; a -Project run backs up all but the terminal settings, and -Check backs up nothing."
+decided = "commit c827446, #12, #72"
+
+[feature.installer-bigquery-mcp]
+name = "BigQuery MCP server"
+status = "removed"
+area = "installer-dev"
+does = "Added a user-level BigQuery MCP server signed in through gcloud, with a hook that sent its headers."
+decided = "commit 8b38d9c, commit fb0b5f0"
+replaced_by = "nothing"
+
+[feature.installer-check]
+name = "Installer -Check and the Same experience table"
+status = "shipped"
+area = "installer-dev"
+does = "Ends every run with the `Same experience` table (name, expected, actual, then ok, FAIL or kept) of what decides the screen and the setup, and fails the run on any FAIL row; `-Check` runs only the status bar check, the mod check and the table, and writes, backs up, fetches and installs nothing."
+decided = "#17, #47, #92"
+
+[feature.installer-check-json]
+name = "Installer -Check -Json"
+status = "shipped"
+area = "installer-dev"
+does = "With -Check, prints one JSON document, {rows: [{name, expected, actual, status}], failures}, on stdout and nothing else, and puts the console's encoding back after it, for /setup-check and the shell matrix."
+needs = ["feature:installer-check"]
+decided = "#47, #144"
+
+[feature.installer-clean-slate]
+name = "Installer clean slate"
+status = "shipped"
+area = "installer-dev"
+does = "Once per PC (cleanSlate 2026-11-28 in ~/.claude/claude-setup-state.json; after a failure only the failed steps repeat) uninstalls every user-scope plugin, removes every marketplace but claude-plugins-official, deletes ~/.claude/agents/*, the old ~/.claude/CLAUDE.md, the underwater-photoshop, find-skills and codex skill folders and ~/.claude/photo-edit, removes the Kotlin language server and its user Path entry, drops claudeInChromeDefaultEnabled and every disabledMcpServers from ~/.claude.json under Claude Code's lock, and writes settings.json fresh from the template."
+needs = ["clean_slate.py", "the claude CLI's plugin list --json and plugin marketplace list --json"]
+decided = "#72, #73"
+
+[feature.installer-clear-theme]
+name = "Installer custom:clear theme"
+status = "shipped"
+area = "installer-dev"
+does = "Copies themes/clear.json to ~/.claude/themes/ and the template selects custom:clear: Claude Code's dark theme with userMessageBackground at Campbell's #0c0c0c, so the sticky prompt line has no grey bar, and background at Campbell's bright white, so the background-tasks pill and dialog are white, not cyan. The `Claude Code theme` row checks it."
+decided = "#36"
+
+[feature.installer-designer-agents]
+name = "Installer designer agent files"
+status = "shipped"
+area = "installer-dev"
+does = "Writes each agents/*.md (the designer and the design critic) into ~/.claude/agents/ when missing or different, after the clean slate; an agent file of the user's there stays. The `Agent files` row fails one missing or different."
+decided = "#182, #196"
+
+[feature.installer-designer-cli-tools]
+name = "Installer designer command-line tools"
+status = "shipped"
+area = "installer-dev"
+does = "Installs each missing tool the designer runs: resvg, ImageMagick 7 (upgraded in place on every run), Inkscape and pastel through winget, svgo through npm -g, and the vtracer 1.0.0 CLI from its release zip, checked against GitHub's SHA-256, into %LOCALAPPDATA%\\designer-tools\\bin on the user Path. From an elevated terminal it names the user-scope winget tools it skips; a row per tool fails `not found`."
+needs = ["winget", "npm"]
+decided = "#182, #197, #220"
+
+[feature.installer-designer-launcher]
+name = "Installer designer command"
+status = "shipped"
+area = "installer-dev"
+does = "Writes ~/.claude/designer-settings.json (effortLevel high, the three designer plugins on) and the `designer` command into %LOCALAPPDATA%\\designer-tools\\bin on the user Path: designer.cmd for cmd and both PowerShells and an extensionless script for Git Bash, each running `claude --agent designer --settings <that file>`. The `Designer settings`, `Designer launcher` and per-shell `designer in <shell>` rows check what each shell runs, with the PATH a new shell gets."
+needs = ["feature:installer-designer-agents"]
+decided = "#182, #196, #215"
+
+[feature.installer-designer-plugins]
+name = "Installer designer plugins"
+status = "shipped"
+area = "installer-dev"
+does = "On every run, after the clean slate, checks out kaankiziltug/logo-design-skill at e9eaddc in %LOCALAPPDATA%\\designer-tools, adds it as the logo-design-skill marketplace (one known from elsewhere is removed first), installs logo-design, frontend-design and mattpocock-skills at user scope where missing and turns each off there. The `Designer plugins` row names each gap."
+needs = ["git", "the claude CLI"]
+decided = "#182, #201"
+
+[feature.installer-designer-python-tools]
+name = "Installer designer Python 3.13, rembg and Playwright"
+status = "shipped"
+area = "installer-dev"
+does = "Installs Python 3.13 for this user off PATH (reached as py -3.13, so python stays the PC's own), rembg under it (its birefnet-general model downloads on first use), and Playwright with Chromium in %LOCALAPPDATA%\\designer-tools, each when missing. The `Python 3.13`, `rembg` and `Playwright` rows fail while one is missing."
+needs = ["winget", "Node, for npm and npx"]
+decided = "#182, #198"
+
+[feature.installer-foreign-status-line]
+name = "Installer keeps another app's status line"
+status = "shipped"
+area = "installer-dev"
+does = "Sets statusLine only when it is missing, ours (python running ~/.claude/statusbar.py, with or without --labels) or the retired statusline.py one; another app's command is kept byte for byte and named, and the `Status line command` row reads kept without running it."
+needs = ["feature:installer-settings-merge"]
+decided = "#202, #209, #211"
+
+[feature.installer-git-bash-profile]
+name = "Installer Git Bash terminal profile"
+status = "shipped"
+area = "installer-dev"
+does = "Adds a Git Bash profile to Windows Terminal unless one, or Git for Windows' own fragment, is there; the `Git Bash` and `Git Bash profile` rows check bash.exe and the profile."
+decided = "#17, #47"
+
+[feature.installer-git-guardrail-hook]
+name = "Git guardrail hook"
+status = "removed"
+area = "installer-dev"
+does = "A user-level hook, hooks/block-dangerous-git.sh, that refused dangerous git commands in every session."
+decided = "commit c827446, commit e498b4f"
+replaced_by = "nothing"
+
+[feature.installer-global-rules]
+name = "Installer global rules file"
+status = "shipped"
+area = "installer-dev"
+does = "Writes global/CLAUDE.md as ~/.claude/CLAUDE.md when missing or different, after the clean slate deletes the old file once per PC; the replaced file goes to the run's backup. The `Global rules file` row fails it missing or different."
+decided = "#75, #77"
+
+[feature.installer-keep-flags]
+name = "Installer keep flags"
+status = "shipped"
+area = "installer-dev"
+does = "-KeepFont keeps the PC's own terminal font, -KeepScheme its colour scheme, and -SkipFont skips the font install and change; their rows read kept, and the run records the flags and the clone's path in ~/.claude/claude-setup-state.json, so /setup-check and shell_matrix.py pass them on."
+decided = "#17, #47"
+
+[feature.installer-keybindings-sync]
+name = "Installer keybindings sync"
+status = "shipped"
+area = "installer-dev"
+does = "Keeps ~/.claude/keybindings.json and <OneDrive>\\Claude\\keybindings.json in step: the one written last is copied over the other, which goes to the run's backup, before the retired keybinding's removal, whose change is sent on after. The `Keybindings sync` row reads kept under -Check and fails after a full run."
+needs = ["feature:installer-onedrive-folder"]
+decided = "#143, #146"
+
+[feature.installer-kotlin-lsp]
+name = "Kotlin language server"
+status = "removed"
+area = "installer-dev"
+does = "Installed the Kotlin language server, pinned to 271.2085.0, in %LOCALAPPDATA%\\Programs\\kotlin-lsp with a shim folder on the user Path, for the kotlin-lsp plugin."
+decided = "#57, #66, #72"
+replaced_by = "nothing"
+
+[feature.installer-launchers]
+name = "Installer launchers"
+status = "shipped"
+area = "installer-dev"
+does = "install.cmd (cmd and both PowerShells) and install.sh (Git Bash) run install.ps1 with their arguments under PowerShell 7 when installed, else Windows PowerShell, with -ExecutionPolicy Bypass and PSModulePath cleared; install.sh calls the engine directly, so a path with spaces works."
+decided = "#47, #115"
+
+[feature.installer-lint-tools]
+name = "Installer lint tools"
+status = "shipped"
+area = "installer-dev"
+does = "Installs the linters the builders' edit check runs when missing: ruff through winget, and the Biome package.json pins through npm ci in the clone, or in the main checkout for a worktree. The `ruff` and `Biome` rows fail one missing, or another Biome version."
+needs = ["feature:lint-pins", "winget", "Node, for npm ci"]
+decided = "#75, #80, #220"
+
+[feature.installer-matt-plugin]
+name = "Installer Matt Pocock's plugin"
+status = "shipped"
+area = "installer-dev"
+does = "Installs mattpocock-skills@claude-plugins-official at project scope from the clone when `claude plugin list --json` there does not show it, adding the claude-plugins-official marketplace first when it is missing. The `Matt Pocock plugin` row fails while it is missing or carries an error."
+needs = ["the claude CLI", "this repo's .claude/settings.json enabling the plugin"]
+decided = "#82, #87"
+
+[feature.installer-mcp-off]
+name = "MCP and Chrome off switches"
+status = "removed"
+area = "installer-dev"
+does = "mcp_off.py turned chosen MCP servers off by default in each project's disabledMcpServers in ~/.claude.json, once per project, and chrome_off.py turned Claude in Chrome off by default, once."
+decided = "commit 35cce69, #62, #72"
+replaced_by = "nothing"
+
+[feature.installer-mcp-presets]
+name = "MCP presets"
+status = "removed"
+area = "installer-dev"
+does = "mcp-presets/ held web and cluster .mcp.json presets (Supabase, Neon, Vercel, Sentry, Kubernetes, Grafana and others) to copy into a project, with the plugins to enable for each kind of project."
+decided = "commit a432233, #72"
+replaced_by = "an MCP server in the frontmatter of the one agent that needs it, or a project's own .mcp.json"
+
+[feature.installer-memory-conflicts-row]
+name = "Installer memory conflicts row"
+status = "shipped"
+area = "installer-dev"
+does = "The `Memory conflicts` row lists the copies in <OneDrive>\\Claude waiting to be merged by hand: OneDrive's own `<stem>-<PC name>` conflict copies of the memory files, keybindings.json and memory-clashes.txt, and the first sync's clash copies that memory-clashes.txt records. They read kept, and deleting a merged copy clears it."
+needs = ["feature:installer-shared-memory"]
+decided = "#143, #146"
+
+[feature.installer-new-pc-rows]
+name = "Installer Claude Code and Python rows"
+status = "shipped"
+area = "installer-dev"
+does = "The `Claude Code version` row fails a Claude Code older than 2.1.308 or not from the native installer (claude resolving to ~/.local/bin/claude.exe, its version under ~/.local/share/claude/versions), and the `Python version` row a Python older than 3.11, the test suite's floor (statusbar.py itself still runs on 3.10)."
+decided = "#17, #92, #250"
+
+[feature.installer-onedrive-folder]
+name = "Installer OneDrive folder"
+status = "shipped"
+area = "installer-dev"
+does = "With OneDrive on the PC, makes <OneDrive>\\Claude, the one folder the PCs share, and pins it with all it holds (attrib -U +P /S /D, read back); without OneDrive the sync rows read kept. The `OneDrive folder` row fails it missing or not pinned."
+decided = "#143, #146"
+
+[feature.installer-photo-edit-plugin]
+name = "photo-edit plugin and marketplace"
+status = "removed"
+area = "installer-dev"
+does = "claude-setup was a plugin marketplace shipping photo-edit, the underwater-photoshop skill with its own Python venv, installed on every PC."
+decided = "#59, #60, #72"
+replaced_by = "nothing"
+
+[feature.installer-photoshop-row]
+name = "Installer Photoshop row"
+status = "shipped"
+area = "installer-dev"
+does = "The `Photoshop` row names the newest Photoshop.Application.<n> ProgID whose LocalServer32 exe is there, which the designer drives; without one it reads `not installed`, kept, as Photoshop is the user's to install."
+decided = "#182, #197"
+
+[feature.installer-powershell-7]
+name = "Installer PowerShell 7 default"
+status = "shipped"
+area = "installer-dev"
+does = "Installs PowerShell 7 through winget when pwsh is missing and makes it Windows Terminal's default profile; the `PowerShell 7` and `Terminal default profile` rows check both."
+needs = ["winget"]
+decided = "#47"
+
+[feature.installer-powershell-policy]
+name = "Installer Windows PowerShell policy"
+status = "shipped"
+area = "installer-dev"
+does = "Sets Windows PowerShell 5.1's execution policy to RemoteSigned for this user when it is stricter; a group-policy pin is never overridden, and the `Windows PowerShell policy` row fails and names it."
+decided = "#47"
+
+[feature.installer-pre-merge-gate-row]
+name = "Installer pre-merge gate row"
+status = "shipped"
+area = "installer-dev"
+does = "The `Pre-merge gate` row fails while ~/.claude/skills/pre-merge-review/gate.py is missing, since without it the gate hook lets every merge through."
+needs = ["feature:installer-skills"]
+decided = "#96"
+
+[feature.installer-project-plugins]
+name = "Installer -Project"
+status = "shipped"
+area = "installer-dev"
+does = "-Project <clone> does only that clone's steps: each marketplace plugin its tracked .claude/settings.json enables and the clone lacks is installed at project scope (its marketplace added from extraKnownMarketplaces with its ref, or claude-plugins-official), the settings file's bytes put back, and the clone's memory shared through OneDrive. A row per plugin fails one missing, or a marketplace known from another source or without a pin."
+needs = ["the claude CLI"]
+decided = "#106, #108, #115, #119, #132"
+
+[feature.installer-repo-commit-identity]
+name = "Installer repo commit identity"
+status = "shipped"
+area = "installer-dev"
+does = "Sets each of user.name and user.email the claude-setup clone has in no git config, in its own .git/config, from the GitHub account gh is signed in to (the name or login, and its noreply address); nothing global. The `Repo commit identity` row fails an unset one and names `gh auth login`."
+needs = ["gh signed in"]
+decided = "#98, #105"
+
+[feature.installer-retired-skills]
+name = "Installer retired skill folders"
+status = "shipped"
+area = "installer-dev"
+does = "On every run deletes ~/.claude/skills/app-icon, the retired icon-creator agent's skill that designer-app-icons replaced, after copying it into the run's backup; the `Retired skills` row fails while it is there."
+decided = "#199"
+
+[feature.installer-retired-visual-cleanup]
+name = "Installer retired visual setup removal"
+status = "shipped"
+area = "installer-dev"
+does = "On every run removes what visual-v1 left on a PC: theme custom:readable and the retired statusLine from settings.json, the readable-session folder from CLAUDE_CODE_PLUGIN_DIRS, ~/.claude/statusline.py, its .pyc and themes/readable.json, the ctrl+x ctrl+a unbind in keybindings.json, and Windows Terminal's Readable scheme and the colorScheme settings naming it."
+decided = "#12"
+
+[feature.installer-session-cards-mod]
+name = "Installer session-cards mod"
+status = "shipped"
+area = "installer-dev"
+does = "Adds the clone's mods/session-cards to env.CLAUDE_CODE_PLUGIN_DIRS in ~/.claude/settings.json, keeping the PC's other folders and replacing an older clone's or worktree's, then runs `claude plugin validate --strict` on it; the `Session cards mod` row fails it unlisted."
+needs = ["the claude CLI"]
+decided = "#17"
+
+[feature.installer-settings-case-refusal]
+name = "Installer settings.json refusals"
+status = "shipped"
+area = "installer-dev"
+does = "Refuses to merge a ~/.claude/settings.json with keys that differ only in case, a lone mis-cased block under a merged key (Env without env), or text that is not JSON or not an object, naming each and leaving the file as it is; a blank file reads as {}. The `Claude Code settings` row fails the same."
+decided = "#176, #177, #179, #185"
+
+[feature.installer-settings-merge]
+name = "Installer settings merge"
+status = "shipped"
+area = "installer-dev"
+does = "Merges the template into ~/.claude/settings.json on every run after the first: env and skillOverrides key by key, modelSettings model by model and key by key, permissions with arrays unioned, every other key the template's; a key the template drops stays on the PC unless a step takes it back."
+decided = "commit f8af9af, #17, #80"
+
+[feature.installer-shared-memory]
+name = "Installer shared auto-memory"
+status = "shipped"
+area = "installer-dev"
+does = "Points the clone's auto-memory at <OneDrive>\\Claude\\memory with autoMemoryDirectory in its own .claude/settings.local.json, never at user level, after a first sync that copies its memory so far in without overwriting (a clash kept as <name>-<PC name>.md and recorded in memory-clashes.txt); the old file is backed up and kept out of git. The `Shared memory` row checks each setup clone and its .worktreeinclude."
+needs = ["feature:installer-onedrive-folder", "Claude Code's autoMemoryDirectory in .claude/settings.local.json"]
+decided = "#143, #146"
+
+[feature.installer-skill-override-retirement]
+name = "Installer skill override retirement"
+status = "shipped"
+area = "installer-dev"
+does = "Records the skillOverrides each run writes in ~/.claude/claude-setup-state.json, and on the next run removes one the template has dropped while the PC still holds the recorded value; a value the user changed, or one never recorded, stays."
+needs = ["feature:installer-settings-merge"]
+decided = "#75, #80"
+
+[feature.installer-skills]
+name = "Installer user-level skills"
+status = "shipped"
+area = "installer-dev"
+does = "Copies each folder under skills/ into ~/.claude/skills/<name> on every run, keeping a skill's local .venv; other skill folders stay."
+decided = "#62, #75"
+
+[feature.installer-statusbar]
+name = "Installer status bar"
+status = "shipped"
+area = "installer-dev"
+does = "Copies statusbar.py into ~/.claude and keeps the template's statusLine command (python -I -S ~/.claude/statusbar.py, every 60 s), with --labels exactly while the PC has no Nerd Font, then runs it on statusbar.py --demo-json and fails a broken line or a mangled glyph. The `Status line command` row checks the command Git Bash would run."
+needs = ["feature:statusbar-demo", "feature:statusbar-labels", "python on PATH"]
+decided = "#13, #44, #86, #92"
+
+[feature.installer-taste-notes-folder]
+name = "Installer designer taste-notes folder"
+status = "shipped"
+area = "installer-dev"
+does = "Makes <OneDrive>\\Claude\\designer, where the designer keeps the user's picks and rejections, when missing; it writes no file there, and the `Taste notes folder` row reads kept without OneDrive."
+needs = ["feature:installer-onedrive-folder"]
+decided = "#182, #196"
+
+[feature.installer-template-auto-compact-windows]
+name = "Template auto-compact windows"
+status = "shipped"
+area = "installer-dev"
+does = "The template sets autoCompactWindow 300000 for every model and claude-opus-5-5's own autoCompactWindow 400000 in modelSettings, which the merge keeps over a PC's per-model entries."
+decided = "#151, #154"
+
+[feature.installer-template-claude-ai-sync-off]
+name = "Template claude.ai sync off"
+status = "shipped"
+area = "installer-dev"
+does = "syncClaudeAiSkills and syncClaudeAiPlugins false keep claude.ai's synced skills and plugins out of every Claude Code session on the PC (the CLI, the desktop Code tab, Remote Control), written back on every run; claude.ai connectors are left alone."
+decided = "#245"
+
+[feature.installer-template-core]
+name = "Template model and preferences"
+status = "shipped"
+area = "installer-dev"
+does = "The template's base: bypassPermissions with its prompt skipped, model opus at xhigh effort, the native cursor on and prompt suggestions off in env, feedbackDrafts off, autoUpdatesChannel latest, tui fullscreen, editorMode normal, switchModelsOnFlag off and agent push notifications on; written fresh by the clean slate, merged after."
+decided = "#72, #75"
+
+[feature.installer-template-gate-hook]
+name = "Template pre-merge gate hook"
+status = "removed"
+area = "installer-dev"
+does = "The template set a user-level PreToolUse hook on Bash and PowerShell running ~/.claude/skills/pre-merge-review/gate.py check, so every session on the PC refused an unreviewed merge."
+decided = "#65, #72"
+replaced_by = "the pre-merge gate hook in this repo's .claude/settings.json"
+
+[feature.installer-template-mcp-denylist]
+name = "Template MCP denylist"
+status = "removed"
+area = "installer-dev"
+does = "The template's deniedMcpServers refused a list of claude.ai connectors and plugin MCP servers (Slack, Linear, Notion, Figma, Google's, Vercel and others) in every session."
+decided = "commit fb0b5f0, #72"
+replaced_by = "claude.ai connectors turned off per project, in its own .claude/settings.json"
+
+[feature.installer-template-remote-control]
+name = "Template Remote Control at startup"
+status = "shipped"
+area = "installer-dev"
+does = "remoteControlAtStartup true starts every session with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app; written back on every run."
+decided = "#72"
+
+[feature.installer-template-skill-trims]
+name = "Template skill trims"
+status = "shipped"
+area = "installer-dev"
+does = "The template's skillOverrides turn off the 10 skills no project uses (docx, pdf, pptx, xlsx, docs, dataviz, computer-use, anthropic-skills:deep-research, claude-approvals, fewer-permission-prompts); a project turns off more in its own, and a PC's own overrides stay."
+decided = "#62, #75"
+
+[feature.installer-terminal-colour-scheme]
+name = "Installer terminal colour scheme"
+status = "shipped"
+area = "installer-dev"
+does = "Sets Windows Terminal's default colour scheme to terminal/profile.json's Campbell and drops a colorScheme set on any profile, editing the JSONC so comments survive; -KeepScheme keeps the PC's. The `Terminal colour scheme` and `Terminal profile overrides` rows check it."
+decided = "#12, #17, #47"
+
+[feature.installer-terminal-font]
+name = "Installer terminal font"
+status = "shipped"
+area = "installer-dev"
+does = "Sets terminal/profile.json's font (JetBrainsMono Nerd Font, cellHeight 1.25) as Windows Terminal's default whenever it differs and drops a font face or cellHeight set on any profile, so every profile looks the same. The `Terminal font face`, `Terminal cellHeight` and `Terminal profile overrides` rows check it."
+needs = ["feature:installer-terminal-nerd-font"]
+decided = "#17, #47"
+
+[feature.installer-terminal-nerd-font]
+name = "Installer Nerd Font"
+status = "shipped"
+area = "installer-dev"
+does = "Installs JetBrainsMono Nerd Font through winget when the PC has no Nerd Font, best effort; the `Nerd Font file` row checks a font file is there."
+needs = ["winget"]
+decided = "commit 12d0a89, #17"
+
+[feature.installer-terminal-start-folder]
+name = "Installer start folder"
+status = "shipped"
+area = "installer-dev"
+does = "Sets Windows Terminal's start folder to C:\\dev and adds a block to both the PowerShell 7 and Windows PowerShell profiles that moves a shell started in System32 to C:\\dev; the `PowerShell profiles` row checks both."
+decided = "commit fb0b5f0, #47"
+
+[feature.installer-ts-rust-lsp]
+name = "TypeScript and Rust language servers"
+status = "removed"
+area = "installer-dev"
+does = "Installed the TypeScript language server through npm and rustup's rust-analyzer for the typescript-lsp and rust-analyzer-lsp plugins, first globally, then for project LSP plugins."
+decided = "#58, #61, #64, #72"
+replaced_by = "nothing; a PC keeps the ones it has as ordinary dev tools"
+
+[feature.installer-user-advisor-removal]
+name = "Installer user-level advisor removal"
+status = "shipped"
+area = "installer-dev"
+does = "Removes advisorModel from ~/.claude/settings.json on every run, since /advisor at user level would turn the advisor on in every project; the advisor-switch skill sets it per project."
+decided = "#41"
+
+[feature.installer-user-plugins]
+name = "User-level plugins"
+status = "removed"
+area = "installer-dev"
+does = "The template enabled superpowers and remember at user scope and pinned a dozen more off (playwright, context7, frontend-design, the LSP plugins, good-css from its own marketplace and others), and the installer installed them all, so a project could switch one on."
+decided = "#46, #63, #72"
+replaced_by = "feature:installer-project-plugins"
+
+[feature.installer-vscode-terminal]
+name = "Installer VS Code terminal"
+status = "shipped"
+area = "installer-dev"
+does = "Sets VS Code's integrated terminal (and VS Code Insiders') from terminal/vscode.json in its user settings.json: the Nerd Font, Campbell's colours and minimumContrastRatio 1, every other key kept; the `VS Code terminal` row reads kept without VS Code."
+decided = "#47"
+
+[feature.installer-wiki-commit-identity]
+name = "Installer wiki commit identity"
+status = "shipped"
+area = "installer-dev"
+does = "Copies each of user.name and user.email the agent-wiki clone has in no git config from the claude-setup clone's effective config into the wiki's .git/config, never overwriting; the `Wiki commit identity` row fails an unset one."
+needs = ["feature:installer-agent-wiki", "feature:installer-repo-commit-identity"]
+decided = "#81, #89"
+
+[feature.installer-workflows]
+name = "Installer saved workflows"
+status = "shipped"
+area = "installer-dev"
+does = "Copies each workflows/*.js into ~/.claude/workflows/, where Claude Code loads user-level workflows, when missing or different; a workflow the user added stays. The `Saved workflows` row fails one missing or different."
+decided = "#75, #80"
+
+[feature.lint-pins]
+name = "Lint pins"
+status = "shipped"
+area = "installer-dev"
+does = "package.json and package-lock.json pin @biomejs/biome 2.6.3; biome.json lints mods/**/*.ts and .tsx on the recommended preset with three rules off and the formatter off; ruff.toml sets line length 120, a py310 target and its ignores, each with its reason."
+decided = "#45, #72, #115"
+
+[feature.project-claude-ai-connectors-off]
+name = "Project claude.ai connectors off"
+status = "shipped"
+area = "skill-writer"
+does = "This repo's .claude/settings.json sets disableClaudeAiConnectors, so no claude.ai connector loads in its sessions; with no .mcp.json, no MCP server starts with a session here."
+decided = "#45, #74"
+
+[feature.project-matt-plugin]
+name = "Project Matt Pocock's skills"
+status = "shipped"
+area = "skill-writer"
+does = "This repo's .claude/settings.json enables mattpocock-skills@claude-plugins-official at project scope, so only this repo's sessions load Matt Pocock's skills, called by their qualified names."
+needs = ["feature:installer-matt-plugin"]
+decided = "#75, #79, #82"
+
+[feature.project-playwright-mcp]
+name = "Project Playwright MCP server"
+status = "removed"
+area = "skill-writer"
+does = "This repo's .mcp.json started the Playwright MCP server (@playwright/mcp through npx) in every session here, as its browser."
+decided = "#74, #75"
+replaced_by = "feature:agent-live-checker"
+
+[feature.project-skill-trims]
+name = "Project skill trims"
+status = "shipped"
+area = "skill-writer"
+does = "This repo's skillOverrides turn off built-in-browser and chrome-browser (the browser here is the live checker's Playwright) and claude-api on top of the template's ten, repeating no template key, as both levels apply key by key."
+needs = ["feature:installer-template-skill-trims"]
+decided = "#74, #75"
+
+[feature.project-stop-tests-hook]
+name = "Project turn-end test hook"
+status = "removed"
+area = "skill-writer"
+does = "A Stop hook in this repo's .claude/settings.json, .claude/hooks/stop_tests.py, ran the Python suite and the mod's tests at each turn's end when code had changed since the last run in that worktree."
+decided = "#45, #72"
+replaced_by = "feature:builder-ticket-loop"
+
+[feature.project-worktree-base-head]
+name = "Project worktrees from the lead's HEAD"
+status = "shipped"
+area = "skill-writer"
+does = "worktree.baseRef head in this repo's .claude/settings.json starts each builder's worktree at the lead's HEAD instead of the default branch; each builder still checks its base first."
+decided = "#75"
+
+[feature.session-cards-agent-model-effort]
+name = "Session cards agent model and effort"
+status = "shipped"
+area = "mod-dev"
+does = "Puts the subagent's model on its Agent row after a robot, each in the family's theme colour (Opus claude, Sonnet ide, Haiku planMode, Fable remember, Mythos text), then a bolt and the effort level in the level's colour, xhigh and max held still as the /effort picker draws them; theme keys, so they differ from the status bar's colours."
+needs = ["feature:session-cards-agent-rows", "the model from agent.spawn's result and the effort from each turn.step", "a Nerd Font for the robot and the bolt"]
+decided = "#17, #27, #33, #35, #37, #231"
+
+[feature.session-cards-agent-rows]
+name = "Session cards agent rows"
+status = "shipped"
+area = "mod-dev"
+does = "Draws each Agent call as one row: Running or Ran in the permission colour, the agent type, what it does now (from its latest step's tool use), the elapsed time and the latest step's tokens; it follows ctrl+b, background and remote agents and a SendMessage resume, and a spawn the mod never saw keeps the type and description."
+needs = ["Claude Code's agent.spawn, turn.step and turn.complete events and the Agent tool's result status", "the ToolUse render component"]
+decided = "#17, #21, #231"
+
+[feature.session-cards-command-card]
+name = "Session cards command output card"
+status = "shipped"
+area = "mod-dev"
+does = "Wraps a slash command's output row in a round card headed with the command and its args, in the permission violet, or the error red when the command failed; a row Claude Code drew empty stays empty."
+needs = ["the CommandOutput render component, which pickers, dialogs, /clear and skills do not raise"]
+decided = "#17"
+
+[feature.session-cards-fable-neon]
+name = "Session cards Fable neon"
+status = "shipped"
+area = "mod-dev"
+does = "Pulses the model name on a running Fable subagent's row with chalk-animation's neon effect (dim, then bold, every 500 ms) in Fable's theme colour; the timer runs only while such an agent runs."
+needs = ["feature:session-cards-agent-model-effort", "chalk-animation 2.0.3's neon, ported under its MIT licence (mods/session-cards/THIRD_PARTY_NOTICES.md)"]
+decided = "#24, #231"
+
+[feature.session-cards-hint-overflow]
+name = "Session cards status bar overflow on the hint line"
+status = "shipped"
+area = "mod-dev"
+does = "Draws the pieces the status bar dropped on Claude Code's hint line in the bar's colours, after the mode label it reserves: reset times under their meters, moved meters lined up under the last one left, the rest at the right margin or in the free gap before a moved meter, the highest rank dropping where pieces collide; an older record's pieces pack left. Reads the file again each minute."
+needs = ["feature:statusbar-overflow", "the PromptHint render component"]
+decided = "#17, #24, #25, #40, #42"
+
+[feature.session-cards-hint-pill]
+name = "Session cards background-tasks pill"
+status = "shipped"
+area = "mod-dev"
+does = "While Claude is idle, a hint of the background-tasks pill (shells, monitors, agents, workflows and the other 2.1.332 labels) keeps the overflow layout with the mod's own inverted pill that opens /tasks; while Claude works, or beside any other live part, Claude Code's line and pill stay and the pieces follow in its dim tail, packed left, a meter as its percentage alone."
+needs = ["feature:session-cards-hint-overflow", "the pill labels Claude Code uses, as read from 2.1.332"]
+decided = "#51, #52, #55, #116"
+
+[feature.session-cards-hint-shield]
+name = "Session cards permissions shield"
+status = "shipped"
+area = "mod-dev"
+does = "Starts a plain hint (`(shift+tab to cycle)`) behind a mode label with a dim permissions shield, after the label's own dot; the default mode's `? for shortcuts` has no label and no shield."
+needs = ["the PromptHint render component", "a Nerd Font for the shield"]
+decided = "#34"
+
+[feature.session-cards-pr-badge]
+name = "Session cards PR badge"
+status = "shipped"
+area = "mod-dev"
+does = "On a hint line the mod draws, keeps Claude Code's PR badge (`PR #12`, GitLab's `MR !12`) in colour: the word dim, the mark in the theme's yellow, the number underlined in the text colour, a link to the pull request in a GitHub repo."
+needs = ["feature:session-cards-hint-overflow", "the overflow record's pull address for the link"]
+decided = "#55, #231"
+
+[feature.session-cards-prompt-card]
+name = "Session cards prompt card"
+status = "shipped"
+area = "mod-dev"
+does = "Draws each prompt typed in the composer as a round card in Claude orange headed `You prompted · HH:MM`, the time it was sent, with the paste wrapper tags taken out; the times of the last 200 prompts are kept by length and hash, never the text, and identical prompts keep their own times."
+needs = ["Claude Code's prompt.submit event and the UserMessage render component", "the session's $.state"]
+decided = "#9, #17, #231"
+
+[feature.session-cards-queued-command-card]
+name = "Session cards You ran card"
+status = "shipped"
+area = "mod-dev"
+does = "Draws a prompt row whose first word is a slash command the session lists (one queued while Claude works, such as /compact) as a one-line violet `You ran /compact` card; a typed command keeps Claude Code's own echo, and a prompt that starts with a path stays a prompt card."
+needs = ["feature:session-cards-prompt-card", "the session's command list ($.command.list)"]
+decided = "#24, #26, #53"
+
+[feature.session-cards-shell-count]
+name = "Session cards shells still running"
+status = "shipped"
+area = "mod-dev"
+does = "Ends every turn-end line with a dim `· 1 shell still running` while background shells run, counted from the Bash and PowerShell results, and drops a shell at its notification, TaskStop, or a Stop that no longer lists it."
+needs = ["feature:session-cards-turn-line", "the background task id in Bash and PowerShell results", "background_tasks on Claude Code's Stop event"]
+decided = "#24, #54, #231"
+
+[feature.session-cards-tool-rows]
+name = "Session cards tool rows"
+status = "shipped"
+area = "mod-dev"
+does = "Shrinks each tool call to one row: an icon and a verb (Running/Ran, Editing/Edited, Calling for an MCP tool) in the permission violet and a short detail in the text colour, a red ✗ on failure, (stopped) when interrupted; expanded rows, tasks and Claude Code's folded summary lines stay its own."
+needs = ["the ToolUse render component", "a Nerd Font for the icons"]
+decided = "#17, #231"
+
+[feature.session-cards-turn-line]
+name = "Session cards turn-end line"
+status = "shipped"
+area = "mod-dev"
+does = "Redraws the end of each turn as a coloured line with a blank line above it, `✻ Baked for 1s · done 4:20 PM`; while a background agent that ran at the turn's end still runs, Claude Code's own line stays, as only it knows when the agent ends."
+needs = ["Claude Code's turn.complete event and the TurnDuration render component", "the session's $.state"]
+decided = "#24, #26"
+
+[feature.shell-matrix]
+name = "Shell matrix"
+status = "shipped"
+area = "installer-dev"
+does = "shell_matrix.py starts Windows PowerShell, PowerShell 7, Git Bash and cmd as Windows Terminal does and runs the installer's -Check -Json, claude --version, python and the installed status line on the demo session in each, printing a column per shell and exiting 1 when a shell is missing or differs; another app's status line is kept, not run."
+needs = ["feature:installer-check-json", "feature:installer-launchers", "feature:statusbar-demo"]
+decided = "#47, #48"
+
+[feature.skill-advisor-switch]
+name = "advisor-switch skill"
+status = "shipped"
+area = "skill-writer"
+does = "Switches Claude Code's advisor for the current project only: advisor.py opus, fable, off or status writes advisorModel to the project's .claude/settings.local.json; Opus before large work or a multi-ticket batch, Fable when Opus at xhigh is stuck, off when it is done."
+needs = ["feature:installer-skills", "feature:installer-user-advisor-removal"]
+decided = "#22, #41, #90"
+
+[feature.skill-app-icon]
+name = "app-icon skill"
+status = "removed"
+area = "skill-writer"
+does = "The retired icon-creator agent's user-level app-icon skill, which made app icons."
+decided = "#194, #199"
+replaced_by = "feature:skill-designer-app-icons"
+
+[feature.skill-catch-up]
+name = "catch-up skill and history sync"
+status = "removed"
+area = "skill-writer"
+does = "Copied each PC's conversation history (~/.claude/projects) to OneDrive through SessionStart, Stop and SessionEnd hooks, kept for 365 days, and the /catch-up skill read the synced sessions of the same repo."
+decided = "#3, #4, #5"
+replaced_by = "nothing"
+
+[feature.skill-chief-of-staff]
+name = "chief-of-staff skill"
+status = "shipped"
+area = "skill-writer"
+does = "The lead's skill, adapted from Matt Pocock's chief-of-staff: the agent-wiki conventions (pull before the first read, commit straight to main, index.md, dated history citing commits, ingest, query and lint), the phase commands it tells the user to type (grill-with-docs, to-spec, to-tickets, implement-spec), a retro proposed on about one in five subagent sessions, and environment fixes offered after friction."
+needs = ["feature:installer-skills", "feature:installer-agent-wiki"]
+decided = "#75, #76, #90, #150, #165, #174"
+
+[feature.skill-chief-of-staff-case-pass]
+name = "Case pass"
+status = "shipped"
+area = "skill-writer"
+does = "case-pass.md: before the first brief for work that adds or reworks what a rule file, hook, guard, skill or agent file has agents do, a fresh read-only agent lists the cases the design leaves open, the user is grilled on them in one round, and the brief points at the dated decisions comment."
+needs = ["feature:skill-chief-of-staff"]
+decided = "#255"
+
+[feature.skill-chief-of-staff-cleanest-solution]
+name = "Cleanest solution in every brief"
+status = "planned"
+area = "skill-writer"
+does = "The lead looks for the cleanest solution to each problem, the one that removes its cause, and asks the same of every subagent in its brief."
+needs = ["feature:skill-chief-of-staff"]
+decided = "#244"
+
+[feature.skill-chief-of-staff-devops-manifest]
+name = "The lead's DevOps manifest steps"
+status = "shipped"
+area = "skill-writer"
+does = "devops-manifest.md, the lead's steps around the global rule: a spec names each entry it touches and passes a clash check against the open manifest-only pull requests, which the lead opens itself from a worktree of its own; features decided without a slice, dropped or reversed slices, each ticket's entry update, and a manifest offered to a project without one."
+needs = ["feature:skill-chief-of-staff"]
+decided = "#246, #248, #252"
+
+[feature.skill-chief-of-staff-roster-routing]
+name = "Roster routing for Matt's plan chain"
+status = "shipped"
+area = "skill-writer"
+does = "roster-routing.md, Matt's plan chain in a project whose builders own areas: to-tickets held to the ticket routing rule, the step check for each builder's base check and tip merge before every brief, each ticket given to its area's builder under implement-spec, and review fixes resumed with that builder."
+needs = ["feature:skill-chief-of-staff", "feature:claude-md-ticket-routing"]
+decided = "#120, #131, #150, #157"
+
+[feature.skill-chief-of-staff-sim-records]
+name = "SIM records"
+status = "shipped"
+area = "skill-writer"
+does = "sim-records.md: one wiki record per root-cause problem in one flat sim/ store, read whole before a rule, hook, agent or skill changes and at every retro; each attempt the user accepts is written with its prediction and its outcome observed at the event, and a declined offer is linked from the dated page of the work."
+needs = ["feature:skill-chief-of-staff", "feature:installer-agent-wiki"]
+decided = "#135, #138, #140"
+
+[feature.skill-codex]
+name = "codex skill"
+status = "removed"
+area = "skill-writer"
+does = "Handed background tasks to the Codex CLI."
+decided = "#49, #69"
+replaced_by = "nothing"
+
+[feature.skill-designer-app-icons]
+name = "designer-app-icons skill"
+status = "shipped"
+area = "skill-writer"
+does = "Turns the design the user chose into app icon sets for Tauri, Electron, Windows, Android, Apple and the web: the mark split into a glyph (and a small glyph for 16 and 32 px) and a background colour, compose.py fitting them to each platform's safe zone, export.py writing and checking every set, and a hand-over from each platform's reference; files go into the app only on the user's yes."
+needs = ["feature:skill-designer-loop", "feature:installer-designer-cli-tools"]
+decided = "#182, #194, #217"
+
+[feature.skill-designer-brief]
+name = "designer-brief skill"
+status = "shipped"
+area = "skill-writer"
+does = "When a project has no brand file or the request is thin: scans the repo for what it is, its platforms, art, colours, fonts and languages, asks the strategy questions with recommended answers, shows a three-direction sheet, and writes design/BRAND.md from its template."
+needs = ["feature:skill-designer-loop"]
+decided = "#182, #192"
+
+[feature.skill-designer-loop]
+name = "designer-loop skill"
+status = "shipped"
+area = "skill-writer"
+does = "The designer's method, rubric and hard rules: read the brand file and taste notes, write a concept list differing on named axes, draw SVG on an integer grid, judge one resvg-rendered review sheet per iteration, refine in place, send the finalists to design-critic, let the user choose, then export; its scripts render, build sheets, trace, cut out (rembg), optimise (svgo), check contrast and capture HTML (Playwright)."
+needs = ["feature:installer-designer-cli-tools", "feature:installer-designer-python-tools", "feature:agent-design-critic"]
+decided = "#182, #190, #191"
+
+[feature.skill-designer-photoshop]
+name = "designer-photoshop skill"
+status = "shipped"
+area = "skill-writer"
+does = "Picture edits through Photoshop's COM interface with photoshop.ps1 (find, preview, export PNG-24 with real alpha at each size, run an edit script), one script per call, its exit code telling done, failed, refused or no Photoshop on this PC (and what this PC can do instead), plus the Adobe generative credit costs to confirm before a step spends them."
+needs = ["Photoshop on the PC, for an edit"]
+decided = "#182, #195, #221"
+
+[feature.skill-designer-taste]
+name = "designer-taste skill"
+status = "shipped"
+area = "skill-writer"
+does = "Keeps the user's taste across projects in one OneDrive file, Claude/designer/taste.md (rules, an avoid list and a dated log, from its template): read at a session's start, each pick or rejection logged, a repeated preference turned into a rule by its protocol, and a OneDrive conflict copy merged on the user's yes."
+needs = ["feature:installer-taste-notes-folder"]
+decided = "#182, #193"
+
+[feature.skill-find-skills]
+name = "find-skills skill"
+status = "removed"
+area = "skill-writer"
+does = "A user-level find-skills skill on the PCs that nothing ever used; the installer retired its folder."
+decided = "commit 9a9aa7f, #59, #72"
+replaced_by = "nothing"
+
+[feature.skill-live-check-capture]
+name = "Live-check demo capture"
+status = "shipped"
+area = "skill-writer"
+does = "capture.ps1 starts a demo Claude Code session in a window of its own, with Chrome off, optionally as an agent, with a prompt and a second prompt, a worktree's or a probe's mod, a project folder or a permission mode, and screenshots it to a PNG; a demo with a prompt or an agent runs in dontAsk, and -Keep leaves it running and prints its stop token."
+decided = "#45, #52, #113, #223, #226"
+
+[feature.skill-live-check-engine-search]
+name = "Live-check engine search"
+status = "shipped"
+area = "skill-writer"
+does = "engine.ps1 prints the running Claude Code version, its binary and the matching claude-code.d.ts, searches the binary for a pattern or prints the d.ts; the skill lists the engine surfaces a mod cannot change."
+decided = "#45, #75"
+
+[feature.skill-live-check-frozen-copy]
+name = "Live checks on a frozen copy"
+status = "planned"
+area = "skill-writer"
+does = "A live check loads a frozen copy of the commit the builder reported (a detached worktree at that commit, or a copy of the mod in a scratch folder), through capture.ps1 and a --settings file for the owner's own window, so the builder's later edits never reload the mod under check."
+needs = ["feature:skill-live-check-capture"]
+decided = "#237"
+
+[feature.skill-live-check-mod-reload]
+name = "Live-check mod without restarting"
+status = "shipped"
+area = "skill-writer"
+does = "A copy of a mod's .claude-plugin, hooks and types in ~/.claude/dev-mods/<session id>/<mod>/ loads at the turn's end and reloads on each save, so a mod is live-checked without a restart; the copy is deleted afterwards."
+decided = "#45"
+
+[feature.skill-live-check-scratch-folder]
+name = "Live-check scratch folder"
+status = "shipped"
+area = "skill-writer"
+does = "A demo that needs a project folder runs in a subfolder of C:/dev/livecheck-scratch, the one folder the owner trusts once, which empty_scratch.py (taking only that path) empties before each check, one check at a time."
+needs = ["feature:skill-live-check-capture"]
+decided = "#224, #226"
+
+[feature.skill-live-check-stop-demo]
+name = "Live-check demo stop"
+status = "shipped"
+area = "skill-writer"
+does = "The stop script ends a kept demo by its literal livecheck token: only the claude.exe carrying that token, never Windows Terminal or a parent, then closes its window and removes its temp settings and markers."
+needs = ["feature:skill-live-check-capture"]
+decided = "#75, #113, #227, #229"
+
+[feature.skill-live-check-tool-demos]
+name = "Live-check demos with tools"
+status = "planned"
+area = "skill-writer"
+does = "capture.ps1 runs a demo that can use tools (Agent, SendMessage, a shell), confined to a fresh scratch project folder under C:/dev/livecheck-scratch, so a live check of an agent row needs no step by the owner."
+needs = ["feature:skill-live-check-capture", "feature:skill-live-check-scratch-folder"]
+decided = "#236"
+
+[feature.skill-pre-merge-review]
+name = "pre-merge-review skill"
+status = "shipped"
+area = "skill-writer"
+does = "Before every merge or auto-merge: auto-merge off, everything pushed, Claude Code's /code-review high on the PR's exact head, each finding checked against the code (a claim about another program settled by running it, workflow and policy to the user, a manifest entry a change leaves stale added as a finding), fixes with a test that fails without them, the round recorded with gate.py, then a merge pinned to that head."
+needs = ["gh signed in"]
+decided = "#65, #126, #148, #252"
+
+[feature.skill-pre-merge-review-gate]
+name = "Pre-merge gate"
+status = "shipped"
+area = "skill-writer"
+does = "gate.py check, a PreToolUse hook on Bash, PowerShell and Monitor in this repo's .claude/settings.json: refuses a merge (through gh pr, the REST endpoint or a GraphQL merge, auto-merge or enqueue) until gate.py record holds a review of the PR's head and the merge pins it, and a push while the branch's PR has auto-merge on; it lets every command run where gate.py or python is missing."
+needs = ["feature:installer-skills", "python on PATH", "gh signed in"]
+decided = "#65, #95, #98, #99"
+
+[feature.skill-pre-merge-review-round-cap]
+name = "Pre-merge review round cap"
+status = "shipped"
+area = "skill-writer"
+does = "gate.py round counts a PR's review rounds from its own record comments, one per head; from round 3 on, only a defect the PR introduces is fixed, the other real findings and the workflow or policy ones go in one follow-up issue, and the user is asked if round 4 or later still finds a defect."
+needs = ["feature:skill-pre-merge-review"]
+decided = "#158, #160, #167, #175"
+
+[feature.skill-setup-check]
+name = "setup-check skill"
+status = "shipped"
+area = "skill-writer"
+does = "/setup-check: from the main checkout recorded in ~/.claude/claude-setup-state.json, offers a pull when main is behind, runs shell_matrix.py, repairs any FAIL with one install run carrying the PC's kept flags, and hands the user the command for each row the installer cannot fix, another app's kept settings among them."
+needs = ["feature:shell-matrix", "feature:installer-keep-flags", "feature:installer-skills"]
+decided = "#47, #67, #84, #145, #205, #210"
+
+[feature.skill-underwater-photoshop]
+name = "underwater-photoshop skill"
+status = "removed"
+area = "skill-writer"
+does = "A user-level skill that edited underwater photos through the local Photoshop: Camera Raw render jobs, backscatter and speck healing, a pop pass and QA scripts, with Python requirements of its own."
+decided = "commit a432233, #59, #72"
+replaced_by = "feature:installer-photo-edit-plugin"
+
+[feature.statusbar-branch]
+name = "Status bar branch"
+status = "shipped"
+area = "statusbar-dev"
+does = "Shows the git branch (or the first 7 characters of a detached sha) in white with a yellow icon, read straight from .git/HEAD with no git subprocess, in a linked worktree too."
+needs = ["workspace.current_dir in Claude Code's session JSON, or the process's own directory"]
+decided = "#13"
+
+[feature.statusbar-compact-window]
+name = "Status bar auto-compact window"
+status = "shipped"
+area = "statusbar-dev"
+does = "Resolves the auto-compact window the way the engine does (2.1.336): CLAUDE_CODE_AUTO_COMPACT_WINDOW, then the user, project, local and managed settings files' autoCompactWindow and per-model modelSettings entries, else the model's own window."
+needs = ["agent-wiki notes/claude-code/2026-12-04-auto-compact-window-parsing-*.md, the engine's parsing as probed"]
+decided = "#156, #168, #173"
+
+[feature.statusbar-context-meter]
+name = "Status bar context meter"
+status = "shipped"
+area = "statusbar-dev"
+does = "Draws the 8-cell context meter with tokens used out of the auto-compact point (the window minus the 33k headroom), coloured green, yellow, orange or red by level; 100% means compaction is due."
+needs = ["feature:statusbar-compact-window", "context_window in Claude Code's session JSON"]
+decided = "#13"
+
+[feature.statusbar-cost]
+name = "Status bar cost"
+status = "shipped"
+area = "statusbar-dev"
+does = "Shows the session's cost as a green dollar sign and a white amount, dropped second after the session time on a narrow terminal."
+needs = ["cost.total_cost_usd in Claude Code's session JSON"]
+decided = "#13"
+
+[feature.statusbar-demo]
+name = "Status bar demo and demo JSON"
+status = "shipped"
+area = "statusbar-dev"
+does = "`--demo` prints a sample bar and `--demo-json` prints that sample as the session JSON Claude Code would send, both on a fixed Opus 5.5 1M-window sample, for the README pictures and the installer's check."
+decided = "#13, #93"
+
+[feature.statusbar-effort]
+name = "Status bar effort"
+status = "shipped"
+area = "statusbar-dev"
+does = "Shows the effort level after the model, a bolt and the word each in the level's own colour (xhigh a violet shimmer, max a rainbow, as the /effort picker draws them); it never drops, like the model."
+needs = ["feature:statusbar-model", "effort.level in Claude Code's session JSON"]
+decided = "#16"
+
+[feature.statusbar-labels]
+name = "Status bar text labels"
+status = "shipped"
+area = "statusbar-dev"
+does = "`--labels` swaps every Nerd Font icon for a short word (ctx, 5H, 7D, session) so the bar reads in a font without the glyphs."
+decided = "#13"
+
+[feature.statusbar-model]
+name = "Status bar model"
+status = "shipped"
+area = "statusbar-dev"
+does = "Shows the model name in bold in its family's colour (Opus in Claude orange, Fable a gold gradient) with a matching robot icon."
+needs = ["model in Claude Code's session JSON"]
+decided = "#15"
+
+[feature.statusbar-overflow]
+name = "Status bar overflow record"
+status = "shipped"
+area = "statusbar-dev"
+does = "Writes the pieces a narrow terminal dropped to ~/.claude/statusbar-overflow/<session_id>.json as colour spans, each with where the session-cards mod draws it (under, bars, right), its rank, the mode label's width and the PR link's address; removes files a day old."
+needs = ["feature:statusbar-width-fitting", "transcript_path in Claude Code's session JSON for the mode label"]
+decided = "#13, #40, #55"
+
+[feature.statusbar-plan-meters]
+name = "Status bar plan usage meters"
+status = "shipped"
+area = "statusbar-dev"
+does = "Draws the 5-hour and 7-day plan usage meters, each named 5H or 7D, with the time until it resets; a window the plan lacks is left out."
+needs = ["rate_limits in Claude Code's session JSON"]
+decided = "#13, #18"
+
+[feature.statusbar-pr-piece]
+name = "Status bar PR number"
+status = "removed"
+area = "statusbar-dev"
+does = "Showed the branch's pull request number in the bar, yellow and underlined."
+decided = "#29"
+replaced_by = "Claude Code's own PR badge beside the status line"
+
+[feature.statusbar-repo]
+name = "Status bar repo"
+status = "shipped"
+area = "statusbar-dev"
+does = "Opens the line with the repo as owner/name in Claude Code's violet, with the GitHub icon, GitLab's icon and orange, or the plain git glyph by the origin remote's host; it never drops and shortens when the line is too wide."
+needs = ["workspace.repo in Claude Code's session JSON, else the origin remote in the git config"]
+decided = "#13, #24"
+
+[feature.statusbar-session-time]
+name = "Status bar session time"
+status = "shipped"
+area = "statusbar-dev"
+does = "Shows how long the session has run (12m, 1h33m, 1d2h) with a clock icon, in the repo's violet, and is the first piece to drop."
+needs = ["cost.total_duration_ms in Claude Code's session JSON"]
+decided = "#24"
+
+[feature.statusbar-width-fitting]
+name = "Status bar width fitting"
+status = "shipped"
+area = "statusbar-dev"
+does = "Fits the line to the terminal's width less a margin: drops pieces by priority (session time, cost, reset times, meters), puts back any that still fit, and shortens the repo when the never-dropped pieces alone are too wide."
+needs = ["COLUMNS in the environment, default 120"]
+decided = "#13, #24"
+
+[feature.suite-runner]
+name = "Suite runner"
+status = "shipped"
+area = "skill-writer"
+does = "tests/run.py runs the tests `python -m unittest discover -s tests` finds, each class in slices of four, across a pool of worker processes (one per CPU by default), and ends with unittest's own report and exit code; -p runs one file's tests, -s another folder's, and --list prints the test ids."
+decided = "#91, #104"
+
+[feature.visual-v1-readable-scheme]
+name = "Readable terminal scheme"
+status = "removed"
+area = "installer-dev"
+does = "Readable, a Windows Terminal colour scheme the installer set as the default on every PC."
+decided = "#10, #12"
+replaced_by = "feature:installer-terminal-colour-scheme"
+
+[feature.visual-v1-readable-session-mod]
+name = "readable-session mod"
+status = "removed"
+area = "installer-dev"
+does = "The first session mod: kind tones, cut-marking arrows, output in expanded cards, Bash diffs drawn by the mod and a session panel, with a keybinding that unbound the panel's ctrl+x ctrl+a collapse."
+decided = "#1, #9, #11, #12"
+replaced_by = "the session-cards mod (the session-cards-* entries)"
+
+[feature.visual-v1-status-line]
+name = "Old status line"
+status = "removed"
+area = "installer-dev"
+does = "statusline.py, the first status line: one full-width line in the orange palette with a context meter synced to the compaction point."
+decided = "#7, #12"
+replaced_by = "the status bar (the statusbar-* entries)"
+
+[feature.visual-v1-theme]
+name = "Readable theme"
+status = "removed"
+area = "installer-dev"
+does = "themes/readable.json, the custom:readable Claude Code theme with the orange palettes, Monokai-role syntax colours and palette diffs, copied on install and selected by the template."
+decided = "#6, #7, #8, #12"
+replaced_by = "feature:installer-clear-theme"
+
+[feature.workflow-setup-review]
+name = "setup-review workflow"
+status = "shipped"
+area = "skill-writer"
+does = "The saved setup-review workflow: a read-only review of one project's whole Claude Code setup on 8 factors, each by a fresh Opus reviewer piped into its own Sonnet adversarial verifier, then one Sonnet report writer; no reviewer or verifier has Edit, Write or NotebookEdit, and git snapshots before and after catch a change to the target's tree, with at most 19 agents."
+needs = ["feature:installer-workflows", "the Workflow tool"]
+decided = "#75, #102, #110, #119"

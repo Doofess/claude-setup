@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DevOps manifest",
+  "description": "Every feature with its lifecycle status, one [feature.<id>] table each (Doofess/claude-setup#250, decisions of 2026-12-10).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "feature": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$" },
+      "additionalProperties": { "$ref": "#/$defs/feature" }
+    }
+  },
+  "$defs": {
+    "feature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "status", "area", "does", "decided"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "status": { "enum": ["planned", "being built", "shipped", "being removed", "removed"] },
+        "spec": { "type": "string", "pattern": "^#[1-9][0-9]*$" },
+        "area": { "enum": ["statusbar-dev", "mod-dev", "installer-dev", "skill-writer", "docs-writer"] },
+        "does": { "type": "string", "minLength": 1 },
+        "needs": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+        "decided": { "type": "string", "minLength": 1 },
+        "replaced_by": { "type": "string", "minLength": 1 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "status": { "enum": ["being built", "being removed"] } } },
+          "then": { "required": ["spec"] }
+        },
+        {
+          "if": { "properties": { "status": { "const": "removed" } } },
+          "then": { "required": ["replaced_by"] }
+        },
+        {
+          "if": { "properties": { "status": { "const": "shipped" } } },
+          "then": { "not": { "required": ["replaced_by"] } }
+        }
+      ]
+    }
+  }
+}

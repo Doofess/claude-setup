@@ -4,6 +4,7 @@
 - The global layer, installed on every PC by `install.ps1`: root `settings.json` (the template), `statusbar.py`, `skills/` (`chief-of-staff` among them), `themes/`, `mods/session-cards`, the saved workflows in `workflows/` (as `~/.claude/workflows/`), the designer and the design critic in `agents/` (as `~/.claude/agents/`), and `global/CLAUDE.md` as `~/.claude/CLAUDE.md`, the global rules (the team lead, plans, `gh`, outside text, the DevOps manifest, which `code-review`). It also clones the wiki, `Doofess/agent-wiki`, to `C:\dev\agent-wiki`. No hooks, MCP servers or language servers at user level, no agents but those two, and no plugins but the designer plugins (installed at user scope, off there, on only through `~/.claude/designer-settings.json`): the designer's are the one exception, and its Recraft server starts only with it.
 - This repo's own project config, never installed: `.claude/settings.json` (Matt Pocock's plugin, three skill trims, claude.ai connectors off, the pre-merge gate hook, agent worktrees based on the lead's HEAD), the `live-check` skill, the 11-agent roster in `.claude/agents/` and its hook scripts in `.claude/hooks/` (see Agents). There is no `.mcp.json`: no MCP server starts with a session.
 - Matt's per-repo setup: the Agent skills block below, `docs/agents/` and `GLOSSARY.md`. Use the glossary's terms.
+- The DevOps manifest the global rules keep: `devops-manifest.toml` at the root, checked against `devops-manifest.schema.json` by `tests/test_devops_manifest.py`.
 
 ## Tools in this repo
 - Web: WebSearch, and WebFetch through the `web-fetch` agent.
@@ -38,6 +39,7 @@ Each ticket stays inside one builder's area, as the roster table under `## Agent
 
 ## Tests
 - `python tests/run.py`: the tests `python -m unittest discover -s tests` finds, shared out to one worker process per CPU. One module: `python -m unittest tests.<module> -q`.
+- The suite needs Python 3.11 or later (`tests/test_devops_manifest.py` reads TOML with `tomllib`), the floor `-Check`'s `Python version` row holds; `statusbar.py`'s own code still runs on 3.10, the floor of `-Check`'s status bar check.
 - `claude plugin test mods/session-cards` and `claude plugin validate --strict mods/session-cards` (it type-checks the mod; a type error or a manifest warning exits 1; its one plugin-directory warning, no icon, does not fail it).
 
 ## Install
