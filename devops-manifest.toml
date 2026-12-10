@@ -3,6 +3,482 @@
 # above and tests/test_devops_manifest.py. Ids are lowercase-hyphenated and in sorted order; one line per key; one blank
 # line between entries; a key with no value is left out.
 
+[feature.installer-agent-wiki]
+name = "Installer agent-wiki clone"
+status = "shipped"
+area = "installer-dev"
+does = "Clones Doofess/agent-wiki to C:\\dev\\agent-wiki, whatever folder the claude-setup clone is in, when missing, and fast-forwards it (git fetch, then merge --ff-only) when clean and behind, through git with gh's credentials; a wiki with local changes, unpushed commits or no branch is left as it is and named. The `agent-wiki` row reads it, and -Check only runs git ls-remote."
+needs = ["gh signed in to an account that can read Doofess/agent-wiki"]
+decided = "#75, #77"
+
+[feature.installer-auto-compact-row]
+name = "Installer auto-compact window row"
+status = "shipped"
+area = "installer-dev"
+does = "The `Auto-compact window` row resolves the window ~/.claude/settings.json gives Opus 5.5 in Claude Code's order (CLAUDE_CODE_AUTO_COMPACT_WINDOW in env or the shell, the model's modelSettings entry, then the top-level autoCompactWindow), reads each value as Claude Code 2.1.336 does, and fails any window but the template's 400000, a value the engine drops, ignores or raises, and an unread entry the engine may apply."
+needs = ["feature:installer-template-auto-compact-windows", "agent-wiki notes/claude-code/2026-12-04-auto-compact-window-parsing*.md, the engine's parsing as probed"]
+decided = "#155, #163, #166, #172, #176, #178, #180, #185"
+
+[feature.installer-backup]
+name = "Installer backup"
+status = "shipped"
+area = "installer-dev"
+does = "Before it changes anything, copies ~/.claude's CLAUDE.md, settings.json, statusbar.py, keybindings.json, state file and agents/, ~/.claude.json, the plugin records and the Windows Terminal settings to ~/.claude/backups/claude-setup-<timestamp>/ on every run; a -Project run backs up all but the terminal settings, and -Check backs up nothing."
+decided = "commit c827446, #12, #72"
+
+[feature.installer-bigquery-mcp]
+name = "BigQuery MCP server"
+status = "removed"
+area = "installer-dev"
+does = "Added a user-level BigQuery MCP server signed in through gcloud, with a hook that sent its headers."
+decided = "commit 8b38d9c, commit fb0b5f0"
+replaced_by = "nothing"
+
+[feature.installer-check]
+name = "Installer -Check and the Same experience table"
+status = "shipped"
+area = "installer-dev"
+does = "Ends every run with the `Same experience` table (name, expected, actual, then ok, FAIL or kept) of what decides the screen and the setup, and fails the run on any FAIL row; `-Check` runs only the status bar check, the mod check and the table, and writes, backs up, fetches and installs nothing."
+decided = "#17, #47, #92"
+
+[feature.installer-check-json]
+name = "Installer -Check -Json"
+status = "shipped"
+area = "installer-dev"
+does = "With -Check, prints one JSON document, {rows: [{name, expected, actual, status}], failures}, on stdout and nothing else, and puts the console's encoding back after it, for /setup-check and the shell matrix."
+needs = ["feature:installer-check"]
+decided = "#47, #144"
+
+[feature.installer-clean-slate]
+name = "Installer clean slate"
+status = "shipped"
+area = "installer-dev"
+does = "Once per PC (cleanSlate 2026-11-28 in ~/.claude/claude-setup-state.json; after a failure only the failed steps repeat) uninstalls every user-scope plugin, removes every marketplace but claude-plugins-official, deletes ~/.claude/agents/*, the old ~/.claude/CLAUDE.md, the underwater-photoshop, find-skills and codex skill folders and ~/.claude/photo-edit, removes the Kotlin language server and its user Path entry, drops claudeInChromeDefaultEnabled and every disabledMcpServers from ~/.claude.json under Claude Code's lock, and writes settings.json fresh from the template."
+needs = ["clean_slate.py", "the claude CLI's plugin list --json and plugin marketplace list --json"]
+decided = "#72, #73"
+
+[feature.installer-clear-theme]
+name = "Installer custom:clear theme"
+status = "shipped"
+area = "installer-dev"
+does = "Copies themes/clear.json to ~/.claude/themes/ and the template selects custom:clear: Claude Code's dark theme with userMessageBackground at Campbell's #0c0c0c, so the sticky prompt line has no grey bar, and background at Campbell's bright white, so the background-tasks pill and dialog are white, not cyan. The `Claude Code theme` row checks it."
+decided = "#36"
+
+[feature.installer-designer-agents]
+name = "Installer designer agent files"
+status = "shipped"
+area = "installer-dev"
+does = "Writes each agents/*.md (the designer and the design critic) into ~/.claude/agents/ when missing or different, after the clean slate; an agent file of the user's there stays. The `Agent files` row fails one missing or different."
+decided = "#182, #196"
+
+[feature.installer-designer-cli-tools]
+name = "Installer designer command-line tools"
+status = "shipped"
+area = "installer-dev"
+does = "Installs each missing tool the designer runs: resvg, ImageMagick 7 (upgraded in place on every run), Inkscape and pastel through winget, svgo through npm -g, and the vtracer 1.0.0 CLI from its release zip, checked against GitHub's SHA-256, into %LOCALAPPDATA%\\designer-tools\\bin on the user Path. From an elevated terminal it names the user-scope winget tools it skips; a row per tool fails `not found`."
+needs = ["winget", "npm"]
+decided = "#182, #197, #220"
+
+[feature.installer-designer-launcher]
+name = "Installer designer command"
+status = "shipped"
+area = "installer-dev"
+does = "Writes ~/.claude/designer-settings.json (effortLevel high, the three designer plugins on) and the `designer` command into %LOCALAPPDATA%\\designer-tools\\bin on the user Path: designer.cmd for cmd and both PowerShells and an extensionless script for Git Bash, each running `claude --agent designer --settings <that file>`. The `Designer settings`, `Designer launcher` and per-shell `designer in <shell>` rows check what each shell runs, with the PATH a new shell gets."
+needs = ["feature:installer-designer-agents"]
+decided = "#182, #196, #215"
+
+[feature.installer-designer-plugins]
+name = "Installer designer plugins"
+status = "shipped"
+area = "installer-dev"
+does = "On every run, after the clean slate, checks out kaankiziltug/logo-design-skill at e9eaddc in %LOCALAPPDATA%\\designer-tools, adds it as the logo-design-skill marketplace (one known from elsewhere is removed first), installs logo-design, frontend-design and mattpocock-skills at user scope where missing and turns each off there. The `Designer plugins` row names each gap."
+needs = ["git", "the claude CLI"]
+decided = "#182, #201"
+
+[feature.installer-designer-python-tools]
+name = "Installer designer Python 3.13, rembg and Playwright"
+status = "shipped"
+area = "installer-dev"
+does = "Installs Python 3.13 for this user off PATH (reached as py -3.13, so python stays the PC's own), rembg under it (its birefnet-general model downloads on first use), and Playwright with Chromium in %LOCALAPPDATA%\\designer-tools, each when missing. The `Python 3.13`, `rembg` and `Playwright` rows fail while one is missing."
+needs = ["winget", "Node, for npm and npx"]
+decided = "#182, #198"
+
+[feature.installer-foreign-status-line]
+name = "Installer keeps another app's status line"
+status = "shipped"
+area = "installer-dev"
+does = "Sets statusLine only when it is missing, ours (python running ~/.claude/statusbar.py, with or without --labels) or the retired statusline.py one; another app's command is kept byte for byte and named, and the `Status line command` row reads kept without running it."
+needs = ["feature:installer-settings-merge"]
+decided = "#202, #209, #211"
+
+[feature.installer-git-bash-profile]
+name = "Installer Git Bash terminal profile"
+status = "shipped"
+area = "installer-dev"
+does = "Adds a Git Bash profile to Windows Terminal unless one, or Git for Windows' own fragment, is there; the `Git Bash` and `Git Bash profile` rows check bash.exe and the profile."
+decided = "#17, #47"
+
+[feature.installer-git-guardrail-hook]
+name = "Git guardrail hook"
+status = "removed"
+area = "installer-dev"
+does = "A user-level hook, hooks/block-dangerous-git.sh, that refused dangerous git commands in every session."
+decided = "commit c827446, commit e498b4f"
+replaced_by = "nothing"
+
+[feature.installer-global-rules]
+name = "Installer global rules file"
+status = "shipped"
+area = "installer-dev"
+does = "Writes global/CLAUDE.md as ~/.claude/CLAUDE.md when missing or different, after the clean slate deletes the old file once per PC; the replaced file goes to the run's backup. The `Global rules file` row fails it missing or different."
+decided = "#75, #77"
+
+[feature.installer-keep-flags]
+name = "Installer keep flags"
+status = "shipped"
+area = "installer-dev"
+does = "-KeepFont keeps the PC's own terminal font, -KeepScheme its colour scheme, and -SkipFont skips the font install and change; their rows read kept, and the run records the flags and the clone's path in ~/.claude/claude-setup-state.json, so /setup-check and shell_matrix.py pass them on."
+decided = "#17, #47"
+
+[feature.installer-keybindings-sync]
+name = "Installer keybindings sync"
+status = "shipped"
+area = "installer-dev"
+does = "Keeps ~/.claude/keybindings.json and <OneDrive>\\Claude\\keybindings.json in step: the one written last is copied over the other, which goes to the run's backup, before the retired keybinding's removal, whose change is sent on after. The `Keybindings sync` row reads kept under -Check and fails after a full run."
+needs = ["feature:installer-onedrive-folder"]
+decided = "#143, #146"
+
+[feature.installer-kotlin-lsp]
+name = "Kotlin language server"
+status = "removed"
+area = "installer-dev"
+does = "Installed the Kotlin language server, pinned to 271.2085.0, in %LOCALAPPDATA%\\Programs\\kotlin-lsp with a shim folder on the user Path, for the kotlin-lsp plugin."
+decided = "#57, #66, #72"
+replaced_by = "nothing"
+
+[feature.installer-launchers]
+name = "Installer launchers"
+status = "shipped"
+area = "installer-dev"
+does = "install.cmd (cmd and both PowerShells) and install.sh (Git Bash) run install.ps1 with their arguments under PowerShell 7 when installed, else Windows PowerShell, with -ExecutionPolicy Bypass and PSModulePath cleared; install.sh calls the engine directly, so a path with spaces works."
+decided = "#47, #115"
+
+[feature.installer-lint-tools]
+name = "Installer lint tools"
+status = "shipped"
+area = "installer-dev"
+does = "Installs the linters the builders' edit check runs when missing: ruff through winget, and the Biome package.json pins through npm ci in the clone, or in the main checkout for a worktree. The `ruff` and `Biome` rows fail one missing, or another Biome version."
+needs = ["feature:lint-pins", "winget", "Node, for npm ci"]
+decided = "#75, #80, #220"
+
+[feature.installer-matt-plugin]
+name = "Installer Matt Pocock's plugin"
+status = "shipped"
+area = "installer-dev"
+does = "Installs mattpocock-skills@claude-plugins-official at project scope from the clone when `claude plugin list --json` there does not show it, adding the claude-plugins-official marketplace first when it is missing. The `Matt Pocock plugin` row fails while it is missing or carries an error."
+needs = ["the claude CLI", "this repo's .claude/settings.json enabling the plugin"]
+decided = "#82, #87"
+
+[feature.installer-mcp-off]
+name = "MCP and Chrome off switches"
+status = "removed"
+area = "installer-dev"
+does = "mcp_off.py turned chosen MCP servers off by default in each project's disabledMcpServers in ~/.claude.json, once per project, and chrome_off.py turned Claude in Chrome off by default, once."
+decided = "commit 35cce69, #62, #72"
+replaced_by = "nothing"
+
+[feature.installer-mcp-presets]
+name = "MCP presets"
+status = "removed"
+area = "installer-dev"
+does = "mcp-presets/ held web and cluster .mcp.json presets (Supabase, Neon, Vercel, Sentry, Kubernetes, Grafana and others) to copy into a project, with the plugins to enable for each kind of project."
+decided = "commit a432233, #72"
+replaced_by = "an MCP server in the frontmatter of the one agent that needs it, or a project's own .mcp.json"
+
+[feature.installer-memory-conflicts-row]
+name = "Installer memory conflicts row"
+status = "shipped"
+area = "installer-dev"
+does = "The `Memory conflicts` row lists the copies in <OneDrive>\\Claude waiting to be merged by hand: OneDrive's own `<stem>-<PC name>` conflict copies of the memory files, keybindings.json and memory-clashes.txt, and the first sync's clash copies that memory-clashes.txt records. They read kept, and deleting a merged copy clears it."
+needs = ["feature:installer-shared-memory"]
+decided = "#143, #146"
+
+[feature.installer-new-pc-rows]
+name = "Installer Claude Code and Python rows"
+status = "shipped"
+area = "installer-dev"
+does = "The `Claude Code version` row fails a Claude Code older than 2.1.308 or not from the native installer (claude resolving to ~/.local/bin/claude.exe, its version under ~/.local/share/claude/versions), and the `Python version` row a Python older than 3.10."
+decided = "#17, #92"
+
+[feature.installer-onedrive-folder]
+name = "Installer OneDrive folder"
+status = "shipped"
+area = "installer-dev"
+does = "With OneDrive on the PC, makes <OneDrive>\\Claude, the one folder the PCs share, and pins it with all it holds (attrib -U +P /S /D, read back); without OneDrive the sync rows read kept. The `OneDrive folder` row fails it missing or not pinned."
+decided = "#143, #146"
+
+[feature.installer-photo-edit-plugin]
+name = "photo-edit plugin and marketplace"
+status = "removed"
+area = "installer-dev"
+does = "claude-setup was a plugin marketplace shipping photo-edit, the underwater-photoshop skill with its own Python venv, installed on every PC."
+decided = "#59, #60, #72"
+replaced_by = "nothing"
+
+[feature.installer-photoshop-row]
+name = "Installer Photoshop row"
+status = "shipped"
+area = "installer-dev"
+does = "The `Photoshop` row names the newest Photoshop.Application.<n> ProgID whose LocalServer32 exe is there, which the designer drives; without one it reads `not installed`, kept, as Photoshop is the user's to install."
+decided = "#182, #197"
+
+[feature.installer-powershell-7]
+name = "Installer PowerShell 7 default"
+status = "shipped"
+area = "installer-dev"
+does = "Installs PowerShell 7 through winget when pwsh is missing and makes it Windows Terminal's default profile; the `PowerShell 7` and `Terminal default profile` rows check both."
+needs = ["winget"]
+decided = "#47"
+
+[feature.installer-powershell-policy]
+name = "Installer Windows PowerShell policy"
+status = "shipped"
+area = "installer-dev"
+does = "Sets Windows PowerShell 5.1's execution policy to RemoteSigned for this user when it is stricter; a group-policy pin is never overridden, and the `Windows PowerShell policy` row fails and names it."
+decided = "#47"
+
+[feature.installer-pre-merge-gate-row]
+name = "Installer pre-merge gate row"
+status = "shipped"
+area = "installer-dev"
+does = "The `Pre-merge gate` row fails while ~/.claude/skills/pre-merge-review/gate.py is missing, since without it the gate hook lets every merge through."
+needs = ["feature:installer-skills"]
+decided = "#96"
+
+[feature.installer-project-plugins]
+name = "Installer -Project"
+status = "shipped"
+area = "installer-dev"
+does = "-Project <clone> does only that clone's steps: each marketplace plugin its tracked .claude/settings.json enables and the clone lacks is installed at project scope (its marketplace added from extraKnownMarketplaces with its ref, or claude-plugins-official), the settings file's bytes put back, and the clone's memory shared through OneDrive. A row per plugin fails one missing, or a marketplace known from another source or without a pin."
+needs = ["the claude CLI"]
+decided = "#106, #108, #115, #119, #132"
+
+[feature.installer-repo-commit-identity]
+name = "Installer repo commit identity"
+status = "shipped"
+area = "installer-dev"
+does = "Sets each of user.name and user.email the claude-setup clone has in no git config, in its own .git/config, from the GitHub account gh is signed in to (the name or login, and its noreply address); nothing global. The `Repo commit identity` row fails an unset one and names `gh auth login`."
+needs = ["gh signed in"]
+decided = "#98, #105"
+
+[feature.installer-retired-skills]
+name = "Installer retired skill folders"
+status = "shipped"
+area = "installer-dev"
+does = "On every run deletes ~/.claude/skills/app-icon, the retired icon-creator agent's skill that designer-app-icons replaced, after copying it into the run's backup; the `Retired skills` row fails while it is there."
+decided = "#199"
+
+[feature.installer-retired-visual-cleanup]
+name = "Installer retired visual setup removal"
+status = "shipped"
+area = "installer-dev"
+does = "On every run removes what visual-v1 left on a PC: theme custom:readable and the retired statusLine from settings.json, the readable-session folder from CLAUDE_CODE_PLUGIN_DIRS, ~/.claude/statusline.py, its .pyc and themes/readable.json, the ctrl+x ctrl+a unbind in keybindings.json, and Windows Terminal's Readable scheme and the colorScheme settings naming it."
+decided = "#12"
+
+[feature.installer-session-cards-mod]
+name = "Installer session-cards mod"
+status = "shipped"
+area = "installer-dev"
+does = "Adds the clone's mods/session-cards to env.CLAUDE_CODE_PLUGIN_DIRS in ~/.claude/settings.json, keeping the PC's other folders and replacing an older clone's or worktree's, then runs `claude plugin validate --strict` on it; the `Session cards mod` row fails it unlisted."
+needs = ["the claude CLI"]
+decided = "#17"
+
+[feature.installer-settings-case-refusal]
+name = "Installer settings.json refusals"
+status = "shipped"
+area = "installer-dev"
+does = "Refuses to merge a ~/.claude/settings.json with keys that differ only in case, a lone mis-cased block under a merged key (Env without env), or text that is not JSON or not an object, naming each and leaving the file as it is; a blank file reads as {}. The `Claude Code settings` row fails the same."
+decided = "#176, #177, #179, #185"
+
+[feature.installer-settings-merge]
+name = "Installer settings merge"
+status = "shipped"
+area = "installer-dev"
+does = "Merges the template into ~/.claude/settings.json on every run after the first: env and skillOverrides key by key, modelSettings model by model and key by key, permissions with arrays unioned, every other key the template's; a key the template drops stays on the PC unless a step takes it back."
+decided = "commit f8af9af, #17, #80"
+
+[feature.installer-shared-memory]
+name = "Installer shared auto-memory"
+status = "shipped"
+area = "installer-dev"
+does = "Points the clone's auto-memory at <OneDrive>\\Claude\\memory with autoMemoryDirectory in its own .claude/settings.local.json, never at user level, after a first sync that copies its memory so far in without overwriting (a clash kept as <name>-<PC name>.md and recorded in memory-clashes.txt); the old file is backed up and kept out of git. The `Shared memory` row checks each setup clone and its .worktreeinclude."
+needs = ["feature:installer-onedrive-folder", "Claude Code's autoMemoryDirectory in .claude/settings.local.json"]
+decided = "#143, #146"
+
+[feature.installer-skill-override-retirement]
+name = "Installer skill override retirement"
+status = "shipped"
+area = "installer-dev"
+does = "Records the skillOverrides each run writes in ~/.claude/claude-setup-state.json, and on the next run removes one the template has dropped while the PC still holds the recorded value; a value the user changed, or one never recorded, stays."
+needs = ["feature:installer-settings-merge"]
+decided = "#75, #80"
+
+[feature.installer-skills]
+name = "Installer user-level skills"
+status = "shipped"
+area = "installer-dev"
+does = "Copies each folder under skills/ into ~/.claude/skills/<name> on every run, keeping a skill's local .venv; other skill folders stay."
+decided = "#62, #75"
+
+[feature.installer-statusbar]
+name = "Installer status bar"
+status = "shipped"
+area = "installer-dev"
+does = "Copies statusbar.py into ~/.claude and keeps the template's statusLine command (python -I -S ~/.claude/statusbar.py, every 60 s), with --labels exactly while the PC has no Nerd Font, then runs it on statusbar.py --demo-json and fails a broken line or a mangled glyph. The `Status line command` row checks the command Git Bash would run."
+needs = ["feature:statusbar-demo", "feature:statusbar-labels", "python on PATH"]
+decided = "#13, #44, #86, #92"
+
+[feature.installer-taste-notes-folder]
+name = "Installer designer taste-notes folder"
+status = "shipped"
+area = "installer-dev"
+does = "Makes <OneDrive>\\Claude\\designer, where the designer keeps the user's picks and rejections, when missing; it writes no file there, and the `Taste notes folder` row reads kept without OneDrive."
+needs = ["feature:installer-onedrive-folder"]
+decided = "#182, #196"
+
+[feature.installer-template-auto-compact-windows]
+name = "Template auto-compact windows"
+status = "shipped"
+area = "installer-dev"
+does = "The template sets autoCompactWindow 300000 for every model and claude-opus-5-5's own autoCompactWindow 400000 in modelSettings, which the merge keeps over a PC's per-model entries."
+decided = "#151, #154"
+
+[feature.installer-template-claude-ai-sync-off]
+name = "Template claude.ai sync off"
+status = "shipped"
+area = "installer-dev"
+does = "syncClaudeAiSkills and syncClaudeAiPlugins false keep claude.ai's synced skills and plugins out of every Claude Code session on the PC (the CLI, the desktop Code tab, Remote Control), written back on every run; claude.ai connectors are left alone."
+decided = "#245"
+
+[feature.installer-template-core]
+name = "Template model and preferences"
+status = "shipped"
+area = "installer-dev"
+does = "The template's base: bypassPermissions with its prompt skipped, model opus at xhigh effort, the native cursor on and prompt suggestions off in env, feedbackDrafts off, autoUpdatesChannel latest, tui fullscreen, editorMode normal, switchModelsOnFlag off and agent push notifications on; written fresh by the clean slate, merged after."
+decided = "#72, #75"
+
+[feature.installer-template-gate-hook]
+name = "Template pre-merge gate hook"
+status = "removed"
+area = "installer-dev"
+does = "The template set a user-level PreToolUse hook on Bash and PowerShell running ~/.claude/skills/pre-merge-review/gate.py check, so every session on the PC refused an unreviewed merge."
+decided = "#65, #72"
+replaced_by = "the pre-merge gate hook in this repo's .claude/settings.json"
+
+[feature.installer-template-mcp-denylist]
+name = "Template MCP denylist"
+status = "removed"
+area = "installer-dev"
+does = "The template's deniedMcpServers refused a list of claude.ai connectors and plugin MCP servers (Slack, Linear, Notion, Figma, Google's, Vercel and others) in every session."
+decided = "commit fb0b5f0, #72"
+replaced_by = "claude.ai connectors turned off per project, in its own .claude/settings.json"
+
+[feature.installer-template-remote-control]
+name = "Template Remote Control at startup"
+status = "shipped"
+area = "installer-dev"
+does = "remoteControlAtStartup true starts every session with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app; written back on every run."
+decided = "#72"
+
+[feature.installer-template-skill-trims]
+name = "Template skill trims"
+status = "shipped"
+area = "installer-dev"
+does = "The template's skillOverrides turn off the 10 skills no project uses (docx, pdf, pptx, xlsx, docs, dataviz, computer-use, anthropic-skills:deep-research, claude-approvals, fewer-permission-prompts); a project turns off more in its own, and a PC's own overrides stay."
+decided = "#62, #75"
+
+[feature.installer-terminal-colour-scheme]
+name = "Installer terminal colour scheme"
+status = "shipped"
+area = "installer-dev"
+does = "Sets Windows Terminal's default colour scheme to terminal/profile.json's Campbell and drops a colorScheme set on any profile, editing the JSONC so comments survive; -KeepScheme keeps the PC's. The `Terminal colour scheme` and `Terminal profile overrides` rows check it."
+decided = "#12, #17, #47"
+
+[feature.installer-terminal-font]
+name = "Installer terminal font"
+status = "shipped"
+area = "installer-dev"
+does = "Sets terminal/profile.json's font (JetBrainsMono Nerd Font, cellHeight 1.25) as Windows Terminal's default whenever it differs and drops a font face or cellHeight set on any profile, so every profile looks the same. The `Terminal font face`, `Terminal cellHeight` and `Terminal profile overrides` rows check it."
+needs = ["feature:installer-terminal-nerd-font"]
+decided = "#17, #47"
+
+[feature.installer-terminal-nerd-font]
+name = "Installer Nerd Font"
+status = "shipped"
+area = "installer-dev"
+does = "Installs JetBrainsMono Nerd Font through winget when the PC has no Nerd Font, best effort; the `Nerd Font file` row checks a font file is there."
+needs = ["winget"]
+decided = "commit 12d0a89, #17"
+
+[feature.installer-terminal-start-folder]
+name = "Installer start folder"
+status = "shipped"
+area = "installer-dev"
+does = "Sets Windows Terminal's start folder to C:\\dev and adds a block to both the PowerShell 7 and Windows PowerShell profiles that moves a shell started in System32 to C:\\dev; the `PowerShell profiles` row checks both."
+decided = "commit fb0b5f0, #47"
+
+[feature.installer-ts-rust-lsp]
+name = "TypeScript and Rust language servers"
+status = "removed"
+area = "installer-dev"
+does = "Installed the TypeScript language server through npm and rustup's rust-analyzer for the typescript-lsp and rust-analyzer-lsp plugins, first globally, then for project LSP plugins."
+decided = "#58, #61, #64, #72"
+replaced_by = "nothing; a PC keeps the ones it has as ordinary dev tools"
+
+[feature.installer-user-advisor-removal]
+name = "Installer user-level advisor removal"
+status = "shipped"
+area = "installer-dev"
+does = "Removes advisorModel from ~/.claude/settings.json on every run, since /advisor at user level would turn the advisor on in every project; the advisor-switch skill sets it per project."
+decided = "#41"
+
+[feature.installer-user-plugins]
+name = "User-level plugins"
+status = "removed"
+area = "installer-dev"
+does = "The template enabled superpowers and remember at user scope and pinned a dozen more off (playwright, context7, frontend-design, the LSP plugins, good-css from its own marketplace and others), and the installer installed them all, so a project could switch one on."
+decided = "#46, #63, #72"
+replaced_by = "feature:installer-project-plugins"
+
+[feature.installer-vscode-terminal]
+name = "Installer VS Code terminal"
+status = "shipped"
+area = "installer-dev"
+does = "Sets VS Code's integrated terminal (and VS Code Insiders') from terminal/vscode.json in its user settings.json: the Nerd Font, Campbell's colours and minimumContrastRatio 1, every other key kept; the `VS Code terminal` row reads kept without VS Code."
+decided = "#47"
+
+[feature.installer-wiki-commit-identity]
+name = "Installer wiki commit identity"
+status = "shipped"
+area = "installer-dev"
+does = "Copies each of user.name and user.email the agent-wiki clone has in no git config from the claude-setup clone's effective config into the wiki's .git/config, never overwriting; the `Wiki commit identity` row fails an unset one."
+needs = ["feature:installer-agent-wiki", "feature:installer-repo-commit-identity"]
+decided = "#81, #89"
+
+[feature.installer-workflows]
+name = "Installer saved workflows"
+status = "shipped"
+area = "installer-dev"
+does = "Copies each workflows/*.js into ~/.claude/workflows/, where Claude Code loads user-level workflows, when missing or different; a workflow the user added stays. The `Saved workflows` row fails one missing or different."
+decided = "#75, #80"
+
+[feature.lint-pins]
+name = "Lint pins"
+status = "shipped"
+area = "installer-dev"
+does = "package.json and package-lock.json pin @biomejs/biome 2.6.3; biome.json lints mods/**/*.ts and .tsx on the recommended preset with three rules off and the formatter off; ruff.toml sets line length 120, a py310 target and its ignores, each with its reason."
+decided = "#45, #72, #115"
+
 [feature.session-cards-agent-model-effort]
 name = "Session cards agent model and effort"
 status = "shipped"
@@ -106,6 +582,14 @@ area = "mod-dev"
 does = "Redraws the end of each turn as a coloured line with a blank line above it, `✻ Baked for 1s · done 4:20 PM`; while a background agent that ran at the turn's end still runs, Claude Code's own line stays, as only it knows when the agent ends."
 needs = ["Claude Code's turn.complete event and the TurnDuration render component", "the session's $.state"]
 decided = "#24, #26"
+
+[feature.shell-matrix]
+name = "Shell matrix"
+status = "shipped"
+area = "installer-dev"
+does = "shell_matrix.py starts Windows PowerShell, PowerShell 7, Git Bash and cmd as Windows Terminal does and runs the installer's -Check -Json, claude --version, python and the installed status line on the demo session in each, printing a column per shell and exiting 1 when a shell is missing or differs; another app's status line is kept, not run."
+needs = ["feature:installer-check-json", "feature:installer-launchers", "feature:statusbar-demo"]
+decided = "#47, #48"
 
 [feature.statusbar-branch]
 name = "Status bar branch"
@@ -216,3 +700,35 @@ area = "statusbar-dev"
 does = "Fits the line to the terminal's width less a margin: drops pieces by priority (session time, cost, reset times, meters), puts back any that still fit, and shortens the repo when the never-dropped pieces alone are too wide."
 needs = ["COLUMNS in the environment, default 120"]
 decided = "#13, #24"
+
+[feature.visual-v1-readable-scheme]
+name = "Readable terminal scheme"
+status = "removed"
+area = "installer-dev"
+does = "Readable, a Windows Terminal colour scheme the installer set as the default on every PC."
+decided = "#10, #12"
+replaced_by = "feature:installer-terminal-colour-scheme"
+
+[feature.visual-v1-readable-session-mod]
+name = "readable-session mod"
+status = "removed"
+area = "installer-dev"
+does = "The first session mod: kind tones, cut-marking arrows, output in expanded cards, Bash diffs drawn by the mod and a session panel, with a keybinding that unbound the panel's ctrl+x ctrl+a collapse."
+decided = "#1, #9, #11, #12"
+replaced_by = "the session-cards mod (the session-cards-* entries)"
+
+[feature.visual-v1-status-line]
+name = "Old status line"
+status = "removed"
+area = "installer-dev"
+does = "statusline.py, the first status line: one full-width line in the orange palette with a context meter synced to the compaction point."
+decided = "#7, #12"
+replaced_by = "the status bar (the statusbar-* entries)"
+
+[feature.visual-v1-theme]
+name = "Readable theme"
+status = "removed"
+area = "installer-dev"
+does = "themes/readable.json, the custom:readable Claude Code theme with the orange palettes, Monokai-role syntax colours and palette diffs, copied on install and selected by the template."
+decided = "#6, #7, #8, #12"
+replaced_by = "feature:installer-clear-theme"
