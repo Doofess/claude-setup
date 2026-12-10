@@ -435,6 +435,16 @@ class SkillCopyTest(unittest.TestCase):
         for line in lines_with(text, "`to-tickets`") + lines_with(text, "`implement-spec`"):
             self.assertIn("the user", line)
 
+    def test_every_builder_brief_says_to_change_files_with_edit_or_write(self):
+        # #270 (SIM 0033 attempt 5): the agent-file line lost to the bypass-mode note, so the rule rides in every brief
+        # to a builder, next to the task, from the step check the lead runs before each one.
+        text = read(os.path.join(SKILL_DIR, "roster-routing.md"))
+        check = [l for l in text.splitlines() if l.startswith("**Step check.**")]
+        self.assertEqual(len(check), 1, text)
+        rule = [s for s in re.split(r"(?<=\.)\s+", check[0]) if "Edit or Write" in s]
+        self.assertEqual(len(rule), 1, check[0])
+        self.assertIn("every brief to a builder", rule[0].lower())
+
     def test_the_lead_steers_the_devops_manifest_from_a_file_beside_the_skill(self):
         # #246 item 3 (the owner's decision of 2026-12-09): the lead's steering of `to-spec` and `to-tickets`, the slice
         # end and the offer to a project without one sit in devops-manifest.md, behind one pointer under Procedures. A
