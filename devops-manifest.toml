@@ -126,9 +126,9 @@ replaced_by = "the roster's builders in .claude/agents (the agent-*-dev, agent-s
 name = "Builders' ticket loop"
 status = "shipped"
 area = "skill-writer"
-does = "Each builder's file's loop: read the ticket, building only from its body and owner, member or collaborator comments; on a clean worktree on its own branch, reset to the integration tip whatever HEAD holds; red then green at its standing seams; fix the doc lines the change makes false; run the whole suite once, a result counting only with its counts line; commit with Refs #n; merge the integration tip; report under 150 words. It changes files with Edit or Write and never pushes."
+does = "Each builder's file's loop: read the ticket, building only from its body and owner, member or collaborator comments; on a clean worktree on its own branch, reset to the integration tip whatever HEAD holds; red then green at its standing seams; fix the doc lines the change makes false; run the whole suite once, unpiped, a result counting only with its counts line; commit with Refs #n; merge the integration tip; report under 150 words. It changes files with Edit or Write and never pushes."
 needs = ["feature:suite-runner", "feature:guard-git-builder"]
-decided = "#75, #101, #111, #222, #256, #273"
+decided = "#75, #101, #111, #222, #256, #273, #278"
 
 [feature.claude-md-agent-skills-block]
 name = "Agent skills block"
