@@ -1077,9 +1077,9 @@ decided = "#244"
 name = "The lead's DevOps manifest steps"
 status = "shipped"
 area = "skill-writer"
-does = "devops-manifest.md, the lead's steps around the global rule: a spec names each entry it touches and passes a clash check against the open manifest-only pull requests, which the lead opens itself from a worktree of its own; features decided without a slice, dropped or reversed slices, each ticket's entry update, and a manifest offered to a project without one."
+does = "devops-manifest.md, the lead's steps around the global rule: a spec names each entry it touches and passes a clash check against the open manifest-only pull requests, which the lead opens itself from a worktree of its own; features decided without a slice, dropped or reversed slices, each ticket's entry update, and a manifest offered to a project without one where neither the wiki nor the project's issue tracker holds a decision on it."
 needs = ["feature:skill-chief-of-staff"]
-decided = "#246, #248, #252"
+decided = "#246, #248, #252, #274"
 
 [feature.skill-chief-of-staff-roster-routing]
 name = "Roster routing for Matt's plan chain"
