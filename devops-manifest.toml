@@ -1053,9 +1053,9 @@ replaced_by = "nothing"
 name = "chief-of-staff skill"
 status = "shipped"
 area = "skill-writer"
-does = "The lead's skill, adapted from Matt Pocock's chief-of-staff: the agent-wiki conventions (pull before the first read, commit straight to main, index.md, dated history citing commits, ingest, query and lint), the phase commands it tells the user to type (grill-with-docs, to-spec, to-tickets, implement-spec), a retro proposed on about one in five subagent sessions, and environment fixes offered after friction."
+does = "The lead's skill, adapted from Matt Pocock's chief-of-staff: the agent-wiki conventions (pull before the first read, commit straight to main, index.md, dated history citing commits, ingest, query and lint), the phase commands it tells the user to type (grill-with-docs, to-spec, to-tickets, implement-spec), a retro proposed on about one in five subagent sessions, environment fixes offered after friction, and, before a ticket that grows the global rules or the skill is filed, the budget measured and what moves out named in it."
 needs = ["feature:installer-skills", "feature:installer-agent-wiki"]
-decided = "#75, #76, #90, #150, #165, #174"
+decided = "#75, #76, #90, #150, #165, #174, #277"
 
 [feature.skill-chief-of-staff-case-pass]
 name = "Case pass"
