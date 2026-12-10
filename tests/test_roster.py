@@ -997,10 +997,12 @@ class RosterTest(unittest.TestCase):
             self.assertIsNotNone(heading, name)
             self.assertEqual(heading.group(1), "Seams." if name in CODE_BUILDERS else "Write", name)
 
-    def test_a_resume_never_reaches_the_base_steps_reset(self):
+    def test_a_resume_redoes_the_base_step_only_when_it_stopped_inside_it(self):
         # PR #280 review round 2: step 2 resets whatever HEAD holds (#273), and the opening sent only a resume with
         # findings past it, so a builder resumed with an answer or "go on" could rerun it and lose its commits. Every
-        # resume goes on from where it stopped (findings from the Seams or Write step), and step 2 opens on a fresh start.
+        # resume goes on from where it stopped (findings from the Seams or Write step). Round 3: one that stopped inside
+        # step 2 (a conflict merging the brief's branch) redoes it, as it has no commits yet, its own merge aborted first
+        # so the clean-status check passes; the test is where it stopped, as later commits make the Done line false.
         resumes = set()
         for name in BUILDERS:
             loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
@@ -1011,7 +1013,8 @@ class RosterTest(unittest.TestCase):
             resumes.add(resume)
             base = loop[loop.index("2. **Base.**"):loop.index("3. **")]
             first = base[len("2. **Base.** "):].split(". ", 1)[0]
-            for token in ("fresh start", "resume"):
+            for token in ("resume", "stopped after this step", "stopped inside it", "Done line",
+                          "`git merge --abort`"):
                 self.assertIn(token, first, name)
         self.assertEqual(len(resumes), 1, resumes)
 
