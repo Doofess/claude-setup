@@ -8,12 +8,13 @@ and exit code at the end.
     python tests/run.py -p test_install.py   one file's tests (a glob, as discover's -p)
     python tests/run.py --list     the test ids, one per line, without running them
 
-A run without -p or --list is a whole run: it first takes this PC's whole-run lock, a file in the temp folder
-(RUN_PY_LOCK names another), and waits while another whole run holds it.
+A run without -p or --list is a whole run: before it finds the tests it takes this PC's whole-run lock, a file in the
+temp folder (RUN_PY_LOCK names another), and while another whole run holds it, it waits, saying so each minute.
 """
 import argparse
 import contextlib
 import errno
+import multiprocessing
 import os
 import sys
 import tempfile
@@ -45,6 +46,7 @@ LOCK = os.path.join(tempfile.gettempdir(), "claude-setup-run-py.lock")
 # The holder's pid and folder sit before the locked byte, where a waiting run can read them.
 HOLDER = 1024
 HELD = "RUN_PY_LOCK_HELD"  # the lock a run's ancestor holds
+WAIT_LINE = 60  # seconds between the lines a waiting run prints
 _units = []
 _marks = None  # this worker's folder for the files that say which units it started
 
@@ -153,8 +155,9 @@ def take(fd):
 
 
 @contextlib.contextmanager
-def whole_run(folder):
-    """Hold this PC's whole-run lock for the block, after saying once on stderr that it waits, and for whom."""
+def whole_run(folder, clock):
+    """Hold this PC's whole-run lock for the block. A run that has to wait says so on stderr, and for whom, then again
+    each minute with the time waited."""
     path = os.path.abspath(os.environ.get("RUN_PY_LOCK") or LOCK)
     # Why: a test that runs the runner runs inside a whole run, so it would wait forever on its parent's lock. The
     # holder names its lock in its environment, which its workers and their subprocesses inherit.
@@ -163,14 +166,21 @@ def whole_run(folder):
         return
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
     try:
-        said = False
+        start = said = None
         while not take(fd):
-            if not said:
+            now = clock()
+            # Why said again each minute, with no give-up: a whole run takes minutes and a queue of them more, so only
+            # the agent can tell a hung holder, and the repeated line is what it sees (PR #283 review).
+            if said is None or now - said >= WAIT_LINE:
                 os.lseek(fd, 0, os.SEEK_SET)
                 who = os.read(fd, HOLDER).decode("utf-8", "replace").strip() or "a run that has not said who it is"
-                print("run.py: waiting for the whole run that holds this PC's lock to end: %s (lock: %s)" % (who, path),
+                if said is None:
+                    start, wait = now, "waiting"
+                else:
+                    wait = "still waiting, %d min so far," % ((now - start) // 60)
+                print("run.py: %s for the whole run that holds this PC's lock to end: %s (lock: %s)" % (wait, who, path),
                       file=sys.stderr, flush=True)
-                said = True
+                said = now
             time.sleep(0.5)
         holder = "pid %d, %s, since %s" % (os.getpid(), folder, time.strftime("%H:%M"))
         os.lseek(fd, 0, os.SEEK_SET)
@@ -199,6 +209,15 @@ def main(argv=None, clock=time.monotonic):
     parser.add_argument("-p", "--pattern", help="the files to run, as discover's -p (default: test*.py, a whole run)")
     parser.add_argument("--list", action="store_true", help="print the test ids and run nothing")
     args = parser.parse_args(argv)
+    # Why the lock comes before discovery: the workers find the tests again once the wait ends, so tests found before
+    # a long wait could differ from theirs, and each unit's index would name another unit (PR #283 review).
+    whole = args.pattern is None and not args.list
+    with whole_run(os.path.abspath(args.start), clock) if whole else contextlib.nullcontext():
+        return suite(args, clock)
+
+
+def suite(args, clock):
+    """Find the tests and run them in the pool, or list them; the exit code."""
     folder = os.path.abspath(args.start)
     pattern = args.pattern or "test*.py"
     found = list(units(unittest.defaultTestLoader.discover(folder, pattern)))
@@ -239,7 +258,10 @@ def main(argv=None, clock=time.monotonic):
             # Why an executor, not multiprocessing.Pool: a Pool replaces a worker that dies (os._exit, a native crash,
             # an OOM kill) but never reports its task, so the run waited forever and printed no counts (#98 item 3).
             with tempfile.TemporaryDirectory(prefix="run_py_", ignore_cleanup_errors=True) as marks:
-                with ProcessPoolExecutor(jobs, initializer=start, initargs=(folder, pattern, marks)) as pool:
+                # Why spawn: a forked worker shares the whole-run lock's flock on POSIX, so a worker that outlived its
+                # run would keep the lock (PR #283 review). Windows spawns already.
+                with ProcessPoolExecutor(jobs, mp_context=multiprocessing.get_context("spawn"), initializer=start,
+                                         initargs=(folder, pattern, marks)) as pool:
                     futures = {pool.submit(work, index): index for index in pending}
                     for future in as_completed(futures):
                         try:
@@ -262,8 +284,7 @@ def main(argv=None, clock=time.monotonic):
         for key in ("failures", "errors"):  # workers finish in any order; the report keeps one
             getattr(result, key).sort(key=lambda pair: str(pair[0]))
 
-    with whole_run(folder) if args.pattern is None else contextlib.nullcontext():
-        result = unittest.TextTestRunner(verbosity=0).run(merge)
+    result = unittest.TextTestRunner(verbosity=0).run(merge)
     if result.testsRun == 0 and not result.skipped:
         return 5  # unittest's exit code for a run that found no tests
     return 0 if result.wasSuccessful() else 1
