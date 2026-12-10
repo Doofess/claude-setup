@@ -3,6 +3,110 @@
 # above and tests/test_devops_manifest.py. Ids are lowercase-hyphenated and in sorted order; one line per key; one blank
 # line between entries; a key with no value is left out.
 
+[feature.session-cards-agent-model-effort]
+name = "Session cards agent model and effort"
+status = "shipped"
+area = "mod-dev"
+does = "Puts the subagent's model on its Agent row after a robot, each in the family's theme colour (Opus claude, Sonnet ide, Haiku planMode, Fable remember, Mythos text), then a bolt and the effort level in the level's colour, xhigh and max held still as the /effort picker draws them; theme keys, so they differ from the status bar's colours."
+needs = ["feature:session-cards-agent-rows", "the model from agent.spawn's result and the effort from each turn.step", "a Nerd Font for the robot and the bolt"]
+decided = "#17, #27, #33, #35, #37, #231"
+
+[feature.session-cards-agent-rows]
+name = "Session cards agent rows"
+status = "shipped"
+area = "mod-dev"
+does = "Draws each Agent call as one row: Running or Ran in the permission colour, the agent type, what it does now (from its latest step's tool use), the elapsed time and the latest step's tokens; it follows ctrl+b, background and remote agents and a SendMessage resume, and a spawn the mod never saw keeps the type and description."
+needs = ["Claude Code's agent.spawn, turn.step and turn.complete events and the Agent tool's result status", "the ToolUse render component"]
+decided = "#17, #21, #231"
+
+[feature.session-cards-command-card]
+name = "Session cards command output card"
+status = "shipped"
+area = "mod-dev"
+does = "Wraps a slash command's output row in a round card headed with the command and its args, in the permission violet, or the error red when the command failed; a row Claude Code drew empty stays empty."
+needs = ["the CommandOutput render component, which pickers, dialogs, /clear and skills do not raise"]
+decided = "#17"
+
+[feature.session-cards-fable-neon]
+name = "Session cards Fable neon"
+status = "shipped"
+area = "mod-dev"
+does = "Pulses the model name on a running Fable subagent's row with chalk-animation's neon effect (dim, then bold, every 500 ms) in Fable's theme colour; the timer runs only while such an agent runs."
+needs = ["feature:session-cards-agent-model-effort", "chalk-animation 2.0.3's neon, ported under its MIT licence (mods/session-cards/THIRD_PARTY_NOTICES.md)"]
+decided = "#24, #231"
+
+[feature.session-cards-hint-overflow]
+name = "Session cards status bar overflow on the hint line"
+status = "shipped"
+area = "mod-dev"
+does = "Draws the pieces the status bar dropped on Claude Code's hint line in the bar's colours, after the mode label it reserves: reset times under their meters, moved meters lined up under the last one left, the rest at the right margin or in the free gap before a moved meter, the highest rank dropping where pieces collide; an older record's pieces pack left. Reads the file again each minute."
+needs = ["feature:statusbar-overflow", "the PromptHint render component"]
+decided = "#17, #24, #25, #40, #42"
+
+[feature.session-cards-hint-pill]
+name = "Session cards background-tasks pill"
+status = "shipped"
+area = "mod-dev"
+does = "While Claude is idle, a hint of the background-tasks pill (shells, monitors, agents, workflows and the other 2.1.332 labels) keeps the overflow layout with the mod's own inverted pill that opens /tasks; while Claude works, or beside any other live part, Claude Code's line and pill stay and the pieces follow in its dim tail, packed left, a meter as its percentage alone."
+needs = ["feature:session-cards-hint-overflow", "the pill labels Claude Code uses, as read from 2.1.332"]
+decided = "#51, #52, #55, #116"
+
+[feature.session-cards-hint-shield]
+name = "Session cards permissions shield"
+status = "shipped"
+area = "mod-dev"
+does = "Starts a plain hint (`(shift+tab to cycle)`) behind a mode label with a dim permissions shield, after the label's own dot; the default mode's `? for shortcuts` has no label and no shield."
+needs = ["the PromptHint render component", "a Nerd Font for the shield"]
+decided = "#34"
+
+[feature.session-cards-pr-badge]
+name = "Session cards PR badge"
+status = "shipped"
+area = "mod-dev"
+does = "On a hint line the mod draws, keeps Claude Code's PR badge (`PR #12`, GitLab's `MR !12`) in colour: the word dim, the mark in the theme's yellow, the number underlined in the text colour, a link to the pull request in a GitHub repo."
+needs = ["feature:session-cards-hint-overflow", "the overflow record's pull address for the link"]
+decided = "#55, #231"
+
+[feature.session-cards-prompt-card]
+name = "Session cards prompt card"
+status = "shipped"
+area = "mod-dev"
+does = "Draws each prompt typed in the composer as a round card in Claude orange headed `You prompted · HH:MM`, the time it was sent, with the paste wrapper tags taken out; the times of the last 200 prompts are kept by length and hash, never the text, and identical prompts keep their own times."
+needs = ["Claude Code's prompt.submit event and the UserMessage render component", "the session's $.state"]
+decided = "#9, #17, #231"
+
+[feature.session-cards-queued-command-card]
+name = "Session cards You ran card"
+status = "shipped"
+area = "mod-dev"
+does = "Draws a prompt row whose first word is a slash command the session lists (one queued while Claude works, such as /compact) as a one-line violet `You ran /compact` card; a typed command keeps Claude Code's own echo, and a prompt that starts with a path stays a prompt card."
+needs = ["feature:session-cards-prompt-card", "the session's command list ($.command.list)"]
+decided = "#24, #26, #53"
+
+[feature.session-cards-shell-count]
+name = "Session cards shells still running"
+status = "shipped"
+area = "mod-dev"
+does = "Ends every turn-end line with a dim `· 1 shell still running` while background shells run, counted from the Bash and PowerShell results, and drops a shell at its notification, TaskStop, or a Stop that no longer lists it."
+needs = ["feature:session-cards-turn-line", "the background task id in Bash and PowerShell results", "background_tasks on Claude Code's Stop event"]
+decided = "#24, #54, #231"
+
+[feature.session-cards-tool-rows]
+name = "Session cards tool rows"
+status = "shipped"
+area = "mod-dev"
+does = "Shrinks each tool call to one row: an icon and a verb (Running/Ran, Editing/Edited, Calling for an MCP tool) in the permission violet and a short detail in the text colour, a red ✗ on failure, (stopped) when interrupted; expanded rows, tasks and Claude Code's folded summary lines stay its own."
+needs = ["the ToolUse render component", "a Nerd Font for the icons"]
+decided = "#17, #231"
+
+[feature.session-cards-turn-line]
+name = "Session cards turn-end line"
+status = "shipped"
+area = "mod-dev"
+does = "Redraws the end of each turn as a coloured line with a blank line above it, `✻ Baked for 1s · done 4:20 PM`; while a background agent that ran at the turn's end still runs, Claude Code's own line stays, as only it knows when the agent ends."
+needs = ["Claude Code's turn.complete event and the TurnDuration render component", "the session's $.state"]
+decided = "#24, #26"
+
 [feature.statusbar-branch]
 name = "Status bar branch"
 status = "shipped"
