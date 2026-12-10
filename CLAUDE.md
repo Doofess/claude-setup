@@ -39,6 +39,7 @@ Each ticket stays inside one builder's area, as the roster table under `## Agent
 
 ## Tests
 - `python tests/run.py`: the tests `python -m unittest discover -s tests` finds, shared out to one worker process per CPU. One module: `python -m unittest tests.<module> -q`.
+- The suite needs Python 3.11 or later (`tests/test_devops_manifest.py` reads TOML with `tomllib`); `statusbar.py` keeps its 3.10 floor, the one `-Check`'s `Python version` row holds.
 - `claude plugin test mods/session-cards` and `claude plugin validate --strict mods/session-cards` (it type-checks the mod; a type error or a manifest warning exits 1; its one plugin-directory warning, no icon, does not fail it).
 
 ## Install
