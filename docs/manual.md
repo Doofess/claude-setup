@@ -365,7 +365,7 @@ not the ones Claude Code loads itself (`@skills-dir`, from the clone's `.claude/
 ## Set up a new machine (Windows)
 
 1. Install [Git for Windows](https://git-scm.com) (it brings Git Bash), [GitHub CLI](https://cli.github.com),
-   [Node](https://nodejs.org) 26+ and [Python](https://python.org) 3.10+ with winget, and
+   [Node](https://nodejs.org) 26+ and [Python](https://python.org) 3.11+ with winget, and
    [Claude Code](https://code.claude.com) with its native installer:
 
    ```powershell
@@ -661,7 +661,7 @@ the session-cards mod
 being loaded (from the clone's `mods/session-cards`, or for a worktree's `-Check` its main checkout's, which the
 install from main listed; the `claude plugin validate --strict` before the table runs on the worktree's own folder, so
 a branch's mod errors fail its `-Check`), and Claude Code 2.1.308+ from the native installer (`claude` resolving to `~/.local/bin/claude.exe`,
-with its version in `~/.local/share/claude/versions`), Python 3.10+ and Git Bash. The shell rows cover the rest:
+with its version in `~/.local/share/claude/versions`), Python 3.11+ (the test suite's floor; the status bar itself runs on 3.10) and Git Bash. The shell rows cover the rest:
 `Terminal profile overrides` (no profile sets its own font or colour scheme; `-KeepFont` / `-SkipFont` excuse font overrides and `-KeepScheme` colour scheme ones, and the row shows `kept`), `Terminal default profile` (PowerShell 7),
 `Git Bash profile` (present in Windows Terminal), `PowerShell 7` (pwsh found), `Windows PowerShell policy`
 (RemoteSigned or looser; a group-policy pin that is stricter is a FAIL and named), `PowerShell profiles` (the

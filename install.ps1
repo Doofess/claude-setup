@@ -3194,6 +3194,19 @@ function Get-ClaudeVersionRow([string]$versionText, [string]$claudePath, [string
   }
 }
 
+# The `Python version` row, from `python --version`: the suite's floor, 3.11 (#250 decision 9), as both PCs run the
+# suite and tests/test_devops_manifest.py reads TOML with tomllib. statusbar.py's own code still runs on 3.10: the
+# `Status bar check` step holds that floor, and ruff.toml's target with it.
+function Get-PythonVersionRow([string]$versionText) {
+  $min = '3.11'
+  $have = [regex]::Match($versionText, '\d+\.\d+(\.\d+)?').Value
+  [pscustomobject]@{
+    Expected = ">= $min"
+    Actual = $(if ($have) { $have } else { 'unknown' })
+    Ok = [bool]($have -and [version]$have -ge [version]$min)
+  }
+}
+
 # An autoCompactWindow value in a settings file as Claude Code 2.1.336 keeps it: an integer from 100000 to 2^53-1, the
 # largest safe one (a JSON 400000.0 is that integer), or 'auto' in a modelSettings entry ($perModel). It drops every
 # other value, strings such as "400k" or "400000", the integer 400 and 9007199254740993 included, silently and with no
@@ -4654,8 +4667,8 @@ $claudeCmd = Get-Command claude -ErrorAction SilentlyContinue | Select-Object -F
 $claudePath = if ($claudeCmd) { [string]$claudeCmd.Source } else { '' }
 $claudeVersionRow = Get-ClaudeVersionRow $claudeVersionText $claudePath $HOME '2.1.308'
 Add-SameRow 'Claude Code version' $claudeVersionRow.Expected $claudeVersionRow.Actual $claudeVersionRow.Ok
-$havePy = [regex]::Match((& python --version 2>&1 | Out-String), '\d+\.\d+(\.\d+)?').Value
-Add-SameRow 'Python version' '>= 3.10' $(if ($havePy) { $havePy } else { 'unknown' }) ([bool]($havePy -and [version]$havePy -ge [version]'3.10'))
+$pythonRow = Get-PythonVersionRow (& python --version 2>&1 | Out-String)
+Add-SameRow 'Python version' $pythonRow.Expected $pythonRow.Actual $pythonRow.Ok
 $gitBash = Get-GitBash
 Add-SameRow 'Git Bash' 'bash.exe found' $(if (Test-Path $gitBash) { $gitBash } else { 'not found' }) (Test-Path $gitBash)
 $overridesRow = Get-OverridesRow $(if ($wtLook) { [string[]]@($wtLook.Overrides) } else { [string[]]@() }) $fontKept ([bool]$KeepScheme)

@@ -603,8 +603,8 @@ decided = "#143, #146"
 name = "Installer Claude Code and Python rows"
 status = "shipped"
 area = "installer-dev"
-does = "The `Claude Code version` row fails a Claude Code older than 2.1.308 or not from the native installer (claude resolving to ~/.local/bin/claude.exe, its version under ~/.local/share/claude/versions), and the `Python version` row a Python older than 3.10."
-decided = "#17, #92"
+does = "The `Claude Code version` row fails a Claude Code older than 2.1.308 or not from the native installer (claude resolving to ~/.local/bin/claude.exe, its version under ~/.local/share/claude/versions), and the `Python version` row a Python older than 3.11, the test suite's floor (statusbar.py itself still runs on 3.10)."
+decided = "#17, #92, #250"
 
 [feature.installer-onedrive-folder]
 name = "Installer OneDrive folder"
