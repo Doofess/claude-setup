@@ -616,11 +616,31 @@ class RosterTest(unittest.TestCase):
             self.assertIn(token, listing[0])
         self.assertIn("author", re.search(r"--json ([\w,]+)", listing[0]).group(1).split(","))
 
-    def test_every_builders_loop_checks_its_base_and_merges_the_integration_tip(self):
+    def test_a_fresh_builder_resets_to_the_integration_tip_before_anything_else(self):
+        # Why (#273, SIM 0004): a worktree starts at the lead's HEAD, so an ancestry check passed on another integration
+        # branch that descends from this one and the builder carried its commits. The reset is unconditional, after a
+        # check that the worktree is the builder's own and clean (decision 1), and done means HEAD is the tip (3).
+        steps = {}
         for name in BUILDERS:
             loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
-            self.assertIn("git merge-base --is-ancestor <integration branch> HEAD", loop, name)
-            self.assertIn("git reset --hard <integration branch>", loop, name)
+            base = loop[loop.index("2. **Base.**"):loop.index("3. **")]
+            self.assertNotIn("merge-base", base, name)
+            for token in ("`git status --porcelain`", "`git branch --show-current`", "stop and report"):
+                self.assertIn(token, base, name)
+            reset = base.index("`git reset --hard <integration branch>`")
+            self.assertLess(base.index("`git branch --show-current`"), reset, name)
+            self.assertLess(reset, base.index("git merge <"), name)
+            done = base.split("Done when", 1)[1]
+            for token in ("`git rev-parse HEAD`", "`git rev-parse <integration branch>`",
+                          "`git log --oneline <integration branch>..HEAD`"):
+                self.assertIn(token, done, name)
+            steps[name] = re.sub(r"\bstep \d+", "step N", base)
+        # Decision 5: one base step in five files, but for each file's own step numbers.
+        self.assertEqual(len(set(steps.values())), 1, steps)
+
+    def test_every_builders_loop_merges_the_integration_tip(self):
+        for name in BUILDERS:
+            loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
             self.assertIn("git merge <integration branch>", loop, name)
             self.assertLess(loop.index("**Commit**"), loop.index("git merge <integration branch>"), name)
             self.assertLess(loop.index("git merge <integration branch>"), loop.index("**Report**"), name)
@@ -839,16 +859,17 @@ class RosterTest(unittest.TestCase):
             self.assertIn(token, rule[0])
         for token in ("Refs #", "Closes #"):
             self.assertNotIn(token, text)
-        # Work goes to a fresh builder on two routes only, both the lead's, in Flow: a builder that cannot be resumed,
-        # and a check that fails after the merge (#129, PR #130 review round 3). Every clause naming one is one of them.
+        # Work goes to a fresh builder on three routes only, all the lead's, in Flow: a builder that cannot be resumed,
+        # a check that fails after the merge (#129, PR #130 review round 3), and a stopped builder with no worktree
+        # left (#276 decision 17). Every clause naming one is one of them.
         routes = set()
         for clause in re.split(r"[;.] |\n", text):
             if "fresh builder" in clause:
                 self.assertIn(clause, flow, clause)
-                route = [r for r in ("cannot be resumed", "new integration branch") if r in clause]
+                route = [r for r in ("cannot be resumed", "new integration branch", "no worktree left") if r in clause]
                 self.assertEqual(len(route), 1, clause)
                 routes.update(route)
-        self.assertEqual(routes, {"cannot be resumed", "new integration branch"})
+        self.assertEqual(routes, {"cannot be resumed", "new integration branch", "no worktree left"})
         for name in ROSTER:
             self.assertNotIn("fresh builder", self.agents[name][1], name)
         # A builder's worktree starts at the lead's HEAD, so its Base step takes in the branch its brief names.
@@ -925,7 +946,7 @@ class RosterTest(unittest.TestCase):
         self.assertIn("resume check", fallback[:fallback.index("fresh builder")])
         builders = next(line for line in text.splitlines() if line.startswith("- **Builders**"))
         self.assertIn("one ticket, one spawn", builders)
-        # #127 item 1: Flow's two fresh-builder routes give a ticket a second spawn, so the bullet points there.
+        # #127 item 1: Flow's fresh-builder routes give a ticket a second spawn, so the bullet points there.
         self.assertIn("`## Flow`", builders)
         # The merger removes no worktree: a tidy after its first merge would take the worktree a fix round resumes in.
         merger = self.agents["merger"]
@@ -933,6 +954,26 @@ class RosterTest(unittest.TestCase):
         rows = {m.group(1): m.group(2) for m in re.finditer(r"^\| `([\w-]+)` \| [^|]+ \| (.+) \|$", text, re.MULTILINE)}
         for offer in (merger[0]["description"], rows["merger"]):
             self.assertNotRegex(offer, r"(?i)\b(tid(y|ies|ied|ying)|remov\w*)\b")
+
+    def test_a_stopped_builder_with_no_worktree_left_gives_way_to_a_fresh_builder_briefed_with_the_answer(self):
+        # #276 (SIM 0050), decisions 17 to 20 (the owner, 2026-12-10): the engine removes a builder worktree holding no
+        # commit, untracked file or edit, and a resume then runs in the lead's checkout (wiki engine facts, 2.1.341).
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            text = f.read()
+        flow = text.split("\n## Flow\n", 1)[1].split("\n## ", 1)[0]
+        rule = [line for line in flow.splitlines() if line.startswith("- ") and "no worktree left" in line]
+        self.assertEqual(len(rule), 1, flow)
+        # 17: a bullet of its own, beside the resume rule, which keeps the engine's resume lever to itself.
+        self.assertNotIn("SendMessage", rule[0])
+        # 18: the test is the worktree list the lead reads before resuming any stopped builder, not the commit count.
+        self.assertIn("`git worktree list`", rule[0][:rule[0].index("no worktree left")])
+        self.assertNotIn("first commit", rule[0])
+        # 19: any stop, under implement-spec too.
+        for token in ("any stopped builder", "`implement-spec`"):
+            self.assertIn(token, rule[0])
+        # 20: the answer lives on the issue, the fresh brief points at it, and the stopped builder's branch goes.
+        for token in ("fresh builder", "dated comment", "issue", "brief", "`git branch -D`"):
+            self.assertIn(token, rule[0])
 
     def test_a_resumed_builder_fixes_review_findings_from_its_seams_step_in_the_same_worktree(self):
         # #129 item 2: the loop's opening points a resumed run at its own steps, so the fix is built, run, committed,
