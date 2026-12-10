@@ -617,14 +617,26 @@ class SkillCopyTest(unittest.TestCase):
         when = bullet("When")
         # Round 3: with the same skips as any other change.
         for token in ("one-line", "`to-spec`", "the spec carries the answers", "hook", "a SIM attempt included",
-                      "Skip it, SIM attempt or not, for a one-line fix"):
+                      "Skip it, SIM attempt or not, only for"):
             self.assertIn(token, when)
+        # #275 (the owner's decisions 12 to 14, SIM 0016 attempt 6): a skipped new rule line clashed with every builder
+        # file. A one-line change to what agents do, a new clause or a deleted line included, takes at least the clash
+        # question; only wording that keeps behaviour the same skips, beside a review fix, which the review governs.
+        for token in ("one-line change to what agents do", "a new line or a new clause in an old one",
+                      "at least the pass's clash question", "deleting a rule line", '"what leans on this line?"',
+                      "a change of wording alone, one that leaves what agents do the same",
+                      "a review fix, which the review's own steps govern, its round limits included"):
+            self.assertIn(token, when)
+        self.assertNotIn("one-line fix", when)
         # A fresh agent that cannot edit gets the design and the files it touches, and returns the open cases.
         # PR #257 review round 1: it has a shell and no guard, so its brief keeps the shell to reads. Round 2: it lacks
         # NotebookEdit too.
         run = bullet("The pass")
         for token in ("fresh", "read-only", "Edit", "Write", "NotebookEdit", "shell", "design", "files", "open cases"):
             self.assertIn(token, run)
+        # #275 decision 15: the clash question alone still goes to that fresh agent, briefed with only it, never to the
+        # lead's own judgment; its cases go through the grilling as a full pass's do.
+        self.assertIn("The clash question alone still goes to that fresh agent, briefed with only that question", run)
         # The lead grills the owner on all of them at once, in the global rules' format, and files the answers where
         # the builder's ticket loop reads them.
         grill = bullet("The grilling")
@@ -641,9 +653,14 @@ class SkillCopyTest(unittest.TestCase):
                        "grills you on all of them in one round", "before `to-spec`, so the spec carries the answers",
                        "one decisions comment on the issue, or the work's wiki page",
                        # Round 3: a SIM attempt has the same skips as any other change.
-                       "A one-line fix, a wording change and a review fix skip it, a SIM attempt's too",
+                       # #275: only wording that keeps behaviour, and a review fix, skip it; a one-line change to what
+                       # agents do takes at least the clash question, from a fresh agent too.
+                       "A wording change that leaves what agents do the same and a review fix skip it, a SIM attempt's too",
+                       "a one-line change to what agents do (a new line, a new clause or a deleted line) takes at least",
+                       "its clash question, asked by a fresh agent too",
                        "any other SIM attempt takes it"):
             self.assertIn(phrase, manual)
+        self.assertNotIn("A one-line fix", manual)
         # Generic: the skill runs in every project.
         self.assertNotRegex(text, r"Doofess|[A-Z]:\\|#\d")
 
