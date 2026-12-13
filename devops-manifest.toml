@@ -322,9 +322,9 @@ name = "Global rule: the team lead"
 status = "shipped"
 spec = "#285"
 area = "skill-writer"
-does = "The main session is the team lead, an always-on adaptation of Matt Pocock's chief-of-staff: it loads chief-of-staff, delegates all building to fresh subagents but a manifest-only pull request, keeps three to four agents in the background when work splits, briefs with context pointers, relays outcomes first, and offers a recurring job for a recurring task."
-needs = ["feature:installer-global-rules", "feature:skill-chief-of-staff"]
-decided = "#75, #76, #248"
+does = "The session the scope rule names is the team lead: it loads chief-of-staff, delegates all building to fresh subagents but a manifest-only pull request, keeps three to four agents in the background when work splits, briefs with context pointers, relays outcomes first, and offers a recurring job for a recurring task."
+needs = ["feature:installer-global-rules", "feature:skill-chief-of-staff", "feature:global-rule-scope"]
+decided = "#75, #76, #248, #285"
 
 [feature.global-rule-matt-code-review]
 name = "Global rule: Matt's code-review by its full name"
@@ -363,9 +363,9 @@ name = "Global rule: scope"
 status = "shipped"
 spec = "#285"
 area = "skill-writer"
-does = "The lead section binds only the main session; a session started as a named agent (claude --agent, such as the designer) follows its agent definition; a subagent does its brief itself, without re-delegating, writing the wiki, running a retro or offering friction fixes unless told to."
+does = "The lead section binds a session started by `lead`, and a plain main session (no `lead` or --agent) in a project without a lead agent (.claude/<name>-settings.json and .claude/agents/<name>.md at its top level); in a project with one, a plain session does the ask itself, spawns no roster agent and points lead work at `lead`; any other --agent session (the designer) follows its agent definition; a subagent does its brief itself, without re-delegating, writing the wiki, running a retro or offering friction fixes unless told to."
 needs = ["feature:installer-global-rules"]
-decided = "#75, #90, #203"
+decided = "#75, #90, #203, #285"
 
 [feature.global-rules-superpowers]
 name = "Superpowers-era global rules"
@@ -1164,9 +1164,9 @@ name = "chief-of-staff skill"
 status = "shipped"
 spec = "#285"
 area = "skill-writer"
-does = "The lead's skill, adapted from Matt Pocock's chief-of-staff: the agent-wiki conventions (pull before the first read, commit straight to main, index.md, dated history citing commits, ingest, query and lint), the phase commands it tells the user to type (grill-with-docs, to-spec, to-tickets, implement-spec), a retro proposed on about one in five subagent sessions, environment fixes offered after friction, and, before a ticket that grows the global rules or the skill is filed, the budget measured and what moves out named in it."
-needs = ["feature:installer-skills", "feature:installer-agent-wiki"]
-decided = "#75, #76, #90, #150, #165, #174, #277"
+does = "The lead's skill, adapted from Matt Pocock's chief-of-staff: the agent-wiki conventions (pull before the first read, commit straight to main, index.md, dated history citing commits, ingest, query and lint), the phase commands it tells the user to type (grill-with-docs, to-spec, to-tickets, implement-spec) only in a project that ran Matt's per-repo setup (docs/agents/), offering that setup elsewhere, a retro proposed on about one in five subagent sessions, environment fixes offered after friction, and, before a ticket that grows the global rules or the skill is filed, the budget measured and what moves out named in it."
+needs = ["feature:installer-skills", "feature:installer-agent-wiki", "feature:installer-matt-plugin"]
+decided = "#75, #76, #90, #150, #165, #174, #277, #285"
 
 [feature.skill-chief-of-staff-case-pass]
 name = "Case pass"
@@ -1525,6 +1525,6 @@ name = "setup-review workflow"
 status = "shipped"
 spec = "#285"
 area = "skill-writer"
-does = "The saved setup-review workflow: a read-only review of one project's whole Claude Code setup on 8 factors, each by a fresh Opus reviewer piped into its own Sonnet adversarial verifier, then one Sonnet report writer; no reviewer or verifier has Edit, Write or NotebookEdit, and git snapshots before and after catch a change to the target's tree, with at most 19 agents."
+does = "The saved setup-review workflow: a read-only review of one project's whole Claude Code setup (the global layer with the lead plugin; the project's rules, lead agent with its settings file and project plugin, roster, guards and settings) on 8 factors, each by a fresh Opus reviewer piped into its own Sonnet adversarial verifier, then one Sonnet report writer; no reviewer or verifier has Edit, Write or NotebookEdit, and git snapshots before and after catch a change to the target's tree, with at most 19 agents."
 needs = ["feature:installer-workflows", "the Workflow tool"]
-decided = "#75, #102, #110, #119"
+decided = "#75, #102, #110, #119, #285"

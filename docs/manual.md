@@ -228,15 +228,19 @@ lead, an always-on adaptation of Matt Pocock's `chief-of-staff` skill:
 - **Guards say why.** Every hook, gate or refusal it writes carries a one-line reason, so a later agent doesn't "fix" a
   guard it thinks is broken.
 
-Only the main session is the lead, and not one started as a named agent (`claude --agent`, such as the designer): its
-agent definition holds its job. A subagent reads the same file, but it does its brief itself: it doesn't delegate
-again, write the wiki or run a retro unless the brief says so.
+The lead is a session started by `lead`, or, in a project without a lead agent (`.claude/<name>-settings.json` and
+`.claude/agents/<name>.md` at its top level), a plain main session, one started without `lead` or `--agent`. In a
+project with one, a plain session does your ask itself, spawns no roster agent and points lead work at `lead`. Any
+other session started with `--agent` (the designer) is not the lead: its agent definition holds its job. A subagent
+reads the same file, but it does its brief itself: it doesn't delegate again, write the wiki or run a retro unless the
+brief says so.
 
 The `chief-of-staff` skill (`skills/chief-of-staff/`, adapted from Matt's, with the source commit and his licence in its
 folder) holds the procedures the lead runs and the wiki's conventions. The lead loads it before a session's first brief
-or wiki read, after friction, and before it changes its own setup. It cues Matt's commands only in a project that
-enables his plugin, and starts large work with `/mattpocock-skills:grill-with-docs`, which keeps `GLOSSARY.md` and
-`docs/adr/` current while it grills. Where the project's own CLAUDE.md, or its AGENTS.md where it has no CLAUDE.md, or
+or wiki read, after friction, and before it changes its own setup. It cues Matt's phase commands only in a project that
+ran his per-repo setup (`docs/agents/`), offering `/mattpocock-skills:setup-matt-pocock-skills` elsewhere, and starts
+large work with `/mattpocock-skills:grill-with-docs`, which keeps `GLOSSARY.md` and `docs/adr/` current while it
+grills. Where the project's own CLAUDE.md, or its AGENTS.md where it has no CLAUDE.md, or
 the doc its Domain docs entry points to, puts decisions somewhere other than `docs/adr/`, the lead writes each ADR
 there, or asks you where when it names no place.
 
