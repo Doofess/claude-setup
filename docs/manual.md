@@ -379,7 +379,7 @@ clone's main checkout to start it, and its toolset is:
 ### The roster
 
 The lead and each roster agent load different things, and the two never mix. The lead loads the global rules, the
-`chief-of-staff` skill, and this repo's lead toolset (the list above). It has Claude Code's own tools, including web
+`chief-of-staff` skill, and this repo's project toolset (the list above). It has Claude Code's own tools, including web
 search, but no browser and no Microsoft Learn. An agent loads what its own file in `.claude/agents/` declares: its tool
 list, model and effort, preloaded skills, an MCP server of its own that starts and stops with it, and its guard hooks.
 Nothing it declares reaches the lead or another agent. The agent file holds that agent's commands, seams and pitfalls, so
