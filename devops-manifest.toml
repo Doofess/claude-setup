@@ -204,7 +204,7 @@ name = "The manual"
 status = "shipped"
 spec = "#285"
 area = "docs-writer"
-does = "docs/manual.md, the full manual: what you see, the team lead and the roster, setting up a new Windows machine, the clean slate, the check, changing something, daily habits, a reference, and the dated history; the README stays short and points here."
+does = "docs/manual.md, the full manual: what you see, the team lead, lead agents and the `lead` command, the roster, setting up a new Windows machine, the clean slate, the check (run through `lead` as /setup:setup-check), changing something, daily habits, a reference, and the dated history; the README stays short and points here."
 needs = ["feature:docs-readme"]
 decided = "#68"
 
@@ -221,7 +221,7 @@ decided = "#200"
 name = "Manual: the History section"
 status = "shipped"
 area = "docs-writer"
-does = "The manual's dated History section, which only grows: the retired first visual setup (tag visual-v1), the clean slate of 2026-11-28 and the agent-workflow overhaul of 2026-11-29."
+does = "The manual's dated History section, which only grows: the retired first visual setup (tag visual-v1), the clean slate of 2026-11-28, the agent-workflow overhaul of 2026-11-29 and the lead agents of 2026-12-13."
 needs = ["feature:docs-manual"]
 decided = "#68, #80"
 
@@ -230,7 +230,7 @@ name = "Manual: setting up a machine"
 status = "shipped"
 spec = "#285"
 area = "docs-writer"
-does = "The manual's step-by-step setup of a new Windows PC, the clean slate, how to run the check and the same-screen-on-every-PC section, kept in line with what install.ps1 does."
+does = "The manual's step-by-step setup of a new Windows PC (the plugin copies and the designer and lead launchers included), the clean slate, how to run the check (`lead` in the clone, then /setup:setup-check) and the same-screen-on-every-PC section, kept in line with what install.ps1 does."
 needs = ["feature:docs-manual", "feature:installer-check", "feature:installer-clean-slate"]
 decided = "#68, #117"
 
@@ -239,7 +239,7 @@ name = "Manual: the reference"
 status = "shipped"
 spec = "#285"
 area = "docs-writer"
-does = "The manual's reference: what goes where, status bar details, user level against project level, the settings merge rules and the tool policy."
+does = "The manual's reference: what goes where (the plugin copies and both launchers included), status bar details, user level against project level and lead agents, the connectors switch and what it turns off, the settings merge rules and the tool policy."
 needs = ["feature:docs-manual"]
 decided = "#68, #79"
 
@@ -248,7 +248,7 @@ name = "The README"
 status = "shipped"
 spec = "#285"
 area = "docs-writer"
-does = "README.md, the short front page: what the setup is, what is in it, the two layers, the engineered parts and the status bar picture, written in plain language with the detail left to the manual."
+does = "README.md, the short front page: what the setup is, what is in it, user level against a project's lead agent (the `lead` command, the lead and designer plugins, a plain session loading user level alone), the engineered parts and the status bar picture, written in plain language with the detail left to the manual."
 needs = ["feature:docs-images"]
 decided = "#23, #68"
 
@@ -257,7 +257,7 @@ name = "README: the lead and the roster"
 status = "shipped"
 spec = "#285"
 area = "docs-writer"
-does = "The README's section on the lead's toolset and the 11-agent roster table (job, model and effort, what each loads), with the per-project recipe, kept in line with the agent files and CLAUDE.md's roster."
+does = "The README's section on the lead agent's toolset and the 11-agent roster table (job, model and effort, what each loads, project plugin skills by their `setup:` names), with the per-project recipe (agent file, lead settings file, project plugin), kept in line with the agent files and CLAUDE.md's roster."
 needs = ["feature:docs-readme", "feature:agent-docs-writer"]
 decided = "#79, #97"
 
