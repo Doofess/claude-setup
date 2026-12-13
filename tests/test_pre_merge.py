@@ -1324,9 +1324,15 @@ class FixStepTest(unittest.TestCase):
         pushed = self.step("2. **Everything pushed.**")
         for anchor in (("if no checkout has the pr's branch, add a worktree on it for the review, in a folder under the "
                         "temp directory (`git fetch origin <headrefname>`, then `git worktree add <folder> "
-                        "<headrefname>`), and remove it once the pr merges or closes"),
+                        "<headrefname>`), and remove it before step 7, or if you stop sooner"),
                        "with no local clone of the pr's repository at all, ask the user"):
             self.assertIn(anchor, pushed)
+        # PR #311 round 1: `--delete-branch` makes gh delete the local branch, which git refuses while a worktree has it
+        # checked out ("cannot delete branch ... used by worktree"), so the worktree goes before the merge; step 8 adds
+        # it again through step 2.
+        self.assertNotIn("once the pr merges", pushed)
+        self.assertIn("in the checkout or worktree that has it (step 2)",
+                      self.step("8. **New commits after the merge is on**"))
         self.assertLess(pushed.index("git worktree add"), pushed.index("then `git pull` there"))
         new = self.step("8. **New commits after the merge is on**")
         self.assertIn("for what step 5 lets the head move for", new)
@@ -1337,28 +1343,44 @@ class FixStepTest(unittest.TestCase):
         # main too no route but a fix outside the PR's scope. Decision 2: a check red on the base branch's tip too goes
         # to the user, CI's too, in any round, and the answer holds while the same tests fail.
         fixes = self.step("5. **Fixes.**")
-        for anchor in ("a red check, ci's too", "the base branch's fetched tip, in a temporary detached worktree",
-                       ("if the same tests fail there, it goes to the user and the merge waits for the answer, in any "
-                        "round"),
+        # PR #311 round 1: CI cannot run in a local worktree, so it reruns on GitHub and reads the base's own run; the
+        # base is fetched by the name step 1 reads.
+        self.assertIn("baserefname", self.step("1. **Auto-merge off.**"))
+        for anchor in (("a red check runs once more on the same head (ci's failed jobs with "
+                        "`gh run rerun <run id> --failed`)"),
+                       ("red twice, it runs on the base branch's tip, in a temporary detached worktree "
+                        "(`git fetch origin <baserefname>`, then `git worktree add --detach <folder> "
+                        "origin/<baserefname>`; ci's is its latest run there, `gh run list --branch <baserefname>`)"),
+                       # PR #311 round 1: a wait before only the merge still let step 6 record and go on to step 7.
+                       "if the same tests fail there, it goes to the user and step 6 waits for the answer, in any round",
                        ("the answer stands for later rounds while the same tests fail on the head, even if the base is "
                         "fixed meanwhile"),
-                       "a verdict line",
                        "the follow-up points at an open issue that already tracks it instead of filing it again"):
             self.assertIn(anchor, fixes)
-        self.assertLess(fixes.index("the base branch's fetched tip"), fixes.index("any other red check is a merge need"))
+        self.assertLess(fixes.index("the base branch's tip"), fixes.index("any other red check is a merge need"))
         # Decision 3: a flaky check goes green on one rerun of the same head; red twice is red.
-        for anchor in ("a red check, ci's too, runs once more on the same head",
-                       "green then, it is noted as flaky in the verdict file and the follow-up, and the review goes on",
-                       "red twice, it runs on the base branch's fetched tip"):
-            self.assertIn(anchor, fixes)
+        self.assertIn("green then, it is flaky, noted in the follow-up, and the review goes on", fixes)
+        # PR #311 round 1: step 6's verdict file held only findings or `no findings`; it holds step 5's check notes
+        # too, the one place that says so.
+        self.assertIn("and one line per check step 5 notes (flaky, red on the base, unable to run)",
+                      self.step("6. **Record.**"))
+        self.assertNotIn("verdict", fixes[fixes.index("a red check runs"):])
+        self.assertLess(fixes.index("runs once more"), fixes.index("red twice"))
         # Decision 4: a check this PC cannot run says nothing of the PR either way.
+        # PR #311 round 1: the lead plugin ships to every project, and `setup:setup-check` is only claude-setup's.
         self.assertIn("a check that cannot run on this pc (a missing tool, python too old) goes to the user the same "
-                      "way, pointing at `setup:setup-check`: it is neither a pass nor a merge need", fixes)
+                      "way, pointing at the project's setup check where it has one: it is neither a pass nor a merge "
+                      "need", fixes)
+        self.assertNotIn("setup:setup-check", self.flat(self.text()))
         # Decision 5: a red check the PR caused stays a merge need, but from round 2 on a fix that needs the user's
         # decision waits for it, against step 6's "without asking".
         caused = fixes[fixes.index("any other red check"):]
-        self.assertIn("from round 2 on, one whose fix needs the user's decision goes to the user, and the merge waits "
+        self.assertIn("from round 2 on, one whose fix needs the user's decision goes to the user, and step 6 waits "
                       "for the answer", caused)
+        self.assertNotIn("the merge waits", fixes)
+        # PR #311 round 1: step 4's "from round 2 on, step 5 files what would go to the user" contradicted these.
+        self.assertIn("step 5 files what would go to the user, but for the red checks it sends there",
+                      self.step("4. **Check the findings.**"))
 
     def test_the_follow_up_issue_is_filed_in_the_prs_repository_from_a_body_file(self):
         # #160: a session reviewing another repository's PR, as step 3 allows, filed in its own repository; and a body
