@@ -16,8 +16,8 @@
      the template. The key is written only when nothing failed
   3. Copies statusbar.py, themes/, skills/ (each folder with a SKILL.md) and the lead plugin's pre-merge-review, and
      the saved workflows (workflows/*.js, into ~/.claude/workflows/, where a
-     workflow the user added stays) into ~/.claude, deletes the retired skill folders ~/.claude/skills/app-icon and the
-     five designer-* ones (copied into the backup folder's skills\ first) and the retired agent files
+     workflow the user added stays) into ~/.claude, deletes the retired skill folders ~/.claude/skills/app-icon, the
+     five designer-* ones and setup-check (copied into the backup folder's skills\ first) and the retired agent files
      ~/.claude/agents/designer.md and design-critic.md (copied into its agents\ first), copies plugins/lead and
      plugins/designer to ~/.claude/claude-setup-plugins\<name>, the copies the launchers load (a file the plugin no
      longer has goes; no __pycache__), writes global/CLAUDE.md as ~/.claude/CLAUDE.md when that
@@ -158,7 +158,7 @@ function Write-Utf8NoBom($path, $text) {
 }
 
 function Set-StateRepo([string]$statePath, [string]$repoDir, [string[]]$flags = @()) {
-  # Records the clone and the keep flags this install ran with (-KeepFont, -KeepScheme, -SkipFont; /setup-check and
+  # Records the clone and the keep flags this install ran with (-KeepFont, -KeepScheme, -SkipFont; /setup:setup-check and
   # shell_matrix.py read them so a check or repair respects them) in the state file. Keeps every other key; writes
   # only on change. `flags` is always written as a JSON array, [] when empty.
   $state = $null
@@ -1215,7 +1215,8 @@ function Install-UserSkills([string[]]$sources, [string]$skillsDir) {
 # are): app-icon, the retired icon-creator agent's, which designer-app-icons replaced (#199). Its override left the
 # template with it, so a folder left behind would load as an active skill. Then the five designer skills, which the
 # designer plugin holds now as designer:app-icons and so on (#292, spec #285), so no session but the designer's lists them.
-$retiredSkills = @('app-icon', 'designer-app-icons', 'designer-brief', 'designer-loop', 'designer-photoshop', 'designer-taste')
+# Then setup-check, which claude-setup's project plugin holds now as setup:setup-check, run through `lead` (#296, #298).
+$retiredSkills = @('app-icon', 'designer-app-icons', 'designer-brief', 'designer-loop', 'designer-photoshop', 'designer-taste', 'setup-check')
 
 # Copies each folder in $names found under $skillsDir into $backup\skills, then deletes it; every other skill stays.
 # -DryRun changes nothing. Returns Removed (the names it deleted) and the `Retired skills` row as the PC is left: ok when

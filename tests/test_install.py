@@ -1549,9 +1549,10 @@ class RetiredSkillsStaticTest(unittest.TestCase):
     def test_the_install_retires_app_icon_after_the_skills_copy_and_the_check_only_reads(self):
         text = read("install.ps1").replace("\r\n", "\n")
         start = text.index(INSTALL_BLOCK)
-        # #292 (spec #285): the five designer skills are the designer plugin's now, under new names.
+        # #292 (spec #285): the five designer skills are the designer plugin's now, under new names; #298: setup-check
+        # is the project plugin's setup:setup-check, so the user-level copy goes too.
         self.assertIn("$retiredSkills = @('app-icon', 'designer-app-icons', 'designer-brief', 'designer-loop', "
-                      "'designer-photoshop', 'designer-taste')\n", text[:start])
+                      "'designer-photoshop', 'designer-taste', 'setup-check')\n", text[:start])
         block = text[start:text.index("# 11. Verify")]
         call = "Remove-RetiredSkills $retiredSkills (Join-Path $claudeDir 'skills') $backup"
         self.assertLess(block.index("Install-UserSkills @(Get-UserSkillSources $repo) (Join-Path $claudeDir 'skills')"),
