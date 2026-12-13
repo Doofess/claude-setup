@@ -239,7 +239,7 @@ name = "Manual: the reference"
 status = "shipped"
 spec = "#285"
 area = "docs-writer"
-does = "The manual's reference: what goes where (the plugin copies and both launchers included), status bar details, user level against project level and lead agents, the connectors switch and what it turns off, the settings merge rules and the tool policy."
+does = "The manual's reference: what goes where (the plugin copies and both launchers included), status bar details, user level against project level and lead agents, the connectors switch and the artifacts switch (the Artifact deny rule and three skill trims) with what each turns off, the settings merge rules and the tool policy."
 needs = ["feature:docs-manual"]
 decided = "#68, #79"
 
@@ -248,7 +248,7 @@ name = "The README"
 status = "shipped"
 spec = "#285"
 area = "docs-writer"
-does = "README.md, the short front page: what the setup is, what is in it, user level against a project's lead agent (the `lead` command, the lead and designer plugins, a plain session loading user level alone), the engineered parts and the status bar picture, written in plain language with the detail left to the manual."
+does = "README.md, the short front page: what the setup is, what is in it, user level (connectors and artifacts off) against a project's lead agent (the `lead` command, the lead and designer plugins, a plain session loading user level alone), the engineered parts and the status bar picture, written in plain language with the detail left to the manual."
 needs = ["feature:docs-images"]
 decided = "#23, #68"
 
