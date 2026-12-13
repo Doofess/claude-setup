@@ -135,7 +135,9 @@ the plugin sees any of it.
 **Start it.** Type `designer` in any shell (cmd, Windows PowerShell, PowerShell 7 or Git Bash), in any project folder.
 It runs `claude --agent designer:designer --settings ~/.claude/designer-settings.json --plugin-dir
 ~/.claude/claude-setup-plugins/designer` and passes on whatever else you type after it; with nothing typed after it,
-it adds `/designer:loop`, which runs as the session's first turn. The plugin loads from the installer's copy, not from
+it adds `/designer:loop`, which runs as the session's first turn. Both PowerShells hand `designer` and `lead` (batch
+files there) a double quote inside a quoted word bare, so `designer 'make the "hello world" logo'` reaches claude as two
+words; there, quote a phrase inside a prompt with single quotes (`'make the ''hello world'' logo'`). The plugin loads from the installer's copy, not from
 the clone, so a designer session never runs a branch the clone has checked out. The settings file sets high effort, which a session started with `--agent` would otherwise ignore, and turns
 on the third-party designer plugins (below). The command lives in `%LOCALAPPDATA%\designer-tools\bin`, a folder the installer adds
 to your user Path, and then tells Windows the Path changed (a `WM_SETTINGCHANGE` broadcast). A new Windows Terminal tab, or a shell
@@ -311,7 +313,8 @@ line, and starts nothing, when:
 - the project has no `.claude/<name>-settings.json`, or has several;
 - a settings file has no `.claude/agents/<name>.md` beside it;
 - you run it in a worktree (it names the main checkout to run it in), so a lead never runs another branch's settings;
-- you type `--settings`, `--agent` or `--plugin-dir`, since two settings files do not merge: the last wins whole.
+- you type `--settings`, `--agent` or `--plugin-dir`, alone or as `--settings=<value>`, quoted or not, since two
+  settings files do not merge: the last wins whole.
 
 A project has a lead agent when its repo's top level holds both the settings file and the agent file. The lead plugin is
 the same for every lead agent: `pre-merge-review` and the merge gate (see [Behind the scenes](#behind-the-scenes)). A

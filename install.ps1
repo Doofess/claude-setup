@@ -2089,12 +2089,16 @@ function ConvertTo-PosixQuoted([string]$p) { "'" + ($p -replace '\\', '/').Repla
 # was typed: a plugin agent's initialPrompt is ignored, and that positional prompt runs the skill as the first turn
 # (2.1.346). designer.cmd, which cmd and both PowerShells run (a .ps1 would be blocked by a strict execution policy),
 # and designer, a shell script Git Bash runs (bash finds no .cmd by its bare name; cmd and PowerShell skip a file with no
-# extension). The .cmd jumps rather than using an if block, since a typed `)` would end the block. Path and Text of each.
+# extension). The .cmd jumps rather than using an if block, since a typed `)` would end the block, and never puts a
+# typed word in an `if`: a word with its own " (which both PowerShells hand a batch file as it is) breaks the line it
+# is compared in, so the .cmd sets the first word unquoted, with its quotes as typed, and tests only that it is
+# defined (PR #300 review). Its variable stays local, and delayed expansion stays off, so a typed ! reaches claude.
+# Path and Text of each.
 function Get-DesignerLauncherFiles([string]$binDir, [string]$settingsPath, [string]$pluginDir) {
   $note = "the designer launcher, written by claude-setup's install.ps1, which overwrites it on its next run"
   $cmdRun = "@claude --agent designer:designer --settings `"$($settingsPath.Replace('%', '%%'))`" --plugin-dir `"$($pluginDir.Replace('%', '%%'))`""   # a batch file reads % as a variable
   $shRun = "exec claude --agent designer:designer --settings $(ConvertTo-PosixQuoted $settingsPath) --plugin-dir $(ConvertTo-PosixQuoted $pluginDir)"
-  $cmdText = "@rem $note`r`n@if not `"%~1`"==`"`" goto typed`r`n$cmdRun /designer:loop`r`n@goto :eof`r`n:typed`r`n$cmdRun %*`r`n"
+  $cmdText = "@rem $note`r`n@setlocal EnableExtensions DisableDelayedExpansion`r`n@set designer_a=%1`r`n@if defined designer_a goto typed`r`n$cmdRun /designer:loop`r`n@goto :eof`r`n:typed`r`n$cmdRun %*`r`n"
   $shText = "#!/bin/sh`n# $note`nif [ `$# -eq 0 ]; then set -- /designer:loop; fi`n$shRun `"`$@`"`n"
   @(
     [pscustomobject]@{ Path = (Join-Path $binDir 'designer.cmd'); Text = $cmdText }
@@ -2127,6 +2131,11 @@ function Install-DesignerLauncher([string]$binDir, [string]$settingsPath, [strin
 # arguments; any stop is one line on stderr, exit 1, nothing started. The .cmd keeps its variables to itself (setlocal,
 # which also puts the folder back), jumps rather than using blocks (a `)` in a path would end one) and prints a stop
 # with delayed expansion, so a path's & or ) is printed, not run.
+# A typed word is never compared as it was typed (PR #300 review): one with its own " (which both PowerShells hand a
+# batch file as it is) broke the `if` it stood in. The .cmd sets each word unquoted, with its quotes as typed, then,
+# with delayed expansion, which reads a value after the line is parsed, drops its quotes, adds an = and compares its
+# start: --agent and --agent=<value> alike, quoted or not (cmd splits an unquoted word at =). It turns delayed
+# expansion off again before the next word and the claude line, so a typed ! reaches claude.
 # A non-ASCII path (PR #300): cmd's for /f reads git's UTF-8 output in the console's output code page, so under any
 # but 65001 git's top level comes out mangled. The .cmd keeps it only when its .git exists; else it takes %CD% (always
 # right) up git's --show-cdup, which is only ../ steps. The worktree test compares git dir and common dir, both mangled
@@ -2146,10 +2155,12 @@ function Get-LeadLauncherFiles([string]$binDir, [string]$pluginDir) {
 :lead_arg
 @set lead_a=%1
 @if not defined lead_a goto lead_args_done
-@set "lead_a=%~1"
-@if "%lead_a%"=="--agent" goto lead_typed
-@if "%lead_a%"=="--settings" goto lead_typed
-@if "%lead_a%"=="--plugin-dir" goto lead_typed
+@setlocal EnableDelayedExpansion
+@set "lead_a=!lead_a:"=!="
+@set "lead_f=--agent" & if "!lead_a:~0,8!"=="--agent=" goto lead_typed
+@set "lead_f=--settings" & if "!lead_a:~0,11!"=="--settings=" goto lead_typed
+@set "lead_f=--plugin-dir" & if "!lead_a:~0,13!"=="--plugin-dir=" goto lead_typed
+@endlocal
 @shift
 @goto lead_arg
 :lead_typed
@@ -2214,7 +2225,7 @@ function Get-LeadLauncherFiles([string]$binDir, [string]$pluginDir) {
 '@
   $cmdText = ($cmdText -replace "`r?`n", "`r`n") + "`r`n"
   $cmdText = $cmdText.Replace('<NOTE>', $note).Replace('<SUFFIX>', $rule.Suffix).Replace('<CUT>', "$cut")
-  $cmdText = $cmdText.Replace('<TYPED>', ($rule.Typed -f '%lead_a%')).Replace('<NOREPO>', ($rule.NoRepo -f '%CD%'))
+  $cmdText = $cmdText.Replace('<TYPED>', ($rule.Typed -f '%lead_f%')).Replace('<NOREPO>', ($rule.NoRepo -f '%CD%'))
   $cmdText = $cmdText.Replace('<WORKTREE>', ($rule.Worktree -f '%lead_top%', '%lead_main%')).Replace('<NONE>', ($rule.None -f '%lead_top%'))
   $cmdText = $cmdText.Replace('<SEVERAL>', ($rule.Several -f '%lead_list%')).Replace('<NOAGENT>', ($rule.NoAgent -f "%lead_top%\.claude\%lead_file%", '%lead_agent%'))
   $cmdText = $cmdText.Replace('<LEAD>', $pluginDir.Replace('%', '%%'))   # a batch file reads % as a variable
