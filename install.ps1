@@ -3275,7 +3275,8 @@ function Get-UserPluginState([string]$id, [string]$userSettingsFile, [scriptbloc
   return $s
 }
 
-# Installs plugin $id at user scope and turns it on there, then uninstalls each install of it at project scope; a second
+# Installs plugin $id at user scope and turns it on there, then, once a fresh Get-UserPluginState read shows it on there
+# with no error, uninstalls each install of it at project scope; otherwise those stay, and a failure says why. A second
 # run changes nothing. Marketplace $marketplace is added from $source before the install when Claude Code's marketplaces
 # (Get-MarketplaceNames: the CLI's list, else $knownPath) lack it or neither says (adding one the config has already
 # exits 0, 2.1.332). The user-scope commands run in $runDir, no clone, as Install-DesignerPlugins's do: an install in a
@@ -3310,6 +3311,20 @@ function Install-UserPlugin([string]$id, [string]$marketplace, [string]$source, 
       $st = Get-UserPluginState $id $userSettingsFile $claude
     }
     if ($st.State -eq 'off') { [void](& $run @('plugin', 'enable', $id, '--scope', 'user')) }
+    # The project-scope installs go only once a fresh read shows it on at user scope with no error, as the row's ok:
+    # offline, or after a failed install or enable, they are the PC's only copy that loads, so they stay.
+    $was = $st
+    $st = Get-UserPluginState $id $userSettingsFile $claude
+    if ($st.State -ne 'on' -or $st.Error) {
+      $kept = @($st.Projects)
+      if ($st.State -eq 'unreadable') { $kept = @($was.Projects) }
+      $why = 'claude plugin list --json printed no readable JSON'
+      if ($st.State -eq 'on') { $why = "it is on at user scope with an error: $($st.Error)" }
+      elseif ($st.State -eq 'off') { $why = 'it is off at user scope' }
+      elseif ($st.State -eq 'missing') { $why = 'it is not installed at user scope' }
+      if ($kept.Count) { $r.Failures += "kept the project-scope installs of $id in $($kept -join ', '): $why" }
+      return $r
+    }
     foreach ($path in @($st.Projects)) {
       if (-not (Test-Path -LiteralPath $path -PathType Container)) { $r.Gone += $path; continue }
       $file = Join-Path $path '.claude\settings.json'

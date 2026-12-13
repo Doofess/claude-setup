@@ -535,11 +535,13 @@ font and colour scheme. On a PC that still has the old setup, its first run also
   marketplace add anthropics/claude-plugins-official --scope user` when Claude Code's marketplaces lack it), and turns it
   on there when `enabledPlugins` in `~/.claude/settings.json` does not hold `true` for it (`claude plugin enable <id>
   --scope user`). Not through the template: a template `enabledPlugins` would replace the PC's whole object, and the
-  third-party designer plugins' off switches with it. Then it uninstalls each install of it at project scope (`claude plugin
-  uninstall <id> --scope project`, run in the folder the install was made from), and puts back that clone's
-  `.claude/settings.json`, which the uninstall rewrites, so no tracked file changes; an install whose folder is gone is
-  named in grey and left, as it loads nothing. These `claude` calls but the uninstalls run in `~/.claude/plugins`, never
-  in a clone;
+  third-party designer plugins' off switches with it. Then, once a fresh `claude plugin list --json` shows it on at user
+  scope with no error, it uninstalls each install of it at project scope (`claude plugin uninstall <id> --scope
+  project`, run in the folder the install was made from), and puts back that clone's `.claude/settings.json`, which the
+  uninstall rewrites, so no tracked file changes; an install whose folder is gone is named in grey and left, as it loads
+  nothing. Until then, offline or after a failed install or enable, those installs stay, as the PC's only copy that
+  loads, and the run names them in red with the reason. These `claude` calls but the uninstalls run in
+  `~/.claude/plugins`, never in a clone;
 - installs the third-party designer plugins, on every run and after the clean slate (whose reset would remove them): first the
   checkout of `kaankiziltug/logo-design-skill` at `e9eaddc`, the commit read, in
   `%LOCALAPPDATA%\designer-tools\logo-design-skill` (cloned with no checkout, then switched to that commit, so no
