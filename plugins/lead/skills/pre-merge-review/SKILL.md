@@ -26,10 +26,13 @@ Every command below that fetches, tracks, pulls or pushes the PR's branch is for
 1. **Auto-merge off.** Check it even on a PR you just opened:
    `gh pr view <PR url> --json url,autoMergeRequest,headRefOid,headRefName,isCrossRepository`. If `autoMergeRequest`
    is not null, run `gh pr merge <PR url> --disable-auto`.
-2. **Everything pushed.** Where a checkout has the PR's branch (the local branch its commits are made on, at, ahead
-   of or behind `headRefOid`, whatever its name): if `git status -sb` shows no upstream or one other than
-   `origin/<headRefName>`, `git fetch origin <headRefName>` (if it leaves no `origin/<headRefName>`, as on a
-   single-branch clone, `git remote set-branches --add origin <headRefName>` and fetch again) and
+2. **Everything pushed.** If no checkout has the PR's branch, add a worktree on it for the review, in a folder under
+   the temp directory (`git fetch origin <headRefName>`, then `git worktree add <folder> <headRefName>`), and remove it
+   once the PR merges or closes; with no local clone of the PR's repository at all, ask the user. Where a checkout has
+   the PR's branch (the local branch its commits are made on, at, ahead of or behind `headRefOid`, whatever its
+   name): if `git status -sb` shows no upstream or one other than `origin/<headRefName>`,
+   `git fetch origin <headRefName>` (if it leaves no `origin/<headRefName>`, as on a single-branch clone,
+   `git remote set-branches --add origin <headRefName>` and fetch again) and
    `git branch --set-upstream-to=origin/<headRefName>`; then `git pull` there, again before step 5 commits on it, and
    `git push origin HEAD:<headRefName>` if `git status -sb` shows `ahead`. Every push names that refspec: a local
    branch named otherwise fails a plain `git push`. If any of these commands fails, ask the user. Note the PR's `url`
@@ -72,10 +75,17 @@ Every command below that fetches, tracks, pulls or pushes the PR's branch is for
    file-writing tool as step 6's is; if gh reports the label missing, without `--label`), and a `Refs #N` line in the
    PR's description. If an earlier round's record left findings to an open issue, comment there instead
    (`gh issue comment <N> -R <owner>/<repo> --body-file <file>`). With no tracker, list them as known limits in the
-   PR's description. Commit the fixes on the PR's branch, in the checkout or worktree that has it (with none, ask
-   the user), and run the project's checks there on every reviewed head, even with nothing to commit: a red one is a
-   merge need in every round, fixed and committed there, then the checks run again. Step 6 records the round
-   `--pending` and pushes them.
+   PR's description. Commit the fixes on the PR's branch, in the checkout or worktree that has it (step 2), and run
+   the project's checks there at the head step 2 pulled, on every reviewed head, even with nothing to commit. A red
+   check, CI's too, runs once more on the same head: green then, it is noted as flaky in the verdict file and the
+   follow-up, and the review goes on. Red twice, it runs on the base branch's fetched tip, in a temporary detached
+   worktree: if the same tests fail there, it goes to the user and the merge waits for the answer, in any round, and the
+   answer stands for later rounds while the same tests fail on the head, even if the base is fixed meanwhile. It gets a
+   verdict line, and the follow-up points at an open issue that already tracks it instead of filing it again. A check
+   that cannot run on this PC (a missing tool, Python too old) goes to the user the same way, pointing at
+   `setup:setup-check`: it is neither a pass nor a merge need. Any other red check is a merge need in every round,
+   fixed and committed there, then the checks run again; from round 2 on, one whose fix needs the user's decision goes
+   to the user, and the merge waits for the answer. Step 6 pushes the fixes.
 6. **Record.** Each round records: the PR's record comments are what `round` counts. Write the round's verdicts to
    `pre-merge-<owner>.<repo>-<n>-r<k>.txt` (`<k>` the round, owner and repository in lowercase; if it exists, read it
    first) in the system temp folder with the file-writing tool, not a shell heredoc or `echo`: the gate refuses any
