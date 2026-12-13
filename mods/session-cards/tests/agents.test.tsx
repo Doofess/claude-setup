@@ -154,23 +154,23 @@ test('test_agent_row_shows_type_model_effort_and_action', async ($, on) => {
   await time.advance(48_000)
 
   const ui = await $.ui.mount(ROW(TU))
-  expect(await line(ui)).toBe('\uf0c0 Running worker · \u{F06A9} Sonnet  high  Searching cwd in reference.md   48s · 72k')
+  expect(await line(ui)).toBe('\uf0c0 Running worker · \u{F06A9} Sonnet \u{F0E7} high  Searching cwd in reference.md   48s · 72k')
   expect((await ui.find({ type: 'Box' }))?.props.flexDirection).toBe('row')
 
   // An Agent row never folds into the engine's count line, so its icon and verb take the permission key, as the
   // other tool rows do (the user's decision of 2026-12-06).
-  expect((await ui.find({ type: 'Text', text: /^ $/ }))?.props.color).toBe('permission')
+  expect((await ui.find({ type: 'Text', text: /^\u{F0C0} $/u }))?.props.color).toBe('permission')
   const verb = await ui.find({ type: 'Text', text: /^Running$/ })
   expect(verb?.props.bold).toBe(true)
   expect(verb?.props.color).toBe('permission')
   expect((await ui.find({ type: 'Text', text: /Sonnet/ }))?.props.color).toBe('ide')
   // The status bar's robot (md-robot) goes before the model, in the model's colour.
   expect((await ui.find({ type: 'Text', text: /^\u{F06A9} $/u }))?.props.color).toBe('ide')
-  expect((await ui.find({ type: 'Text', text: /^  $/ }))?.props.color).toBe('error')
+  expect((await ui.find({ type: 'Text', text: /^ \u{F0E7} $/u }))?.props.color).toBe('error')
   expect((await ui.find({ type: 'Text', text: /^high$/ }))?.props.color).toBe('error')
 
   for (const t of await ui.findAll({ type: 'Text' })) {
-    if (!/^( |Running|\u{F06A9} |Sonnet|  |high)$/u.test(t.text)) {
+    if (!/^(\u{F0C0} |Running|\u{F06A9} |Sonnet| \u{F0E7} |high)$/u.test(t.text)) {
       expect(t.props.color).toBe('text')
     }
   }
@@ -205,17 +205,17 @@ test('test_finished_agent_row', async ($, on) => {
   await time.advance(30_000)
 
   const done = await $.ui.mount(ROW(TU, { isRunning: false }))
-  expect(await line(done)).toBe('\uf0c0 Ran worker · \u{F06A9} Sonnet  high  done   48s · 72k')
+  expect(await line(done)).toBe('\uf0c0 Ran worker · \u{F06A9} Sonnet \u{F0E7} high  done   48s · 72k')
   expect((await done.find({ type: 'Text', text: /^Ran$/ }))?.props.bold).toBe(true)
   await done.unmount()
 
   const failed = await $.ui.mount(ROW(TU, { isRunning: false, isErrored: true }))
-  expect(await line(failed)).toBe('\uf0c0 Ran worker · \u{F06A9} Sonnet  high  done ✗   48s · 72k')
+  expect(await line(failed)).toBe('\uf0c0 Ran worker · \u{F06A9} Sonnet \u{F0E7} high  done ✗   48s · 72k')
   expect((await failed.find({ type: 'Text', text: /✗/ }))?.props.color).toBe('error')
   await failed.unmount()
 
   const stopped = await $.ui.mount(ROW(TU, { isRunning: false, isInterrupted: true }))
-  expect(await line(stopped)).toBe('\uf0c0 Ran worker · \u{F06A9} Sonnet  high  done (stopped)   48s · 72k')
+  expect(await line(stopped)).toBe('\uf0c0 Ran worker · \u{F06A9} Sonnet \u{F0E7} high  done (stopped)   48s · 72k')
   expect((await stopped.find({ type: 'Text', text: /stopped/ }))?.props.color).toBe('text')
   await stopped.unmount()
 })
@@ -309,7 +309,7 @@ test('a background agent stays running while its row is not', async ($, on) => {
 
   const ui = await $.ui.mount(ROW(TU, { isRunning: false }))
   const text = await line(ui)
-  expect(text).toMatch(/^ Running worker/)
+  expect(text).toMatch(/^\u{F0C0} Running worker/u)
   expect(text).not.toContain('done')
   await ui.unmount()
 })
@@ -322,7 +322,7 @@ test('a foreground agent whose row stopped running is finished, and its time sta
   await time.advance(5000)
 
   const first = await $.ui.mount(ROW(TU, { isRunning: false }))
-  expect(await line(first)).toMatch(/^ Ran worker .* done {3}5s · /)
+  expect(await line(first)).toMatch(/^\u{F0C0} Ran worker .* done {3}5s · /u)
   await first.unmount()
 
   await time.advance(10_000)
@@ -343,7 +343,7 @@ test('a foreground agent sent to the background keeps running', async ($, on) =>
 
   const ui = await $.ui.mount(ROW(TU, { isRunning: false }))
   const text = await line(ui)
-  expect(text).toMatch(/^ Running worker/)
+  expect(text).toMatch(/^\u{F0C0} Running worker/u)
   expect(text).toMatch(/ · 72k$/)
   expect(text).not.toContain('done')
   await ui.unmount()
@@ -367,7 +367,7 @@ test('a background agent is done when its turn completes', async ($, on) => {
   await time.advance(10_000)
 
   const ui = await $.ui.mount(ROW(TU, { isRunning: false }))
-  expect(await line(ui)).toMatch(/^ Ran worker .* done {3}5s · /)
+  expect(await line(ui)).toMatch(/^\u{F0C0} Ran worker .* done {3}5s · /u)
   await ui.unmount()
 })
 
@@ -381,7 +381,7 @@ test('a remote agent is done at launch, with nothing more to hear', async ($, on
   await time.advance(10_000)
 
   const ui = await $.ui.mount(ROW(TU, { isRunning: false }))
-  expect(await line(ui)).toMatch(/^ Ran worker .* remote {3}3s · /)
+  expect(await line(ui)).toMatch(/^\u{F0C0} Ran worker .* remote {3}3s · /u)
   await ui.unmount()
 })
 
@@ -395,7 +395,7 @@ test('a completed Agent call finishes the row and fixes its time', async ($, on)
   await time.advance(10_000)
 
   const ui = await $.ui.mount(ROW(TU))
-  expect(await line(ui)).toMatch(/^ Ran worker .* done {3}4s · /)
+  expect(await line(ui)).toMatch(/^\u{F0C0} Ran worker .* done {3}4s · /u)
   await ui.unmount()
 })
 
@@ -422,7 +422,7 @@ test('a step without usage or tool uses leaves the row as it was', async ($, on)
   await step($, agentId as string)
 
   const ui = await $.ui.mount(ROW(TU))
-  expect(await line(ui)).toBe(' Running worker · \u{F06A9} Sonnet  high  Implement Task 1   0s · 0')
+  expect(await line(ui)).toBe('\u{F0C0} Running worker · \u{F06A9} Sonnet \u{F0E7} high  Implement Task 1   0s · 0')
   await ui.unmount()
 })
 

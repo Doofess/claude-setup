@@ -68,7 +68,7 @@ test('a slash command row is a blue You ran card, a path is not', async ($, on) 
     const ui = await $.ui.mount(MESSAGE('c1', text))
     expect((await ui.find({ type: 'Box' }))?.props.borderColor).toBe('permission')
     const head = await ui.find({ type: 'Text', text: /You ran/ })
-    expect(head?.text).toBe(`  You ran ${text}`)
+    expect(head?.text).toBe(`\u{F120}  You ran ${text}`)
     expect(head?.props.color).toBe('permission')
     expect(head?.props.bold).toBe(true)
     expect(await ui.find({ type: 'Text', text: /You prompted/ })).toBeUndefined()
@@ -339,7 +339,7 @@ test('a slash command is a violet card headed by the command and its arguments',
   expect(box?.props.borderStyle).toBe('round')
 
   const head = await ui.find({ type: 'Text', text: /review/ })
-  expect(head?.text).toBe('  /review ultra')
+  expect(head?.text).toBe('\u{F120}  /review ultra')
   expect(head?.props.bold).toBe(true)
   expect(head?.props.color).toBe('permission')
 
@@ -352,7 +352,7 @@ test('a command with no arguments has no trailing space', async ($, on) => {
   engine(on)
 
   const ui = await $.ui.mount(COMMAND({ command: 'compact', args: '' }))
-  expect((await ui.find({ type: 'Text', text: /compact/ }))?.text).toBe('  /compact')
+  expect((await ui.find({ type: 'Text', text: /compact/ }))?.text).toBe('\u{F120}  /compact')
   await ui.unmount()
 })
 
