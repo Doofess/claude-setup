@@ -239,7 +239,7 @@ class SetupReviewFileTest(unittest.TestCase):
         # This repo's own roster, guards and project skills: another project has its own, found in its files.
         own = [n[:-3] for n in os.listdir(os.path.join(ROOT, ".claude", "agents")) if n.endswith(".md")]
         own += [n[:-3] for n in os.listdir(os.path.join(ROOT, ".claude", "hooks")) if n.endswith(".py")]
-        own += os.listdir(os.path.join(ROOT, ".claude", "skills"))
+        own += os.listdir(os.path.join(ROOT, ".claude", "plugin", "skills"))
         self.assertTrue(own)
         for name in own:
             self.assertIsNone(re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(name), text), name)
@@ -312,6 +312,22 @@ class SetupReviewRunTest(unittest.TestCase):
             self.assertIn(EVIDENCE_RULE, c["prompt"], c["label"])
             # Why: the agents that run the target's Python left changed __pycache__ folders in it, rounds 1 and 2.
             self.assertIn("PYTHONDONTWRITEBYTECODE=1", c["prompt"], c["label"])
+
+    def test_every_reviewer_and_verifier_reads_the_lead_agent_its_settings_its_plugin_and_the_lead_plugin(self):
+        # #295 (spec #285, C12): a project's lead session is its lead agent, started by the `lead` command with the
+        # lead plugin, in place of a .claude/settings.json every session loads; the paths are the ones the command reads.
+        out = self.ok()
+        for c in self.by_role(out, "review") + self.by_role(out, "verify"):
+            for token in (".claude/agents/<name>.md", ".claude/<name>-settings.json", ".claude/plugin/",
+                          "lead plugin"):
+                self.assertIn(token, c["prompt"], c["label"])
+
+    def test_in_a_lead_agents_project_the_live_probe_starts_as_the_lead_command_does(self):
+        # Spec #285 story 53: a probe from a plain session lacks the lead's settings and plugins, so a roster agent
+        # it spawns misses the project plugin's skills it preloads.
+        out = self.ok()
+        [c] = [c for c in self.by_role(out, "review") if c["label"] == "review: Correctness"]
+        self.assertRegex(c["prompt"], r"--agent <name> --settings \.claude/<name>-settings\.json .*--plugin-dir")
 
     def run_snapshot(self, target, tmp):
         """Runs the real snapshot script the "before" agent is given, as Bash with TMPDIR set to tmp."""

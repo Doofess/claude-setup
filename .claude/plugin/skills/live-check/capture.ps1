@@ -1,0 +1,330 @@
+param([Parameter(Mandatory)][string]$Out, [int]$Columns = 120, [int]$Rows = 30, [string]$Prompt = '',
+      [string]$Worktree = '', [string]$Mode = '', [int]$Wait = 20, [string]$PluginDir = '', [string]$Agent = '',
+      [string]$Then = '', [int]$TurnWait = 180, [string]$Project = '', [ValidateSet('lead', 'designer')][string]$Launcher = '',
+      [switch]$Keep)
+# Starts a demo claude.exe in its own Windows Terminal window, captures it with PrintWindow, then stops only that
+# claude.exe through stop-demo.ps1 (with -Keep, prints the stop command instead).
+$ErrorActionPreference = 'Stop'
+# Why not both (spec #285, C31): a launcher names its own agent, as `lead` and `designer` refuse a typed --agent.
+if ($Launcher -and $Agent) {
+  Write-Output "refused: -Launcher $Launcher starts its own agent, as the $Launcher command does. Drop -Agent."
+  exit 1
+}
+# Why no leading !, &, # or - (PR #225 review; #226): a typed ! runs a shell command no permission mode gates, & and #
+# are refused unprobed as TUI prefixes too, and claude.exe reads a -Prompt's leading - as an option and does not start.
+if ($Prompt.TrimStart() -match '^[!&#-]' -or $Then.TrimStart() -match '^[!&#-]') {
+  Write-Output ('refused: a -Prompt or -Then that starts with !, &, # or - is not sent: ! runs a shell command, which ' +
+    'dontAsk cannot refuse, & and # are the TUI''s own prefixes, and claude.exe reads a leading - as an option.')
+  exit 1
+}
+# Why no trailing \ (#226): typed last, it makes Enter a new line, so -Then is never sent and its wait runs out.
+if ($Then.EndsWith('\')) {
+  Write-Output 'refused: a -Then that ends in \ is never sent: the \ makes Enter a new line.'
+  exit 1
+}
+# Why no control character (PR #225 review round 2; DEL and C1, #226): type_prompt.py types each one as a key, so a
+# line break submits what comes before it and types the rest into an empty prompt, past the leading-! check.
+if ("$Prompt$Then" -match '[\x00-\x1f\x7f-\x9f]') {
+  Write-Output 'refused: a -Prompt or -Then holds a control character (a line break, a tab): pass one line of plain text.'
+  exit 1
+}
+# Why only /context (PR #225 review round 2): a built-in command runs in no turn, so no permission mode gates it, and
+# some save to the user's own config (/theme, /config), which reaches their real sessions. /context only reads, and
+# its output row ends its wait; /cost opens a dialog that writes none (live check, 2.1.337).
+foreach ($typed in $Prompt, $Then) {
+  if ($typed.Trim().StartsWith('/') -and $typed.Trim() -cne '/context') {
+    Write-Output ("refused: '$($typed.Trim())' runs as a command, which no permission mode gates. Of the slash commands " +
+      'only /context, which only reads and whose end shows in the transcript, is sent; prompt a skill in words.')
+    exit 1
+  }
+}
+# Why each one-word -Prompt is asked first (PR #230 review): claude.exe runs one that names a subcommand, listed or
+# hidden (update, rc for Remote Control), as that subcommand (2.1.337); only the top-level usage marks a prompt.
+$word = $Prompt.Trim()
+if ($word -and $word -notmatch '\s') {
+  $first = try { @(& claude $word --help 2>$null | Where-Object { "$_".Trim() })[0] } catch { '' }
+  if ("$first".Trim() -cne 'Usage: claude [options] [command] [prompt]') {
+    Write-Output "refused: claude.exe may run a -Prompt of '$word' as a subcommand, not a prompt. Say it in more words."
+    exit 1
+  }
+}
+# Why a plain name (#224): a demo's project folder is a subfolder of the one standing scratch folder the owner trusted,
+# so a check never starts in, or makes, a folder anywhere else under C:\dev.
+if ($Project -and $Project -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_-]*$') {
+  Write-Output "refused: -Project takes a subfolder name of C:\dev\livecheck-scratch (letters, digits, - and _), not '$Project'."
+  exit 1
+}
+$projectDir = if ($Project) { 'C:\dev\livecheck-scratch\' + $Project } else { '' }
+# Why refused when missing: Windows Terminal would open the window on an error, and the capture would show that.
+if ($projectDir -and -not (Test-Path -LiteralPath $projectDir -PathType Container)) {
+  Write-Output ("refused: $projectDir is missing. Empty the scratch folder with empty_scratch.py, then make the " +
+    'subfolder: the skill says how.')
+  exit 1
+}
+$dir = if ($projectDir) { $projectDir } elseif ($Worktree) { (Resolve-Path $Worktree).Path } else { (Get-Location).Path }
+# Why a launch built as the launchers build it (spec #285, C31): a demo of a lead or the designer shows what `lead` or
+# `designer` starts. Its plugin is the install's copy, which the launcher loads, or a -Worktree's own plugins\<name>,
+# to check a branch; its settings file goes under the demo's own keys, since two --settings do not merge (2.1.346).
+$launch = @()
+$launchSettings = ''
+$firstPrompt = $Prompt
+$leadTurn = $false
+if ($Launcher) {
+  $plugin = if ($Worktree) { Join-Path (Resolve-Path $Worktree).Path "plugins\$Launcher" } else { Join-Path $HOME ".claude\claude-setup-plugins\$Launcher" }
+  if (-not (Test-Path -LiteralPath $plugin -PathType Container)) {
+    Write-Output "refused: $plugin is missing. install.ps1 from main copies it; -Worktree loads a checkout's plugins\$Launcher."
+    exit 1
+  }
+}
+if ($Launcher -eq 'designer') {
+  $launch = @('--agent', 'designer:designer', '--plugin-dir', $plugin)
+  $launchSettings = Join-Path $HOME '.claude\designer-settings.json'
+  if (-not $Prompt) { $firstPrompt = '/designer:loop' }   # as `designer` with nothing typed
+}
+if ($Launcher -eq 'lead') {
+  # The lead agent of the folder the demo starts in, found as `lead` finds it (story 10): one .claude\<name>-settings.json,
+  # <name> at least one character, with .claude\agents\<name>.md beside it.
+  $suffix = '-settings.json'
+  $leadFiles = @(Get-ChildItem -LiteralPath (Join-Path $dir '.claude') -File -Force -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -like "?*$suffix" } | Sort-Object Name)
+  if ($leadFiles.Count -ne 1) {
+    Write-Output "refused: lead starts one lead agent, from one .claude\<name>$suffix, and $dir has $($leadFiles.Count)."
+    exit 1
+  }
+  $leadName = $leadFiles[0].Name.Substring(0, $leadFiles[0].Name.Length - $suffix.Length)
+  $leadAgent = Join-Path $dir ".claude\agents\$leadName.md"
+  if (-not (Test-Path -LiteralPath $leadAgent -PathType Leaf)) {
+    Write-Output "refused: $($leadFiles[0].FullName) has no agent file $leadAgent, so lead starts none."
+    exit 1
+  }
+  $launch = @('--agent', $leadName)
+  $projectPlugin = Join-Path $dir '.claude\plugin'
+  if (Test-Path -LiteralPath $projectPlugin -PathType Container) { $launch += '--plugin-dir', $projectPlugin }
+  $launch += '--plugin-dir', $plugin
+  $launchSettings = $leadFiles[0].FullName
+  # Why read from its file (PR #300 review round 2): `lead` starts --agent <name> as -Agent does, so the lead agent's
+  # initialPrompt runs a turn. Only a frontmatter that ends and names no initialPrompt runs none; a file that cannot be
+  # read, or has no such frontmatter, counts as a turn.
+  $leadTurn = $true
+  try {
+    $lines = [IO.File]::ReadAllLines($leadAgent)
+    if ($lines.Count -and $lines[0].Trim() -ceq '---') {
+      foreach ($line in ($lines | Select-Object -Skip 1)) {
+        if ($line -match '^\s*[''"]?initialPrompt[''"]?\s*:') { break }
+        if ($line.Trim() -ceq '---') { $leadTurn = $false; break }
+      }
+    }
+  } catch { }
+}
+# Why dontAsk, and only dontAsk, when a turn runs (#113): the turn runs in a session with none of the calling agent's
+# guards, so it refuses every tool call it would ask about (a plan-mode demo with a prompt acted as the lead in the real
+# checkout on 2026-11-30). An -Agent counts (#223): its initialPrompt runs a turn; so does the designer's launch, whose
+# first turn is /designer:loop when no -Prompt is given, and a lead launch whose agent has an initialPrompt. -Agent
+# always counts, as it may name an agent from any folder or plugin; the lead's file is the one found above. With none
+# no turn runs, and -Mode draws any mode's label.
+$turns = [bool]($Prompt -or $Agent -or $Launcher -eq 'designer' -or $leadTurn)
+# Why -Then needs a first turn (#223): it is typed once the first turn ends, so with none it would wait out -TurnWait.
+if ($Then -and -not $turns) {
+  Write-Output ('refused: -Then is typed once the first turn ends, and a demo with no -Prompt, -Agent, -Launcher ' +
+    'designer or lead agent with an initialPrompt runs none. Pass the prompt as -Prompt.')
+  exit 1
+}
+# Why not with both (#226): whether an agent's initialPrompt and -Prompt run as two first turns is unprobed; if they do,
+# -Then is typed into a busy session. A lead agent's initialPrompt is the same case.
+if ($Then -and $Prompt -and ($Agent -or $leadTurn)) {
+  Write-Output ('refused: -Then waits for one first turn, and -Prompt beside an agent''s initialPrompt (-Agent, or a ' +
+    'lead agent that has one) may run two. Drop -Prompt, or -Agent.')
+  exit 1
+}
+if (-not $Mode) { $Mode = if ($turns) { 'dontAsk' } else { 'bypassPermissions' } }
+if ($turns -and $Mode -cne 'dontAsk') {
+  Write-Output ("refused: a demo that runs a turn (-Prompt, -Agent, -Then, -Launcher designer, or a lead agent with " +
+    "an initialPrompt) runs only in dontAsk, not '$Mode'. Drop -Mode, or drop those to draw another mode's label.")
+  exit 1
+}
+Add-Type -AssemblyName System.Drawing
+Add-Type @"
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class LiveW {
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+  public static IntPtr Find(string t) { IntPtr found = IntPtr.Zero;
+    EnumWindows((h, l) => { var s = new StringBuilder(256); GetWindowText(h, s, 256); if (s.ToString() == t) { found = h; return false; } return true; }, IntPtr.Zero);
+    return found; }
+}
+"@
+# Strip the tool shell's session env, or the demo is colourless and warns about transcripts.
+foreach ($v in 'NO_COLOR', 'CLAUDECODE', 'CLAUDE_PID') { Remove-Item "env:$v" -ErrorAction SilentlyContinue }
+Get-ChildItem env: | Where-Object { $_.Name -like 'CLAUDE_CODE_*' } | ForEach-Object { Remove-Item "env:$($_.Name)" -ErrorAction SilentlyContinue }
+
+$token = [guid]::NewGuid().ToString('N')
+$title = "LIVECHK$($token.Substring(0, 8))"
+$settings = Join-Path ([IO.Path]::GetTempPath()) "livecheck-$token.json"   # the token also marks the demo's command line
+if ($Worktree) {
+  $wt = (Resolve-Path $Worktree).Path.Replace([string][char]92, '/')
+  $cfg = [ordered]@{
+    statusLine = [ordered]@{ type = 'command'; command = "python -I -S $wt/statusbar.py"; refreshInterval = 60 }
+    env        = [ordered]@{ CLAUDE_CODE_PLUGIN_DIRS = "$wt/mods/session-cards" }
+  }
+} else { $cfg = [ordered]@{} }
+# Why a Stop hook for -Then (#223): the engine runs it at each turn's end, with the transcript's path (2.1.337, probed
+# from a --settings file in a dontAsk print session), so -Then is typed once the first turn has ended, not after a guess.
+# Why a SessionStart hook too (PR #225 review round 2): a first prompt that is a built-in command runs no turn, so its
+# end is its output row in the transcript, whose path only a hook's input gives (its input is built as Stop's: read
+# from 2.1.337's binary, not probed).
+$marker = Join-Path ([IO.Path]::GetTempPath()) "livecheck-$token.turns"
+$startMarker = [IO.Path]::ChangeExtension($marker, '.start')
+function New-TurnHook([string]$file) {
+  $script = (Join-Path $PSScriptRoot 'turn_end.py').Replace([string][char]92, '/')
+  [ordered]@{ type = 'command'; command = ('python -I -S "{0}" "{1}"' -f $script, $file.Replace([string][char]92, '/')) }
+}
+if ($Then) {
+  $cfg['hooks'] = [ordered]@{
+    SessionStart = @([ordered]@{ matcher = 'startup'; hooks = @(New-TurnHook $startMarker) })
+    Stop         = @([ordered]@{ hooks = @(New-TurnHook $marker) })
+  }
+}
+# Why the launcher's settings (PR #225 review round 2): `designer` and `lead` each pass their own file as --settings, so
+# a demo without its keys measures less than the real session. The demo's own keys win a clash.
+if ($launchSettings) {
+  # Why caught, and only an object (#226, PR #230 review): a missing or malformed file, or JSON that is no object (a
+  # string's Length would merge as a key; pwsh 7 unrolls a [{...}] into its object), is reported, and the demo starts.
+  $launched = try {
+    $raw = [IO.File]::ReadAllText($launchSettings)
+    if ($raw.Trim().StartsWith('{')) { $raw | ConvertFrom-Json }
+  } catch { $null }
+  if ($launched -is [Management.Automation.PSCustomObject]) {
+    foreach ($key in $launched.PSObject.Properties) {
+      if (-not $cfg.Contains($key.Name)) { $cfg[$key.Name] = $key.Value }
+    }
+  } else { Write-Output "$launchSettings is missing or not a JSON object: the demo runs without the $Launcher's settings" }
+}
+# The transcript path of each turn that ended, one line each, as turn_end.py wrote them; none while the hook writes.
+function Read-Turns {
+  try { if (Test-Path -LiteralPath $marker) { return , @([IO.File]::ReadAllLines($marker)) } } catch { }
+  return , @()
+}
+# The transcript path the SessionStart hook noted, or '' while it has none.
+function Read-Started {
+  try { if (Test-Path -LiteralPath $startMarker) { return [string][IO.File]::ReadAllLines($startMarker)[0] } } catch { }
+  return ''
+}
+# Whether a command's output row (`<local-command-stdout>`, or `-stderr` for one that fails, 2.1.337) reached the
+# transcript past byte $from: a built-in command such as /context runs no turn, so no Stop hook marks its end.
+function Test-CommandOutput([string]$path, [long]$from) {
+  if (-not $path -or -not (Test-Path -LiteralPath $path)) { return $false }
+  try {
+    $fs = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
+    try {
+      if ($fs.Length -le $from) { return $false }
+      [void]$fs.Seek($from, 'Begin')
+      return (New-Object IO.StreamReader $fs, ([Text.Encoding]::UTF8)).ReadToEnd() -cmatch '<local-command-std(out|err)>'
+    } finally { $fs.Dispose() }
+  } catch { return $false }
+}
+# Types -Then into the demo once its first turn has ended, then waits for the second turn's end ($thenEnded).
+function Send-Then {
+  $deadline = (Get-Date).AddSeconds($TurnWait)
+  $started = ''
+  # Why a command's output row ends only a /context step (PR #225 review round 5; the second, #226): during an ordinary
+  # first turn an early row would have -Then typed mid-turn, and that turn's own Stop counted as the second turn's end.
+  $noTurn = $Prompt.Trim() -ceq '/context'
+  $thenNoTurn = $Then.Trim() -ceq '/context'
+  while ((Read-Turns).Count -lt 1 -and (Get-Date) -lt $deadline) {
+    if (-not $started) { $started = Read-Started }
+    if ($noTurn -and (Test-CommandOutput $started 0)) { break }
+    Start-Sleep -Milliseconds 500
+  }
+  # Why read once more (PR #230 review): the wait may have ended before the start marker was read.
+  if (-not $started) { $started = Read-Started }
+  $ended = Read-Turns
+  if ($ended.Count -lt 1 -and -not ($noTurn -and (Test-CommandOutput $started 0))) {
+    Write-Output "the first turn did not end within $TurnWait s: -Then was not typed"; return
+  }
+  $demo = @(Get-CimInstance Win32_Process -Filter "Name='claude.exe'" |
+    Where-Object { $_.CommandLine -and $_.CommandLine.Contains("livecheck-$token.json") })
+  # Why exactly one: typing into any other claude.exe could reach the owner's own session.
+  if ($demo.Count -ne 1) { Write-Output "-Then was not typed: $($demo.Count) claude.exe processes carry livecheck-$token.json"; return }
+  # Why the fallback (#226): a Stop hook given an empty transcript_path notes '', where no output row is ever found.
+  $transcript = if ($ended.Count -and $ended[-1]) { $ended[-1] } else { $started }
+  $from = if ($transcript -and (Test-Path -LiteralPath $transcript)) { (Get-Item -LiteralPath $transcript).Length } else { 0 }
+  Write-Output "first turn ended: typing -Then into claude.exe $($demo[0].ProcessId)"
+  $text = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Then))
+  & python -I -S (Join-Path $PSScriptRoot 'type_prompt.py') $demo[0].ProcessId $text
+  if ($LASTEXITCODE -ne 0) { Write-Output "-Then was not typed: type_prompt.py exited $LASTEXITCODE"; return }
+  $deadline = (Get-Date).AddSeconds($TurnWait)
+  while ((Get-Date) -lt $deadline) {
+    if ((Read-Turns).Count -gt $ended.Count) { Write-Output 'second turn ended: its Stop hook ran'; $script:thenEnded = $true; return }
+    if ($thenNoTurn -and (Test-CommandOutput $transcript $from)) { Write-Output 'second turn ended: its command output reached the transcript'; $script:thenEnded = $true; return }
+    Start-Sleep -Milliseconds 500
+  }
+  Write-Output "the second turn did not end within $TurnWait s"
+}
+# One verbatim command line: Start-Process would join an array without quoting, and wt treats ';' as its own separator.
+function ConvertTo-WtArg([string]$a) {
+  $bs = [string][char]92; $q = [string][char]34
+  $a = $a.Replace(';', $bs + ';')
+  if ($a -ne '' -and $a -notmatch '[\s"]') { return $a }
+  $a = [regex]::Replace($a, '(\\*)"', { param($m) ($bs * (2 * $m.Groups[1].Length)) + $bs + $q })
+  $a = [regex]::Replace($a, '(\\+)$', { param($m) $bs * (2 * $m.Groups[1].Length) })
+  return $q + $a + $q
+}
+$stopScript = Join-Path $PSScriptRoot 'stop-demo.ps1'
+$saved = $false
+$thenEnded = $false
+# Why one try from the settings file on: whatever fails after it, the demo is stopped and the file removed.
+try {
+  [IO.File]::WriteAllText($settings, ($cfg | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
+  # Why --no-chrome (2026-11-30): outside bypass, startup stops on the Claude in Chrome dialog, and its answer is
+  # written to the global ~/.claude.json, so a demo could turn Chrome on in the user's own sessions.
+  $wtArgs = @('-w', 'new', '--size', "$Columns,$Rows", '--title', $title, '--suppressApplicationTitle', '-d', $dir,
+              'claude.exe', '--no-chrome', '--permission-mode', $Mode, '--settings', $settings)
+  if ($PluginDir) { $wtArgs += '--plugin-dir', (Resolve-Path $PluginDir).Path }   # a probe mod, beside the installed ones
+  if ($Agent) { $wtArgs += '--agent', $Agent }
+  $wtArgs += $launch
+  # Why the appended prompt (2026-11-30): a prompted demo loaded the rules of the folder it ran in and took up that
+  # session's work. It answers in one line, so the screenshot shows the turn and nothing else runs.
+  # Why --disallowedTools Agent (#119): dontAsk let an unlisted Agent call run (2.1.332), its subagent unguarded; the
+  # list takes every word up to the next option, so it stays before --append-system-prompt.
+  if ($turns) {
+    $wtArgs += '--disallowedTools', 'Agent'
+    $wtArgs += '--append-system-prompt', ('This session is a screenshot demo. Answer the user''s prompt in one line ' +
+      'of plain text and end your turn. Call no tool, load no skill and ask no question.')
+  }
+  if ($firstPrompt) { $wtArgs += $firstPrompt }
+  Start-Process wt -ArgumentList (($wtArgs | ForEach-Object { ConvertTo-WtArg $_ }) -join ' ')
+  $h = [IntPtr]::Zero
+  for ($i = 0; $i -lt $Wait -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Seconds 1; $h = [LiveW]::Find($title) }
+  # Let the TUI draw, and outlive the fullscreen boot canary: a launch killed within 10 s of its first frame is a
+  # strike, and two strikes turn fullscreen off on this machine until /tui fullscreen or an update (2.1.310).
+  Start-Sleep -Seconds ([Math]::Max(15, [Math]::Min($Wait, 60)))
+
+  if ($h -eq [IntPtr]::Zero) { Write-Output 'window not found' }
+  else {
+    if ($Then) { Send-Then; if ($thenEnded) { Start-Sleep -Seconds 2 } }   # 2 s for the TUI to draw the second turn
+    [void][LiveW]::ShowWindow($h, 4)   # SW_SHOWNOACTIVATE
+    $r = New-Object LiveW+RECT; [void][LiveW]::GetWindowRect($h, [ref]$r)
+    $bmp = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
+    $g = [System.Drawing.Graphics]::FromImage($bmp); $dc = $g.GetHdc()
+    [void][LiveW]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose()
+    $bmp.Save($Out); $bmp.Dispose()
+    $saved = $true
+    Write-Output "saved $Out $($r.R - $r.L)x$($r.B - $r.T)"
+  }
+} finally {
+  Remove-Item -LiteralPath $startMarker -ErrorAction SilentlyContinue   # read only by Send-Then, kept demo or not
+  # One stop for the demo, the script's: only the claude.exe carrying this token, then WM_CLOSE to its window.
+  # The absolute path, so the kept demo's stop command works from any folder.
+  if ($Keep) { Write-Output "kept: stop it with pwsh -NoProfile -File '$stopScript' -Token livecheck-$token" }
+  else {
+    # Why caught: the PNG is the result. A stop that goes wrong is reported, and the capture still counts.
+    try { & $stopScript -Token "livecheck-$token" } catch { Write-Output "stop-demo.ps1 failed: $($_.Exception.Message)" }
+  }
+}
+if (-not $saved -or ($Then -and -not $thenEnded)) { exit 1 }
+exit 0

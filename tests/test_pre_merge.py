@@ -1,4 +1,5 @@
-"""skills/pre-merge-review: gate.py's PreToolUse gate and record command against a fake `gh`, and the skill's rules."""
+"""The lead plugin's pre-merge-review: gate.py's PreToolUse gate and record command against a fake `gh`, the gate as the
+plugin's hook, and the skill's rules."""
 import contextlib
 import hashlib
 import importlib.util
@@ -14,7 +15,10 @@ import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GATE = os.path.join(ROOT, "skills", "pre-merge-review", "gate.py")
+# #289: the lead plugin is the skill's one source; the installer copies it to the user level from there (#292).
+PLUGIN = os.path.join(ROOT, "plugins", "lead")
+SKILL_DIR = os.path.join(PLUGIN, "skills", "pre-merge-review")
+GATE = os.path.join(SKILL_DIR, "gate.py")
 
 SHA_A = "a" * 40
 SHA_B = "b" * 40
@@ -774,6 +778,69 @@ class PassThroughTest(GateCase):
             self.assertEqual((p.returncode, p.stdout), (0, ""), stdin)
 
 
+def git_bash():
+    """Git for Windows' bash (never WSL's bash.exe in System32), or bash elsewhere: the shell Claude Code runs a hook in."""
+    if os.name != "nt":
+        return shutil.which("bash")
+    folder = os.path.dirname(os.path.realpath(shutil.which("git") or ""))
+    for _ in range(3):
+        candidate = os.path.join(folder, "bin", "bash.exe")
+        if os.path.isfile(candidate):
+            return candidate
+        folder = os.path.dirname(folder)
+    return None
+
+
+GIT_BASH = git_bash()
+
+
+class PluginHookTest(GateCase):
+    """#289: the gate as the lead plugin's own hook, so a session that loads the plugin gets it with no settings file
+    naming a path. Run as Claude Code runs a plugin's command hook: through Git Bash, with CLAUDE_PLUGIN_ROOT set."""
+
+    def setUp(self):
+        if not GIT_BASH:
+            self.skipTest("Git Bash is not on this PC")
+        super().setUp()
+        with open(os.path.join(PLUGIN, "hooks", "hooks.json"), encoding="utf-8") as f:
+            self.config = json.load(f)
+        entries = self.config["hooks"]["PreToolUse"]
+        self.assertEqual(len(entries), 1)
+        self.entry = entries[0]
+
+    def run_hook(self, command, path=None):
+        (hook,) = self.entry["hooks"]
+        self.assertEqual(hook["type"], "command")
+        env = self.env()
+        env["CLAUDE_PLUGIN_ROOT"] = PLUGIN
+        if path is not None:
+            env["PATH"] = path
+        payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": self.cwd}
+        return subprocess.run([GIT_BASH, "-c", hook["command"]], input=json.dumps(payload), capture_output=True,
+                              text=True, encoding="utf-8", env=env, timeout=60)
+
+    def test_it_meets_every_tool_that_runs_a_shell_command(self):
+        # Why Monitor: it runs a shell command too (2.1.332), so a merge through it must meet the gate as well.
+        self.assertEqual(set(self.entry["matcher"].split("|")), {"Bash", "PowerShell", "Monitor"})
+        # Under the gate's own gh budget (GH_BUDGET), so the hook is not killed mid-check: a killed hook lets it run.
+        self.assertEqual(self.entry["hooks"][0]["timeout"], 30)
+
+    def test_it_carries_its_reason(self):
+        self.assertTrue(self.config.get("description", "").strip())
+
+    def test_it_refuses_an_unreviewed_merge_and_lets_a_reviewed_one_through(self):
+        p = self.run_hook("gh pr merge 7 --squash" + PIN)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(p.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(self.record().returncode, 0)
+        p = self.run_hook("gh pr merge 7 --squash" + PIN)
+        self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
+
+    def test_without_python_it_lets_every_command_run(self):
+        p = self.run_hook("gh pr merge 7 --squash", path=self.tmp)  # a PATH holding no python
+        self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
+
+
 class RecordTest(GateCase):
     def test_posts_the_comment_and_writes_the_record(self):
         p = self.record("7", SHA_A, self.write_summary("Found two things.\nBoth fixed."))
@@ -1131,7 +1198,7 @@ class FixStepTest(unittest.TestCase):
     """The skill's own rules, pinned by their anchors: prose may change freely around them."""
 
     def text(self):
-        with open(os.path.join(ROOT, "skills", "pre-merge-review", "SKILL.md"), encoding="utf-8") as f:
+        with open(os.path.join(SKILL_DIR, "SKILL.md"), encoding="utf-8") as f:
             return f.read()
 
     def flat(self, text):

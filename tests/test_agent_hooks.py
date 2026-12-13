@@ -844,7 +844,7 @@ class ScoutGitGuardTest(GuardCase):
             "gh search code skillOverrides",
             "gh api repos/o/r/pulls/80",
             "gh api graphql -f query='query{viewer{login}}'",
-            "pwsh -NoProfile -File .claude/skills/live-check/engine.ps1 -Pattern skillOverrides",
+            "pwsh -NoProfile -File .claude/plugin/skills/live-check/engine.ps1 -Pattern skillOverrides",
             "rg -a 'git\\s+push' claude.exe",
             "$PSVersionTable",
             "Get-ExecutionPolicy -List",
@@ -856,7 +856,7 @@ class ScoutGitGuardTest(GuardCase):
         self.fails_closed()
 
 
-LIVE_CHECK = os.path.join(ROOT, ".claude", "skills", "live-check")
+LIVE_CHECK = os.path.join(ROOT, ".claude", "plugin", "skills", "live-check")  # setup:live-check (#296)
 STOP_DEMO = os.path.join(LIVE_CHECK, "stop-demo.ps1")
 CAPTURE = os.path.join(LIVE_CHECK, "capture.ps1")
 HEX = "0123456789abcdef0123456789abcdef"
@@ -1219,11 +1219,11 @@ class VerifierGitGuardJobsTest(GuardCase):
             ("git -C C:\\dev\\agent-wiki status -sb", "PowerShell"),
             ("claude plugin list --json", "PowerShell"),
             ("gh auth status", "PowerShell"),
-            ("pwsh -NoProfile -File .claude/skills/live-check/capture.ps1 -Out C:/t/a.png -Worktree C:/dev/x -Keep",
+            ("pwsh -NoProfile -File .claude/plugin/skills/live-check/capture.ps1 -Out C:/t/a.png -Worktree C:/dev/x -Keep",
              "PowerShell"),
-            ("pwsh -NoProfile -File .claude/skills/live-check/stop-demo.ps1 -Token livecheck-0123456789abcdef0123456789abcdef",
+            ("pwsh -NoProfile -File .claude/plugin/skills/live-check/stop-demo.ps1 -Token livecheck-0123456789abcdef0123456789abcdef",
              "PowerShell"),
-            ("python -I -S .claude/skills/live-check/empty_scratch.py C:/dev/livecheck-scratch", "Bash"),  # #224
+            ("python -I -S .claude/plugin/skills/live-check/empty_scratch.py C:/dev/livecheck-scratch", "Bash"),  # #224
             ("New-Item -ItemType Directory C:/dev/livecheck-scratch/lc-designer", "PowerShell"),
             ("timeout 120 python -m http.server 8123 --bind 127.0.0.1", "Bash"),
             ("git status", "Bash"),
@@ -1784,7 +1784,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         write(folder, "claude.cmd", "@echo off\r\n" + script)
         return folder + os.pathsep + os.environ["PATH"]
 
-    def run_capture(self, *args, window=True, env=None, shell="powershell.exe"):
+    def run_capture(self, *args, window=True, env=None, shell="powershell.exe", cwd=None):
         folder = tempfile.mkdtemp(prefix="capture test ")
         self.addCleanup(shutil.rmtree, folder, True)
         png = os.path.join(folder, "a.png")
@@ -1793,12 +1793,12 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         # Why a stub claude by default: a one-word -Prompt is checked with claude --help, never the installed engine's.
         if env["PATH"] == os.environ["PATH"]:
             env["PATH"] = self.fake_claude("echo %s\r\n" % self.TOP_USAGE)
-        p = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", command], env=env,
+        p = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", command], env=env, cwd=cwd,
                            capture_output=True, text=True, timeout=180, creationflags=OWN_CONSOLE)
         return p, png
 
-    def capture(self, *args, window=True, env=None, shell="powershell.exe"):
-        p, png = self.run_capture(*args, window=window, env=env, shell=shell)
+    def capture(self, *args, window=True, env=None, shell="powershell.exe", cwd=None):
+        p, png = self.run_capture(*args, window=window, env=env, shell=shell, cwd=cwd)
         token = re.search(r"livecheck-([0-9a-f]{32})", p.stdout)
         self.assertIsNotNone(token, p.stdout + p.stderr)
         settings = os.path.join(StopDemoScriptTest.temp_path(), "livecheck-%s.json" % token.group(1))
@@ -1866,16 +1866,31 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertNotIn("started:", p.stdout)
 
+    def plugin_home(self):
+        """A stand-in ~ holding the install's two plugin copies, as folders: no demo starts, so none is loaded."""
+        home = tempfile.mkdtemp(prefix="capture home ")
+        self.addCleanup(shutil.rmtree, home, True)
+        for name in ("lead", "designer"):
+            os.makedirs(os.path.join(home, ".claude", "claude-setup-plugins", name))
+        return home
+
+    @staticmethod
+    def started(out):
+        return re.search(r"started: (.*)", out).group(1)
+
+    @staticmethod
+    def as_wt(path):
+        """A path as capture.ps1 hands it to wt: quoted when it holds a space."""
+        return '"%s"' % path if " " in path else path
+
     def test_a_designer_demo_takes_the_designer_settings_under_its_own(self):
         # PR #225 review round 2 finding 3: the designer command passes ~/.claude/designer-settings.json too, so a demo
         # without it measures less than the real session. The demo's own keys win a clash.
-        home = tempfile.mkdtemp(prefix="capture home ")
-        self.addCleanup(shutil.rmtree, home, True)
-        os.mkdir(os.path.join(home, ".claude"))
+        home = self.plugin_home()
         write(os.path.join(home, ".claude"), "designer-settings.json", json.dumps(
             {"effortLevel": "high", "enabledPlugins": {"p@m": True}, "statusLine": {"type": "command", "command": "x"}}))
         env = {"USERPROFILE": home}
-        code, out, png, settings = self.capture("-Agent", "designer", "-Worktree", "'%s'" % ROOT, "-Keep",
+        code, out, png, settings = self.capture("-Launcher", "designer", "-Worktree", "'%s'" % ROOT, "-Keep",
                                                 window=False, env=env)
         with open(settings, encoding="utf-8") as f:
             cfg = json.load(f)
@@ -1886,23 +1901,125 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         with open(settings, encoding="utf-8") as f:
             self.assertNotIn("effortLevel", json.load(f))
         os.remove(os.path.join(home, ".claude", "designer-settings.json"))
-        code, out, png, settings = self.capture("-Agent", "designer", window=False, env=env)
+        code, out, png, settings = self.capture("-Launcher", "designer", window=False, env=env)
         self.assertIn("designer-settings.json", out)  # missing: said, and the demo still starts
         self.assertIn("started:", out)
         write(os.path.join(home, ".claude"), "designer-settings.json", "{")  # #226 item 4: malformed, the same
-        code, out, png, settings = self.capture("-Agent", "designer", window=False, env=env)
+        code, out, png, settings = self.capture("-Launcher", "designer", window=False, env=env)
         self.assertIn("designer-settings.json", out)
         self.assertIn("started:", out)
         write(os.path.join(home, ".claude"), "designer-settings.json", '"x"')  # PR #230 review 4: JSON, no object
-        code, out, png, settings = self.capture("-Agent", "designer", "-Keep", window=False, env=env)
+        code, out, png, settings = self.capture("-Launcher", "designer", "-Keep", window=False, env=env)
         self.assertIn("designer-settings.json", out)
         with open(settings, encoding="utf-8") as f:
             self.assertEqual(json.load(f), {})  # a string's Length is no key
         # PR #230 review round 2: pwsh 7 unrolls a top-level [{...}] into its one object.
         write(os.path.join(home, ".claude"), "designer-settings.json", '[{"effortLevel": "high"}]')
-        code, out, png, settings = self.capture("-Agent", "designer", "-Keep", window=False, env=env, shell="pwsh")
+        code, out, png, settings = self.capture("-Launcher", "designer", "-Keep", window=False, env=env, shell="pwsh")
         with open(settings, encoding="utf-8") as f:
             self.assertEqual(json.load(f), {}, out)
+
+    def test_a_designer_launch_is_built_as_the_designer_command_builds_it(self):
+        # Spec #285, story 53 (C31): the designer plugin's agent from the install's copy, with /designer:loop as the
+        # first turn when no prompt is given, as `designer` with nothing typed; a -Worktree's own plugins/designer.
+        home = self.plugin_home()
+        env = {"USERPROFILE": home}
+        copy = os.path.join(home, ".claude", "claude-setup-plugins", "designer")
+        code, out, png, settings = self.capture("-Launcher", "designer", window=False, env=env)
+        line = self.started(out)
+        self.assertIn(" --agent designer:designer ", line)
+        self.assertIn(" --plugin-dir %s " % self.as_wt(copy), line)
+        self.assertTrue(line.endswith(" /designer:loop"), line)
+        self.assertIn(" --permission-mode dontAsk ", line)  # its first turn runs
+        code, out, png, settings = self.capture("-Launcher", "designer", "-Prompt", "hello", window=False, env=env)
+        line = self.started(out)
+        self.assertTrue(line.endswith(" hello"), line)
+        self.assertNotIn("/designer:loop", line)
+        code, out, png, settings = self.capture("-Launcher", "designer", "-Worktree", "'%s'" % ROOT, window=False,
+                                                env=env)
+        self.assertIn(" --plugin-dir %s " % self.as_wt(os.path.join(ROOT, "plugins", "designer")), self.started(out))
+
+    def lead_project(self, *names, agents=None, front="", body=""):
+        """A project folder for a lead launch: .claude/<name>-settings.json for each name, .claude/agents/<name>.md for
+        each of agents (all names by default), with front's lines in its frontmatter and body after it, a project
+        plugin and a plugins/lead of its own."""
+        top = tempfile.mkdtemp(prefix="lead project ")
+        self.addCleanup(shutil.rmtree, top, True)
+        os.makedirs(os.path.join(top, ".claude", "agents"))
+        for folder in ((".claude", "plugin"), ("plugins", "lead")):
+            os.makedirs(os.path.join(top, *folder))
+        write(os.path.join(top, ".claude"), "settings.json", "{}")  # never a lead file
+        for name in names:
+            write(os.path.join(top, ".claude"), name + "-settings.json", json.dumps({"skillOverrides": {"x": "off"}}))
+        for name in names if agents is None else agents:
+            write(os.path.join(top, ".claude", "agents"), name + ".md", "---\nname: %s\n%s---\n%s" % (name, front, body))
+        return top
+
+    def test_a_lead_launch_is_built_as_the_lead_command_builds_it(self):
+        # Spec #285, story 53 (C31): the folder's one lead settings file under the demo's own keys (two --settings do
+        # not merge), its agent, the project plugin when there is one, then the lead plugin: the install's copy, or
+        # a -Worktree's own plugins/lead. With no prompt no turn runs, as `lead` with nothing typed.
+        home = self.plugin_home()
+        env = {"USERPROFILE": home}
+        top = self.lead_project("acme")
+        copy = os.path.join(home, ".claude", "claude-setup-plugins", "lead")
+        code, out, png, settings = self.capture("-Launcher", "lead", "-Keep", window=False, env=env, cwd=top)
+        line = self.started(out)
+        self.assertIn(" --agent acme ", line)
+        self.assertIn(" --plugin-dir %s --plugin-dir %s" % (self.as_wt(os.path.join(top, ".claude", "plugin")),
+                                                              self.as_wt(copy)), line)
+        self.assertIn(" --permission-mode bypassPermissions ", line)
+        with open(settings, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["skillOverrides"], {"x": "off"})
+        code, out, png, settings = self.capture("-Launcher", "lead", "-Prompt", "hello", "-Worktree", "'%s'" % top,
+                                                window=False, env=env)
+        line = self.started(out)
+        self.assertIn(" --plugin-dir %s" % self.as_wt(os.path.join(top, "plugins", "lead")), line)
+        self.assertIn(" --permission-mode dontAsk ", line)
+        self.assertTrue(line.endswith(" hello"), line)
+        shutil.rmtree(os.path.join(top, ".claude", "plugin"))  # story 11: no project plugin, the lead plugin alone
+        code, out, png, settings = self.capture("-Launcher", "lead", window=False, env=env, cwd=top)
+        self.assertEqual(self.started(out).count("--plugin-dir"), 1, out)
+
+    def test_a_lead_whose_agent_has_an_initial_prompt_runs_as_a_prompted_demo(self):
+        # PR #300 review round 2: `lead` starts --agent <name> as -Agent does, so a lead agent's initialPrompt runs a
+        # turn, and that turn runs only in dontAsk, with the Agent tool off and the demo's system prompt (#113, #119).
+        env = {"USERPROFILE": self.plugin_home()}
+        for front in ("initialPrompt: hi\n", "initialPrompt: |\n  hi\n", "InitialPrompt: ''\n"):
+            top = self.lead_project("acme", front=front)
+            code, out, png, settings = self.capture("-Launcher", "lead", window=False, env=env, cwd=top)
+            line = self.started(out)
+            self.assertIn(" --permission-mode dontAsk ", line, front)
+            self.assertRegex(line, r" --disallowedTools Agent --")
+            self.assertIn("--append-system-prompt", line)
+            self.assert_refused_before_a_window("-Launcher", "lead", "-Mode", "bypassPermissions", env=env, cwd=top)
+            # Its initialPrompt and a -Prompt may run as two first turns, as -Agent's may (#226).
+            self.assert_refused_before_a_window("-Launcher", "lead", "-Prompt", "hi", "-Then", "/context", env=env,
+                                                cwd=top)
+        # Only the frontmatter's key: one the body names runs no turn, and a lead with none takes no -Then.
+        top = self.lead_project("acme", body="initialPrompt: hi\n")
+        code, out, png, settings = self.capture("-Launcher", "lead", window=False, env=env, cwd=top)
+        self.assertIn(" --permission-mode bypassPermissions ", self.started(out))
+        self.assert_refused_before_a_window("-Launcher", "lead", "-Then", "/context", env=env, cwd=top)
+        # A frontmatter with no end may still hold one: counted as a turn.
+        top = self.lead_project("acme")
+        write(os.path.join(top, ".claude", "agents"), "acme.md", "---\nname: acme\n")
+        code, out, png, settings = self.capture("-Launcher", "lead", window=False, env=env, cwd=top)
+        self.assertIn(" --permission-mode dontAsk ", self.started(out))
+
+    def test_a_launch_that_lead_or_designer_would_not_start_is_refused_before_a_window_starts(self):
+        # Story 10, as `lead`: no lead settings file, several, or one without its agent file starts nothing; nor does
+        # a launcher beside -Agent (both name the agent), or a plugin copy the install has not made.
+        home = self.plugin_home()
+        env = {"USERPROFILE": home}
+        for top in (self.lead_project(), self.lead_project("acme", "other"), self.lead_project("acme", agents=())):
+            self.assert_refused_before_a_window("-Launcher", "lead", env=env, cwd=top)
+        self.assert_refused_before_a_window("-Launcher", "lead", "-Agent", "x", env=env, cwd=self.lead_project("acme"))
+        self.assert_refused_before_a_window("-Launcher", "designer", "-Agent", "x", env=env)
+        os.rmdir(os.path.join(home, ".claude", "claude-setup-plugins", "designer"))
+        self.assert_refused_before_a_window("-Launcher", "designer", env=env)
+        os.rmdir(os.path.join(home, ".claude", "claude-setup-plugins", "lead"))
+        self.assert_refused_before_a_window("-Launcher", "lead", env=env, cwd=self.lead_project("acme"))
 
     def test_a_project_is_a_plain_subfolder_name_or_refused_before_a_window_starts(self):
         # #224 (SIM 0035): a demo's project folder is a subfolder of the standing scratch folder, never a path.
@@ -1954,8 +2071,8 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
             self.assertIn("refused", out, args)
             self.assertNotIn("started:", out, args)
 
-    def assert_refused_before_a_window(self, *args):
-        p, png = self.run_capture(*args, window=False)
+    def assert_refused_before_a_window(self, *args, **kwargs):
+        p, png = self.run_capture(*args, window=False, **kwargs)
         out = p.stdout + p.stderr
         self.assertEqual(p.returncode, 1, "%r\n%s" % (args, out))
         self.assertIn("refused", out, args)

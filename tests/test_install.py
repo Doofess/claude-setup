@@ -67,24 +67,42 @@ class SettingsTest(unittest.TestCase):
 
 
 class InstallerTest(unittest.TestCase):
-    def test_the_installer_installs_only_matts_plugin_at_project_scope_and_uninstalls_only_at_user_scope(self):
-        # The user's decision (2026-11-30): the one plugin the setup installs is Matt Pocock's, at project scope from the
-        # clone, plus the official marketplace it comes from when the config lacks it. The one-time reset uninstalls
-        # user-scope plugins, and nothing enables, disables or updates one. Without --scope, the CLI would pick a
-        # project's scope when run inside a repo that has one. Spec #182 (2026-12-04) adds the designer plugins:
-        # Install-DesignerPlugins alone installs, uninstalls and turns off those, each at user scope (DesignerPluginsTest).
+    def test_each_plugin_command_names_its_scope_and_only_matts_step_enables_one(self):
+        # The plugin commands the installer runs, each with --scope, since without it the CLI would pick a project's scope
+        # when run inside a repo that has one. The one-time reset uninstalls user-scope plugins (but Matt's) and -Project
+        # installs a clone's at project scope. Spec #182 (2026-12-04) adds the designer plugins: Install-DesignerPlugins
+        # alone installs, uninstalls and turns off those, each at user scope (DesignerPluginsTest). Spec #285 (C25, C28):
+        # Install-UserPlugin alone turns a plugin on, Matt Pocock's at user scope, and uninstalls his project-scope
+        # installs (MattPluginTest). Install-LeadPlugin installs a lead settings file's plugins at user scope and turns
+        # off there each one on there, on every run (LeadProjectTest). Nothing updates a plugin.
         text = read("install.ps1")
         flat = text.replace("\r\n", "\n")
-        start = flat.index("# Installs the designer plugins $ids at user scope")
-        end = flat.index("\n}\n", flat.index("function Install-DesignerPlugins(", start))
-        designer, rest = flat[start:end], flat[:start] + flat[end:]
-        self.assertNotRegex(text, r"claude plugin (enable|update)\b")
-        self.assertNotRegex(rest, r"claude plugin disable\b|'plugin', 'disable'")
+
+        def function(intro, name):
+            start = flat.index(intro)
+            return start, flat.index("\n}\n", flat.index("function %s(" % name, start))
+        l0, l1 = function("# Installs plugin $id, which a lead settings file turns on", "Install-LeadPlugin")
+        d0, d1 = function("# Installs the designer plugins $ids at user scope", "Install-DesignerPlugins")
+        m0, m1 = function("# Installs plugin $id at user scope and turns it on there", "Install-UserPlugin")
+        self.assertLess(l1, d0)
+        designer, matt, lead = flat[d0:d1], flat[m0:m1], flat[l0:l1]
+        rest = flat[:l0] + flat[l1:d0] + flat[d1:m0] + flat[m1:]
+        rest = rest[rest.index("\n#>\n"):]   # past the help text
+        code = "\n".join(l for l in rest.splitlines() if not l.lstrip().startswith("#"))
+        self.assertNotRegex(text, r"claude plugin update\b|'plugin', 'update'")
+        self.assertNotRegex(code, r"claude plugin (disable|enable)\b|'plugin', '(disable|enable)'")
         runs = re.findall(r"& \$run @\('plugin', ([^)]*)\)", designer)
         self.assertEqual(sorted({a.split(", ")[0].strip("'") for a in runs}), ["disable", "install", "marketplace", "uninstall"])
         for args in runs:
             if not args.startswith("'marketplace'"):
                 self.assertTrue(args.endswith("'--scope', 'user'"), args)
+        runs = re.findall(r"& \$run @\('plugin', ([^)]*)\)", matt)
+        self.assertEqual(sorted(runs), ["'enable', $id, '--scope', 'user'", "'install', $id, '--scope', 'user'",
+                                        "'marketplace', 'add', $source, '--scope', 'user'",
+                                        "'uninstall', $id, '--scope', 'project'"])
+        runs = re.findall(r"& \$run @\('plugin', ([^)]*)\)", lead)
+        self.assertEqual(sorted(runs), ["'disable', $id, '--scope', 'user'", "'install', $id, '--scope', 'user'",
+                                        "'marketplace', 'add', $source, '--scope', 'user'"])
         lines = text.splitlines()
         # Every plugin command runs through a $claude scriptblock: the JSON lists through Invoke-Git, which reads them as
         # UTF-8 whatever the console's code page (#115).
@@ -100,25 +118,23 @@ class InstallerTest(unittest.TestCase):
         self.assertIn("& $claude plugin install $id --scope project 2>&1", install)
         [add] = [l for l in lines if re.search(r"& \$claude plugin marketplace add ", l)]
         self.assertIn("& $claude plugin marketplace add $source --scope user 2>&1", add)
-        # The id is the one plugin the repo's own settings turn on, and only the full run installs it.
-        project = json.loads(read(".claude", "settings.json"))
-        self.assertEqual(list(project["enabledPlugins"]), [MATT])
+
+    def test_every_run_turns_matt_on_at_user_scope_after_the_reset_and_the_check_only_reads_it(self):
+        # Spec #285 (C25, C28): the full run, never -Project, installs Matt Pocock's plugin at user scope and turns it
+        # on there; the template never does (TemplatePolicyTest), so the merge keeps the designer plugins' off switches.
+        text = read("install.ps1")
         self.assertIn("$mattPlugin = '%s'" % MATT, text)
         self.assertIn("$mattMarketplace = 'claude-plugins-official'", text)
         self.assertIn("$mattMarketplaceSource = 'anthropics/claude-plugins-official'", text)
         start, tail_at = text.index(INSTALL_BLOCK), text.index("Write-Step 'Same experience'")
         block, tail = text[start:tail_at], text[tail_at:]
-        self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Install-ProjectPlugin (.*)$", block),
-                         ["$repo $mattPlugin $mattMarketplace $mattMarketplaceSource -knownPath (Join-Path $claudeDir 'plugins\\known_marketplaces.json')"])
-        self.assertNotIn("Install-ProjectPlugin", tail)   # -Check only reads
-        self.assertIn("Get-ProjectPluginState $repo $mattPlugin", tail)
-        rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow 'Matt Pocock plugin' ")]
-        self.assertEqual(len(rows), 1)
-        # When Install-ProjectPlugin throws, New-ProjectPluginFailure stands in for its result (ProjectPluginTest covers
-        # its by-hand steps), and Get-ProjectPluginReport's lines are what step 10c prints either way.
-        self.assertEqual(re.findall(r"(?m)^\s*\$mattNow = New-ProjectPluginFailure (.*)$", block),
-                         ["$repo $mattPlugin $mattMarketplace $mattMarketplaceSource $_.Exception.Message"])
-        self.assertIn("Get-ProjectPluginReport $mattNow $repo $mattPlugin", block)
+        call = "Install-UserPlugin $mattPlugin $mattMarketplace $mattMarketplaceSource $knownMarketplaces $settingsPath (Join-Path $claudeDir 'plugins')"
+        self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = (Install-UserPlugin .*)$", text), [call])
+        self.assertLess(block.index("= Invoke-CleanSlate "), block.index(call))
+        self.assertLess(block.index("Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $current)"), block.index(call))
+        self.assertNotIn("Install-ProjectPlugin", block)   # -Project's alone now
+        self.assertNotIn("Install-UserPlugin", tail)   # -Check only reads
+        self.assertIn("$sameRows += Get-MattPluginRow (Get-UserPluginState $mattPlugin $settingsPath) $mattPlugin", tail)
 
     def test_project_runs_only_the_named_clones_plugins_and_their_rows(self):
         # -Project <path> (the user's decision, 2026-11-30): the per-clone plugin step for any clone, alone; under -Check
@@ -130,8 +146,16 @@ class InstallerTest(unittest.TestCase):
         self.assertLess(start, main)
         branch = text[start:main]
         self.assertIn("$projectDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Project)", branch)
+        # A lead file's plugins go to user scope from a folder in no clone (Install-UserPlugin's), and Matt Pocock's
+        # plugin, on at user scope from the PC's own run (#291), is never installed here (LeadProjectTest).
         self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Invoke-ProjectPlugins (.*)$", branch),
-                         ["$projectDir -knownPath (Join-Path $claudeDir 'plugins\\known_marketplaces.json') -DryRun:$Check"])
+                         [("$projectDir -knownPath $knownMarketplaces -DryRun:$Check -userSettingsFile $settingsPath "
+                           "-runDir (Join-Path $claudeDir 'plugins') -userLevel @($mattPlugin) "
+                           "-recorded @(Get-StateValue $stateFile 'leadPlugins' | Where-Object { $_ })")])
+        # The lead-file plugins it handled go to the state file's leadPlugins, outside -Check alone (LeadProjectTest).
+        self.assertRegex(branch, r"(?m)^\s*if \(-not \$Check\) \{[^\n]*\n\s*try \{ \[void\]\(Update-LeadPluginRecord "
+                                 r"\$stateFile @\(\$projectRun\.LeadPlugins\) \$settingsPath\) \}")
+        self.assertEqual(branch.count("Update-LeadPluginRecord $"), 1)
         # Nothing of the PC's run follows; the clone's shared-memory rows (#143) join its plugin rows.
         self.assertIn("$projectRows = @($projectRun.Rows)", branch)
         self.assertRegex(branch, r"(?m)^\s*exit \(Complete-Check \$projectRows ")
@@ -189,13 +213,22 @@ class InstallerTest(unittest.TestCase):
 
     def test_installer_copies_the_global_rules_file_and_no_agents_or_presets(self):
         text = read("install.ps1")
-        # agents/ is back since #190, holding only the designer's two agent files (spec #182), which #196 installs
-        # (DesignerLauncherBase): the folder is named once, and only its *.md files are copied.
-        for gone in ("mcp-presets", "plugins", ".claude-plugin", "mcp_off.py", "chrome_off.py"):
+        # agents/ held the designer's two agent files from #190 to #290, which moved them into the designer plugin; #292
+        # stopped installing any agent file at user level, so the installer reads no agents/ of the repo's.
+        for gone in ("mcp-presets", os.path.join("plugins", "photo-edit"), ".claude-plugin", "mcp_off.py", "chrome_off.py"):
             self.assertFalse(os.path.exists(os.path.join(ROOT, gone)), gone)
+        # plugins/ is back since spec #285 for the plugins only a launcher loads, by --plugin-dir (the lead's, the
+        # designer's): the repo is still no marketplace, so nothing in it can be installed as a plugin, as the clean
+        # slate (#72) left it.
+        for dirpath, _, files in os.walk(os.path.join(ROOT, "plugins")):
+            self.assertNotIn("marketplace.json", files, dirpath)
         # From global/, only the rules file: the rest of the folder (if any) is not the installer's.
         self.assertEqual(re.findall(r"Join-Path \$repo 'global[^']*'", text), ["Join-Path $repo 'global\\CLAUDE.md'"])
-        self.assertEqual(re.findall(r"Join-Path \$repo 'agents[^']*'", text), ["Join-Path $repo 'agents'"])
+        self.assertEqual(re.findall(r"Join-Path \$repo 'agents[^']*'", text), [])
+        # From plugins/ in the working tree, only the lead plugin's pre-merge-review, copied to user level until its
+        # retirement ticket (UserSkillsBase): the two plugins the launchers load come from main (PluginCopiesBase).
+        self.assertEqual(sorted(re.findall(r"Join-Path \$repo 'plugins[^']*'", text)), [
+            "Join-Path $repo 'plugins\\lead\\skills\\pre-merge-review'"])
         for flag in ("SkipPlugins", "SkipLsp", "SkipKotlinLsp"):
             self.assertNotIn(flag, text)
 
@@ -1246,6 +1279,58 @@ class SkillOverridesMergeBase:
 per_engine(SkillOverridesMergeBase, globals())
 
 
+ARTIFACT_DENIES = ["Artifact", "ArtifactComments", "ArtifactData", "ArtifactCheck"]
+ARTIFACT_SKILLS = ["artifact-design", "artifact-diagramming", "artifact-capabilities"]
+
+
+class ArtifactsOffMergeBase:
+    """The repo's template turns Claude artifacts off (#302): its permissions.deny joins the PC's own, and its artifact-*
+    overrides win, on every run."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.script = os.path.join(cls.tmp, "overrides.ps1")
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(OVERRIDES_DRIVER.replace("{HELPERS}", merge_helpers()))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    merge = SkillOverridesMergeBase.merge
+
+    def test_the_deny_joins_the_pcs_own_and_default_mode_stays_bypass(self):
+        merged = self.merge({"permissions": {"defaultMode": "bypassPermissions", "allow": ["Bash(ls:*)"],
+                                             "deny": ["Bash(rm:*)", "Read(./.env)"]}})
+        self.assertEqual(merged["permissions"], {
+            "defaultMode": "bypassPermissions", "allow": ["Bash(ls:*)"],
+            "deny": ["Bash(rm:*)", "Read(./.env)"] + ARTIFACT_DENIES})
+
+    def test_a_deny_the_pc_dropped_comes_back_once(self):
+        merged = self.merge({"permissions": {"deny": ["ArtifactData", "Bash(rm:*)"]}})
+        self.assertEqual(merged["permissions"]["deny"], ["ArtifactData", "Bash(rm:*)", "Artifact", "ArtifactComments",
+                                                         "ArtifactCheck"])
+        self.assertEqual(merged["permissions"]["defaultMode"], "bypassPermissions")
+
+    def test_a_pc_without_permissions_gets_the_four_denies(self):
+        merged = self.merge({"theme": "x"})
+        self.assertEqual(merged["permissions"], {"defaultMode": "bypassPermissions", "deny": ARTIFACT_DENIES})
+
+    def test_an_artifact_skill_turned_back_on_is_off_again(self):
+        merged = self.merge({"skillOverrides": {"artifact-design": "on", "mine": "off"}})
+        for name in ARTIFACT_SKILLS:
+            self.assertEqual(merged["skillOverrides"][name], "off", name)
+        self.assertEqual(merged["skillOverrides"]["mine"], "off")
+
+    def test_a_second_merge_changes_nothing(self):
+        once = self.merge({"permissions": {"deny": ["Bash(rm:*)"]}, "skillOverrides": {"mine": "off"}})
+        self.assertEqual(self.merge(once), once)
+
+
+per_engine(ArtifactsOffMergeBase, globals())
+
+
 RETRACT_DRIVER = """param([string]$SettingsFile, [string]$TemplateFile, [string]$StateFile)
 $ErrorActionPreference = 'Stop'
 {HELPERS}
@@ -1426,6 +1511,40 @@ class RetiredSkillsBase:
         shutil.rmtree(self.skills)
         self.assertEqual(self.retire(dry=True), ([], ("Retired skills", "none", "ok")))   # no skills folder at all
 
+    def retire_agents(self, agents, dry=False):
+        driver = tempfile.mkdtemp(dir=self.tmp)
+        script = os.path.join(driver, "case.ps1")
+        body = "Remove-RetiredAgents @('designer.md', 'design-critic.md') $in.agents $in.backup -DryRun:([bool]$in.dry)"
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions("Remove-RetiredAgents")).replace("{BODY}", body))
+        path = os.path.join(driver, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"agents": agents, "backup": self.backup, "dry": dry}, f)
+        r = run_engine(self.engine, script, path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "")
+        out = json.loads(r.stdout)
+        return out["Removed"], (out["Row"]["Name"], out["Row"]["Actual"], out["Row"]["Status"])
+
+    def test_the_old_designer_agent_files_are_backed_up_then_deleted_and_the_users_own_stay(self):
+        # #292 (spec #285, C21): the designer and its critic are the designer plugin's now; the user-level copies go.
+        agents = os.path.join(self.work, ".claude", "agents")
+        designer = b"---\r\nname: designer\r\n---\r\n"
+        for name, data in (("designer.md", designer), ("mine.md", b"---\nname: mine\n---\n")):
+            os.makedirs(agents, exist_ok=True)
+            with open(os.path.join(agents, name), "wb") as f:
+                f.write(data)
+        before = snapshot(self.work)
+        self.assertEqual(self.retire_agents(agents, dry=True), ([], ("Retired agents", "designer.md present", "FAIL")))
+        self.assertEqual(snapshot(self.work), before)   # the check writes nothing
+        self.assertEqual(self.retire_agents(agents), (["designer.md"], ("Retired agents", "none", "ok")))
+        self.assertEqual(os.listdir(agents), ["mine.md"])
+        with open(os.path.join(self.backup, "agents", "designer.md"), "rb") as f:
+            self.assertEqual(f.read(), designer)
+        self.assertEqual(self.retire_agents(agents), ([], ("Retired agents", "none", "ok")))
+        shutil.rmtree(agents)
+        self.assertEqual(self.retire_agents(agents, dry=True), ([], ("Retired agents", "none", "ok")))   # no agents folder
+
 
 per_engine(RetiredSkillsBase, globals())
 
@@ -1434,13 +1553,30 @@ class RetiredSkillsStaticTest(unittest.TestCase):
     def test_the_install_retires_app_icon_after_the_skills_copy_and_the_check_only_reads(self):
         text = read("install.ps1").replace("\r\n", "\n")
         start = text.index(INSTALL_BLOCK)
-        self.assertIn("$retiredSkills = @('app-icon')\n", text[:start])
+        # #292 (spec #285): the five designer skills are the designer plugin's now, under new names; #298: setup-check
+        # is the project plugin's setup:setup-check, so the user-level copy goes too.
+        self.assertIn("$retiredSkills = @('app-icon', 'designer-app-icons', 'designer-brief', 'designer-loop', "
+                      "'designer-photoshop', 'designer-taste', 'setup-check')\n", text[:start])
         block = text[start:text.index("# 11. Verify")]
         call = "Remove-RetiredSkills $retiredSkills (Join-Path $claudeDir 'skills') $backup"
-        self.assertLess(block.index("foreach ($skill in Get-ChildItem (Join-Path $repo 'skills')"), block.index(call + "\n"))
+        self.assertLess(block.index("Install-UserSkills @(Get-UserSkillSources $repo) (Join-Path $claudeDir 'skills')"),
+                        block.index(call + "\n"))
         tail = text[text.index("# 11. Verify"):]
         self.assertIn("(%s -DryRun).Row" % call, tail)
         self.assertEqual(re.findall(r"Remove-RetiredSkills \$retiredSkills .*\$backup(?! -DryRun)", tail), [])
+
+    def test_the_install_retires_the_old_designer_agent_files_and_the_check_only_reads(self):
+        text = read("install.ps1").replace("\r\n", "\n")
+        start = text.index(INSTALL_BLOCK)
+        self.assertIn("$retiredAgents = @('designer.md', 'design-critic.md')\n", text[:start])
+        block = text[start:text.index("# 11. Verify")]
+        call = "Remove-RetiredAgents $retiredAgents $agentsDir $backup"
+        # After the step-1 backup, which also copies ~/.claude/agents.
+        self.assertLess(block.index("Backup-ClaudeConfig $claudeDir $claudeJson $backup"), block.index(call + "\n"))
+        tail = text[text.index("# 11. Verify"):]
+        self.assertIn("(%s -DryRun).Row" % call, tail)
+        self.assertEqual(re.findall(r"Remove-RetiredAgents \$retiredAgents .*\$backup(?! -DryRun)", tail), [])
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "agents")))   # no user-level agent the repo installs
 
     def test_no_retired_skill_is_one_the_repo_installs(self):
         names = re.search(r"^\$retiredSkills = @\((.*)\)$", read("install.ps1"), re.MULTILINE).group(1)
@@ -2837,14 +2973,31 @@ class ProcessPathStaticTest(unittest.TestCase):
         self.assertEqual(len([line for line in code if re.search(r"\{ Update-ProcessPath \}", line)]), 3)
 
 
-# The designer launcher (#196): the designer's agent files in ~/.claude/agents, the designer settings file, the `designer`
-# command for every shell of the shell matrix, and the taste-notes folder. Each case runs the named install.ps1 functions
-# on a scratch ~/.claude, a scratch bin folder and a scratch OneDrive folder.
-DESIGNER_FUNCTIONS = ("Read-Utf8", "Write-Utf8NoBom", "Invoke-Git", "Get-AgentFilesState", "Install-AgentFiles",
-                      "Get-AgentFilesRow", "Get-TextFileState", "Install-TextFile", "Get-DesignerPlugins", "Get-DesignerSettingsText",
-                      "Get-DesignerSettingsRow", "Get-DesignerLauncherFiles", "Install-DesignerLauncher",
-                      "Get-DesignerCommandRows", "Resolve-ShellCommand", "Get-SyncFolder", "Install-TasteNotesFolder",
+# The designer launcher (#196): the designer settings file, the `designer` command for every shell of the shell matrix,
+# and the taste-notes folder. Each case runs the named install.ps1 functions on a scratch ~/.claude, a scratch bin folder
+# and a scratch OneDrive folder.
+DESIGNER_FUNCTIONS = ("Read-Utf8", "Write-Utf8NoBom", "Invoke-Git",
+                      "Get-TextFileState", "Install-TextFile", "Get-DesignerPlugins", "Get-DesignerSettingsText",
+                      "Get-DesignerSettingsRow", "ConvertTo-PosixQuoted", "Get-DesignerLauncherFiles", "Install-DesignerLauncher",
+                      "Get-LauncherRows", "Get-DesignerCommandRows", "Resolve-ShellCommand", "Get-SyncFolder", "Install-TasteNotesFolder",
                       "Format-DirKey", "Join-PathEntries", "Get-RegistryPath", "Invoke-NativeWithPath")
+SHELLS = (("cmd", True), ("powershell", POWERSHELL), ("pwsh", PWSH), ("git-bash", GIT_BASH))
+# A first prompt with a quoted phrase and each character cmd reads as syntax (PR #300 review): a launcher that read a
+# word in an `if` stopped before claude started.
+PROMPT = ['make the "hello world" logo', "fix x & (y) | z", "100% done! ^ a=b", "a)b c"]
+# Words with no space, which both PowerShells hand a batch file unquoted, as cmd does here. A bare ^ is not among them:
+# the cmd line that runs any batch file eats it before the launcher starts.
+SPACELESS = ["hi!", "a)b", "x=y", "100%", "a,b;c"]
+
+
+def shell_words(shell, words):
+    """words as typed in the shell: in cmd, a word with a space or a quote in quotes, each " as \\" (claude.exe's C
+    runtime reads it so); in PowerShell and Git Bash, each word in single quotes."""
+    if shell == "cmd":
+        return " ".join('"%s"' % w.replace('"', '\\"') if not w or " " in w or '"' in w else w for w in words)
+    if shell == "git-bash":
+        return " ".join("'%s'" % w.replace("'", "'\\''") for w in words)
+    return " ".join("'%s'" % w.replace("'", "''") for w in words)
 
 
 class DesignerLauncherBase:
@@ -2859,12 +3012,6 @@ class DesignerLauncherBase:
     def setUp(self):
         self.work = tempfile.mkdtemp(dir=self.tmp)
         self.claude = os.path.join(self.work, ".claude")
-        self.source = os.path.join(self.work, "claude-setup", "agents")
-        self.agents = os.path.join(self.claude, "agents")
-        self.designer = "---\r\nname: designer\r\n---\r\n✔ CRLF and UTF-8 stay as they are\r\n".encode()
-        self.critic = b"---\nname: design-critic\n---\n"
-        self.put(os.path.join(self.source, "designer.md"), self.designer)
-        self.put(os.path.join(self.source, "design-critic.md"), self.critic)
 
     def run_fn(self, body, **inputs):
         driver = tempfile.mkdtemp(dir=self.tmp)   # outside self.work, which the tests snapshot
@@ -2873,7 +3020,7 @@ class DesignerLauncherBase:
             f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*DESIGNER_FUNCTIONS)).replace("{BODY}", body))
         path = os.path.join(driver, "in.json")
         with open(path, "w", encoding="utf-8") as f:
-            json.dump({"source": self.source, "agents": self.agents, **inputs}, f)
+            json.dump(inputs, f)
         r = run_engine(self.engine, script, path)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(r.stderr, "")
@@ -2890,50 +3037,8 @@ class DesignerLauncherBase:
         with open(path, "rb") as f:
             return f.read()
 
-    def agent_files(self, check=False):
-        """What the install step found (none under check) and the `Agent files` row after it."""
-        step = "@()" if check else "@(Install-AgentFiles $in.source $in.agents | ForEach-Object { \"$($_.Name) $($_.State)\" })"
-        return self.run_fn("[pscustomobject]@{ Found = %s; Row = Get-AgentFilesRow @(Get-AgentFilesState $in.source $in.agents) }" % step)
-
     def row(self, r):
         return (r["Name"], r["Actual"], r["Status"])
-
-    def test_each_agent_file_is_copied_to_the_user_agents_folder_byte_for_byte(self):
-        out = self.agent_files()
-        self.assertEqual(out["Found"], ["design-critic.md missing", "designer.md missing"])
-        self.assertEqual(self.get(os.path.join(self.agents, "designer.md")), self.designer)
-        self.assertEqual(self.get(os.path.join(self.agents, "design-critic.md")), self.critic)
-        self.assertEqual(self.row(out["Row"]), ("Agent files", "design-critic.md same; designer.md same", "ok"))
-
-    def test_a_changed_agent_file_is_replaced_and_the_users_own_agents_stay(self):
-        self.put(os.path.join(self.agents, "designer.md"), b"an older designer\n")
-        mine = os.path.join(self.agents, "mine.md")
-        self.put(mine, b"---\nname: mine\n---\n")
-        out = self.agent_files()
-        self.assertEqual(out["Found"], ["design-critic.md missing", "designer.md differs"])   # only ours are listed
-        self.assertEqual(self.get(os.path.join(self.agents, "designer.md")), self.designer)
-        self.assertEqual(self.get(mine), b"---\nname: mine\n---\n")
-        self.assertEqual(self.row(out["Row"])[2], "ok")
-        before = snapshot(self.agents)
-        self.assertEqual(self.agent_files()["Found"], ["design-critic.md same", "designer.md same"])
-        self.assertEqual(snapshot(self.agents), before)   # a second run writes nothing
-
-    def test_the_check_reads_a_missing_or_different_agent_file_as_a_fail_and_writes_nothing(self):
-        out = self.agent_files(check=True)
-        self.assertEqual(self.row(out["Row"]), ("Agent files", "design-critic.md missing; designer.md missing", "FAIL"))
-        self.assertFalse(os.path.exists(self.agents))
-        self.put(os.path.join(self.agents, "designer.md"), self.designer.replace(b"\r\n", b"\n"))   # other line ends
-        self.put(os.path.join(self.agents, "design-critic.md"), self.critic)
-        before = snapshot(self.agents)
-        out = self.agent_files(check=True)
-        self.assertEqual(self.row(out["Row"]), ("Agent files", "design-critic.md same; designer.md differs", "FAIL"))
-        self.assertEqual(snapshot(self.agents), before)
-
-    def test_the_repos_agent_files_are_the_designer_and_its_critic(self):
-        out = self.run_fn("@(Get-AgentFilesState $in.source $in.agents | ForEach-Object { $_.Name })",
-                          source=os.path.join(ROOT, "agents"))
-        self.assertEqual(out, ["design-critic.md", "designer.md"])
-        self.assertFalse(os.path.exists(self.agents))
 
     def settings(self, check=False):
         """What the install step found (none under check) and the `Designer settings` row after it."""
@@ -2944,12 +3049,12 @@ class DesignerLauncherBase:
     def test_the_designer_settings_file_sets_high_effort_and_turns_the_designer_plugins_on(self):
         # effort in the agent's frontmatter is ignored in --agent mode, so the settings file sets it (2.1.336). The
         # designer plugins are off at user scope (#201): this file, which only a designer session loads, turns them on.
+        # Matt Pocock's plugin is not among them since #291: it is on at user scope in every session.
         path, out = self.settings()
         self.assertEqual(out["Found"], "missing")
         with open(path, encoding="utf-8") as f:
             self.assertEqual(json.load(f), {"effortLevel": "high", "enabledPlugins": {
-                "logo-design@logo-design-skill": True, "frontend-design@claude-plugins-official": True,
-                "mattpocock-skills@claude-plugins-official": True}})
+                "logo-design@logo-design-skill": True, "frontend-design@claude-plugins-official": True}})
         self.assertEqual(self.row(out["Row"]), ("Designer settings", "same", "ok"))
         before = snapshot(self.claude)
         _, out = self.settings()
@@ -2973,29 +3078,45 @@ class DesignerLauncherBase:
         bin_dir = os.path.join(self.work, "designer-tools", "bin")
         self.log = os.path.join(self.work, "calls.log")
         open(self.log, "w").close()
-        out = self.run_fn("Install-DesignerLauncher $in.bin $in.settings { param([string]$dir) Add-Content -LiteralPath $in.log -Value ('path ' + $dir) }",
-                          bin=bin_dir, settings=os.path.join(self.claude, "designer-settings.json"), log=self.log)
+        out = self.run_fn("Install-DesignerLauncher $in.bin $in.settings $in.plugin { param([string]$dir) Add-Content -LiteralPath $in.log -Value ('path ' + $dir) }",
+                          bin=bin_dir, settings=os.path.join(self.claude, "designer-settings.json"), plugin=self.plugin_copy(),
+                          log=self.log)
         return bin_dir, out
+
+    def plugin_copy(self):
+        """Where the install copies the designer plugin (a scratch one, with a space and a % in its path)."""
+        return os.path.join(self.claude, "claude-setup plugins 100%", "designer")
 
     def calls(self):
         with open(self.log, encoding="utf-8") as f:
             return [line.strip() for line in f if line.strip()]
 
-    def typed(self, shell, bin_dir):
-        """The line a fake claude, first on PATH, prints when `designer a "b c"` is typed in the shell."""
+    def typed(self, shell, bin_dir, words, command="designer"):
+        """The arguments a stand-in claude, first on PATH, receives when `designer <words>` (or `<command> <words>`)
+        is typed in the shell. It hands them to Python, a native exe as claude.exe is, so each shell's own quoting (and
+        Git Bash's argument conversion for a native program) is what is measured; words are typed as shell_words
+        quotes them."""
         fake = os.path.join(self.work, "fake claude")
-        self.put(os.path.join(fake, "claude.cmd"), b"@echo fake-claude %*\r\n")
-        self.put(os.path.join(fake, "claude"), b'#!/bin/sh\nprintf fake-claude\nfor a in "$@"; do printf \' [%s]\' "$a"; done\necho\n')
+        record = os.path.join(fake, "record.py")
+        self.put(record, b"import json, sys\nprint('ARGV ' + json.dumps(sys.argv[1:]))\n")
+        self.put(os.path.join(fake, "claude.cmd"), ('@"%s" -I "%s" %%*\r\n' % (sys.executable, record)).encode())
+        self.put(os.path.join(fake, "claude"), ('#!/bin/sh\nexec "%s" -I "%s" "$@"\n' % (
+            sys.executable.replace("\\", "/"), record.replace("\\", "/"))).encode())
         env = dict(engine_env("powershell"), PATH=os.pathsep.join([fake, bin_dir, os.environ["PATH"]]))
-        argv = {"cmd": '"%s" /d /c designer a "b c"' % os.environ["ComSpec"],
-                "powershell": [POWERSHELL, "-NoProfile", "-Command", "designer a 'b c'"],
-                "pwsh": [PWSH, "-NoProfile", "-Command", "designer a 'b c'"],
-                "git-bash": [GIT_BASH, "-l", "-c", 'designer a "b c"']}[shell]
+        line = (command + " " + shell_words(shell, words)).rstrip()
+        argv = {"cmd": '"%s" /d /c %s' % (os.environ["ComSpec"], line),
+                "powershell": [POWERSHELL, "-NoProfile", "-Command", line],
+                "pwsh": [PWSH, "-NoProfile", "-Command", line],
+                "git-bash": [GIT_BASH, "-l", "-c", line]}[shell]
         r = run_ps(argv, env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        return [line for line in r.stdout.splitlines() if line.strip()][-1]
+        lines = [line for line in r.stdout.splitlines() if line.startswith("ARGV ")]
+        self.assertEqual(len(lines), 1, r.stdout + r.stderr)
+        return json.loads(lines[0][5:])
 
-    def test_typing_designer_in_each_shell_starts_claude_as_the_designer_with_its_settings(self):
+    def test_typing_designer_in_each_shell_starts_the_designer_plugins_agent_with_its_settings_and_plugin(self):
+        # #292 (spec #285, C22): the designer is the designer plugin's agent, loaded from the install's copy of it by
+        # --plugin-dir; typed words follow as they were typed, and no /designer:loop is added after a typed prompt.
         bin_dir, out = self.launcher()
         settings = os.path.join(self.claude, "designer-settings.json")
         self.assertEqual(self.calls(), ["path " + bin_dir])   # the folder goes on the user Path
@@ -3003,18 +3124,52 @@ class DesignerLauncherBase:
             with self.subTest(shell=shell):
                 if not exe:
                     self.skipTest("%s is not on this PC" % shell)
-                line = self.typed(shell, bin_dir)
-                if shell == "git-bash":
-                    want = "fake-claude [--agent] [designer] [--settings] [%s] [a] [b c]" % settings.replace("\\", "/")
-                else:
-                    want = 'fake-claude --agent designer --settings "%s" a "b c"' % settings
-                self.assertEqual(line, want)
+                got = self.typed(shell, bin_dir, ["a", "b c"])
+                self.assertEqual(got, ["--agent", "designer:designer", "--settings", self.as_sent(shell, settings),
+                                       "--plugin-dir", self.as_sent(shell, self.plugin_copy()), "a", "b c"])
+
+    @staticmethod
+    def as_sent(shell, path):
+        """A path as the launcher hands it to claude: Git Bash's script writes C:/..., which claude.exe reads as it is."""
+        return path.replace("\\", "/") if shell == "git-bash" else path
+
+    def test_typing_designer_alone_in_each_shell_sends_the_loop_skill_as_the_first_turn(self):
+        # A plugin agent's initialPrompt is ignored (2.1.346): the launcher sends /designer:loop, which ran as the
+        # interactive first turn there, only when nothing was typed after `designer`.
+        bin_dir, out = self.launcher()
+        settings = os.path.join(self.claude, "designer-settings.json")
+        for shell, exe in (("cmd", True), ("powershell", POWERSHELL), ("pwsh", PWSH), ("git-bash", GIT_BASH)):
+            with self.subTest(shell=shell):
+                if not exe:
+                    self.skipTest("%s is not on this PC" % shell)
+                self.assertEqual(self.typed(shell, bin_dir, []), [
+                    "--agent", "designer:designer", "--settings", self.as_sent(shell, settings),
+                    "--plugin-dir", self.as_sent(shell, self.plugin_copy()), "/designer:loop"])
+                self.assertEqual(self.typed(shell, bin_dir, ["--continue"])[-2:],
+                                 [self.as_sent(shell, self.plugin_copy()), "--continue"])
+
+    def test_a_prompt_with_a_quoted_phrase_and_cmds_syntax_characters_reaches_claude_as_the_shell_sent_it(self):
+        # PR #300 review: designer.cmd read the first word in an `if`, so a quoted phrase typed from PowerShell stopped
+        # it with "The syntax of the command is incorrect." before claude started. cmd and Git Bash hand every word on
+        # whole. Both PowerShells hand a batch file a word's own " as it is, which claude reads as two words: designer
+        # passes on what typing the (batch file) claude itself there gives. An empty word is a typed prompt, as in bash.
+        bin_dir, _ = self.launcher()
+        for shell, exe in SHELLS:
+            with self.subTest(shell=shell):
+                if not exe:
+                    self.skipTest("%s is not on this PC" % shell)
+                want = PROMPT if shell in ("cmd", "git-bash") else self.typed(shell, bin_dir, PROMPT, command="claude")
+                self.assertEqual(self.typed(shell, bin_dir, PROMPT)[6:], want)
+                self.assertEqual(self.typed(shell, bin_dir, SPACELESS)[6:], SPACELESS)
+                if shell in ("cmd", "git-bash"):   # both PowerShells drop an empty word on its way to a batch file
+                    self.assertEqual(self.typed(shell, bin_dir, [""])[6:], [""])
 
     def command_rows(self, bin_dir, resolved):
         """The launcher's rows, each shell's lookup faked: resolved maps a shell to the path it finds ('' none, None no shell)."""
-        body = ("Get-DesignerCommandRows $in.bin $in.settings { param([string]$shell) "
+        body = ("Get-DesignerCommandRows $in.bin $in.settings $in.plugin { param([string]$shell) "
                 "$p = $in.resolved.PSObject.Properties[$shell]; if ($p) { $p.Value } }")
-        rows = self.run_fn(body, bin=bin_dir, settings=os.path.join(self.claude, "designer-settings.json"), resolved=resolved)
+        rows = self.run_fn(body, bin=bin_dir, settings=os.path.join(self.claude, "designer-settings.json"),
+                           plugin=self.plugin_copy(), resolved=resolved)
         return {r["Name"]: (r["Expected"], r["Actual"], r["Status"]) for r in rows}
 
     def test_each_shell_has_a_row_that_is_ok_only_when_designer_resolves_to_the_launcher(self):
@@ -3111,28 +3266,756 @@ class DesignerLauncherStaticTest(unittest.TestCase):
         text = read("install.ps1").replace("\r\n", "\n")
         start = text.index(INSTALL_BLOCK)
         block = text[start:text.index("# 11. Verify")]
-        for line in ("$agentsSource = Join-Path $repo 'agents'\n", "$agentsDir = Join-Path $claudeDir 'agents'\n",
-                     "$designerSettings = Join-Path $claudeDir 'designer-settings.json'\n",
-                     "$designerBin = Join-Path $designerTools 'bin'\n"):
+        for line in ("$designerSettings = Join-Path $claudeDir 'designer-settings.json'\n",
+                     "$launcherBin = Join-Path $designerTools 'bin'\n",
+                     "$designerPluginCopy = Join-Path $pluginCopiesDir 'designer'\n"):
             self.assertIn(line, text[:start])
-        # The clean slate empties ~/.claude/agents once per PC, and step 4b makes <OneDrive>\Claude: both come first.
-        steps = [block.index(s) for s in ("= Invoke-CleanSlate ", "$folder = Install-SyncFolder $syncDir\n",
-                                          "Install-AgentFiles $agentsSource $agentsDir",
+        # Step 3 copies the designer plugin the launcher loads, and step 4b makes <OneDrive>\Claude: both come first.
+        steps = [block.index(s) for s in ("= Invoke-CleanSlate ", "Install-PluginCopy $repo $p.Path $p.Dest",
+                                          "$folder = Install-SyncFolder $syncDir\n",
                                           "Install-TextFile $designerSettings (Get-DesignerSettingsText)",
-                                          "Install-DesignerLauncher $designerBin $designerSettings ",
+                                          "Install-DesignerLauncher $launcherBin $designerSettings $designerPluginCopy ",
                                           "Install-TasteNotesFolder $syncDir\n")]
         self.assertEqual(steps, sorted(steps))
         tail = text[text.index("# 11. Verify"):]
-        for call in ("Get-AgentFilesRow @(Get-AgentFilesState $agentsSource $agentsDir)",
-                     "Get-DesignerSettingsRow $designerSettings", "Get-DesignerCommandRows $designerBin $designerSettings ",
+        for call in ("Get-DesignerSettingsRow $designerSettings",
+                     "Get-DesignerCommandRows $launcherBin $designerSettings $designerPluginCopy ",
                      # each shell gets the Path a new shell would, from the registry (#204 review)
-                     "$designerPath = Get-RegistryPath\n",
-                     "Resolve-ShellCommand $shell $designerShells[$shell] 'designer' $designerPath }",
+                     "$newShellPath = Get-RegistryPath\n",
+                     "Resolve-ShellCommand $shell $shellExes[$shell] 'designer' $newShellPath }",
                      "(Install-TasteNotesFolder $syncDir -DryRun).Row"):
             self.assertIn(call, tail)
-        for name in ("Install-AgentFiles", "Install-TextFile", "Install-DesignerLauncher"):
+        for name in ("Install-TextFile", "Install-DesignerLauncher", "Install-PluginCopy"):
             self.assertNotIn(name, tail)   # -Check writes nothing
         self.assertEqual(re.findall(r"Install-TasteNotesFolder \$syncDir(?! -DryRun)", tail), [])
+        # #292 (C21): no agent file is installed at user level any more, and its row is gone.
+        for gone in ("Install-AgentFiles", "Get-AgentFilesRow", "$agentsSource", "'Agent files'"):
+            self.assertNotIn(gone, text)
+
+    def test_both_plugins_are_copied_from_this_clones_main_into_the_user_folder_and_the_check_reads_each(self):
+        text = read("install.ps1").replace("\r\n", "\n")
+        start = text.index(INSTALL_BLOCK)
+        for line in ("$pluginCopiesDir = Join-Path $claudeDir 'claude-setup-plugins'\n",
+                     "$leadPluginCopy = Join-Path $pluginCopiesDir 'lead'\n",
+                     "[pscustomobject]@{ Label = 'Lead plugin'; Path = 'plugins/lead'; Dest = $leadPluginCopy }\n",
+                     "[pscustomobject]@{ Label = 'Designer plugin'; Path = 'plugins/designer'; Dest = $designerPluginCopy }\n"):
+            self.assertIn(line, text[:start])
+        block = text[start:text.index("# 11. Verify")]
+        self.assertIn("foreach ($p in $pluginCopies) {\n    try {\n      $copy = Install-PluginCopy $repo $p.Path $p.Dest $pluginGit\n", block)
+        tail = text[text.index("# 11. Verify"):]
+        self.assertIn("foreach ($p in $pluginCopies) {\n  try { $sameRows += Get-PluginCopyRow $p.Label $repo $p.Path $p.Dest $pluginGit }", tail)
+        self.assertIn("$pluginGit = [string](Get-Command git -CommandType Application ", text[:start])
+        # No copy's source is a folder of the clone's working tree.
+        self.assertNotIn("Source = (Join-Path $repo 'plugins", text)
+
+
+# The lead launcher (#293, spec #285, stories 7 to 14 and 46): the `lead` command, run for real in a scratch git repo in
+# each shell, with a stand-in claude first on PATH that records its arguments, its folder and CLAUDE_CODE_PLUGIN_DIRS.
+# The files are written once, by install.ps1's own function under one engine; the shells, not the engine, run them.
+LEAD_FUNCTIONS = DESIGNER_FUNCTIONS + ("Get-LeadRule", "Get-LeadSettings", "Get-LeadLauncherFiles", "Install-LeadLauncher",
+                                       "Get-LeadCommandRows")
+
+
+def run_lead_fn(body, **inputs):
+    """Runs body after LEAD_FUNCTIONS under the first engine found, as DesignerLauncherBase.run_fn does."""
+    driver = tempfile.mkdtemp()
+    try:
+        script = os.path.join(driver, "case.ps1")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*LEAD_FUNCTIONS)).replace("{BODY}", body))
+        path = os.path.join(driver, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(inputs, f)
+        r = run_engine(ENGINES[0], script, path)
+        assert r.returncode == 0 and r.stderr == "", r.stdout + r.stderr
+        return json.loads(r.stdout)
+    finally:
+        shutil.rmtree(driver, ignore_errors=True)
+
+
+@unittest.skipUnless(ENGINES and _GIT, "needs a PowerShell engine and git")
+class LeadLauncherShellTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = os.path.realpath(tempfile.mkdtemp(prefix="lead test "))
+        cls.bin = os.path.join(cls.tmp, "designer-tools", "bin")
+        cls.plugin = os.path.join(cls.tmp, "claude-setup plugins 100%", "lead")   # a space and a % in its path
+        os.makedirs(cls.plugin)   # the install's copy, which lead loads
+        run_lead_fn("Install-LeadLauncher $in.bin $in.plugin { param([string]$dir) }", bin=cls.bin, plugin=cls.plugin)
+        # A second lead, written for a lead plugin copy that is not there (Install-PluginCopy leaves it missing without
+        # git, a main branch or plugins/lead on main).
+        cls.bare_bin = os.path.join(cls.tmp, "bare tools", "bin")
+        cls.no_plugin = os.path.join(cls.tmp, "no copy 100%", "lead")
+        run_lead_fn("Install-LeadLauncher $in.bin $in.plugin { param([string]$dir) }", bin=cls.bare_bin, plugin=cls.no_plugin)
+        cls.fake = os.path.join(cls.tmp, "fake claude")
+        record = os.path.join(cls.fake, "record.py")
+        os.makedirs(cls.fake)
+        with open(record, "w", encoding="utf-8") as f:
+            # JSON keeps a non-ASCII cwd printable whatever the pipe's encoding; CP is the console's output code page
+            # claude starts under, which lead must leave as it found it.
+            f.write("import ctypes, json, os, sys\nprint('ARGV ' + json.dumps(sys.argv[1:]))\n"
+                    "print('CWD ' + json.dumps(os.getcwd()))\n"
+                    "print('DIRS ' + os.environ.get('CLAUDE_CODE_PLUGIN_DIRS', ''))\n"
+                    "print('CP %d' % ctypes.windll.kernel32.GetConsoleOutputCP())\n")
+        with open(os.path.join(cls.fake, "pages.py"), "w", encoding="utf-8") as f:   # the console's two code pages
+            f.write("import ctypes\nk = ctypes.windll.kernel32\nprint('PAGES %d,%d' % (k.GetConsoleCP(), k.GetConsoleOutputCP()))\n")
+        with open(os.path.join(cls.fake, "claude.cmd"), "wb") as f:
+            f.write(('@"%s" -I "%s" %%*\r\n' % (sys.executable, record)).encode())
+        with open(os.path.join(cls.fake, "claude"), "wb") as f:
+            f.write(('#!/bin/sh\nexec "%s" -I "%s" "$@"\n' % (sys.executable.replace("\\", "/"), record.replace("\\", "/"))).encode())
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.top = os.path.join(self.work, "acme (project) & co")   # cmd would read a bare ) or & as syntax
+        os.makedirs(self.top)
+        self.git("init", "-q")
+
+    def git(self, *args, cwd=None):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=cwd or self.top,
+                       check=True, capture_output=True)
+
+    def put(self, rel, data=b"{}\n"):
+        path = os.path.join(self.top, *rel.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
+
+    def lead_files(self, name="acme", agent=True):
+        self.put(".claude/%s-settings.json" % name)
+        if agent:
+            self.put(".claude/agents/%s.md" % name, b"---\nname: %s\n---\n" % name.encode())
+
+    def lead(self, shell, words, cwd=None, code_page=None, first="", then="", bin=None):
+        """Types `lead <words>` in the shell, in cwd (the repo's top level by default), in a console set to code_page
+        first when given (as run_ps does), with `first` typed before it and `then` after it on the same line, the lead
+        in bin (self.bin by default) first on PATH after the stand-in. Returns the exit code, the output's lines other
+        than the stand-in's, and what the stand-in recorded (None when claude did not run). cmd writes a line to a pipe
+        in the console's code page, so the output is read in it; bash writes UTF-8."""
+        env = dict(engine_env("powershell"), PATH=os.pathsep.join([self.fake, bin or self.bin, os.environ["PATH"]]),
+                   CLAUDE_CODE_PLUGIN_DIRS=r"C:\given mods", GIT_CEILING_DIRECTORIES=self.tmp, CHERE_INVOKING="1")
+        quoted = first + ("lead " + shell_words(shell, words)).rstrip() + then
+        argv = {"cmd": '"%s" /d /c %s' % (os.environ["ComSpec"], quoted),
+                "powershell": [POWERSHELL, "-NoProfile", "-Command", quoted],
+                "pwsh": [PWSH, "-NoProfile", "-Command", quoted],
+                "git-bash": [GIT_BASH, "-l", "-c", quoted]}[shell]
+        encoding = "utf-8"
+        if code_page:
+            argv = '"%s" /d /s /c "chcp %d >nul && %s"' % (
+                os.environ["ComSpec"], code_page, argv if isinstance(argv, str) else subprocess.list2cmdline(argv))
+            if shell != "git-bash" and code_page != 65001:
+                encoding = "cp%d" % code_page
+        r = subprocess.run(argv, capture_output=True, text=True, encoding=encoding, errors="backslashreplace", env=env,
+                           cwd=cwd or self.top, creationflags=OWN_CONSOLE)
+        lines = (r.stdout + r.stderr).splitlines()
+        keys = ("ARGV", "CWD", "DIRS", "CP")
+        rec = {line.split(" ", 1)[0]: line.split(" ", 1)[1] if " " in line else "" for line in lines
+               if line.split(" ", 1)[0] in keys}
+        other = [line for line in lines if line.strip() and line.split(" ", 1)[0] not in keys]
+        if rec:
+            rec["ARGV"] = json.loads(rec["ARGV"])
+            rec["CWD"] = json.loads(rec["CWD"])
+            return r.returncode, other, rec
+        return r.returncode, other, None
+
+    @staticmethod
+    def as_sent(shell, path):
+        """A path as the launcher hands it to claude: Git Bash's script writes C:/..., which claude.exe reads as it is."""
+        return path.replace("\\", "/") if shell == "git-bash" else path
+
+    def each_shell(self):
+        for shell, exe in SHELLS:
+            with self.subTest(shell=shell):
+                if not exe:
+                    self.skipTest("%s is not on this PC" % shell)
+                yield shell
+
+    def test_lead_in_a_subfolder_starts_the_projects_lead_agent_at_the_top_level_with_the_words_typed(self):
+        # Stories 7 to 9 and 14: the one lead file names the agent, the session starts at the repo's top level, the
+        # project plugin and then the installed lead plugin load by --plugin-dir, and typed words follow as typed.
+        self.lead_files()
+        self.put(".claude/plugin/.claude-plugin/plugin.json", b'{"name": "acme"}\n')
+        sub = os.path.join(self.top, "src", "deep")
+        os.makedirs(sub)
+        for shell in self.each_shell():
+            code, other, rec = self.lead(shell, ["a", "b c", "fix x & (y)", "--continue"], cwd=sub)
+            self.assertIsNotNone(rec, other)
+            self.assertEqual(rec["ARGV"], [
+                "--agent", "acme", "--settings", self.as_sent(shell, os.path.join(self.top, ".claude", "acme-settings.json")),
+                "--plugin-dir", self.as_sent(shell, os.path.join(self.top, ".claude", "plugin")),
+                "--plugin-dir", self.as_sent(shell, self.plugin), "a", "b c", "fix x & (y)", "--continue"])
+            self.assertEqual(os.path.normcase(rec["CWD"]), os.path.normcase(self.top))
+            # The user-level value, which loads the session-cards mod, reaches claude as it was: lead sets none.
+            self.assertEqual(rec["DIRS"], r"C:\given mods")
+            self.assertEqual((code, other), (0, []))
+
+    def test_a_project_without_a_project_plugin_gets_only_the_lead_plugin(self):
+        # Story 11: a project with no skills of its own still gets a lead. A file named plugin is no plugin folder.
+        self.lead_files("acme-lead")
+        self.put(".claude/plugin", b"not a folder\n")
+        for shell in self.each_shell():
+            code, other, rec = self.lead(shell, [])
+            self.assertIsNotNone(rec, other)
+            self.assertEqual(rec["ARGV"], [
+                "--agent", "acme-lead", "--settings",
+                self.as_sent(shell, os.path.join(self.top, ".claude", "acme-lead-settings.json")),
+                "--plugin-dir", self.as_sent(shell, self.plugin)])
+            self.assertEqual((code, other), (0, []))
+
+    def refused(self, shell, words=(), cwd=None, bin=None):
+        """The one line `lead <words>` stops with: claude never ran, and the exit code is 1."""
+        code, other, rec = self.lead(shell, list(words), cwd=cwd, bin=bin)
+        self.assertIsNone(rec, other)
+        self.assertEqual(len(other), 1, other)
+        self.assertEqual(code, 1, other)
+        return other[0]
+
+    def problem(self):
+        """Get-LeadSettings' Problem for this project: -Project's reason why lead starts none."""
+        return run_lead_fn("(Get-LeadSettings $in.top).Problem", top=self.top)
+
+    def test_several_lead_files_or_one_without_its_agent_file_stop_lead_as_they_fail_the_project_row(self):
+        # Story 10 (C24), one definition with -Project's `Lead settings` row: the same line, from Get-LeadRule.
+        self.lead_files("acme")
+        self.lead_files("other")
+        want = "several lead settings files, so lead starts none: acme-settings.json, other-settings.json"
+        self.assertEqual(self.problem(), want)
+        for shell in self.each_shell():
+            self.assertEqual(self.refused(shell, ["hi"]), want)
+        os.remove(os.path.join(self.top, ".claude", "other-settings.json"))
+        os.remove(os.path.join(self.top, ".claude", "agents", "acme.md"))
+        want = "%s has no agent file %s, so lead starts none" % (
+            os.path.join(self.top, ".claude", "acme-settings.json"), os.path.join(self.top, ".claude", "agents", "acme.md"))
+        self.assertEqual(self.problem(), want)
+        for shell in self.each_shell():
+            self.assertEqual(self.refused(shell, cwd=os.path.join(self.top, ".claude")), want)
+
+    def test_a_project_without_a_lead_file_or_a_folder_in_no_repo_stops_lead(self):
+        # Story 10: settings.json and a name that is only the suffix are no lead files.
+        self.put(".claude/settings.json")
+        self.put(".claude/-settings.json")
+        self.put(".claude/agents/acme.md")
+        outside = os.path.join(self.work, "no repo")
+        os.makedirs(outside)
+        for shell in self.each_shell():
+            self.assertEqual(self.refused(shell), "%s has no .claude\\<name>-settings.json, so lead starts none" % self.top)
+            self.assertEqual(self.refused(shell, cwd=outside), "%s is in no git repository, so lead starts none" % outside)
+
+    def test_a_missing_lead_plugin_copy_stops_lead_and_says_to_run_the_install_from_main(self):
+        # PR #300 review: claude takes a --plugin-dir that does not exist without a word (2.1.346), so lead started a
+        # lead with no merge gate and no lead:pre-merge-review. The project's own stops still come first.
+        want = "%s is missing, so lead starts none: run install.ps1 from main, which copies it" % self.no_plugin
+        for shell in self.each_shell():
+            self.assertEqual(self.refused(shell, bin=self.bare_bin),
+                             "%s has no .claude\\<name>-settings.json, so lead starts none" % self.top)
+        self.lead_files()
+        for shell in self.each_shell():
+            self.assertEqual(self.refused(shell, ["hi"], bin=self.bare_bin), want)
+
+    def test_a_worktree_stops_lead_and_names_the_main_checkout(self):
+        # Story 12 (C17): a worktree holds another branch's settings, so lead points at the main checkout. Its top
+        # level has both lead files, so it is a project with a lead agent all the same (story 46).
+        self.lead_files()
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "lead files")
+        tree = os.path.join(self.work, "acme wt")
+        self.git("worktree", "add", "-q", "-b", "side", tree)
+        sub = os.path.join(tree, "src")
+        os.makedirs(sub)
+        for shell in self.each_shell():
+            self.assertEqual(self.refused(shell, cwd=sub),
+                             "%s is a worktree, so lead starts none: run lead in the main checkout, %s" % (tree, self.top))
+
+    # The console code pages a non-ASCII top level is tried under: a typical en-US PC's (437), Hebrew's OEM and ANSI
+    # ones (862, 1255) and UTF-8's (65001, this PC's).
+    CODE_PAGES = (437, 862, 1255, 65001)
+
+    def hebrew_top(self):
+        """Makes the repo's top level a folder named in Hebrew (with the space, ) and & cmd would misread)."""
+        self.top = os.path.join(self.work, "פרויקט (x) & co")
+        os.makedirs(self.top)
+        self.git("init", "-q")
+
+    def test_a_project_in_a_non_ascii_folder_starts_its_lead_agent_under_each_console_code_page(self):
+        # cmd reads a program's output in the console's output code page, and git writes UTF-8, so a Hebrew top level
+        # read from git came out mangled under every code page but 65001 and lead found no lead file there (PR #300).
+        self.hebrew_top()
+        self.lead_files()
+        sub = os.path.join(self.top, "src")
+        os.makedirs(sub)
+        for shell in self.each_shell():
+            for cp in self.CODE_PAGES:
+                with self.subTest(code_page=cp):
+                    code, other, rec = self.lead(shell, ["hi"], cwd=sub, code_page=cp)
+                    self.assertIsNotNone(rec, other)
+                    self.assertEqual(rec["ARGV"], [
+                        "--agent", "acme", "--settings", self.as_sent(shell, os.path.join(self.top, ".claude", "acme-settings.json")),
+                        "--plugin-dir", self.as_sent(shell, self.plugin), "hi"])
+                    self.assertEqual(os.path.normcase(rec["CWD"]), os.path.normcase(self.top))
+                    self.assertEqual(rec["CP"], str(cp))   # claude starts in the console as lead found it
+                    self.assertEqual((code, other), (0, []))
+
+    def test_a_worktree_of_a_non_ascii_checkout_names_the_main_checkout_under_each_console_code_page(self):
+        # The worktree sits beside the main checkout, so no path to it from the worktree is ASCII. The line is read in
+        # the console's code page, as cmd wrote it: 437 has no Hebrew, so it shows ? there, as it would on screen.
+        self.hebrew_top()
+        self.lead_files()
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "lead files")
+        tree = os.path.join(self.work, "עץ wt")
+        self.git("worktree", "add", "-q", "-b", "side", tree)
+        want = "%s is a worktree, so lead starts none: run lead in the main checkout, %s" % (tree, self.top)
+        for shell in self.each_shell():
+            for cp in self.CODE_PAGES:
+                with self.subTest(code_page=cp):
+                    seen = want if shell == "git-bash" or cp == 65001 else want.encode("cp%d" % cp, "replace").decode("cp%d" % cp)
+                    if shell == "cmd":
+                        # chcp after lead, in the same console, prints the code page lead left it in (on stdout, so
+                        # the two lines' order is lost).
+                        code, other, rec = self.lead(shell, [], cwd=tree, code_page=cp, then=" & chcp")
+                        self.assertIsNone(rec, other)
+                        self.assertIn(seen, other)
+                        rest = [line for line in other if line != seen]
+                        self.assertEqual(len(rest), 1, other)
+                        self.assertTrue(rest[0].endswith(" %d" % cp), other)
+                    else:
+                        code, other, rec = self.lead(shell, [], cwd=tree, code_page=cp)
+                        self.assertIsNone(rec, other)
+                        self.assertEqual((code, other), (1, [seen]))
+
+    def test_lead_leaves_a_console_with_two_code_pages_as_it_found_it(self):
+        # A PowerShell profile that sets [Console]::OutputEncoding gives the console an input code page and another
+        # output one. chcp reads only the input one and sets both, so lead, which can restore only what chcp reads,
+        # must change neither then: cmd reads a program's output in the output code page, which is UTF-8 here (git's
+        # output reads right) or not, with UTF-8 input (lead keeps git's reading of the main checkout).
+        shell = next((s for s, exe in SHELLS if s in ("pwsh", "powershell") and exe), None)
+        if not shell:
+            self.skipTest("no PowerShell on this PC")
+        self.hebrew_top()
+        self.lead_files()
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "lead files")
+        tree = os.path.join(self.work, "עץ wt")
+        self.git("worktree", "add", "-q", "-b", "side", tree)
+        pages = "; & '%s' -I '%s'" % (sys.executable, os.path.join(self.fake, "pages.py"))
+        for given, out in ((437, 65001), (65001, 437)):
+            first = ("[Console]::InputEncoding = [Text.Encoding]::GetEncoding(%d); "
+                     "[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(%d); " % (given, out))
+            with self.subTest(input=given, output=out):
+                code, other, rec = self.lead(shell, ["hi"], first=first, then=pages)
+                self.assertIsNotNone(rec, other)
+                self.assertEqual(rec["CP"], str(out))
+                self.assertEqual(os.path.normcase(rec["CWD"]), os.path.normcase(self.top))
+                self.assertIn("PAGES %d,%d" % (given, out), other)
+                code, other, rec = self.lead(shell, [], cwd=tree, first=first, then=pages)
+                self.assertIsNone(rec, other)
+                self.assertIn("PAGES %d,%d" % (given, out), other)
+
+    def test_a_typed_agent_settings_or_plugin_dir_stops_lead_and_other_words_pass_on(self):
+        # Story 13 (C29): a second --settings would replace the lead's file whole (2.1.346). A word that only holds one,
+        # and --agents (another flag), pass on as typed. A value with a space is a quoted word in cmd and from both
+        # PowerShells, which lead.cmd once let through (PR #300 review).
+        self.lead_files()
+        for shell in self.each_shell():
+            for words, flag in ((["--settings", "x.json"], "--settings"), (["hi", "--agent=other"], "--agent"),
+                                (["--plugin-dir", "C:\\p"], "--plugin-dir"), (["--plugin-dir=C:\\p"], "--plugin-dir"),
+                                (["--settings=C:\\my dir\\x.json"], "--settings"), (["hi", "--agent=a b"], "--agent"),
+                                (["--plugin-dir=C:\\p q", "hi"], "--plugin-dir"), (['make the "x y" logo', "--agent"], "--agent")):
+                with self.subTest(words=words):
+                    self.assertEqual(self.refused(shell, words), "lead passes its own --agent, --settings and "
+                                     "--plugin-dir, so lead starts none with %s typed" % flag)
+            code, other, rec = self.lead(shell, ["use --settings=x here", "--agents", "{}"])
+            self.assertIsNotNone(rec, other)
+            self.assertEqual(rec["ARGV"][-3:], ["use --settings=x here", "--agents", "{}"])
+
+    def test_a_prompt_with_a_quoted_phrase_and_cmds_syntax_characters_reaches_claude_as_the_shell_sent_it(self):
+        # PR #300 review: lead.cmd compared each word in an `if`, so a quoted phrase typed from PowerShell stopped it
+        # with "The syntax of the command is incorrect." before claude started. cmd and Git Bash hand every word on
+        # whole; both PowerShells hand a batch file a word's own " as it is, which claude reads as two words, so lead
+        # passes on what typing the (batch file) claude itself there gives.
+        self.lead_files()
+        for shell in self.each_shell():
+            code, other, rec = self.lead(shell, PROMPT + SPACELESS)
+            self.assertIsNotNone(rec, other)
+            self.assertEqual((code, other), (0, []))
+            self.assertEqual(rec["ARGV"][-len(SPACELESS):], SPACELESS)
+            want = PROMPT + SPACELESS
+            if shell not in ("cmd", "git-bash"):
+                direct = run_ps([{"powershell": POWERSHELL, "pwsh": PWSH}[shell], "-NoProfile", "-Command",
+                                 "claude " + shell_words(shell, want)],
+                                dict(engine_env("powershell"), PATH=os.pathsep.join([self.fake, os.environ["PATH"]])))
+                want = json.loads(next(line[5:] for line in direct.stdout.splitlines() if line.startswith("ARGV ")))
+            self.assertEqual(rec["ARGV"][6:], want)
+
+
+class LeadLauncherBase:
+    """The install step and the -Check rows of the lead launcher, under each engine, on a scratch bin folder."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = os.path.realpath(tempfile.mkdtemp())
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.bin = os.path.join(self.work, "designer-tools", "bin")
+        self.plugin = os.path.join(self.work, ".claude", "claude-setup-plugins", "lead")
+
+    def run_fn(self, body, **inputs):
+        driver = tempfile.mkdtemp(dir=self.tmp)   # outside self.work, which the tests snapshot
+        script = os.path.join(driver, "case.ps1")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*LEAD_FUNCTIONS)).replace("{BODY}", body))
+        path = os.path.join(driver, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(inputs, f)
+        r = run_engine(self.engine, script, path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "")
+        return json.loads(r.stdout)
+
+    def install(self):
+        log = os.path.join(tempfile.mkdtemp(dir=self.tmp), "calls.log")   # outside self.work, which the tests snapshot
+        open(log, "w").close()
+        out = self.run_fn("Install-LeadLauncher $in.bin $in.plugin { param([string]$dir) Add-Content -LiteralPath $in.log -Value ('path ' + $dir) }",
+                          bin=self.bin, plugin=self.plugin, log=log)
+        with open(log, encoding="utf-8") as f:
+            return out, [line.strip() for line in f if line.strip()]
+
+    def test_the_install_writes_both_files_once_and_puts_their_folder_on_the_path(self):
+        out, calls = self.install()
+        cmd, sh = os.path.join(self.bin, "lead.cmd"), os.path.join(self.bin, "lead")
+        self.assertEqual([(f["Path"], f["State"]) for f in out], [(cmd, "missing"), (sh, "missing")])
+        self.assertEqual(calls, ["path " + self.bin])
+        with open(cmd, "rb") as f:
+            self.assertNotIn(b"\n", f.read().replace(b"\r\n", b""))   # cmd reads CRLF
+        with open(sh, "rb") as f:
+            text = f.read()
+        self.assertTrue(text.startswith(b"#!/bin/bash\n"))
+        self.assertNotIn(b"\r", text)   # bash reads LF
+        before = snapshot(self.work)
+        out, _ = self.install()
+        self.assertEqual([f["State"] for f in out], ["same", "same"])
+        self.assertEqual(snapshot(self.work), before)
+
+    def rows(self, resolved):
+        """The launcher's rows, each shell's lookup faked: resolved maps a shell to the path it finds ('' none, None no shell)."""
+        body = ("Get-LeadCommandRows $in.bin $in.plugin { param([string]$shell) "
+                "$p = $in.resolved.PSObject.Properties[$shell]; if ($p) { $p.Value } }")
+        rows = self.run_fn(body, bin=self.bin, plugin=self.plugin, resolved=resolved)
+        return {r["Name"]: (r["Expected"], r["Actual"], r["Status"]) for r in rows}
+
+    def test_each_shell_has_a_row_that_is_ok_only_when_lead_resolves_to_the_launcher(self):
+        before = snapshot(self.work)
+        rows = self.rows({})
+        self.assertEqual(rows["Lead launcher"][1:], ("lead.cmd missing; lead missing", "FAIL"))
+        self.assertEqual(snapshot(self.work), before)   # the rows read only
+        self.install()
+        cmd, sh = os.path.join(self.bin, "lead.cmd"), os.path.join(self.bin, "lead")
+        other = os.path.join(self.work, "elsewhere", "lead.cmd")
+        rows = self.rows({"powershell": cmd.upper(), "pwsh": other, "git-bash": None, "cmd": ""})
+        self.assertEqual(rows["Lead launcher"], ("lead.cmd and lead in " + self.bin, "lead.cmd same; lead same", "ok"))
+        self.assertEqual(rows["lead in Windows PowerShell"], (cmd, cmd.upper(), "ok"))   # Windows paths ignore case
+        self.assertEqual(rows["lead in PowerShell 7"], (cmd, other, "FAIL"))   # another lead comes first
+        self.assertEqual(rows["lead in Git Bash"], (sh, "no Git Bash", "kept"))
+        self.assertEqual(rows["lead in cmd"], (cmd, "not found", "FAIL"))
+        self.assertEqual(len(rows), 5)
+        with open(sh, "ab") as f:
+            f.write(b"# changed\n")
+        self.assertEqual(self.rows({"git-bash": sh})["Lead launcher"][1:], ("lead.cmd same; lead differs", "FAIL"))
+
+
+per_engine(LeadLauncherBase, globals())
+
+
+class LeadLauncherStaticTest(unittest.TestCase):
+    def test_the_install_writes_lead_after_the_lead_plugin_copy_and_the_check_only_reads_it(self):
+        text = read("install.ps1").replace("\r\n", "\n")
+        start = text.index(INSTALL_BLOCK)
+        block = text[start:text.index("# 11. Verify")]
+        # Step 3 copies the lead plugin the launcher loads; lead sits beside designer, in the folder on the user Path.
+        steps = [block.index(s) for s in ("Install-PluginCopy $repo $p.Path $p.Dest",
+                                          "Install-LeadLauncher $launcherBin $leadPluginCopy ")]
+        self.assertEqual(steps, sorted(steps))
+        tail = text[text.index("# 11. Verify"):]
+        self.assertIn("Get-LeadCommandRows $launcherBin $leadPluginCopy { param([string]$shell) "
+                      "Resolve-ShellCommand $shell $shellExes[$shell] 'lead' $newShellPath }", tail)
+        self.assertNotIn("Install-LeadLauncher", tail)   # -Check writes nothing
+
+    @unittest.skipUnless(len(ENGINES) == 2, "needs both engines")
+    def test_both_engines_write_the_same_files(self):
+        # The shell tests run what the first engine writes; Windows PowerShell 5.1 must write the same bytes.
+        body = "@(Get-LeadLauncherFiles 'C:\\b in' 'C:\\p 100%' | ForEach-Object { $_.Text })"
+        texts = []
+        for engine in ENGINES:
+            driver = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, driver, ignore_errors=True)
+            script = os.path.join(driver, "case.ps1")
+            with open(script, "w", encoding="utf-8") as f:
+                f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*LEAD_FUNCTIONS)).replace("{BODY}", body))
+            path = os.path.join(driver, "in.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({}, f)
+            r = run_engine(engine, script, path)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            texts.append(json.loads(r.stdout))
+        self.assertEqual(texts[0], texts[1])
+        self.assertIn('--plugin-dir "C:\\p 100%%" %*\r\n', texts[0][0])   # a batch file reads % as a variable
+        self.assertIn("--plugin-dir 'C:/p 100%' \"$@\"\n", texts[0][1])
+
+
+# The plugin copies (#292, spec #285, C16): the lead plugin and the designer plugin copied from the clone's main branch
+# into the user folder, which the launchers load, so no session runs the branch the clone has checked out. Run on a
+# scratch clone checked out on another branch, with changes of its own, and a scratch ~/.claude.
+PLUGIN_COPY_FUNCTIONS = ("Invoke-Git", "Get-PluginFiles", "Invoke-NativeBytes", "Read-MainPlugin", "Get-PluginCopyState",
+                         "Install-PluginCopy", "Get-PluginCopyRow")
+
+
+class PluginCopiesBase:
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = os.path.realpath(tempfile.mkdtemp())
+        # The PC's own git config stays out: core.autocrlf=true here would turn main's LF bytes into CRLF on the way out.
+        gitconfig, ignore = os.path.join(cls.tmp, "gitconfig"), os.path.join(cls.tmp, "ignore")
+        open(ignore, "w").close()
+        with open(gitconfig, "w", encoding="utf-8") as f:
+            f.write("[user]\n\tname = t\n\temail = t@example.invalid\n[init]\n\tdefaultBranch = main\n"
+                    "[core]\n\tautocrlf = false\n\texcludesFile = %s\n" % ignore.replace("\\", "/"))
+        env = {k: v for k, v in engine_env(cls.engine[0] if cls.engine else "pwsh").items() if not k.upper().startswith("GIT_")}
+        cls.env = dict(env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=gitconfig)
+        cls.git_exe = shutil.which("git")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.repo = os.path.join(self.work, "claude-setup")
+        self.source = os.path.join(self.repo, "plugins", "designer")
+        self.dest = os.path.join(self.work, ".claude", "claude-setup-plugins", "designer")
+        self.files = {
+            os.path.join(".claude-plugin", "plugin.json"): b'{"name": "designer"}\n',
+            ".mcp.json": b"{}\n",
+            os.path.join("agents", "designer.md"): "---\r\nname: designer\r\n---\r\n✔ bytes as they are\r\n".encode(),
+            os.path.join("skills", "loop", "SKILL.md"): b"---\nname: loop\n---\n",
+            os.path.join("skills", "loop", "scripts", "render.py"): b"print(1)\n",
+        }
+        # main: first the ignore file alone, then the plugin.
+        self.git("init", "-q", self.repo)
+        self.put(os.path.join(self.repo, ".gitignore"), b"__pycache__/\n")
+        self.git("-C", self.repo, "add", "-A")
+        self.git("-C", self.repo, "commit", "-q", "-m", "root")
+        self.root = self.git("-C", self.repo, "rev-parse", "HEAD").strip()
+        for rel, data in self.files.items():
+            self.put(os.path.join(self.source, rel), data)
+        self.git("-C", self.repo, "add", "-A")
+        self.git("-C", self.repo, "commit", "-q", "-m", "designer plugin")
+        # The branch the clone has checked out: a commit of its own and an uncommitted change on top.
+        self.git("-C", self.repo, "checkout", "-q", "-b", "feature")
+        self.put(os.path.join(self.source, "agents", "designer.md"), b"the branch's designer\n")
+        self.put(os.path.join(self.source, "skills", "branch-only", "SKILL.md"), b"---\nname: branch-only\n---\n")
+        self.git("-C", self.repo, "add", "-A")
+        self.git("-C", self.repo, "commit", "-q", "-m", "branch work")
+        self.put(os.path.join(self.source, ".mcp.json"), b'{"uncommitted": true}\n')
+        # Ignored leftovers an existing clone keeps: a script's cache, and a moved skill that survives as its cache only.
+        self.put(os.path.join(self.source, "skills", "loop", "scripts", "__pycache__", "render.cpython-313.pyc"), b"\0pyc")
+        self.put(os.path.join(self.source, "skills", "designer-old", "__pycache__", "x.cpython-313.pyc"), b"\0pyc")
+
+    def git(self, *args):
+        r = subprocess.run(["git", *args], capture_output=True, text=True, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    @staticmethod
+    def put(path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+
+    def run_fn(self, body, **inputs):
+        driver = tempfile.mkdtemp(dir=self.tmp)   # outside self.work, which the tests snapshot
+        script = os.path.join(driver, "case.ps1")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*PLUGIN_COPY_FUNCTIONS)).replace("{BODY}", body))
+        path = os.path.join(driver, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"repo": self.repo, "dest": self.dest, **inputs}, f)
+        # A temp folder of the run's own, so a case can show nothing is written there either.
+        self.temp = os.path.join(driver, "temp")
+        os.mkdir(self.temp)
+        r = run_ps(self.engine[1] + [script, path], dict(self.env, TEMP=self.temp, TMP=self.temp))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "")
+        return json.loads(r.stdout)
+
+    def copy(self, check=False, git=None):
+        """What the install step found (none under check) and the row after it."""
+        git = self.git_exe if git is None else git
+        step = "''" if check else "(Install-PluginCopy $in.repo 'plugins/designer' $in.dest $in.git)"
+        out = self.run_fn("[pscustomobject]@{ Found = %s; Row = Get-PluginCopyRow 'Designer plugin' $in.repo 'plugins/designer' $in.dest $in.git }"
+                          % step, git=git)
+        if check:
+            self.assertEqual(os.listdir(self.temp), [])   # -Check writes nothing, in the temp folder either
+        row = out["Row"]
+        self.assertEqual(row["Expected"], "the same files as plugins/designer on main, in %s" % self.dest)
+        found = out["Found"]
+        if isinstance(found, dict):
+            found = found["State"] if not found["Reason"] else (found["State"], found["Reason"])
+        return found, (row["Name"], row["Actual"], row["Status"])
+
+    def copied(self):
+        return {rel: data for rel, (data, _) in self.files_under(self.dest).items()}
+
+    @staticmethod
+    def files_under(root):
+        return {k: v for k, v in (snapshot(root) or {}).items() if not k.endswith(os.sep)}
+
+    def test_the_copy_is_mains_plugin_byte_for_byte_whatever_branch_the_clone_has_checked_out(self):
+        found, row = self.copy()
+        self.assertEqual(found, "missing")
+        # main's files: not the branch's designer.md, its branch-only skill or its uncommitted .mcp.json
+        self.assertEqual(self.copied(), self.files)   # no __pycache__, and no folder for the cache-only skill
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "skills", "designer-old")))
+        self.assertEqual(row, ("Designer plugin copy", "same", "ok"))
+        before = snapshot(self.dest)
+        self.assertEqual(self.copy()[0], "same")
+        self.assertEqual(snapshot(self.dest), before)   # a second run writes nothing
+
+    def test_the_check_fails_a_missing_or_different_copy_and_writes_nothing(self):
+        self.assertEqual(self.copy(check=True), ("", ("Designer plugin copy", "missing", "FAIL")))
+        self.assertFalse(os.path.exists(self.dest))
+        self.copy()
+        self.put(os.path.join(self.dest, "agents", "designer.md"), b"an older designer\n")
+        os.remove(os.path.join(self.dest, ".mcp.json"))
+        self.put(os.path.join(self.dest, "skills", "gone", "SKILL.md"), b"a skill the plugin dropped\n")
+        before = snapshot(self.work)
+        _, row = self.copy(check=True)
+        self.assertEqual(row, ("Designer plugin copy", "differs: .mcp.json, agents\\designer.md, skills\\gone\\SKILL.md", "FAIL"))
+        self.assertEqual(snapshot(self.work), before)
+
+    def test_the_install_puts_a_different_copy_back_and_drops_what_the_plugin_no_longer_has(self):
+        self.copy()
+        self.put(os.path.join(self.dest, "agents", "designer.md"), b"an older designer\n")
+        self.put(os.path.join(self.dest, "skills", "gone", "SKILL.md"), b"a skill the plugin dropped\n")
+        found, row = self.copy()
+        self.assertEqual((found, row), ("differs", ("Designer plugin copy", "same", "ok")))
+        self.assertEqual(self.copied(), self.files)
+
+    def test_a_cache_python_writes_in_the_copy_is_no_difference(self):
+        # The designer's scripts run from the copy, and Python writes __pycache__ beside them.
+        self.copy()
+        self.put(os.path.join(self.dest, "skills", "loop", "scripts", "__pycache__", "render.cpython-313.pyc"), b"\0")
+        self.assertEqual(self.copy(check=True)[1], ("Designer plugin copy", "same", "ok"))
+
+    def test_the_check_on_a_branch_that_changes_the_plugin_still_passes_a_copy_of_main(self):
+        self.copy()
+        self.assertEqual(self.copy(check=True)[1], ("Designer plugin copy", "same", "ok"))
+
+    def test_with_autocrlf_the_copy_is_what_a_checkout_of_main_writes_and_the_check_passes_it(self):
+        # core.autocrlf=true, as on this PC: an LF blob comes out CRLF, a blob committed with CRLF stays as it is (the
+        # branch's index holds designer.md as LF, which must not matter).
+        self.git("-C", self.repo, "config", "core.autocrlf", "true")
+        self.assertEqual(self.copy(), ("missing", ("Designer plugin copy", "same", "ok")))
+        want = {rel: data.replace(b"\n", b"\r\n") if b"\r\n" not in data else data for rel, data in self.files.items()}
+        self.assertEqual(self.copied(), want)
+        self.assertEqual(self.copy(check=True)[1], ("Designer plugin copy", "same", "ok"))
+        before = snapshot(self.dest)
+        self.assertEqual(self.copy()[0], "same")
+        self.assertEqual(snapshot(self.dest), before)
+
+    def test_main_without_the_plugin_fails_the_row_and_keeps_the_copy(self):
+        self.copy()
+        self.git("-C", self.repo, "branch", "-f", "main", self.root)
+        before = snapshot(self.work)
+        found, row = self.copy()
+        self.assertEqual(found, ("no source", "no plugins/designer on main"))
+        self.assertEqual(row, ("Designer plugin copy", "no plugins/designer on main", "FAIL"))
+        self.assertEqual(snapshot(self.work), before)
+
+    def test_a_clone_without_main_fails_the_row_and_never_copies_its_branch(self):
+        self.git("-C", self.repo, "branch", "-D", "main")
+        before = snapshot(self.work)
+        found, row = self.copy()
+        self.assertEqual(found, ("no source", "no main branch in %s" % self.repo))
+        self.assertEqual(row, ("Designer plugin copy", "no main branch in %s" % self.repo, "FAIL"))
+        self.assertEqual(snapshot(self.work), before)
+        self.assertFalse(os.path.exists(self.dest))
+
+    def test_without_git_the_row_fails_and_the_copy_stays(self):
+        self.copy()
+        before = snapshot(self.work)
+        found, row = self.copy(git="C:\\no git here\\git.exe")
+        self.assertEqual(found, ("no source", "git not found"))
+        found, row = self.copy(git="")   # Get-Command found none
+        self.assertEqual(found, ("no source", "git not found"))
+        self.assertEqual(row, ("Designer plugin copy", "git not found", "FAIL"))
+        self.assertEqual(snapshot(self.work), before)
+
+
+per_engine(PluginCopiesBase, globals())
+
+
+# The user-level skills (#292): each skills/<name> with a SKILL.md, and pre-merge-review from the lead plugin's source
+# until its retirement ticket (spec #285, C18), copied into ~/.claude/skills. Run on a scratch clone and ~/.claude.
+class UserSkillsBase:
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = os.path.realpath(tempfile.mkdtemp())
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.repo = os.path.join(self.work, "claude-setup")
+        self.skills = os.path.join(self.work, ".claude", "skills")
+        put = PluginCopiesBase.put
+        put(os.path.join(self.repo, "skills", "chief-of-staff", "SKILL.md"), b"---\nname: chief-of-staff\n---\n")
+        self.gate = b"# the lead plugin's gate\r\n"
+        put(os.path.join(self.repo, "plugins", "lead", "skills", "pre-merge-review", "SKILL.md"), b"---\nname: pre-merge-review\n---\n")
+        put(os.path.join(self.repo, "plugins", "lead", "skills", "pre-merge-review", "gate.py"), self.gate)
+        # What a pull leaves in an existing clone of a moved skill: its ignored cache alone (seen twice on 2026-12-13).
+        for old in ("pre-merge-review", "designer-loop"):
+            put(os.path.join(self.repo, "skills", old, "__pycache__", "x.cpython-313.pyc"), b"\0pyc")
+
+    def run_fn(self, body):
+        driver = tempfile.mkdtemp(dir=self.tmp)
+        script = os.path.join(driver, "case.ps1")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions("Get-PluginFiles", "Get-UserSkillSources", "Install-UserSkills")).replace("{BODY}", body))
+        path = os.path.join(driver, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"repo": self.repo, "skills": self.skills}, f)
+        r = run_engine(self.engine, script, path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "")
+        return json.loads(r.stdout)
+
+    def test_pre_merge_review_comes_from_the_lead_plugin_and_a_cache_only_folder_is_no_skill(self):
+        out = self.run_fn("@(Install-UserSkills @(Get-UserSkillSources $in.repo) $in.skills)")
+        self.assertEqual(sorted(out), ["chief-of-staff", "pre-merge-review"])
+        self.assertEqual(sorted(os.listdir(self.skills)), ["chief-of-staff", "pre-merge-review"])
+        with open(os.path.join(self.skills, "pre-merge-review", "gate.py"), "rb") as f:
+            self.assertEqual(f.read(), self.gate)
+        self.assertFalse(os.path.exists(os.path.join(self.skills, "pre-merge-review", "__pycache__")))
+
+    def test_a_skills_own_files_on_the_pc_stay(self):
+        venv = os.path.join(self.skills, "chief-of-staff", ".venv", "pyvenv.cfg")
+        PluginCopiesBase.put(venv, b"home = x\n")
+        self.run_fn("@(Install-UserSkills @(Get-UserSkillSources $in.repo) $in.skills)")
+        self.assertTrue(os.path.isfile(venv))
+
+
+per_engine(UserSkillsBase, globals())
 
 
 # The designer plugins (#201): install.ps1's functions, the clean slate's too, on a scratch ~/.claude, a fake claude CLI
@@ -3142,13 +4025,15 @@ DESIGNER_PLUGIN_FUNCTIONS = (
     "Get-ExactProperty", "ConvertTo-ExactObject", "ConvertFrom-JToken", "ConvertFrom-JsonExact", "Get-MarketplaceNames", "Get-MarketplacePins", "Get-MarketplaceSourceName", "Resolve-LinkedPath",
     "Test-SameMarketplacePlace", "Get-MarketplaceGap", "Get-DesignerPlugins", "Get-DesignerPin", "Get-PinnedCheckoutState",
     "Install-PinnedCheckout", "Get-DesignerPluginsState", "Install-DesignerPlugins", "Get-DesignerPluginsRow",
+    # Matt Pocock's plugin at user scope (MattPluginTest)
+    "Get-UserPluginState", "Install-UserPlugin", "Get-MattPluginRow",
     # the clean slate's
     "Merge-Json", "Format-DirKey", "Merge-PluginDirs", "Get-StatusLineOwner", "Get-ForeignStatusLine", "Merge-ClaudeSettings", "Get-StateValue", "Set-StateValue",
     "Remove-StateValue", "Test-CleanSlateStep", "Set-CleanSlateStep", "Remove-AllUserPlugins", "Remove-Marketplaces",
     "Remove-ClaudeAgentsAndRules", "Remove-NamedFolders", "Remove-PathEntry", "Remove-UserPathEntry", "Remove-KotlinLsp",
     "Clear-ClaudeJson", "Get-MainCheckout", "Test-UnderFolder", "Invoke-CleanSlate")
-DESIGNER_IDS = ("logo-design@logo-design-skill", "frontend-design@claude-plugins-official",
-                "mattpocock-skills@claude-plugins-official")
+# Matt Pocock's plugin left them in #291: it is on at user scope in every session (MattPluginTest).
+DESIGNER_IDS = ("logo-design@logo-design-skill", "frontend-design@claude-plugins-official")
 # A fake claude CLI with 2.1.336's plugin commands, its state in $in.state (known_marketplaces.json and plugins.json, the
 # list `plugin list --json` prints) and the user settings file $in.settings, which install, uninstall and disable edit as
 # the real CLI does. A marketplace added from a folder takes the name its .claude-plugin/marketplace.json gives; one
@@ -3213,7 +4098,27 @@ $fakeClaude = {
     & $saveList @($list | Where-Object { -not ($_.id -eq $id -and $_.scope -eq 'user') })
     & $turn $id $null
   } elseif ($args.Count -eq 5 -and $cmd -like 'plugin disable * --scope user') {
+    if ($in.disableFail -and $args[2] -eq $in.disableFail) { Write-Output 'Failed to disable plugin: settings.json is locked'; $global:LASTEXITCODE = 1; return }
     & $turn $args[2] $false
+  } elseif ($args.Count -eq 5 -and $cmd -like 'plugin enable * --scope user') {
+    if ($in.enableFail) { Write-Output 'Failed to enable plugin: settings.json is locked'; $global:LASTEXITCODE = 1; return }
+    & $turn $args[2] $true
+  } elseif ($args.Count -eq 5 -and $cmd -like 'plugin install * --scope project') {
+    # An install for the folder it runs in; it rewrites that folder's .claude/settings.json, as the real one does.
+    $id = $args[2]
+    $here = (Get-Location).Path
+    if (-not $known.PSObject.Properties[($id -split '@')[-1]]) { Write-Output "Plugin $id not found in marketplace"; $global:LASTEXITCODE = 1; return }
+    & $saveList (@($list) + [pscustomobject]@{ id = $id; scope = 'project'; projectPath = $here; enabled = $true })
+    [IO.File]::WriteAllText((Join-Path $here '.claude\settings.json'), "{`n  `"enabledPlugins`": {}`n}`n")
+  } elseif ($args.Count -eq 5 -and $cmd -like 'plugin uninstall * --scope project') {
+    # The install made from the folder it runs in; it rewrites that folder's .claude/settings.json, as an install does.
+    $id = $args[2]
+    $here = (Get-Location).Path
+    $mine = { param($p) $p.id -eq $id -and $p.scope -eq 'project' -and $p.projectPath -and ([IO.Path]::GetFullPath($p.projectPath).TrimEnd('\') -ieq $here.TrimEnd('\')) }
+    if (-not @($list | Where-Object { & $mine $_ }).Count) { Write-Output "Plugin $id is not installed at project scope here"; $global:LASTEXITCODE = 1; return }
+    if ($in.uninstallFail) { Write-Output 'Failed to uninstall plugin: busy'; $global:LASTEXITCODE = 1; return }
+    & $saveList @($list | Where-Object { -not (& $mine $_) })
+    [IO.File]::WriteAllText((Join-Path $here '.claude\settings.json'), "{`n  `"enabledPlugins`": {}`n}`n")
   } else { Write-Output "unknown command: $cmd"; $global:LASTEXITCODE = 2 }
 }
 $ids = [string[]]@(Get-DesignerPlugins)
@@ -3221,8 +4126,8 @@ $ids = [string[]]@(Get-DesignerPlugins)
 
 
 class DesignerPluginsBase:
-    """The designer plugins (#201): logo-design from a checkout pinned at the commit read, frontend-design and a user-scope
-    record of mattpocock-skills, each installed and off at user scope, after the clean slate, and the -Check row."""
+    """The designer plugins (#201): logo-design from a checkout pinned at the commit read and frontend-design, each
+    installed and off at user scope, after the clean slate, and the -Check row."""
 
     @classmethod
     def setUpClass(cls):
@@ -3300,7 +4205,7 @@ class DesignerPluginsBase:
         with open(path, encoding="utf-8") as f:
             return json.load(f)
 
-    def test_a_fresh_pc_gets_the_pinned_checkout_and_the_three_plugins_off_at_user_scope(self):
+    def test_a_fresh_pc_gets_the_pinned_checkout_and_both_plugins_off_at_user_scope(self):
         out = self.install()
         self.assertEqual(out["Failures"], [], out)
         self.assertEqual(self.git(self.checkout, "rev-parse", "HEAD"), self.pinned)   # the commit read, not the tip
@@ -3454,7 +4359,7 @@ class DesignerPluginsBase:
         self.assertEqual([p["from"] for p in logo], [self.pinned])
         self.assertEqual(self.row()[1], "ok")
 
-    def test_a_checkout_that_fails_installs_no_logo_design_and_the_other_two_still_install(self):
+    def test_a_checkout_that_fails_installs_no_logo_design_and_frontend_design_still_installs(self):
         self.pin["Url"] = os.path.join(self.work, "no such repo")
         out = self.install()
         self.assertTrue(any(f.startswith(self.checkout + ": git clone ") for f in out["Failures"]), out)
@@ -3621,7 +4526,9 @@ $stdout.Flush()
 
 
 class ProjectPluginBase:
-    """Matt Pocock's plugin, installed once per clone at project scope from the clone, and read by -Check."""
+    """A clone's plugin, installed once per clone at project scope from the clone (-Project runs it per plugin), and its
+    state as -Check reads it. Matt Pocock's plugin stands in as the example; since #291 it is at user scope
+    (MattPluginTest)."""
 
     @classmethod
     def setUpClass(cls):
@@ -3637,11 +4544,19 @@ class ProjectPluginBase:
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
+    @staticmethod
+    def put_project_settings(folder):
+        # A project without a lead file (#294): its tracked .claude/settings.json enables the plugin, and nothing else
+        # in .claude names a lead. Written here, not copied from this repo, whose own config has moved to its lead (#296).
+        os.makedirs(os.path.join(folder, ".claude"))
+        with open(os.path.join(folder, ".claude", "settings.json"), "w", encoding="utf-8", newline="\n") as f:
+            json.dump({"enabledPlugins": {MATT: True}}, f, indent=2)
+            f.write("\n")
+
     def setUp(self):
         self.work = tempfile.mkdtemp(dir=self.tmp)
         self.repo = os.path.join(self.work, "claude-setup")
-        os.makedirs(os.path.join(self.repo, ".claude"))
-        shutil.copy(os.path.join(ROOT, ".claude", "settings.json"), os.path.join(self.repo, ".claude"))
+        self.put_project_settings(self.repo)
         self.state = os.path.join(self.work, "state")
         os.makedirs(self.state)
         self.log = os.path.join(self.work, "calls.log")
@@ -3747,8 +4662,7 @@ class ProjectPluginBase:
                      ["worktree", "add", "-q", os.path.join(".claude", "worktrees", "wt")]):
             subprocess.run(["git", "-C", self.repo] + args, check=True, capture_output=True)
         wt = os.path.join(self.repo, ".claude", "worktrees", "wt")
-        os.makedirs(os.path.join(wt, ".claude"))
-        shutil.copy(os.path.join(ROOT, ".claude", "settings.json"), os.path.join(wt, ".claude"))
+        self.put_project_settings(wt)
         open(os.path.join(self.state, "installed"), "w").close()
         out = self.run_plugin("state", repo=wt, FAKE_PROJECT=self.repo.upper().replace("\\", "/") + "/")
         self.assertEqual(out["State"], "installed", out)
@@ -3860,6 +4774,250 @@ class ProjectPluginBase:
 per_engine(ProjectPluginBase, globals())
 
 
+class MattPluginBase:
+    """Matt Pocock's plugin on in every CLI session (spec #285, C25, C28): installed and turned on at user scope with
+    `claude plugin enable --scope user`, each project-scope install of it uninstalled, and the -Check row."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = os.path.realpath(tempfile.mkdtemp())
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.claude = os.path.join(self.work, ".claude")
+        self.state = os.path.join(self.work, "cli")
+        self.run_dir = os.path.join(self.claude, "plugins")
+        os.makedirs(self.state)
+        os.makedirs(self.claude)
+        self.settings = os.path.join(self.claude, "settings.json")
+        self.known = os.path.join(self.state, "known_marketplaces.json")
+        self.log = os.path.join(self.work, "calls.log")
+        self.cwd_log = os.path.join(self.work, "cwd.log")
+        for log in (self.log, self.cwd_log):
+            open(log, "w").close()
+
+    def run_fn(self, body, **inputs):
+        driver = tempfile.mkdtemp(dir=self.tmp)   # outside self.work, which the tests snapshot
+        script = os.path.join(driver, "case.ps1")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*DESIGNER_PLUGIN_FUNCTIONS))
+                    .replace("{BODY}", FAKE_PLUGIN_CLI + body))
+        path = os.path.join(driver, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"state": self.state, "settings": self.settings, "known": self.known, "log": self.log,
+                       "cwdLog": self.cwd_log, "runDir": self.run_dir, "id": MATT, **inputs}, f)
+        r = run_engine(self.engine, script, path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "")
+        return json.loads(r.stdout)
+
+    def install(self, **inputs):
+        return self.run_fn("Install-UserPlugin $in.id 'claude-plugins-official' 'anthropics/claude-plugins-official' "
+                           "$in.known $in.settings $in.runDir $fakeClaude", **inputs)
+
+    def row(self, **inputs):
+        r = self.run_fn("Get-MattPluginRow (Get-UserPluginState $in.id $in.settings $fakeClaude) $in.id", **inputs)
+        return r["Actual"], r["Status"]
+
+    def calls(self, writes_only=True):
+        with open(self.log, encoding="utf-8") as f:
+            calls = [line.strip() for line in f if line.strip()]
+        open(self.log, "w").close()
+        return [c for c in calls if not (writes_only and c.endswith("list --json"))]
+
+    def load(self, path):
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+
+    def save(self, path, value):
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(value, f)
+
+    def test_a_fresh_pc_gets_the_marketplace_then_matt_on_at_user_scope_once(self):
+        self.save(self.settings, {"enabledPlugins": {"frontend-design@claude-plugins-official": False}})
+        out = self.install()
+        self.assertEqual(out["Failures"], [], out)
+        self.assertEqual(self.calls(), ["claude plugin marketplace add anthropics/claude-plugins-official --scope user",
+                                        "claude plugin install %s --scope user" % MATT])
+        # The designer plugins' off switch stays beside it.
+        self.assertEqual(self.load(self.settings)["enabledPlugins"],
+                         {"frontend-design@claude-plugins-official": False, MATT: True})
+        self.assertEqual(self.row(), ("installed and on at user scope", "ok"))
+        before = snapshot(self.work)
+        out = self.install()
+        self.assertEqual((out["Failures"], self.calls()), ([], []))   # a second run changes nothing
+        self.assertEqual({k: v for k, v in snapshot(self.work).items() if not k.endswith(".log")},
+                         {k: v for k, v in before.items() if not k.endswith(".log")})
+
+    def assert_row_reads_only(self, want, **inputs):
+        self.calls()
+        before = snapshot(self.work)
+        self.assertEqual(self.row(**inputs), (want, "FAIL"))
+        self.assertEqual(self.calls(writes_only=False), ["claude plugin list --json"])
+        self.assertEqual({k: v for k, v in snapshot(self.work).items() if not k.endswith(".log")},
+                         {k: v for k, v in before.items() if not k.endswith(".log")})
+
+    def test_matt_off_at_user_scope_is_turned_on_with_the_enable_command(self):
+        # Before #291 the designer step installed Matt at user scope and turned him off there.
+        self.save(self.known, {"claude-plugins-official": {"source": {"source": "github", "repo": "anthropics/claude-plugins-official"}}})
+        self.save(os.path.join(self.state, "plugins.json"), [{"id": MATT, "scope": "user", "enabled": False}])
+        self.save(self.settings, {"enabledPlugins": {MATT: False, "logo-design@logo-design-skill": False}})
+        self.assert_row_reads_only("off at user scope")
+        out = self.install()
+        self.assertEqual(out["Failures"], [], out)
+        self.assertEqual(self.calls(), ["claude plugin enable %s --scope user" % MATT])
+        self.assertEqual(self.load(self.settings)["enabledPlugins"], {MATT: True, "logo-design@logo-design-skill": False})
+        self.assertEqual(self.row(), ("installed and on at user scope", "ok"))
+
+    def test_the_row_names_each_gap_and_reads_only(self):
+        self.assert_row_reads_only("not installed at user scope")
+        self.assert_row_reads_only("claude plugin list --json printed no readable JSON", listFail=True)
+        self.save(os.path.join(self.state, "plugins.json"), [{"id": MATT, "scope": "user", "enabled": True,
+                                                              "errors": ["Plugin failed to load: bad hooks.json"],
+                                                              "errorDetails": [{"type": "generic-error"}]}])
+        self.save(self.settings, {"enabledPlugins": {MATT: True}})
+        self.assert_row_reads_only("installed and on at user scope: Plugin failed to load: bad hooks.json")
+        self.save(self.settings, {"EnabledPlugins": {MATT: True}})   # Claude Code reads only the exact key
+        self.assert_row_reads_only("off at user scope: Plugin failed to load: bad hooks.json")
+
+    @staticmethod
+    def files(clone):
+        """The bytes of each file under the clone's .claude folder: a put-back file has new times, not new bytes."""
+        return {k: v[0] for k, v in snapshot(os.path.join(clone, ".claude")).items() if isinstance(v, tuple)}
+
+    def clones(self):
+        """Matt installed at project scope for two clones, enabled but not installed in a third, and installed from a
+        worktree since removed; each clone's tracked .claude/settings.json enables him. Returns the four folders."""
+        folders = [os.path.join(self.work, n) for n in ("claude-setup", "my project", "other", "gone")]
+        for d in folders[:3]:
+            os.makedirs(os.path.join(d, ".claude"))
+            with open(os.path.join(d, ".claude", "settings.json"), "w", encoding="utf-8", newline="\r\n") as f:
+                f.write('{\n    "enabledPlugins": { "%s": true }\n}\n' % MATT)
+        entry = lambda d, **more: {"id": MATT, "scope": "project", "enabled": True, "projectPath": d, **more}
+        self.save(os.path.join(self.state, "plugins.json"), [
+            entry(folders[0]), entry(folders[1]),
+            entry(folders[2], errors=["Plugin is enabled in project settings but isn't installed"],
+                  errorDetails=[{"type": "plugin-not-installed"}]),
+            entry(folders[3])])
+        self.save(self.known, {"claude-plugins-official": {"source": {"source": "github", "repo": "anthropics/claude-plugins-official"}}})
+        return folders
+
+    def test_each_project_scope_install_is_uninstalled_in_its_clone_and_its_settings_put_back(self):
+        folders = self.clones()
+        tracked = {d: self.files(d) for d in folders[:3]}
+        out = self.install()
+        self.assertEqual(out["Failures"], [], out)
+        self.assertEqual(out["Gone"], [folders[3]])
+        self.assertEqual(self.calls(), ["claude plugin install %s --scope user" % MATT]
+                         + ["claude plugin uninstall %s --scope project" % MATT] * 2)
+        self.assertEqual(out["Done"][1:], ["claude plugin uninstall %s --scope project in %s" % (MATT, d) for d in folders[:2]])
+        with open(self.cwd_log, encoding="utf-8") as f:
+            where = [os.path.normcase(l.strip()) for l in f if l.strip()]
+        self.assertEqual(where.count(os.path.normcase(self.run_dir)), len(where) - 2)   # the user-scope calls and lists
+        self.assertEqual(where[-2:], [os.path.normcase(d) for d in folders[:2]])
+        for d in folders[:3]:
+            self.assertEqual(self.files(d), tracked[d], d)
+        listed = self.load(os.path.join(self.state, "plugins.json"))
+        self.assertEqual(sorted((p["scope"], p.get("projectPath", "")) for p in listed),
+                         sorted([("project", folders[2]), ("project", folders[3]), ("user", "")]))
+        self.assertEqual(self.row(), ("installed and on at user scope", "ok"))
+        out = self.install()
+        self.assertEqual((out["Failures"], out["Gone"], self.calls()), ([], [folders[3]], []))
+
+    def test_a_failed_uninstall_is_a_failure_with_its_reason_and_the_settings_still_put_back(self):
+        folders = self.clones()
+        tracked = self.files(folders[0])
+        out = self.install(uninstallFail=True)
+        self.assertEqual(out["Failures"], ["claude plugin uninstall %s --scope project in %s failed: Failed to uninstall plugin: busy"
+                                           % (MATT, d) for d in folders[:2]])
+        self.assertEqual(self.files(folders[0]), tracked)
+        self.assertEqual(self.row()[1], "ok")   # the row reads user scope alone
+
+    def assert_project_installs_kept(self, out, folders, tracked, failure, state):
+        """No project-scope uninstall ran: the failure, then why the installs stay; each clone's files and the CLI's
+        project-scope records as they were, and the row failing."""
+        self.assertEqual(out["Failures"], [failure, "kept the project-scope installs of %s in %s: it is %s at user scope"
+                                           % (MATT, ", ".join(folders[:2]), state)])
+        self.assertEqual(out["Gone"], [folders[3]])   # it loads nothing, so it is no copy to keep
+        self.assertNotIn("claude plugin uninstall %s --scope project" % MATT, self.calls())
+        for d in folders[:3]:
+            self.assertEqual(self.files(d), tracked[d], d)
+        listed = self.load(os.path.join(self.state, "plugins.json"))
+        self.assertEqual(sorted(p.get("projectPath", "") for p in listed if p["scope"] == "project"), sorted(folders))
+        self.assertEqual(self.row()[1], "FAIL")
+
+    def test_a_failed_user_scope_install_keeps_each_project_scope_install(self):
+        # Offline, the install fails: the project-scope installs are the PC's only copy of Matt, so builders keep tdd.
+        folders = self.clones()
+        tracked = {d: self.files(d) for d in folders[:3]}
+        out = self.install(installFail=MATT)
+        self.assert_project_installs_kept(
+            out, folders, tracked,
+            "claude plugin install %s --scope user failed: Failed to install plugin: request timed out" % MATT, "not installed")
+
+    def matt_off_at_user_scope(self):
+        """Matt installed and off at user scope beside the clones' project-scope installs, as before #291."""
+        listed = self.load(os.path.join(self.state, "plugins.json"))
+        self.save(os.path.join(self.state, "plugins.json"), listed + [{"id": MATT, "scope": "user", "enabled": False}])
+        self.save(self.settings, {"enabledPlugins": {MATT: False}})
+
+    def test_a_failed_enable_keeps_each_project_scope_install(self):
+        folders = self.clones()
+        self.matt_off_at_user_scope()
+        tracked = {d: self.files(d) for d in folders[:3]}
+        out = self.install(enableFail=True)
+        self.assert_project_installs_kept(
+            out, folders, tracked,
+            "claude plugin enable %s --scope user failed: Failed to enable plugin: settings.json is locked" % MATT, "off")
+
+    def test_once_the_enable_turns_matt_on_each_project_scope_install_is_uninstalled(self):
+        folders = self.clones()
+        self.matt_off_at_user_scope()
+        out = self.install()
+        self.assertEqual((out["Failures"], out["Gone"]), ([], [folders[3]]), out)
+        self.assertEqual(self.calls(), ["claude plugin enable %s --scope user" % MATT]
+                         + ["claude plugin uninstall %s --scope project" % MATT] * 2)
+        self.assertEqual(self.row(), ("installed and on at user scope", "ok"))
+
+    def test_matt_on_at_user_scope_with_a_load_error_keeps_each_project_scope_install(self):
+        # The row's ok is the bar: a user-scope copy that fails to load gives no session his skills either.
+        folders = self.clones()
+        listed = self.load(os.path.join(self.state, "plugins.json"))
+        self.save(os.path.join(self.state, "plugins.json"), listed + [{
+            "id": MATT, "scope": "user", "enabled": True, "errors": ["Plugin failed to load: bad hooks.json"],
+            "errorDetails": [{"type": "generic-error"}]}])
+        self.save(self.settings, {"enabledPlugins": {MATT: True}})
+        tracked = {d: self.files(d) for d in folders[:3]}
+        out = self.install()
+        self.assertEqual(out["Failures"], ["kept the project-scope installs of %s in %s: it is on at user scope with an "
+                                           "error: Plugin failed to load: bad hooks.json"
+                                           % (MATT, ", ".join(folders[:2]))])
+        self.assertEqual(out["Gone"], [folders[3]])
+        self.assertEqual(self.calls(), [])
+        for d in folders[:3]:
+            self.assertEqual(self.files(d), tracked[d], d)
+        self.assertEqual(self.row()[1], "FAIL")
+
+    def test_matt_on_with_a_load_error_and_no_project_install_is_a_failure(self):
+        # The run prints a failure in red; with neither Done nor Failures it would print "installed and on" in grey.
+        self.save(self.known, {"claude-plugins-official": {"source": {"source": "github", "repo": "anthropics/claude-plugins-official"}}})
+        self.save(os.path.join(self.state, "plugins.json"), [{
+            "id": MATT, "scope": "user", "enabled": True, "errors": ["Plugin failed to load: bad hooks.json"],
+            "errorDetails": [{"type": "generic-error"}]}])
+        self.save(self.settings, {"enabledPlugins": {MATT: True}})
+        out = self.install()
+        self.assertEqual((out["Done"], out["Failures"], out["Gone"]),
+                         ([], ["%s: it is on at user scope with an error: Plugin failed to load: bad hooks.json" % MATT], []))
+        self.assertEqual(self.calls(), [])
+
+
+per_engine(MattPluginBase, globals())
+
+
 # A fake claude CLI for -Project, with several plugins: FAKE_STATE\known_marketplaces.json is the known marketplaces'
 # record, as ~/.claude/plugins holds it (name: {source: {...}}), and FAKE_STATE\installs one "<id>|<projectPath>" line
 # per installation. A marketplace added from owner/repo[#ref] is recorded as github, any other source as a git url, and
@@ -3907,8 +5065,8 @@ $fakeClaude = {
   } else { Write-Output "unknown command: $cmd"; $global:LASTEXITCODE = 2 }
 }
 $r = switch ($Mode) {
-  'install' { Invoke-ProjectPlugins $Dir $fakeClaude $knownFile }   # install.ps1 -Project <path>
-  'check' { Invoke-ProjectPlugins $Dir $fakeClaude $knownFile -DryRun }   # install.ps1 -Check -Project <path>
+  'install' { Invoke-ProjectPlugins $Dir $fakeClaude $knownFile -userLevel @($env:FAKE_MATT) }   # install.ps1 -Project <path>
+  'check' { Invoke-ProjectPlugins $Dir $fakeClaude $knownFile -DryRun -userLevel @($env:FAKE_MATT) }   # install.ps1 -Check -Project <path>
 }
 [Console]::Out.Write(($r | ConvertTo-Json -Compress -Depth 5))
 """
@@ -3935,7 +5093,7 @@ class ProjectSwitchBase:
                 "Read-Utf8", "Invoke-Git", "Get-MainCheckout", "Test-UnderFolder", "Get-MarketplaceNames",
                 "Get-ProjectPluginState", "Get-PluginByHand", "Install-ProjectPlugin", "New-ProjectPluginFailure",
                 "Get-ProjectPluginReport", "Get-ProjectPlugins", "Get-MarketplacePins", "Get-MarketplaceSourceName", "Resolve-LinkedPath", "Test-SameMarketplacePlace",
-                "Get-MarketplaceGap",
+                "Get-MarketplaceGap", "Get-LeadRule", "Get-LeadSettings", "Get-LeadSettingsRow", "Install-LeadPlugin",
                 "Invoke-ProjectPlugins")))
 
     @classmethod
@@ -3951,7 +5109,7 @@ class ProjectSwitchBase:
         os.makedirs(self.state)
         self.log = os.path.join(self.work, "calls.log")
         open(self.log, "w").close()
-        self.env = dict(engine_env(self.engine[0]), FAKE_LOG=self.log, FAKE_STATE=self.state)
+        self.env = dict(engine_env(self.engine[0]), FAKE_LOG=self.log, FAKE_STATE=self.state, FAKE_MATT=MATT)
 
     def write_settings(self, data):
         os.makedirs(os.path.dirname(self.settings), exist_ok=True)
@@ -4039,6 +5197,18 @@ class ProjectSwitchBase:
         [row] = self.run_project("check", **fakes)["Rows"]
         self.assertEqual((row["Name"], row["Status"]), ("Project plugins", "ok"), row)
         self.assertIn("superpowers@skills-dir", row["Actual"])
+
+    def test_matt_is_never_installed_at_project_scope(self):
+        # #291 put Matt Pocock's plugin on at user scope, and its run uninstalls each project-scope install of him; a
+        # -Project install of him there would bounce on every run.
+        self.write_settings(json.dumps({"enabledPlugins": {MATT: True, ALPHA: True}}).encode("utf-8"))
+        out = self.run_project("install")
+        self.assertEqual(self.rows(out), {ALPHA: ("ok", "installed")}, out)
+        self.assertFalse([c for c, _ in self.calls() if MATT in c], self.calls())
+        self.write_settings(json.dumps({"enabledPlugins": {MATT: True}}).encode("utf-8"))
+        [row] = self.run_project("check")["Rows"]
+        self.assertEqual((row["Name"], row["Status"]), ("Project plugins", "ok"), row)
+        self.assertIn("on at user scope from the PC's own run: " + MATT, row["Actual"])
 
     def test_a_marketplace_with_no_known_source_is_not_added_and_the_failure_says_so(self):
         # Nothing says where team-tools comes from, so no add is tried and the by-hand line holds no empty add.
@@ -4233,6 +5403,332 @@ class ProjectSwitchBase:
 
 
 per_engine(ProjectSwitchBase, globals())
+
+
+# install.ps1 -Project on a project with a lead agent (spec #285, stories 23 to 26 and 46): the fake CLI of the designer
+# plugins' tests (FAKE_PLUGIN_CLI), which installs, enables and disables at user scope and installs at project scope.
+LEAD_PROJECT_FUNCTIONS = DESIGNER_PLUGIN_FUNCTIONS + (
+    "Get-ProjectPluginState", "Get-PluginByHand", "Install-ProjectPlugin", "New-ProjectPluginFailure",
+    "Get-ProjectPluginReport", "Get-ProjectPlugins", "Get-LeadRule", "Get-LeadSettings", "Get-LeadSettingsRow", "Install-LeadPlugin",
+    "Invoke-ProjectPlugins", "Get-StateValue", "Set-StateValue", "Update-LeadPluginRecord")
+
+
+class LeadProjectBase:
+    """install.ps1 -Project <path> on a project whose top level holds .claude/<name>-settings.json and
+    .claude/agents/<name>.md: the lead file's marketplace plugins are installed at user scope (so no project settings
+    file is written back, C26), the tracked .claude/settings.json's at project scope beside them (story 20), and the
+    `Lead settings` row checks the lead file (C15)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = os.path.realpath(tempfile.mkdtemp())
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.claude = os.path.join(self.work, "home", ".claude")
+        self.state = os.path.join(self.work, "cli")
+        self.run_dir = os.path.join(self.claude, "plugins")
+        for d in (self.state, self.claude):
+            os.makedirs(d)
+        self.settings = os.path.join(self.claude, "settings.json")
+        self.known = os.path.join(self.state, "known_marketplaces.json")
+        self.log = os.path.join(self.work, "calls.log")
+        self.cwd_log = os.path.join(self.work, "cwd.log")
+        for log in (self.log, self.cwd_log):
+            open(log, "w").close()
+        self.project = os.path.join(self.work, "acme project")
+        # The plain sessions' file enables GAMMA; the lead file ALPHA and BETA. CRLF, so a rewrite shows.
+        self.write(".claude/settings.json", {"enabledPlugins": {GAMMA: True}})
+        self.lead("acme", {"enabledPlugins": {ALPHA: True, BETA: True},
+                           "extraKnownMarketplaces": {"team-tools": {"source": {"source": "github", "repo": "someone/team-tools"}}}})
+
+    def write(self, rel, value):
+        path = os.path.join(self.project, *rel.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        data = value if isinstance(value, bytes) else json.dumps(value, indent=2).replace("\n", "\r\n").encode("utf-8")
+        with open(path, "wb") as f:
+            f.write(data)
+
+    def lead(self, name, settings, agent=True):
+        self.write(".claude/%s-settings.json" % name, settings)
+        if agent:
+            self.write(".claude/agents/%s.md" % name, b"---\r\nname: %s\r\n---\r\n" % name.encode())
+
+    def run_fn(self, body, **inputs):
+        driver = tempfile.mkdtemp(dir=self.tmp)   # outside self.work, which the tests snapshot
+        script = os.path.join(driver, "case.ps1")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*LEAD_PROJECT_FUNCTIONS))
+                    .replace("{BODY}", FAKE_PLUGIN_CLI + body))
+        path = os.path.join(driver, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"state": self.state, "settings": self.settings, "known": self.known, "log": self.log,
+                       "cwdLog": self.cwd_log, "runDir": self.run_dir, "project": self.project, "matt": MATT,
+                       **inputs}, f)
+        r = run_engine(self.engine, script, path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "")
+        return json.loads(r.stdout)
+
+    def run_project(self, dry=False, **inputs):
+        """install.ps1 -Project <path>, or with dry -Check -Project <path>, as its main block runs it: with the
+        leadPlugins the state file records before the run, which the run then records anew outside -Check."""
+        body = ("$r = Invoke-ProjectPlugins $in.project $fakeClaude $in.known -userSettingsFile $in.settings "
+                "-runDir $in.runDir -userLevel @($in.matt) -recorded @(Get-StateValue $in.stateFile 'leadPlugins' | "
+                "Where-Object { $_ })%s; " % (" -DryRun" if dry else ""))
+        if not dry:
+            body += "[void](Update-LeadPluginRecord $in.stateFile @($r.LeadPlugins) $in.settings $fakeClaude); "
+        return self.run_fn(body + "$r", stateFile=self.state_file, **inputs)
+
+    @property
+    def state_file(self):
+        return os.path.join(self.claude, "claude-setup-state.json")
+
+    def state_now(self):
+        if not os.path.exists(self.state_file):
+            return None
+        with open(self.state_file, encoding="utf-8") as f:
+            return json.load(f)
+
+    def rows(self, out):
+        return {r["Name"]: (r["Status"], r["Actual"]) for r in out["Rows"]}
+
+    def calls(self, writes_only=True):
+        with open(self.log, encoding="utf-8") as f:
+            calls = [line.strip() for line in f if line.strip()]
+        open(self.log, "w").close()
+        return [c for c in calls if not (writes_only and c.endswith("list --json"))]
+
+    def project_files(self):
+        return {k: v[0] for k, v in snapshot(self.project).items() if isinstance(v, tuple)}
+
+    def test_the_lead_files_plugins_go_to_user_scope_off_there_and_the_clone_is_not_written(self):
+        before = self.project_files()
+        out = self.run_project()
+        with open(self.log, encoding="utf-8") as f, open(self.cwd_log, encoding="utf-8") as g:
+            where = {os.path.normcase(d.strip()) for c, d in zip(f, g) if not c.strip().endswith(("list --json", "--scope project"))}
+        self.assertEqual(where, {os.path.normcase(self.run_dir)})   # every user-scope write from a folder in no clone
+        self.assertEqual(self.calls(), [
+            "claude plugin marketplace add anthropics/claude-plugins-official --scope user",
+            "claude plugin install %s --scope user" % ALPHA,
+            "claude plugin disable %s --scope user" % ALPHA,
+            "claude plugin marketplace add someone/team-tools --scope user",
+            "claude plugin install %s --scope user" % BETA,
+            "claude plugin disable %s --scope user" % BETA,
+            "claude plugin install %s --scope project" % GAMMA])   # the tracked file's (story 20)
+        # Off at user scope, so a plain session loads neither; the lead file turns them on for the lead's sessions.
+        with open(self.settings, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["enabledPlugins"], {ALPHA: False, BETA: False})
+        self.assertEqual(self.project_files(), before)
+        rows = self.rows(out)
+        self.assertEqual(rows["Lead settings"][0], "ok", out)
+        self.assertEqual({k: v[0] for k, v in rows.items()}, {"Lead settings": "ok", ALPHA: "ok", BETA: "ok", GAMMA: "ok"}, out)
+        self.assertEqual(rows[ALPHA][1], "installed, off at user scope")
+        self.assertTrue(any("disable %s" % BETA in l["Text"] for l in out["Lines"]), out)
+        self.assertEqual(self.rows(self.run_project()), rows)
+        self.assertEqual(self.calls(), [])   # a second run changes nothing
+
+    def test_a_lead_plugin_left_on_at_user_scope_fails_its_row_until_a_later_run_turns_it_off(self):
+        # C26: a plain session loads nothing a project added. A disable that fails leaves the plugin on at user scope,
+        # where every plain session loads it; the row fails (so the run does), -Check says so without changing anything,
+        # and the next run turns it off rather than taking an installed plugin as done.
+        out = self.run_project(disableFail=ALPHA)
+        self.assertEqual(self.calls()[:2], ["claude plugin marketplace add anthropics/claude-plugins-official --scope user",
+                                            "claude plugin install %s --scope user" % ALPHA])
+        self.assertEqual(self.rows(out)[ALPHA][0], "FAIL", out)
+        self.assertIn("on at user scope", self.rows(out)[ALPHA][1])
+        self.assertTrue(any("disable %s --scope user failed: Failed to disable plugin" % ALPHA in l["Text"] for l in out["Lines"]), out)
+        self.assertEqual(self.rows(out)[BETA], ("ok", "installed, off at user scope"), out)
+        self.assertEqual(self.check()[ALPHA][0], "FAIL")
+        out = self.run_project()
+        self.assertEqual(self.calls(), ["claude plugin disable %s --scope user" % ALPHA])
+        self.assertEqual(self.rows(out)[ALPHA], ("ok", "installed, off at user scope"), out)
+        with open(self.settings, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["enabledPlugins"], {ALPHA: False, BETA: False})
+
+    def test_the_tracked_settings_plugins_are_installed_at_project_scope_beside_the_lead_files(self):
+        # Story 20: .claude/settings.json stays for what every session in the clone needs, so its plugins are installed
+        # as in a clone with no lead file, at project scope with the file's bytes put back; the lead file's go to user
+        # scope, off there. Each has its row.
+        self.assertEqual(self.check()[GAMMA], ("FAIL", "missing"))
+        before = self.project_files()
+        out = self.run_project()
+        self.assertIn("claude plugin install %s --scope project" % GAMMA, self.calls())
+        rows = self.rows(out)
+        self.assertEqual(rows[GAMMA], ("ok", "installed"), out)
+        self.assertEqual((rows[ALPHA], rows[BETA]), (("ok", "installed, off at user scope"),) * 2, out)
+        self.assertEqual(self.project_files(), before)   # the tracked file keeps its bytes
+        with open(self.settings, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["enabledPlugins"], {ALPHA: False, BETA: False})
+        self.assertEqual(self.rows(self.run_project()), rows)
+        self.assertEqual(self.calls(), [])   # a second run changes nothing
+
+    def test_a_plugin_in_both_files_is_installed_at_project_scope_alone(self):
+        # The tracked file turns it on for every session in the clone, the lead's included, so its project-scope install
+        # is the one they need; a user-scope one would add nothing for the lead and touch every other project's scope.
+        self.lead("acme", {"enabledPlugins": {ALPHA: True, GAMMA: True}})
+        out = self.run_project()
+        calls = self.calls()
+        self.assertIn("claude plugin install %s --scope project" % GAMMA, calls)
+        self.assertEqual([c for c in calls if GAMMA in c and c.endswith("--scope user")], [], calls)
+        self.assertEqual([r["Name"] for r in out["Rows"]].count(GAMMA), 1, out)
+        self.assertEqual(self.rows(out)[GAMMA], ("ok", "installed"), out)
+        with open(self.settings, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["enabledPlugins"], {ALPHA: False})
+        self.assertEqual([r["Name"] for r in self.run_project(dry=True)["Rows"]].count(GAMMA), 1)
+
+    def record(self, state):
+        """install.ps1 -Project outside -Check, with the state file starting as $state: the state file after."""
+        with open(self.state_file, "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        self.run_project()
+        return self.state_now()
+
+    def user_plugin(self, plugin_id, on):
+        """Plugin $plugin_id installed at user scope before the run, on or off there in ~/.claude/settings.json."""
+        with open(os.path.join(self.state, "plugins.json"), "w", encoding="utf-8") as f:
+            json.dump([{"id": plugin_id, "scope": "user", "enabled": on}], f)
+        with open(self.settings, "w", encoding="utf-8") as f:
+            json.dump({"enabledPlugins": {plugin_id: on}}, f)
+
+    def test_a_plugin_the_user_turned_on_at_user_scope_is_left_on_and_not_recorded(self):
+        # The owner's decision of 2026-12-13 (PR #300 review): a lead file naming a plugin the user installed and
+        # turned on at user scope on purpose does not switch it off everywhere. Only one this step installed, now or
+        # by an earlier -Project (leadPlugins), is turned off.
+        self.user_plugin(ALPHA, True)
+        self.assertEqual(self.check()[ALPHA][0], "ok")
+        out = self.run_project()
+        self.assertEqual([c for c in self.calls() if ALPHA in c], [])
+        with open(self.settings, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["enabledPlugins"], {ALPHA: True, BETA: False})   # BETA: installed now, off
+        status, actual = self.rows(out)[ALPHA]
+        self.assertEqual(status, "ok", out)
+        self.assertIn("on at user scope as the user's own", actual)
+        self.assertEqual(self.rows(out)[BETA], ("ok", "installed, off at user scope"), out)
+        self.assertEqual(self.state_now(), {"leadPlugins": [BETA]})
+        self.run_project()
+        self.assertEqual(self.calls(), [])   # a second run leaves it on too
+
+    def test_a_recorded_lead_plugin_found_on_is_turned_off(self):
+        # Installed by an earlier -Project, so the lead's: turned back off when something turned it on.
+        self.user_plugin(ALPHA, True)
+        state = self.record({"leadPlugins": [ALPHA]})
+        self.assertIn("claude plugin disable %s --scope user" % ALPHA, self.calls())
+        with open(self.settings, encoding="utf-8") as f:
+            self.assertIs(json.load(f)["enabledPlugins"][ALPHA], False)
+        self.assertEqual(state, {"leadPlugins": [ALPHA, BETA]})
+
+    def test_each_run_records_the_lead_files_plugins_beside_those_still_at_user_scope(self):
+        # setup-check allows a lead file's plugins at user scope, false in enabledPlugins, by this record (PR #300
+        # review): a union across projects, an id dropped only once it is no longer installed at user scope. A plugin
+        # left to the tracked file (project scope) or to the PC's own run (Matt's) is no lead file's.
+        with open(os.path.join(self.state, "plugins.json"), "w", encoding="utf-8") as f:
+            json.dump([{"id": "old@team-tools", "scope": "user", "enabled": False}], f)
+        self.lead("acme", {"enabledPlugins": {ALPHA: True, BETA: True, GAMMA: True, MATT: True},
+                           "extraKnownMarketplaces": {"team-tools": {"source": {"source": "github", "repo": "someone/team-tools"}}}})
+        state = self.record({"cleanSlate": "2026-11-28", "leadPlugins": ["old@team-tools", "gone@team-tools"]})
+        self.assertEqual(state, {"cleanSlate": "2026-11-28", "leadPlugins": ["old@team-tools", ALPHA, BETA]})
+        self.assertEqual(self.record(state), state)   # a second run records the same
+        # One entry is still a list, as setup-check reads it. ALPHA, off at user scope but in no record, is no longer
+        # known as this step's install, so it is the user's and stays out: recorded, a later switch-on would be undone.
+        delta = "delta@claude-plugins-official"
+        self.lead("acme", {"enabledPlugins": {ALPHA: True, delta: True}})
+        self.assertEqual(self.record({})["leadPlugins"], [delta])
+
+    def check(self):
+        """-Check -Project: the rows, after asserting it ran only the list commands and wrote nothing."""
+        self.calls()
+        before = snapshot(self.work)
+        out = self.run_project(dry=True)
+        self.assertEqual(out["Lines"], [], out)
+        self.assertEqual(set(self.calls(writes_only=False)) - {"claude plugin list --json", "claude plugin marketplace list --json"}, set())
+        self.assertEqual({k: v for k, v in snapshot(self.work).items() if not k.endswith(".log")},
+                         {k: v for k, v in before.items() if not k.endswith(".log")})
+        return self.rows(out)
+
+    def test_the_check_reads_the_lead_file_and_writes_nothing(self):
+        lead_file = os.path.join(self.project, ".claude", "acme-settings.json")
+        self.assertEqual(self.check(), {"Lead settings": ("ok", lead_file + ": JSON, none of those keys"),
+                                        ALPHA: ("FAIL", "missing"), BETA: ("FAIL", "missing"), GAMMA: ("FAIL", "missing")})
+
+    def test_the_lead_settings_row_fails_a_file_that_is_not_json_or_sets_a_per_pc_key(self):
+        # C15: a --settings file outranks .claude/settings.local.json, which keeps the advisor and the shared memory, and
+        # its CLAUDE_CODE_PLUGIN_DIRS replaces the user-level one that loads the session-cards mod (2.1.346).
+        lead_file = os.path.join(self.project, ".claude", "acme-settings.json")
+        for data, actual in (
+                (b"{ not json", lead_file + " is not JSON: "),
+                (b"[]", lead_file + " is not a JSON object"),
+                ({"advisorModel": "opus"}, lead_file + " sets advisorModel"),
+                ({"autoMemoryDirectory": "C:/x", "env": {"CLAUDE_CODE_PLUGIN_DIRS": "C:/y"}},
+                 lead_file + " sets autoMemoryDirectory, env.CLAUDE_CODE_PLUGIN_DIRS"),
+                ({"env": {"claude_code_plugin_dirs": "C:/y"}}, lead_file + " sets env.claude_code_plugin_dirs"),
+                # Claude Code reads settings keys in their exact case, so these set nothing.
+                ({"AdvisorModel": "opus", "Env": {"CLAUDE_CODE_PLUGIN_DIRS": "C:/y"}, "env": {"OTHER": "1"}},
+                 lead_file + ": JSON, none of those keys")):
+            with self.subTest(data=data):
+                self.write(".claude/acme-settings.json", data)
+                status, got = self.check()["Lead settings"]
+                self.assertTrue(got.startswith(actual), got)
+                self.assertEqual(status, "ok" if actual.endswith("none of those keys") else "FAIL", got)
+
+    def test_a_lead_that_lead_would_not_start_fails_its_row_and_only_the_tracked_files_plugins_are_installed(self):
+        # Story 10: `lead` starts nothing with several lead files, or one without its agent file; -Project installs
+        # nothing from any lead file either, rather than guess which one the project means. The tracked
+        # .claude/settings.json is no lead file: its plugins are installed and checked as in a clone with none, so a
+        # stray old-settings.json never costs every session there its plugins.
+        for name, agent, actual in (("other", True, "several lead settings files, so lead starts none: acme-settings.json, other-settings.json"),
+                                    (None, False, "has no agent file ")):
+            with self.subTest(actual=actual):
+                if name:
+                    self.lead(name, {"enabledPlugins": {DESIGNER_IDS[1]: True}})
+                else:
+                    os.remove(os.path.join(self.project, ".claude", "other-settings.json"))
+                    os.remove(os.path.join(self.project, ".claude", "agents", "acme.md"))
+                self.assertEqual(list(self.check()), ["Lead settings", GAMMA])
+                before = self.project_files()
+                out = self.run_project()
+                # The first pass installs GAMMA; the second finds it installed.
+                self.assertLessEqual(set(self.calls()), {"claude plugin marketplace add anthropics/claude-plugins-official --scope user",
+                                                         "claude plugin install %s --scope project" % GAMMA})
+                self.assertEqual(self.project_files(), before)
+                self.assertEqual([r["Name"] for r in out["Rows"]], ["Lead settings", GAMMA], out)
+                row = out["Rows"][0]
+                self.assertEqual(row["Status"], "FAIL", row)
+                self.assertIn(actual, row["Actual"])
+                self.assertEqual(out["Rows"][1]["Status"], "ok", out)
+        self.assertFalse(os.path.exists(self.settings))   # no lead file's plugin reached user scope
+
+    def test_matt_named_in_either_file_is_left_to_the_pcs_own_run(self):
+        # #291 put Matt Pocock's plugin on at user scope on every run; -Project never installs or turns him off,
+        # whether the lead file or the tracked one names him.
+        self.lead("acme", {"enabledPlugins": {MATT: True}})
+        self.write(".claude/settings.json", {"enabledPlugins": {MATT: True}})
+        for out in (self.run_project(dry=True), self.run_project()):
+            self.assertEqual(self.calls(), [])
+            for name in ("Lead plugins", "Project plugins"):
+                self.assertEqual(self.rows(out)[name][0], "ok", out)
+                self.assertIn("on at user scope from the PC's own run: " + MATT, self.rows(out)[name][1])
+        self.assertFalse(os.path.exists(self.settings))
+
+    def test_a_local_marketplace_is_added_from_its_full_path_in_the_project(self):
+        # The add runs in no clone, so a path the lead file gives from the project's folder is made full from there.
+        market = os.path.join(self.project, "local-tools")
+        self.write("local-tools/.claude-plugin/marketplace.json", {"name": "local-tools", "plugins": []})
+        subprocess.run(["git", "init", "-q", market], check=True)
+        subprocess.run(["git", "-C", market, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q",
+                        "--allow-empty", "-m", "x"], check=True)
+        self.lead("acme", {"enabledPlugins": {"delta@local-tools": True},
+                           "extraKnownMarketplaces": {"local-tools": {"source": {"source": "directory", "path": "./local-tools"}}}})
+        out = self.run_project()
+        self.assertEqual(self.calls()[0], "claude plugin marketplace add %s --scope user" % market)
+        self.assertEqual(self.rows(out)["delta@local-tools"], ("ok", "installed, off at user scope"), out)
+
+
+per_engine(LeadProjectBase, globals())
 
 
 WIKI_FUNCTIONS = ("Invoke-GhGit", "Invoke-Git", "Get-WikiState", "Update-Wiki", "Get-WikiRow", "Get-GitIdentity",
@@ -4893,16 +6389,20 @@ class CheckJsonBase:
 per_engine(CheckJsonBase, globals())
 
 
+# The setup-check skill lives in this repo's project plugin since #296, no longer in the global layer's skills/.
+SETUP_CHECK = (".claude", "plugin", "skills", "setup-check", "SKILL.md")
+
+
 class SetupCheckStaticTest(unittest.TestCase):
     def test_skill_exists_with_name_and_references(self):
-        text = read("skills", "setup-check", "SKILL.md")
+        text = read(*SETUP_CHECK)
         self.assertRegex(text, r"\A---\n(?:.*\n)*?name: setup-check\n(?:.*\n)*?---\n")
         for word in ("shell_matrix.py", "install.cmd", "claude-setup-state.json"):
             self.assertIn(word, text)
         self.assertLess(len(text.splitlines()), 90)
 
     def steps(self):
-        text = read("skills", "setup-check", "SKILL.md")
+        text = read(*SETUP_CHECK)
         return {n: text[text.index("\n%d. " % n):text.index("\n%d. " % (n + 1))] for n in (4, 5)}
 
     def test_matrix_path_is_quoted_and_long_steps_get_a_long_timeout(self):
@@ -4912,14 +6412,14 @@ class SetupCheckStaticTest(unittest.TestCase):
             self.assertIn("600000", steps[n])
 
     def test_repair_runs_the_installer_with_the_recorded_flags(self):
-        text = read("skills", "setup-check", "SKILL.md")
+        text = read(*SETUP_CHECK)
         self.assertRegex(text, r"\)\.flags")
         step5 = self.steps()[5]
         for word in ("flags", "-KeepFont", "-KeepScheme", "-SkipFont"):
             self.assertIn(word, step5)
 
     def test_the_global_layer_is_expected_not_absent(self):
-        text = read("skills", "setup-check", "SKILL.md")
+        text = read(*SETUP_CHECK)
         self.assertNotRegex(text, r"CLAUDE\.md` must not\s+exist")   # the clean slate's rule before the global rules file
         layer = text[text.index("**Global layer.**"):]
         layer = layer[:layer.index("\n9. ")]
@@ -4932,14 +6432,14 @@ class SetupCheckStaticTest(unittest.TestCase):
                     # #145 item 1: #143's OneDrive sync rows.
                     "OneDrive folder", "Shared memory", "Keybindings sync", "Memory conflicts"):
             self.assertIn("`%s`" % row, layer)
-        # The plugin row is repaired only by the installer, which puts back the tracked .claude/settings.json an install
-        # rewrites: the skill never edits the repo, so it hands the user no install of its own.
+        # The plugin row is repaired only by the installer: the skill never edits the repo, so it hands the user no
+        # install of its own.
         self.assertIn("mattpocock-skills@claude-plugins-official", layer)
         self.assertNotIn("claude plugin install", layer)
         self.assertNotIn("checkout --", layer)
 
     def clean_slate_step(self):
-        text = read("skills", "setup-check", "SKILL.md")
+        text = read(*SETUP_CHECK)
         return text[text.index("**Clean slate.**"):text.index("\n8. ")]
 
     def test_claude_ais_synced_skills_and_plugins_are_allowed_never_required(self):
@@ -4948,6 +6448,17 @@ class SetupCheckStaticTest(unittest.TestCase):
         self.assertIn("`synced` allowed but never required", step)
         self.assertIn("leaves alone: `@builtin` (Claude Code's own), `@inline` (session) and `@synced` (claude.ai)", step)
         self.assertNotIn("(and claude.ai's `synced`)", step)
+
+    def test_the_lead_plugins_install_project_records_are_allowed_at_user_scope_and_off(self):
+        # PR #300 review 3: -Project installs each plugin a lead settings file turns on at user scope, off there, and
+        # records its id in the state file's `leadPlugins`; a check calling it a leftover sent it to a repair that keeps it.
+        step = " ".join(self.clean_slate_step().split())
+        plugins = step[step.index("`claude plugin list --json`"):step.index("`~/.claude/skills`")]
+        self.assertIn("`leadPlugins`", plugins)
+        self.assertRegex(plugins, r"(?i)missing means none")
+        leftovers = re.search(r"must have no (.+?)\.\s", step).group(1)
+        enabled = leftovers[leftovers.index("`enabledPlugins`"):]
+        self.assertRegex(enabled, r"`leadPlugins`[^,;]*`false`")
 
     def test_every_skill_folder_the_installer_removes_is_named_gone(self):
         # #199 review 4: the clean slate's folders and the retired skills (`Retired skills` row) must be absent, so the
@@ -5005,7 +6516,7 @@ class SetupCheckStaticTest(unittest.TestCase):
     def test_a_kept_status_line_is_fine_and_named(self):
         # #210, with #209: the installer keeps another app's statusLine and its row reads `kept`, the command in the
         # row's Actual. The matrix passes a kept row; the skill names that command and repairs nothing.
-        text = read("skills", "setup-check", "SKILL.md")
+        text = read(*SETUP_CHECK)
         rows = [l for l in text.splitlines() if l.lstrip().startswith("|") and "`Status line command`" in l and "`kept`" in l]
         self.assertEqual(len(rows), 1, "one handover row for a kept status line")
         handover = rows[0].rstrip(" |").rsplit("|", 1)[1]
@@ -5032,7 +6543,7 @@ class SetupCheckStaticTest(unittest.TestCase):
         self.assertNotIn("($fontKept -and $KeepScheme)", row)
 
     def test_docs(self):
-        self.assertIn("/setup-check", read("docs", "manual.md"))
+        self.assertIn("/setup:setup-check", read("docs", "manual.md"))
         self.assertIn("Check a machine", read("docs", "manual.md"))
 
 
@@ -5607,8 +7118,8 @@ class NewPcBase:
     def test_the_claude_ai_switches_land_as_booleans_and_a_rerun_keeps_them(self):
         # The template's top-level booleans through step 4's read, merge and write: over an empty object (the clean slate's
         # fresh write merges into {} too), over the opposite values (the repo wins), and again over the result.
-        # disableClaudeAiConnectors left the template (the owner's ruling, 2026-12-09) and no install wrote it, so a
-        # value on the PC is the person's own: the merge leaves it as it is, and adds none where there was none.
+        # disableClaudeAiConnectors is back in the template by the owner's overrule of 2026-12-13 (spec #285, C33), so
+        # every install puts it back on, a PC's false included.
         body = ("$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
                 "$once = ConvertTo-SettingsJson (Merge-ClaudeSettings (ConvertFrom-JsonExact $in.text) $tpl 'C:\\r'); "
                 "$twice = ConvertTo-SettingsJson (Merge-ClaudeSettings (ConvertFrom-JsonExact $once) $tpl 'C:\\r'); "
@@ -5621,12 +7132,21 @@ class NewPcBase:
                 # Parsed, not byte for byte: a rerun replaces each template key, which moves it to the end.
                 self.assertEqual(json.loads(r["Twice"]), json.loads(r["Once"]))
                 written = json.loads(r["Once"])
-                if "disableClaudeAiConnectors" in current:
-                    self.assertIs(written["disableClaudeAiConnectors"], current["disableClaudeAiConnectors"])
-                else:
-                    self.assertNotIn("disableClaudeAiConnectors", written)
+                self.assertIs(written["disableClaudeAiConnectors"], True)
                 self.assertIs(written["syncClaudeAiPlugins"], False)
                 self.assertIs(written["syncClaudeAiSkills"], False)
+
+    def test_the_merge_keeps_every_plugin_switch_on_the_pc(self):
+        # C28 of spec #285: Matt Pocock's plugin is turned on by `claude plugin enable --scope user`, never through the
+        # template, because a template enabledPlugins would replace the PC's whole object and wipe the designer
+        # plugins' off entries, which keep them out of every session but a designer one.
+        plugins = {"logo-design@logo-design-skill": False, "frontend-design@claude-plugins-official": False,
+                   "mattpocock-skills@claude-plugins-official": True}
+        r = self.run_fn(self.SETTINGS_IO,
+                        "$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
+                        "ConvertTo-SettingsJson (Merge-ClaudeSettings (ConvertFrom-JsonExact $in.text) $tpl 'C:\\r')",
+                        text=json.dumps({"enabledPlugins": plugins}), template=os.path.join(ROOT, "settings.json"))
+        self.assertEqual(json.loads(r)["enabledPlugins"], plugins)
 
     # PR #172 round 2: the merge and its clean-ups look keys up ignoring case, so on a file whose keys differ only in
     # case they merged into the wrong spelling and dropped the user's keys. The install refuses such a file, untouched.

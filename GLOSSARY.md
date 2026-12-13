@@ -149,7 +149,7 @@ A claim about how the engine behaves, settled from its installed binary or its m
 ### The global layer
 
 **Global layer**:
-Everything this repo installs at user level, on every PC for every project: the template, the look, the global rules, the skills, two agents (the designer and the design critic), the saved workflows and the wiki.
+Everything this repo installs at user level, on every PC for every project: the template, the look, the global rules, the global skills, the saved workflows and the wiki. It also installs the lead plugin, the designer toolset and the two launchers.
 _Avoid_: global config
 
 **Global rules**:
@@ -157,7 +157,7 @@ The user-level rules file every session loads: the team-lead role and the few ru
 _Avoid_: global CLAUDE.md (that names the file, not what it holds), system prompt
 
 **Team lead**:
-The main agent of a session, which aligns with the user, plans, hands the building to subagents and remembers what each one taught it. Short form: the lead.
+The main agent of a session, which aligns with the user, plans, hands the building to subagents and remembers what each one taught it; in a project with a lead agent, that agent plays it. Short form: the lead.
 _Avoid_: orchestrator, coordinator, chief of staff (the skill it loads)
 
 **Brief**:
@@ -214,9 +214,16 @@ _Avoid_: reviewer (a review here is the pre-merge one)
 The `designer` command every shell gets, which starts a session as the designer with the designer settings.
 _Avoid_: alias, shortcut
 
-**Designer plugins**:
-The plugins installed at user level but turned off there, turned on only in designer sessions.
-_Avoid_: design plugins
+**Designer plugin**:
+claude-setup's own plugin holding the designer, the design critic and their skills, loaded only by the designer launcher.
+
+**Third-party designer plugins**:
+Other authors' plugins installed at user level but turned off there, turned on only in designer sessions.
+_Avoid_: designer plugins (that is claude-setup's own), design plugins
+
+**Designer toolset**:
+Everything only a designer session loads: the designer plugin and the third-party designer plugins.
+_Avoid_: designer kit
 
 **Taste notes**:
 The user's dated picks and rejections, with reasons, kept in the synced OneDrive folder so both PCs' designers know them; a preference becomes a rule only when it recurs.
@@ -225,13 +232,27 @@ _Avoid_: preferences, memory (auto-memory is Claude Code's own)
 ### The project toolset
 
 **Project toolset**:
-Everything claude-setup turns on or off for its own sessions only: Matt's plugin, the project trims, the gate and the roster.
+Everything a lead agent loads that other sessions don't: its settings, its project plugin, the lead plugin and the roster.
+
+**Lead agent**:
+A project's own team lead: its agent file, its settings file and its project plugin, started by the lead launcher.
+_Avoid_: project lead, main agent
+
+**Lead launcher**:
+The `lead` command every shell gets, which starts the current project's lead agent.
+_Avoid_: alias, shortcut
+
+**Lead plugin**:
+claude-setup's skills every lead agent loads.
+
+**Project plugin**:
+A project's own skills, loaded only by its lead agent.
 
 **Matt's plugin**:
-Matt Pocock's skills, enabled per project for the projects that follow his workflow.
+Matt Pocock's skills, on in every CLI session.
 
 **Project trims**:
-The skills a project turns off for its own sessions, on top of the ones the template turns off everywhere.
+The skills a project's lead agent turns off for its own sessions, on top of the ones the template turns off everywhere.
 
 **Spec**:
 An issue that describes a whole piece of work (the problem, the solution, the user stories and the decisions) and is split into tickets.

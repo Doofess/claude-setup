@@ -1,5 +1,8 @@
 {
-  "permissions": { "defaultMode": "bypassPermissions" },
+  "permissions": {
+    "defaultMode": "bypassPermissions",
+    "deny": ["Artifact", "ArtifactComments", "ArtifactData", "ArtifactCheck"]
+  },
   "model": "opus",
   "effortLevel": "xhigh",
   "theme": "custom:clear",
@@ -21,6 +24,7 @@
   "remoteControlAtStartup": true,
   "syncClaudeAiPlugins": false,
   "syncClaudeAiSkills": false,
+  "disableClaudeAiConnectors": true,
   "skillOverrides": {
     "docx": "off",
     "pdf": "off",
@@ -31,6 +35,9 @@
     "computer-use": "off",
     "anthropic-skills:deep-research": "off",
     "claude-approvals": "off",
-    "fewer-permission-prompts": "off"
+    "fewer-permission-prompts": "off",
+    "artifact-design": "off",
+    "artifact-diagramming": "off",
+    "artifact-capabilities": "off"
   }
 }

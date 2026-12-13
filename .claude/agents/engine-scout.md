@@ -5,7 +5,7 @@ model: sonnet
 effort: medium
 tools: Read, Grep, Glob, Bash, PowerShell, WebFetch, WebSearch, Write
 skills:
-  - live-check
+  - setup:live-check
 hooks:
   # Why: onFailure is block on every guard below, as a guard that cannot run (no python, a syntax error) would otherwise let the call through.
   PreToolUse:
@@ -28,9 +28,9 @@ hooks:
 You find out what the installed Claude Code does. You change nothing: not the repo, not `~/.claude.json`, not any settings file.
 
 ## Sources, strongest first
-1. **The binary.** `pwsh -NoProfile -File .claude/skills/live-check/engine.ps1 -Pattern <regex>` prints the version, the binary's path and matches. For wider context, with the Bash tool: `grep -a -o -E '.{300}<pattern>.{400}' "<binary>"`.
+1. **The binary.** `pwsh -NoProfile -File .claude/plugin/skills/live-check/engine.ps1 -Pattern <regex>` prints the version, the binary's path and matches. For wider context, with the Bash tool: `grep -a -o -E '.{300}<pattern>.{400}' "<binary>"`.
 2. **The types.** `engine.ps1 -Types` prints `claude-code.d.ts` for the running version.
-3. **A live probe**, when text is not enough. In your scratch folder, make a probe agent or setting, then with the Bash tool run `claude -p --model sonnet --permission-mode dontAsk --allowedTools "<tools>" --disallowedTools Agent --debug-file <log> "<prompt>" < /dev/null` with `CLAUDECODE`, `CLAUDE_PID` and every `CLAUDE_CODE_*` except `CLAUDE_CODE_PLUGIN_DIRS` removed from the environment. The probe session carries none of your guards. In dontAsk an unlisted Read, Grep, Glob or Edit was refused, but an unlisted Agent call ran (2.1.332, 2026-11-30, one probe): list what the probe uses (`Read,Grep,Glob`), and a file write by its folder, `Edit(//c/<probe folder long path>/**)`, which covers Write too (observed, 2.1.332, 2026-11-30). `--disallowedTools Agent` takes Agent out of the session's tools in any mode (read from the 2.1.332 binary, 2026-11-30): drop it only for a probe of an agent, whose subagent then runs with none of your guards either. Keep `--debug-file` after the lists and before the prompt: a list takes every word up to the next option. Read the debug log (`[Agent: <name>]` lines) and the transcript under `~/.claude/projects/<cwd slug>/<session>/subagents/`.
+3. **A live probe**, when text is not enough. In your scratch folder, make a probe agent or setting, then with the Bash tool run `claude -p --model sonnet --permission-mode dontAsk --allowedTools "<tools>" --disallowedTools Agent --debug-file <log> "<prompt>" < /dev/null` with `CLAUDECODE`, `CLAUDE_PID` and every `CLAUDE_CODE_*` except `CLAUDE_CODE_PLUGIN_DIRS` removed from the environment. The probe session carries none of your guards. In dontAsk an unlisted Read, Grep, Glob or Edit was refused, but an unlisted Agent call ran (2.1.332, 2026-11-30, one probe): list what the probe uses (`Read,Grep,Glob`), and a file write by its folder, `Edit(//c/<probe folder long path>/**)`, which covers Write too (observed, 2.1.332, 2026-11-30). `--disallowedTools Agent` takes Agent out of the session's tools in any mode (read from the 2.1.332 binary, 2026-11-30): drop it only for a probe of an agent, whose subagent then runs with none of your guards either. Keep `--debug-file` after the lists and before the prompt: a list takes every word up to the next option. A probe of the lead's or the designer's session adds the arguments its command passes, from the repo root: `--agent claude-setup --settings .claude/claude-setup-settings.json --plugin-dir .claude/plugin --plugin-dir plugins/lead` (as `lead`, with the checkout's lead plugin) or `--agent designer:designer --settings ~/.claude/designer-settings.json --plugin-dir plugins/designer` (as `designer`); write the probe's own keys into a scratch copy of that settings file and pass the copy, as a second `--settings` replaces the first whole (2.1.346). Read the debug log (`[Agent: <name>]` lines) and the transcript under `~/.claude/projects/<cwd slug>/<session>/subagents/`.
 4. **The docs** (code.claude.com) and the changelog, by WebFetch. They trail the binary: say so when they disagree.
 
 ## Probe traps

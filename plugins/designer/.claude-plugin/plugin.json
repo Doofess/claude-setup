@@ -1,0 +1,6 @@
+{
+  "name": "designer",
+  "version": "0.1.0",
+  "description": "The user's personal graphic designer: the designer and its design critic, their five skills and the Recraft MCP server, loaded only by the designer command.",
+  "author": { "name": "Doofess" }
+}

@@ -22,6 +22,20 @@ CHECK_EDIT = ("PostToolUse", "Edit|Write", "check_edit.py")
 BUILDER_GUARD = ("PreToolUse", "Bash|PowerShell", "git_guard.py builder")
 SCOUT_GUARD = ("PreToolUse", "Bash|PowerShell", "git_guard.py scout")
 TDD = "mattpocock-skills:tdd"
+# claude-setup's lead agent (spec #285, C5, C34): the main session `lead` starts, outside the 11, the one agent file with
+# the Agent tool; its settings file sits beside it as .claude/<name>-settings.json.
+LEAD = "claude-setup"
+LEAD_SETTINGS = os.path.join(ROOT, ".claude", LEAD + "-settings.json")
+# The project plugin (spec #285, C35, C10): this repo's own skills, named setup:<skill>, loaded only by `lead`. Not
+# claude-setup: `claude plugin validate` reserves every name starting with "claude-" (the owner's ruling on #285,
+# 2026-12-13).
+PROJECT = "setup"
+PROJECT_PLUGIN = os.path.join(ROOT, ".claude", "plugin")
+LIVE_CHECK = PROJECT + ":live-check"
+SETUP_CHECK = PROJECT + ":setup-check"
+# The arguments `lead` passes here (#293), with the checkout's plugins/lead in place of the install's copy.
+LEAD_LAUNCH = "--agent %s --settings .claude/%s-settings.json --plugin-dir .claude/plugin --plugin-dir plugins/lead" % (
+    LEAD, LEAD)
 
 # name: (model, effort, tools, preloaded skills, hooks as (event, matcher, script and arguments))
 # #286 (the owner, 2026-12-13): demo_guard.py is gone; a demo's stop through stop-demo.ps1 is an instruction now.
@@ -33,12 +47,12 @@ ROSTER = {
     "skill-writer": ("opus", "high", "Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill",
                      [TDD, "mattpocock-skills:writing-for-agents"], [CHECK_EDIT, BUILDER_GUARD]),
     "docs-writer": ("sonnet", "medium", "Read, Edit, Write, Grep, Glob, Bash", [], [BUILDER_GUARD]),
-    "engine-scout": ("sonnet", "medium", SCOUT_TOOLS, ["live-check"],
+    "engine-scout": ("sonnet", "medium", SCOUT_TOOLS, [LIVE_CHECK],
                      [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/claude-code"'), SCOUT_GUARD]),
     "platform-scout": ("sonnet", "medium", SCOUT_TOOLS, [],
                        [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/windows"'), SCOUT_GUARD]),
-    "live-checker": ("sonnet", "medium", "Read, Write, Grep, Glob, Bash, PowerShell", ["live-check"], [SCOUT_GUARD]),
-    "machine-checker": ("sonnet", "medium", "Read, Grep, Glob, Bash, PowerShell", ["setup-check"], [SCOUT_GUARD]),
+    "live-checker": ("sonnet", "medium", "Read, Write, Grep, Glob, Bash, PowerShell", [LIVE_CHECK], [SCOUT_GUARD]),
+    "machine-checker": ("sonnet", "medium", "Read, Grep, Glob, Bash, PowerShell", [SETUP_CHECK], [SCOUT_GUARD]),
     "test-runner": ("haiku", "low", "Bash, Read", [], [SCOUT_GUARD]),
     # The merger edits code when it resolves a conflict, so its edits are checked as a builder's are (#114).
     "merger": ("sonnet", "medium", "Read, Edit, Grep, Glob, Bash", [],
@@ -85,6 +99,9 @@ PLAYWRIGHT_TOOLS = {"browser_" + t for t in (
 BROWSER_JOB_TOOLS = {"browser_" + t for t in ("navigate", "resize", "wait_for", "snapshot", "take_screenshot", "close")}
 HOOK_COMMAND ='python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/'
 SUITE = "python tests/run.py"  # the whole Python suite, test classes in parallel (#91)
+# Each plugin claude-setup ships, by its folder (#289); `|| exit 1` stops at the first that fails.
+# #296: and the project plugin, .claude/plugin, validated beside them.
+PLUGINS_VALIDATE = 'for p in plugins/*/ .claude/plugin/; do claude plugin validate --strict "$p" || exit 1; done'
 # An async subagent's foreground shell call moves to the background after this, whatever its timeout (2.1.332).
 SUBAGENT_FOREGROUND_CAP_S = 180
 
@@ -95,6 +112,25 @@ def read(name):
     assert text.startswith("---\n"), name
     front, body = text[4:].split("\n---\n", 1)
     return front, body
+
+
+def repo_skill(name):
+    """A preloaded skill's SKILL.md in this repo: a global skill under skills/ by its bare name, a project plugin skill
+    under .claude/plugin/skills/ by <the plugin's name>:<skill>; None for a skill from elsewhere."""
+    plugin, _, skill = name.rpartition(":")
+    if not plugin:
+        path = os.path.join(ROOT, "skills", name, "SKILL.md")
+    else:
+        with open(os.path.join(PROJECT_PLUGIN, ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
+            if json.load(f)["name"] != plugin:
+                return None
+        path = os.path.join(PROJECT_PLUGIN, "skills", skill, "SKILL.md")
+    return path if os.path.isfile(path) else None
+
+
+def read_skill(name):
+    with open(repo_skill(name), encoding="utf-8") as f:
+        return f.read()
 
 
 def top(front):
@@ -166,7 +202,22 @@ class RosterTest(unittest.TestCase):
 
     def test_the_roster_is_exactly_these_11_files(self):
         self.assertEqual(len(ROSTER), 11)
-        self.assertEqual(sorted(os.listdir(AGENTS)), sorted(name + ".md" for name in ROSTER))
+        self.assertEqual(sorted(os.listdir(AGENTS)), sorted(name + ".md" for name in (*ROSTER, LEAD)))
+
+    def test_the_lead_agent_is_the_main_session_lead_starts_outside_the_roster(self):
+        # Spec #285, stories 44, 47 and 54: no session spawns it, it holds every tool (Agent among them, as the roster
+        # spawns nothing), and it carries no guard: the lead pushes and writes to GitHub behind the lead plugin's gate.
+        front, body = read(LEAD)
+        keys = top(front)
+        self.assertNotIn(LEAD, ROSTER)
+        self.assertEqual(keys["name"], LEAD)
+        for token in ("main session", "`lead`"):  # what keeps the lead from spawning it as a subagent
+            self.assertIn(token, keys["description"])
+        self.assertNotIn(": ", keys["description"])  # an unquoted `: ` would break the YAML
+        self.assertEqual(set(keys) - {"name", "description"}, set())  # every tool, the session's model, no hook
+        for pointer in ("`CLAUDE.md`", "`## The lead`"):
+            self.assertIn(pointer, body)
+        self.assertTrue(os.path.isfile(LEAD_SETTINGS))  # what makes the project one with a lead agent (story 46)
 
     def test_each_agent_has_its_name_description_model_effort_and_allowlist(self):
         for name, (model, effort, tools, _, _) in ROSTER.items():
@@ -188,16 +239,27 @@ class RosterTest(unittest.TestCase):
             self.assertEqual(self.agents[name][0].get("isolation"), "worktree" if name in BUILDERS else None, name)
 
     def test_the_project_bases_a_worktree_on_the_leads_head(self):
-        # Without it an isolated agent starts at the default branch, not at the integration tip (2.1.332).
-        with open(os.path.join(ROOT, ".claude", "settings.json"), encoding="utf-8") as f:
+        # Without it an isolated agent starts at the default branch, not at the integration tip (2.1.332); the lead's
+        # settings file carries it, and a --settings file's worktree.baseRef reaches its subagents (2.1.346).
+        with open(LEAD_SETTINGS, encoding="utf-8") as f:
             self.assertEqual(json.load(f)["worktree"], {"baseRef": "head"})
 
     def test_preloaded_skills_are_as_approved_and_every_one_resolves(self):
         for name, (_, _, _, skills, _) in ROSTER.items():
             self.assertEqual(items(self.agents[name][0].get("skills")), skills, name)
             for skill in skills:
-                in_repo = any(os.path.isfile(os.path.join(ROOT, folder, skill, "SKILL.md")) for folder in ("skills", os.path.join(".claude", "skills")))
-                self.assertTrue(in_repo or skill in OUTSIDE_SKILLS, skill)
+                self.assertTrue(repo_skill(skill) or skill in OUTSIDE_SKILLS, skill)
+
+    def test_the_project_skills_live_in_the_project_plugin_named_setup(self):
+        # Spec #285, stories 16, 18 and 42: only the lead and its subagents load them, as setup:<skill>; a skill
+        # left in .claude/skills/ would load in every session here, plain ones too.
+        with open(os.path.join(PROJECT_PLUGIN, ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["name"], PROJECT)
+        self.assertEqual(sorted(os.listdir(os.path.join(PROJECT_PLUGIN, "skills"))), ["live-check", "setup-check"])
+        self.assertFalse(os.path.exists(os.path.join(ROOT, ".claude", "skills")))
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "skills", "setup-check")))
+        for name in (LIVE_CHECK, SETUP_CHECK):
+            self.assertRegex(read_skill(name), r"\A---\nname: %s\n" % name.split(":")[1], name)
 
     def test_every_code_builder_preloads_tdd_and_knows_where_its_pointer_leads(self):
         # Why (#114): the Skill tool brings the whole skill listing into every spawn, and preloads arrive without it, so
@@ -212,9 +274,12 @@ class RosterTest(unittest.TestCase):
                 self.assertIn("`codebase-design`", self.section(name, "Pitfalls"), name)
         self.assertNotIn("skills", self.agents["docs-writer"][0])  # prose has no red-green loop
 
-    def test_matts_plugin_is_enabled_for_the_skills_that_come_from_it(self):
-        with open(os.path.join(ROOT, ".claude", "settings.json"), encoding="utf-8") as f:
-            self.assertIs(json.load(f)["enabledPlugins"]["mattpocock-skills@claude-plugins-official"], True)
+    def test_matts_plugin_comes_from_user_level_and_nothing_here_turns_it_off(self):
+        # #291: install.ps1 turns it on at user scope (MattPluginTest in tests/test_install.py); a project file that
+        # set it false would drop every code builder's preloaded tdd, with only a debug-log warning.
+        self.assertFalse(os.path.exists(os.path.join(ROOT, ".claude", "settings.json")))
+        with open(LEAD_SETTINGS, encoding="utf-8") as f:
+            self.assertNotIn("enabledPlugins", json.load(f))
 
     def test_scouts_cannot_edit_and_write_only_behind_the_notes_and_git_guards(self):
         for name in SCOUTS:
@@ -230,9 +295,10 @@ class RosterTest(unittest.TestCase):
 
     def test_every_agent_with_a_shell_carries_a_git_guard(self):
         # Why: a shell can push or write to GitHub; each role's profile (builder, merger, scout) says what it may do.
-        # Any agent file, not just the roster's: a new agent with a shell gets a profile too.
+        # Any agent file, not just the roster's: a new agent with a shell gets a profile too. The lead is the one that
+        # writes to GitHub, behind the lead plugin's gate (spec #285).
         for file in sorted(os.listdir(AGENTS)):
-            if not file.endswith(".md"):
+            if not file.endswith(".md") or file == LEAD + ".md":
                 continue
             front, _ = read(file[:-3])
             if not {"Bash", "PowerShell"}.intersection(top(front)["tools"].split(", ")):
@@ -265,9 +331,10 @@ class RosterTest(unittest.TestCase):
     def test_every_guard_fails_closed(self):
         # Why: a PreToolUse hook that cannot run (exit 127 with no python, exit 1 on a syntax error) lets the call run;
         # onFailure: block turns that into a refusal (2.1.332, probed in agent frontmatter on 2026-11-30, #95). The
-        # PostToolUse edit check is advice, so it has none. Any agent file, not just the roster's.
+        # PostToolUse edit check is advice, so it has none. Any agent file, not just the roster's, but the lead's, which
+        # carries no guard (test_the_lead_agent_is_the_main_session_lead_starts_outside_the_roster).
         for file in sorted(os.listdir(AGENTS)):
-            if not file.endswith(".md"):
+            if not file.endswith(".md") or file == LEAD + ".md":
                 continue
             front, _ = read(file[:-3])
             event, guards, reasons, shared = None, [], [], None
@@ -303,10 +370,9 @@ class RosterTest(unittest.TestCase):
         # owner): only a process the agent started, by its PID; never the terminal's processes or a port killer. The
         # agents that can run a demo also stop it only through the stop script, as the live-check skill says too.
         can_load = {name for name, (_, _, tools, skills, _) in ROSTER.items()
-                    if "live-check" in skills or "Skill" in tools.split(", ")}
+                    if LIVE_CHECK in skills or "Skill" in tools.split(", ")}
         self.assertEqual(set(DEMO_RUNNERS), can_load)
-        with open(os.path.join(ROOT, ".claude", "skills", "live-check", "SKILL.md"), encoding="utf-8") as f:
-            docs = {"live-check skill": f.read(), **{name: self.agents[name][1] for name in ROSTER}}
+        docs = {"live-check skill": read_skill(LIVE_CHECK), **{name: self.agents[name][1] for name in ROSTER}}
         for name, text in docs.items():
             lines = lines_with_text(text, "Stop only processes you started yourself, by their PID")
             self.assertEqual(len(lines), 1, name)
@@ -478,11 +544,8 @@ class RosterTest(unittest.TestCase):
             head, guards = self.agents[name][1].split("\n## Guards\n", 1)
             docs = {name: head + guards.partition("\n## ")[2]}
             for skill in skills:
-                for folder in ("skills", os.path.join(".claude", "skills")):
-                    path = os.path.join(ROOT, folder, skill, "SKILL.md")
-                    if os.path.isfile(path):
-                        with open(path, encoding="utf-8") as f:
-                            docs[skill] = f.read()
+                if repo_skill(skill):
+                    docs[skill] = read_skill(skill)
             for doc, text in docs.items():
                 for shell, patterns in only.items():
                     if "every command with the %s tool" % shell in " ".join(text.split()):
@@ -692,6 +755,9 @@ class RosterTest(unittest.TestCase):
         suite = SUITE
         mod = "claude plugin test mods/session-cards"
         validate = "claude plugin validate --strict mods/session-cards"  # #107: --strict fails on a type error
+        # #289: every folder under plugins/ (the lead plugin, the designer's), validated as the mod is, so a plugin
+        # added later needs no new command.
+        plugins = PLUGINS_VALIDATE
         for name, commands in {
             "statusbar-dev": [suite, "python -m unittest tests.test_statusbar -q"],
             "mod-dev": [suite, mod, validate],
@@ -699,16 +765,19 @@ class RosterTest(unittest.TestCase):
             "installer-dev": [suite, "tests.test_install.ParseTest_powershell", "install.ps1 -Check",
                               "python -m unittest tests.test_install.<Class> -q", suite + " -p test_install.py"],
             "skill-writer": [suite, "python -m unittest tests.test_agent_hooks.<Class> -q",
-                             suite + " -p test_agent_hooks.py"],
+                             suite + " -p test_agent_hooks.py", plugins],
             "docs-writer": [suite],
-            "test-runner": [suite, mod, validate],
-            "merger": [suite, mod, validate],  # #103 item 8: the merge commit's mod is type-checked too
+            "test-runner": [suite, mod, validate, plugins],
+            "merger": [suite, mod, validate, plugins],  # #103 item 8: the merge commit's mod is type-checked too
             "live-checker": ["capture.ps1", "python statusbar.py --demo"],  # the docs picture's sample (#94)
-            "engine-scout": [".claude/skills/live-check/engine.ps1"],
+            "engine-scout": [".claude/plugin/skills/live-check/engine.ps1"],
             "machine-checker": ["install.ps1 -Check -Json"],
         }.items():
             for command in commands:
                 self.assertIn(command, self.agents[name][1], name)
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            tests = f.read().split("\n## Tests\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn(plugins, tests)
 
     def test_every_claude_session_an_agent_starts_runs_outside_bypass(self):
         # #113 (SIM 0009 attempt 3): a `claude -p` from an agent's shell takes the user's bypass default and none of the
@@ -724,11 +793,26 @@ class RosterTest(unittest.TestCase):
                 self.assertIn("--permission-mode dontAsk", command, name)
                 self.assertRegex(command, r"--disallowedTools Agent --", name)
         self.assertGreaterEqual(found, 3)
+        # Spec #285, story 53 (C31): the skill-name check starts the session `lead` starts here, by the arguments the
+        # lead command passes, with the checkout's own plugins/lead (the install's copy is main's); a plain session
+        # lists none of the project's or the lead plugin's skills.
+        checks = [(name, c) for name, text in texts.items() for c in re.findall(r"`(claude -p [^`]+)`", text)
+                  if "list your skill names" in c]
+        self.assertEqual(sorted(name for name, _ in checks), ["CLAUDE.md", "skill-writer"])
+        for name, command in checks:
+            self.assertIn(LEAD_LAUNCH, command, name)
         probe = next(c for c in re.findall(r"`(claude -p [^`]+)`", self.agents["engine-scout"][1]) if "<prompt>" in c)
         # Why the tool list before --debug-file: --allowedTools takes every word up to the next option, the prompt too.
         # Why --disallowedTools Agent: dontAsk let an unlisted Agent call run (2.1.332), and its subagent carries none
         # of the scout's guards; a deny rule drops the tool in any mode (#119 review).
         self.assertRegex(probe, r'--allowedTools "[^"]+" --disallowedTools Agent --debug-file <log> "<prompt>"')
+        # C31: a probe of the lead's or the designer's session takes its launcher's arguments, and puts the probe's own
+        # keys into a copy of the launcher's settings file, as a second --settings replaces the first whole (2.1.346).
+        step = self.section("engine-scout", "Sources, strongest first")
+        step = step[step.index("3. **A live probe**"):step.index("\n4. ")]
+        designer = "--agent designer:designer --settings ~/.claude/designer-settings.json --plugin-dir plugins/designer"
+        for token in (LEAD_LAUNCH, designer, "a second `--settings`"):
+            self.assertIn(token, step)
 
     def test_every_tracked_top_level_entry_has_a_builder_and_the_global_ones_are_on_the_map(self):
         # #94 item 10: workflows/ shipped with no builder and was missing from "What lives where". #103 (the user,
@@ -754,19 +838,21 @@ class RosterTest(unittest.TestCase):
                 self.assertIn(file, description, name)
         self.assertIn("`workflows/`", rows["skill-writer"])
         self.assertIn("`workflows/`", self.scope("skill-writer"))
+        # #289 (spec #285, C13): the plugins claude-setup ships are skill-writer's; their install is installer-dev's.
+        self.assertIn("`plugins/`", rows["skill-writer"])
+        self.assertIn("`plugins/`", self.scope("skill-writer"))
         global_layer = next(line for line in text.splitlines() if line.startswith("- The global layer, installed"))
         self.assertIn("`workflows/`", global_layer)
-        # #190 (spec #182): the designer's two agent files are the global layer's one exception to no user-level agents.
-        self.assertIn("`agents/`", rows["skill-writer"])
-        self.assertIn("`agents/`", global_layer)
+        # #290 (spec #285): the designer toolset is one plugin, skill-writer's, which only the designer command loads.
+        self.assertIn("`plugins/designer/`", rows["skill-writer"])
+        self.assertIn("`plugins/designer/`", global_layer)
 
     def test_mod_dev_reads_the_surfaces_a_mod_cannot_change_before_it_builds(self):
         # #98 item 7: #94 dropped mod-dev's live-check preload and with it the list of engine behaviours the d.ts cannot
         # show, so a ticket for one got built around instead of reported. The pointer names a section that resolves.
-        line = next(line for line in self.section("mod-dev", "Pitfalls").splitlines() if "`.claude/skills/live-check/SKILL.md`" in line)
+        line = next(line for line in self.section("mod-dev", "Pitfalls").splitlines() if "`.claude/plugin/skills/live-check/SKILL.md`" in line)
         section = re.search(r'"([^"]+)"', line).group(1)
-        with open(os.path.join(ROOT, ".claude", "skills", "live-check", "SKILL.md"), encoding="utf-8") as f:
-            headings = [h for h in f.read().splitlines() if h.startswith("## ")]
+        headings = [h for h in read_skill(LIVE_CHECK).splitlines() if h.startswith("## ")]
         self.assertEqual(len([h for h in headings if h[3:].startswith(section)]), 1, section)
         self.assertIn("report", line)
 
@@ -1016,17 +1102,62 @@ class RosterTest(unittest.TestCase):
         with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
             section = f.read().split("\n## Agents\n", 1)[1]
         self.assertNotIn("\n## ", section)  # the last section of the file
-        for name in ROSTER:
+        for name in (*ROSTER, LEAD):
             self.assertIn("`%s`" % name, section)
         for script in sorted(os.listdir(HOOKS)):
             if script.endswith(".py"):
                 self.assertIn("`" + script, section)
 
 
+class LeadInClaudeMdTest(unittest.TestCase):
+    """#296 (spec #285): CLAUDE.md says what the lead agent loads, where the gate lives and what a plain session gets."""
+
+    def setUp(self):
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            self.text = f.read()
+
+    def section(self, heading):
+        return self.text.split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
+
+    def test_what_lives_where_names_the_lead_agent_its_files_and_the_plain_session(self):
+        where = self.section("What lives where")
+        lead = [line for line in where.splitlines() if "`.claude/agents/%s.md`" % LEAD in line]
+        self.assertEqual(len(lead), 1, where)
+        for token in ("`lead`", "`.claude/%s-settings.json`" % LEAD, "`.claude/plugin/`", "`%s`" % LIVE_CHECK,
+                      "`%s`" % SETUP_CHECK, "lead plugin"):
+            self.assertIn(token, lead[0])
+        # Story 45: a plain `claude` here gets user level alone, and the global rules' Scope says what it does.
+        plain = [line for line in where.splitlines() if "plain" in line and "`claude`" in line]
+        self.assertEqual(len(plain), 1, where)
+        self.assertIn("Scope", plain[0])
+        # Story 21: the project settings file is gone, so nothing here says what it holds.
+        self.assertNotIn("`.claude/settings.json`", self.text)
+
+    def test_the_flow_runs_the_lead_plugins_review_behind_its_gate(self):
+        flow = self.section("Flow")
+        self.assertIn("`lead:pre-merge-review`", flow)
+        hooks = "plugins/lead/hooks/hooks.json"
+        self.assertTrue(os.path.isfile(os.path.join(ROOT, hooks)))
+        gate = [line for line in flow.splitlines() if "`%s`" % hooks in line]
+        self.assertEqual(len(gate), 1, flow)
+        for token in ("lead plugin", "gate"):
+            self.assertIn(token, gate[0])
+
+    def test_the_agents_section_keeps_the_lead_outside_the_11(self):
+        agents = self.section("Agents")
+        rows = re.findall(r"^\| `([\w-]+)` \|", agents, re.MULTILINE)
+        self.assertEqual(sorted(rows), sorted(ROSTER))  # the table stays the 11 (story 54)
+        lead = [line for line in agents.splitlines() if line.startswith("- **The lead agent**")]
+        self.assertEqual(len(lead), 1, agents)
+        # The rows above keep it outside the 11 and its frontmatter gives it every tool; the line names the lead agent
+        # and the Agent tool only it holds.
+        for token in ("`%s`" % LEAD, "Agent tool"):
+            self.assertIn(token, lead[0])
+
+
 def setup_check_steps():
     """setup-check's step titles, in order: the bold lead of each numbered step, its final full stop dropped."""
-    with open(os.path.join(ROOT, "skills", "setup-check", "SKILL.md"), encoding="utf-8") as f:
-        return [re.sub(r"\.$", "", t) for t in re.findall(r"^\d+\. \*\*(.+?)\*\*", f.read(), re.MULTILINE)]
+    return [re.sub(r"\.$", "", t) for t in re.findall(r"^\d+\. \*\*(.+?)\*\*", read_skill(SETUP_CHECK), re.MULTILINE)]
 
 
 class MachineCheckerStepsTest(unittest.TestCase):

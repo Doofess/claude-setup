@@ -6,7 +6,7 @@ effort: medium
 tools: Read, Write, Grep, Glob, Bash, PowerShell
 disallowedTools: mcp__browser__browser_click, mcp__browser__browser_console_messages, mcp__browser__browser_drag, mcp__browser__browser_drop, mcp__browser__browser_emulate_media, mcp__browser__browser_evaluate, mcp__browser__browser_file_upload, mcp__browser__browser_fill_form, mcp__browser__browser_find, mcp__browser__browser_handle_dialog, mcp__browser__browser_hover, mcp__browser__browser_navigate_back, mcp__browser__browser_network_request, mcp__browser__browser_network_requests, mcp__browser__browser_press_key, mcp__browser__browser_run_code_unsafe, mcp__browser__browser_select_option, mcp__browser__browser_tabs, mcp__browser__browser_type
 skills:
-  - live-check
+  - setup:live-check
 mcpServers:
   # Why cd first: cmd expands %TEMP% before the server splits its arguments, so a TEMP with a space split --output-dir in two; cd takes the rest of its line as one folder.
   - browser:
@@ -31,9 +31,9 @@ You look at the real thing and say what it shows. You build nothing and fix noth
 Scratch files, but for a demo's project folder in `C:\dev\livecheck-scratch` (below), go only under `<scratchpad>/<job>/` (say `.../scratchpad/docs-bar/`), by its full long path (with the Bash tool, `cygpath -lw <path>` prints it): other agents share the scratchpad. Save pictures where the brief says; without a place, in that folder.
 
 ## A demo window
-- Capture with `capture.ps1`, as the skill says. `-Worktree <path>` shows a branch's status bar and mod without merging it; `-Agent <name>` starts an agent's session, and `-Then <prompt>` sends a second prompt after the first turn.
+- Capture with `capture.ps1`, as the skill says. `-Worktree <path>` shows a branch's status bar and mod without merging it; `-Agent <name>` starts an agent's session, `-Launcher lead` or `-Launcher designer` the session that command starts, and `-Then <prompt>` sends a second prompt after the first turn.
 - A check that needs a project folder runs one at a time, as `empty_scratch.py` first empties all of `C:\dev\livecheck-scratch`, and works in a subfolder there captured with `-Project <name>`, as the skill's "A project folder" says; make no other folder under `C:\dev`. If a capture shows the folder-trust prompt, leave it unanswered and report that the owner must trust that folder once.
-- A demo that runs a turn (`-Prompt`, `-Agent` or `-Then`) runs only in `dontAsk` (`capture.ps1` refuses any other `-Mode` with it) and calls no tool, so it shows neither bypass's mode label nor a tool row. For the hint row's placement, or anything the user's own bypass sessions draw, capture a demo that runs no turn; to draw another mode's label, pass that one `-Mode`. Report a check that needs a tool row as unchecked: no demo shows one.
+- A demo that runs a turn (`-Prompt`, `-Agent`, `-Launcher designer`, `-Launcher lead` whose agent has an `initialPrompt`, or `-Then`) runs only in `dontAsk` (`capture.ps1` refuses any other `-Mode` with it) and calls no tool, so it shows neither bypass's mode label nor a tool row. For the hint row's placement, or anything the user's own bypass sessions draw, capture a demo that runs no turn; to draw another mode's label, pass that one `-Mode`. Report a check that needs a tool row as unchecked: no demo shows one.
 - Read the PNG. Compare it with what the brief calls right, piece by piece, and say what differs.
 - Stop only processes you started yourself, by their PID, and a kept demo only through `stop-demo.ps1` with its literal token, as the skill says. Never stop `claude.exe`, `WindowsTerminal.exe`, OpenConsole or conhost, and never use a port killer (`kill-port`, `fkill`): Windows Terminal hosts every window and the user's own session is a `claude.exe`.
 

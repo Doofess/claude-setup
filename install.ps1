@@ -7,15 +7,20 @@
   1. Backs up ~/.claude/{CLAUDE.md,settings.json,statusbar.py,statusline.py,keybindings.json,claude-setup-state.json,agents/}
      and ~/.claude.json to ~/.claude/backups/claude-setup-<stamp>/
   2. Once per PC (the `cleanSlate` key in ~/.claude/claude-setup-state.json), resets the PC to a clean slate: uninstalls
-     every user-scope plugin (project and local scope ones are listed with the command to run in their project), removes
+     every user-scope plugin but Matt Pocock's (project and local scope ones are listed with the command to run in
+     their project, but Matt Pocock's, which step 10 uninstalls), removes
      every plugin marketplace but claude-plugins-official, deletes ~/.claude/agents/*, ~/.claude/CLAUDE.md, the
      underwater-photoshop, find-skills and codex skill folders and ~/.claude/photo-edit, removes the Kotlin language
      server (%LOCALAPPDATA%\Programs\kotlin-lsp and its user Path entry), drops claudeInChromeDefaultEnabled and every
      project's disabledMcpServers from ~/.claude.json (clean_slate.py), and writes ~/.claude/settings.json fresh from
      the template. The key is written only when nothing failed
-  3. Copies statusbar.py, themes/, skills/ and the saved workflows (workflows/*.js, into ~/.claude/workflows/, where a
-     workflow the user added stays) into ~/.claude, deletes the retired skill folder ~/.claude/skills/app-icon (copied
-     into the backup folder's skills\ first), writes global/CLAUDE.md as ~/.claude/CLAUDE.md when that
+  3. Copies statusbar.py, themes/, skills/ (each folder with a SKILL.md) and the lead plugin's pre-merge-review, and
+     the saved workflows (workflows/*.js, into ~/.claude/workflows/, where a
+     workflow the user added stays) into ~/.claude, deletes the retired skill folders ~/.claude/skills/app-icon, the
+     five designer-* ones and setup-check (copied into the backup folder's skills\ first) and the retired agent files
+     ~/.claude/agents/designer.md and design-critic.md (copied into its agents\ first), copies main's plugins/lead and
+     plugins/designer to ~/.claude/claude-setup-plugins\<name>, the copies the launchers load (a file the plugin no
+     longer has goes; no __pycache__), writes global/CLAUDE.md as ~/.claude/CLAUDE.md when that
      is missing or differs (after step 2, which deletes the old one once per PC), and clones Doofess/agent-wiki to
      C:\dev\agent-wiki, whatever folder this clone is in, when it is missing or fast-forwards it when it is clean and
      behind, through git with gh's credentials. A wiki with local changes or unpushed commits is reported and left as it is.
@@ -31,11 +36,15 @@
      then autoMemoryDirectory in its .claude/settings.local.json, the old file backed up and listed in .git/info/exclude
      when git does not ignore it; never at user level) and keeps ~/.claude/keybindings.json in step with
      <OneDrive>\Claude\keybindings.json, the newer winning and the overwritten side backed up; step 5's change to the
-     file is sent on after it. Then installs the designer: agents/*.md into ~/.claude/agents (a file of the user's there
-     stays), ~/.claude/designer-settings.json (effortLevel high, the designer plugins on), the `designer` command (designer.cmd for cmd and both
-     PowerShells, designer for Git Bash, each running claude --agent designer --settings <that file> with the arguments
-     typed after it) in %LOCALAPPDATA%\designer-tools\bin, put on the user Path, and the taste-notes folder
-     <OneDrive>\Claude\designer
+     file is sent on after it. Then installs the designer: ~/.claude/designer-settings.json (effortLevel high, the designer plugins on), the `designer` command (designer.cmd for cmd and both
+     PowerShells, designer for Git Bash, each running claude --agent designer:designer --settings <that file>
+     --plugin-dir <step 3's designer plugin copy> with the arguments typed after it, or with /designer:loop when none
+     were typed) in %LOCALAPPDATA%\designer-tools\bin, put on the user Path, and the taste-notes folder
+     <OneDrive>\Claude\designer. Beside designer goes the `lead` command (lead.cmd, and lead for Git Bash): from the
+     repo's top level, never a worktree, it finds the one .claude/<name>-settings.json with .claude/agents/<name>.md
+     and runs claude --agent <name> --settings <that file> [--plugin-dir .claude\plugin when there] --plugin-dir
+     <step 3's lead plugin copy> with the arguments typed after it; none, several, a missing agent file, a worktree or a
+     typed --agent, --settings or --plugin-dir stops it with one line
   5. Removes the retired visual setup (custom theme, status line, readable-session mod, keybinding, Windows Terminal
      Readable scheme) from the machine
   6. Installs a Nerd Font through winget when the machine has none, and sets terminal/profile.json's font (face and
@@ -59,12 +68,13 @@
      resvg, ImageMagick 7, Inkscape and pastel (winget; the ImageMagick and Inkscape installers are machine-wide, so
      Windows asks for permission; an ImageMagick 7 already there is upgraded in place), svgo (npm) and the vtracer CLI (its pinned release zip, into
      %LOCALAPPDATA%\designer-tools\bin, added to the user Path); never Photoshop. Then installs Matt Pocock's plugin
-     (mattpocock-skills@claude-plugins-official, which this repo's .claude/settings.json enables) at project scope from
-     this clone when it is not installed for it, adding the claude-plugins-official marketplace first when it is missing.
-     Then, on every run and after step 2, the designer plugins: a checkout of logo-design-skill's repo at the commit
-     read (e9eaddc) in %LOCALAPPDATA%\designer-tools, added as the logo-design-skill marketplace (one known from
-     anywhere else is removed first), then logo-design, frontend-design and mattpocock-skills installed at user scope
-     and turned off there
+     (mattpocock-skills@claude-plugins-official) at user scope when it is missing there, adding the
+     claude-plugins-official marketplace first when it is missing, turns it on there (claude plugin enable --scope
+     user) when it is off, and uninstalls each install of it at project scope, putting back the clone's
+     .claude/settings.json the uninstall rewrites. Then, on every run and after step 2, the designer plugins: a
+     checkout of logo-design-skill's repo at the commit read (e9eaddc) in %LOCALAPPDATA%\designer-tools, added as the
+     logo-design-skill marketplace (one known from anywhere else is removed first), then logo-design and
+     frontend-design installed at user scope and turned off there
  11. Runs the status bar command from the installed settings.json on sample data and fails when its line is wrong
      (only our own command: another app's is not run, and its `Status line command` row reads kept)
  12. Checks the session-cards mod is in CLAUDE_CODE_PLUGIN_DIRS (this clone's, or a worktree's main checkout's) and
@@ -72,9 +82,10 @@
  13. Prints the `Same experience` table (font, colour scheme, the settings file, Claude Code theme, status line, Opus
      5.5's auto-compact window, mod folder, tool versions and the native Claude Code install, the global rules file,
      the saved workflows, the agent-wiki clone, this clone's and the wiki's commit identities, the pre-merge gate
-     script, no retired skill folder, ruff, Biome, Matt Pocock's plugin, the designer's tools and the newest Photoshop ProgID, the designer's agent
-     files, settings file, launcher, the file each shell (Windows PowerShell, PowerShell 7, Git Bash, cmd) runs for
-     `designer`, the taste-notes folder and the designer plugins, and the OneDrive sync's folder, shared memory, keybindings and memory
+     script, no retired skill folder or agent file, the two plugin copies, ruff, Biome, Matt Pocock's plugin on at user scope, the designer's tools and the newest Photoshop ProgID, the designer's
+     settings file, launcher, the file each shell (Windows PowerShell, PowerShell 7, Git Bash, cmd) runs for
+     `designer`, the lead launcher and the file each shell runs for `lead`, the taste-notes folder and the designer
+     plugins, and the OneDrive sync's folder, shared memory, keybindings and memory
      conflicts) and fails when a row is FAIL
 
 .PARAMETER SkipFont
@@ -103,6 +114,16 @@
   anthropics/claude-plugins-official for that marketplace), and the settings file's bytes put back after the install
   rewrites it. Then one row per enabled plugin, a FAIL when its marketplace is known here from another source than
   extraKnownMarketplaces gives, or without a pin it gives (the add cannot take a sub-path or sparsePaths).
+  A project with a lead agent (.claude/<name>-settings.json and .claude/agents/<name>.md) has its lead settings file
+  read too: each marketplace plugin it turns on is installed at user scope, from no clone, and turned off there on
+  every run that finds it on (the lead file turns it on for the lead's sessions), its row a FAIL while it stays on;
+  one the user had on at user scope before -Project installed it is theirs and stays on. The `Lead settings` row fails
+  a file that is not JSON or sets advisorModel, autoMemoryDirectory or env.CLAUDE_CODE_PLUGIN_DIRS. The tracked
+  .claude/settings.json's plugins are still installed at project scope, as above, and one both files turn on only
+  that way. The lead file's plugins are recorded under leadPlugins in the state file, for /setup:setup-check. Several
+  such files, or one without its agent file, fail that row and install none of a lead file's plugins; the tracked
+  file's still are. Matt Pocock's plugin, on at user scope from the
+  PC's own run, is never installed by -Project, whichever file names it.
   It first makes step 1's backup, since adding a marketplace and installing rewrite the plugin records.
   It then shares the clone's auto-memory through <OneDrive>\Claude as step 4 does for this clone, records the clone
   in the state file (sharedMemoryClones) so the PC's -Check covers it, and adds the OneDrive folder and Shared memory rows.
@@ -141,7 +162,7 @@ function Write-Utf8NoBom($path, $text) {
 }
 
 function Set-StateRepo([string]$statePath, [string]$repoDir, [string[]]$flags = @()) {
-  # Records the clone and the keep flags this install ran with (-KeepFont, -KeepScheme, -SkipFont; /setup-check and
+  # Records the clone and the keep flags this install ran with (-KeepFont, -KeepScheme, -SkipFont; /setup:setup-check and
   # shell_matrix.py read them so a check or repair respects them) in the state file. Keeps every other key; writes
   # only on change. `flags` is always written as a JSON array, [] when empty.
   $state = $null
@@ -1072,9 +1093,10 @@ function Set-StateValue([string]$statePath, [string]$name, $value) {
 # the session (@inline) and claude.ai (@synced) ones are not the setup's, so they stay. A plugin at project or local scope
 # is not touched: it comes back as Elsewhere (Id, Scope, Path, Errors: the entry's errors, such as "enabled in project
 # settings but isn't installed") for the caller to print. $claude runs the CLI: a scriptblock that gets the arguments,
-# so a test can pass a fake. A failed uninstall, or a list that cannot be read, is added to $failed.
-function Remove-AllUserPlugins([scriptblock]$claude = { & claude @args }, $failed = $null) {
-  $r = [pscustomobject]@{ Removed = @(); Elsewhere = @() }
+# so a test can pass a fake. A failed uninstall, or a list that cannot be read, is added to $failed. Plugin $keep at user
+# scope is not uninstalled: it comes back in Kept.
+function Remove-AllUserPlugins([scriptblock]$claude = { & claude @args }, $failed = $null, [string]$keep = '') {
+  $r = [pscustomobject]@{ Removed = @(); Elsewhere = @(); Kept = @() }
   try {
     # An empty string goes through ConvertFrom-Json without an error, so a CLI that failed and printed nothing would read
     # as "no plugins" and the reset would be recorded as done.
@@ -1090,7 +1112,8 @@ function Remove-AllUserPlugins([scriptblock]$claude = { & claude @args }, $faile
   foreach ($p in $listed) {
     $id = [string]$p.id
     if ($id -match '@(builtin|inline|synced)$') { continue }
-    if ($p.scope -eq 'user') {
+    if ($p.scope -eq 'user' -and $keep -and $id -eq $keep) { $r.Kept += $id }
+    elseif ($p.scope -eq 'user') {
       $global:LASTEXITCODE = 0
       & $claude plugin uninstall $id --scope user 2>&1 | Out-Null
       if ($LASTEXITCODE -eq 0) { $r.Removed += $id } elseif ($null -ne $failed) { $failed.Add("uninstall $id") }
@@ -1168,10 +1191,36 @@ function Remove-NamedFolders([string[]]$names, [string]$parent) {
   return $removed
 }
 
+# The skill folders step 3 copies into ~/.claude/skills: each folder under $repo\skills that holds a SKILL.md, then the
+# lead plugin's pre-merge-review, its one source, until its retirement ticket (#292, spec #285, C18). A folder without a
+# SKILL.md is no skill: a skill moved out of skills/ survives in an existing clone as its ignored __pycache__ alone, and
+# copying that would make a user-level folder of it. Reads only.
+function Get-UserSkillSources([string]$repo) {
+  $dirs = @(Get-ChildItem -LiteralPath (Join-Path $repo 'skills') -Directory -ErrorAction SilentlyContinue | Sort-Object Name)
+  $dirs += @(Get-Item -LiteralPath (Join-Path $repo 'plugins\lead\skills\pre-merge-review') -ErrorAction SilentlyContinue)
+  @($dirs | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'SKILL.md') -PathType Leaf } | ForEach-Object { $_.FullName })
+}
+
+# Copies each skill folder in $sources into $skillsDir\<its name>, file by file (Get-PluginFiles: no __pycache__),
+# overwriting only those files, so a skill's own files on the PC (a local .venv) stay. Returns the names it copied.
+function Install-UserSkills([string[]]$sources, [string]$skillsDir) {
+  foreach ($src in $sources) {
+    $name = Split-Path $src -Leaf
+    foreach ($f in @(Get-PluginFiles $src)) {
+      $d = Join-Path (Join-Path $skillsDir $name) $f
+      New-Item -ItemType Directory -Force (Split-Path $d) | Out-Null
+      Copy-Item -LiteralPath (Join-Path $src $f) -Destination $d -Force
+    }
+    $name
+  }
+}
+
 # Skill folders under ~/.claude/skills that the setup has retired, taken off on every run (not once, as the clean slate's
 # are): app-icon, the retired icon-creator agent's, which designer-app-icons replaced (#199). Its override left the
-# template with it, so a folder left behind would load as an active skill.
-$retiredSkills = @('app-icon')
+# template with it, so a folder left behind would load as an active skill. Then the five designer skills, which the
+# designer plugin holds now as designer:app-icons and so on (#292, spec #285), so no session but the designer's lists them.
+# Then setup-check, which claude-setup's project plugin holds now as setup:setup-check, run through `lead` (#296, #298).
+$retiredSkills = @('app-icon', 'designer-app-icons', 'designer-brief', 'designer-loop', 'designer-photoshop', 'designer-taste', 'setup-check')
 
 # Copies each folder in $names found under $skillsDir into $backup\skills, then deletes it; every other skill stays.
 # -DryRun changes nothing. Returns Removed (the names it deleted) and the `Retired skills` row as the PC is left: ok when
@@ -1192,6 +1241,33 @@ function Remove-RetiredSkills([string[]]$names, [string]$skillsDir, [string]$bac
   $status = 'ok'
   if ($left.Count) { $actual = ($left -join ', ') + ' present'; $status = 'FAIL' }
   $row = [pscustomobject]@{ Name = 'Retired skills'; Expected = 'none of ' + ($names -join ', ') + ' in ~/.claude/skills'; Actual = $actual; Status = $status }
+  return [pscustomobject]@{ Removed = $removed; Row = $row }
+}
+
+# Agent files under ~/.claude/agents that the setup has retired, taken off on every run as the retired skills are: the
+# designer and its critic, which the designer plugin holds now (#292, spec #285, C21). The step-1 install wrote them;
+# left there they would load in every session.
+$retiredAgents = @('designer.md', 'design-critic.md')
+
+# Copies each file in $names found in $agentsDir into $backup\agents, then deletes it; every other agent file stays.
+# -DryRun changes nothing. Returns Removed (the names it deleted) and the `Retired agents` row as the PC is left: ok when
+# none of them is there, FAIL when one is.
+function Remove-RetiredAgents([string[]]$names, [string]$agentsDir, [string]$backup, [switch]$DryRun) {
+  $removed = @()
+  foreach ($n in $names) {
+    $p = Join-Path $agentsDir $n
+    if ($DryRun -or -not (Test-Path -LiteralPath $p -PathType Leaf)) { continue }
+    $saved = Join-Path $backup 'agents'
+    New-Item -ItemType Directory -Force $saved | Out-Null
+    Copy-Item -LiteralPath $p (Join-Path $saved $n) -Force
+    Remove-Item -LiteralPath $p -Force
+    $removed += $n
+  }
+  $left = @($names | Where-Object { Test-Path -LiteralPath (Join-Path $agentsDir $_) -PathType Leaf })
+  $actual = 'none'
+  $status = 'ok'
+  if ($left.Count) { $actual = ($left -join ', ') + ' present'; $status = 'FAIL' }
+  $row = [pscustomobject]@{ Name = 'Retired agents'; Expected = 'none of ' + ($names -join ', ') + ' in ~/.claude/agents'; Actual = $actual; Status = $status }
   return [pscustomobject]@{ Removed = $removed; Row = $row }
 }
 
@@ -1349,7 +1425,7 @@ function Remove-StateValue([string]$statePath, [string]$name) {
 function Invoke-CleanSlate([string]$id, [string]$claudeDir, [string]$claudeJson, [string]$statePath, [string]$repoDir, $template,
                            [string]$kotlinRoot, [string]$pyScript, [scriptblock]$claude = { & claude @args },
                            [scriptblock]$python = { & python -S @args }, [string]$pathSubKey = 'Environment',
-                           [string]$setupPlugin = '', [scriptblock]$git = { & git @args }) {
+                           [string]$setupPlugin = '') {
   $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
   $cleanSlateSkills = @('underwater-photoshop', 'find-skills', 'codex')   # folders under ~/.claude/skills; photo-edit is a folder of ~/.claude itself
   $keepMarketplace = 'claude-plugins-official'
@@ -1367,25 +1443,22 @@ function Invoke-CleanSlate([string]$id, [string]$claudeDir, [string]$claudeJson,
     }
   }
 
-  # 1. Plugins at user scope; the others are listed with the command to run in their project, but $setupPlugin at project
-  # scope for this clone (Test-UnderFolder of its main checkout, as Get-ProjectPluginState reads it): the setup installs
-  # that one itself.
+  # 1. Plugins at user scope, but $setupPlugin, which the setup keeps on there (Install-UserPlugin); the others are
+  # listed with the command to run in their project, but $setupPlugin at project scope, which the setup uninstalls itself.
   & $step 'plugins' 'plugins' {
     $failed = New-Object 'System.Collections.Generic.List[string]'
-    $pl = Remove-AllUserPlugins $claude $failed
+    $pl = Remove-AllUserPlugins $claude $failed $setupPlugin
     foreach ($p in $pl.Removed) { & $line "uninstalled plugin $p" }
-    $root = Get-MainCheckout $repoDir $git
+    foreach ($p in $pl.Kept) { & $line "plugin $p is the setup's own, at user scope; kept" 'none' }
     foreach ($e in $pl.Elsewhere) {
-      if ($setupPlugin -and $e.Id -eq $setupPlugin -and $e.Scope -eq 'project' -and (Test-UnderFolder $e.Path $root)) {
-        # An entry with an error is one Get-ProjectPluginState reads as missing: it is not an install to keep.
-        if (@($e.Errors).Count -eq 0) { & $line "plugin $($e.Id) is the setup's own, installed at project scope for this clone; kept" 'none' }
-        else { & $line "plugin $($e.Id) is the setup's own, enabled for this clone but not installed ($(@($e.Errors)[0])); the setup installs it" }
+      if ($setupPlugin -and $e.Id -eq $setupPlugin -and $e.Scope -eq 'project') {
+        & $line "plugin $($e.Id) is the setup's own, at project scope in $($e.Path); the setup uninstalls it there and keeps it at user scope" 'none'
         continue
       }
       & $line "plugin $($e.Id) is installed at $($e.Scope) scope in $($e.Path); not touched, though step 2 removes its marketplace. To remove it: cd `"$($e.Path)`"; claude plugin uninstall $($e.Id) --scope $($e.Scope)" 'warn'
     }
     foreach ($f in $failed) { $r.Failures.Add("clean slate: $f"); & $line "failed: $f" 'warn' }
-    if ($pl.Removed.Count -eq 0 -and $pl.Elsewhere.Count -eq 0 -and $failed.Count -eq 0) { & $line 'no user plugins to uninstall' 'none' }
+    if ($pl.Removed.Count -eq 0 -and $pl.Elsewhere.Count -eq 0 -and $pl.Kept.Count -eq 0 -and $failed.Count -eq 0) { & $line 'no user plugins to uninstall' 'none' }
   }
 
   # 2. Marketplaces
@@ -1968,48 +2041,9 @@ function Get-DesignerToolRows([scriptblock]$py, [string]$dir, [scriptblock]$node
 }
 
 # ---- The designer launcher ----
-# The designer (#196, spec #182): its two agent files from the repo's agents/ in ~/.claude/agents (the global layer's one
-# exception to no user-level agents), the designer settings file, the `designer` command that starts a session with both,
-# for every shell of the shell matrix, and the taste-notes folder in <OneDrive>\Claude. Each function takes the folders
-# as parameters, so the tests run them on scratch ones.
-
-# Each *.md file at the top of $sourceDir (the repo's agents/) against $destDir's file of the same name (~/.claude/agents),
-# byte for byte: Name, Source, Dest and State ('same', 'missing' or 'differs'). Another file in $destDir is the user's and
-# is not listed. Reads only, so -Check uses it.
-function Get-AgentFilesState([string]$sourceDir, [string]$destDir) {
-  if (-not (Test-Path -LiteralPath $sourceDir -PathType Container)) { return }
-  foreach ($f in @(Get-ChildItem -LiteralPath $sourceDir -File | Where-Object { $_.Extension -eq '.md' } | Sort-Object Name)) {
-    $dest = Join-Path $destDir $f.Name
-    $state = 'missing'
-    if (Test-Path -LiteralPath $dest -PathType Leaf) {
-      $want = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName))
-      $have = [Convert]::ToBase64String([IO.File]::ReadAllBytes($dest))
-      $state = if ($want -ceq $have) { 'same' } else { 'differs' }
-    }
-    [pscustomobject]@{ Name = $f.Name; Source = $f.FullName; Dest = $dest; State = $state }
-  }
-}
-
-# Copies each of the repo's agent files that is missing or differs into $destDir, overwriting only that file. Returns the
-# states it found (see Get-AgentFilesState).
-function Install-AgentFiles([string]$sourceDir, [string]$destDir) {
-  $found = @(Get-AgentFilesState $sourceDir $destDir)
-  foreach ($a in $found) {
-    if ($a.State -eq 'same') { continue }
-    New-Item -ItemType Directory -Force $destDir | Out-Null
-    Copy-Item -LiteralPath $a.Source -Destination $a.Dest -Force
-  }
-  return $found
-}
-
-# The `Agent files` row from Get-AgentFilesState's list: ok when every file is 'same'.
-function Get-AgentFilesRow([object[]]$states) {
-  $list = @($states | Where-Object { $_ })
-  $actual = @($list | ForEach-Object { "$($_.Name) $($_.State)" }) -join '; '
-  $ok = $list.Count -gt 0 -and @($list | Where-Object { $_.State -ne 'same' }).Count -eq 0
-  if ($list.Count -eq 0) { $actual = 'no agents/*.md in this clone' }
-  [pscustomobject]@{ Name = 'Agent files'; Expected = 'each agents/*.md the same in ~/.claude/agents'; Actual = $actual; Status = $(if ($ok) { 'ok' } else { 'FAIL' }) }
-}
+# The designer (#196, spec #182): the designer settings file, the `designer` command that starts the designer plugin's
+# agent (#292, spec #285) with it, for every shell of the shell matrix, and the taste-notes folder in <OneDrive>\Claude.
+# Each function takes the folders as parameters, so the tests run them on scratch ones.
 
 # $path against $text, as UTF-8 without a BOM, byte for byte: 'same', 'missing' or 'differs'. Reads only.
 function Get-TextFileState([string]$path, [string]$text) {
@@ -2031,8 +2065,9 @@ function Install-TextFile([string]$path, [string]$text) {
 }
 
 # The designer plugins (#201, spec #182), each as <name>@<marketplace>: installed at user scope and turned off there
-# (Install-DesignerPlugins), so only a session the designer settings file turns them on in loads them.
-function Get-DesignerPlugins { @('logo-design@logo-design-skill', 'frontend-design@claude-plugins-official', 'mattpocock-skills@claude-plugins-official') }
+# (Install-DesignerPlugins), so only a session the designer settings file turns them on in loads them. Matt Pocock's
+# plugin left them in #291: it is on at user scope in every session (Install-UserPlugin).
+function Get-DesignerPlugins { @('logo-design@logo-design-skill', 'frontend-design@claude-plugins-official') }
 
 # The designer settings file, which the designer command passes to `claude --settings`. Effort comes from here: a main
 # session started with --agent ignores the agent's own effort key (2.1.336). It turns the designer plugins on, which
@@ -2048,29 +2083,336 @@ function Get-DesignerSettingsRow([string]$path) {
   [pscustomobject]@{ Name = 'Designer settings'; Expected = "same as install.ps1 writes it, in $path"; Actual = $state; Status = $(if ($state -eq 'same') { 'ok' } else { 'FAIL' }) }
 }
 
+# $p as one POSIX shell word for the launchers' shell scripts: single-quoted, each ' written '\'', and each \ as /, so a
+# C:/... path reaches claude.exe as it is.
+function ConvertTo-PosixQuoted([string]$p) { "'" + ($p -replace '\\', '/').Replace("'", "'\''") + "'" }
+
 # The two files of the `designer` command in $binDir, a folder on the user Path, each running
-# `claude --agent designer --settings <$settingsPath>` with the arguments typed after it: designer.cmd, which cmd and both
-# PowerShells run (a .ps1 would be blocked by a strict execution policy), and designer, a shell script Git Bash runs
-# (bash finds no .cmd by its bare name; cmd and PowerShell skip a file with no extension). Path and Text of each.
-function Get-DesignerLauncherFiles([string]$binDir, [string]$settingsPath) {
+# `claude --agent designer:designer --settings <$settingsPath> --plugin-dir <$pluginDir>` (the designer plugin's agent,
+# from the install's copy of the plugin, #292) with the arguments typed after it, or with /designer:loop when nothing
+# was typed: a plugin agent's initialPrompt is ignored, and that positional prompt runs the skill as the first turn
+# (2.1.346). designer.cmd, which cmd and both PowerShells run (a .ps1 would be blocked by a strict execution policy),
+# and designer, a shell script Git Bash runs (bash finds no .cmd by its bare name; cmd and PowerShell skip a file with no
+# extension). The .cmd jumps rather than using an if block, since a typed `)` would end the block, and never puts a
+# typed word in an `if`: a word with its own " (which both PowerShells hand a batch file as it is) breaks the line it
+# is compared in, so the .cmd sets the first word unquoted, with its quotes as typed, and tests only that it is
+# defined (PR #300 review). Its variable stays local, and delayed expansion stays off, so a typed ! reaches claude.
+# Path and Text of each.
+function Get-DesignerLauncherFiles([string]$binDir, [string]$settingsPath, [string]$pluginDir) {
   $note = "the designer launcher, written by claude-setup's install.ps1, which overwrites it on its next run"
-  $cmdPath = $settingsPath.Replace('%', '%%')   # a batch file reads % as a variable
-  $shPath = "'" + ($settingsPath -replace '\\', '/').Replace("'", "'\''") + "'"   # C:/... reaches claude.exe as it is
+  $cmdRun = "@claude --agent designer:designer --settings `"$($settingsPath.Replace('%', '%%'))`" --plugin-dir `"$($pluginDir.Replace('%', '%%'))`""   # a batch file reads % as a variable
+  $shRun = "exec claude --agent designer:designer --settings $(ConvertTo-PosixQuoted $settingsPath) --plugin-dir $(ConvertTo-PosixQuoted $pluginDir)"
+  $cmdText = "@rem $note`r`n@setlocal EnableExtensions DisableDelayedExpansion`r`n@set designer_a=%1`r`n@if defined designer_a goto typed`r`n$cmdRun /designer:loop`r`n@goto :eof`r`n:typed`r`n$cmdRun %*`r`n"
+  $shText = "#!/bin/sh`n# $note`nif [ `$# -eq 0 ]; then set -- /designer:loop; fi`n$shRun `"`$@`"`n"
   @(
-    [pscustomobject]@{ Path = (Join-Path $binDir 'designer.cmd'); Text = "@rem $note`r`n@claude --agent designer --settings `"$cmdPath`" %*`r`n" }
-    [pscustomobject]@{ Path = (Join-Path $binDir 'designer'); Text = "#!/bin/sh`n# $note`nexec claude --agent designer --settings $shPath `"`$@`"`n" }
+    [pscustomobject]@{ Path = (Join-Path $binDir 'designer.cmd'); Text = $cmdText }
+    [pscustomobject]@{ Path = (Join-Path $binDir 'designer'); Text = $shText }
   )
 }
 
 # Writes the launcher's files into $binDir when missing or different, then puts $binDir on the user Path ($addPath gets
 # the folder: Add-UserPathEntry, which adds it only once). Returns each file's Path and the State it found.
-function Install-DesignerLauncher([string]$binDir, [string]$settingsPath, [scriptblock]$addPath) {
+function Install-DesignerLauncher([string]$binDir, [string]$settingsPath, [string]$pluginDir, [scriptblock]$addPath) {
   $found = @()
-  foreach ($f in @(Get-DesignerLauncherFiles $binDir $settingsPath)) {
+  foreach ($f in @(Get-DesignerLauncherFiles $binDir $settingsPath $pluginDir)) {
     $found += [pscustomobject]@{ Path = $f.Path; State = (Install-TextFile $f.Path $f.Text) }
   }
   & $addPath $binDir
   return $found
+}
+
+# ---- The lead launcher ----
+# The `lead` command (#293, spec #285, stories 7 to 14): run anywhere in a project, it starts that project's lead agent
+# from the repo's top level. It refuses a worktree (C17), so a lead never runs another branch's settings, and a typed
+# --agent, --settings or --plugin-dir (C29): two --settings do not merge, the last wins whole (2.1.346). Plugins load by
+# --plugin-dir alone, never by CLAUDE_CODE_PLUGIN_DIRS, whose value would replace the user-level one that loads the
+# session-cards mod. It lives beside the designer command, in the folder the install puts on the user Path.
+
+# The two files of the `lead` command in $binDir: lead.cmd, which cmd and both PowerShells run, and lead, the bash script
+# Git Bash runs (as Get-DesignerLauncherFiles' two). Each finds the git top level, stops on a worktree, finds the one
+# lead settings file and its agent file by Get-LeadRule (as Get-LeadSettings does), stops when the lead plugin copy
+# $pluginDir is no folder (claude takes a --plugin-dir that is not there without a word, 2.1.346, so the lead would
+# start with no merge gate; Install-PluginCopy leaves it missing without git or main's plugins/lead), and runs, from the top level,
+# `claude --agent <name> --settings <file> [--plugin-dir <.claude\plugin>] --plugin-dir <$pluginDir>` with the typed
+# arguments; any stop is one line on stderr, exit 1, nothing started. The .cmd keeps its variables to itself (setlocal,
+# which also puts the folder back), jumps rather than using blocks (a `)` in a path would end one) and prints a stop
+# with delayed expansion, so a path's & or ) is printed, not run.
+# A typed word is never compared as it was typed (PR #300 review): one with its own " (which both PowerShells hand a
+# batch file as it is) broke the `if` it stood in. The .cmd sets each word unquoted, with its quotes as typed, then,
+# with delayed expansion, which reads a value after the line is parsed, drops its quotes, adds an = and compares its
+# start: --agent and --agent=<value> alike, quoted or not (cmd splits an unquoted word at =). It turns delayed
+# expansion off again before the next word and the claude line, so a typed ! reaches claude.
+# A non-ASCII path (PR #300): cmd's for /f reads git's UTF-8 output in the console's output code page, so under any
+# but 65001 git's top level comes out mangled. The .cmd keeps it only when its .git exists; else it takes %CD% (always
+# right) up git's --show-cdup, which is only ../ steps. The worktree test compares git dir and common dir, both mangled
+# alike. Only a worktree's stop needs the main checkout's real path: when the common dir read does not exist, the .cmd
+# reads it again under chcp 65001 and sets back the page chcp printed. chcp takes effect from the next line on, reads
+# the input code page only and sets both, so it is skipped when that page is already 65001 (an output page other than
+# UTF-8 there, as a PowerShell profile leaves, which chcp could not put back): the stop then names the mangled path.
+# An input page and a different output page, neither UTF-8, come back as the input page for both. Path and Text of each.
+function Get-LeadLauncherFiles([string]$binDir, [string]$pluginDir) {
+  $rule = Get-LeadRule
+  $note = "the lead launcher, written by claude-setup's install.ps1, which overwrites it on its next run"
+  $cut = $rule.Suffix.Length
+  $cmdText = @'
+@rem <NOTE>
+@setlocal EnableExtensions DisableDelayedExpansion
+@set "lead_top=" & set "lead_gd=" & set "lead_common=" & set "lead_cdup=" & set "lead_cp=" & set "lead_list=" & set "lead_file=" & set "lead_n=0"
+:lead_arg
+@set lead_a=%1
+@if not defined lead_a goto lead_args_done
+@setlocal EnableDelayedExpansion
+@set "lead_a=!lead_a:"=!="
+@set "lead_f=--agent" & if "!lead_a:~0,8!"=="--agent=" goto lead_typed
+@set "lead_f=--settings" & if "!lead_a:~0,11!"=="--settings=" goto lead_typed
+@set "lead_f=--plugin-dir" & if "!lead_a:~0,13!"=="--plugin-dir=" goto lead_typed
+@endlocal
+@shift
+@goto lead_arg
+:lead_typed
+@set "lead_msg=<TYPED>"
+@goto lead_stop
+:lead_args_done
+@for /f "eol=/ delims=" %%g in ('git rev-parse "--path-format=absolute" --show-toplevel --git-dir --git-common-dir --show-cdup 2^>nul') do @if not defined lead_top (set "lead_top=%%~fg") else if not defined lead_gd (set "lead_gd=%%~fg") else if not defined lead_common (set "lead_common=%%~fg") else set "lead_cdup=%%g"
+@if defined lead_common goto lead_repo
+@set "lead_msg=<NOREPO>"
+@goto lead_stop
+:lead_repo
+@if exist "%lead_top%\.git" goto lead_top_read
+@for %%t in ("%CD%\%lead_cdup%.") do @set "lead_top=%%~ft"
+:lead_top_read
+@if /i "%lead_gd%"=="%lead_common%" goto lead_main
+@if exist "%lead_common%\" goto lead_worktree
+@for /f "delims=" %%c in ('chcp') do @for %%d in (%%c) do @set "lead_cp=%%d"
+@if defined lead_cp for /f "delims=0123456789." %%x in ("%lead_cp%") do @set "lead_cp="
+@if defined lead_cp set "lead_cp=%lead_cp:.=%"
+@if not defined lead_cp goto lead_worktree
+@if "%lead_cp%"=="65001" goto lead_worktree
+@chcp 65001 >nul
+@for /f "eol=/ delims=" %%g in ('git rev-parse "--path-format=absolute" --git-common-dir 2^>nul') do @set "lead_common=%%~fg"
+@chcp %lead_cp% >nul
+:lead_worktree
+@for %%m in ("%lead_common%\..") do @set "lead_main=%%~fm"
+@set "lead_msg=<WORKTREE>"
+@goto lead_stop
+:lead_main
+@for /f "eol=/ delims=" %%f in ('dir /b /a-d /on "%lead_top%\.claude\*<SUFFIX>" 2^>nul') do @if /i not "%%f"=="<SUFFIX>" call :lead_add "%%f"
+@if %lead_n%==0 goto lead_none
+@if not %lead_n%==1 goto lead_several
+@set "lead_name=%lead_file:~0,-<CUT>%"
+@set "lead_agent=%lead_top%\.claude\agents\%lead_name%.md"
+@if not exist "%lead_agent%" goto lead_noagent
+@if exist "%lead_agent%\" goto lead_noagent
+@set "lead_plugin=<LEAD>"
+@if not exist "%lead_plugin%\" goto lead_noplugin
+@cd /d "%lead_top%"
+@if exist "%lead_top%\.claude\plugin\" goto lead_with_plugin
+@claude --agent "%lead_name%" --settings "%lead_top%\.claude\%lead_file%" --plugin-dir "<LEAD>" %*
+@goto :eof
+:lead_with_plugin
+@claude --agent "%lead_name%" --settings "%lead_top%\.claude\%lead_file%" --plugin-dir "%lead_top%\.claude\plugin" --plugin-dir "<LEAD>" %*
+@goto :eof
+:lead_none
+@set "lead_msg=<NONE>"
+@goto lead_stop
+:lead_several
+@set "lead_msg=<SEVERAL>"
+@goto lead_stop
+:lead_noagent
+@set "lead_msg=<NOAGENT>"
+@goto lead_stop
+:lead_noplugin
+@set "lead_msg=<NOPLUGIN>"
+@goto lead_stop
+:lead_add
+@set /a lead_n+=1
+@if defined lead_list (set "lead_list=%lead_list%, %~1") else set "lead_list=%~1"
+@set "lead_file=%~1"
+@goto :eof
+:lead_stop
+@setlocal EnableDelayedExpansion
+@echo(!lead_msg!>&2
+@exit /b 1
+'@
+  $cmdText = ($cmdText -replace "`r?`n", "`r`n") + "`r`n"
+  $cmdText = $cmdText.Replace('<NOTE>', $note).Replace('<SUFFIX>', $rule.Suffix).Replace('<CUT>', "$cut")
+  $cmdText = $cmdText.Replace('<TYPED>', ($rule.Typed -f '%lead_f%')).Replace('<NOREPO>', ($rule.NoRepo -f '%CD%'))
+  $cmdText = $cmdText.Replace('<WORKTREE>', ($rule.Worktree -f '%lead_top%', '%lead_main%')).Replace('<NONE>', ($rule.None -f '%lead_top%'))
+  $cmdText = $cmdText.Replace('<SEVERAL>', ($rule.Several -f '%lead_list%')).Replace('<NOAGENT>', ($rule.NoAgent -f "%lead_top%\.claude\%lead_file%", '%lead_agent%'))
+  $cmdText = $cmdText.Replace('<NOPLUGIN>', ($rule.NoPlugin -f '%lead_plugin%'))
+  $cmdText = $cmdText.Replace('<LEAD>', $pluginDir.Replace('%', '%%'))   # a batch file reads % as a variable
+  $shText = @'
+#!/bin/bash
+# <NOTE>
+for a in "$@"; do
+  case $a in
+    --agent|--agent=*|--settings|--settings=*|--plugin-dir|--plugin-dir=*) echo "<TYPED>" >&2; exit 1;;
+  esac
+done
+w() { cygpath -w "$1"; }
+mapfile -t p < <(git rev-parse --path-format=absolute --show-toplevel --git-dir --git-common-dir 2>/dev/null)
+if [ ${#p[@]} -ne 3 ]; then echo "<NOREPO>" >&2; exit 1; fi
+top=${p[0]}
+if [ "${p[1]}" != "${p[2]}" ]; then echo "<WORKTREE>" >&2; exit 1; fi
+shopt -s nullglob nocaseglob dotglob
+files=()
+for f in "$top"/.claude/*<SUFFIX>; do
+  b=${f##*/}
+  if [ -f "$f" ] && [ ${#b} -gt <CUT> ]; then files+=("$b"); fi
+done
+if [ ${#files[@]} -eq 0 ]; then echo "<NONE>" >&2; exit 1; fi
+if [ ${#files[@]} -gt 1 ]; then list=$(printf ', %s' "${files[@]}"); echo "<SEVERAL>" >&2; exit 1; fi
+file=${files[0]}
+name=${file:0:${#file}-<CUT>}
+agent=$top/.claude/agents/$name.md
+if [ ! -f "$agent" ]; then echo "<NOAGENT>" >&2; exit 1; fi
+plugin=<LEAD>
+if [ ! -d "$plugin" ]; then echo "<NOPLUGIN>" >&2; exit 1; fi
+cd "$top" || exit 1
+if [ -d .claude/plugin ]; then
+  exec claude --agent "$name" --settings "$top/.claude/$file" --plugin-dir "$top/.claude/plugin" --plugin-dir <LEAD> "$@"
+fi
+exec claude --agent "$name" --settings "$top/.claude/$file" --plugin-dir <LEAD> "$@"
+'@
+  $shText = ($shText -replace "`r?`n", "`n") + "`n"
+  $shText = $shText.Replace('<NOTE>', $note).Replace('<SUFFIX>', $rule.Suffix).Replace('<CUT>', "$cut")
+  $shText = $shText.Replace('<TYPED>', ($rule.Typed -f '${a%%=*}')).Replace('<NOREPO>', ($rule.NoRepo -f '$(w "$PWD")'))
+  $shText = $shText.Replace('<WORKTREE>', ($rule.Worktree -f '$(w "$top")', '$(w "${p[2]%/*}")')).Replace('<NONE>', ($rule.None -f '$(w "$top")'))
+  $shText = $shText.Replace('<SEVERAL>', ($rule.Several -f '${list:2}')).Replace('<NOAGENT>', ($rule.NoAgent -f '$(w "$top/.claude/$file")', '$(w "$agent")'))
+  $shText = $shText.Replace('<NOPLUGIN>', ($rule.NoPlugin -f '$(w "$plugin")'))
+  $shText = $shText.Replace('<LEAD>', (ConvertTo-PosixQuoted $pluginDir))
+  @(
+    [pscustomobject]@{ Path = (Join-Path $binDir 'lead.cmd'); Text = $cmdText }
+    [pscustomobject]@{ Path = (Join-Path $binDir 'lead'); Text = $shText }
+  )
+}
+
+# Writes the lead launcher's files into $binDir when missing or different, then puts $binDir on the user Path ($addPath
+# gets the folder, as Install-DesignerLauncher's). Returns each file's Path and the State it found.
+function Install-LeadLauncher([string]$binDir, [string]$pluginDir, [scriptblock]$addPath) {
+  $found = @()
+  foreach ($f in @(Get-LeadLauncherFiles $binDir $pluginDir)) {
+    $found += [pscustomobject]@{ Path = $f.Path; State = (Install-TextFile $f.Path $f.Text) }
+  }
+  & $addPath $binDir
+  return $found
+}
+
+# ---- The plugin copies ----
+# The lead plugin and the designer plugin (#292, spec #285, C16): each copied from plugins/<name> on the clone's main
+# branch, never its working tree, into ~/.claude/claude-setup-plugins\<name> on every run, and the launchers load that
+# copy by --plugin-dir, so no session runs the branch the clone (or the worktree the installer runs from) has checked
+# out. main's plugin is read from git archive into memory and compared or written from there, so -Check writes nothing.
+# Without git, a main branch or the plugin on main, the copy is left as it is and its row fails, saying which: never a
+# copy of the working tree. The copy is the plugin's files and nothing else: a __pycache__ folder is git's ignored cache,
+# never part of a plugin, so it is neither copied nor compared (Python writes one beside a script that runs from the copy).
+
+# The files under $dir, as paths relative to it, sorted, leaving out every __pycache__ folder. Reads only.
+function Get-PluginFiles([string]$dir) {
+  $root = (Get-Item -LiteralPath $dir).FullName.TrimEnd('\') + '\'
+  @(Get-ChildItem -LiteralPath $dir -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($root.Length) } |
+    Where-Object { @($_ -split '\\') -notcontains '__pycache__' } | Sort-Object)
+}
+
+# Runs the program $exe with $argList, each argument quoted as a Windows program parses it, and returns Code, Bytes (its
+# stdout as bytes, read from the process itself: the pipeline would decode them as text) and Error (its stderr).
+function Invoke-NativeBytes([string]$exe, [string[]]$argList) {
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $exe
+  $psi.Arguments = (@($argList | ForEach-Object { '"' + (($_ -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"' }) -join ' ')
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.CreateNoWindow = $true
+  $p = [Diagnostics.Process]::Start($psi)
+  try {
+    $err = $p.StandardError.ReadToEndAsync()   # read beside stdout, so neither pipe fills and stalls the other
+    $out = New-Object IO.MemoryStream
+    $p.StandardOutput.BaseStream.CopyTo($out)
+    $p.WaitForExit()
+    [pscustomobject]@{ Code = $p.ExitCode; Bytes = $out.ToArray(); Error = $err.Result.Trim() }
+  } finally { $p.Dispose() }
+}
+
+# $path (plugins/<name>) as the commit refs/heads/main names in the clone at $repo holds it, read from git archive into
+# memory, so with main's own checkout filters (core.autocrlf, .gitattributes): the bytes a checkout of main writes.
+# Files, a table of each file's path relative to $path (backslashes; no __pycache__) to its bytes, and Reason, why there
+# is none ('git not found', no main branch, no $path on main, a failed archive). $gitExe is git's path ('' for none). A
+# worktree reads its clone's main. Writes nothing.
+function Read-MainPlugin([string]$repo, [string]$path, [string]$gitExe) {
+  $r = [pscustomobject]@{ Files = @{}; Reason = '' }
+  if (-not $gitExe -or -not (Test-Path -LiteralPath $gitExe -PathType Leaf)) { $r.Reason = 'git not found'; return $r }
+  $git = { & $gitExe @args }
+  $c = Invoke-Git $git @('--no-optional-locks', '-C', $repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/main^{commit}')
+  if ($c.Code -ne 0 -or $c.Text -notmatch '^[0-9a-f]{40}([0-9a-f]{24})?$') { $r.Reason = "no main branch in $repo"; return $r }
+  $commit = $c.Text
+  $t = Invoke-Git $git @('--no-optional-locks', '-C', $repo, 'cat-file', '-t', "${commit}:$path")
+  if ($t.Code -ne 0 -or $t.Text -ne 'tree') { $r.Reason = "no $path on main"; return $r }
+  $a = Invoke-NativeBytes $gitExe @('--no-optional-locks', '-C', $repo, 'archive', '--format=zip', $commit, $path)
+  if ($a.Code -ne 0) { $r.Reason = "git archive of $path on main failed: $($a.Error)"; return $r }
+  Add-Type -AssemblyName System.IO.Compression   # ZipArchive, which Windows PowerShell 5.1 does not load itself
+  $zip = [IO.Compression.ZipArchive]::new([IO.MemoryStream]::new($a.Bytes), [IO.Compression.ZipArchiveMode]::Read)
+  try {
+    foreach ($e in $zip.Entries) {
+      if ($e.FullName.EndsWith('/') -or -not $e.FullName.StartsWith("$path/")) { continue }   # a folder's own entry
+      $rel = $e.FullName.Substring($path.Length + 1) -replace '/', '\'
+      if (@($rel -split '\\') -contains '__pycache__') { continue }
+      $s = $e.Open()
+      $m = New-Object IO.MemoryStream
+      try { $s.CopyTo($m) } finally { $s.Dispose() }
+      $r.Files[$rel] = $m.ToArray()
+    }
+  } finally { $zip.Dispose() }
+  return $r
+}
+
+# $dest against $want (Read-MainPlugin's Files), file by file: State ('same', 'missing' when $dest is not there, or
+# 'differs') and Files, the relative paths that differ (missing, changed or extra in $dest), sorted. Reads only.
+function Get-PluginCopyState([hashtable]$want, [string]$dest) {
+  if (-not (Test-Path -LiteralPath $dest -PathType Container)) { return [pscustomobject]@{ State = 'missing'; Files = @() } }
+  $have = @(Get-PluginFiles $dest)
+  $diff = @()
+  foreach ($f in @($want.Keys)) {
+    $d = Join-Path $dest $f
+    if (-not (Test-Path -LiteralPath $d -PathType Leaf)) { $diff += $f; continue }
+    if ([Convert]::ToBase64String($want[$f]) -cne [Convert]::ToBase64String([IO.File]::ReadAllBytes($d))) { $diff += $f }
+  }
+  $diff += @($have | Where-Object { -not $want.ContainsKey($_) })
+  $diff = @($diff | Sort-Object)
+  $state = 'same'
+  if ($diff.Count) { $state = 'differs' }
+  [pscustomobject]@{ State = $state; Files = $diff }
+}
+
+# Makes $dest a copy of $path's plugin files on main (Read-MainPlugin's) when it is missing or differs: the old copy is
+# deleted first, so a file the plugin dropped goes with it. With no main plugin to copy, the copy is left as it is.
+# Returns State, the state it found ('no source' when there is none), and Reason, Read-MainPlugin's.
+function Install-PluginCopy([string]$repo, [string]$path, [string]$dest, [string]$gitExe) {
+  $m = Read-MainPlugin $repo $path $gitExe
+  if ($m.Reason) { return [pscustomobject]@{ State = 'no source'; Reason = $m.Reason } }
+  $state = (Get-PluginCopyState $m.Files $dest).State
+  if ($state -ne 'same') {
+    if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
+    foreach ($f in @($m.Files.Keys)) {
+      $d = Join-Path $dest $f
+      New-Item -ItemType Directory -Force (Split-Path $d) | Out-Null
+      [IO.File]::WriteAllBytes($d, $m.Files[$f])
+    }
+  }
+  return [pscustomobject]@{ State = $state; Reason = '' }
+}
+
+# The `<$label> copy` row: ok when $dest holds exactly $path's plugin files on main; without them, Read-MainPlugin's
+# reason fails it. Writes nothing.
+function Get-PluginCopyRow([string]$label, [string]$repo, [string]$path, [string]$dest, [string]$gitExe) {
+  $row = [pscustomobject]@{ Name = "$label copy"; Expected = "the same files as $path on main, in $dest"; Actual = ''; Status = 'FAIL' }
+  $m = Read-MainPlugin $repo $path $gitExe
+  if ($m.Reason) { $row.Actual = $m.Reason; return $row }
+  $s = Get-PluginCopyState $m.Files $dest
+  $row.Actual = $s.State
+  if ($s.State -eq 'differs') { $row.Actual = 'differs: ' + ($s.Files -join ', ') }
+  if ($s.State -eq 'same') { $row.Status = 'ok' }
+  return $row
 }
 
 # Makes the taste-notes folder, <OneDrive>\Claude\designer ($syncDir is Get-SyncFolder's), when it is missing: the
@@ -2149,20 +2491,21 @@ function Resolve-ShellCommand([string]$shell, [string]$exe, [string]$name, [stri
   return ''
 }
 
-# The launcher's rows: `Designer launcher` (both files the same as Get-DesignerLauncherFiles writes them), then one row per
-# shell of the shell matrix, ok when the shell finds the launcher's own file for `designer` (designer.cmd, or designer in
-# Git Bash) and not another one before it. $resolve gets a shell's name ('powershell', 'pwsh', 'git-bash' or 'cmd') and
-# returns the file it runs for `designer`, '' when it finds none, or $null when the PC has no such shell (kept: that
-# shell's own row fails). Reads only.
-function Get-DesignerCommandRows([string]$binDir, [string]$settingsPath, [scriptblock]$resolve) {
-  $files = @(Get-DesignerLauncherFiles $binDir $settingsPath)
+# A launcher's rows, for command $command (a bare word) and its two $files (Get-DesignerLauncherFiles' or
+# Get-LeadLauncherFiles': the .cmd, then Git Bash's script) in $binDir: `<$label>` (both files the same as written), then
+# one row per shell of the shell matrix, ok when the shell finds the launcher's own file for $command (the .cmd, or the
+# script in Git Bash) and not another one before it. $resolve gets a shell's name ('powershell', 'pwsh', 'git-bash' or
+# 'cmd') and returns the file it runs for $command, '' when it finds none, or $null when the PC has no such shell (kept:
+# that shell's own row fails). Reads only.
+function Get-LauncherRows([string]$label, [string]$command, [object[]]$files, [string]$binDir, [scriptblock]$resolve) {
   $states = @($files | ForEach-Object { "$(Split-Path $_.Path -Leaf) $(Get-TextFileState $_.Path $_.Text)" })
   $same = @($states | Where-Object { $_ -notlike '* same' }).Count -eq 0
-  [pscustomobject]@{ Name = 'Designer launcher'; Expected = "designer.cmd and designer in $binDir"; Actual = ($states -join '; '); Status = $(if ($same) { 'ok' } else { 'FAIL' }) }
+  $names = @($files | ForEach-Object { Split-Path $_.Path -Leaf }) -join ' and '
+  [pscustomobject]@{ Name = $label; Expected = "$names in $binDir"; Actual = ($states -join '; '); Status = $(if ($same) { 'ok' } else { 'FAIL' }) }
   foreach ($s in @(@('powershell', 'Windows PowerShell', 0), @('pwsh', 'PowerShell 7', 0), @('git-bash', 'Git Bash', 1), @('cmd', 'cmd', 0))) {
     $want = $files[$s[2]].Path
     $found = & $resolve $s[0]
-    $row = [pscustomobject]@{ Name = "designer in $($s[1])"; Expected = $want; Actual = "no $($s[1])"; Status = 'kept' }
+    $row = [pscustomobject]@{ Name = "$command in $($s[1])"; Expected = $want; Actual = "no $($s[1])"; Status = 'kept' }
     if ($null -ne $found) {
       $row.Actual = if ("$found") { "$found" } else { 'not found' }
       $row.Status = if ("$found" -and [IO.Path]::GetFullPath("$found") -ieq [IO.Path]::GetFullPath($want)) { 'ok' } else { 'FAIL' }
@@ -2171,11 +2514,21 @@ function Get-DesignerCommandRows([string]$binDir, [string]$settingsPath, [script
   }
 }
 
-# ---- Matt Pocock's plugin ----
-# This repo's .claude/settings.json turns mattpocock-skills@claude-plugins-official on at project scope, but Claude Code
-# does not download a plugin that only project settings enable: each clone installs it once, at project scope, from the
-# clone. One install covers the clone and every worktree of it, whichever of them it ran in (2.1.332). $claude runs the
-# CLI (a scriptblock that gets the arguments), so the tests pass a fake.
+# The designer launcher's rows (Get-LauncherRows): `Designer launcher`, then `designer in <shell>` for each shell.
+function Get-DesignerCommandRows([string]$binDir, [string]$settingsPath, [string]$pluginDir, [scriptblock]$resolve) {
+  Get-LauncherRows 'Designer launcher' 'designer' @(Get-DesignerLauncherFiles $binDir $settingsPath $pluginDir) $binDir $resolve
+}
+
+# The lead launcher's rows (Get-LauncherRows): `Lead launcher`, then `lead in <shell>` for each shell.
+function Get-LeadCommandRows([string]$binDir, [string]$pluginDir, [scriptblock]$resolve) {
+  Get-LauncherRows 'Lead launcher' 'lead' @(Get-LeadLauncherFiles $binDir $pluginDir) $binDir $resolve
+}
+
+# ---- A plugin at project scope ----
+# Claude Code does not download a plugin that only a clone's project settings enable: each clone installs it once, at
+# project scope, from the clone (-Project does it; Matt Pocock's plugin is at user scope since #291, Install-UserPlugin).
+# One install covers the clone and every worktree of it, whichever of them it ran in (2.1.332). $claude runs the CLI (a
+# scriptblock that gets the arguments), so the tests pass a fake.
 
 # Plugin $id as `claude plugin list --json`, run in $repoDir, shows it. State: 'installed' (at project scope for this
 # clone, with no error), 'missing' (not listed, listed for another clone, or listed with an error such as "enabled in
@@ -2345,7 +2698,8 @@ function Get-ProjectPluginReport($r, [string]$repoDir, [string]$id, [string]$mar
 
 # ---- -Project <path> ----
 # Any clone that enables a plugin in its tracked .claude/settings.json needs that plugin installed once per clone on each
-# PC, as this one does Matt Pocock's (above); -Project does it for the clone it names.
+# PC (above); -Project does it for the clone it names. A clone with a lead agent gets its lead file's plugins at user
+# scope instead (Invoke-ProjectPlugins).
 
 # The plugins $projectDir's .claude/settings.json turns on (an enabledPlugins value of true), each with Id, Marketplace
 # (the part after the last '@') and Source, what `claude plugin marketplace add` takes for it: the github repo, git or
@@ -2358,8 +2712,10 @@ function Get-ProjectPluginReport($r, [string]$repoDir, [string]$id, [string]$mar
 # An id after one of the engine's own sentinels is no marketplace plugin, so it goes to Skipped, not Plugins: @skills-dir
 # is a plugin loaded from the project's .claude/skills/, @builtin one bundled with Claude Code, @inline one for the
 # session and @synced one from claude.ai (2.1.332). No marketplace of those names exists to add or install from.
-function Get-ProjectPlugins([string]$projectDir) {
+# $settingsFile, when given, is read in place of .claude/settings.json: a lead settings file (Get-LeadSettings).
+function Get-ProjectPlugins([string]$projectDir, [string]$settingsFile = '') {
   $path = Join-Path $projectDir '.claude\settings.json'
+  if ($settingsFile) { $path = $settingsFile }
   $r = [pscustomobject]@{ Settings = $path; Error = ''; Plugins = @(); Skipped = @() }
   if (-not (Test-Path -LiteralPath $projectDir -PathType Container)) { $r.Error = "no folder $projectDir"; return $r }
   if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $r }
@@ -2520,37 +2876,229 @@ function Get-MarketplaceGap([string]$knownPath, [string]$marketplace, $declared,
   return [pscustomobject]@{ Source = $source; Pins = $gap }
 }
 
-# install.ps1 -Project $projectDir: each plugin Get-ProjectPlugins finds is installed with Install-ProjectPlugin (so a
-# second run installs nothing, and the tracked settings file keeps its bytes), then read back for its row. -DryRun
-# (under -Check) installs nothing and only reads. Returns Lines (what the run prints, as Get-ProjectPluginReport's) and
-# Rows (Name, Expected, Actual, Status, as the check table's): one per plugin, or one 'Project plugins' row when the
-# file enables none (the engine's own, Get-ProjectPlugins' Skipped, are named there) or cannot be read.
-function Invoke-ProjectPlugins([string]$projectDir, [scriptblock]$claude = { & claude @args }, [string]$knownPath = '', [scriptblock]$git = { & git @args }, [switch]$DryRun) {
-  $found = Get-ProjectPlugins $projectDir
+# ---- A project's lead agent ----
+# A project with a lead agent (spec #285, story 46) holds, at its top level, .claude/<name>-settings.json and
+# .claude/agents/<name>.md; the `lead` command starts that agent with that file as --settings. -Project reads the lead
+# file beside .claude/settings.json, and installs the plugins it turns on at user scope, so no project settings file is
+# written back (C26); the tracked file's plugins are installed at project scope as before (Invoke-ProjectPlugins).
+
+# What makes a project one with a lead agent, read by Get-LeadSettings (-Project) and written into the `lead` command
+# (Get-LeadLauncherFiles) alike, so the two never disagree: Suffix, the end of a lead settings file's name (<name> is
+# the rest, at least one character), and the one-line messages `lead` stops with, each a format string ({0}, {1}: the
+# paths or names it names). None holds a character cmd or sh would read: no double quote, $, %, !, ^, & or backtick.
+# NoPlugin is the launcher's alone: -Project reads no plugin copy.
+function Get-LeadRule {
+  [pscustomobject]@{
+    Suffix = '-settings.json'
+    Typed = 'lead passes its own --agent, --settings and --plugin-dir, so lead starts none with {0} typed'
+    NoRepo = '{0} is in no git repository, so lead starts none'
+    Worktree = '{0} is a worktree, so lead starts none: run lead in the main checkout, {1}'
+    None = '{0} has no .claude\<name>-settings.json, so lead starts none'
+    Several = 'several lead settings files, so lead starts none: {0}'
+    NoAgent = '{0} has no agent file {1}, so lead starts none'
+    NoPlugin = '{0} is missing, so lead starts none: run install.ps1 from main, which copies it'
+  }
+}
+
+# The lead settings file of project $projectDir. Files: each .claude/<name>-settings.json there. File and Name: the one
+# such file and its name, when .claude/agents/<name>.md is there too, else ''. Problem: why `lead` starts no lead (story
+# 10), with several files or one with no agent file, else ''. No such file is no lead agent: Files empty. Reads only.
+function Get-LeadSettings([string]$projectDir) {
+  $rule = Get-LeadRule
+  $end = [regex]::Escape($rule.Suffix) + '$'
+  $r = [pscustomobject]@{ Files = @(); File = ''; Name = ''; Problem = '' }
+  $dir = Join-Path $projectDir '.claude'
+  if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return $r }
+  $r.Files = @(Get-ChildItem -LiteralPath $dir -File -Force | Where-Object { $_.Name -match ('^.+' + $end) } | Sort-Object Name | ForEach-Object { $_.FullName })
+  if ($r.Files.Count -eq 0) { return $r }
+  if ($r.Files.Count -gt 1) {
+    $r.Problem = $rule.Several -f (@($r.Files | ForEach-Object { Split-Path $_ -Leaf }) -join ', ')
+    return $r
+  }
+  $name = (Split-Path $r.Files[0] -Leaf) -replace $end, ''
+  $agent = Join-Path $dir "agents\$name.md"
+  if (-not (Test-Path -LiteralPath $agent -PathType Leaf)) { $r.Problem = $rule.NoAgent -f $r.Files[0], $agent; return $r }
+  $r.File = $r.Files[0]
+  $r.Name = $name
+  return $r
+}
+
+# The `Lead settings` row for Get-LeadSettings' $lead: ok when it found one lead file and that file is a JSON object
+# setting none of advisorModel, autoMemoryDirectory and env.CLAUDE_CODE_PLUGIN_DIRS (C15). A --settings file outranks
+# .claude/settings.local.json, which keeps the advisor and the shared memory per PC, and its env value of
+# CLAUDE_CODE_PLUGIN_DIRS replaces the user-level one that loads the session-cards mod (2.1.346; agent-wiki
+# shared/notes/claude-code/2026-12-12-settings-flag-memory-advisor-precedence-2.1.346.md). Settings keys are read in
+# their exact case, as Claude Code reads them; an env name in any case, as Windows keeps one variable whatever its case.
+function Get-LeadSettingsRow($lead) {
+  $keys = 'advisorModel, autoMemoryDirectory, env.CLAUDE_CODE_PLUGIN_DIRS'
+  $row = [pscustomobject]@{ Name = 'Lead settings'; Expected = "one .claude/<name>-settings.json, with .claude/agents/<name>.md, that is JSON and sets none of $keys"; Actual = ''; Status = 'FAIL' }
+  if ($lead.Problem) { $row.Actual = $lead.Problem; return $row }
+  try { $set = ConvertFrom-JsonExact (Read-Utf8 $lead.File) } catch { $row.Actual = "$($lead.File) is not JSON: $($_.Exception.Message)"; return $row }
+  if (-not (Test-IsObject $set)) { $row.Actual = "$($lead.File) is not a JSON object"; return $row }
+  $found = @()
+  foreach ($k in 'advisorModel', 'autoMemoryDirectory') { if (Get-ExactProperty $set $k) { $found += $k } }
+  $envProp = Get-ExactProperty $set 'env'
+  if ($envProp -and (Test-IsObject $envProp.Value)) {
+    foreach ($p in Get-ExactProperties $envProp.Value) { if ($p.Name -ieq 'CLAUDE_CODE_PLUGIN_DIRS') { $found += "env.$($p.Name)" } }
+  }
+  if ($found.Count) { $row.Actual = "$($lead.File) sets $($found -join ', ')"; return $row }
+  $row.Actual = "$($lead.File): JSON, none of those keys"
+  $row.Status = 'ok'
+  return $row
+}
+
+# Installs plugin $id, which a lead settings file turns on, at user scope when `claude plugin list --json` does not show
+# it there, then turns it off there: the install turns it on at user scope, where every plain session would load it,
+# and the lead file turns it on for the lead's sessions alone, as the designer settings file does the designer plugins.
+# One on at user scope that this step installed by an earlier -Project ($recorded: leadPlugins holds it) is turned off
+# on every run, so a disable that failed once is tried again (C26: a plain session loads nothing a project added). One
+# on there that it never installed is the user's own, put on at user scope on purpose: it stays on (Own), as the owner
+# decided on 2026-12-13 (PR #300 review). One off there is left as it is. Invoke-ProjectPlugins never passes a plugin
+# the PC's own run keeps on at user scope (Matt Pocock's). Installed: whether this run installed it. Marketplace
+# $marketplace is added from $source first when Claude Code's marketplaces (Get-MarketplaceNames) lack it or cannot be
+# read; a known list that lacks it with no $source is a failure. The commands run in $runDir, no clone, as
+# Install-UserPlugin's do. Returns Done (each change) and Failures (each with its reason).
+function Install-LeadPlugin([string]$id, [string]$marketplace, [string]$source, [string]$knownPath, [string]$userSettingsFile, [string]$runDir, [scriptblock]$claude = { & claude @args }, [bool]$recorded = $false) {
+  $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
+  $r = [pscustomobject]@{ Done = @(); Failures = @(); Installed = $false; Own = $false }
+  # Runs one CLI command; returns whether it worked, and records it in Done or, with its last line, in Failures.
+  $run = {
+    param([string[]]$a)
+    $global:LASTEXITCODE = 0
+    $o = @(& $claude @a 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    if ($LASTEXITCODE -eq 0) { $r.Done += "claude $($a -join ' ')"; return $true }
+    $r.Failures += "claude $($a -join ' ') failed: $(@($o)[-1])"
+    return $false
+  }
+  New-Item -ItemType Directory -Force $runDir | Out-Null
+  Push-Location -LiteralPath $runDir
+  try {
+    $st = Get-UserPluginState $id $userSettingsFile $claude
+    if ($st.State -eq 'unreadable') { $r.Failures += 'claude plugin list --json printed no readable JSON'; return $r }
+    if ($st.State -eq 'off') { return $r }
+    if ($st.State -eq 'on' -and -not $recorded) { $r.Own = $true; return $r }
+    if ($st.State -eq 'missing') {
+      $names = Get-MarketplaceNames $claude $knownPath
+      $lacks = $null -eq $names -or @($names) -notcontains $marketplace
+      if ($lacks -and $source) {
+        if (-not (& $run @('plugin', 'marketplace', 'add', $source, '--scope', 'user'))) { return $r }
+      } elseif ($lacks -and $null -ne $names) {
+        $r.Failures += "the $marketplace marketplace is not known here, and the lead settings file gives no source for it in extraKnownMarketplaces"
+        return $r
+      }
+      if (-not (& $run @('plugin', 'install', $id, '--scope', 'user'))) { return $r }
+      $r.Installed = $true
+    }
+    [void](& $run @('plugin', 'disable', $id, '--scope', 'user'))   # installed just now, or recorded and on
+  } finally { Pop-Location }
+  return $r
+}
+
+# install.ps1 -Project $projectDir. With a lead settings file (Get-LeadSettings) its `Lead settings` row comes first;
+# with one, each plugin it turns on is installed at user scope with Install-LeadPlugin; with several or one without its
+# agent file, none of a lead file's is, as `lead` would start none (story 10). With or without one, each plugin Get-ProjectPlugins finds
+# in the tracked .claude/settings.json, which every session in the clone loads (story 20), is installed with
+# Install-ProjectPlugin (so a second run installs nothing, and the tracked settings file keeps its bytes); one both files
+# turn on is installed that way alone. Each is then read back for its row; a lead file's plugin fails it while it is on at
+# user scope, as a failed disable leaves it, and the next run turns it off, when this step installed it: in this run or
+# an earlier one ($recorded, the state file's leadPlugins before the run). One on there that it never installed is the
+# user's own: left on, an ok row, and not in LeadPlugins (the ids Update-LeadPluginRecord records). A plugin in $userLevel, one the PC's own run keeps
+# on at user scope (Matt Pocock's, #291), is never installed here, whichever file names it. -DryRun (under -Check)
+# installs nothing and only reads. $userSettingsFile (~/.claude/settings.json) and $runDir (a folder in no clone) are
+# Install-LeadPlugin's. Returns Settings (the files read, the lead file first), Lines (what the run prints, as
+# Get-ProjectPluginReport's) and Rows (Name, Expected, Actual, Status, as the check table's): one per plugin, and for a
+# file that enables none of its own (the engine's own, Get-ProjectPlugins' Skipped, $userLevel's and those left to the
+# tracked file are named there) or cannot be read, one 'Lead plugins' (the lead file) or 'Project plugins' row.
+function Invoke-ProjectPlugins([string]$projectDir, [scriptblock]$claude = { & claude @args }, [string]$knownPath = '', [scriptblock]$git = { & git @args }, [switch]$DryRun, [string]$userSettingsFile = '', [string]$runDir = '', [string[]]$userLevel = @(), [string[]]$recorded = @()) {
   $lines = @()
   $rows = @()
-  $want = 'each plugin its .claude/settings.json enables, installed'
-  if ($found.Error) { $rows += [pscustomobject]@{ Name = 'Project plugins'; Expected = $want; Actual = $found.Error; Status = 'FAIL' } }
-  elseif ($found.Plugins.Count -eq 0) {
-    $none = "none enabled in $($found.Settings)"
-    if ($found.Skipped.Count) { $none += "; Claude Code loads its own: $($found.Skipped -join ', ')" }
-    $rows += [pscustomobject]@{ Name = 'Project plugins'; Expected = $want; Actual = $none; Status = 'ok' }
+  $lead = Get-LeadSettings $projectDir
+  if ($lead.Files.Count) { $rows += Get-LeadSettingsRow $lead }
+  $tracked = Get-ProjectPlugins $projectDir
+  $trackedIds = @($tracked.Plugins | ForEach-Object { $_.Id })
+  # Each file's set: the lead file's at user scope, first, then the tracked file's at project scope. A plugin both turn
+  # on is the tracked file's alone: that file turns it on for every session in the clone, the lead's included, so the
+  # project-scope install is the one they all need, and a user-scope one would add nothing but a switch every other
+  # project's sessions read.
+  $sets = @()
+  if ($lead.File) {
+    $sets += [pscustomobject]@{ AtUser = $true; Found = (Get-ProjectPlugins $projectDir $lead.File); Name = 'Lead plugins'
+      Want = "each plugin $(Split-Path $lead.File -Leaf) turns on, installed at user scope"; Elsewhere = $trackedIds }
   }
-  foreach ($p in $found.Plugins) {
+  $sets += [pscustomobject]@{ AtUser = $false; Found = $tracked; Name = 'Project plugins'
+    Want = 'each plugin its .claude/settings.json enables, installed'; Elsewhere = @() }
+  $plugins = @()
+  $leadPlugins = @()
+  foreach ($set in $sets) {
+    $found = $set.Found
+    $mine = @($found.Plugins | Where-Object { $userLevel -notcontains $_.Id -and @($set.Elsewhere) -notcontains $_.Id })
+    $kept = @($found.Plugins | Where-Object { $userLevel -contains $_.Id } | ForEach-Object { $_.Id })
+    $moved = @($found.Plugins | Where-Object { $userLevel -notcontains $_.Id -and @($set.Elsewhere) -contains $_.Id } | ForEach-Object { $_.Id })
+    if ($found.Error) { $rows += [pscustomobject]@{ Name = $set.Name; Expected = $set.Want; Actual = $found.Error; Status = 'FAIL' } }
+    elseif ($mine.Count -eq 0) {
+      $none = "none enabled in $($found.Settings)"
+      if ($found.Skipped.Count) { $none += "; Claude Code loads its own: $($found.Skipped -join ', ')" }
+      if ($kept.Count) { $none += "; on at user scope from the PC's own run: $($kept -join ', ')" }
+      if ($moved.Count) { $none += "; at project scope, as .claude/settings.json turns it on too: $($moved -join ', ')" }
+      $rows += [pscustomobject]@{ Name = $set.Name; Expected = $set.Want; Actual = $none; Status = 'ok' }
+    }
+    foreach ($p in $mine) { $plugins += [pscustomobject]@{ P = $p; AtUser = $set.AtUser } }
+  }
+  foreach ($entry in $plugins) {
+    $p = $entry.P
+    $atUser = $entry.AtUser
+    $installedNow = $false
     $unpinned = ''
     if (-not $DryRun) {
       $lines += [pscustomobject]@{ Text = "==> Plugin $($p.Id)"; Color = 208 }
-      try { $res = Install-ProjectPlugin $projectDir $p.Id $p.Marketplace $p.Source $claude $knownPath $git }
-      catch { $res = New-ProjectPluginFailure $projectDir $p.Id $p.Marketplace $p.Source $_.Exception.Message }
-      $lines += @(Get-ProjectPluginReport $res $projectDir $p.Id $p.Marketplace $p.Source)
+      if ($atUser) {
+        # The add runs in $runDir, so a local marketplace's path is made full from the project's folder.
+        $source = $p.Source
+        $kind = ''
+        if ($p.Declared -and $p.Declared.PSObject.Properties['source']) { $kind = [string]$p.Declared.source }
+        if (($kind -ceq 'directory' -or $kind -ceq 'file') -and $source -and -not [IO.Path]::IsPathRooted($source)) { $source = [IO.Path]::GetFullPath((Join-Path $projectDir $source)) }
+        try { $res = Install-LeadPlugin $p.Id $p.Marketplace $source $knownPath $userSettingsFile $runDir $claude ($recorded -ccontains $p.Id) }
+        catch { $res = [pscustomobject]@{ Done = @(); Failures = @($_.Exception.Message); Installed = $false; Own = $false } }
+        $installedNow = [bool]$res.Installed
+        foreach ($d in @($res.Done)) { $lines += [pscustomobject]@{ Text = "    $d"; Color = 0 } }
+        foreach ($f in @($res.Failures)) { $lines += [pscustomobject]@{ Text = "    $f"; Color = 203 } }
+        if ($res.Own) { $lines += [pscustomobject]@{ Text = '    on at user scope as your own, which -Project did not install: left on'; Color = 244 } }
+        elseif (-not @($res.Done).Count -and -not @($res.Failures).Count) { $lines += [pscustomobject]@{ Text = '    already installed at user scope'; Color = 244 } }
+      } else {
+        try { $res = Install-ProjectPlugin $projectDir $p.Id $p.Marketplace $p.Source $claude $knownPath $git }
+        catch { $res = New-ProjectPluginFailure $projectDir $p.Id $p.Marketplace $p.Source $_.Exception.Message }
+        $lines += @(Get-ProjectPluginReport $res $projectDir $p.Id $p.Marketplace $p.Source)
+      }
     }
-    try { $s = Get-ProjectPluginState $projectDir $p.Id $claude $git } catch { $s = [pscustomobject]@{ State = 'unreadable'; Detail = $_.Exception.Message } }
+    $leftOn = $false
+    if ($atUser) {
+      $expected = 'at user scope, off there'
+      try { $u = Get-UserPluginState $p.Id $userSettingsFile $claude } catch { $u = [pscustomobject]@{ State = 'unreadable'; Error = $_.Exception.Message } }
+      $installed = ($u.State -eq 'on' -or $u.State -eq 'off') -and -not $u.Error
+      # The lead's: installed by this step, in this run or an earlier one (leadPlugins). Any other plugin at user scope
+      # is the user's own, its switch theirs: neither turned off (Install-LeadPlugin) nor recorded.
+      $ours = $installedNow -or ($recorded -ccontains $p.Id)
+      $leftOn = $u.State -eq 'on' -and $ours   # every plain session loads it (C26): a FAIL, which the next run's disable clears
+      if ($u.State -eq 'on' -or $u.State -eq 'off') { $actual = "installed, $($u.State) at user scope" }
+      elseif ($u.State -eq 'unreadable') { $actual = 'unreadable: claude plugin list --json printed no readable JSON' }
+      else { $actual = 'missing' }
+      if ($leftOn) { $actual += ', so every plain session loads it' }
+      elseif ($u.State -eq 'on') { $actual += " as the user's own, which -Project did not install, so it stays on" }
+      if ($u.Error) { $actual = "${actual}: $($u.Error)" }
+      if ($ours -and ($u.State -eq 'on' -or $u.State -eq 'off')) { $leadPlugins += $p.Id }
+    } else {
+      $expected = 'at project scope'
+      try { $s = Get-ProjectPluginState $projectDir $p.Id $claude $git } catch { $s = [pscustomobject]@{ State = 'unreadable'; Detail = $_.Exception.Message } }
+      $installed = $s.State -eq 'installed'
+      $actual = $s.State
+      if ($s.Detail) { $actual = "$($s.State): $($s.Detail)" }
+    }
     # Once the plugin is installed, on every run and under -Check, a marketplace the project gives a source for in
     # extraKnownMarketplaces is compared with the source this PC knows it from (Get-MarketplaceGap): the place it points
     # to, and each ref, path and sparsePaths the project pins. Another place, a pin missing or different, or no readable
     # record fails the row, so neither a pin the add dropped nor a marketplace known from elsewhere is a silent ok (#115).
     # A marketplace the project gives no source for is not compared.
-    if ($p.Declared -and $s.State -eq 'installed') {
+    if ($p.Declared -and $installed) {
       $declaredName = Get-MarketplaceSourceName $p.Declared $projectDir
       $pinTexts = @(@($p.Pins) | ForEach-Object { $_.Text })
       $gap = Get-MarketplaceGap $knownPath $p.Marketplace $p.Declared $p.Pins $projectDir
@@ -2570,14 +3118,31 @@ function Invoke-ProjectPlugins([string]$projectDir, [scriptblock]$claude = { & c
       }
       if ($unpinned -and -not $DryRun) { $lines += [pscustomobject]@{ Text = "    $unpinned"; Color = 203 } }
     }
-    $actual = $s.State
-    if ($s.Detail) { $actual = "$($s.State): $($s.Detail)" }
     $status = 'FAIL'
-    if ($s.State -eq 'installed') { $status = 'ok' }
+    if ($installed -and -not $leftOn) { $status = 'ok' }
     if ($unpinned) { $actual = "$actual; $unpinned"; $status = 'FAIL' }
-    $rows += [pscustomobject]@{ Name = $p.Id; Expected = 'at project scope'; Actual = $actual; Status = $status }
+    $rows += [pscustomobject]@{ Name = $p.Id; Expected = $expected; Actual = $actual; Status = $status }
   }
-  return [pscustomobject]@{ Lines = $lines; Rows = $rows }
+  return [pscustomobject]@{ Settings = (@($sets | ForEach-Object { $_.Found.Settings }) -join ', '); Lines = $lines; Rows = $rows; LeadPlugins = $leadPlugins }
+}
+
+# Records under leadPlugins in the state file $statePath (an array of plugin ids) the lead-file plugins a -Project run
+# handled, $ids (Invoke-ProjectPlugins' LeadPlugins: installed at user scope, off there), so /setup:setup-check allows
+# them at user scope and false in enabledPlugins. A union across projects: an id already recorded stays, unless
+# Get-UserPluginState reads it as no longer installed at user scope (a list it cannot read drops nothing). The file is
+# written only when the list changes, every other key kept. Not under -Check. Returns the list.
+function Update-LeadPluginRecord([string]$statePath, [string[]]$ids, [string]$userSettingsFile, [scriptblock]$claude = { & claude @args }) {
+  $had = @(Get-StateValue $statePath 'leadPlugins' | Where-Object { $_ } | ForEach-Object { [string]$_ })
+  $list = @()
+  foreach ($id in $had) {
+    if ($list -ccontains $id) { continue }
+    if (@($ids) -cnotcontains $id -and (Get-UserPluginState $id $userSettingsFile $claude).State -eq 'missing') { continue }
+    $list += $id
+  }
+  foreach ($id in @($ids | Where-Object { $_ })) { if ($list -cnotcontains $id) { $list += $id } }
+  $known = $null -ne (Get-StateValue $statePath 'leadPlugins')
+  if (($list -join "`n") -cne ($had -join "`n") -or (-not $known -and $list.Count)) { Set-StateValue $statePath 'leadPlugins' ([string[]]$list) }
+  return $list
 }
 
 # ---- The designer plugins ----
@@ -2771,6 +3336,141 @@ function Get-DesignerPluginsRow($s, [string[]]$ids, $pin) {
   $status = 'ok'
   if ($gaps.Count) { $status = 'FAIL' }
   [pscustomobject]@{ Name = 'Designer plugins'; Expected = "$names installed and off at user scope; $($pin.Marketplace) from $($pin.Dir) at $short"; Actual = $actual; Status = $status }
+}
+
+# ---- Matt Pocock's plugin ----
+# On in every CLI session (spec #285): installed at user scope and turned on there with `claude plugin enable --scope
+# user` (C28), never through the template, whose enabledPlugins would replace the PC's whole object and drop the
+# designer plugins' off switches (Merge-ClaudeSettings). Each install of it at project scope, the setup's own from before
+# #291 and -Project's among them, is uninstalled once it is on at user scope (C25). Each function takes the CLI and the paths as parameters, so the
+# tests run them on a fake `claude` and scratch folders.
+
+# Plugin $id at user scope, read only. State: 'on' (listed at user scope and true in $userSettingsFile's enabledPlugins,
+# its exact key, as Claude Code reads it), 'off' (listed, and not true there), 'missing' (not listed at user scope, or
+# listed with errorDetails that say it is absent: plugin-not-installed or plugin-cache-miss, 2.1.336) or 'unreadable'
+# (no readable list). Error: the first error of a listed user-scope entry with another error, a load failure a reinstall
+# would not clear. Projects: the projectPath of each project-scope entry with no error, an install; one with an error,
+# such as "enabled in project settings but isn't installed", is none.
+function Get-UserPluginState([string]$id, [string]$userSettingsFile, [scriptblock]$claude = { & claude @args }) {
+  $s = [pscustomobject]@{ State = 'unreadable'; Error = ''; Projects = @() }
+  $c = Invoke-Git $claude @('plugin', 'list', '--json')   # UTF-8, as git's output (Invoke-Git)
+  $text = ($c.Lines -join "`n").Trim()
+  try {
+    if ($c.Code -ne 0 -or -not $text) { throw 'no list' }
+    $listed = @($text | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_ -and $_.id -ceq $id })   # 5.1 returns a JSON array as one object
+  } catch { return $s }
+  $s.State = 'missing'
+  foreach ($p in $listed) {
+    $errors = @()
+    if ($p.PSObject.Properties['errors']) { $errors = @($p.errors | Where-Object { $_ }) }
+    if ($p.scope -eq 'project') {
+      if ($errors.Count -eq 0 -and $p.PSObject.Properties['projectPath'] -and $p.projectPath) { $s.Projects += [string]$p.projectPath }
+      continue
+    }
+    if ($p.scope -ne 'user') { continue }
+    $kinds = @()
+    if ($p.PSObject.Properties['errorDetails']) { $kinds = @($p.errorDetails | Where-Object { $_ -and $_.PSObject.Properties['type'] } | ForEach-Object { [string]$_.type }) }
+    if (@($kinds | Where-Object { $_ -eq 'plugin-not-installed' -or $_ -eq 'plugin-cache-miss' }).Count) { continue }
+    $s.State = 'off'
+    if ($errors.Count) { $s.Error = [string]$errors[0] }
+  }
+  if ($s.State -ne 'off') { return $s }
+  $set = $null
+  if ($userSettingsFile -and (Test-Path -LiteralPath $userSettingsFile -PathType Leaf)) { try { $set = ConvertFrom-JsonExact (Read-Utf8 $userSettingsFile) } catch { $set = $null } }
+  $enabled = $null
+  if (Test-IsObject $set) { $enabled = Get-ExactProperty $set 'enabledPlugins' }
+  if ($enabled -and (Test-IsObject $enabled.Value)) {
+    $v = Get-ExactProperty $enabled.Value $id
+    if ($v -and $v.Value -is [bool] -and $v.Value) { $s.State = 'on' }
+  }
+  return $s
+}
+
+# Installs plugin $id at user scope and turns it on there, then, once a fresh Get-UserPluginState read shows it on there
+# with no error, uninstalls each install of it at project scope; otherwise those stay, and a failure says why (one
+# naming the state when no install stays and no command failed). A second run changes nothing. Marketplace $marketplace is added from $source before the install when Claude Code's marketplaces
+# (Get-MarketplaceNames: the CLI's list, else $knownPath) lack it or neither says (adding one the config has already
+# exits 0, 2.1.332). The user-scope commands run in $runDir, no clone, as Install-DesignerPlugins's do: an install in a
+# clone can rewrite its tracked .claude/settings.json (2.1.332). A project-scope uninstall runs in the folder its install
+# was made from, as the CLI takes the project from where it runs, and that folder's .claude/settings.json, which the CLI
+# rewrites, gets its bytes back: the installer changes no file of a clone. Returns Done (each change), Failures (each
+# with its reason) and Gone (each install's folder that is no longer there: its record stays and loads nothing).
+function Install-UserPlugin([string]$id, [string]$marketplace, [string]$source, [string]$knownPath, [string]$userSettingsFile, [string]$runDir, [scriptblock]$claude = { & claude @args }) {
+  $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
+  $r = [pscustomobject]@{ Done = @(); Failures = @(); Gone = @() }
+  # Runs one CLI command in the current folder; returns whether it worked, and records it in Done or, with its last
+  # line, in Failures. $where names the folder in the record.
+  $run = {
+    param([string[]]$a, [string]$where = '')
+    $said = "claude $($a -join ' ')"
+    if ($where) { $said = "$said in $where" }
+    $global:LASTEXITCODE = 0
+    $o = @(& $claude @a 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    if ($LASTEXITCODE -eq 0) { $r.Done += $said; return $true }
+    $r.Failures += "$said failed: $(@($o)[-1])"
+    return $false
+  }
+  New-Item -ItemType Directory -Force $runDir | Out-Null
+  Push-Location -LiteralPath $runDir
+  try {
+    $st = Get-UserPluginState $id $userSettingsFile $claude
+    if ($st.State -eq 'unreadable') { $r.Failures += 'claude plugin list --json printed no readable JSON'; return $r }
+    if ($st.State -eq 'missing') {
+      $names = Get-MarketplaceNames $claude $knownPath
+      if ($null -eq $names -or @($names) -notcontains $marketplace) { [void](& $run @('plugin', 'marketplace', 'add', $source, '--scope', 'user')) }
+      [void](& $run @('plugin', 'install', $id, '--scope', 'user'))
+      $st = Get-UserPluginState $id $userSettingsFile $claude
+    }
+    if ($st.State -eq 'off') { [void](& $run @('plugin', 'enable', $id, '--scope', 'user')) }
+    # The project-scope installs go only once a fresh read shows it on at user scope with no error, as the row's ok:
+    # offline, or after a failed install or enable, they are the PC's only copy that loads, so they stay.
+    $was = $st
+    $st = Get-UserPluginState $id $userSettingsFile $claude
+    if ($st.State -ne 'on' -or $st.Error) {
+      $listed = @($st.Projects)
+      if ($st.State -eq 'unreadable') { $listed = @($was.Projects) }
+      $kept = @()
+      foreach ($path in $listed) {
+        if (Test-Path -LiteralPath $path -PathType Container) { $kept += $path } else { $r.Gone += $path }
+      }
+      $why = 'claude plugin list --json printed no readable JSON'
+      if ($st.State -eq 'on') { $why = "it is on at user scope with an error: $($st.Error)" }
+      elseif ($st.State -eq 'off') { $why = 'it is off at user scope' }
+      elseif ($st.State -eq 'missing') { $why = 'it is not installed at user scope' }
+      if ($kept.Count) { $r.Failures += "kept the project-scope installs of $id in $($kept -join ', '): $why" }
+      elseif (-not $r.Failures.Count) { $r.Failures += "${id}: $why" }   # else the run would say it is on, in grey
+      return $r
+    }
+    foreach ($path in @($st.Projects)) {
+      if (-not (Test-Path -LiteralPath $path -PathType Container)) { $r.Gone += $path; continue }
+      $file = Join-Path $path '.claude\settings.json'
+      $saved = $null
+      if (Test-Path -LiteralPath $file -PathType Leaf) { $saved = [IO.File]::ReadAllBytes($file) }
+      Push-Location -LiteralPath $path
+      try { [void](& $run @('plugin', 'uninstall', $id, '--scope', 'project') $path) }
+      finally {
+        Pop-Location
+        $now = $null
+        if (Test-Path -LiteralPath $file -PathType Leaf) { $now = [IO.File]::ReadAllBytes($file) }
+        if ($null -eq $saved -and $null -ne $now) { Remove-Item -LiteralPath $file -Force }
+        elseif ($null -ne $saved -and ($null -eq $now -or [Convert]::ToBase64String($now) -ne [Convert]::ToBase64String($saved))) { [IO.File]::WriteAllBytes($file, $saved) }
+      }
+    }
+  } finally { Pop-Location }
+  return $r
+}
+
+# The `Matt Pocock plugin` row from Get-UserPluginState's $s: ok when $id is installed and on at user scope with no
+# error. Reads only.
+function Get-MattPluginRow($s, [string]$id) {
+  $actual = 'claude plugin list --json printed no readable JSON'
+  if ($s.State -eq 'on') { $actual = 'installed and on at user scope' }
+  elseif ($s.State -eq 'off') { $actual = 'off at user scope' }
+  elseif ($s.State -eq 'missing') { $actual = 'not installed at user scope' }
+  if ($s.Error) { $actual = "${actual}: $($s.Error)" }
+  $status = 'FAIL'
+  if ($s.State -eq 'on' -and -not $s.Error) { $status = 'ok' }
+  [pscustomobject]@{ Name = 'Matt Pocock plugin'; Expected = "$id installed and on at user scope"; Actual = $actual; Status = $status }
 }
 
 # ---- agent-wiki ----
@@ -4032,18 +4732,27 @@ $pyCli = { & py @args }
 $npxCli = { & npx.cmd @args }   # npx.cmd, as npm.cmd above
 $nodeCli = { & node @args }
 $designerTools = Join-Path $env:LOCALAPPDATA 'designer-tools'
-# The designer launcher (#196): the repo's agent files and where they go, the designer settings file, and the folder on
-# the user Path that holds the `designer` command (vtracer's too).
-$agentsSource = Join-Path $repo 'agents'
+# The launchers (#196, #293): the designer settings file, and the folder on the user Path that holds the `designer` and
+# `lead` commands (vtracer's too). The user agents folder, where the retired designer agent files are taken off (#292).
 $agentsDir = Join-Path $claudeDir 'agents'
 $designerSettings = Join-Path $claudeDir 'designer-settings.json'
-$designerBin = Join-Path $designerTools 'bin'
+$launcherBin = Join-Path $designerTools 'bin'
+# The plugin copies (#292, spec #285, C16): each plugin claude-setup ships, from this clone's main branch into the user
+# folder, where the lead launcher and the designer launcher load it; git's path reads main ('' for no git).
+$pluginGit = [string](Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+$pluginCopiesDir = Join-Path $claudeDir 'claude-setup-plugins'
+$leadPluginCopy = Join-Path $pluginCopiesDir 'lead'
+$designerPluginCopy = Join-Path $pluginCopiesDir 'designer'
+$pluginCopies = @(
+  [pscustomobject]@{ Label = 'Lead plugin'; Path = 'plugins/lead'; Dest = $leadPluginCopy }
+  [pscustomobject]@{ Label = 'Designer plugin'; Path = 'plugins/designer'; Dest = $designerPluginCopy }
+)
 # The designer plugins (#201): logo-design's pin and its checkout in designer-tools, and Claude Code's record of the
 # marketplaces, where the row reads where logo-design-skill comes from.
 $designerPin = Get-DesignerPin $designerTools
 $knownMarketplaces = Join-Path $claudeDir 'plugins\known_marketplaces.json'
-# The one plugin a run without -Project installs (the user's decision, 2026-11-30): Matt Pocock's, which this repo's
-# .claude/settings.json turns on at project scope, from the marketplace it comes from.
+# Matt Pocock's plugin, which every run installs and turns on at user scope (spec #285, C28), from the marketplace it
+# comes from.
 $mattPlugin = 'mattpocock-skills@claude-plugins-official'
 $mattMarketplace = 'claude-plugins-official'
 $mattMarketplaceSource = 'anthropics/claude-plugins-official'
@@ -4069,10 +4778,17 @@ if ($Project) {
     Write-Step "Backing up current config to $backup"
     Backup-ClaudeConfig $claudeDir $claudeJson $backup
   }
-  $projectRun = Invoke-ProjectPlugins $projectDir -knownPath (Join-Path $claudeDir 'plugins\known_marketplaces.json') -DryRun:$Check
-  if (@($projectRun.Lines).Count) { Write-Step "Plugins $projectDir\.claude\settings.json enables" }   # none under -Check
+  $projectRun = Invoke-ProjectPlugins $projectDir -knownPath $knownMarketplaces -DryRun:$Check -userSettingsFile $settingsPath -runDir (Join-Path $claudeDir 'plugins') -userLevel @($mattPlugin) -recorded @(Get-StateValue $stateFile 'leadPlugins' | Where-Object { $_ })
+  if (@($projectRun.Lines).Count) { Write-Step "Plugins $($projectRun.Settings) enables" }   # none under -Check
   foreach ($l in @($projectRun.Lines)) {
     if ($l.Color -ne 0) { Write-Color $l.Text $l.Color } elseif (-not $quiet) { Write-Host $l.Text }
+  }
+  if (-not $Check) {   # the lead-file plugins it handled, which /setup:setup-check allows at user scope (Update-LeadPluginRecord)
+    try { [void](Update-LeadPluginRecord $stateFile @($projectRun.LeadPlugins) $settingsPath) }
+    catch {
+      Write-Color "    could not record the lead plugins in ${stateFile}: $($_.Exception.Message)" 203
+      $failures += "lead plugins: could not record them in ${stateFile}: $($_.Exception.Message)"
+    }
   }
   # The clone's auto-memory, shared through <OneDrive>\Claude (#143): the folder, the first sync and the key, and the
   # clone recorded so the PC's -Check covers it. It writes only for a clone that is there (a missing one has its FAIL
@@ -4114,23 +4830,34 @@ if (-not $Check) {
   foreach ($f in $cs.Failures) { Write-Color "    $f" 203; $failures += $f }
 
   # 3. Copy files
-  Write-Step 'Copying statusbar.py, themes/, skills/, workflows/'
+  Write-Step 'Copying statusbar.py, themes/, skills/, workflows/, plugins/'
   Copy-Item (Join-Path $repo 'statusbar.py') $claudeDir -Force
   # Themes: settings.json selects custom:clear, which Claude Code reads from ~/.claude/themes/clear.json.
   $themesDir = Join-Path $claudeDir 'themes'
   New-Item -ItemType Directory -Force $themesDir | Out-Null
   Copy-Item (Join-Path $repo 'themes\*.json') $themesDir -Force
-  # Skills: each folder under skills/ becomes ~/.claude/skills/<name>. Copy keeps a skill's local .venv.
-  foreach ($skill in Get-ChildItem (Join-Path $repo 'skills') -Directory -ErrorAction SilentlyContinue) {
-    $dest = Join-Path $claudeDir "skills\$($skill.Name)"
-    New-Item -ItemType Directory -Force $dest | Out-Null
-    Copy-Item (Join-Path $skill.FullName '*') $dest -Recurse -Force
-  }
+  # Skills: each skills/<name> with a SKILL.md, and the lead plugin's pre-merge-review, become ~/.claude/skills/<name>
+  # (Get-UserSkillSources). The copy keeps a skill's local .venv.
+  [void](Install-UserSkills @(Get-UserSkillSources $repo) (Join-Path $claudeDir 'skills'))
   # Retired skills (see $retiredSkills), backed up into $backup\skills first. A failure is the `Retired skills` row's.
   try {
     $retired = Remove-RetiredSkills $retiredSkills (Join-Path $claudeDir 'skills') $backup
     foreach ($n in @($retired.Removed)) { Write-Host "    deleted ~/.claude/skills/$n (retired; a copy is in $backup\skills)" }
   } catch { Write-Color "    retired skills: $($_.Exception.Message)" 203 }
+  # Retired agent files (see $retiredAgents), backed up into $backup\agents first. A failure is the `Retired agents` row's.
+  try {
+    $retired = Remove-RetiredAgents $retiredAgents $agentsDir $backup
+    foreach ($n in @($retired.Removed)) { Write-Host "    deleted ~/.claude/agents/$n (retired; a copy is in $backup\agents)" }
+  } catch { Write-Color "    retired agents: $($_.Exception.Message)" 203 }
+  # The plugin copies (#292): plugins/lead and plugins/designer, as main holds them, into ~/.claude/claude-setup-plugins,
+  # which the launchers load. A failure is the copy's row's.
+  foreach ($p in $pluginCopies) {
+    try {
+      $copy = Install-PluginCopy $repo $p.Path $p.Dest $pluginGit
+      if ($copy.Reason) { Write-Color "    $($p.Label) copy: $($copy.Reason); left as it is" 203 }
+      elseif ($copy.State -eq 'missing' -or $copy.State -eq 'differs') { Write-Host "    copied $($p.Path) from main to $($p.Dest)" }
+    } catch { Write-Color "    $($p.Label) copy: $($_.Exception.Message)" 203 }
+  }
   # Saved workflows: each workflows/*.js becomes ~/.claude/workflows/<file>; a workflow the user added there stays.
   try {
     $workflows = @(Install-Workflows $workflowsSource $workflowsDir)
@@ -4238,27 +4965,29 @@ if (-not $Check) {
     } catch { Write-Color "    keybindings.json: $($_.Exception.Message)" 203 }
   }
 
-  # 4c. The designer (#196): its agent files into ~/.claude/agents (after the clean slate, which empties that folder once
-  # per PC; an agent file of the user's there stays), the designer settings file, the `designer` command in
-  # designer-tools\bin, put on the user Path, and the taste-notes folder in <OneDrive>\Claude (after 4b makes that
-  # folder). A failure is its row's.
-  Write-Step 'Designer (agent files, settings, launcher, taste notes)'
-  try {
-    foreach ($a in @(Install-AgentFiles $agentsSource $agentsDir)) {
-      if ($a.State -eq 'missing') { Write-Host "    wrote ~/.claude/agents/$($a.Name)" }
-      elseif ($a.State -eq 'differs') { Write-Host "    replaced ~/.claude/agents/$($a.Name) (the old one is in $backup)" }
-    }
-  } catch { Write-Color "    agent files: $($_.Exception.Message)" 203 }
+  # 4c. The designer (#196): the designer settings file, the `designer` command in designer-tools\bin, which starts the
+  # designer plugin's agent from step 3's copy (#292), put on the user Path, and the taste-notes folder in
+  # <OneDrive>\Claude (after 4b makes that folder). A failure is its row's.
+  Write-Step 'Designer (settings, launcher, taste notes)'
   try {
     if ((Install-TextFile $designerSettings (Get-DesignerSettingsText)) -ne 'same') { Write-Host "    wrote $designerSettings" }
   } catch { Write-Color "    designer settings: $($_.Exception.Message)" 203 }
   try {
     $pathAdded = $false
-    foreach ($f in @(Install-DesignerLauncher $designerBin $designerSettings { param([string]$dir) $script:pathAdded = Add-UserPathEntry $dir })) {
+    foreach ($f in @(Install-DesignerLauncher $launcherBin $designerSettings $designerPluginCopy { param([string]$dir) $script:pathAdded = Add-UserPathEntry $dir })) {
       if ($f.State -ne 'same') { Write-Host "    wrote $($f.Path)" }
     }
-    if ($pathAdded) { Write-Color "    added $designerBin to your user Path: type designer in a new Windows Terminal tab or a shell started from Start or Win+R (a shell open now keeps its old Path)" 228 }
+    if ($pathAdded) { Write-Color "    added $launcherBin to your user Path: type designer in a new Windows Terminal tab or a shell started from Start or Win+R (a shell open now keeps its old Path)" 228 }
   } catch { Write-Color "    designer launcher: $($_.Exception.Message)" 203 }
+  # The lead launcher (#293): the `lead` command beside designer, which starts a project's lead agent with step 3's lead
+  # plugin copy. A failure is its row's.
+  try {
+    $pathAdded = $false
+    foreach ($f in @(Install-LeadLauncher $launcherBin $leadPluginCopy { param([string]$dir) $script:pathAdded = Add-UserPathEntry $dir })) {
+      if ($f.State -ne 'same') { Write-Host "    wrote $($f.Path)" }
+    }
+    if ($pathAdded) { Write-Color "    added $launcherBin to your user Path: type lead in a new Windows Terminal tab or a shell started from Start or Win+R (a shell open now keeps its old Path)" 228 }
+  } catch { Write-Color "    lead launcher: $($_.Exception.Message)" 203 }
   try {
     $taste = Install-TasteNotesFolder $syncDir
     if ($taste.Action) { Write-Host "    created $($taste.Row.Expected) (taste notes)" }
@@ -4551,25 +5280,32 @@ if (-not $Check) {
     else { Write-Color "    $($tool.Name) is already installed: $($toolNow.Path)" 244 }
   }
 
-  # 10c. Matt Pocock's plugin, at project scope from this clone (one install covers its worktrees too), after every
-  # settings.json write above: adding the marketplace declares it in ~/.claude/settings.json. The row below fails while
-  # it is not installed here.
+  # 10c. Matt Pocock's plugin (spec #285), on every run: installed and turned on at user scope (C28), then, once a fresh
+  # read shows it on there with no error, each install of it at project scope uninstalled in its clone, whose tracked
+  # .claude/settings.json gets its bytes back (C25); until then those installs stay, the PC's only copy that loads. After
+  # the clean slate (step 2), which writes settings.json fresh once per PC, and after every settings.json write above:
+  # adding the marketplace declares it in ~/.claude/settings.json. The CLI runs in ~/.claude/plugins, no clone. The row
+  # below fails while it is not on at user scope with no error, and each failure prints in red here; a failed uninstall
+  # fails the run.
   Write-Step "Matt Pocock's plugin ($mattPlugin)"
   try {
-    $mattNow = Install-ProjectPlugin $repo $mattPlugin $mattMarketplace $mattMarketplaceSource -knownPath (Join-Path $claudeDir 'plugins\known_marketplaces.json')
+    $mattNow = Install-UserPlugin $mattPlugin $mattMarketplace $mattMarketplaceSource $knownMarketplaces $settingsPath (Join-Path $claudeDir 'plugins')
   } catch {
-    $mattNow = New-ProjectPluginFailure $repo $mattPlugin $mattMarketplace $mattMarketplaceSource $_.Exception.Message
+    $mattNow = [pscustomobject]@{ Done = @(); Failures = @("Matt Pocock's plugin: $($_.Exception.Message)"); Gone = @() }
   }
-  foreach ($l in @(Get-ProjectPluginReport $mattNow $repo $mattPlugin $mattMarketplace $mattMarketplaceSource)) {
-    if ($l.Color -eq 0) { Write-Host $l.Text } else { Write-Color $l.Text $l.Color }
+  foreach ($d in @($mattNow.Done)) { Write-Host "    $d" }
+  foreach ($f in @($mattNow.Failures)) {
+    Write-Color "    $f" 203
+    if ($f -like '* --scope project *') { $failures += $f }   # the row reads user scope alone
   }
+  foreach ($g in @($mattNow.Gone)) { Write-Color "    an install at project scope from $g, which is gone: its record stays and loads nothing" 244 }
+  if (-not @($mattNow.Done).Count -and -not @($mattNow.Failures).Count) { Write-Color '    installed and on at user scope' 244 }
 
   # 10d. The designer plugins (#201), on every run: after the clean slate (step 2), which uninstalls every user plugin,
   # removes every marketplace but claude-plugins-official and writes settings.json fresh once per PC, and after every
-  # settings.json write above. logo-design from its checkout at the pin, frontend-design and a user-scope record of
-  # mattpocock-skills, each installed and off at user scope; the designer settings file turns them on. A failure is the
-  # `Designer plugins` row's.
-  Write-Step 'Designer plugins (logo-design, frontend-design, mattpocock-skills)'
+  # settings.json write above. logo-design from its checkout at the pin and frontend-design, each installed and off at
+  # user scope; the designer settings file turns them on. A failure is the `Designer plugins` row's.
+  Write-Step 'Designer plugins (logo-design, frontend-design)'
   try {
     $designerPlugins = Install-DesignerPlugins @(Get-DesignerPlugins) $designerPin $knownMarketplaces $settingsPath
   } catch {
@@ -4726,6 +5462,12 @@ $gateOk = Test-Path -LiteralPath $gate -PathType Leaf
 Add-SameRow 'Pre-merge gate' '~/.claude/skills/pre-merge-review/gate.py' $(if ($gateOk) { 'present' } else { 'missing' }) $gateOk
 # A retired skill's folder left on the PC loads as an active skill, since its override left the template (#199).
 try { $sameRows += (Remove-RetiredSkills $retiredSkills (Join-Path $claudeDir 'skills') $backup -DryRun).Row } catch { Add-SameRow 'Retired skills' "none of $($retiredSkills -join ', ') in ~/.claude/skills" "unreadable: $($_.Exception.Message)" $false }
+# A retired agent file left on the PC loads in every session (#292).
+try { $sameRows += (Remove-RetiredAgents $retiredAgents $agentsDir $backup -DryRun).Row } catch { Add-SameRow 'Retired agents' "none of $($retiredAgents -join ', ') in ~/.claude/agents" "unreadable: $($_.Exception.Message)" $false }
+# The plugin copies the launchers load (#292): each the same files as plugins/<name> on this clone's main branch.
+foreach ($p in $pluginCopies) {
+  try { $sameRows += Get-PluginCopyRow $p.Label $repo $p.Path $p.Dest $pluginGit } catch { Add-SameRow "$($p.Label) copy" "the same files as $($p.Path) on main, in $($p.Dest)" "unreadable: $($_.Exception.Message)" $false }
+}
 # The builders' check hooks lint with these two; without them every edit's check fails.
 $ruffVersion = Get-RuffVersion $ruffCli
 Add-SameRow 'ruff' 'ruff found' $(if ($ruffVersion) { "ruff $ruffVersion" } else { 'not found' }) ([bool]$ruffVersion)
@@ -4768,26 +5510,26 @@ try {
   }
   $sameRows += Get-PhotoshopRow $psClasses $psServerOf
 } catch { Add-SameRow 'Photoshop' 'Photoshop.Application.<n> registered with its exe there (the newest)' "unreadable: $($_.Exception.Message)" $false }
-# The designer (#196): its agent files, its settings file, the launcher's files and which file each shell of the shell
-# matrix runs for `designer` (each shell started from its exe; one the PC lacks reads kept), and the taste-notes folder.
-try { $sameRows += Get-AgentFilesRow @(Get-AgentFilesState $agentsSource $agentsDir) } catch { Add-SameRow 'Agent files' 'each agents/*.md the same in ~/.claude/agents' "unreadable: $($_.Exception.Message)" $false }
+# The designer (#196): its settings file, the launcher's files and which file each shell of the shell matrix runs for
+# `designer` (each shell started from its exe; one the PC lacks reads kept), and the taste-notes folder.
 try { $sameRows += Get-DesignerSettingsRow $designerSettings } catch { Add-SameRow 'Designer settings' $designerSettings "unreadable: $($_.Exception.Message)" $false }
-$designerShells = @{
+$shellExes = @{
   'powershell' = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'); 'pwsh' = $pwshPath
   'git-bash' = $(if (Test-Path -LiteralPath $gitBash -PathType Leaf) { $gitBash } else { '' }); 'cmd' = $env:ComSpec
 }
-# Each shell is asked with the Path a shell opened now gets, so a check run from a terminal older than the install
-# still finds designer; this process's own Path stays as it is.
-$designerPath = Get-RegistryPath
-try { $sameRows += Get-DesignerCommandRows $designerBin $designerSettings { param([string]$shell) Resolve-ShellCommand $shell $designerShells[$shell] 'designer' $designerPath } } catch { Add-SameRow 'Designer launcher' "designer.cmd and designer in $designerBin" "unreadable: $($_.Exception.Message)" $false }
+# Each shell of $shellExes is asked with the Path a shell opened now gets, so a check run from a terminal older than the
+# install still finds designer and lead; this process's own Path stays as it is.
+$newShellPath = Get-RegistryPath
+try { $sameRows += Get-DesignerCommandRows $launcherBin $designerSettings $designerPluginCopy { param([string]$shell) Resolve-ShellCommand $shell $shellExes[$shell] 'designer' $newShellPath } } catch { Add-SameRow 'Designer launcher' "designer.cmd and designer in $launcherBin" "unreadable: $($_.Exception.Message)" $false }
+# The lead launcher (#293): its files and which file each shell runs for `lead`, asked the same way.
+try { $sameRows += Get-LeadCommandRows $launcherBin $leadPluginCopy { param([string]$shell) Resolve-ShellCommand $shell $shellExes[$shell] 'lead' $newShellPath } } catch { Add-SameRow 'Lead launcher' "lead.cmd and lead in $launcherBin" "unreadable: $($_.Exception.Message)" $false }
 try { $sameRows += (Install-TasteNotesFolder $syncDir -DryRun).Row } catch { Add-SameRow 'Taste notes folder' "$syncDir\designer" "unreadable: $($_.Exception.Message)" $false }
 # The designer plugins (#201): each installed and off at user scope, and logo-design-skill's checkout at the pin and
 # known as its marketplace. Reads only.
 try { $sameRows += Get-DesignerPluginsRow (Get-DesignerPluginsState @(Get-DesignerPlugins) $designerPin $knownMarketplaces $settingsPath) @(Get-DesignerPlugins) $designerPin } catch { Add-SameRow 'Designer plugins' 'installed and off at user scope' "unreadable: $($_.Exception.Message)" $false }
-# Matt Pocock's plugin, as `claude plugin list --json` run in this clone shows it: without it the builders lose their
-# preloaded tdd and the lead its /mattpocock-skills:* commands, with only a debug-log warning.
-try { $matt = Get-ProjectPluginState $repo $mattPlugin } catch { $matt = [pscustomobject]@{ State = 'unreadable'; Detail = $_.Exception.Message } }
-Add-SameRow 'Matt Pocock plugin' "$mattPlugin at project scope" $(if ($matt.Detail) { "$($matt.State): $($matt.Detail)" } else { $matt.State }) ($matt.State -eq 'installed')
+# Matt Pocock's plugin, installed and on at user scope: without it the builders lose their preloaded tdd and the lead
+# its /mattpocock-skills:* commands, with only a debug-log warning. Reads only.
+try { $sameRows += Get-MattPluginRow (Get-UserPluginState $mattPlugin $settingsPath) $mattPlugin } catch { Add-SameRow 'Matt Pocock plugin' "$mattPlugin installed and on at user scope" "unreadable: $($_.Exception.Message)" $false }
 # The OneDrive sync (#143): the folder, each setup clone's memory key, keybindings.json in step (a gap -Check finds is
 # kept, as the next install closes it; one left after an install fails), and conflict copies left to merge by hand.
 try { $sameRows += (Install-SyncFolder $syncDir -DryRun).Row } catch { Add-SameRow 'OneDrive folder' "$syncDir, pinned" "unreadable: $($_.Exception.Message)" $false }
