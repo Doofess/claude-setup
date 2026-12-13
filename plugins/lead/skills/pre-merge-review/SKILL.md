@@ -64,16 +64,18 @@ Every command below that fetches, tracks, pulls or pushes the PR's branch is for
    (rules, skills, docs), by removing redundant text or pointing at what already says it before adding a clause; on
    code and config, by a change with a test that fails without it, named in the verdict. A fix no test can show goes
    to the user: built if they decide so, otherwise a known limit, left to #N as below. From round 2 on, the head moves
-   only for what the merge needs: a merge conflict, failing CI or step 4's manifest finding. Every other finding step 4
-   found real or would send to the user, however serious, is **not changed**, left to #N: one follow-up issue for the
-   PR, in the project's tracker (on GitHub Issues,
+   only for what the merge needs: a merge conflict, a red check (one the project lists, or CI) or step 4's manifest
+   finding. Every other finding step 4 found real or would send to the user, however serious, is **not changed**,
+   left to #N: one follow-up issue for the PR, in the project's tracker (on GitHub Issues,
    `gh issue create -R <owner>/<repo> --title <title> --body-file <file> --label needs-triage`: the PR's owner and
    repository, a title that quotes no merge command, the body a separate file in the temp folder, written with the
    file-writing tool as step 6's is; if gh reports the label missing, without `--label`), and a `Refs #N` line in the
    PR's description. If an earlier round's record left findings to an open issue, comment there instead
    (`gh issue comment <N> -R <owner>/<repo> --body-file <file>`). With no tracker, list them as known limits in the
-   PR's description. Commit the fixes on the PR's branch, in the checkout or worktree that has it, and run the
-   project's checks; step 6 pushes them.
+   PR's description. Commit the fixes on the PR's branch, in the checkout or worktree that has it (with none, ask
+   the user), and run the project's checks there on every reviewed head, even with nothing to commit: a red one is a
+   merge need in every round, fixed and committed there, then the checks run again. Step 6 records the round
+   `--pending` and pushes them.
 6. **Record.** Each round records: the PR's record comments are what `round` counts. Write the round's verdicts to
    `pre-merge-<owner>.<repo>-<n>-r<k>.txt` (`<k>` the round, owner and repository in lowercase; if it exists, read it
    first) in the system temp folder with the file-writing tool, not a shell heredoc or `echo`: the gate refuses any
@@ -95,7 +97,7 @@ Every command below that fetches, tracks, pulls or pushes the PR's branch is for
    `gh pr merge <PR url> --auto --merge --match-head-commit <headRefOid>`): GitHub itself refuses the merge if the head
    moves after the gate's check. The gate lets it through only for the recorded head, with that flag naming it in full.
    With `--auto`, the PR is not merged yet: say so, and watch it until GitHub merges it or CI fails.
-8. **New commits after the merge is on** (failing CI or a merge conflict, as step 5 allows): commit on the PR's
+8. **New commits after the merge is on** (for what step 5 lets the head move for): commit on the PR's
    branch, in the checkout or worktree that has it, as needed, but run `gh pr merge <PR url> --disable-auto` as its own command before the push
    (the gate reads auto-merge before a command runs, so `--disable-auto && git push` is still refused), then
    `git push origin HEAD:<headRefName>` there and go back to step 2 for the new head. A lint-only or one-line fix is no exception.

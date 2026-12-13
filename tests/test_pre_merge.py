@@ -1265,7 +1265,8 @@ class FixStepTest(unittest.TestCase):
     def test_only_round_1_fixes_and_every_later_round_files_its_findings_and_merges(self):
         # SIM 0016 attempt 7 (#306, the owner's decisions of 2026-12-13): PR #300 ran six rounds under attempt 4's
         # "from round 3 on, fix a defect the PR introduces", each fix drawing the next round's defect. Now only round 1
-        # fixes. After it the head moves only for what the merge needs (a conflict, failing CI, a stale manifest entry),
+        # fixes. After it the head moves only for what the merge needs (a conflict, a red check, a stale manifest entry;
+        # #308: a check the project lists counts as CI does, run on every reviewed head, in the test below),
         # and every round from 2 on files its findings, serious ones too, with no question to the user, in one
         # follow-up issue (a comment on the open one the PR already names) that the PR refers to.
         # #167: every round records, so step 6, after the record, sends a round with fix commits back to step 2 and
@@ -1275,7 +1276,7 @@ class FixStepTest(unittest.TestCase):
         later = fixes[fixes.index("round 2"):]
         self.assertIn("round 1", fixes[:fixes.index("round 2")])
         self.assertIn("a round is a head's review (a step-3 rerun is the same round", fixes)
-        for anchor in ("merge conflict", "failing ci", "manifest", "one follow-up issue", "needs-triage",
+        for anchor in ("merge conflict", "a red check", "manifest", "one follow-up issue", "needs-triage",
                        "**not changed**, left to #n", "gh issue comment", "refs #n", "no tracker", "known limit"):
             self.assertIn(anchor, later)
         for step in ("4. **Check the findings.**", "5. **Fixes.**", "8. **New commits after the merge is on**"):
@@ -1295,6 +1296,28 @@ class FixStepTest(unittest.TestCase):
         tell = self.flat(self.text().split("\nTell the user", 1)[1].split("\n\n", 1)[0])
         for anchor in ("follow-up", "worst"):
             self.assertIn(anchor, tell.split("auto-merge", 1)[0])
+
+    def test_every_red_check_on_every_reviewed_head_is_a_merge_need(self):
+        # #308 (the owner's decisions of 2026-12-13): this repo has no CI, so a round-1 fix that broke another test
+        # module, found in round 2, was filed and the PR merged red. Step 5 runs the project's checks on every reviewed
+        # head, round 1's and one with nothing to commit too (PR #309 round 1, the owner's decision), and any red check,
+        # listed or CI, moves the head. Step 8 points at step 5 instead of listing the causes again.
+        fixes = self.step("5. **Fixes.**")
+        self.assertIn("a red check (one the project lists, or ci)", fixes.split("round 2", 1)[1])
+        for anchor in ("run the project's checks there on every reviewed head, even with nothing to commit",
+                       "a red one is a merge need in every round"):
+            self.assertIn(anchor, fixes)
+        self.assertNotIn("from round 2 on even", fixes)
+        # PR #309 round 1: with no checkout of the PR's branch (step 2's diff-only review) the checks and fixes have
+        # nowhere to run, so the user is asked; a red check is fixed, committed and checked again, and step 6's
+        # `--pending` (for committed fixes) records the round.
+        for anchor in ("in the checkout or worktree that has it (with none, ask the user)",
+                       "fixed and committed there, then the checks run again",
+                       "step 6 records the round `--pending` and pushes them"):
+            self.assertIn(anchor, fixes)
+        new = self.step("8. **New commits after the merge is on**")
+        self.assertIn("for what step 5 lets the head move for", new)
+        self.assertNotIn("failing ci", new)
 
     def test_the_follow_up_issue_is_filed_in_the_prs_repository_from_a_body_file(self):
         # #160: a session reviewing another repository's PR, as step 3 allows, filed in its own repository; and a body
