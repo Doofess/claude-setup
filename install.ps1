@@ -13,9 +13,13 @@
      server (%LOCALAPPDATA%\Programs\kotlin-lsp and its user Path entry), drops claudeInChromeDefaultEnabled and every
      project's disabledMcpServers from ~/.claude.json (clean_slate.py), and writes ~/.claude/settings.json fresh from
      the template. The key is written only when nothing failed
-  3. Copies statusbar.py, themes/, skills/ and the saved workflows (workflows/*.js, into ~/.claude/workflows/, where a
-     workflow the user added stays) into ~/.claude, deletes the retired skill folder ~/.claude/skills/app-icon (copied
-     into the backup folder's skills\ first), writes global/CLAUDE.md as ~/.claude/CLAUDE.md when that
+  3. Copies statusbar.py, themes/, skills/ (each folder with a SKILL.md) and the lead plugin's pre-merge-review, and
+     the saved workflows (workflows/*.js, into ~/.claude/workflows/, where a
+     workflow the user added stays) into ~/.claude, deletes the retired skill folders ~/.claude/skills/app-icon and the
+     five designer-* ones (copied into the backup folder's skills\ first) and the retired agent files
+     ~/.claude/agents/designer.md and design-critic.md (copied into its agents\ first), copies plugins/lead and
+     plugins/designer to ~/.claude/claude-setup-plugins\<name>, the copies the launchers load (a file the plugin no
+     longer has goes; no __pycache__), writes global/CLAUDE.md as ~/.claude/CLAUDE.md when that
      is missing or differs (after step 2, which deletes the old one once per PC), and clones Doofess/agent-wiki to
      C:\dev\agent-wiki, whatever folder this clone is in, when it is missing or fast-forwards it when it is clean and
      behind, through git with gh's credentials. A wiki with local changes or unpushed commits is reported and left as it is.
@@ -31,10 +35,10 @@
      then autoMemoryDirectory in its .claude/settings.local.json, the old file backed up and listed in .git/info/exclude
      when git does not ignore it; never at user level) and keeps ~/.claude/keybindings.json in step with
      <OneDrive>\Claude\keybindings.json, the newer winning and the overwritten side backed up; step 5's change to the
-     file is sent on after it. Then installs the designer: agents/*.md into ~/.claude/agents (a file of the user's there
-     stays), ~/.claude/designer-settings.json (effortLevel high, the designer plugins on), the `designer` command (designer.cmd for cmd and both
-     PowerShells, designer for Git Bash, each running claude --agent designer --settings <that file> with the arguments
-     typed after it) in %LOCALAPPDATA%\designer-tools\bin, put on the user Path, and the taste-notes folder
+     file is sent on after it. Then installs the designer: ~/.claude/designer-settings.json (effortLevel high, the designer plugins on), the `designer` command (designer.cmd for cmd and both
+     PowerShells, designer for Git Bash, each running claude --agent designer:designer --settings <that file>
+     --plugin-dir <step 3's designer plugin copy> with the arguments typed after it, or with /designer:loop when none
+     were typed) in %LOCALAPPDATA%\designer-tools\bin, put on the user Path, and the taste-notes folder
      <OneDrive>\Claude\designer
   5. Removes the retired visual setup (custom theme, status line, readable-session mod, keybinding, Windows Terminal
      Readable scheme) from the machine
@@ -72,8 +76,8 @@
  13. Prints the `Same experience` table (font, colour scheme, the settings file, Claude Code theme, status line, Opus
      5.5's auto-compact window, mod folder, tool versions and the native Claude Code install, the global rules file,
      the saved workflows, the agent-wiki clone, this clone's and the wiki's commit identities, the pre-merge gate
-     script, no retired skill folder, ruff, Biome, Matt Pocock's plugin, the designer's tools and the newest Photoshop ProgID, the designer's agent
-     files, settings file, launcher, the file each shell (Windows PowerShell, PowerShell 7, Git Bash, cmd) runs for
+     script, no retired skill folder or agent file, the two plugin copies, ruff, Biome, Matt Pocock's plugin, the designer's tools and the newest Photoshop ProgID, the designer's
+     settings file, launcher, the file each shell (Windows PowerShell, PowerShell 7, Git Bash, cmd) runs for
      `designer`, the taste-notes folder and the designer plugins, and the OneDrive sync's folder, shared memory, keybindings and memory
      conflicts) and fails when a row is FAIL
 
@@ -1168,10 +1172,35 @@ function Remove-NamedFolders([string[]]$names, [string]$parent) {
   return $removed
 }
 
+# The skill folders step 3 copies into ~/.claude/skills: each folder under $repo\skills that holds a SKILL.md, then the
+# lead plugin's pre-merge-review, its one source, until its retirement ticket (#292, spec #285, C18). A folder without a
+# SKILL.md is no skill: a skill moved out of skills/ survives in an existing clone as its ignored __pycache__ alone, and
+# copying that would make a user-level folder of it. Reads only.
+function Get-UserSkillSources([string]$repo) {
+  $dirs = @(Get-ChildItem -LiteralPath (Join-Path $repo 'skills') -Directory -ErrorAction SilentlyContinue | Sort-Object Name)
+  $dirs += @(Get-Item -LiteralPath (Join-Path $repo 'plugins\lead\skills\pre-merge-review') -ErrorAction SilentlyContinue)
+  @($dirs | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'SKILL.md') -PathType Leaf } | ForEach-Object { $_.FullName })
+}
+
+# Copies each skill folder in $sources into $skillsDir\<its name>, file by file (Get-PluginFiles: no __pycache__),
+# overwriting only those files, so a skill's own files on the PC (a local .venv) stay. Returns the names it copied.
+function Install-UserSkills([string[]]$sources, [string]$skillsDir) {
+  foreach ($src in $sources) {
+    $name = Split-Path $src -Leaf
+    foreach ($f in @(Get-PluginFiles $src)) {
+      $d = Join-Path (Join-Path $skillsDir $name) $f
+      New-Item -ItemType Directory -Force (Split-Path $d) | Out-Null
+      Copy-Item -LiteralPath (Join-Path $src $f) -Destination $d -Force
+    }
+    $name
+  }
+}
+
 # Skill folders under ~/.claude/skills that the setup has retired, taken off on every run (not once, as the clean slate's
 # are): app-icon, the retired icon-creator agent's, which designer-app-icons replaced (#199). Its override left the
-# template with it, so a folder left behind would load as an active skill.
-$retiredSkills = @('app-icon')
+# template with it, so a folder left behind would load as an active skill. Then the five designer skills, which the
+# designer plugin holds now as designer:app-icons and so on (#292, spec #285), so no session but the designer's lists them.
+$retiredSkills = @('app-icon', 'designer-app-icons', 'designer-brief', 'designer-loop', 'designer-photoshop', 'designer-taste')
 
 # Copies each folder in $names found under $skillsDir into $backup\skills, then deletes it; every other skill stays.
 # -DryRun changes nothing. Returns Removed (the names it deleted) and the `Retired skills` row as the PC is left: ok when
@@ -1192,6 +1221,33 @@ function Remove-RetiredSkills([string[]]$names, [string]$skillsDir, [string]$bac
   $status = 'ok'
   if ($left.Count) { $actual = ($left -join ', ') + ' present'; $status = 'FAIL' }
   $row = [pscustomobject]@{ Name = 'Retired skills'; Expected = 'none of ' + ($names -join ', ') + ' in ~/.claude/skills'; Actual = $actual; Status = $status }
+  return [pscustomobject]@{ Removed = $removed; Row = $row }
+}
+
+# Agent files under ~/.claude/agents that the setup has retired, taken off on every run as the retired skills are: the
+# designer and its critic, which the designer plugin holds now (#292, spec #285, C21). The step-1 install wrote them;
+# left there they would load in every session.
+$retiredAgents = @('designer.md', 'design-critic.md')
+
+# Copies each file in $names found in $agentsDir into $backup\agents, then deletes it; every other agent file stays.
+# -DryRun changes nothing. Returns Removed (the names it deleted) and the `Retired agents` row as the PC is left: ok when
+# none of them is there, FAIL when one is.
+function Remove-RetiredAgents([string[]]$names, [string]$agentsDir, [string]$backup, [switch]$DryRun) {
+  $removed = @()
+  foreach ($n in $names) {
+    $p = Join-Path $agentsDir $n
+    if ($DryRun -or -not (Test-Path -LiteralPath $p -PathType Leaf)) { continue }
+    $saved = Join-Path $backup 'agents'
+    New-Item -ItemType Directory -Force $saved | Out-Null
+    Copy-Item -LiteralPath $p (Join-Path $saved $n) -Force
+    Remove-Item -LiteralPath $p -Force
+    $removed += $n
+  }
+  $left = @($names | Where-Object { Test-Path -LiteralPath (Join-Path $agentsDir $_) -PathType Leaf })
+  $actual = 'none'
+  $status = 'ok'
+  if ($left.Count) { $actual = ($left -join ', ') + ' present'; $status = 'FAIL' }
+  $row = [pscustomobject]@{ Name = 'Retired agents'; Expected = 'none of ' + ($names -join ', ') + ' in ~/.claude/agents'; Actual = $actual; Status = $status }
   return [pscustomobject]@{ Removed = $removed; Row = $row }
 }
 
@@ -1968,48 +2024,9 @@ function Get-DesignerToolRows([scriptblock]$py, [string]$dir, [scriptblock]$node
 }
 
 # ---- The designer launcher ----
-# The designer (#196, spec #182): its two agent files from the repo's agents/ in ~/.claude/agents (the global layer's one
-# exception to no user-level agents), the designer settings file, the `designer` command that starts a session with both,
-# for every shell of the shell matrix, and the taste-notes folder in <OneDrive>\Claude. Each function takes the folders
-# as parameters, so the tests run them on scratch ones.
-
-# Each *.md file at the top of $sourceDir (the repo's agents/) against $destDir's file of the same name (~/.claude/agents),
-# byte for byte: Name, Source, Dest and State ('same', 'missing' or 'differs'). Another file in $destDir is the user's and
-# is not listed. Reads only, so -Check uses it.
-function Get-AgentFilesState([string]$sourceDir, [string]$destDir) {
-  if (-not (Test-Path -LiteralPath $sourceDir -PathType Container)) { return }
-  foreach ($f in @(Get-ChildItem -LiteralPath $sourceDir -File | Where-Object { $_.Extension -eq '.md' } | Sort-Object Name)) {
-    $dest = Join-Path $destDir $f.Name
-    $state = 'missing'
-    if (Test-Path -LiteralPath $dest -PathType Leaf) {
-      $want = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName))
-      $have = [Convert]::ToBase64String([IO.File]::ReadAllBytes($dest))
-      $state = if ($want -ceq $have) { 'same' } else { 'differs' }
-    }
-    [pscustomobject]@{ Name = $f.Name; Source = $f.FullName; Dest = $dest; State = $state }
-  }
-}
-
-# Copies each of the repo's agent files that is missing or differs into $destDir, overwriting only that file. Returns the
-# states it found (see Get-AgentFilesState).
-function Install-AgentFiles([string]$sourceDir, [string]$destDir) {
-  $found = @(Get-AgentFilesState $sourceDir $destDir)
-  foreach ($a in $found) {
-    if ($a.State -eq 'same') { continue }
-    New-Item -ItemType Directory -Force $destDir | Out-Null
-    Copy-Item -LiteralPath $a.Source -Destination $a.Dest -Force
-  }
-  return $found
-}
-
-# The `Agent files` row from Get-AgentFilesState's list: ok when every file is 'same'.
-function Get-AgentFilesRow([object[]]$states) {
-  $list = @($states | Where-Object { $_ })
-  $actual = @($list | ForEach-Object { "$($_.Name) $($_.State)" }) -join '; '
-  $ok = $list.Count -gt 0 -and @($list | Where-Object { $_.State -ne 'same' }).Count -eq 0
-  if ($list.Count -eq 0) { $actual = 'no agents/*.md in this clone' }
-  [pscustomobject]@{ Name = 'Agent files'; Expected = 'each agents/*.md the same in ~/.claude/agents'; Actual = $actual; Status = $(if ($ok) { 'ok' } else { 'FAIL' }) }
-}
+# The designer (#196, spec #182): the designer settings file, the `designer` command that starts the designer plugin's
+# agent (#292, spec #285) with it, for every shell of the shell matrix, and the taste-notes folder in <OneDrive>\Claude.
+# Each function takes the folders as parameters, so the tests run them on scratch ones.
 
 # $path against $text, as UTF-8 without a BOM, byte for byte: 'same', 'missing' or 'differs'. Reads only.
 function Get-TextFileState([string]$path, [string]$text) {
@@ -2049,28 +2066,93 @@ function Get-DesignerSettingsRow([string]$path) {
 }
 
 # The two files of the `designer` command in $binDir, a folder on the user Path, each running
-# `claude --agent designer --settings <$settingsPath>` with the arguments typed after it: designer.cmd, which cmd and both
-# PowerShells run (a .ps1 would be blocked by a strict execution policy), and designer, a shell script Git Bash runs
-# (bash finds no .cmd by its bare name; cmd and PowerShell skip a file with no extension). Path and Text of each.
-function Get-DesignerLauncherFiles([string]$binDir, [string]$settingsPath) {
+# `claude --agent designer:designer --settings <$settingsPath> --plugin-dir <$pluginDir>` (the designer plugin's agent,
+# from the install's copy of the plugin, #292) with the arguments typed after it, or with /designer:loop when nothing
+# was typed: a plugin agent's initialPrompt is ignored, and that positional prompt runs the skill as the first turn
+# (2.1.346). designer.cmd, which cmd and both PowerShells run (a .ps1 would be blocked by a strict execution policy),
+# and designer, a shell script Git Bash runs (bash finds no .cmd by its bare name; cmd and PowerShell skip a file with no
+# extension). The .cmd jumps rather than using an if block, since a typed `)` would end the block. Path and Text of each.
+function Get-DesignerLauncherFiles([string]$binDir, [string]$settingsPath, [string]$pluginDir) {
   $note = "the designer launcher, written by claude-setup's install.ps1, which overwrites it on its next run"
-  $cmdPath = $settingsPath.Replace('%', '%%')   # a batch file reads % as a variable
-  $shPath = "'" + ($settingsPath -replace '\\', '/').Replace("'", "'\''") + "'"   # C:/... reaches claude.exe as it is
+  $cmdRun = "@claude --agent designer:designer --settings `"$($settingsPath.Replace('%', '%%'))`" --plugin-dir `"$($pluginDir.Replace('%', '%%'))`""   # a batch file reads % as a variable
+  $sh = { param([string]$p) "'" + ($p -replace '\\', '/').Replace("'", "'\''") + "'" }   # C:/... reaches claude.exe as it is
+  $shRun = "exec claude --agent designer:designer --settings $(& $sh $settingsPath) --plugin-dir $(& $sh $pluginDir)"
+  $cmdText = "@rem $note`r`n@if not `"%~1`"==`"`" goto typed`r`n$cmdRun /designer:loop`r`n@goto :eof`r`n:typed`r`n$cmdRun %*`r`n"
+  $shText = "#!/bin/sh`n# $note`nif [ `$# -eq 0 ]; then set -- /designer:loop; fi`n$shRun `"`$@`"`n"
   @(
-    [pscustomobject]@{ Path = (Join-Path $binDir 'designer.cmd'); Text = "@rem $note`r`n@claude --agent designer --settings `"$cmdPath`" %*`r`n" }
-    [pscustomobject]@{ Path = (Join-Path $binDir 'designer'); Text = "#!/bin/sh`n# $note`nexec claude --agent designer --settings $shPath `"`$@`"`n" }
+    [pscustomobject]@{ Path = (Join-Path $binDir 'designer.cmd'); Text = $cmdText }
+    [pscustomobject]@{ Path = (Join-Path $binDir 'designer'); Text = $shText }
   )
 }
 
 # Writes the launcher's files into $binDir when missing or different, then puts $binDir on the user Path ($addPath gets
 # the folder: Add-UserPathEntry, which adds it only once). Returns each file's Path and the State it found.
-function Install-DesignerLauncher([string]$binDir, [string]$settingsPath, [scriptblock]$addPath) {
+function Install-DesignerLauncher([string]$binDir, [string]$settingsPath, [string]$pluginDir, [scriptblock]$addPath) {
   $found = @()
-  foreach ($f in @(Get-DesignerLauncherFiles $binDir $settingsPath)) {
+  foreach ($f in @(Get-DesignerLauncherFiles $binDir $settingsPath $pluginDir)) {
     $found += [pscustomobject]@{ Path = $f.Path; State = (Install-TextFile $f.Path $f.Text) }
   }
   & $addPath $binDir
   return $found
+}
+
+# ---- The plugin copies ----
+# The lead plugin and the designer plugin (#292, spec #285, C16): each copied from the clone's plugins\<name> into
+# ~/.claude/claude-setup-plugins\<name> on every run, and the launchers load that copy by --plugin-dir, so no session runs
+# the branch the clone has checked out. The copy is the plugin's files and nothing else: a __pycache__ folder is git's
+# ignored cache, never part of a plugin, so it is neither copied nor compared (a moved skill can survive in an existing
+# clone as its cache alone, and Python writes one beside a script that runs from the copy).
+
+# The files under $dir, as paths relative to it, sorted, leaving out every __pycache__ folder. Reads only.
+function Get-PluginFiles([string]$dir) {
+  $root = (Get-Item -LiteralPath $dir).FullName.TrimEnd('\') + '\'
+  @(Get-ChildItem -LiteralPath $dir -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($root.Length) } |
+    Where-Object { @($_ -split '\\') -notcontains '__pycache__' } | Sort-Object)
+}
+
+# $dest against $source, file by file: State ('same', 'missing' when $dest is not there, 'differs', or 'no source' when
+# the clone has no $source) and Files, the relative paths that differ (missing, changed or extra in $dest). Reads only.
+function Get-PluginCopyState([string]$source, [string]$dest) {
+  if (-not (Test-Path -LiteralPath $source -PathType Container)) { return [pscustomobject]@{ State = 'no source'; Files = @() } }
+  if (-not (Test-Path -LiteralPath $dest -PathType Container)) { return [pscustomobject]@{ State = 'missing'; Files = @() } }
+  $want = @(Get-PluginFiles $source)
+  $have = @(Get-PluginFiles $dest)
+  $diff = @()
+  foreach ($f in $want) {
+    $d = Join-Path $dest $f
+    if (-not (Test-Path -LiteralPath $d -PathType Leaf)) { $diff += $f; continue }
+    $a = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $source $f)))
+    $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($d))
+    if ($a -cne $b) { $diff += $f }
+  }
+  $diff += @($have | Where-Object { $want -notcontains $_ })
+  $diff = @($diff | Sort-Object)
+  $state = 'same'
+  if ($diff.Count) { $state = 'differs' }
+  [pscustomobject]@{ State = $state; Files = $diff }
+}
+
+# Makes $dest a copy of $source's plugin files when it is missing or differs: the old copy is deleted first, so a file
+# the plugin dropped goes with it. A clone without $source leaves the copy as it is. Returns the state it found.
+function Install-PluginCopy([string]$source, [string]$dest) {
+  $state = (Get-PluginCopyState $source $dest).State
+  if ($state -eq 'same' -or $state -eq 'no source') { return $state }
+  if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
+  foreach ($f in @(Get-PluginFiles $source)) {
+    $d = Join-Path $dest $f
+    New-Item -ItemType Directory -Force (Split-Path $d) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $source $f) -Destination $d -Force
+  }
+  return $state
+}
+
+# The `<$label> copy` row: ok when $dest holds exactly $source's plugin files. Reads only.
+function Get-PluginCopyRow([string]$label, [string]$source, [string]$dest) {
+  $s = Get-PluginCopyState $source $dest
+  $actual = $s.State
+  if ($s.State -eq 'differs') { $actual = 'differs: ' + ($s.Files -join ', ') }
+  if ($s.State -eq 'no source') { $actual = "no $source in this clone" }
+  [pscustomobject]@{ Name = "$label copy"; Expected = "the same files as $source, in $dest"; Actual = $actual; Status = $(if ($s.State -eq 'same') { 'ok' } else { 'FAIL' }) }
 }
 
 # Makes the taste-notes folder, <OneDrive>\Claude\designer ($syncDir is Get-SyncFolder's), when it is missing: the
@@ -2154,8 +2236,8 @@ function Resolve-ShellCommand([string]$shell, [string]$exe, [string]$name, [stri
 # Git Bash) and not another one before it. $resolve gets a shell's name ('powershell', 'pwsh', 'git-bash' or 'cmd') and
 # returns the file it runs for `designer`, '' when it finds none, or $null when the PC has no such shell (kept: that
 # shell's own row fails). Reads only.
-function Get-DesignerCommandRows([string]$binDir, [string]$settingsPath, [scriptblock]$resolve) {
-  $files = @(Get-DesignerLauncherFiles $binDir $settingsPath)
+function Get-DesignerCommandRows([string]$binDir, [string]$settingsPath, [string]$pluginDir, [scriptblock]$resolve) {
+  $files = @(Get-DesignerLauncherFiles $binDir $settingsPath $pluginDir)
   $states = @($files | ForEach-Object { "$(Split-Path $_.Path -Leaf) $(Get-TextFileState $_.Path $_.Text)" })
   $same = @($states | Where-Object { $_ -notlike '* same' }).Count -eq 0
   [pscustomobject]@{ Name = 'Designer launcher'; Expected = "designer.cmd and designer in $binDir"; Actual = ($states -join '; '); Status = $(if ($same) { 'ok' } else { 'FAIL' }) }
@@ -4032,12 +4114,20 @@ $pyCli = { & py @args }
 $npxCli = { & npx.cmd @args }   # npx.cmd, as npm.cmd above
 $nodeCli = { & node @args }
 $designerTools = Join-Path $env:LOCALAPPDATA 'designer-tools'
-# The designer launcher (#196): the repo's agent files and where they go, the designer settings file, and the folder on
-# the user Path that holds the `designer` command (vtracer's too).
-$agentsSource = Join-Path $repo 'agents'
+# The designer launcher (#196): the designer settings file and the folder on the user Path that holds the `designer`
+# command (vtracer's too). The user agents folder, where the retired designer agent files are taken off (#292).
 $agentsDir = Join-Path $claudeDir 'agents'
 $designerSettings = Join-Path $claudeDir 'designer-settings.json'
 $designerBin = Join-Path $designerTools 'bin'
+# The plugin copies (#292, spec #285, C16): each plugin claude-setup ships, from this clone into the user folder, where
+# the lead launcher and the designer launcher load it.
+$pluginCopiesDir = Join-Path $claudeDir 'claude-setup-plugins'
+$leadPluginCopy = Join-Path $pluginCopiesDir 'lead'
+$designerPluginCopy = Join-Path $pluginCopiesDir 'designer'
+$pluginCopies = @(
+  [pscustomobject]@{ Label = 'Lead plugin'; Source = (Join-Path $repo 'plugins\lead'); Dest = $leadPluginCopy }
+  [pscustomobject]@{ Label = 'Designer plugin'; Source = (Join-Path $repo 'plugins\designer'); Dest = $designerPluginCopy }
+)
 # The designer plugins (#201): logo-design's pin and its checkout in designer-tools, and Claude Code's record of the
 # marketplaces, where the row reads where logo-design-skill comes from.
 $designerPin = Get-DesignerPin $designerTools
@@ -4114,23 +4204,33 @@ if (-not $Check) {
   foreach ($f in $cs.Failures) { Write-Color "    $f" 203; $failures += $f }
 
   # 3. Copy files
-  Write-Step 'Copying statusbar.py, themes/, skills/, workflows/'
+  Write-Step 'Copying statusbar.py, themes/, skills/, workflows/, plugins/'
   Copy-Item (Join-Path $repo 'statusbar.py') $claudeDir -Force
   # Themes: settings.json selects custom:clear, which Claude Code reads from ~/.claude/themes/clear.json.
   $themesDir = Join-Path $claudeDir 'themes'
   New-Item -ItemType Directory -Force $themesDir | Out-Null
   Copy-Item (Join-Path $repo 'themes\*.json') $themesDir -Force
-  # Skills: each folder under skills/ becomes ~/.claude/skills/<name>. Copy keeps a skill's local .venv.
-  foreach ($skill in Get-ChildItem (Join-Path $repo 'skills') -Directory -ErrorAction SilentlyContinue) {
-    $dest = Join-Path $claudeDir "skills\$($skill.Name)"
-    New-Item -ItemType Directory -Force $dest | Out-Null
-    Copy-Item (Join-Path $skill.FullName '*') $dest -Recurse -Force
-  }
+  # Skills: each skills/<name> with a SKILL.md, and the lead plugin's pre-merge-review, become ~/.claude/skills/<name>
+  # (Get-UserSkillSources). The copy keeps a skill's local .venv.
+  [void](Install-UserSkills @(Get-UserSkillSources $repo) (Join-Path $claudeDir 'skills'))
   # Retired skills (see $retiredSkills), backed up into $backup\skills first. A failure is the `Retired skills` row's.
   try {
     $retired = Remove-RetiredSkills $retiredSkills (Join-Path $claudeDir 'skills') $backup
     foreach ($n in @($retired.Removed)) { Write-Host "    deleted ~/.claude/skills/$n (retired; a copy is in $backup\skills)" }
   } catch { Write-Color "    retired skills: $($_.Exception.Message)" 203 }
+  # Retired agent files (see $retiredAgents), backed up into $backup\agents first. A failure is the `Retired agents` row's.
+  try {
+    $retired = Remove-RetiredAgents $retiredAgents $agentsDir $backup
+    foreach ($n in @($retired.Removed)) { Write-Host "    deleted ~/.claude/agents/$n (retired; a copy is in $backup\agents)" }
+  } catch { Write-Color "    retired agents: $($_.Exception.Message)" 203 }
+  # The plugin copies (#292): plugins/lead and plugins/designer into ~/.claude/claude-setup-plugins, which the launchers
+  # load. A failure is the copy's row's.
+  foreach ($p in $pluginCopies) {
+    try {
+      $state = Install-PluginCopy $p.Source $p.Dest
+      if ($state -eq 'missing' -or $state -eq 'differs') { Write-Host "    copied $($p.Source) to $($p.Dest)" }
+    } catch { Write-Color "    $($p.Label) copy: $($_.Exception.Message)" 203 }
+  }
   # Saved workflows: each workflows/*.js becomes ~/.claude/workflows/<file>; a workflow the user added there stays.
   try {
     $workflows = @(Install-Workflows $workflowsSource $workflowsDir)
@@ -4238,23 +4338,16 @@ if (-not $Check) {
     } catch { Write-Color "    keybindings.json: $($_.Exception.Message)" 203 }
   }
 
-  # 4c. The designer (#196): its agent files into ~/.claude/agents (after the clean slate, which empties that folder once
-  # per PC; an agent file of the user's there stays), the designer settings file, the `designer` command in
-  # designer-tools\bin, put on the user Path, and the taste-notes folder in <OneDrive>\Claude (after 4b makes that
-  # folder). A failure is its row's.
-  Write-Step 'Designer (agent files, settings, launcher, taste notes)'
-  try {
-    foreach ($a in @(Install-AgentFiles $agentsSource $agentsDir)) {
-      if ($a.State -eq 'missing') { Write-Host "    wrote ~/.claude/agents/$($a.Name)" }
-      elseif ($a.State -eq 'differs') { Write-Host "    replaced ~/.claude/agents/$($a.Name) (the old one is in $backup)" }
-    }
-  } catch { Write-Color "    agent files: $($_.Exception.Message)" 203 }
+  # 4c. The designer (#196): the designer settings file, the `designer` command in designer-tools\bin, which starts the
+  # designer plugin's agent from step 3's copy (#292), put on the user Path, and the taste-notes folder in
+  # <OneDrive>\Claude (after 4b makes that folder). A failure is its row's.
+  Write-Step 'Designer (settings, launcher, taste notes)'
   try {
     if ((Install-TextFile $designerSettings (Get-DesignerSettingsText)) -ne 'same') { Write-Host "    wrote $designerSettings" }
   } catch { Write-Color "    designer settings: $($_.Exception.Message)" 203 }
   try {
     $pathAdded = $false
-    foreach ($f in @(Install-DesignerLauncher $designerBin $designerSettings { param([string]$dir) $script:pathAdded = Add-UserPathEntry $dir })) {
+    foreach ($f in @(Install-DesignerLauncher $designerBin $designerSettings $designerPluginCopy { param([string]$dir) $script:pathAdded = Add-UserPathEntry $dir })) {
       if ($f.State -ne 'same') { Write-Host "    wrote $($f.Path)" }
     }
     if ($pathAdded) { Write-Color "    added $designerBin to your user Path: type designer in a new Windows Terminal tab or a shell started from Start or Win+R (a shell open now keeps its old Path)" 228 }
@@ -4726,6 +4819,12 @@ $gateOk = Test-Path -LiteralPath $gate -PathType Leaf
 Add-SameRow 'Pre-merge gate' '~/.claude/skills/pre-merge-review/gate.py' $(if ($gateOk) { 'present' } else { 'missing' }) $gateOk
 # A retired skill's folder left on the PC loads as an active skill, since its override left the template (#199).
 try { $sameRows += (Remove-RetiredSkills $retiredSkills (Join-Path $claudeDir 'skills') $backup -DryRun).Row } catch { Add-SameRow 'Retired skills' "none of $($retiredSkills -join ', ') in ~/.claude/skills" "unreadable: $($_.Exception.Message)" $false }
+# A retired agent file left on the PC loads in every session (#292).
+try { $sameRows += (Remove-RetiredAgents $retiredAgents $agentsDir $backup -DryRun).Row } catch { Add-SameRow 'Retired agents' "none of $($retiredAgents -join ', ') in ~/.claude/agents" "unreadable: $($_.Exception.Message)" $false }
+# The plugin copies the launchers load (#292): each the same files as this clone's plugins/<name>.
+foreach ($p in $pluginCopies) {
+  try { $sameRows += Get-PluginCopyRow $p.Label $p.Source $p.Dest } catch { Add-SameRow "$($p.Label) copy" "the same files as $($p.Source), in $($p.Dest)" "unreadable: $($_.Exception.Message)" $false }
+}
 # The builders' check hooks lint with these two; without them every edit's check fails.
 $ruffVersion = Get-RuffVersion $ruffCli
 Add-SameRow 'ruff' 'ruff found' $(if ($ruffVersion) { "ruff $ruffVersion" } else { 'not found' }) ([bool]$ruffVersion)
@@ -4768,9 +4867,8 @@ try {
   }
   $sameRows += Get-PhotoshopRow $psClasses $psServerOf
 } catch { Add-SameRow 'Photoshop' 'Photoshop.Application.<n> registered with its exe there (the newest)' "unreadable: $($_.Exception.Message)" $false }
-# The designer (#196): its agent files, its settings file, the launcher's files and which file each shell of the shell
-# matrix runs for `designer` (each shell started from its exe; one the PC lacks reads kept), and the taste-notes folder.
-try { $sameRows += Get-AgentFilesRow @(Get-AgentFilesState $agentsSource $agentsDir) } catch { Add-SameRow 'Agent files' 'each agents/*.md the same in ~/.claude/agents' "unreadable: $($_.Exception.Message)" $false }
+# The designer (#196): its settings file, the launcher's files and which file each shell of the shell matrix runs for
+# `designer` (each shell started from its exe; one the PC lacks reads kept), and the taste-notes folder.
 try { $sameRows += Get-DesignerSettingsRow $designerSettings } catch { Add-SameRow 'Designer settings' $designerSettings "unreadable: $($_.Exception.Message)" $false }
 $designerShells = @{
   'powershell' = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'); 'pwsh' = $pwshPath
@@ -4779,7 +4877,7 @@ $designerShells = @{
 # Each shell is asked with the Path a shell opened now gets, so a check run from a terminal older than the install
 # still finds designer; this process's own Path stays as it is.
 $designerPath = Get-RegistryPath
-try { $sameRows += Get-DesignerCommandRows $designerBin $designerSettings { param([string]$shell) Resolve-ShellCommand $shell $designerShells[$shell] 'designer' $designerPath } } catch { Add-SameRow 'Designer launcher' "designer.cmd and designer in $designerBin" "unreadable: $($_.Exception.Message)" $false }
+try { $sameRows += Get-DesignerCommandRows $designerBin $designerSettings $designerPluginCopy { param([string]$shell) Resolve-ShellCommand $shell $designerShells[$shell] 'designer' $designerPath } } catch { Add-SameRow 'Designer launcher' "designer.cmd and designer in $designerBin" "unreadable: $($_.Exception.Message)" $false }
 try { $sameRows += (Install-TasteNotesFolder $syncDir -DryRun).Row } catch { Add-SameRow 'Taste notes folder' "$syncDir\designer" "unreadable: $($_.Exception.Message)" $false }
 # The designer plugins (#201): each installed and off at user scope, and logo-design-skill's checkout at the pin and
 # known as its marketplace. Reads only.

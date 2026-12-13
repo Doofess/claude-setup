@@ -129,8 +129,10 @@ judges its finalists and changes no file. Both are agents of the designer plugin
 the plugin sees any of it.
 
 **Start it.** Type `designer` in any shell (cmd, Windows PowerShell, PowerShell 7 or Git Bash), in any project folder.
-It runs `claude --agent designer --settings ~/.claude/designer-settings.json` and passes on whatever else you type
-after it. The settings file sets high effort, which a session started with `--agent` would otherwise ignore, and turns
+It runs `claude --agent designer:designer --settings ~/.claude/designer-settings.json --plugin-dir
+~/.claude/claude-setup-plugins/designer` and passes on whatever else you type after it; with nothing typed after it,
+it adds `/designer:loop`, which runs as the session's first turn. The plugin loads from the installer's copy, not from
+the clone, so a designer session never runs a branch the clone has checked out. The settings file sets high effort, which a session started with `--agent` would otherwise ignore, and turns
 on the designer plugins (below). The command lives in `%LOCALAPPDATA%\designer-tools\bin`, a folder the installer adds
 to your user Path, and then tells Windows the Path changed (a `WM_SETTINGCHANGE` broadcast). A new Windows Terminal tab, or a shell
 started from Start or Win+R, finds `designer`; a shell already open keeps its old Path, so open a new one.
@@ -416,8 +418,16 @@ font and colour scheme. On a PC that still has the old setup, its first run also
 - copies each saved workflow, `workflows/*.js`, into `~/.claude/workflows/` when it is missing or differs: Claude Code
   (2.1.332) loads user-level workflows from there (only `.js`, at most 512 KiB, named by `meta.name`), and a project's
   `.claude/workflows/` wins over them. Only the repo's own files are written; any other file there is yours and stays;
-- deletes the retired skill folder `~/.claude/skills/app-icon` (the old icon-creator agent's; `designer:app-icons`
-  replaced it), after copying it into the run's backup folder as `skills\app-icon`. Every other skill folder stays;
+- copies each `skills/<name>` that holds a `SKILL.md`, and the lead plugin's `pre-merge-review`
+  (`plugins/lead/skills/pre-merge-review`, its one source, until it retires at user level), into `~/.claude/skills/`. A
+  folder without a `SKILL.md`, such as a moved skill's leftover `__pycache__` in an older clone, is no skill and is not copied;
+- deletes the retired skill folders, `~/.claude/skills/app-icon` (the old icon-creator agent's; `designer:app-icons`
+  replaced it) and the five `designer-*` ones the designer plugin replaced, after copying each into the run's backup
+  folder under `skills\`, and the retired agent files `~/.claude/agents/designer.md` and `design-critic.md`, after
+  copying each into its `agents\`. Every other skill folder and agent file stays;
+- copies the lead plugin and the designer plugin, `plugins/lead` and `plugins/designer`, into
+  `~/.claude/claude-setup-plugins\lead` and `\designer`, the copies the launchers load by `--plugin-dir`, when one is
+  missing or differs: the old copy is replaced whole, so a file the plugin dropped goes too, and no `__pycache__` is copied;
 - clones the wiki, `Doofess/agent-wiki`, to `C:\dev\agent-wiki`, whatever folder the claude-setup clone is in, when it
   is missing, and fast-forwards it (`git fetch`, then `git merge --ff-only`) when it is clean and behind. Git runs with GitHub CLI's credentials and never asks for a password, so `gh auth login` must
   come first. A wiki with uncommitted changes, untracked files or unpushed commits, or on no branch, is left exactly
@@ -457,13 +467,13 @@ font and colour scheme. On a PC that still has the old setup, its first run also
   lists for it, into `%LOCALAPPDATA%\designer-tools\bin`, which joins your user Path). ImageMagick and Inkscape have only
   an all-users installer, so Windows asks for permission for each; a refusal leaves that tool's row failing until the
   next run. Photoshop is yours to install and update: the installer only reads which version is newest;
-- installs the designer, on every run and after the clean slate: each `agents/*.md` into `~/.claude/agents/` when it is
-  missing or differs (an agent file of yours there is never changed or deleted), `~/.claude/designer-settings.json`
+- installs the designer, on every run and after the clean slate: `~/.claude/designer-settings.json`
   (`effortLevel: high`, since a session started with `--agent` ignores the agent's own effort, and `enabledPlugins`
   turning the three designer plugins on), and the `designer`
   command in `%LOCALAPPDATA%\designer-tools\bin`, which joins your user Path: `designer.cmd`, which cmd and both
   PowerShells run, and an extensionless `designer` script, which Git Bash runs. Each runs
-  `claude --agent designer --settings <that settings file>` with whatever you type after `designer`. A terminal opened
+  `claude --agent designer:designer --settings <that settings file> --plugin-dir <the designer plugin's copy>` with
+  whatever you type after `designer`, or with `/designer:loop` when you type nothing after it. A terminal opened
   before the run has the old PATH, so type `designer` in a new one. With OneDrive on the PC it also makes the
   taste-notes folder, `<OneDrive>\Claude\designer`, where the designer keeps your picks and rejections; the installer
   writes no file in it;
@@ -686,8 +696,7 @@ is missing: `Python 3.13` (the version `py -3.13` runs), `rembg` (the version `p
 it names is there). The last is `Photoshop` (the newest `Photoshop.Application.<n>` ProgID in the registry whose
 LocalServer32 exe is there, which the designer drives; a PC without Photoshop, or with only stale entries, shows
 `not installed`, `kept`).
-Nine rows cover the designer itself, and read only too. `Agent files` (each `agents/*.md` byte for byte the same in
-`~/.claude/agents/`; one `missing` or `differs` is a FAIL), `Designer settings` (`~/.claude/designer-settings.json` the
+Eight rows cover the designer itself, and read only too. `Designer settings` (`~/.claude/designer-settings.json` the
 same as the installer writes it) and `Designer launcher` (`designer.cmd` and `designer` the same as the installer writes
 them). Then one row per shell, `designer in Windows PowerShell`, `designer in PowerShell 7`, `designer in Git Bash` and
 `designer in cmd`: the check starts that shell (no profile or AutoRun; Git Bash as a login shell, so `/etc/profile`
@@ -703,7 +712,7 @@ named (a plugin not installed or on at user scope, a plugin's error in its own w
 `missing`, `changed` or at another commit, the marketplace known from elsewhere) and is a FAIL until the next full
 install, but for a plugin's error: only `plugin-not-installed` and `plugin-cache-miss` mean it is missing and get it
 installed again; another error, such as a load failure or a deprecation warning, stays a FAIL until it is fixed by hand.
-Seven rows cover the global layer, and read only too: `Global rules file` (`~/.claude/CLAUDE.md` byte for byte the
+Ten rows cover the global layer, and read only too: `Global rules file` (`~/.claude/CLAUDE.md` byte for byte the
 same as `global/CLAUDE.md`; `missing` or `differs` is a FAIL, and so is a clone without the source), `Saved workflows`
 (each `workflows/*.js` and its state in `~/.claude/workflows/`; one `missing` or `differs` is a FAIL), `agent-wiki`
 (`clean`, or what it is instead: `missing`, `not a clone` and `unreachable` are a FAIL; `dirty`, `ahead`,
@@ -713,9 +722,12 @@ fast-forward then failed; `-Check` reads the remote with `git ls-remote` and nev
 (the `user.name <user.email>` the claude-setup clone commits as; an unset one is a FAIL that names what to type,
 `gh auth login`, then the clone's `install.cmd`, whose next full run sets it from gh), `Wiki commit identity`
 (the same for the wiki clone; an unset one, or no clone, is a FAIL until the next full run
-copies the claude-setup clone's), `Pre-merge gate` (`~/.claude/skills/pre-merge-review/gate.py` present) and
-`Retired skills` (no `~/.claude/skills/app-icon`: its override left the template, so a folder left behind would load as
-an active skill; a FAIL until the next full install deletes it).
+copies the claude-setup clone's), `Pre-merge gate` (`~/.claude/skills/pre-merge-review/gate.py` present),
+`Retired skills` (no `~/.claude/skills/app-icon` and none of the five `designer-*` folders: a folder left behind would
+load as an active skill; a FAIL until the next full install deletes it), `Retired agents` (no
+`~/.claude/agents/designer.md` or `design-critic.md`, which would load in every session; the same), and `Lead plugin copy`
+and `Designer plugin copy` (`~/.claude/claude-setup-plugins\lead` and `\designer` hold exactly the clone's plugin files,
+`__pycache__` aside; `missing`, or `differs:` with each file missing, changed or extra, is a FAIL until the next full install).
 One row covers this repo's own plugin: `Matt Pocock plugin` (`claude plugin list --json`, run in the clone, shows
 `mattpocock-skills@claude-plugins-official` at project scope for this clone (a `projectPath` that is its main checkout
 or under it) with no error; `missing`, with the CLI's error when it
@@ -777,9 +789,9 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 | none (`Doofess/agent-wiki`, a private repo of its own) | cloned to `C:\dev\agent-wiki`, whatever folder the claude-setup clone is in, through `gh`'s credentials, fast-forwarded on every run when clean; local changes and unpushed commits are left alone |
 | `themes/*.json` | `~/.claude/themes/`; `custom:clear` is Claude Code's `dark` with `userMessageBackground` set to Campbell's background `#0c0c0c`, so the sticky prompt line at the top (the last prompt, once it scrolls away) has no grey bar, and `background` set to Campbell's bright white `#F2F2F2`, so background work (the `1 shell` pill under the prompt, the background-tasks dialog) is white instead of cyan. A typed `/command`'s echo row and the selected row in the background-tasks list lose their grey too. Its text stays the dim `subtle` grey and it has no border: Claude Code draws that one-row line itself, with no mod hook |
 | `statusbar.py` | `~/.claude/statusbar.py`, run by `statusLine` in `settings.json` every 60 s so the reset countdowns move |
-| `skills/<name>/` | `~/.claude/skills/<name>/` |
+| `skills/<name>/` | `~/.claude/skills/<name>/`, each folder that holds a `SKILL.md` |
+| `plugins/lead/`, `plugins/designer/` | `~/.claude/claude-setup-plugins\lead` and `\designer`, exact copies the launchers load by `--plugin-dir`; `plugins/lead/skills/pre-merge-review/` also goes to `~/.claude/skills/pre-merge-review/` until it retires at user level |
 | `workflows/*.js` | `~/.claude/workflows/`, each file written when missing or different (`setup-review.js` is `/setup-review`); a workflow you add there yourself is never changed or deleted |
-| `agents/*.md` | `~/.claude/agents/`, each file written when missing or different (the designer and the design critic); an agent file you add there yourself is never changed or deleted |
 | none (the designer launcher) | `~/.claude/designer-settings.json`, and `designer.cmd` and `designer` in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path), each written when missing or different; the folder `<OneDrive>\Claude\designer` for the taste notes, made when missing |
 | `mods/session-cards/` | stays in the repo; `install.ps1` adds its folder to `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json` and checks it with `claude plugin validate --strict` |
 | `terminal/profile.json` | not copied; its font and `colorScheme` are written into Windows Terminal's `profiles.defaults`, and a `colorScheme` on the default profile itself is removed (see [`terminal/README.md`](../terminal/README.md)) |
@@ -827,7 +839,7 @@ The user level (written into `~/.claude/` on every PC) holds only:
   `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run), and `syncClaudeAiSkills: false` and `syncClaudeAiPlugins: false`: no Claude Code session on the PC (the CLI, the desktop app's Code tab, Remote Control) loads claude.ai's synced skills or synced plugins; only claude.ai chat (web and desktop) keeps them. By Claude Code 2.1.340, the setting's description, only `false` is honoured and a project's `.claude/settings.json` is not read for them; in user settings the synced skills and plugins are hidden and moved to `~/.claude/skills/.trash` and `~/.claude/plugins/.trash` at the next launch (turning sync back on downloads them again, it does not restore them), and in `.claude/settings.local.json` or `--settings` they are hidden for that workspace or run only. The template leaves claude.ai connectors alone: it has no `disableClaudeAiConnectors`, the installer leaves one a person set alone, and a project turns them off in its own settings, as this repo does. The installer writes both sync switches back on every run too;
 - the global rules (`global/CLAUDE.md` here, written as `~/.claude/CLAUDE.md`; see [The team lead](#the-team-lead));
 - skills: `advisor-switch`, `chief-of-staff`, `setup-check` and `pre-merge-review`;
-- the designer plugin (`plugins/designer/` here): the designer and its design critic, the skills `designer:loop`,
+- the designer plugin (`plugins/designer/` here, copied to `~/.claude/claude-setup-plugins\designer`): the designer and its design critic, the skills `designer:loop`,
   `designer:brief`, `designer:taste`, `designer:app-icons` and `designer:photoshop`, and the Recraft server, loaded only
   by the `designer` command (see [The designer](#the-designer));
 - saved workflows: `setup-review` (`workflows/setup-review.js` here, written into `~/.claude/workflows/`). Run it as
@@ -902,7 +914,7 @@ Entries are compared ignoring slash style, trailing slash and case.
 
 - The rule: the user level holds only what every project needs. Plugins, MCP servers, language servers, hooks and
   agents are added in the project (or session) that uses them, so a session loads only what it needs. The exception is
-  the designer and its design critic: user-level agent files, so `designer` works in every project.
+  the designer plugins, installed at user scope and off there, which only the `designer` command's settings file turns on.
 - Skills are trimmed the other way round. The template turns off the 10 that no project uses (`docx`, `pdf`, `pptx`,
   `xlsx`, `docs`, `dataviz`, `computer-use`, `anthropic-skills:deep-research`, `claude-approvals`,
   `fewer-permission-prompts`), and a project turns off more in its own `skillOverrides`. Claude Code applies

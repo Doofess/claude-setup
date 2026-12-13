@@ -44,10 +44,11 @@ Proves every shell on this PC shows the same setup, and repairs drift. Run every
    the clone's `install.ps1` (another value is an older reset), and `cleanSlateSteps` must be gone (it lists the steps
    of an unfinished reset). Then `claude plugin list --json` must show no user-scope plugin besides the designer plugins
    (`Get-DesignerPlugins` in `install.ps1`) and the ones the installer leaves alone: `@builtin` (Claude Code's own),
-   `@inline` (session) and `@synced` (claude.ai); `~/.claude/skills` must hold every folder of `<repo>\skills`, with
+   `@inline` (session) and `@synced` (claude.ai); `~/.claude/skills` must hold every folder of `<repo>\skills` with a
+   `SKILL.md`, and `pre-merge-review`, with
    claude.ai's `synced` allowed but never required, since the template's sync switches move synced skills and plugins to
-   `.trash` at the next launch (Claude Code 2.1.340, the setting's description), and no `underwater-photoshop`, `find-skills` or `codex`, nor `app-icon` (the `Retired skills`
-   row: step 5 backs it up and removes it); `~/.claude/agents` only the repo's `agents/*.md`;
+   `.trash` at the next launch (Claude Code 2.1.340, the setting's description), and no `underwater-photoshop`, `find-skills` or `codex`, nor `app-icon`, `designer-app-icons`, `designer-brief`, `designer-loop`, `designer-photoshop` or `designer-taste` (the `Retired skills`
+   row: step 5 backs them up and removes them); `~/.claude/agents` no `designer.md` or `design-critic.md` (`Retired agents`);
    `~/.claude/settings.json` must have no `deniedMcpServers`, and in `enabledPlugins` only the designer plugins, each
    `false`. A missing key or a leftover means the one-time reset did not finish: repair with step 5 and read
    its `Clean slate` lines. A plugin or agent the user adds on purpose later is theirs, and so is every `hooks` entry
@@ -78,7 +79,7 @@ Proves every shell on this PC shows the same setup, and repairs drift. Run every
      the installer's own `install it by hand` line, for the user; run none of it from this skill.
    - The designer's rows, each a repair with step 5. A missing tool fails `resvg`, `ImageMagick 7`, `Inkscape` (both need
      the user to accept Windows' prompt), `pastel`, `svgo`, `vtracer`, `Python 3.13`, `rembg` or `Playwright`; a file unlike
-     the installer's fails `Agent files`, `Designer settings` or `Designer launcher`; a missing folder `Taste notes folder`;
+     the installer's fails `Designer settings`, `Designer launcher` or `Designer plugin copy`; a missing folder `Taste notes folder`;
      a designer plugin not installed or not off at user scope, or `logo-design-skill` not from its checkout at the pin,
      `Designer plugins`; a shell that runs another `designer` or none its own row, `designer in Windows PowerShell`, `designer in PowerShell 7`,
      `designer in Git Bash` or `designer in cmd` (each reads PATH from the registry, so `not found` after step 5 is a real failure).
