@@ -23,7 +23,7 @@ name = "docs-writer builder"
 status = "shipped"
 area = "skill-writer"
 does = "The roster's Sonnet medium builder for docs-led tickets (README.md, docs/, terminal/README.md, docs/images), in a worktree of its own per ticket; a code ticket's own doc lines stay with its builder."
-needs = ["feature:builder-ticket-loop", "feature:guard-git-builder", "feature:guard-demo"]
+needs = ["feature:builder-ticket-loop", "feature:guard-git-builder"]
 decided = "#75, #78"
 
 [feature.agent-engine-scout]
@@ -31,7 +31,7 @@ name = "engine-scout"
 status = "shipped"
 area = "skill-writer"
 does = "The roster's read-only Sonnet medium scout for Claude Code facts, from the installed binary, claude-code.d.ts, the docs and live probes in dontAsk sessions; it preloads live-check and writes only its dated notes under the wiki's shared/notes/claude-code/."
-needs = ["feature:guard-notes", "feature:guard-git-scout", "feature:guard-demo", "feature:skill-live-check-engine-search"]
+needs = ["feature:guard-notes", "feature:guard-git-scout", "feature:skill-live-check-engine-search"]
 decided = "#75, #78"
 
 [feature.agent-explore]
@@ -47,7 +47,7 @@ name = "installer-dev builder"
 status = "shipped"
 area = "skill-writer"
 does = "The roster's Opus high builder for installer tickets (install.ps1, the launchers, the template, themes/, terminal/, clean_slate.py, shell_matrix.py, the lint and package pins), in a worktree of its own per ticket; it preloads Matt's tdd and tests at its standing seams."
-needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:guard-demo", "feature:project-matt-plugin"]
+needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:project-matt-plugin"]
 decided = "#75, #78"
 
 [feature.agent-live-checker]
@@ -55,7 +55,7 @@ name = "live-checker"
 status = "shipped"
 area = "skill-writer"
 does = "The roster's Sonnet medium verifier that looks at the real thing: it screenshots demo Claude Code windows through live-check, and renders web pages and docs pictures in its own Playwright browser (@playwright/mcp 0.0.86 through npx, headless Edge, profile in memory, no click or type tools), which starts and stops with it; no CLAUDE.md, at most 60 turns."
-needs = ["feature:skill-live-check-capture", "feature:guard-demo", "feature:guard-git-scout", "Node, for npx", "Microsoft Edge"]
+needs = ["feature:skill-live-check-capture", "feature:skill-live-check-stop-demo", "feature:guard-git-scout", "Node, for npx", "Microsoft Edge"]
 decided = "#74, #75, #78"
 
 [feature.agent-machine-checker]
@@ -63,7 +63,7 @@ name = "machine-checker"
 status = "shipped"
 area = "skill-writer"
 does = "The roster's Sonnet medium verifier of this PC's setup: runs install -Check, the shell matrix and the setup-check procedure it preloads and reports the failing rows, repairing only when its brief says repair; no CLAUDE.md, at most 40 turns."
-needs = ["feature:skill-setup-check", "feature:guard-git-scout", "feature:guard-demo"]
+needs = ["feature:skill-setup-check", "feature:guard-git-scout"]
 decided = "#75, #78, #84"
 
 [feature.agent-merger]
@@ -71,7 +71,7 @@ name = "merger"
 status = "shipped"
 area = "skill-writer"
 does = "The roster's Sonnet medium flow agent, working in the lead's checkout: merges a builder's branch into the integration branch, runs both suites, and pushes the integration branch only when told; no CLAUDE.md, at most 40 turns."
-needs = ["feature:guard-git-merger", "feature:guard-check-edit", "feature:guard-demo"]
+needs = ["feature:guard-git-merger", "feature:guard-check-edit"]
 decided = "#75, #78, #114"
 
 [feature.agent-mod-dev]
@@ -79,7 +79,7 @@ name = "mod-dev builder"
 status = "shipped"
 area = "skill-writer"
 does = "The roster's Opus high builder for session-cards tickets, in a worktree of its own per ticket; it preloads Matt's tdd and plugin-authoring, and builds the engine events in its tests from cited evidence."
-needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:guard-demo", "feature:project-matt-plugin"]
+needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:project-matt-plugin"]
 decided = "#75, #78, #239"
 
 [feature.agent-platform-scout]
@@ -87,7 +87,7 @@ name = "platform-scout"
 status = "shipped"
 area = "skill-writer"
 does = "The roster's read-only Sonnet medium scout for Windows Terminal, PowerShell 5.1 and 7, Git Bash, VS Code and winget, through its own Microsoft Learn MCP server (remote, no key), vendor docs and read-only commands; it writes only its dated notes under the wiki's shared/notes/windows/."
-needs = ["feature:guard-notes", "feature:guard-git-scout", "feature:guard-demo"]
+needs = ["feature:guard-notes", "feature:guard-git-scout"]
 decided = "#75, #78"
 
 [feature.agent-skill-writer]
@@ -95,7 +95,7 @@ name = "skill-writer builder"
 status = "shipped"
 area = "skill-writer"
 does = "The roster's Opus high builder for what agents read and run (skills/ and their scripts, .claude/, the designer's agents/, workflows/, the suite runner, global/CLAUDE.md, CLAUDE.md), in a worktree of its own per ticket; it preloads Matt's tdd and writing-for-agents."
-needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:guard-demo", "feature:project-matt-plugin"]
+needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:project-matt-plugin"]
 decided = "#75, #78, #103"
 
 [feature.agent-statusbar-dev]
@@ -103,7 +103,7 @@ name = "statusbar-dev builder"
 status = "shipped"
 area = "skill-writer"
 does = "The roster's Sonnet high builder for statusbar.py and its tests, in a worktree of its own per ticket; it preloads Matt's tdd."
-needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:guard-demo", "feature:project-matt-plugin"]
+needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:project-matt-plugin"]
 decided = "#75, #78"
 
 [feature.agent-test-runner]
@@ -111,7 +111,7 @@ name = "test-runner"
 status = "shipped"
 area = "skill-writer"
 does = "The roster's Haiku low verifier that runs the suites in a folder it is given and reports their counts and failures, fixing nothing; Bash and Read only, no CLAUDE.md, at most 15 turns."
-needs = ["feature:guard-git-scout", "feature:guard-demo"]
+needs = ["feature:guard-git-scout"]
 decided = "#75, #78"
 
 [feature.agent-worker]
@@ -356,11 +356,11 @@ decided = "#45, #75, #114"
 
 [feature.guard-demo]
 name = "Demo guard"
-status = "shipped"
+status = "removed"
 area = "skill-writer"
-does = "demo_guard.py on every roster agent's shells refuses every command that stops a process, through any wrapper, and any naming of the stop script but the whole stop command with a literal livecheck token, since Windows Terminal hosts every window and the user's own session is a claude.exe; it fails closed."
-needs = ["feature:skill-live-check-stop-demo"]
-decided = "#75, #85, #95, #113, #229"
+does = "demo_guard.py on every roster agent's shells refused every command that stopped a process, through any wrapper, and any naming of the stop script but the whole stop command with a literal livecheck token, since Windows Terminal hosts every window and the user's own session is a claude.exe; it failed closed."
+decided = "#75, #85, #95, #113, #229, #286"
+replaced_by = "feature:skill-live-check-stop-demo"
 
 [feature.guard-git-builder]
 name = "Builder git guard"
@@ -1194,9 +1194,9 @@ decided = "#224, #226"
 name = "Live-check demo stop"
 status = "shipped"
 area = "skill-writer"
-does = "The stop script ends a kept demo by its literal livecheck token: only the claude.exe carrying that token, never Windows Terminal or a parent, then closes its window and removes its temp settings and markers."
+does = "The stop script ends a kept demo by its literal livecheck token: only the claude.exe carrying that token, never Windows Terminal or a parent, then closes its window and removes its temp settings and markers. The live-check skill and the agents that run demos say to stop a demo only through it, an instruction no guard enforces."
 needs = ["feature:skill-live-check-capture"]
-decided = "#75, #113, #227, #229"
+decided = "#75, #113, #227, #229, #286"
 
 [feature.skill-live-check-tool-demos]
 name = "Live-check demos with tools"

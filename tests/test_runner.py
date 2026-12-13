@@ -657,7 +657,9 @@ class AnyCheckoutPathTest(unittest.TestCase):
     """The suite passes wherever the checkout lives, a folder whose path has a space included (a Windows profile folder
     often has one). A junction gives this checkout such a path without copying it."""
 
-    def test_the_demo_guard_tests_pass_from_a_path_with_a_space(self):
+    def test_the_builder_git_guard_tests_pass_from_a_path_with_a_space(self):
+        # #286: the demo guard's tests ran here until the guard went; the builder's git guard reads the checkout as its
+        # cwd, so the space reaches the hook's input as well as its script path.
         folder = tempfile.mkdtemp(prefix="_runner_test_")
         link = os.path.join(folder, "claude setup")
         made = subprocess.run(["cmd", "/c", "mklink", "/J", link, ROOT], capture_output=True, text=True)
@@ -665,7 +667,7 @@ class AnyCheckoutPathTest(unittest.TestCase):
         # Why rmdir first: it removes the junction itself, so the cleanup never walks into this checkout.
         self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
         self.addCleanup(os.rmdir, link)
-        p = run("-m", "unittest", "tests.test_agent_hooks.DemoGuardTest", cwd=link)
+        p = run("-m", "unittest", "tests.test_agent_hooks.BuilderGitGuardTest", cwd=link)
         self.assertEqual(p.returncode, 0, p.stderr[-3000:])
 
 

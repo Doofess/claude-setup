@@ -19,7 +19,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOOKS = os.path.join(ROOT, ".claude", "hooks")
 CHECK_EDIT = os.path.join(HOOKS, "check_edit.py")
 GIT_GUARD = os.path.join(HOOKS, "git_guard.py")
-DEMO_GUARD = os.path.join(HOOKS, "demo_guard.py")
 NOTES_GUARD = os.path.join(HOOKS, "notes_guard.py")
 PR = "gh pr "  # joined below, so no line of this file holds a whole PR command
 # Why: a console's code pages are the whole console's, so a PowerShell run that shares the runner's meets the pages
@@ -861,7 +860,6 @@ LIVE_CHECK = os.path.join(ROOT, ".claude", "skills", "live-check")
 STOP_DEMO = os.path.join(LIVE_CHECK, "stop-demo.ps1")
 CAPTURE = os.path.join(LIVE_CHECK, "capture.ps1")
 HEX = "0123456789abcdef0123456789abcdef"
-STOP_SCRIPT = ".claude/skills/live-check/stop-demo.ps1"
 
 
 class GitGuardGhReadOnlyTest(GuardCase):
@@ -1563,126 +1561,6 @@ class MergerGitGuardAllStreamsTest(GuardCase):
             self.refused(command, tool="PowerShell")
 
 
-class DemoGuardParenthesesTest(GuardCase):
-    """#81 item 4: the stop command capture.ps1 -Keep prints passes from a folder whose path has parentheses."""
-    script = DEMO_GUARD
-    TAIL = "\\.claude\\skills\\live-check\\stop-demo.ps1"
-
-    def test_a_quoted_path_with_parentheses_passes(self):
-        for folder in ("C:\\Program Files (x86)\\claude-setup", "C:\\Users\\Home Office\\x (1)", "D:\\a;b&c|d{e}<f>"):
-            for quote in ("'", '"'):
-                command = "pwsh -NoProfile -File %s%s%s%s -Token livecheck-%s" % (quote, folder, self.TAIL, quote, HEX)
-                self.allowed(command, tool="PowerShell")
-                self.allowed(command)
-
-    def test_the_refusals_beside_it_hold(self):
-        for command in (
-            "pwsh -NoProfile -File 'C:\\x (1)%s' -Token livecheck-%s; Stop-Process -Name claude" % (self.TAIL, HEX),
-            'pwsh -NoProfile -File "C:\\x (1)\\$(Stop-Process -Name claude)%s" -Token livecheck-%s' % (self.TAIL, HEX),
-            'pwsh -NoProfile -File "C:\\x (1)\\`$y%s" -Token livecheck-%s' % (self.TAIL, HEX),
-            "pwsh -NoProfile -File C:\\x(1)%s -Token livecheck-%s" % (self.TAIL, HEX),
-            "pwsh -NoProfile -File 'C:\\x (1)%s' -Token $token" % self.TAIL,
-        ):
-            self.refused(command, tool="PowerShell")
-            self.refused(command)
-
-    def test_a_curly_quote_ends_the_quoted_path(self):
-        # PR #96 review round 1, finding 2: PowerShell ends a string at a curly quote (U+2018 to U+201E) as at a
-        # straight one, so a curly quote inside the path would let a command run beside the stop.
-        for close, reopen in (("\u201d", "\u201c"), ("\u201e", "\u201c"), ("\u2019", "\u2018"), ("\u201a", "\u201b")):
-            for quote in ('"', "'"):
-                command = "& %sC:\\a%s;Stop-Process -Name claude;%s%s%s -Token livecheck-%s" % (
-                    quote, close, reopen, self.TAIL, quote, HEX)
-                self.refused(command, tool="PowerShell")
-        self.refused("& C:\\a\u201c\u201d%s -Token livecheck-%s" % (self.TAIL, HEX), tool="PowerShell")  # bare, too
-
-
-class DemoGuardEncodedTest(GuardCase):
-    """#81 item 5 and setup-review round 1: only pwsh's own options before -Command or -File can be an encoded command;
-    a `-e...` parameter inside the command (`-Encoding`, `rg -e`) is the command's text."""
-    script = DEMO_GUARD
-
-    def test_an_e_parameter_inside_the_command_passes(self):
-        for command in (
-            'pwsh -NoProfile -Command "Get-Content x -Encoding utf8"',
-            'pwsh -NoProfile -Command "Get-Content C:/t/x.json -Encoding utf8 | ConvertFrom-Json"',
-            'powershell -NoProfile -Command "Set-Content -Path C:/t/x.txt -Value hi -Encoding ascii"',
-            'pwsh -NoProfile -Command "rg -e foo x"',
-            'pwsh -c "Get-Content x -Encoding utf8"',
-            "pwsh -NoProfile -ExecutionPolicy Bypass -File .claude/skills/live-check/engine.ps1 -e x",
-            "pwsh script.ps1 -Encoding utf8",
-        ):
-            self.allowed(command)
-            self.allowed(command, tool="PowerShell")
-
-    def test_an_encoded_command_among_pwshs_options_is_refused(self):
-        for command in (
-            "pwsh -NoProfile -ExecutionPolicy Bypass -e UwB0AG8AcAA=",
-            "pwsh -NoLogo -NonInteractive -EncodedCommand UwB0AG8AcAA=",
-            "powershell.exe -WindowStyle Hidden -enc UwB0AG8AcAA=",
-            "cmd /c powershell -ec UwB0AG8AcAA=",
-            "pwsh -NoProfile -ec UwB0AG8AcAA= -Command x",
-        ):
-            self.refused(command)
-            self.refused(command, tool="PowerShell")
-
-    def test_two_dashes_or_a_slash_before_an_option_name_count(self):
-        # #100 item 6: pwsh takes `--EncodedCommand` and `/enc` as it takes `-EncodedCommand`.
-        for command in (
-            "pwsh --EncodedCommand UwB0AG8AcAA=",
-            "pwsh /enc UwB0AG8AcAA=",
-            "powershell.exe /NoProfile /ec UwB0AG8AcAA=",
-            "pwsh --NoLogo --ExecutionPolicy Bypass --e UwB0AG8AcAA=",
-            "pwsh /WindowStyle Hidden -enc UwB0AG8AcAA=",
-        ):
-            self.refused(command)
-            self.refused(command, tool="PowerShell")
-        for command in ('pwsh --NoProfile --Command "Get-Content x -Encoding utf8"',
-                        'pwsh /NoProfile /c "rg -e foo x"', "pwsh /NoProfile /File script.ps1 -Encoding utf8",
-                        "pwsh /c/Users/x/script.ps1 -Encoding utf8"):
-            self.allowed(command)
-            self.allowed(command, tool="PowerShell")
-
-    def test_a_switch_takes_no_value_and_a_script_ends_pwshs_options(self):
-        # PR #96 review round 1, finding 3: `-NoProfile` read as taking `script.ps1` as its value left the script's own
-        # `-Encoding` among pwsh's options. Only the options that take a value take the next word.
-        for command in (
-            "pwsh -NoProfile script.ps1 -Encoding utf8",
-            "pwsh -NoLogo -NoProfile .\\x.ps1 -e x",
-            "powershell -NoProfile -WindowStyle Hidden script.ps1 -Encoding utf8",
-            "pwsh -NoProfile -ExecutionPolicy Bypass C:/t/x.ps1 -Encoding utf8",
-        ):
-            self.allowed(command)
-            self.allowed(command, tool="PowerShell")
-        for command in (
-            "pwsh -NoProfile -ConfigurationName x -e UwB0AG8AcAA=",
-            "pwsh -wd C:/x -NoLogo -ec UwB0AG8AcAA=",
-            'pwsh -WorkingDirectory "C:/a b" -enc UwB0AG8AcAA=',
-            "pwsh -ExecutionPolicy:Bypass -NoProfile -e UwB0AG8AcAA=",
-        ):
-            self.refused(command)
-            self.refused(command, tool="PowerShell")
-
-    def test_pwsh_by_a_quoted_path_is_still_pwsh(self):
-        # PR #96 review round 3, finding 1: the closing quote of a quoted program path ended the match.
-        for command in (
-            '"C:/Program Files/PowerShell/7/pwsh.exe" -EncodedCommand SQBFAFgA',
-            "& 'pwsh.exe' -enc SQBFAFgA",
-            "& 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe' -NoProfile -ec SQBFAFgA",
-            'bash -c "\\"C:/Program Files/PowerShell/7/pwsh.exe\\" -e SQBFAFgA"',
-            'pwsh -c "& `"C:/Program Files/PowerShell/7/pwsh.exe`" -enc SQBFAFgA"',
-            "& \u2018pwsh.exe\u2019 -enc SQBFAFgA",
-        ):
-            self.refused(command)
-            self.refused(command, tool="PowerShell")
-        for command in (
-            '"C:/Program Files/PowerShell/7/pwsh.exe" -NoProfile script.ps1 -Encoding utf8',
-            "& 'powershell.exe' -NoProfile -Command \"Get-Content x -Encoding utf8\"",
-        ):
-            self.allowed(command)
-            self.allowed(command, tool="PowerShell")
-
-
 class MergerGitGuardMoreHistoryTest(MergerGitGuardFolderTest):
     """#81 item 6: subtree pull, merge and add (each a commit), a notes write and a stash pop count as history changes
     for the merger's main check; #100 item 2: so does subtree split --rejoin, which merges the split back. The folder
@@ -1701,208 +1579,6 @@ class MergerGitGuardMoreHistoryTest(MergerGitGuardFolderTest):
             self.allowed('git -C "%s" %s' % (self.lead, sub), tool="PowerShell")
         for sub in ("notes", "notes list", "notes show HEAD", "stash list", "subtree split --prefix x"):
             self.allowed('git -C "%s" %s' % (self.main, sub), tool="PowerShell")
-
-
-class DemoGuardTest(GuardCase):
-    """An allowlist: no process-stopping verb anywhere, and one way to stop a demo, stop-demo.ps1 with a literal token.
-    Review r3: parsing pipelines kept leaking (R3-1 the demo's parent, R3-2 a regex alternation, R3-3 an empty $token)."""
-
-    script = DEMO_GUARD
-    FILTERED = "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*livecheck-ab12*' } | "
-
-    def refused_in_both(self, command):
-        err = self.refused(command, tool="PowerShell")
-        self.refused(command)
-        return err
-
-    def test_the_stop_script_with_a_literal_token_passes(self):
-        for command in (
-            "pwsh -NoProfile -File %s -Token livecheck-%s" % (STOP_SCRIPT, HEX),
-            "powershell.exe -NoProfile -ExecutionPolicy Bypass -File .claude\\skills\\live-check\\stop-demo.ps1 -Token 'livecheck-%s'" % HEX,
-            '& ./%s -Token "livecheck-%s"' % (STOP_SCRIPT, HEX),
-            "%s -Token livecheck-%s 2>&1" % (STOP_SCRIPT, HEX),
-        ):
-            self.allowed(command, tool="PowerShell")
-            self.allowed(command)
-
-    def test_the_stop_script_by_an_absolute_path_passes(self):
-        # Review r4 finding 6: an agent whose shell is not at the repo root runs it by its absolute path.
-        for path in (
-            '"%s"' % STOP_DEMO,  # quoted: this checkout's path may hold a space (#91)
-            "C:\\dev\\claude-setup\\.claude\\skills\\live-check\\stop-demo.ps1",
-            "'C:\\Users\\Home Office\\src\\claude-setup\\.claude\\worktrees\\b\\.claude\\skills\\live-check\\stop-demo.ps1'",
-            '"d:/Repos/x/.CLAUDE/Skills/Live-Check/Stop-Demo.ps1"',
-            "/c/dev/claude-setup/.claude/skills/live-check/stop-demo.ps1",
-        ):
-            for command in ("pwsh -NoProfile -File %s -Token livecheck-%s" % (path, HEX), "& %s -Token 'livecheck-%s'" % (path, HEX)):
-                self.allowed(command, tool="PowerShell")
-                self.allowed(command)
-
-    def test_the_stop_script_needs_the_whole_token_written_out(self):
-        # Shell state does not carry between tool calls: a $token is empty there, and livecheck- alone matches every demo.
-        call = "pwsh -NoProfile -File %s -Token " % STOP_SCRIPT
-        for token in ("$token", "livecheck-$token", '"livecheck-$t"', "livecheck-*", "'livecheck-%s*'" % HEX[:8], "livecheck-ab12",
-                      "livecheck-" + HEX.upper(), "livecheck-" + HEX + "0", HEX, "$(cat token.txt)"):
-            err = self.refused_in_both(call + token)
-            self.assertIn("stop-demo.ps1", err)
-            self.assertIn("livecheck-<32 hex>", err)
-
-    def test_the_stop_script_run_any_other_way_is_refused(self):
-        for command in (
-            "pwsh -NoProfile -File %s -Token livecheck-%s; Get-Process" % (STOP_SCRIPT, HEX),
-            "pwsh -NoProfile -File C:/temp/stop-demo.ps1 -Token livecheck-" + HEX,
-            'pwsh -c "& %s -Token livecheck-%s"' % (STOP_SCRIPT, HEX),
-            "Start-Process pwsh -ArgumentList '-File %s -Token livecheck-%s'" % (STOP_SCRIPT, HEX),
-            "cd C:/dev/claude-setup && pwsh -NoProfile -File %s -Token livecheck-%s" % (STOP_SCRIPT, HEX),
-            "pwsh -NoProfile -File $env:CLAUDE_PROJECT_DIR/%s -Token livecheck-%s" % (STOP_SCRIPT, HEX),
-            "pwsh -NoProfile -File C:/Users/Home Office/x/%s -Token livecheck-%s" % (STOP_SCRIPT, HEX),  # unquoted space
-            "pwsh -NoProfile -File 'C:/Users/Home Office/x/%s' -Token $t" % STOP_SCRIPT,
-            "pwsh -NoProfile -File C:/x/%s livecheck-%s" % (STOP_SCRIPT, HEX),  # the token by position
-            # Any other mention is refused too; read the script with the Read tool.
-            "cat %s" % STOP_SCRIPT,
-            "rg -n Token %s" % STOP_SCRIPT,
-        ):
-            self.refused_in_both(command)
-
-    def test_the_name_as_data_is_refused_with_the_spelling_that_passes(self):
-        # #229: the name in a commit message or a path triggers the refusal; the refusal teaches the bracketed spelling
-        # with the full path, and a message file.
-        err = self.refused_in_both('git commit -m "fix stop-demo.ps1"')
-        self.assertIn("':(top).claude/skills/live-check/stop-demo[.]ps1'", err)  # a pathspec from any folder
-        self.assertIn("commit -F", err)
-        self.assertIn("Read or Grep tool", err)
-        for command in ("rg -n stop-demo[.]ps1 .claude", "git add .claude/skills/live-check/stop-demo[.]ps1",
-                        "git log -- ':(top).claude/skills/live-check/stop-demo[.]ps1'"):
-            self.allowed(command, tool="PowerShell")
-            self.allowed(command)
-
-    def test_every_stop_verb_is_refused_wherever_it_stands(self):
-        for command in (
-            "Stop-Process -Id 1234 -Force",
-            "Stop-Process -Name claude",
-            "Get-Process claude | Stop-Process",
-            "spps 1234",
-            "kill 1234",
-            "kill -9 1234",
-            "pkill -f claude",
-            "killall node",
-            "taskkill /PID 1234 /F",
-            "C:\\Windows\\System32\\taskkill.exe /im claude.exe /f",
-            "tskill 1234",
-            "(Get-Process -Id 1234).Kill()",
-            "$p.CloseMainWindow()",
-            "(Get-WmiObject Win32_Process -Filter \"Name='claude.exe'\").Terminate()",
-            "wmic process where name='claude.exe' call terminate",
-            'wmic process where name="claude.exe" delete',
-            "Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | Remove-CimInstance",
-            "Get-CimInstance Win32_Process | rcim",
-            "Get-WmiObject Win32_Process | Remove-WmiObject",
-            "Get-CimInstance Win32_Process | Invoke-CimMethod -MethodName Terminate",
-            "Get-WmiObject Win32_Process | Invoke-WmiMethod -Name Terminate",
-            "Stop-Service -Name Spooler",
-            "Get-Process claude | % Kill",
-            "Get-Process | ForEach-Object -MemberName Kill",
-            "cmd /c taskkill /f /im claude.exe",
-            'pwsh -NoProfile -Command "Stop-Process -Name claude"',
-            "bash -c 'kill 1234'",
-            "Start-Process taskkill -ArgumentList '/f /im claude.exe'",
-            "echo 1234 | xargs kill",
-            "Stop-Process -Id 4242 # $_.CommandLine -like '*livecheck-ab12*'",
-            "<# $_.CommandLine -like '*livecheck-ab12*' #> Stop-Process -Id 4242",
-        ):
-            err = self.refused_in_both(command)
-            self.assertIn("stop-demo.ps1", err)  # the refusal names the one way that works
-
-    def test_the_review_findings_are_refused(self):
-        for command in (
-            # R3-1: past the token filter, the demo's parent (Windows Terminal), another process or any name.
-            self.FILTERED + "% ParentProcessId | % { Stop-Process -Id $_ }",
-            self.FILTERED + "ForEach-Object { Get-Process -Id $_.ParentProcessId } | Stop-Process",
-            self.FILTERED + "Get-Process -Name explorer | Stop-Process",
-            # R3-2: a regex alternation that also takes the user's own claude.exe.
-            "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'livecheck-ab12|claude' } | Stop-Process",
-            # R3-3: an empty $token, and a one-letter token.
-            "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like \"*livecheck-$token*\" } | Remove-CimInstance",
-            "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*livecheck-a*' } | Remove-CimInstance",
-            # The old allowed form is a stop like any other now.
-            ("Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | Where-Object { $_.CommandLine -and "
-             "$_.CommandLine.Contains('livecheck-%s') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }" % HEX),
-        ):
-            self.refused_in_both(command)
-
-    def test_the_member_name_form_of_a_stop_method_is_refused(self):
-        # #85: Terminate and CloseMainWindow by member name, as ForEach-Object takes them, with no `.` or `(`.
-        for command in (
-            "Get-WmiObject Win32_Process -Filter \"Name='claude.exe'\" | ForEach-Object Terminate",
-            "Get-WmiObject Win32_Process -Filter \"Name='claude.exe'\" | % Terminate",
-            "Get-CimInstance Win32_Process | ForEach-Object -MemberName Terminate",
-            "Get-Process | Where-Object MainWindowTitle -like 'LIVECHK*' | ForEach-Object CloseMainWindow",
-            "Get-Process WindowsTerminal | % CloseMainWindow",
-        ):
-            with self.subTest(command=command):
-                self.assertIn("stop-demo.ps1", self.refused_in_both(command))
-
-    def test_the_other_stop_programs_are_refused(self):
-        # PR #87 review r2: Sysinternals' pskill (and pskill64), and Git Bash's coreutils gkill, hold `kill` inside a word.
-        for command in (
-            "pskill claude",
-            "pskill -t WindowsTerminal",
-            "pskill64 -t 1234",
-            "C:\\Tools\\Sysinternals\\pskill.exe claude",
-            "gkill -9 1234",
-        ):
-            with self.subTest(command=command):
-                self.assertIn("stop-demo.ps1", self.refused_in_both(command))
-
-    def test_the_port_killers_are_refused(self):
-        # #113: the usual retry after a refused stop when a port is still held; it stops whatever holds the port.
-        for command in (
-            "npx kill-port 8765",
-            "npx --yes kill-port 8765",
-            "npx fkill-cli :8765 --force",
-            "fkill :8765",
-            "npx killport 8765",
-            "pnpm dlx kill-port 8765 8766",
-            "node_modules/.bin/kill-port.cmd 8765",
-        ):
-            with self.subTest(command=command):
-                self.assertIn("stop-demo.ps1", self.refused_in_both(command))
-
-    def test_hyphenated_prose_with_a_stop_word_passes(self):
-        for command in ("rg -n kill-switch docs", "echo a fkill-free day", "ls C:/dev/kill-port-notes"):
-            self.allowed(command, tool="PowerShell")
-            self.allowed(command)
-
-    def test_a_command_the_guard_cannot_read_is_refused(self):
-        for command in ("pwsh -EncodedCommand UwB0AG8AcAAtAFAAcgBvAGMAZQBzAHMA", "powershell -enc UwB0AG8AcAA=", "pwsh -NoProfile -ec UwB0AG8AcAA="):
-            self.refused_in_both(command)
-
-    def test_the_capture_and_ordinary_commands_pass(self):
-        for command in (
-            "pwsh -NoProfile -File .claude/skills/live-check/capture.ps1 -Out C:/t/a.png -Worktree C:/dev/x -Keep",
-            ("pwsh -NoProfile -File .claude/skills/live-check/capture.ps1 -Out C:/t/a.png "
-             "-Worktree C:/dev/claude-setup/.claude/worktrees/kill-switch"),
-            "pwsh -NoProfile -File .claude/skills/live-check/engine.ps1 -Pattern skillOverrides",
-            "pwsh -NoProfile -ExecutionPolicy Bypass -File .claude/skills/live-check/engine.ps1 -Types",
-            "python -I -S .claude/skills/live-check/empty_scratch.py C:/dev/livecheck-scratch",  # #224
-            "New-Item -ItemType Directory C:/dev/livecheck-scratch/lc-designer",
-            ("pwsh -NoProfile -File .claude/skills/live-check/capture.ps1 -Out C:/t/a.png -Project lc-designer "
-             "-Agent designer"),
-            "timeout 120 python -m http.server 8123 --bind 127.0.0.1",
-            "Get-Process claude | Select-Object Id, StartTime",
-            "Get-CimInstance Win32_Process -Filter \"Name='WindowsTerminal.exe'\" | Select-Object ProcessId",
-            "rg -n t[e]rminate statusbar.py",  # a stop word anywhere is refused, so a search breaks it up (#85)
-            "ls ~/.claude/skills",
-            "Remove-Item -Recurse .playwright-mcp",
-        ):
-            self.allowed(command, tool="PowerShell")
-            self.allowed(command)
-
-    def test_a_non_shell_call_passes(self):
-        self.assertEqual(run_hook(DEMO_GUARD, {"tool_name": "Read", "tool_input": {"file_path": "x"}}), (0, ""))
-
-    def test_it_fails_closed(self):
-        self.fails_closed()
 
 
 @unittest.skipUnless(HAS_PS, "needs powershell.exe")
@@ -2457,8 +2133,8 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertFalse(os.path.exists(png))
         self.assertFalse(os.path.exists(settings))
 
-    def test_a_kept_demo_gets_a_stop_command_by_absolute_path_that_the_guard_allows(self):
-        # Review r4 finding 6: the printed command works from any folder.
+    def test_a_kept_demo_gets_a_stop_command_by_absolute_path(self):
+        # Review r4 finding 6: the printed command works from any folder. #286 took the demo guard's check off it.
         code, out, png, settings = self.capture("-Keep")
         self.assertEqual(code, 0, out)
         line = re.search(r"kept: stop it with (.+)", out)
@@ -2466,8 +2142,6 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         command = line.group(1).strip()
         self.assertIn(os.path.normcase(STOP_DEMO), os.path.normcase(command))
         self.assertTrue(os.path.exists(settings))  # kept: the demo still needs it
-        for tool in ("PowerShell", "Bash"):
-            self.assertEqual(run_hook(DEMO_GUARD, shell(command, tool)), (0, ""), command)
 
 
 TURN_END = os.path.join(LIVE_CHECK, "turn_end.py")
@@ -2674,17 +2348,6 @@ class HookInputEncodingTest(unittest.TestCase):
         p = subprocess.run([sys.executable, "-I", "-S", "-X", "utf8=0", script, *args], input=self.utf8(payload),
                            capture_output=True)
         return p.returncode, p.stderr.decode("utf-8", "replace")
-
-    def test_demo_guard_reads_utf8_whatever_the_code_page(self):
-        payload = shell("echo '%s'" % self.TEXT, tool="PowerShell")
-        with self.on_cp1252(payload):
-            self.assertEqual(load(DEMO_GUARD, "demo_guard_enc").main(), 0)
-        self.assertEqual(self.run_bytes(DEMO_GUARD, payload), (0, ""))
-        stop = shell("Stop-Process -Name claude # %s" % self.TEXT, tool="PowerShell")
-        err = io.StringIO()
-        with self.on_cp1252(stop), mock.patch.object(sys, "stderr", err):
-            self.assertEqual(load(DEMO_GUARD, "demo_guard_enc").main(), 2)
-        self.assertIn("stop-demo.ps1", err.getvalue())
 
     def test_notes_guard_reads_utf8_whatever_the_code_page(self):
         payload = {"tool_name": "Write", "tool_input": {"file_path": os.path.join(self.notes, "שלום.md"), "content": self.TEXT}}
