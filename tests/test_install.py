@@ -2934,10 +2934,12 @@ class DesignerLauncherBase:
         self.assertEqual(self.row(out["Row"]), ("Agent files", "design-critic.md same; designer.md differs", "FAIL"))
         self.assertEqual(snapshot(self.agents), before)
 
-    def test_the_repos_agent_files_are_the_designer_and_its_critic(self):
+    def test_the_repos_agent_files_are_the_designer_plugins_designer_and_its_critic(self):
+        # #290 moved them into the designer plugin; the repo keeps no other agent file at the top (no user-level agents).
         out = self.run_fn("@(Get-AgentFilesState $in.source $in.agents | ForEach-Object { $_.Name })",
-                          source=os.path.join(ROOT, "agents"))
+                          source=os.path.join(ROOT, "plugins", "designer", "agents"))
         self.assertEqual(out, ["design-critic.md", "designer.md"])
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "agents")))
         self.assertFalse(os.path.exists(self.agents))
 
     def settings(self, check=False):

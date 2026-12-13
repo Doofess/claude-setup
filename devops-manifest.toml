@@ -8,17 +8,17 @@ name = "Design critic agent"
 status = "shipped"
 spec = "#285"
 area = "skill-writer"
-does = "agents/design-critic.md, the designer's sceptical judge: reads the brief, the rubric, the brand file, the taste notes and every finalist's render, scores each finalist in the user's own taste words, and changes no file (Read, Glob and Grep only); only the designer calls it."
-decided = "#182, #190"
+does = "plugins/designer/agents/design-critic.md, the designer plugin's designer:design-critic, the designer's sceptical judge: reads the brief, the rubric, the brand file, the taste notes and every finalist's render, scores each finalist in the user's own taste words, and changes no file (Read, Glob and Grep only); only the designer calls it."
+decided = "#182, #190, #285"
 
 [feature.agent-designer]
 name = "Designer agent"
 status = "shipped"
 spec = "#285"
 area = "skill-writer"
-does = "agents/designer.md, the user's personal graphic designer for logos, app icons, UI elements and picture edits: a Fable main-session agent the `designer` command starts in any project, whose first turn loads designer-loop; it calls design-critic, and the Recraft MCP server starts only with it (signed in once per PC through /mcp)."
-needs = ["feature:installer-designer-agents", "feature:installer-designer-launcher", "feature:skill-designer-loop", "feature:agent-design-critic"]
-decided = "#182, #190"
+does = "plugins/designer/agents/designer.md, the designer plugin's designer:designer, the user's personal graphic designer for logos, app icons, UI elements and picture edits: a Fable main-session agent the `designer` command starts in any project, which loads designer:loop first when its first turn did not; its tools name Agent(designer:design-critic) and the plugin's Recraft tools, mcp__plugin_designer_recraft__* (signed in once per PC through /mcp)."
+needs = ["feature:plugin-designer", "feature:installer-designer-launcher", "feature:skill-designer-loop", "feature:agent-design-critic"]
+decided = "#182, #190, #285"
 
 [feature.agent-docs-writer]
 name = "docs-writer builder"
@@ -111,7 +111,7 @@ name = "skill-writer builder"
 status = "shipped"
 spec = "#285"
 area = "skill-writer"
-does = "The roster's Opus high builder for what agents read and run (skills/ and their scripts, .claude/, the designer's agents/, workflows/, the suite runner, global/CLAUDE.md, CLAUDE.md), in a worktree of its own per ticket; it preloads Matt's tdd and writing-for-agents."
+does = "The roster's Opus high builder for what agents read and run (skills/ and their scripts, .claude/, the designer plugin plugins/designer/, workflows/, the suite runner, global/CLAUDE.md, CLAUDE.md), in a worktree of its own per ticket; it preloads Matt's tdd and writing-for-agents."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:project-matt-plugin"]
 decided = "#75, #78, #103"
 
@@ -1217,49 +1217,49 @@ decided = "#49, #69"
 replaced_by = "nothing"
 
 [feature.skill-designer-app-icons]
-name = "designer-app-icons skill"
+name = "designer:app-icons skill"
 status = "shipped"
 spec = "#285"
 area = "skill-writer"
-does = "Turns the design the user chose into app icon sets for Tauri, Electron, Windows, Android, Apple and the web: the mark split into a glyph (and a small glyph for 16 and 32 px) and a background colour, compose.py fitting them to each platform's safe zone, export.py writing and checking every set, and a hand-over from each platform's reference; files go into the app only on the user's yes."
+does = "In the designer plugin (plugins/designer/skills/app-icons). Turns the design the user chose into app icon sets for Tauri, Electron, Windows, Android, Apple and the web: the mark split into a glyph (and a small glyph for 16 and 32 px) and a background colour, compose.py fitting them to each platform's safe zone, export.py writing and checking every set, and a hand-over from each platform's reference; files go into the app only on the user's yes."
 needs = ["feature:skill-designer-loop", "feature:installer-designer-cli-tools"]
-decided = "#182, #194, #217"
+decided = "#182, #194, #217, #285"
 
 [feature.skill-designer-brief]
-name = "designer-brief skill"
+name = "designer:brief skill"
 status = "shipped"
 spec = "#285"
 area = "skill-writer"
-does = "When a project has no brand file or the request is thin: scans the repo for what it is, its platforms, art, colours, fonts and languages, asks the strategy questions with recommended answers, shows a three-direction sheet, and writes design/BRAND.md from its template."
+does = "In the designer plugin (plugins/designer/skills/brief). When a project has no brand file or the request is thin: scans the repo for what it is, its platforms, art, colours, fonts and languages, asks the strategy questions with recommended answers, shows a three-direction sheet, and writes design/BRAND.md from its template."
 needs = ["feature:skill-designer-loop"]
-decided = "#182, #192"
+decided = "#182, #192, #285"
 
 [feature.skill-designer-loop]
-name = "designer-loop skill"
+name = "designer:loop skill"
 status = "shipped"
 spec = "#285"
 area = "skill-writer"
-does = "The designer's method, rubric and hard rules: read the brand file and taste notes, write a concept list differing on named axes, draw SVG on an integer grid, judge one resvg-rendered review sheet per iteration, refine in place, send the finalists to design-critic, let the user choose, then export; its scripts render, build sheets, trace, cut out (rembg), optimise (svgo), check contrast and capture HTML (Playwright)."
+does = "In the designer plugin (plugins/designer/skills/loop). The designer's method, rubric and hard rules: read the brand file and taste notes, write a concept list differing on named axes, draw SVG on an integer grid, judge one resvg-rendered review sheet per iteration, refine in place, send the finalists to designer:design-critic, let the user choose, then export; its scripts render, build sheets, trace, cut out (rembg), optimise (svgo), check contrast and capture HTML (Playwright)."
 needs = ["feature:installer-designer-cli-tools", "feature:installer-designer-python-tools", "feature:agent-design-critic"]
-decided = "#182, #190, #191"
+decided = "#182, #190, #191, #285"
 
 [feature.skill-designer-photoshop]
-name = "designer-photoshop skill"
+name = "designer:photoshop skill"
 status = "shipped"
 spec = "#285"
 area = "skill-writer"
-does = "Picture edits through Photoshop's COM interface with photoshop.ps1 (find, preview, export PNG-24 with real alpha at each size, run an edit script), one script per call, its exit code telling done, failed, refused or no Photoshop on this PC (and what this PC can do instead), plus the Adobe generative credit costs to confirm before a step spends them."
+does = "In the designer plugin (plugins/designer/skills/photoshop). Picture edits through Photoshop's COM interface with photoshop.ps1 (find, preview, export PNG-24 with real alpha at each size, run an edit script), one script per call, its exit code telling done, failed, refused or no Photoshop on this PC (and what this PC can do instead), plus the Adobe generative credit costs to confirm before a step spends them."
 needs = ["Photoshop on the PC, for an edit"]
-decided = "#182, #195, #221"
+decided = "#182, #195, #221, #285"
 
 [feature.skill-designer-taste]
-name = "designer-taste skill"
+name = "designer:taste skill"
 status = "shipped"
 spec = "#285"
 area = "skill-writer"
-does = "Keeps the user's taste across projects in one OneDrive file, Claude/designer/taste.md (rules, an avoid list and a dated log, from its template): read at a session's start, each pick or rejection logged, a repeated preference turned into a rule by its protocol, and a OneDrive conflict copy merged on the user's yes."
+does = "In the designer plugin (plugins/designer/skills/taste). Keeps the user's taste across projects in one OneDrive file, Claude/designer/taste.md (rules, an avoid list and a dated log, from its template): read at a session's start, each pick or rejection logged, a repeated preference turned into a rule by its protocol, and a OneDrive conflict copy merged on the user's yes."
 needs = ["feature:installer-taste-notes-folder"]
-decided = "#182, #193"
+decided = "#182, #193, #285"
 
 [feature.skill-find-skills]
 name = "find-skills skill"

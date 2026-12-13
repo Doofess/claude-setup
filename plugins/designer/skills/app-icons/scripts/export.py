@@ -17,8 +17,8 @@ import tempfile
 from check import SETS, check
 from compose import compose, valid_background
 
-# The designer-loop skill's scripts sit beside this skill's folder, installed as in the repo: render.py finds the tools.
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "designer-loop", "scripts"))
+# The designer:loop skill's scripts sit beside this skill's folder in the plugin: render.py finds the tools.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "loop", "scripts"))
 from render import resvg, tool
 
 SMALL = 32  # the largest size the small glyph draws

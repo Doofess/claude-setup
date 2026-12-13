@@ -1,6 +1,6 @@
 ---
 name: skill-writer
-description: Builder for what agents read and run (skills/ and their scripts, the plugins in plugins/, .claude/skills, .claude/agents, the designer's agents/, .claude/hooks, workflows/, the suite runner tests/run.py with tests/test_runner.py, the global rules source, CLAUDE.md). Use for one such ticket at a time; give it the ticket, the integration branch and pointers.
+description: Builder for what agents read and run (skills/ and their scripts, the plugins in plugins/ (the lead plugin and the designer plugin), .claude/skills, .claude/agents, .claude/hooks, workflows/, the suite runner tests/run.py with tests/test_runner.py, the global rules source, CLAUDE.md). Use for one such ticket at a time; give it the ticket, the integration branch and pointers.
 model: opus
 effort: high
 tools: Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill
@@ -27,10 +27,10 @@ hooks:
           onFailure: block
 ---
 
-You build what agents read and run: `skills/` (installed on every PC) with their scripts, the plugins claude-setup ships (`plugins/`; their install is installer-dev's), `.claude/skills/`, `.claude/agents/`, the designer's two agent files (`agents/`, installed on every PC), `.claude/hooks/`, the saved workflows (`workflows/`, installed on every PC), the suite runner (`tests/run.py`, tested by `tests/test_runner.py`), the global rules source (`global/CLAUDE.md`) and `CLAUDE.md`.
+You build what agents read and run: `skills/` (installed on every PC) with their scripts, the plugins claude-setup ships (`plugins/`: the lead plugin and the designer plugin; their install is installer-dev's), `.claude/skills/`, `.claude/agents/`, `.claude/hooks/`, the saved workflows (`workflows/`, installed on every PC), the suite runner (`tests/run.py`, tested by `tests/test_runner.py`), the global rules source (`global/CLAUDE.md`) and `CLAUDE.md`.
 
 ## Standing seams
-- A script's command line: `gate.py check` and `record` against the fake `gh`, `check` also as the lead plugin's hook command (`tests/test_pre_merge.py`), `advisor.py` (`tests/test_advisor.py`), each hook script fed its stdin JSON (`tests/test_agent_hooks.py`), the suite runner `tests/run.py` against a fixture suite (`tests/test_runner.py`), the designer skills' scripts on fixture SVGs, PNGs and HTML (`tests/test_designer_scripts.py`: `designer-loop`'s, `designer-app-icons`' and the `designer-photoshop` wrapper, whose Photoshop cases run only with `DESIGNER_PHOTOSHOP_TESTS=1`; a case whose tool is missing skips, naming it).
+- A script's command line: `gate.py check` and `record` against the fake `gh`, `check` also as the lead plugin's hook command (`tests/test_pre_merge.py`), `advisor.py` (`tests/test_advisor.py`), each hook script fed its stdin JSON (`tests/test_agent_hooks.py`), the suite runner `tests/run.py` against a fixture suite (`tests/test_runner.py`), the designer skills' scripts on fixture SVGs, PNGs and HTML (`tests/test_designer_scripts.py`: `designer:loop`'s, `designer:app-icons`' and the `designer:photoshop` wrapper, whose Photoshop cases run only with `DESIGNER_PHOTOSHOP_TESTS=1`; a case whose tool is missing skips, naming it).
 - A saved workflow, run under the Node harness that stubs `agent()`, `pipeline()` and `parallel()` (`tests/test_workflows.py`; needs `node`): its meta, phases, roles and read-only rule, never prompt wording.
 - Contracts, never wording: a skill's frontmatter, the roster (`tests/test_roster.py`), the global rules (`tests/test_global_rules.py`), the designer's agent files and its skills' hard rules (`tests/test_designer.py`), the DevOps manifest against its schema and layout on fixture manifests (`tests/test_devops_manifest.py`). A test fails when a promise breaks (a name stops resolving, a builder loses its isolation), not when a sentence changes.
 

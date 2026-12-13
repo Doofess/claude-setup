@@ -1,5 +1,5 @@
 ---
-name: designer-photoshop
+name: photoshop
 description: Use in a designer session for a picture edit, a preview or a PNG export through Photoshop, and before a step that spends Adobe generative credits.
 ---
 

@@ -767,9 +767,9 @@ class RosterTest(unittest.TestCase):
         self.assertIn("`plugins/`", self.scope("skill-writer"))
         global_layer = next(line for line in text.splitlines() if line.startswith("- The global layer, installed"))
         self.assertIn("`workflows/`", global_layer)
-        # #190 (spec #182): the designer's two agent files are the global layer's one exception to no user-level agents.
-        self.assertIn("`agents/`", rows["skill-writer"])
-        self.assertIn("`agents/`", global_layer)
+        # #290 (spec #285): the designer toolset is one plugin, skill-writer's, which only the designer command loads.
+        self.assertIn("`plugins/designer/`", rows["skill-writer"])
+        self.assertIn("`plugins/designer/`", global_layer)
 
     def test_mod_dev_reads_the_surfaces_a_mod_cannot_change_before_it_builds(self):
         # #98 item 7: #94 dropped mod-dev's live-check preload and with it the list of engine behaviours the d.ts cannot

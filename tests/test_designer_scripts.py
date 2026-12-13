@@ -1,6 +1,6 @@
 """The designer skills' scripts (spec #182), each run as a command on fixtures and judged by what it writes:
-`designer-loop`'s (#191) PNGs' sizes and pixels, the review sheet's dimensions, the capture's scale and alpha, the
-contrast ratio, a trace's viewBox, an optimised SVG's ids and render, a cut-out's alpha; `designer-photoshop`'s (#195) preview and export of a throwaway PSD. A script that cannot find its tool
+`designer:loop`'s (#191) PNGs' sizes and pixels, the review sheet's dimensions, the capture's scale and alpha, the
+contrast ratio, a trace's viewBox, an optimised SVG's ids and render, a cut-out's alpha; `designer:photoshop`'s (#195) preview and export of a throwaway PSD. A script that cannot find its tool
 exits 3 and names it on stderr; its case then skips with that line. The Photoshop cases run only with
 DESIGNER_PHOTOSHOP_TESTS=1, so a plain run never starts Photoshop (the user's decision of 2026-12-04)."""
 import ctypes
@@ -19,7 +19,8 @@ import zlib
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCRIPTS = os.path.join(ROOT, "skills", "designer-loop", "scripts")
+SKILLS = os.path.join(ROOT, "plugins", "designer", "skills")  # the designer plugin's (#290)
+SCRIPTS = os.path.join(SKILLS, "loop", "scripts")
 FIXTURES = os.path.join(ROOT, "tests", "fixtures", "designer")
 MISSING_TOOL = 3  # the scripts' exit code for "my tool is not installed"
 
@@ -279,14 +280,14 @@ class CutoutTest(ToolCase):
         self.assertIn("rembg", r.stderr)
 
 
-PHOTOSHOP = os.path.join(ROOT, "skills", "designer-photoshop", "scripts", "photoshop.ps1")
+PHOTOSHOP = os.path.join(SKILLS, "photoshop", "scripts", "photoshop.ps1")
 OPT_IN = "DESIGNER_PHOTOSHOP_TESTS"  # the one switch that lets a test start Photoshop
 REFUSED = 2  # the wrapper's exit code for a usage error or a refused path, given before Photoshop is looked for
 NO_ANSWER = 4  # its exit code for a call abandoned at its timeout
 
 
 def photoshop(*args):
-    """Run the designer-photoshop wrapper as the designer does, or None when pwsh is missing."""
+    """Run the designer:photoshop wrapper as the designer does, or None when pwsh is missing."""
     pwsh = shutil.which("pwsh")
     if not pwsh:
         return None
@@ -639,8 +640,8 @@ class PhotoshopOptInTest(unittest.TestCase):
             self.assertIn("Photoshop", reason)
 
 
-# The `designer-app-icons` skill's scripts (ticket #194): the composer, the export and its checker.
-ICONS = os.path.join(ROOT, "skills", "designer-app-icons", "scripts")
+# The `designer:app-icons` skill's scripts (ticket #194): the composer, the export and its checker.
+ICONS = os.path.join(SKILLS, "app-icons", "scripts")
 GLYPH = os.path.join(FIXTURES, "glyph.svg")  # a white disc filling its viewBox
 WHITE_INK = (255, 255, 255, 255)
 
