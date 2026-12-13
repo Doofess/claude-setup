@@ -4,7 +4,7 @@ My Claude Code setup, kept in git so every PC I use looks and behaves the same. 
 Windows machine: a custom status bar, a mod that tidies the conversation view, a theme, skills, the global rules
 that make a project's main agent a team lead, the wiki that lead keeps, and the terminal's font and colours. At user
 level there are no hooks, MCP servers, language servers or agents, and no plugins on but Matt Pocock's, which is on in
-every session (the designer's two third-party ones are installed but off). A plain `claude` loads user level and nothing
+every session (the two third-party designer plugins are installed but off). A plain `claude` loads user level and nothing
 else. A project's lead agent, started by the `lead` command, and the designer, started by the `designer` command, each
 load their own toolset, so a session loads only what its job uses.
 
@@ -137,7 +137,7 @@ It runs `claude --agent designer:designer --settings ~/.claude/designer-settings
 ~/.claude/claude-setup-plugins/designer` and passes on whatever else you type after it; with nothing typed after it,
 it adds `/designer:loop`, which runs as the session's first turn. The plugin loads from the installer's copy, not from
 the clone, so a designer session never runs a branch the clone has checked out. The settings file sets high effort, which a session started with `--agent` would otherwise ignore, and turns
-on the designer plugins (below). The command lives in `%LOCALAPPDATA%\designer-tools\bin`, a folder the installer adds
+on the third-party designer plugins (below). The command lives in `%LOCALAPPDATA%\designer-tools\bin`, a folder the installer adds
 to your user Path, and then tells Windows the Path changed (a `WM_SETTINGCHANGE` broadcast). A new Windows Terminal tab, or a shell
 started from Start or Win+R, finds `designer`; a shell already open keeps its old Path, so open a new one.
 
@@ -153,7 +153,7 @@ and installs from there. Moving to a newer commit means reading its scripts firs
 **Sign in to Recraft, once per PC.** The designer plugin's `.mcp.json` declares the Recraft server, so it starts only
 in a session that loads the plugin. On the first session, run `/mcp`, pick `plugin:designer:recraft` and sign in in the browser (OAuth: no key is
 stored). A plugin's server is stored under its own name, so this is one new sign-in on each PC, even where Recraft was signed in before the designer became a plugin. The sign-in expires every couple of weeks; when Recraft's tools stop answering, run `/mcp`
-and sign in again. Recraft is on its free allowance only. The designer plugins need no sign-in.
+and sign in again. Recraft is on its free allowance only. The third-party designer plugins need no sign-in.
 
 **What it does.** The session opens by loading the `designer:loop` skill, which is its method:
 
@@ -513,7 +513,7 @@ font and colour scheme. On a PC that still has the old setup, its first run also
   next run. Photoshop is yours to install and update: the installer only reads which version is newest;
 - installs the designer, on every run and after the clean slate: `~/.claude/designer-settings.json`
   (`effortLevel: high`, since a session started with `--agent` ignores the agent's own effort, and `enabledPlugins`
-  turning the two designer plugins on), and the `designer`
+  turning the two third-party designer plugins on), and the `designer`
   command in `%LOCALAPPDATA%\designer-tools\bin`, which joins your user Path: `designer.cmd`, which cmd and both
   PowerShells run, and an extensionless `designer` script, which Git Bash runs. Each runs
   `claude --agent designer:designer --settings <that settings file> --plugin-dir <the designer plugin's copy>` with
@@ -532,12 +532,12 @@ font and colour scheme. On a PC that still has the old setup, its first run also
   marketplace add anthropics/claude-plugins-official --scope user` when Claude Code's marketplaces lack it), and turns it
   on there when `enabledPlugins` in `~/.claude/settings.json` does not hold `true` for it (`claude plugin enable <id>
   --scope user`). Not through the template: a template `enabledPlugins` would replace the PC's whole object, and the
-  designer plugins' off switches with it. Then it uninstalls each install of it at project scope (`claude plugin
+  third-party designer plugins' off switches with it. Then it uninstalls each install of it at project scope (`claude plugin
   uninstall <id> --scope project`, run in the folder the install was made from), and puts back that clone's
   `.claude/settings.json`, which the uninstall rewrites, so no tracked file changes; an install whose folder is gone is
   named in grey and left, as it loads nothing. These `claude` calls but the uninstalls run in `~/.claude/plugins`, never
   in a clone;
-- installs the designer plugins, on every run and after the clean slate (whose reset would remove them): first the
+- installs the third-party designer plugins, on every run and after the clean slate (whose reset would remove them): first the
   checkout of `kaankiziltug/logo-design-skill` at `e9eaddc`, the commit read, in
   `%LOCALAPPDATA%\designer-tools\logo-design-skill` (cloned with no checkout, then switched to that commit, so no
   other commit's files are written; a tracked file changed there, or an untracked or ignored file, which Claude Code
@@ -679,7 +679,7 @@ to do. In this order:
    `chrome_off.py` kept in the state file.
 7. Writes `~/.claude/settings.json` fresh from the template, so every retired key is gone. Later runs merge instead.
 
-The designer plugins are installed after the reset, in the same run and on every later one, so the reset never takes
+The third-party designer plugins are installed after the reset, in the same run and on every later one, so the reset never takes
 them away (a repeat of its plugin or marketplace step after a failure removes them, and the same run puts them back).
 
 The run's backup folder holds the agents, `~/.claude/CLAUDE.md`, `settings.json`, `~/.claude.json`, the state file and
@@ -774,7 +774,7 @@ and the user's login file run) and asks it which file it runs for `designer`. Th
 would, the machine Path then the user Path from the registry, so a check run from a terminal older than the install, a
 login Git Bash included, reads the same. The launcher's own file is ok; `not found`, or another `designer` found first,
 is a FAIL; a shell the PC lacks shows `kept`, since its own row fails. Then `Taste notes folder` (`<OneDrive>\Claude\designer`
-there; `kept` without OneDrive). Last, `Designer plugins`: `claude plugin list --json` shows each of the two at user
+there; `kept` without OneDrive). Last, the third-party designer plugins' row, `Designer plugins`: `claude plugin list --json` shows each of the two at user
 scope with no error, `~/.claude/settings.json` sets each `false` in `enabledPlugins`, the checkout in
 `%LOCALAPPDATA%\designer-tools\logo-design-skill` is at `e9eaddc` with no tracked file changed and no untracked or
 ignored file, and `~/.claude/plugins/known_marketplaces.json` records `logo-design-skill` as that folder. Each gap is
@@ -911,7 +911,7 @@ The user level (written into `~/.claude/` on every PC) holds only:
 - the template (`settings.json` here, written into `~/.claude/settings.json`): the status line, the `custom:clear`
   theme, the session-cards mod, permissions (`bypassPermissions`), the model (`opus`) at `xhigh` effort, the 10 skills
   no project uses turned off, and a few preferences (`autoCompactWindow` at 300k, with Opus 5.5's own 400k auto-compact window in
-  `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run), and `syncClaudeAiSkills: false` and `syncClaudeAiPlugins: false`: no Claude Code session on the PC (the CLI, the desktop app's Code tab, Remote Control) loads claude.ai's synced skills or synced plugins; only claude.ai chat (web and desktop) keeps them. By Claude Code 2.1.340, the setting's description, only `false` is honoured and a project's `.claude/settings.json` is not read for them; in user settings the synced skills and plugins are hidden and moved to `~/.claude/skills/.trash` and `~/.claude/plugins/.trash` at the next launch (turning sync back on downloads them again, it does not restore them), and in `.claude/settings.local.json` or `--settings` they are hidden for that workspace or run only. It also sets `disableClaudeAiConnectors: true`, so no CLI session or subagent loads a claude.ai connector set up for the desktop app's chats; by the owner's choice of 2026-12-13, which overruled the 2026-12-09 one that kept it out, this also turns off Claude in Chrome's tab reading and `/schedule`'s connector setup in CLI sessions. It also turns Claude artifacts off in every CLI session and subagent (the owner's choice of 2026-12-13): `Artifact` and its three sibling tools `ArtifactComments`, `ArtifactData` and `ArtifactCheck` in `permissions.deny`, which removes the built-in claude-artifacts server, its tools and its instructions, and `skillOverrides` turning off every `artifact-*` skill an interactive session lists (so far `artifact-design`, `artifact-diagramming` and `artifact-capabilities`), which the deny rule leaves listed. The session scratchpad line stays. It deliberately does not use `enableArtifact: false`, the simpler switch, because that also drops the session scratchpad line from the system prompt, which the lead's briefs and the scouts' rules lean on. The installer writes the switches back on every run too. The template turns no plugin on: Matt Pocock's is turned on at user scope by `claude plugin enable` (see the installer's run), since a template `enabledPlugins` would replace the PC's whole object, the designer plugins' off switches with it;
+  `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run), and `syncClaudeAiSkills: false` and `syncClaudeAiPlugins: false`: no Claude Code session on the PC (the CLI, the desktop app's Code tab, Remote Control) loads claude.ai's synced skills or synced plugins; only claude.ai chat (web and desktop) keeps them. By Claude Code 2.1.340, the setting's description, only `false` is honoured and a project's `.claude/settings.json` is not read for them; in user settings the synced skills and plugins are hidden and moved to `~/.claude/skills/.trash` and `~/.claude/plugins/.trash` at the next launch (turning sync back on downloads them again, it does not restore them), and in `.claude/settings.local.json` or `--settings` they are hidden for that workspace or run only. It also sets `disableClaudeAiConnectors: true`, so no CLI session or subagent loads a claude.ai connector set up for the desktop app's chats; by the owner's choice of 2026-12-13, which overruled the 2026-12-09 one that kept it out, this also turns off Claude in Chrome's tab reading and `/schedule`'s connector setup in CLI sessions. It also turns Claude artifacts off in every CLI session and subagent (the owner's choice of 2026-12-13): `Artifact` and its three sibling tools `ArtifactComments`, `ArtifactData` and `ArtifactCheck` in `permissions.deny`, which removes the built-in claude-artifacts server, its tools and its instructions, and `skillOverrides` turning off every `artifact-*` skill an interactive session lists (so far `artifact-design`, `artifact-diagramming` and `artifact-capabilities`), which the deny rule leaves listed. The session scratchpad line stays. It deliberately does not use `enableArtifact: false`, the simpler switch, because that also drops the session scratchpad line from the system prompt, which the lead's briefs and the scouts' rules lean on. The installer writes the switches back on every run too. The template turns no plugin on: Matt Pocock's is turned on at user scope by `claude plugin enable` (see the installer's run), since a template `enabledPlugins` would replace the PC's whole object, the third-party designer plugins' off switches with it;
 - the global rules (`global/CLAUDE.md` here, written as `~/.claude/CLAUDE.md`; see [The team lead](#the-team-lead));
 - skills: `advisor-switch` and `chief-of-staff`, and `pre-merge-review`, a copy of the lead plugin's that stays until the
   projects that still rely on it have moved to lead agents;
@@ -939,7 +939,7 @@ on with the CLI, above). It has no agents; the designer and its design critic ar
 model settings are the ones above: `model` at `xhigh` effort, and Opus 5.5's window in `modelSettings`. The installer's
 own plugin steps add to the machine's file what the template leaves out: Claude Code writes `extraKnownMarketplaces`
 entries for `claude-plugins-official` (on a PC whose marketplaces lacked it) and `logo-design-skill` when the installer
-adds them, and `enabledPlugins` holds the two designer plugins, each `false`, and Matt Pocock's, `true`. The merge keeps
+adds them, and `enabledPlugins` holds the two third-party designer plugins, each `false`, and Matt Pocock's, `true`. The merge keeps
 both keys, since the template sets neither.
 
 A project adds its own through its [lead agent](#lead-agents): its settings file for the worktree base, skill trims and
@@ -998,7 +998,7 @@ Entries are compared ignoring slash style, trailing slash and case.
 
 - The rule: the user level holds only what every project needs. Plugins, MCP servers, language servers, hooks and
   agents are added in the project (or session) that uses them, so a session loads only what it needs. The exceptions
-  are Matt Pocock's plugin, on everywhere, and the designer's two third-party plugins, installed at user scope and off
+  are Matt Pocock's plugin, on everywhere, and the two third-party designer plugins, installed at user scope and off
   there, which only the `designer` command's settings file turns on.
 - Skills are trimmed the other way round. The template turns off the 10 that no project uses (`docx`, `pdf`, `pptx`,
   `xlsx`, `docs`, `dataviz`, `computer-use`, `anthropic-skills:deep-research`, `claude-approvals`,
