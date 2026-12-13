@@ -2260,6 +2260,83 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertIn(os.path.normcase(STOP_DEMO), os.path.normcase(command))
         self.assertTrue(os.path.exists(settings))  # kept: the demo still needs it
 
+    def kept_settings(self, *args, **kwargs):
+        """The demo's settings file, kept, and the line wt was started with."""
+        code, out, png, settings = self.capture(*args, "-Keep", window=False, **kwargs)
+        with open(settings, encoding="utf-8") as f:
+            return json.load(f), self.started(out), out
+
+    # #320: an empty command drops the status line for one session (2.1.346, wiki note of 2026-12-14, section 7).
+    NO_STATUS_LINE = {"type": "command", "command": ""}
+
+    def test_a_demo_with_no_status_line_command_draws_the_mods_bar(self):
+        # #320 (spec #317): with no status line command the mod's own bar draws, not statusbar.py's.
+        cfg, line, out = self.kept_settings("-NoStatusLine")
+        self.assertEqual(cfg["statusLine"], self.NO_STATUS_LINE, out)
+        cfg, line, out = self.kept_settings("-NoStatusLine", "-Worktree", "'%s'" % ROOT)
+        self.assertEqual(cfg["statusLine"], self.NO_STATUS_LINE, out)  # over the worktree's statusbar.py
+        self.assertIn("session-cards", cfg["env"]["CLAUDE_CODE_PLUGIN_DIRS"])  # the worktree's mod still loads
+        home = self.plugin_home()
+        write(os.path.join(home, ".claude"), "designer-settings.json",
+              json.dumps({"statusLine": {"type": "command", "command": "x"}}))
+        cfg, line, out = self.kept_settings("-NoStatusLine", "-Launcher", "designer", env={"USERPROFILE": home})
+        self.assertEqual(cfg["statusLine"], self.NO_STATUS_LINE, out)  # over a launcher's own
+        cfg, line, out = self.kept_settings()
+        self.assertNotIn("statusLine", cfg)  # without it, the user's own status line runs
+
+    def test_a_background_reaches_the_mod_and_opens_the_window_in_a_matching_scheme(self):
+        # #320 (spec #317): TERMINAL_BACKGROUND for the mod, and wt --colorScheme for the window (2.1.346, observed). The
+        # schemes' backgrounds are Windows Terminal's bundled ones (its defaults.json, 1.25): Campbell #0C0C0C, One Half
+        # Light #FAFAFA (none is #f6f5f3; One Half Light is the nearest), Solarized Light #FDF6E3.
+        for given, scheme in (("'#0C0C0C'", "Campbell"), ("f6f5f3", '"One Half Light"'), ("'#fdf6e3'", '"Solarized Light"')):
+            cfg, line, out = self.kept_settings("-Background", given)
+            self.assertEqual(cfg["env"]["TERMINAL_BACKGROUND"], given.strip("'"), out)  # as given: the mod reads both forms
+            self.assertRegex(line, r" --colorScheme %s claude\.exe " % re.escape(scheme))  # a new-tab option, before it
+        cfg, line, out = self.kept_settings("-Background", "f6f5f3", "-Worktree", "'%s'" % ROOT)
+        self.assertEqual(sorted(cfg["env"]), ["CLAUDE_CODE_PLUGIN_DIRS", "TERMINAL_BACKGROUND"], out)
+        cfg, line, out = self.kept_settings()
+        self.assertNotIn("--colorScheme", line)  # without it, the profile's own scheme
+
+    @staticmethod
+    def tool_list(line, option):
+        """The words wt hands claude.exe after option, up to the next option."""
+        words = re.search(r" %s ((?:(?!--)\S+ )+)" % option, line)
+        return words.group(1).split() if words else []
+
+    def test_a_tool_demo_gets_agents_and_file_tools_in_its_project_folder_only(self):
+        # #236 (SIM 0034 attempt 2): a check of an agent row needs Agent and SendMessage. The turn still runs in dontAsk,
+        # which refuses an unlisted Read or Edit (2.1.332), so the file tools reach the project folder alone; deny rules,
+        # honoured in any mode, take the shells and the web out.
+        folder = "//c/dev/livecheck-scratch/lc-tools/**"
+        for args in (("-Prompt", "hello"), ("-Agent", "designer"), ("-Launcher", "designer")):
+            code, out, png, settings = self.capture("-Tools", "-Project", "lc-tools", *args, window=False,
+                                                    env={"FAKE_SCRATCH": "1", "USERPROFILE": self.plugin_home()})
+            line = self.started(out)
+            self.assertIn(" --permission-mode dontAsk ", line, args)
+            self.assertEqual(sorted(self.tool_list(line, "--allowedTools")),
+                             sorted(["Agent", "SendMessage", "Read(%s)" % folder, "Edit(%s)" % folder]), line)
+            denied = self.tool_list(line, "--disallowedTools")
+            self.assertNotIn("Agent", denied, line)
+            for tool in ("Bash", "PowerShell", "Monitor", "WebFetch", "WebSearch"):
+                self.assertIn(tool, denied, line)
+            self.assertIn("--append-system-prompt", line)
+        code, out, png, settings = self.capture("-Prompt", "hello", window=False)
+        self.assertNotIn("--allowedTools", self.started(out))  # without it, no tool at all
+        self.assertEqual(self.tool_list(self.started(out), "--disallowedTools"), ["Agent"])
+
+    def test_a_tool_demo_needs_a_project_folder_and_a_turn(self):
+        # #236: the tools are confined to a fresh scratch folder, so a demo in the checkout or a worktree gets none; and
+        # with no turn there is nothing to give them to.
+        self.assert_refused_before_a_window("-Tools", "-Prompt", "hello")
+        self.assert_refused_before_a_window("-Tools", "-Prompt", "hello", "-Worktree", "'%s'" % ROOT)
+        self.assert_refused_before_a_window("-Tools", "-Project", "lc-tools", env={"FAKE_SCRATCH": "1"})
+        self.assert_refused_before_a_window("-Tools", "-Project", "lc-tools", "-Prompt", "hello", "-Mode",
+                                            "bypassPermissions", env={"FAKE_SCRATCH": "1"})
+
+    def test_a_background_that_is_no_hex_colour_is_refused_before_a_window_starts(self):
+        for given in ("'#0C0C0'", "red", "'#0C0C0CFF'", "'#GGGGGG'", "'0x0C0C0C'","'# 0C0C0C'", "'#0C0C0C;x'"):
+            self.assert_refused_before_a_window("-Background", given)
+
 
 TURN_END = os.path.join(LIVE_CHECK, "turn_end.py")
 
