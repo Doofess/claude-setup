@@ -24,12 +24,15 @@ Every command below that fetches, tracks, pulls or pushes the PR's branch is for
 (`isCrossRepository` false); on a fork's PR `origin` is the base repository, so ask the user instead.
 
 1. **Auto-merge off.** Check it even on a PR you just opened:
-   `gh pr view <PR url> --json url,autoMergeRequest,headRefOid,headRefName,isCrossRepository`. If `autoMergeRequest`
-   is not null, run `gh pr merge <PR url> --disable-auto`.
-2. **Everything pushed.** Where a checkout has the PR's branch (the local branch its commits are made on, at, ahead
-   of or behind `headRefOid`, whatever its name): if `git status -sb` shows no upstream or one other than
-   `origin/<headRefName>`, `git fetch origin <headRefName>` (if it leaves no `origin/<headRefName>`, as on a
-   single-branch clone, `git remote set-branches --add origin <headRefName>` and fetch again) and
+   `gh pr view <PR url> --json url,autoMergeRequest,headRefOid,headRefName,isCrossRepository,baseRefName`. If
+   `autoMergeRequest` is not null, run `gh pr merge <PR url> --disable-auto`.
+2. **Everything pushed.** If no checkout has the PR's branch, add a worktree on it for the review, in a folder under
+   the temp directory (`git fetch origin <headRefName>`, then `git worktree add <folder> <headRefName>`), and remove it
+   before step 7, or if you stop sooner; with no local clone of the PR's repository at all, ask the user. Where a
+   checkout has the PR's branch (the local branch its commits are made on, at, ahead of or behind `headRefOid`,
+   whatever its name): if `git status -sb` shows no upstream or one other than `origin/<headRefName>`,
+   `git fetch origin <headRefName>` (if it leaves no `origin/<headRefName>`, as on a single-branch clone,
+   `git remote set-branches --add origin <headRefName>` and fetch again) and
    `git branch --set-upstream-to=origin/<headRefName>`; then `git pull` there, again before step 5 commits on it, and
    `git push origin HEAD:<headRefName>` if `git status -sb` shows `ahead`. Every push names that refspec: a local
    branch named otherwise fails a plain `git push`. If any of these commands fails, ask the user. Note the PR's `url`
@@ -54,8 +57,8 @@ Every command below that fetches, tracks, pulls or pushes the PR's branch is for
    the temp directory if the run writes anything, the verdict quoting the command and its output; a claim only a
    merge, a push or a GitHub write could settle goes to the user. Accept none on the reviewer's say-so, and dismiss
    none as "probably fine". A finding about workflow or policy, not about what the code does, goes to the user: their
-   decision is its verdict's reason. From round 2 on, step 5 files what would go to the user. Each finding ends as one
-   of these, a line in step 6's verdict file:
+   decision is its verdict's reason. From round 2 on, step 5 files what would go to the user, but for the red checks
+   it sends there. Each finding ends as one of these, a line in step 6's verdict file:
    - **fixed**: the code showed the problem, or the user decided to change it; say what changed.
    - **not changed**: the code shows the finding is wrong or harmless, or the user decided to leave it; name the
      line, test, program run or user decision that shows it.
@@ -72,15 +75,24 @@ Every command below that fetches, tracks, pulls or pushes the PR's branch is for
    file-writing tool as step 6's is; if gh reports the label missing, without `--label`), and a `Refs #N` line in the
    PR's description. If an earlier round's record left findings to an open issue, comment there instead
    (`gh issue comment <N> -R <owner>/<repo> --body-file <file>`). With no tracker, list them as known limits in the
-   PR's description. Commit the fixes on the PR's branch, in the checkout or worktree that has it (with none, ask
-   the user), and run the project's checks there on every reviewed head, even with nothing to commit: a red one is a
-   merge need in every round, fixed and committed there, then the checks run again. Step 6 records the round
-   `--pending` and pushes them.
+   PR's description. Commit the fixes on the PR's branch, in the checkout or worktree that has it (step 2), and run
+   the project's checks there at the head step 2 pulled, on every reviewed head, even with nothing to commit. A red
+   check runs once more on the same head (CI's failed jobs with `gh run rerun <run id> --failed`): green then, it is
+   flaky, noted in the follow-up, and the review goes on. Red twice, it runs on the base branch's tip, in a temporary
+   detached worktree (`git fetch origin <baseRefName>`, then `git worktree add --detach <folder> origin/<baseRefName>`;
+   CI's is its latest run there, `gh run list --branch <baseRefName>`): if the same tests fail there, it goes to the
+   user and step 6 waits for the answer, in any round, and the answer stands for later rounds while the same tests fail
+   on the head, even if the base is fixed meanwhile. The follow-up points at an open issue that already tracks it
+   instead of filing it again. A check that cannot run on this PC (a missing tool, Python too old) goes to the user the
+   same way, pointing at the project's setup check where it has one: it is neither a pass nor a merge need. Any other
+   red check is a merge need in every round, fixed and committed there, then the checks run again; from round 2 on,
+   one whose fix needs the user's decision goes to the user, and step 6 waits for the answer. Step 6 pushes the fixes.
 6. **Record.** Each round records: the PR's record comments are what `round` counts. Write the round's verdicts to
    `pre-merge-<owner>.<repo>-<n>-r<k>.txt` (`<k>` the round, owner and repository in lowercase; if it exists, read it
    first) in the system temp folder with the file-writing tool, not a shell heredoc or `echo`: the gate refuses any
    shell command whose text holds a merge, even as data. One line per finding (`fixed` or `not changed`, `file:line`,
-   what changed or why not), or the line `no findings`. Then, from inside the repository:
+   what changed or why not), or the line `no findings`, and one line per check step 5 notes (flaky, red on the base,
+   unable to run). Then, from inside the repository:
 
    ```bash
    python "<this skill's folder>/gate.py" record <PR url> --head <headRefOid from step 2> --summary <file>
@@ -98,9 +110,10 @@ Every command below that fetches, tracks, pulls or pushes the PR's branch is for
    moves after the gate's check. The gate lets it through only for the recorded head, with that flag naming it in full.
    With `--auto`, the PR is not merged yet: say so, and watch it until GitHub merges it or CI fails.
 8. **New commits after the merge is on** (for what step 5 lets the head move for): commit on the PR's
-   branch, in the checkout or worktree that has it, as needed, but run `gh pr merge <PR url> --disable-auto` as its own command before the push
-   (the gate reads auto-merge before a command runs, so `--disable-auto && git push` is still refused), then
-   `git push origin HEAD:<headRefName>` there and go back to step 2 for the new head. A lint-only or one-line fix is no exception.
+   branch, in the checkout or worktree that has it (step 2), as needed, but run `gh pr merge <PR url> --disable-auto`
+   as its own command before the push (the gate reads auto-merge before a command runs, so
+   `--disable-auto && git push` is still refused), then `git push origin HEAD:<headRefName>` there and go back to
+   step 2 for the new head. A lint-only or one-line fix is no exception.
 
 Tell the user what the review found, from the PR's record comments (how many findings, what was fixed, what was left and
 why, naming the follow-up issue and the worst findings in it), and that the PR merged, or that auto-merge is on until

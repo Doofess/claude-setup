@@ -1302,9 +1302,9 @@ decided = "#65, #95, #98, #99"
 name = "Pre-merge review round cap"
 status = "shipped"
 area = "skill-writer"
-does = "gate.py round counts a PR's review rounds from its own record comments, one per head; the project's checks run on every reviewed head, and a red one is fixed in every round; only round 1's findings are fixed, after it the head moves only for a merge conflict, a red check (one the project lists, or CI) or a stale manifest entry, and every later round files its real findings and the workflow or policy ones, with round 1's known limits, in one needs-triage follow-up issue the PR refers to, and the PR merges without asking."
+does = "gate.py round counts a PR's review rounds from its own record comments, one per head; the project's checks run on every reviewed head, in the checkout or worktree that has the PR's branch (one added for the review when none has, removed before the merge), and a red one runs once more (green then, it is noted as flaky) and then on the base branch's tip: red there too, or unable to run on the PC, it goes to the user and the round's record waits for the answer; otherwise it is fixed in every round, from round 2 on after asking the user when the fix needs their decision; only round 1's findings are fixed, after it the head moves only for a merge conflict, a red check (one the project lists, or CI) or a stale manifest entry, and every later round files its real findings and the workflow or policy ones, with round 1's known limits, in one needs-triage follow-up issue the PR refers to, and the PR merges without asking."
 needs = ["feature:skill-pre-merge-review"]
-decided = "#158, #160, #167, #175, #306, #308"
+decided = "#158, #160, #167, #175, #306, #308, #310"
 
 [feature.skill-setup-check]
 name = "setup-check skill"
