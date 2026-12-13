@@ -44,7 +44,7 @@ const engine = (on: On) => {
   })
 }
 
-const HEADER = '  You prompted'
+const HEADER = '\u{F007}  You prompted'
 const header = async (ui: { find: (q: { type: 'Text'; text: RegExp }) => Promise<{ text: string } | undefined> }) =>
   (await ui.find({ type: 'Text', text: /You prompted/ }))?.text
 
@@ -174,7 +174,7 @@ test('past a thousand finished agents only the newest thousand keep their record
 
   // The oldest finished agent's record is gone: its row is the kind the mod never saw, the call's description alone.
   const oldest = await $.ui.mount(AGENT_ROW('t0', false))
-  expect(await rowText(oldest)).toBe(' Ran worker  the call')
+  expect(await rowText(oldest)).toBe('\u{F0C0} Ran worker  the call')
   await oldest.unmount()
 
   // A redraw (a resize redraws the whole transcript) of a row 950 agents back still has its model and time.

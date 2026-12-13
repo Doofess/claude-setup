@@ -94,47 +94,47 @@ export function describeTool(tool: string, input: unknown, cwd: string): Describ
     case 'PowerShell': {
       const description = firstLine(asString(field(input, 'description')))
 
-      return { icon: '', verb: ['Running', 'Ran'], detail: description !== '' ? description : firstLine(asString(field(input, 'command'))) }
+      return { icon: '\u{F120}', verb: ['Running', 'Ran'], detail: description !== '' ? description : firstLine(asString(field(input, 'command'))) }
     }
     case 'Edit':
     case 'MultiEdit':
-      return { icon: '', verb: ['Editing', 'Edited'], detail: path(field(input, 'file_path')) }
+      return { icon: '\u{F040}', verb: ['Editing', 'Edited'], detail: path(field(input, 'file_path')) }
     case 'Write':
-      return { icon: '', verb: ['Writing', 'Wrote'], detail: path(field(input, 'file_path')) }
+      return { icon: '\u{F15C}', verb: ['Writing', 'Wrote'], detail: path(field(input, 'file_path')) }
     case 'NotebookEdit':
-      return { icon: '', verb: ['Editing', 'Edited'], detail: path(field(input, 'notebook_path')) }
+      return { icon: '\u{F15C}', verb: ['Editing', 'Edited'], detail: path(field(input, 'notebook_path')) }
     case 'Read':
-      return { icon: '', verb: ['Reading', 'Read'], detail: path(field(input, 'file_path')) }
+      return { icon: '\u{F0F6}', verb: ['Reading', 'Read'], detail: path(field(input, 'file_path')) }
     case 'Glob':
     case 'Grep': {
       const where = path(field(input, 'path'))
 
-      return { icon: '', verb: ['Searching', 'Searched'], detail: `${asString(field(input, 'pattern'))}${where === '' ? '' : ` in ${where}`}` }
+      return { icon: '\u{F002}', verb: ['Searching', 'Searched'], detail: `${asString(field(input, 'pattern'))}${where === '' ? '' : ` in ${where}`}` }
     }
     case 'Skill':
-      return { icon: '', verb: ['Using skill', 'Used skill'], detail: asString(field(input, 'skill')) }
+      return { icon: '\u{F0E7}', verb: ['Using skill', 'Used skill'], detail: asString(field(input, 'skill')) }
     case 'AskUserQuestion': {
       const questions = field(input, 'questions')
 
-      return { icon: '', verb: ['Asking you', 'Asked you'], detail: Array.isArray(questions) ? asString(field(questions[0], 'question')) : '' }
+      return { icon: '\u{F059}', verb: ['Asking you', 'Asked you'], detail: Array.isArray(questions) ? asString(field(questions[0], 'question')) : '' }
     }
     case 'WebFetch':
-      return { icon: '', verb: ['Fetching', 'Fetched'], detail: asString(field(input, 'url')) }
+      return { icon: '\u{F0AC}', verb: ['Fetching', 'Fetched'], detail: asString(field(input, 'url')) }
     case 'WebSearch':
-      return { icon: '', verb: ['Searching', 'Searched'], detail: asString(field(input, 'query')) }
+      return { icon: '\u{F0AC}', verb: ['Searching', 'Searched'], detail: asString(field(input, 'query')) }
   }
 
   if (tool.startsWith('mcp__')) {
     const split = tool.indexOf('__', 5)
     const detail = split < 0 ? tool.slice(5) : `${tool.slice(5, split)} ${tool.slice(split + 2)}`
 
-    return { icon: '', verb: ['Calling', 'Called'], detail }
+    return { icon: '\u{F1E6}', verb: ['Calling', 'Called'], detail }
   }
 
   const values = typeof input === 'object' && input !== null ? Object.values(input) : []
   const first = values.find((value): value is string => typeof value === 'string' && value !== '' && value.length < 60)
 
-  return { icon: '', verb: ['Using', 'Used'], detail: first === undefined ? tool : `${tool} ${first}` }
+  return { icon: '\u{F111}', verb: ['Using', 'Used'], detail: first === undefined ? tool : `${tool} ${first}` }
 }
 
 const MARK = { running: '', done: '', failed: ' ✗', stopped: ' (stopped)' } as const
@@ -1053,7 +1053,7 @@ export const register: Register = on => {
       return (
         <Box borderStyle="round" borderColor="permission" paddingX={1}>
           <Text color="permission" bold>
-            {`  You ran ${text}`}
+            {`\u{F120}  You ran ${text}`}
           </Text>
         </Box>
       )
@@ -1086,7 +1086,7 @@ export const register: Register = on => {
       capMap(dropped, MARKS_KEPT)
     }
 
-    const header = `  You prompted${at === null ? '' : ` · ${clock(at)}`}`
+    const header = `\u{F007}  You prompted${at === null ? '' : ` · ${clock(at)}`}`
 
     return (
       <Box flexDirection="column" borderStyle="round" borderColor="claude" paddingX={1}>
@@ -1117,7 +1117,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column" borderStyle="round" borderColor={colour} paddingX={1}>
         <Text color={colour} bold>
-          {`  /${command}${args === '' ? '' : ` ${args}`}`}
+          {`\u{F120}  /${command}${args === '' ? '' : ` ${args}`}`}
         </Text>
         {inner}
       </Box>
@@ -1152,11 +1152,11 @@ export const register: Register = on => {
       // A spawn the mod never saw: the call's description and nothing else.
       if (record === undefined) {
         const type = asString(field(input, 'subagent_type')) || 'general-purpose'
-        const head = ` ${running ? 'Running' : 'Ran'} ${type}  `
+        const head = `\u{F0C0} ${running ? 'Running' : 'Ran'} ${type}  `
 
         return (
           <Box flexDirection="row">
-            <Text color="permission">{' '}</Text>
+            <Text color="permission">{'\u{F0C0} '}</Text>
             <Text color="permission" bold>
               {running ? 'Running' : 'Ran'}
             </Text>
@@ -1180,16 +1180,16 @@ export const register: Register = on => {
       const mark = isInterrupted ? ' (stopped)' : isErrored ? ' ✗' : ''
       const tail = `   ${row.elapsed} · ${row.tokens}`
       const fixed =
-        ` ${row.verb} ${row.type}`.length +
+        `\u{F0C0} ${row.verb} ${row.type}`.length +
         (row.model === undefined ? 0 : [...` · ${ROBOT} ${row.model}`].length) +
-        (row.effort === undefined ? 0 : `  ${row.effort}`.length) +
+        (row.effort === undefined ? 0 : ` \u{F0E7} ${row.effort}`.length) +
         2 +
         mark.length +
         tail.length
 
       return (
         <Box flexDirection="row">
-          <Text color="permission">{' '}</Text>
+          <Text color="permission">{'\u{F0C0} '}</Text>
           <Text color="permission" bold>
             {row.verb}
           </Text>
@@ -1200,7 +1200,7 @@ export const register: Register = on => {
               {row.model}
             </Text>}
           {/* The bolt between model and effort takes the level's colour (its theme key, not the status bar's colour). */}
-          {row.effort !== undefined && <Text color={effortColour(row.effort) ?? 'text'}>{'  '}</Text>}
+          {row.effort !== undefined && <Text color={effortColour(row.effort) ?? 'text'}>{' \u{F0E7} '}</Text>}
           {row.effort !== undefined && effortLetters(row.effort).map(run => <Text color={run.color} bold={run.bold}>{run.text}</Text>)}
           <Text color="text">{`  ${cut(row.action, columns - fixed)}`}</Text>
           {mark === ' ✗' && <Text color="error">{mark}</Text>}
