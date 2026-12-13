@@ -232,6 +232,7 @@ decided = "#68, #117"
 [feature.docs-manual-reference]
 name = "Manual: the reference"
 status = "shipped"
+spec = "#285"
 area = "docs-writer"
 does = "The manual's reference: what goes where, status bar details, user level against project level, the settings merge rules and the tool policy."
 needs = ["feature:docs-manual"]
@@ -314,6 +315,7 @@ decided = "#75, #76"
 [feature.global-rule-lead]
 name = "Global rule: the team lead"
 status = "shipped"
+spec = "#285"
 area = "skill-writer"
 does = "The main session is the team lead, an always-on adaptation of Matt Pocock's chief-of-staff: it loads chief-of-staff, delegates all building to fresh subagents but a manifest-only pull request, keeps three to four agents in the background when work splits, briefs with context pointers, relays outcomes first, and offers a recurring job for a recurring task."
 needs = ["feature:installer-global-rules", "feature:skill-chief-of-staff"]
@@ -479,7 +481,7 @@ decided = "#36"
 
 [feature.installer-designer-agents]
 name = "Installer designer agent files"
-status = "shipped"
+status = "being removed"
 spec = "#285"
 area = "installer-dev"
 does = "Writes each agents/*.md (the designer and the design critic) into ~/.claude/agents/ when missing or different, after the clean slate; an agent file of the user's there stays. The `Agent files` row fails one missing or different."
@@ -821,6 +823,7 @@ decided = "#72, #75"
 [feature.installer-template-gate-hook]
 name = "Template pre-merge gate hook"
 status = "removed"
+spec = "#285"
 area = "installer-dev"
 does = "The template set a user-level PreToolUse hook on Bash and PowerShell running ~/.claude/skills/pre-merge-review/gate.py check, so every session on the PC refused an unreviewed merge."
 decided = "#65, #72"
@@ -829,6 +832,7 @@ replaced_by = "the pre-merge gate hook in this repo's .claude/settings.json"
 [feature.installer-template-mcp-denylist]
 name = "Template MCP denylist"
 status = "removed"
+spec = "#285"
 area = "installer-dev"
 does = "The template's deniedMcpServers refused a list of claude.ai connectors and plugin MCP servers (Slack, Linear, Notion, Figma, Google's, Vercel and others) in every session."
 decided = "commit fb0b5f0, #72"
@@ -958,7 +962,7 @@ decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13)"
 
 [feature.project-claude-ai-connectors-off]
 name = "Project claude.ai connectors off"
-status = "shipped"
+status = "being removed"
 spec = "#285"
 area = "skill-writer"
 does = "This repo's .claude/settings.json sets disableClaudeAiConnectors, so no claude.ai connector loads in its sessions; with no .mcp.json, no MCP server starts with a session here."
@@ -966,7 +970,7 @@ decided = "#45, #74"
 
 [feature.project-matt-plugin]
 name = "Project Matt Pocock's skills"
-status = "shipped"
+status = "being removed"
 spec = "#285"
 area = "skill-writer"
 does = "This repo's .claude/settings.json enables mattpocock-skills@claude-plugins-official at project scope, so only this repo's sessions load Matt Pocock's skills, called by their qualified names."
@@ -1339,6 +1343,7 @@ decided = "#65, #95, #98, #99"
 [feature.skill-pre-merge-review-round-cap]
 name = "Pre-merge review round cap"
 status = "shipped"
+spec = "#285"
 area = "skill-writer"
 does = "gate.py round counts a PR's review rounds from its own record comments, one per head; from round 3 on, only a defect the PR introduces is fixed, the other real findings and the workflow or policy ones go in one follow-up issue, and the user is asked if round 4 or later still finds a defect."
 needs = ["feature:skill-pre-merge-review"]
