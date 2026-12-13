@@ -151,6 +151,10 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Invoke-ProjectPlugins (.*)$", branch),
                          [("$projectDir -knownPath $knownMarketplaces -DryRun:$Check -userSettingsFile $settingsPath "
                            "-runDir (Join-Path $claudeDir 'plugins') -userLevel @($mattPlugin)")])
+        # The lead-file plugins it handled go to the state file's leadPlugins, outside -Check alone (LeadProjectTest).
+        self.assertRegex(branch, r"(?m)^\s*if \(-not \$Check\) \{[^\n]*\n\s*try \{ \[void\]\(Update-LeadPluginRecord "
+                                 r"\$stateFile @\(\$projectRun\.LeadPlugins\) \$settingsPath\) \}")
+        self.assertEqual(branch.count("Update-LeadPluginRecord $"), 1)
         # Nothing of the PC's run follows; the clone's shared-memory rows (#143) join its plugin rows.
         self.assertIn("$projectRows = @($projectRun.Rows)", branch)
         self.assertRegex(branch, r"(?m)^\s*exit \(Complete-Check \$projectRows ")
@@ -5387,7 +5391,7 @@ per_engine(ProjectSwitchBase, globals())
 LEAD_PROJECT_FUNCTIONS = DESIGNER_PLUGIN_FUNCTIONS + (
     "Get-ProjectPluginState", "Get-PluginByHand", "Install-ProjectPlugin", "New-ProjectPluginFailure",
     "Get-ProjectPluginReport", "Get-ProjectPlugins", "Get-LeadRule", "Get-LeadSettings", "Get-LeadSettingsRow", "Install-LeadPlugin",
-    "Invoke-ProjectPlugins")
+    "Invoke-ProjectPlugins", "Get-StateValue", "Set-StateValue", "Update-LeadPluginRecord")
 
 
 class LeadProjectBase:
@@ -5543,6 +5547,33 @@ class LeadProjectBase:
             self.assertEqual(json.load(f)["enabledPlugins"], {ALPHA: False})
         self.assertEqual([r["Name"] for r in self.run_project(dry=True)["Rows"]].count(GAMMA), 1)
 
+    def record(self, state):
+        """install.ps1 -Project as its main block runs it outside -Check: the plugins, then the lead-file plugins it
+        handled recorded under leadPlugins in the state file, which starts as $state. The state file after."""
+        path = os.path.join(self.claude, "claude-setup-state.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        self.run_fn("$r = Invoke-ProjectPlugins $in.project $fakeClaude $in.known -userSettingsFile $in.settings "
+                    "-runDir $in.runDir -userLevel @($in.matt); "
+                    "Update-LeadPluginRecord $in.stateFile @($r.LeadPlugins) $in.settings $fakeClaude; 'done'", stateFile=path)
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_each_run_records_the_lead_files_plugins_beside_those_still_at_user_scope(self):
+        # setup-check allows a lead file's plugins at user scope, false in enabledPlugins, by this record (PR #300
+        # review): a union across projects, an id dropped only once it is no longer installed at user scope. A plugin
+        # left to the tracked file (project scope) or to the PC's own run (Matt's) is no lead file's.
+        with open(os.path.join(self.state, "plugins.json"), "w", encoding="utf-8") as f:
+            json.dump([{"id": "old@team-tools", "scope": "user", "enabled": False}], f)
+        self.lead("acme", {"enabledPlugins": {ALPHA: True, BETA: True, GAMMA: True, MATT: True},
+                           "extraKnownMarketplaces": {"team-tools": {"source": {"source": "github", "repo": "someone/team-tools"}}}})
+        state = self.record({"cleanSlate": "2026-11-28", "leadPlugins": ["old@team-tools", "gone@team-tools"]})
+        self.assertEqual(state, {"cleanSlate": "2026-11-28", "leadPlugins": ["old@team-tools", ALPHA, BETA]})
+        self.assertEqual(self.record(state), state)   # a second run records the same
+        # One entry is still a list, as setup-check reads it.
+        self.lead("acme", {"enabledPlugins": {ALPHA: True}})
+        self.assertEqual(self.record({})["leadPlugins"], [ALPHA])
+
     def check(self):
         """-Check -Project: the rows, after asserting it ran only the list commands and wrote nothing."""
         self.calls()
@@ -5579,23 +5610,32 @@ class LeadProjectBase:
                 self.assertTrue(got.startswith(actual), got)
                 self.assertEqual(status, "ok" if actual.endswith("none of those keys") else "FAIL", got)
 
-    def test_a_lead_that_lead_would_not_start_fails_its_row_and_nothing_is_installed(self):
+    def test_a_lead_that_lead_would_not_start_fails_its_row_and_only_the_tracked_files_plugins_are_installed(self):
         # Story 10: `lead` starts nothing with several lead files, or one without its agent file; -Project installs
-        # nothing either, from neither file, rather than guess which one the project means.
+        # nothing from any lead file either, rather than guess which one the project means. The tracked
+        # .claude/settings.json is no lead file: its plugins are installed and checked as in a clone with none, so a
+        # stray old-settings.json never costs every session there its plugins.
         for name, agent, actual in (("other", True, "several lead settings files, so lead starts none: acme-settings.json, other-settings.json"),
                                     (None, False, "has no agent file ")):
             with self.subTest(actual=actual):
                 if name:
-                    self.lead(name, {"enabledPlugins": {GAMMA: True}})
+                    self.lead(name, {"enabledPlugins": {DESIGNER_IDS[1]: True}})
                 else:
                     os.remove(os.path.join(self.project, ".claude", "other-settings.json"))
                     os.remove(os.path.join(self.project, ".claude", "agents", "acme.md"))
-                self.assertEqual(list(self.check()), ["Lead settings"])
+                self.assertEqual(list(self.check()), ["Lead settings", GAMMA])
+                before = self.project_files()
                 out = self.run_project()
-                self.assertEqual(self.calls(), [])
-                [row] = out["Rows"]
-                self.assertEqual((row["Name"], row["Status"]), ("Lead settings", "FAIL"), row)
+                # The first pass installs GAMMA; the second finds it installed.
+                self.assertLessEqual(set(self.calls()), {"claude plugin marketplace add anthropics/claude-plugins-official --scope user",
+                                                         "claude plugin install %s --scope project" % GAMMA})
+                self.assertEqual(self.project_files(), before)
+                self.assertEqual([r["Name"] for r in out["Rows"]], ["Lead settings", GAMMA], out)
+                row = out["Rows"][0]
+                self.assertEqual(row["Status"], "FAIL", row)
                 self.assertIn(actual, row["Actual"])
+                self.assertEqual(out["Rows"][1]["Status"], "ok", out)
+        self.assertFalse(os.path.exists(self.settings))   # no lead file's plugin reached user scope
 
     def test_matt_named_in_either_file_is_left_to_the_pcs_own_run(self):
         # #291 put Matt Pocock's plugin on at user scope on every run; -Project never installs or turns him off,

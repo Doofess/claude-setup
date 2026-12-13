@@ -119,8 +119,9 @@
   every run that finds it on (the lead file turns it on for the lead's sessions), its row a FAIL while it stays on, and the `Lead settings` row fails
   a file that is not JSON or sets advisorModel, autoMemoryDirectory or env.CLAUDE_CODE_PLUGIN_DIRS. The tracked
   .claude/settings.json's plugins are still installed at project scope, as above, and one both files turn on only
-  that way. Several such files,
-  or one without its agent file, fail that row and install nothing. Matt Pocock's plugin, on at user scope from the
+  that way. The lead file's plugins are recorded under leadPlugins in the state file, for /setup:setup-check. Several
+  such files, or one without its agent file, fail that row and install none of a lead file's plugins; the tracked
+  file's still are. Matt Pocock's plugin, on at user scope from the
   PC's own run, is never installed by -Project, whichever file names it.
   It first makes step 1's backup, since adding a marketplace and installing rewrite the plugin records.
   It then shares the clone's auto-memory through <OneDrive>\Claude as step 4 does for this clone, records the clone
@@ -2977,7 +2978,7 @@ function Install-LeadPlugin([string]$id, [string]$marketplace, [string]$source, 
 
 # install.ps1 -Project $projectDir. With a lead settings file (Get-LeadSettings) its `Lead settings` row comes first;
 # with one, each plugin it turns on is installed at user scope with Install-LeadPlugin; with several or one without its
-# agent file, nothing is installed, as `lead` would start none. With or without one, each plugin Get-ProjectPlugins finds
+# agent file, none of a lead file's is, as `lead` would start none (story 10). With or without one, each plugin Get-ProjectPlugins finds
 # in the tracked .claude/settings.json, which every session in the clone loads (story 20), is installed with
 # Install-ProjectPlugin (so a second run installs nothing, and the tracked settings file keeps its bytes); one both files
 # turn on is installed that way alone. Each is then read back for its row; a lead file's plugin fails it while it is on at
@@ -2993,7 +2994,6 @@ function Invoke-ProjectPlugins([string]$projectDir, [scriptblock]$claude = { & c
   $rows = @()
   $lead = Get-LeadSettings $projectDir
   if ($lead.Files.Count) { $rows += Get-LeadSettingsRow $lead }
-  if ($lead.Problem) { return [pscustomobject]@{ Settings = ''; Lines = $lines; Rows = $rows } }
   $tracked = Get-ProjectPlugins $projectDir
   $trackedIds = @($tracked.Plugins | ForEach-Object { $_.Id })
   # Each file's set: the lead file's at user scope, first, then the tracked file's at project scope. A plugin both turn
@@ -3008,6 +3008,7 @@ function Invoke-ProjectPlugins([string]$projectDir, [scriptblock]$claude = { & c
   $sets += [pscustomobject]@{ AtUser = $false; Found = $tracked; Name = 'Project plugins'
     Want = 'each plugin its .claude/settings.json enables, installed'; Elsewhere = @() }
   $plugins = @()
+  $leadPlugins = @()
   foreach ($set in $sets) {
     $found = $set.Found
     $mine = @($found.Plugins | Where-Object { $userLevel -notcontains $_.Id -and @($set.Elsewhere) -notcontains $_.Id })
@@ -3057,6 +3058,7 @@ function Invoke-ProjectPlugins([string]$projectDir, [scriptblock]$claude = { & c
       else { $actual = 'missing' }
       if ($leftOn) { $actual += ', so every plain session loads it' }
       if ($u.Error) { $actual = "${actual}: $($u.Error)" }
+      if ($u.State -eq 'on' -or $u.State -eq 'off') { $leadPlugins += $p.Id }
     } else {
       $expected = 'at project scope'
       try { $s = Get-ProjectPluginState $projectDir $p.Id $claude $git } catch { $s = [pscustomobject]@{ State = 'unreadable'; Detail = $_.Exception.Message } }
@@ -3094,7 +3096,26 @@ function Invoke-ProjectPlugins([string]$projectDir, [scriptblock]$claude = { & c
     if ($unpinned) { $actual = "$actual; $unpinned"; $status = 'FAIL' }
     $rows += [pscustomobject]@{ Name = $p.Id; Expected = $expected; Actual = $actual; Status = $status }
   }
-  return [pscustomobject]@{ Settings = (@($sets | ForEach-Object { $_.Found.Settings }) -join ', '); Lines = $lines; Rows = $rows }
+  return [pscustomobject]@{ Settings = (@($sets | ForEach-Object { $_.Found.Settings }) -join ', '); Lines = $lines; Rows = $rows; LeadPlugins = $leadPlugins }
+}
+
+# Records under leadPlugins in the state file $statePath (an array of plugin ids) the lead-file plugins a -Project run
+# handled, $ids (Invoke-ProjectPlugins' LeadPlugins: installed at user scope, off there), so /setup:setup-check allows
+# them at user scope and false in enabledPlugins. A union across projects: an id already recorded stays, unless
+# Get-UserPluginState reads it as no longer installed at user scope (a list it cannot read drops nothing). The file is
+# written only when the list changes, every other key kept. Not under -Check. Returns the list.
+function Update-LeadPluginRecord([string]$statePath, [string[]]$ids, [string]$userSettingsFile, [scriptblock]$claude = { & claude @args }) {
+  $had = @(Get-StateValue $statePath 'leadPlugins' | Where-Object { $_ } | ForEach-Object { [string]$_ })
+  $list = @()
+  foreach ($id in $had) {
+    if ($list -ccontains $id) { continue }
+    if (@($ids) -cnotcontains $id -and (Get-UserPluginState $id $userSettingsFile $claude).State -eq 'missing') { continue }
+    $list += $id
+  }
+  foreach ($id in @($ids | Where-Object { $_ })) { if ($list -cnotcontains $id) { $list += $id } }
+  $known = $null -ne (Get-StateValue $statePath 'leadPlugins')
+  if (($list -join "`n") -cne ($had -join "`n") -or (-not $known -and $list.Count)) { Set-StateValue $statePath 'leadPlugins' ([string[]]$list) }
+  return $list
 }
 
 # ---- The designer plugins ----
@@ -4734,6 +4755,13 @@ if ($Project) {
   if (@($projectRun.Lines).Count) { Write-Step "Plugins $($projectRun.Settings) enables" }   # none under -Check
   foreach ($l in @($projectRun.Lines)) {
     if ($l.Color -ne 0) { Write-Color $l.Text $l.Color } elseif (-not $quiet) { Write-Host $l.Text }
+  }
+  if (-not $Check) {   # the lead-file plugins it handled, which /setup:setup-check allows at user scope (Update-LeadPluginRecord)
+    try { [void](Update-LeadPluginRecord $stateFile @($projectRun.LeadPlugins) $settingsPath) }
+    catch {
+      Write-Color "    could not record the lead plugins in ${stateFile}: $($_.Exception.Message)" 203
+      $failures += "lead plugins: could not record them in ${stateFile}: $($_.Exception.Message)"
+    }
   }
   # The clone's auto-memory, shared through <OneDrive>\Claude (#143): the folder, the first sync and the key, and the
   # clone recorded so the PC's -Check covers it. It writes only for a clone that is there (a missing one has its FAIL

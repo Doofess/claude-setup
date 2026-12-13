@@ -641,11 +641,14 @@ tracked file turns it on for the lead's sessions too. A file that enables none o
 from a folder in no clone, so no project settings file is written back, and turned off at user scope: the lead file
 turns it on for the lead's sessions, and plain sessions don't load it. Every run turns off each one it finds on at user
 scope, so a disable that failed once is tried again, and its row is a FAIL while it stays on. A relative local
-marketplace path is taken from the clone. Its rows read `at user scope, off there`, and the pins are compared as above. A `Lead settings` row comes first: a FAIL when the file is not JSON or
+marketplace path is taken from the clone. Its rows read `at user scope, off there`, and the pins are compared as above.
+Each run but `-Check` records those plugins' ids under `leadPlugins` in `~/.claude/claude-setup-state.json`, a list
+kept across projects, where `/setup:setup-check` finds which user-scope plugins are a lead's; an id leaves it only once
+it is no longer installed at user scope. A `Lead settings` row comes first: a FAIL when the file is not JSON or
 sets `advisorModel`, `autoMemoryDirectory` or `env.CLAUDE_CODE_PLUGIN_DIRS`, since a `--settings` file outranks the
 per-PC `.claude/settings.local.json` and its plugin-dir list replaces the one that loads the session-cards mod. Several
-`<name>-settings.json` files, or one without its agent file, fail that row and install nothing, as `lead` would start
-no lead.
+`<name>-settings.json` files, or one without its agent file, fail that row, and no lead file's plugin is installed, as
+`lead` would start no lead; the tracked `.claude/settings.json`'s plugins still are.
 
 The same run shares the clone's auto-memory through `<OneDrive>\Claude`, as the full run does for claude-setup's own
 clone (above): the folder made and pinned, the first sync, then `autoMemoryDirectory` in the clone's
@@ -1011,8 +1014,10 @@ Entries are compared ignoring slash style, trailing slash and case.
 
 - The rule: the user level holds only what every project needs. Plugins, MCP servers, language servers, hooks and
   agents are added in the project (or session) that uses them, so a session loads only what it needs. The exceptions
-  are Matt Pocock's plugin, on everywhere, and the two third-party designer plugins, installed at user scope and off
-  there, which only the `designer` command's settings file turns on.
+  are Matt Pocock's plugin, on everywhere; the two third-party designer plugins, installed at user scope and off
+  there, which only the `designer` command's settings file turns on; and each plugin a project's lead settings file
+  turns on, which `-Project` installs at user scope and turns off there (recorded under `leadPlugins` in
+  `~/.claude/claude-setup-state.json`), so only that lead's sessions load it.
 - Skills are trimmed the other way round. The template turns off the 10 that no project uses (`docx`, `pdf`, `pptx`,
   `xlsx`, `docs`, `dataviz`, `computer-use`, `anthropic-skills:deep-research`, `claude-approvals`,
   `fewer-permission-prompts`) and the `artifact-*` skills, and a project turns off more in its lead settings file's `skillOverrides`. Claude Code
