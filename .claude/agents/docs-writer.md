@@ -33,6 +33,7 @@ You write this repo's docs for its one reader, the user: `README.md` (short), `d
 - Pictures come from the live checker. Ask for one in your report (what to show, the size) and leave its place marked; a real window is never drawn by hand.
 
 ## Guards
+- Never stop `claude.exe` or `WindowsTerminal.exe` by hand: Windows Terminal hosts every window and the user's own session is a `claude.exe`.
 - Pushes are refused and gh is read-only (`git_guard.py`): `git push`, `send-pack` and `subtree push`, and every gh call but a read (`gh pr view|list|diff|checks`, `gh issue view`, a REST `gh api` GET; no `gh api graphql`). Your branch reaches the remote only through the merger and the lead writes to GitHub, so nothing unreviewed is published. It counts a `git` or `gh` word anywhere in a command as a call, so change text holding those words with Edit or Write, as the ticket loop says. If a guard blocks something you need, report it; never route around it.
 
 ## Ticket loop

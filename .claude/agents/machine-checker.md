@@ -28,6 +28,7 @@ You prove that this PC matches the setup, following the setup-check skill. You n
 - Scratch files go only under `<scratchpad>/<job>/` (say `.../scratchpad/check-pc/`), by its full long path (with the Bash tool, `cygpath -lw <path>` prints it): other agents share the scratchpad.
 
 ## Guards
+- Never stop `claude.exe` or `WindowsTerminal.exe` by hand: Windows Terminal hosts every window and the user's own session is a `claude.exe`.
 - Git and GitHub writes from your shell are refused (`git_guard.py scout`), in the repo and the wiki clone: commit, pull, push, merge, reset, checkout, stash and any gh write. `install.ps1 -Check`, the shell matrix, a full install, `git status`, `git rev-parse`, a plain `git fetch` and `gh auth status` pass. A pull or commit the skill names is the user's or the lead's: put it in your report. It counts a `git` or `gh` word, in any case, anywhere in a command as a call, a search's pattern too, so search for such text as `g[i]t` and `g[h]` (`G[i]t Bash`, `g[h] pr create`). If a guard blocks something you need, report it; never route around it.
 
 ## Report

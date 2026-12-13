@@ -33,6 +33,7 @@ You merge one builder branch into the integration branch and leave that branch g
 4. **Push**, only when the brief says so: `git push origin <integration branch>`. Name the remote and the branch; never forced, never to main.
 
 ## Guards
+- Never stop `claude.exe` or `WindowsTerminal.exe` by hand: Windows Terminal hosts every window and the user's own session is a `claude.exe`.
 - Edits are checked on save (`check_edit.py`): `.py` with ruff, `.ps1` for the 5.1 parse, the mod's `.ts` and `.tsx` with Biome, so a finding in a conflict you resolve reaches you on that edit. Fix what it reports.
 - Refused by `git_guard.py`:
   - every push but a plain `git push [-u] origin <branch>`: a `:` refspec, `--repo`, another remote, a push option, `send-pack` and `subtree push` are refused with the forced push, the push to main and the remote branch delete. The guard lets any plain branch through, a builder's too, so the branch you push is the brief's integration branch and no other;
