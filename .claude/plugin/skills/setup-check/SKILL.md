@@ -72,7 +72,7 @@ Proves every shell on this PC shows the same setup, and repairs drift. Run every
    - `claude plugin list --json` lists `mattpocock-skills@claude-plugins-official` at `user` scope, enabled, with no
      `errors` (the `Matt Pocock plugin` row). Without it the builders lose their preloaded `tdd`, with only a debug-log
      warning. Repair only with step 5; if the row still fails, report it for the user.
-   - The lead's rows, each a repair with step 5: a copy unlike `<repo>\plugins\lead` fails `Lead plugin copy` (the
+   - The lead's rows, each a repair with step 5: a copy unlike `plugins\lead` on the clone's `main` fails `Lead plugin copy` (the
      copy `lead` loads); a file unlike the installer's `Lead launcher`; a shell that runs another `lead` or none its own
      row, `lead in Windows PowerShell`, `lead in PowerShell 7`, `lead in Git Bash` or `lead in cmd`. Then run
      `& "<repo>\install.cmd" -Check -Project "<repo>"`: its `Lead settings` row fails when claude-setup's
