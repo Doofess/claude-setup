@@ -49,7 +49,7 @@ spec = "#317"
 area = "skill-writer"
 does = "The roster's Opus high builder for installer tickets (install.ps1, the launchers, the template, themes/, terminal/, clean_slate.py, shell_matrix.py, the lint and package pins), in a worktree of its own per ticket; it preloads Matt's tdd and tests at its standing seams."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
-decided = "#75, #78"
+decided = "#75, #78, #317"
 
 [feature.agent-lead]
 name = "claude-setup's lead agent"
@@ -58,7 +58,7 @@ spec = "#317"
 area = "skill-writer"
 does = "claude-setup's own team lead as a lead agent: .claude/agents/claude-setup.md (main session only, started by `lead`, outside the 11-agent roster, the one agent file with the Agent tool, no guard) and .claude/claude-setup-settings.json, which `lead` passes as --settings and which holds what .claude/settings.json held but for user level's keys (the worktree base at head, the project trims), with the user-level pre-merge-review off while it overlaps the lead plugin's; the gate is the lead plugin's own hook. .claude/settings.json is deleted, so a plain session here loads user level alone."
 needs = ["feature:installer-lead-launcher", "feature:plugin-lead", "feature:project-plugin"]
-decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13)"
+decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13), #317"
 
 [feature.agent-live-checker]
 name = "live-checker"
@@ -67,7 +67,7 @@ spec = "#317"
 area = "skill-writer"
 does = "The roster's Sonnet medium verifier that looks at the real thing: it screenshots demo Claude Code windows through setup:live-check, which it preloads, and renders web pages and docs pictures in its own Playwright browser (@playwright/mcp 0.0.86 through npx, headless Edge, profile in memory, no click or type tools), which starts and stops with it; no CLAUDE.md, at most 60 turns."
 needs = ["feature:skill-live-check-capture", "feature:skill-live-check-stop-demo", "feature:guard-git-scout", "Node, for npx", "Microsoft Edge"]
-decided = "#74, #75, #78"
+decided = "#74, #75, #78, #317"
 
 [feature.agent-machine-checker]
 name = "machine-checker"
@@ -92,7 +92,7 @@ spec = "#317"
 area = "skill-writer"
 does = "The roster's Opus high builder for session-cards tickets, in a worktree of its own per ticket; it preloads Matt's tdd and plugin-authoring, and builds the engine events in its tests from cited evidence."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
-decided = "#75, #78, #239"
+decided = "#75, #78, #239, #317"
 
 [feature.agent-platform-scout]
 name = "platform-scout"
@@ -117,7 +117,7 @@ spec = "#317"
 area = "skill-writer"
 does = "The roster's Sonnet high builder for statusbar.py and its tests, in a worktree of its own per ticket; it preloads Matt's tdd."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
-decided = "#75, #78"
+decided = "#75, #78, #317"
 replaced_by = "feature:agent-mod-dev"
 
 [feature.agent-test-runner]
@@ -191,7 +191,7 @@ spec = "#317"
 area = "docs-writer"
 does = "docs/images/: the status bar (statusbar.png, statusbar-busy.png, statusbar-narrow.png, hint-overflow.png) and session-cards.png the README and the manual show, each a real window from the live checker and never drawn by hand."
 needs = ["feature:agent-live-checker", "feature:skill-live-check-capture"]
-decided = "#23, #68"
+decided = "#23, #68, #317"
 
 [feature.docs-manual]
 name = "The manual"
@@ -200,7 +200,7 @@ spec = "#317"
 area = "docs-writer"
 does = "docs/manual.md, the full manual: what you see, the team lead, lead agents and the `lead` command, the roster, setting up a new Windows machine, the clean slate, the check (run through `lead` as /setup:setup-check), changing something, daily habits, a reference, and the dated history; the README stays short and points here."
 needs = ["feature:docs-readme"]
-decided = "#68"
+decided = "#68, #317"
 
 [feature.docs-manual-designer]
 name = "Manual: the designer section"
@@ -233,7 +233,7 @@ spec = "#317"
 area = "docs-writer"
 does = "The manual's reference: what goes where (the plugin copies and both launchers included), status bar details, user level against project level and lead agents, the connectors switch and the artifacts switch (four tool deny rules and the artifact-* skill trims) with what each turns off, the settings merge rules and the tool policy."
 needs = ["feature:docs-manual"]
-decided = "#68, #79"
+decided = "#68, #79, #317"
 
 [feature.docs-readme]
 name = "The README"
@@ -242,7 +242,7 @@ spec = "#317"
 area = "docs-writer"
 does = "README.md, the short front page: what the setup is, what is in it, user level (connectors and artifacts off) against a project's lead agent (the `lead` command, the lead and designer plugins, a plain session loading user level alone), the engineered parts and the status bar picture, written in plain language with the detail left to the manual."
 needs = ["feature:docs-images"]
-decided = "#23, #68"
+decided = "#23, #68, #317"
 
 [feature.docs-readme-roster]
 name = "README: the lead and the roster"
@@ -251,7 +251,7 @@ spec = "#317"
 area = "docs-writer"
 does = "The README's section on the lead agent's toolset and the 11-agent roster table (job, model and effort, what each loads, project plugin skills by their `setup:` names), with the per-project recipe (agent file, lead settings file, project plugin), kept in line with the agent files and CLAUDE.md's roster."
 needs = ["feature:docs-readme", "feature:agent-docs-writer"]
-decided = "#79, #97"
+decided = "#79, #97, #317"
 
 [feature.docs-superpowers-plans]
 name = "Superpowers-era plan files"
@@ -268,7 +268,7 @@ spec = "#317"
 area = "docs-writer"
 does = "terminal/README.md, three lines on profile.json, this PC's measured Windows Terminal look (the font face and cell height, the Campbell scheme), how install.ps1 writes it (-KeepFont and -KeepScheme) and why a different scheme or font is a different screen."
 needs = ["feature:installer-terminal-font", "feature:installer-terminal-colour-scheme"]
-decided = "#17"
+decided = "#17, #317"
 
 [feature.global-rule-devops-manifest]
 name = "Global rule: the DevOps manifest"
@@ -433,7 +433,7 @@ status = "shipped"
 spec = "#317"
 area = "installer-dev"
 does = "Before it changes anything, copies ~/.claude's CLAUDE.md, settings.json, statusbar.py, keybindings.json, state file and agents/, ~/.claude.json, the plugin records and the Windows Terminal settings to ~/.claude/backups/claude-setup-<timestamp>/ on every run, and each retired skill folder or agent file into its skills\\ or agents\\ before deleting it; a -Project run backs up all but the terminal settings, and -Check backs up nothing."
-decided = "commit c827446, #12, #72"
+decided = "commit c827446, #12, #72, #317"
 
 [feature.installer-bigquery-mcp]
 name = "BigQuery MCP server"
@@ -449,7 +449,7 @@ status = "shipped"
 spec = "#317"
 area = "installer-dev"
 does = "Ends every run with the `Same experience` table (name, expected, actual, then ok, FAIL or kept) of what decides the screen and the setup, and fails the run on any FAIL row; `-Check` runs only the status bar check, the mod check and the table, and writes, backs up, fetches and installs nothing. `-Check -Project <clone>` prints that clone's rows alone: its plugins, its shared memory, and for a project with a lead agent the `Lead settings` row first."
-decided = "#17, #47, #92, #285 (#294, #293)"
+decided = "#17, #47, #92, #285 (#294, #293), #317"
 
 [feature.installer-check-json]
 name = "Installer -Check -Json"
@@ -473,7 +473,7 @@ status = "being removed"
 spec = "#317"
 area = "installer-dev"
 does = "Copies themes/clear.json to ~/.claude/themes/ and the template selects custom:clear: Claude Code's dark theme with userMessageBackground at Campbell's #0c0c0c, so the sticky prompt line has no grey bar, and background at Campbell's bright white, so the background-tasks pill and dialog are white, not cyan. The `Claude Code theme` row checks it."
-decided = "#36"
+decided = "#36, #317"
 replaced_by = "feature:installer-theme-mapping"
 
 [feature.installer-designer-agents]
@@ -523,7 +523,7 @@ spec = "#317"
 area = "installer-dev"
 does = "Sets statusLine only when it is missing, ours (python running ~/.claude/statusbar.py, with or without --labels) or the retired statusline.py one; another app's command is kept byte for byte and named, and the `Status line command` row reads kept without running it."
 needs = ["feature:installer-settings-merge"]
-decided = "#202, #209, #211"
+decided = "#202, #209, #211, #317"
 
 [feature.installer-git-bash-profile]
 name = "Installer Git Bash terminal profile"
@@ -553,7 +553,7 @@ status = "shipped"
 spec = "#317"
 area = "installer-dev"
 does = "-KeepFont keeps the PC's own terminal font, -KeepScheme its colour scheme, and -SkipFont skips the font install and change; their rows read kept, and the run records the flags and the clone's path in ~/.claude/claude-setup-state.json, so /setup:setup-check and shell_matrix.py pass them on."
-decided = "#17, #47"
+decided = "#17, #47, #317"
 
 [feature.installer-keybindings-sync]
 name = "Installer keybindings sync"
@@ -640,7 +640,7 @@ status = "shipped"
 spec = "#317"
 area = "installer-dev"
 does = "The `Claude Code version` row fails a Claude Code older than 2.1.308 or not from the native installer (claude resolving to ~/.local/bin/claude.exe, its version under ~/.local/share/claude/versions), and the `Python version` row a Python older than 3.11, the test suite's floor (statusbar.py itself still runs on 3.10)."
-decided = "#17, #92, #250"
+decided = "#17, #92, #250, #317"
 
 [feature.installer-no-nerd-font]
 name = "Installer no-Nerd-Font switch"
@@ -733,7 +733,7 @@ status = "shipped"
 spec = "#317"
 area = "installer-dev"
 does = "On every run removes what visual-v1 left on a PC: theme custom:readable and the retired statusLine from settings.json, the readable-session folder from CLAUDE_CODE_PLUGIN_DIRS, ~/.claude/statusline.py, its .pyc and themes/readable.json, the ctrl+x ctrl+a unbind in keybindings.json, and Windows Terminal's Readable scheme and the colorScheme settings naming it."
-decided = "#12"
+decided = "#12, #317"
 
 [feature.installer-session-cards-mod]
 name = "Installer session-cards mod"
@@ -788,8 +788,17 @@ spec = "#317"
 area = "installer-dev"
 does = "Copies statusbar.py into ~/.claude and keeps the template's statusLine command (python -I -S ~/.claude/statusbar.py, every 60 s), with --labels exactly while the PC has no Nerd Font, then runs it on statusbar.py --demo-json and fails a broken line or a mangled glyph. The `Status line command` row checks the command Git Bash would run."
 needs = ["feature:statusbar-demo", "feature:statusbar-labels", "python on PATH"]
-decided = "#13, #44, #86, #92"
-replaced_by = "feature:installer-retired-visual-cleanup"
+decided = "#13, #44, #86, #92, #317"
+replaced_by = "feature:installer-statusbar-retirement"
+
+[feature.installer-statusbar-retirement]
+name = "Installer status bar retirement"
+status = "being built"
+spec = "#317"
+area = "installer-dev"
+does = "On every run removes ~/.claude/statusbar.py and the template's statusLine entry when it is ours, and the status bar overflow folder; keeps the file, with a note in the install output, while another app's statusLine command still calls it."
+needs = ["feature:installer-session-cards-mod"]
+decided = "#317"
 
 [feature.installer-taste-notes-folder]
 name = "Installer designer taste-notes folder"
@@ -863,7 +872,7 @@ status = "being removed"
 spec = "#317"
 area = "installer-dev"
 does = "Sets Windows Terminal's default colour scheme to terminal/profile.json's Campbell and drops a colorScheme set on any profile, editing the JSONC so comments survive; -KeepScheme keeps the PC's. The `Terminal colour scheme` and `Terminal profile overrides` rows check it."
-decided = "#12, #17, #47"
+decided = "#12, #17, #47, #317"
 replaced_by = "feature:session-cards-terminal-background"
 
 [feature.installer-terminal-font]
@@ -935,7 +944,7 @@ status = "shipped"
 spec = "#317"
 area = "installer-dev"
 does = "Sets VS Code's integrated terminal (and VS Code Insiders') from terminal/vscode.json in its user settings.json: the Nerd Font, Campbell's colours and minimumContrastRatio 1, every other key kept; the `VS Code terminal` row reads kept without VS Code."
-decided = "#47"
+decided = "#47, #317"
 
 [feature.installer-wiki-commit-identity]
 name = "Installer wiki commit identity"
@@ -1039,7 +1048,7 @@ spec = "#317"
 area = "mod-dev"
 does = "Puts the subagent's model on its Agent row after a robot, each in the family's theme colour (Opus claude, Sonnet ide, Haiku planMode, Fable remember, Mythos text), then a bolt and the effort level in the level's colour, xhigh and max held still as the /effort picker draws them; theme keys, so they differ from the status bar's colours."
 needs = ["feature:session-cards-agent-rows", "the model from agent.spawn's result and the effort from each turn.step", "a Nerd Font for the robot and the bolt"]
-decided = "#17, #27, #33, #35, #37, #231"
+decided = "#17, #27, #33, #35, #37, #231, #317"
 
 [feature.session-cards-agent-rows]
 name = "Session cards agent rows"
@@ -1048,7 +1057,7 @@ spec = "#317"
 area = "mod-dev"
 does = "Draws each Agent call as one row: Running or Ran in the permission colour, the agent type, what it does now (from its latest step's tool use), the elapsed time and the latest step's tokens; it follows ctrl+b, background and remote agents and a SendMessage resume, and a spawn the mod never saw keeps the type and description."
 needs = ["Claude Code's agent.spawn, turn.step and turn.complete events and the Agent tool's result status", "the ToolUse render component"]
-decided = "#17, #21, #231"
+decided = "#17, #21, #231, #317"
 
 [feature.session-cards-bar-branch]
 name = "Session cards status bar branch"
@@ -1156,7 +1165,7 @@ spec = "#317"
 area = "mod-dev"
 does = "Wraps a slash command's output row in a round card headed with the command and its args, in the permission violet, or the error red when the command failed; a row Claude Code drew empty stays empty."
 needs = ["the CommandOutput render component, which pickers, dialogs, /clear and skills do not raise"]
-decided = "#17"
+decided = "#17, #317"
 
 [feature.session-cards-computed-colours]
 name = "Session cards computed colours"
@@ -1174,7 +1183,7 @@ spec = "#317"
 area = "mod-dev"
 does = "Pulses the model name on a running Fable subagent's row with chalk-animation's neon effect (dim, then bold, every 500 ms) in Fable's theme colour; the timer runs only while such an agent runs."
 needs = ["feature:session-cards-agent-model-effort", "chalk-animation 2.0.3's neon, ported under its MIT licence (mods/session-cards/THIRD_PARTY_NOTICES.md)"]
-decided = "#24, #231"
+decided = "#24, #231, #317"
 
 [feature.session-cards-hint-overflow]
 name = "Session cards status bar overflow on the hint line"
@@ -1183,7 +1192,7 @@ spec = "#317"
 area = "mod-dev"
 does = "Draws the pieces the status bar dropped on Claude Code's hint line in the bar's colours, after the mode label it reserves: reset times under their meters, moved meters lined up under the last one left, the rest at the right margin or in the free gap before a moved meter, the highest rank dropping where pieces collide; an older record's pieces pack left. Reads the file again each minute."
 needs = ["feature:statusbar-overflow", "the PromptHint render component"]
-decided = "#17, #24, #25, #40, #42"
+decided = "#17, #24, #25, #40, #42, #317"
 
 [feature.session-cards-hint-pill]
 name = "Session cards background-tasks pill"
@@ -1192,7 +1201,7 @@ spec = "#317"
 area = "mod-dev"
 does = "While Claude is idle, a hint of the background-tasks pill (shells, monitors, agents, workflows and the other 2.1.332 labels) keeps the overflow layout with the mod's own inverted pill that opens /tasks; while Claude works, or beside any other live part, Claude Code's line and pill stay and the pieces follow in its dim tail, packed left, a meter as its percentage alone."
 needs = ["feature:session-cards-hint-overflow", "the pill labels Claude Code uses, as read from 2.1.332"]
-decided = "#51, #52, #55, #116"
+decided = "#51, #52, #55, #116, #317"
 
 [feature.session-cards-hint-shield]
 name = "Session cards permissions shield"
@@ -1201,7 +1210,7 @@ spec = "#317"
 area = "mod-dev"
 does = "Starts a plain hint (`(shift+tab to cycle)`) behind a mode label with a dim permissions shield, after the label's own dot; the default mode's `? for shortcuts` has no label and no shield."
 needs = ["the PromptHint render component", "a Nerd Font for the shield"]
-decided = "#34"
+decided = "#34, #317"
 
 [feature.session-cards-no-nerd-font]
 name = "Session cards words without a Nerd Font"
@@ -1219,7 +1228,7 @@ spec = "#317"
 area = "mod-dev"
 does = "On a hint line the mod draws, keeps Claude Code's PR badge (`PR #12`, GitLab's `MR !12`) in colour: the word dim, the mark in the theme's yellow, the number underlined in the text colour, a link to the pull request in a GitHub repo."
 needs = ["feature:session-cards-hint-overflow", "the overflow record's pull address for the link"]
-decided = "#55, #231"
+decided = "#55, #231, #317"
 
 [feature.session-cards-prompt-card]
 name = "Session cards prompt card"
@@ -1228,7 +1237,7 @@ spec = "#317"
 area = "mod-dev"
 does = "Draws each prompt typed in the composer as a round card in Claude orange headed `You prompted · HH:MM`, the time it was sent, with the paste wrapper tags taken out; the times of the last 200 prompts are kept by length and hash, never the text, and identical prompts keep their own times."
 needs = ["Claude Code's prompt.submit event and the UserMessage render component", "the session's $.state"]
-decided = "#9, #17, #231"
+decided = "#9, #17, #231, #317"
 
 [feature.session-cards-queued-command-card]
 name = "Session cards You ran card"
@@ -1237,7 +1246,7 @@ spec = "#317"
 area = "mod-dev"
 does = "Draws a prompt row whose first word is a slash command the session lists (one queued while Claude works, such as /compact) as a one-line violet `You ran /compact` card; a typed command keeps Claude Code's own echo, and a prompt that starts with a path stays a prompt card."
 needs = ["feature:session-cards-prompt-card", "the session's command list ($.command.list)"]
-decided = "#24, #26, #53"
+decided = "#24, #26, #53, #317"
 
 [feature.session-cards-shell-count]
 name = "Session cards shells still running"
@@ -1246,7 +1255,7 @@ spec = "#317"
 area = "mod-dev"
 does = "Ends every turn-end line with a dim `· 1 shell still running` while background shells run, counted from the Bash and PowerShell results, and drops a shell at its notification, TaskStop, or a Stop that no longer lists it."
 needs = ["feature:session-cards-turn-line", "the background task id in Bash and PowerShell results", "background_tasks on Claude Code's Stop event"]
-decided = "#24, #54, #231"
+decided = "#24, #54, #231, #317"
 
 [feature.session-cards-terminal-background]
 name = "Session cards terminal background"
@@ -1273,7 +1282,7 @@ spec = "#317"
 area = "mod-dev"
 does = "Shrinks each tool call to one row: an icon and a verb (Running/Ran, Editing/Edited, Calling for an MCP tool) in the permission violet and a short detail in the text colour, a red ✗ on failure, (stopped) when interrupted; expanded rows, tasks and Claude Code's folded summary lines stay its own."
 needs = ["the ToolUse render component", "a Nerd Font for the icons"]
-decided = "#17, #231"
+decided = "#17, #231, #317"
 
 [feature.session-cards-turn-line]
 name = "Session cards turn-end line"
@@ -1282,7 +1291,7 @@ spec = "#317"
 area = "mod-dev"
 does = "Redraws the end of each turn as a coloured line with a blank line above it, `✻ Baked for 1s · done 4:20 PM`; while a background agent that ran at the turn's end still runs, Claude Code's own line stays, as only it knows when the agent ends."
 needs = ["Claude Code's turn.complete event and the TurnDuration render component", "the session's $.state"]
-decided = "#24, #26"
+decided = "#24, #26, #317"
 
 [feature.shell-matrix]
 name = "Shell matrix"
@@ -1291,7 +1300,7 @@ spec = "#317"
 area = "installer-dev"
 does = "shell_matrix.py starts Windows PowerShell, PowerShell 7, Git Bash and cmd as Windows Terminal does and runs the installer's -Check -Json, claude --version, python and the installed status line on the demo session in each, printing a column per shell and exiting 1 when a shell is missing or differs; another app's status line is kept, not run."
 needs = ["feature:installer-check-json", "feature:installer-launchers", "feature:statusbar-demo"]
-decided = "#47, #48"
+decided = "#47, #48, #317"
 
 [feature.skill-advisor-switch]
 name = "advisor-switch skill"
@@ -1427,7 +1436,7 @@ status = "shipped"
 spec = "#317"
 area = "skill-writer"
 does = "capture.ps1 starts a demo Claude Code session in a window of its own, with Chrome off, optionally as an agent or as the session `lead` or `designer` starts (-Launcher: the same agent, plugins and settings keys, the install's plugin copy or a worktree's, /designer:loop first when no prompt is given), with a prompt and a second prompt, a worktree's or a probe's mod, a project folder or a permission mode, and screenshots it to a PNG; a demo whose first turn runs is in dontAsk, and -Keep leaves it running and prints its stop token."
-decided = "#45, #52, #113, #223, #226, #285"
+decided = "#45, #52, #113, #223, #226, #285, #317"
 
 [feature.skill-live-check-engine-search]
 name = "Live-check engine search"
@@ -1474,7 +1483,7 @@ spec = "#317"
 area = "skill-writer"
 does = "capture.ps1 runs a demo that can use tools (Agent, SendMessage, a shell), confined to a fresh scratch project folder under C:/dev/livecheck-scratch, so a live check of an agent row needs no step by the owner."
 needs = ["feature:skill-live-check-capture", "feature:skill-live-check-scratch-folder"]
-decided = "#236"
+decided = "#236, #317"
 
 [feature.skill-pre-merge-review]
 name = "pre-merge-review skill"
@@ -1523,7 +1532,7 @@ spec = "#317"
 area = "mod-dev"
 does = "Shows the git branch (or the first 7 characters of a detached sha) in white with a yellow icon, read straight from .git/HEAD with no git subprocess, in a linked worktree too."
 needs = ["workspace.current_dir in Claude Code's session JSON, or the process's own directory"]
-decided = "#13"
+decided = "#13, #317"
 replaced_by = "feature:session-cards-bar-branch"
 
 [feature.statusbar-compact-window]
@@ -1533,7 +1542,7 @@ spec = "#317"
 area = "mod-dev"
 does = "Resolves the auto-compact window the way the engine does (2.1.336): CLAUDE_CODE_AUTO_COMPACT_WINDOW, then the user, project, local and managed settings files' autoCompactWindow and per-model modelSettings entries, else the model's own window."
 needs = ["agent-wiki notes/claude-code/2026-12-04-auto-compact-window-parsing-*.md, the engine's parsing as probed"]
-decided = "#156, #168, #173"
+decided = "#156, #168, #173, #317"
 replaced_by = "feature:session-cards-bar-compact-window"
 
 [feature.statusbar-context-meter]
@@ -1543,7 +1552,7 @@ spec = "#317"
 area = "mod-dev"
 does = "Draws the 8-cell context meter with tokens used out of the auto-compact point (the window minus the 33k headroom), coloured green, yellow, orange or red by level; 100% means compaction is due."
 needs = ["feature:statusbar-compact-window", "context_window in Claude Code's session JSON"]
-decided = "#13"
+decided = "#13, #317"
 replaced_by = "feature:session-cards-bar-context-meter"
 
 [feature.statusbar-cost]
@@ -1553,7 +1562,7 @@ spec = "#317"
 area = "mod-dev"
 does = "Shows the session's cost as a green dollar sign and a white amount, dropped second after the session time on a narrow terminal."
 needs = ["cost.total_cost_usd in Claude Code's session JSON"]
-decided = "#13"
+decided = "#13, #317"
 replaced_by = "feature:session-cards-bar-cost"
 
 [feature.statusbar-demo]
@@ -1562,7 +1571,7 @@ status = "being removed"
 spec = "#317"
 area = "mod-dev"
 does = "`--demo` prints a sample bar and `--demo-json` prints that sample as the session JSON Claude Code would send, both on a fixed Opus 5.5 1M-window sample, for the README pictures and the installer's check."
-decided = "#13, #93"
+decided = "#13, #93, #317"
 replaced_by = "feature:skill-live-check-capture"
 
 [feature.statusbar-effort]
@@ -1572,7 +1581,7 @@ spec = "#317"
 area = "mod-dev"
 does = "Shows the effort level after the model, a bolt and the word each in the level's own colour (xhigh a violet shimmer, max a rainbow, as the /effort picker draws them); it never drops, like the model."
 needs = ["feature:statusbar-model", "effort.level in Claude Code's session JSON"]
-decided = "#16"
+decided = "#16, #317"
 replaced_by = "feature:session-cards-bar-effort"
 
 [feature.statusbar-labels]
@@ -1581,7 +1590,7 @@ status = "being removed"
 spec = "#317"
 area = "mod-dev"
 does = "`--labels` swaps every Nerd Font icon for a short word (ctx, 5H, 7D, session) so the bar reads in a font without the glyphs."
-decided = "#13"
+decided = "#13, #317"
 replaced_by = "feature:session-cards-no-nerd-font"
 
 [feature.statusbar-model]
@@ -1591,7 +1600,7 @@ spec = "#317"
 area = "mod-dev"
 does = "Shows the model name in bold in its family's colour (Opus in Claude orange, Fable a gold gradient) with a matching robot icon."
 needs = ["model in Claude Code's session JSON"]
-decided = "#15"
+decided = "#15, #317"
 replaced_by = "feature:session-cards-bar-model"
 
 [feature.statusbar-overflow]
@@ -1601,7 +1610,7 @@ spec = "#317"
 area = "mod-dev"
 does = "Writes the pieces a narrow terminal dropped to ~/.claude/statusbar-overflow/<session_id>.json as colour spans, each with where the session-cards mod draws it (under, bars, right), its rank, the mode label's width and the PR link's address; removes files a day old."
 needs = ["feature:statusbar-width-fitting", "transcript_path in Claude Code's session JSON for the mode label"]
-decided = "#13, #40, #55"
+decided = "#13, #40, #55, #317"
 replaced_by = "feature:session-cards-bar-width-fitting"
 
 [feature.statusbar-plan-meters]
@@ -1611,7 +1620,7 @@ spec = "#317"
 area = "mod-dev"
 does = "Draws the 5-hour and 7-day plan usage meters, each named 5H or 7D, with the time until it resets; a window the plan lacks is left out."
 needs = ["rate_limits in Claude Code's session JSON"]
-decided = "#13, #18"
+decided = "#13, #18, #317"
 replaced_by = "feature:session-cards-bar-plan-meters"
 
 [feature.statusbar-pr-piece]
@@ -1629,7 +1638,7 @@ spec = "#317"
 area = "mod-dev"
 does = "Opens the line with the repo as owner/name in Claude Code's violet, with the GitHub icon, GitLab's icon and orange, or the plain git glyph by the origin remote's host; it never drops and shortens when the line is too wide."
 needs = ["workspace.repo in Claude Code's session JSON, else the origin remote in the git config"]
-decided = "#13, #24"
+decided = "#13, #24, #317"
 replaced_by = "feature:session-cards-bar-repo"
 
 [feature.statusbar-session-time]
@@ -1639,7 +1648,7 @@ spec = "#317"
 area = "mod-dev"
 does = "Shows how long the session has run (12m, 1h33m, 1d2h) with a clock icon, in the repo's violet, and is the first piece to drop."
 needs = ["cost.total_duration_ms in Claude Code's session JSON"]
-decided = "#24"
+decided = "#24, #317"
 replaced_by = "feature:session-cards-bar-session-time"
 
 [feature.statusbar-width-fitting]
@@ -1649,7 +1658,7 @@ spec = "#317"
 area = "mod-dev"
 does = "Fits the line to the terminal's width less a margin: drops pieces by priority (session time, cost, reset times, meters), puts back any that still fit, and shortens the repo when the never-dropped pieces alone are too wide."
 needs = ["COLUMNS in the environment, default 120"]
-decided = "#13, #24"
+decided = "#13, #24, #317"
 replaced_by = "feature:session-cards-bar-width-fitting"
 
 [feature.suite-runner]
