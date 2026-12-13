@@ -100,10 +100,11 @@ Nothing to look at here, but it shapes every session:
   multi-ticket batch); the installer removes a user-level `advisorModel`, so the advisor is never on in every project at
   once.
 - **`pre-merge-review`**: the review a pull request gets before it is merged: the built-in `/code-review` at `high`,
-  Claude checks every finding against the code and fixes the real ones (from the third round on, only defects the PR
-  introduces, the other real ones and the workflow or policy ones going to one follow-up issue, asking the user if
-  round 4 or later still finds one or there is no tracker), new commits are reviewed again, then it merges with
-  `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`. Each round posts its findings
+  Claude checks every finding against the code and fixes the real ones in round 1 only (after it, the head moves only
+  for a merge conflict, failing CI or a stale manifest entry, and each later round files its findings in one
+  follow-up issue, or with no tracker in the PR's description, without asking), new commits are reviewed again, then
+  it merges with `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`. Each round
+  posts its findings
   as a PR comment (`gate.py record`), and `gate.py round` counts the rounds from those comments, so the count survives
   a new session or the other PC. The skill also holds `gate.py`, a `PreToolUse` hook script that refuses
   `gh pr merge`, and the same merge through `gh api` (the REST merge endpoint, a GraphQL merge or auto-merge
