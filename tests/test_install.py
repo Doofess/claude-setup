@@ -5997,7 +5997,7 @@ class SetupCheckStaticTest(unittest.TestCase):
         self.assertNotIn("($fontKept -and $KeepScheme)", row)
 
     def test_docs(self):
-        self.assertIn("/setup-check", read("docs", "manual.md"))
+        self.assertIn("/setup:setup-check", read("docs", "manual.md"))
         self.assertIn("Check a machine", read("docs", "manual.md"))
 
 

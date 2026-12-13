@@ -2,10 +2,11 @@
 
 My Claude Code setup, kept in git so every PC I use looks and behaves the same. One script, `install.ps1`, sets up a fresh
 Windows machine: a custom status bar, a mod that tidies the conversation view, a theme, skills, the global rules
-that make every session's main agent a team lead, the wiki that lead keeps, and the terminal's font and colours. At user
-level there are no hooks, MCP servers or language servers, no agents but the designer and its design critic, and no
-plugins but Matt Pocock's, on in every session, and the designer's, which are off in every session but the
-designer's: a project adds the ones it uses.
+that make a project's main agent a team lead, the wiki that lead keeps, and the terminal's font and colours. At user
+level there are no hooks, MCP servers, language servers or agents, and no plugins on but Matt Pocock's, which is on in
+every session (the designer's two third-party ones are installed but off). A plain `claude` loads user level and nothing
+else. A project's lead agent, started by the `lead` command, and the designer, started by the `designer` command, each
+load their own toolset, so a session loads only what its job uses.
 
 ![The status bar: repo, branch, model and effort, context meter, 5-hour and 7-day plan meters, cost, session time](images/statusbar.png)
 
@@ -110,13 +111,15 @@ Nothing to look at here, but it shapes every session:
   `~/.claude/pre-merge-review/`; with `--pending`, for a round whose fixes are still to be pushed, it posts the comment
   only) and the merge names that head with `--match-head-commit` (`-f sha=` through REST, `expectedHeadOid` through
   GraphQL), and refuses any `git push` from a branch whose open PR has auto-merge on. Its one source is the lead
-  plugin (`plugins/lead` here), which runs the hook itself, so every session that loads the plugin has it; it ends in
-  `; exit 0`, so a PC without python is not blocked. The template has no hooks; elsewhere a project that wants the
-  enforcement adds `python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit 0` as a `PreToolUse` hook on
-  `Bash|PowerShell|Monitor`, as claude-setup's own `.claude/settings.json` does. Without either the procedure is a rule
-  Claude follows, not a check on what commands run.
-- **`setup-check`**: `/setup-check` proves every shell shows the same setup and repairs drift (see
-  [Check a machine](#check-a-machine)).
+  plugin (`plugins/lead` here, loaded by `lead` from the installer's copy as `lead:pre-merge-review`), which runs the
+  hook itself, so every lead agent has it; it ends in `; exit 0`, so a PC without python is not blocked. The template
+  has no hooks, so a plain session has no gate and `main`'s protection on GitHub stays the barrier there. A project not
+  yet on a lead agent that wants the enforcement adds `python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit
+  0` as a `PreToolUse` hook on `Bash|PowerShell|Monitor`; the user-level copy of the skill and its gate script stay until
+  those projects have moved. Without either the procedure is a rule Claude follows, not a check on what commands run.
+- **`setup-check`**: `/setup:setup-check` proves every shell shows the same setup and repairs drift (see
+  [Check a machine](#check-a-machine)). It is in claude-setup's project plugin, not at user level: run `lead` in the
+  claude-setup clone first.
 - **`chief-of-staff`**: the team lead's procedures and the wiki's conventions (see [The team lead](#the-team-lead)).
 - **The designer's skills**: `designer:loop`, `designer:brief` and `designer:taste`, plus `designer:app-icons` and
   `designer:photoshop`, in the designer plugin (see [The designer](#the-designer)). The designer loads them itself.
@@ -149,7 +152,7 @@ and installs from there. Moving to a newer commit means reading its scripts firs
 
 **Sign in to Recraft, once per PC.** The designer plugin's `.mcp.json` declares the Recraft server, so it starts only
 in a session that loads the plugin. On the first session, run `/mcp`, pick `plugin:designer:recraft` and sign in in the browser (OAuth: no key is
-stored). The sign-in expires every couple of weeks; when Recraft's tools stop answering, run `/mcp`
+stored). A plugin's server is stored under its own name, so this is one new sign-in on each PC, even where Recraft was signed in before the designer became a plugin. The sign-in expires every couple of weeks; when Recraft's tools stop answering, run `/mcp`
 and sign in again. Recraft is on its free allowance only. The designer plugins need no sign-in.
 
 **What it does.** The session opens by loading the `designer:loop` skill, which is its method:
@@ -282,13 +285,59 @@ prediction (written before the change) and what was observed when the predicted 
 record before it changes or offers a change to a rule, hook, agent or skill, and at every retro. Claude Code's
 auto-memory keeps only who you are and how you want the agent to work.
 
+### Lead agents
+
+A project's team lead is its **lead agent**, kept in the project's own repo and started by the `lead` command (the
+decision is ADR 0001, `docs/adr/0001-lead-agents.md`). It has three parts:
+
+- an agent file, `.claude/agents/<name>.md`, named after the project, which says it is this project's lead and points at
+  the project's CLAUDE.md and the global rules;
+- a settings file, `.claude/<name>-settings.json` (never `settings.json`, so a plain session in the project does not
+  load it), holding what the lead's sessions need: the worktree base, the project trims and any marketplace plugin the
+  lead turns on;
+- optionally a project plugin in `.claude/plugin/`, holding the project's own skills. They take the plugin's name as
+  their prefix, as Matt's do (`/setup:setup-check`), and only the lead and its subagents list them. A plugin name that
+  starts with `claude-` is reserved by `claude plugin validate`, which is why claude-setup's is `setup`.
+
+**Start it.** Type `lead` in any shell (cmd, Windows PowerShell, PowerShell 7 or Git Bash), anywhere inside the
+project. The command lives beside `designer` in `%LOCALAPPDATA%\designer-tools\bin`, on your user Path. From the repo's
+top level, so the session sees the whole project, it runs `claude --agent <name> --settings <the settings file>
+--plugin-dir <.claude/plugin, when there is one> --plugin-dir ~/.claude/claude-setup-plugins/lead` and passes on
+whatever else you type, such as a first prompt. Both plugins load by `--plugin-dir`, never through
+`env.CLAUDE_CODE_PLUGIN_DIRS`, whose value would replace the one that loads the session-cards mod. It stops with one
+line, and starts nothing, when:
+
+- the folder is in no git repository;
+- the project has no `.claude/<name>-settings.json`, or has several;
+- a settings file has no `.claude/agents/<name>.md` beside it;
+- you run it in a worktree (it names the main checkout to run it in), so a lead never runs another branch's settings;
+- you type `--settings`, `--agent` or `--plugin-dir`, since two settings files do not merge: the last wins whole.
+
+A project has a lead agent when its repo's top level holds both the settings file and the agent file. The lead plugin is
+the same for every lead agent: `pre-merge-review` and the merge gate (see [Behind the scenes](#behind-the-scenes)). A
+lead settings file never sets `advisorModel`, `autoMemoryDirectory` or `env.CLAUDE_CODE_PLUGIN_DIRS`, since a
+`--settings` file outranks `.claude/settings.local.json`, which keeps the per-PC values (the advisor, shared memory);
+`install.ps1 -Project` checks that. A project keeps a `.claude/settings.json` only for protections every session needs,
+such as deny rules on secrets, language servers and disabled MCP servers.
+
+**A plain `claude`, and everything else.** A session started without `lead` loads user level and nothing else: no lead
+plugin, no project plugin, no gate, no designer. In a project with a lead agent it does your ask itself, spawns no
+roster agent and points lead work at `lead`. The VS Code extension, the desktop app's Code tab, `--resume` of an older
+session and a cloud `/schedule` agent are plain sessions too. Two things follow. A roster agent keeps its hooks and MCP
+servers only in the project's `.claude/agents/`, because agents a plugin carries lose both, so the roster stays there.
+And a skill only the roster uses still shows in the lead's skill list, at about 60 tokens each: no Claude Code setting
+hides a plugin skill from the main session while a subagent preloads it (2.1.346).
+
 ### In claude-setup itself
 
-This repo is a project like any other, with a toolset of its own that is installed nowhere else:
+This repo is a project like any other, with a lead agent of its own that is installed nowhere else. Run `lead` in the
+clone's main checkout to start it, and its toolset is:
 
+- **The lead agent**, `.claude/agents/claude-setup.md`, with its settings file `.claude/claude-setup-settings.json` and
+  the project plugin `setup` in `.claude/plugin/` (`setup:live-check` and `setup:setup-check`). The lead agent is the one
+  agent file with the Agent tool and sits outside the 11-agent roster. There is no `.claude/settings.json`.
 - **Matt Pocock's per-repo setup.** His plugin, `mattpocock-skills@claude-plugins-official`, is on in every CLI session
-  at user scope (the installer's run, below); `.claude/settings.json` still enables it too until claude-setup moves
-  onto its lead agent. His per-repo setup is done as his `setup-matt-pocock-skills`
+  at user scope (the installer's run, below). His per-repo setup is done as his `setup-matt-pocock-skills`
   would do it, and CLAUDE.md's `## Agent skills` block points at its three files:
   - `docs/agents/issue-tracker.md`: GitHub Issues on `Doofess/claude-setup`; pull requests are not a request surface,
     and its "How work closes" says what each pull request closes.
@@ -317,16 +366,20 @@ This repo is a project like any other, with a toolset of its own that is install
   beside it. Code builders get their edits checked (the 5.1 parse, ruff, Biome); builders cannot push; the merger
   cannot force-push or touch main; a scout can write only its notes, in the wiki clone, and a probe's scratch repo in
   the temp folder. A guard that cannot run (no python, a broken script) refuses the call.
-- **Agent worktrees start at the lead's HEAD** (`worktree.baseRef` in `.claude/settings.json`), so a builder begins on
-  the integration branch.
-- **The gate**: the pre-merge gate hook, wired in `.claude/settings.json`.
-- **No claude.ai connectors** in this repo's sessions (`disableClaudeAiConnectors` in `.claude/settings.json`; the
-  template sets it too, for every CLI session).
+- **Agent worktrees start at the lead's HEAD** (`worktree.baseRef` in `.claude/claude-setup-settings.json`), so a builder
+  begins on the integration branch.
+- **The gate**: the pre-merge gate hook, which the lead plugin carries (`plugins/lead`, loaded by `lead` from the
+  installer's copy). The lead settings file turns the user-level `pre-merge-review` off while it overlaps the lead
+  plugin's, so the lead sees one skill to follow.
+- **No claude.ai connectors**: the template's `disableClaudeAiConnectors`, for every CLI session and subagent, so this
+  repo's file does not repeat it.
+- **Skill trims by key.** The template's overrides and the lead settings file's apply together, key by key, so the lead
+  file never repeats a template key; no override reaches a plugin skill.
 
 ### The roster
 
 The lead and each roster agent load different things, and the two never mix. The lead loads the global rules, the
-`chief-of-staff` skill, and this repo's project toolset (the list above). It has Claude Code's own tools, including web
+`chief-of-staff` skill, and this repo's lead toolset (the list above). It has Claude Code's own tools, including web
 search, but no browser and no Microsoft Learn. An agent loads what its own file in `.claude/agents/` declares: its tool
 list, model and effort, preloaded skills, an MCP server of its own that starts and stops with it, and its guard hooks.
 Nothing it declares reaches the lead or another agent. The agent file holds that agent's commands, seams and pitfalls, so
@@ -339,10 +392,10 @@ a brief only names the ticket, the integration branch and pointers.
 | `installer-dev` (Opus, high) | `statusbar-dev`'s plus PowerShell | `tdd` | none | edit check, builder git guard |
 | `skill-writer` (Opus, high) | `installer-dev`'s plus Skill | `tdd`, `writing-for-agents` | none | edit check, builder git guard |
 | `docs-writer` (Sonnet, medium) | Read, Edit, Write, Grep, Glob, Bash | none | none | builder git guard |
-| `engine-scout` (Sonnet, medium) | Read, Grep, Glob, Bash, PowerShell, WebFetch, WebSearch, Write | `live-check` | none | notes guard (its Write reaches only `shared/notes/claude-code` in the wiki clone), scout git guard |
+| `engine-scout` (Sonnet, medium) | Read, Grep, Glob, Bash, PowerShell, WebFetch, WebSearch, Write | `setup:live-check` | none | notes guard (its Write reaches only `shared/notes/claude-code` in the wiki clone), scout git guard |
 | `platform-scout` (Sonnet, medium) | same as `engine-scout` | none | Microsoft Learn (remote) | notes guard (`shared/notes/windows`), scout git guard |
-| `live-checker` (Sonnet, medium) | Read, Write, Grep, Glob, Bash, PowerShell | `live-check` | Playwright browser, 19 of its tools disallowed | scout git guard |
-| `machine-checker` (Sonnet, medium) | Read, Grep, Glob, Bash, PowerShell | `setup-check` | none | scout git guard |
+| `live-checker` (Sonnet, medium) | Read, Write, Grep, Glob, Bash, PowerShell | `setup:live-check` | Playwright browser, 19 of its tools disallowed | scout git guard |
+| `machine-checker` (Sonnet, medium) | Read, Grep, Glob, Bash, PowerShell | `setup:setup-check` | none | scout git guard |
 | `test-runner` (Haiku, low) | Bash, Read | none | none | scout git guard |
 | `merger` (Sonnet, medium) | Read, Edit, Grep, Glob, Bash | none | none | edit check, merger git guard |
 
@@ -352,8 +405,8 @@ they spend nothing on the lead's rules. Only mod-dev and skill-writer hold the S
 listing into a spawn; statusbar-dev and installer-dev get their preloaded `tdd` without it. The three verifiers and the merger
 have a turn limit (`maxTurns`), the scouts and builders none.
 
-This repo's own lead toolset and roster are the worked example. Another project gets the same shape, not the same
-roster: its own `.claude/settings.json` (plugins at project scope, skill trims, gate hooks), and agents sized from its own
+This repo's own lead agent and roster are the worked example. Another project gets the same shape, not the same
+roster: its own [lead agent](#lead-agents) (agent file, lead settings file, project plugin), and agents sized from its own
 history, each with an MCP server only when that one agent needs it, written in its frontmatter. The global layer carries
 only what is the same everywhere. A plugin the project enables is not downloaded by enabling it: on each PC, run
 `install.ps1 -Project <clone>` once in every clone that enables one (see [Set up a new machine](#set-up-a-new-machine-windows));
@@ -467,6 +520,11 @@ font and colour scheme. On a PC that still has the old setup, its first run also
   before the run has the old PATH, so type `designer` in a new one. With OneDrive on the PC it also makes the
   taste-notes folder, `<OneDrive>\Claude\designer`, where the designer keeps your picks and rejections; the installer
   writes no file in it;
+- installs the `lead` command beside it in `%LOCALAPPDATA%\designer-tools\bin`, the same way: `lead.cmd` for cmd and both
+  PowerShells and an extensionless `lead` script for Git Bash, each written when missing or different. It runs `claude
+  --agent <name> --settings <the project's lead settings file>` with the project plugin and the lead plugin's copy, as
+  [Lead agents](#lead-agents) says. It needs no setting file of its own, and it starts nothing in a project without a
+  lead agent;
 - turns Matt Pocock's plugin, `mattpocock-skills@claude-plugins-official`, on in every CLI session, on every run and
   after the clean slate: it installs it at user scope when `claude plugin list --json` does not show it there (`claude
   plugin install <id> --scope user`, after adding the `claude-plugins-official` marketplace with `claude plugin
@@ -566,7 +624,8 @@ installs nothing. Matt Pocock's plugin is never installed here, whichever file t
 on at user scope, and a `Project plugins` row with no other plugin to show names it.
 
 A clone with a lead agent, `.claude/<name>-settings.json` beside `.claude/agents/<name>.md`, has its lead settings
-file read instead of `.claude/settings.json`. Each marketplace plugin that file turns on is installed at user scope,
+file read instead of `.claude/settings.json`, which the lead file wins over when both exist (a clone with no lead settings
+file keeps the behaviour above). Each marketplace plugin that file turns on is installed at user scope,
 from a folder in no clone, so no project settings file is written back, and turned off at user scope when that install
 turned it on: the lead file turns it on for the lead's sessions, and plain sessions don't load it. A plugin already at
 user scope keeps its own switch. A relative local marketplace path is taken from the clone. Its rows read `at user
@@ -629,12 +688,14 @@ the plugin records. Not backed up: the plugins themselves (to get one back, add 
 
 ### Check a machine
 
-After installing, or on a new PC, run `/setup-check` in Claude Code. It finds the clone through
+After installing, or on a new PC, run `lead` in the claude-setup clone (its main checkout, in a new terminal) and then
+`/setup:setup-check` in the session it starts. The skill is in claude-setup's project plugin, so a plain `claude` does
+not list it, and a worktree cannot run `lead`. It finds the clone through
 `~/.claude/claude-setup-state.json`, checks the clone is up to date, runs `shell_matrix.py` to compare every shell,
 repairs any difference with `install.cmd`, and runs the matrix again. It is done when the matrix exits 0. It also
 checks the global layer: `~/.claude/CLAUDE.md` matches `global/CLAUDE.md`, the wiki clone is there and has no local
 work waiting, and the installed pre-merge gate script exists (the gate hook ends in `; exit 0`, so without the script
-every merge would go through unchecked), and Matt Pocock's plugin is installed for the clone. It asks before pulling, and it never edits the repo. What the installer can't
+every merge would go through unchecked), and Matt Pocock's plugin is on at user scope. It also reads the clone's own `Lead settings` row. It asks before pulling, and it never edits the repo. What the installer can't
 do (a group-policy pin, a shell winget couldn't install, signing in to `claude` and `gh`, local work in the wiki) it
 hands to you with the exact command. What you or another app added it lists as yours and leaves alone, never as a
 failure: each `hooks` entry in `~/.claude/settings.json`, with its command, and another app's status line (the
@@ -720,6 +781,9 @@ named (a plugin not installed or on at user scope, a plugin's error in its own w
 `missing`, `changed` or at another commit, the marketplace known from elsewhere) and is a FAIL until the next full
 install, but for a plugin's error: only `plugin-not-installed` and `plugin-cache-miss` mean it is missing and get it
 installed again; another error, such as a load failure or a deprecation warning, stays a FAIL until it is fixed by hand.
+Five rows cover the `lead` command the same way, and read only too: `Lead launcher` (`lead.cmd` and `lead` the same as
+the installer writes them), then `lead in Windows PowerShell`, `lead in PowerShell 7`, `lead in Git Bash` and `lead in
+cmd`, each asking that shell, as the designer's rows do, which file it runs for `lead`.
 Ten rows cover the global layer, and read only too: `Global rules file` (`~/.claude/CLAUDE.md` byte for byte the
 same as `global/CLAUDE.md`; `missing` or `differs` is a FAIL, and so is a clone without the source), `Saved workflows`
 (each `workflows/*.js` and its state in `~/.claude/workflows/`; one `missing` or `differs` is a FAIL), `agent-wiki`
@@ -756,7 +820,7 @@ name is one known here, this PC's or one `memory-clashes.txt` records. Any other
 check until a clash has named it here. Also listed: the first sync's clash copies, from either
 PC, that `memory-clashes.txt` records and that are still there. These show `kept`, and deleting a copy once merged
 clears it).
-The install records the keep flags it ran with in `~/.claude/claude-setup-state.json` (`flags`); `/setup-check` and
+The install records the keep flags it ran with in `~/.claude/claude-setup-state.json` (`flags`); `/setup:setup-check` and
 `shell_matrix.py` pass them to the check and the repair, so a font or scheme you kept is never overwritten.
 
 ## Changing something
@@ -801,6 +865,8 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 | `plugins/lead/`, `plugins/designer/` | `~/.claude/claude-setup-plugins\lead` and `\designer`, exact copies the launchers load by `--plugin-dir`; `plugins/lead/skills/pre-merge-review/` also goes to `~/.claude/skills/pre-merge-review/` until it retires at user level |
 | `workflows/*.js` | `~/.claude/workflows/`, each file written when missing or different (`setup-review.js` is `/setup-review`); a workflow you add there yourself is never changed or deleted |
 | none (the designer launcher) | `~/.claude/designer-settings.json`, and `designer.cmd` and `designer` in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path), each written when missing or different; the folder `<OneDrive>\Claude\designer` for the taste notes, made when missing |
+| none (the lead launcher) | `lead.cmd` and `lead` beside the designer launcher, in `%LOCALAPPDATA%\designer-tools\bin`, each written when missing or different |
+| `.claude/agents/claude-setup.md`, `.claude/claude-setup-settings.json`, `.claude/plugin/` | not copied; claude-setup's own lead agent, which `lead` starts in the clone from these files (the roster in `.claude/agents/` and its hooks in `.claude/hooks/` stay in the repo too) |
 | `mods/session-cards/` | stays in the repo; `install.ps1` adds its folder to `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json` and checks it with `claude plugin validate --strict` |
 | `terminal/profile.json` | not copied; its font and `colorScheme` are written into Windows Terminal's `profiles.defaults`, and a `colorScheme` on the default profile itself is removed (see [`terminal/README.md`](../terminal/README.md)) |
 | `clean_slate.py` | not copied; the one-time reset runs it to edit `~/.claude.json` and the state file |
@@ -846,7 +912,12 @@ The user level (written into `~/.claude/` on every PC) holds only:
   no project uses turned off, and a few preferences (`autoCompactWindow` at 300k, with Opus 5.5's own 400k auto-compact window in
   `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run), and `syncClaudeAiSkills: false` and `syncClaudeAiPlugins: false`: no Claude Code session on the PC (the CLI, the desktop app's Code tab, Remote Control) loads claude.ai's synced skills or synced plugins; only claude.ai chat (web and desktop) keeps them. By Claude Code 2.1.340, the setting's description, only `false` is honoured and a project's `.claude/settings.json` is not read for them; in user settings the synced skills and plugins are hidden and moved to `~/.claude/skills/.trash` and `~/.claude/plugins/.trash` at the next launch (turning sync back on downloads them again, it does not restore them), and in `.claude/settings.local.json` or `--settings` they are hidden for that workspace or run only. It also sets `disableClaudeAiConnectors: true`, so no CLI session or subagent loads a claude.ai connector set up for the desktop app's chats; by the owner's choice of 2026-12-13, which overruled the 2026-12-09 one that kept it out, this also turns off Claude in Chrome's tab reading and `/schedule`'s connector setup in CLI sessions. The installer writes the three switches back on every run too. The template turns no plugin on: Matt Pocock's is turned on at user scope by `claude plugin enable` (see the installer's run), since a template `enabledPlugins` would replace the PC's whole object, the designer plugins' off switches with it;
 - the global rules (`global/CLAUDE.md` here, written as `~/.claude/CLAUDE.md`; see [The team lead](#the-team-lead));
-- skills: `advisor-switch`, `chief-of-staff`, `setup-check` and `pre-merge-review`;
+- skills: `advisor-switch` and `chief-of-staff`, and `pre-merge-review`, a copy of the lead plugin's that stays until the
+  projects that still rely on it have moved to lead agents;
+- the lead plugin (`plugins/lead/` here, copied to `~/.claude/claude-setup-plugins\lead`): `pre-merge-review` with the
+  merge gate as its own hook, loaded by every lead agent through `lead` and by nothing else;
+- the `lead` and `designer` commands (`%LOCALAPPDATA%\designer-tools\bin`), each loading the plugin copies above by
+  `--plugin-dir`, so no session runs whatever branch the clone has checked out;
 - the designer plugin (`plugins/designer/` here, copied to `~/.claude/claude-setup-plugins\designer`): the designer and its design critic, the skills `designer:loop`,
   `designer:brief`, `designer:taste`, `designer:app-icons` and `designer:photoshop`, and the Recraft server, loaded only
   by the `designer` command (see [The designer](#the-designer));
@@ -862,16 +933,19 @@ The user level (written into `~/.claude/` on every PC) holds only:
 Outside `~/.claude`, every PC also has the wiki clone in `C:\dev\agent-wiki`.
 
 It sets no plugin, hook or MCP rule: all of those are Claude Code's defaults (the installer turns Matt Pocock's plugin
-on with the CLI, above). The only agents are the designer and its
-design critic, and the designer plugin's `.mcp.json` holds the one MCP server, Recraft. Its model settings are the
-ones above: `model` at `xhigh` effort, and Opus 5.5's window in `modelSettings`. The installer's own plugin steps add
-to the machine's file what the template leaves out: Claude Code writes `extraKnownMarketplaces` entries for
-`claude-plugins-official` (on a PC whose marketplaces lacked it) and `logo-design-skill` when the installer adds them,
-and `enabledPlugins` holds the two designer plugins, each `false`, and Matt Pocock's, `true`. The merge keeps both
-keys, since the template sets neither. A project adds its own plugins, skill
-trims and hooks in its `.claude/settings.json` (each plugin installed once per clone on each PC with
-`install.ps1 -Project <clone>`) and its agents in `.claude/agents/`. An MCP server goes into the frontmatter of the one
-agent that needs it, and into `.mcp.json` only when the lead itself needs it.
+on with the CLI, above). It has no agents; the designer and its design critic are in the designer plugin, whose
+`.mcp.json` holds the one MCP server, Recraft, so none of them loads in a session that does not load the plugin. Its
+model settings are the ones above: `model` at `xhigh` effort, and Opus 5.5's window in `modelSettings`. The installer's
+own plugin steps add to the machine's file what the template leaves out: Claude Code writes `extraKnownMarketplaces`
+entries for `claude-plugins-official` (on a PC whose marketplaces lacked it) and `logo-design-skill` when the installer
+adds them, and `enabledPlugins` holds the two designer plugins, each `false`, and Matt Pocock's, `true`. The merge keeps
+both keys, since the template sets neither.
+
+A project adds its own through its [lead agent](#lead-agents): its settings file for the worktree base, skill trims and
+any marketplace plugin the lead turns on (each installed once per clone on each PC with `install.ps1 -Project
+<clone>`), its project plugin for its own skills, and its agents in `.claude/agents/`. An MCP server goes into the
+frontmatter of the one agent that needs it, and into `.mcp.json` only when the lead itself needs it. A plain session in
+that project gets none of it.
 
 ### Settings merge rules
 
@@ -922,16 +996,21 @@ Entries are compared ignoring slash style, trailing slash and case.
 ### Tool policy
 
 - The rule: the user level holds only what every project needs. Plugins, MCP servers, language servers, hooks and
-  agents are added in the project (or session) that uses them, so a session loads only what it needs. The exception is
-  the designer plugins, installed at user scope and off there, which only the `designer` command's settings file turns on.
+  agents are added in the project (or session) that uses them, so a session loads only what it needs. The exceptions
+  are Matt Pocock's plugin, on everywhere, and the designer's two third-party plugins, installed at user scope and off
+  there, which only the `designer` command's settings file turns on.
 - Skills are trimmed the other way round. The template turns off the 10 that no project uses (`docx`, `pdf`, `pptx`,
   `xlsx`, `docs`, `dataviz`, `computer-use`, `anthropic-skills:deep-research`, `claude-approvals`,
-  `fewer-permission-prompts`), and a project turns off more in its own `skillOverrides`. Claude Code applies
-  both, key by key, so a project never repeats a template key. The installer's merge keeps a machine's own overrides.
-- To get a built-in tool back that Claude Code ships on, or to turn one off, use that project's `.claude/settings.json`
-  or `/config`.
+  `fewer-permission-prompts`), and a project turns off more in its lead settings file's `skillOverrides`. Claude Code
+  applies both, key by key, so a project never repeats a template key. The installer's merge keeps a machine's own
+  overrides. No override reaches a plugin's skill.
+- To get a built-in tool back that Claude Code ships on, or to turn one off, use that project's lead settings file (or
+  its `.claude/settings.json` for what every session in it needs) or `/config`.
 - claude-setup itself is such a project: see [In claude-setup itself](#in-claude-setup-itself). Nothing in its
   `.claude/` is installed anywhere else.
+- The connectors switch is the template's, so it holds for every CLI session and its subagents: `disableClaudeAiConnectors`
+  keeps the claude.ai connectors set up for the desktop app's chats out of them. It also turns off Claude in Chrome's tab
+  reading and `/schedule`'s connector setup there (the owner's choice of 2026-12-13).
 - Changing a machine back to a fuller setup is a change to the template and `install.ps1`, not a leftover on the PC:
   the merge keeps machine keys the template does not name.
 
@@ -949,3 +1028,11 @@ the backup the run made.
 The agent-workflow overhaul (spec #75, 2026-11-29) built the global layer on the clean slate: the global rules that
 make every main agent a team lead, the `chief-of-staff` skill and the wiki. claude-setup got Matt Pocock's skills at
 project scope, his per-repo setup, the glossary and its roster.
+
+Lead agents (spec #285, ADR 0001, 2026-12-13) moved each project's toolset out of `.claude/settings.json`, which every
+session in the project loaded, into a lead agent started by the `lead` command: a plain `claude` now loads user level and
+nothing else. claude-setup ships the lead plugin (`pre-merge-review` and the gate) and the designer plugin (the designer,
+its critic, its five skills and Recraft, which needs one new `/mcp` sign-in per PC), both loaded from the installer's
+copies. Matt Pocock's plugin moved to user scope and `disableClaudeAiConnectors` into the template, which turns off
+Claude in Chrome's tab reading and `/schedule`'s connector setup in CLI sessions as well. claude-setup moved onto its own
+lead agent and project plugin `setup`, and `setup-check` is run through `lead` in the clone.
