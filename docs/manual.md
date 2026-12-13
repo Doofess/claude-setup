@@ -314,7 +314,10 @@ line, and starts nothing, when:
 - a settings file has no `.claude/agents/<name>.md` beside it;
 - you run it in a worktree (it names the main checkout to run it in), so a lead never runs another branch's settings;
 - you type `--settings`, `--agent` or `--plugin-dir`, alone or as `--settings=<value>`, quoted or not, since two
-  settings files do not merge: the last wins whole.
+  settings files do not merge: the last wins whole;
+- the lead plugin's copy, `~/.claude/claude-setup-plugins\lead`, is missing (it names the folder: run `install.ps1` from
+  main, which copies it), since Claude Code takes a `--plugin-dir` that is not there without a word and the lead would
+  start with no merge gate.
 
 A project has a lead agent when its repo's top level holds both the settings file and the agent file. The lead plugin is
 the same for every lead agent: `pre-merge-review` and the merge gate (see [Behind the scenes](#behind-the-scenes)). A

@@ -2129,7 +2129,9 @@ function Install-DesignerLauncher([string]$binDir, [string]$settingsPath, [strin
 
 # The two files of the `lead` command in $binDir: lead.cmd, which cmd and both PowerShells run, and lead, the bash script
 # Git Bash runs (as Get-DesignerLauncherFiles' two). Each finds the git top level, stops on a worktree, finds the one
-# lead settings file and its agent file by Get-LeadRule (as Get-LeadSettings does), and runs, from the top level,
+# lead settings file and its agent file by Get-LeadRule (as Get-LeadSettings does), stops when the lead plugin copy
+# $pluginDir is no folder (claude takes a --plugin-dir that is not there without a word, 2.1.346, so the lead would
+# start with no merge gate; Install-PluginCopy leaves it missing without git or main's plugins/lead), and runs, from the top level,
 # `claude --agent <name> --settings <file> [--plugin-dir <.claude\plugin>] --plugin-dir <$pluginDir>` with the typed
 # arguments; any stop is one line on stderr, exit 1, nothing started. The .cmd keeps its variables to itself (setlocal,
 # which also puts the folder back), jumps rather than using blocks (a `)` in a path would end one) and prints a stop
@@ -2200,6 +2202,8 @@ function Get-LeadLauncherFiles([string]$binDir, [string]$pluginDir) {
 @set "lead_agent=%lead_top%\.claude\agents\%lead_name%.md"
 @if not exist "%lead_agent%" goto lead_noagent
 @if exist "%lead_agent%\" goto lead_noagent
+@set "lead_plugin=<LEAD>"
+@if not exist "%lead_plugin%\" goto lead_noplugin
 @cd /d "%lead_top%"
 @if exist "%lead_top%\.claude\plugin\" goto lead_with_plugin
 @claude --agent "%lead_name%" --settings "%lead_top%\.claude\%lead_file%" --plugin-dir "<LEAD>" %*
@@ -2216,6 +2220,9 @@ function Get-LeadLauncherFiles([string]$binDir, [string]$pluginDir) {
 :lead_noagent
 @set "lead_msg=<NOAGENT>"
 @goto lead_stop
+:lead_noplugin
+@set "lead_msg=<NOPLUGIN>"
+@goto lead_stop
 :lead_add
 @set /a lead_n+=1
 @if defined lead_list (set "lead_list=%lead_list%, %~1") else set "lead_list=%~1"
@@ -2231,6 +2238,7 @@ function Get-LeadLauncherFiles([string]$binDir, [string]$pluginDir) {
   $cmdText = $cmdText.Replace('<TYPED>', ($rule.Typed -f '%lead_f%')).Replace('<NOREPO>', ($rule.NoRepo -f '%CD%'))
   $cmdText = $cmdText.Replace('<WORKTREE>', ($rule.Worktree -f '%lead_top%', '%lead_main%')).Replace('<NONE>', ($rule.None -f '%lead_top%'))
   $cmdText = $cmdText.Replace('<SEVERAL>', ($rule.Several -f '%lead_list%')).Replace('<NOAGENT>', ($rule.NoAgent -f "%lead_top%\.claude\%lead_file%", '%lead_agent%'))
+  $cmdText = $cmdText.Replace('<NOPLUGIN>', ($rule.NoPlugin -f '%lead_plugin%'))
   $cmdText = $cmdText.Replace('<LEAD>', $pluginDir.Replace('%', '%%'))   # a batch file reads % as a variable
   $shText = @'
 #!/bin/bash
@@ -2257,6 +2265,8 @@ file=${files[0]}
 name=${file:0:${#file}-<CUT>}
 agent=$top/.claude/agents/$name.md
 if [ ! -f "$agent" ]; then echo "<NOAGENT>" >&2; exit 1; fi
+plugin=<LEAD>
+if [ ! -d "$plugin" ]; then echo "<NOPLUGIN>" >&2; exit 1; fi
 cd "$top" || exit 1
 if [ -d .claude/plugin ]; then
   exec claude --agent "$name" --settings "$top/.claude/$file" --plugin-dir "$top/.claude/plugin" --plugin-dir <LEAD> "$@"
@@ -2268,6 +2278,7 @@ exec claude --agent "$name" --settings "$top/.claude/$file" --plugin-dir <LEAD> 
   $shText = $shText.Replace('<TYPED>', ($rule.Typed -f '${a%%=*}')).Replace('<NOREPO>', ($rule.NoRepo -f '$(w "$PWD")'))
   $shText = $shText.Replace('<WORKTREE>', ($rule.Worktree -f '$(w "$top")', '$(w "${p[2]%/*}")')).Replace('<NONE>', ($rule.None -f '$(w "$top")'))
   $shText = $shText.Replace('<SEVERAL>', ($rule.Several -f '${list:2}')).Replace('<NOAGENT>', ($rule.NoAgent -f '$(w "$top/.claude/$file")', '$(w "$agent")'))
+  $shText = $shText.Replace('<NOPLUGIN>', ($rule.NoPlugin -f '$(w "$plugin")'))
   $shText = $shText.Replace('<LEAD>', (ConvertTo-PosixQuoted $pluginDir))
   @(
     [pscustomobject]@{ Path = (Join-Path $binDir 'lead.cmd'); Text = $cmdText }
@@ -2874,6 +2885,7 @@ function Get-MarketplaceGap([string]$knownPath, [string]$marketplace, $declared,
 # (Get-LeadLauncherFiles) alike, so the two never disagree: Suffix, the end of a lead settings file's name (<name> is
 # the rest, at least one character), and the one-line messages `lead` stops with, each a format string ({0}, {1}: the
 # paths or names it names). None holds a character cmd or sh would read: no double quote, $, %, !, ^, & or backtick.
+# NoPlugin is the launcher's alone: -Project reads no plugin copy.
 function Get-LeadRule {
   [pscustomobject]@{
     Suffix = '-settings.json'
@@ -2883,6 +2895,7 @@ function Get-LeadRule {
     None = '{0} has no .claude\<name>-settings.json, so lead starts none'
     Several = 'several lead settings files, so lead starts none: {0}'
     NoAgent = '{0} has no agent file {1}, so lead starts none'
+    NoPlugin = '{0} is missing, so lead starts none: run install.ps1 from main, which copies it'
   }
 }
 
