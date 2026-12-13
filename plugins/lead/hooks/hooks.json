@@ -1,0 +1,17 @@
+{
+  "description": "Why: no pull request merges unreviewed from a session that loads this plugin; `; exit 0` keeps it fail-open where python is missing, so such a PC is not blocked.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|Monitor",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I -S \"${CLAUDE_PLUGIN_ROOT}/skills/pre-merge-review/gate.py\" check; exit 0",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

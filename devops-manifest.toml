@@ -961,7 +961,7 @@ name = "Lead plugin"
 status = "being built"
 spec = "#285"
 area = "skill-writer"
-does = "claude-setup's plugin every lead agent loads: pre-merge-review and the pre-merge gate as a plugin hook (fail-open where python or the plugin is missing)."
+does = "claude-setup's plugin every lead agent loads, plugins/lead: pre-merge-review (its one source, as lead:pre-merge-review) and the pre-merge gate as a plugin hook (fail-open where python or the plugin is missing), checked by claude plugin validate --strict."
 needs = ["python on PATH", "gh signed in"]
 decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13)"
 
@@ -1332,8 +1332,8 @@ name = "pre-merge-review skill"
 status = "shipped"
 spec = "#285"
 area = "skill-writer"
-does = "Before every merge or auto-merge: auto-merge off, everything pushed, Claude Code's /code-review high on the PR's exact head, each finding checked against the code (a claim about another program settled by running it, workflow and policy to the user, a manifest entry a change leaves stale added as a finding), fixes with a test that fails without them, the round recorded with gate.py, then a merge pinned to that head."
-needs = ["gh signed in"]
+does = "Before every merge or auto-merge: auto-merge off, everything pushed, Claude Code's /code-review high on the PR's exact head, each finding checked against the code (a claim about another program settled by running it, workflow and policy to the user, a manifest entry a change leaves stale added as a finding), fixes with a test that fails without them, the round recorded with gate.py, then a merge pinned to that head. Its one source is the lead plugin, plugins/lead/skills/pre-merge-review."
+needs = ["feature:plugin-lead", "gh signed in"]
 decided = "#65, #126, #148, #252"
 
 [feature.skill-pre-merge-review-gate]
@@ -1341,8 +1341,8 @@ name = "Pre-merge gate"
 status = "shipped"
 spec = "#285"
 area = "skill-writer"
-does = "gate.py check, a PreToolUse hook on Bash, PowerShell and Monitor in this repo's .claude/settings.json: refuses a merge (through gh pr, the REST endpoint or a GraphQL merge, auto-merge or enqueue) until gate.py record holds a review of the PR's head and the merge pins it, and a push while the branch's PR has auto-merge on; it lets every command run where gate.py or python is missing."
-needs = ["feature:installer-skills", "python on PATH", "gh signed in"]
+does = "gate.py check, a PreToolUse hook on Bash, PowerShell and Monitor: the lead plugin's own hook (plugins/lead/hooks/hooks.json), and the user-level copy's in a project's .claude/settings.json, as this repo's still is: refuses a merge (through gh pr, the REST endpoint or a GraphQL merge, auto-merge or enqueue) until gate.py record holds a review of the PR's head and the merge pins it, and a push while the branch's PR has auto-merge on; it lets every command run where the plugin, gate.py or python is missing."
+needs = ["feature:plugin-lead", "feature:installer-skills", "python on PATH", "gh signed in"]
 decided = "#65, #95, #98, #99"
 
 [feature.skill-pre-merge-review-round-cap]

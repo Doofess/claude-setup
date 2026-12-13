@@ -85,6 +85,8 @@ PLAYWRIGHT_TOOLS = {"browser_" + t for t in (
 BROWSER_JOB_TOOLS = {"browser_" + t for t in ("navigate", "resize", "wait_for", "snapshot", "take_screenshot", "close")}
 HOOK_COMMAND ='python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/'
 SUITE = "python tests/run.py"  # the whole Python suite, test classes in parallel (#91)
+# Each plugin claude-setup ships, by its folder (#289); `|| exit 1` stops at the first that fails.
+PLUGINS_VALIDATE = 'for p in plugins/*/; do claude plugin validate --strict "$p" || exit 1; done'
 # An async subagent's foreground shell call moves to the background after this, whatever its timeout (2.1.332).
 SUBAGENT_FOREGROUND_CAP_S = 180
 
@@ -692,6 +694,9 @@ class RosterTest(unittest.TestCase):
         suite = SUITE
         mod = "claude plugin test mods/session-cards"
         validate = "claude plugin validate --strict mods/session-cards"  # #107: --strict fails on a type error
+        # #289: every folder under plugins/ (the lead plugin, the designer's), validated as the mod is, so a plugin
+        # added later needs no new command.
+        plugins = PLUGINS_VALIDATE
         for name, commands in {
             "statusbar-dev": [suite, "python -m unittest tests.test_statusbar -q"],
             "mod-dev": [suite, mod, validate],
@@ -699,16 +704,19 @@ class RosterTest(unittest.TestCase):
             "installer-dev": [suite, "tests.test_install.ParseTest_powershell", "install.ps1 -Check",
                               "python -m unittest tests.test_install.<Class> -q", suite + " -p test_install.py"],
             "skill-writer": [suite, "python -m unittest tests.test_agent_hooks.<Class> -q",
-                             suite + " -p test_agent_hooks.py"],
+                             suite + " -p test_agent_hooks.py", plugins],
             "docs-writer": [suite],
-            "test-runner": [suite, mod, validate],
-            "merger": [suite, mod, validate],  # #103 item 8: the merge commit's mod is type-checked too
+            "test-runner": [suite, mod, validate, plugins],
+            "merger": [suite, mod, validate, plugins],  # #103 item 8: the merge commit's mod is type-checked too
             "live-checker": ["capture.ps1", "python statusbar.py --demo"],  # the docs picture's sample (#94)
             "engine-scout": [".claude/skills/live-check/engine.ps1"],
             "machine-checker": ["install.ps1 -Check -Json"],
         }.items():
             for command in commands:
                 self.assertIn(command, self.agents[name][1], name)
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            tests = f.read().split("\n## Tests\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn(plugins, tests)
 
     def test_every_claude_session_an_agent_starts_runs_outside_bypass(self):
         # #113 (SIM 0009 attempt 3): a `claude -p` from an agent's shell takes the user's bypass default and none of the
@@ -754,6 +762,9 @@ class RosterTest(unittest.TestCase):
                 self.assertIn(file, description, name)
         self.assertIn("`workflows/`", rows["skill-writer"])
         self.assertIn("`workflows/`", self.scope("skill-writer"))
+        # #289 (spec #285, C13): the plugins claude-setup ships are skill-writer's; their install is installer-dev's.
+        self.assertIn("`plugins/`", rows["skill-writer"])
+        self.assertIn("`plugins/`", self.scope("skill-writer"))
         global_layer = next(line for line in text.splitlines() if line.startswith("- The global layer, installed"))
         self.assertIn("`workflows/`", global_layer)
         # #190 (spec #182): the designer's two agent files are the global layer's one exception to no user-level agents.
