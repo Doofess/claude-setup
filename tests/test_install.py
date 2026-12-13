@@ -6384,6 +6384,17 @@ class SetupCheckStaticTest(unittest.TestCase):
         self.assertIn("leaves alone: `@builtin` (Claude Code's own), `@inline` (session) and `@synced` (claude.ai)", step)
         self.assertNotIn("(and claude.ai's `synced`)", step)
 
+    def test_the_lead_plugins_install_project_records_are_allowed_at_user_scope_and_off(self):
+        # PR #300 review 3: -Project installs each plugin a lead settings file turns on at user scope, off there, and
+        # records its id in the state file's `leadPlugins`; a check calling it a leftover sent it to a repair that keeps it.
+        step = " ".join(self.clean_slate_step().split())
+        plugins = step[step.index("`claude plugin list --json`"):step.index("`~/.claude/skills`")]
+        self.assertIn("`leadPlugins`", plugins)
+        self.assertRegex(plugins, r"(?i)missing means none")
+        leftovers = re.search(r"must have no (.+?)\.\s", step).group(1)
+        enabled = leftovers[leftovers.index("`enabledPlugins`"):]
+        self.assertRegex(enabled, r"`leadPlugins`[^,;]*`false`")
+
     def test_every_skill_folder_the_installer_removes_is_named_gone(self):
         # #199 review 4: the clean slate's folders and the retired skills (`Retired skills` row) must be absent, so the
         # step that lists what `~/.claude/skills` holds names each one.
