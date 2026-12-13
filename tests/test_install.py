@@ -2976,6 +2976,23 @@ DESIGNER_FUNCTIONS = ("Read-Utf8", "Write-Utf8NoBom", "Invoke-Git",
                       "Get-DesignerSettingsRow", "ConvertTo-PosixQuoted", "Get-DesignerLauncherFiles", "Install-DesignerLauncher",
                       "Get-LauncherRows", "Get-DesignerCommandRows", "Resolve-ShellCommand", "Get-SyncFolder", "Install-TasteNotesFolder",
                       "Format-DirKey", "Join-PathEntries", "Get-RegistryPath", "Invoke-NativeWithPath")
+SHELLS = (("cmd", True), ("powershell", POWERSHELL), ("pwsh", PWSH), ("git-bash", GIT_BASH))
+# A first prompt with a quoted phrase and each character cmd reads as syntax (PR #300 review): a launcher that read a
+# word in an `if` stopped before claude started.
+PROMPT = ['make the "hello world" logo', "fix x & (y) | z", "100% done! ^ a=b", "a)b c"]
+# Words with no space, which both PowerShells hand a batch file unquoted, as cmd does here. A bare ^ is not among them:
+# the cmd line that runs any batch file eats it before the launcher starts.
+SPACELESS = ["hi!", "a)b", "x=y", "100%", "a,b;c"]
+
+
+def shell_words(shell, words):
+    """words as typed in the shell: in cmd, a word with a space or a quote in quotes, each " as \\" (claude.exe's C
+    runtime reads it so); in PowerShell and Git Bash, each word in single quotes."""
+    if shell == "cmd":
+        return " ".join('"%s"' % w.replace('"', '\\"') if not w or " " in w or '"' in w else w for w in words)
+    if shell == "git-bash":
+        return " ".join("'%s'" % w.replace("'", "'\\''") for w in words)
+    return " ".join("'%s'" % w.replace("'", "''") for w in words)
 
 
 class DesignerLauncherBase:
@@ -3069,10 +3086,11 @@ class DesignerLauncherBase:
         with open(self.log, encoding="utf-8") as f:
             return [line.strip() for line in f if line.strip()]
 
-    def typed(self, shell, bin_dir, words):
-        """The arguments a stand-in claude, first on PATH, receives when `designer <words>` is typed in the shell. It
-        hands them to Python, a native exe as claude.exe is, so each shell's own quoting (and Git Bash's argument
-        conversion for a native program) is what is measured; words are typed as each shell quotes them."""
+    def typed(self, shell, bin_dir, words, command="designer"):
+        """The arguments a stand-in claude, first on PATH, receives when `designer <words>` (or `<command> <words>`)
+        is typed in the shell. It hands them to Python, a native exe as claude.exe is, so each shell's own quoting (and
+        Git Bash's argument conversion for a native program) is what is measured; words are typed as shell_words
+        quotes them."""
         fake = os.path.join(self.work, "fake claude")
         record = os.path.join(fake, "record.py")
         self.put(record, b"import json, sys\nprint('ARGV ' + json.dumps(sys.argv[1:]))\n")
@@ -3080,10 +3098,11 @@ class DesignerLauncherBase:
         self.put(os.path.join(fake, "claude"), ('#!/bin/sh\nexec "%s" -I "%s" "$@"\n' % (
             sys.executable.replace("\\", "/"), record.replace("\\", "/"))).encode())
         env = dict(engine_env("powershell"), PATH=os.pathsep.join([fake, bin_dir, os.environ["PATH"]]))
-        argv = {"cmd": '"%s" /d /c designer %s' % (os.environ["ComSpec"], " ".join('"%s"' % w if " " in w else w for w in words)),
-                "powershell": [POWERSHELL, "-NoProfile", "-Command", " ".join(["designer"] + ["'%s'" % w for w in words])],
-                "pwsh": [PWSH, "-NoProfile", "-Command", " ".join(["designer"] + ["'%s'" % w for w in words])],
-                "git-bash": [GIT_BASH, "-l", "-c", " ".join(["designer"] + ["'%s'" % w for w in words])]}[shell]
+        line = (command + " " + shell_words(shell, words)).rstrip()
+        argv = {"cmd": '"%s" /d /c %s' % (os.environ["ComSpec"], line),
+                "powershell": [POWERSHELL, "-NoProfile", "-Command", line],
+                "pwsh": [PWSH, "-NoProfile", "-Command", line],
+                "git-bash": [GIT_BASH, "-l", "-c", line]}[shell]
         r = run_ps(argv, env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         lines = [line for line in r.stdout.splitlines() if line.startswith("ARGV ")]
@@ -3123,6 +3142,22 @@ class DesignerLauncherBase:
                     "--plugin-dir", self.as_sent(shell, self.plugin_copy()), "/designer:loop"])
                 self.assertEqual(self.typed(shell, bin_dir, ["--continue"])[-2:],
                                  [self.as_sent(shell, self.plugin_copy()), "--continue"])
+
+    def test_a_prompt_with_a_quoted_phrase_and_cmds_syntax_characters_reaches_claude_as_the_shell_sent_it(self):
+        # PR #300 review: designer.cmd read the first word in an `if`, so a quoted phrase typed from PowerShell stopped
+        # it with "The syntax of the command is incorrect." before claude started. cmd and Git Bash hand every word on
+        # whole. Both PowerShells hand a batch file a word's own " as it is, which claude reads as two words: designer
+        # passes on what typing the (batch file) claude itself there gives. An empty word is a typed prompt, as in bash.
+        bin_dir, _ = self.launcher()
+        for shell, exe in SHELLS:
+            with self.subTest(shell=shell):
+                if not exe:
+                    self.skipTest("%s is not on this PC" % shell)
+                want = PROMPT if shell in ("cmd", "git-bash") else self.typed(shell, bin_dir, PROMPT, command="claude")
+                self.assertEqual(self.typed(shell, bin_dir, PROMPT)[6:], want)
+                self.assertEqual(self.typed(shell, bin_dir, SPACELESS)[6:], SPACELESS)
+                if shell in ("cmd", "git-bash"):   # both PowerShells drop an empty word on its way to a batch file
+                    self.assertEqual(self.typed(shell, bin_dir, [""])[6:], [""])
 
     def command_rows(self, bin_dir, resolved):
         """The launcher's rows, each shell's lookup faked: resolved maps a shell to the path it finds ('' none, None no shell)."""
@@ -3274,7 +3309,6 @@ class DesignerLauncherStaticTest(unittest.TestCase):
 # The files are written once, by install.ps1's own function under one engine; the shells, not the engine, run them.
 LEAD_FUNCTIONS = DESIGNER_FUNCTIONS + ("Get-LeadRule", "Get-LeadSettings", "Get-LeadLauncherFiles", "Install-LeadLauncher",
                                        "Get-LeadCommandRows")
-SHELLS = (("cmd", True), ("powershell", POWERSHELL), ("pwsh", PWSH), ("git-bash", GIT_BASH))
 
 
 def run_lead_fn(body, **inputs):
@@ -3352,9 +3386,8 @@ class LeadLauncherShellTest(unittest.TestCase):
         run). cmd writes a line to a pipe in the console's code page, so the output is read in it; bash writes UTF-8."""
         env = dict(engine_env("powershell"), PATH=os.pathsep.join([self.fake, self.bin, os.environ["PATH"]]),
                    CLAUDE_CODE_PLUGIN_DIRS=r"C:\given mods", GIT_CEILING_DIRECTORIES=self.tmp, CHERE_INVOKING="1")
-        quoted = first + " ".join(["lead"] + ["'%s'" % w for w in words]) + then
-        argv = {"cmd": '"%s" /d /c %slead %s%s' % (os.environ["ComSpec"], first,
-                                                  " ".join('"%s"' % w if " " in w else w for w in words), then),
+        quoted = first + ("lead " + shell_words(shell, words)).rstrip() + then
+        argv = {"cmd": '"%s" /d /c %s' % (os.environ["ComSpec"], quoted),
                 "powershell": [POWERSHELL, "-NoProfile", "-Command", quoted],
                 "pwsh": [PWSH, "-NoProfile", "-Command", quoted],
                 "git-bash": [GIT_BASH, "-l", "-c", quoted]}[shell]
@@ -3561,17 +3594,39 @@ class LeadLauncherShellTest(unittest.TestCase):
 
     def test_a_typed_agent_settings_or_plugin_dir_stops_lead_and_other_words_pass_on(self):
         # Story 13 (C29): a second --settings would replace the lead's file whole (2.1.346). A word that only holds one,
-        # and --agents (another flag), pass on as typed.
+        # and --agents (another flag), pass on as typed. A value with a space is a quoted word in cmd and from both
+        # PowerShells, which lead.cmd once let through (PR #300 review).
         self.lead_files()
         for shell in self.each_shell():
             for words, flag in ((["--settings", "x.json"], "--settings"), (["hi", "--agent=other"], "--agent"),
-                                (["--plugin-dir", "C:\\p"], "--plugin-dir"), (["--plugin-dir=C:\\p"], "--plugin-dir")):
+                                (["--plugin-dir", "C:\\p"], "--plugin-dir"), (["--plugin-dir=C:\\p"], "--plugin-dir"),
+                                (["--settings=C:\\my dir\\x.json"], "--settings"), (["hi", "--agent=a b"], "--agent"),
+                                (["--plugin-dir=C:\\p q", "hi"], "--plugin-dir"), (['make the "x y" logo', "--agent"], "--agent")):
                 with self.subTest(words=words):
                     self.assertEqual(self.refused(shell, words), "lead passes its own --agent, --settings and "
                                      "--plugin-dir, so lead starts none with %s typed" % flag)
-            code, other, rec = self.lead(shell, ["use --settings here", "--agents", "{}"])
+            code, other, rec = self.lead(shell, ["use --settings=x here", "--agents", "{}"])
             self.assertIsNotNone(rec, other)
-            self.assertEqual(rec["ARGV"][-3:], ["use --settings here", "--agents", "{}"])
+            self.assertEqual(rec["ARGV"][-3:], ["use --settings=x here", "--agents", "{}"])
+
+    def test_a_prompt_with_a_quoted_phrase_and_cmds_syntax_characters_reaches_claude_as_the_shell_sent_it(self):
+        # PR #300 review: lead.cmd compared each word in an `if`, so a quoted phrase typed from PowerShell stopped it
+        # with "The syntax of the command is incorrect." before claude started. cmd and Git Bash hand every word on
+        # whole; both PowerShells hand a batch file a word's own " as it is, which claude reads as two words, so lead
+        # passes on what typing the (batch file) claude itself there gives.
+        self.lead_files()
+        for shell in self.each_shell():
+            code, other, rec = self.lead(shell, PROMPT + SPACELESS)
+            self.assertIsNotNone(rec, other)
+            self.assertEqual((code, other), (0, []))
+            self.assertEqual(rec["ARGV"][-len(SPACELESS):], SPACELESS)
+            want = PROMPT + SPACELESS
+            if shell not in ("cmd", "git-bash"):
+                direct = run_ps([{"powershell": POWERSHELL, "pwsh": PWSH}[shell], "-NoProfile", "-Command",
+                                 "claude " + shell_words(shell, want)],
+                                dict(engine_env("powershell"), PATH=os.pathsep.join([self.fake, os.environ["PATH"]])))
+                want = json.loads(next(line[5:] for line in direct.stdout.splitlines() if line.startswith("ARGV ")))
+            self.assertEqual(rec["ARGV"][6:], want)
 
 
 class LeadLauncherBase:
