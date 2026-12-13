@@ -12,9 +12,10 @@ moment CI passes, whatever review is still running.
 `gate.py check` can run as a PreToolUse hook on Bash, PowerShell and Monitor: it then refuses a merge until a review of the PR's
 current head commit is recorded, and refuses a `git push` to a PR whose auto-merge is on. A merge is `gh pr merge`, or
 the same through `gh api`: the REST `repos/<owner>/<repo>/pulls/<n>/merge` endpoint (any method), or a GraphQL
-`mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest`. The installer does not
-register that hook; a project wires it in its own `.claude/settings.json` (claude-setup does). Elsewhere the steps below
-are the whole procedure; the gate rows further down apply only where it is wired.
+`mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest`. The lead plugin wires it as its own hook, so
+every session that loads the plugin has it; a project without a lead agent wires the user-level copy in its own
+`.claude/settings.json`. Elsewhere the steps below are the whole procedure; the gate rows further down apply only where
+it is wired.
 
 ## Steps
 

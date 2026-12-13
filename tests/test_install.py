@@ -191,8 +191,13 @@ class InstallerTest(unittest.TestCase):
         text = read("install.ps1")
         # agents/ is back since #190, holding only the designer's two agent files (spec #182), which #196 installs
         # (DesignerLauncherBase): the folder is named once, and only its *.md files are copied.
-        for gone in ("mcp-presets", "plugins", ".claude-plugin", "mcp_off.py", "chrome_off.py"):
+        for gone in ("mcp-presets", os.path.join("plugins", "photo-edit"), ".claude-plugin", "mcp_off.py", "chrome_off.py"):
             self.assertFalse(os.path.exists(os.path.join(ROOT, gone)), gone)
+        # plugins/ is back since spec #285 for the plugins only a launcher loads, by --plugin-dir (the lead's, the
+        # designer's): the repo is still no marketplace, so nothing in it can be installed as a plugin, as the clean
+        # slate (#72) left it.
+        for dirpath, _, files in os.walk(os.path.join(ROOT, "plugins")):
+            self.assertNotIn("marketplace.json", files, dirpath)
         # From global/, only the rules file: the rest of the folder (if any) is not the installer's.
         self.assertEqual(re.findall(r"Join-Path \$repo 'global[^']*'", text), ["Join-Path $repo 'global\\CLAUDE.md'"])
         self.assertEqual(re.findall(r"Join-Path \$repo 'agents[^']*'", text), ["Join-Path $repo 'agents'"])
