@@ -74,7 +74,7 @@ class InstallerTest(unittest.TestCase):
         # alone installs, uninstalls and turns off those, each at user scope (DesignerPluginsTest). Spec #285 (C25, C28):
         # Install-UserPlugin alone turns a plugin on, Matt Pocock's at user scope, and uninstalls his project-scope
         # installs (MattPluginTest). Install-LeadPlugin installs a lead settings file's plugins at user scope and turns
-        # off there what its install turned on (LeadProjectTest). Nothing updates a plugin.
+        # off there each one on there, on every run (LeadProjectTest). Nothing updates a plugin.
         text = read("install.ps1")
         flat = text.replace("\r\n", "\n")
 
@@ -4020,6 +4020,7 @@ $fakeClaude = {
     & $saveList @($list | Where-Object { -not ($_.id -eq $id -and $_.scope -eq 'user') })
     & $turn $id $null
   } elseif ($args.Count -eq 5 -and $cmd -like 'plugin disable * --scope user') {
+    if ($in.disableFail -and $args[2] -eq $in.disableFail) { Write-Output 'Failed to disable plugin: settings.json is locked'; $global:LASTEXITCODE = 1; return }
     & $turn $args[2] $false
   } elseif ($args.Count -eq 5 -and $cmd -like 'plugin enable * --scope user') {
     if ($in.enableFail) { Write-Output 'Failed to enable plugin: settings.json is locked'; $global:LASTEXITCODE = 1; return }
@@ -5428,6 +5429,24 @@ class LeadProjectBase:
         self.assertTrue(any("disable %s" % BETA in l["Text"] for l in out["Lines"]), out)
         self.assertEqual(self.rows(self.run_project()), rows)
         self.assertEqual(self.calls(), [])   # a second run changes nothing
+
+    def test_a_lead_plugin_left_on_at_user_scope_fails_its_row_until_a_later_run_turns_it_off(self):
+        # C26: a plain session loads nothing a project added. A disable that fails leaves the plugin on at user scope,
+        # where every plain session loads it; the row fails (so the run does), -Check says so without changing anything,
+        # and the next run turns it off rather than taking an installed plugin as done.
+        out = self.run_project(disableFail=ALPHA)
+        self.assertEqual(self.calls()[:2], ["claude plugin marketplace add anthropics/claude-plugins-official --scope user",
+                                            "claude plugin install %s --scope user" % ALPHA])
+        self.assertEqual(self.rows(out)[ALPHA][0], "FAIL", out)
+        self.assertIn("on at user scope", self.rows(out)[ALPHA][1])
+        self.assertTrue(any("disable %s --scope user failed: Failed to disable plugin" % ALPHA in l["Text"] for l in out["Lines"]), out)
+        self.assertEqual(self.rows(out)[BETA], ("ok", "installed, off at user scope"), out)
+        self.assertEqual(self.check()[ALPHA][0], "FAIL")
+        out = self.run_project()
+        self.assertEqual(self.calls(), ["claude plugin disable %s --scope user" % ALPHA])
+        self.assertEqual(self.rows(out)[ALPHA], ("ok", "installed, off at user scope"), out)
+        with open(self.settings, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["enabledPlugins"], {ALPHA: False, BETA: False})
 
     def check(self):
         """-Check -Project: the rows, after asserting it ran only the list commands and wrote nothing."""
