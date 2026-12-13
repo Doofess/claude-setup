@@ -2126,7 +2126,15 @@ function Install-DesignerLauncher([string]$binDir, [string]$settingsPath, [strin
 # `claude --agent <name> --settings <file> [--plugin-dir <.claude\plugin>] --plugin-dir <$pluginDir>` with the typed
 # arguments; any stop is one line on stderr, exit 1, nothing started. The .cmd keeps its variables to itself (setlocal,
 # which also puts the folder back), jumps rather than using blocks (a `)` in a path would end one) and prints a stop
-# with delayed expansion, so a path's & or ) is printed, not run. Path and Text of each.
+# with delayed expansion, so a path's & or ) is printed, not run.
+# A non-ASCII path (PR #300): cmd's for /f reads git's UTF-8 output in the console's output code page, so under any
+# but 65001 git's top level comes out mangled. The .cmd keeps it only when its .git exists; else it takes %CD% (always
+# right) up git's --show-cdup, which is only ../ steps. The worktree test compares git dir and common dir, both mangled
+# alike. Only a worktree's stop needs the main checkout's real path: when the common dir read does not exist, the .cmd
+# reads it again under chcp 65001 and sets back the page chcp printed. chcp takes effect from the next line on, reads
+# the input code page only and sets both, so it is skipped when that page is already 65001 (an output page other than
+# UTF-8 there, as a PowerShell profile leaves, which chcp could not put back): the stop then names the mangled path.
+# An input page and a different output page, neither UTF-8, come back as the input page for both. Path and Text of each.
 function Get-LeadLauncherFiles([string]$binDir, [string]$pluginDir) {
   $rule = Get-LeadRule
   $note = "the lead launcher, written by claude-setup's install.ps1, which overwrites it on its next run"
@@ -2134,7 +2142,7 @@ function Get-LeadLauncherFiles([string]$binDir, [string]$pluginDir) {
   $cmdText = @'
 @rem <NOTE>
 @setlocal EnableExtensions DisableDelayedExpansion
-@set "lead_top=" & set "lead_gd=" & set "lead_common=" & set "lead_list=" & set "lead_file=" & set "lead_n=0"
+@set "lead_top=" & set "lead_gd=" & set "lead_common=" & set "lead_cdup=" & set "lead_cp=" & set "lead_list=" & set "lead_file=" & set "lead_n=0"
 :lead_arg
 @set lead_a=%1
 @if not defined lead_a goto lead_args_done
@@ -2148,12 +2156,25 @@ function Get-LeadLauncherFiles([string]$binDir, [string]$pluginDir) {
 @set "lead_msg=<TYPED>"
 @goto lead_stop
 :lead_args_done
-@for /f "eol=/ delims=" %%g in ('git rev-parse "--path-format=absolute" --show-toplevel --git-dir --git-common-dir 2^>nul') do @if not defined lead_top (set "lead_top=%%~fg") else if not defined lead_gd (set "lead_gd=%%~fg") else set "lead_common=%%~fg"
+@for /f "eol=/ delims=" %%g in ('git rev-parse "--path-format=absolute" --show-toplevel --git-dir --git-common-dir --show-cdup 2^>nul') do @if not defined lead_top (set "lead_top=%%~fg") else if not defined lead_gd (set "lead_gd=%%~fg") else if not defined lead_common (set "lead_common=%%~fg") else set "lead_cdup=%%g"
 @if defined lead_common goto lead_repo
 @set "lead_msg=<NOREPO>"
 @goto lead_stop
 :lead_repo
+@if exist "%lead_top%\.git" goto lead_top_read
+@for %%t in ("%CD%\%lead_cdup%.") do @set "lead_top=%%~ft"
+:lead_top_read
 @if /i "%lead_gd%"=="%lead_common%" goto lead_main
+@if exist "%lead_common%\" goto lead_worktree
+@for /f "delims=" %%c in ('chcp') do @for %%d in (%%c) do @set "lead_cp=%%d"
+@if defined lead_cp for /f "delims=0123456789." %%x in ("%lead_cp%") do @set "lead_cp="
+@if defined lead_cp set "lead_cp=%lead_cp:.=%"
+@if not defined lead_cp goto lead_worktree
+@if "%lead_cp%"=="65001" goto lead_worktree
+@chcp 65001 >nul
+@for /f "eol=/ delims=" %%g in ('git rev-parse "--path-format=absolute" --git-common-dir 2^>nul') do @set "lead_common=%%~fg"
+@chcp %lead_cp% >nul
+:lead_worktree
 @for %%m in ("%lead_common%\..") do @set "lead_main=%%~fm"
 @set "lead_msg=<WORKTREE>"
 @goto lead_stop

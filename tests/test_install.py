@@ -3306,8 +3306,14 @@ class LeadLauncherShellTest(unittest.TestCase):
         record = os.path.join(cls.fake, "record.py")
         os.makedirs(cls.fake)
         with open(record, "w", encoding="utf-8") as f:
-            f.write("import json, os, sys\nprint('ARGV ' + json.dumps(sys.argv[1:]))\nprint('CWD ' + os.getcwd())\n"
-                    "print('DIRS ' + os.environ.get('CLAUDE_CODE_PLUGIN_DIRS', ''))\n")
+            # JSON keeps a non-ASCII cwd printable whatever the pipe's encoding; CP is the console's output code page
+            # claude starts under, which lead must leave as it found it.
+            f.write("import ctypes, json, os, sys\nprint('ARGV ' + json.dumps(sys.argv[1:]))\n"
+                    "print('CWD ' + json.dumps(os.getcwd()))\n"
+                    "print('DIRS ' + os.environ.get('CLAUDE_CODE_PLUGIN_DIRS', ''))\n"
+                    "print('CP %d' % ctypes.windll.kernel32.GetConsoleOutputCP())\n")
+        with open(os.path.join(cls.fake, "pages.py"), "w", encoding="utf-8") as f:   # the console's two code pages
+            f.write("import ctypes\nk = ctypes.windll.kernel32\nprint('PAGES %d,%d' % (k.GetConsoleCP(), k.GetConsoleOutputCP()))\n")
         with open(os.path.join(cls.fake, "claude.cmd"), "wb") as f:
             f.write(('@"%s" -I "%s" %%*\r\n' % (sys.executable, record)).encode())
         with open(os.path.join(cls.fake, "claude"), "wb") as f:
@@ -3339,24 +3345,35 @@ class LeadLauncherShellTest(unittest.TestCase):
         if agent:
             self.put(".claude/agents/%s.md" % name, b"---\nname: %s\n---\n" % name.encode())
 
-    def lead(self, shell, words, cwd=None):
-        """Types `lead <words>` in the shell, in cwd (the repo's top level by default). Returns the exit code, the output's
-        lines other than the stand-in's, and what the stand-in recorded (None when claude did not run)."""
+    def lead(self, shell, words, cwd=None, code_page=None, first="", then=""):
+        """Types `lead <words>` in the shell, in cwd (the repo's top level by default), in a console set to code_page
+        first when given (as run_ps does), with `first` typed before it and `then` after it on the same line. Returns the
+        exit code, the output's lines other than the stand-in's, and what the stand-in recorded (None when claude did not
+        run). cmd writes a line to a pipe in the console's code page, so the output is read in it; bash writes UTF-8."""
         env = dict(engine_env("powershell"), PATH=os.pathsep.join([self.fake, self.bin, os.environ["PATH"]]),
                    CLAUDE_CODE_PLUGIN_DIRS=r"C:\given mods", GIT_CEILING_DIRECTORIES=self.tmp, CHERE_INVOKING="1")
-        quoted = " ".join(["lead"] + ["'%s'" % w for w in words])
-        argv = {"cmd": '"%s" /d /c lead %s' % (os.environ["ComSpec"], " ".join('"%s"' % w if " " in w else w for w in words)),
+        quoted = first + " ".join(["lead"] + ["'%s'" % w for w in words]) + then
+        argv = {"cmd": '"%s" /d /c %slead %s%s' % (os.environ["ComSpec"], first,
+                                                  " ".join('"%s"' % w if " " in w else w for w in words), then),
                 "powershell": [POWERSHELL, "-NoProfile", "-Command", quoted],
                 "pwsh": [PWSH, "-NoProfile", "-Command", quoted],
                 "git-bash": [GIT_BASH, "-l", "-c", quoted]}[shell]
-        r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="backslashreplace", env=env,
+        encoding = "utf-8"
+        if code_page:
+            argv = '"%s" /d /s /c "chcp %d >nul && %s"' % (
+                os.environ["ComSpec"], code_page, argv if isinstance(argv, str) else subprocess.list2cmdline(argv))
+            if shell != "git-bash" and code_page != 65001:
+                encoding = "cp%d" % code_page
+        r = subprocess.run(argv, capture_output=True, text=True, encoding=encoding, errors="backslashreplace", env=env,
                            cwd=cwd or self.top, creationflags=OWN_CONSOLE)
         lines = (r.stdout + r.stderr).splitlines()
+        keys = ("ARGV", "CWD", "DIRS", "CP")
         rec = {line.split(" ", 1)[0]: line.split(" ", 1)[1] if " " in line else "" for line in lines
-               if line.split(" ", 1)[0] in ("ARGV", "CWD", "DIRS")}
-        other = [line for line in lines if line.strip() and line.split(" ", 1)[0] not in ("ARGV", "CWD", "DIRS")]
+               if line.split(" ", 1)[0] in keys}
+        other = [line for line in lines if line.strip() and line.split(" ", 1)[0] not in keys]
         if rec:
             rec["ARGV"] = json.loads(rec["ARGV"])
+            rec["CWD"] = json.loads(rec["CWD"])
             return r.returncode, other, rec
         return r.returncode, other, None
 
@@ -3456,6 +3473,91 @@ class LeadLauncherShellTest(unittest.TestCase):
         for shell in self.each_shell():
             self.assertEqual(self.refused(shell, cwd=sub),
                              "%s is a worktree, so lead starts none: run lead in the main checkout, %s" % (tree, self.top))
+
+    # The console code pages a non-ASCII top level is tried under: a typical en-US PC's (437), Hebrew's OEM and ANSI
+    # ones (862, 1255) and UTF-8's (65001, this PC's).
+    CODE_PAGES = (437, 862, 1255, 65001)
+
+    def hebrew_top(self):
+        """Makes the repo's top level a folder named in Hebrew (with the space, ) and & cmd would misread)."""
+        self.top = os.path.join(self.work, "פרויקט (x) & co")
+        os.makedirs(self.top)
+        self.git("init", "-q")
+
+    def test_a_project_in_a_non_ascii_folder_starts_its_lead_agent_under_each_console_code_page(self):
+        # cmd reads a program's output in the console's output code page, and git writes UTF-8, so a Hebrew top level
+        # read from git came out mangled under every code page but 65001 and lead found no lead file there (PR #300).
+        self.hebrew_top()
+        self.lead_files()
+        sub = os.path.join(self.top, "src")
+        os.makedirs(sub)
+        for shell in self.each_shell():
+            for cp in self.CODE_PAGES:
+                with self.subTest(code_page=cp):
+                    code, other, rec = self.lead(shell, ["hi"], cwd=sub, code_page=cp)
+                    self.assertIsNotNone(rec, other)
+                    self.assertEqual(rec["ARGV"], [
+                        "--agent", "acme", "--settings", self.as_sent(shell, os.path.join(self.top, ".claude", "acme-settings.json")),
+                        "--plugin-dir", self.as_sent(shell, self.plugin), "hi"])
+                    self.assertEqual(os.path.normcase(rec["CWD"]), os.path.normcase(self.top))
+                    self.assertEqual(rec["CP"], str(cp))   # claude starts in the console as lead found it
+                    self.assertEqual((code, other), (0, []))
+
+    def test_a_worktree_of_a_non_ascii_checkout_names_the_main_checkout_under_each_console_code_page(self):
+        # The worktree sits beside the main checkout, so no path to it from the worktree is ASCII. The line is read in
+        # the console's code page, as cmd wrote it: 437 has no Hebrew, so it shows ? there, as it would on screen.
+        self.hebrew_top()
+        self.lead_files()
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "lead files")
+        tree = os.path.join(self.work, "עץ wt")
+        self.git("worktree", "add", "-q", "-b", "side", tree)
+        want = "%s is a worktree, so lead starts none: run lead in the main checkout, %s" % (tree, self.top)
+        for shell in self.each_shell():
+            for cp in self.CODE_PAGES:
+                with self.subTest(code_page=cp):
+                    seen = want if shell == "git-bash" or cp == 65001 else want.encode("cp%d" % cp, "replace").decode("cp%d" % cp)
+                    if shell == "cmd":
+                        # chcp after lead, in the same console, prints the code page lead left it in (on stdout, so
+                        # the two lines' order is lost).
+                        code, other, rec = self.lead(shell, [], cwd=tree, code_page=cp, then=" & chcp")
+                        self.assertIsNone(rec, other)
+                        self.assertIn(seen, other)
+                        rest = [line for line in other if line != seen]
+                        self.assertEqual(len(rest), 1, other)
+                        self.assertTrue(rest[0].endswith(" %d" % cp), other)
+                    else:
+                        code, other, rec = self.lead(shell, [], cwd=tree, code_page=cp)
+                        self.assertIsNone(rec, other)
+                        self.assertEqual((code, other), (1, [seen]))
+
+    def test_lead_leaves_a_console_with_two_code_pages_as_it_found_it(self):
+        # A PowerShell profile that sets [Console]::OutputEncoding gives the console an input code page and another
+        # output one. chcp reads only the input one and sets both, so lead, which can restore only what chcp reads,
+        # must change neither then: cmd reads a program's output in the output code page, which is UTF-8 here (git's
+        # output reads right) or not, with UTF-8 input (lead keeps git's reading of the main checkout).
+        shell = next((s for s, exe in SHELLS if s in ("pwsh", "powershell") and exe), None)
+        if not shell:
+            self.skipTest("no PowerShell on this PC")
+        self.hebrew_top()
+        self.lead_files()
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "lead files")
+        tree = os.path.join(self.work, "עץ wt")
+        self.git("worktree", "add", "-q", "-b", "side", tree)
+        pages = "; & '%s' -I '%s'" % (sys.executable, os.path.join(self.fake, "pages.py"))
+        for given, out in ((437, 65001), (65001, 437)):
+            first = ("[Console]::InputEncoding = [Text.Encoding]::GetEncoding(%d); "
+                     "[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(%d); " % (given, out))
+            with self.subTest(input=given, output=out):
+                code, other, rec = self.lead(shell, ["hi"], first=first, then=pages)
+                self.assertIsNotNone(rec, other)
+                self.assertEqual(rec["CP"], str(out))
+                self.assertEqual(os.path.normcase(rec["CWD"]), os.path.normcase(self.top))
+                self.assertIn("PAGES %d,%d" % (given, out), other)
+                code, other, rec = self.lead(shell, [], cwd=tree, first=first, then=pages)
+                self.assertIsNone(rec, other)
+                self.assertIn("PAGES %d,%d" % (given, out), other)
 
     def test_a_typed_agent_settings_or_plugin_dir_stops_lead_and_other_words_pass_on(self):
         # Story 13 (C29): a second --settings would replace the lead's file whole (2.1.346). A word that only holds one,
