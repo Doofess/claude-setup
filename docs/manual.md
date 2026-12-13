@@ -469,9 +469,12 @@ font and colour scheme. On a PC that still has the old setup, its first run also
   plugin holds now as `setup:setup-check`, after copying each into the run's backup
   folder under `skills\`, and the retired agent files `~/.claude/agents/designer.md` and `design-critic.md`, after
   copying each into its `agents\`. Every other skill folder and agent file stays;
-- copies the lead plugin and the designer plugin, `plugins/lead` and `plugins/designer`, into
-  `~/.claude/claude-setup-plugins\lead` and `\designer`, the copies the launchers load by `--plugin-dir`, when one is
-  missing or differs: the old copy is replaced whole, so a file the plugin dropped goes too, and no `__pycache__` is copied;
+- copies the lead plugin and the designer plugin, `plugins/lead` and `plugins/designer` as the clone's `main` branch
+  holds them (exported with `git archive`, never the working tree, so a run from another branch or a worktree still
+  copies `main`'s), into `~/.claude/claude-setup-plugins\lead` and `\designer`, the copies the launchers load by
+  `--plugin-dir`, when one is missing or differs: the old copy is replaced whole, so a file the plugin dropped goes too,
+  and no `__pycache__` is copied. Without git, a `main` branch or the plugin on `main`, the copy is left as it is and its
+  row fails;
 - clones the wiki, `Doofess/agent-wiki`, to `C:\dev\agent-wiki`, whatever folder the claude-setup clone is in, when it
   is missing, and fast-forwards it (`git fetch`, then `git merge --ff-only`) when it is clean and behind. Git runs with GitHub CLI's credentials and never asks for a password, so `gh auth login` must
   come first. A wiki with uncommitted changes, untracked files or unpushed commits, or on no branch, is left exactly
@@ -799,8 +802,10 @@ copies the claude-setup clone's), `Pre-merge gate` (`~/.claude/skills/pre-merge-
 `Retired skills` (no `~/.claude/skills/app-icon`, `setup-check` or any of the five `designer-*` folders: a folder left behind would
 load as an active skill; a FAIL until the next full install deletes it), `Retired agents` (no
 `~/.claude/agents/designer.md` or `design-critic.md`, which would load in every session; the same), and `Lead plugin copy`
-and `Designer plugin copy` (`~/.claude/claude-setup-plugins\lead` and `\designer` hold exactly the clone's plugin files,
-`__pycache__` aside; `missing`, or `differs:` with each file missing, changed or extra, is a FAIL until the next full install).
+and `Designer plugin copy` (`~/.claude/claude-setup-plugins\lead` and `\designer` hold exactly the plugin's files on the
+clone's `main` branch, whatever branch is checked out, `__pycache__` aside; `missing`, or `differs:` with each file missing,
+changed or extra, is a FAIL until the next full install; `git not found`, `no main branch in <clone>` or
+`no plugins/<name> on main` is a FAIL the install cannot fix).
 One row covers Matt Pocock's plugin: `Matt Pocock plugin` (`claude plugin list --json` shows
 `mattpocock-skills@claude-plugins-official` at user scope with no error, and `enabledPlugins` in
 `~/.claude/settings.json` holds `true` for it; `not installed at user scope` or `off at user scope`, with the CLI's
@@ -863,7 +868,7 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 | `themes/*.json` | `~/.claude/themes/`; `custom:clear` is Claude Code's `dark` with `userMessageBackground` set to Campbell's background `#0c0c0c`, so the sticky prompt line at the top (the last prompt, once it scrolls away) has no grey bar, and `background` set to Campbell's bright white `#F2F2F2`, so background work (the `1 shell` pill under the prompt, the background-tasks dialog) is white instead of cyan. A typed `/command`'s echo row and the selected row in the background-tasks list lose their grey too. Its text stays the dim `subtle` grey and it has no border: Claude Code draws that one-row line itself, with no mod hook |
 | `statusbar.py` | `~/.claude/statusbar.py`, run by `statusLine` in `settings.json` every 60 s so the reset countdowns move |
 | `skills/<name>/` | `~/.claude/skills/<name>/`, each folder that holds a `SKILL.md` |
-| `plugins/lead/`, `plugins/designer/` | `~/.claude/claude-setup-plugins\lead` and `\designer`, exact copies the launchers load by `--plugin-dir`; `plugins/lead/skills/pre-merge-review/` also goes to `~/.claude/skills/pre-merge-review/` until it retires at user level |
+| `plugins/lead/`, `plugins/designer/` | `~/.claude/claude-setup-plugins\lead` and `\designer`, exact copies of the clone's `main` branch that the launchers load by `--plugin-dir`; `plugins/lead/skills/pre-merge-review/` also goes to `~/.claude/skills/pre-merge-review/` until it retires at user level |
 | `workflows/*.js` | `~/.claude/workflows/`, each file written when missing or different (`setup-review.js` is `/setup-review`); a workflow you add there yourself is never changed or deleted |
 | none (the designer launcher) | `~/.claude/designer-settings.json`, and `designer.cmd` and `designer` in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path), each written when missing or different; the folder `<OneDrive>\Claude\designer` for the taste notes, made when missing |
 | none (the lead launcher) | `lead.cmd` and `lead` beside the designer launcher, in `%LOCALAPPDATA%\designer-tools\bin`, each written when missing or different |

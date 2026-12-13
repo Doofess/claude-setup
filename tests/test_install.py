@@ -220,10 +220,9 @@ class InstallerTest(unittest.TestCase):
         # From global/, only the rules file: the rest of the folder (if any) is not the installer's.
         self.assertEqual(re.findall(r"Join-Path \$repo 'global[^']*'", text), ["Join-Path $repo 'global\\CLAUDE.md'"])
         self.assertEqual(re.findall(r"Join-Path \$repo 'agents[^']*'", text), [])
-        # From plugins/, the two plugins the install copies for the launchers (PluginCopiesBase) and the lead plugin's
-        # pre-merge-review, copied to user level until its retirement ticket (UserSkillsBase).
+        # From plugins/ in the working tree, only the lead plugin's pre-merge-review, copied to user level until its
+        # retirement ticket (UserSkillsBase): the two plugins the launchers load come from main (PluginCopiesBase).
         self.assertEqual(sorted(re.findall(r"Join-Path \$repo 'plugins[^']*'", text)), [
-            "Join-Path $repo 'plugins\\designer'", "Join-Path $repo 'plugins\\lead'",
             "Join-Path $repo 'plugins\\lead\\skills\\pre-merge-review'"])
         for flag in ("SkipPlugins", "SkipLsp", "SkipKotlinLsp"):
             self.assertNotIn(flag, text)
@@ -2974,7 +2973,7 @@ class ProcessPathStaticTest(unittest.TestCase):
 # and a scratch OneDrive folder.
 DESIGNER_FUNCTIONS = ("Read-Utf8", "Write-Utf8NoBom", "Invoke-Git",
                       "Get-TextFileState", "Install-TextFile", "Get-DesignerPlugins", "Get-DesignerSettingsText",
-                      "Get-DesignerSettingsRow", "Get-DesignerLauncherFiles", "Install-DesignerLauncher",
+                      "Get-DesignerSettingsRow", "ConvertTo-PosixQuoted", "Get-DesignerLauncherFiles", "Install-DesignerLauncher",
                       "Get-LauncherRows", "Get-DesignerCommandRows", "Resolve-ShellCommand", "Get-SyncFolder", "Install-TasteNotesFolder",
                       "Format-DirKey", "Join-PathEntries", "Get-RegistryPath", "Invoke-NativeWithPath")
 
@@ -3228,22 +3227,22 @@ class DesignerLauncherStaticTest(unittest.TestCase):
         start = text.index(INSTALL_BLOCK)
         block = text[start:text.index("# 11. Verify")]
         for line in ("$designerSettings = Join-Path $claudeDir 'designer-settings.json'\n",
-                     "$designerBin = Join-Path $designerTools 'bin'\n",
+                     "$launcherBin = Join-Path $designerTools 'bin'\n",
                      "$designerPluginCopy = Join-Path $pluginCopiesDir 'designer'\n"):
             self.assertIn(line, text[:start])
         # Step 3 copies the designer plugin the launcher loads, and step 4b makes <OneDrive>\Claude: both come first.
-        steps = [block.index(s) for s in ("= Invoke-CleanSlate ", "Install-PluginCopy $p.Source $p.Dest",
+        steps = [block.index(s) for s in ("= Invoke-CleanSlate ", "Install-PluginCopy $repo $p.Path $p.Dest",
                                           "$folder = Install-SyncFolder $syncDir\n",
                                           "Install-TextFile $designerSettings (Get-DesignerSettingsText)",
-                                          "Install-DesignerLauncher $designerBin $designerSettings $designerPluginCopy ",
+                                          "Install-DesignerLauncher $launcherBin $designerSettings $designerPluginCopy ",
                                           "Install-TasteNotesFolder $syncDir\n")]
         self.assertEqual(steps, sorted(steps))
         tail = text[text.index("# 11. Verify"):]
         for call in ("Get-DesignerSettingsRow $designerSettings",
-                     "Get-DesignerCommandRows $designerBin $designerSettings $designerPluginCopy ",
+                     "Get-DesignerCommandRows $launcherBin $designerSettings $designerPluginCopy ",
                      # each shell gets the Path a new shell would, from the registry (#204 review)
-                     "$designerPath = Get-RegistryPath\n",
-                     "Resolve-ShellCommand $shell $designerShells[$shell] 'designer' $designerPath }",
+                     "$newShellPath = Get-RegistryPath\n",
+                     "Resolve-ShellCommand $shell $shellExes[$shell] 'designer' $newShellPath }",
                      "(Install-TasteNotesFolder $syncDir -DryRun).Row"):
             self.assertIn(call, tail)
         for name in ("Install-TextFile", "Install-DesignerLauncher", "Install-PluginCopy"):
@@ -3253,18 +3252,20 @@ class DesignerLauncherStaticTest(unittest.TestCase):
         for gone in ("Install-AgentFiles", "Get-AgentFilesRow", "$agentsSource", "'Agent files'"):
             self.assertNotIn(gone, text)
 
-    def test_both_plugins_are_copied_from_this_clone_into_the_user_folder_and_the_check_reads_each(self):
+    def test_both_plugins_are_copied_from_this_clones_main_into_the_user_folder_and_the_check_reads_each(self):
         text = read("install.ps1").replace("\r\n", "\n")
         start = text.index(INSTALL_BLOCK)
         for line in ("$pluginCopiesDir = Join-Path $claudeDir 'claude-setup-plugins'\n",
                      "$leadPluginCopy = Join-Path $pluginCopiesDir 'lead'\n",
-                     "[pscustomobject]@{ Label = 'Lead plugin'; Source = (Join-Path $repo 'plugins\\lead'); Dest = $leadPluginCopy }\n",
-                     "[pscustomobject]@{ Label = 'Designer plugin'; Source = (Join-Path $repo 'plugins\\designer'); Dest = $designerPluginCopy }\n"):
+                     "[pscustomobject]@{ Label = 'Lead plugin'; Path = 'plugins/lead'; Dest = $leadPluginCopy }\n",
+                     "[pscustomobject]@{ Label = 'Designer plugin'; Path = 'plugins/designer'; Dest = $designerPluginCopy }\n"):
             self.assertIn(line, text[:start])
         block = text[start:text.index("# 11. Verify")]
-        self.assertIn("foreach ($p in $pluginCopies) {\n    try {\n      $state = Install-PluginCopy $p.Source $p.Dest\n", block)
+        self.assertIn("foreach ($p in $pluginCopies) {\n    try {\n      $copy = Install-PluginCopy $repo $p.Path $p.Dest\n", block)
         tail = text[text.index("# 11. Verify"):]
-        self.assertIn("foreach ($p in $pluginCopies) {\n  try { $sameRows += Get-PluginCopyRow $p.Label $p.Source $p.Dest }", tail)
+        self.assertIn("foreach ($p in $pluginCopies) {\n  try { $sameRows += Get-PluginCopyRow $p.Label $repo $p.Path $p.Dest }", tail)
+        # No copy's source is a folder of the clone's working tree.
+        self.assertNotIn("Source = (Join-Path $repo 'plugins", text)
 
 
 # The lead launcher (#293, spec #285, stories 7 to 14 and 46): the `lead` command, run for real in a scratch git repo in
@@ -3559,12 +3560,12 @@ class LeadLauncherStaticTest(unittest.TestCase):
         start = text.index(INSTALL_BLOCK)
         block = text[start:text.index("# 11. Verify")]
         # Step 3 copies the lead plugin the launcher loads; lead sits beside designer, in the folder on the user Path.
-        steps = [block.index(s) for s in ("Install-PluginCopy $p.Source $p.Dest",
-                                          "Install-LeadLauncher $designerBin $leadPluginCopy ")]
+        steps = [block.index(s) for s in ("Install-PluginCopy $repo $p.Path $p.Dest",
+                                          "Install-LeadLauncher $launcherBin $leadPluginCopy ")]
         self.assertEqual(steps, sorted(steps))
         tail = text[text.index("# 11. Verify"):]
-        self.assertIn("Get-LeadCommandRows $designerBin $leadPluginCopy { param([string]$shell) "
-                      "Resolve-ShellCommand $shell $designerShells[$shell] 'lead' $designerPath }", tail)
+        self.assertIn("Get-LeadCommandRows $launcherBin $leadPluginCopy { param([string]$shell) "
+                      "Resolve-ShellCommand $shell $shellExes[$shell] 'lead' $newShellPath }", tail)
         self.assertNotIn("Install-LeadLauncher", tail)   # -Check writes nothing
 
     @unittest.skipUnless(len(ENGINES) == 2, "needs both engines")
@@ -3589,16 +3590,25 @@ class LeadLauncherStaticTest(unittest.TestCase):
         self.assertIn("--plugin-dir 'C:/p 100%' \"$@\"\n", texts[0][1])
 
 
-# The plugin copies (#292, spec #285, C16): the lead plugin and the designer plugin copied from the clone into the user
-# folder, which the launchers load, so no session runs the branch the clone has checked out. Run on a scratch clone and
-# a scratch ~/.claude.
-PLUGIN_COPY_FUNCTIONS = ("Get-PluginFiles", "Get-PluginCopyState", "Install-PluginCopy", "Get-PluginCopyRow")
+# The plugin copies (#292, spec #285, C16): the lead plugin and the designer plugin copied from the clone's main branch
+# into the user folder, which the launchers load, so no session runs the branch the clone has checked out. Run on a
+# scratch clone checked out on another branch, with changes of its own, and a scratch ~/.claude.
+PLUGIN_COPY_FUNCTIONS = ("Invoke-Git", "Get-PluginFiles", "Get-PluginCopyState", "Export-MainPlugin", "Install-PluginCopy",
+                         "Get-PluginCopyRow")
 
 
 class PluginCopiesBase:
     @classmethod
     def setUpClass(cls):
         cls.tmp = os.path.realpath(tempfile.mkdtemp())
+        # The PC's own git config stays out: core.autocrlf=true here would turn main's LF bytes into CRLF on the way out.
+        gitconfig, ignore = os.path.join(cls.tmp, "gitconfig"), os.path.join(cls.tmp, "ignore")
+        open(ignore, "w").close()
+        with open(gitconfig, "w", encoding="utf-8") as f:
+            f.write("[user]\n\tname = t\n\temail = t@example.invalid\n[init]\n\tdefaultBranch = main\n"
+                    "[core]\n\tautocrlf = false\n\texcludesFile = %s\n" % ignore.replace("\\", "/"))
+        env = {k: v for k, v in engine_env(cls.engine[0] if cls.engine else "pwsh").items() if not k.upper().startswith("GIT_")}
+        cls.env = dict(env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=gitconfig)
 
     @classmethod
     def tearDownClass(cls):
@@ -3606,8 +3616,10 @@ class PluginCopiesBase:
 
     def setUp(self):
         self.work = tempfile.mkdtemp(dir=self.tmp)
-        self.source = os.path.join(self.work, "claude-setup", "plugins", "designer")
+        self.repo = os.path.join(self.work, "claude-setup")
+        self.source = os.path.join(self.repo, "plugins", "designer")
         self.dest = os.path.join(self.work, ".claude", "claude-setup-plugins", "designer")
+        self.temp = tempfile.mkdtemp(dir=self.tmp)   # the export's temp folder, outside self.work
         self.files = {
             os.path.join(".claude-plugin", "plugin.json"): b'{"name": "designer"}\n',
             ".mcp.json": b"{}\n",
@@ -3615,11 +3627,31 @@ class PluginCopiesBase:
             os.path.join("skills", "loop", "SKILL.md"): b"---\nname: loop\n---\n",
             os.path.join("skills", "loop", "scripts", "render.py"): b"print(1)\n",
         }
+        # main: first the ignore file alone, then the plugin.
+        self.git("init", "-q", self.repo)
+        self.put(os.path.join(self.repo, ".gitignore"), b"__pycache__/\n")
+        self.git("-C", self.repo, "add", "-A")
+        self.git("-C", self.repo, "commit", "-q", "-m", "root")
+        self.root = self.git("-C", self.repo, "rev-parse", "HEAD").strip()
         for rel, data in self.files.items():
             self.put(os.path.join(self.source, rel), data)
+        self.git("-C", self.repo, "add", "-A")
+        self.git("-C", self.repo, "commit", "-q", "-m", "designer plugin")
+        # The branch the clone has checked out: a commit of its own and an uncommitted change on top.
+        self.git("-C", self.repo, "checkout", "-q", "-b", "feature")
+        self.put(os.path.join(self.source, "agents", "designer.md"), b"the branch's designer\n")
+        self.put(os.path.join(self.source, "skills", "branch-only", "SKILL.md"), b"---\nname: branch-only\n---\n")
+        self.git("-C", self.repo, "add", "-A")
+        self.git("-C", self.repo, "commit", "-q", "-m", "branch work")
+        self.put(os.path.join(self.source, ".mcp.json"), b'{"uncommitted": true}\n')
         # Ignored leftovers an existing clone keeps: a script's cache, and a moved skill that survives as its cache only.
         self.put(os.path.join(self.source, "skills", "loop", "scripts", "__pycache__", "render.cpython-313.pyc"), b"\0pyc")
         self.put(os.path.join(self.source, "skills", "designer-old", "__pycache__", "x.cpython-313.pyc"), b"\0pyc")
+
+    def git(self, *args):
+        r = subprocess.run(["git", *args], capture_output=True, text=True, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
 
     @staticmethod
     def put(path, data):
@@ -3634,18 +3666,24 @@ class PluginCopiesBase:
             f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*PLUGIN_COPY_FUNCTIONS)).replace("{BODY}", body))
         path = os.path.join(driver, "in.json")
         with open(path, "w", encoding="utf-8") as f:
-            json.dump({"source": self.source, "dest": self.dest, **inputs}, f)
-        r = run_engine(self.engine, script, path)
+            json.dump({"repo": self.repo, "dest": self.dest, "temp": self.temp, **inputs}, f)
+        r = run_ps(self.engine[1] + [script, path], self.env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(r.stderr, "")
+        self.assertEqual(os.listdir(self.temp), [])   # the export is gone after each call
         return json.loads(r.stdout)
 
-    def copy(self, check=False):
+    def copy(self, check=False, git="{ & git @args }"):
         """What the install step found (none under check) and the row after it."""
-        step = "''" if check else "Install-PluginCopy $in.source $in.dest"
-        out = self.run_fn("[pscustomobject]@{ Found = %s; Row = Get-PluginCopyRow 'Designer plugin' $in.source $in.dest }" % step)
+        step = "''" if check else "(Install-PluginCopy $in.repo 'plugins/designer' $in.dest %s $in.temp)" % git
+        out = self.run_fn("[pscustomobject]@{ Found = %s; Row = Get-PluginCopyRow 'Designer plugin' $in.repo 'plugins/designer' $in.dest %s $in.temp }"
+                          % (step, git))
         row = out["Row"]
-        return out["Found"], (row["Name"], row["Actual"], row["Status"])
+        self.assertEqual(row["Expected"], "the same files as plugins/designer on main, in %s" % self.dest)
+        found = out["Found"]
+        if isinstance(found, dict):
+            found = found["State"] if not found["Reason"] else (found["State"], found["Reason"])
+        return found, (row["Name"], row["Actual"], row["Status"])
 
     def copied(self):
         return {rel: data for rel, (data, _) in self.files_under(self.dest).items()}
@@ -3654,9 +3692,10 @@ class PluginCopiesBase:
     def files_under(root):
         return {k: v for k, v in (snapshot(root) or {}).items() if not k.endswith(os.sep)}
 
-    def test_the_plugin_is_copied_byte_for_byte_without_its_ignored_caches(self):
+    def test_the_copy_is_mains_plugin_byte_for_byte_whatever_branch_the_clone_has_checked_out(self):
         found, row = self.copy()
         self.assertEqual(found, "missing")
+        # main's files: not the branch's designer.md, its branch-only skill or its uncommitted .mcp.json
         self.assertEqual(self.copied(), self.files)   # no __pycache__, and no folder for the cache-only skill
         self.assertFalse(os.path.exists(os.path.join(self.dest, "skills", "designer-old")))
         self.assertEqual(row, ("Designer plugin copy", "same", "ok"))
@@ -3690,13 +3729,34 @@ class PluginCopiesBase:
         self.put(os.path.join(self.dest, "skills", "loop", "scripts", "__pycache__", "render.cpython-313.pyc"), b"\0")
         self.assertEqual(self.copy(check=True)[1], ("Designer plugin copy", "same", "ok"))
 
-    def test_a_clone_without_the_plugin_fails_the_row_and_keeps_the_copy(self):
+    def test_the_check_on_a_branch_that_changes_the_plugin_still_passes_a_copy_of_main(self):
         self.copy()
-        shutil.rmtree(self.source)
+        self.assertEqual(self.copy(check=True)[1], ("Designer plugin copy", "same", "ok"))
+
+    def test_main_without_the_plugin_fails_the_row_and_keeps_the_copy(self):
+        self.copy()
+        self.git("-C", self.repo, "branch", "-f", "main", self.root)
         before = snapshot(self.work)
         found, row = self.copy()
-        self.assertEqual(found, "no source")
-        self.assertEqual(row, ("Designer plugin copy", "no %s in this clone" % self.source, "FAIL"))
+        self.assertEqual(found, ("no source", "no plugins/designer on main"))
+        self.assertEqual(row, ("Designer plugin copy", "no plugins/designer on main", "FAIL"))
+        self.assertEqual(snapshot(self.work), before)
+
+    def test_a_clone_without_main_fails_the_row_and_never_copies_its_branch(self):
+        self.git("-C", self.repo, "branch", "-D", "main")
+        before = snapshot(self.work)
+        found, row = self.copy()
+        self.assertEqual(found, ("no source", "no main branch in %s" % self.repo))
+        self.assertEqual(row, ("Designer plugin copy", "no main branch in %s" % self.repo, "FAIL"))
+        self.assertEqual(snapshot(self.work), before)
+        self.assertFalse(os.path.exists(self.dest))
+
+    def test_without_git_the_row_fails_and_the_copy_stays(self):
+        self.copy()
+        before = snapshot(self.work)
+        found, row = self.copy(git="{ & 'C:\\no git here\\git.exe' @args }")
+        self.assertEqual(found, ("no source", "git not found"))
+        self.assertEqual(row, ("Designer plugin copy", "git not found", "FAIL"))
         self.assertEqual(snapshot(self.work), before)
 
 
