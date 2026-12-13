@@ -214,12 +214,15 @@ _Avoid_: reviewer (a review here is the pre-merge one)
 The `designer` command every shell gets, which starts a session as the designer with the designer settings.
 _Avoid_: alias, shortcut
 
-**Designer plugins**:
-The plugins installed at user level but turned off there, turned on only in designer sessions.
-_Avoid_: design plugins
+**Designer plugin**:
+claude-setup's own plugin holding the designer, the design critic and their skills, loaded only by the designer launcher.
+
+**Third-party designer plugins**:
+Other authors' plugins installed at user level but turned off there, turned on only in designer sessions.
+_Avoid_: designer plugins (that is claude-setup's own), design plugins
 
 **Designer toolset**:
-Everything only a designer session loads: the designer, the design critic, their skills and the designer plugins.
+Everything only a designer session loads: the designer plugin and the third-party designer plugins.
 _Avoid_: designer kit
 
 **Taste notes**:
@@ -249,7 +252,7 @@ A project's own skills, loaded only by its lead agent.
 Matt Pocock's skills, on in every CLI session.
 
 **Project trims**:
-The skills a project turns off for its own sessions, on top of the ones the template turns off everywhere.
+The skills a project's lead agent turns off for its own sessions, on top of the ones the template turns off everywhere.
 
 **Spec**:
 An issue that describes a whole piece of work (the problem, the solution, the user stories and the decisions) and is split into tickets.

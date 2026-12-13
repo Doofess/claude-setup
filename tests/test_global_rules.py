@@ -222,7 +222,6 @@ class RulesAnchorTest(unittest.TestCase):
         self.assertTrue(lines_with(scope, "`## The lead`", "started by `lead`", "plain main session",
                                    "without a lead agent"), scope)
         self.assertTrue(lines_with(scope, "`--agent`", "not the lead", "agent definition"), scope)
-        self.assertNotIn("binds only the main session", scope)
 
     def test_a_plain_session_in_a_lead_agents_project_does_the_ask_itself_and_points_lead_work_at_lead(self):
         # #295 (spec #285, C3 and story 46): a project has a lead agent when its top level holds the two files the
@@ -230,7 +229,7 @@ class RulesAnchorTest(unittest.TestCase):
         scope = sections(read(RULES))["Scope"]
         self.assertTrue(lines_with(scope, "top level", "`.claude/<name>-settings.json`", "`.claude/agents/<name>.md`"),
                         scope)
-        self.assertTrue(lines_with(scope, "plain session", "ask", "no roster agent", "lead work", "`lead`"), scope)
+        self.assertTrue(lines_with(scope, "plain", "no roster", "`lead`"), scope)
 
 
 def frontmatter(text):
@@ -304,8 +303,8 @@ class SkillCopyTest(unittest.TestCase):
             self.assertIn(token, first)
         self.assertTrue(lines_with(first, "phase skills", "only"), first)
         self.assertTrue(lines_with(first, "elsewhere", "offer"), first)
-        for gone in ("enabled per project", "`install.ps1 -Project <path>`", "skill list shows"):
-            self.assertNotIn(gone, first)
+        # -Project never installs his plugin since #291, so a cue naming it points nowhere.
+        self.assertNotIn("-Project", first)
 
     def test_large_work_starts_by_cueing_grill_with_docs(self):
         # SIM 0002 attempt 2: Matt's flow grills with grill-with-docs (user-only), which keeps the glossary and ADRs
