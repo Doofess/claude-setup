@@ -2980,6 +2980,9 @@ SHELLS = (("cmd", True), ("powershell", POWERSHELL), ("pwsh", PWSH), ("git-bash"
 # A first prompt with a quoted phrase and each character cmd reads as syntax (PR #300 review): a launcher that read a
 # word in an `if` stopped before claude started.
 PROMPT = ['make the "hello world" logo', "fix x & (y) | z", "100% done! ^ a=b", "a)b c"]
+# Words with no space, which both PowerShells hand a batch file unquoted, as cmd does here. A bare ^ is not among them:
+# the cmd line that runs any batch file eats it before the launcher starts.
+SPACELESS = ["hi!", "a)b", "x=y", "100%", "a,b;c"]
 
 
 def shell_words(shell, words):
@@ -3152,7 +3155,7 @@ class DesignerLauncherBase:
                     self.skipTest("%s is not on this PC" % shell)
                 want = PROMPT if shell in ("cmd", "git-bash") else self.typed(shell, bin_dir, PROMPT, command="claude")
                 self.assertEqual(self.typed(shell, bin_dir, PROMPT)[6:], want)
-                self.assertEqual(self.typed(shell, bin_dir, ["hi!"])[6:], ["hi!"])
+                self.assertEqual(self.typed(shell, bin_dir, SPACELESS)[6:], SPACELESS)
                 if shell in ("cmd", "git-bash"):   # both PowerShells drop an empty word on its way to a batch file
                     self.assertEqual(self.typed(shell, bin_dir, [""])[6:], [""])
 
@@ -3613,10 +3616,11 @@ class LeadLauncherShellTest(unittest.TestCase):
         # passes on what typing the (batch file) claude itself there gives.
         self.lead_files()
         for shell in self.each_shell():
-            code, other, rec = self.lead(shell, PROMPT + ["hi!"])
+            code, other, rec = self.lead(shell, PROMPT + SPACELESS)
             self.assertIsNotNone(rec, other)
             self.assertEqual((code, other), (0, []))
-            want = PROMPT + ["hi!"]
+            self.assertEqual(rec["ARGV"][-len(SPACELESS):], SPACELESS)
+            want = PROMPT + SPACELESS
             if shell not in ("cmd", "git-bash"):
                 direct = run_ps([{"powershell": POWERSHELL, "pwsh": PWSH}[shell], "-NoProfile", "-Command",
                                  "claude " + shell_words(shell, want)],
