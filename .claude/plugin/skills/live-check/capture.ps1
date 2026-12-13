@@ -10,22 +10,6 @@ if ($Launcher -and $Agent) {
   Write-Output "refused: -Launcher $Launcher starts its own agent, as the $Launcher command does. Drop -Agent."
   exit 1
 }
-# Why dontAsk, and only dontAsk, when a turn runs (#113): the turn runs in a session with none of the calling agent's
-# guards, so it refuses every tool call it would ask about (a plan-mode demo with a prompt acted as the lead in the real
-# checkout on 2026-11-30). An -Agent counts (#223): its initialPrompt runs a turn; so does the designer's launch, whose
-# first turn is /designer:loop when no -Prompt is given. With none no turn runs, and -Mode draws any mode's label.
-$turns = [bool]($Prompt -or $Agent -or $Launcher -eq 'designer')
-# Why -Then needs a first turn (#223): it is typed once the first turn ends, so with none it would wait out -TurnWait.
-if ($Then -and -not $turns) {
-  Write-Output 'refused: -Then is typed once the first turn ends, and a demo with no -Prompt or -Agent runs none. Pass the prompt as -Prompt.'
-  exit 1
-}
-# Why not with both (#226): whether an agent's initialPrompt and -Prompt run as two first turns is unprobed; if they do,
-# -Then is typed into a busy session.
-if ($Then -and $Agent -and $Prompt) {
-  Write-Output 'refused: -Then waits for one first turn, and -Agent with -Prompt may run two. Drop -Agent or -Prompt.'
-  exit 1
-}
 # Why no leading !, &, # or - (PR #225 review; #226): a typed ! runs a shell command no permission mode gates, & and #
 # are refused unprobed as TUI prefixes too, and claude.exe reads a -Prompt's leading - as an option and does not start.
 if ($Prompt.TrimStart() -match '^[!&#-]' -or $Then.TrimStart() -match '^[!&#-]') {
@@ -64,11 +48,6 @@ if ($word -and $word -notmatch '\s') {
     exit 1
   }
 }
-if (-not $Mode) { $Mode = if ($turns) { 'dontAsk' } else { 'bypassPermissions' } }
-if ($turns -and $Mode -cne 'dontAsk') {
-  Write-Output "refused: a demo with -Prompt, -Agent or -Then runs only in dontAsk, not '$Mode'. Drop -Mode, or drop those to draw another mode's label."
-  exit 1
-}
 # Why a plain name (#224): a demo's project folder is a subfolder of the one standing scratch folder the owner trusted,
 # so a check never starts in, or makes, a folder anywhere else under C:\dev.
 if ($Project -and $Project -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_-]*$') {
@@ -89,6 +68,7 @@ $dir = if ($projectDir) { $projectDir } elseif ($Worktree) { (Resolve-Path $Work
 $launch = @()
 $launchSettings = ''
 $firstPrompt = $Prompt
+$leadTurn = $false
 if ($Launcher) {
   $plugin = if ($Worktree) { Join-Path (Resolve-Path $Worktree).Path "plugins\$Launcher" } else { Join-Path $HOME ".claude\claude-setup-plugins\$Launcher" }
   if (-not (Test-Path -LiteralPath $plugin -PathType Container)) {
@@ -122,6 +102,45 @@ if ($Launcher -eq 'lead') {
   if (Test-Path -LiteralPath $projectPlugin -PathType Container) { $launch += '--plugin-dir', $projectPlugin }
   $launch += '--plugin-dir', $plugin
   $launchSettings = $leadFiles[0].FullName
+  # Why read from its file (PR #300 review round 2): `lead` starts --agent <name> as -Agent does, so the lead agent's
+  # initialPrompt runs a turn. Only a frontmatter that ends and names no initialPrompt runs none; a file that cannot be
+  # read, or has no such frontmatter, counts as a turn.
+  $leadTurn = $true
+  try {
+    $lines = [IO.File]::ReadAllLines($leadAgent)
+    if ($lines.Count -and $lines[0].Trim() -ceq '---') {
+      foreach ($line in ($lines | Select-Object -Skip 1)) {
+        if ($line -match '^\s*[''"]?initialPrompt[''"]?\s*:') { break }
+        if ($line.Trim() -ceq '---') { $leadTurn = $false; break }
+      }
+    }
+  } catch { }
+}
+# Why dontAsk, and only dontAsk, when a turn runs (#113): the turn runs in a session with none of the calling agent's
+# guards, so it refuses every tool call it would ask about (a plan-mode demo with a prompt acted as the lead in the real
+# checkout on 2026-11-30). An -Agent counts (#223): its initialPrompt runs a turn; so does the designer's launch, whose
+# first turn is /designer:loop when no -Prompt is given, and a lead launch whose agent has an initialPrompt. -Agent
+# always counts, as it may name an agent from any folder or plugin; the lead's file is the one found above. With none
+# no turn runs, and -Mode draws any mode's label.
+$turns = [bool]($Prompt -or $Agent -or $Launcher -eq 'designer' -or $leadTurn)
+# Why -Then needs a first turn (#223): it is typed once the first turn ends, so with none it would wait out -TurnWait.
+if ($Then -and -not $turns) {
+  Write-Output ('refused: -Then is typed once the first turn ends, and a demo with no -Prompt, -Agent, -Launcher ' +
+    'designer or lead agent with an initialPrompt runs none. Pass the prompt as -Prompt.')
+  exit 1
+}
+# Why not with both (#226): whether an agent's initialPrompt and -Prompt run as two first turns is unprobed; if they do,
+# -Then is typed into a busy session. A lead agent's initialPrompt is the same case.
+if ($Then -and $Prompt -and ($Agent -or $leadTurn)) {
+  Write-Output ('refused: -Then waits for one first turn, and -Prompt beside an agent''s initialPrompt (-Agent, or a ' +
+    'lead agent that has one) may run two. Drop -Prompt, or -Agent.')
+  exit 1
+}
+if (-not $Mode) { $Mode = if ($turns) { 'dontAsk' } else { 'bypassPermissions' } }
+if ($turns -and $Mode -cne 'dontAsk') {
+  Write-Output ("refused: a demo that runs a turn (-Prompt, -Agent, -Then, -Launcher designer, or a lead agent with " +
+    "an initialPrompt) runs only in dontAsk, not '$Mode'. Drop -Mode, or drop those to draw another mode's label.")
+  exit 1
 }
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
