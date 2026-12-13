@@ -35,7 +35,7 @@ Setting up a new PC in full and daily use: [docs/manual.md](docs/manual.md).
 **claude-setup's own toolset**, installed nowhere else:
 
 - Matt Pocock's skills plugin at project scope, with his per-repo setup: GitHub Issues as the tracker, the five default triage labels, and single-context domain docs (`docs/agents/`, `GLOSSARY.md`).
-- An 11-agent roster in `.claude/agents/`: five builders, two scouts, three verifiers and a merger. CLAUDE.md says when the lead uses each. Each has only the tools its job needs, and guards with their reasons: builders cannot push, the merger cannot touch main, no agent can stop a process but a live-check demo window, a scout's Write tool reaches only its notes folder, and its git and gh calls are read-only outside a probe's scratch repo in the temp folder. A guard that cannot run refuses the call.
+- An 11-agent roster in `.claude/agents/`: five builders, two scouts, three verifiers and a merger. CLAUDE.md says when the lead uses each. Each has only the tools its job needs, and guards with their reasons: builders cannot push, the merger cannot touch main, a scout's Write tool reaches only its notes folder, and its git and gh calls are read-only outside a probe's scratch repo in the temp folder. A guard that cannot run refuses the call.
 - Three project trims (`built-in-browser`, `chrome-browser`, `claude-api`), claude.ai connectors off, the pre-merge gate, and a Playwright browser that only the live checker starts.
 
 ## The lead and the roster

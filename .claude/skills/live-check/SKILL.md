@@ -25,7 +25,7 @@ Three scripts, run from the repo root with `pwsh -NoProfile -File`, and `empty_s
 - `-Worktree` writes a temp `--settings` file: `statusLine.command` runs the worktree's `statusbar.py`, `env.CLAUDE_CODE_PLUGIN_DIRS` loads the worktree's `mods/session-cards`. Use it to check a branch without merging or running its `install.ps1`.
 - `-Project <name>` starts the demo in `C:\dev\livecheck-scratch\<name>` (see "A project folder" below), with `-Worktree` too. Without it, the demo starts in the current folder or the `-Worktree`. A name with anything but letters, digits, `-` and `_`, or a subfolder that is missing, is refused (exit 1) before a window starts.
 - `-PluginDir` adds `--plugin-dir`: a probe mod beside the installed ones (say, a `session.start` hook that tries an API after a delay).
-- Finds the window with EnumWindows, captures with `PrintWindow` (never a screen grab: the user may be in a fullscreen game), then stops the demo through `stop-demo.ps1`. Exits 0 when the PNG was saved (and, with `-Then`, the second turn ended), even if the demo had already exited, and cleans up whatever failed. Never kill `WindowsTerminal.exe` or any other `claude.exe`: the live session is one.
+- Finds the window with EnumWindows, captures with `PrintWindow` (never a screen grab: the user may be in a fullscreen game), then stops the demo through `stop-demo.ps1`. Exits 0 when the PNG was saved (and, with `-Then`, the second turn ended), even if the demo had already exited, and cleans up whatever failed.
 - `-Keep` leaves the demo running for further probing and prints its stop command, by the script's absolute path, so it works from any folder. Run that command as printed.
 
 ## stop-demo.ps1: stop a kept demo
@@ -36,7 +36,7 @@ Three scripts, run from the repo root with `pwsh -NoProfile -File`, and `empty_s
 - Stops only the `claude.exe` whose command line carries `livecheck-<token>.json` and prints what it stopped. It never stops Windows Terminal, OpenConsole, conhost or a parent.
 - Then, always, sends `WM_CLOSE` to its window (`LIVECHK` and the token's first 8 hex) and removes the temp settings file and a `-Then` demo's markers beside it: also when the demo had already exited, or exited during the stop, or the stop was denied.
 - Exit 0 when the demo is stopped or was already gone. Exit 1 for a denied stop, and for more than one such process, where it stops and closes nothing.
-- The agents that preload this skill carry `demo_guard.py`. It allows this script only as the whole command, by its repo path or an absolute path ending in it, with the token written out, and refuses every other way of stopping a process.
+- Stop a kept demo only through this script, as the whole command with the token written out, and never `WindowsTerminal.exe` or any other `claude.exe` by hand: Windows Terminal hosts every window and the user's own session is a `claude.exe`. This rule is an instruction; no guard enforces it.
 
 ## A project folder: C:\dev\livecheck-scratch
 

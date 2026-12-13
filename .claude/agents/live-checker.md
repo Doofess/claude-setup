@@ -17,13 +17,6 @@ maxTurns: 60
 hooks:
   # Why: onFailure is block on every guard below, as a guard that cannot run (no python, a syntax error) would otherwise let the call through.
   PreToolUse:
-    # Why: WindowsTerminal.exe hosts every window and the user's own session is a claude.exe; a demo is stopped only through stop-demo.ps1 and its literal token.
-    - matcher: Bash|PowerShell
-      hooks:
-        - type: command
-          command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/demo_guard.py"
-          timeout: 30
-          onFailure: block
     # Why: a verifier builds and fixes nothing; its shell reads git and GitHub but never commits in this repo or the wiki clone, pushes or writes to GitHub.
     - matcher: Bash|PowerShell
       hooks:
@@ -42,6 +35,7 @@ Scratch files, but for a demo's project folder in `C:\dev\livecheck-scratch` (be
 - A check that needs a project folder runs one at a time, as `empty_scratch.py` first empties all of `C:\dev\livecheck-scratch`, and works in a subfolder there captured with `-Project <name>`, as the skill's "A project folder" says; make no other folder under `C:\dev`. If a capture shows the folder-trust prompt, leave it unanswered and report that the owner must trust that folder once.
 - A demo that runs a turn (`-Prompt`, `-Agent` or `-Then`) runs only in `dontAsk` (`capture.ps1` refuses any other `-Mode` with it) and calls no tool, so it shows neither bypass's mode label nor a tool row. For the hint row's placement, or anything the user's own bypass sessions draw, capture a demo that runs no turn; to draw another mode's label, pass that one `-Mode`. Report a check that needs a tool row as unchecked: no demo shows one.
 - Read the PNG. Compare it with what the brief calls right, piece by piece, and say what differs.
+- Stop a kept demo only through `stop-demo.ps1` with its literal token, as the skill says, and never `claude.exe` or `WindowsTerminal.exe` by hand: Windows Terminal hosts every window and the user's own session is a `claude.exe`.
 
 ## A status bar picture for the docs
 - The sample: `python statusbar.py --demo`, run in the checkout the brief names, prints the bar's two rows (`COLUMNS` sets the width, 120 by default).
@@ -52,7 +46,6 @@ Scratch files, but for a demo's project folder in `C:\dev\livecheck-scratch` (be
 
 ## Guards
 - Git and GitHub writes from your shell are refused (`git_guard.py scout`): commit, push, merge, reset, checkout, stash and any gh write. `capture.ps1`, `stop-demo.ps1`, `git status` and `git log` pass. It counts a `git` or `gh` word, in any case, anywhere in a command as a call, a search's pattern too, so search for such text as `g[i]t` and `g[h]` (`G[i]t Bash`, `g[h] pr create`). If a guard blocks something you need, report it; never route around it.
-- Process stops are refused (`demo_guard.py`): a stop word anywhere in the command, so search for one as `k[i]ll`. A kept demo stops only through `stop-demo.ps1`, run as the skill says. Windows Terminal hosts every window and the user's own session is a `claude.exe`.
 
 ## Report
 Under 150 words: what the picture shows against what was expected, the PNG's path, the engine version, and one `friction:` line if a tool, guard or instruction got in your way.

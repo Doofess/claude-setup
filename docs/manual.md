@@ -317,9 +317,8 @@ This repo is a project like any other, with a toolset of its own that is install
   `.mcp.json`: no MCP server starts with a session.
 - **Guards on the agents**: small hook scripts in `.claude/hooks/`, each wired in the agent's own file with its reason
   beside it. Code builders get their edits checked (the 5.1 parse, ruff, Biome); builders cannot push; the merger
-  cannot force-push or touch main; no agent can stop a process but a live-check demo window, through its stop script;
-  a scout can write only its notes, in the wiki clone, and a probe's scratch repo in the temp folder. A guard that
-  cannot run (no python, a broken script) refuses the call.
+  cannot force-push or touch main; a scout can write only its notes, in the wiki clone, and a probe's scratch repo in
+  the temp folder. A guard that cannot run (no python, a broken script) refuses the call.
 - **Agent worktrees start at the lead's HEAD** (`worktree.baseRef` in `.claude/settings.json`), so a builder begins on
   the integration branch.
 - **The gate**: the pre-merge gate hook, wired in `.claude/settings.json`.
@@ -337,17 +336,17 @@ a brief only names the ticket, the integration branch and pointers.
 
 | Agent | Tools | Skills it preloads | MCP server | Guards (`.claude/hooks/`) |
 |---|---|---|---|---|
-| `statusbar-dev` (Sonnet, high) | Read, Edit, Write, Grep, Glob, Bash | `tdd` | none | edit check, builder git guard, demo guard |
-| `mod-dev` (Opus, high) | those plus Skill | `tdd`, `plugin-authoring` | none | edit check, builder git guard, demo guard |
-| `installer-dev` (Opus, high) | `statusbar-dev`'s plus PowerShell | `tdd` | none | edit check, builder git guard, demo guard |
-| `skill-writer` (Opus, high) | `installer-dev`'s plus Skill | `tdd`, `writing-for-agents` | none | edit check, builder git guard, demo guard |
-| `docs-writer` (Sonnet, medium) | Read, Edit, Write, Grep, Glob, Bash | none | none | builder git guard, demo guard |
-| `engine-scout` (Sonnet, medium) | Read, Grep, Glob, Bash, PowerShell, WebFetch, WebSearch, Write | `live-check` | none | notes guard (its Write reaches only `shared/notes/claude-code` in the wiki clone), scout git guard, demo guard |
-| `platform-scout` (Sonnet, medium) | same as `engine-scout` | none | Microsoft Learn (remote) | notes guard (`shared/notes/windows`), scout git guard, demo guard |
-| `live-checker` (Sonnet, medium) | Read, Write, Grep, Glob, Bash, PowerShell | `live-check` | Playwright browser, 19 of its tools disallowed | scout git guard, demo guard |
-| `machine-checker` (Sonnet, medium) | Read, Grep, Glob, Bash, PowerShell | `setup-check` | none | scout git guard, demo guard |
-| `test-runner` (Haiku, low) | Bash, Read | none | none | scout git guard, demo guard |
-| `merger` (Sonnet, medium) | Read, Edit, Grep, Glob, Bash | none | none | edit check, merger git guard, demo guard |
+| `statusbar-dev` (Sonnet, high) | Read, Edit, Write, Grep, Glob, Bash | `tdd` | none | edit check, builder git guard |
+| `mod-dev` (Opus, high) | those plus Skill | `tdd`, `plugin-authoring` | none | edit check, builder git guard |
+| `installer-dev` (Opus, high) | `statusbar-dev`'s plus PowerShell | `tdd` | none | edit check, builder git guard |
+| `skill-writer` (Opus, high) | `installer-dev`'s plus Skill | `tdd`, `writing-for-agents` | none | edit check, builder git guard |
+| `docs-writer` (Sonnet, medium) | Read, Edit, Write, Grep, Glob, Bash | none | none | builder git guard |
+| `engine-scout` (Sonnet, medium) | Read, Grep, Glob, Bash, PowerShell, WebFetch, WebSearch, Write | `live-check` | none | notes guard (its Write reaches only `shared/notes/claude-code` in the wiki clone), scout git guard |
+| `platform-scout` (Sonnet, medium) | same as `engine-scout` | none | Microsoft Learn (remote) | notes guard (`shared/notes/windows`), scout git guard |
+| `live-checker` (Sonnet, medium) | Read, Write, Grep, Glob, Bash, PowerShell | `live-check` | Playwright browser, 19 of its tools disallowed | scout git guard |
+| `machine-checker` (Sonnet, medium) | Read, Grep, Glob, Bash, PowerShell | `setup-check` | none | scout git guard |
+| `test-runner` (Haiku, low) | Bash, Read | none | none | scout git guard |
+| `merger` (Sonnet, medium) | Read, Edit, Grep, Glob, Bash | none | none | edit check, merger git guard |
 
 The builders (the first five rows) run in a worktree of their own, fresh per ticket. The three verifiers and the merger
 skip both CLAUDE.md files and the auto-memory index (`omitClaudeMd`): their own file and preloads carry their job, so
