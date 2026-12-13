@@ -69,10 +69,11 @@ Every command below that fetches, tracks, pulls or pushes the PR's branch is for
    PR, in the project's tracker (on GitHub Issues,
    `gh issue create -R <owner>/<repo> --title <title> --body-file <file> --label needs-triage`: the PR's owner and
    repository, a title that quotes no merge command, the body a separate file in the temp folder, written with the
-   file-writing tool as step 6's is), and a `Refs #N` line in the PR's description. If an earlier round's record left
-   findings to an open issue, comment there instead (`gh issue comment <N> -R <owner>/<repo> --body-file <file>`).
-   With no tracker, list them as known limits in the PR's description. Commit the fixes on the PR's branch, in the
-   checkout or worktree that has it, and run the project's checks; step 6 pushes them.
+   file-writing tool as step 6's is; if gh reports the label missing, without `--label`), and a `Refs #N` line in the
+   PR's description. If an earlier round's record left findings to an open issue, comment there instead
+   (`gh issue comment <N> -R <owner>/<repo> --body-file <file>`). With no tracker, list them as known limits in the
+   PR's description. Commit the fixes on the PR's branch, in the checkout or worktree that has it, and run the
+   project's checks; step 6 pushes them.
 6. **Record.** Each round records: the PR's record comments are what `round` counts. Write the round's verdicts to
    `pre-merge-<owner>.<repo>-<n>-r<k>.txt` (`<k>` the round, owner and repository in lowercase; if it exists, read it
    first) in the system temp folder with the file-writing tool, not a shell heredoc or `echo`: the gate refuses any
@@ -94,15 +95,14 @@ Every command below that fetches, tracks, pulls or pushes the PR's branch is for
    `gh pr merge <PR url> --auto --merge --match-head-commit <headRefOid>`): GitHub itself refuses the merge if the head
    moves after the gate's check. The gate lets it through only for the recorded head, with that flag naming it in full.
    With `--auto`, the PR is not merged yet: say so, and watch it until GitHub merges it or CI fails.
-8. **New commits after the merge is on** (failing CI or a merge conflict, as step 5 allows): commit on the PR's branch, in the checkout or
-   worktree that has it, as needed, but run `gh pr merge <PR url> --disable-auto` as its own command before the push
+8. **New commits after the merge is on** (failing CI or a merge conflict, as step 5 allows): commit on the PR's
+   branch, in the checkout or worktree that has it, as needed, but run `gh pr merge <PR url> --disable-auto` as its own command before the push
    (the gate reads auto-merge before a command runs, so `--disable-auto && git push` is still refused), then
    `git push origin HEAD:<headRefName>` there and go back to step 2 for the new head. A lint-only or one-line fix is no exception.
 
-Tell the user: when auto-merge is on, that it is on and what the review found, from the PR's record comments (how many
-findings, what was fixed, what was left and why, naming the follow-up issue and the worst findings in it); when GitHub
-has merged it, that it merged. If the PR closes unmerged, close its follow-up as not planned
-(`gh issue close <N> -R <owner>/<repo> --reason "not planned"`).
+Tell the user what the review found, from the PR's record comments (how many findings, what was fixed, what was left and
+why, naming the follow-up issue and the worst findings in it), and that the PR merged, or that auto-merge is on until
+GitHub merges it.
 
 ## When the gate refuses
 
