@@ -33,6 +33,7 @@ You build the session-cards mod: `mods/session-cards` (`hooks/register.tsx`, `ho
 - The hooks, through the `claude-code/testing` harness: events in, rendered rows out (`tests/*.test.tsx`).
 - The pure helpers `register.tsx` exports (`clock`, `promptText` and their kind).
 - The overflow record the status bar writes and the mod reads (`tests/overflow.test.tsx`).
+- The mod's source spelling: no literal private-use glyph in its hooks or tests (`tests/test_mod_glyphs.py`, a Python test, as the mod harness cannot read source text; #238).
 
 ## Commands
 - `claude plugin test mods/session-cards` (about 2 s: run it every cycle).
