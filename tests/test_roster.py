@@ -878,6 +878,25 @@ class RosterTest(unittest.TestCase):
             if module.startswith("test_") and module.endswith(".py"):
                 self.assertTrue(re.search(r"\b%s\b" % module[:-3], named), module)
 
+    def test_a_code_builder_lists_its_own_agreed_new_test_module_under_its_standing_seams(self):
+        # #314 (SIM 0060): #238's mod-dev added tests/test_mod_glyphs.py and stopped at step 6, red on the pin above,
+        # since .claude/agents/ is skill-writer's area. The seam line now stays in the ticket that adds the module
+        # (decision 1), only for a module the brief or ticket names or the lead agreed (2), in the shared step 3 (3).
+        for name in CODE_BUILDERS:
+            loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
+            step = loop[loop.index("3. **Seams.**"):loop.index("4. **")]
+            for token in ("new test module", "brief", "ticket", "the lead agreed", "`## Standing seams`"):
+                self.assertIn(token, step, name)
+            self.assertTrue(self.section(name, "Standing seams"), name)  # the heading step 3 names resolves
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            rule = f.read().split("\n### Ticket routing\n", 1)[1].split("\n## ", 1)[0]
+        doc_line = lines_with_text(rule, "doc lines stay in that ticket")
+        self.assertEqual(len(doc_line), 1, rule)
+        lines = rule.splitlines()
+        beside = lines[lines.index(doc_line[0]) + 1]
+        for token in ("seam line", "`## Standing seams`"):
+            self.assertIn(token, beside)
+
     def test_matts_skills_read_a_ticket_routing_rule_that_points_at_the_roster_table(self):
         # #120: to-tickets cut slices across builder areas and named no builder, so a ticket fit no one spawn. The rule
         # sits in the Agent skills block, which Matt's skills read, and points at the table (SIM 0006: copies drift).
