@@ -1275,6 +1275,58 @@ class SkillOverridesMergeBase:
 per_engine(SkillOverridesMergeBase, globals())
 
 
+ARTIFACT_DENIES = ["Artifact", "ArtifactComments", "ArtifactData", "ArtifactCheck"]
+ARTIFACT_SKILLS = ["artifact-design", "artifact-diagramming", "artifact-capabilities"]
+
+
+class ArtifactsOffMergeBase:
+    """The repo's template turns Claude artifacts off (#302): its permissions.deny joins the PC's own, and its artifact-*
+    overrides win, on every run."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.script = os.path.join(cls.tmp, "overrides.ps1")
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(OVERRIDES_DRIVER.replace("{HELPERS}", merge_helpers()))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    merge = SkillOverridesMergeBase.merge
+
+    def test_the_deny_joins_the_pcs_own_and_default_mode_stays_bypass(self):
+        merged = self.merge({"permissions": {"defaultMode": "bypassPermissions", "allow": ["Bash(ls:*)"],
+                                             "deny": ["Bash(rm:*)", "Read(./.env)"]}})
+        self.assertEqual(merged["permissions"], {
+            "defaultMode": "bypassPermissions", "allow": ["Bash(ls:*)"],
+            "deny": ["Bash(rm:*)", "Read(./.env)"] + ARTIFACT_DENIES})
+
+    def test_a_deny_the_pc_dropped_comes_back_once(self):
+        merged = self.merge({"permissions": {"deny": ["ArtifactData", "Bash(rm:*)"]}})
+        self.assertEqual(merged["permissions"]["deny"], ["ArtifactData", "Bash(rm:*)", "Artifact", "ArtifactComments",
+                                                         "ArtifactCheck"])
+        self.assertEqual(merged["permissions"]["defaultMode"], "bypassPermissions")
+
+    def test_a_pc_without_permissions_gets_the_four_denies(self):
+        merged = self.merge({"theme": "x"})
+        self.assertEqual(merged["permissions"], {"defaultMode": "bypassPermissions", "deny": ARTIFACT_DENIES})
+
+    def test_an_artifact_skill_turned_back_on_is_off_again(self):
+        merged = self.merge({"skillOverrides": {"artifact-design": "on", "mine": "off"}})
+        for name in ARTIFACT_SKILLS:
+            self.assertEqual(merged["skillOverrides"][name], "off", name)
+        self.assertEqual(merged["skillOverrides"]["mine"], "off")
+
+    def test_a_second_merge_changes_nothing(self):
+        once = self.merge({"permissions": {"deny": ["Bash(rm:*)"]}, "skillOverrides": {"mine": "off"}})
+        self.assertEqual(self.merge(once), once)
+
+
+per_engine(ArtifactsOffMergeBase, globals())
+
+
 RETRACT_DRIVER = """param([string]$SettingsFile, [string]$TemplateFile, [string]$StateFile)
 $ErrorActionPreference = 'Stop'
 {HELPERS}

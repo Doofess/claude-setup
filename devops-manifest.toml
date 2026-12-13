@@ -808,7 +808,7 @@ name = "Template Claude artifacts off"
 status = "being built"
 spec = "#285"
 area = "installer-dev"
-does = "permissions.deny on the Artifact tool and its siblings (ArtifactComments, ArtifactData, ArtifactCheck) keeps the built-in claude-artifacts MCP server, its tools and its instructions out of every CLI session and its subagents, and the template's skillOverrides turn off every artifact-* skill an interactive session lists (a 2.1.346 print-mode probe found artifact-design, artifact-diagramming, artifact-capabilities); the deny merges into a PC's own deny list. Chosen over enableArtifact false, which also drops the session scratchpad line (engine 2.1.346)."
+does = "The template's permissions.deny on the Artifact tool and its siblings (ArtifactComments, ArtifactData, ArtifactCheck) keeps the built-in claude-artifacts MCP server, its tools and its instructions out of every CLI session and its subagents, and its skillOverrides turn off every artifact-* skill an interactive session lists (a 2.1.346 print-mode probe found artifact-design, artifact-diagramming, artifact-capabilities); the deny merges into a PC's own deny list, keeping its entries, and both are written back on every run. Chosen over enableArtifact false, which also drops the session scratchpad line (engine 2.1.346)."
 decided = "#285 (the user's decision of 2026-12-13)"
 
 [feature.installer-template-auto-compact-windows]
@@ -864,8 +864,8 @@ name = "Template skill trims"
 status = "shipped"
 spec = "#285"
 area = "installer-dev"
-does = "The template's skillOverrides turn off the 10 skills no project uses (docx, pdf, pptx, xlsx, docs, dataviz, computer-use, anthropic-skills:deep-research, claude-approvals, fewer-permission-prompts); a project turns off more in its own, and a PC's own overrides stay."
-decided = "#62, #75"
+does = "The template's skillOverrides turn off 13 skills: the 10 no project uses (docx, pdf, pptx, xlsx, docs, dataviz, computer-use, anthropic-skills:deep-research, claude-approvals, fewer-permission-prompts) and the three artifact-* skills (artifact-design, artifact-diagramming, artifact-capabilities; see installer-template-artifacts-off); a project turns off more in its own, and a PC's own overrides stay."
+decided = "#62, #75, #285 (the user's decision of 2026-12-13)"
 
 [feature.installer-terminal-colour-scheme]
 name = "Installer terminal colour scheme"
