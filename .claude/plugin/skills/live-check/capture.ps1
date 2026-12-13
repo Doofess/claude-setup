@@ -1,7 +1,7 @@
 param([Parameter(Mandatory)][string]$Out, [int]$Columns = 120, [int]$Rows = 30, [string]$Prompt = '',
       [string]$Worktree = '', [string]$Mode = '', [int]$Wait = 20, [string]$PluginDir = '', [string]$Agent = '',
       [string]$Then = '', [int]$TurnWait = 180, [string]$Project = '', [ValidateSet('lead', 'designer')][string]$Launcher = '',
-      [switch]$Keep)
+      [string]$Background = '', [switch]$NoStatusLine, [switch]$Tools, [switch]$Keep)
 # Starts a demo claude.exe in its own Windows Terminal window, captures it with PrintWindow, then stops only that
 # claude.exe through stop-demo.ps1 (with -Keep, prints the stop command instead).
 $ErrorActionPreference = 'Stop'
@@ -54,7 +54,35 @@ if ($Project -and $Project -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_-]*$') {
   Write-Output "refused: -Project takes a subfolder name of C:\dev\livecheck-scratch (letters, digits, - and _), not '$Project'."
   exit 1
 }
+# Why a hex colour only (#320): the mod reads TERMINAL_BACKGROUND as #rrggbb or rrggbb, and the scheme is picked from it.
+if ($Background -and $Background -notmatch '^#?[0-9A-Fa-f]{6}\z') {
+  Write-Output "refused: -Background takes a colour as #rrggbb or rrggbb, not '$Background'."
+  exit 1
+}
+$scheme = ''
+if ($Background) {
+  # Why these (#320): Windows Terminal's bundled schemes since 1.0 (its defaults.json), so each name exists on any PC.
+  # The nearest background wins, the first of a tie; none is #f6f5f3, which gets One Half Light (#FAFAFA).
+  $schemes = [ordered]@{ 'Campbell' = '0C0C0C'; 'Campbell Powershell' = '012456'; 'Vintage' = '000000';
+    'One Half Dark' = '282C34'; 'One Half Light' = 'FAFAFA'; 'Solarized Dark' = '002B36'; 'Solarized Light' = 'FDF6E3';
+    'Tango Dark' = '000000'; 'Tango Light' = 'FFFFFF' }
+  $want = $Background.TrimStart('#')
+  $best = [double]::MaxValue
+  foreach ($name in $schemes.Keys) {
+    $distance = 0
+    foreach ($i in 0, 2, 4) {
+      $distance += [Math]::Pow([Convert]::ToInt32($want.Substring($i, 2), 16) - [Convert]::ToInt32($schemes[$name].Substring($i, 2), 16), 2)
+    }
+    if ($distance -lt $best) { $best = $distance; $scheme = $name }
+  }
+  Write-Output "background ${Background}: Windows Terminal scheme $scheme (#$($schemes[$scheme]))"
+}
 $projectDir = if ($Project) { 'C:\dev\livecheck-scratch\' + $Project } else { '' }
+# Why a project folder (#236): the tools' file rules reach that fresh scratch folder alone, never a checkout's files.
+if ($Tools -and -not $Project) {
+  Write-Output 'refused: -Tools confines the demo''s tools to its project folder: pass -Project <name>.'
+  exit 1
+}
 # Why refused when missing: Windows Terminal would open the window on an error, and the capture would show that.
 if ($projectDir -and -not (Test-Path -LiteralPath $projectDir -PathType Container)) {
   Write-Output ("refused: $projectDir is missing. Empty the scratch folder with empty_scratch.py, then make the " +
@@ -136,6 +164,12 @@ if ($Then -and $Prompt -and ($Agent -or $leadTurn)) {
     'lead agent that has one) may run two. Drop -Prompt, or -Agent.')
   exit 1
 }
+# Why -Tools needs a turn (#236): the tools are the turn's; with none, -Tools would change nothing the picture shows.
+if ($Tools -and -not $turns) {
+  Write-Output ('refused: -Tools gives a turn its tools, and a demo with no -Prompt, -Agent, -Launcher designer or ' +
+    'lead agent with an initialPrompt runs none. Pass the prompt as -Prompt.')
+  exit 1
+}
 if (-not $Mode) { $Mode = if ($turns) { 'dontAsk' } else { 'bypassPermissions' } }
 if ($turns -and $Mode -cne 'dontAsk') {
   Write-Output ("refused: a demo that runs a turn (-Prompt, -Agent, -Then, -Launcher designer, or a lead agent with " +
@@ -172,6 +206,14 @@ if ($Worktree) {
     env        = [ordered]@{ CLAUDE_CODE_PLUGIN_DIRS = "$wt/mods/session-cards" }
   }
 } else { $cfg = [ordered]@{} }
+# Why an empty command (#320): it drops the status line for this one session, the user's and a launcher's alike, so the
+# mod's own bar draws (2.1.346, observed); a null or {} statusLine is a settings error that skips the whole file.
+if ($NoStatusLine) { $cfg['statusLine'] = [ordered]@{ type = 'command'; command = '' } }
+# Why the settings env (#320): it reaches the mod's $.env.get (2.1.346, observed), whatever env wt hands the window.
+if ($Background) {
+  if (-not $cfg.Contains('env')) { $cfg['env'] = [ordered]@{} }
+  $cfg['env']['TERMINAL_BACKGROUND'] = $Background
+}
 # Why a Stop hook for -Then (#223): the engine runs it at each turn's end, with the transcript's path (2.1.337, probed
 # from a --settings file in a dontAsk print session), so -Then is typed once the first turn has ended, not after a guess.
 # Why a SessionStart hook too (PR #225 review round 2): a first prompt that is a built-in command runs no turn, so its
@@ -183,12 +225,22 @@ function New-TurnHook([string]$file) {
   $script = (Join-Path $PSScriptRoot 'turn_end.py').Replace([string][char]92, '/')
   [ordered]@{ type = 'command'; command = ('python -I -S "{0}" "{1}"' -f $script, $file.Replace([string][char]92, '/')) }
 }
+$hooks = [ordered]@{}
 if ($Then) {
-  $cfg['hooks'] = [ordered]@{
-    SessionStart = @([ordered]@{ matcher = 'startup'; hooks = @(New-TurnHook $startMarker) })
-    Stop         = @([ordered]@{ hooks = @(New-TurnHook $marker) })
-  }
+  $hooks['SessionStart'] = @([ordered]@{ matcher = 'startup'; hooks = @(New-TurnHook $startMarker) })
+  $hooks['Stop'] = @([ordered]@{ hooks = @(New-TurnHook $marker) })
 }
+# Why a hold for -Tools (#236 live check on cdf068f): an agent with no shell cannot wait, so it had finished and its row
+# was gone by the capture. A Read of livecheck-hold.txt waits in hold.py until stop-demo.ps1 removes the settings file
+# (at most 300 s, so the timeout is past it), and its marker tells Send-Then the agent is running.
+$holdMarker = [IO.Path]::ChangeExtension($marker, '.hold')
+if ($Tools) {
+  $hold = (Join-Path $PSScriptRoot 'hold.py').Replace([string][char]92, '/')
+  $holdCommand = 'python -I -S "{0}" "{1}" "{2}"' -f $hold, $holdMarker.Replace([string][char]92, '/'),
+    $settings.Replace([string][char]92, '/')
+  $hooks['PreToolUse'] = @([ordered]@{ matcher = 'Read'; hooks = @([ordered]@{ type = 'command'; command = $holdCommand; timeout = 330 }) })
+}
+if ($hooks.Count) { $cfg['hooks'] = $hooks }
 # Why the launcher's settings (PR #225 review round 2): `designer` and `lead` each pass their own file as --settings, so
 # a demo without its keys measures less than the real session. The demo's own keys win a clash.
 if ($launchSettings) {
@@ -208,6 +260,11 @@ if ($launchSettings) {
 function Read-Turns {
   try { if (Test-Path -LiteralPath $marker) { return , @([IO.File]::ReadAllLines($marker)) } } catch { }
   return , @()
+}
+# How many Reads of livecheck-hold.txt hold.py has held.
+function Read-Held {
+  try { if (Test-Path -LiteralPath $holdMarker) { return @([IO.File]::ReadAllLines($holdMarker)).Count } } catch { }
+  return 0
 }
 # The transcript path the SessionStart hook noted, or '' while it has none.
 function Read-Started {
@@ -254,12 +311,19 @@ function Send-Then {
   $transcript = if ($ended.Count -and $ended[-1]) { $ended[-1] } else { $started }
   $from = if ($transcript -and (Test-Path -LiteralPath $transcript)) { (Get-Item -LiteralPath $transcript).Length } else { 0 }
   Write-Output "first turn ended: typing -Then into claude.exe $($demo[0].ProcessId)"
+  $heldBefore = Read-Held
   $text = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Then))
   & python -I -S (Join-Path $PSScriptRoot 'type_prompt.py') $demo[0].ProcessId $text
   if ($LASTEXITCODE -ne 0) { Write-Output "-Then was not typed: type_prompt.py exited $LASTEXITCODE"; return }
   $deadline = (Get-Date).AddSeconds($TurnWait)
   while ((Get-Date) -lt $deadline) {
     if ((Read-Turns).Count -gt $ended.Count) { Write-Output 'second turn ended: its Stop hook ran'; $script:thenEnded = $true; return }
+    # Why a hold ends it (#236): the engine ends a turn only once its background agents finish, so a held agent's
+    # turn has no Stop before the capture.
+    if ($Tools -and (Read-Held) -gt $heldBefore) {
+      Write-Output "second turn's agent is held: its Read of livecheck-hold.txt waits for the capture"
+      $script:thenEnded = $true; return
+    }
     if ($thenNoTurn -and (Test-CommandOutput $transcript $from)) { Write-Output 'second turn ended: its command output reached the transcript'; $script:thenEnded = $true; return }
     Start-Sleep -Milliseconds 500
   }
@@ -282,8 +346,9 @@ try {
   [IO.File]::WriteAllText($settings, ($cfg | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
   # Why --no-chrome (2026-11-30): outside bypass, startup stops on the Claude in Chrome dialog, and its answer is
   # written to the global ~/.claude.json, so a demo could turn Chrome on in the user's own sessions.
-  $wtArgs = @('-w', 'new', '--size', "$Columns,$Rows", '--title', $title, '--suppressApplicationTitle', '-d', $dir,
-              'claude.exe', '--no-chrome', '--permission-mode', $Mode, '--settings', $settings)
+  $wtArgs = @('-w', 'new', '--size', "$Columns,$Rows", '--title', $title, '--suppressApplicationTitle', '-d', $dir)
+  if ($scheme) { $wtArgs += '--colorScheme', $scheme }   # a new-tab option, so before the command line
+  $wtArgs += 'claude.exe', '--no-chrome', '--permission-mode', $Mode, '--settings', $settings
   if ($PluginDir) { $wtArgs += '--plugin-dir', (Resolve-Path $PluginDir).Path }   # a probe mod, beside the installed ones
   if ($Agent) { $wtArgs += '--agent', $Agent }
   $wtArgs += $launch
@@ -291,7 +356,17 @@ try {
   # session's work. It answers in one line, so the screenshot shows the turn and nothing else runs.
   # Why --disallowedTools Agent (#119): dontAsk let an unlisted Agent call run (2.1.332), its subagent unguarded; the
   # list takes every word up to the next option, so it stays before --append-system-prompt.
-  if ($turns) {
+  # Why these rules for -Tools (#236): dontAsk refuses a Read or Edit no allow rule lists (2.1.332), so the file tools
+  # reach the project folder alone, and a subagent inherits the session's rules; Agent and SendMessage are what an
+  # agent row's check needs. Deny rules hold in any permission mode: no shell, so no push, and no web.
+  if ($turns -and $Tools) {
+    $folder = "//c/dev/livecheck-scratch/$Project/**"
+    $wtArgs += '--allowedTools', 'Agent', 'SendMessage', "Read($folder)", "Edit($folder)"
+    $wtArgs += '--disallowedTools', 'Bash', 'PowerShell', 'Monitor', 'WebFetch', 'WebSearch'
+    $wtArgs += '--append-system-prompt', ('This session is a screenshot demo in a scratch folder. Do what the ' +
+      'user''s prompt asks with the tools it names, then end your turn with one line of plain text. Load no skill ' +
+      'and ask no question.')
+  } elseif ($turns) {
     $wtArgs += '--disallowedTools', 'Agent'
     $wtArgs += '--append-system-prompt', ('This session is a screenshot demo. Answer the user''s prompt in one line ' +
       'of plain text and end your turn. Call no tool, load no skill and ask no question.')
