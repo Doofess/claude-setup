@@ -9,7 +9,7 @@ import re
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# claude-setup:setup-check, in the project plugin since #296 (spec #285, C10).
+# setup:setup-check, in the project plugin since #296 (spec #285, C10).
 SETUP_CHECK = os.path.join(ROOT, ".claude", "plugin", "skills", "setup-check", "SKILL.md")
 PLUGIN = os.path.join(ROOT, "plugins", "designer")
 AGENTS = os.path.join(PLUGIN, "agents")

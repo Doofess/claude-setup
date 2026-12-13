@@ -5,7 +5,7 @@ model: sonnet
 effort: medium
 tools: Read, Grep, Glob, Bash, PowerShell
 skills:
-  - claude-setup:setup-check
+  - setup:setup-check
 omitClaudeMd: true
 maxTurns: 40
 hooks:

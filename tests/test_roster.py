@@ -26,10 +26,13 @@ TDD = "mattpocock-skills:tdd"
 # the Agent tool; its settings file sits beside it as .claude/<name>-settings.json.
 LEAD = "claude-setup"
 LEAD_SETTINGS = os.path.join(ROOT, ".claude", LEAD + "-settings.json")
-# The project plugin (spec #285, C35, C10): this repo's own skills, named <project>:<skill>, loaded only by `lead`.
+# The project plugin (spec #285, C35, C10): this repo's own skills, named setup:<skill>, loaded only by `lead`. Not
+# claude-setup: `claude plugin validate` reserves every name starting with "claude-" (the owner's ruling on #285,
+# 2026-12-13).
+PROJECT = "setup"
 PROJECT_PLUGIN = os.path.join(ROOT, ".claude", "plugin")
-LIVE_CHECK = LEAD + ":live-check"
-SETUP_CHECK = LEAD + ":setup-check"
+LIVE_CHECK = PROJECT + ":live-check"
+SETUP_CHECK = PROJECT + ":setup-check"
 # The arguments `lead` passes here (#293), with the checkout's plugins/lead in place of the install's copy.
 LEAD_LAUNCH = "--agent %s --settings .claude/%s-settings.json --plugin-dir .claude/plugin --plugin-dir plugins/lead" % (
     LEAD, LEAD)
@@ -246,11 +249,11 @@ class RosterTest(unittest.TestCase):
             for skill in skills:
                 self.assertTrue(repo_skill(skill) or skill in OUTSIDE_SKILLS, skill)
 
-    def test_the_project_skills_live_in_the_project_plugin_named_after_the_project(self):
-        # Spec #285, stories 16, 18 and 42: only the lead and its subagents load them, as claude-setup:<skill>; a skill
+    def test_the_project_skills_live_in_the_project_plugin_named_setup(self):
+        # Spec #285, stories 16, 18 and 42: only the lead and its subagents load them, as setup:<skill>; a skill
         # left in .claude/skills/ would load in every session here, plain ones too.
         with open(os.path.join(PROJECT_PLUGIN, ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["name"], LEAD)
+            self.assertEqual(json.load(f)["name"], PROJECT)
         self.assertEqual(sorted(os.listdir(os.path.join(PROJECT_PLUGIN, "skills"))), ["live-check", "setup-check"])
         self.assertFalse(os.path.exists(os.path.join(ROOT, ".claude", "skills")))
         self.assertFalse(os.path.exists(os.path.join(ROOT, "skills", "setup-check")))

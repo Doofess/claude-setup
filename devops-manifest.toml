@@ -33,7 +33,7 @@ name = "engine-scout"
 status = "shipped"
 spec = "#285"
 area = "skill-writer"
-does = "The roster's read-only Sonnet medium scout for Claude Code facts, from the installed binary, claude-code.d.ts, the docs and live probes in dontAsk sessions (a probe of the lead's or the designer's session passes its command's arguments); it preloads claude-setup:live-check and writes only its dated notes under the wiki's shared/notes/claude-code/."
+does = "The roster's read-only Sonnet medium scout for Claude Code facts, from the installed binary, claude-code.d.ts, the docs and live probes in dontAsk sessions (a probe of the lead's or the designer's session passes its command's arguments); it preloads setup:live-check and writes only its dated notes under the wiki's shared/notes/claude-code/."
 needs = ["feature:guard-notes", "feature:guard-git-scout", "feature:skill-live-check-engine-search", "feature:project-plugin"]
 decided = "#75, #78"
 
@@ -68,7 +68,7 @@ name = "live-checker"
 status = "shipped"
 spec = "#285"
 area = "skill-writer"
-does = "The roster's Sonnet medium verifier that looks at the real thing: it screenshots demo Claude Code windows through claude-setup:live-check, which it preloads, and renders web pages and docs pictures in its own Playwright browser (@playwright/mcp 0.0.86 through npx, headless Edge, profile in memory, no click or type tools), which starts and stops with it; no CLAUDE.md, at most 60 turns."
+does = "The roster's Sonnet medium verifier that looks at the real thing: it screenshots demo Claude Code windows through setup:live-check, which it preloads, and renders web pages and docs pictures in its own Playwright browser (@playwright/mcp 0.0.86 through npx, headless Edge, profile in memory, no click or type tools), which starts and stops with it; no CLAUDE.md, at most 60 turns."
 needs = ["feature:skill-live-check-capture", "feature:skill-live-check-stop-demo", "feature:guard-git-scout", "Node, for npx", "Microsoft Edge"]
 decided = "#74, #75, #78"
 
@@ -77,7 +77,7 @@ name = "machine-checker"
 status = "shipped"
 spec = "#285"
 area = "skill-writer"
-does = "The roster's Sonnet medium verifier of this PC's setup: runs install -Check, the shell matrix and the claude-setup:setup-check procedure it preloads and reports the failing rows, repairing only when its brief says repair; no CLAUDE.md, at most 40 turns."
+does = "The roster's Sonnet medium verifier of this PC's setup: runs install -Check, the shell matrix and the setup:setup-check procedure it preloads and reports the failing rows, repairing only when its brief says repair; no CLAUDE.md, at most 40 turns."
 needs = ["feature:skill-setup-check", "feature:guard-git-scout"]
 decided = "#75, #78, #84"
 
@@ -998,7 +998,7 @@ name = "claude-setup's project plugin"
 status = "being built"
 spec = "#285"
 area = "skill-writer"
-does = "claude-setup's own skills in .claude/plugin/, loaded only by its lead agent, which `lead` starts with --plugin-dir .claude/plugin: live-check and setup-check as claude-setup:live-check and claude-setup:setup-check, which roster agents preload by those names; no .claude/skills/ is left, and claude plugin validate --strict checks it beside plugins/."
+does = "claude-setup's own skills in .claude/plugin/, the plugin named setup (claude plugin validate reserves names starting with claude-), loaded only by its lead agent, which `lead` starts with --plugin-dir .claude/plugin: live-check and setup-check as setup:live-check and setup:setup-check, which roster agents preload by those names; no .claude/skills/ is left, and claude plugin validate --strict checks it beside plugins/."
 needs = ["feature:installer-lead-launcher"]
 decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13)"
 
@@ -1364,7 +1364,7 @@ name = "setup-check skill"
 status = "shipped"
 spec = "#285"
 area = "skill-writer"
-does = "/claude-setup:setup-check, in claude-setup's project plugin, run through `lead` in the clone: from the main checkout recorded in ~/.claude/claude-setup-state.json, offers a pull when main is behind, runs shell_matrix.py, repairs any FAIL with one install run carrying the PC's kept flags, reads the clone's own `Lead settings` row through -Check -Project, and hands the user the command for each row the installer cannot fix, another app's kept settings among them."
+does = "/setup:setup-check, in claude-setup's project plugin, run through `lead` in the clone: from the main checkout recorded in ~/.claude/claude-setup-state.json, offers a pull when main is behind, runs shell_matrix.py, repairs any FAIL with one install run carrying the PC's kept flags, reads the clone's own `Lead settings` row through -Check -Project, and hands the user the command for each row the installer cannot fix, another app's kept settings among them."
 needs = ["feature:shell-matrix", "feature:installer-keep-flags", "feature:project-plugin"]
 decided = "#47, #67, #84, #145, #205, #210"
 

@@ -6,7 +6,7 @@ effort: medium
 tools: Read, Write, Grep, Glob, Bash, PowerShell
 disallowedTools: mcp__browser__browser_click, mcp__browser__browser_console_messages, mcp__browser__browser_drag, mcp__browser__browser_drop, mcp__browser__browser_emulate_media, mcp__browser__browser_evaluate, mcp__browser__browser_file_upload, mcp__browser__browser_fill_form, mcp__browser__browser_find, mcp__browser__browser_handle_dialog, mcp__browser__browser_hover, mcp__browser__browser_navigate_back, mcp__browser__browser_network_request, mcp__browser__browser_network_requests, mcp__browser__browser_press_key, mcp__browser__browser_run_code_unsafe, mcp__browser__browser_select_option, mcp__browser__browser_tabs, mcp__browser__browser_type
 skills:
-  - claude-setup:live-check
+  - setup:live-check
 mcpServers:
   # Why cd first: cmd expands %TEMP% before the server splits its arguments, so a TEMP with a space split --output-dir in two; cd takes the rest of its line as one folder.
   - browser:

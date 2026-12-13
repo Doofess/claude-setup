@@ -856,7 +856,7 @@ class ScoutGitGuardTest(GuardCase):
         self.fails_closed()
 
 
-LIVE_CHECK = os.path.join(ROOT, ".claude", "plugin", "skills", "live-check")  # claude-setup:live-check (#296)
+LIVE_CHECK = os.path.join(ROOT, ".claude", "plugin", "skills", "live-check")  # setup:live-check (#296)
 STOP_DEMO = os.path.join(LIVE_CHECK, "stop-demo.ps1")
 CAPTURE = os.path.join(LIVE_CHECK, "capture.ps1")
 HEX = "0123456789abcdef0123456789abcdef"
