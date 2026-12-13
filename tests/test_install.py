@@ -73,17 +73,20 @@ class InstallerTest(unittest.TestCase):
         # installs a clone's at project scope. Spec #182 (2026-12-04) adds the designer plugins: Install-DesignerPlugins
         # alone installs, uninstalls and turns off those, each at user scope (DesignerPluginsTest). Spec #285 (C25, C28):
         # Install-UserPlugin alone turns a plugin on, Matt Pocock's at user scope, and uninstalls his project-scope
-        # installs (MattPluginTest). Nothing updates a plugin.
+        # installs (MattPluginTest). Install-LeadPlugin installs a lead settings file's plugins at user scope and turns
+        # off there what its install turned on (LeadProjectTest). Nothing updates a plugin.
         text = read("install.ps1")
         flat = text.replace("\r\n", "\n")
 
         def function(intro, name):
             start = flat.index(intro)
             return start, flat.index("\n}\n", flat.index("function %s(" % name, start))
+        l0, l1 = function("# Installs plugin $id, which a lead settings file turns on", "Install-LeadPlugin")
         d0, d1 = function("# Installs the designer plugins $ids at user scope", "Install-DesignerPlugins")
         m0, m1 = function("# Installs plugin $id at user scope and turns it on there", "Install-UserPlugin")
-        designer, matt = flat[d0:d1], flat[m0:m1]
-        rest = flat[:d0] + flat[d1:m0] + flat[m1:]
+        self.assertLess(l1, d0)
+        designer, matt, lead = flat[d0:d1], flat[m0:m1], flat[l0:l1]
+        rest = flat[:l0] + flat[l1:d0] + flat[d1:m0] + flat[m1:]
         rest = rest[rest.index("\n#>\n"):]   # past the help text
         code = "\n".join(l for l in rest.splitlines() if not l.lstrip().startswith("#"))
         self.assertNotRegex(text, r"claude plugin update\b|'plugin', 'update'")
@@ -97,6 +100,9 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(sorted(runs), ["'enable', $id, '--scope', 'user'", "'install', $id, '--scope', 'user'",
                                         "'marketplace', 'add', $source, '--scope', 'user'",
                                         "'uninstall', $id, '--scope', 'project'"])
+        runs = re.findall(r"& \$run @\('plugin', ([^)]*)\)", lead)
+        self.assertEqual(sorted(runs), ["'disable', $id, '--scope', 'user'", "'install', $id, '--scope', 'user'",
+                                        "'marketplace', 'add', $source, '--scope', 'user'"])
         lines = text.splitlines()
         # Every plugin command runs through a $claude scriptblock: the JSON lists through Invoke-Git, which reads them as
         # UTF-8 whatever the console's code page (#115).
@@ -140,8 +146,11 @@ class InstallerTest(unittest.TestCase):
         self.assertLess(start, main)
         branch = text[start:main]
         self.assertIn("$projectDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Project)", branch)
+        # A lead file's plugins go to user scope from a folder in no clone (Install-UserPlugin's), and Matt Pocock's
+        # plugin, on at user scope from the PC's own run (#291), is never installed here (LeadProjectTest).
         self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Invoke-ProjectPlugins (.*)$", branch),
-                         ["$projectDir -knownPath (Join-Path $claudeDir 'plugins\\known_marketplaces.json') -DryRun:$Check"])
+                         [("$projectDir -knownPath $knownMarketplaces -DryRun:$Check -userSettingsFile $settingsPath "
+                           "-runDir (Join-Path $claudeDir 'plugins') -userLevel @($mattPlugin)")])
         # Nothing of the PC's run follows; the clone's shared-memory rows (#143) join its plugin rows.
         self.assertIn("$projectRows = @($projectRun.Rows)", branch)
         self.assertRegex(branch, r"(?m)^\s*exit \(Complete-Check \$projectRows ")
@@ -4106,8 +4115,8 @@ $fakeClaude = {
   } else { Write-Output "unknown command: $cmd"; $global:LASTEXITCODE = 2 }
 }
 $r = switch ($Mode) {
-  'install' { Invoke-ProjectPlugins $Dir $fakeClaude $knownFile }   # install.ps1 -Project <path>
-  'check' { Invoke-ProjectPlugins $Dir $fakeClaude $knownFile -DryRun }   # install.ps1 -Check -Project <path>
+  'install' { Invoke-ProjectPlugins $Dir $fakeClaude $knownFile -userLevel @($env:FAKE_MATT) }   # install.ps1 -Project <path>
+  'check' { Invoke-ProjectPlugins $Dir $fakeClaude $knownFile -DryRun -userLevel @($env:FAKE_MATT) }   # install.ps1 -Check -Project <path>
 }
 [Console]::Out.Write(($r | ConvertTo-Json -Compress -Depth 5))
 """
@@ -4134,7 +4143,7 @@ class ProjectSwitchBase:
                 "Read-Utf8", "Invoke-Git", "Get-MainCheckout", "Test-UnderFolder", "Get-MarketplaceNames",
                 "Get-ProjectPluginState", "Get-PluginByHand", "Install-ProjectPlugin", "New-ProjectPluginFailure",
                 "Get-ProjectPluginReport", "Get-ProjectPlugins", "Get-MarketplacePins", "Get-MarketplaceSourceName", "Resolve-LinkedPath", "Test-SameMarketplacePlace",
-                "Get-MarketplaceGap",
+                "Get-MarketplaceGap", "Get-LeadSettings", "Get-LeadSettingsRow", "Install-LeadPlugin",
                 "Invoke-ProjectPlugins")))
 
     @classmethod
@@ -4150,7 +4159,7 @@ class ProjectSwitchBase:
         os.makedirs(self.state)
         self.log = os.path.join(self.work, "calls.log")
         open(self.log, "w").close()
-        self.env = dict(engine_env(self.engine[0]), FAKE_LOG=self.log, FAKE_STATE=self.state)
+        self.env = dict(engine_env(self.engine[0]), FAKE_LOG=self.log, FAKE_STATE=self.state, FAKE_MATT=MATT)
 
     def write_settings(self, data):
         os.makedirs(os.path.dirname(self.settings), exist_ok=True)
@@ -4238,6 +4247,18 @@ class ProjectSwitchBase:
         [row] = self.run_project("check", **fakes)["Rows"]
         self.assertEqual((row["Name"], row["Status"]), ("Project plugins", "ok"), row)
         self.assertIn("superpowers@skills-dir", row["Actual"])
+
+    def test_matt_is_never_installed_at_project_scope(self):
+        # #291 put Matt Pocock's plugin on at user scope, and its run uninstalls each project-scope install of him; a
+        # -Project install of him there would bounce on every run.
+        self.write_settings(json.dumps({"enabledPlugins": {MATT: True, ALPHA: True}}).encode("utf-8"))
+        out = self.run_project("install")
+        self.assertEqual(self.rows(out), {ALPHA: ("ok", "installed")}, out)
+        self.assertFalse([c for c, _ in self.calls() if MATT in c], self.calls())
+        self.write_settings(json.dumps({"enabledPlugins": {MATT: True}}).encode("utf-8"))
+        [row] = self.run_project("check")["Rows"]
+        self.assertEqual((row["Name"], row["Status"]), ("Project plugins", "ok"), row)
+        self.assertIn("on at user scope from the PC's own run: " + MATT, row["Actual"])
 
     def test_a_marketplace_with_no_known_source_is_not_added_and_the_failure_says_so(self):
         # Nothing says where team-tools comes from, so no add is tried and the by-hand line holds no empty add.
@@ -4432,6 +4453,196 @@ class ProjectSwitchBase:
 
 
 per_engine(ProjectSwitchBase, globals())
+
+
+# install.ps1 -Project on a project with a lead agent (spec #285, stories 23 to 26 and 46): the fake CLI of the designer
+# plugins' tests (FAKE_PLUGIN_CLI), which installs, enables and disables at user scope and knows no project-scope install.
+LEAD_PROJECT_FUNCTIONS = DESIGNER_PLUGIN_FUNCTIONS + (
+    "Get-ProjectPluginState", "Get-PluginByHand", "Install-ProjectPlugin", "New-ProjectPluginFailure",
+    "Get-ProjectPluginReport", "Get-ProjectPlugins", "Get-LeadSettings", "Get-LeadSettingsRow", "Install-LeadPlugin",
+    "Invoke-ProjectPlugins")
+
+
+class LeadProjectBase:
+    """install.ps1 -Project <path> on a project whose top level holds .claude/<name>-settings.json and
+    .claude/agents/<name>.md: the lead file wins over .claude/settings.json, its marketplace plugins are installed at user
+    scope (so no project settings file is written back, C26), and the `Lead settings` row checks the file (C15)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = os.path.realpath(tempfile.mkdtemp())
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.claude = os.path.join(self.work, "home", ".claude")
+        self.state = os.path.join(self.work, "cli")
+        self.run_dir = os.path.join(self.claude, "plugins")
+        for d in (self.state, self.claude):
+            os.makedirs(d)
+        self.settings = os.path.join(self.claude, "settings.json")
+        self.known = os.path.join(self.state, "known_marketplaces.json")
+        self.log = os.path.join(self.work, "calls.log")
+        self.cwd_log = os.path.join(self.work, "cwd.log")
+        for log in (self.log, self.cwd_log):
+            open(log, "w").close()
+        self.project = os.path.join(self.work, "acme project")
+        # The plain sessions' file enables GAMMA; the lead file ALPHA and BETA. CRLF, so a rewrite shows.
+        self.write(".claude/settings.json", {"enabledPlugins": {GAMMA: True}})
+        self.lead("acme", {"enabledPlugins": {ALPHA: True, BETA: True},
+                           "extraKnownMarketplaces": {"team-tools": {"source": {"source": "github", "repo": "someone/team-tools"}}}})
+
+    def write(self, rel, value):
+        path = os.path.join(self.project, *rel.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        data = value if isinstance(value, bytes) else json.dumps(value, indent=2).replace("\n", "\r\n").encode("utf-8")
+        with open(path, "wb") as f:
+            f.write(data)
+
+    def lead(self, name, settings, agent=True):
+        self.write(".claude/%s-settings.json" % name, settings)
+        if agent:
+            self.write(".claude/agents/%s.md" % name, b"---\r\nname: %s\r\n---\r\n" % name.encode())
+
+    def run_fn(self, body, **inputs):
+        driver = tempfile.mkdtemp(dir=self.tmp)   # outside self.work, which the tests snapshot
+        script = os.path.join(driver, "case.ps1")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*LEAD_PROJECT_FUNCTIONS))
+                    .replace("{BODY}", FAKE_PLUGIN_CLI + body))
+        path = os.path.join(driver, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"state": self.state, "settings": self.settings, "known": self.known, "log": self.log,
+                       "cwdLog": self.cwd_log, "runDir": self.run_dir, "project": self.project, "matt": MATT,
+                       **inputs}, f)
+        r = run_engine(self.engine, script, path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "")
+        return json.loads(r.stdout)
+
+    def run_project(self, dry=False, **inputs):
+        """install.ps1 -Project <path>, or with dry -Check -Project <path>, as its main block calls it."""
+        return self.run_fn("Invoke-ProjectPlugins $in.project $fakeClaude $in.known -userSettingsFile $in.settings "
+                           "-runDir $in.runDir -userLevel @($in.matt)%s" % (" -DryRun" if dry else ""), **inputs)
+
+    def rows(self, out):
+        return {r["Name"]: (r["Status"], r["Actual"]) for r in out["Rows"]}
+
+    def calls(self, writes_only=True):
+        with open(self.log, encoding="utf-8") as f:
+            calls = [line.strip() for line in f if line.strip()]
+        open(self.log, "w").close()
+        return [c for c in calls if not (writes_only and c.endswith("list --json"))]
+
+    def project_files(self):
+        return {k: v[0] for k, v in snapshot(self.project).items() if isinstance(v, tuple)}
+
+    def test_the_lead_files_plugins_go_to_user_scope_off_there_and_the_clone_is_not_written(self):
+        before = self.project_files()
+        out = self.run_project()
+        with open(self.log, encoding="utf-8") as f, open(self.cwd_log, encoding="utf-8") as g:
+            where = {os.path.normcase(d.strip()) for c, d in zip(f, g) if not c.strip().endswith("list --json")}
+        self.assertEqual(where, {os.path.normcase(self.run_dir)})   # every write from a folder in no clone
+        self.assertEqual(self.calls(), [
+            "claude plugin marketplace add anthropics/claude-plugins-official --scope user",
+            "claude plugin install %s --scope user" % ALPHA,
+            "claude plugin disable %s --scope user" % ALPHA,
+            "claude plugin marketplace add someone/team-tools --scope user",
+            "claude plugin install %s --scope user" % BETA,
+            "claude plugin disable %s --scope user" % BETA])
+        # Off at user scope, so a plain session loads neither; the lead file turns them on for the lead's sessions.
+        with open(self.settings, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["enabledPlugins"], {ALPHA: False, BETA: False})
+        self.assertEqual(self.project_files(), before)
+        rows = self.rows(out)
+        self.assertEqual(rows["Lead settings"][0], "ok", out)
+        self.assertEqual({k: v[0] for k, v in rows.items()}, {"Lead settings": "ok", ALPHA: "ok", BETA: "ok"}, out)
+        self.assertEqual(rows[ALPHA][1], "installed, off at user scope")
+        self.assertTrue(any("disable %s" % BETA in l["Text"] for l in out["Lines"]), out)
+        self.assertEqual(self.rows(self.run_project()), rows)
+        self.assertEqual(self.calls(), [])   # a second run changes nothing
+
+    def check(self):
+        """-Check -Project: the rows, after asserting it ran only the list commands and wrote nothing."""
+        self.calls()
+        before = snapshot(self.work)
+        out = self.run_project(dry=True)
+        self.assertEqual(out["Lines"], [], out)
+        self.assertEqual(set(self.calls(writes_only=False)) - {"claude plugin list --json", "claude plugin marketplace list --json"}, set())
+        self.assertEqual({k: v for k, v in snapshot(self.work).items() if not k.endswith(".log")},
+                         {k: v for k, v in before.items() if not k.endswith(".log")})
+        return self.rows(out)
+
+    def test_the_check_reads_the_lead_file_and_writes_nothing(self):
+        lead_file = os.path.join(self.project, ".claude", "acme-settings.json")
+        self.assertEqual(self.check(), {"Lead settings": ("ok", lead_file + ": JSON, none of those keys"),
+                                        ALPHA: ("FAIL", "missing"), BETA: ("FAIL", "missing")})
+
+    def test_the_lead_settings_row_fails_a_file_that_is_not_json_or_sets_a_per_pc_key(self):
+        # C15: a --settings file outranks .claude/settings.local.json, which keeps the advisor and the shared memory, and
+        # its CLAUDE_CODE_PLUGIN_DIRS replaces the user-level one that loads the session-cards mod (2.1.346).
+        lead_file = os.path.join(self.project, ".claude", "acme-settings.json")
+        for data, actual in (
+                (b"{ not json", lead_file + " is not JSON: "),
+                (b"[]", lead_file + " is not a JSON object"),
+                ({"advisorModel": "opus"}, lead_file + " sets advisorModel"),
+                ({"autoMemoryDirectory": "C:/x", "env": {"CLAUDE_CODE_PLUGIN_DIRS": "C:/y"}},
+                 lead_file + " sets autoMemoryDirectory, env.CLAUDE_CODE_PLUGIN_DIRS"),
+                ({"env": {"claude_code_plugin_dirs": "C:/y"}}, lead_file + " sets env.claude_code_plugin_dirs"),
+                # Claude Code reads settings keys in their exact case, so these set nothing.
+                ({"AdvisorModel": "opus", "Env": {"CLAUDE_CODE_PLUGIN_DIRS": "C:/y"}, "env": {"OTHER": "1"}},
+                 lead_file + ": JSON, none of those keys")):
+            with self.subTest(data=data):
+                self.write(".claude/acme-settings.json", data)
+                status, got = self.check()["Lead settings"]
+                self.assertTrue(got.startswith(actual), got)
+                self.assertEqual(status, "ok" if actual.endswith("none of those keys") else "FAIL", got)
+
+    def test_a_lead_that_lead_would_not_start_fails_its_row_and_nothing_is_installed(self):
+        # Story 10: `lead` starts nothing with several lead files, or one without its agent file; -Project installs
+        # nothing either, from neither file, rather than guess which one the project means.
+        for name, agent, actual in (("other", True, "several lead settings files, so lead starts none: acme-settings.json, other-settings.json"),
+                                    (None, False, "has no agent file ")):
+            with self.subTest(actual=actual):
+                if name:
+                    self.lead(name, {"enabledPlugins": {GAMMA: True}})
+                else:
+                    os.remove(os.path.join(self.project, ".claude", "other-settings.json"))
+                    os.remove(os.path.join(self.project, ".claude", "agents", "acme.md"))
+                self.assertEqual(list(self.check()), ["Lead settings"])
+                out = self.run_project()
+                self.assertEqual(self.calls(), [])
+                [row] = out["Rows"]
+                self.assertEqual((row["Name"], row["Status"]), ("Lead settings", "FAIL"), row)
+                self.assertIn(actual, row["Actual"])
+
+    def test_matt_named_in_the_lead_file_is_left_to_the_pcs_own_run(self):
+        # #291 put Matt Pocock's plugin on at user scope on every run; -Project never installs or turns him off.
+        self.lead("acme", {"enabledPlugins": {MATT: True}})
+        for out in (self.run_project(dry=True), self.run_project()):
+            self.assertEqual(self.calls(), [])
+            self.assertEqual(self.rows(out)["Project plugins"][0], "ok", out)
+            self.assertIn("on at user scope from the PC's own run: " + MATT, self.rows(out)["Project plugins"][1])
+        self.assertFalse(os.path.exists(self.settings))
+
+    def test_a_local_marketplace_is_added_from_its_full_path_in_the_project(self):
+        # The add runs in no clone, so a path the lead file gives from the project's folder is made full from there.
+        market = os.path.join(self.project, "local-tools")
+        self.write("local-tools/.claude-plugin/marketplace.json", {"name": "local-tools", "plugins": []})
+        subprocess.run(["git", "init", "-q", market], check=True)
+        subprocess.run(["git", "-C", market, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q",
+                        "--allow-empty", "-m", "x"], check=True)
+        self.lead("acme", {"enabledPlugins": {"delta@local-tools": True},
+                           "extraKnownMarketplaces": {"local-tools": {"source": {"source": "directory", "path": "./local-tools"}}}})
+        out = self.run_project()
+        self.assertEqual(self.calls()[0], "claude plugin marketplace add %s --scope user" % market)
+        self.assertEqual(self.rows(out)["delta@local-tools"], ("ok", "installed, off at user scope"), out)
+
+
+per_engine(LeadProjectBase, globals())
 
 
 WIKI_FUNCTIONS = ("Invoke-GhGit", "Invoke-Git", "Get-WikiState", "Update-Wiki", "Get-WikiRow", "Get-GitIdentity",
