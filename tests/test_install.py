@@ -4814,6 +4814,18 @@ class MattPluginBase:
             self.assertEqual(self.files(d), tracked[d], d)
         self.assertEqual(self.row()[1], "FAIL")
 
+    def test_matt_on_with_a_load_error_and_no_project_install_is_a_failure(self):
+        # The run prints a failure in red; with neither Done nor Failures it would print "installed and on" in grey.
+        self.save(self.known, {"claude-plugins-official": {"source": {"source": "github", "repo": "anthropics/claude-plugins-official"}}})
+        self.save(os.path.join(self.state, "plugins.json"), [{
+            "id": MATT, "scope": "user", "enabled": True, "errors": ["Plugin failed to load: bad hooks.json"],
+            "errorDetails": [{"type": "generic-error"}]}])
+        self.save(self.settings, {"enabledPlugins": {MATT: True}})
+        out = self.install()
+        self.assertEqual((out["Done"], out["Failures"], out["Gone"]),
+                         ([], ["%s: it is on at user scope with an error: Plugin failed to load: bad hooks.json" % MATT], []))
+        self.assertEqual(self.calls(), [])
+
 
 per_engine(MattPluginBase, globals())
 

@@ -540,7 +540,8 @@ font and colour scheme. On a PC that still has the old setup, its first run also
   project`, run in the folder the install was made from), and puts back that clone's `.claude/settings.json`, which the
   uninstall rewrites, so no tracked file changes; an install whose folder is gone is named in grey and left, as it loads
   nothing. Until then, offline or after a failed install or enable, those installs stay, as the PC's only copy that
-  loads, and the run names them in red with the reason. These `claude` calls but the uninstalls run in
+  loads, and the run names them in red with the reason; with none to keep, a red line names the state, such as on with
+  a load error. These `claude` calls but the uninstalls run in
   `~/.claude/plugins`, never in a clone;
 - installs the third-party designer plugins, on every run and after the clean slate (whose reset would remove them): first the
   checkout of `kaankiziltug/logo-design-skill` at `e9eaddc`, the commit read, in

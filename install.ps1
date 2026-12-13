@@ -3276,8 +3276,8 @@ function Get-UserPluginState([string]$id, [string]$userSettingsFile, [scriptbloc
 }
 
 # Installs plugin $id at user scope and turns it on there, then, once a fresh Get-UserPluginState read shows it on there
-# with no error, uninstalls each install of it at project scope; otherwise those stay, and a failure says why. A second
-# run changes nothing. Marketplace $marketplace is added from $source before the install when Claude Code's marketplaces
+# with no error, uninstalls each install of it at project scope; otherwise those stay, and a failure says why (one
+# naming the state when no install stays and no command failed). A second run changes nothing. Marketplace $marketplace is added from $source before the install when Claude Code's marketplaces
 # (Get-MarketplaceNames: the CLI's list, else $knownPath) lack it or neither says (adding one the config has already
 # exits 0, 2.1.332). The user-scope commands run in $runDir, no clone, as Install-DesignerPlugins's do: an install in a
 # clone can rewrite its tracked .claude/settings.json (2.1.332). A project-scope uninstall runs in the folder its install
@@ -3327,6 +3327,7 @@ function Install-UserPlugin([string]$id, [string]$marketplace, [string]$source, 
       elseif ($st.State -eq 'off') { $why = 'it is off at user scope' }
       elseif ($st.State -eq 'missing') { $why = 'it is not installed at user scope' }
       if ($kept.Count) { $r.Failures += "kept the project-scope installs of $id in $($kept -join ', '): $why" }
+      elseif (-not $r.Failures.Count) { $r.Failures += "${id}: $why" }   # else the run would say it is on, in grey
       return $r
     }
     foreach ($path in @($st.Projects)) {
@@ -5161,11 +5162,13 @@ if (-not $Check) {
     else { Write-Color "    $($tool.Name) is already installed: $($toolNow.Path)" 244 }
   }
 
-  # 10c. Matt Pocock's plugin (spec #285), on every run: installed and turned on at user scope (C28), then each install
-  # of it at project scope uninstalled in its clone, whose tracked .claude/settings.json gets its bytes back (C25). After
+  # 10c. Matt Pocock's plugin (spec #285), on every run: installed and turned on at user scope (C28), then, once a fresh
+  # read shows it on there with no error, each install of it at project scope uninstalled in its clone, whose tracked
+  # .claude/settings.json gets its bytes back (C25); until then those installs stay, the PC's only copy that loads. After
   # the clean slate (step 2), which writes settings.json fresh once per PC, and after every settings.json write above:
   # adding the marketplace declares it in ~/.claude/settings.json. The CLI runs in ~/.claude/plugins, no clone. The row
-  # below fails while it is not on at user scope; a failed uninstall fails the run.
+  # below fails while it is not on at user scope with no error, and each failure prints in red here; a failed uninstall
+  # fails the run.
   Write-Step "Matt Pocock's plugin ($mattPlugin)"
   try {
     $mattNow = Install-UserPlugin $mattPlugin $mattMarketplace $mattMarketplaceSource $knownMarketplaces $settingsPath (Join-Path $claudeDir 'plugins')
