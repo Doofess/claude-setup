@@ -9,6 +9,8 @@ import re
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# claude-setup:setup-check, in the project plugin since #296 (spec #285, C10).
+SETUP_CHECK = os.path.join(ROOT, ".claude", "plugin", "skills", "setup-check", "SKILL.md")
 PLUGIN = os.path.join(ROOT, "plugins", "designer")
 AGENTS = os.path.join(PLUGIN, "agents")
 SKILLS = os.path.join(PLUGIN, "skills")
@@ -132,7 +134,7 @@ class SetupCheckDesignerRowsTest(unittest.TestCase):
         for known in ("vtracer", "Photoshop", "Python 3.13", "designer in Git Bash", "Taste notes folder",
                       "Retired skills"):
             self.assertIn(known, rows)
-        with open(os.path.join(ROOT, "skills", "setup-check", "SKILL.md"), encoding="utf-8") as f:
+        with open(SETUP_CHECK, encoding="utf-8") as f:
             skill = f.read()
         self.assertEqual([row for row in rows if "`%s`" % row not in skill], [])
 
@@ -381,8 +383,8 @@ class DesignerPhotoshopTest(unittest.TestCase):
     def test_a_pc_without_photoshop_gets_this_pcs_tools_never_an_install(self):
         # #221: a PC may be unable to run Photoshop, so exit 3 offers rembg and ImageMagick meanwhile, and the
         # setup-check row for the same state agrees with it.
-        with open(os.path.join(ROOT, "skills", "setup-check", "SKILL.md"), encoding="utf-8") as f:
-            row = [line.split("|")[2] for line in f.read().splitlines()  # the advice cell, after the row's state
+        with open(SETUP_CHECK, encoding="utf-8") as f:
+            row =[line.split("|")[2] for line in f.read().splitlines()  # the advice cell, after the row's state
                    if line.lstrip().startswith("| `Photoshop`")]
         exit3 = [line for line in self.section("Commands").splitlines() if line.startswith("- 3:")]
         for lines in (exit3, row):

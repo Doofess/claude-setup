@@ -43,22 +43,21 @@ Proves every shell on this PC shows the same setup, and repairs drift. Run every
 7. **Clean slate.** The `cleanSlate` key in the state file (read it like `repo` in step 1) must equal `$cleanSlateId` in
    the clone's `install.ps1` (another value is an older reset), and `cleanSlateSteps` must be gone (it lists the steps
    of an unfinished reset). Then `claude plugin list --json` must show no user-scope plugin besides the designer plugins
-   (`Get-DesignerPlugins` in `install.ps1`) and the ones the installer leaves alone: `@builtin` (Claude Code's own),
+   (`Get-DesignerPlugins` in `install.ps1`), Matt's and the ones the installer leaves alone: `@builtin` (Claude Code's own),
    `@inline` (session) and `@synced` (claude.ai); `~/.claude/skills` must hold every folder of `<repo>\skills` with a
-   `SKILL.md`, and `pre-merge-review`, with
+   `SKILL.md`, and `pre-merge-review` (an old `setup-check` copy there waits for its retirement: leave it), with
    claude.ai's `synced` allowed but never required, since the template's sync switches move synced skills and plugins to
    `.trash` at the next launch (Claude Code 2.1.340, the setting's description), and no `underwater-photoshop`, `find-skills` or `codex`, nor `app-icon`, `designer-app-icons`, `designer-brief`, `designer-loop`, `designer-photoshop` or `designer-taste` (the `Retired skills`
    row: step 5 backs them up and removes them); `~/.claude/agents` no `designer.md` or `design-critic.md` (`Retired agents`);
    `~/.claude/settings.json` must have no `deniedMcpServers`, and in `enabledPlugins` only the designer plugins, each
-   `false`. A missing key or a leftover means the one-time reset did not finish: repair with step 5 and read
+   `false`, and Matt's, `true`. A missing key or a leftover means the one-time reset did not finish: repair with step 5 and read
    its `Clean slate` lines. A plugin or agent the user adds on purpose later is theirs, and so is every `hooks` entry
    in `settings.json` (the user's or another app's): report each one and leave it. This prints each hook's event,
    matcher and command, one per line, in either engine (keys that differ only in case make it throw: fix those first,
    as the `Claude Code settings` row names them):
    `(Get-Content "$HOME\.claude\settings.json" -Raw -Encoding UTF8 | ConvertFrom-Json).hooks.PSObject.Properties | ForEach-Object { $e = $_.Name; foreach ($m in $_.Value) { foreach ($k in $m.hooks) { "$e | $($m.matcher) | $($k.command)" } } }`.
-8. **Global layer.** The matrix's `Global rules file`, `Saved workflows`, `agent-wiki`, `Repo commit identity`,
-   `Wiki commit identity`, `Pre-merge gate`, `Matt Pocock plugin` and the OneDrive sync's `OneDrive folder`,
-   `Shared memory`, `Keybindings sync` and `Memory conflicts` rows cover it (the last four read kept without OneDrive); confirm by hand:
+8. **Global layer.** The matrix's `Global rules file`, `Saved workflows`, `agent-wiki`, `Repo commit identity`, `Wiki commit identity`,
+   `Pre-merge gate`, `Matt Pocock plugin` and the OneDrive sync's `OneDrive folder`, `Shared memory`, `Keybindings sync` and `Memory conflicts` rows cover it (the last four read kept without OneDrive); confirm by hand:
    - `~/.claude/CLAUDE.md` exists and is byte for byte `<repo>\global\CLAUDE.md` (the installer writes it every run):
      `(Get-FileHash "$HOME\.claude\CLAUDE.md").Hash -eq (Get-FileHash "<repo>\global\CLAUDE.md").Hash`.
    - Each `<repo>\workflows\*.js` is byte for byte the same name in `~/.claude/workflows` (written every run; any
@@ -66,17 +65,19 @@ Proves every shell on this PC shows the same setup, and repairs drift. Run every
    - The wiki clone `<wiki>` is `C:\dev\agent-wiki` on every PC, wherever `<repo>` is: `git -C <wiki> status -sb`
      shows `main...origin/main` with no changes and nothing ahead (behind is fine: the next full install fast-forwards it).
    - `git -C <repo> config user.name` and `user.email`, and the same in `<wiki>`, each print a value, or the builders'
-     commits in `<repo>` and the lead's in the wiki fail. A missing one is a repair with step 5: it sets `<repo>`'s
-     from the GitHub account `gh` is signed in to (`<id>+<login>@users.noreply.github.com`), then copies it to the
-     wiki. If gh is signed out, the row names what the user types: `gh auth login`, then `<repo>\install.cmd`.
-   - `~/.claude/skills/pre-merge-review/gate.py` exists. A project's gate hook ends in `; exit 0`, so without the
-     script every merge goes through unchecked: repair with step 5.
-   - `claude plugin list --json`, run in `<repo>`, lists `mattpocock-skills@claude-plugins-official` at `project`
-     scope with no `errors` and a `projectPath` that is `<repo>` or under it (an install from a worktree covers the
-     clone, even once that worktree is gone; a clone at another path needs its own). Without it the builders lose
-     their preloaded `tdd`, with only a debug-log warning. Repair only with step 5: the plugin's install rewrites the
-     tracked `.claude/settings.json`, and the installer puts its bytes back. If the row still fails, report it with
-     the installer's own `install it by hand` line, for the user; run none of it from this skill.
+     commits in `<repo>` and the lead's in the wiki fail. A missing one is a repair with step 5: it sets `<repo>`'s from the GitHub
+     account `gh` is signed in to (`<id>+<login>@users.noreply.github.com`), then copies it to the wiki. If gh is signed out, the row names what the user types: `gh auth login`, then `<repo>\install.cmd`.
+   - `~/.claude/skills/pre-merge-review/gate.py` exists. A project without a lead agent wires it as a gate hook that ends
+     in `; exit 0`, so without the script every merge there goes through unchecked: repair with step 5.
+   - `claude plugin list --json` lists `mattpocock-skills@claude-plugins-official` at `user` scope, enabled, with no
+     `errors` (the `Matt Pocock plugin` row). Without it the builders lose their preloaded `tdd`, with only a debug-log
+     warning. Repair only with step 5; if the row still fails, report it for the user.
+   - The lead's rows, each a repair with step 5: a copy unlike `<repo>\plugins\lead` fails `Lead plugin copy` (the
+     copy `lead` loads); a file unlike the installer's `Lead launcher`; a shell that runs another `lead` or none its own
+     row, `lead in Windows PowerShell`, `lead in PowerShell 7`, `lead in Git Bash` or `lead in cmd`. Then run
+     `& "<repo>\install.cmd" -Check -Project "<repo>"`: its `Lead settings` row fails when claude-setup's
+     `.claude/claude-setup-settings.json` is not JSON, sets `advisorModel`, `autoMemoryDirectory` or
+     `env.CLAUDE_CODE_PLUGIN_DIRS`, or has no `.claude/agents/claude-setup.md` beside it: a repo change, so report it.
    - The designer's rows, each a repair with step 5. A missing tool fails `resvg`, `ImageMagick 7`, `Inkscape` (both need
      the user to accept Windows' prompt), `pastel`, `svgo`, `vtracer`, `Python 3.13`, `rembg` or `Playwright`; a file unlike
      the installer's fails `Designer settings`, `Designer launcher` or `Designer plugin copy`; a missing folder `Taste notes folder`;

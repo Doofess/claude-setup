@@ -7,7 +7,7 @@ import stat
 import sys
 import time
 
-USAGE = "python -I -S .claude/skills/live-check/empty_scratch.py C:/dev/livecheck-scratch"
+USAGE = "python -I -S .claude/plugin/skills/live-check/empty_scratch.py C:/dev/livecheck-scratch"
 RETRY_WAITS = (0.1, 0.2, 0.4, 0.8, None)  # seconds before each retry; None: the last try
 
 

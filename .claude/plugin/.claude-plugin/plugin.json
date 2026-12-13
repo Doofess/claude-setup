@@ -1,0 +1,6 @@
+{
+  "name": "claude-setup",
+  "version": "0.1.0",
+  "description": "claude-setup's own skills, loaded only by its lead agent: live-check and setup-check.",
+  "author": { "name": "Doofess" }
+}

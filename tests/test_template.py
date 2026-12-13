@@ -1,5 +1,5 @@
 """The settings.json template: no plugin, marketplace, hook or MCP rule (Claude Code's defaults); the skills no project uses are off.
-This repo's own project config (.claude/settings.json) holds the tools it uses itself."""
+This repo's own lead settings file (.claude/claude-setup-settings.json) holds what its lead's sessions use."""
 import json
 import os
 import unittest
@@ -92,37 +92,41 @@ def load(*parts):
         return json.load(f)
 
 
-GATE = "python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit 0"
+LEAD_SETTINGS = (".claude", "claude-setup-settings.json")
 
 
 class ProjectConfigTest(unittest.TestCase):
-    """This repo's own .claude/settings.json, which install.ps1 never copies anywhere."""
+    """This repo's own lead settings file, .claude/claude-setup-settings.json, which only the `lead` command passes (as
+    --settings) and install.ps1 never copies anywhere (spec #285)."""
 
-    def test_the_project_settings_keys_are_exactly_these(self):
-        s = load(".claude", "settings.json")
-        self.assertEqual(sorted(s), sorted(["$schema", "disableClaudeAiConnectors", "worktree", "skillOverrides", "hooks", "enabledPlugins"]))
-        # The template sets it too since #291; it stays here until #296 deletes this file.
-        self.assertIs(s["disableClaudeAiConnectors"], True)
-        # Matt Pocock's skills, at project scope: `claude plugin install ... --scope project` writes this.
-        self.assertEqual(s["enabledPlugins"], {"mattpocock-skills@claude-plugins-official": True})
+    def test_no_project_settings_file_loads_in_every_session(self):
+        # Spec #285, story 21: it held no protection every session needs, so a plain session here gets user level alone.
+        self.assertFalse(os.path.exists(os.path.join(ROOT, ".claude", "settings.json")))
+
+    def test_the_lead_settings_keys_are_exactly_these(self):
+        # Connectors off and Matt's plugin on are user level's since #291; the lead's plugins load by --plugin-dir and
+        # the gate is the lead plugin's own hook (#289). Never advisorModel, autoMemoryDirectory or env (story 23): a
+        # --settings file outranks .claude/settings.local.json, and its CLAUDE_CODE_PLUGIN_DIRS drops the mod.
+        self.assertEqual(sorted(load(*LEAD_SETTINGS)), sorted(["$schema", "worktree", "skillOverrides"]))
 
     def test_the_skill_overrides_are_exactly_these(self):
-        # Only what this repo alone turns off: its browser is Playwright, and nothing here calls the Claude API.
-        self.assertEqual(load(".claude", "settings.json")["skillOverrides"], dict.fromkeys([
-            "built-in-browser", "chrome-browser", "claude-api",
+        # Only what this repo alone turns off: its browser is Playwright, and nothing here calls the Claude API. The
+        # user-level pre-merge-review is off while it overlaps the lead plugin's (story 29); an override never reaches
+        # a plugin skill (2.1.346), so lead:pre-merge-review stays on.
+        self.assertEqual(load(*LEAD_SETTINGS)["skillOverrides"], dict.fromkeys([
+            "built-in-browser", "chrome-browser", "claude-api", "pre-merge-review",
         ], "off"))
 
     def test_no_skill_is_turned_off_in_both_the_template_and_the_project(self):
-        # Overrides from both scopes apply here, key by key (2.1.332), so a skill the template turns off stays off.
-        project = load(".claude", "settings.json")["skillOverrides"]
+        # Overrides from both levels apply, key by key (2.1.346), so a skill the template turns off stays off.
+        project = load(*LEAD_SETTINGS)["skillOverrides"]
         self.assertEqual(set(project) & set(template().get("skillOverrides", {})), set())
 
     def test_no_template_key_is_repeated_in_the_project(self):
         # The template sets them at user level on every PC (the claude.ai sync switches among them); skillOverrides is
-        # the one key both hold, as each level's overrides apply key by key (above). disableClaudeAiConnectors moved to
-        # the template (#291) and stays in the project file until #296 deletes that file whole.
-        both = set(load(".claude", "settings.json")) & set(template())
-        self.assertEqual(both - {"skillOverrides", "disableClaudeAiConnectors"}, set())
+        # the one key both hold, as each level's overrides apply key by key (above).
+        both = set(load(*LEAD_SETTINGS)) & set(template())
+        self.assertEqual(both - {"skillOverrides"}, set())
 
     def test_matts_per_repo_setup_is_in_place(self):
         # What his setup-matt-pocock-skills writes: the Agent skills block in CLAUDE.md points at each docs/agents file.
@@ -171,20 +175,18 @@ class ProjectConfigTest(unittest.TestCase):
 
     def test_no_retired_superpowers_plan_or_skill_is_left(self):
         self.assertFalse(os.path.exists(os.path.join(ROOT, "docs", "superpowers")))
-        for folder in (os.path.join(ROOT, "skills"), os.path.join(ROOT, ".claude", "skills")):
+        for folder in (os.path.join(ROOT, "skills"), os.path.join(ROOT, ".claude", "plugin")):
             for dirpath, _, files in os.walk(folder):
                 for name in files:
                     if name.endswith(".md"):
                         with open(os.path.join(dirpath, name), encoding="utf-8") as f:
                             self.assertNotIn("superpowers:", f.read(), os.path.join(dirpath, name))
 
-    def test_the_gate_is_the_one_session_hook(self):
-        hooks = load(".claude", "settings.json")["hooks"]
-        # Why Monitor: it runs a shell command too (2.1.332), so a merge through it must meet the gate as well.
-        self.assertEqual(hooks, {"PreToolUse": [{"matcher": "Bash|PowerShell|Monitor", "hooks": [
-            {"type": "command", "command": GATE, "timeout": 30}]}]})
-        # The gate script the hook runs has one source, the lead plugin's (spec #285, #289): the user-level copy the
-        # command names is installed from it until that copy retires, so no second gate.py can drift from it.
+    def test_the_gate_is_the_lead_plugins_hook_alone(self):
+        # The lead's gate is the lead plugin's own hook (#289, tests/test_pre_merge.py), so the settings file wires none.
+        self.assertNotIn("hooks", load(*LEAD_SETTINGS))
+        # The gate script has one source, the lead plugin's (spec #285, #289): the user-level copy other projects' hooks
+        # name is installed from it until that copy retires, so no second gate.py can drift from it.
         self.assertTrue(os.path.isfile(os.path.join(ROOT, "plugins", "lead", "skills", "pre-merge-review", "gate.py")))
         self.assertFalse(os.path.exists(os.path.join(ROOT, "skills", "pre-merge-review")))
         # .claude/hooks holds the roster's scripts, wired in each agent's own file and never here (tests/test_roster.py).
@@ -192,11 +194,12 @@ class ProjectConfigTest(unittest.TestCase):
     def test_no_mcp_server_starts_with_a_session(self):
         # The browser is the live checker's own server and the docs server the platform scout's (tests/test_roster.py).
         self.assertFalse(os.path.exists(os.path.join(ROOT, ".mcp.json")))
-        self.assertNotIn("enabledMcpjsonServers", load(".claude", "settings.json"))
+        self.assertNotIn("enabledMcpjsonServers", load(*LEAD_SETTINGS))
 
     def test_an_agents_worktree_starts_at_the_leads_head(self):
-        # Without it an isolated agent's worktree starts at the default branch, not the integration tip (2.1.332).
-        self.assertEqual(load(".claude", "settings.json")["worktree"], {"baseRef": "head"})
+        # Without it an isolated agent's worktree starts at the default branch, not the integration tip (2.1.346: a
+        # --settings file's worktree.baseRef reaches the lead's isolated subagents).
+        self.assertEqual(load(*LEAD_SETTINGS)["worktree"], {"baseRef": "head"})
 
 
 if __name__ == "__main__":
