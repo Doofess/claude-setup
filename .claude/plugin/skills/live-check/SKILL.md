@@ -9,15 +9,16 @@ Three scripts, run from the repo root with `pwsh -NoProfile -File`, and `empty_s
 
 ## capture.ps1: screenshot a demo session
 
-`.claude/skills/live-check/capture.ps1 -Out <png> [-Columns 120] [-Rows 30] [-Prompt <word>] [-Agent <name>] [-Then <prompt>] [-TurnWait 180] [-Worktree <path>] [-Project <name>] [-Mode <permission mode>] [-PluginDir <probe mod>] [-Keep]`
+`.claude/plugin/skills/live-check/capture.ps1 -Out <png> [-Columns 120] [-Rows 30] [-Prompt <word>] [-Agent <name> | -Launcher lead|designer] [-Then <prompt>] [-TurnWait 180] [-Worktree <path>] [-Project <name>] [-Mode <permission mode>] [-PluginDir <probe mod>] [-Keep]`
 
 - Every demo runs with `--no-chrome`: in any mode but bypass, startup otherwise stops on the Claude in Chrome dialog, whose answer is written to the global `~/.claude.json` and so reaches the user's own sessions.
-- `-Agent <name>` starts the demo as `claude --agent <name>`: that agent is the session's main agent, and its `initialPrompt`, if it has one, runs as the first turn. `-Agent designer` also takes the keys of `~/.claude/designer-settings.json`, as the `designer` command does, under the demo's own.
-- `-Then <prompt>` is a second prompt, typed into the demo once the first turn (the `-Prompt`'s or the agent's `initialPrompt`) has ended; the capture follows the second turn's end. A built-in command such as `/context` runs no turn: its end, first or second, is its output or error reaching the transcript. It needs one first turn, so a demo with neither `-Prompt` nor `-Agent`, or with both, refuses it (exit 1); with `-Agent`, the agent needs an `initialPrompt` whose turn ends; for one prompt, use `-Prompt`. Each wait gives up after `-TurnWait` seconds and still captures, exit 1. Pass `-Agent` with no `-Then` only for an agent whose first turn is the picture: the capture is taken after `-Wait`, ended or not.
+- `-Agent <name>` starts the demo as `claude --agent <name>`: that agent is the session's main agent, and its `initialPrompt`, if it has one, runs as the first turn.
+- `-Launcher lead` or `-Launcher designer` starts the session the `lead` or `designer` command starts, with the same agent, plugins and settings keys (under the demo's own). `lead` takes the lead agent of the folder the demo starts in (one `.claude/<name>-settings.json` with its agent file, and `.claude/plugin` when there is one) and the lead plugin; `designer` takes `designer:designer` and the designer plugin, and `/designer:loop` as its first turn when no `-Prompt` is given. Each plugin is the install's copy in `~/.claude/claude-setup-plugins`, or with `-Worktree` that checkout's `plugins/<name>`. A launch `lead` or `designer` would not start (no lead agent or several, a missing plugin copy) is refused (exit 1) before a window starts.
+- `-Then <prompt>` is a second prompt, typed into the demo once the first turn (the `-Prompt`'s, the agent's `initialPrompt` or the designer's `/designer:loop`) has ended; the capture follows the second turn's end. A built-in command such as `/context` runs no turn: its end, first or second, is its output or error reaching the transcript. It needs one first turn, so a demo without one (no `-Prompt`, `-Agent` or `-Launcher designer`), or with both `-Agent` and `-Prompt`, refuses it (exit 1); with `-Agent`, the agent needs an `initialPrompt` whose turn ends; for one prompt, use `-Prompt`. Each wait gives up after `-TurnWait` seconds and still captures, exit 1. Pass `-Agent` or `-Launcher designer` with no `-Then` only when the first turn is the picture: the capture is taken after `-Wait`, ended or not.
 - A `-Prompt` or `-Then` is one line of plain text. One that holds a control character, starts with `!`, `&`, `#` or `-`, or is a slash command other than `/context`, a `-Then` that ends in `\`, and a `-Prompt` that is one `claude` subcommand's name (`update`) are refused (exit 1) before a window starts: no permission mode gates a command. Prompt a skill in words, not by its slash command.
 - Git Bash rewrites an argument that starts with `/` into a Windows path (`/context` arrives as `C:/Program Files/Git/context`): run a `-Then /<command>` capture from PowerShell, or prefix `MSYS_NO_PATHCONV=1`.
 - How: hooks in the demo's settings file (`turn_end.py`) note the transcript's path at the session's start and each turn's end, and `type_prompt.py` writes the keys into the demo `claude.exe`'s own console, so no window takes focus.
-- `-Mode` defaults to `bypassPermissions`. A demo that runs a turn (`-Prompt`, `-Agent` or `-Then`) runs only in `dontAsk`: the turn runs in a session with none of your guards (what `dontAsk` refuses there: the live-probe step of `.claude/agents/engine-scout.md`). There any other `-Mode` is refused (exit 1) before a window starts. Such a demo also gets an appended system prompt saying it is a screenshot demo: it answers in one line and calls no tool or skill.
+- `-Mode` defaults to `bypassPermissions`. A demo that runs a turn (`-Prompt`, `-Agent`, `-Launcher designer` or `-Then`) runs only in `dontAsk`: the turn runs in a session with none of your guards (what `dontAsk` refuses there: the live-probe step of `.claude/agents/engine-scout.md`). There any other `-Mode` is refused (exit 1) before a window starts. Such a demo also gets an appended system prompt saying it is a screenshot demo: it answers in one line and calls no tool or skill.
 - So such a demo differs from the user's own bypass sessions: its row draws the `dontAsk` label (18 cells against bypass's 27; widths under Engine surfaces) and it shows no tool row. Check the hint row's placement, or anything else bypass draws, with a demo that runs no turn; to draw another mode's label, pass that one `-Mode`. A check that needs a tool row is beyond a demo: report it as unchecked.
 
 - Waits `-Wait` seconds (15 to 60) before the capture, so a prompt's turn can finish and the demo outlives the fullscreen boot canary: a launch killed within 10 s of its first frame is a strike, and two strikes turn fullscreen off machine-wide (`fullscreenAutoDisabled` in `~/.claude.json`) until `/tui fullscreen` or an update.
@@ -30,7 +31,7 @@ Three scripts, run from the repo root with `pwsh -NoProfile -File`, and `empty_s
 
 ## stop-demo.ps1: stop a kept demo
 
-`.claude/skills/live-check/stop-demo.ps1 -Token livecheck-<32 hex>`
+`.claude/plugin/skills/live-check/stop-demo.ps1 -Token livecheck-<32 hex>`
 
 - The token is the one `capture.ps1 -Keep` printed, written out. Shell state does not carry between tool calls, so a `$token` there is empty, and `livecheck-` alone would match every demo on the PC. Anything but `livecheck-` and 32 lowercase hex is refused (exit 1).
 - Stops only the `claude.exe` whose command line carries `livecheck-<token>.json` and prints what it stopped. It never stops Windows Terminal, OpenConsole, conhost or a parent.
@@ -42,7 +43,7 @@ Three scripts, run from the repo root with `pwsh -NoProfile -File`, and `empty_s
 
 A demo that needs a project folder (an agent's session, the designer's above all) runs in a subfolder of `C:\dev\livecheck-scratch`, the one folder the owner trusts once for live checks. A fresh folder anywhere else stops at Claude Code's folder-trust prompt, so every check works in this one, one at a time since `empty_scratch.py` empties all of it, and makes no other folder under `C:\dev`.
 
-1. Empty it: `python -I -S .claude/skills/live-check/empty_scratch.py C:/dev/livecheck-scratch`. It removes the folder with all it holds and makes it again (the first run on a PC just makes it). It takes only that path, written out, and refuses any other (exit 1); exit 2 means it could not empty it, most likely a kept demo still running there: stop that demo first.
+1. Empty it: `python -I -S .claude/plugin/skills/live-check/empty_scratch.py C:/dev/livecheck-scratch`. It removes the folder with all it holds and makes it again (the first run on a PC just makes it). It takes only that path, written out, and refuses any other (exit 1); exit 2 means it could not empty it, most likely a kept demo still running there: stop that demo first.
 2. Make the check's subfolder with the PowerShell tool, `New-Item -ItemType Directory C:/dev/livecheck-scratch/<name>`, one per project the check needs, and write the project's files into it.
 3. Capture with `-Project <name>`.
 
@@ -52,7 +53,7 @@ When a capture shows the folder-trust prompt, the folder is not trusted yet. Sto
 
 ## engine.ps1: what does the engine do
 
-`.claude/skills/live-check/engine.ps1 [-Pattern <regex>] [-Types]`
+`.claude/plugin/skills/live-check/engine.ps1 [-Pattern <regex>] [-Types]`
 
 Prints the running version (`claude --version`), the binary path and the matching `claude-code.d.ts`. `-Pattern` searches the binary (ripgrep if present, else .NET regex; 80 characters of context, 20 matches); `-Types` prints the d.ts. Check `RenderComponent` in the current d.ts before telling the user a surface cannot be replaced; answers change between builds.
 

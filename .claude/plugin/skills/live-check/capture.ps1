@@ -1,14 +1,20 @@
 param([Parameter(Mandatory)][string]$Out, [int]$Columns = 120, [int]$Rows = 30, [string]$Prompt = '',
       [string]$Worktree = '', [string]$Mode = '', [int]$Wait = 20, [string]$PluginDir = '', [string]$Agent = '',
-      [string]$Then = '', [int]$TurnWait = 180, [string]$Project = '', [switch]$Keep)
+      [string]$Then = '', [int]$TurnWait = 180, [string]$Project = '', [ValidateSet('lead', 'designer')][string]$Launcher = '',
+      [switch]$Keep)
 # Starts a demo claude.exe in its own Windows Terminal window, captures it with PrintWindow, then stops only that
 # claude.exe through stop-demo.ps1 (with -Keep, prints the stop command instead).
 $ErrorActionPreference = 'Stop'
+# Why not both (spec #285, C31): a launcher names its own agent, as `lead` and `designer` refuse a typed --agent.
+if ($Launcher -and $Agent) {
+  Write-Output "refused: -Launcher $Launcher starts its own agent, as the $Launcher command does. Drop -Agent."
+  exit 1
+}
 # Why dontAsk, and only dontAsk, when a turn runs (#113): the turn runs in a session with none of the calling agent's
 # guards, so it refuses every tool call it would ask about (a plan-mode demo with a prompt acted as the lead in the real
-# checkout on 2026-11-30). An -Agent counts (#223): its initialPrompt runs a turn. With neither no turn runs, and -Mode
-# draws any mode's label as before.
-$turns = [bool]($Prompt -or $Agent)
+# checkout on 2026-11-30). An -Agent counts (#223): its initialPrompt runs a turn; so does the designer's launch, whose
+# first turn is /designer:loop when no -Prompt is given. With none no turn runs, and -Mode draws any mode's label.
+$turns = [bool]($Prompt -or $Agent -or $Launcher -eq 'designer')
 # Why -Then needs a first turn (#223): it is typed once the first turn ends, so with none it would wait out -TurnWait.
 if ($Then -and -not $turns) {
   Write-Output 'refused: -Then is typed once the first turn ends, and a demo with no -Prompt or -Agent runs none. Pass the prompt as -Prompt.'
@@ -76,6 +82,47 @@ if ($projectDir -and -not (Test-Path -LiteralPath $projectDir -PathType Containe
     'subfolder: the skill says how.')
   exit 1
 }
+$dir = if ($projectDir) { $projectDir } elseif ($Worktree) { (Resolve-Path $Worktree).Path } else { (Get-Location).Path }
+# Why a launch built as the launchers build it (spec #285, C31): a demo of a lead or the designer shows what `lead` or
+# `designer` starts. Its plugin is the install's copy, which the launcher loads, or a -Worktree's own plugins\<name>,
+# to check a branch; its settings file goes under the demo's own keys, since two --settings do not merge (2.1.346).
+$launch = @()
+$launchSettings = ''
+$firstPrompt = $Prompt
+if ($Launcher) {
+  $plugin = if ($Worktree) { Join-Path (Resolve-Path $Worktree).Path "plugins\$Launcher" } else { Join-Path $HOME ".claude\claude-setup-plugins\$Launcher" }
+  if (-not (Test-Path -LiteralPath $plugin -PathType Container)) {
+    Write-Output "refused: $plugin is missing. install.ps1 from main copies it; -Worktree loads a checkout's plugins\$Launcher."
+    exit 1
+  }
+}
+if ($Launcher -eq 'designer') {
+  $launch = @('--agent', 'designer:designer', '--plugin-dir', $plugin)
+  $launchSettings = Join-Path $HOME '.claude\designer-settings.json'
+  if (-not $Prompt) { $firstPrompt = '/designer:loop' }   # as `designer` with nothing typed
+}
+if ($Launcher -eq 'lead') {
+  # The lead agent of the folder the demo starts in, found as `lead` finds it (story 10): one .claude\<name>-settings.json,
+  # <name> at least one character, with .claude\agents\<name>.md beside it.
+  $suffix = '-settings.json'
+  $leadFiles = @(Get-ChildItem -LiteralPath (Join-Path $dir '.claude') -File -Force -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -like "?*$suffix" } | Sort-Object Name)
+  if ($leadFiles.Count -ne 1) {
+    Write-Output "refused: lead starts one lead agent, from one .claude\<name>$suffix, and $dir has $($leadFiles.Count)."
+    exit 1
+  }
+  $leadName = $leadFiles[0].Name.Substring(0, $leadFiles[0].Name.Length - $suffix.Length)
+  $leadAgent = Join-Path $dir ".claude\agents\$leadName.md"
+  if (-not (Test-Path -LiteralPath $leadAgent -PathType Leaf)) {
+    Write-Output "refused: $($leadFiles[0].FullName) has no agent file $leadAgent, so lead starts none."
+    exit 1
+  }
+  $launch = @('--agent', $leadName)
+  $projectPlugin = Join-Path $dir '.claude\plugin'
+  if (Test-Path -LiteralPath $projectPlugin -PathType Container) { $launch += '--plugin-dir', $projectPlugin }
+  $launch += '--plugin-dir', $plugin
+  $launchSettings = $leadFiles[0].FullName
+}
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text;
@@ -105,9 +152,7 @@ if ($Worktree) {
     statusLine = [ordered]@{ type = 'command'; command = "python -I -S $wt/statusbar.py"; refreshInterval = 60 }
     env        = [ordered]@{ CLAUDE_CODE_PLUGIN_DIRS = "$wt/mods/session-cards" }
   }
-  $dir = (Resolve-Path $Worktree).Path
-} else { $cfg = [ordered]@{}; $dir = (Get-Location).Path }
-if ($projectDir) { $dir = $projectDir }
+} else { $cfg = [ordered]@{} }
 # Why a Stop hook for -Then (#223): the engine runs it at each turn's end, with the transcript's path (2.1.337, probed
 # from a --settings file in a dontAsk print session), so -Then is typed once the first turn has ended, not after a guess.
 # Why a SessionStart hook too (PR #225 review round 2): a first prompt that is a built-in command runs no turn, so its
@@ -125,21 +170,20 @@ if ($Then) {
     Stop         = @([ordered]@{ hooks = @(New-TurnHook $marker) })
   }
 }
-# Why the designer settings (PR #225 review round 2): the designer command passes the file install.ps1 writes as its
-# --settings, so a demo without its keys measures less than the real session. The demo's own keys win a clash.
-if ($Agent -eq 'designer') {
-  $designerSettings = Join-Path $HOME '.claude\designer-settings.json'
+# Why the launcher's settings (PR #225 review round 2): `designer` and `lead` each pass their own file as --settings, so
+# a demo without its keys measures less than the real session. The demo's own keys win a clash.
+if ($launchSettings) {
   # Why caught, and only an object (#226, PR #230 review): a missing or malformed file, or JSON that is no object (a
   # string's Length would merge as a key; pwsh 7 unrolls a [{...}] into its object), is reported, and the demo starts.
-  $designer = try {
-    $raw = [IO.File]::ReadAllText($designerSettings)
+  $launched = try {
+    $raw = [IO.File]::ReadAllText($launchSettings)
     if ($raw.Trim().StartsWith('{')) { $raw | ConvertFrom-Json }
   } catch { $null }
-  if ($designer -is [Management.Automation.PSCustomObject]) {
-    foreach ($key in $designer.PSObject.Properties) {
+  if ($launched -is [Management.Automation.PSCustomObject]) {
+    foreach ($key in $launched.PSObject.Properties) {
       if (-not $cfg.Contains($key.Name)) { $cfg[$key.Name] = $key.Value }
     }
-  } else { Write-Output "$designerSettings is missing or not a JSON object: the demo runs without the designer's settings" }
+  } else { Write-Output "$launchSettings is missing or not a JSON object: the demo runs without the $Launcher's settings" }
 }
 # The transcript path of each turn that ended, one line each, as turn_end.py wrote them; none while the hook writes.
 function Read-Turns {
@@ -223,6 +267,7 @@ try {
               'claude.exe', '--no-chrome', '--permission-mode', $Mode, '--settings', $settings)
   if ($PluginDir) { $wtArgs += '--plugin-dir', (Resolve-Path $PluginDir).Path }   # a probe mod, beside the installed ones
   if ($Agent) { $wtArgs += '--agent', $Agent }
+  $wtArgs += $launch
   # Why the appended prompt (2026-11-30): a prompted demo loaded the rules of the folder it ran in and took up that
   # session's work. It answers in one line, so the screenshot shows the turn and nothing else runs.
   # Why --disallowedTools Agent (#119): dontAsk let an unlisted Agent call run (2.1.332), its subagent unguarded; the
@@ -232,7 +277,7 @@ try {
     $wtArgs += '--append-system-prompt', ('This session is a screenshot demo. Answer the user''s prompt in one line ' +
       'of plain text and end your turn. Call no tool, load no skill and ask no question.')
   }
-  if ($Prompt) { $wtArgs += $Prompt }
+  if ($firstPrompt) { $wtArgs += $firstPrompt }
   Start-Process wt -ArgumentList (($wtArgs | ForEach-Object { ConvertTo-WtArg $_ }) -join ' ')
   $h = [IntPtr]::Zero
   for ($i = 0; $i -lt $Wait -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Seconds 1; $h = [LiveW]::Find($title) }

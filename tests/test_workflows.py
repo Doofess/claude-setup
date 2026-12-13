@@ -239,7 +239,7 @@ class SetupReviewFileTest(unittest.TestCase):
         # This repo's own roster, guards and project skills: another project has its own, found in its files.
         own = [n[:-3] for n in os.listdir(os.path.join(ROOT, ".claude", "agents")) if n.endswith(".md")]
         own += [n[:-3] for n in os.listdir(os.path.join(ROOT, ".claude", "hooks")) if n.endswith(".py")]
-        own += os.listdir(os.path.join(ROOT, ".claude", "skills"))
+        own += os.listdir(os.path.join(ROOT, ".claude", "plugin", "skills"))
         self.assertTrue(own)
         for name in own:
             self.assertIsNone(re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(name), text), name)
