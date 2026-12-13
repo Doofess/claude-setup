@@ -47,8 +47,9 @@ ROSTER = {
 BUILDERS = ("statusbar-dev", "mod-dev", "installer-dev", "skill-writer", "docs-writer")
 CODE_BUILDERS = BUILDERS[:4]
 SCOUTS = ("engine-scout", "platform-scout")
-# The agents that can run a live-check demo: two preload live-check, and skill-writer builds it (#286).
-DEMO_RUNNERS = ("live-checker", "engine-scout", "skill-writer")
+# The agents that can run a live-check demo: two preload live-check, and two hold the Skill tool, which loads it as it
+# is model-invocable (#286, PR #288 review round 3).
+DEMO_RUNNERS = ("live-checker", "engine-scout", "skill-writer", "mod-dev")
 # Tracked top-level entries no builder owns, each with why.
 NO_BUILDER = {
     "tests/": "a test goes with the code it tests (the runner itself is skill-writer's, in OWNED_FILES)",
@@ -301,6 +302,9 @@ class RosterTest(unittest.TestCase):
         # with a shell, a demo or not: any shell can end the window host or the user's own session. Round 2 (D3, the
         # owner): only a process the agent started, by its PID; never the terminal's processes or a port killer. The
         # agents that can run a demo also stop it only through the stop script, as the live-check skill says too.
+        can_load = {name for name, (_, _, tools, skills, _) in ROSTER.items()
+                    if "live-check" in skills or "Skill" in tools.split(", ")}
+        self.assertEqual(set(DEMO_RUNNERS), can_load)
         with open(os.path.join(ROOT, ".claude", "skills", "live-check", "SKILL.md"), encoding="utf-8") as f:
             docs = {"live-check skill": f.read(), **{name: self.agents[name][1] for name in ROSTER}}
         for name, text in docs.items():
