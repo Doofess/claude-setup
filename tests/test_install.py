@@ -3339,7 +3339,13 @@ class LeadLauncherShellTest(unittest.TestCase):
         cls.tmp = os.path.realpath(tempfile.mkdtemp(prefix="lead test "))
         cls.bin = os.path.join(cls.tmp, "designer-tools", "bin")
         cls.plugin = os.path.join(cls.tmp, "claude-setup plugins 100%", "lead")   # a space and a % in its path
+        os.makedirs(cls.plugin)   # the install's copy, which lead loads
         run_lead_fn("Install-LeadLauncher $in.bin $in.plugin { param([string]$dir) }", bin=cls.bin, plugin=cls.plugin)
+        # A second lead, written for a lead plugin copy that is not there (Install-PluginCopy leaves it missing without
+        # git, a main branch or plugins/lead on main).
+        cls.bare_bin = os.path.join(cls.tmp, "bare tools", "bin")
+        cls.no_plugin = os.path.join(cls.tmp, "no copy 100%", "lead")
+        run_lead_fn("Install-LeadLauncher $in.bin $in.plugin { param([string]$dir) }", bin=cls.bare_bin, plugin=cls.no_plugin)
         cls.fake = os.path.join(cls.tmp, "fake claude")
         record = os.path.join(cls.fake, "record.py")
         os.makedirs(cls.fake)
@@ -3383,12 +3389,13 @@ class LeadLauncherShellTest(unittest.TestCase):
         if agent:
             self.put(".claude/agents/%s.md" % name, b"---\nname: %s\n---\n" % name.encode())
 
-    def lead(self, shell, words, cwd=None, code_page=None, first="", then=""):
+    def lead(self, shell, words, cwd=None, code_page=None, first="", then="", bin=None):
         """Types `lead <words>` in the shell, in cwd (the repo's top level by default), in a console set to code_page
-        first when given (as run_ps does), with `first` typed before it and `then` after it on the same line. Returns the
-        exit code, the output's lines other than the stand-in's, and what the stand-in recorded (None when claude did not
-        run). cmd writes a line to a pipe in the console's code page, so the output is read in it; bash writes UTF-8."""
-        env = dict(engine_env("powershell"), PATH=os.pathsep.join([self.fake, self.bin, os.environ["PATH"]]),
+        first when given (as run_ps does), with `first` typed before it and `then` after it on the same line, the lead
+        in bin (self.bin by default) first on PATH after the stand-in. Returns the exit code, the output's lines other
+        than the stand-in's, and what the stand-in recorded (None when claude did not run). cmd writes a line to a pipe
+        in the console's code page, so the output is read in it; bash writes UTF-8."""
+        env = dict(engine_env("powershell"), PATH=os.pathsep.join([self.fake, bin or self.bin, os.environ["PATH"]]),
                    CLAUDE_CODE_PLUGIN_DIRS=r"C:\given mods", GIT_CEILING_DIRECTORIES=self.tmp, CHERE_INVOKING="1")
         quoted = first + ("lead " + shell_words(shell, words)).rstrip() + then
         argv = {"cmd": '"%s" /d /c %s' % (os.environ["ComSpec"], quoted),
@@ -3458,9 +3465,9 @@ class LeadLauncherShellTest(unittest.TestCase):
                 "--plugin-dir", self.as_sent(shell, self.plugin)])
             self.assertEqual((code, other), (0, []))
 
-    def refused(self, shell, words=(), cwd=None):
+    def refused(self, shell, words=(), cwd=None, bin=None):
         """The one line `lead <words>` stops with: claude never ran, and the exit code is 1."""
-        code, other, rec = self.lead(shell, list(words), cwd=cwd)
+        code, other, rec = self.lead(shell, list(words), cwd=cwd, bin=bin)
         self.assertIsNone(rec, other)
         self.assertEqual(len(other), 1, other)
         self.assertEqual(code, 1, other)
@@ -3496,6 +3503,17 @@ class LeadLauncherShellTest(unittest.TestCase):
         for shell in self.each_shell():
             self.assertEqual(self.refused(shell), "%s has no .claude\\<name>-settings.json, so lead starts none" % self.top)
             self.assertEqual(self.refused(shell, cwd=outside), "%s is in no git repository, so lead starts none" % outside)
+
+    def test_a_missing_lead_plugin_copy_stops_lead_and_says_to_run_the_install_from_main(self):
+        # PR #300 review: claude takes a --plugin-dir that does not exist without a word (2.1.346), so lead started a
+        # lead with no merge gate and no lead:pre-merge-review. The project's own stops still come first.
+        want = "%s is missing, so lead starts none: run install.ps1 from main, which copies it" % self.no_plugin
+        for shell in self.each_shell():
+            self.assertEqual(self.refused(shell, bin=self.bare_bin),
+                             "%s has no .claude\\<name>-settings.json, so lead starts none" % self.top)
+        self.lead_files()
+        for shell in self.each_shell():
+            self.assertEqual(self.refused(shell, ["hi"], bin=self.bare_bin), want)
 
     def test_a_worktree_stops_lead_and_names_the_main_checkout(self):
         # Story 12 (C17): a worktree holds another branch's settings, so lead points at the main checkout. Its top
