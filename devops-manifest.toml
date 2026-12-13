@@ -54,6 +54,7 @@ decided = "#75, #78"
 [feature.agent-lead]
 name = "claude-setup's lead agent"
 status = "shipped"
+spec = "#317"
 area = "skill-writer"
 does = "claude-setup's own team lead as a lead agent: .claude/agents/claude-setup.md (main session only, started by `lead`, outside the 11-agent roster, the one agent file with the Agent tool, no guard) and .claude/claude-setup-settings.json, which `lead` passes as --settings and which holds what .claude/settings.json held but for user level's keys (the worktree base at head, the project trims), with the user-level pre-merge-review off while it overlaps the lead plugin's; the gate is the lead plugin's own hook. .claude/settings.json is deleted, so a plain session here loads user level alone."
 needs = ["feature:installer-lead-launcher", "feature:plugin-lead", "feature:project-plugin"]
@@ -87,6 +88,7 @@ decided = "#75, #78, #114"
 [feature.agent-mod-dev]
 name = "mod-dev builder"
 status = "shipped"
+spec = "#317"
 area = "skill-writer"
 does = "The roster's Opus high builder for session-cards tickets, in a worktree of its own per ticket; it preloads Matt's tdd and plugin-authoring, and builds the engine events in its tests from cited evidence."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
@@ -245,6 +247,7 @@ decided = "#23, #68"
 [feature.docs-readme-roster]
 name = "README: the lead and the roster"
 status = "shipped"
+spec = "#317"
 area = "docs-writer"
 does = "The README's section on the lead agent's toolset and the 11-agent roster table (job, model and effort, what each loads, project plugin skills by their `setup:` names), with the per-project recipe (agent file, lead settings file, project plugin), kept in line with the agent files and CLAUDE.md's roster."
 needs = ["feature:docs-readme", "feature:agent-docs-writer"]
