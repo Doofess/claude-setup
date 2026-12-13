@@ -642,12 +642,14 @@ installed at project scope as above, each with its row; one both files turn on i
 tracked file turns it on for the lead's sessions too. A file that enables none of its own gets one `Lead plugins` or
 `Project plugins` row. Each marketplace plugin the lead file turns on is installed at user scope,
 from a folder in no clone, so no project settings file is written back, and turned off at user scope: the lead file
-turns it on for the lead's sessions, and plain sessions don't load it. Every run turns off each one it finds on at user
-scope, so a disable that failed once is tried again, and its row is a FAIL while it stays on. A relative local
-marketplace path is taken from the clone. Its rows read `at user scope, off there`, and the pins are compared as above.
-Each run but `-Check` records those plugins' ids under `leadPlugins` in `~/.claude/claude-setup-state.json`, a list
-kept across projects, where `/setup:setup-check` finds which user-scope plugins are a lead's; an id leaves it only once
-it is no longer installed at user scope. A `Lead settings` row comes first: a FAIL when the file is not JSON or
+turns it on for the lead's sessions, and plain sessions don't load it. Each run but `-Check` records the ones it
+installed under `leadPlugins` in `~/.claude/claude-setup-state.json`, a list kept across projects, where
+`/setup:setup-check` finds which user-scope plugins are a lead's; an id leaves it only once it is no longer installed at
+user scope. Every run turns off each recorded one it finds on at user scope, so a disable that failed once is tried
+again, and its row is a FAIL while it stays on. A plugin you installed and turned on at user scope yourself, before any
+lead file named it, is yours: `-Project` leaves it on and out of the record, and its row is `ok`, `on at user scope as
+the user's own`. A relative local marketplace path is taken from the clone. Its rows read `at user scope, off there`,
+and the pins are compared as above. A `Lead settings` row comes first: a FAIL when the file is not JSON or
 sets `advisorModel`, `autoMemoryDirectory` or `env.CLAUDE_CODE_PLUGIN_DIRS`, since a `--settings` file outranks the
 per-PC `.claude/settings.local.json` and its plugin-dir list replaces the one that loads the session-cards mod. Several
 `<name>-settings.json` files, or one without its agent file, fail that row, and no lead file's plugin is installed, as
@@ -1020,7 +1022,8 @@ Entries are compared ignoring slash style, trailing slash and case.
   are Matt Pocock's plugin, on everywhere; the two third-party designer plugins, installed at user scope and off
   there, which only the `designer` command's settings file turns on; and each plugin a project's lead settings file
   turns on, which `-Project` installs at user scope and turns off there (recorded under `leadPlugins` in
-  `~/.claude/claude-setup-state.json`), so only that lead's sessions load it.
+  `~/.claude/claude-setup-state.json`), so only that lead's sessions load it; one you had on at user scope already
+  stays yours, on.
 - Skills are trimmed the other way round. The template turns off the 10 that no project uses (`docx`, `pdf`, `pptx`,
   `xlsx`, `docs`, `dataviz`, `computer-use`, `anthropic-skills:deep-research`, `claude-approvals`,
   `fewer-permission-prompts`) and the `artifact-*` skills, and a project turns off more in its lead settings file's `skillOverrides`. Claude Code

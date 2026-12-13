@@ -150,7 +150,8 @@ class InstallerTest(unittest.TestCase):
         # plugin, on at user scope from the PC's own run (#291), is never installed here (LeadProjectTest).
         self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Invoke-ProjectPlugins (.*)$", branch),
                          [("$projectDir -knownPath $knownMarketplaces -DryRun:$Check -userSettingsFile $settingsPath "
-                           "-runDir (Join-Path $claudeDir 'plugins') -userLevel @($mattPlugin)")])
+                           "-runDir (Join-Path $claudeDir 'plugins') -userLevel @($mattPlugin) "
+                           "-recorded @(Get-StateValue $stateFile 'leadPlugins' | Where-Object { $_ })")])
         # The lead-file plugins it handled go to the state file's leadPlugins, outside -Check alone (LeadProjectTest).
         self.assertRegex(branch, r"(?m)^\s*if \(-not \$Check\) \{[^\n]*\n\s*try \{ \[void\]\(Update-LeadPluginRecord "
                                  r"\$stateFile @\(\$projectRun\.LeadPlugins\) \$settingsPath\) \}")
@@ -5474,9 +5475,24 @@ class LeadProjectBase:
         return json.loads(r.stdout)
 
     def run_project(self, dry=False, **inputs):
-        """install.ps1 -Project <path>, or with dry -Check -Project <path>, as its main block calls it."""
-        return self.run_fn("Invoke-ProjectPlugins $in.project $fakeClaude $in.known -userSettingsFile $in.settings "
-                           "-runDir $in.runDir -userLevel @($in.matt)%s" % (" -DryRun" if dry else ""), **inputs)
+        """install.ps1 -Project <path>, or with dry -Check -Project <path>, as its main block runs it: with the
+        leadPlugins the state file records before the run, which the run then records anew outside -Check."""
+        body = ("$r = Invoke-ProjectPlugins $in.project $fakeClaude $in.known -userSettingsFile $in.settings "
+                "-runDir $in.runDir -userLevel @($in.matt) -recorded @(Get-StateValue $in.stateFile 'leadPlugins' | "
+                "Where-Object { $_ })%s; " % (" -DryRun" if dry else ""))
+        if not dry:
+            body += "[void](Update-LeadPluginRecord $in.stateFile @($r.LeadPlugins) $in.settings $fakeClaude); "
+        return self.run_fn(body + "$r", stateFile=self.state_file, **inputs)
+
+    @property
+    def state_file(self):
+        return os.path.join(self.claude, "claude-setup-state.json")
+
+    def state_now(self):
+        if not os.path.exists(self.state_file):
+            return None
+        with open(self.state_file, encoding="utf-8") as f:
+            return json.load(f)
 
     def rows(self, out):
         return {r["Name"]: (r["Status"], r["Actual"]) for r in out["Rows"]}
@@ -5566,16 +5582,45 @@ class LeadProjectBase:
         self.assertEqual([r["Name"] for r in self.run_project(dry=True)["Rows"]].count(GAMMA), 1)
 
     def record(self, state):
-        """install.ps1 -Project as its main block runs it outside -Check: the plugins, then the lead-file plugins it
-        handled recorded under leadPlugins in the state file, which starts as $state. The state file after."""
-        path = os.path.join(self.claude, "claude-setup-state.json")
-        with open(path, "w", encoding="utf-8") as f:
+        """install.ps1 -Project outside -Check, with the state file starting as $state: the state file after."""
+        with open(self.state_file, "w", encoding="utf-8") as f:
             json.dump(state, f)
-        self.run_fn("$r = Invoke-ProjectPlugins $in.project $fakeClaude $in.known -userSettingsFile $in.settings "
-                    "-runDir $in.runDir -userLevel @($in.matt); "
-                    "Update-LeadPluginRecord $in.stateFile @($r.LeadPlugins) $in.settings $fakeClaude; 'done'", stateFile=path)
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
+        self.run_project()
+        return self.state_now()
+
+    def user_plugin(self, plugin_id, on):
+        """Plugin $plugin_id installed at user scope before the run, on or off there in ~/.claude/settings.json."""
+        with open(os.path.join(self.state, "plugins.json"), "w", encoding="utf-8") as f:
+            json.dump([{"id": plugin_id, "scope": "user", "enabled": on}], f)
+        with open(self.settings, "w", encoding="utf-8") as f:
+            json.dump({"enabledPlugins": {plugin_id: on}}, f)
+
+    def test_a_plugin_the_user_turned_on_at_user_scope_is_left_on_and_not_recorded(self):
+        # The owner's decision of 2026-12-13 (PR #300 review): a lead file naming a plugin the user installed and
+        # turned on at user scope on purpose does not switch it off everywhere. Only one this step installed, now or
+        # by an earlier -Project (leadPlugins), is turned off.
+        self.user_plugin(ALPHA, True)
+        self.assertEqual(self.check()[ALPHA][0], "ok")
+        out = self.run_project()
+        self.assertEqual([c for c in self.calls() if ALPHA in c], [])
+        with open(self.settings, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["enabledPlugins"], {ALPHA: True, BETA: False})   # BETA: installed now, off
+        status, actual = self.rows(out)[ALPHA]
+        self.assertEqual(status, "ok", out)
+        self.assertIn("on at user scope as the user's own", actual)
+        self.assertEqual(self.rows(out)[BETA], ("ok", "installed, off at user scope"), out)
+        self.assertEqual(self.state_now(), {"leadPlugins": [BETA]})
+        self.run_project()
+        self.assertEqual(self.calls(), [])   # a second run leaves it on too
+
+    def test_a_recorded_lead_plugin_found_on_is_turned_off(self):
+        # Installed by an earlier -Project, so the lead's: turned back off when something turned it on.
+        self.user_plugin(ALPHA, True)
+        state = self.record({"leadPlugins": [ALPHA]})
+        self.assertIn("claude plugin disable %s --scope user" % ALPHA, self.calls())
+        with open(self.settings, encoding="utf-8") as f:
+            self.assertIs(json.load(f)["enabledPlugins"][ALPHA], False)
+        self.assertEqual(state, {"leadPlugins": [ALPHA, BETA]})
 
     def test_each_run_records_the_lead_files_plugins_beside_those_still_at_user_scope(self):
         # setup-check allows a lead file's plugins at user scope, false in enabledPlugins, by this record (PR #300
@@ -5588,9 +5633,11 @@ class LeadProjectBase:
         state = self.record({"cleanSlate": "2026-11-28", "leadPlugins": ["old@team-tools", "gone@team-tools"]})
         self.assertEqual(state, {"cleanSlate": "2026-11-28", "leadPlugins": ["old@team-tools", ALPHA, BETA]})
         self.assertEqual(self.record(state), state)   # a second run records the same
-        # One entry is still a list, as setup-check reads it.
-        self.lead("acme", {"enabledPlugins": {ALPHA: True}})
-        self.assertEqual(self.record({})["leadPlugins"], [ALPHA])
+        # One entry is still a list, as setup-check reads it. ALPHA, off at user scope but in no record, is no longer
+        # known as this step's install, so it is the user's and stays out: recorded, a later switch-on would be undone.
+        delta = "delta@claude-plugins-official"
+        self.lead("acme", {"enabledPlugins": {ALPHA: True, delta: True}})
+        self.assertEqual(self.record({})["leadPlugins"], [delta])
 
     def check(self):
         """-Check -Project: the rows, after asserting it ran only the list commands and wrote nothing."""
