@@ -805,7 +805,7 @@ decided = "#182, #196"
 
 [feature.installer-template-artifacts-off]
 name = "Template Claude artifacts off"
-status = "shipped"
+status = "being built"
 spec = "#285"
 area = "installer-dev"
 does = "The template's permissions.deny on the Artifact tool and its siblings (ArtifactComments, ArtifactData, ArtifactCheck) keeps the built-in claude-artifacts MCP server, its tools and its instructions out of every CLI session and its subagents, and its skillOverrides turn off every artifact-* skill an interactive session lists (a 2.1.346 print-mode probe found artifact-design, artifact-diagramming, artifact-capabilities); the deny merges into a PC's own deny list, keeping its entries, and both are written back on every run. Chosen over enableArtifact false, which also drops the session scratchpad line (engine 2.1.346)."
