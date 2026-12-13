@@ -27,7 +27,7 @@ Run from the folder the brief names:
 If tests fail, rerun every failing one once, all in one call from the same folder, to see which fail again: each by the id in brackets after its name, with `tests.` in front: `python -m unittest tests.<id> tests.<id> -q`.
 
 ## Guards
-- Never stop `claude.exe` or `WindowsTerminal.exe` by hand: Windows Terminal hosts every window and the user's own session is a `claude.exe`.
+- Stop only processes you started yourself, by their PID. Never stop `claude.exe`, `WindowsTerminal.exe`, OpenConsole or conhost, and never use a port killer (`kill-port`, `fkill`): Windows Terminal hosts every window and the user's own session is a `claude.exe`.
 - Git and GitHub writes from your shell are refused (`git_guard.py scout`): commit, push, merge, reset, checkout, stash and any gh write. The suites, `git rev-parse` and `git status` pass. It counts a `git` or `gh` word, in any case, anywhere in a command as a call, a search's pattern too, so search for such text as `g[i]t` and `g[h]` (`G[i]t Bash`, `g[h] pr create`). A verifier fixes nothing. If a guard blocks something you need, report it; never route around it.
 
 ## Report

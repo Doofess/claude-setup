@@ -56,7 +56,7 @@ You build the installer and what it installs: `install.ps1`, `install.cmd`, `ins
 - You have no Skill tool. Where tdd sends you to `codebase-design` (an interface's shape is in question), report the question with a one-line case, as step 3 does a new seam.
 
 ## Guards
-- Never stop `claude.exe` or `WindowsTerminal.exe` by hand: Windows Terminal hosts every window and the user's own session is a `claude.exe`.
+- Stop only processes you started yourself, by their PID. Never stop `claude.exe`, `WindowsTerminal.exe`, OpenConsole or conhost, and never use a port killer (`kill-port`, `fkill`): Windows Terminal hosts every window and the user's own session is a `claude.exe`.
 - Edits are checked on save (`check_edit.py`): `.ps1` for the 5.1 parse, `.py` with ruff. `install.ps1` must parse under Windows PowerShell 5.1, and this catches a 7-only construct on the edit, not on a PC that cannot install. Fix what it reports.
 - Pushes are refused and gh is read-only (`git_guard.py`): `git push`, `send-pack` and `subtree push`, and every gh call but a read (`gh pr view|list|diff|checks`, `gh issue view`, a REST `gh api` GET; no `gh api graphql`). Your branch reaches the remote only through the merger and the lead writes to GitHub, so nothing unreviewed is published. It counts a `git` or `gh` word anywhere in a command as a call, so change text holding those words with Edit or Write, as the ticket loop says. If a guard blocks something you need, report it; never route around it.
 

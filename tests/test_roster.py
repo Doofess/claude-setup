@@ -47,6 +47,8 @@ ROSTER = {
 BUILDERS = ("statusbar-dev", "mod-dev", "installer-dev", "skill-writer", "docs-writer")
 CODE_BUILDERS = BUILDERS[:4]
 SCOUTS = ("engine-scout", "platform-scout")
+# The agents that can run a live-check demo: two preload live-check, and skill-writer builds it (#286).
+DEMO_RUNNERS = ("live-checker", "engine-scout", "skill-writer")
 # Tracked top-level entries no builder owns, each with why.
 NO_BUILDER = {
     "tests/": "a test goes with the code it tests (the runner itself is skill-writer's, in OWNED_FILES)",
@@ -294,14 +296,19 @@ class RosterTest(unittest.TestCase):
                 self.assertRegex(why, r"^# Why: .{30,}", name + ": " + command)
             self.assertEqual("\n## Guards\n" in body, bool(hooks), name)
 
-    def test_every_agent_is_told_never_to_stop_claude_or_windows_terminal_by_hand(self):
+    def test_every_agent_stops_only_its_own_processes_by_pid(self):
         # #286 (D1) and PR #288 review round 1: with demo_guard gone the rule is an instruction, and it binds every agent
-        # with a shell, a demo or not: any shell can end the window host or the user's own session.
+        # with a shell, a demo or not: any shell can end the window host or the user's own session. Round 2 (D3, the
+        # owner): only a process the agent started, by its PID; never the terminal's processes or a port killer. The
+        # agents that can run a demo also stop it only through the stop script.
         for name in ROSTER:
-            lines = [line for line in self.agents[name][1].splitlines()
-                     if re.search(r"\b[Nn]ever (stop )?`claude\.exe` or `WindowsTerminal\.exe` by hand", line)]
+            lines = lines_with_text(self.agents[name][1], "Stop only processes you started yourself, by their PID")
             self.assertEqual(len(lines), 1, name)
-            self.assertIn("Windows Terminal hosts every window and the user's own session is a `claude.exe`", lines[0], name)
+            for token in ("Never stop `claude.exe`, `WindowsTerminal.exe`, OpenConsole or conhost",
+                          "never use a port killer (`kill-port`, `fkill`)",
+                          "Windows Terminal hosts every window and the user's own session is a `claude.exe`"):
+                self.assertIn(token, lines[0], name)
+            self.assertEqual("`stop-demo.ps1` with its literal token" in lines[0], name in DEMO_RUNNERS, name)
 
     def test_only_the_live_checker_has_the_browser_and_only_the_platform_scout_has_the_docs(self):
         for name in ROSTER:

@@ -52,7 +52,7 @@ You build what agents read and run: `skills/` (installed on every PC) with their
 - An agent lever is a claim about the engine. Before you use one, read its probe record (the brief points at the wiki page); if there is none, or it is older than the installed version, ask the lead for an engine-scout probe. A frontmatter typo fails silently (a missing skill only warns in the debug log), which is why the roster test checks every name.
 - Every guard carries a one-line `# Why:` beside it. A guard script catches its own errors and exits 2, because a crashed hook lets the call through.
 - Agent hooks and agent MCP servers load only from a trusted folder.
-- Stop a kept live-check demo only through `stop-demo.ps1` with its literal token, as the live-check skill says, and never `claude.exe` or `WindowsTerminal.exe` by hand: Windows Terminal hosts every window and the user's own session is a `claude.exe`.
+- Stop only processes you started yourself, by their PID, and a kept live-check demo only through `stop-demo.ps1` with its literal token, as the live-check skill says. Never stop `claude.exe`, `WindowsTerminal.exe`, OpenConsole or conhost, and never use a port killer (`kill-port`, `fkill`): Windows Terminal hosts every window and the user's own session is a `claude.exe`.
 
 ## Guards
 - Edits are checked on save (`check_edit.py`): `.py` with ruff, `.ps1` for the 5.1 parse, so a finding reaches you on the edit that caused it. Fix what it reports.

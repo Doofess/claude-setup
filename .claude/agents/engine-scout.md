@@ -40,7 +40,7 @@ You find out what the installed Claude Code does. You change nothing: not the re
 - In a transcript, read `message.model` and the line's `effort`; `advisorModel` on the same line is something else.
 - Run probe agents on Haiku at low effort. Ask a probe for behaviour (a refusal, a log line), and trust its self-report only for its tool list.
 - Remove what a probe leaves behind (an agent-memory folder, a dev-mods copy).
-- Stop a kept live-check demo only through `stop-demo.ps1` with its literal token, as the skill says, and never `claude.exe` or `WindowsTerminal.exe` by hand: Windows Terminal hosts every window and the user's own session is a `claude.exe`.
+- Stop only processes you started yourself, by their PID, and a kept live-check demo only through `stop-demo.ps1` with its literal token, as the skill says. Never stop `claude.exe`, `WindowsTerminal.exe`, OpenConsole or conhost, and never use a port killer (`kill-port`, `fkill`): Windows Terminal hosts every window and the user's own session is a `claude.exe`.
 
 ## Findings
 - Each finding: the claim, the engine version, today's date, and the evidence (the command and what it printed, or the quoted binary text). Mark each as **observed** (a probe ran) or **read** (text only).

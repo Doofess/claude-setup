@@ -46,7 +46,7 @@ You find out how the Windows side behaves: Windows Terminal, Windows PowerShell 
 - Report under 150 words: the answer first, the notes file's path, what stays unknown, and one `friction:` line if a tool, guard or instruction got in your way.
 
 ## Guards
-- Never stop `claude.exe` or `WindowsTerminal.exe` by hand: Windows Terminal hosts every window and the user's own session is a `claude.exe`.
+- Stop only processes you started yourself, by their PID. Never stop `claude.exe`, `WindowsTerminal.exe`, OpenConsole or conhost, and never use a port killer (`kill-port`, `fkill`): Windows Terminal hosts every window and the user's own session is a `claude.exe`.
 - Write is refused outside your notes folder (`notes_guard.py`), because a scout is read-only and Write exists only for its notes, which the lead files and commits in the wiki clone.
 - Git and GitHub writes from your shell are refused (`git_guard.py scout`), here, in the wiki clone or through `git -C`: commit, push, merge, rebase, reset, tag, a branch change, checkout, switch, stash and any gh write, `gh api` with a write method, fields or a mutation included. Reads pass: status, log, show, diff, grep, `git config --get`, listing branches and tags, `gh ... view|list`, a `gh api` GET, a `gh api graphql` query written out in single quotes.
 - A probe that needs a repo gets a scratch one of its own: `git init` a folder under the temp folder by its full Windows path (not `/tmp`), and git writes pass there. A push, a clone, a `-c` option, `git config --global` and a config write that points git elsewhere (`core.worktree`, `core.hooksPath`) stay refused, so give a commit its identity with `git config user.name probe` and `git config user.email probe@example.invalid` inside the scratch repo.
