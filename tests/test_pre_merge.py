@@ -1234,13 +1234,13 @@ class FixStepTest(unittest.TestCase):
     def test_a_feature_change_without_its_manifest_update_is_a_finding_where_the_project_keeps_one(self):
         # #246 item 4 (the owner's decision of 2026-12-09): the built-in review knows nothing of the DevOps manifest,
         # so the session adds the finding itself, before step 4 checks every finding; a project without one has none.
-        # PR #247 review round 1: the project names its manifest where the global rule says, and from round 3 on the
-        # missing update is fixed as a defect the PR introduces, not filed as an uncovered case.
+        # PR #247 review round 1: the project names its manifest where the global rule says. #306 decision 2: a later
+        # round still fixes it, as step 5's merge-needs exception (the test above).
         check = self.step("4. **Check the findings.**")
         self.assertIn("where the project names a devops manifest", check)
         self.assertLess(check.index("devops manifest"), check.index("a finding is a claim to check"))
         # Round 2, the owner's decision: only a change to what an entry records needs its update.
-        for anchor in ("`## devops manifest`", "what an entry records", "a defect the pr introduces"):
+        for anchor in ("`## devops manifest`", "what an entry records"):
             self.assertIn(anchor, check[:check.index("a finding is a claim to check")])
 
     def test_a_claim_about_another_program_is_settled_by_running_it(self):
@@ -1262,35 +1262,40 @@ class FixStepTest(unittest.TestCase):
                        "commit the fixes on the pr's branch, in the checkout or worktree that has it"):
             self.assertIn(anchor, fixes)
 
-    def test_full_rounds_cap_at_two_then_only_a_defect_the_pr_introduces_is_fixed_and_the_pr_merges(self):
-        # SIM 0016 (#158): on 2026-12-04 PRs #149, #153 and #154 ran 3 to 5 rounds, and at every stop the owner chose
-        # "merge and file the rest". That choice is now made in advance: from round 3 on only a defect the PR
-        # introduces is fixed (a fix round's too, such as a guard that fails open, which "regression" missed), the
-        # other real findings go to one follow-up issue for the PR as step 4's user decision, and the user hears only
-        # of a defect that survives or of a project with no tracker. A defect fix is a new head, so it goes back to
-        # step 2 and its own round; step 6 waits for a round with no such defect.
+    def test_only_round_1_fixes_and_every_later_round_files_its_findings_and_merges(self):
+        # SIM 0016 attempt 7 (#306, the owner's decisions of 2026-12-13): PR #300 ran six rounds under attempt 4's
+        # "from round 3 on, fix a defect the PR introduces", each fix drawing the next round's defect. Now only round 1
+        # fixes. After it the head moves only for what the merge needs (a conflict, failing CI, a stale manifest entry),
+        # and every round from 2 on files its findings, serious ones too, with no question to the user, in one
+        # follow-up issue (a comment on the open one the PR already names) that the PR refers to.
         # #167: every round records, so step 6, after the record, sends a round with fix commits back to step 2 and
         # one without to the merge. PR #170 round 1: a round with fixes, or whose head moved, records `--pending`, so
         # it counts and its head gets no gate record; only the round that goes on to step 7 writes one.
         fixes = self.step("5. **Fixes.**")
-        for anchor in ("a round is a head's review (a step-3 rerun is the same round",
-                       "from round 3 on, fix only a **defect the pr introduces**", "a fix round included",
-                       "not a case it leaves uncovered", "findings step 4 found real, and its workflow or policy ones,",
-                       "one follow-up issue for the pr",
-                       "**not changed**, left to #n", "step 4's user decision, made in advance",
-                       "round 4 or later still finds a defect", "no tracker to file in"):
-            self.assertIn(anchor, fixes)
-        for gone in ("stop and ask the user how to go on", "fix only a **regression**", "or would send to the user"):
-            self.assertNotIn(gone, fixes)
+        later = fixes[fixes.index("round 2"):]
+        self.assertIn("round 1", fixes[:fixes.index("round 2")])
+        self.assertIn("a round is a head's review (a step-3 rerun is the same round", fixes)
+        for anchor in ("merge conflict", "failing ci", "manifest", "one follow-up issue", "needs-triage",
+                       "**not changed**, left to #n", "gh issue comment", "refs #n", "no tracker", "known limit"):
+            self.assertIn(anchor, later)
+        for step in ("4. **Check the findings.**", "5. **Fixes.**", "8. **New commits after the merge is on**"):
+            for gone in ("round 3", "round 4", "defect the pr introduces", "late fix"):
+                self.assertNotIn(gone, self.step(step), step)
         record = self.step("6. **Record.**")
         for anchor in ("add `--pending` if step 5 committed fixes or the head moved since step 2",
                        "the gate gets no record", "go back to step 2 for the new head, however small the change",
                        "otherwise go on to step 7, without asking about the filed ones"):
             self.assertIn(anchor, record)
         self.assertLess(record.index("--pending"), record.index("step 7"))
-        # Step 4 sends a workflow or policy finding to the user; read in order, it points at step 5's filing. A claim
-        # only a merge, a push or a GitHub write could settle still goes to the user.
-        self.assertIn("goes to the user (from round 3 on, step 5 files it)", self.step("4. **Check the findings.**"))
+        # Step 4 sends a workflow or policy finding to the user in round 1; read in order, it points at step 5's filing.
+        check = self.step("4. **Check the findings.**")
+        self.assertIn("step 5 files", check[check.index("workflow or policy"):])
+        # Decision 3: the user hears of the worst filed findings when the merge is reported, and of none before it.
+        tell = self.flat(self.text().split("\nTell the user:", 1)[1].split("\n\n", 1)[0])
+        for anchor in ("follow-up", "worst"):
+            self.assertIn(anchor, tell)
+        # Decision 8: a PR closed unmerged takes its follow-up with it.
+        self.assertIn("not planned", self.flat(self.text()))
 
     def test_the_follow_up_issue_is_filed_in_the_prs_repository_from_a_body_file(self):
         # #160: a session reviewing another repository's PR, as step 3 allows, filed in its own repository; and a body
