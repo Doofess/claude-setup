@@ -4,7 +4,8 @@ My Claude Code setup, kept in git so every PC I use looks and behaves the same. 
 Windows machine: a custom status bar, a mod that tidies the conversation view, a theme, skills, the global rules
 that make every session's main agent a team lead, the wiki that lead keeps, and the terminal's font and colours. At user
 level there are no hooks, MCP servers or language servers, no agents but the designer and its design critic, and no
-plugins but the designer's, which are off in every session but the designer's: a project adds the ones it uses.
+plugins but Matt Pocock's, on in every session, and the designer's, which are off in every session but the
+designer's: a project adds the ones it uses.
 
 ![The status bar: repo, branch, model and effort, context meter, 5-hour and 7-day plan meters, cost, session time](images/statusbar.png)
 
@@ -133,9 +134,9 @@ on the designer plugins (below). The command lives in `%LOCALAPPDATA%\designer-t
 to your user Path, and then tells Windows the Path changed (a `WM_SETTINGCHANGE` broadcast). A new Windows Terminal tab, or a shell
 started from Start or Win+R, finds `designer`; a shell already open keeps its old Path, so open a new one.
 
-**Its plugins, off everywhere else.** Three plugins load only in a designer session: `logo-design` (a logo process, SVG
-audit and preview scripts, and a library of logos for study), `frontend-design` (the taste behind UI elements drawn in
-HTML and CSS) and Matt Pocock's `mattpocock-skills` (`grilling`, for the brief's questions). The installer installs each
+**Its plugins, off everywhere else.** Two plugins load only in a designer session: `logo-design` (a logo process, SVG
+audit and preview scripts, and a library of logos for study) and `frontend-design` (the taste behind UI elements drawn
+in HTML and CSS). Matt Pocock's `mattpocock-skills` (`grilling`, for the brief's questions) is on in every session. The installer installs each
 at user scope and turns it off there, so no other session pays their context cost; the designer settings file turns
 them on. `logo-design` is third-party code, so it runs only at the commit that was read before it was installed
 (`e9eaddc`): the installer keeps a checkout of its repo at that commit in `%LOCALAPPDATA%\designer-tools\logo-design-skill`
@@ -277,20 +278,9 @@ auto-memory keeps only who you are and how you want the agent to work.
 
 This repo is a project like any other, with a toolset of its own that is installed nowhere else:
 
-- **Matt Pocock's skills.** `.claude/settings.json` enables `mattpocock-skills@claude-plugins-official` at project
-  scope, so only projects on his workflow load his skills. Enabling does not download it: `install.ps1` installs it
-  once per clone (`claude plugin install ... --scope project`, run in the clone), first adding the
-  `claude-plugins-official` marketplace whenever Claude Code's marketplaces lack it, as on a fresh PC (2.1.332, where
-  the list is empty); when neither `claude plugin marketplace list` nor `known_marketplaces.json` can be read, it tries
-  the install first and adds the marketplace only when the install reports it not found (`not found in marketplace`,
-  or `Marketplace '<name>' not found`). A failed install prints the commands that finish it by hand on one line, in an
-  order that works on a fresh PC; when nothing said whether the marketplace is there, they include its add (harmless
-  when it is), and a note on its own line says when it is needed. One install covers the clone and its
-  worktrees under `.claude/worktrees/`, whichever of them it ran in, and still does once that worktree is gone: the
-  list prints one entry per installation with the `projectPath` it ran in, and an entry counts for this clone when that
-  path is its main checkout or under it. A clone at another path needs its own (`install.ps1 -Project <clone>` does it for any clone). The `Matt Pocock plugin` row of `-Check` fails while it is missing, since a missing plugin shows only as a
-  debug-log warning (the builders' preloaded `tdd` is skipped). The install rewrites the tracked
-  `.claude/settings.json` (key order and line endings), so the installer puts its bytes back. His per-repo setup is done as his `setup-matt-pocock-skills`
+- **Matt Pocock's per-repo setup.** His plugin, `mattpocock-skills@claude-plugins-official`, is on in every CLI session
+  at user scope (the installer's run, below); `.claude/settings.json` still enables it too until claude-setup moves
+  onto its lead agent. His per-repo setup is done as his `setup-matt-pocock-skills`
   would do it, and CLAUDE.md's `## Agent skills` block points at its three files:
   - `docs/agents/issue-tracker.md`: GitHub Issues on `Doofess/claude-setup`; pull requests are not a request surface,
     and its "How work closes" says what each pull request closes.
@@ -323,7 +313,7 @@ This repo is a project like any other, with a toolset of its own that is install
   the integration branch.
 - **The gate**: the pre-merge gate hook, wired in `.claude/settings.json`.
 - **No claude.ai connectors** in this repo's sessions (`disableClaudeAiConnectors` in `.claude/settings.json`; the
-  template leaves connectors alone).
+  template sets it too, for every CLI session).
 
 ### The roster
 
@@ -454,17 +444,24 @@ font and colour scheme. On a PC that still has the old setup, its first run also
 - installs the designer, on every run and after the clean slate: each `agents/*.md` into `~/.claude/agents/` when it is
   missing or differs (an agent file of yours there is never changed or deleted), `~/.claude/designer-settings.json`
   (`effortLevel: high`, since a session started with `--agent` ignores the agent's own effort, and `enabledPlugins`
-  turning the three designer plugins on), and the `designer`
+  turning the two designer plugins on), and the `designer`
   command in `%LOCALAPPDATA%\designer-tools\bin`, which joins your user Path: `designer.cmd`, which cmd and both
   PowerShells run, and an extensionless `designer` script, which Git Bash runs. Each runs
   `claude --agent designer --settings <that settings file>` with whatever you type after `designer`. A terminal opened
   before the run has the old PATH, so type `designer` in a new one. With OneDrive on the PC it also makes the
   taste-notes folder, `<OneDrive>\Claude\designer`, where the designer keeps your picks and rejections; the installer
   writes no file in it;
-- installs Matt Pocock's plugin, `mattpocock-skills@claude-plugins-official`, at project scope for the clone it runs
-  from, when `claude plugin list --json` there does not show it installed, after adding the `claude-plugins-official`
-  marketplace (`claude plugin marketplace add anthropics/claude-plugins-official --scope user`) when Claude Code's
-  marketplaces lack it. It is the one plugin a run without `-Project` installs for a project; see [In claude-setup itself](#in-claude-setup-itself);
+- turns Matt Pocock's plugin, `mattpocock-skills@claude-plugins-official`, on in every CLI session, on every run and
+  after the clean slate: it installs it at user scope when `claude plugin list --json` does not show it there (`claude
+  plugin install <id> --scope user`, after adding the `claude-plugins-official` marketplace with `claude plugin
+  marketplace add anthropics/claude-plugins-official --scope user` when Claude Code's marketplaces lack it), and turns it
+  on there when `enabledPlugins` in `~/.claude/settings.json` does not hold `true` for it (`claude plugin enable <id>
+  --scope user`). Not through the template: a template `enabledPlugins` would replace the PC's whole object, and the
+  designer plugins' off switches with it. Then it uninstalls each install of it at project scope (`claude plugin
+  uninstall <id> --scope project`, run in the folder the install was made from), and puts back that clone's
+  `.claude/settings.json`, which the uninstall rewrites, so no tracked file changes; an install whose folder is gone is
+  named in grey and left, as it loads nothing. These `claude` calls but the uninstalls run in `~/.claude/plugins`, never
+  in a clone;
 - installs the designer plugins, on every run and after the clean slate (whose reset would remove them): first the
   checkout of `kaankiziltug/logo-design-skill` at `e9eaddc`, the commit read, in
   `%LOCALAPPDATA%\designer-tools\logo-design-skill` (cloned with no checkout, then switched to that commit, so no
@@ -472,13 +469,13 @@ font and colour scheme. On a PC that still has the old setup, its first run also
   would copy into the installed plugin, fails and is left as it is). It adds that folder as the
   `logo-design-skill` marketplace, removing one known from anywhere else first (and the `logo-design` installed from
   it), and the `claude-plugins-official` marketplace when Claude Code's marketplaces lack it. Then it installs
-  `logo-design@logo-design-skill`, `frontend-design@claude-plugins-official` and a user-scope record of
-  `mattpocock-skills@claude-plugins-official` (`claude plugin install <id> --scope user`) where missing, and turns each
+  `logo-design@logo-design-skill` and `frontend-design@claude-plugins-official` (`claude plugin install <id> --scope
+  user`) where missing, and turns each
   off at user scope (`claude plugin disable <id> --scope user`, `false` in `enabledPlugins` of `~/.claude/settings.json`).
   `logo-design` is never installed while the checkout is not at the pin or the marketplace is not that checkout. The
   `claude` calls run in `%LOCALAPPDATA%\designer-tools`, never in the clone, whose tracked files they could rewrite. Claude
   Code's own pin, `owner/repo#<ref>`, cannot hold a commit: 2.1.336 clones a ref with `git clone --branch`, which takes
-  no commit id, and the repo has no tag there. Only the designer settings file turns the three on;
+  no commit id, and the repo has no tag there. Only the designer settings file turns the two on;
 - syncs what the PCs share through OneDrive, in one folder, `<OneDrive>\Claude` (`<OneDrive>` is the PC's own
   `OneDrive` variable). It makes the folder and pins it and all it holds (`attrib -U +P` with `/S /D`, OneDrive's
   documented form, which is Explorer's "Always keep on this device"; the pin is read back, so a failed one fails). It
@@ -531,8 +528,8 @@ Options:
 `-Project <clone>` is the per-clone step for any project: a plugin its tracked `.claude/settings.json` enables does
 not download, and has to be installed once per clone on each PC. For each plugin with `true` in that file's
 `enabledPlugins` that `claude plugin list --json`, run in the clone, does not show installed at project scope for it,
-it does what the run above does for Matt Pocock's plugin here: the marketplace added first when Claude Code's
-marketplaces lack it, the install at project scope from the clone, and the settings file's bytes put back after the
+it adds the marketplace first when Claude Code's
+marketplaces lack it, installs it at project scope from the clone, and puts the settings file's bytes back after the
 install rewrites them. The marketplace's source is the clone's own `extraKnownMarketplaces` entry for it, or
 `anthropics/claude-plugins-official` for `claude-plugins-official`; with neither, nothing is added and the failure says
 so. A `ref` the entry pins goes to the add as `owner/repo#ref` (or `<git URL>#ref`), which Claude Code 2.1.332 reads.
@@ -575,11 +572,10 @@ that failed, and what was added in between stays. Each piece prints a line, or s
 to do. In this order:
 
 1. Uninstalls every plugin that `claude plugin list --json` shows at user scope (`claude plugin uninstall <id> --scope
-   user`); Claude Code's own `@builtin` plugins, session plugins and claude.ai's synced ones are not touched. A plugin at
-   project or local scope is not uninstalled: it is printed with its project folder and the command to run there
-   (`cd <folder>; claude plugin uninstall <id> --scope project`), except Matt Pocock's plugin for this clone, the
-   setup's own: printed as kept when its entry is clean, and as enabled but not installed when the entry carries an
-   error (the same run installs it).
+   user`) but Matt Pocock's, the setup's own, printed as kept; Claude Code's own `@builtin` plugins, session plugins
+   and claude.ai's synced ones are not touched. A plugin at project or local scope is not uninstalled: it is printed
+   with its project folder and the command to run there (`cd <folder>; claude plugin uninstall <id> --scope project`),
+   except Matt Pocock's, printed as one the setup uninstalls there itself (the same run does).
 2. Removes every plugin marketplace but `claude-plugins-official` (`claude plugin marketplace remove <name>`; the names
    come from `claude plugin marketplace list --json`, or `~/.claude/plugins/known_marketplaces.json`).
 3. Deletes every file in `~/.claude/agents/` and the old `~/.claude/CLAUDE.md`. The same run's next step writes the new
@@ -689,7 +685,7 @@ and the user's login file run) and asks it which file it runs for `designer`. Th
 would, the machine Path then the user Path from the registry, so a check run from a terminal older than the install, a
 login Git Bash included, reads the same. The launcher's own file is ok; `not found`, or another `designer` found first,
 is a FAIL; a shell the PC lacks shows `kept`, since its own row fails. Then `Taste notes folder` (`<OneDrive>\Claude\designer`
-there; `kept` without OneDrive). Last, `Designer plugins`: `claude plugin list --json` shows each of the three at user
+there; `kept` without OneDrive). Last, `Designer plugins`: `claude plugin list --json` shows each of the two at user
 scope with no error, `~/.claude/settings.json` sets each `false` in `enabledPlugins`, the checkout in
 `%LOCALAPPDATA%\designer-tools\logo-design-skill` is at `e9eaddc` with no tracked file changed and no untracked or
 ignored file, and `~/.claude/plugins/known_marketplaces.json` records `logo-design-skill` as that folder. Each gap is
@@ -710,10 +706,10 @@ fast-forward then failed; `-Check` reads the remote with `git ls-remote` and nev
 copies the claude-setup clone's), `Pre-merge gate` (`~/.claude/skills/pre-merge-review/gate.py` present) and
 `Retired skills` (no `~/.claude/skills/app-icon`: its override left the template, so a folder left behind would load as
 an active skill; a FAIL until the next full install deletes it).
-One row covers this repo's own plugin: `Matt Pocock plugin` (`claude plugin list --json`, run in the clone, shows
-`mattpocock-skills@claude-plugins-official` at project scope for this clone (a `projectPath` that is its main checkout
-or under it) with no error; `missing`, with the CLI's error when it
-has one, is a FAIL until the next full install).
+One row covers Matt Pocock's plugin: `Matt Pocock plugin` (`claude plugin list --json` shows
+`mattpocock-skills@claude-plugins-official` at user scope with no error, and `enabledPlugins` in
+`~/.claude/settings.json` holds `true` for it; `not installed at user scope` or `off at user scope`, with the CLI's
+error when it has one, is a FAIL until the next full install). An install at project scope does not count.
 Four rows cover the OneDrive sync, and read only too. Without OneDrive on the PC, each one shows `kept`.
 `OneDrive folder` (`<OneDrive>\Claude` there and pinned; `missing` or `not pinned` is a FAIL).
 `Shared memory` (`autoMemoryDirectory` is the shared memory folder in each setup clone's `.claude/settings.local.json`:
@@ -783,7 +779,7 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 
 Not versioned on purpose: `~/.claude.json` (login state; the reset edits two toggles in it), `.credentials.json`,
 `history.jsonl`. Synced plugins, synced skills and claude.ai connectors follow the account. The template keeps the synced
-plugins and skills out of Claude Code sessions and leaves the connectors alone (see
+plugins and skills and the connectors out of Claude Code sessions (see
 [User level vs project level](#user-level-vs-project-level)).
 
 ### Status bar details
@@ -818,7 +814,7 @@ The user level (written into `~/.claude/` on every PC) holds only:
 - the template (`settings.json` here, written into `~/.claude/settings.json`): the status line, the `custom:clear`
   theme, the session-cards mod, permissions (`bypassPermissions`), the model (`opus`) at `xhigh` effort, the 10 skills
   no project uses turned off, and a few preferences (`autoCompactWindow` at 300k, with Opus 5.5's own 400k auto-compact window in
-  `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run), and `syncClaudeAiSkills: false` and `syncClaudeAiPlugins: false`: no Claude Code session on the PC (the CLI, the desktop app's Code tab, Remote Control) loads claude.ai's synced skills or synced plugins; only claude.ai chat (web and desktop) keeps them. By Claude Code 2.1.340, the setting's description, only `false` is honoured and a project's `.claude/settings.json` is not read for them; in user settings the synced skills and plugins are hidden and moved to `~/.claude/skills/.trash` and `~/.claude/plugins/.trash` at the next launch (turning sync back on downloads them again, it does not restore them), and in `.claude/settings.local.json` or `--settings` they are hidden for that workspace or run only. The template leaves claude.ai connectors alone: it has no `disableClaudeAiConnectors`, the installer leaves one a person set alone, and a project turns them off in its own settings, as this repo does. The installer writes both sync switches back on every run too;
+  `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run), and `syncClaudeAiSkills: false` and `syncClaudeAiPlugins: false`: no Claude Code session on the PC (the CLI, the desktop app's Code tab, Remote Control) loads claude.ai's synced skills or synced plugins; only claude.ai chat (web and desktop) keeps them. By Claude Code 2.1.340, the setting's description, only `false` is honoured and a project's `.claude/settings.json` is not read for them; in user settings the synced skills and plugins are hidden and moved to `~/.claude/skills/.trash` and `~/.claude/plugins/.trash` at the next launch (turning sync back on downloads them again, it does not restore them), and in `.claude/settings.local.json` or `--settings` they are hidden for that workspace or run only. It also sets `disableClaudeAiConnectors: true`, so no CLI session or subagent loads a claude.ai connector set up for the desktop app's chats; by the owner's choice of 2026-12-13, which overruled the 2026-12-09 one that kept it out, this also turns off Claude in Chrome's tab reading and `/schedule`'s connector setup in CLI sessions. The installer writes the three switches back on every run too. The template turns no plugin on: Matt Pocock's is turned on at user scope by `claude plugin enable` (see the installer's run), since a template `enabledPlugins` would replace the PC's whole object, the designer plugins' off switches with it;
 - the global rules (`global/CLAUDE.md` here, written as `~/.claude/CLAUDE.md`; see [The team lead](#the-team-lead));
 - skills: `advisor-switch`, `chief-of-staff`, `setup-check` and `pre-merge-review`, and the designer's `designer-loop`,
   `designer-brief`, `designer-taste`, `designer-app-icons` and `designer-photoshop`;
@@ -835,13 +831,14 @@ The user level (written into `~/.claude/` on every PC) holds only:
 
 Outside `~/.claude`, every PC also has the wiki clone in `C:\dev\agent-wiki`.
 
-It sets no plugin, hook or MCP rule: all of those are Claude Code's defaults. The only agents are the designer and its
+It sets no plugin, hook or MCP rule: all of those are Claude Code's defaults (the installer turns Matt Pocock's plugin
+on with the CLI, above). The only agents are the designer and its
 design critic, and the designer's own file holds the one MCP server, Recraft. Its model settings are the
 ones above: `model` at `xhigh` effort, and Opus 5.5's window in `modelSettings`. The installer's own plugin steps add
 to the machine's file what the template leaves out: Claude Code writes `extraKnownMarketplaces` entries for
 `claude-plugins-official` (on a PC whose marketplaces lacked it) and `logo-design-skill` when the installer adds them,
-and `enabledPlugins` holds the three designer plugins, each `false`. The merge keeps both keys, since the template sets
-neither. A project adds its own plugins, skill
+and `enabledPlugins` holds the two designer plugins, each `false`, and Matt Pocock's, `true`. The merge keeps both
+keys, since the template sets neither. A project adds its own plugins, skill
 trims and hooks in its `.claude/settings.json` (each plugin installed once per clone on each PC with
 `install.ps1 -Project <clone>`) and its agents in `.claude/agents/`. An MCP server goes into the frontmatter of the one
 agent that needs it, and into `.mcp.json` only when the lead itself needs it.
