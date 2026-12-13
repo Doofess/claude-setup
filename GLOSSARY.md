@@ -87,12 +87,16 @@ Claude Code's own row under the status bar, with the permission mode, hints such
 A clickable label on the hint line for background work, such as `1 shell`, that opens the background-tasks list.
 
 **Theme**:
-The Claude Code theme this setup installs, `clear`: Claude Code's dark theme with the prompt's grey background cleared.
+The Claude Code theme a session draws its own text in: `clear` (dark) or `clear-light` (light), each with the prompt's grey background cleared, or any other theme the user picks.
 _Avoid_: colour scheme (that is the terminal's), palette
 
 **Colour scheme**:
-The terminal's 16 colours, which the status bar and the session-cards mod mostly draw in.
+The terminal's 16 colours.
 _Avoid_: theme (that is Claude Code's)
+
+**Terminal background**:
+The colour behind the terminal's text. Every colour the session-cards mod draws is worked out from it, so the mod reads on any background.
+_Avoid_: theme, colour scheme
 
 ### Session cards
 
