@@ -40,7 +40,11 @@
      PowerShells, designer for Git Bash, each running claude --agent designer:designer --settings <that file>
      --plugin-dir <step 3's designer plugin copy> with the arguments typed after it, or with /designer:loop when none
      were typed) in %LOCALAPPDATA%\designer-tools\bin, put on the user Path, and the taste-notes folder
-     <OneDrive>\Claude\designer
+     <OneDrive>\Claude\designer. Beside designer goes the `lead` command (lead.cmd, and lead for Git Bash): from the
+     repo's top level, never a worktree, it finds the one .claude/<name>-settings.json with .claude/agents/<name>.md
+     and runs claude --agent <name> --settings <that file> [--plugin-dir .claude\plugin when there] --plugin-dir
+     <step 3's lead plugin copy> with the arguments typed after it; none, several, a missing agent file, a worktree or a
+     typed --agent, --settings or --plugin-dir stops it with one line
   5. Removes the retired visual setup (custom theme, status line, readable-session mod, keybinding, Windows Terminal
      Readable scheme) from the machine
   6. Installs a Nerd Font through winget when the machine has none, and sets terminal/profile.json's font (face and
@@ -80,7 +84,8 @@
      the saved workflows, the agent-wiki clone, this clone's and the wiki's commit identities, the pre-merge gate
      script, no retired skill folder or agent file, the two plugin copies, ruff, Biome, Matt Pocock's plugin on at user scope, the designer's tools and the newest Photoshop ProgID, the designer's
      settings file, launcher, the file each shell (Windows PowerShell, PowerShell 7, Git Bash, cmd) runs for
-     `designer`, the taste-notes folder and the designer plugins, and the OneDrive sync's folder, shared memory, keybindings and memory
+     `designer`, the lead launcher and the file each shell runs for `lead`, the taste-notes folder and the designer
+     plugins, and the OneDrive sync's folder, shared memory, keybindings and memory
      conflicts) and fails when a row is FAIL
 
 .PARAMETER SkipFont
@@ -2104,6 +2109,145 @@ function Install-DesignerLauncher([string]$binDir, [string]$settingsPath, [strin
   return $found
 }
 
+# ---- The lead launcher ----
+# The `lead` command (#293, spec #285, stories 7 to 14): run anywhere in a project, it starts that project's lead agent
+# from the repo's top level. It refuses a worktree (C17), so a lead never runs another branch's settings, and a typed
+# --agent, --settings or --plugin-dir (C29): two --settings do not merge, the last wins whole (2.1.346). Plugins load by
+# --plugin-dir alone, never by CLAUDE_CODE_PLUGIN_DIRS, whose value would replace the user-level one that loads the
+# session-cards mod. It lives beside the designer command, in the folder the install puts on the user Path.
+
+# The two files of the `lead` command in $binDir: lead.cmd, which cmd and both PowerShells run, and lead, the bash script
+# Git Bash runs (as Get-DesignerLauncherFiles' two). Each finds the git top level, stops on a worktree, finds the one
+# lead settings file and its agent file by Get-LeadRule (as Get-LeadSettings does), and runs, from the top level,
+# `claude --agent <name> --settings <file> [--plugin-dir <.claude\plugin>] --plugin-dir <$pluginDir>` with the typed
+# arguments; any stop is one line on stderr, exit 1, nothing started. The .cmd keeps its variables to itself (setlocal,
+# which also puts the folder back), jumps rather than using blocks (a `)` in a path would end one) and prints a stop
+# with delayed expansion, so a path's & or ) is printed, not run. Path and Text of each.
+function Get-LeadLauncherFiles([string]$binDir, [string]$pluginDir) {
+  $rule = Get-LeadRule
+  $note = "the lead launcher, written by claude-setup's install.ps1, which overwrites it on its next run"
+  $cut = $rule.Suffix.Length
+  $cmdText = @'
+@rem <NOTE>
+@setlocal EnableExtensions DisableDelayedExpansion
+@set "lead_top=" & set "lead_gd=" & set "lead_common=" & set "lead_list=" & set "lead_file=" & set "lead_n=0"
+:lead_arg
+@set lead_a=%1
+@if not defined lead_a goto lead_args_done
+@set "lead_a=%~1"
+@if "%lead_a%"=="--agent" goto lead_typed
+@if "%lead_a%"=="--settings" goto lead_typed
+@if "%lead_a%"=="--plugin-dir" goto lead_typed
+@shift
+@goto lead_arg
+:lead_typed
+@set "lead_msg=<TYPED>"
+@goto lead_stop
+:lead_args_done
+@for /f "eol=/ delims=" %%g in ('git rev-parse "--path-format=absolute" --show-toplevel --git-dir --git-common-dir 2^>nul') do @if not defined lead_top (set "lead_top=%%~fg") else if not defined lead_gd (set "lead_gd=%%~fg") else set "lead_common=%%~fg"
+@if defined lead_common goto lead_repo
+@set "lead_msg=<NOREPO>"
+@goto lead_stop
+:lead_repo
+@if /i "%lead_gd%"=="%lead_common%" goto lead_main
+@for %%m in ("%lead_common%\..") do @set "lead_main=%%~fm"
+@set "lead_msg=<WORKTREE>"
+@goto lead_stop
+:lead_main
+@for /f "eol=/ delims=" %%f in ('dir /b /a-d /on "%lead_top%\.claude\*<SUFFIX>" 2^>nul') do @if /i not "%%f"=="<SUFFIX>" call :lead_add "%%f"
+@if %lead_n%==0 goto lead_none
+@if not %lead_n%==1 goto lead_several
+@set "lead_name=%lead_file:~0,-<CUT>%"
+@set "lead_agent=%lead_top%\.claude\agents\%lead_name%.md"
+@if not exist "%lead_agent%" goto lead_noagent
+@if exist "%lead_agent%\" goto lead_noagent
+@cd /d "%lead_top%"
+@if exist "%lead_top%\.claude\plugin\" goto lead_with_plugin
+@claude --agent "%lead_name%" --settings "%lead_top%\.claude\%lead_file%" --plugin-dir "<LEAD>" %*
+@goto :eof
+:lead_with_plugin
+@claude --agent "%lead_name%" --settings "%lead_top%\.claude\%lead_file%" --plugin-dir "%lead_top%\.claude\plugin" --plugin-dir "<LEAD>" %*
+@goto :eof
+:lead_none
+@set "lead_msg=<NONE>"
+@goto lead_stop
+:lead_several
+@set "lead_msg=<SEVERAL>"
+@goto lead_stop
+:lead_noagent
+@set "lead_msg=<NOAGENT>"
+@goto lead_stop
+:lead_add
+@set /a lead_n+=1
+@if defined lead_list (set "lead_list=%lead_list%, %~1") else set "lead_list=%~1"
+@set "lead_file=%~1"
+@goto :eof
+:lead_stop
+@setlocal EnableDelayedExpansion
+@echo(!lead_msg!>&2
+@exit /b 1
+'@
+  $cmdText = ($cmdText -replace "`r?`n", "`r`n") + "`r`n"
+  $cmdText = $cmdText.Replace('<NOTE>', $note).Replace('<SUFFIX>', $rule.Suffix).Replace('<CUT>', "$cut")
+  $cmdText = $cmdText.Replace('<TYPED>', ($rule.Typed -f '%lead_a%')).Replace('<NOREPO>', ($rule.NoRepo -f '%CD%'))
+  $cmdText = $cmdText.Replace('<WORKTREE>', ($rule.Worktree -f '%lead_top%', '%lead_main%')).Replace('<NONE>', ($rule.None -f '%lead_top%'))
+  $cmdText = $cmdText.Replace('<SEVERAL>', ($rule.Several -f '%lead_list%')).Replace('<NOAGENT>', ($rule.NoAgent -f "%lead_top%\.claude\%lead_file%", '%lead_agent%'))
+  $cmdText = $cmdText.Replace('<LEAD>', $pluginDir.Replace('%', '%%'))   # a batch file reads % as a variable
+  $shText = @'
+#!/bin/bash
+# <NOTE>
+for a in "$@"; do
+  case $a in
+    --agent|--agent=*|--settings|--settings=*|--plugin-dir|--plugin-dir=*) echo "<TYPED>" >&2; exit 1;;
+  esac
+done
+w() { cygpath -w "$1"; }
+mapfile -t p < <(git rev-parse --path-format=absolute --show-toplevel --git-dir --git-common-dir 2>/dev/null)
+if [ ${#p[@]} -ne 3 ]; then echo "<NOREPO>" >&2; exit 1; fi
+top=${p[0]}
+if [ "${p[1]}" != "${p[2]}" ]; then echo "<WORKTREE>" >&2; exit 1; fi
+shopt -s nullglob nocaseglob dotglob
+files=()
+for f in "$top"/.claude/*<SUFFIX>; do
+  b=${f##*/}
+  if [ -f "$f" ] && [ ${#b} -gt <CUT> ]; then files+=("$b"); fi
+done
+if [ ${#files[@]} -eq 0 ]; then echo "<NONE>" >&2; exit 1; fi
+if [ ${#files[@]} -gt 1 ]; then list=$(printf ', %s' "${files[@]}"); echo "<SEVERAL>" >&2; exit 1; fi
+file=${files[0]}
+name=${file:0:${#file}-<CUT>}
+agent=$top/.claude/agents/$name.md
+if [ ! -f "$agent" ]; then echo "<NOAGENT>" >&2; exit 1; fi
+cd "$top" || exit 1
+if [ -d .claude/plugin ]; then
+  exec claude --agent "$name" --settings "$top/.claude/$file" --plugin-dir "$top/.claude/plugin" --plugin-dir <LEAD> "$@"
+fi
+exec claude --agent "$name" --settings "$top/.claude/$file" --plugin-dir <LEAD> "$@"
+'@
+  $shText = ($shText -replace "`r?`n", "`n") + "`n"
+  $sh = { param([string]$p) "'" + ($p -replace '\\', '/').Replace("'", "'\''") + "'" }   # C:/... reaches claude.exe as it is
+  $shText = $shText.Replace('<NOTE>', $note).Replace('<SUFFIX>', $rule.Suffix).Replace('<CUT>', "$cut")
+  $shText = $shText.Replace('<TYPED>', ($rule.Typed -f '${a%%=*}')).Replace('<NOREPO>', ($rule.NoRepo -f '$(w "$PWD")'))
+  $shText = $shText.Replace('<WORKTREE>', ($rule.Worktree -f '$(w "$top")', '$(w "${p[2]%/*}")')).Replace('<NONE>', ($rule.None -f '$(w "$top")'))
+  $shText = $shText.Replace('<SEVERAL>', ($rule.Several -f '${list:2}')).Replace('<NOAGENT>', ($rule.NoAgent -f '$(w "$top/.claude/$file")', '$(w "$agent")'))
+  $shText = $shText.Replace('<LEAD>', (& $sh $pluginDir))
+  @(
+    [pscustomobject]@{ Path = (Join-Path $binDir 'lead.cmd'); Text = $cmdText }
+    [pscustomobject]@{ Path = (Join-Path $binDir 'lead'); Text = $shText }
+  )
+}
+
+# Writes the lead launcher's files into $binDir when missing or different, then puts $binDir on the user Path ($addPath
+# gets the folder, as Install-DesignerLauncher's). Returns each file's Path and the State it found.
+function Install-LeadLauncher([string]$binDir, [string]$pluginDir, [scriptblock]$addPath) {
+  $found = @()
+  foreach ($f in @(Get-LeadLauncherFiles $binDir $pluginDir)) {
+    $found += [pscustomobject]@{ Path = $f.Path; State = (Install-TextFile $f.Path $f.Text) }
+  }
+  & $addPath $binDir
+  return $found
+}
+
 # ---- The plugin copies ----
 # The lead plugin and the designer plugin (#292, spec #285, C16): each copied from the clone's plugins\<name> into
 # ~/.claude/claude-setup-plugins\<name> on every run, and the launchers load that copy by --plugin-dir, so no session runs
@@ -2239,26 +2383,37 @@ function Resolve-ShellCommand([string]$shell, [string]$exe, [string]$name, [stri
   return ''
 }
 
-# The launcher's rows: `Designer launcher` (both files the same as Get-DesignerLauncherFiles writes them), then one row per
-# shell of the shell matrix, ok when the shell finds the launcher's own file for `designer` (designer.cmd, or designer in
-# Git Bash) and not another one before it. $resolve gets a shell's name ('powershell', 'pwsh', 'git-bash' or 'cmd') and
-# returns the file it runs for `designer`, '' when it finds none, or $null when the PC has no such shell (kept: that
-# shell's own row fails). Reads only.
-function Get-DesignerCommandRows([string]$binDir, [string]$settingsPath, [string]$pluginDir, [scriptblock]$resolve) {
-  $files = @(Get-DesignerLauncherFiles $binDir $settingsPath $pluginDir)
+# A launcher's rows, for command $command (a bare word) and its two $files (Get-DesignerLauncherFiles' or
+# Get-LeadLauncherFiles': the .cmd, then Git Bash's script) in $binDir: `<$label>` (both files the same as written), then
+# one row per shell of the shell matrix, ok when the shell finds the launcher's own file for $command (the .cmd, or the
+# script in Git Bash) and not another one before it. $resolve gets a shell's name ('powershell', 'pwsh', 'git-bash' or
+# 'cmd') and returns the file it runs for $command, '' when it finds none, or $null when the PC has no such shell (kept:
+# that shell's own row fails). Reads only.
+function Get-LauncherRows([string]$label, [string]$command, [object[]]$files, [string]$binDir, [scriptblock]$resolve) {
   $states = @($files | ForEach-Object { "$(Split-Path $_.Path -Leaf) $(Get-TextFileState $_.Path $_.Text)" })
   $same = @($states | Where-Object { $_ -notlike '* same' }).Count -eq 0
-  [pscustomobject]@{ Name = 'Designer launcher'; Expected = "designer.cmd and designer in $binDir"; Actual = ($states -join '; '); Status = $(if ($same) { 'ok' } else { 'FAIL' }) }
+  $names = @($files | ForEach-Object { Split-Path $_.Path -Leaf }) -join ' and '
+  [pscustomobject]@{ Name = $label; Expected = "$names in $binDir"; Actual = ($states -join '; '); Status = $(if ($same) { 'ok' } else { 'FAIL' }) }
   foreach ($s in @(@('powershell', 'Windows PowerShell', 0), @('pwsh', 'PowerShell 7', 0), @('git-bash', 'Git Bash', 1), @('cmd', 'cmd', 0))) {
     $want = $files[$s[2]].Path
     $found = & $resolve $s[0]
-    $row = [pscustomobject]@{ Name = "designer in $($s[1])"; Expected = $want; Actual = "no $($s[1])"; Status = 'kept' }
+    $row = [pscustomobject]@{ Name = "$command in $($s[1])"; Expected = $want; Actual = "no $($s[1])"; Status = 'kept' }
     if ($null -ne $found) {
       $row.Actual = if ("$found") { "$found" } else { 'not found' }
       $row.Status = if ("$found" -and [IO.Path]::GetFullPath("$found") -ieq [IO.Path]::GetFullPath($want)) { 'ok' } else { 'FAIL' }
     }
     $row
   }
+}
+
+# The designer launcher's rows (Get-LauncherRows): `Designer launcher`, then `designer in <shell>` for each shell.
+function Get-DesignerCommandRows([string]$binDir, [string]$settingsPath, [string]$pluginDir, [scriptblock]$resolve) {
+  Get-LauncherRows 'Designer launcher' 'designer' @(Get-DesignerLauncherFiles $binDir $settingsPath $pluginDir) $binDir $resolve
+}
+
+# The lead launcher's rows (Get-LauncherRows): `Lead launcher`, then `lead in <shell>` for each shell.
+function Get-LeadCommandRows([string]$binDir, [string]$pluginDir, [scriptblock]$resolve) {
+  Get-LauncherRows 'Lead launcher' 'lead' @(Get-LeadLauncherFiles $binDir $pluginDir) $binDir $resolve
 }
 
 # ---- A plugin at project scope ----
@@ -2619,22 +2774,40 @@ function Get-MarketplaceGap([string]$knownPath, [string]$marketplace, $declared,
 # file in place of .claude/settings.json, and installs the plugins it turns on at user scope, so no project settings
 # file is written back (C26).
 
+# What makes a project one with a lead agent, read by Get-LeadSettings (-Project) and written into the `lead` command
+# (Get-LeadLauncherFiles) alike, so the two never disagree: Suffix, the end of a lead settings file's name (<name> is
+# the rest, at least one character), and the one-line messages `lead` stops with, each a format string ({0}, {1}: the
+# paths or names it names). None holds a character cmd or sh would read: no double quote, $, %, !, ^, & or backtick.
+function Get-LeadRule {
+  [pscustomobject]@{
+    Suffix = '-settings.json'
+    Typed = 'lead passes its own --agent, --settings and --plugin-dir, so lead starts none with {0} typed'
+    NoRepo = '{0} is in no git repository, so lead starts none'
+    Worktree = '{0} is a worktree, so lead starts none: run lead in the main checkout, {1}'
+    None = '{0} has no .claude\<name>-settings.json, so lead starts none'
+    Several = 'several lead settings files, so lead starts none: {0}'
+    NoAgent = '{0} has no agent file {1}, so lead starts none'
+  }
+}
+
 # The lead settings file of project $projectDir. Files: each .claude/<name>-settings.json there. File and Name: the one
 # such file and its name, when .claude/agents/<name>.md is there too, else ''. Problem: why `lead` starts no lead (story
 # 10), with several files or one with no agent file, else ''. No such file is no lead agent: Files empty. Reads only.
 function Get-LeadSettings([string]$projectDir) {
+  $rule = Get-LeadRule
+  $end = [regex]::Escape($rule.Suffix) + '$'
   $r = [pscustomobject]@{ Files = @(); File = ''; Name = ''; Problem = '' }
   $dir = Join-Path $projectDir '.claude'
   if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return $r }
-  $r.Files = @(Get-ChildItem -LiteralPath $dir -File -Force | Where-Object { $_.Name -match '^.+-settings\.json$' } | Sort-Object Name | ForEach-Object { $_.FullName })
+  $r.Files = @(Get-ChildItem -LiteralPath $dir -File -Force | Where-Object { $_.Name -match ('^.+' + $end) } | Sort-Object Name | ForEach-Object { $_.FullName })
   if ($r.Files.Count -eq 0) { return $r }
   if ($r.Files.Count -gt 1) {
-    $r.Problem = "several lead settings files, so lead starts none: $(@($r.Files | ForEach-Object { Split-Path $_ -Leaf }) -join ', ')"
+    $r.Problem = $rule.Several -f (@($r.Files | ForEach-Object { Split-Path $_ -Leaf }) -join ', ')
     return $r
   }
-  $name = (Split-Path $r.Files[0] -Leaf) -replace '-settings\.json$', ''
+  $name = (Split-Path $r.Files[0] -Leaf) -replace $end, ''
   $agent = Join-Path $dir "agents\$name.md"
-  if (-not (Test-Path -LiteralPath $agent -PathType Leaf)) { $r.Problem = "$($r.Files[0]) has no agent file $agent, so lead starts none"; return $r }
+  if (-not (Test-Path -LiteralPath $agent -PathType Leaf)) { $r.Problem = $rule.NoAgent -f $r.Files[0], $agent; return $r }
   $r.File = $r.Files[0]
   $r.Name = $name
   return $r
@@ -4605,6 +4778,15 @@ if (-not $Check) {
     }
     if ($pathAdded) { Write-Color "    added $designerBin to your user Path: type designer in a new Windows Terminal tab or a shell started from Start or Win+R (a shell open now keeps its old Path)" 228 }
   } catch { Write-Color "    designer launcher: $($_.Exception.Message)" 203 }
+  # The lead launcher (#293): the `lead` command beside designer, which starts a project's lead agent with step 3's lead
+  # plugin copy. A failure is its row's.
+  try {
+    $pathAdded = $false
+    foreach ($f in @(Install-LeadLauncher $designerBin $leadPluginCopy { param([string]$dir) $script:pathAdded = Add-UserPathEntry $dir })) {
+      if ($f.State -ne 'same') { Write-Host "    wrote $($f.Path)" }
+    }
+    if ($pathAdded) { Write-Color "    added $designerBin to your user Path: type lead in a new Windows Terminal tab or a shell started from Start or Win+R (a shell open now keeps its old Path)" 228 }
+  } catch { Write-Color "    lead launcher: $($_.Exception.Message)" 203 }
   try {
     $taste = Install-TasteNotesFolder $syncDir
     if ($taste.Action) { Write-Host "    created $($taste.Row.Expected) (taste notes)" }
@@ -5136,6 +5318,8 @@ $designerShells = @{
 # still finds designer; this process's own Path stays as it is.
 $designerPath = Get-RegistryPath
 try { $sameRows += Get-DesignerCommandRows $designerBin $designerSettings $designerPluginCopy { param([string]$shell) Resolve-ShellCommand $shell $designerShells[$shell] 'designer' $designerPath } } catch { Add-SameRow 'Designer launcher' "designer.cmd and designer in $designerBin" "unreadable: $($_.Exception.Message)" $false }
+# The lead launcher (#293): its files and which file each shell runs for `lead`, asked the same way.
+try { $sameRows += Get-LeadCommandRows $designerBin $leadPluginCopy { param([string]$shell) Resolve-ShellCommand $shell $designerShells[$shell] 'lead' $designerPath } } catch { Add-SameRow 'Lead launcher' "lead.cmd and lead in $designerBin" "unreadable: $($_.Exception.Message)" $false }
 try { $sameRows += (Install-TasteNotesFolder $syncDir -DryRun).Row } catch { Add-SameRow 'Taste notes folder' "$syncDir\designer" "unreadable: $($_.Exception.Message)" $false }
 # The designer plugins (#201): each installed and off at user scope, and logo-design-skill's checkout at the pin and
 # known as its marketplace. Reads only.

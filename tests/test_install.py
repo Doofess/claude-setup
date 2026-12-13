@@ -2922,7 +2922,7 @@ class ProcessPathStaticTest(unittest.TestCase):
 DESIGNER_FUNCTIONS = ("Read-Utf8", "Write-Utf8NoBom", "Invoke-Git",
                       "Get-TextFileState", "Install-TextFile", "Get-DesignerPlugins", "Get-DesignerSettingsText",
                       "Get-DesignerSettingsRow", "Get-DesignerLauncherFiles", "Install-DesignerLauncher",
-                      "Get-DesignerCommandRows", "Resolve-ShellCommand", "Get-SyncFolder", "Install-TasteNotesFolder",
+                      "Get-LauncherRows", "Get-DesignerCommandRows", "Resolve-ShellCommand", "Get-SyncFolder", "Install-TasteNotesFolder",
                       "Format-DirKey", "Join-PathEntries", "Get-RegistryPath", "Invoke-NativeWithPath")
 
 
@@ -3212,6 +3212,328 @@ class DesignerLauncherStaticTest(unittest.TestCase):
         self.assertIn("foreach ($p in $pluginCopies) {\n    try {\n      $state = Install-PluginCopy $p.Source $p.Dest\n", block)
         tail = text[text.index("# 11. Verify"):]
         self.assertIn("foreach ($p in $pluginCopies) {\n  try { $sameRows += Get-PluginCopyRow $p.Label $p.Source $p.Dest }", tail)
+
+
+# The lead launcher (#293, spec #285, stories 7 to 14 and 46): the `lead` command, run for real in a scratch git repo in
+# each shell, with a stand-in claude first on PATH that records its arguments, its folder and CLAUDE_CODE_PLUGIN_DIRS.
+# The files are written once, by install.ps1's own function under one engine; the shells, not the engine, run them.
+LEAD_FUNCTIONS = DESIGNER_FUNCTIONS + ("Get-LeadRule", "Get-LeadSettings", "Get-LeadLauncherFiles", "Install-LeadLauncher",
+                                       "Get-LeadCommandRows")
+SHELLS = (("cmd", True), ("powershell", POWERSHELL), ("pwsh", PWSH), ("git-bash", GIT_BASH))
+
+
+def run_lead_fn(body, **inputs):
+    """Runs body after LEAD_FUNCTIONS under the first engine found, as DesignerLauncherBase.run_fn does."""
+    driver = tempfile.mkdtemp()
+    try:
+        script = os.path.join(driver, "case.ps1")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*LEAD_FUNCTIONS)).replace("{BODY}", body))
+        path = os.path.join(driver, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(inputs, f)
+        r = run_engine(ENGINES[0], script, path)
+        assert r.returncode == 0 and r.stderr == "", r.stdout + r.stderr
+        return json.loads(r.stdout)
+    finally:
+        shutil.rmtree(driver, ignore_errors=True)
+
+
+@unittest.skipUnless(ENGINES and _GIT, "needs a PowerShell engine and git")
+class LeadLauncherShellTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = os.path.realpath(tempfile.mkdtemp(prefix="lead test "))
+        cls.bin = os.path.join(cls.tmp, "designer-tools", "bin")
+        cls.plugin = os.path.join(cls.tmp, "claude-setup plugins 100%", "lead")   # a space and a % in its path
+        run_lead_fn("Install-LeadLauncher $in.bin $in.plugin { param([string]$dir) }", bin=cls.bin, plugin=cls.plugin)
+        cls.fake = os.path.join(cls.tmp, "fake claude")
+        record = os.path.join(cls.fake, "record.py")
+        os.makedirs(cls.fake)
+        with open(record, "w", encoding="utf-8") as f:
+            f.write("import json, os, sys\nprint('ARGV ' + json.dumps(sys.argv[1:]))\nprint('CWD ' + os.getcwd())\n"
+                    "print('DIRS ' + os.environ.get('CLAUDE_CODE_PLUGIN_DIRS', ''))\n")
+        with open(os.path.join(cls.fake, "claude.cmd"), "wb") as f:
+            f.write(('@"%s" -I "%s" %%*\r\n' % (sys.executable, record)).encode())
+        with open(os.path.join(cls.fake, "claude"), "wb") as f:
+            f.write(('#!/bin/sh\nexec "%s" -I "%s" "$@"\n' % (sys.executable.replace("\\", "/"), record.replace("\\", "/"))).encode())
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.top = os.path.join(self.work, "acme (project) & co")   # cmd would read a bare ) or & as syntax
+        os.makedirs(self.top)
+        self.git("init", "-q")
+
+    def git(self, *args, cwd=None):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=cwd or self.top,
+                       check=True, capture_output=True)
+
+    def put(self, rel, data=b"{}\n"):
+        path = os.path.join(self.top, *rel.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
+
+    def lead_files(self, name="acme", agent=True):
+        self.put(".claude/%s-settings.json" % name)
+        if agent:
+            self.put(".claude/agents/%s.md" % name, b"---\nname: %s\n---\n" % name.encode())
+
+    def lead(self, shell, words, cwd=None):
+        """Types `lead <words>` in the shell, in cwd (the repo's top level by default). Returns the exit code, the output's
+        lines other than the stand-in's, and what the stand-in recorded (None when claude did not run)."""
+        env = dict(engine_env("powershell"), PATH=os.pathsep.join([self.fake, self.bin, os.environ["PATH"]]),
+                   CLAUDE_CODE_PLUGIN_DIRS=r"C:\given mods", GIT_CEILING_DIRECTORIES=self.tmp, CHERE_INVOKING="1")
+        quoted = " ".join(["lead"] + ["'%s'" % w for w in words])
+        argv = {"cmd": '"%s" /d /c lead %s' % (os.environ["ComSpec"], " ".join('"%s"' % w if " " in w else w for w in words)),
+                "powershell": [POWERSHELL, "-NoProfile", "-Command", quoted],
+                "pwsh": [PWSH, "-NoProfile", "-Command", quoted],
+                "git-bash": [GIT_BASH, "-l", "-c", quoted]}[shell]
+        r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="backslashreplace", env=env,
+                           cwd=cwd or self.top, creationflags=OWN_CONSOLE)
+        lines = (r.stdout + r.stderr).splitlines()
+        rec = {line.split(" ", 1)[0]: line.split(" ", 1)[1] if " " in line else "" for line in lines
+               if line.split(" ", 1)[0] in ("ARGV", "CWD", "DIRS")}
+        other = [line for line in lines if line.strip() and line.split(" ", 1)[0] not in ("ARGV", "CWD", "DIRS")]
+        if rec:
+            rec["ARGV"] = json.loads(rec["ARGV"])
+            return r.returncode, other, rec
+        return r.returncode, other, None
+
+    @staticmethod
+    def as_sent(shell, path):
+        """A path as the launcher hands it to claude: Git Bash's script writes C:/..., which claude.exe reads as it is."""
+        return path.replace("\\", "/") if shell == "git-bash" else path
+
+    def each_shell(self):
+        for shell, exe in SHELLS:
+            with self.subTest(shell=shell):
+                if not exe:
+                    self.skipTest("%s is not on this PC" % shell)
+                yield shell
+
+    def test_lead_in_a_subfolder_starts_the_projects_lead_agent_at_the_top_level_with_the_words_typed(self):
+        # Stories 7 to 9 and 14: the one lead file names the agent, the session starts at the repo's top level, the
+        # project plugin and then the installed lead plugin load by --plugin-dir, and typed words follow as typed.
+        self.lead_files()
+        self.put(".claude/plugin/.claude-plugin/plugin.json", b'{"name": "acme"}\n')
+        sub = os.path.join(self.top, "src", "deep")
+        os.makedirs(sub)
+        for shell in self.each_shell():
+            code, other, rec = self.lead(shell, ["a", "b c", "fix x & (y)", "--continue"], cwd=sub)
+            self.assertIsNotNone(rec, other)
+            self.assertEqual(rec["ARGV"], [
+                "--agent", "acme", "--settings", self.as_sent(shell, os.path.join(self.top, ".claude", "acme-settings.json")),
+                "--plugin-dir", self.as_sent(shell, os.path.join(self.top, ".claude", "plugin")),
+                "--plugin-dir", self.as_sent(shell, self.plugin), "a", "b c", "fix x & (y)", "--continue"])
+            self.assertEqual(os.path.normcase(rec["CWD"]), os.path.normcase(self.top))
+            # The user-level value, which loads the session-cards mod, reaches claude as it was: lead sets none.
+            self.assertEqual(rec["DIRS"], r"C:\given mods")
+            self.assertEqual((code, other), (0, []))
+
+    def test_a_project_without_a_project_plugin_gets_only_the_lead_plugin(self):
+        # Story 11: a project with no skills of its own still gets a lead. A file named plugin is no plugin folder.
+        self.lead_files("acme-lead")
+        self.put(".claude/plugin", b"not a folder\n")
+        for shell in self.each_shell():
+            code, other, rec = self.lead(shell, [])
+            self.assertIsNotNone(rec, other)
+            self.assertEqual(rec["ARGV"], [
+                "--agent", "acme-lead", "--settings",
+                self.as_sent(shell, os.path.join(self.top, ".claude", "acme-lead-settings.json")),
+                "--plugin-dir", self.as_sent(shell, self.plugin)])
+            self.assertEqual((code, other), (0, []))
+
+    def refused(self, shell, words=(), cwd=None):
+        """The one line `lead <words>` stops with: claude never ran, and the exit code is 1."""
+        code, other, rec = self.lead(shell, list(words), cwd=cwd)
+        self.assertIsNone(rec, other)
+        self.assertEqual(len(other), 1, other)
+        self.assertEqual(code, 1, other)
+        return other[0]
+
+    def problem(self):
+        """Get-LeadSettings' Problem for this project: -Project's reason why lead starts none."""
+        return run_lead_fn("(Get-LeadSettings $in.top).Problem", top=self.top)
+
+    def test_several_lead_files_or_one_without_its_agent_file_stop_lead_as_they_fail_the_project_row(self):
+        # Story 10 (C24), one definition with -Project's `Lead settings` row: the same line, from Get-LeadRule.
+        self.lead_files("acme")
+        self.lead_files("other")
+        want = "several lead settings files, so lead starts none: acme-settings.json, other-settings.json"
+        self.assertEqual(self.problem(), want)
+        for shell in self.each_shell():
+            self.assertEqual(self.refused(shell, ["hi"]), want)
+        os.remove(os.path.join(self.top, ".claude", "other-settings.json"))
+        os.remove(os.path.join(self.top, ".claude", "agents", "acme.md"))
+        want = "%s has no agent file %s, so lead starts none" % (
+            os.path.join(self.top, ".claude", "acme-settings.json"), os.path.join(self.top, ".claude", "agents", "acme.md"))
+        self.assertEqual(self.problem(), want)
+        for shell in self.each_shell():
+            self.assertEqual(self.refused(shell, cwd=os.path.join(self.top, ".claude")), want)
+
+    def test_a_project_without_a_lead_file_or_a_folder_in_no_repo_stops_lead(self):
+        # Story 10: settings.json and a name that is only the suffix are no lead files.
+        self.put(".claude/settings.json")
+        self.put(".claude/-settings.json")
+        self.put(".claude/agents/acme.md")
+        outside = os.path.join(self.work, "no repo")
+        os.makedirs(outside)
+        for shell in self.each_shell():
+            self.assertEqual(self.refused(shell), "%s has no .claude\\<name>-settings.json, so lead starts none" % self.top)
+            self.assertEqual(self.refused(shell, cwd=outside), "%s is in no git repository, so lead starts none" % outside)
+
+    def test_a_worktree_stops_lead_and_names_the_main_checkout(self):
+        # Story 12 (C17): a worktree holds another branch's settings, so lead points at the main checkout. Its top
+        # level has both lead files, so it is a project with a lead agent all the same (story 46).
+        self.lead_files()
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "lead files")
+        tree = os.path.join(self.work, "acme wt")
+        self.git("worktree", "add", "-q", "-b", "side", tree)
+        sub = os.path.join(tree, "src")
+        os.makedirs(sub)
+        for shell in self.each_shell():
+            self.assertEqual(self.refused(shell, cwd=sub),
+                             "%s is a worktree, so lead starts none: run lead in the main checkout, %s" % (tree, self.top))
+
+    def test_a_typed_agent_settings_or_plugin_dir_stops_lead_and_other_words_pass_on(self):
+        # Story 13 (C29): a second --settings would replace the lead's file whole (2.1.346). A word that only holds one,
+        # and --agents (another flag), pass on as typed.
+        self.lead_files()
+        for shell in self.each_shell():
+            for words, flag in ((["--settings", "x.json"], "--settings"), (["hi", "--agent=other"], "--agent"),
+                                (["--plugin-dir", "C:\\p"], "--plugin-dir"), (["--plugin-dir=C:\\p"], "--plugin-dir")):
+                with self.subTest(words=words):
+                    self.assertEqual(self.refused(shell, words), "lead passes its own --agent, --settings and "
+                                     "--plugin-dir, so lead starts none with %s typed" % flag)
+            code, other, rec = self.lead(shell, ["use --settings here", "--agents", "{}"])
+            self.assertIsNotNone(rec, other)
+            self.assertEqual(rec["ARGV"][-3:], ["use --settings here", "--agents", "{}"])
+
+
+class LeadLauncherBase:
+    """The install step and the -Check rows of the lead launcher, under each engine, on a scratch bin folder."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = os.path.realpath(tempfile.mkdtemp())
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.bin = os.path.join(self.work, "designer-tools", "bin")
+        self.plugin = os.path.join(self.work, ".claude", "claude-setup-plugins", "lead")
+
+    def run_fn(self, body, **inputs):
+        driver = tempfile.mkdtemp(dir=self.tmp)   # outside self.work, which the tests snapshot
+        script = os.path.join(driver, "case.ps1")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*LEAD_FUNCTIONS)).replace("{BODY}", body))
+        path = os.path.join(driver, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(inputs, f)
+        r = run_engine(self.engine, script, path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "")
+        return json.loads(r.stdout)
+
+    def install(self):
+        log = os.path.join(tempfile.mkdtemp(dir=self.tmp), "calls.log")   # outside self.work, which the tests snapshot
+        open(log, "w").close()
+        out = self.run_fn("Install-LeadLauncher $in.bin $in.plugin { param([string]$dir) Add-Content -LiteralPath $in.log -Value ('path ' + $dir) }",
+                          bin=self.bin, plugin=self.plugin, log=log)
+        with open(log, encoding="utf-8") as f:
+            return out, [line.strip() for line in f if line.strip()]
+
+    def test_the_install_writes_both_files_once_and_puts_their_folder_on_the_path(self):
+        out, calls = self.install()
+        cmd, sh = os.path.join(self.bin, "lead.cmd"), os.path.join(self.bin, "lead")
+        self.assertEqual([(f["Path"], f["State"]) for f in out], [(cmd, "missing"), (sh, "missing")])
+        self.assertEqual(calls, ["path " + self.bin])
+        with open(cmd, "rb") as f:
+            self.assertNotIn(b"\n", f.read().replace(b"\r\n", b""))   # cmd reads CRLF
+        with open(sh, "rb") as f:
+            text = f.read()
+        self.assertTrue(text.startswith(b"#!/bin/bash\n"))
+        self.assertNotIn(b"\r", text)   # bash reads LF
+        before = snapshot(self.work)
+        out, _ = self.install()
+        self.assertEqual([f["State"] for f in out], ["same", "same"])
+        self.assertEqual(snapshot(self.work), before)
+
+    def rows(self, resolved):
+        """The launcher's rows, each shell's lookup faked: resolved maps a shell to the path it finds ('' none, None no shell)."""
+        body = ("Get-LeadCommandRows $in.bin $in.plugin { param([string]$shell) "
+                "$p = $in.resolved.PSObject.Properties[$shell]; if ($p) { $p.Value } }")
+        rows = self.run_fn(body, bin=self.bin, plugin=self.plugin, resolved=resolved)
+        return {r["Name"]: (r["Expected"], r["Actual"], r["Status"]) for r in rows}
+
+    def test_each_shell_has_a_row_that_is_ok_only_when_lead_resolves_to_the_launcher(self):
+        before = snapshot(self.work)
+        rows = self.rows({})
+        self.assertEqual(rows["Lead launcher"][1:], ("lead.cmd missing; lead missing", "FAIL"))
+        self.assertEqual(snapshot(self.work), before)   # the rows read only
+        self.install()
+        cmd, sh = os.path.join(self.bin, "lead.cmd"), os.path.join(self.bin, "lead")
+        other = os.path.join(self.work, "elsewhere", "lead.cmd")
+        rows = self.rows({"powershell": cmd.upper(), "pwsh": other, "git-bash": None, "cmd": ""})
+        self.assertEqual(rows["Lead launcher"], ("lead.cmd and lead in " + self.bin, "lead.cmd same; lead same", "ok"))
+        self.assertEqual(rows["lead in Windows PowerShell"], (cmd, cmd.upper(), "ok"))   # Windows paths ignore case
+        self.assertEqual(rows["lead in PowerShell 7"], (cmd, other, "FAIL"))   # another lead comes first
+        self.assertEqual(rows["lead in Git Bash"], (sh, "no Git Bash", "kept"))
+        self.assertEqual(rows["lead in cmd"], (cmd, "not found", "FAIL"))
+        self.assertEqual(len(rows), 5)
+        with open(sh, "ab") as f:
+            f.write(b"# changed\n")
+        self.assertEqual(self.rows({"git-bash": sh})["Lead launcher"][1:], ("lead.cmd same; lead differs", "FAIL"))
+
+
+per_engine(LeadLauncherBase, globals())
+
+
+class LeadLauncherStaticTest(unittest.TestCase):
+    def test_the_install_writes_lead_after_the_lead_plugin_copy_and_the_check_only_reads_it(self):
+        text = read("install.ps1").replace("\r\n", "\n")
+        start = text.index(INSTALL_BLOCK)
+        block = text[start:text.index("# 11. Verify")]
+        # Step 3 copies the lead plugin the launcher loads; lead sits beside designer, in the folder on the user Path.
+        steps = [block.index(s) for s in ("Install-PluginCopy $p.Source $p.Dest",
+                                          "Install-LeadLauncher $designerBin $leadPluginCopy ")]
+        self.assertEqual(steps, sorted(steps))
+        tail = text[text.index("# 11. Verify"):]
+        self.assertIn("Get-LeadCommandRows $designerBin $leadPluginCopy { param([string]$shell) "
+                      "Resolve-ShellCommand $shell $designerShells[$shell] 'lead' $designerPath }", tail)
+        self.assertNotIn("Install-LeadLauncher", tail)   # -Check writes nothing
+
+    @unittest.skipUnless(len(ENGINES) == 2, "needs both engines")
+    def test_both_engines_write_the_same_files(self):
+        # The shell tests run what the first engine writes; Windows PowerShell 5.1 must write the same bytes.
+        body = "@(Get-LeadLauncherFiles 'C:\\b in' 'C:\\p 100%' | ForEach-Object { $_.Text })"
+        texts = []
+        for engine in ENGINES:
+            driver = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, driver, ignore_errors=True)
+            script = os.path.join(driver, "case.ps1")
+            with open(script, "w", encoding="utf-8") as f:
+                f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*LEAD_FUNCTIONS)).replace("{BODY}", body))
+            path = os.path.join(driver, "in.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({}, f)
+            r = run_engine(engine, script, path)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            texts.append(json.loads(r.stdout))
+        self.assertEqual(texts[0], texts[1])
+        self.assertIn('--plugin-dir "C:\\p 100%%" %*\r\n', texts[0][0])   # a batch file reads % as a variable
+        self.assertIn("--plugin-dir 'C:/p 100%' \"$@\"\n", texts[0][1])
 
 
 # The plugin copies (#292, spec #285, C16): the lead plugin and the designer plugin copied from the clone into the user
@@ -4365,7 +4687,7 @@ class ProjectSwitchBase:
                 "Read-Utf8", "Invoke-Git", "Get-MainCheckout", "Test-UnderFolder", "Get-MarketplaceNames",
                 "Get-ProjectPluginState", "Get-PluginByHand", "Install-ProjectPlugin", "New-ProjectPluginFailure",
                 "Get-ProjectPluginReport", "Get-ProjectPlugins", "Get-MarketplacePins", "Get-MarketplaceSourceName", "Resolve-LinkedPath", "Test-SameMarketplacePlace",
-                "Get-MarketplaceGap", "Get-LeadSettings", "Get-LeadSettingsRow", "Install-LeadPlugin",
+                "Get-MarketplaceGap", "Get-LeadRule", "Get-LeadSettings", "Get-LeadSettingsRow", "Install-LeadPlugin",
                 "Invoke-ProjectPlugins")))
 
     @classmethod
@@ -4681,7 +5003,7 @@ per_engine(ProjectSwitchBase, globals())
 # plugins' tests (FAKE_PLUGIN_CLI), which installs, enables and disables at user scope and knows no project-scope install.
 LEAD_PROJECT_FUNCTIONS = DESIGNER_PLUGIN_FUNCTIONS + (
     "Get-ProjectPluginState", "Get-PluginByHand", "Install-ProjectPlugin", "New-ProjectPluginFailure",
-    "Get-ProjectPluginReport", "Get-ProjectPlugins", "Get-LeadSettings", "Get-LeadSettingsRow", "Install-LeadPlugin",
+    "Get-ProjectPluginReport", "Get-ProjectPlugins", "Get-LeadRule", "Get-LeadSettings", "Get-LeadSettingsRow", "Install-LeadPlugin",
     "Invoke-ProjectPlugins")
 
 
