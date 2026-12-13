@@ -3231,7 +3231,7 @@ function Get-DesignerPluginsRow($s, [string[]]$ids, $pin) {
 # On in every CLI session (spec #285): installed at user scope and turned on there with `claude plugin enable --scope
 # user` (C28), never through the template, whose enabledPlugins would replace the PC's whole object and drop the
 # designer plugins' off switches (Merge-ClaudeSettings). Each install of it at project scope, the setup's own from before
-# #291 and -Project's among them, is uninstalled (C25). Each function takes the CLI and the paths as parameters, so the
+# #291 and -Project's among them, is uninstalled once it is on at user scope (C25). Each function takes the CLI and the paths as parameters, so the
 # tests run them on a fake `claude` and scratch folders.
 
 # Plugin $id at user scope, read only. State: 'on' (listed at user scope and true in $userSettingsFile's enabledPlugins,
@@ -3316,8 +3316,12 @@ function Install-UserPlugin([string]$id, [string]$marketplace, [string]$source, 
     $was = $st
     $st = Get-UserPluginState $id $userSettingsFile $claude
     if ($st.State -ne 'on' -or $st.Error) {
-      $kept = @($st.Projects)
-      if ($st.State -eq 'unreadable') { $kept = @($was.Projects) }
+      $listed = @($st.Projects)
+      if ($st.State -eq 'unreadable') { $listed = @($was.Projects) }
+      $kept = @()
+      foreach ($path in $listed) {
+        if (Test-Path -LiteralPath $path -PathType Container) { $kept += $path } else { $r.Gone += $path }
+      }
       $why = 'claude plugin list --json printed no readable JSON'
       if ($st.State -eq 'on') { $why = "it is on at user scope with an error: $($st.Error)" }
       elseif ($st.State -eq 'off') { $why = 'it is off at user scope' }

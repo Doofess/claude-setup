@@ -4753,8 +4753,8 @@ class MattPluginBase:
         """No project-scope uninstall ran: the failure, then why the installs stay; each clone's files and the CLI's
         project-scope records as they were, and the row failing."""
         self.assertEqual(out["Failures"], [failure, "kept the project-scope installs of %s in %s: it is %s at user scope"
-                                           % (MATT, ", ".join(folders[:2] + folders[3:]), state)])
-        self.assertEqual(out["Gone"], [])
+                                           % (MATT, ", ".join(folders[:2]), state)])
+        self.assertEqual(out["Gone"], [folders[3]])   # it loads nothing, so it is no copy to keep
         self.assertNotIn("claude plugin uninstall %s --scope project" % MATT, self.calls())
         for d in folders[:3]:
             self.assertEqual(self.files(d), tracked[d], d)
@@ -4807,7 +4807,8 @@ class MattPluginBase:
         out = self.install()
         self.assertEqual(out["Failures"], ["kept the project-scope installs of %s in %s: it is on at user scope with an "
                                            "error: Plugin failed to load: bad hooks.json"
-                                           % (MATT, ", ".join(folders[:2] + folders[3:]))])
+                                           % (MATT, ", ".join(folders[:2]))])
+        self.assertEqual(out["Gone"], [folders[3]])
         self.assertEqual(self.calls(), [])
         for d in folders[:3]:
             self.assertEqual(self.files(d), tracked[d], d)
