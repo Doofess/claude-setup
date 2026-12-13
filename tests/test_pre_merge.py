@@ -1295,8 +1295,6 @@ class FixStepTest(unittest.TestCase):
         tell = self.flat(self.text().split("\nTell the user", 1)[1].split("\n\n", 1)[0])
         for anchor in ("follow-up", "worst"):
             self.assertIn(anchor, tell.split("auto-merge", 1)[0])
-        # Decision 8: a PR closed unmerged takes its follow-up with it.
-        self.assertIn("not planned", self.flat(self.text()))
 
     def test_the_follow_up_issue_is_filed_in_the_prs_repository_from_a_body_file(self):
         # #160: a session reviewing another repository's PR, as step 3 allows, filed in its own repository; and a body

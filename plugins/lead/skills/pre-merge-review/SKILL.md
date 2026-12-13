@@ -102,8 +102,7 @@ Every command below that fetches, tracks, pulls or pushes the PR's branch is for
 
 Tell the user what the review found, from the PR's record comments (how many findings, what was fixed, what was left and
 why, naming the follow-up issue and the worst findings in it), and that the PR merged, or that auto-merge is on until
-GitHub merges it. If the PR closes unmerged, close its follow-up as not planned
-(`gh issue close <N> -R <owner>/<repo> --reason "not planned"`).
+GitHub merges it.
 
 ## When the gate refuses
 
