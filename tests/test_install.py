@@ -4222,11 +4222,19 @@ class ProjectPluginBase:
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
+    @staticmethod
+    def put_project_settings(folder):
+        # A project without a lead file (#294): its tracked .claude/settings.json enables the plugin, and nothing else
+        # in .claude names a lead. Written here, not copied from this repo, whose own config has moved to its lead (#296).
+        os.makedirs(os.path.join(folder, ".claude"))
+        with open(os.path.join(folder, ".claude", "settings.json"), "w", encoding="utf-8", newline="\n") as f:
+            json.dump({"enabledPlugins": {MATT: True}}, f, indent=2)
+            f.write("\n")
+
     def setUp(self):
         self.work = tempfile.mkdtemp(dir=self.tmp)
         self.repo = os.path.join(self.work, "claude-setup")
-        os.makedirs(os.path.join(self.repo, ".claude"))
-        shutil.copy(os.path.join(ROOT, ".claude", "settings.json"), os.path.join(self.repo, ".claude"))
+        self.put_project_settings(self.repo)
         self.state = os.path.join(self.work, "state")
         os.makedirs(self.state)
         self.log = os.path.join(self.work, "calls.log")
@@ -4332,8 +4340,7 @@ class ProjectPluginBase:
                      ["worktree", "add", "-q", os.path.join(".claude", "worktrees", "wt")]):
             subprocess.run(["git", "-C", self.repo] + args, check=True, capture_output=True)
         wt = os.path.join(self.repo, ".claude", "worktrees", "wt")
-        os.makedirs(os.path.join(wt, ".claude"))
-        shutil.copy(os.path.join(ROOT, ".claude", "settings.json"), os.path.join(wt, ".claude"))
+        self.put_project_settings(wt)
         open(os.path.join(self.state, "installed"), "w").close()
         out = self.run_plugin("state", repo=wt, FAKE_PROJECT=self.repo.upper().replace("\\", "/") + "/")
         self.assertEqual(out["State"], "installed", out)
@@ -5847,16 +5854,20 @@ class CheckJsonBase:
 per_engine(CheckJsonBase, globals())
 
 
+# The setup-check skill lives in this repo's project plugin since #296, no longer in the global layer's skills/.
+SETUP_CHECK = (".claude", "plugin", "skills", "setup-check", "SKILL.md")
+
+
 class SetupCheckStaticTest(unittest.TestCase):
     def test_skill_exists_with_name_and_references(self):
-        text = read("skills", "setup-check", "SKILL.md")
+        text = read(*SETUP_CHECK)
         self.assertRegex(text, r"\A---\n(?:.*\n)*?name: setup-check\n(?:.*\n)*?---\n")
         for word in ("shell_matrix.py", "install.cmd", "claude-setup-state.json"):
             self.assertIn(word, text)
         self.assertLess(len(text.splitlines()), 90)
 
     def steps(self):
-        text = read("skills", "setup-check", "SKILL.md")
+        text = read(*SETUP_CHECK)
         return {n: text[text.index("\n%d. " % n):text.index("\n%d. " % (n + 1))] for n in (4, 5)}
 
     def test_matrix_path_is_quoted_and_long_steps_get_a_long_timeout(self):
@@ -5866,14 +5877,14 @@ class SetupCheckStaticTest(unittest.TestCase):
             self.assertIn("600000", steps[n])
 
     def test_repair_runs_the_installer_with_the_recorded_flags(self):
-        text = read("skills", "setup-check", "SKILL.md")
+        text = read(*SETUP_CHECK)
         self.assertRegex(text, r"\)\.flags")
         step5 = self.steps()[5]
         for word in ("flags", "-KeepFont", "-KeepScheme", "-SkipFont"):
             self.assertIn(word, step5)
 
     def test_the_global_layer_is_expected_not_absent(self):
-        text = read("skills", "setup-check", "SKILL.md")
+        text = read(*SETUP_CHECK)
         self.assertNotRegex(text, r"CLAUDE\.md` must not\s+exist")   # the clean slate's rule before the global rules file
         layer = text[text.index("**Global layer.**"):]
         layer = layer[:layer.index("\n9. ")]
@@ -5886,14 +5897,14 @@ class SetupCheckStaticTest(unittest.TestCase):
                     # #145 item 1: #143's OneDrive sync rows.
                     "OneDrive folder", "Shared memory", "Keybindings sync", "Memory conflicts"):
             self.assertIn("`%s`" % row, layer)
-        # The plugin row is repaired only by the installer, which puts back the tracked .claude/settings.json an install
-        # rewrites: the skill never edits the repo, so it hands the user no install of its own.
+        # The plugin row is repaired only by the installer: the skill never edits the repo, so it hands the user no
+        # install of its own.
         self.assertIn("mattpocock-skills@claude-plugins-official", layer)
         self.assertNotIn("claude plugin install", layer)
         self.assertNotIn("checkout --", layer)
 
     def clean_slate_step(self):
-        text = read("skills", "setup-check", "SKILL.md")
+        text = read(*SETUP_CHECK)
         return text[text.index("**Clean slate.**"):text.index("\n8. ")]
 
     def test_claude_ais_synced_skills_and_plugins_are_allowed_never_required(self):
@@ -5959,7 +5970,7 @@ class SetupCheckStaticTest(unittest.TestCase):
     def test_a_kept_status_line_is_fine_and_named(self):
         # #210, with #209: the installer keeps another app's statusLine and its row reads `kept`, the command in the
         # row's Actual. The matrix passes a kept row; the skill names that command and repairs nothing.
-        text = read("skills", "setup-check", "SKILL.md")
+        text = read(*SETUP_CHECK)
         rows = [l for l in text.splitlines() if l.lstrip().startswith("|") and "`Status line command`" in l and "`kept`" in l]
         self.assertEqual(len(rows), 1, "one handover row for a kept status line")
         handover = rows[0].rstrip(" |").rsplit("|", 1)[1]
