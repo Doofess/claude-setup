@@ -225,12 +225,22 @@ function New-TurnHook([string]$file) {
   $script = (Join-Path $PSScriptRoot 'turn_end.py').Replace([string][char]92, '/')
   [ordered]@{ type = 'command'; command = ('python -I -S "{0}" "{1}"' -f $script, $file.Replace([string][char]92, '/')) }
 }
+$hooks = [ordered]@{}
 if ($Then) {
-  $cfg['hooks'] = [ordered]@{
-    SessionStart = @([ordered]@{ matcher = 'startup'; hooks = @(New-TurnHook $startMarker) })
-    Stop         = @([ordered]@{ hooks = @(New-TurnHook $marker) })
-  }
+  $hooks['SessionStart'] = @([ordered]@{ matcher = 'startup'; hooks = @(New-TurnHook $startMarker) })
+  $hooks['Stop'] = @([ordered]@{ hooks = @(New-TurnHook $marker) })
 }
+# Why a hold for -Tools (#236 live check on cdf068f): an agent with no shell cannot wait, so it had finished and its row
+# was gone by the capture. A Read of livecheck-hold.txt waits in hold.py until stop-demo.ps1 removes the settings file
+# (at most 300 s, so the timeout is past it), and its marker tells Send-Then the agent is running.
+$holdMarker = [IO.Path]::ChangeExtension($marker, '.hold')
+if ($Tools) {
+  $hold = (Join-Path $PSScriptRoot 'hold.py').Replace([string][char]92, '/')
+  $holdCommand = 'python -I -S "{0}" "{1}" "{2}"' -f $hold, $holdMarker.Replace([string][char]92, '/'),
+    $settings.Replace([string][char]92, '/')
+  $hooks['PreToolUse'] = @([ordered]@{ matcher = 'Read'; hooks = @([ordered]@{ type = 'command'; command = $holdCommand; timeout = 330 }) })
+}
+if ($hooks.Count) { $cfg['hooks'] = $hooks }
 # Why the launcher's settings (PR #225 review round 2): `designer` and `lead` each pass their own file as --settings, so
 # a demo without its keys measures less than the real session. The demo's own keys win a clash.
 if ($launchSettings) {
@@ -250,6 +260,11 @@ if ($launchSettings) {
 function Read-Turns {
   try { if (Test-Path -LiteralPath $marker) { return , @([IO.File]::ReadAllLines($marker)) } } catch { }
   return , @()
+}
+# How many Reads of livecheck-hold.txt hold.py has held.
+function Read-Held {
+  try { if (Test-Path -LiteralPath $holdMarker) { return @([IO.File]::ReadAllLines($holdMarker)).Count } } catch { }
+  return 0
 }
 # The transcript path the SessionStart hook noted, or '' while it has none.
 function Read-Started {
@@ -296,12 +311,19 @@ function Send-Then {
   $transcript = if ($ended.Count -and $ended[-1]) { $ended[-1] } else { $started }
   $from = if ($transcript -and (Test-Path -LiteralPath $transcript)) { (Get-Item -LiteralPath $transcript).Length } else { 0 }
   Write-Output "first turn ended: typing -Then into claude.exe $($demo[0].ProcessId)"
+  $heldBefore = Read-Held
   $text = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Then))
   & python -I -S (Join-Path $PSScriptRoot 'type_prompt.py') $demo[0].ProcessId $text
   if ($LASTEXITCODE -ne 0) { Write-Output "-Then was not typed: type_prompt.py exited $LASTEXITCODE"; return }
   $deadline = (Get-Date).AddSeconds($TurnWait)
   while ((Get-Date) -lt $deadline) {
     if ((Read-Turns).Count -gt $ended.Count) { Write-Output 'second turn ended: its Stop hook ran'; $script:thenEnded = $true; return }
+    # Why a hold ends it (#236): the engine ends a turn only once its background agents finish, so a held agent's
+    # turn has no Stop before the capture.
+    if ($Tools -and (Read-Held) -gt $heldBefore) {
+      Write-Output "second turn's agent is held: its Read of livecheck-hold.txt waits for the capture"
+      $script:thenEnded = $true; return
+    }
     if ($thenNoTurn -and (Test-CommandOutput $transcript $from)) { Write-Output 'second turn ended: its command output reached the transcript'; $script:thenEnded = $true; return }
     Start-Sleep -Milliseconds 500
   }

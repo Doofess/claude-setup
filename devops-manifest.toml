@@ -1481,7 +1481,7 @@ name = "Live-check demos with tools"
 status = "being built"
 spec = "#317"
 area = "skill-writer"
-does = "capture.ps1 -Tools runs a demo whose turn can use Agent, SendMessage, and Read and Edit of its -Project folder under C:/dev/livecheck-scratch alone (allow rules under dontAsk), with shells and the web denied in any mode, so a live check of a tool or agent row needs no step by the owner."
+does = "capture.ps1 -Tools runs a demo whose turn can use Agent, SendMessage, and Read and Edit of its -Project folder under C:/dev/livecheck-scratch alone (allow rules under dontAsk), with shells and the web denied in any mode; a Read of livecheck-hold.txt holds the agent that makes it until the demo stops, so its row is on screen at the capture, and a live check of a tool or agent row needs no step by the owner."
 needs = ["feature:skill-live-check-capture", "feature:skill-live-check-scratch-folder"]
 decided = "#236, #317, #320"
 
