@@ -2255,7 +2255,7 @@ function Install-LeadLauncher([string]$binDir, [string]$pluginDir, [scriptblock]
 # The lead plugin and the designer plugin (#292, spec #285, C16): each copied from plugins/<name> on the clone's main
 # branch, never its working tree, into ~/.claude/claude-setup-plugins\<name> on every run, and the launchers load that
 # copy by --plugin-dir, so no session runs the branch the clone (or the worktree the installer runs from) has checked
-# out. main's plugin is exported into a temp folder of its own, compared or copied from there, and the folder removed.
+# out. main's plugin is read from git archive into memory and compared or written from there, so -Check writes nothing.
 # Without git, a main branch or the plugin on main, the copy is left as it is and its row fails, saying which: never a
 # copy of the working tree. The copy is the plugin's files and nothing else: a __pycache__ folder is git's ignored cache,
 # never part of a plugin, so it is neither copied nor compared (Python writes one beside a script that runs from the copy).
@@ -2267,90 +2267,105 @@ function Get-PluginFiles([string]$dir) {
     Where-Object { @($_ -split '\\') -notcontains '__pycache__' } | Sort-Object)
 }
 
-# $dest against $source, file by file: State ('same', 'missing' when $dest is not there, 'differs', or 'no source' when
-# $source is not there) and Files, the relative paths that differ (missing, changed or extra in $dest). Reads only.
-function Get-PluginCopyState([string]$source, [string]$dest) {
-  if (-not (Test-Path -LiteralPath $source -PathType Container)) { return [pscustomobject]@{ State = 'no source'; Files = @() } }
+# Runs the program $exe with $argList, each argument quoted as a Windows program parses it, and returns Code, Bytes (its
+# stdout as bytes, read from the process itself: the pipeline would decode them as text) and Error (its stderr).
+function Invoke-NativeBytes([string]$exe, [string[]]$argList) {
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $exe
+  $psi.Arguments = (@($argList | ForEach-Object { '"' + (($_ -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"' }) -join ' ')
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.CreateNoWindow = $true
+  $p = [Diagnostics.Process]::Start($psi)
+  try {
+    $err = $p.StandardError.ReadToEndAsync()   # read beside stdout, so neither pipe fills and stalls the other
+    $out = New-Object IO.MemoryStream
+    $p.StandardOutput.BaseStream.CopyTo($out)
+    $p.WaitForExit()
+    [pscustomobject]@{ Code = $p.ExitCode; Bytes = $out.ToArray(); Error = $err.Result.Trim() }
+  } finally { $p.Dispose() }
+}
+
+# $path (plugins/<name>) as the commit refs/heads/main names in the clone at $repo holds it, read from git archive into
+# memory, so with main's own checkout filters (core.autocrlf, .gitattributes): the bytes a checkout of main writes.
+# Files, a table of each file's path relative to $path (backslashes; no __pycache__) to its bytes, and Reason, why there
+# is none ('git not found', no main branch, no $path on main, a failed archive). $gitExe is git's path ('' for none). A
+# worktree reads its clone's main. Writes nothing.
+function Read-MainPlugin([string]$repo, [string]$path, [string]$gitExe) {
+  $r = [pscustomobject]@{ Files = @{}; Reason = '' }
+  if (-not $gitExe -or -not (Test-Path -LiteralPath $gitExe -PathType Leaf)) { $r.Reason = 'git not found'; return $r }
+  $git = { & $gitExe @args }
+  $c = Invoke-Git $git @('--no-optional-locks', '-C', $repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/main^{commit}')
+  if ($c.Code -ne 0 -or $c.Text -notmatch '^[0-9a-f]{40}([0-9a-f]{24})?$') { $r.Reason = "no main branch in $repo"; return $r }
+  $commit = $c.Text
+  $t = Invoke-Git $git @('--no-optional-locks', '-C', $repo, 'cat-file', '-t', "${commit}:$path")
+  if ($t.Code -ne 0 -or $t.Text -ne 'tree') { $r.Reason = "no $path on main"; return $r }
+  $a = Invoke-NativeBytes $gitExe @('--no-optional-locks', '-C', $repo, 'archive', '--format=zip', $commit, $path)
+  if ($a.Code -ne 0) { $r.Reason = "git archive of $path on main failed: $($a.Error)"; return $r }
+  Add-Type -AssemblyName System.IO.Compression   # ZipArchive, which Windows PowerShell 5.1 does not load itself
+  $zip = [IO.Compression.ZipArchive]::new([IO.MemoryStream]::new($a.Bytes), [IO.Compression.ZipArchiveMode]::Read)
+  try {
+    foreach ($e in $zip.Entries) {
+      if ($e.FullName.EndsWith('/') -or -not $e.FullName.StartsWith("$path/")) { continue }   # a folder's own entry
+      $rel = $e.FullName.Substring($path.Length + 1) -replace '/', '\'
+      if (@($rel -split '\\') -contains '__pycache__') { continue }
+      $s = $e.Open()
+      $m = New-Object IO.MemoryStream
+      try { $s.CopyTo($m) } finally { $s.Dispose() }
+      $r.Files[$rel] = $m.ToArray()
+    }
+  } finally { $zip.Dispose() }
+  return $r
+}
+
+# $dest against $want (Read-MainPlugin's Files), file by file: State ('same', 'missing' when $dest is not there, or
+# 'differs') and Files, the relative paths that differ (missing, changed or extra in $dest), sorted. Reads only.
+function Get-PluginCopyState([hashtable]$want, [string]$dest) {
   if (-not (Test-Path -LiteralPath $dest -PathType Container)) { return [pscustomobject]@{ State = 'missing'; Files = @() } }
-  $want = @(Get-PluginFiles $source)
   $have = @(Get-PluginFiles $dest)
   $diff = @()
-  foreach ($f in $want) {
+  foreach ($f in @($want.Keys)) {
     $d = Join-Path $dest $f
     if (-not (Test-Path -LiteralPath $d -PathType Leaf)) { $diff += $f; continue }
-    $a = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $source $f)))
-    $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($d))
-    if ($a -cne $b) { $diff += $f }
+    if ([Convert]::ToBase64String($want[$f]) -cne [Convert]::ToBase64String([IO.File]::ReadAllBytes($d))) { $diff += $f }
   }
-  $diff += @($have | Where-Object { $want -notcontains $_ })
+  $diff += @($have | Where-Object { -not $want.ContainsKey($_) })
   $diff = @($diff | Sort-Object)
   $state = 'same'
   if ($diff.Count) { $state = 'differs' }
   [pscustomobject]@{ State = $state; Files = $diff }
 }
 
-# $path (plugins/<name>) as the commit refs/heads/main names in the clone at $repo holds it, exported with git archive
-# (so with main's own checkout filters, as a checkout of main writes it) into a new folder under $tmp: Dir, the plugin's
-# folder in it; Temp, the new folder, which the caller removes; Reason, why there is none ('git not found', no main
-# branch, no $path on main, a failed export). A worktree reads its clone's main. Writes only under $tmp.
-function Export-MainPlugin([string]$repo, [string]$path, [string]$tmp, [scriptblock]$git = { & git @args }) {
-  $r = [pscustomobject]@{ Dir = ''; Temp = ''; Reason = '' }
-  try { $c = Invoke-Git $git @('--no-optional-locks', '-C', $repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/main^{commit}') }
-  catch [System.Management.Automation.CommandNotFoundException] { $r.Reason = 'git not found'; return $r }
-  if ($c.Code -ne 0 -or $c.Text -notmatch '^[0-9a-f]{40}([0-9a-f]{24})?$') { $r.Reason = "no main branch in $repo"; return $r }
-  $commit = $c.Text
-  $t = Invoke-Git $git @('--no-optional-locks', '-C', $repo, 'cat-file', '-t', "${commit}:$path")
-  if ($t.Code -ne 0 -or $t.Text -ne 'tree') { $r.Reason = "no $path on main"; return $r }
-  $r.Temp = Join-Path $tmp ('claude-setup-plugin-' + [guid]::NewGuid().ToString('N'))
-  try {
-    New-Item -ItemType Directory -Force $r.Temp | Out-Null
-    $zip = Join-Path $r.Temp 'main.zip'
-    $a = Invoke-Git $git @('--no-optional-locks', '-C', $repo, 'archive', '--format=zip', '-o', $zip, $commit, $path)
-    if ($a.Code -ne 0 -or -not (Test-Path -LiteralPath $zip -PathType Leaf)) { $r.Reason = "git archive of $path on main failed: $($a.Message)"; return $r }
-    Add-Type -AssemblyName System.IO.Compression.FileSystem   # ZipFile, which Windows PowerShell 5.1 does not load itself
-    $tree = Join-Path $r.Temp 'main'
-    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $tree)
-    $r.Dir = Join-Path $tree ($path -replace '/', '\')
-    return $r
-  } catch {
-    Remove-Item -LiteralPath $r.Temp -Recurse -Force -ErrorAction SilentlyContinue
-    throw
-  }
-}
-
-# Makes $dest a copy of $path's plugin files on main (Export-MainPlugin's, under $tmp) when it is missing or differs: the
-# old copy is deleted first, so a file the plugin dropped goes with it. With no main plugin to copy, the copy is left as
-# it is. Returns State, the state it found ('no source' when there is none), and Reason, Export-MainPlugin's.
-function Install-PluginCopy([string]$repo, [string]$path, [string]$dest, [scriptblock]$git = { & git @args }, [string]$tmp = [IO.Path]::GetTempPath()) {
-  $e = Export-MainPlugin $repo $path $tmp $git
-  try {
-    if ($e.Reason) { return [pscustomobject]@{ State = 'no source'; Reason = $e.Reason } }
-    $state = (Get-PluginCopyState $e.Dir $dest).State
-    if ($state -ne 'same') {
-      if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
-      foreach ($f in @(Get-PluginFiles $e.Dir)) {
-        $d = Join-Path $dest $f
-        New-Item -ItemType Directory -Force (Split-Path $d) | Out-Null
-        Copy-Item -LiteralPath (Join-Path $e.Dir $f) -Destination $d -Force
-      }
+# Makes $dest a copy of $path's plugin files on main (Read-MainPlugin's) when it is missing or differs: the old copy is
+# deleted first, so a file the plugin dropped goes with it. With no main plugin to copy, the copy is left as it is.
+# Returns State, the state it found ('no source' when there is none), and Reason, Read-MainPlugin's.
+function Install-PluginCopy([string]$repo, [string]$path, [string]$dest, [string]$gitExe) {
+  $m = Read-MainPlugin $repo $path $gitExe
+  if ($m.Reason) { return [pscustomobject]@{ State = 'no source'; Reason = $m.Reason } }
+  $state = (Get-PluginCopyState $m.Files $dest).State
+  if ($state -ne 'same') {
+    if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
+    foreach ($f in @($m.Files.Keys)) {
+      $d = Join-Path $dest $f
+      New-Item -ItemType Directory -Force (Split-Path $d) | Out-Null
+      [IO.File]::WriteAllBytes($d, $m.Files[$f])
     }
-    return [pscustomobject]@{ State = $state; Reason = '' }
-  } finally { if ($e.Temp) { Remove-Item -LiteralPath $e.Temp -Recurse -Force } }
+  }
+  return [pscustomobject]@{ State = $state; Reason = '' }
 }
 
-# The `<$label> copy` row: ok when $dest holds exactly $path's plugin files on main; without them, Export-MainPlugin's
-# reason fails it. Writes only its export under $tmp, and removes it.
-function Get-PluginCopyRow([string]$label, [string]$repo, [string]$path, [string]$dest, [scriptblock]$git = { & git @args }, [string]$tmp = [IO.Path]::GetTempPath()) {
+# The `<$label> copy` row: ok when $dest holds exactly $path's plugin files on main; without them, Read-MainPlugin's
+# reason fails it. Writes nothing.
+function Get-PluginCopyRow([string]$label, [string]$repo, [string]$path, [string]$dest, [string]$gitExe) {
   $row = [pscustomobject]@{ Name = "$label copy"; Expected = "the same files as $path on main, in $dest"; Actual = ''; Status = 'FAIL' }
-  $e = Export-MainPlugin $repo $path $tmp $git
-  try {
-    if ($e.Reason) { $row.Actual = $e.Reason; return $row }
-    $s = Get-PluginCopyState $e.Dir $dest
-    $row.Actual = $s.State
-    if ($s.State -eq 'differs') { $row.Actual = 'differs: ' + ($s.Files -join ', ') }
-    if ($s.State -eq 'same') { $row.Status = 'ok' }
-    return $row
-  } finally { if ($e.Temp) { Remove-Item -LiteralPath $e.Temp -Recurse -Force } }
+  $m = Read-MainPlugin $repo $path $gitExe
+  if ($m.Reason) { $row.Actual = $m.Reason; return $row }
+  $s = Get-PluginCopyState $m.Files $dest
+  $row.Actual = $s.State
+  if ($s.State -eq 'differs') { $row.Actual = 'differs: ' + ($s.Files -join ', ') }
+  if ($s.State -eq 'same') { $row.Status = 'ok' }
+  return $row
 }
 
 # Makes the taste-notes folder, <OneDrive>\Claude\designer ($syncDir is Get-SyncFolder's), when it is missing: the
@@ -4592,7 +4607,8 @@ $agentsDir = Join-Path $claudeDir 'agents'
 $designerSettings = Join-Path $claudeDir 'designer-settings.json'
 $launcherBin = Join-Path $designerTools 'bin'
 # The plugin copies (#292, spec #285, C16): each plugin claude-setup ships, from this clone's main branch into the user
-# folder, where the lead launcher and the designer launcher load it.
+# folder, where the lead launcher and the designer launcher load it; git's path reads main ('' for no git).
+$pluginGit = [string](Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
 $pluginCopiesDir = Join-Path $claudeDir 'claude-setup-plugins'
 $leadPluginCopy = Join-Path $pluginCopiesDir 'lead'
 $designerPluginCopy = Join-Path $pluginCopiesDir 'designer'
@@ -4699,7 +4715,7 @@ if (-not $Check) {
   # which the launchers load. A failure is the copy's row's.
   foreach ($p in $pluginCopies) {
     try {
-      $copy = Install-PluginCopy $repo $p.Path $p.Dest
+      $copy = Install-PluginCopy $repo $p.Path $p.Dest $pluginGit
       if ($copy.Reason) { Write-Color "    $($p.Label) copy: $($copy.Reason); left as it is" 203 }
       elseif ($copy.State -eq 'missing' -or $copy.State -eq 'differs') { Write-Host "    copied $($p.Path) from main to $($p.Dest)" }
     } catch { Write-Color "    $($p.Label) copy: $($_.Exception.Message)" 203 }
@@ -5310,7 +5326,7 @@ try { $sameRows += (Remove-RetiredSkills $retiredSkills (Join-Path $claudeDir 's
 try { $sameRows += (Remove-RetiredAgents $retiredAgents $agentsDir $backup -DryRun).Row } catch { Add-SameRow 'Retired agents' "none of $($retiredAgents -join ', ') in ~/.claude/agents" "unreadable: $($_.Exception.Message)" $false }
 # The plugin copies the launchers load (#292): each the same files as plugins/<name> on this clone's main branch.
 foreach ($p in $pluginCopies) {
-  try { $sameRows += Get-PluginCopyRow $p.Label $repo $p.Path $p.Dest } catch { Add-SameRow "$($p.Label) copy" "the same files as $($p.Path) on main, in $($p.Dest)" "unreadable: $($_.Exception.Message)" $false }
+  try { $sameRows += Get-PluginCopyRow $p.Label $repo $p.Path $p.Dest $pluginGit } catch { Add-SameRow "$($p.Label) copy" "the same files as $($p.Path) on main, in $($p.Dest)" "unreadable: $($_.Exception.Message)" $false }
 }
 # The builders' check hooks lint with these two; without them every edit's check fails.
 $ruffVersion = Get-RuffVersion $ruffCli

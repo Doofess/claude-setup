@@ -470,8 +470,8 @@ font and colour scheme. On a PC that still has the old setup, its first run also
   folder under `skills\`, and the retired agent files `~/.claude/agents/designer.md` and `design-critic.md`, after
   copying each into its `agents\`. Every other skill folder and agent file stays;
 - copies the lead plugin and the designer plugin, `plugins/lead` and `plugins/designer` as the clone's `main` branch
-  holds them (exported with `git archive`, never the working tree, so a run from another branch or a worktree still
-  copies `main`'s), into `~/.claude/claude-setup-plugins\lead` and `\designer`, the copies the launchers load by
+  holds them (read from `git archive` into memory, with `main`'s own line endings as a checkout writes them, never from
+  the working tree, so a run from another branch or a worktree still copies `main`'s), into `~/.claude/claude-setup-plugins\lead` and `\designer`, the copies the launchers load by
   `--plugin-dir`, when one is missing or differs: the old copy is replaced whole, so a file the plugin dropped goes too,
   and no `__pycache__` is copied. Without git, a `main` branch or the plugin on `main`, the copy is left as it is and its
   row fails;

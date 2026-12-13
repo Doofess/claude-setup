@@ -3261,9 +3261,10 @@ class DesignerLauncherStaticTest(unittest.TestCase):
                      "[pscustomobject]@{ Label = 'Designer plugin'; Path = 'plugins/designer'; Dest = $designerPluginCopy }\n"):
             self.assertIn(line, text[:start])
         block = text[start:text.index("# 11. Verify")]
-        self.assertIn("foreach ($p in $pluginCopies) {\n    try {\n      $copy = Install-PluginCopy $repo $p.Path $p.Dest\n", block)
+        self.assertIn("foreach ($p in $pluginCopies) {\n    try {\n      $copy = Install-PluginCopy $repo $p.Path $p.Dest $pluginGit\n", block)
         tail = text[text.index("# 11. Verify"):]
-        self.assertIn("foreach ($p in $pluginCopies) {\n  try { $sameRows += Get-PluginCopyRow $p.Label $repo $p.Path $p.Dest }", tail)
+        self.assertIn("foreach ($p in $pluginCopies) {\n  try { $sameRows += Get-PluginCopyRow $p.Label $repo $p.Path $p.Dest $pluginGit }", tail)
+        self.assertIn("$pluginGit = [string](Get-Command git -CommandType Application ", text[:start])
         # No copy's source is a folder of the clone's working tree.
         self.assertNotIn("Source = (Join-Path $repo 'plugins", text)
 
@@ -3593,8 +3594,8 @@ class LeadLauncherStaticTest(unittest.TestCase):
 # The plugin copies (#292, spec #285, C16): the lead plugin and the designer plugin copied from the clone's main branch
 # into the user folder, which the launchers load, so no session runs the branch the clone has checked out. Run on a
 # scratch clone checked out on another branch, with changes of its own, and a scratch ~/.claude.
-PLUGIN_COPY_FUNCTIONS = ("Invoke-Git", "Get-PluginFiles", "Get-PluginCopyState", "Export-MainPlugin", "Install-PluginCopy",
-                         "Get-PluginCopyRow")
+PLUGIN_COPY_FUNCTIONS = ("Invoke-Git", "Get-PluginFiles", "Invoke-NativeBytes", "Read-MainPlugin", "Get-PluginCopyState",
+                         "Install-PluginCopy", "Get-PluginCopyRow")
 
 
 class PluginCopiesBase:
@@ -3609,6 +3610,7 @@ class PluginCopiesBase:
                     "[core]\n\tautocrlf = false\n\texcludesFile = %s\n" % ignore.replace("\\", "/"))
         env = {k: v for k, v in engine_env(cls.engine[0] if cls.engine else "pwsh").items() if not k.upper().startswith("GIT_")}
         cls.env = dict(env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=gitconfig)
+        cls.git_exe = shutil.which("git")
 
     @classmethod
     def tearDownClass(cls):
@@ -3619,7 +3621,6 @@ class PluginCopiesBase:
         self.repo = os.path.join(self.work, "claude-setup")
         self.source = os.path.join(self.repo, "plugins", "designer")
         self.dest = os.path.join(self.work, ".claude", "claude-setup-plugins", "designer")
-        self.temp = tempfile.mkdtemp(dir=self.tmp)   # the export's temp folder, outside self.work
         self.files = {
             os.path.join(".claude-plugin", "plugin.json"): b'{"name": "designer"}\n',
             ".mcp.json": b"{}\n",
@@ -3666,18 +3667,23 @@ class PluginCopiesBase:
             f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*PLUGIN_COPY_FUNCTIONS)).replace("{BODY}", body))
         path = os.path.join(driver, "in.json")
         with open(path, "w", encoding="utf-8") as f:
-            json.dump({"repo": self.repo, "dest": self.dest, "temp": self.temp, **inputs}, f)
-        r = run_ps(self.engine[1] + [script, path], self.env)
+            json.dump({"repo": self.repo, "dest": self.dest, **inputs}, f)
+        # A temp folder of the run's own, so a case can show nothing is written there either.
+        self.temp = os.path.join(driver, "temp")
+        os.mkdir(self.temp)
+        r = run_ps(self.engine[1] + [script, path], dict(self.env, TEMP=self.temp, TMP=self.temp))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(r.stderr, "")
-        self.assertEqual(os.listdir(self.temp), [])   # the export is gone after each call
         return json.loads(r.stdout)
 
-    def copy(self, check=False, git="{ & git @args }"):
+    def copy(self, check=False, git=None):
         """What the install step found (none under check) and the row after it."""
-        step = "''" if check else "(Install-PluginCopy $in.repo 'plugins/designer' $in.dest %s $in.temp)" % git
-        out = self.run_fn("[pscustomobject]@{ Found = %s; Row = Get-PluginCopyRow 'Designer plugin' $in.repo 'plugins/designer' $in.dest %s $in.temp }"
-                          % (step, git))
+        git = self.git_exe if git is None else git
+        step = "''" if check else "(Install-PluginCopy $in.repo 'plugins/designer' $in.dest $in.git)"
+        out = self.run_fn("[pscustomobject]@{ Found = %s; Row = Get-PluginCopyRow 'Designer plugin' $in.repo 'plugins/designer' $in.dest $in.git }"
+                          % step, git=git)
+        if check:
+            self.assertEqual(os.listdir(self.temp), [])   # -Check writes nothing, in the temp folder either
         row = out["Row"]
         self.assertEqual(row["Expected"], "the same files as plugins/designer on main, in %s" % self.dest)
         found = out["Found"]
@@ -3733,6 +3739,18 @@ class PluginCopiesBase:
         self.copy()
         self.assertEqual(self.copy(check=True)[1], ("Designer plugin copy", "same", "ok"))
 
+    def test_with_autocrlf_the_copy_is_what_a_checkout_of_main_writes_and_the_check_passes_it(self):
+        # core.autocrlf=true, as on this PC: an LF blob comes out CRLF, a blob committed with CRLF stays as it is (the
+        # branch's index holds designer.md as LF, which must not matter).
+        self.git("-C", self.repo, "config", "core.autocrlf", "true")
+        self.assertEqual(self.copy(), ("missing", ("Designer plugin copy", "same", "ok")))
+        want = {rel: data.replace(b"\n", b"\r\n") if b"\r\n" not in data else data for rel, data in self.files.items()}
+        self.assertEqual(self.copied(), want)
+        self.assertEqual(self.copy(check=True)[1], ("Designer plugin copy", "same", "ok"))
+        before = snapshot(self.dest)
+        self.assertEqual(self.copy()[0], "same")
+        self.assertEqual(snapshot(self.dest), before)
+
     def test_main_without_the_plugin_fails_the_row_and_keeps_the_copy(self):
         self.copy()
         self.git("-C", self.repo, "branch", "-f", "main", self.root)
@@ -3754,7 +3772,9 @@ class PluginCopiesBase:
     def test_without_git_the_row_fails_and_the_copy_stays(self):
         self.copy()
         before = snapshot(self.work)
-        found, row = self.copy(git="{ & 'C:\\no git here\\git.exe' @args }")
+        found, row = self.copy(git="C:\\no git here\\git.exe")
+        self.assertEqual(found, ("no source", "git not found"))
+        found, row = self.copy(git="")   # Get-Command found none
         self.assertEqual(found, ("no source", "git not found"))
         self.assertEqual(row, ("Designer plugin copy", "git not found", "FAIL"))
         self.assertEqual(snapshot(self.work), before)
