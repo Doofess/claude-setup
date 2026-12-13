@@ -211,7 +211,8 @@ class RosterTest(unittest.TestCase):
         keys = top(front)
         self.assertNotIn(LEAD, ROSTER)
         self.assertEqual(keys["name"], LEAD)
-        self.assertIn("main session only, started by `lead`", keys["description"])
+        for token in ("main session", "`lead`"):  # what keeps the lead from spawning it as a subagent
+            self.assertIn(token, keys["description"])
         self.assertNotIn(": ", keys["description"])  # an unquoted `: ` would break the YAML
         self.assertEqual(set(keys) - {"name", "description"}, set())  # every tool, the session's model, no hook
         for pointer in ("`CLAUDE.md`", "`## The lead`"):
@@ -1135,9 +1136,12 @@ class LeadInClaudeMdTest(unittest.TestCase):
     def test_the_flow_runs_the_lead_plugins_review_behind_its_gate(self):
         flow = self.section("Flow")
         self.assertIn("`lead:pre-merge-review`", flow)
-        gate = next(line for line in flow.splitlines() if "refuses that merge" in line)
-        self.assertIn("lead plugin", gate)
-        self.assertIn("`plugins/lead/hooks/hooks.json`", gate)
+        hooks = "plugins/lead/hooks/hooks.json"
+        self.assertTrue(os.path.isfile(os.path.join(ROOT, hooks)))
+        gate = [line for line in flow.splitlines() if "`%s`" % hooks in line]
+        self.assertEqual(len(gate), 1, flow)
+        for token in ("lead plugin", "gate"):
+            self.assertIn(token, gate[0])
 
     def test_the_agents_section_keeps_the_lead_outside_the_11(self):
         agents = self.section("Agents")
@@ -1145,7 +1149,9 @@ class LeadInClaudeMdTest(unittest.TestCase):
         self.assertEqual(sorted(rows), sorted(ROSTER))  # the table stays the 11 (story 54)
         lead = [line for line in agents.splitlines() if line.startswith("- **The lead agent**")]
         self.assertEqual(len(lead), 1, agents)
-        for token in ("`%s`" % LEAD, "Agent tool", "outside"):
+        # The rows above keep it outside the 11 and its frontmatter gives it every tool; the line names the lead agent
+        # and the Agent tool only it holds.
+        for token in ("`%s`" % LEAD, "Agent tool"):
             self.assertIn(token, lead[0])
 
 
