@@ -9,15 +9,20 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Keys the template once held and no longer may: each is back at Claude Code's default.
 REMOVED_KEYS = (
     "enabledPlugins", "extraKnownMarketplaces", "hooks", "deniedMcpServers",
-    "enableArtifact", "enableWorkflows",
+    "enableArtifact", "disableArtifact", "enableWorkflows",
 )
-REMOVED_ENV = ("CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_DISABLE_FAST_MODE")
+REMOVED_ENV = ("CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_DISABLE_FAST_MODE", "CLAUDE_CODE_DISABLE_ARTIFACT")
 # The skills no project uses, off for every project. deep-research's bare name is reserved in 2.1.332: an override
 # stored under it is ignored, so it takes the qualified one.
 UNIVERSAL_SKILLS_OFF = (
     "docx", "pdf", "pptx", "xlsx", "docs", "dataviz", "computer-use", "anthropic-skills:deep-research",
     "claude-approvals", "fewer-permission-prompts",
 )
+# Claude artifacts, off in every CLI session and its subagents (#285, the owner's decision of 2026-12-13; #302): the
+# deny rule on Artifact drops the built-in claude-artifacts server, its tools and instructions, and the overrides drop
+# the artifact-* skills the deny leaves listed (2.1.346 print-mode probe).
+ARTIFACT_DENIES = ("Artifact", "ArtifactComments", "ArtifactData", "ArtifactCheck")
+ARTIFACT_SKILLS_OFF = ("artifact-design", "artifact-diagramming", "artifact-capabilities")
 
 
 def template():
@@ -30,7 +35,6 @@ class TemplatePolicyTest(unittest.TestCase):
         t = template()
         for key in REMOVED_KEYS:
             self.assertNotIn(key, t)
-        self.assertNotIn("deny", t["permissions"])
         for name in REMOVED_ENV:
             self.assertNotIn(name, t["env"])
 
@@ -42,7 +46,7 @@ class TemplatePolicyTest(unittest.TestCase):
             "tui", "editorMode", "remoteControlAtStartup", "skillOverrides", "modelSettings",
             "syncClaudeAiPlugins", "syncClaudeAiSkills", "disableClaudeAiConnectors",
         ]))
-        self.assertEqual(t["permissions"], {"defaultMode": "bypassPermissions"})
+        self.assertEqual(t["permissions"], {"defaultMode": "bypassPermissions", "deny": list(ARTIFACT_DENIES)})
         self.assertEqual(sorted(t["env"]), ["CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION", "CLAUDE_CODE_NATIVE_CURSOR", "CLAUDE_CODE_PLUGIN_DIRS"])
         self.assertEqual(t["statusLine"], {"type": "command", "command": "python -I -S ~/.claude/statusbar.py", "refreshInterval": 60})
 
@@ -79,10 +83,19 @@ class TemplatePolicyTest(unittest.TestCase):
         self.assertEqual(t["modelSettings"], {"claude-opus-5-5": {"autoCompactWindow": 400000}})
         self.assertEqual(t["autoCompactWindow"], 300000)
 
-    def test_the_universal_skill_overrides_are_exactly_these_and_all_off(self):
+    def test_claude_artifacts_are_off_by_deny_rules_and_skill_trims(self):
+        # Not enableArtifact false, disableArtifact or CLAUDE_CODE_DISABLE_ARTIFACT (REMOVED_KEYS, REMOVED_ENV): each
+        # also drops the session scratchpad line from the system prompt (2.1.346, wiki note
+        # shared/notes/claude-code/2026-12-13-disable-claude-artifacts.md), which agent files and briefs rely on.
+        t = template()
+        self.assertEqual(t["permissions"]["deny"], list(ARTIFACT_DENIES))
+        for name in ARTIFACT_SKILLS_OFF:
+            self.assertEqual(t["skillOverrides"][name], "off", name)
+
+    def test_the_skill_overrides_are_exactly_these_and_all_off(self):
         overrides = template()["skillOverrides"]
-        self.assertEqual(overrides, dict.fromkeys(UNIVERSAL_SKILLS_OFF, "off"))
-        self.assertEqual(len(overrides), 10)
+        self.assertEqual(overrides, dict.fromkeys(UNIVERSAL_SKILLS_OFF + ARTIFACT_SKILLS_OFF, "off"))
+        self.assertEqual(len(overrides), 13)
         self.assertNotIn("deep-research", overrides)
         self.assertNotIn("app-icon", overrides)   # retired (#199): the install deletes its folder
 
