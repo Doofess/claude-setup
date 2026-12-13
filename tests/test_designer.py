@@ -106,13 +106,20 @@ def designer_check_rows():
     `designer in <shell>` rows expanded from Get-DesignerCommandRows' shell list."""
     with open(os.path.join(ROOT, "install.ps1"), encoding="utf-8") as f:
         text = f.read().replace("\r\n", "\n")
+    def body_of(name):
+        start = text.index("\nfunction %s(" % name)
+        return text[start:text.index("\n}\n", start)]
+
+    # Get-LauncherRows, shared by the designer and lead launchers (#293), makes `<label>` and `<command> in <shell>`.
+    shells = re.findall(r"@\('[\w-]+', '([^']+)', \d+\)", body_of("Get-LauncherRows"))
     rows = []
     for name in DESIGNER_ROW_FUNCTIONS:
-        start = text.index("\nfunction %s(" % name)
-        body = text[start:text.index("\n}\n", start)]
+        body = body_of(name)
         rows += re.findall(r"Name = '([^']+)'", body)
         for prefix in re.findall(r'Name = "([^"$]*)\$\(\$s\[1\]\)"', body):
             rows += [prefix + shell for shell in re.findall(r"@\('[\w-]+', '([^']+)', \d+\)", body)]
+        for label, command in re.findall(r"Get-LauncherRows '([^']+)' '([^']+)'", body):
+            rows += [label] + ["%s in %s" % (command, shell) for shell in shells]
         # A label built any other way would slip past this helper: teach it the new form.
         assert len(re.findall(r'Name = "', body)) == len(re.findall(r'Name = "[^"$]*\$\(\$s\[1\]\)"', body)), name
     return rows
