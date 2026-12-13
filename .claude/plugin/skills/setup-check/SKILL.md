@@ -45,9 +45,9 @@ Proves every shell on this PC shows the same setup, and repairs drift. Run every
    of an unfinished reset). Then `claude plugin list --json` must show no user-scope plugin besides the designer plugins
    (`Get-DesignerPlugins` in `install.ps1`), Matt's and the ones the installer leaves alone: `@builtin` (Claude Code's own),
    `@inline` (session) and `@synced` (claude.ai); `~/.claude/skills` must hold every folder of `<repo>\skills` with a
-   `SKILL.md`, and `pre-merge-review` (an old `setup-check` copy there waits for its retirement: leave it), with
+   `SKILL.md`, and `pre-merge-review`, with
    claude.ai's `synced` allowed but never required, since the template's sync switches move synced skills and plugins to
-   `.trash` at the next launch (Claude Code 2.1.340, the setting's description), and no `underwater-photoshop`, `find-skills` or `codex`, nor `app-icon`, `designer-app-icons`, `designer-brief`, `designer-loop`, `designer-photoshop` or `designer-taste` (the `Retired skills`
+   `.trash` at the next launch (Claude Code 2.1.340, the setting's description), and no `underwater-photoshop`, `find-skills` or `codex`, nor `app-icon`, `designer-app-icons`, `designer-brief`, `designer-loop`, `designer-photoshop`, `designer-taste` or `setup-check` (the `Retired skills`
    row: step 5 backs them up and removes them); `~/.claude/agents` no `designer.md` or `design-critic.md` (`Retired agents`);
    `~/.claude/settings.json` must have no `deniedMcpServers`, and in `enabledPlugins` only the designer plugins, each
    `false`, and Matt's, `true`. A missing key or a leftover means the one-time reset did not finish: repair with step 5 and read

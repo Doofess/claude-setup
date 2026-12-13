@@ -465,7 +465,8 @@ font and colour scheme. On a PC that still has the old setup, its first run also
   (`plugins/lead/skills/pre-merge-review`, its one source, until it retires at user level), into `~/.claude/skills/`. A
   folder without a `SKILL.md`, such as a moved skill's leftover `__pycache__` in an older clone, is no skill and is not copied;
 - deletes the retired skill folders, `~/.claude/skills/app-icon` (the old icon-creator agent's; `designer:app-icons`
-  replaced it) and the five `designer-*` ones the designer plugin replaced, after copying each into the run's backup
+  replaced it), the five `designer-*` ones the designer plugin replaced and `setup-check`, which claude-setup's project
+  plugin holds now as `setup:setup-check`, after copying each into the run's backup
   folder under `skills\`, and the retired agent files `~/.claude/agents/designer.md` and `design-critic.md`, after
   copying each into its `agents\`. Every other skill folder and agent file stays;
 - copies the lead plugin and the designer plugin, `plugins/lead` and `plugins/designer`, into
@@ -795,7 +796,7 @@ fast-forward then failed; `-Check` reads the remote with `git ls-remote` and nev
 `gh auth login`, then the clone's `install.cmd`, whose next full run sets it from gh), `Wiki commit identity`
 (the same for the wiki clone; an unset one, or no clone, is a FAIL until the next full run
 copies the claude-setup clone's), `Pre-merge gate` (`~/.claude/skills/pre-merge-review/gate.py` present),
-`Retired skills` (no `~/.claude/skills/app-icon` and none of the five `designer-*` folders: a folder left behind would
+`Retired skills` (no `~/.claude/skills/app-icon`, `setup-check` or any of the five `designer-*` folders: a folder left behind would
 load as an active skill; a FAIL until the next full install deletes it), `Retired agents` (no
 `~/.claude/agents/designer.md` or `design-critic.md`, which would load in every session; the same), and `Lead plugin copy`
 and `Designer plugin copy` (`~/.claude/claude-setup-plugins\lead` and `\designer` hold exactly the clone's plugin files,

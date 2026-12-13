@@ -6,7 +6,6 @@
 [feature.agent-design-critic]
 name = "Design critic agent"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "plugins/designer/agents/design-critic.md, the designer plugin's designer:design-critic, the designer's sceptical judge: reads the brief, the rubric, the brand file, the taste notes and every finalist's render, scores each finalist in the user's own taste words, and changes no file (Read, Glob and Grep only); only the designer calls it."
 decided = "#182, #190, #285"
@@ -14,7 +13,6 @@ decided = "#182, #190, #285"
 [feature.agent-designer]
 name = "Designer agent"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "plugins/designer/agents/designer.md, the designer plugin's designer:designer, the user's personal graphic designer for logos, app icons, UI elements and picture edits: a Fable main-session agent the `designer` command starts in any project, which loads designer:loop first when its first turn did not; its tools name Agent(designer:design-critic) and the plugin's Recraft tools, mcp__plugin_designer_recraft__* (signed in once per PC through /mcp)."
 needs = ["feature:plugin-designer", "feature:installer-designer-launcher", "feature:skill-designer-loop", "feature:agent-design-critic"]
@@ -31,7 +29,6 @@ decided = "#75, #78"
 [feature.agent-engine-scout]
 name = "engine-scout"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "The roster's read-only Sonnet medium scout for Claude Code facts, from the installed binary, claude-code.d.ts, the docs and live probes in dontAsk sessions (a probe of the lead's or the designer's session passes its command's arguments); it preloads setup:live-check and writes only its dated notes under the wiki's shared/notes/claude-code/."
 needs = ["feature:guard-notes", "feature:guard-git-scout", "feature:skill-live-check-engine-search", "feature:project-plugin"]
@@ -48,7 +45,6 @@ replaced_by = "Claude Code's built-in Explore agent"
 [feature.agent-installer-dev]
 name = "installer-dev builder"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "The roster's Opus high builder for installer tickets (install.ps1, the launchers, the template, themes/, terminal/, clean_slate.py, shell_matrix.py, the lint and package pins), in a worktree of its own per ticket; it preloads Matt's tdd and tests at its standing seams."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
@@ -56,8 +52,7 @@ decided = "#75, #78"
 
 [feature.agent-lead]
 name = "claude-setup's lead agent"
-status = "being built"
-spec = "#285"
+status = "shipped"
 area = "skill-writer"
 does = "claude-setup's own team lead as a lead agent: .claude/agents/claude-setup.md (main session only, started by `lead`, outside the 11-agent roster, the one agent file with the Agent tool, no guard) and .claude/claude-setup-settings.json, which `lead` passes as --settings and which holds what .claude/settings.json held but for user level's keys (the worktree base at head, the project trims), with the user-level pre-merge-review off while it overlaps the lead plugin's; the gate is the lead plugin's own hook. .claude/settings.json is deleted, so a plain session here loads user level alone."
 needs = ["feature:installer-lead-launcher", "feature:plugin-lead", "feature:project-plugin"]
@@ -66,7 +61,6 @@ decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13)"
 [feature.agent-live-checker]
 name = "live-checker"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "The roster's Sonnet medium verifier that looks at the real thing: it screenshots demo Claude Code windows through setup:live-check, which it preloads, and renders web pages and docs pictures in its own Playwright browser (@playwright/mcp 0.0.86 through npx, headless Edge, profile in memory, no click or type tools), which starts and stops with it; no CLAUDE.md, at most 60 turns."
 needs = ["feature:skill-live-check-capture", "feature:skill-live-check-stop-demo", "feature:guard-git-scout", "Node, for npx", "Microsoft Edge"]
@@ -75,7 +69,6 @@ decided = "#74, #75, #78"
 [feature.agent-machine-checker]
 name = "machine-checker"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "The roster's Sonnet medium verifier of this PC's setup: runs install -Check, the shell matrix and the setup:setup-check procedure it preloads and reports the failing rows, repairing only when its brief says repair; no CLAUDE.md, at most 40 turns."
 needs = ["feature:skill-setup-check", "feature:guard-git-scout"]
@@ -92,7 +85,6 @@ decided = "#75, #78, #114"
 [feature.agent-mod-dev]
 name = "mod-dev builder"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "The roster's Opus high builder for session-cards tickets, in a worktree of its own per ticket; it preloads Matt's tdd and plugin-authoring, and builds the engine events in its tests from cited evidence."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
@@ -109,7 +101,6 @@ decided = "#75, #78"
 [feature.agent-skill-writer]
 name = "skill-writer builder"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "The roster's Opus high builder for what agents read and run (skills/ and their scripts, .claude/, the designer plugin plugins/designer/, workflows/, the suite runner, global/CLAUDE.md, CLAUDE.md), in a worktree of its own per ticket; it preloads Matt's tdd and writing-for-agents."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
@@ -118,7 +109,6 @@ decided = "#75, #78, #103"
 [feature.agent-statusbar-dev]
 name = "statusbar-dev builder"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "The roster's Sonnet high builder for statusbar.py and its tests, in a worktree of its own per ticket; it preloads Matt's tdd."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
@@ -151,7 +141,6 @@ decided = "#75, #101, #111, #222, #256, #273, #278"
 [feature.claude-md-agent-skills-block]
 name = "Agent skills block"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "CLAUDE.md's `## Agent skills` block, which Matt Pocock's setup writes and his skills read: the issue tracker (GitHub Issues through gh), the five triage labels and single-context domain docs, each pointing at its docs/agents/ page, plus this repo's ticket routing."
 needs = ["feature:installer-matt-plugin"]
@@ -160,7 +149,6 @@ decided = "#79, #120"
 [feature.claude-md-flow]
 name = "The lead's merge flow"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "CLAUDE.md's `## Flow`: work in worktrees, open a PR, run the lead plugin's lead:pre-merge-review, whose own gate hook refuses an unreviewed merge, merge with --squash --delete-branch --match-head-commit on the reviewed head; each finding goes back to the builder of the ticket it touches, resumed in its worktree; before resuming a stopped builder, the lead checks `git worktree list`, and with no worktree left sends a fresh builder briefed with the answer; a pending live check runs on the builder's worktree before the merger, or after the install from main; builder worktrees and branches go once the PR merges or closes."
 needs = ["feature:skill-pre-merge-review", "feature:plugin-lead", "feature:agent-merger"]
@@ -185,7 +173,6 @@ decided = "#250, #261"
 [feature.docs-agents-config]
 name = "Matt's per-repo setup docs"
 status = "shipped"
-spec = "#285"
 area = "docs-writer"
 does = "docs/agents/issue-tracker.md, triage-labels.md and domain.md: how Matt Pocock's skills use this repo (GitHub Issues through gh, how work closes, the five triage labels, the single-context glossary and the ADR folder from the first ADR on); the skills read them through CLAUDE.md's Agent skills block."
 needs = ["feature:claude-md-agent-skills-block", "feature:installer-matt-plugin"]
@@ -202,7 +189,6 @@ decided = "#23, #68"
 [feature.docs-manual]
 name = "The manual"
 status = "shipped"
-spec = "#285"
 area = "docs-writer"
 does = "docs/manual.md, the full manual: what you see, the team lead, lead agents and the `lead` command, the roster, setting up a new Windows machine, the clean slate, the check (run through `lead` as /setup:setup-check), changing something, daily habits, a reference, and the dated history; the README stays short and points here."
 needs = ["feature:docs-readme"]
@@ -211,7 +197,6 @@ decided = "#68"
 [feature.docs-manual-designer]
 name = "Manual: the designer section"
 status = "shipped"
-spec = "#285"
 area = "docs-writer"
 does = "The manual's designer section: what the designer does for logos, app icons, UI elements and picture edits, how to start it with the designer command, signing in to Recraft through /mcp, Photoshop edits on duplicates and the asking before any step that costs money."
 needs = ["feature:docs-manual", "feature:agent-designer"]
@@ -228,7 +213,6 @@ decided = "#68, #80"
 [feature.docs-manual-install-guide]
 name = "Manual: setting up a machine"
 status = "shipped"
-spec = "#285"
 area = "docs-writer"
 does = "The manual's step-by-step setup of a new Windows PC (the plugin copies and the designer and lead launchers included), the clean slate, how to run the check (`lead` in the clone, then /setup:setup-check) and the same-screen-on-every-PC section, kept in line with what install.ps1 does."
 needs = ["feature:docs-manual", "feature:installer-check", "feature:installer-clean-slate"]
@@ -237,7 +221,6 @@ decided = "#68, #117"
 [feature.docs-manual-reference]
 name = "Manual: the reference"
 status = "shipped"
-spec = "#285"
 area = "docs-writer"
 does = "The manual's reference: what goes where (the plugin copies and both launchers included), status bar details, user level against project level and lead agents, the connectors switch and the artifacts switch (four tool deny rules and the artifact-* skill trims) with what each turns off, the settings merge rules and the tool policy."
 needs = ["feature:docs-manual"]
@@ -246,7 +229,6 @@ decided = "#68, #79"
 [feature.docs-readme]
 name = "The README"
 status = "shipped"
-spec = "#285"
 area = "docs-writer"
 does = "README.md, the short front page: what the setup is, what is in it, user level (connectors and artifacts off) against a project's lead agent (the `lead` command, the lead and designer plugins, a plain session loading user level alone), the engineered parts and the status bar picture, written in plain language with the detail left to the manual."
 needs = ["feature:docs-images"]
@@ -255,7 +237,6 @@ decided = "#23, #68"
 [feature.docs-readme-roster]
 name = "README: the lead and the roster"
 status = "shipped"
-spec = "#285"
 area = "docs-writer"
 does = "The README's section on the lead agent's toolset and the 11-agent roster table (job, model and effort, what each loads, project plugin skills by their `setup:` names), with the per-project recipe (agent file, lead settings file, project plugin), kept in line with the agent files and CLAUDE.md's roster."
 needs = ["feature:docs-readme", "feature:agent-docs-writer"]
@@ -320,7 +301,6 @@ decided = "#75, #76"
 [feature.global-rule-lead]
 name = "Global rule: the team lead"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "The session the scope rule names is the team lead: it loads chief-of-staff, delegates all building to fresh subagents but a manifest-only pull request, keeps three to four agents in the background when work splits, briefs with context pointers, relays outcomes first, and offers a recurring job for a recurring task."
 needs = ["feature:installer-global-rules", "feature:skill-chief-of-staff", "feature:global-rule-scope"]
@@ -361,7 +341,6 @@ decided = "#76, #120"
 [feature.global-rule-scope]
 name = "Global rule: scope"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "The lead section binds a session started by `lead`, and a plain main session (no `lead` or --agent) in a project without a lead agent (.claude/<name>-settings.json and .claude/agents/<name>.md at its top level); in a project with one, a plain session does the ask itself, spawns no roster agent and points lead work at `lead`; any other --agent session (the designer) follows its agent definition; a subagent does its brief itself, without re-delegating, writing the wiki, running a retro or offering friction fixes unless told to."
 needs = ["feature:installer-global-rules"]
@@ -439,7 +418,6 @@ decided = "#155, #163, #166, #172, #176, #178, #180, #185"
 [feature.installer-backup]
 name = "Installer backup"
 status = "shipped"
-spec = "#285"
 area = "installer-dev"
 does = "Before it changes anything, copies ~/.claude's CLAUDE.md, settings.json, statusbar.py, keybindings.json, state file and agents/, ~/.claude.json, the plugin records and the Windows Terminal settings to ~/.claude/backups/claude-setup-<timestamp>/ on every run, and each retired skill folder or agent file into its skills\\ or agents\\ before deleting it; a -Project run backs up all but the terminal settings, and -Check backs up nothing."
 decided = "commit c827446, #12, #72"
@@ -455,7 +433,6 @@ replaced_by = "nothing"
 [feature.installer-check]
 name = "Installer -Check and the Same experience table"
 status = "shipped"
-spec = "#285"
 area = "installer-dev"
 does = "Ends every run with the `Same experience` table (name, expected, actual, then ok, FAIL or kept) of what decides the screen and the setup, and fails the run on any FAIL row; `-Check` runs only the status bar check, the mod check and the table, and writes, backs up, fetches and installs nothing. `-Check -Project <clone>` prints that clone's rows alone: its plugins, its shared memory, and for a project with a lead agent the `Lead settings` row first."
 decided = "#17, #47, #92, #285 (#294, #293)"
@@ -471,7 +448,6 @@ decided = "#47, #144"
 [feature.installer-clean-slate]
 name = "Installer clean slate"
 status = "shipped"
-spec = "#285"
 area = "installer-dev"
 does = "Once per PC (cleanSlate 2026-11-28 in ~/.claude/claude-setup-state.json; after a failure only the failed steps repeat) uninstalls every user-scope plugin but Matt Pocock's, removes every marketplace but claude-plugins-official, deletes ~/.claude/agents/*, the old ~/.claude/CLAUDE.md, the underwater-photoshop, find-skills and codex skill folders and ~/.claude/photo-edit, removes the Kotlin language server and its user Path entry, drops claudeInChromeDefaultEnabled and every disabledMcpServers from ~/.claude.json under Claude Code's lock, and writes settings.json fresh from the template."
 needs = ["clean_slate.py", "the claude CLI's plugin list --json and plugin marketplace list --json"]
@@ -486,11 +462,11 @@ decided = "#36"
 
 [feature.installer-designer-agents]
 name = "Installer designer agent files"
-status = "being removed"
-spec = "#285"
+status = "removed"
 area = "installer-dev"
-does = "Writes each agents/*.md (the designer and the design critic) into ~/.claude/agents/ when missing or different, after the clean slate; an agent file of the user's there stays. The `Agent files` row fails one missing or different."
-decided = "#182, #196"
+does = "Wrote each agents/*.md (the designer and the design critic) into ~/.claude/agents/ when missing or different, after the clean slate; an agent file of the user's there stayed. The `Agent files` row failed one missing or different. The designer plugin holds both agents now, and the install deletes the old user-level files after a backup (`Retired agents`)."
+decided = "#182, #196, #285 (#292)"
+replaced_by = "feature:plugin-designer"
 
 [feature.installer-designer-cli-tools]
 name = "Installer designer command-line tools"
@@ -503,7 +479,6 @@ decided = "#182, #197, #220"
 [feature.installer-designer-launcher]
 name = "Installer designer command"
 status = "shipped"
-spec = "#285"
 area = "installer-dev"
 does = "Writes ~/.claude/designer-settings.json (effortLevel high, the designer plugins on) and the `designer` command into %LOCALAPPDATA%\\designer-tools\\bin on the user Path: designer.cmd for cmd and both PowerShells and an extensionless script for Git Bash, each running `claude --agent designer:designer --settings <that file> --plugin-dir <the installed designer plugin copy>` with the typed arguments, or with /designer:loop as the first turn when none are typed. The `Designer settings`, `Designer launcher` and per-shell `designer in <shell>` rows check what each shell runs, with the PATH a new shell gets."
 needs = ["feature:installer-plugin-copies", "feature:plugin-designer"]
@@ -512,7 +487,6 @@ decided = "#182, #196, #215, #285"
 [feature.installer-designer-plugins]
 name = "Installer designer plugins"
 status = "shipped"
-spec = "#285"
 area = "installer-dev"
 does = "On every run, after the clean slate, checks out kaankiziltug/logo-design-skill at e9eaddc in %LOCALAPPDATA%\\designer-tools, adds it as the logo-design-skill marketplace (one known from elsewhere is removed first), installs logo-design and frontend-design at user scope where missing and turns each off there. The `Designer plugins` row names each gap."
 needs = ["git", "the claude CLI"]
@@ -588,8 +562,7 @@ decided = "#47, #115"
 
 [feature.installer-lead-launcher]
 name = "Installer lead command"
-status = "being built"
-spec = "#285"
+status = "shipped"
 area = "installer-dev"
 does = "Writes the `lead` command beside `designer` in %LOCALAPPDATA%\\designer-tools\\bin on the user Path: lead.cmd for cmd and both PowerShells and a bash script for Git Bash. From the repo top level (never a worktree) it finds the one .claude/<name>-settings.json with .claude/agents/<name>.md, by the same rule and in the same words as -Project's `Lead settings` row, and runs claude --agent <name> --settings <file> with .claude/plugin (when present) and the installed lead plugin copy by --plugin-dir, never CLAUDE_CODE_PLUGIN_DIRS, passing other arguments on; a folder in no git repository, none, several, a missing agent file, a worktree (naming the main checkout) or a typed --settings, --agent or --plugin-dir stops it with one line and starts nothing. The `Lead launcher` and per-shell `lead in <shell>` rows check what each shell runs, with the PATH a new shell gets."
 needs = ["feature:installer-plugin-copies", "feature:plugin-lead", "git"]
@@ -597,8 +570,7 @@ decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13), #293"
 
 [feature.installer-lead-settings-row]
 name = "Installer lead settings row"
-status = "being built"
-spec = "#285"
+status = "shipped"
 area = "installer-dev"
 does = "install.ps1 -Project reads a project's .claude/<name>-settings.json when .claude/agents/<name>.md is beside it (it wins over .claude/settings.json), installs the marketplace plugins it turns on at user scope from a folder in no clone and turns off there each one that install turned on (the lead file turns it on for the lead's sessions), and its `Lead settings` row fails when the file does not parse or sets advisorModel, autoMemoryDirectory or env.CLAUDE_CODE_PLUGIN_DIRS; several such files, or one without its agent file, fail the row and install nothing, as `lead` starts none."
 needs = ["feature:installer-project-plugins"]
@@ -615,7 +587,6 @@ decided = "#75, #80, #220"
 [feature.installer-matt-plugin]
 name = "Installer Matt Pocock's plugin"
 status = "shipped"
-spec = "#285"
 area = "installer-dev"
 does = "On every run, after the clean slate, installs mattpocock-skills@claude-plugins-official at user scope when `claude plugin list --json` does not show it there (adding the claude-plugins-official marketplace first when it is missing) and turns it on there with `claude plugin enable --scope user` when it is off, never through the template; then uninstalls each install of it at project scope in its clone, putting back the .claude/settings.json the uninstall rewrites; -Project never installs it, whichever file names it. The `Matt Pocock plugin` row fails while it is not installed and on at user scope, or carries an error."
 needs = ["the claude CLI"]
@@ -676,8 +647,7 @@ decided = "#182, #197"
 
 [feature.installer-plugin-copies]
 name = "Installer plugin copies from main"
-status = "being built"
-spec = "#285"
+status = "shipped"
 area = "installer-dev"
 does = "Copies the lead plugin and the designer plugin (plugins/lead, plugins/designer) from the clone into ~/.claude/claude-setup-plugins\\<name> on every run from main, which the lead and designer launchers load by --plugin-dir, so no session runs the clone's checked-out branch; a copy that differs is replaced whole, and no __pycache__ is copied or compared. The `Lead plugin copy` and `Designer plugin copy` rows fail a missing copy or name each file missing, changed or extra."
 needs = ["feature:plugin-lead", "feature:plugin-designer"]
@@ -701,7 +671,6 @@ decided = "#47"
 [feature.installer-pre-merge-gate-row]
 name = "Installer pre-merge gate row"
 status = "shipped"
-spec = "#285"
 area = "installer-dev"
 does = "The `Pre-merge gate` row fails while ~/.claude/skills/pre-merge-review/gate.py, copied from the lead plugin, is missing, since without it a project's user-level gate hook lets every merge through."
 needs = ["feature:installer-skills"]
@@ -710,7 +679,6 @@ decided = "#96"
 [feature.installer-project-plugins]
 name = "Installer -Project"
 status = "shipped"
-spec = "#285"
 area = "installer-dev"
 does = "-Project <clone> does only that clone's steps: in a clone with no lead settings file (installer-lead-settings-row), each marketplace plugin its tracked .claude/settings.json enables and the clone lacks is installed at project scope (its marketplace added from extraKnownMarketplaces with its ref, or claude-plugins-official), the settings file's bytes put back, and the clone's memory shared through OneDrive. Matt Pocock's plugin, on at user scope from the PC's own run, is never installed here. A row per plugin fails one missing, or a marketplace known from another source or without a pin."
 needs = ["the claude CLI"]
@@ -727,10 +695,9 @@ decided = "#98, #105"
 [feature.installer-retired-skills]
 name = "Installer retired skill folders"
 status = "shipped"
-spec = "#285"
 area = "installer-dev"
-does = "On every run deletes ~/.claude/skills/app-icon, the retired icon-creator agent's skill that designer-app-icons replaced, the five designer-* skill folders and the agent files ~/.claude/agents/designer.md and design-critic.md, which the designer plugin replaced, each after copying it into the run's backup; the `Retired skills` and `Retired agents` rows fail while one is there."
-decided = "#199, #285"
+does = "On every run deletes ~/.claude/skills/app-icon, the retired icon-creator agent's skill that designer-app-icons replaced, the five designer-* skill folders and the agent files ~/.claude/agents/designer.md and design-critic.md, which the designer plugin replaced, and ~/.claude/skills/setup-check, which claude-setup's project plugin holds now as setup:setup-check, each after copying it into the run's backup; the `Retired skills` and `Retired agents` rows fail while one is there."
+decided = "#199, #285 (#292, #298)"
 
 [feature.installer-retired-visual-cleanup]
 name = "Installer retired visual setup removal"
@@ -757,7 +724,6 @@ decided = "#176, #177, #179, #185"
 [feature.installer-settings-merge]
 name = "Installer settings merge"
 status = "shipped"
-spec = "#285"
 area = "installer-dev"
 does = "Merges the template into ~/.claude/settings.json on every run after the first: env and skillOverrides key by key, modelSettings model by model and key by key, permissions with arrays unioned, every other key the template's; a key the template drops stays on the PC unless a step takes it back. The template sets no enabledPlugins, so the designer plugins' off switches and Matt Pocock's on switch survive every merge."
 decided = "commit f8af9af, #17, #80, #285 (C28)"
@@ -781,7 +747,6 @@ decided = "#75, #80"
 [feature.installer-skills]
 name = "Installer user-level skills"
 status = "shipped"
-spec = "#285"
 area = "installer-dev"
 does = "Copies each folder under skills/ that holds a SKILL.md (a moved skill's leftover __pycache__ is no skill), and the lead plugin's pre-merge-review until its retirement, into ~/.claude/skills/<name> on every run, keeping a skill's local .venv; other skill folders stay."
 needs = ["feature:plugin-lead"]
@@ -805,8 +770,7 @@ decided = "#182, #196"
 
 [feature.installer-template-artifacts-off]
 name = "Template Claude artifacts off"
-status = "being built"
-spec = "#285"
+status = "shipped"
 area = "installer-dev"
 does = "The template's permissions.deny on the Artifact tool and its siblings (ArtifactComments, ArtifactData, ArtifactCheck) keeps the built-in claude-artifacts MCP server, its tools and its instructions out of every CLI session and its subagents, and its skillOverrides turn off every artifact-* skill an interactive session lists (a 2.1.346 print-mode probe found artifact-design, artifact-diagramming, artifact-capabilities); the deny merges into a PC's own deny list, keeping its entries, and both are written back on every run. Chosen over enableArtifact false, which also drops the session scratchpad line (engine 2.1.346)."
 decided = "#285 (the user's decision of 2026-12-13)"
@@ -821,7 +785,6 @@ decided = "#151, #154"
 [feature.installer-template-claude-ai-sync-off]
 name = "Template claude.ai sync off"
 status = "shipped"
-spec = "#285"
 area = "installer-dev"
 does = "syncClaudeAiSkills and syncClaudeAiPlugins false keep claude.ai's synced skills and plugins out of every Claude Code session on the PC (the CLI, the desktop Code tab, Remote Control), and disableClaudeAiConnectors true keeps claude.ai's connectors out of every CLI session and its subagents (also turning off Claude in Chrome's tab reading and /schedule's connector setup there), all three written back on every run."
 decided = "#245, #285 (C33, overruling the 2026-12-09 ruling that kept connectors out)"
@@ -829,7 +792,6 @@ decided = "#245, #285 (C33, overruling the 2026-12-09 ruling that kept connector
 [feature.installer-template-core]
 name = "Template model and preferences"
 status = "shipped"
-spec = "#285"
 area = "installer-dev"
 does = "The template's base: bypassPermissions with its prompt skipped, model opus at xhigh effort, the native cursor on and prompt suggestions off in env, feedbackDrafts off, autoUpdatesChannel latest, tui fullscreen, editorMode normal, switchModelsOnFlag off and agent push notifications on; written fresh by the clean slate, merged after."
 decided = "#72, #75"
@@ -837,7 +799,6 @@ decided = "#72, #75"
 [feature.installer-template-gate-hook]
 name = "Template pre-merge gate hook"
 status = "removed"
-spec = "#285"
 area = "installer-dev"
 does = "The template set a user-level PreToolUse hook on Bash and PowerShell running ~/.claude/skills/pre-merge-review/gate.py check, so every session on the PC refused an unreviewed merge."
 decided = "#65, #72"
@@ -846,7 +807,6 @@ replaced_by = "the pre-merge gate hook in this repo's .claude/settings.json"
 [feature.installer-template-mcp-denylist]
 name = "Template MCP denylist"
 status = "removed"
-spec = "#285"
 area = "installer-dev"
 does = "The template's deniedMcpServers refused a list of claude.ai connectors and plugin MCP servers (Slack, Linear, Notion, Figma, Google's, Vercel and others) in every session."
 decided = "commit fb0b5f0, #72"
@@ -862,7 +822,6 @@ decided = "#72"
 [feature.installer-template-skill-trims]
 name = "Template skill trims"
 status = "shipped"
-spec = "#285"
 area = "installer-dev"
 does = "The template's skillOverrides turn off 13 skills: the 10 no project uses (docx, pdf, pptx, xlsx, docs, dataviz, computer-use, anthropic-skills:deep-research, claude-approvals, fewer-permission-prompts) and the three artifact-* skills (artifact-design, artifact-diagramming, artifact-capabilities; see installer-template-artifacts-off); a project turns off more in its own, and a PC's own overrides stay."
 decided = "#62, #75, #285 (the user's decision of 2026-12-13)"
@@ -959,8 +918,7 @@ decided = "#45, #72, #115"
 
 [feature.plugin-designer]
 name = "Designer plugin"
-status = "being built"
-spec = "#285"
+status = "shipped"
 area = "skill-writer"
 does = "The designer toolset as one plugin loaded only by the designer launcher: the designer and the design critic (tools naming Agent(designer:design-critic) and mcp__plugin_designer_recraft__*), the five skills as designer:app-icons, designer:brief, designer:loop, designer:photoshop and designer:taste, and Recraft in the plugin's MCP file (one /mcp sign-in per PC); the launcher starts designer:designer and sends /designer:loop as the first turn when no prompt is typed."
 needs = ["feature:installer-designer-plugins"]
@@ -968,8 +926,7 @@ decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13)"
 
 [feature.plugin-lead]
 name = "Lead plugin"
-status = "being built"
-spec = "#285"
+status = "shipped"
 area = "skill-writer"
 does = "claude-setup's plugin every lead agent loads, plugins/lead: pre-merge-review (its one source, as lead:pre-merge-review) and the pre-merge gate as a plugin hook (fail-open where python or the plugin is missing), checked by claude plugin validate --strict."
 needs = ["python on PATH", "gh signed in"]
@@ -977,8 +934,7 @@ decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13)"
 
 [feature.project-claude-ai-connectors-off]
 name = "Project claude.ai connectors off"
-status = "being removed"
-spec = "#285"
+status = "removed"
 area = "skill-writer"
 does = "This repo's .claude/settings.json set disableClaudeAiConnectors, so no claude.ai connector loaded in its sessions; #296 deleted that file, and user level sets the key for every CLI session."
 decided = "#45, #74, #285"
@@ -986,8 +942,7 @@ replaced_by = "feature:installer-template-claude-ai-sync-off"
 
 [feature.project-matt-plugin]
 name = "Project Matt Pocock's skills"
-status = "being removed"
-spec = "#285"
+status = "removed"
 area = "skill-writer"
 does = "This repo's .claude/settings.json enabled mattpocock-skills@claude-plugins-official at project scope, so only this repo's sessions loaded Matt Pocock's skills; #296 deleted that file, and user scope turns him on in every CLI session."
 needs = ["feature:installer-matt-plugin"]
@@ -1004,8 +959,7 @@ replaced_by = "feature:agent-live-checker"
 
 [feature.project-plugin]
 name = "claude-setup's project plugin"
-status = "being built"
-spec = "#285"
+status = "shipped"
 area = "skill-writer"
 does = "claude-setup's own skills in .claude/plugin/, the plugin named setup (claude plugin validate reserves names starting with claude-), loaded only by its lead agent, which `lead` starts with --plugin-dir .claude/plugin: live-check and setup-check as setup:live-check and setup:setup-check, which roster agents preload by those names; no .claude/skills/ is left, and claude plugin validate --strict checks it beside plugins/."
 needs = ["feature:installer-lead-launcher"]
@@ -1014,7 +968,6 @@ decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13)"
 [feature.project-skill-trims]
 name = "Project skill trims"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "The skillOverrides of claude-setup's lead settings file, .claude/claude-setup-settings.json, turn off built-in-browser and chrome-browser (the browser here is the live checker's Playwright) and claude-api on top of the template's ten in the lead's sessions, repeating no template key, as both levels apply key by key."
 needs = ["feature:installer-template-skill-trims", "feature:agent-lead"]
@@ -1031,7 +984,6 @@ replaced_by = "feature:builder-ticket-loop"
 [feature.project-worktree-base-head]
 name = "Project worktrees from the lead's HEAD"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "worktree.baseRef head in claude-setup's lead settings file, .claude/claude-setup-settings.json, starts each builder's worktree at the lead's HEAD instead of the default branch; each fresh builder then resets to its integration branch first."
 needs = ["feature:agent-lead"]
@@ -1176,7 +1128,6 @@ replaced_by = "nothing"
 [feature.skill-chief-of-staff]
 name = "chief-of-staff skill"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "The lead's skill, adapted from Matt Pocock's chief-of-staff: the agent-wiki conventions (pull before the first read, commit straight to main, index.md, dated history citing commits, ingest, query and lint), the phase commands it tells the user to type (grill-with-docs, to-spec, to-tickets, implement-spec) only in a project that ran Matt's per-repo setup (docs/agents/), offering that setup elsewhere, a retro proposed on about one in five subagent sessions, environment fixes offered after friction, and, before a ticket that grows the global rules or the skill is filed, the budget measured and what moves out named in it."
 needs = ["feature:installer-skills", "feature:installer-agent-wiki", "feature:installer-matt-plugin"]
@@ -1233,7 +1184,6 @@ replaced_by = "nothing"
 [feature.skill-designer-app-icons]
 name = "designer:app-icons skill"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "In the designer plugin (plugins/designer/skills/app-icons). Turns the design the user chose into app icon sets for Tauri, Electron, Windows, Android, Apple and the web: the mark split into a glyph (and a small glyph for 16 and 32 px) and a background colour, compose.py fitting them to each platform's safe zone, export.py writing and checking every set, and a hand-over from each platform's reference; files go into the app only on the user's yes."
 needs = ["feature:skill-designer-loop", "feature:installer-designer-cli-tools"]
@@ -1242,7 +1192,6 @@ decided = "#182, #194, #217, #285"
 [feature.skill-designer-brief]
 name = "designer:brief skill"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "In the designer plugin (plugins/designer/skills/brief). When a project has no brand file or the request is thin: scans the repo for what it is, its platforms, art, colours, fonts and languages, asks the strategy questions with recommended answers, shows a three-direction sheet, and writes design/BRAND.md from its template."
 needs = ["feature:skill-designer-loop"]
@@ -1251,7 +1200,6 @@ decided = "#182, #192, #285"
 [feature.skill-designer-loop]
 name = "designer:loop skill"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "In the designer plugin (plugins/designer/skills/loop). The designer's method, rubric and hard rules: read the brand file and taste notes, write a concept list differing on named axes, draw SVG on an integer grid, judge one resvg-rendered review sheet per iteration, refine in place, send the finalists to designer:design-critic, let the user choose, then export; its scripts render, build sheets, trace, cut out (rembg), optimise (svgo), check contrast and capture HTML (Playwright)."
 needs = ["feature:installer-designer-cli-tools", "feature:installer-designer-python-tools", "feature:agent-design-critic"]
@@ -1260,7 +1208,6 @@ decided = "#182, #190, #191, #285"
 [feature.skill-designer-photoshop]
 name = "designer:photoshop skill"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "In the designer plugin (plugins/designer/skills/photoshop). Picture edits through Photoshop's COM interface with photoshop.ps1 (find, preview, export PNG-24 with real alpha at each size, run an edit script), one script per call, its exit code telling done, failed, refused or no Photoshop on this PC (and what this PC can do instead), plus the Adobe generative credit costs to confirm before a step spends them."
 needs = ["Photoshop on the PC, for an edit"]
@@ -1269,7 +1216,6 @@ decided = "#182, #195, #221, #285"
 [feature.skill-designer-taste]
 name = "designer:taste skill"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "In the designer plugin (plugins/designer/skills/taste). Keeps the user's taste across projects in one OneDrive file, Claude/designer/taste.md (rules, an avoid list and a dated log, from its template): read at a session's start, each pick or rejection logged, a repeated preference turned into a rule by its protocol, and a OneDrive conflict copy merged on the user's yes."
 needs = ["feature:installer-taste-notes-folder"]
@@ -1286,7 +1232,6 @@ replaced_by = "nothing"
 [feature.skill-live-check-capture]
 name = "Live-check demo capture"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "capture.ps1 starts a demo Claude Code session in a window of its own, with Chrome off, optionally as an agent or as the session `lead` or `designer` starts (-Launcher: the same agent, plugins and settings keys, the install's plugin copy or a worktree's, /designer:loop first when no prompt is given), with a prompt and a second prompt, a worktree's or a probe's mod, a project folder or a permission mode, and screenshots it to a PNG; a demo whose first turn runs is in dontAsk, and -Keep leaves it running and prints its stop token."
 decided = "#45, #52, #113, #223, #226, #285"
@@ -1294,7 +1239,6 @@ decided = "#45, #52, #113, #223, #226, #285"
 [feature.skill-live-check-engine-search]
 name = "Live-check engine search"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "engine.ps1 prints the running Claude Code version, its binary and the matching claude-code.d.ts, searches the binary for a pattern or prints the d.ts; the skill lists the engine surfaces a mod cannot change."
 decided = "#45, #75"
@@ -1310,7 +1254,6 @@ decided = "#237"
 [feature.skill-live-check-mod-reload]
 name = "Live-check mod without restarting"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "A copy of a mod's .claude-plugin, hooks and types in ~/.claude/dev-mods/<session id>/<mod>/ loads at the turn's end and reloads on each save, so a mod is live-checked without a restart; the copy is deleted afterwards."
 decided = "#45"
@@ -1318,7 +1261,6 @@ decided = "#45"
 [feature.skill-live-check-scratch-folder]
 name = "Live-check scratch folder"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "A demo that needs a project folder runs in a subfolder of C:/dev/livecheck-scratch, the one folder the owner trusts once, which empty_scratch.py (taking only that path) empties before each check, one check at a time."
 needs = ["feature:skill-live-check-capture"]
@@ -1327,7 +1269,6 @@ decided = "#224, #226"
 [feature.skill-live-check-stop-demo]
 name = "Live-check demo stop"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "The stop script ends a kept demo by its literal livecheck token: only the claude.exe carrying that token, never Windows Terminal or a parent, then closes its window and removes its temp settings and markers. The live-check skill and the agents that run demos say to stop a demo only through it, an instruction no guard enforces."
 needs = ["feature:skill-live-check-capture"]
@@ -1344,7 +1285,6 @@ decided = "#236"
 [feature.skill-pre-merge-review]
 name = "pre-merge-review skill"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "Before every merge or auto-merge: auto-merge off, everything pushed, Claude Code's /code-review high on the PR's exact head, each finding checked against the code (a claim about another program settled by running it, workflow and policy to the user, a manifest entry a change leaves stale added as a finding), fixes with a test that fails without them, the round recorded with gate.py, then a merge pinned to that head. Its one source is the lead plugin, plugins/lead/skills/pre-merge-review."
 needs = ["feature:plugin-lead", "gh signed in"]
@@ -1353,7 +1293,6 @@ decided = "#65, #126, #148, #252"
 [feature.skill-pre-merge-review-gate]
 name = "Pre-merge gate"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "gate.py check, a PreToolUse hook on Bash, PowerShell and Monitor: the lead plugin's own hook (plugins/lead/hooks/hooks.json), and the user-level copy's in a project's .claude/settings.json, as this repo's still is: refuses a merge (through gh pr, the REST endpoint or a GraphQL merge, auto-merge or enqueue) until gate.py record holds a review of the PR's head and the merge pins it, and a push while the branch's PR has auto-merge on; it lets every command run where the plugin, gate.py or python is missing."
 needs = ["feature:plugin-lead", "feature:installer-skills", "python on PATH", "gh signed in"]
@@ -1362,7 +1301,6 @@ decided = "#65, #95, #98, #99"
 [feature.skill-pre-merge-review-round-cap]
 name = "Pre-merge review round cap"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "gate.py round counts a PR's review rounds from its own record comments, one per head; from round 3 on, only a defect the PR introduces is fixed, the other real findings and the workflow or policy ones go in one follow-up issue, and the user is asked if round 4 or later still finds a defect."
 needs = ["feature:skill-pre-merge-review"]
@@ -1371,7 +1309,6 @@ decided = "#158, #160, #167, #175"
 [feature.skill-setup-check]
 name = "setup-check skill"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "/setup:setup-check, in claude-setup's project plugin, run through `lead` in the clone: from the main checkout recorded in ~/.claude/claude-setup-state.json, offers a pull when main is behind, runs shell_matrix.py, repairs any FAIL with one install run carrying the PC's kept flags, reads the clone's own `Lead settings` row through -Check -Project, and hands the user the command for each row the installer cannot fix, another app's kept settings among them."
 needs = ["feature:shell-matrix", "feature:installer-keep-flags", "feature:project-plugin"]
@@ -1537,7 +1474,6 @@ replaced_by = "feature:installer-clear-theme"
 [feature.workflow-setup-review]
 name = "setup-review workflow"
 status = "shipped"
-spec = "#285"
 area = "skill-writer"
 does = "The saved setup-review workflow: a read-only review of one project's whole Claude Code setup (the global layer with the lead plugin; the project's rules, lead agent with its settings file and project plugin, roster, guards and settings) on 8 factors, each by a fresh Opus reviewer piped into its own Sonnet adversarial verifier, then one Sonnet report writer; no reviewer or verifier has Edit, Write or NotebookEdit, and git snapshots before and after catch a change to the target's tree, with at most 19 agents."
 needs = ["feature:installer-workflows", "the Workflow tool"]
