@@ -48,6 +48,7 @@ replaced_by = "Claude Code's built-in Explore agent"
 [feature.agent-installer-dev]
 name = "installer-dev builder"
 status = "shipped"
+spec = "#285"
 area = "skill-writer"
 does = "The roster's Opus high builder for installer tickets (install.ps1, the launchers, the template, themes/, terminal/, clean_slate.py, shell_matrix.py, the lint and package pins), in a worktree of its own per ticket; it preloads Matt's tdd and tests at its standing seams."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:guard-demo", "feature:project-matt-plugin"]
@@ -91,6 +92,7 @@ decided = "#75, #78, #114"
 [feature.agent-mod-dev]
 name = "mod-dev builder"
 status = "shipped"
+spec = "#285"
 area = "skill-writer"
 does = "The roster's Opus high builder for session-cards tickets, in a worktree of its own per ticket; it preloads Matt's tdd and plugin-authoring, and builds the engine events in its tests from cited evidence."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:guard-demo", "feature:project-matt-plugin"]
@@ -116,6 +118,7 @@ decided = "#75, #78, #103"
 [feature.agent-statusbar-dev]
 name = "statusbar-dev builder"
 status = "shipped"
+spec = "#285"
 area = "skill-writer"
 does = "The roster's Sonnet high builder for statusbar.py and its tests, in a worktree of its own per ticket; it preloads Matt's tdd."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:guard-demo", "feature:project-matt-plugin"]
@@ -148,6 +151,7 @@ decided = "#75, #101, #111, #222, #256, #273, #278"
 [feature.claude-md-agent-skills-block]
 name = "Agent skills block"
 status = "shipped"
+spec = "#285"
 area = "skill-writer"
 does = "CLAUDE.md's `## Agent skills` block, which Matt Pocock's setup writes and his skills read: the issue tracker (GitHub Issues through gh), the five triage labels and single-context domain docs, each pointing at its docs/agents/ page, plus this repo's ticket routing."
 needs = ["feature:project-matt-plugin"]
@@ -181,6 +185,7 @@ decided = "#250, #261"
 [feature.docs-agents-config]
 name = "Matt's per-repo setup docs"
 status = "shipped"
+spec = "#285"
 area = "docs-writer"
 does = "docs/agents/issue-tracker.md, triage-labels.md and domain.md: how Matt Pocock's skills use this repo (GitHub Issues through gh, how work closes, the five triage labels, the single-context glossary and the ADR folder from the first ADR on); the skills read them through CLAUDE.md's Agent skills block."
 needs = ["feature:claude-md-agent-skills-block", "feature:project-matt-plugin"]
