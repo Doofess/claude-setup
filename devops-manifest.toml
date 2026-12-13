@@ -31,6 +31,7 @@ decided = "#75, #78"
 [feature.agent-engine-scout]
 name = "engine-scout"
 status = "shipped"
+spec = "#285"
 area = "skill-writer"
 does = "The roster's read-only Sonnet medium scout for Claude Code facts, from the installed binary, claude-code.d.ts, the docs and live probes in dontAsk sessions; it preloads live-check and writes only its dated notes under the wiki's shared/notes/claude-code/."
 needs = ["feature:guard-notes", "feature:guard-git-scout", "feature:guard-demo", "feature:skill-live-check-engine-search"]
@@ -64,6 +65,7 @@ decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13)"
 [feature.agent-live-checker]
 name = "live-checker"
 status = "shipped"
+spec = "#285"
 area = "skill-writer"
 does = "The roster's Sonnet medium verifier that looks at the real thing: it screenshots demo Claude Code windows through live-check, and renders web pages and docs pictures in its own Playwright browser (@playwright/mcp 0.0.86 through npx, headless Edge, profile in memory, no click or type tools), which starts and stops with it; no CLAUDE.md, at most 60 turns."
 needs = ["feature:skill-live-check-capture", "feature:guard-demo", "feature:guard-git-scout", "Node, for npx", "Microsoft Edge"]
@@ -72,6 +74,7 @@ decided = "#74, #75, #78"
 [feature.agent-machine-checker]
 name = "machine-checker"
 status = "shipped"
+spec = "#285"
 area = "skill-writer"
 does = "The roster's Sonnet medium verifier of this PC's setup: runs install -Check, the shell matrix and the setup-check procedure it preloads and reports the failing rows, repairing only when its brief says repair; no CLAUDE.md, at most 40 turns."
 needs = ["feature:skill-setup-check", "feature:guard-git-scout", "feature:guard-demo"]
@@ -104,6 +107,7 @@ decided = "#75, #78"
 [feature.agent-skill-writer]
 name = "skill-writer builder"
 status = "shipped"
+spec = "#285"
 area = "skill-writer"
 does = "The roster's Opus high builder for what agents read and run (skills/ and their scripts, .claude/, the designer's agents/, workflows/, the suite runner, global/CLAUDE.md, CLAUDE.md), in a worktree of its own per ticket; it preloads Matt's tdd and writing-for-agents."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:guard-demo", "feature:project-matt-plugin"]
