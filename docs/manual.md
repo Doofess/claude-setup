@@ -109,11 +109,12 @@ Nothing to look at here, but it shapes every session:
   mutation), until the review is recorded for the PR's current head (`gate.py record` writes the record in
   `~/.claude/pre-merge-review/`; with `--pending`, for a round whose fixes are still to be pushed, it posts the comment
   only) and the merge names that head with `--match-head-commit` (`-f sha=` through REST, `expectedHeadOid` through
-  GraphQL), and refuses any `git push` from a branch whose open PR has auto-merge on. The installer does
-  not register it (the template has no hooks); a project that wants the enforcement adds
-  `python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit 0` as a `PreToolUse` hook on `Bash|PowerShell|Monitor`,
-  as claude-setup's own `.claude/settings.json` does. Without it the procedure is a rule Claude follows, not a check on
-  what commands run.
+  GraphQL), and refuses any `git push` from a branch whose open PR has auto-merge on. Its one source is the lead
+  plugin (`plugins/lead` here), which runs the hook itself, so every session that loads the plugin has it; it ends in
+  `; exit 0`, so a PC without python is not blocked. The template has no hooks; elsewhere a project that wants the
+  enforcement adds `python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit 0` as a `PreToolUse` hook on
+  `Bash|PowerShell|Monitor`, as claude-setup's own `.claude/settings.json` does. Without either the procedure is a rule
+  Claude follows, not a check on what commands run.
 - **`setup-check`**: `/setup-check` proves every shell shows the same setup and repairs drift (see
   [Check a machine](#check-a-machine)).
 - **`chief-of-staff`**: the team lead's procedures and the wiki's conventions (see [The team lead](#the-team-lead)).
@@ -229,15 +230,19 @@ lead, an always-on adaptation of Matt Pocock's `chief-of-staff` skill:
 - **Guards say why.** Every hook, gate or refusal it writes carries a one-line reason, so a later agent doesn't "fix" a
   guard it thinks is broken.
 
-Only the main session is the lead, and not one started as a named agent (`claude --agent`, such as the designer): its
-agent definition holds its job. A subagent reads the same file, but it does its brief itself: it doesn't delegate
-again, write the wiki or run a retro unless the brief says so.
+The lead is a session started by `lead`, or, in a project without a lead agent (`.claude/<name>-settings.json` and
+`.claude/agents/<name>.md` at its top level), a plain main session, one started without `lead` or `--agent`. In a
+project with one, a plain session does your ask itself, spawns no roster agent and points lead work at `lead`. Any
+other session started with `--agent` (the designer) is not the lead: its agent definition holds its job. A subagent
+reads the same file, but it does its brief itself: it doesn't delegate again, write the wiki or run a retro unless the
+brief says so.
 
 The `chief-of-staff` skill (`skills/chief-of-staff/`, adapted from Matt's, with the source commit and his licence in its
 folder) holds the procedures the lead runs and the wiki's conventions. The lead loads it before a session's first brief
-or wiki read, after friction, and before it changes its own setup. It cues Matt's commands only in a project that
-enables his plugin, and starts large work with `/mattpocock-skills:grill-with-docs`, which keeps `GLOSSARY.md` and
-`docs/adr/` current while it grills. Where the project's own CLAUDE.md, or its AGENTS.md where it has no CLAUDE.md, or
+or wiki read, after friction, and before it changes its own setup. It cues Matt's phase commands only in a project that
+ran his per-repo setup (`docs/agents/`), offering `/mattpocock-skills:setup-matt-pocock-skills` elsewhere, and starts
+large work with `/mattpocock-skills:grill-with-docs`, which keeps `GLOSSARY.md` and `docs/adr/` current while it
+grills. Where the project's own CLAUDE.md, or its AGENTS.md where it has no CLAUDE.md, or
 the doc its Domain docs entry points to, puts decisions somewhere other than `docs/adr/`, the lead writes each ADR
 there, or asks you where when it names no place.
 

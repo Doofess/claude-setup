@@ -3,6 +3,7 @@
 ## What lives where
 - The global layer, installed on every PC by `install.ps1`: root `settings.json` (the template), `statusbar.py`, `skills/` (`chief-of-staff` among them), `themes/`, `mods/session-cards`, the saved workflows in `workflows/` (as `~/.claude/workflows/`), the designer and the design critic in `agents/` (as `~/.claude/agents/`), and `global/CLAUDE.md` as `~/.claude/CLAUDE.md`, the global rules (the team lead, plans, `gh`, outside text, the DevOps manifest, which `code-review`). It also clones the wiki, `Doofess/agent-wiki`, to `C:\dev\agent-wiki`. No hooks, MCP servers or language servers at user level, no agents but those two, and no plugins but Matt Pocock's (on at user scope) and the designer plugins (installed at user scope, off there, on only through `~/.claude/designer-settings.json`): the designer's are the one exception, and its Recraft server starts only with it.
 - This repo's own project config, never installed: `.claude/settings.json` (Matt Pocock's plugin, three skill trims, claude.ai connectors off, the pre-merge gate hook, agent worktrees based on the lead's HEAD), the `live-check` skill, the 11-agent roster in `.claude/agents/` and its hook scripts in `.claude/hooks/` (see Agents). There is no `.mcp.json`: no MCP server starts with a session.
+- The plugins claude-setup ships, in `plugins/`: `plugins/lead`, the lead plugin, the one source of `pre-merge-review`, with the merge gate as the plugin's own hook (`hooks/hooks.json`).
 - Matt's per-repo setup: the Agent skills block below, `docs/agents/` and `GLOSSARY.md`. Use the glossary's terms.
 - The DevOps manifest the global rules keep: `devops-manifest.toml` at the root, checked against `devops-manifest.schema.json` by `tests/test_devops_manifest.py`.
 
@@ -41,6 +42,7 @@ Each ticket stays inside one builder's area, as the roster table under `## Agent
 - `python tests/run.py`: the tests `python -m unittest discover -s tests` finds, shared out to one worker process per CPU. One module: `python -m unittest tests.<module> -q`.
 - The suite needs Python 3.11 or later (`tests/test_devops_manifest.py` reads TOML with `tomllib`), the floor `-Check`'s `Python version` row holds; `statusbar.py`'s own code still runs on 3.10, the floor of `-Check`'s status bar check.
 - `claude plugin test mods/session-cards` and `claude plugin validate --strict mods/session-cards` (it type-checks the mod; a type error or a manifest warning exits 1; its one plugin-directory warning, no icon, does not fail it).
+- Each plugin, by the same warning rule, with Bash: `for p in plugins/*/; do claude plugin validate --strict "$p" || exit 1; done`.
 
 ## Install
 - Only from main, after merging: `pwsh -NoProfile -File install.ps1`. A worktree's install repoints `CLAUDE_CODE_PLUGIN_DIRS`.
@@ -71,7 +73,7 @@ The roster: 11 agents in `.claude/agents/`, each made for a job that recurs in t
 | `statusbar-dev` | Sonnet, high | for a ticket on `statusbar.py` |
 | `mod-dev` | Opus, high | for a ticket on `mods/session-cards` |
 | `installer-dev` | Opus, high | for a ticket on `install.ps1`, the launchers (`install.cmd`, `install.sh`), the template (`settings.json`), `themes/`, `terminal/`, `clean_slate.py`, `shell_matrix.py` or the lint and package pins (`package.json`, `package-lock.json`, `biome.json`, `ruff.toml`) |
-| `skill-writer` | Opus, high | for a ticket on a skill or its script (`skills/`, `.claude/`), an agent file (the designer's in `agents/`), a hook script, a saved workflow (`workflows/`), the suite runner (`tests/run.py`, `tests/test_runner.py`), `global/CLAUDE.md` or this file (`CLAUDE.md`) |
+| `skill-writer` | Opus, high | for a ticket on a skill or its script (`skills/`, `.claude/`), a plugin (`plugins/`), an agent file (the designer's in `agents/`), a hook script, a saved workflow (`workflows/`), the suite runner (`tests/run.py`, `tests/test_runner.py`), `global/CLAUDE.md` or this file (`CLAUDE.md`) |
 | `docs-writer` | Sonnet, medium | when the docs are the ticket (`README.md`, `docs/`: a rewrite, a restructure, pictures); a code ticket's own doc lines belong to its builder |
 | `engine-scout` | Sonnet, medium | before a design leans on something Claude Code does, after an engine update, or when a mod or agent lever misbehaves |
 | `platform-scout` | Sonnet, medium | before the installer leans on Windows Terminal, PowerShell, Git Bash, VS Code or winget behaviour, or when the two PCs differ |

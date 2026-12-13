@@ -183,7 +183,10 @@ class ProjectConfigTest(unittest.TestCase):
         # Why Monitor: it runs a shell command too (2.1.332), so a merge through it must meet the gate as well.
         self.assertEqual(hooks, {"PreToolUse": [{"matcher": "Bash|PowerShell|Monitor", "hooks": [
             {"type": "command", "command": GATE, "timeout": 30}]}]})
-        self.assertTrue(os.path.isfile(os.path.join(ROOT, "skills", "pre-merge-review", "gate.py")))
+        # The gate script the hook runs has one source, the lead plugin's (spec #285, #289): the user-level copy the
+        # command names is installed from it until that copy retires, so no second gate.py can drift from it.
+        self.assertTrue(os.path.isfile(os.path.join(ROOT, "plugins", "lead", "skills", "pre-merge-review", "gate.py")))
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "skills", "pre-merge-review")))
         # .claude/hooks holds the roster's scripts, wired in each agent's own file and never here (tests/test_roster.py).
 
     def test_no_mcp_server_starts_with_a_session(self):

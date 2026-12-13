@@ -213,11 +213,24 @@ class RulesAnchorTest(unittest.TestCase):
         self.assertEqual(names[0], "Scope")
         self.assertIn("The lead", names)
 
-    def test_a_session_started_as_a_named_agent_is_not_the_lead(self):
+    def test_the_lead_is_a_session_started_by_lead_or_a_plain_one_in_a_project_without_a_lead_agent(self):
         # #203 (the user's line of 2026-12-04): a `claude --agent` session (the designer) is a main session, so the
-        # main-session rule alone would make it the lead and it would delegate everything.
+        # main-session rule alone would make it the lead and it would delegate everything. #295 (spec #285, C1): a
+        # project's lead is its lead agent, which `lead` starts with `--agent`, so the rule keys on `lead`, and any
+        # other `--agent` session stays out.
         scope = sections(read(RULES))["Scope"]
-        self.assertTrue(lines_with(scope, "`claude --agent`", "not the lead", "agent definition"), scope)
+        self.assertTrue(lines_with(scope, "`## The lead`", "started by `lead`", "plain main session",
+                                   "without a lead agent"), scope)
+        self.assertTrue(lines_with(scope, "`--agent`", "not the lead", "agent definition"), scope)
+        self.assertNotIn("binds only the main session", scope)
+
+    def test_a_plain_session_in_a_lead_agents_project_does_the_ask_itself_and_points_lead_work_at_lead(self):
+        # #295 (spec #285, C3 and story 46): a project has a lead agent when its top level holds the two files the
+        # `lead` launcher (#293) looks for; a plain session there has none of the lead's toolset, so it runs no roster.
+        scope = sections(read(RULES))["Scope"]
+        self.assertTrue(lines_with(scope, "top level", "`.claude/<name>-settings.json`", "`.claude/agents/<name>.md`"),
+                        scope)
+        self.assertTrue(lines_with(scope, "plain session", "ask", "no roster agent", "lead work", "`lead`"), scope)
 
 
 def frontmatter(text):
@@ -279,16 +292,20 @@ class SkillCopyTest(unittest.TestCase):
             for token in tokens:
                 self.assertIn(token, found[name], "%s lacks %r" % (name, token))
 
-    def test_matts_skills_are_used_only_where_a_project_enables_his_plugin(self):
-        # The skill loads in every project's main session; his plugin is enabled per project, so elsewhere a cue names
-        # a command that does not exist. The condition comes first, with what the lead does without the plugin.
+    def test_matts_phase_skills_are_cued_only_where_the_project_ran_his_per_repo_setup(self):
+        # #295 (spec #285, C8): his plugin is on in every CLI session (#291), so it no longer marks a project that runs
+        # his flow; his phase skills read the per-repo setup his setup skill writes (`docs/agents/`), so a cue elsewhere
+        # starts a phase with no issue tracker, labels or domain docs. The condition comes first, with the offer and
+        # what the lead does until the setup runs.
         procedures = sections(read(SKILL))["Procedures"]
         first = next(l for l in procedures.splitlines() if l.strip())
-        for token in ("`mattpocock-skills`", "plugin", "project", "skill list"):
+        for token in ("`mattpocock-skills`", "every session", "per-repo setup", "`docs/agents/`",
+                      "`/mattpocock-skills:setup-matt-pocock-skills`"):
             self.assertIn(token, first)
-        self.assertTrue(lines_with(first, "offer", "enable"), first)
-        # #103: a project that enables the plugin still lacks it in a clone where nobody installed it.
-        self.assertIn("`install.ps1 -Project <path>`", first)
+        self.assertTrue(lines_with(first, "phase skills", "only"), first)
+        self.assertTrue(lines_with(first, "elsewhere", "offer"), first)
+        for gone in ("enabled per project", "`install.ps1 -Project <path>`", "skill list shows"):
+            self.assertNotIn(gone, first)
 
     def test_large_work_starts_by_cueing_grill_with_docs(self):
         # SIM 0002 attempt 2: Matt's flow grills with grill-with-docs (user-only), which keeps the glossary and ADRs
