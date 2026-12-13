@@ -572,7 +572,7 @@ decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13), #293"
 name = "Installer lead settings row"
 status = "shipped"
 area = "installer-dev"
-does = "install.ps1 -Project reads a project's .claude/<name>-settings.json when .claude/agents/<name>.md is beside it (it wins over .claude/settings.json), installs the marketplace plugins it turns on at user scope from a folder in no clone and on every run turns off there each one on there (the lead file turns it on for the lead's sessions), each one's row failing while it stays on, and its `Lead settings` row fails when the file does not parse or sets advisorModel, autoMemoryDirectory or env.CLAUDE_CODE_PLUGIN_DIRS; several such files, or one without its agent file, fail the row and install nothing, as `lead` starts none."
+does = "install.ps1 -Project reads a project's .claude/<name>-settings.json when .claude/agents/<name>.md is beside it (its plugins come from it, and the tracked .claude/settings.json's are still installed at project scope, installer-project-plugins; one both turn on only there), installs the marketplace plugins it turns on at user scope from a folder in no clone and on every run turns off there each one on there (the lead file turns it on for the lead's sessions), each one's row failing while it stays on, and its `Lead settings` row fails when the file does not parse or sets advisorModel, autoMemoryDirectory or env.CLAUDE_CODE_PLUGIN_DIRS; several such files, or one without its agent file, fail the row and install nothing, as `lead` starts none."
 needs = ["feature:installer-project-plugins"]
 decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13), #294"
 
@@ -680,7 +680,7 @@ decided = "#96"
 name = "Installer -Project"
 status = "shipped"
 area = "installer-dev"
-does = "-Project <clone> does only that clone's steps: in a clone with no lead settings file (installer-lead-settings-row), each marketplace plugin its tracked .claude/settings.json enables and the clone lacks is installed at project scope (its marketplace added from extraKnownMarketplaces with its ref, or claude-plugins-official), the settings file's bytes put back, and the clone's memory shared through OneDrive. Matt Pocock's plugin, on at user scope from the PC's own run, is never installed here. A row per plugin fails one missing, or a marketplace known from another source or without a pin."
+does = "-Project <clone> does only that clone's steps: with or without a lead settings file (installer-lead-settings-row, whose plugins go to user scope), each marketplace plugin its tracked .claude/settings.json enables and the clone lacks is installed at project scope (its marketplace added from extraKnownMarketplaces with its ref, or claude-plugins-official), the settings file's bytes put back, and the clone's memory shared through OneDrive. Matt Pocock's plugin, on at user scope from the PC's own run, is never installed here. A row per plugin fails one missing, or a marketplace known from another source or without a pin."
 needs = ["the claude CLI"]
 decided = "#106, #108, #115, #119, #132, #285 (#294)"
 

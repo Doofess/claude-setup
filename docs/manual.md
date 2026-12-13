@@ -631,11 +631,13 @@ prints one row per enabled marketplace plugin (`at project scope`, a FAIL while 
 when the file enables none (`ok`, naming any skipped ones), is not JSON or the folder is missing (a FAIL). `-Check
 -Project <clone>` prints only those rows and installs nothing; `-Json` works with it as with `-Check`. A second run
 installs nothing. Matt Pocock's plugin is never installed here, whichever file turns it on: the PC's own run keeps it
-on at user scope, and a `Project plugins` row with no other plugin to show names it.
+on at user scope, and a `Project plugins` row (or, for a lead file, `Lead plugins`) with no other plugin to show names it.
 
 A clone with a lead agent, `.claude/<name>-settings.json` beside `.claude/agents/<name>.md`, has its lead settings
-file read instead of `.claude/settings.json`, which the lead file wins over when both exist (a clone with no lead settings
-file keeps the behaviour above). Each marketplace plugin that file turns on is installed at user scope,
+file read as well as `.claude/settings.json`. The tracked file's plugins, which every session in the clone loads, are
+installed at project scope as above, each with its row; one both files turn on is installed that way alone, since the
+tracked file turns it on for the lead's sessions too. A file that enables none of its own gets one `Lead plugins` or
+`Project plugins` row. Each marketplace plugin the lead file turns on is installed at user scope,
 from a folder in no clone, so no project settings file is written back, and turned off at user scope: the lead file
 turns it on for the lead's sessions, and plain sessions don't load it. Every run turns off each one it finds on at user
 scope, so a disable that failed once is tried again, and its row is a FAIL while it stays on. A relative local

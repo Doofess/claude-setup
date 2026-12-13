@@ -115,9 +115,11 @@
   rewrites it. Then one row per enabled plugin, a FAIL when its marketplace is known here from another source than
   extraKnownMarketplaces gives, or without a pin it gives (the add cannot take a sub-path or sparsePaths).
   A project with a lead agent (.claude/<name>-settings.json and .claude/agents/<name>.md) has its lead settings file
-  read instead: each marketplace plugin it turns on is installed at user scope, from no clone, and turned off there on
+  read too: each marketplace plugin it turns on is installed at user scope, from no clone, and turned off there on
   every run that finds it on (the lead file turns it on for the lead's sessions), its row a FAIL while it stays on, and the `Lead settings` row fails
-  a file that is not JSON or sets advisorModel, autoMemoryDirectory or env.CLAUDE_CODE_PLUGIN_DIRS. Several such files,
+  a file that is not JSON or sets advisorModel, autoMemoryDirectory or env.CLAUDE_CODE_PLUGIN_DIRS. The tracked
+  .claude/settings.json's plugins are still installed at project scope, as above, and one both files turn on only
+  that way. Several such files,
   or one without its agent file, fail that row and install nothing. Matt Pocock's plugin, on at user scope from the
   PC's own run, is never installed by -Project, whichever file names it.
   It first makes step 1's backup, since adding a marketplace and installing rewrite the plugin records.
@@ -2864,8 +2866,8 @@ function Get-MarketplaceGap([string]$knownPath, [string]$marketplace, $declared,
 # ---- A project's lead agent ----
 # A project with a lead agent (spec #285, story 46) holds, at its top level, .claude/<name>-settings.json and
 # .claude/agents/<name>.md; the `lead` command starts that agent with that file as --settings. -Project reads the lead
-# file in place of .claude/settings.json, and installs the plugins it turns on at user scope, so no project settings
-# file is written back (C26).
+# file beside .claude/settings.json, and installs the plugins it turns on at user scope, so no project settings file is
+# written back (C26); the tracked file's plugins are installed at project scope as before (Invoke-ProjectPlugins).
 
 # What makes a project one with a lead agent, read by Get-LeadSettings (-Project) and written into the `lead` command
 # (Get-LeadLauncherFiles) alike, so the two never disagree: Suffix, the end of a lead settings file's name (<name> is
@@ -2975,35 +2977,55 @@ function Install-LeadPlugin([string]$id, [string]$marketplace, [string]$source, 
 
 # install.ps1 -Project $projectDir. With a lead settings file (Get-LeadSettings) its `Lead settings` row comes first;
 # with one, each plugin it turns on is installed at user scope with Install-LeadPlugin; with several or one without its
-# agent file, nothing is installed, as `lead` would start none. With none, each plugin Get-ProjectPlugins finds in
-# .claude/settings.json is installed with Install-ProjectPlugin (so a second run installs nothing, and the tracked
-# settings file keeps its bytes). Each is then read back for its row; a lead file's plugin fails it while it is on at
+# agent file, nothing is installed, as `lead` would start none. With or without one, each plugin Get-ProjectPlugins finds
+# in the tracked .claude/settings.json, which every session in the clone loads (story 20), is installed with
+# Install-ProjectPlugin (so a second run installs nothing, and the tracked settings file keeps its bytes); one both files
+# turn on is installed that way alone. Each is then read back for its row; a lead file's plugin fails it while it is on at
 # user scope, as a failed disable leaves it, and the next run turns it off. A plugin in $userLevel, one the PC's own run keeps
 # on at user scope (Matt Pocock's, #291), is never installed here, whichever file names it. -DryRun (under -Check)
 # installs nothing and only reads. $userSettingsFile (~/.claude/settings.json) and $runDir (a folder in no clone) are
-# Install-LeadPlugin's. Returns Settings (the file read), Lines (what the run prints, as Get-ProjectPluginReport's) and
-# Rows (Name, Expected, Actual, Status, as the check table's): one per plugin, or one 'Project plugins' row when the
-# file enables none (the engine's own, Get-ProjectPlugins' Skipped, and $userLevel's are named there) or cannot be read.
+# Install-LeadPlugin's. Returns Settings (the files read, the lead file first), Lines (what the run prints, as
+# Get-ProjectPluginReport's) and Rows (Name, Expected, Actual, Status, as the check table's): one per plugin, and for a
+# file that enables none of its own (the engine's own, Get-ProjectPlugins' Skipped, $userLevel's and those left to the
+# tracked file are named there) or cannot be read, one 'Lead plugins' (the lead file) or 'Project plugins' row.
 function Invoke-ProjectPlugins([string]$projectDir, [scriptblock]$claude = { & claude @args }, [string]$knownPath = '', [scriptblock]$git = { & git @args }, [switch]$DryRun, [string]$userSettingsFile = '', [string]$runDir = '', [string[]]$userLevel = @()) {
   $lines = @()
   $rows = @()
   $lead = Get-LeadSettings $projectDir
   if ($lead.Files.Count) { $rows += Get-LeadSettingsRow $lead }
   if ($lead.Problem) { return [pscustomobject]@{ Settings = ''; Lines = $lines; Rows = $rows } }
-  $atUser = [bool]$lead.File
-  $found = Get-ProjectPlugins $projectDir $lead.File
-  $plugins = @($found.Plugins | Where-Object { $userLevel -notcontains $_.Id })
-  $kept = @($found.Plugins | Where-Object { $userLevel -contains $_.Id } | ForEach-Object { $_.Id })
-  $want = 'each plugin its .claude/settings.json enables, installed'
-  if ($atUser) { $want = "each plugin $(Split-Path $lead.File -Leaf) turns on, installed at user scope" }
-  if ($found.Error) { $rows += [pscustomobject]@{ Name = 'Project plugins'; Expected = $want; Actual = $found.Error; Status = 'FAIL' } }
-  elseif ($plugins.Count -eq 0) {
-    $none = "none enabled in $($found.Settings)"
-    if ($found.Skipped.Count) { $none += "; Claude Code loads its own: $($found.Skipped -join ', ')" }
-    if ($kept.Count) { $none += "; on at user scope from the PC's own run: $($kept -join ', ')" }
-    $rows += [pscustomobject]@{ Name = 'Project plugins'; Expected = $want; Actual = $none; Status = 'ok' }
+  $tracked = Get-ProjectPlugins $projectDir
+  $trackedIds = @($tracked.Plugins | ForEach-Object { $_.Id })
+  # Each file's set: the lead file's at user scope, first, then the tracked file's at project scope. A plugin both turn
+  # on is the tracked file's alone: that file turns it on for every session in the clone, the lead's included, so the
+  # project-scope install is the one they all need, and a user-scope one would add nothing but a switch every other
+  # project's sessions read.
+  $sets = @()
+  if ($lead.File) {
+    $sets += [pscustomobject]@{ AtUser = $true; Found = (Get-ProjectPlugins $projectDir $lead.File); Name = 'Lead plugins'
+      Want = "each plugin $(Split-Path $lead.File -Leaf) turns on, installed at user scope"; Elsewhere = $trackedIds }
   }
-  foreach ($p in $plugins) {
+  $sets += [pscustomobject]@{ AtUser = $false; Found = $tracked; Name = 'Project plugins'
+    Want = 'each plugin its .claude/settings.json enables, installed'; Elsewhere = @() }
+  $plugins = @()
+  foreach ($set in $sets) {
+    $found = $set.Found
+    $mine = @($found.Plugins | Where-Object { $userLevel -notcontains $_.Id -and @($set.Elsewhere) -notcontains $_.Id })
+    $kept = @($found.Plugins | Where-Object { $userLevel -contains $_.Id } | ForEach-Object { $_.Id })
+    $moved = @($found.Plugins | Where-Object { $userLevel -notcontains $_.Id -and @($set.Elsewhere) -contains $_.Id } | ForEach-Object { $_.Id })
+    if ($found.Error) { $rows += [pscustomobject]@{ Name = $set.Name; Expected = $set.Want; Actual = $found.Error; Status = 'FAIL' } }
+    elseif ($mine.Count -eq 0) {
+      $none = "none enabled in $($found.Settings)"
+      if ($found.Skipped.Count) { $none += "; Claude Code loads its own: $($found.Skipped -join ', ')" }
+      if ($kept.Count) { $none += "; on at user scope from the PC's own run: $($kept -join ', ')" }
+      if ($moved.Count) { $none += "; at project scope, as .claude/settings.json turns it on too: $($moved -join ', ')" }
+      $rows += [pscustomobject]@{ Name = $set.Name; Expected = $set.Want; Actual = $none; Status = 'ok' }
+    }
+    foreach ($p in $mine) { $plugins += [pscustomobject]@{ P = $p; AtUser = $set.AtUser } }
+  }
+  foreach ($entry in $plugins) {
+    $p = $entry.P
+    $atUser = $entry.AtUser
     $unpinned = ''
     if (-not $DryRun) {
       $lines += [pscustomobject]@{ Text = "==> Plugin $($p.Id)"; Color = 208 }
@@ -3072,7 +3094,7 @@ function Invoke-ProjectPlugins([string]$projectDir, [scriptblock]$claude = { & c
     if ($unpinned) { $actual = "$actual; $unpinned"; $status = 'FAIL' }
     $rows += [pscustomobject]@{ Name = $p.Id; Expected = $expected; Actual = $actual; Status = $status }
   }
-  return [pscustomobject]@{ Settings = $found.Settings; Lines = $lines; Rows = $rows }
+  return [pscustomobject]@{ Settings = (@($sets | ForEach-Object { $_.Found.Settings }) -join ', '); Lines = $lines; Rows = $rows }
 }
 
 # ---- The designer plugins ----
