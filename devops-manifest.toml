@@ -239,7 +239,7 @@ name = "Manual: the reference"
 status = "shipped"
 spec = "#285"
 area = "docs-writer"
-does = "The manual's reference: what goes where (the plugin copies and both launchers included), status bar details, user level against project level and lead agents, the connectors switch and the artifacts switch (the Artifact deny rule and three skill trims) with what each turns off, the settings merge rules and the tool policy."
+does = "The manual's reference: what goes where (the plugin copies and both launchers included), status bar details, user level against project level and lead agents, the connectors switch and the artifacts switch (four tool deny rules and the artifact-* skill trims) with what each turns off, the settings merge rules and the tool policy."
 needs = ["feature:docs-manual"]
 decided = "#68, #79"
 
