@@ -1939,9 +1939,10 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
                                                 env=env)
         self.assertIn(" --plugin-dir %s " % self.as_wt(os.path.join(ROOT, "plugins", "designer")), self.started(out))
 
-    def lead_project(self, *names, agents=None):
+    def lead_project(self, *names, agents=None, front="", body=""):
         """A project folder for a lead launch: .claude/<name>-settings.json for each name, .claude/agents/<name>.md for
-        each of agents (all names by default), a project plugin and a plugins/lead of its own."""
+        each of agents (all names by default), with front's lines in its frontmatter and body after it, a project
+        plugin and a plugins/lead of its own."""
         top = tempfile.mkdtemp(prefix="lead project ")
         self.addCleanup(shutil.rmtree, top, True)
         os.makedirs(os.path.join(top, ".claude", "agents"))
@@ -1951,7 +1952,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         for name in names:
             write(os.path.join(top, ".claude"), name + "-settings.json", json.dumps({"skillOverrides": {"x": "off"}}))
         for name in names if agents is None else agents:
-            write(os.path.join(top, ".claude", "agents"), name + ".md", "---\nname: %s\n---\n" % name)
+            write(os.path.join(top, ".claude", "agents"), name + ".md", "---\nname: %s\n%s---\n%s" % (name, front, body))
         return top
 
     def test_a_lead_launch_is_built_as_the_lead_command_builds_it(self):
@@ -1979,6 +1980,32 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         shutil.rmtree(os.path.join(top, ".claude", "plugin"))  # story 11: no project plugin, the lead plugin alone
         code, out, png, settings = self.capture("-Launcher", "lead", window=False, env=env, cwd=top)
         self.assertEqual(self.started(out).count("--plugin-dir"), 1, out)
+
+    def test_a_lead_whose_agent_has_an_initial_prompt_runs_as_a_prompted_demo(self):
+        # PR #300 review round 2: `lead` starts --agent <name> as -Agent does, so a lead agent's initialPrompt runs a
+        # turn, and that turn runs only in dontAsk, with the Agent tool off and the demo's system prompt (#113, #119).
+        env = {"USERPROFILE": self.plugin_home()}
+        for front in ("initialPrompt: hi\n", "initialPrompt: |\n  hi\n", "InitialPrompt: ''\n"):
+            top = self.lead_project("acme", front=front)
+            code, out, png, settings = self.capture("-Launcher", "lead", window=False, env=env, cwd=top)
+            line = self.started(out)
+            self.assertIn(" --permission-mode dontAsk ", line, front)
+            self.assertRegex(line, r" --disallowedTools Agent --")
+            self.assertIn("--append-system-prompt", line)
+            self.assert_refused_before_a_window("-Launcher", "lead", "-Mode", "bypassPermissions", env=env, cwd=top)
+            # Its initialPrompt and a -Prompt may run as two first turns, as -Agent's may (#226).
+            self.assert_refused_before_a_window("-Launcher", "lead", "-Prompt", "hi", "-Then", "/context", env=env,
+                                                cwd=top)
+        # Only the frontmatter's key: one the body names runs no turn, and a lead with none takes no -Then.
+        top = self.lead_project("acme", body="initialPrompt: hi\n")
+        code, out, png, settings = self.capture("-Launcher", "lead", window=False, env=env, cwd=top)
+        self.assertIn(" --permission-mode bypassPermissions ", self.started(out))
+        self.assert_refused_before_a_window("-Launcher", "lead", "-Then", "/context", env=env, cwd=top)
+        # A frontmatter with no end may still hold one: counted as a turn.
+        top = self.lead_project("acme")
+        write(os.path.join(top, ".claude", "agents"), "acme.md", "---\nname: acme\n")
+        code, out, png, settings = self.capture("-Launcher", "lead", window=False, env=env, cwd=top)
+        self.assertIn(" --permission-mode dontAsk ", self.started(out))
 
     def test_a_launch_that_lead_or_designer_would_not_start_is_refused_before_a_window_starts(self):
         # Story 10, as `lead`: no lead settings file, several, or one without its agent file starts nothing; nor does

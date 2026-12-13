@@ -636,10 +636,10 @@ on at user scope, and a `Project plugins` row with no other plugin to show names
 A clone with a lead agent, `.claude/<name>-settings.json` beside `.claude/agents/<name>.md`, has its lead settings
 file read instead of `.claude/settings.json`, which the lead file wins over when both exist (a clone with no lead settings
 file keeps the behaviour above). Each marketplace plugin that file turns on is installed at user scope,
-from a folder in no clone, so no project settings file is written back, and turned off at user scope when that install
-turned it on: the lead file turns it on for the lead's sessions, and plain sessions don't load it. A plugin already at
-user scope keeps its own switch. A relative local marketplace path is taken from the clone. Its rows read `at user
-scope`, and the pins are compared as above. A `Lead settings` row comes first: a FAIL when the file is not JSON or
+from a folder in no clone, so no project settings file is written back, and turned off at user scope: the lead file
+turns it on for the lead's sessions, and plain sessions don't load it. Every run turns off each one it finds on at user
+scope, so a disable that failed once is tried again, and its row is a FAIL while it stays on. A relative local
+marketplace path is taken from the clone. Its rows read `at user scope, off there`, and the pins are compared as above. A `Lead settings` row comes first: a FAIL when the file is not JSON or
 sets `advisorModel`, `autoMemoryDirectory` or `env.CLAUDE_CODE_PLUGIN_DIRS`, since a `--settings` file outranks the
 per-PC `.claude/settings.local.json` and its plugin-dir list replaces the one that loads the session-cards mod. Several
 `<name>-settings.json` files, or one without its agent file, fail that row and install nothing, as `lead` would start

@@ -572,7 +572,7 @@ decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13), #293"
 name = "Installer lead settings row"
 status = "shipped"
 area = "installer-dev"
-does = "install.ps1 -Project reads a project's .claude/<name>-settings.json when .claude/agents/<name>.md is beside it (it wins over .claude/settings.json), installs the marketplace plugins it turns on at user scope from a folder in no clone and turns off there each one that install turned on (the lead file turns it on for the lead's sessions), and its `Lead settings` row fails when the file does not parse or sets advisorModel, autoMemoryDirectory or env.CLAUDE_CODE_PLUGIN_DIRS; several such files, or one without its agent file, fail the row and install nothing, as `lead` starts none."
+does = "install.ps1 -Project reads a project's .claude/<name>-settings.json when .claude/agents/<name>.md is beside it (it wins over .claude/settings.json), installs the marketplace plugins it turns on at user scope from a folder in no clone and on every run turns off there each one on there (the lead file turns it on for the lead's sessions), each one's row failing while it stays on, and its `Lead settings` row fails when the file does not parse or sets advisorModel, autoMemoryDirectory or env.CLAUDE_CODE_PLUGIN_DIRS; several such files, or one without its agent file, fail the row and install nothing, as `lead` starts none."
 needs = ["feature:installer-project-plugins"]
 decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13), #294"
 
