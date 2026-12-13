@@ -72,8 +72,10 @@ Every command below that fetches, tracks, pulls or pushes the PR's branch is for
    file-writing tool as step 6's is; if gh reports the label missing, without `--label`), and a `Refs #N` line in the
    PR's description. If an earlier round's record left findings to an open issue, comment there instead
    (`gh issue comment <N> -R <owner>/<repo> --body-file <file>`). With no tracker, list them as known limits in the
-   PR's description. Commit the fixes on the PR's branch, in the checkout or worktree that has it (step 6 pushes
-   them), and run the project's checks there, from round 2 on even when the round has nothing to commit.
+   PR's description. Commit the fixes on the PR's branch, in the checkout or worktree that has it (with none, ask
+   the user), and run the project's checks there on every reviewed head, even with nothing to commit: a red one is a
+   merge need in every round, fixed and committed there, then the checks run again. Step 6 records the round
+   `--pending` and pushes them.
 6. **Record.** Each round records: the PR's record comments are what `round` counts. Write the round's verdicts to
    `pre-merge-<owner>.<repo>-<n>-r<k>.txt` (`<k>` the round, owner and repository in lowercase; if it exists, read it
    first) in the system temp folder with the file-writing tool, not a shell heredoc or `echo`: the gate refuses any

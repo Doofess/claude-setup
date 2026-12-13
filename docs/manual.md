@@ -101,7 +101,7 @@ Nothing to look at here, but it shapes every session:
   once.
 - **`pre-merge-review`**: the review a pull request gets before it is merged: the built-in `/code-review` at `high`,
   Claude checks every finding against the code and fixes the real ones in round 1 only (after it, the head moves only
-  for a merge conflict, a red check (the project's own, run on every head, or CI) or a stale manifest entry, and
+  for a merge conflict, a red check (the project's own, run on every reviewed head, or CI) or a stale manifest entry, and
   each later round files its findings in one
   follow-up issue, or with no tracker in the PR's description, without asking), new commits are reviewed again, then
   it merges with `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`. Each round
