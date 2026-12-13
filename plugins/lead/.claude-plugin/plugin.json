@@ -1,0 +1,6 @@
+{
+  "name": "lead",
+  "version": "0.1.0",
+  "description": "What every project's lead agent loads: the pre-merge-review skill and its merge gate as a hook.",
+  "author": { "name": "Doofess" }
+}

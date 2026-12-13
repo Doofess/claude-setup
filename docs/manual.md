@@ -108,11 +108,12 @@ Nothing to look at here, but it shapes every session:
   mutation), until the review is recorded for the PR's current head (`gate.py record` writes the record in
   `~/.claude/pre-merge-review/`; with `--pending`, for a round whose fixes are still to be pushed, it posts the comment
   only) and the merge names that head with `--match-head-commit` (`-f sha=` through REST, `expectedHeadOid` through
-  GraphQL), and refuses any `git push` from a branch whose open PR has auto-merge on. The installer does
-  not register it (the template has no hooks); a project that wants the enforcement adds
-  `python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit 0` as a `PreToolUse` hook on `Bash|PowerShell|Monitor`,
-  as claude-setup's own `.claude/settings.json` does. Without it the procedure is a rule Claude follows, not a check on
-  what commands run.
+  GraphQL), and refuses any `git push` from a branch whose open PR has auto-merge on. Its one source is the lead
+  plugin (`plugins/lead` here), which runs the hook itself, so every session that loads the plugin has it; it ends in
+  `; exit 0`, so a PC without python is not blocked. The template has no hooks; elsewhere a project that wants the
+  enforcement adds `python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit 0` as a `PreToolUse` hook on
+  `Bash|PowerShell|Monitor`, as claude-setup's own `.claude/settings.json` does. Without either the procedure is a rule
+  Claude follows, not a check on what commands run.
 - **`setup-check`**: `/setup-check` proves every shell shows the same setup and repairs drift (see
   [Check a machine](#check-a-machine)).
 - **`chief-of-staff`**: the team lead's procedures and the wiki's conventions (see [The team lead](#the-team-lead)).

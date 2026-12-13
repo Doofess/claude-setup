@@ -11,7 +11,8 @@ A coding-agent setup kept as code: one installer makes every Windows PC look and
 - `statusbar.py`: the line in the picture.
 - `mods/session-cards`: a Claude Code mod that restyles the conversation view.
 - `themes/clear.json`: the Claude Code theme.
-- `skills/`: `pre-merge-review` (a pull request review procedure and `gate.py`), `chief-of-staff` (the team lead's procedures and the wiki's conventions), `advisor-switch` and `setup-check`, and the designer's `designer-loop`, `designer-brief`, `designer-taste`, `designer-app-icons` and `designer-photoshop`.
+- `plugins/lead`: the lead plugin, `pre-merge-review` (a pull request review procedure and `gate.py`) with its merge gate as the plugin's own hook.
+- `skills/`: `chief-of-staff` (the team lead's procedures and the wiki's conventions), `advisor-switch` and `setup-check`, and the designer's `designer-loop`, `designer-brief`, `designer-taste`, `designer-app-icons` and `designer-photoshop`.
 - `agents/` and the `designer` command: a graphic-designer agent for logos, app icons and picture edits in any project, with a design critic that judges its finalists (the manual's [designer section](docs/manual.md#the-designer)).
 - `workflows/`: saved Claude Code workflows, so far `setup-review.js` (`/setup-review`, a read-only review of one project's whole agent setup).
 - `shell_matrix.py`: checks that four Windows shells end up the same.
@@ -76,7 +77,7 @@ Every run copies `global/CLAUDE.md` to `~/.claude/CLAUDE.md` when it is missing 
 
 ### Pre-merge review gate
 
-`skills/pre-merge-review/gate.py` (standard-library Python) is a `PreToolUse` hook script that refuses `gh pr merge` until `gate.py record` has stored a review for the PR's current head commit, and the merge must pass that commit as `--match-head-commit`. It refuses the same merge through `gh api` too: the REST `pulls/<n>/merge` endpoint (pinned by `-f sha=` in the same call) and a GraphQL `mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest` (pinned by `expectedHeadOid` in its own input). It also refuses `git push` while the branch's PR has auto-merge on. The installer no longer registers it: the template has no hooks, so the merge flow relies on the `pre-merge-review` skill alone until a project adds `python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit 0` as a `PreToolUse` hook on `Bash|PowerShell|Monitor`, as this repo's own `.claude/settings.json` does. `tests/test_pre_merge.py` runs the gate as a subprocess against a fake `gh` (quoting, `cd` tracking, records, the `gh api` spellings) and covers crashes, the time budget and pattern timing.
+`plugins/lead/skills/pre-merge-review/gate.py` (standard-library Python) is a `PreToolUse` hook script that refuses `gh pr merge` until `gate.py record` has stored a review for the PR's current head commit, and the merge must pass that commit as `--match-head-commit`. It refuses the same merge through `gh api` too: the REST `pulls/<n>/merge` endpoint (pinned by `-f sha=` in the same call) and a GraphQL `mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest` (pinned by `expectedHeadOid` in its own input). It also refuses `git push` while the branch's PR has auto-merge on. The lead plugin runs it as its own `PreToolUse` hook on `Bash|PowerShell|Monitor` (`plugins/lead/hooks/hooks.json`), ending in `; exit 0` so a PC without python is not blocked. The template has no hooks, so elsewhere the merge flow relies on the `pre-merge-review` skill alone until a project adds `python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit 0` as the same hook, as this repo's own `.claude/settings.json` does. `tests/test_pre_merge.py` runs the gate as a subprocess against a fake `gh` (quoting, `cd` tracking, records, the `gh api` spellings), and the plugin's hook command through Git Bash, and covers crashes, the time budget and pattern timing.
 
 ### Settings merge
 
@@ -98,6 +99,7 @@ Python `unittest` files under `tests/`, and the mod's own test files. `unittest`
 python tests/run.py
 claude plugin test mods/session-cards
 claude plugin validate --strict mods/session-cards
+foreach ($p in Get-ChildItem plugins -Directory) { claude plugin validate --strict $p.FullName }
 ```
 
 ## Install
