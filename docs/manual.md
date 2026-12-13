@@ -103,7 +103,9 @@ Nothing to look at here, but it shapes every session:
   Claude checks every finding against the code and fixes the real ones in round 1 only (after it, the head moves only
   for a merge conflict, a red check (the project's own, run on every reviewed head, or CI) or a stale manifest entry, and
   each later round files its findings in one
-  follow-up issue, or with no tracker in the PR's description, without asking), new commits are reviewed again, then
+  follow-up issue, or with no tracker in the PR's description, without asking; a check red on the base branch too, or
+  one this PC cannot run, goes to the user, and one green on its rerun is noted as flaky), new commits are reviewed
+  again, then
   it merges with `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`. Each round
   posts its findings
   as a PR comment (`gate.py record`), and `gate.py round` counts the rounds from those comments, so the count survives

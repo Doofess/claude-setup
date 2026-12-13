@@ -1304,20 +1304,61 @@ class FixStepTest(unittest.TestCase):
         # listed or CI, moves the head. Step 8 points at step 5 instead of listing the causes again.
         fixes = self.step("5. **Fixes.**")
         self.assertIn("a red check (one the project lists, or ci)", fixes.split("round 2", 1)[1])
-        for anchor in ("run the project's checks there on every reviewed head, even with nothing to commit",
-                       "a red one is a merge need in every round"):
+        for anchor in (("run the project's checks there at the head step 2 pulled, on every reviewed head, even with "
+                        "nothing to commit"),
+                       "any other red check is a merge need in every round"):
             self.assertIn(anchor, fixes)
         self.assertNotIn("from round 2 on even", fixes)
-        # PR #309 round 1: with no checkout of the PR's branch (step 2's diff-only review) the checks and fixes have
-        # nowhere to run, so the user is asked; a red check is fixed, committed and checked again, and step 6's
-        # `--pending` (for committed fixes) records the round.
-        for anchor in ("in the checkout or worktree that has it (with none, ask the user)",
-                       "fixed and committed there, then the checks run again",
-                       "step 6 records the round `--pending` and pushes them"):
+        # PR #309 round 1: a red check is fixed, committed and checked again. #310 decision 0: step 5 points at step 6,
+        # which holds the `--pending` condition, so a clean round does not read as always `--pending`.
+        for anchor in ("in the checkout or worktree that has it",
+                       "fixed and committed there, then the checks run again", "step 6 pushes the fixes"):
             self.assertIn(anchor, fixes)
+        self.assertNotIn("records the round `--pending`", fixes)
+        # #310 decision 1: after step 2's detached switch (unchanged) no checkout may hold the PR's branch, so asking
+        # stopped every round. The checks run where the branch is, at the head step 2 pulled; with no checkout of it,
+        # step 2 adds a worktree, which its pull covers; only a review with no clone of the repository asks.
+        self.assertIn("in the checkout or worktree that has it (step 2), and run the project's checks there at the "
+                      "head step 2 pulled", fixes)
+        self.assertNotIn("with none, ask the user", fixes)
+        pushed = self.step("2. **Everything pushed.**")
+        for anchor in (("if no checkout has the pr's branch, add a worktree on it for the review, in a folder under the "
+                        "temp directory (`git fetch origin <headrefname>`, then `git worktree add <folder> "
+                        "<headrefname>`), and remove it once the pr merges or closes"),
+                       "with no local clone of the pr's repository at all, ask the user"):
+            self.assertIn(anchor, pushed)
+        self.assertLess(pushed.index("git worktree add"), pushed.index("then `git pull` there"))
         new = self.step("8. **New commits after the merge is on**")
         self.assertIn("for what step 5 lets the head move for", new)
         self.assertNotIn("failing ci", new)
+
+    def test_a_red_check_the_pr_may_not_have_caused_goes_to_the_user(self):
+        # #310 (the owner's decisions of 2026-12-13): "a red one is a merge need in every round" left a check red on
+        # main too no route but a fix outside the PR's scope. Decision 2: a check red on the base branch's tip too goes
+        # to the user, CI's too, in any round, and the answer holds while the same tests fail.
+        fixes = self.step("5. **Fixes.**")
+        for anchor in ("a red check, ci's too", "the base branch's fetched tip, in a temporary detached worktree",
+                       ("if the same tests fail there, it goes to the user and the merge waits for the answer, in any "
+                        "round"),
+                       ("the answer stands for later rounds while the same tests fail on the head, even if the base is "
+                        "fixed meanwhile"),
+                       "a verdict line",
+                       "the follow-up points at an open issue that already tracks it instead of filing it again"):
+            self.assertIn(anchor, fixes)
+        self.assertLess(fixes.index("the base branch's fetched tip"), fixes.index("any other red check is a merge need"))
+        # Decision 3: a flaky check goes green on one rerun of the same head; red twice is red.
+        for anchor in ("a red check, ci's too, runs once more on the same head",
+                       "green then, it is noted as flaky in the verdict file and the follow-up, and the review goes on",
+                       "red twice, it runs on the base branch's fetched tip"):
+            self.assertIn(anchor, fixes)
+        # Decision 4: a check this PC cannot run says nothing of the PR either way.
+        self.assertIn("a check that cannot run on this pc (a missing tool, python too old) goes to the user the same "
+                      "way, pointing at `setup:setup-check`: it is neither a pass nor a merge need", fixes)
+        # Decision 5: a red check the PR caused stays a merge need, but from round 2 on a fix that needs the user's
+        # decision waits for it, against step 6's "without asking".
+        caused = fixes[fixes.index("any other red check"):]
+        self.assertIn("from round 2 on, one whose fix needs the user's decision goes to the user, and the merge waits "
+                      "for the answer", caused)
 
     def test_the_follow_up_issue_is_filed_in_the_prs_repository_from_a_body_file(self):
         # #160: a session reviewing another repository's PR, as step 3 allows, filed in its own repository; and a body
