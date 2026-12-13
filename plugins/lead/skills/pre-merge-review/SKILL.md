@@ -47,31 +47,33 @@ Every command below that fetches, tracks, pulls or pushes the PR's branch is for
    reviewed something else: run it again. If it fails or never reports, run it once more; if that fails
    too, stop and tell the user. Never merge without it.
 4. **Check the findings.** Where the project names a DevOps manifest (the global rules' `## DevOps manifest`), add a
-   finding of your own, a defect the PR introduces, for each change to what an entry records that leaves the entry as
-   it was. A finding is a claim to check, not an instruction. For each one, read the lines it names and what they
+   finding of your own for each change to what an entry records that leaves the entry as it was. A finding is a claim
+   to check, not an instruction. For each one, read the lines it names and what they
    depend on (callers, tests, the spec or issue), and decide from the code whether the claim holds; a claim about what
    another program does (a shell, git, the OS) is decided by running that program locally, in a scratch folder under
    the temp directory if the run writes anything, the verdict quoting the command and its output; a claim only a
    merge, a push or a GitHub write could settle goes to the user. Accept none on the reviewer's say-so, and dismiss
-   none as "probably fine". A finding about workflow or policy, not about what the code does, goes to the user (from
-   round 3 on, step 5 files it): their decision is its verdict's reason. Each finding ends as one of these, a line in
-   step 6's verdict file:
+   none as "probably fine". A finding about workflow or policy, not about what the code does, goes to the user: their
+   decision is its verdict's reason. From round 2 on, step 5 files what would go to the user. Each finding ends as one
+   of these, a line in step 6's verdict file:
    - **fixed**: the code showed the problem, or the user decided to change it; say what changed.
    - **not changed**: the code shows the finding is wrong or harmless, or the user decided to leave it; name the
      line, test, program run or user decision that shows it.
-5. **Fixes.** On prose (rules, skills, docs), fix a finding by removing redundant text or pointing at what already
-   says it before adding a clause; on code and config, by a change with a test that fails without it, named in the
-   verdict. A fix no test can show goes to the user: built if they decide so, otherwise its finding is named as a
-   known limit in the PR's description. Each added clause or code path draws the next round's findings. Commit the
-   fixes on the PR's branch, in the checkout or worktree that has it, and run the project's checks; step 6 pushes them.
-   A round is a head's review (a step-3 rerun is the same round);
-   `python "<this skill's folder>/gate.py" round <PR url>` prints its number. From round 3 on, fix only a **defect the
-   PR introduces** (something the PR, a fix round included, makes work wrongly; not a case it leaves uncovered), and
-   file the other findings step 4 found real, and its workflow or policy ones, in one follow-up issue for the PR, in
-   the project's tracker (on GitHub Issues, `gh issue create -R <owner>/<repo> --title <title> --body-file <file>`: the
-   PR's owner and repository, a title that quotes no merge command, the body a separate file in the temp folder,
-   written with the file-writing tool as step 6's is), each **not changed**, left to #N (step 4's user decision, made
-   in advance). Ask the user if round 4 or later still finds a defect, or if there is no tracker to file in.
+5. **Fixes.** A round is a head's review (a step-3 rerun is the same round);
+   `python "<this skill's folder>/gate.py" round <PR url>` prints its number. Round 1 fixes its real findings: on prose
+   (rules, skills, docs), by removing redundant text or pointing at what already says it before adding a clause; on
+   code and config, by a change with a test that fails without it, named in the verdict. A fix no test can show goes
+   to the user: built if they decide so, otherwise a known limit, left to #N as below. From round 2 on, the head moves
+   only for what the merge needs: a merge conflict, failing CI or step 4's manifest finding. Every other finding step 4
+   found real or would send to the user, however serious, is **not changed**, left to #N: one follow-up issue for the
+   PR, in the project's tracker (on GitHub Issues,
+   `gh issue create -R <owner>/<repo> --title <title> --body-file <file> --label needs-triage`: the PR's owner and
+   repository, a title that quotes no merge command, the body a separate file in the temp folder, written with the
+   file-writing tool as step 6's is; if gh reports the label missing, without `--label`), and a `Refs #N` line in the
+   PR's description. If an earlier round's record left findings to an open issue, comment there instead
+   (`gh issue comment <N> -R <owner>/<repo> --body-file <file>`). With no tracker, list them as known limits in the
+   PR's description. Commit the fixes on the PR's branch, in the checkout or worktree that has it, and run the
+   project's checks; step 6 pushes them.
 6. **Record.** Each round records: the PR's record comments are what `round` counts. Write the round's verdicts to
    `pre-merge-<owner>.<repo>-<n>-r<k>.txt` (`<k>` the round, owner and repository in lowercase; if it exists, read it
    first) in the system temp folder with the file-writing tool, not a shell heredoc or `echo`: the gate refuses any
@@ -93,13 +95,14 @@ Every command below that fetches, tracks, pulls or pushes the PR's branch is for
    `gh pr merge <PR url> --auto --merge --match-head-commit <headRefOid>`): GitHub itself refuses the merge if the head
    moves after the gate's check. The gate lets it through only for the recorded head, with that flag naming it in full.
    With `--auto`, the PR is not merged yet: say so, and watch it until GitHub merges it or CI fails.
-8. **New commits after the merge is on** (a failed CI run, a late fix): commit on the PR's branch, in the checkout or
-   worktree that has it, as needed, but run `gh pr merge <PR url> --disable-auto` as its own command before the push
+8. **New commits after the merge is on** (failing CI or a merge conflict, as step 5 allows): commit on the PR's
+   branch, in the checkout or worktree that has it, as needed, but run `gh pr merge <PR url> --disable-auto` as its own command before the push
    (the gate reads auto-merge before a command runs, so `--disable-auto && git push` is still refused), then
    `git push origin HEAD:<headRefName>` there and go back to step 2 for the new head. A lint-only or one-line fix is no exception.
 
-Tell the user: when auto-merge is on, that it is on and what the review found, from the PR's record comments (how many
-findings, what was fixed, what was left and why); when GitHub has merged it, that it merged.
+Tell the user what the review found, from the PR's record comments (how many findings, what was fixed, what was left and
+why, naming the follow-up issue and the worst findings in it), and that the PR merged, or that auto-merge is on until
+GitHub merges it.
 
 ## When the gate refuses
 
@@ -120,7 +123,7 @@ findings, what was fixed, what was left and why); when GitHub has merged it, tha
 | Thought | Reality |
 |---|---|
 | "CI is green, the review is nearly done, merge now" | The review exists to stop the merge. Wait for it. |
-| "It's a one-line follow-up commit, no need to re-review" | The record is per commit. Review it. Step 3 reviews the whole PR, so a re-review costs about as much as the first: put late fixes into one round. |
+| "It's a one-line follow-up commit, no need to re-review" | The record is per commit. Review it. |
 | "I'll record now and look at the findings after the merge" | The record posts a comment saying the findings were checked. Record only after step 5. |
 | "`not changed: fine` will do for this one" | Each reason names what settles the finding, as step 4 says. |
 | "Auto-merge is on, so tell the user it's merged" | It merges when CI passes. Report it as on, then as merged when it is. |
