@@ -473,9 +473,9 @@ name = "Installer clean slate"
 status = "shipped"
 spec = "#285"
 area = "installer-dev"
-does = "Once per PC (cleanSlate 2026-11-28 in ~/.claude/claude-setup-state.json; after a failure only the failed steps repeat) uninstalls every user-scope plugin, removes every marketplace but claude-plugins-official, deletes ~/.claude/agents/*, the old ~/.claude/CLAUDE.md, the underwater-photoshop, find-skills and codex skill folders and ~/.claude/photo-edit, removes the Kotlin language server and its user Path entry, drops claudeInChromeDefaultEnabled and every disabledMcpServers from ~/.claude.json under Claude Code's lock, and writes settings.json fresh from the template."
+does = "Once per PC (cleanSlate 2026-11-28 in ~/.claude/claude-setup-state.json; after a failure only the failed steps repeat) uninstalls every user-scope plugin but Matt Pocock's, removes every marketplace but claude-plugins-official, deletes ~/.claude/agents/*, the old ~/.claude/CLAUDE.md, the underwater-photoshop, find-skills and codex skill folders and ~/.claude/photo-edit, removes the Kotlin language server and its user Path entry, drops claudeInChromeDefaultEnabled and every disabledMcpServers from ~/.claude.json under Claude Code's lock, and writes settings.json fresh from the template."
 needs = ["clean_slate.py", "the claude CLI's plugin list --json and plugin marketplace list --json"]
-decided = "#72, #73"
+decided = "#72, #73, #285 (C28)"
 
 [feature.installer-clear-theme]
 name = "Installer custom:clear theme"
@@ -505,7 +505,7 @@ name = "Installer designer command"
 status = "shipped"
 spec = "#285"
 area = "installer-dev"
-does = "Writes ~/.claude/designer-settings.json (effortLevel high, the three designer plugins on) and the `designer` command into %LOCALAPPDATA%\\designer-tools\\bin on the user Path: designer.cmd for cmd and both PowerShells and an extensionless script for Git Bash, each running `claude --agent designer:designer --settings <that file> --plugin-dir <the installed designer plugin copy>` with the typed arguments, or with /designer:loop as the first turn when none are typed. The `Designer settings`, `Designer launcher` and per-shell `designer in <shell>` rows check what each shell runs, with the PATH a new shell gets."
+does = "Writes ~/.claude/designer-settings.json (effortLevel high, the designer plugins on) and the `designer` command into %LOCALAPPDATA%\\designer-tools\\bin on the user Path: designer.cmd for cmd and both PowerShells and an extensionless script for Git Bash, each running `claude --agent designer:designer --settings <that file> --plugin-dir <the installed designer plugin copy>` with the typed arguments, or with /designer:loop as the first turn when none are typed. The `Designer settings`, `Designer launcher` and per-shell `designer in <shell>` rows check what each shell runs, with the PATH a new shell gets."
 needs = ["feature:installer-plugin-copies", "feature:plugin-designer"]
 decided = "#182, #196, #215, #285"
 
@@ -514,9 +514,9 @@ name = "Installer designer plugins"
 status = "shipped"
 spec = "#285"
 area = "installer-dev"
-does = "On every run, after the clean slate, checks out kaankiziltug/logo-design-skill at e9eaddc in %LOCALAPPDATA%\\designer-tools, adds it as the logo-design-skill marketplace (one known from elsewhere is removed first), installs logo-design, frontend-design and mattpocock-skills at user scope where missing and turns each off there. The `Designer plugins` row names each gap."
+does = "On every run, after the clean slate, checks out kaankiziltug/logo-design-skill at e9eaddc in %LOCALAPPDATA%\\designer-tools, adds it as the logo-design-skill marketplace (one known from elsewhere is removed first), installs logo-design and frontend-design at user scope where missing and turns each off there. The `Designer plugins` row names each gap."
 needs = ["git", "the claude CLI"]
-decided = "#182, #201"
+decided = "#182, #201, #285 (Matt Pocock's plugin left them: on at user scope)"
 
 [feature.installer-designer-python-tools]
 name = "Installer designer Python 3.13, rembg and Playwright"
@@ -617,9 +617,9 @@ name = "Installer Matt Pocock's plugin"
 status = "shipped"
 spec = "#285"
 area = "installer-dev"
-does = "Installs mattpocock-skills@claude-plugins-official at project scope from the clone when `claude plugin list --json` there does not show it, adding the claude-plugins-official marketplace first when it is missing. The `Matt Pocock plugin` row fails while it is missing or carries an error."
-needs = ["the claude CLI", "this repo's .claude/settings.json enabling the plugin"]
-decided = "#82, #87"
+does = "On every run, after the clean slate, installs mattpocock-skills@claude-plugins-official at user scope when `claude plugin list --json` does not show it there (adding the claude-plugins-official marketplace first when it is missing) and turns it on there with `claude plugin enable --scope user` when it is off, never through the template; then uninstalls each install of it at project scope in its clone, putting back the .claude/settings.json the uninstall rewrites. The `Matt Pocock plugin` row fails while it is not installed and on at user scope, or carries an error."
+needs = ["the claude CLI"]
+decided = "#82, #87, #285 (C25, C28)"
 
 [feature.installer-mcp-off]
 name = "MCP and Chrome off switches"
@@ -759,8 +759,8 @@ name = "Installer settings merge"
 status = "shipped"
 spec = "#285"
 area = "installer-dev"
-does = "Merges the template into ~/.claude/settings.json on every run after the first: env and skillOverrides key by key, modelSettings model by model and key by key, permissions with arrays unioned, every other key the template's; a key the template drops stays on the PC unless a step takes it back."
-decided = "commit f8af9af, #17, #80"
+does = "Merges the template into ~/.claude/settings.json on every run after the first: env and skillOverrides key by key, modelSettings model by model and key by key, permissions with arrays unioned, every other key the template's; a key the template drops stays on the PC unless a step takes it back. The template sets no enabledPlugins, so the designer plugins' off switches and Matt Pocock's on switch survive every merge."
+decided = "commit f8af9af, #17, #80, #285 (C28)"
 
 [feature.installer-shared-memory]
 name = "Installer shared auto-memory"
@@ -815,8 +815,8 @@ name = "Template claude.ai sync off"
 status = "shipped"
 spec = "#285"
 area = "installer-dev"
-does = "syncClaudeAiSkills and syncClaudeAiPlugins false keep claude.ai's synced skills and plugins out of every Claude Code session on the PC (the CLI, the desktop Code tab, Remote Control), written back on every run; claude.ai connectors are left alone."
-decided = "#245"
+does = "syncClaudeAiSkills and syncClaudeAiPlugins false keep claude.ai's synced skills and plugins out of every Claude Code session on the PC (the CLI, the desktop Code tab, Remote Control), and disableClaudeAiConnectors true keeps claude.ai's connectors out of every CLI session and its subagents (also turning off Claude in Chrome's tab reading and /schedule's connector setup there), all three written back on every run."
+decided = "#245, #285 (C33, overruling the 2026-12-09 ruling that kept connectors out)"
 
 [feature.installer-template-core]
 name = "Template model and preferences"

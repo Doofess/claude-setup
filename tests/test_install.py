@@ -67,24 +67,36 @@ class SettingsTest(unittest.TestCase):
 
 
 class InstallerTest(unittest.TestCase):
-    def test_the_installer_installs_only_matts_plugin_at_project_scope_and_uninstalls_only_at_user_scope(self):
-        # The user's decision (2026-11-30): the one plugin the setup installs is Matt Pocock's, at project scope from the
-        # clone, plus the official marketplace it comes from when the config lacks it. The one-time reset uninstalls
-        # user-scope plugins, and nothing enables, disables or updates one. Without --scope, the CLI would pick a
-        # project's scope when run inside a repo that has one. Spec #182 (2026-12-04) adds the designer plugins:
-        # Install-DesignerPlugins alone installs, uninstalls and turns off those, each at user scope (DesignerPluginsTest).
+    def test_each_plugin_command_names_its_scope_and_only_matts_step_enables_one(self):
+        # The plugin commands the installer runs, each with --scope, since without it the CLI would pick a project's scope
+        # when run inside a repo that has one. The one-time reset uninstalls user-scope plugins (but Matt's) and -Project
+        # installs a clone's at project scope. Spec #182 (2026-12-04) adds the designer plugins: Install-DesignerPlugins
+        # alone installs, uninstalls and turns off those, each at user scope (DesignerPluginsTest). Spec #285 (C25, C28):
+        # Install-UserPlugin alone turns a plugin on, Matt Pocock's at user scope, and uninstalls his project-scope
+        # installs (MattPluginTest). Nothing updates a plugin.
         text = read("install.ps1")
         flat = text.replace("\r\n", "\n")
-        start = flat.index("# Installs the designer plugins $ids at user scope")
-        end = flat.index("\n}\n", flat.index("function Install-DesignerPlugins(", start))
-        designer, rest = flat[start:end], flat[:start] + flat[end:]
-        self.assertNotRegex(text, r"claude plugin (enable|update)\b")
-        self.assertNotRegex(rest, r"claude plugin disable\b|'plugin', 'disable'")
+
+        def function(intro, name):
+            start = flat.index(intro)
+            return start, flat.index("\n}\n", flat.index("function %s(" % name, start))
+        d0, d1 = function("# Installs the designer plugins $ids at user scope", "Install-DesignerPlugins")
+        m0, m1 = function("# Installs plugin $id at user scope and turns it on there", "Install-UserPlugin")
+        designer, matt = flat[d0:d1], flat[m0:m1]
+        rest = flat[:d0] + flat[d1:m0] + flat[m1:]
+        rest = rest[rest.index("\n#>\n"):]   # past the help text
+        code = "\n".join(l for l in rest.splitlines() if not l.lstrip().startswith("#"))
+        self.assertNotRegex(text, r"claude plugin update\b|'plugin', 'update'")
+        self.assertNotRegex(code, r"claude plugin (disable|enable)\b|'plugin', '(disable|enable)'")
         runs = re.findall(r"& \$run @\('plugin', ([^)]*)\)", designer)
         self.assertEqual(sorted({a.split(", ")[0].strip("'") for a in runs}), ["disable", "install", "marketplace", "uninstall"])
         for args in runs:
             if not args.startswith("'marketplace'"):
                 self.assertTrue(args.endswith("'--scope', 'user'"), args)
+        runs = re.findall(r"& \$run @\('plugin', ([^)]*)\)", matt)
+        self.assertEqual(sorted(runs), ["'enable', $id, '--scope', 'user'", "'install', $id, '--scope', 'user'",
+                                        "'marketplace', 'add', $source, '--scope', 'user'",
+                                        "'uninstall', $id, '--scope', 'project'"])
         lines = text.splitlines()
         # Every plugin command runs through a $claude scriptblock: the JSON lists through Invoke-Git, which reads them as
         # UTF-8 whatever the console's code page (#115).
@@ -100,25 +112,23 @@ class InstallerTest(unittest.TestCase):
         self.assertIn("& $claude plugin install $id --scope project 2>&1", install)
         [add] = [l for l in lines if re.search(r"& \$claude plugin marketplace add ", l)]
         self.assertIn("& $claude plugin marketplace add $source --scope user 2>&1", add)
-        # The id is the one plugin the repo's own settings turn on, and only the full run installs it.
-        project = json.loads(read(".claude", "settings.json"))
-        self.assertEqual(list(project["enabledPlugins"]), [MATT])
+
+    def test_every_run_turns_matt_on_at_user_scope_after_the_reset_and_the_check_only_reads_it(self):
+        # Spec #285 (C25, C28): the full run, never -Project, installs Matt Pocock's plugin at user scope and turns it
+        # on there; the template never does (TemplatePolicyTest), so the merge keeps the designer plugins' off switches.
+        text = read("install.ps1")
         self.assertIn("$mattPlugin = '%s'" % MATT, text)
         self.assertIn("$mattMarketplace = 'claude-plugins-official'", text)
         self.assertIn("$mattMarketplaceSource = 'anthropics/claude-plugins-official'", text)
         start, tail_at = text.index(INSTALL_BLOCK), text.index("Write-Step 'Same experience'")
         block, tail = text[start:tail_at], text[tail_at:]
-        self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Install-ProjectPlugin (.*)$", block),
-                         ["$repo $mattPlugin $mattMarketplace $mattMarketplaceSource -knownPath (Join-Path $claudeDir 'plugins\\known_marketplaces.json')"])
-        self.assertNotIn("Install-ProjectPlugin", tail)   # -Check only reads
-        self.assertIn("Get-ProjectPluginState $repo $mattPlugin", tail)
-        rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow 'Matt Pocock plugin' ")]
-        self.assertEqual(len(rows), 1)
-        # When Install-ProjectPlugin throws, New-ProjectPluginFailure stands in for its result (ProjectPluginTest covers
-        # its by-hand steps), and Get-ProjectPluginReport's lines are what step 10c prints either way.
-        self.assertEqual(re.findall(r"(?m)^\s*\$mattNow = New-ProjectPluginFailure (.*)$", block),
-                         ["$repo $mattPlugin $mattMarketplace $mattMarketplaceSource $_.Exception.Message"])
-        self.assertIn("Get-ProjectPluginReport $mattNow $repo $mattPlugin", block)
+        call = "Install-UserPlugin $mattPlugin $mattMarketplace $mattMarketplaceSource $knownMarketplaces $settingsPath (Join-Path $claudeDir 'plugins')"
+        self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = (Install-UserPlugin .*)$", text), [call])
+        self.assertLess(block.index("= Invoke-CleanSlate "), block.index(call))
+        self.assertLess(block.index("Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $current)"), block.index(call))
+        self.assertNotIn("Install-ProjectPlugin", block)   # -Project's alone now
+        self.assertNotIn("Install-UserPlugin", tail)   # -Check only reads
+        self.assertIn("$sameRows += Get-MattPluginRow (Get-UserPluginState $mattPlugin $settingsPath) $mattPlugin", tail)
 
     def test_project_runs_only_the_named_clones_plugins_and_their_rows(self):
         # -Project <path> (the user's decision, 2026-11-30): the per-clone plugin step for any clone, alone; under -Check
@@ -2956,12 +2966,12 @@ class DesignerLauncherBase:
     def test_the_designer_settings_file_sets_high_effort_and_turns_the_designer_plugins_on(self):
         # effort in the agent's frontmatter is ignored in --agent mode, so the settings file sets it (2.1.336). The
         # designer plugins are off at user scope (#201): this file, which only a designer session loads, turns them on.
+        # Matt Pocock's plugin is not among them since #291: it is on at user scope in every session.
         path, out = self.settings()
         self.assertEqual(out["Found"], "missing")
         with open(path, encoding="utf-8") as f:
             self.assertEqual(json.load(f), {"effortLevel": "high", "enabledPlugins": {
-                "logo-design@logo-design-skill": True, "frontend-design@claude-plugins-official": True,
-                "mattpocock-skills@claude-plugins-official": True}})
+                "logo-design@logo-design-skill": True, "frontend-design@claude-plugins-official": True}})
         self.assertEqual(self.row(out["Row"]), ("Designer settings", "same", "ok"))
         before = snapshot(self.claude)
         _, out = self.settings()
@@ -3371,13 +3381,15 @@ DESIGNER_PLUGIN_FUNCTIONS = (
     "Get-ExactProperty", "ConvertTo-ExactObject", "ConvertFrom-JToken", "ConvertFrom-JsonExact", "Get-MarketplaceNames", "Get-MarketplacePins", "Get-MarketplaceSourceName", "Resolve-LinkedPath",
     "Test-SameMarketplacePlace", "Get-MarketplaceGap", "Get-DesignerPlugins", "Get-DesignerPin", "Get-PinnedCheckoutState",
     "Install-PinnedCheckout", "Get-DesignerPluginsState", "Install-DesignerPlugins", "Get-DesignerPluginsRow",
+    # Matt Pocock's plugin at user scope (MattPluginTest)
+    "Get-UserPluginState", "Install-UserPlugin", "Get-MattPluginRow",
     # the clean slate's
     "Merge-Json", "Format-DirKey", "Merge-PluginDirs", "Get-StatusLineOwner", "Get-ForeignStatusLine", "Merge-ClaudeSettings", "Get-StateValue", "Set-StateValue",
     "Remove-StateValue", "Test-CleanSlateStep", "Set-CleanSlateStep", "Remove-AllUserPlugins", "Remove-Marketplaces",
     "Remove-ClaudeAgentsAndRules", "Remove-NamedFolders", "Remove-PathEntry", "Remove-UserPathEntry", "Remove-KotlinLsp",
     "Clear-ClaudeJson", "Get-MainCheckout", "Test-UnderFolder", "Invoke-CleanSlate")
-DESIGNER_IDS = ("logo-design@logo-design-skill", "frontend-design@claude-plugins-official",
-                "mattpocock-skills@claude-plugins-official")
+# Matt Pocock's plugin left them in #291: it is on at user scope in every session (MattPluginTest).
+DESIGNER_IDS = ("logo-design@logo-design-skill", "frontend-design@claude-plugins-official")
 # A fake claude CLI with 2.1.336's plugin commands, its state in $in.state (known_marketplaces.json and plugins.json, the
 # list `plugin list --json` prints) and the user settings file $in.settings, which install, uninstall and disable edit as
 # the real CLI does. A marketplace added from a folder takes the name its .claude-plugin/marketplace.json gives; one
@@ -3443,6 +3455,17 @@ $fakeClaude = {
     & $turn $id $null
   } elseif ($args.Count -eq 5 -and $cmd -like 'plugin disable * --scope user') {
     & $turn $args[2] $false
+  } elseif ($args.Count -eq 5 -and $cmd -like 'plugin enable * --scope user') {
+    & $turn $args[2] $true
+  } elseif ($args.Count -eq 5 -and $cmd -like 'plugin uninstall * --scope project') {
+    # The install made from the folder it runs in; it rewrites that folder's .claude/settings.json, as an install does.
+    $id = $args[2]
+    $here = (Get-Location).Path
+    $mine = { param($p) $p.id -eq $id -and $p.scope -eq 'project' -and $p.projectPath -and ([IO.Path]::GetFullPath($p.projectPath).TrimEnd('\') -ieq $here.TrimEnd('\')) }
+    if (-not @($list | Where-Object { & $mine $_ }).Count) { Write-Output "Plugin $id is not installed at project scope here"; $global:LASTEXITCODE = 1; return }
+    if ($in.uninstallFail) { Write-Output 'Failed to uninstall plugin: busy'; $global:LASTEXITCODE = 1; return }
+    & $saveList @($list | Where-Object { -not (& $mine $_) })
+    [IO.File]::WriteAllText((Join-Path $here '.claude\settings.json'), "{`n  `"enabledPlugins`": {}`n}`n")
   } else { Write-Output "unknown command: $cmd"; $global:LASTEXITCODE = 2 }
 }
 $ids = [string[]]@(Get-DesignerPlugins)
@@ -3450,8 +3473,8 @@ $ids = [string[]]@(Get-DesignerPlugins)
 
 
 class DesignerPluginsBase:
-    """The designer plugins (#201): logo-design from a checkout pinned at the commit read, frontend-design and a user-scope
-    record of mattpocock-skills, each installed and off at user scope, after the clean slate, and the -Check row."""
+    """The designer plugins (#201): logo-design from a checkout pinned at the commit read and frontend-design, each
+    installed and off at user scope, after the clean slate, and the -Check row."""
 
     @classmethod
     def setUpClass(cls):
@@ -3529,7 +3552,7 @@ class DesignerPluginsBase:
         with open(path, encoding="utf-8") as f:
             return json.load(f)
 
-    def test_a_fresh_pc_gets_the_pinned_checkout_and_the_three_plugins_off_at_user_scope(self):
+    def test_a_fresh_pc_gets_the_pinned_checkout_and_both_plugins_off_at_user_scope(self):
         out = self.install()
         self.assertEqual(out["Failures"], [], out)
         self.assertEqual(self.git(self.checkout, "rev-parse", "HEAD"), self.pinned)   # the commit read, not the tip
@@ -3683,7 +3706,7 @@ class DesignerPluginsBase:
         self.assertEqual([p["from"] for p in logo], [self.pinned])
         self.assertEqual(self.row()[1], "ok")
 
-    def test_a_checkout_that_fails_installs_no_logo_design_and_the_other_two_still_install(self):
+    def test_a_checkout_that_fails_installs_no_logo_design_and_frontend_design_still_installs(self):
         self.pin["Url"] = os.path.join(self.work, "no such repo")
         out = self.install()
         self.assertTrue(any(f.startswith(self.checkout + ": git clone ") for f in out["Failures"]), out)
@@ -3850,7 +3873,9 @@ $stdout.Flush()
 
 
 class ProjectPluginBase:
-    """Matt Pocock's plugin, installed once per clone at project scope from the clone, and read by -Check."""
+    """A clone's plugin, installed once per clone at project scope from the clone (-Project runs it per plugin), and its
+    state as -Check reads it. Matt Pocock's plugin stands in as the example; since #291 it is at user scope
+    (MattPluginTest)."""
 
     @classmethod
     def setUpClass(cls):
@@ -4087,6 +4112,173 @@ class ProjectPluginBase:
 
 
 per_engine(ProjectPluginBase, globals())
+
+
+class MattPluginBase:
+    """Matt Pocock's plugin on in every CLI session (spec #285, C25, C28): installed and turned on at user scope with
+    `claude plugin enable --scope user`, each project-scope install of it uninstalled, and the -Check row."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = os.path.realpath(tempfile.mkdtemp())
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.claude = os.path.join(self.work, ".claude")
+        self.state = os.path.join(self.work, "cli")
+        self.run_dir = os.path.join(self.claude, "plugins")
+        os.makedirs(self.state)
+        os.makedirs(self.claude)
+        self.settings = os.path.join(self.claude, "settings.json")
+        self.known = os.path.join(self.state, "known_marketplaces.json")
+        self.log = os.path.join(self.work, "calls.log")
+        self.cwd_log = os.path.join(self.work, "cwd.log")
+        for log in (self.log, self.cwd_log):
+            open(log, "w").close()
+
+    def run_fn(self, body, **inputs):
+        driver = tempfile.mkdtemp(dir=self.tmp)   # outside self.work, which the tests snapshot
+        script = os.path.join(driver, "case.ps1")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*DESIGNER_PLUGIN_FUNCTIONS))
+                    .replace("{BODY}", FAKE_PLUGIN_CLI + body))
+        path = os.path.join(driver, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"state": self.state, "settings": self.settings, "known": self.known, "log": self.log,
+                       "cwdLog": self.cwd_log, "runDir": self.run_dir, "id": MATT, **inputs}, f)
+        r = run_engine(self.engine, script, path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "")
+        return json.loads(r.stdout)
+
+    def install(self, **inputs):
+        return self.run_fn("Install-UserPlugin $in.id 'claude-plugins-official' 'anthropics/claude-plugins-official' "
+                           "$in.known $in.settings $in.runDir $fakeClaude", **inputs)
+
+    def row(self, **inputs):
+        r = self.run_fn("Get-MattPluginRow (Get-UserPluginState $in.id $in.settings $fakeClaude) $in.id", **inputs)
+        return r["Actual"], r["Status"]
+
+    def calls(self, writes_only=True):
+        with open(self.log, encoding="utf-8") as f:
+            calls = [line.strip() for line in f if line.strip()]
+        open(self.log, "w").close()
+        return [c for c in calls if not (writes_only and c.endswith("list --json"))]
+
+    def load(self, path):
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+
+    def save(self, path, value):
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(value, f)
+
+    def test_a_fresh_pc_gets_the_marketplace_then_matt_on_at_user_scope_once(self):
+        self.save(self.settings, {"enabledPlugins": {"frontend-design@claude-plugins-official": False}})
+        out = self.install()
+        self.assertEqual(out["Failures"], [], out)
+        self.assertEqual(self.calls(), ["claude plugin marketplace add anthropics/claude-plugins-official --scope user",
+                                        "claude plugin install %s --scope user" % MATT])
+        # The designer plugins' off switch stays beside it.
+        self.assertEqual(self.load(self.settings)["enabledPlugins"],
+                         {"frontend-design@claude-plugins-official": False, MATT: True})
+        self.assertEqual(self.row(), ("installed and on at user scope", "ok"))
+        before = snapshot(self.work)
+        out = self.install()
+        self.assertEqual((out["Failures"], self.calls()), ([], []))   # a second run changes nothing
+        self.assertEqual({k: v for k, v in snapshot(self.work).items() if not k.endswith(".log")},
+                         {k: v for k, v in before.items() if not k.endswith(".log")})
+
+    def assert_row_reads_only(self, want, **inputs):
+        self.calls()
+        before = snapshot(self.work)
+        self.assertEqual(self.row(**inputs), (want, "FAIL"))
+        self.assertEqual(self.calls(writes_only=False), ["claude plugin list --json"])
+        self.assertEqual({k: v for k, v in snapshot(self.work).items() if not k.endswith(".log")},
+                         {k: v for k, v in before.items() if not k.endswith(".log")})
+
+    def test_matt_off_at_user_scope_is_turned_on_with_the_enable_command(self):
+        # Before #291 the designer step installed Matt at user scope and turned him off there.
+        self.save(self.known, {"claude-plugins-official": {"source": {"source": "github", "repo": "anthropics/claude-plugins-official"}}})
+        self.save(os.path.join(self.state, "plugins.json"), [{"id": MATT, "scope": "user", "enabled": False}])
+        self.save(self.settings, {"enabledPlugins": {MATT: False, "logo-design@logo-design-skill": False}})
+        self.assert_row_reads_only("off at user scope")
+        out = self.install()
+        self.assertEqual(out["Failures"], [], out)
+        self.assertEqual(self.calls(), ["claude plugin enable %s --scope user" % MATT])
+        self.assertEqual(self.load(self.settings)["enabledPlugins"], {MATT: True, "logo-design@logo-design-skill": False})
+        self.assertEqual(self.row(), ("installed and on at user scope", "ok"))
+
+    def test_the_row_names_each_gap_and_reads_only(self):
+        self.assert_row_reads_only("not installed at user scope")
+        self.assert_row_reads_only("claude plugin list --json printed no readable JSON", listFail=True)
+        self.save(os.path.join(self.state, "plugins.json"), [{"id": MATT, "scope": "user", "enabled": True,
+                                                              "errors": ["Plugin failed to load: bad hooks.json"],
+                                                              "errorDetails": [{"type": "generic-error"}]}])
+        self.save(self.settings, {"enabledPlugins": {MATT: True}})
+        self.assert_row_reads_only("installed and on at user scope: Plugin failed to load: bad hooks.json")
+        self.save(self.settings, {"EnabledPlugins": {MATT: True}})   # Claude Code reads only the exact key
+        self.assert_row_reads_only("off at user scope: Plugin failed to load: bad hooks.json")
+
+    @staticmethod
+    def files(clone):
+        """The bytes of each file under the clone's .claude folder: a put-back file has new times, not new bytes."""
+        return {k: v[0] for k, v in snapshot(os.path.join(clone, ".claude")).items() if isinstance(v, tuple)}
+
+    def clones(self):
+        """Matt installed at project scope for two clones, enabled but not installed in a third, and installed from a
+        worktree since removed; each clone's tracked .claude/settings.json enables him. Returns the four folders."""
+        folders = [os.path.join(self.work, n) for n in ("claude-setup", "my project", "other", "gone")]
+        for d in folders[:3]:
+            os.makedirs(os.path.join(d, ".claude"))
+            with open(os.path.join(d, ".claude", "settings.json"), "w", encoding="utf-8", newline="\r\n") as f:
+                f.write('{\n    "enabledPlugins": { "%s": true }\n}\n' % MATT)
+        entry = lambda d, **more: {"id": MATT, "scope": "project", "enabled": True, "projectPath": d, **more}
+        self.save(os.path.join(self.state, "plugins.json"), [
+            entry(folders[0]), entry(folders[1]),
+            entry(folders[2], errors=["Plugin is enabled in project settings but isn't installed"],
+                  errorDetails=[{"type": "plugin-not-installed"}]),
+            entry(folders[3])])
+        self.save(self.known, {"claude-plugins-official": {"source": {"source": "github", "repo": "anthropics/claude-plugins-official"}}})
+        return folders
+
+    def test_each_project_scope_install_is_uninstalled_in_its_clone_and_its_settings_put_back(self):
+        folders = self.clones()
+        tracked = {d: self.files(d) for d in folders[:3]}
+        out = self.install()
+        self.assertEqual(out["Failures"], [], out)
+        self.assertEqual(out["Gone"], [folders[3]])
+        self.assertEqual(self.calls(), ["claude plugin install %s --scope user" % MATT]
+                         + ["claude plugin uninstall %s --scope project" % MATT] * 2)
+        self.assertEqual(out["Done"][1:], ["claude plugin uninstall %s --scope project in %s" % (MATT, d) for d in folders[:2]])
+        with open(self.cwd_log, encoding="utf-8") as f:
+            where = [os.path.normcase(l.strip()) for l in f if l.strip()]
+        self.assertEqual(where.count(os.path.normcase(self.run_dir)), len(where) - 2)   # the user-scope calls and lists
+        self.assertEqual(where[-2:], [os.path.normcase(d) for d in folders[:2]])
+        for d in folders[:3]:
+            self.assertEqual(self.files(d), tracked[d], d)
+        listed = self.load(os.path.join(self.state, "plugins.json"))
+        self.assertEqual(sorted((p["scope"], p.get("projectPath", "")) for p in listed),
+                         sorted([("project", folders[2]), ("project", folders[3]), ("user", "")]))
+        self.assertEqual(self.row(), ("installed and on at user scope", "ok"))
+        out = self.install()
+        self.assertEqual((out["Failures"], out["Gone"], self.calls()), ([], [folders[3]], []))
+
+    def test_a_failed_uninstall_is_a_failure_with_its_reason_and_the_settings_still_put_back(self):
+        folders = self.clones()
+        tracked = self.files(folders[0])
+        out = self.install(uninstallFail=True)
+        self.assertEqual(out["Failures"], ["claude plugin uninstall %s --scope project in %s failed: Failed to uninstall plugin: busy"
+                                           % (MATT, d) for d in folders[:2]])
+        self.assertEqual(self.files(folders[0]), tracked)
+        self.assertEqual(self.row()[1], "ok")   # the row reads user scope alone
+
+
+per_engine(MattPluginBase, globals())
 
 
 # A fake claude CLI for -Project, with several plugins: FAKE_STATE\known_marketplaces.json is the known marketplaces'
@@ -5836,8 +6028,8 @@ class NewPcBase:
     def test_the_claude_ai_switches_land_as_booleans_and_a_rerun_keeps_them(self):
         # The template's top-level booleans through step 4's read, merge and write: over an empty object (the clean slate's
         # fresh write merges into {} too), over the opposite values (the repo wins), and again over the result.
-        # disableClaudeAiConnectors left the template (the owner's ruling, 2026-12-09) and no install wrote it, so a
-        # value on the PC is the person's own: the merge leaves it as it is, and adds none where there was none.
+        # disableClaudeAiConnectors is back in the template by the owner's overrule of 2026-12-13 (spec #285, C33), so
+        # every install puts it back on, a PC's false included.
         body = ("$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
                 "$once = ConvertTo-SettingsJson (Merge-ClaudeSettings (ConvertFrom-JsonExact $in.text) $tpl 'C:\\r'); "
                 "$twice = ConvertTo-SettingsJson (Merge-ClaudeSettings (ConvertFrom-JsonExact $once) $tpl 'C:\\r'); "
@@ -5850,12 +6042,21 @@ class NewPcBase:
                 # Parsed, not byte for byte: a rerun replaces each template key, which moves it to the end.
                 self.assertEqual(json.loads(r["Twice"]), json.loads(r["Once"]))
                 written = json.loads(r["Once"])
-                if "disableClaudeAiConnectors" in current:
-                    self.assertIs(written["disableClaudeAiConnectors"], current["disableClaudeAiConnectors"])
-                else:
-                    self.assertNotIn("disableClaudeAiConnectors", written)
+                self.assertIs(written["disableClaudeAiConnectors"], True)
                 self.assertIs(written["syncClaudeAiPlugins"], False)
                 self.assertIs(written["syncClaudeAiSkills"], False)
+
+    def test_the_merge_keeps_every_plugin_switch_on_the_pc(self):
+        # C28 of spec #285: Matt Pocock's plugin is turned on by `claude plugin enable --scope user`, never through the
+        # template, because a template enabledPlugins would replace the PC's whole object and wipe the designer
+        # plugins' off entries, which keep them out of every session but a designer one.
+        plugins = {"logo-design@logo-design-skill": False, "frontend-design@claude-plugins-official": False,
+                   "mattpocock-skills@claude-plugins-official": True}
+        r = self.run_fn(self.SETTINGS_IO,
+                        "$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
+                        "ConvertTo-SettingsJson (Merge-ClaudeSettings (ConvertFrom-JsonExact $in.text) $tpl 'C:\\r')",
+                        text=json.dumps({"enabledPlugins": plugins}), template=os.path.join(ROOT, "settings.json"))
+        self.assertEqual(json.loads(r)["enabledPlugins"], plugins)
 
     # PR #172 round 2: the merge and its clean-ups look keys up ignoring case, so on a file whose keys differ only in
     # case they merged into the wrong spelling and dropped the user's keys. The install refuses such a file, untouched.

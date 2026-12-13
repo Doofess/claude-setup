@@ -26,7 +26,7 @@ PS_FUNCTIONS = (
     "Get-StateValue", "Set-StateValue", "Remove-StateValue", "Test-CleanSlateStep",
     "Set-CleanSlateStep", "Remove-AllUserPlugins", "Get-MarketplaceNames", "Remove-Marketplaces",
     "Remove-ClaudeAgentsAndRules", "Remove-NamedFolders", "Remove-PathEntry", "Remove-UserPathEntry", "Remove-KotlinLsp",
-    "Clear-ClaudeJson", "Invoke-Git", "Get-MainCheckout", "Test-UnderFolder", "Invoke-CleanSlate", "Get-GlobalRulesState", "Install-GlobalRules",
+    "Clear-ClaudeJson", "Invoke-Git", "Invoke-CleanSlate", "Get-GlobalRulesState", "Install-GlobalRules",
 )
 RULES_FIXTURE = os.path.join(ROOT, "tests", "fixtures", "rules", "CLAUDE.md")
 
@@ -397,39 +397,37 @@ class CleanSlateBase:
         self.assertEqual(self.load(".claude", "claude-setup-state.json"), {
             "repo": "C:/clone", "flags": ["-KeepFont"], "cleanSlate": "2026-11-28"})
 
-    def test_the_setups_own_plugin_in_this_clone_is_not_one_to_remove(self):
-        # Step 10c installs Matt Pocock's plugin at project scope for this clone; a rerun of the plugins step (after a failed
-        # step) must not tell the user to uninstall it. The same plugin for another clone, or another project's, still warns.
+    def test_the_setups_own_plugin_at_user_scope_is_kept(self):
+        # Step 10c keeps Matt Pocock's plugin installed and on at user scope (spec #285, C28), so the reset leaves it there
+        # while it uninstalls every other user plugin.
         paths = self.machine()
         sub = self.scratch_key()
         self.set_path(sub, r"C:\a")
         matt = "mattpocock-skills@claude-plugins-official"
-        listing = plugin_list((matt, "project", os.path.join(paths["repo"], ".claude", "worktrees", "gone")),
-                              (matt, "project", "C:\\elsewhere\\claude-setup"), ("x@y", "project", "C:\\dev\\x"))
+        listing = plugin_list((matt, "user"), ("a@m", "user"))
+        out, calls = self.run_driver(mode="clean", list=listing, markets="[]", subKey=sub, **paths)
+        self.assertEqual(out["Failures"], [])
+        self.assertEqual([c for c in calls if "uninstall" in c], ["claude plugin uninstall a@m --scope user"])
+        self.assertIn("none: plugin %s is the setup's own, at user scope; kept" % matt, out["Lines"])
+
+    def test_the_setups_own_plugin_at_project_scope_is_left_to_the_setups_step(self):
+        # Step 10c uninstalls each project-scope install of Matt Pocock's plugin (spec #285, C25), in whatever clone, so the
+        # reset tells the user nothing to do about one; another project's plugin still warns with its command.
+        paths = self.machine()
+        sub = self.scratch_key()
+        self.set_path(sub, r"C:\a")
+        matt = "mattpocock-skills@claude-plugins-official"
+        listing = plugin_list((matt, "project", paths["repo"]), (matt, "project", "C:\\elsewhere\\project"),
+                              ("x@y", "project", "C:\\dev\\x"))
         out, calls = self.run_driver(mode="clean", list=listing, markets="[]", subKey=sub, **paths)
         self.assertEqual(out["Failures"], [])
         self.assertEqual([c for c in calls if "uninstall" in c], [])
         warns = [l for l in out["Lines"] if l.startswith("warn: plugin ")]
-        self.assertEqual(len(warns), 2, out["Lines"])
-        self.assertTrue(any("C:\\elsewhere\\claude-setup" in l for l in warns), warns)
-        self.assertTrue(any("C:\\dev\\x" in l for l in warns), warns)
-        self.assertIn("none: plugin %s is the setup's own, installed at project scope for this clone; kept" % matt, out["Lines"])
-
-    def test_the_setups_own_plugin_with_an_error_is_not_read_as_installed(self):
-        # An entry for this clone with an error (enabled in project settings but not installed) is what
-        # Get-ProjectPluginState reads as missing, so the clean slate must not call it installed and kept.
-        paths = self.machine()
-        sub = self.scratch_key()
-        self.set_path(sub, r"C:\a")
-        matt = "mattpocock-skills@claude-plugins-official"
-        listing = plugin_list((matt, "project", paths["repo"], ["Plugin is enabled in project settings but isn't installed"]))
-        out, calls = self.run_driver(mode="clean", list=listing, markets="[]", subKey=sub, **paths)
-        self.assertEqual(out["Failures"], [])
-        self.assertEqual([c for c in calls if "uninstall" in c], [])
-        mine = [l for l in out["Lines"] if matt in l]
-        self.assertEqual(mine, ["info: plugin %s is the setup's own, enabled for this clone but not installed "
-                                "(Plugin is enabled in project settings but isn't installed); the setup installs it" % matt],
-                         out["Lines"])
+        self.assertEqual(len(warns), 1, out["Lines"])
+        self.assertIn("C:\\dev\\x", warns[0])
+        for path in (paths["repo"], "C:\\elsewhere\\project"):
+            self.assertIn("none: plugin %s is the setup's own, at project scope in %s; the setup uninstalls it there and "
+                          "keeps it at user scope" % (matt, path), out["Lines"])
 
     def test_a_second_run_does_nothing(self):
         paths = self.machine()
