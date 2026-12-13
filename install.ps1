@@ -18,7 +18,7 @@
      the saved workflows (workflows/*.js, into ~/.claude/workflows/, where a
      workflow the user added stays) into ~/.claude, deletes the retired skill folders ~/.claude/skills/app-icon, the
      five designer-* ones and setup-check (copied into the backup folder's skills\ first) and the retired agent files
-     ~/.claude/agents/designer.md and design-critic.md (copied into its agents\ first), copies plugins/lead and
+     ~/.claude/agents/designer.md and design-critic.md (copied into its agents\ first), copies main's plugins/lead and
      plugins/designer to ~/.claude/claude-setup-plugins\<name>, the copies the launchers load (a file the plugin no
      longer has goes; no __pycache__), writes global/CLAUDE.md as ~/.claude/CLAUDE.md when that
      is missing or differs (after step 2, which deletes the old one once per PC), and clones Doofess/agent-wiki to
@@ -2079,6 +2079,10 @@ function Get-DesignerSettingsRow([string]$path) {
   [pscustomobject]@{ Name = 'Designer settings'; Expected = "same as install.ps1 writes it, in $path"; Actual = $state; Status = $(if ($state -eq 'same') { 'ok' } else { 'FAIL' }) }
 }
 
+# $p as one POSIX shell word for the launchers' shell scripts: single-quoted, each ' written '\'', and each \ as /, so a
+# C:/... path reaches claude.exe as it is.
+function ConvertTo-PosixQuoted([string]$p) { "'" + ($p -replace '\\', '/').Replace("'", "'\''") + "'" }
+
 # The two files of the `designer` command in $binDir, a folder on the user Path, each running
 # `claude --agent designer:designer --settings <$settingsPath> --plugin-dir <$pluginDir>` (the designer plugin's agent,
 # from the install's copy of the plugin, #292) with the arguments typed after it, or with /designer:loop when nothing
@@ -2089,8 +2093,7 @@ function Get-DesignerSettingsRow([string]$path) {
 function Get-DesignerLauncherFiles([string]$binDir, [string]$settingsPath, [string]$pluginDir) {
   $note = "the designer launcher, written by claude-setup's install.ps1, which overwrites it on its next run"
   $cmdRun = "@claude --agent designer:designer --settings `"$($settingsPath.Replace('%', '%%'))`" --plugin-dir `"$($pluginDir.Replace('%', '%%'))`""   # a batch file reads % as a variable
-  $sh = { param([string]$p) "'" + ($p -replace '\\', '/').Replace("'", "'\''") + "'" }   # C:/... reaches claude.exe as it is
-  $shRun = "exec claude --agent designer:designer --settings $(& $sh $settingsPath) --plugin-dir $(& $sh $pluginDir)"
+  $shRun = "exec claude --agent designer:designer --settings $(ConvertTo-PosixQuoted $settingsPath) --plugin-dir $(ConvertTo-PosixQuoted $pluginDir)"
   $cmdText = "@rem $note`r`n@if not `"%~1`"==`"`" goto typed`r`n$cmdRun /designer:loop`r`n@goto :eof`r`n:typed`r`n$cmdRun %*`r`n"
   $shText = "#!/bin/sh`n# $note`nif [ `$# -eq 0 ]; then set -- /designer:loop; fi`n$shRun `"`$@`"`n"
   @(
@@ -2226,12 +2229,11 @@ fi
 exec claude --agent "$name" --settings "$top/.claude/$file" --plugin-dir <LEAD> "$@"
 '@
   $shText = ($shText -replace "`r?`n", "`n") + "`n"
-  $sh = { param([string]$p) "'" + ($p -replace '\\', '/').Replace("'", "'\''") + "'" }   # C:/... reaches claude.exe as it is
   $shText = $shText.Replace('<NOTE>', $note).Replace('<SUFFIX>', $rule.Suffix).Replace('<CUT>', "$cut")
   $shText = $shText.Replace('<TYPED>', ($rule.Typed -f '${a%%=*}')).Replace('<NOREPO>', ($rule.NoRepo -f '$(w "$PWD")'))
   $shText = $shText.Replace('<WORKTREE>', ($rule.Worktree -f '$(w "$top")', '$(w "${p[2]%/*}")')).Replace('<NONE>', ($rule.None -f '$(w "$top")'))
   $shText = $shText.Replace('<SEVERAL>', ($rule.Several -f '${list:2}')).Replace('<NOAGENT>', ($rule.NoAgent -f '$(w "$top/.claude/$file")', '$(w "$agent")'))
-  $shText = $shText.Replace('<LEAD>', (& $sh $pluginDir))
+  $shText = $shText.Replace('<LEAD>', (ConvertTo-PosixQuoted $pluginDir))
   @(
     [pscustomobject]@{ Path = (Join-Path $binDir 'lead.cmd'); Text = $cmdText }
     [pscustomobject]@{ Path = (Join-Path $binDir 'lead'); Text = $shText }
@@ -2250,11 +2252,13 @@ function Install-LeadLauncher([string]$binDir, [string]$pluginDir, [scriptblock]
 }
 
 # ---- The plugin copies ----
-# The lead plugin and the designer plugin (#292, spec #285, C16): each copied from the clone's plugins\<name> into
-# ~/.claude/claude-setup-plugins\<name> on every run, and the launchers load that copy by --plugin-dir, so no session runs
-# the branch the clone has checked out. The copy is the plugin's files and nothing else: a __pycache__ folder is git's
-# ignored cache, never part of a plugin, so it is neither copied nor compared (a moved skill can survive in an existing
-# clone as its cache alone, and Python writes one beside a script that runs from the copy).
+# The lead plugin and the designer plugin (#292, spec #285, C16): each copied from plugins/<name> on the clone's main
+# branch, never its working tree, into ~/.claude/claude-setup-plugins\<name> on every run, and the launchers load that
+# copy by --plugin-dir, so no session runs the branch the clone (or the worktree the installer runs from) has checked
+# out. main's plugin is read from git archive into memory and compared or written from there, so -Check writes nothing.
+# Without git, a main branch or the plugin on main, the copy is left as it is and its row fails, saying which: never a
+# copy of the working tree. The copy is the plugin's files and nothing else: a __pycache__ folder is git's ignored cache,
+# never part of a plugin, so it is neither copied nor compared (Python writes one beside a script that runs from the copy).
 
 # The files under $dir, as paths relative to it, sorted, leaving out every __pycache__ folder. Reads only.
 function Get-PluginFiles([string]$dir) {
@@ -2263,49 +2267,105 @@ function Get-PluginFiles([string]$dir) {
     Where-Object { @($_ -split '\\') -notcontains '__pycache__' } | Sort-Object)
 }
 
-# $dest against $source, file by file: State ('same', 'missing' when $dest is not there, 'differs', or 'no source' when
-# the clone has no $source) and Files, the relative paths that differ (missing, changed or extra in $dest). Reads only.
-function Get-PluginCopyState([string]$source, [string]$dest) {
-  if (-not (Test-Path -LiteralPath $source -PathType Container)) { return [pscustomobject]@{ State = 'no source'; Files = @() } }
+# Runs the program $exe with $argList, each argument quoted as a Windows program parses it, and returns Code, Bytes (its
+# stdout as bytes, read from the process itself: the pipeline would decode them as text) and Error (its stderr).
+function Invoke-NativeBytes([string]$exe, [string[]]$argList) {
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $exe
+  $psi.Arguments = (@($argList | ForEach-Object { '"' + (($_ -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"' }) -join ' ')
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.CreateNoWindow = $true
+  $p = [Diagnostics.Process]::Start($psi)
+  try {
+    $err = $p.StandardError.ReadToEndAsync()   # read beside stdout, so neither pipe fills and stalls the other
+    $out = New-Object IO.MemoryStream
+    $p.StandardOutput.BaseStream.CopyTo($out)
+    $p.WaitForExit()
+    [pscustomobject]@{ Code = $p.ExitCode; Bytes = $out.ToArray(); Error = $err.Result.Trim() }
+  } finally { $p.Dispose() }
+}
+
+# $path (plugins/<name>) as the commit refs/heads/main names in the clone at $repo holds it, read from git archive into
+# memory, so with main's own checkout filters (core.autocrlf, .gitattributes): the bytes a checkout of main writes.
+# Files, a table of each file's path relative to $path (backslashes; no __pycache__) to its bytes, and Reason, why there
+# is none ('git not found', no main branch, no $path on main, a failed archive). $gitExe is git's path ('' for none). A
+# worktree reads its clone's main. Writes nothing.
+function Read-MainPlugin([string]$repo, [string]$path, [string]$gitExe) {
+  $r = [pscustomobject]@{ Files = @{}; Reason = '' }
+  if (-not $gitExe -or -not (Test-Path -LiteralPath $gitExe -PathType Leaf)) { $r.Reason = 'git not found'; return $r }
+  $git = { & $gitExe @args }
+  $c = Invoke-Git $git @('--no-optional-locks', '-C', $repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/main^{commit}')
+  if ($c.Code -ne 0 -or $c.Text -notmatch '^[0-9a-f]{40}([0-9a-f]{24})?$') { $r.Reason = "no main branch in $repo"; return $r }
+  $commit = $c.Text
+  $t = Invoke-Git $git @('--no-optional-locks', '-C', $repo, 'cat-file', '-t', "${commit}:$path")
+  if ($t.Code -ne 0 -or $t.Text -ne 'tree') { $r.Reason = "no $path on main"; return $r }
+  $a = Invoke-NativeBytes $gitExe @('--no-optional-locks', '-C', $repo, 'archive', '--format=zip', $commit, $path)
+  if ($a.Code -ne 0) { $r.Reason = "git archive of $path on main failed: $($a.Error)"; return $r }
+  Add-Type -AssemblyName System.IO.Compression   # ZipArchive, which Windows PowerShell 5.1 does not load itself
+  $zip = [IO.Compression.ZipArchive]::new([IO.MemoryStream]::new($a.Bytes), [IO.Compression.ZipArchiveMode]::Read)
+  try {
+    foreach ($e in $zip.Entries) {
+      if ($e.FullName.EndsWith('/') -or -not $e.FullName.StartsWith("$path/")) { continue }   # a folder's own entry
+      $rel = $e.FullName.Substring($path.Length + 1) -replace '/', '\'
+      if (@($rel -split '\\') -contains '__pycache__') { continue }
+      $s = $e.Open()
+      $m = New-Object IO.MemoryStream
+      try { $s.CopyTo($m) } finally { $s.Dispose() }
+      $r.Files[$rel] = $m.ToArray()
+    }
+  } finally { $zip.Dispose() }
+  return $r
+}
+
+# $dest against $want (Read-MainPlugin's Files), file by file: State ('same', 'missing' when $dest is not there, or
+# 'differs') and Files, the relative paths that differ (missing, changed or extra in $dest), sorted. Reads only.
+function Get-PluginCopyState([hashtable]$want, [string]$dest) {
   if (-not (Test-Path -LiteralPath $dest -PathType Container)) { return [pscustomobject]@{ State = 'missing'; Files = @() } }
-  $want = @(Get-PluginFiles $source)
   $have = @(Get-PluginFiles $dest)
   $diff = @()
-  foreach ($f in $want) {
+  foreach ($f in @($want.Keys)) {
     $d = Join-Path $dest $f
     if (-not (Test-Path -LiteralPath $d -PathType Leaf)) { $diff += $f; continue }
-    $a = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $source $f)))
-    $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($d))
-    if ($a -cne $b) { $diff += $f }
+    if ([Convert]::ToBase64String($want[$f]) -cne [Convert]::ToBase64String([IO.File]::ReadAllBytes($d))) { $diff += $f }
   }
-  $diff += @($have | Where-Object { $want -notcontains $_ })
+  $diff += @($have | Where-Object { -not $want.ContainsKey($_) })
   $diff = @($diff | Sort-Object)
   $state = 'same'
   if ($diff.Count) { $state = 'differs' }
   [pscustomobject]@{ State = $state; Files = $diff }
 }
 
-# Makes $dest a copy of $source's plugin files when it is missing or differs: the old copy is deleted first, so a file
-# the plugin dropped goes with it. A clone without $source leaves the copy as it is. Returns the state it found.
-function Install-PluginCopy([string]$source, [string]$dest) {
-  $state = (Get-PluginCopyState $source $dest).State
-  if ($state -eq 'same' -or $state -eq 'no source') { return $state }
-  if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
-  foreach ($f in @(Get-PluginFiles $source)) {
-    $d = Join-Path $dest $f
-    New-Item -ItemType Directory -Force (Split-Path $d) | Out-Null
-    Copy-Item -LiteralPath (Join-Path $source $f) -Destination $d -Force
+# Makes $dest a copy of $path's plugin files on main (Read-MainPlugin's) when it is missing or differs: the old copy is
+# deleted first, so a file the plugin dropped goes with it. With no main plugin to copy, the copy is left as it is.
+# Returns State, the state it found ('no source' when there is none), and Reason, Read-MainPlugin's.
+function Install-PluginCopy([string]$repo, [string]$path, [string]$dest, [string]$gitExe) {
+  $m = Read-MainPlugin $repo $path $gitExe
+  if ($m.Reason) { return [pscustomobject]@{ State = 'no source'; Reason = $m.Reason } }
+  $state = (Get-PluginCopyState $m.Files $dest).State
+  if ($state -ne 'same') {
+    if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
+    foreach ($f in @($m.Files.Keys)) {
+      $d = Join-Path $dest $f
+      New-Item -ItemType Directory -Force (Split-Path $d) | Out-Null
+      [IO.File]::WriteAllBytes($d, $m.Files[$f])
+    }
   }
-  return $state
+  return [pscustomobject]@{ State = $state; Reason = '' }
 }
 
-# The `<$label> copy` row: ok when $dest holds exactly $source's plugin files. Reads only.
-function Get-PluginCopyRow([string]$label, [string]$source, [string]$dest) {
-  $s = Get-PluginCopyState $source $dest
-  $actual = $s.State
-  if ($s.State -eq 'differs') { $actual = 'differs: ' + ($s.Files -join ', ') }
-  if ($s.State -eq 'no source') { $actual = "no $source in this clone" }
-  [pscustomobject]@{ Name = "$label copy"; Expected = "the same files as $source, in $dest"; Actual = $actual; Status = $(if ($s.State -eq 'same') { 'ok' } else { 'FAIL' }) }
+# The `<$label> copy` row: ok when $dest holds exactly $path's plugin files on main; without them, Read-MainPlugin's
+# reason fails it. Writes nothing.
+function Get-PluginCopyRow([string]$label, [string]$repo, [string]$path, [string]$dest, [string]$gitExe) {
+  $row = [pscustomobject]@{ Name = "$label copy"; Expected = "the same files as $path on main, in $dest"; Actual = ''; Status = 'FAIL' }
+  $m = Read-MainPlugin $repo $path $gitExe
+  if ($m.Reason) { $row.Actual = $m.Reason; return $row }
+  $s = Get-PluginCopyState $m.Files $dest
+  $row.Actual = $s.State
+  if ($s.State -eq 'differs') { $row.Actual = 'differs: ' + ($s.Files -join ', ') }
+  if ($s.State -eq 'same') { $row.Status = 'ok' }
+  return $row
 }
 
 # Makes the taste-notes folder, <OneDrive>\Claude\designer ($syncDir is Get-SyncFolder's), when it is missing: the
@@ -4541,19 +4601,20 @@ $pyCli = { & py @args }
 $npxCli = { & npx.cmd @args }   # npx.cmd, as npm.cmd above
 $nodeCli = { & node @args }
 $designerTools = Join-Path $env:LOCALAPPDATA 'designer-tools'
-# The designer launcher (#196): the designer settings file and the folder on the user Path that holds the `designer`
-# command (vtracer's too). The user agents folder, where the retired designer agent files are taken off (#292).
+# The launchers (#196, #293): the designer settings file, and the folder on the user Path that holds the `designer` and
+# `lead` commands (vtracer's too). The user agents folder, where the retired designer agent files are taken off (#292).
 $agentsDir = Join-Path $claudeDir 'agents'
 $designerSettings = Join-Path $claudeDir 'designer-settings.json'
-$designerBin = Join-Path $designerTools 'bin'
-# The plugin copies (#292, spec #285, C16): each plugin claude-setup ships, from this clone into the user folder, where
-# the lead launcher and the designer launcher load it.
+$launcherBin = Join-Path $designerTools 'bin'
+# The plugin copies (#292, spec #285, C16): each plugin claude-setup ships, from this clone's main branch into the user
+# folder, where the lead launcher and the designer launcher load it; git's path reads main ('' for no git).
+$pluginGit = [string](Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
 $pluginCopiesDir = Join-Path $claudeDir 'claude-setup-plugins'
 $leadPluginCopy = Join-Path $pluginCopiesDir 'lead'
 $designerPluginCopy = Join-Path $pluginCopiesDir 'designer'
 $pluginCopies = @(
-  [pscustomobject]@{ Label = 'Lead plugin'; Source = (Join-Path $repo 'plugins\lead'); Dest = $leadPluginCopy }
-  [pscustomobject]@{ Label = 'Designer plugin'; Source = (Join-Path $repo 'plugins\designer'); Dest = $designerPluginCopy }
+  [pscustomobject]@{ Label = 'Lead plugin'; Path = 'plugins/lead'; Dest = $leadPluginCopy }
+  [pscustomobject]@{ Label = 'Designer plugin'; Path = 'plugins/designer'; Dest = $designerPluginCopy }
 )
 # The designer plugins (#201): logo-design's pin and its checkout in designer-tools, and Claude Code's record of the
 # marketplaces, where the row reads where logo-design-skill comes from.
@@ -4650,12 +4711,13 @@ if (-not $Check) {
     $retired = Remove-RetiredAgents $retiredAgents $agentsDir $backup
     foreach ($n in @($retired.Removed)) { Write-Host "    deleted ~/.claude/agents/$n (retired; a copy is in $backup\agents)" }
   } catch { Write-Color "    retired agents: $($_.Exception.Message)" 203 }
-  # The plugin copies (#292): plugins/lead and plugins/designer into ~/.claude/claude-setup-plugins, which the launchers
-  # load. A failure is the copy's row's.
+  # The plugin copies (#292): plugins/lead and plugins/designer, as main holds them, into ~/.claude/claude-setup-plugins,
+  # which the launchers load. A failure is the copy's row's.
   foreach ($p in $pluginCopies) {
     try {
-      $state = Install-PluginCopy $p.Source $p.Dest
-      if ($state -eq 'missing' -or $state -eq 'differs') { Write-Host "    copied $($p.Source) to $($p.Dest)" }
+      $copy = Install-PluginCopy $repo $p.Path $p.Dest $pluginGit
+      if ($copy.Reason) { Write-Color "    $($p.Label) copy: $($copy.Reason); left as it is" 203 }
+      elseif ($copy.State -eq 'missing' -or $copy.State -eq 'differs') { Write-Host "    copied $($p.Path) from main to $($p.Dest)" }
     } catch { Write-Color "    $($p.Label) copy: $($_.Exception.Message)" 203 }
   }
   # Saved workflows: each workflows/*.js becomes ~/.claude/workflows/<file>; a workflow the user added there stays.
@@ -4774,19 +4836,19 @@ if (-not $Check) {
   } catch { Write-Color "    designer settings: $($_.Exception.Message)" 203 }
   try {
     $pathAdded = $false
-    foreach ($f in @(Install-DesignerLauncher $designerBin $designerSettings $designerPluginCopy { param([string]$dir) $script:pathAdded = Add-UserPathEntry $dir })) {
+    foreach ($f in @(Install-DesignerLauncher $launcherBin $designerSettings $designerPluginCopy { param([string]$dir) $script:pathAdded = Add-UserPathEntry $dir })) {
       if ($f.State -ne 'same') { Write-Host "    wrote $($f.Path)" }
     }
-    if ($pathAdded) { Write-Color "    added $designerBin to your user Path: type designer in a new Windows Terminal tab or a shell started from Start or Win+R (a shell open now keeps its old Path)" 228 }
+    if ($pathAdded) { Write-Color "    added $launcherBin to your user Path: type designer in a new Windows Terminal tab or a shell started from Start or Win+R (a shell open now keeps its old Path)" 228 }
   } catch { Write-Color "    designer launcher: $($_.Exception.Message)" 203 }
   # The lead launcher (#293): the `lead` command beside designer, which starts a project's lead agent with step 3's lead
   # plugin copy. A failure is its row's.
   try {
     $pathAdded = $false
-    foreach ($f in @(Install-LeadLauncher $designerBin $leadPluginCopy { param([string]$dir) $script:pathAdded = Add-UserPathEntry $dir })) {
+    foreach ($f in @(Install-LeadLauncher $launcherBin $leadPluginCopy { param([string]$dir) $script:pathAdded = Add-UserPathEntry $dir })) {
       if ($f.State -ne 'same') { Write-Host "    wrote $($f.Path)" }
     }
-    if ($pathAdded) { Write-Color "    added $designerBin to your user Path: type lead in a new Windows Terminal tab or a shell started from Start or Win+R (a shell open now keeps its old Path)" 228 }
+    if ($pathAdded) { Write-Color "    added $launcherBin to your user Path: type lead in a new Windows Terminal tab or a shell started from Start or Win+R (a shell open now keeps its old Path)" 228 }
   } catch { Write-Color "    lead launcher: $($_.Exception.Message)" 203 }
   try {
     $taste = Install-TasteNotesFolder $syncDir
@@ -5262,9 +5324,9 @@ Add-SameRow 'Pre-merge gate' '~/.claude/skills/pre-merge-review/gate.py' $(if ($
 try { $sameRows += (Remove-RetiredSkills $retiredSkills (Join-Path $claudeDir 'skills') $backup -DryRun).Row } catch { Add-SameRow 'Retired skills' "none of $($retiredSkills -join ', ') in ~/.claude/skills" "unreadable: $($_.Exception.Message)" $false }
 # A retired agent file left on the PC loads in every session (#292).
 try { $sameRows += (Remove-RetiredAgents $retiredAgents $agentsDir $backup -DryRun).Row } catch { Add-SameRow 'Retired agents' "none of $($retiredAgents -join ', ') in ~/.claude/agents" "unreadable: $($_.Exception.Message)" $false }
-# The plugin copies the launchers load (#292): each the same files as this clone's plugins/<name>.
+# The plugin copies the launchers load (#292): each the same files as plugins/<name> on this clone's main branch.
 foreach ($p in $pluginCopies) {
-  try { $sameRows += Get-PluginCopyRow $p.Label $p.Source $p.Dest } catch { Add-SameRow "$($p.Label) copy" "the same files as $($p.Source), in $($p.Dest)" "unreadable: $($_.Exception.Message)" $false }
+  try { $sameRows += Get-PluginCopyRow $p.Label $repo $p.Path $p.Dest $pluginGit } catch { Add-SameRow "$($p.Label) copy" "the same files as $($p.Path) on main, in $($p.Dest)" "unreadable: $($_.Exception.Message)" $false }
 }
 # The builders' check hooks lint with these two; without them every edit's check fails.
 $ruffVersion = Get-RuffVersion $ruffCli
@@ -5311,16 +5373,16 @@ try {
 # The designer (#196): its settings file, the launcher's files and which file each shell of the shell matrix runs for
 # `designer` (each shell started from its exe; one the PC lacks reads kept), and the taste-notes folder.
 try { $sameRows += Get-DesignerSettingsRow $designerSettings } catch { Add-SameRow 'Designer settings' $designerSettings "unreadable: $($_.Exception.Message)" $false }
-$designerShells = @{
+$shellExes = @{
   'powershell' = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'); 'pwsh' = $pwshPath
   'git-bash' = $(if (Test-Path -LiteralPath $gitBash -PathType Leaf) { $gitBash } else { '' }); 'cmd' = $env:ComSpec
 }
-# Each shell is asked with the Path a shell opened now gets, so a check run from a terminal older than the install
-# still finds designer; this process's own Path stays as it is.
-$designerPath = Get-RegistryPath
-try { $sameRows += Get-DesignerCommandRows $designerBin $designerSettings $designerPluginCopy { param([string]$shell) Resolve-ShellCommand $shell $designerShells[$shell] 'designer' $designerPath } } catch { Add-SameRow 'Designer launcher' "designer.cmd and designer in $designerBin" "unreadable: $($_.Exception.Message)" $false }
+# Each shell of $shellExes is asked with the Path a shell opened now gets, so a check run from a terminal older than the
+# install still finds designer and lead; this process's own Path stays as it is.
+$newShellPath = Get-RegistryPath
+try { $sameRows += Get-DesignerCommandRows $launcherBin $designerSettings $designerPluginCopy { param([string]$shell) Resolve-ShellCommand $shell $shellExes[$shell] 'designer' $newShellPath } } catch { Add-SameRow 'Designer launcher' "designer.cmd and designer in $launcherBin" "unreadable: $($_.Exception.Message)" $false }
 # The lead launcher (#293): its files and which file each shell runs for `lead`, asked the same way.
-try { $sameRows += Get-LeadCommandRows $designerBin $leadPluginCopy { param([string]$shell) Resolve-ShellCommand $shell $designerShells[$shell] 'lead' $designerPath } } catch { Add-SameRow 'Lead launcher' "lead.cmd and lead in $designerBin" "unreadable: $($_.Exception.Message)" $false }
+try { $sameRows += Get-LeadCommandRows $launcherBin $leadPluginCopy { param([string]$shell) Resolve-ShellCommand $shell $shellExes[$shell] 'lead' $newShellPath } } catch { Add-SameRow 'Lead launcher' "lead.cmd and lead in $launcherBin" "unreadable: $($_.Exception.Message)" $false }
 try { $sameRows += (Install-TasteNotesFolder $syncDir -DryRun).Row } catch { Add-SameRow 'Taste notes folder' "$syncDir\designer" "unreadable: $($_.Exception.Message)" $false }
 # The designer plugins (#201): each installed and off at user scope, and logo-design-skill's checkout at the pin and
 # known as its marketplace. Reads only.

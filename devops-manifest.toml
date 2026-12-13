@@ -480,12 +480,12 @@ decided = "#182, #197, #220"
 name = "Installer designer command"
 status = "shipped"
 area = "installer-dev"
-does = "Writes ~/.claude/designer-settings.json (effortLevel high, the designer plugins on) and the `designer` command into %LOCALAPPDATA%\\designer-tools\\bin on the user Path: designer.cmd for cmd and both PowerShells and an extensionless script for Git Bash, each running `claude --agent designer:designer --settings <that file> --plugin-dir <the installed designer plugin copy>` with the typed arguments, or with /designer:loop as the first turn when none are typed. The `Designer settings`, `Designer launcher` and per-shell `designer in <shell>` rows check what each shell runs, with the PATH a new shell gets."
+does = "Writes ~/.claude/designer-settings.json (effortLevel high, the third-party designer plugins on) and the `designer` command into %LOCALAPPDATA%\\designer-tools\\bin on the user Path: designer.cmd for cmd and both PowerShells and an extensionless script for Git Bash, each running `claude --agent designer:designer --settings <that file> --plugin-dir <the installed designer plugin copy>` with the typed arguments, or with /designer:loop as the first turn when none are typed. The `Designer settings`, `Designer launcher` and per-shell `designer in <shell>` rows check what each shell runs, with the PATH a new shell gets."
 needs = ["feature:installer-plugin-copies", "feature:plugin-designer"]
 decided = "#182, #196, #215, #285"
 
 [feature.installer-designer-plugins]
-name = "Installer designer plugins"
+name = "Installer third-party designer plugins"
 status = "shipped"
 area = "installer-dev"
 does = "On every run, after the clean slate, checks out kaankiziltug/logo-design-skill at e9eaddc in %LOCALAPPDATA%\\designer-tools, adds it as the logo-design-skill marketplace (one known from elsewhere is removed first), installs logo-design and frontend-design at user scope where missing and turns each off there. The `Designer plugins` row names each gap."
@@ -649,7 +649,7 @@ decided = "#182, #197"
 name = "Installer plugin copies from main"
 status = "shipped"
 area = "installer-dev"
-does = "Copies the lead plugin and the designer plugin (plugins/lead, plugins/designer) from the clone into ~/.claude/claude-setup-plugins\\<name> on every run from main, which the lead and designer launchers load by --plugin-dir, so no session runs the clone's checked-out branch; a copy that differs is replaced whole, and no __pycache__ is copied or compared. The `Lead plugin copy` and `Designer plugin copy` rows fail a missing copy or name each file missing, changed or extra."
+does = "Copies the lead plugin and the designer plugin (plugins/lead, plugins/designer) as the clone's main branch holds them, read from git archive into memory (main's own checkout filters, so the bytes a checkout of main writes) and never from the working tree, into ~/.claude/claude-setup-plugins\\<name> on every run, which the lead and designer launchers load by --plugin-dir, so no session runs the clone's checked-out branch; a copy that differs is replaced whole, and no __pycache__ is copied or compared. The `Lead plugin copy` and `Designer plugin copy` rows compare against main the same way, writing nothing, and fail a missing copy, name each file missing, changed or extra, or say why main gives none (git not found, no main branch, no plugins/<name> on main), which leaves the copy as it is."
 needs = ["feature:plugin-lead", "feature:plugin-designer"]
 decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13)"
 
@@ -725,7 +725,7 @@ decided = "#176, #177, #179, #185"
 name = "Installer settings merge"
 status = "shipped"
 area = "installer-dev"
-does = "Merges the template into ~/.claude/settings.json on every run after the first: env and skillOverrides key by key, modelSettings model by model and key by key, permissions with arrays unioned, every other key the template's; a key the template drops stays on the PC unless a step takes it back. The template sets no enabledPlugins, so the designer plugins' off switches and Matt Pocock's on switch survive every merge."
+does = "Merges the template into ~/.claude/settings.json on every run after the first: env and skillOverrides key by key, modelSettings model by model and key by key, permissions with arrays unioned, every other key the template's; a key the template drops stays on the PC unless a step takes it back. The template sets no enabledPlugins, so the third-party designer plugins' off switches and Matt Pocock's on switch survive every merge."
 decided = "commit f8af9af, #17, #80, #285 (C28)"
 
 [feature.installer-shared-memory]
