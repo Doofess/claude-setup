@@ -3920,6 +3920,7 @@ $fakeClaude = {
   } elseif ($args.Count -eq 5 -and $cmd -like 'plugin disable * --scope user') {
     & $turn $args[2] $false
   } elseif ($args.Count -eq 5 -and $cmd -like 'plugin enable * --scope user') {
+    if ($in.enableFail) { Write-Output 'Failed to enable plugin: settings.json is locked'; $global:LASTEXITCODE = 1; return }
     & $turn $args[2] $true
   } elseif ($args.Count -eq 5 -and $cmd -like 'plugin uninstall * --scope project') {
     # The install made from the folder it runs in; it rewrites that folder's .claude/settings.json, as an install does.
@@ -4747,6 +4748,83 @@ class MattPluginBase:
                                            % (MATT, d) for d in folders[:2]])
         self.assertEqual(self.files(folders[0]), tracked)
         self.assertEqual(self.row()[1], "ok")   # the row reads user scope alone
+
+    def assert_project_installs_kept(self, out, folders, tracked, failure, state):
+        """No project-scope uninstall ran: the failure, then why the installs stay; each clone's files and the CLI's
+        project-scope records as they were, and the row failing."""
+        self.assertEqual(out["Failures"], [failure, "kept the project-scope installs of %s in %s: it is %s at user scope"
+                                           % (MATT, ", ".join(folders[:2]), state)])
+        self.assertEqual(out["Gone"], [folders[3]])   # it loads nothing, so it is no copy to keep
+        self.assertNotIn("claude plugin uninstall %s --scope project" % MATT, self.calls())
+        for d in folders[:3]:
+            self.assertEqual(self.files(d), tracked[d], d)
+        listed = self.load(os.path.join(self.state, "plugins.json"))
+        self.assertEqual(sorted(p.get("projectPath", "") for p in listed if p["scope"] == "project"), sorted(folders))
+        self.assertEqual(self.row()[1], "FAIL")
+
+    def test_a_failed_user_scope_install_keeps_each_project_scope_install(self):
+        # Offline, the install fails: the project-scope installs are the PC's only copy of Matt, so builders keep tdd.
+        folders = self.clones()
+        tracked = {d: self.files(d) for d in folders[:3]}
+        out = self.install(installFail=MATT)
+        self.assert_project_installs_kept(
+            out, folders, tracked,
+            "claude plugin install %s --scope user failed: Failed to install plugin: request timed out" % MATT, "not installed")
+
+    def matt_off_at_user_scope(self):
+        """Matt installed and off at user scope beside the clones' project-scope installs, as before #291."""
+        listed = self.load(os.path.join(self.state, "plugins.json"))
+        self.save(os.path.join(self.state, "plugins.json"), listed + [{"id": MATT, "scope": "user", "enabled": False}])
+        self.save(self.settings, {"enabledPlugins": {MATT: False}})
+
+    def test_a_failed_enable_keeps_each_project_scope_install(self):
+        folders = self.clones()
+        self.matt_off_at_user_scope()
+        tracked = {d: self.files(d) for d in folders[:3]}
+        out = self.install(enableFail=True)
+        self.assert_project_installs_kept(
+            out, folders, tracked,
+            "claude plugin enable %s --scope user failed: Failed to enable plugin: settings.json is locked" % MATT, "off")
+
+    def test_once_the_enable_turns_matt_on_each_project_scope_install_is_uninstalled(self):
+        folders = self.clones()
+        self.matt_off_at_user_scope()
+        out = self.install()
+        self.assertEqual((out["Failures"], out["Gone"]), ([], [folders[3]]), out)
+        self.assertEqual(self.calls(), ["claude plugin enable %s --scope user" % MATT]
+                         + ["claude plugin uninstall %s --scope project" % MATT] * 2)
+        self.assertEqual(self.row(), ("installed and on at user scope", "ok"))
+
+    def test_matt_on_at_user_scope_with_a_load_error_keeps_each_project_scope_install(self):
+        # The row's ok is the bar: a user-scope copy that fails to load gives no session his skills either.
+        folders = self.clones()
+        listed = self.load(os.path.join(self.state, "plugins.json"))
+        self.save(os.path.join(self.state, "plugins.json"), listed + [{
+            "id": MATT, "scope": "user", "enabled": True, "errors": ["Plugin failed to load: bad hooks.json"],
+            "errorDetails": [{"type": "generic-error"}]}])
+        self.save(self.settings, {"enabledPlugins": {MATT: True}})
+        tracked = {d: self.files(d) for d in folders[:3]}
+        out = self.install()
+        self.assertEqual(out["Failures"], ["kept the project-scope installs of %s in %s: it is on at user scope with an "
+                                           "error: Plugin failed to load: bad hooks.json"
+                                           % (MATT, ", ".join(folders[:2]))])
+        self.assertEqual(out["Gone"], [folders[3]])
+        self.assertEqual(self.calls(), [])
+        for d in folders[:3]:
+            self.assertEqual(self.files(d), tracked[d], d)
+        self.assertEqual(self.row()[1], "FAIL")
+
+    def test_matt_on_with_a_load_error_and_no_project_install_is_a_failure(self):
+        # The run prints a failure in red; with neither Done nor Failures it would print "installed and on" in grey.
+        self.save(self.known, {"claude-plugins-official": {"source": {"source": "github", "repo": "anthropics/claude-plugins-official"}}})
+        self.save(os.path.join(self.state, "plugins.json"), [{
+            "id": MATT, "scope": "user", "enabled": True, "errors": ["Plugin failed to load: bad hooks.json"],
+            "errorDetails": [{"type": "generic-error"}]}])
+        self.save(self.settings, {"enabledPlugins": {MATT: True}})
+        out = self.install()
+        self.assertEqual((out["Done"], out["Failures"], out["Gone"]),
+                         ([], ["%s: it is on at user scope with an error: Plugin failed to load: bad hooks.json" % MATT], []))
+        self.assertEqual(self.calls(), [])
 
 
 per_engine(MattPluginBase, globals())

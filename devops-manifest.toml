@@ -588,7 +588,7 @@ decided = "#75, #80, #220"
 name = "Installer Matt Pocock's plugin"
 status = "shipped"
 area = "installer-dev"
-does = "On every run, after the clean slate, installs mattpocock-skills@claude-plugins-official at user scope when `claude plugin list --json` does not show it there (adding the claude-plugins-official marketplace first when it is missing) and turns it on there with `claude plugin enable --scope user` when it is off, never through the template; then uninstalls each install of it at project scope in its clone, putting back the .claude/settings.json the uninstall rewrites; -Project never installs it, whichever file names it. The `Matt Pocock plugin` row fails while it is not installed and on at user scope, or carries an error."
+does = "On every run, after the clean slate, installs mattpocock-skills@claude-plugins-official at user scope when `claude plugin list --json` does not show it there (adding the claude-plugins-official marketplace first when it is missing) and turns it on there with `claude plugin enable --scope user` when it is off, never through the template; then, once a fresh read shows it on at user scope with no error, uninstalls each install of it at project scope in its clone, putting back the .claude/settings.json the uninstall rewrites, and otherwise keeps those installs and names them as a failure with the reason; -Project never installs it, whichever file names it. The `Matt Pocock plugin` row fails while it is not installed and on at user scope, or carries an error."
 needs = ["the claude CLI"]
 decided = "#82, #87, #285 (C25, C28; #294)"
 
