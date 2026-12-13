@@ -18,7 +18,7 @@
      the saved workflows (workflows/*.js, into ~/.claude/workflows/, where a
      workflow the user added stays) into ~/.claude, deletes the retired skill folders ~/.claude/skills/app-icon, the
      five designer-* ones and setup-check (copied into the backup folder's skills\ first) and the retired agent files
-     ~/.claude/agents/designer.md and design-critic.md (copied into its agents\ first), copies plugins/lead and
+     ~/.claude/agents/designer.md and design-critic.md (copied into its agents\ first), copies main's plugins/lead and
      plugins/designer to ~/.claude/claude-setup-plugins\<name>, the copies the launchers load (a file the plugin no
      longer has goes; no __pycache__), writes global/CLAUDE.md as ~/.claude/CLAUDE.md when that
      is missing or differs (after step 2, which deletes the old one once per PC), and clones Doofess/agent-wiki to
