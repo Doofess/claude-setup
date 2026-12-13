@@ -300,15 +300,18 @@ class RosterTest(unittest.TestCase):
         # #286 (D1) and PR #288 review round 1: with demo_guard gone the rule is an instruction, and it binds every agent
         # with a shell, a demo or not: any shell can end the window host or the user's own session. Round 2 (D3, the
         # owner): only a process the agent started, by its PID; never the terminal's processes or a port killer. The
-        # agents that can run a demo also stop it only through the stop script.
-        for name in ROSTER:
-            lines = lines_with_text(self.agents[name][1], "Stop only processes you started yourself, by their PID")
+        # agents that can run a demo also stop it only through the stop script, as the live-check skill says too.
+        with open(os.path.join(ROOT, ".claude", "skills", "live-check", "SKILL.md"), encoding="utf-8") as f:
+            docs = {"live-check skill": f.read(), **{name: self.agents[name][1] for name in ROSTER}}
+        for name, text in docs.items():
+            lines = lines_with_text(text, "Stop only processes you started yourself, by their PID")
             self.assertEqual(len(lines), 1, name)
             for token in ("Never stop `claude.exe`, `WindowsTerminal.exe`, OpenConsole or conhost",
                           "never use a port killer (`kill-port`, `fkill`)",
                           "Windows Terminal hosts every window and the user's own session is a `claude.exe`"):
                 self.assertIn(token, lines[0], name)
-            self.assertEqual("`stop-demo.ps1` with its literal token" in lines[0], name in DEMO_RUNNERS, name)
+            demo = name in DEMO_RUNNERS or name == "live-check skill"
+            self.assertEqual("`stop-demo.ps1` with its literal token" in lines[0], demo, name)
 
     def test_only_the_live_checker_has_the_browser_and_only_the_platform_scout_has_the_docs(self):
         for name in ROSTER:

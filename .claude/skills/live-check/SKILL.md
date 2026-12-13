@@ -36,7 +36,7 @@ Three scripts, run from the repo root with `pwsh -NoProfile -File`, and `empty_s
 - Stops only the `claude.exe` whose command line carries `livecheck-<token>.json` and prints what it stopped. It never stops Windows Terminal, OpenConsole, conhost or a parent.
 - Then, always, sends `WM_CLOSE` to its window (`LIVECHK` and the token's first 8 hex) and removes the temp settings file and a `-Then` demo's markers beside it: also when the demo had already exited, or exited during the stop, or the stop was denied.
 - Exit 0 when the demo is stopped or was already gone. Exit 1 for a denied stop, and for more than one such process, where it stops and closes nothing.
-- Stop a kept demo only through this script, as the whole command with the token written out, and never `WindowsTerminal.exe` or any other `claude.exe` by hand: Windows Terminal hosts every window and the user's own session is a `claude.exe`. This rule is an instruction; no guard enforces it.
+- Stop only processes you started yourself, by their PID, and a kept demo only through `stop-demo.ps1` with its literal token, as the whole command with the token written out. Never stop `claude.exe`, `WindowsTerminal.exe`, OpenConsole or conhost, and never use a port killer (`kill-port`, `fkill`): Windows Terminal hosts every window and the user's own session is a `claude.exe`. This rule is an instruction; no guard enforces it.
 
 ## A project folder: C:\dev\livecheck-scratch
 
