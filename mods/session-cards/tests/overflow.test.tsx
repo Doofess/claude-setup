@@ -474,15 +474,15 @@ test('rank decides a collision, reset times included', () => {
   // The moved 7D bar (rank 2) outranks the 5H reset (3), so the reset gives way and the bar shows on the right.
   const r = record({
     under: [{ col: 87, rank: 3, spans: [span('1h59m')] }],
-    bars: [{ col: 95, rank: 2, spans: [span(' 7D ████████ 32%  → 4d21h')] }],
+    bars: [{ col: 95, rank: 2, spans: [span('\u{F073} 7D ████████ 32%  → 4d21h')] }],
     right: [{ rank: 5, spans: [span('$0.12')] }, { rank: 6, spans: [span('\u{F0150} 0m')] }],
   })
   const end = 104 - 4 - HINT_X - 27
-  const bar = ' 7D ████████ 32%  → 4d21h'
+  const bar = '\u{F073} 7D ████████ 32%  → 4d21h'
   expect(placedText(placeRow(r, 22, 104))).toEqual([{ col: end - cellsOf(bar), text: bar }])
   // With room for both, the reset keeps its place and the bar lines up after it with a separator.
   expect(placedText(placeRow(r, 22, 145))).toEqual([
-    { col: 87 - HINT_X - 27, text: '1h59m │  7D ████████ 32%  → 4d21h' },
+    { col: 87 - HINT_X - 27, text: '1h59m │ \u{F073} 7D ████████ 32%  → 4d21h' },
     { col: 145 - 4 - HINT_X - 27 - cellsOf('$0.12 │ \u{F0150} 0m'), text: '$0.12 │ \u{F0150} 0m' },
   ])
 })
