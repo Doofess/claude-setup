@@ -25,13 +25,6 @@ hooks:
           command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" builder
           timeout: 30
           onFailure: block
-    # Why: live-check is model-invocable, so any agent can start a demo; WindowsTerminal.exe hosts every window and the user's own session is a claude.exe, so a demo is stopped only through stop-demo.ps1 and its literal token.
-    - matcher: Bash|PowerShell
-      hooks:
-        - type: command
-          command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/demo_guard.py"
-          timeout: 30
-          onFailure: block
 ---
 
 You build the session-cards mod: `mods/session-cards` (`hooks/register.tsx`, `hooks/neon.ts`, `tests/`, `types/`).
@@ -57,8 +50,8 @@ You build the session-cards mod: `mods/session-cards` (`hooks/register.tsx`, `ho
 - The overflow record is a contract with `statusbar.py`. If a ticket changes its shape, report it so the status bar side gets its own ticket.
 
 ## Guards
+- Stop only processes you started yourself, by their PID, and a kept live-check demo only through `stop-demo.ps1` with its literal token, as the live-check skill says. Never stop `claude.exe`, `WindowsTerminal.exe`, OpenConsole or conhost, and never use a port killer (`kill-port`, `fkill`): Windows Terminal hosts every window and the user's own session is a `claude.exe`.
 - Edits are linted on save (`check_edit.py`), so a finding reaches you on the edit that caused it. Fix what it reports.
-- Process stops are refused (`demo_guard.py`): a stop word anywhere in the command, so search for one as `k[i]ll`. Demos are the live checker's, stopped only through `stop-demo.ps1`. Windows Terminal hosts every window and the user's own session is a `claude.exe`.
 - Pushes are refused and gh is read-only (`git_guard.py`): `git push`, `send-pack` and `subtree push`, and every gh call but a read (`gh pr view|list|diff|checks`, `gh issue view`, a REST `gh api` GET; no `gh api graphql`). Your branch reaches the remote only through the merger and the lead writes to GitHub, so nothing unreviewed is published. It counts a `git` or `gh` word anywhere in a command as a call, so change text holding those words with Edit or Write, as the ticket loop says. If a guard blocks something you need, report it; never route around it.
 
 ## Ticket loop
