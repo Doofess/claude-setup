@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { Register, ThemeKey, Timer } from 'claude-code'
+import type { EngineInterface, Register, ThemeKey, Timer } from 'claude-code'
 
 import type { TurnRecord } from '../types'
 import { neon, NEON_MS } from './neon'
@@ -16,15 +16,29 @@ export function promptText(text: string): string {
 }
 
 
-/** A prompt's key in the store: its length and the 32-bit FNV-1a hash of its text, so the store never holds the text. */
+/**
+ * A prompt's key in the store: its length and the 64-bit FNV-1a hash of its text (one UTF-16 unit a step), so the store
+ * never holds the text. Two prompts of one length that share 32 bits of hash (`declinate`, `macallums`) would share
+ * records; 64 bits make that about 4e9 times less likely. The sum runs in four 16-bit limbs, lowest first, as no
+ * Number holds 64 bits: the prime is 2^40 + 0x1b3.
+ */
 function promptKey(text: string): string {
-  let hash = 0x811c9dc5
+  let [v0, v1, v2, v3] = [0x2325, 0x8422, 0x9ce4, 0xcbf2]
 
   for (let i = 0; i < text.length; i++) {
-    hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193)
+    v0 ^= text.charCodeAt(i)
+    const t0 = v0 * 0x1b3
+    const t1 = v1 * 0x1b3 + (t0 >>> 16)
+    const t2 = v2 * 0x1b3 + (v0 << 8) + (t1 >>> 16)
+    v3 = (v3 * 0x1b3 + (v1 << 8) + (t2 >>> 16)) & 0xffff
+    v0 = t0 & 0xffff
+    v1 = t1 & 0xffff
+    v2 = t2 & 0xffff
   }
 
-  return `${text.length}:${(hash >>> 0).toString(36)}`
+  const hex = [v3, v2, v1, v0].map(limb => limb.toString(16).padStart(4, '0')).join('')
+
+  return `${text.length}:${hex}`
 }
 
 
@@ -291,6 +305,56 @@ async function bump($: Parameters<typeof update>[0], record: AgentRecord): Promi
   if (record.finishedAt !== undefined) {
     await update($, agentChange, n => n + 1)
   }
+}
+
+/** Ends a record that still runs, as of now. */
+async function end($: EngineInterface, record: AgentRecord): Promise<void> {
+  if (record.finishedAt === undefined) {
+    record.finishedAt = await $.clock.now()
+    await bump($, record)
+  }
+}
+
+/** One of the mod's `$.clock.every` timers, and the time it ticked to: its start plus a period for each tick. */
+type Ticker = { timer?: Timer; at: number }
+
+/**
+ * Starts `ticker`, every `ms`, while `needed()` holds: each period runs `tick`, and the first that finds nothing
+ * needs it cancels it. A refused period ends the interval with no word to the mod (d.ts, `$.clock.every`), so one
+ * three periods behind the clock is taken as ended and started again.
+ */
+async function keepTicking(
+  $: EngineInterface,
+  ticker: Ticker,
+  ms: number,
+  needed: () => boolean,
+  tick: () => Promise<unknown>,
+): Promise<void> {
+  if (!needed()) {
+    return
+  }
+
+  const now = await $.clock.now()
+
+  if (ticker.timer !== undefined && now - ticker.at <= 3 * ms) {
+    return
+  }
+
+  ticker.timer?.cancel()
+  ticker.at = now
+  const timer = $.clock.every(ms, () => {
+    if (needed()) {
+      ticker.at += ms
+      return tick()
+    }
+
+    timer.cancel()
+
+    if (ticker.timer === timer) {
+      ticker.timer = undefined
+    }
+  })
+  ticker.timer = timer
 }
 
 /** One run of the status bar's overflow: `colour` is a colour name, a hex string, or null for the default. */
@@ -616,10 +680,14 @@ export const register: Register = on => {
   }
 
   // Each timer period is a dispatch through the host, so a timer runs only while something needs it, and none in a
-  // session no one sees. `every` stops at a hot reload, which starts these over too.
-  let interactive = true
-  let seconds: Timer | undefined
-  let pulse: Timer | undefined
+  // session no one sees. `every` stops at a hot reload, which starts these over too. A reload raises no session.start,
+  // so `interactive` starts unknown (no timer) and the first spawn asks the session whether anything draws it.
+  let interactive: boolean | undefined
+  // A running agent's row shows its elapsed time: a tick each second while one runs, which lapses once none does. A
+  // running Fable agent's row pulses (neon): one tick per frame, while one runs. A spawn starts them, and so does a
+  // step, should another mod's hook have ended one by refusing a period.
+  const seconds: Ticker = { at: 0 }
+  const pulse: Ticker = { at: 0 }
 
   // The hint line's lookups, kept for its redraws: the overflow files' folder (null: no home folder; undefined: not
   // looked up since the session started), and the last text read with what it parsed to.
@@ -654,12 +722,33 @@ export const register: Register = on => {
 
   // The Agent call wraps the agent's whole run: it returns at completion, or at
   // once when the agent was backgrounded (from the start or by ctrl+b mid-run).
+  // Any other end of the call (an error, a deny, a throw beneath) ends the run too:
+  // no turn.complete may follow, and a record left running keeps the timers on.
   on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
-    const answer = await next(e)
+    let answer: Awaited<ReturnType<typeof next>>
+
+    try {
+      answer = await next(e)
+    } catch (error) {
+      const record = agents.get(e.tool_use_id)
+
+      if (record !== undefined) {
+        await end($, record)
+      }
+
+      throw error
+    }
+
     const record = agents.get(e.tool_use_id)
     const status = answer.result === undefined ? undefined : (answer.result as { status?: string }).status
 
-    if (record !== undefined && status !== undefined) {
+    if (record === undefined) {
+      return answer
+    }
+
+    if (answer.isError === true || answer.deny !== undefined || answer.result === undefined) {
+      await end($, record)
+    } else if (status !== undefined) {
       const now = await $.clock.now()
 
       if (status === 'async_launched' || status === 'remote_launched') {
@@ -720,28 +809,12 @@ export const register: Register = on => {
       prune()
     }
 
-    // A running agent's row shows its elapsed time: a tick each second while one runs, which lapses once none does.
-    if (interactive && seconds === undefined) {
-      seconds = $.clock.every(1000, () => {
-        if (any(runs)) {
-          return update($, agentTick, n => n + 1)
-        }
+    // "Empty in a plain -p run" (d.ts, `$.session.surfaces`).
+    interactive ??= (await $.session.surfaces()).length > 0
 
-        seconds?.cancel()
-        seconds = undefined
-      })
-    }
-
-    // A running Fable agent's row pulses (neon): one tick per frame, while one runs.
-    if (interactive && pulse === undefined && any(pulses)) {
-      pulse = $.clock.every(NEON_MS, () => {
-        if (any(pulses)) {
-          return update($, neonTick, n => n + 1)
-        }
-
-        pulse?.cancel()
-        pulse = undefined
-      })
+    if (interactive) {
+      await keepTicking($, seconds, 1000, () => any(runs), () => update($, agentTick, n => n + 1))
+      await keepTicking($, pulse, NEON_MS, () => any(pulses), () => update($, neonTick, n => n + 1))
     }
 
     await update($, agentTick, n => n + 1)
@@ -754,6 +827,11 @@ export const register: Register = on => {
   // steps from the hook is unchecked. Either way such a step finds no record below and changes nothing.
   on('turn.step', { agentId: /./ }, async function* ($, e, next) {
     const record = known(e.agentId)
+
+    if (interactive && record !== undefined && runs(record)) {
+      await keepTicking($, seconds, 1000, () => any(runs), () => update($, agentTick, n => n + 1))
+      await keepTicking($, pulse, NEON_MS, () => any(pulses), () => update($, neonTick, n => n + 1))
+    }
 
     // The effort is the step's own, known before it streams: the row shows it from the first step's start.
     if (record !== undefined && e.effort !== undefined && record.effort !== String(e.effort)) {
@@ -880,6 +958,26 @@ export const register: Register = on => {
   // forever: the engine's Stop lists the background work still in flight, so a shell missing there has ended (its
   // `id` is the Bash result's backgroundTaskId, observed on 2.1.337). The field is optional: absent, it says nothing.
   on('classic.Stop', async ($, e, next) => {
+    // A background agent stopped with no turn.complete (TaskStop, a kill) would run on here forever: the session's own
+    // list says which agents still run, by the id agent.spawn answered (d.ts, AgentInfo). One it no longer lists, or
+    // lists as ended, is over.
+    const background = [...byAgentId].filter(([, id]) => {
+      const a = agents.get(id)
+      return a !== undefined && a.background && runs(a)
+    })
+
+    if (background.length > 0) {
+      const live = new Set((await $.agent.list()).filter(a => a.taskStatus === 'running' || a.taskStatus === 'pending' || a.taskStatus === 'paused').map(a => a.id))
+
+      for (const [agentId, id] of background) {
+        const record = agents.get(id)
+
+        if (record !== undefined && !live.has(agentId)) {
+          await end($, record)
+        }
+      }
+    }
+
     const tasks = e.background_tasks
 
     if (tasks !== undefined) {
@@ -1024,6 +1122,16 @@ export const register: Register = on => {
     }
 
     return next(e)
+  })
+
+  // A slash command may change the commands with no turn to end (/plugin, /reload-plugins, /clear): every one raises
+  // command.run, the engine's own too (d.ts), so the names go stale once it has run.
+  on('command.run', async (_, e, next) => {
+    try {
+      return await next(e)
+    } finally {
+      commandsFresh = false
+    }
   })
 
   on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {

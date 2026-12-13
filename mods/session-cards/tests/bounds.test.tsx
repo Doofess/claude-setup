@@ -75,12 +75,19 @@ test('thousands of prompts, 20 KB ones among them, keep the prompt store small, 
   await first.unmount()
 })
 
-/** How many `$.clock.every` periods ran beneath the plugin, by their length in ms. */
-const timerPeriods = (on: On) => {
+/**
+ * How many `$.clock.every` periods ran beneath the plugin, by their length in ms. A period `refuse` names is refused, as
+ * another mod's `clock.every` hook may, and not counted.
+ */
+const timerPeriods = (on: On, refuse: (ms: number) => boolean = () => false) => {
   const by: Record<number, number> = {}
 
   on('*', (_, e, next) => {
     if (next.is('clock.every', e)) {
+      if (refuse(e.ms)) {
+        return { deny: 'not now' } as never
+      }
+
       by[e.ms] = (by[e.ms] ?? 0) + 1
     }
 
@@ -191,6 +198,111 @@ test('past a thousand finished agents only the newest thousand keep their record
   expect(await rowText(running)).toMatch(/Running worker · .*Sonnet {2}task long {3}18m 20s · 0$/)
   await running.unmount()
 })
+
+/** The Agent call the model made for `spawnAgent`'s agent, as the engine raises it at `tool.call`. */
+const callAgent = ($: Parameters<TestBody>[0]) =>
+  $.tool.call({ tool: 'Agent', tool_use_id: 'tu1', description: 'd', prompt: 'p' } as never)
+
+/** Whether the second timer still runs: the 1 s periods over the next ten seconds. */
+const secondsAfter = async (periods: ReturnType<typeof timerPeriods>, time: { advance: (ms: number) => Promise<void> }) => {
+  await time.advance(1000)
+  periods.clear()
+  await time.advance(10_000)
+
+  return periods.by[1000] ?? 0
+}
+
+// An Agent call ends in one of the ToolCallResult shapes (d.ts 2.1.346, `export type ToolCallResult`): a `{ deny }`, a
+// result, or, "when the tool reported an error (it threw, was interrupted, or answered an error)", `{ isError: true }`
+// with the stored error, if any, as `result`. Or `next(e)` rejects: a hook beneath threw.
+const endings: [string, () => object][] = [
+  ['an error', () => ({ ref: 1, isError: true, result: undefined, text: 'the agent failed' })],
+  ['a deny', () => ({ deny: 'refused' })],
+  [
+    'a throw',
+    () => {
+      throw new Error('the call broke')
+    },
+  ],
+]
+
+for (const [ending, answer] of endings) {
+  test(`a foreground agent whose Agent call ends in ${ending} is over: no timer runs on`, async ($, on) => {
+    const periods = timerPeriods(on)
+    const time = mock.clock(on)
+    agentEngine(on, 'claude-fable-5-1')
+    on('tool.call', { tool: 'Agent' }, () => answer() as never)
+    await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+    await spawnAgent($)
+    await callAgent($).catch(() => undefined)
+
+    expect(await secondsAfter(periods, time)).toBe(0)
+    expect(periods.by[500] ?? 0).toBe(0)
+  })
+}
+
+for (const ms of [1000, 500]) {
+  test(`a ${ms} ms timer that another hook ended by refusing a period starts again at the next spawn or step`, async ($, on) => {
+    // d.ts 2.1.346, `$.clock.every`: "One `clock.every` dispatch per period ... a refused period ends the interval."
+    let refusing = false
+    const periods = timerPeriods(on, period => refusing && period === ms)
+    const time = mock.clock(on)
+    on('session.start', (_, e) => ({ cwd: e.cwd }))
+    on('agent.spawn', (_, e) => ({ model: 'claude-fable-5-1', agentId: `a-${e.tool_use_id}` }))
+    on('turn.step', async function* () {
+      return { turnId: 'u1', index: 0, answer: '', toolUses: [], stopReason: 'end_turn', usage: null } as never
+    })
+    on('session.cwd', () => ({ value: 'C:/dev' }))
+    await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+    await spawnAgent($)
+    refusing = true
+    await time.advance(5000)
+    refusing = false
+
+    // The interval has ended: nothing ticks while the agent runs on.
+    periods.clear()
+    await time.advance(5000)
+    expect(periods.by[ms] ?? 0).toBe(0)
+
+    // The agent's next step starts it again.
+    for await (const _ of $.turn.step({ turnId: 'u1', index: 0, model: 'claude-fable-5-1', messageCount: 1, agentId: 'a-tu1' })) {
+      // the chunks are the engine's
+    }
+    periods.clear()
+    await time.advance(3000)
+    expect(periods.by[ms]).toBe(3000 / ms)
+
+    // Ended again: a second agent's spawn starts it again too.
+    refusing = true
+    await time.advance(5000)
+    refusing = false
+    await $.agent.spawn({ prompt: 'p', description: 'd', subagentType: 'worker', tool_use_id: 'tu2', background: false } as never)
+    periods.clear()
+    await time.advance(3000)
+    expect(periods.by[ms]).toBe(3000 / ms)
+  })
+}
+
+// A hot reload runs `register` again with no session.start, so the mod asks the session where it draws: "Empty in a
+// plain -p run" (d.ts 2.1.346, `$.session.surfaces`), `terminal` first under the REPL.
+for (const [where, surfaces, runsTimers] of [
+  ['a -p run', [], false],
+  ['the REPL', ['terminal'], true],
+] as const) {
+  test(`after a hot reload (no session.start), ${where} ${runsTimers ? 'runs' : 'starts no'} timers`, async ($, on) => {
+    const periods = timerPeriods(on)
+    const time = mock.clock(on)
+    agentEngine(on, 'claude-fable-5-1')
+    on('session.surfaces', () => ({ value: surfaces }) as never)
+
+    await spawnAgent($)
+    periods.clear()
+    await time.advance(3000)
+    expect(periods.by).toEqual(runsTimers ? { 1000: 3, 500: 6 } : {})
+  })
+}
 
 test('a session that is not interactive starts no timer', async ($, on) => {
   const periods = timerPeriods(on)

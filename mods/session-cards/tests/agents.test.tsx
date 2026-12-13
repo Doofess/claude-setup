@@ -371,6 +371,64 @@ test('a background agent is done when its turn completes', async ($, on) => {
   await ui.unmount()
 })
 
+/** One of `$.agent.list()`'s entries, in AgentInfo's shape (d.ts 2.1.346, `export type AgentInfo`; `'agent.list': AgentInfo[]`). */
+const listed = (id: string, taskStatus: 'running' | 'completed' | 'failed' | 'killed') => ({
+  id,
+  description: 'Implement Task 1',
+  type: 'worker',
+  status: taskStatus === 'running' ? 'running' : taskStatus,
+  kind: 'local_agent',
+  taskStatus,
+  label: 'Implement Task 1',
+  startTime: 0,
+  cwd: 'C:/dev',
+  tokenCount: 0,
+})
+
+test("a background agent the session no longer runs is done at the turn's end, though no turn.complete came", async ($, on) => {
+  const time = mock.clock(on)
+  engine(on)
+  const agents: object[] = []
+  on('agent.list', () => ({ value: agents }) as never)
+  on('classic.Stop', () => ({}))
+  const stop = () => $.classic.Stop({ stop_hook_active: false } as never)
+
+  const { agentId } = await spawn($, true)
+  await time.advance(5000)
+
+  // Still listed as running: the row runs on.
+  agents.push(listed(agentId as string, 'running'))
+  await stop()
+  await time.advance(1000)
+  const running = await $.ui.mount(ROW(TU, { isRunning: false }))
+  expect(await line(running)).toMatch(/^\u{F0C0} Running worker .* 6s · /u)
+  await running.unmount()
+
+  // Stopped (TaskStop, a kill) with no turn.complete: listed as killed, or not listed at all, it is over.
+  agents.splice(0, agents.length, listed(agentId as string, 'killed'))
+  await stop()
+  await time.advance(10_000)
+  const done = await $.ui.mount(ROW(TU, { isRunning: false }))
+  expect(await line(done)).toMatch(/^\u{F0C0} Ran worker .* done {3}6s · /u)
+  await done.unmount()
+})
+
+test('a background agent missing from the list is done', async ($, on) => {
+  const time = mock.clock(on)
+  engine(on)
+  on('agent.list', () => ({ value: [] }) as never)
+  on('classic.Stop', () => ({}))
+
+  await spawn($, true)
+  await time.advance(2000)
+  await $.classic.Stop({ stop_hook_active: false } as never)
+  await time.advance(10_000)
+
+  const ui = await $.ui.mount(ROW(TU, { isRunning: false }))
+  expect(await line(ui)).toMatch(/^\u{F0C0} Ran worker .* done {3}2s · /u)
+  await ui.unmount()
+})
+
 test('a remote agent is done at launch, with nothing more to hear', async ($, on) => {
   const time = mock.clock(on)
   engine(on, {}, { status: 'remote_launched', taskId: 't', sessionUrl: 'u', description: 'd', prompt: 'p', outputFile: 'o' })

@@ -127,6 +127,51 @@ test('the command names are asked for at most once a turn, and afresh after each
   expect(lists).toBe(3)
 })
 
+test('the command names are asked for afresh after a slash command runs, with no turn between', async ($, on) => {
+  const commands = ['compact']
+  on('command.list', () => ({ value: commands.map(name => ({ name, description: '', source: 'builtin' as const })) }))
+  // Every slash command raises command.run, the engine's own too ("Core is the engine's command", d.ts 2.1.346).
+  on('command.run', () => ({ text: '' }) as never)
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>engine</Text>
+  })
+  const card = async (id: string, text: string) => {
+    const ui = await $.ui.mount(MESSAGE(id, text))
+    const colour = (await ui.find({ type: 'Box' }))?.props.borderColor
+    await ui.unmount()
+
+    return colour
+  }
+
+  expect(await card('c1', '/compact')).toBe('permission')
+
+  // /plugin, /reload-plugins or /clear change the commands and end no turn: the next row reads the new list.
+  commands.splice(0, commands.length, 'fresh')
+  await $.command.run({ command: 'reload-plugins' } as never)
+  expect(await card('c1', '/compact')).toBe('claude')
+  expect(await card('f1', '/fresh')).toBe('permission')
+})
+
+test("a prompt never takes the time of another of its length whose 32-bit FNV-1a hash is the same", async ($, on) => {
+  const time = mock.clock(on, { now: new Date(2026, 11, 14, 9, 0).getTime() })
+  engine(on)
+
+  // Both hash to 0xe20e47d2 under 32-bit FNV-1a, and both are nine letters long.
+  await $.prompt.submit({ text: 'declinate', wait: false, origin: { kind: 'composer' } })
+  const declinate = time.now()
+  await time.advance(5 * 60_000)
+
+  const other = await $.ui.mount(MESSAGE('m1', 'macallums'))
+  expect((await other.find({ type: 'Text', text: /You prompted/ }))?.text).toBe(HEADER)
+  await other.unmount()
+
+  const own = await $.ui.mount(MESSAGE('m2', 'declinate'))
+  expect((await own.find({ type: 'Text', text: /You prompted/ }))?.text).toBe(`${HEADER} · ${clock(declinate)}`)
+  await own.unmount()
+})
+
 test('a row with no recorded time has no clock', async ($, on) => {
   mock.clock(on)
   engine(on)
