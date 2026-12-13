@@ -1,5 +1,5 @@
 ---
-name: designer-app-icons
+name: app-icons
 description: Use in a designer session once the user has chosen a design, to turn it into app icons for Tauri, Electron, Windows, Android, Apple or the web. Each platform's rules, the glyph-plus-background composer, the export and its checker.
 ---
 
@@ -40,7 +40,7 @@ In this skill's `scripts/` folder. They render with resvg and pack `.ico` files 
 - `python "<this skill's folder>/scripts/compose.py" "<glyph.svg>" "<background>" <variant> "<out.svg>"` writes one variant's composed SVG: the group `background`, then the group `glyph`.
 - `python "<this skill's folder>/scripts/export.py" "<glyph.svg>" "<background>" "design/export" <platform> ... [--small "<glyph-small.svg>"]` writes each platform's set into `design/export/<platform>/`, its composed SVGs in `source/`, checks each set, and prints every path. A platform is `windows`, `tauri`, `electron`, `android`, `apple` or `web`; `all` exports the six.
 - `python "<this skill's folder>/scripts/check.py" <platform> "design/export/<platform>"` checks a set again after you change it by hand: every file there at its sizes, each `.ico` with its layers in order, the opaque files opaque, and every SVG free of `<text>`, filters, `<image>`, `<style>`, scripts and animation, with its glyph inside the variant's safe zone. It prints each problem and exits 1, or prints a pass line.
-- The review sheet is the loop's `sheet.py`: `python "<the designer-loop skill's folder>/scripts/sheet.py" "<composed.svg>"`.
+- The review sheet is the loop's `sheet.py`: `python "<the designer:loop skill's folder>/scripts/sheet.py" "<composed.svg>"`.
 
 ## Hard rules
 

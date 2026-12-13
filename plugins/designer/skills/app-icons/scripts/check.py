@@ -16,8 +16,8 @@ import zlib
 
 from compose import VARIANTS
 
-# The designer-loop skill's scripts sit beside this skill's folder, installed as in the repo: render.py finds resvg.
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "designer-loop", "scripts"))
+# The designer:loop skill's scripts sit beside this skill's folder in the plugin: render.py finds resvg.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "loop", "scripts"))
 from render import resvg
 
 SVG, XLINK = "http://www.w3.org/2000/svg", "http://www.w3.org/1999/xlink"

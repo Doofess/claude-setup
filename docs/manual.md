@@ -116,15 +116,16 @@ Nothing to look at here, but it shapes every session:
 - **`setup-check`**: `/setup-check` proves every shell shows the same setup and repairs drift (see
   [Check a machine](#check-a-machine)).
 - **`chief-of-staff`**: the team lead's procedures and the wiki's conventions (see [The team lead](#the-team-lead)).
-- **The designer's skills**: `designer-loop`, `designer-brief` and `designer-taste`, plus `designer-app-icons` and
-  `designer-photoshop` (see [The designer](#the-designer)). The designer loads them itself.
+- **The designer's skills**: `designer:loop`, `designer:brief` and `designer:taste`, plus `designer:app-icons` and
+  `designer:photoshop`, in the designer plugin (see [The designer](#the-designer)). The designer loads them itself.
 
 ### The designer
 
 A personal graphic designer for logos, app icons, UI elements and picture edits, in any project. It is not the team
 lead: the designer is the session's main agent and does the work itself, with one helper, the design critic, which
-judges its finalists and changes no file. It is the one exception to "no agents at user level": `install.ps1` copies
-`agents/designer.md` and `agents/design-critic.md` into `~/.claude/agents/`.
+judges its finalists and changes no file. Both are agents of the designer plugin, `plugins/designer/` in the clone, as
+`designer:designer` and `designer:design-critic`, with its five skills and the Recraft server; only a session that loads
+the plugin sees any of it.
 
 **Start it.** Type `designer` in any shell (cmd, Windows PowerShell, PowerShell 7 or Git Bash), in any project folder.
 It runs `claude --agent designer --settings ~/.claude/designer-settings.json` and passes on whatever else you type
@@ -142,29 +143,29 @@ them on. `logo-design` is third-party code, so it runs only at the commit that w
 and installs from there. Moving to a newer commit means reading its scripts first, then changing the pin in
 `install.ps1`.
 
-**Sign in to Recraft, once per PC.** The designer's file declares the Recraft server, so it starts with the designer
-and nowhere else. On the first session, run `/mcp`, pick `recraft` and sign in in the browser (OAuth: no key is
+**Sign in to Recraft, once per PC.** The designer plugin's `.mcp.json` declares the Recraft server, so it starts only
+in a session that loads the plugin. On the first session, run `/mcp`, pick `plugin:designer:recraft` and sign in in the browser (OAuth: no key is
 stored). The sign-in expires every couple of weeks; when Recraft's tools stop answering, run `/mcp`
 and sign in again. Recraft is on its free allowance only. The designer plugins need no sign-in.
 
-**What it does.** The session opens by loading the `designer-loop` skill, which is its method:
+**What it does.** The session opens by loading the `designer:loop` skill, which is its method:
 
 - **Brief.** It reads the project's brand file, `design/BRAND.md`. When that is missing or the request is thin, the
-  `designer-brief` skill scans the repo, asks you about audience and feel in chat, in Matt's `grilling` format, and
+  `designer:brief` skill scans the repo, asks you about audience and feel in chat, in Matt's `grilling` format, and
   shows one sheet of three directions (restrained, medium, bold) for you to react to. The result is the brand file.
 - **Concepts and review sheets.** It writes a concept list, deletes the near-duplicates, draws the three strongest as
   SVG, and builds a review sheet for each iteration: light and dark backgrounds, full colour and one colour, and the 16,
   32 and 64 px renders. Everything lands in the project's `design/` folder: `concepts/`, `iterations/` and `export/`.
 - **The critic.** The finalists go to the design critic, which scores each against the brief, a rubric and your taste
   words. You see the sheets beside the scores and choose; only the one you pick gets an asset set.
-- **Icon sets per platform.** The `designer-app-icons` skill splits the chosen design into a glyph and a background,
+- **Icon sets per platform.** The `designer:app-icons` skill splits the chosen design into a glyph and a background,
   places the glyph inside each platform's safe zone, and writes the sets for Tauri 2, Electron, Windows, Android
   (adaptive), Apple and web/PWA into `design/export/<platform>/`. Where 16 to 32 px turn the glyph to mush, it draws a
   simpler glyph for those sizes. A checker tests each set before it reaches a build: every file at its size, each `.ico`
   with its layers, no live text or filters, and the glyph inside the safe zone. Apple gets a flat 1024 px image for
   now, plus numbered SVG layers ready for Icon Composer. The session lists the path of every file it wrote, and copies
   them into the app's own folders only after your yes.
-- **Photoshop edits.** The `designer-photoshop` skill edits pictures through the newest Photoshop installed, by its
+- **Photoshop edits.** The `designer:photoshop` skill edits pictures through the newest Photoshop installed, by its
   COM interface, always on a duplicate: its `photoshop.ps1` refuses to write over a source file. The designer tells you
   before its first call, since Photoshop starts and takes focus. After each step it reads a small JPEG preview; exports
   are PNGs with real alpha at the sizes it asks for; its own edit scripts go in the project's `design/photoshop/`. A call
@@ -172,7 +173,7 @@ and sign in again. Recraft is on its free allowance only. The designer plugins n
   for you to close. A PC without Photoshop shows `not installed` in `-Check`; there the designer tells you Photoshop edits
   need the PC that has it, and meanwhile offers a cut-out through rembg or a resize or format change through ImageMagick.
   The installer only reads which Photoshop is newest, and never installs or updates it.
-- **Taste notes.** After each pick or rejection, the `designer-taste` skill appends it, with your reason, to
+- **Taste notes.** After each pick or rejection, the `designer:taste` skill appends it, with your reason, to
   `<OneDrive>\Claude\designer\taste.md`. OneDrive syncs it, so both PCs' designers read the same file. A preference
   becomes a rule only when it recurs in two different jobs; every rejection goes on the avoid list at once.
 - **It asks before it pays.** Before any step that costs money or credits (Recraft credits, other paid generation,
@@ -410,7 +411,7 @@ font and colour scheme. On a PC that still has the old setup, its first run also
 - copies each saved workflow, `workflows/*.js`, into `~/.claude/workflows/` when it is missing or differs: Claude Code
   (2.1.332) loads user-level workflows from there (only `.js`, at most 512 KiB, named by `meta.name`), and a project's
   `.claude/workflows/` wins over them. Only the repo's own files are written; any other file there is yours and stays;
-- deletes the retired skill folder `~/.claude/skills/app-icon` (the old icon-creator agent's; `designer-app-icons`
+- deletes the retired skill folder `~/.claude/skills/app-icon` (the old icon-creator agent's; `designer:app-icons`
   replaced it), after copying it into the run's backup folder as `skills\app-icon`. Every other skill folder stays;
 - clones the wiki, `Doofess/agent-wiki`, to `C:\dev\agent-wiki`, whatever folder the claude-setup clone is in, when it
   is missing, and fast-forwards it (`git fetch`, then `git merge --ff-only`) when it is clean and behind. Git runs with GitHub CLI's credentials and never asks for a password, so `gh auth login` must
@@ -820,10 +821,10 @@ The user level (written into `~/.claude/` on every PC) holds only:
   no project uses turned off, and a few preferences (`autoCompactWindow` at 300k, with Opus 5.5's own 400k auto-compact window in
   `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run), and `syncClaudeAiSkills: false` and `syncClaudeAiPlugins: false`: no Claude Code session on the PC (the CLI, the desktop app's Code tab, Remote Control) loads claude.ai's synced skills or synced plugins; only claude.ai chat (web and desktop) keeps them. By Claude Code 2.1.340, the setting's description, only `false` is honoured and a project's `.claude/settings.json` is not read for them; in user settings the synced skills and plugins are hidden and moved to `~/.claude/skills/.trash` and `~/.claude/plugins/.trash` at the next launch (turning sync back on downloads them again, it does not restore them), and in `.claude/settings.local.json` or `--settings` they are hidden for that workspace or run only. The template leaves claude.ai connectors alone: it has no `disableClaudeAiConnectors`, the installer leaves one a person set alone, and a project turns them off in its own settings, as this repo does. The installer writes both sync switches back on every run too;
 - the global rules (`global/CLAUDE.md` here, written as `~/.claude/CLAUDE.md`; see [The team lead](#the-team-lead));
-- skills: `advisor-switch`, `chief-of-staff`, `setup-check` and `pre-merge-review`, and the designer's `designer-loop`,
-  `designer-brief`, `designer-taste`, `designer-app-icons` and `designer-photoshop`;
-- two agents, the designer and its design critic (`agents/` here, written into `~/.claude/agents/`), started by the
-  `designer` command (see [The designer](#the-designer));
+- skills: `advisor-switch`, `chief-of-staff`, `setup-check` and `pre-merge-review`;
+- the designer plugin (`plugins/designer/` here): the designer and its design critic, the skills `designer:loop`,
+  `designer:brief`, `designer:taste`, `designer:app-icons` and `designer:photoshop`, and the Recraft server, loaded only
+  by the `designer` command (see [The designer](#the-designer));
 - saved workflows: `setup-review` (`workflows/setup-review.js` here, written into `~/.claude/workflows/`). Run it as
   `/setup-review round 3`, `/setup-review round=3 spec=75` or `/setup-review project D:\work\proj`: `round N` (also
   `for round N`, `round N of M`), `spec N`, `#N` or `spec <issue URL>` (a github.com one), and `project <absolute
@@ -836,7 +837,7 @@ The user level (written into `~/.claude/` on every PC) holds only:
 Outside `~/.claude`, every PC also has the wiki clone in `C:\dev\agent-wiki`.
 
 It sets no plugin, hook or MCP rule: all of those are Claude Code's defaults. The only agents are the designer and its
-design critic, and the designer's own file holds the one MCP server, Recraft. Its model settings are the
+design critic, and the designer plugin's `.mcp.json` holds the one MCP server, Recraft. Its model settings are the
 ones above: `model` at `xhigh` effort, and Opus 5.5's window in `modelSettings`. The installer's own plugin steps add
 to the machine's file what the template leaves out: Claude Code writes `extraKnownMarketplaces` entries for
 `claude-plugins-official` (on a PC whose marketplaces lacked it) and `logo-design-skill` when the installer adds them,

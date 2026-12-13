@@ -1,5 +1,5 @@
 ---
-name: designer-taste
+name: taste
 description: Use in a designer session to read the user's taste notes before the first design step, and to record each pick or rejection the user makes. Where the notes live and how a preference becomes a rule.
 ---
 
@@ -16,7 +16,7 @@ One file, `$env:OneDrive\Claude\designer\taste.md`. OneDrive syncs `<OneDrive>\C
 
 ## Steps
 
-1. **Read**, at the session's start (`designer-loop`'s first step): read the whole file. Where two entries disagree, the newer one wins. Done when you can name the rules and avoid lines that bear on the brief, and this project's earlier log entries. Give `design-critic` the file's path with its finalists.
+1. **Read**, at the session's start (`designer:loop`'s first step): read the whole file. Where two entries disagree, the newer one wins. Done when you can name the rules and avoid lines that bear on the brief, and this project's earlier log entries. Give `designer:design-critic` the file's path with its finalists.
 2. **Record**, each time the user picks or rejects (a concept list, the three-direction sheet, the finalists): append the log entry with the Edit tool, then the avoid lines and rules the protocol below asks for. Done when the entry, an avoid line for each of its rejections and any rule it makes recur are in the file; tell the user in one line what you recorded.
 
 ## Protocol

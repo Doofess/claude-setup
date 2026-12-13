@@ -1,5 +1,5 @@
 #target photoshop
-#include "../../../skills/designer-photoshop/scripts/lib.jsxinc"
+#include "../../../plugins/designer/skills/photoshop/scripts/lib.jsxinc"
 // The throwaway document of the Photoshop tests: a layered 1600 x 1000 PSD on a transparent background, a panel at
 // (100, 100) to (1500, 900), a blue block, an orange ellipse and a text layer. arguments[0] = the PSD to write.
 var A = arguments;

@@ -1,20 +1,28 @@
-"""The designer's contracts (spec #182): its two agent files in `agents/`, installed to `~/.claude/agents/`, and the
-`designer-loop` skill. Text pins in the style of tests/test_roster.py: a field, a value, an allowlist, a rule's anchor,
-never a sentence. The frontmatter is what the 2026-12-04 probes proved on Claude Code 2.1.336 (agent-wiki
-claude-setup/2026-12-04-designer-agent.md)."""
+"""The designer's contracts (spec #182): the designer plugin in `plugins/designer/` (#290, spec #285), holding the
+designer and the design critic as plugin agents and the five skills as `designer:<name>`. Text pins in the style of
+tests/test_roster.py: a field, a value, an allowlist, a rule's anchor, never a sentence. The frontmatter is what the
+probes proved on Claude Code 2.1.336 and 2.1.346 (agent-wiki claude-setup/2026-12-04-designer-agent.md and
+shared/notes/claude-code/2026-12-13-designer-as-plugin-engine-facts-2.1.346.md)."""
+import json
 import os
 import re
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-AGENTS = os.path.join(ROOT, "agents")
+PLUGIN = os.path.join(ROOT, "plugins", "designer")
+AGENTS = os.path.join(PLUGIN, "agents")
+SKILLS = os.path.join(PLUGIN, "skills")
+SKILL_NAMES = ["app-icons", "brief", "loop", "photoshop", "taste"]
 
 # The spec's list (#182, Implementation Decisions). No Bash: the designer's shell is PowerShell 7. No AskUserQuestion
-# since #240 (the user's decision of 2026-12-07): the designer asks in chat, in Matt Pocock's `grilling` format.
+# since #240 (the user's decision of 2026-12-07): the designer asks in chat, in Matt Pocock's `grilling` format. A plugin
+# agent's allow-list matches qualified names only: a bare `Agent(design-critic)` or `mcp__recraft__*` allows nothing
+# (2.1.346).
 DESIGNER_TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", "PowerShell", "Skill", "ToolSearch",
-                  "Agent(design-critic)", "mcp__recraft__*")
-# Every key the designer may use: the ones the 2.1.336 probes proved for a main session.
-KEYS = {"name", "description", "model", "color", "tools", "mcpServers", "initialPrompt"}
+                  "Agent(designer:design-critic)", "mcp__plugin_designer_recraft__*")
+# Every key the designer may use. A plugin agent ignores mcpServers, hooks, permissionMode and initialPrompt (2.1.346),
+# so none of them is set: the plugin's .mcp.json holds Recraft, and the launcher sends the first turn.
+KEYS = {"name", "description", "model", "color", "tools"}
 
 
 def front_and_body(path):
@@ -43,11 +51,46 @@ def agent(name):
     return top(front), body
 
 
-class AgentsFolderTest(unittest.TestCase):
-    def test_the_folder_holds_only_the_two_user_level_agents(self):
-        # The global layer installs no agents but these two (CLAUDE.md, "What lives where"). They live outside
-        # .claude/agents, so this repo's own sessions never load them as roster agents.
+def skill(name):
+    front, body = front_and_body(os.path.join(SKILLS, name, "SKILL.md"))
+    return top(front), body
+
+
+class PluginLayoutTest(unittest.TestCase):
+    """#290: the designer toolset is one plugin, so nothing of it loads unless a session loads the plugin."""
+
+    def test_the_plugin_is_named_designer(self):
+        # The name is every qualified name's prefix: designer:loop, designer:design-critic, plugin_designer_recraft.
+        with open(os.path.join(PLUGIN, ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["name"], "designer")
+
+    def test_it_holds_the_two_agents_and_the_five_skills_each_named_by_its_folder(self):
         self.assertEqual(sorted(os.listdir(AGENTS)), ["design-critic.md", "designer.md"])
+        self.assertEqual(sorted(os.listdir(SKILLS)), SKILL_NAMES)
+        for name in SKILL_NAMES:
+            self.assertEqual(skill(name)[0]["name"], name)
+
+    def test_the_old_user_level_homes_are_gone(self):
+        # One source: a copy left in agents/ or skills/designer-* would drift from the plugin's.
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "agents")))
+        self.assertEqual([n for n in os.listdir(os.path.join(ROOT, "skills")) if n.startswith("designer")], [])
+
+    def test_every_qualified_name_in_the_plugin_resolves(self):
+        # A skill or the critic named by a name that no longer resolves fails silently (2.1.346), so every
+        # `designer:<name>` in the plugin's text names one of its skills or agents, and no pre-plugin name is left.
+        named, old = set(), []
+        for folder, _, files in os.walk(PLUGIN):
+            for file in files:
+                if file.endswith((".md", ".py", ".ps1", ".jsx", ".jsxinc", ".js")):
+                    with open(os.path.join(folder, file), encoding="utf-8") as f:
+                        text = re.sub(r"(?m)^name: .*$", "", f.read())  # a file's own name is bare
+                    named |= set(re.findall(r"\bdesigner:([\w-]+)", text))
+                    old += [(file, m) for m in re.findall(r"\bdesigner-(?:app-icons|brief|loop|photoshop|taste)\b", text)]
+                    old += [(file, m) for m in re.findall(r"(?<![\w:-])design-critic\b(?!\.md)", text)]
+        self.assertEqual(old, [])
+        self.assertIn("loop", named)
+        self.assertIn("design-critic", named)
+        self.assertLessEqual(named, set(SKILL_NAMES) | {"designer", "design-critic"})
 
 
 # The install.ps1 functions that make the designer's -Check rows: #197's tools and Photoshop, #198's Python 3.13, rembg
@@ -103,26 +146,31 @@ class DesignerAgentTest(unittest.TestCase):
         self.assertEqual(sorted(tools), sorted(DESIGNER_TOOLS))
         # A `tools` line hides the agent's own MCP tools unless it names them, and without ToolSearch MCP tools stop
         # loading on demand (2.1.336). Agent(<type>) limits the agents it can call; a bare Agent would allow any.
-        self.assertIn("mcp__recraft__*", tools)
+        self.assertIn("mcp__plugin_designer_recraft__*", tools)
         self.assertIn("ToolSearch", tools)
-        self.assertEqual([t for t in tools if t.startswith("Agent")], ["Agent(design-critic)"])
+        self.assertEqual([t for t in tools if t.startswith("Agent")], ["Agent(designer:design-critic)"])
         self.assertNotIn("dialog", self.body)  # #240: with no AskUserQuestion, a dialog the body promised never opens
 
-    def test_recraft_is_its_one_mcp_server_inline_over_http(self):
-        # Never at user scope, where it would load in every session; sign-in is the user's own /mcp OAuth, no key stored.
-        block = self.keys["mcpServers"]
-        self.assertEqual([line.strip()[2:].rstrip(":") for line in block if line.startswith("  - ")], ["recraft"])
-        self.assertIn("type: http", "\n".join(block))
-        self.assertIn("url: https://mcp.recraft.ai/mcp", "\n".join(block))
-        self.assertNotRegex("\n".join(block), r"(?i)key|token|headers")
+    def test_recraft_is_the_plugins_one_mcp_server_over_http(self):
+        # Never at user scope, where it would load in every session: it starts with the plugin, which only the designer
+        # launcher loads. Sign-in is the user's own /mcp OAuth, once per PC under the plugin's name; no key stored.
+        with open(os.path.join(PLUGIN, ".mcp.json"), encoding="utf-8") as f:
+            text = f.read()
+        servers = json.loads(text)["mcpServers"]
+        self.assertEqual(list(servers), ["recraft"])
+        self.assertEqual(servers["recraft"], {"type": "http", "url": "https://mcp.recraft.ai/mcp"})
+        self.assertNotRegex(text, r"(?i)key|token|headers")
 
-    def test_the_first_turn_loads_the_loop_and_no_key_the_main_session_ignores_is_set(self):
-        # In --agent mode `skills` is not preloaded and `effort` is ignored (2.1.336): initialPrompt loads the loop and
-        # the designer settings file sets the effort. `memory: user` would keep taste in a folder that does not sync.
-        self.assertEqual(self.keys["initialPrompt"].strip('"'), "/designer-loop")
+    def test_the_instructions_load_the_loop_first_and_no_key_a_plugin_agent_ignores_is_set(self):
+        # A plugin agent ignores initialPrompt (2.1.346): the launcher sends /designer:loop when the user typed no prompt,
+        # and the body loads it when a typed prompt took the first turn. `effort` is ignored in --agent mode (2.1.336),
+        # so the designer settings file sets it; `memory: user` would keep taste in a folder that does not sync.
         self.assertEqual(set(self.keys) - KEYS, set())
-        loop = os.path.join(ROOT, "skills", "designer-loop", "SKILL.md")
-        self.assertEqual(top(front_and_body(loop)[0])["name"], "designer-loop")
+        paragraphs = [p for p in self.body.split("\n\n") if "`designer:loop`" in p]
+        self.assertEqual(len(paragraphs), 1, paragraphs)
+        for token in ("first turn", "Skill tool", "first"):
+            self.assertIn(token, paragraphs[0])
+        self.assertEqual(skill("loop")[0]["name"], "loop")
 
 
 class DesignCriticTest(unittest.TestCase):
@@ -173,7 +221,7 @@ class DesignCriticTest(unittest.TestCase):
             self.assertIn(source, taste)
 
 
-BRIEF = os.path.join(ROOT, "skills", "designer-brief")
+BRIEF = os.path.join(SKILLS, "brief")
 
 
 class DesignerBriefTest(unittest.TestCase):
@@ -187,10 +235,10 @@ class DesignerBriefTest(unittest.TestCase):
         return self.body.split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
 
     def test_the_skill_resolves_by_the_name_the_loop_calls(self):
-        self.assertEqual(self.keys["name"], "designer-brief")
+        self.assertEqual(self.keys["name"], "brief")
         self.assertGreater(len(self.keys["description"]), 40)
         self.assertNotIn(": ", self.keys["description"])
-        self.assertIn("`designer-brief`", loop()[1])
+        self.assertIn("`designer:brief`", loop()[1])
 
     def test_the_hard_rules_hold_each_rule_and_the_order_scan_ask_show_save(self):
         rules = self.section("Hard rules")
@@ -221,8 +269,7 @@ class DesignerBriefTest(unittest.TestCase):
 
 
 def loop():
-    front, body = front_and_body(os.path.join(ROOT, "skills", "designer-loop", "SKILL.md"))
-    return top(front), body
+    return skill("loop")
 
 
 def bullets(text, *tokens):
@@ -244,7 +291,7 @@ class DesignerLoopTest(unittest.TestCase):
             ("price", "ask", "Recraft", "Adobe"),  # nothing costs money without the user's yes
             ("third-party", "study only"),  # a mark never copies someone's trademark
             ("`python`", "`python3`"),  # python3 is the Store stub on Windows
-            ("subagent", "`design-critic`"),  # the designer's context and cost stay predictable
+            ("subagent", "`designer:design-critic`"),  # the designer's context and cost stay predictable
             ("rembg", "`-m birefnet-general`", "commercial"),  # rembg's default model is not the licence-checked one
             ("`trace.py`", "`cutout.py`", "Recraft"),  # stories 31 and 32 of #182: the local tools cost nothing
             ("`optimize.py`", "export"),  # story 34: shipped SVGs are small and keep their viewBox and ids
@@ -266,8 +313,8 @@ class DesignerLoopTest(unittest.TestCase):
 
     def test_the_method_starts_from_the_brand_file_and_taste_notes_and_exports_only_after_the_user_chooses(self):
         self.assertEqual(self.step("brand file", "taste notes", "first"), 0)
-        self.assertLess(self.step("user", "choose"), self.step("`designer-app-icons`"))
-        self.assertLess(self.step("`design-critic`"), self.step("user", "choose"))  # the user sees the critic's scores
+        self.assertLess(self.step("user", "choose"), self.step("`designer:app-icons`"))
+        self.assertLess(self.step("`designer:design-critic`"), self.step("user", "choose"))  # the user sees its scores
 
 
     def test_inkscape_is_called_by_its_full_path(self):
@@ -281,23 +328,22 @@ class DesignerLoopTest(unittest.TestCase):
         # #191: a renamed script would leave a skill calling a file that is not there. #194: a skill's scripts folder
         # sits beside its SKILL.md, and a skill may call the loop's scripts by name.
         named, present = set(), set()
-        for skill in os.listdir(os.path.join(ROOT, "skills")):
-            if skill.startswith("designer-"):
-                with open(os.path.join(ROOT, "skills", skill, "SKILL.md"), encoding="utf-8") as f:
-                    named |= set(re.findall(r"`(?:[^`]*/scripts/)?(\w+\.(?:py|js))[`\"]", f.read()))
-                scripts = os.path.join(ROOT, "skills", skill, "scripts")
-                if os.path.isdir(scripts):
-                    present |= {n for n in os.listdir(scripts) if n.endswith((".py", ".js"))}
+        for name in SKILL_NAMES:
+            with open(os.path.join(SKILLS, name, "SKILL.md"), encoding="utf-8") as f:
+                named |= set(re.findall(r"`(?:[^`]*/scripts/)?(\w+\.(?:py|js))[`\"]", f.read()))
+            scripts = os.path.join(SKILLS, name, "scripts")
+            if os.path.isdir(scripts):
+                present |= {n for n in os.listdir(scripts) if n.endswith((".py", ".js"))}
         self.assertEqual(named, present)
 
     def test_the_design_folder_keeps_concepts_iterations_and_exports_apart(self):
         layout = self.section("Design folder")
         for folder in ("design/BRAND.md", "design/concepts/", "design/iterations/", "design/export/",
-                       "design/photoshop/"):  # #195: where designer-photoshop's edit scripts live
+                       "design/photoshop/"):  # #195: where designer:photoshop's edit scripts live
             self.assertIn(folder, layout)
 
 
-PHOTOSHOP = os.path.join(ROOT, "skills", "designer-photoshop")
+PHOTOSHOP = os.path.join(SKILLS, "photoshop")
 
 
 class DesignerPhotoshopTest(unittest.TestCase):
@@ -311,10 +357,10 @@ class DesignerPhotoshopTest(unittest.TestCase):
         return self.body.split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
 
     def test_the_skill_resolves_by_the_name_the_loop_calls(self):
-        self.assertEqual(self.keys["name"], "designer-photoshop")
+        self.assertEqual(self.keys["name"], "photoshop")
         self.assertGreater(len(self.keys["description"]), 40)
         self.assertNotIn(": ", self.keys["description"])  # an unquoted `: ` would break the YAML
-        self.assertIn("`designer-photoshop`", loop()[1])
+        self.assertIn("`designer:photoshop`", loop()[1])
 
     def test_the_hard_rules_each_hold_their_rule(self):
         rules = self.section("Hard rules")
@@ -357,8 +403,7 @@ class DesignerPhotoshopTest(unittest.TestCase):
 
 
 def taste():
-    front, body = front_and_body(os.path.join(ROOT, "skills", "designer-taste", "SKILL.md"))
-    return top(front), body
+    return skill("taste")
 
 
 class DesignerTasteTest(unittest.TestCase):
@@ -371,13 +416,13 @@ class DesignerTasteTest(unittest.TestCase):
         return self.body.split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
 
     def test_the_loop_reads_and_records_taste_through_this_skill(self):
-        self.assertEqual(self.keys["name"], "designer-taste")
+        self.assertEqual(self.keys["name"], "taste")
         self.assertGreater(len(self.keys["description"]), 60)
         self.assertNotIn(": ", self.keys["description"])  # an unquoted `: ` would break the YAML
         method = loop()[1].split("\n## Method\n", 1)[1].split("\n## ", 1)[0]
         steps = re.split(r"(?m)^\d+\. ", method)[1:]
         for step in (steps[0], steps[-1]):  # read first, record last
-            self.assertIn("`designer-taste`", step)
+            self.assertIn("`designer:taste`", step)
 
     def test_the_notes_live_in_the_synced_onedrive_folder(self):
         # Both PCs' designers read one file (#193, the user's decision of 2026-12-04). `memory: user` keeps a fixed
@@ -397,15 +442,15 @@ class DesignerTasteTest(unittest.TestCase):
             self.assertEqual(len(bullets(protocol, *tokens)), 1, tokens)
 
     def test_the_template_keeps_rules_the_avoid_list_and_the_dated_log_apart(self):
-        # The design critic reads the same file for the user's taste words and the avoid list (agents/design-critic.md).
+        # The design critic reads the same file for the user's taste words and the avoid list (its agent file).
         self.assertIn("`template.md`", self.section("Where"))  # a first note starts the file from the template
-        with open(os.path.join(ROOT, "skills", "designer-taste", "template.md"), encoding="utf-8") as f:
+        with open(os.path.join(SKILLS, "taste", "template.md"), encoding="utf-8") as f:
             template = f.read()
         self.assertEqual(re.findall(r"(?m)^## (.+)$", template), ["Rules", "Avoid", "Log"])
         self.assertRegex(template, r"(?m)^### \d{4}-\d{2}-\d{2} ")  # each log entry opens with its date
 
 
-APP_ICONS = os.path.join(ROOT, "skills", "designer-app-icons")
+APP_ICONS = os.path.join(SKILLS, "app-icons")
 
 
 class DesignerAppIconsTest(unittest.TestCase):
@@ -419,7 +464,7 @@ class DesignerAppIconsTest(unittest.TestCase):
         return self.body.split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
 
     def test_the_skill_resolves_by_the_name_the_loop_calls(self):
-        self.assertEqual(self.keys["name"], "designer-app-icons")  # designer-loop's export step names it
+        self.assertEqual(self.keys["name"], "app-icons")  # designer:loop's export step names it
         self.assertGreater(len(self.keys["description"]), 60)
         self.assertNotIn(": ", self.keys["description"])
 

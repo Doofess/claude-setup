@@ -1,6 +1,6 @@
 # Taste notes
 
-The user's taste across projects, kept by the designer's `designer-taste` skill.
+The user's taste across projects, kept by the designer's `designer:taste` skill.
 
 ## Rules
 
