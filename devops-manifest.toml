@@ -441,7 +441,7 @@ name = "Installer backup"
 status = "shipped"
 spec = "#285"
 area = "installer-dev"
-does = "Before it changes anything, copies ~/.claude's CLAUDE.md, settings.json, statusbar.py, keybindings.json, state file and agents/, ~/.claude.json, the plugin records and the Windows Terminal settings to ~/.claude/backups/claude-setup-<timestamp>/ on every run; a -Project run backs up all but the terminal settings, and -Check backs up nothing."
+does = "Before it changes anything, copies ~/.claude's CLAUDE.md, settings.json, statusbar.py, keybindings.json, state file and agents/, ~/.claude.json, the plugin records and the Windows Terminal settings to ~/.claude/backups/claude-setup-<timestamp>/ on every run, and each retired skill folder or agent file into its skills\\ or agents\\ before deleting it; a -Project run backs up all but the terminal settings, and -Check backs up nothing."
 decided = "commit c827446, #12, #72"
 
 [feature.installer-bigquery-mcp]
@@ -505,9 +505,9 @@ name = "Installer designer command"
 status = "shipped"
 spec = "#285"
 area = "installer-dev"
-does = "Writes ~/.claude/designer-settings.json (effortLevel high, the three designer plugins on) and the `designer` command into %LOCALAPPDATA%\\designer-tools\\bin on the user Path: designer.cmd for cmd and both PowerShells and an extensionless script for Git Bash, each running `claude --agent designer --settings <that file>`. The `Designer settings`, `Designer launcher` and per-shell `designer in <shell>` rows check what each shell runs, with the PATH a new shell gets."
-needs = ["feature:installer-designer-agents"]
-decided = "#182, #196, #215"
+does = "Writes ~/.claude/designer-settings.json (effortLevel high, the designer plugins on) and the `designer` command into %LOCALAPPDATA%\\designer-tools\\bin on the user Path: designer.cmd for cmd and both PowerShells and an extensionless script for Git Bash, each running `claude --agent designer:designer --settings <that file> --plugin-dir <the installed designer plugin copy>` with the typed arguments, or with /designer:loop as the first turn when none are typed. The `Designer settings`, `Designer launcher` and per-shell `designer in <shell>` rows check what each shell runs, with the PATH a new shell gets."
+needs = ["feature:installer-plugin-copies", "feature:plugin-designer"]
+decided = "#182, #196, #215, #285"
 
 [feature.installer-designer-plugins]
 name = "Installer designer plugins"
@@ -679,7 +679,7 @@ name = "Installer plugin copies from main"
 status = "being built"
 spec = "#285"
 area = "installer-dev"
-does = "Copies the lead plugin and the designer plugin from the clone into the user folder on every run from main, which the lead and designer launchers load, so no session runs the clone's checked-out branch; a row fails a missing or different copy."
+does = "Copies the lead plugin and the designer plugin (plugins/lead, plugins/designer) from the clone into ~/.claude/claude-setup-plugins\\<name> on every run from main, which the lead and designer launchers load by --plugin-dir, so no session runs the clone's checked-out branch; a copy that differs is replaced whole, and no __pycache__ is copied or compared. The `Lead plugin copy` and `Designer plugin copy` rows fail a missing copy or name each file missing, changed or extra."
 needs = ["feature:plugin-lead", "feature:plugin-designer"]
 decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13)"
 
@@ -703,7 +703,7 @@ name = "Installer pre-merge gate row"
 status = "shipped"
 spec = "#285"
 area = "installer-dev"
-does = "The `Pre-merge gate` row fails while ~/.claude/skills/pre-merge-review/gate.py is missing, since without it the gate hook lets every merge through."
+does = "The `Pre-merge gate` row fails while ~/.claude/skills/pre-merge-review/gate.py, copied from the lead plugin, is missing, since without it a project's user-level gate hook lets every merge through."
 needs = ["feature:installer-skills"]
 decided = "#96"
 
@@ -729,8 +729,8 @@ name = "Installer retired skill folders"
 status = "shipped"
 spec = "#285"
 area = "installer-dev"
-does = "On every run deletes ~/.claude/skills/app-icon, the retired icon-creator agent's skill that designer-app-icons replaced, after copying it into the run's backup; the `Retired skills` row fails while it is there."
-decided = "#199"
+does = "On every run deletes ~/.claude/skills/app-icon, the retired icon-creator agent's skill that designer-app-icons replaced, the five designer-* skill folders and the agent files ~/.claude/agents/designer.md and design-critic.md, which the designer plugin replaced, each after copying it into the run's backup; the `Retired skills` and `Retired agents` rows fail while one is there."
+decided = "#199, #285"
 
 [feature.installer-retired-visual-cleanup]
 name = "Installer retired visual setup removal"
@@ -783,8 +783,9 @@ name = "Installer user-level skills"
 status = "shipped"
 spec = "#285"
 area = "installer-dev"
-does = "Copies each folder under skills/ into ~/.claude/skills/<name> on every run, keeping a skill's local .venv; other skill folders stay."
-decided = "#62, #75"
+does = "Copies each folder under skills/ that holds a SKILL.md (a moved skill's leftover __pycache__ is no skill), and the lead plugin's pre-merge-review until its retirement, into ~/.claude/skills/<name> on every run, keeping a skill's local .venv; other skill folders stay."
+needs = ["feature:plugin-lead"]
+decided = "#62, #75, #285"
 
 [feature.installer-statusbar]
 name = "Installer status bar"

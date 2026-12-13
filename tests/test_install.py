@@ -208,8 +208,8 @@ class InstallerTest(unittest.TestCase):
 
     def test_installer_copies_the_global_rules_file_and_no_agents_or_presets(self):
         text = read("install.ps1")
-        # agents/ is back since #190, holding only the designer's two agent files (spec #182), which #196 installs
-        # (DesignerLauncherBase): the folder is named once, and only its *.md files are copied.
+        # agents/ held the designer's two agent files from #190 to #290, which moved them into the designer plugin; #292
+        # stopped installing any agent file at user level, so the installer reads no agents/ of the repo's.
         for gone in ("mcp-presets", os.path.join("plugins", "photo-edit"), ".claude-plugin", "mcp_off.py", "chrome_off.py"):
             self.assertFalse(os.path.exists(os.path.join(ROOT, gone)), gone)
         # plugins/ is back since spec #285 for the plugins only a launcher loads, by --plugin-dir (the lead's, the
@@ -219,7 +219,12 @@ class InstallerTest(unittest.TestCase):
             self.assertNotIn("marketplace.json", files, dirpath)
         # From global/, only the rules file: the rest of the folder (if any) is not the installer's.
         self.assertEqual(re.findall(r"Join-Path \$repo 'global[^']*'", text), ["Join-Path $repo 'global\\CLAUDE.md'"])
-        self.assertEqual(re.findall(r"Join-Path \$repo 'agents[^']*'", text), ["Join-Path $repo 'agents'"])
+        self.assertEqual(re.findall(r"Join-Path \$repo 'agents[^']*'", text), [])
+        # From plugins/, the two plugins the install copies for the launchers (PluginCopiesBase) and the lead plugin's
+        # pre-merge-review, copied to user level until its retirement ticket (UserSkillsBase).
+        self.assertEqual(sorted(re.findall(r"Join-Path \$repo 'plugins[^']*'", text)), [
+            "Join-Path $repo 'plugins\\designer'", "Join-Path $repo 'plugins\\lead'",
+            "Join-Path $repo 'plugins\\lead\\skills\\pre-merge-review'"])
         for flag in ("SkipPlugins", "SkipLsp", "SkipKotlinLsp"):
             self.assertNotIn(flag, text)
 
@@ -1450,6 +1455,40 @@ class RetiredSkillsBase:
         shutil.rmtree(self.skills)
         self.assertEqual(self.retire(dry=True), ([], ("Retired skills", "none", "ok")))   # no skills folder at all
 
+    def retire_agents(self, agents, dry=False):
+        driver = tempfile.mkdtemp(dir=self.tmp)
+        script = os.path.join(driver, "case.ps1")
+        body = "Remove-RetiredAgents @('designer.md', 'design-critic.md') $in.agents $in.backup -DryRun:([bool]$in.dry)"
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions("Remove-RetiredAgents")).replace("{BODY}", body))
+        path = os.path.join(driver, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"agents": agents, "backup": self.backup, "dry": dry}, f)
+        r = run_engine(self.engine, script, path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "")
+        out = json.loads(r.stdout)
+        return out["Removed"], (out["Row"]["Name"], out["Row"]["Actual"], out["Row"]["Status"])
+
+    def test_the_old_designer_agent_files_are_backed_up_then_deleted_and_the_users_own_stay(self):
+        # #292 (spec #285, C21): the designer and its critic are the designer plugin's now; the user-level copies go.
+        agents = os.path.join(self.work, ".claude", "agents")
+        designer = b"---\r\nname: designer\r\n---\r\n"
+        for name, data in (("designer.md", designer), ("mine.md", b"---\nname: mine\n---\n")):
+            os.makedirs(agents, exist_ok=True)
+            with open(os.path.join(agents, name), "wb") as f:
+                f.write(data)
+        before = snapshot(self.work)
+        self.assertEqual(self.retire_agents(agents, dry=True), ([], ("Retired agents", "designer.md present", "FAIL")))
+        self.assertEqual(snapshot(self.work), before)   # the check writes nothing
+        self.assertEqual(self.retire_agents(agents), (["designer.md"], ("Retired agents", "none", "ok")))
+        self.assertEqual(os.listdir(agents), ["mine.md"])
+        with open(os.path.join(self.backup, "agents", "designer.md"), "rb") as f:
+            self.assertEqual(f.read(), designer)
+        self.assertEqual(self.retire_agents(agents), ([], ("Retired agents", "none", "ok")))
+        shutil.rmtree(agents)
+        self.assertEqual(self.retire_agents(agents, dry=True), ([], ("Retired agents", "none", "ok")))   # no agents folder
+
 
 per_engine(RetiredSkillsBase, globals())
 
@@ -1458,13 +1497,29 @@ class RetiredSkillsStaticTest(unittest.TestCase):
     def test_the_install_retires_app_icon_after_the_skills_copy_and_the_check_only_reads(self):
         text = read("install.ps1").replace("\r\n", "\n")
         start = text.index(INSTALL_BLOCK)
-        self.assertIn("$retiredSkills = @('app-icon')\n", text[:start])
+        # #292 (spec #285): the five designer skills are the designer plugin's now, under new names.
+        self.assertIn("$retiredSkills = @('app-icon', 'designer-app-icons', 'designer-brief', 'designer-loop', "
+                      "'designer-photoshop', 'designer-taste')\n", text[:start])
         block = text[start:text.index("# 11. Verify")]
         call = "Remove-RetiredSkills $retiredSkills (Join-Path $claudeDir 'skills') $backup"
-        self.assertLess(block.index("foreach ($skill in Get-ChildItem (Join-Path $repo 'skills')"), block.index(call + "\n"))
+        self.assertLess(block.index("Install-UserSkills @(Get-UserSkillSources $repo) (Join-Path $claudeDir 'skills')"),
+                        block.index(call + "\n"))
         tail = text[text.index("# 11. Verify"):]
         self.assertIn("(%s -DryRun).Row" % call, tail)
         self.assertEqual(re.findall(r"Remove-RetiredSkills \$retiredSkills .*\$backup(?! -DryRun)", tail), [])
+
+    def test_the_install_retires_the_old_designer_agent_files_and_the_check_only_reads(self):
+        text = read("install.ps1").replace("\r\n", "\n")
+        start = text.index(INSTALL_BLOCK)
+        self.assertIn("$retiredAgents = @('designer.md', 'design-critic.md')\n", text[:start])
+        block = text[start:text.index("# 11. Verify")]
+        call = "Remove-RetiredAgents $retiredAgents $agentsDir $backup"
+        # After the step-1 backup, which also copies ~/.claude/agents.
+        self.assertLess(block.index("Backup-ClaudeConfig $claudeDir $claudeJson $backup"), block.index(call + "\n"))
+        tail = text[text.index("# 11. Verify"):]
+        self.assertIn("(%s -DryRun).Row" % call, tail)
+        self.assertEqual(re.findall(r"Remove-RetiredAgents \$retiredAgents .*\$backup(?! -DryRun)", tail), [])
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "agents")))   # no user-level agent the repo installs
 
     def test_no_retired_skill_is_one_the_repo_installs(self):
         names = re.search(r"^\$retiredSkills = @\((.*)\)$", read("install.ps1"), re.MULTILINE).group(1)
@@ -2861,11 +2916,11 @@ class ProcessPathStaticTest(unittest.TestCase):
         self.assertEqual(len([line for line in code if re.search(r"\{ Update-ProcessPath \}", line)]), 3)
 
 
-# The designer launcher (#196): the designer's agent files in ~/.claude/agents, the designer settings file, the `designer`
-# command for every shell of the shell matrix, and the taste-notes folder. Each case runs the named install.ps1 functions
-# on a scratch ~/.claude, a scratch bin folder and a scratch OneDrive folder.
-DESIGNER_FUNCTIONS = ("Read-Utf8", "Write-Utf8NoBom", "Invoke-Git", "Get-AgentFilesState", "Install-AgentFiles",
-                      "Get-AgentFilesRow", "Get-TextFileState", "Install-TextFile", "Get-DesignerPlugins", "Get-DesignerSettingsText",
+# The designer launcher (#196): the designer settings file, the `designer` command for every shell of the shell matrix,
+# and the taste-notes folder. Each case runs the named install.ps1 functions on a scratch ~/.claude, a scratch bin folder
+# and a scratch OneDrive folder.
+DESIGNER_FUNCTIONS = ("Read-Utf8", "Write-Utf8NoBom", "Invoke-Git",
+                      "Get-TextFileState", "Install-TextFile", "Get-DesignerPlugins", "Get-DesignerSettingsText",
                       "Get-DesignerSettingsRow", "Get-DesignerLauncherFiles", "Install-DesignerLauncher",
                       "Get-DesignerCommandRows", "Resolve-ShellCommand", "Get-SyncFolder", "Install-TasteNotesFolder",
                       "Format-DirKey", "Join-PathEntries", "Get-RegistryPath", "Invoke-NativeWithPath")
@@ -2883,12 +2938,6 @@ class DesignerLauncherBase:
     def setUp(self):
         self.work = tempfile.mkdtemp(dir=self.tmp)
         self.claude = os.path.join(self.work, ".claude")
-        self.source = os.path.join(self.work, "claude-setup", "agents")
-        self.agents = os.path.join(self.claude, "agents")
-        self.designer = "---\r\nname: designer\r\n---\r\n✔ CRLF and UTF-8 stay as they are\r\n".encode()
-        self.critic = b"---\nname: design-critic\n---\n"
-        self.put(os.path.join(self.source, "designer.md"), self.designer)
-        self.put(os.path.join(self.source, "design-critic.md"), self.critic)
 
     def run_fn(self, body, **inputs):
         driver = tempfile.mkdtemp(dir=self.tmp)   # outside self.work, which the tests snapshot
@@ -2897,7 +2946,7 @@ class DesignerLauncherBase:
             f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*DESIGNER_FUNCTIONS)).replace("{BODY}", body))
         path = os.path.join(driver, "in.json")
         with open(path, "w", encoding="utf-8") as f:
-            json.dump({"source": self.source, "agents": self.agents, **inputs}, f)
+            json.dump(inputs, f)
         r = run_engine(self.engine, script, path)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(r.stderr, "")
@@ -2914,52 +2963,8 @@ class DesignerLauncherBase:
         with open(path, "rb") as f:
             return f.read()
 
-    def agent_files(self, check=False):
-        """What the install step found (none under check) and the `Agent files` row after it."""
-        step = "@()" if check else "@(Install-AgentFiles $in.source $in.agents | ForEach-Object { \"$($_.Name) $($_.State)\" })"
-        return self.run_fn("[pscustomobject]@{ Found = %s; Row = Get-AgentFilesRow @(Get-AgentFilesState $in.source $in.agents) }" % step)
-
     def row(self, r):
         return (r["Name"], r["Actual"], r["Status"])
-
-    def test_each_agent_file_is_copied_to_the_user_agents_folder_byte_for_byte(self):
-        out = self.agent_files()
-        self.assertEqual(out["Found"], ["design-critic.md missing", "designer.md missing"])
-        self.assertEqual(self.get(os.path.join(self.agents, "designer.md")), self.designer)
-        self.assertEqual(self.get(os.path.join(self.agents, "design-critic.md")), self.critic)
-        self.assertEqual(self.row(out["Row"]), ("Agent files", "design-critic.md same; designer.md same", "ok"))
-
-    def test_a_changed_agent_file_is_replaced_and_the_users_own_agents_stay(self):
-        self.put(os.path.join(self.agents, "designer.md"), b"an older designer\n")
-        mine = os.path.join(self.agents, "mine.md")
-        self.put(mine, b"---\nname: mine\n---\n")
-        out = self.agent_files()
-        self.assertEqual(out["Found"], ["design-critic.md missing", "designer.md differs"])   # only ours are listed
-        self.assertEqual(self.get(os.path.join(self.agents, "designer.md")), self.designer)
-        self.assertEqual(self.get(mine), b"---\nname: mine\n---\n")
-        self.assertEqual(self.row(out["Row"])[2], "ok")
-        before = snapshot(self.agents)
-        self.assertEqual(self.agent_files()["Found"], ["design-critic.md same", "designer.md same"])
-        self.assertEqual(snapshot(self.agents), before)   # a second run writes nothing
-
-    def test_the_check_reads_a_missing_or_different_agent_file_as_a_fail_and_writes_nothing(self):
-        out = self.agent_files(check=True)
-        self.assertEqual(self.row(out["Row"]), ("Agent files", "design-critic.md missing; designer.md missing", "FAIL"))
-        self.assertFalse(os.path.exists(self.agents))
-        self.put(os.path.join(self.agents, "designer.md"), self.designer.replace(b"\r\n", b"\n"))   # other line ends
-        self.put(os.path.join(self.agents, "design-critic.md"), self.critic)
-        before = snapshot(self.agents)
-        out = self.agent_files(check=True)
-        self.assertEqual(self.row(out["Row"]), ("Agent files", "design-critic.md same; designer.md differs", "FAIL"))
-        self.assertEqual(snapshot(self.agents), before)
-
-    def test_the_repos_agent_files_are_the_designer_plugins_designer_and_its_critic(self):
-        # #290 moved them into the designer plugin; the repo keeps no other agent file at the top (no user-level agents).
-        out = self.run_fn("@(Get-AgentFilesState $in.source $in.agents | ForEach-Object { $_.Name })",
-                          source=os.path.join(ROOT, "plugins", "designer", "agents"))
-        self.assertEqual(out, ["design-critic.md", "designer.md"])
-        self.assertFalse(os.path.exists(os.path.join(ROOT, "agents")))
-        self.assertFalse(os.path.exists(self.agents))
 
     def settings(self, check=False):
         """What the install step found (none under check) and the `Designer settings` row after it."""
@@ -2999,29 +3004,43 @@ class DesignerLauncherBase:
         bin_dir = os.path.join(self.work, "designer-tools", "bin")
         self.log = os.path.join(self.work, "calls.log")
         open(self.log, "w").close()
-        out = self.run_fn("Install-DesignerLauncher $in.bin $in.settings { param([string]$dir) Add-Content -LiteralPath $in.log -Value ('path ' + $dir) }",
-                          bin=bin_dir, settings=os.path.join(self.claude, "designer-settings.json"), log=self.log)
+        out = self.run_fn("Install-DesignerLauncher $in.bin $in.settings $in.plugin { param([string]$dir) Add-Content -LiteralPath $in.log -Value ('path ' + $dir) }",
+                          bin=bin_dir, settings=os.path.join(self.claude, "designer-settings.json"), plugin=self.plugin_copy(),
+                          log=self.log)
         return bin_dir, out
+
+    def plugin_copy(self):
+        """Where the install copies the designer plugin (a scratch one, with a space and a % in its path)."""
+        return os.path.join(self.claude, "claude-setup plugins 100%", "designer")
 
     def calls(self):
         with open(self.log, encoding="utf-8") as f:
             return [line.strip() for line in f if line.strip()]
 
-    def typed(self, shell, bin_dir):
-        """The line a fake claude, first on PATH, prints when `designer a "b c"` is typed in the shell."""
+    def typed(self, shell, bin_dir, words):
+        """The arguments a stand-in claude, first on PATH, receives when `designer <words>` is typed in the shell. It
+        hands them to Python, a native exe as claude.exe is, so each shell's own quoting (and Git Bash's argument
+        conversion for a native program) is what is measured; words are typed as each shell quotes them."""
         fake = os.path.join(self.work, "fake claude")
-        self.put(os.path.join(fake, "claude.cmd"), b"@echo fake-claude %*\r\n")
-        self.put(os.path.join(fake, "claude"), b'#!/bin/sh\nprintf fake-claude\nfor a in "$@"; do printf \' [%s]\' "$a"; done\necho\n')
+        record = os.path.join(fake, "record.py")
+        self.put(record, b"import json, sys\nprint('ARGV ' + json.dumps(sys.argv[1:]))\n")
+        self.put(os.path.join(fake, "claude.cmd"), ('@"%s" -I "%s" %%*\r\n' % (sys.executable, record)).encode())
+        self.put(os.path.join(fake, "claude"), ('#!/bin/sh\nexec "%s" -I "%s" "$@"\n' % (
+            sys.executable.replace("\\", "/"), record.replace("\\", "/"))).encode())
         env = dict(engine_env("powershell"), PATH=os.pathsep.join([fake, bin_dir, os.environ["PATH"]]))
-        argv = {"cmd": '"%s" /d /c designer a "b c"' % os.environ["ComSpec"],
-                "powershell": [POWERSHELL, "-NoProfile", "-Command", "designer a 'b c'"],
-                "pwsh": [PWSH, "-NoProfile", "-Command", "designer a 'b c'"],
-                "git-bash": [GIT_BASH, "-l", "-c", 'designer a "b c"']}[shell]
+        argv = {"cmd": '"%s" /d /c designer %s' % (os.environ["ComSpec"], " ".join('"%s"' % w if " " in w else w for w in words)),
+                "powershell": [POWERSHELL, "-NoProfile", "-Command", " ".join(["designer"] + ["'%s'" % w for w in words])],
+                "pwsh": [PWSH, "-NoProfile", "-Command", " ".join(["designer"] + ["'%s'" % w for w in words])],
+                "git-bash": [GIT_BASH, "-l", "-c", " ".join(["designer"] + ["'%s'" % w for w in words])]}[shell]
         r = run_ps(argv, env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        return [line for line in r.stdout.splitlines() if line.strip()][-1]
+        lines = [line for line in r.stdout.splitlines() if line.startswith("ARGV ")]
+        self.assertEqual(len(lines), 1, r.stdout + r.stderr)
+        return json.loads(lines[0][5:])
 
-    def test_typing_designer_in_each_shell_starts_claude_as_the_designer_with_its_settings(self):
+    def test_typing_designer_in_each_shell_starts_the_designer_plugins_agent_with_its_settings_and_plugin(self):
+        # #292 (spec #285, C22): the designer is the designer plugin's agent, loaded from the install's copy of it by
+        # --plugin-dir; typed words follow as they were typed, and no /designer:loop is added after a typed prompt.
         bin_dir, out = self.launcher()
         settings = os.path.join(self.claude, "designer-settings.json")
         self.assertEqual(self.calls(), ["path " + bin_dir])   # the folder goes on the user Path
@@ -3029,18 +3048,36 @@ class DesignerLauncherBase:
             with self.subTest(shell=shell):
                 if not exe:
                     self.skipTest("%s is not on this PC" % shell)
-                line = self.typed(shell, bin_dir)
-                if shell == "git-bash":
-                    want = "fake-claude [--agent] [designer] [--settings] [%s] [a] [b c]" % settings.replace("\\", "/")
-                else:
-                    want = 'fake-claude --agent designer --settings "%s" a "b c"' % settings
-                self.assertEqual(line, want)
+                got = self.typed(shell, bin_dir, ["a", "b c"])
+                self.assertEqual(got, ["--agent", "designer:designer", "--settings", self.as_sent(shell, settings),
+                                       "--plugin-dir", self.as_sent(shell, self.plugin_copy()), "a", "b c"])
+
+    @staticmethod
+    def as_sent(shell, path):
+        """A path as the launcher hands it to claude: Git Bash's script writes C:/..., which claude.exe reads as it is."""
+        return path.replace("\\", "/") if shell == "git-bash" else path
+
+    def test_typing_designer_alone_in_each_shell_sends_the_loop_skill_as_the_first_turn(self):
+        # A plugin agent's initialPrompt is ignored (2.1.346): the launcher sends /designer:loop, which ran as the
+        # interactive first turn there, only when nothing was typed after `designer`.
+        bin_dir, out = self.launcher()
+        settings = os.path.join(self.claude, "designer-settings.json")
+        for shell, exe in (("cmd", True), ("powershell", POWERSHELL), ("pwsh", PWSH), ("git-bash", GIT_BASH)):
+            with self.subTest(shell=shell):
+                if not exe:
+                    self.skipTest("%s is not on this PC" % shell)
+                self.assertEqual(self.typed(shell, bin_dir, []), [
+                    "--agent", "designer:designer", "--settings", self.as_sent(shell, settings),
+                    "--plugin-dir", self.as_sent(shell, self.plugin_copy()), "/designer:loop"])
+                self.assertEqual(self.typed(shell, bin_dir, ["--continue"])[-2:],
+                                 [self.as_sent(shell, self.plugin_copy()), "--continue"])
 
     def command_rows(self, bin_dir, resolved):
         """The launcher's rows, each shell's lookup faked: resolved maps a shell to the path it finds ('' none, None no shell)."""
-        body = ("Get-DesignerCommandRows $in.bin $in.settings { param([string]$shell) "
+        body = ("Get-DesignerCommandRows $in.bin $in.settings $in.plugin { param([string]$shell) "
                 "$p = $in.resolved.PSObject.Properties[$shell]; if ($p) { $p.Value } }")
-        rows = self.run_fn(body, bin=bin_dir, settings=os.path.join(self.claude, "designer-settings.json"), resolved=resolved)
+        rows = self.run_fn(body, bin=bin_dir, settings=os.path.join(self.claude, "designer-settings.json"),
+                           plugin=self.plugin_copy(), resolved=resolved)
         return {r["Name"]: (r["Expected"], r["Actual"], r["Status"]) for r in rows}
 
     def test_each_shell_has_a_row_that_is_ok_only_when_designer_resolves_to_the_launcher(self):
@@ -3137,28 +3174,213 @@ class DesignerLauncherStaticTest(unittest.TestCase):
         text = read("install.ps1").replace("\r\n", "\n")
         start = text.index(INSTALL_BLOCK)
         block = text[start:text.index("# 11. Verify")]
-        for line in ("$agentsSource = Join-Path $repo 'agents'\n", "$agentsDir = Join-Path $claudeDir 'agents'\n",
-                     "$designerSettings = Join-Path $claudeDir 'designer-settings.json'\n",
-                     "$designerBin = Join-Path $designerTools 'bin'\n"):
+        for line in ("$designerSettings = Join-Path $claudeDir 'designer-settings.json'\n",
+                     "$designerBin = Join-Path $designerTools 'bin'\n",
+                     "$designerPluginCopy = Join-Path $pluginCopiesDir 'designer'\n"):
             self.assertIn(line, text[:start])
-        # The clean slate empties ~/.claude/agents once per PC, and step 4b makes <OneDrive>\Claude: both come first.
-        steps = [block.index(s) for s in ("= Invoke-CleanSlate ", "$folder = Install-SyncFolder $syncDir\n",
-                                          "Install-AgentFiles $agentsSource $agentsDir",
+        # Step 3 copies the designer plugin the launcher loads, and step 4b makes <OneDrive>\Claude: both come first.
+        steps = [block.index(s) for s in ("= Invoke-CleanSlate ", "Install-PluginCopy $p.Source $p.Dest",
+                                          "$folder = Install-SyncFolder $syncDir\n",
                                           "Install-TextFile $designerSettings (Get-DesignerSettingsText)",
-                                          "Install-DesignerLauncher $designerBin $designerSettings ",
+                                          "Install-DesignerLauncher $designerBin $designerSettings $designerPluginCopy ",
                                           "Install-TasteNotesFolder $syncDir\n")]
         self.assertEqual(steps, sorted(steps))
         tail = text[text.index("# 11. Verify"):]
-        for call in ("Get-AgentFilesRow @(Get-AgentFilesState $agentsSource $agentsDir)",
-                     "Get-DesignerSettingsRow $designerSettings", "Get-DesignerCommandRows $designerBin $designerSettings ",
+        for call in ("Get-DesignerSettingsRow $designerSettings",
+                     "Get-DesignerCommandRows $designerBin $designerSettings $designerPluginCopy ",
                      # each shell gets the Path a new shell would, from the registry (#204 review)
                      "$designerPath = Get-RegistryPath\n",
                      "Resolve-ShellCommand $shell $designerShells[$shell] 'designer' $designerPath }",
                      "(Install-TasteNotesFolder $syncDir -DryRun).Row"):
             self.assertIn(call, tail)
-        for name in ("Install-AgentFiles", "Install-TextFile", "Install-DesignerLauncher"):
+        for name in ("Install-TextFile", "Install-DesignerLauncher", "Install-PluginCopy"):
             self.assertNotIn(name, tail)   # -Check writes nothing
         self.assertEqual(re.findall(r"Install-TasteNotesFolder \$syncDir(?! -DryRun)", tail), [])
+        # #292 (C21): no agent file is installed at user level any more, and its row is gone.
+        for gone in ("Install-AgentFiles", "Get-AgentFilesRow", "$agentsSource", "'Agent files'"):
+            self.assertNotIn(gone, text)
+
+    def test_both_plugins_are_copied_from_this_clone_into_the_user_folder_and_the_check_reads_each(self):
+        text = read("install.ps1").replace("\r\n", "\n")
+        start = text.index(INSTALL_BLOCK)
+        for line in ("$pluginCopiesDir = Join-Path $claudeDir 'claude-setup-plugins'\n",
+                     "$leadPluginCopy = Join-Path $pluginCopiesDir 'lead'\n",
+                     "[pscustomobject]@{ Label = 'Lead plugin'; Source = (Join-Path $repo 'plugins\\lead'); Dest = $leadPluginCopy }\n",
+                     "[pscustomobject]@{ Label = 'Designer plugin'; Source = (Join-Path $repo 'plugins\\designer'); Dest = $designerPluginCopy }\n"):
+            self.assertIn(line, text[:start])
+        block = text[start:text.index("# 11. Verify")]
+        self.assertIn("foreach ($p in $pluginCopies) {\n    try {\n      $state = Install-PluginCopy $p.Source $p.Dest\n", block)
+        tail = text[text.index("# 11. Verify"):]
+        self.assertIn("foreach ($p in $pluginCopies) {\n  try { $sameRows += Get-PluginCopyRow $p.Label $p.Source $p.Dest }", tail)
+
+
+# The plugin copies (#292, spec #285, C16): the lead plugin and the designer plugin copied from the clone into the user
+# folder, which the launchers load, so no session runs the branch the clone has checked out. Run on a scratch clone and
+# a scratch ~/.claude.
+PLUGIN_COPY_FUNCTIONS = ("Get-PluginFiles", "Get-PluginCopyState", "Install-PluginCopy", "Get-PluginCopyRow")
+
+
+class PluginCopiesBase:
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = os.path.realpath(tempfile.mkdtemp())
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.source = os.path.join(self.work, "claude-setup", "plugins", "designer")
+        self.dest = os.path.join(self.work, ".claude", "claude-setup-plugins", "designer")
+        self.files = {
+            os.path.join(".claude-plugin", "plugin.json"): b'{"name": "designer"}\n',
+            ".mcp.json": b"{}\n",
+            os.path.join("agents", "designer.md"): "---\r\nname: designer\r\n---\r\n✔ bytes as they are\r\n".encode(),
+            os.path.join("skills", "loop", "SKILL.md"): b"---\nname: loop\n---\n",
+            os.path.join("skills", "loop", "scripts", "render.py"): b"print(1)\n",
+        }
+        for rel, data in self.files.items():
+            self.put(os.path.join(self.source, rel), data)
+        # Ignored leftovers an existing clone keeps: a script's cache, and a moved skill that survives as its cache only.
+        self.put(os.path.join(self.source, "skills", "loop", "scripts", "__pycache__", "render.cpython-313.pyc"), b"\0pyc")
+        self.put(os.path.join(self.source, "skills", "designer-old", "__pycache__", "x.cpython-313.pyc"), b"\0pyc")
+
+    @staticmethod
+    def put(path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+
+    def run_fn(self, body, **inputs):
+        driver = tempfile.mkdtemp(dir=self.tmp)   # outside self.work, which the tests snapshot
+        script = os.path.join(driver, "case.ps1")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions(*PLUGIN_COPY_FUNCTIONS)).replace("{BODY}", body))
+        path = os.path.join(driver, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"source": self.source, "dest": self.dest, **inputs}, f)
+        r = run_engine(self.engine, script, path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "")
+        return json.loads(r.stdout)
+
+    def copy(self, check=False):
+        """What the install step found (none under check) and the row after it."""
+        step = "''" if check else "Install-PluginCopy $in.source $in.dest"
+        out = self.run_fn("[pscustomobject]@{ Found = %s; Row = Get-PluginCopyRow 'Designer plugin' $in.source $in.dest }" % step)
+        row = out["Row"]
+        return out["Found"], (row["Name"], row["Actual"], row["Status"])
+
+    def copied(self):
+        return {rel: data for rel, (data, _) in self.files_under(self.dest).items()}
+
+    @staticmethod
+    def files_under(root):
+        return {k: v for k, v in (snapshot(root) or {}).items() if not k.endswith(os.sep)}
+
+    def test_the_plugin_is_copied_byte_for_byte_without_its_ignored_caches(self):
+        found, row = self.copy()
+        self.assertEqual(found, "missing")
+        self.assertEqual(self.copied(), self.files)   # no __pycache__, and no folder for the cache-only skill
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "skills", "designer-old")))
+        self.assertEqual(row, ("Designer plugin copy", "same", "ok"))
+        before = snapshot(self.dest)
+        self.assertEqual(self.copy()[0], "same")
+        self.assertEqual(snapshot(self.dest), before)   # a second run writes nothing
+
+    def test_the_check_fails_a_missing_or_different_copy_and_writes_nothing(self):
+        self.assertEqual(self.copy(check=True), ("", ("Designer plugin copy", "missing", "FAIL")))
+        self.assertFalse(os.path.exists(self.dest))
+        self.copy()
+        self.put(os.path.join(self.dest, "agents", "designer.md"), b"an older designer\n")
+        os.remove(os.path.join(self.dest, ".mcp.json"))
+        self.put(os.path.join(self.dest, "skills", "gone", "SKILL.md"), b"a skill the plugin dropped\n")
+        before = snapshot(self.work)
+        _, row = self.copy(check=True)
+        self.assertEqual(row, ("Designer plugin copy", "differs: .mcp.json, agents\\designer.md, skills\\gone\\SKILL.md", "FAIL"))
+        self.assertEqual(snapshot(self.work), before)
+
+    def test_the_install_puts_a_different_copy_back_and_drops_what_the_plugin_no_longer_has(self):
+        self.copy()
+        self.put(os.path.join(self.dest, "agents", "designer.md"), b"an older designer\n")
+        self.put(os.path.join(self.dest, "skills", "gone", "SKILL.md"), b"a skill the plugin dropped\n")
+        found, row = self.copy()
+        self.assertEqual((found, row), ("differs", ("Designer plugin copy", "same", "ok")))
+        self.assertEqual(self.copied(), self.files)
+
+    def test_a_cache_python_writes_in_the_copy_is_no_difference(self):
+        # The designer's scripts run from the copy, and Python writes __pycache__ beside them.
+        self.copy()
+        self.put(os.path.join(self.dest, "skills", "loop", "scripts", "__pycache__", "render.cpython-313.pyc"), b"\0")
+        self.assertEqual(self.copy(check=True)[1], ("Designer plugin copy", "same", "ok"))
+
+    def test_a_clone_without_the_plugin_fails_the_row_and_keeps_the_copy(self):
+        self.copy()
+        shutil.rmtree(self.source)
+        before = snapshot(self.work)
+        found, row = self.copy()
+        self.assertEqual(found, "no source")
+        self.assertEqual(row, ("Designer plugin copy", "no %s in this clone" % self.source, "FAIL"))
+        self.assertEqual(snapshot(self.work), before)
+
+
+per_engine(PluginCopiesBase, globals())
+
+
+# The user-level skills (#292): each skills/<name> with a SKILL.md, and pre-merge-review from the lead plugin's source
+# until its retirement ticket (spec #285, C18), copied into ~/.claude/skills. Run on a scratch clone and ~/.claude.
+class UserSkillsBase:
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = os.path.realpath(tempfile.mkdtemp())
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(dir=self.tmp)
+        self.repo = os.path.join(self.work, "claude-setup")
+        self.skills = os.path.join(self.work, ".claude", "skills")
+        put = PluginCopiesBase.put
+        put(os.path.join(self.repo, "skills", "chief-of-staff", "SKILL.md"), b"---\nname: chief-of-staff\n---\n")
+        self.gate = b"# the lead plugin's gate\r\n"
+        put(os.path.join(self.repo, "plugins", "lead", "skills", "pre-merge-review", "SKILL.md"), b"---\nname: pre-merge-review\n---\n")
+        put(os.path.join(self.repo, "plugins", "lead", "skills", "pre-merge-review", "gate.py"), self.gate)
+        # What a pull leaves in an existing clone of a moved skill: its ignored cache alone (seen twice on 2026-12-13).
+        for old in ("pre-merge-review", "designer-loop"):
+            put(os.path.join(self.repo, "skills", old, "__pycache__", "x.cpython-313.pyc"), b"\0pyc")
+
+    def run_fn(self, body):
+        driver = tempfile.mkdtemp(dir=self.tmp)
+        script = os.path.join(driver, "case.ps1")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions("Get-PluginFiles", "Get-UserSkillSources", "Install-UserSkills")).replace("{BODY}", body))
+        path = os.path.join(driver, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"repo": self.repo, "skills": self.skills}, f)
+        r = run_engine(self.engine, script, path)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "")
+        return json.loads(r.stdout)
+
+    def test_pre_merge_review_comes_from_the_lead_plugin_and_a_cache_only_folder_is_no_skill(self):
+        out = self.run_fn("@(Install-UserSkills @(Get-UserSkillSources $in.repo) $in.skills)")
+        self.assertEqual(sorted(out), ["chief-of-staff", "pre-merge-review"])
+        self.assertEqual(sorted(os.listdir(self.skills)), ["chief-of-staff", "pre-merge-review"])
+        with open(os.path.join(self.skills, "pre-merge-review", "gate.py"), "rb") as f:
+            self.assertEqual(f.read(), self.gate)
+        self.assertFalse(os.path.exists(os.path.join(self.skills, "pre-merge-review", "__pycache__")))
+
+    def test_a_skills_own_files_on_the_pc_stay(self):
+        venv = os.path.join(self.skills, "chief-of-staff", ".venv", "pyvenv.cfg")
+        PluginCopiesBase.put(venv, b"home = x\n")
+        self.run_fn("@(Install-UserSkills @(Get-UserSkillSources $in.repo) $in.skills)")
+        self.assertTrue(os.path.isfile(venv))
+
+
+per_engine(UserSkillsBase, globals())
 
 
 # The designer plugins (#201): install.ps1's functions, the clean slate's too, on a scratch ~/.claude, a fake claude CLI
