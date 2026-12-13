@@ -1291,9 +1291,10 @@ class FixStepTest(unittest.TestCase):
         check = self.step("4. **Check the findings.**")
         self.assertIn("step 5 files", check[check.index("workflow or policy"):])
         # Decision 3: the user hears of the worst filed findings when the merge is reported, and of none before it.
-        tell = self.flat(self.text().split("\nTell the user:", 1)[1].split("\n\n", 1)[0])
+        # PR #307 round 1: this repo merges without `--auto`, so the report holds for every merge, not only auto-merge.
+        tell = self.flat(self.text().split("\nTell the user", 1)[1].split("\n\n", 1)[0])
         for anchor in ("follow-up", "worst"):
-            self.assertIn(anchor, tell)
+            self.assertIn(anchor, tell.split("auto-merge", 1)[0])
         # Decision 8: a PR closed unmerged takes its follow-up with it.
         self.assertIn("not planned", self.flat(self.text()))
 
@@ -1306,7 +1307,9 @@ class FixStepTest(unittest.TestCase):
         for anchor in ("in the project's tracker (on github issues",
                        "gh issue create -r <owner>/<repo> --title <title> --body-file <file>",
                        "the pr's owner and repository", "a title that quotes no merge command",
-                       "a separate file in the temp folder, written with the file-writing tool as step 6's is"):
+                       "a separate file in the temp folder, written with the file-writing tool as step 6's is",
+                       # PR #307 round 1: a repository without the label refuses the call.
+                       "without `--label`"):
             self.assertIn(anchor, fixes)
 
     def test_the_review_reads_a_checkout_at_the_prs_head(self):
@@ -1406,7 +1409,7 @@ class FixStepTest(unittest.TestCase):
         # PR #184 round 2: a late `--pending` of a head recorded before keeps its round and posts no duplicate.
         self.assertIn("a late one of a head recorded before keeps that round, and an identical comment is not posted "
                       "again", record)
-        tell = self.flat(self.text().split("\nTell the user:", 1)[1].split("\n\n", 1)[0])
+        tell = self.flat(self.text().split("\nTell the user", 1)[1].split("\n\n", 1)[0])
         self.assertIn("from the pr's record comments", tell)
         self.assertIn("do not push again until step 6", self.step("2. **Everything pushed.**"))
         text = self.flat(self.text())
