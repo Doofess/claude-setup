@@ -789,7 +789,7 @@ area = "installer-dev"
 does = "Copies statusbar.py into ~/.claude and keeps the template's statusLine command (python -I -S ~/.claude/statusbar.py, every 60 s), with --labels exactly while the PC has no Nerd Font, then runs it on statusbar.py --demo-json and fails a broken line or a mangled glyph. The `Status line command` row checks the command Git Bash would run."
 needs = ["feature:statusbar-demo", "feature:statusbar-labels", "python on PATH"]
 decided = "#13, #44, #86, #92"
-replaced_by = "feature:installer-session-cards-mod"
+replaced_by = "feature:installer-retired-visual-cleanup"
 
 [feature.installer-taste-notes-folder]
 name = "Installer designer taste-notes folder"
@@ -1146,7 +1146,7 @@ status = "being built"
 spec = "#317"
 area = "mod-dev"
 does = "Fits the bar to the status area's width by the same drop order as before (session time, cost, reset times, meters), puts back what still fits, and hands the dropped pieces to the hint line through the shared in-memory layout."
-needs = ["feature:session-cards-hint-overflow"]
+needs = ["the shared in-memory layout the hint line reads"]
 decided = "#317"
 
 [feature.session-cards-command-card]
