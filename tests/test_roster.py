@@ -1151,7 +1151,7 @@ class LeadInClaudeMdTest(unittest.TestCase):
         self.assertEqual(len(lead), 1, agents)
         # The rows above keep it outside the 11 and its frontmatter gives it every tool; the line names the lead agent
         # and the Agent tool only it holds.
-        for token in ("`%s`" % LEAD, "Agent"):
+        for token in ("`%s`" % LEAD, "Agent tool"):
             self.assertIn(token, lead[0])
 
 

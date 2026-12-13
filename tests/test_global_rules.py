@@ -229,7 +229,7 @@ class RulesAnchorTest(unittest.TestCase):
         scope = sections(read(RULES))["Scope"]
         self.assertTrue(lines_with(scope, "top level", "`.claude/<name>-settings.json`", "`.claude/agents/<name>.md`"),
                         scope)
-        self.assertTrue(lines_with(scope, "plain", "roster", "`lead`"), scope)
+        self.assertTrue(lines_with(scope, "plain", "no roster", "`lead`"), scope)
 
 
 def frontmatter(text):
