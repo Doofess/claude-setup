@@ -21,36 +21,35 @@ SCOUT_TOOLS = "Read, Grep, Glob, Bash, PowerShell, WebFetch, WebSearch, Write"
 CHECK_EDIT = ("PostToolUse", "Edit|Write", "check_edit.py")
 BUILDER_GUARD = ("PreToolUse", "Bash|PowerShell", "git_guard.py builder")
 SCOUT_GUARD = ("PreToolUse", "Bash|PowerShell", "git_guard.py scout")
-DEMO_GUARD = ("PreToolUse", "Bash|PowerShell", "demo_guard.py")
 TDD = "mattpocock-skills:tdd"
 
 # name: (model, effort, tools, preloaded skills, hooks as (event, matcher, script and arguments))
+# #286 (the owner, 2026-12-13): demo_guard.py is gone; a demo's stop through stop-demo.ps1 is an instruction now.
 ROSTER = {
-    "statusbar-dev": ("sonnet", "high", "Read, Edit, Write, Grep, Glob, Bash", [TDD], [CHECK_EDIT, BUILDER_GUARD, DEMO_GUARD]),
+    "statusbar-dev": ("sonnet", "high", "Read, Edit, Write, Grep, Glob, Bash", [TDD], [CHECK_EDIT, BUILDER_GUARD]),
     # mod-dev hands live checks to the live-checker and engine questions to engine-scout (the user, 2026-11-30, #94).
-    "mod-dev": ("opus", "high", BUILDER_TOOLS, [TDD, "plugin-authoring"], [CHECK_EDIT, BUILDER_GUARD, DEMO_GUARD]),
-    "installer-dev": ("opus", "high", "Read, Edit, Write, Grep, Glob, Bash, PowerShell", [TDD],
-                      [CHECK_EDIT, BUILDER_GUARD, DEMO_GUARD]),
+    "mod-dev": ("opus", "high", BUILDER_TOOLS, [TDD, "plugin-authoring"], [CHECK_EDIT, BUILDER_GUARD]),
+    "installer-dev": ("opus", "high", "Read, Edit, Write, Grep, Glob, Bash, PowerShell", [TDD], [CHECK_EDIT, BUILDER_GUARD]),
     "skill-writer": ("opus", "high", "Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill",
-                     [TDD, "mattpocock-skills:writing-for-agents"], [CHECK_EDIT, BUILDER_GUARD, DEMO_GUARD]),
-    "docs-writer": ("sonnet", "medium", "Read, Edit, Write, Grep, Glob, Bash", [], [BUILDER_GUARD, DEMO_GUARD]),
+                     [TDD, "mattpocock-skills:writing-for-agents"], [CHECK_EDIT, BUILDER_GUARD]),
+    "docs-writer": ("sonnet", "medium", "Read, Edit, Write, Grep, Glob, Bash", [], [BUILDER_GUARD]),
     "engine-scout": ("sonnet", "medium", SCOUT_TOOLS, ["live-check"],
-                     [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/claude-code"'), SCOUT_GUARD,
-                      DEMO_GUARD]),
+                     [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/claude-code"'), SCOUT_GUARD]),
     "platform-scout": ("sonnet", "medium", SCOUT_TOOLS, [],
-                       [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/windows"'), SCOUT_GUARD,
-                        DEMO_GUARD]),
-    "live-checker": ("sonnet", "medium", "Read, Write, Grep, Glob, Bash, PowerShell", ["live-check"],
-                     [DEMO_GUARD, SCOUT_GUARD]),
-    "machine-checker": ("sonnet", "medium", "Read, Grep, Glob, Bash, PowerShell", ["setup-check"], [SCOUT_GUARD, DEMO_GUARD]),
-    "test-runner": ("haiku", "low", "Bash, Read", [], [SCOUT_GUARD, DEMO_GUARD]),
+                       [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/windows"'), SCOUT_GUARD]),
+    "live-checker": ("sonnet", "medium", "Read, Write, Grep, Glob, Bash, PowerShell", ["live-check"], [SCOUT_GUARD]),
+    "machine-checker": ("sonnet", "medium", "Read, Grep, Glob, Bash, PowerShell", ["setup-check"], [SCOUT_GUARD]),
+    "test-runner": ("haiku", "low", "Bash, Read", [], [SCOUT_GUARD]),
     # The merger edits code when it resolves a conflict, so its edits are checked as a builder's are (#114).
     "merger": ("sonnet", "medium", "Read, Edit, Grep, Glob, Bash", [],
-               [CHECK_EDIT, ("PreToolUse", "Bash|PowerShell", "git_guard.py merger"), DEMO_GUARD]),
+               [CHECK_EDIT, ("PreToolUse", "Bash|PowerShell", "git_guard.py merger")]),
 }
 BUILDERS = ("statusbar-dev", "mod-dev", "installer-dev", "skill-writer", "docs-writer")
 CODE_BUILDERS = BUILDERS[:4]
 SCOUTS = ("engine-scout", "platform-scout")
+# The agents that can run a live-check demo: two preload live-check, and two hold the Skill tool, which loads it as it
+# is model-invocable (#286, PR #288 review round 3).
+DEMO_RUNNERS = ("live-checker", "engine-scout", "skill-writer", "mod-dev")
 # Tracked top-level entries no builder owns, each with why.
 NO_BUILDER = {
     "tests/": "a test goes with the code it tests (the runner itself is skill-writer's, in OWNED_FILES)",
@@ -249,6 +248,7 @@ class RosterTest(unittest.TestCase):
             self.assertIn("C:\\dev\\agent-wiki\\shared\\notes\\%s\\" % folder, body)
 
     def test_hooks_are_as_approved_and_their_scripts_exist(self):
+        wired = set()
         for name, (_, _, _, _, hooks) in ROSTER.items():
             found = hooks_of(self.agents[name][2])
             self.assertEqual("hooks" in self.agents[name][0], bool(hooks), name)
@@ -258,6 +258,9 @@ class RosterTest(unittest.TestCase):
                 # The lead's copy of the script, by its full path: a hook's cwd is the agent's own worktree.
                 self.assertEqual(command, HOOK_COMMAND + want_script.replace(".py", '.py"', 1), name)
                 self.assertTrue(os.path.isfile(os.path.join(HOOKS, want_script.split()[0])), want_script)
+                wired.add(want_script.split()[0])
+        # #286: a hook script no agent wires guards nothing, so a retired guard leaves with its wiring.
+        self.assertEqual(sorted(f for f in os.listdir(HOOKS) if f.endswith(".py")), sorted(wired))
 
     def test_every_guard_fails_closed(self):
         # Why: a PreToolUse hook that cannot run (exit 127 with no python, exit 1 on a syntax error) lets the call run;
@@ -294,34 +297,25 @@ class RosterTest(unittest.TestCase):
                 self.assertRegex(why, r"^# Why: .{30,}", name + ": " + command)
             self.assertEqual("\n## Guards\n" in body, bool(hooks), name)
 
-    def test_every_agent_stops_demos_only_through_the_stop_script(self):
-        # Why: live-check is model-invocable, so any agent can load it and start a demo; demo_guard keeps every stop to
-        # stop-demo.ps1 and a literal token, so neither Windows Terminal nor the user's own claude.exe is stopped. Any
-        # agent file, not just the roster's: a new agent gets the guard too. The lead and the built-in agents have none.
-        files = [file for file in sorted(os.listdir(AGENTS)) if file.endswith(".md")]
-        self.assertEqual(len(files), 11)
-        for file in files:
-            front, body = read(file[:-3])
-            guards = [h for h in hooks_of(front) if h[2] == HOOK_COMMAND + 'demo_guard.py"']
-            self.assertEqual([h[:2] for h in guards], [("PreToolUse", "Bash|PowerShell")], file)
-            self.assertRegex(guards[0][3], r"^# Why: .{30,}", file)
-            self.assertIn("stop-demo.ps1", body.split("\n## Guards\n", 1)[-1], file)
-
-    def test_skill_writer_names_the_stop_script_in_no_shell_command(self):
-        # #227 (SIM 0007 attempt 10): demo_guard refuses any command naming the stop script, so skill-writer's commit
-        # message and `git add` path were refused three times. The demo_guard line says the name is refused and spells
-        # it as `stop-demo[.]ps1`, which the guard's pattern misses and git takes as a pathspec glob (the lead's probe,
-        # 2026-12-05), and says to commit from a message file; its reason sits beside it (PR #228 review). Round 3: the
-        # brackets reach a literal-path command as typed, so the spelling is for a pattern and an exact path goes through
-        # the file tools; the message file sits in the ticket's scratch subfolder, as the Commands section says. #229: git
-        # reads a pathspec from the current folder, so the bare name, or a repo path from a subfolder, matches nothing,
-        # silently; `:(top)` reads it from the repo root (the lead's probe, 2026-12-05).
-        lines = lines_with_text(self.section("skill-writer", "Guards"), "`demo_guard.py`")
-        self.assertEqual(len(lines), 1)
-        for token in ("the stop script's name", "`stop-demo[.]ps1` where a pattern is read",
-                      "git pathspec takes `':(top).claude/skills/live-check/stop-demo[.]ps1'`", "Read or Grep tool",
-                      "`git commit -F`", "`<scratchpad>/<ticket>/`", "`claude.exe`"):
-            self.assertIn(token, lines[0], token)
+    def test_every_agent_stops_only_its_own_processes_by_pid(self):
+        # #286 (D1) and PR #288 review round 1: with demo_guard gone the rule is an instruction, and it binds every agent
+        # with a shell, a demo or not: any shell can end the window host or the user's own session. Round 2 (D3, the
+        # owner): only a process the agent started, by its PID; never the terminal's processes or a port killer. The
+        # agents that can run a demo also stop it only through the stop script, as the live-check skill says too.
+        can_load = {name for name, (_, _, tools, skills, _) in ROSTER.items()
+                    if "live-check" in skills or "Skill" in tools.split(", ")}
+        self.assertEqual(set(DEMO_RUNNERS), can_load)
+        with open(os.path.join(ROOT, ".claude", "skills", "live-check", "SKILL.md"), encoding="utf-8") as f:
+            docs = {"live-check skill": f.read(), **{name: self.agents[name][1] for name in ROSTER}}
+        for name, text in docs.items():
+            lines = lines_with_text(text, "Stop only processes you started yourself, by their PID")
+            self.assertEqual(len(lines), 1, name)
+            for token in ("Never stop `claude.exe`, `WindowsTerminal.exe`, OpenConsole or conhost",
+                          "never use a port killer (`kill-port`, `fkill`)",
+                          "Windows Terminal hosts every window and the user's own session is a `claude.exe`"):
+                self.assertIn(token, lines[0], name)
+            demo = name in DEMO_RUNNERS or name == "live-check skill"
+            self.assertEqual("`stop-demo.ps1` with its literal token" in lines[0], demo, name)
 
     def test_only_the_live_checker_has_the_browser_and_only_the_platform_scout_has_the_docs(self):
         for name in ROSTER:

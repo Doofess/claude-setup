@@ -2,7 +2,8 @@ param([Parameter(Mandatory)][string]$Token)
 # Stops one live-check demo: the claude.exe whose command line carries this run's settings file, livecheck-<token>.json,
 # then sends WM_CLOSE to its window and deletes that file, also when the demo has already exited. Exit 0 unless the
 # token is wrong, more than one process carries it, or the stop was denied. capture.ps1 calls it too, so a demo is
-# stopped one way only.
+# stopped one way only. That an agent stops a demo only through this script is an instruction in the live-check skill,
+# not a guard: no hook enforces it (#286).
 # Why one process and nothing else: Windows Terminal hosts every window, its OpenConsole and conhost serve them, and the
 # user's own session is a claude.exe. So this never stops a parent or any process but the one claude.exe.
 # Why a literal token: shell state does not carry between tool calls, so a $token there is empty, and livecheck- alone
