@@ -115,6 +115,7 @@ area = "skill-writer"
 does = "The roster's Sonnet high builder for statusbar.py and its tests, in a worktree of its own per ticket; it preloads Matt's tdd."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
 decided = "#75, #78"
+replaced_by = "feature:agent-mod-dev"
 
 [feature.agent-test-runner]
 name = "test-runner"
@@ -466,6 +467,7 @@ spec = "#317"
 area = "installer-dev"
 does = "Copies themes/clear.json to ~/.claude/themes/ and the template selects custom:clear: Claude Code's dark theme with userMessageBackground at Campbell's #0c0c0c, so the sticky prompt line has no grey bar, and background at Campbell's bright white, so the background-tasks pill and dialog are white, not cyan. The `Claude Code theme` row checks it."
 decided = "#36"
+replaced_by = "feature:installer-theme-mapping"
 
 [feature.installer-designer-agents]
 name = "Installer designer agent files"
@@ -510,6 +512,7 @@ decided = "#182, #198"
 [feature.installer-foreign-status-line]
 name = "Installer keeps another app's status line"
 status = "shipped"
+spec = "#317"
 area = "installer-dev"
 does = "Sets statusLine only when it is missing, ours (python running ~/.claude/statusbar.py, with or without --labels) or the retired statusline.py one; another app's command is kept byte for byte and named, and the `Status line command` row reads kept without running it."
 needs = ["feature:installer-settings-merge"]
@@ -776,6 +779,7 @@ area = "installer-dev"
 does = "Copies statusbar.py into ~/.claude and keeps the template's statusLine command (python -I -S ~/.claude/statusbar.py, every 60 s), with --labels exactly while the PC has no Nerd Font, then runs it on statusbar.py --demo-json and fails a broken line or a mangled glyph. The `Status line command` row checks the command Git Bash would run."
 needs = ["feature:statusbar-demo", "feature:statusbar-labels", "python on PATH"]
 decided = "#13, #44, #86, #92"
+replaced_by = "feature:installer-session-cards-mod"
 
 [feature.installer-taste-notes-folder]
 name = "Installer designer taste-notes folder"
@@ -850,6 +854,7 @@ spec = "#317"
 area = "installer-dev"
 does = "Sets Windows Terminal's default colour scheme to terminal/profile.json's Campbell and drops a colorScheme set on any profile, editing the JSONC so comments survive; -KeepScheme keeps the PC's. The `Terminal colour scheme` and `Terminal profile overrides` rows check it."
 decided = "#12, #17, #47"
+replaced_by = "feature:session-cards-terminal-background"
 
 [feature.installer-terminal-font]
 name = "Installer terminal font"
@@ -1196,6 +1201,7 @@ decided = "#317"
 [feature.session-cards-pr-badge]
 name = "Session cards PR badge"
 status = "shipped"
+spec = "#317"
 area = "mod-dev"
 does = "On a hint line the mod draws, keeps Claude Code's PR badge (`PR #12`, GitLab's `MR !12`) in colour: the word dim, the mark in the theme's yellow, the number underlined in the text colour, a link to the pull request in a GitHub repo."
 needs = ["feature:session-cards-hint-overflow", "the overflow record's pull address for the link"]
@@ -1204,6 +1210,7 @@ decided = "#55, #231"
 [feature.session-cards-prompt-card]
 name = "Session cards prompt card"
 status = "shipped"
+spec = "#317"
 area = "mod-dev"
 does = "Draws each prompt typed in the composer as a round card in Claude orange headed `You prompted · HH:MM`, the time it was sent, with the paste wrapper tags taken out; the times of the last 200 prompts are kept by length and hash, never the text, and identical prompts keep their own times."
 needs = ["Claude Code's prompt.submit event and the UserMessage render component", "the session's $.state"]
@@ -1212,6 +1219,7 @@ decided = "#9, #17, #231"
 [feature.session-cards-queued-command-card]
 name = "Session cards You ran card"
 status = "shipped"
+spec = "#317"
 area = "mod-dev"
 does = "Draws a prompt row whose first word is a slash command the session lists (one queued while Claude works, such as /compact) as a one-line violet `You ran /compact` card; a typed command keeps Claude Code's own echo, and a prompt that starts with a path stays a prompt card."
 needs = ["feature:session-cards-prompt-card", "the session's command list ($.command.list)"]
@@ -1499,6 +1507,7 @@ area = "mod-dev"
 does = "Shows the git branch (or the first 7 characters of a detached sha) in white with a yellow icon, read straight from .git/HEAD with no git subprocess, in a linked worktree too."
 needs = ["workspace.current_dir in Claude Code's session JSON, or the process's own directory"]
 decided = "#13"
+replaced_by = "feature:session-cards-bar-branch"
 
 [feature.statusbar-compact-window]
 name = "Status bar auto-compact window"
@@ -1508,6 +1517,7 @@ area = "mod-dev"
 does = "Resolves the auto-compact window the way the engine does (2.1.336): CLAUDE_CODE_AUTO_COMPACT_WINDOW, then the user, project, local and managed settings files' autoCompactWindow and per-model modelSettings entries, else the model's own window."
 needs = ["agent-wiki notes/claude-code/2026-12-04-auto-compact-window-parsing-*.md, the engine's parsing as probed"]
 decided = "#156, #168, #173"
+replaced_by = "feature:session-cards-bar-compact-window"
 
 [feature.statusbar-context-meter]
 name = "Status bar context meter"
@@ -1517,6 +1527,7 @@ area = "mod-dev"
 does = "Draws the 8-cell context meter with tokens used out of the auto-compact point (the window minus the 33k headroom), coloured green, yellow, orange or red by level; 100% means compaction is due."
 needs = ["feature:statusbar-compact-window", "context_window in Claude Code's session JSON"]
 decided = "#13"
+replaced_by = "feature:session-cards-bar-context-meter"
 
 [feature.statusbar-cost]
 name = "Status bar cost"
@@ -1526,6 +1537,7 @@ area = "mod-dev"
 does = "Shows the session's cost as a green dollar sign and a white amount, dropped second after the session time on a narrow terminal."
 needs = ["cost.total_cost_usd in Claude Code's session JSON"]
 decided = "#13"
+replaced_by = "feature:session-cards-bar-cost"
 
 [feature.statusbar-demo]
 name = "Status bar demo and demo JSON"
@@ -1534,6 +1546,7 @@ spec = "#317"
 area = "mod-dev"
 does = "`--demo` prints a sample bar and `--demo-json` prints that sample as the session JSON Claude Code would send, both on a fixed Opus 5.5 1M-window sample, for the README pictures and the installer's check."
 decided = "#13, #93"
+replaced_by = "feature:skill-live-check-capture"
 
 [feature.statusbar-effort]
 name = "Status bar effort"
@@ -1543,6 +1556,7 @@ area = "mod-dev"
 does = "Shows the effort level after the model, a bolt and the word each in the level's own colour (xhigh a violet shimmer, max a rainbow, as the /effort picker draws them); it never drops, like the model."
 needs = ["feature:statusbar-model", "effort.level in Claude Code's session JSON"]
 decided = "#16"
+replaced_by = "feature:session-cards-bar-effort"
 
 [feature.statusbar-labels]
 name = "Status bar text labels"
@@ -1551,6 +1565,7 @@ spec = "#317"
 area = "mod-dev"
 does = "`--labels` swaps every Nerd Font icon for a short word (ctx, 5H, 7D, session) so the bar reads in a font without the glyphs."
 decided = "#13"
+replaced_by = "feature:session-cards-no-nerd-font"
 
 [feature.statusbar-model]
 name = "Status bar model"
@@ -1560,6 +1575,7 @@ area = "mod-dev"
 does = "Shows the model name in bold in its family's colour (Opus in Claude orange, Fable a gold gradient) with a matching robot icon."
 needs = ["model in Claude Code's session JSON"]
 decided = "#15"
+replaced_by = "feature:session-cards-bar-model"
 
 [feature.statusbar-overflow]
 name = "Status bar overflow record"
@@ -1569,6 +1585,7 @@ area = "mod-dev"
 does = "Writes the pieces a narrow terminal dropped to ~/.claude/statusbar-overflow/<session_id>.json as colour spans, each with where the session-cards mod draws it (under, bars, right), its rank, the mode label's width and the PR link's address; removes files a day old."
 needs = ["feature:statusbar-width-fitting", "transcript_path in Claude Code's session JSON for the mode label"]
 decided = "#13, #40, #55"
+replaced_by = "feature:session-cards-bar-width-fitting"
 
 [feature.statusbar-plan-meters]
 name = "Status bar plan usage meters"
@@ -1578,6 +1595,7 @@ area = "mod-dev"
 does = "Draws the 5-hour and 7-day plan usage meters, each named 5H or 7D, with the time until it resets; a window the plan lacks is left out."
 needs = ["rate_limits in Claude Code's session JSON"]
 decided = "#13, #18"
+replaced_by = "feature:session-cards-bar-plan-meters"
 
 [feature.statusbar-pr-piece]
 name = "Status bar PR number"
@@ -1595,6 +1613,7 @@ area = "mod-dev"
 does = "Opens the line with the repo as owner/name in Claude Code's violet, with the GitHub icon, GitLab's icon and orange, or the plain git glyph by the origin remote's host; it never drops and shortens when the line is too wide."
 needs = ["workspace.repo in Claude Code's session JSON, else the origin remote in the git config"]
 decided = "#13, #24"
+replaced_by = "feature:session-cards-bar-repo"
 
 [feature.statusbar-session-time]
 name = "Status bar session time"
@@ -1604,6 +1623,7 @@ area = "mod-dev"
 does = "Shows how long the session has run (12m, 1h33m, 1d2h) with a clock icon, in the repo's violet, and is the first piece to drop."
 needs = ["cost.total_duration_ms in Claude Code's session JSON"]
 decided = "#24"
+replaced_by = "feature:session-cards-bar-session-time"
 
 [feature.statusbar-width-fitting]
 name = "Status bar width fitting"
@@ -1613,6 +1633,7 @@ area = "mod-dev"
 does = "Fits the line to the terminal's width less a margin: drops pieces by priority (session time, cost, reset times, meters), puts back any that still fit, and shortens the repo when the never-dropped pieces alone are too wide."
 needs = ["COLUMNS in the environment, default 120"]
 decided = "#13, #24"
+replaced_by = "feature:session-cards-bar-width-fitting"
 
 [feature.suite-runner]
 name = "Suite runner"
