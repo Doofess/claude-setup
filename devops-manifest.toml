@@ -441,7 +441,7 @@ decided = "#17, #47, #92, #285 (#294, #293)"
 name = "Installer -Check -Json"
 status = "shipped"
 area = "installer-dev"
-does = "With -Check, prints one JSON document, {rows: [{name, expected, actual, status}], failures}, on stdout and nothing else, and puts the console's encoding back after it, for /setup-check and the shell matrix."
+does = "With -Check, prints one JSON document, {rows: [{name, expected, actual, status}], failures}, on stdout and nothing else, and puts the console's encoding back after it, for /setup:setup-check and the shell matrix."
 needs = ["feature:installer-check"]
 decided = "#47, #144"
 
@@ -534,7 +534,7 @@ decided = "#75, #77"
 name = "Installer keep flags"
 status = "shipped"
 area = "installer-dev"
-does = "-KeepFont keeps the PC's own terminal font, -KeepScheme its colour scheme, and -SkipFont skips the font install and change; their rows read kept, and the run records the flags and the clone's path in ~/.claude/claude-setup-state.json, so /setup-check and shell_matrix.py pass them on."
+does = "-KeepFont keeps the PC's own terminal font, -KeepScheme its colour scheme, and -SkipFont skips the font install and change; their rows read kept, and the run records the flags and the clone's path in ~/.claude/claude-setup-state.json, so /setup:setup-check and shell_matrix.py pass them on."
 decided = "#17, #47"
 
 [feature.installer-keybindings-sync]
