@@ -807,7 +807,7 @@ name = "Template Claude artifacts off"
 status = "being built"
 spec = "#285"
 area = "installer-dev"
-does = "permissions.deny on the Artifact tool keeps the built-in claude-artifacts MCP server, its tools and its instructions out of every CLI session and its subagents, and the template's skillOverrides turn off the three artifact-* skills (artifact-design, artifact-diagramming, artifact-capabilities); the deny merges into a PC's own deny list. Chosen over enableArtifact false, which also drops the session scratchpad line (engine 2.1.346)."
+does = "permissions.deny on the Artifact tool and its siblings (ArtifactComments, ArtifactData, ArtifactCheck) keeps the built-in claude-artifacts MCP server, its tools and its instructions out of every CLI session and its subagents, and the template's skillOverrides turn off every artifact-* skill an interactive session lists (a 2.1.346 print-mode probe found artifact-design, artifact-diagramming, artifact-capabilities); the deny merges into a PC's own deny list. Chosen over enableArtifact false, which also drops the session scratchpad line (engine 2.1.346)."
 decided = "#285 (the user's decision of 2026-12-13)"
 
 [feature.installer-template-auto-compact-windows]
