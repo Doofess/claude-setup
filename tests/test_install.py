@@ -4080,6 +4080,13 @@ $fakeClaude = {
   } elseif ($args.Count -eq 5 -and $cmd -like 'plugin enable * --scope user') {
     if ($in.enableFail) { Write-Output 'Failed to enable plugin: settings.json is locked'; $global:LASTEXITCODE = 1; return }
     & $turn $args[2] $true
+  } elseif ($args.Count -eq 5 -and $cmd -like 'plugin install * --scope project') {
+    # An install for the folder it runs in; it rewrites that folder's .claude/settings.json, as the real one does.
+    $id = $args[2]
+    $here = (Get-Location).Path
+    if (-not $known.PSObject.Properties[($id -split '@')[-1]]) { Write-Output "Plugin $id not found in marketplace"; $global:LASTEXITCODE = 1; return }
+    & $saveList (@($list) + [pscustomobject]@{ id = $id; scope = 'project'; projectPath = $here; enabled = $true })
+    [IO.File]::WriteAllText((Join-Path $here '.claude\settings.json'), "{`n  `"enabledPlugins`": {}`n}`n")
   } elseif ($args.Count -eq 5 -and $cmd -like 'plugin uninstall * --scope project') {
     # The install made from the folder it runs in; it rewrites that folder's .claude/settings.json, as an install does.
     $id = $args[2]
@@ -5376,7 +5383,7 @@ per_engine(ProjectSwitchBase, globals())
 
 
 # install.ps1 -Project on a project with a lead agent (spec #285, stories 23 to 26 and 46): the fake CLI of the designer
-# plugins' tests (FAKE_PLUGIN_CLI), which installs, enables and disables at user scope and knows no project-scope install.
+# plugins' tests (FAKE_PLUGIN_CLI), which installs, enables and disables at user scope and installs at project scope.
 LEAD_PROJECT_FUNCTIONS = DESIGNER_PLUGIN_FUNCTIONS + (
     "Get-ProjectPluginState", "Get-PluginByHand", "Install-ProjectPlugin", "New-ProjectPluginFailure",
     "Get-ProjectPluginReport", "Get-ProjectPlugins", "Get-LeadRule", "Get-LeadSettings", "Get-LeadSettingsRow", "Install-LeadPlugin",
@@ -5385,8 +5392,9 @@ LEAD_PROJECT_FUNCTIONS = DESIGNER_PLUGIN_FUNCTIONS + (
 
 class LeadProjectBase:
     """install.ps1 -Project <path> on a project whose top level holds .claude/<name>-settings.json and
-    .claude/agents/<name>.md: the lead file wins over .claude/settings.json, its marketplace plugins are installed at user
-    scope (so no project settings file is written back, C26), and the `Lead settings` row checks the file (C15)."""
+    .claude/agents/<name>.md: the lead file's marketplace plugins are installed at user scope (so no project settings
+    file is written back, C26), the tracked .claude/settings.json's at project scope beside them (story 20), and the
+    `Lead settings` row checks the lead file (C15)."""
 
     @classmethod
     def setUpClass(cls):
@@ -5464,22 +5472,23 @@ class LeadProjectBase:
         before = self.project_files()
         out = self.run_project()
         with open(self.log, encoding="utf-8") as f, open(self.cwd_log, encoding="utf-8") as g:
-            where = {os.path.normcase(d.strip()) for c, d in zip(f, g) if not c.strip().endswith("list --json")}
-        self.assertEqual(where, {os.path.normcase(self.run_dir)})   # every write from a folder in no clone
+            where = {os.path.normcase(d.strip()) for c, d in zip(f, g) if not c.strip().endswith(("list --json", "--scope project"))}
+        self.assertEqual(where, {os.path.normcase(self.run_dir)})   # every user-scope write from a folder in no clone
         self.assertEqual(self.calls(), [
             "claude plugin marketplace add anthropics/claude-plugins-official --scope user",
             "claude plugin install %s --scope user" % ALPHA,
             "claude plugin disable %s --scope user" % ALPHA,
             "claude plugin marketplace add someone/team-tools --scope user",
             "claude plugin install %s --scope user" % BETA,
-            "claude plugin disable %s --scope user" % BETA])
+            "claude plugin disable %s --scope user" % BETA,
+            "claude plugin install %s --scope project" % GAMMA])   # the tracked file's (story 20)
         # Off at user scope, so a plain session loads neither; the lead file turns them on for the lead's sessions.
         with open(self.settings, encoding="utf-8") as f:
             self.assertEqual(json.load(f)["enabledPlugins"], {ALPHA: False, BETA: False})
         self.assertEqual(self.project_files(), before)
         rows = self.rows(out)
         self.assertEqual(rows["Lead settings"][0], "ok", out)
-        self.assertEqual({k: v[0] for k, v in rows.items()}, {"Lead settings": "ok", ALPHA: "ok", BETA: "ok"}, out)
+        self.assertEqual({k: v[0] for k, v in rows.items()}, {"Lead settings": "ok", ALPHA: "ok", BETA: "ok", GAMMA: "ok"}, out)
         self.assertEqual(rows[ALPHA][1], "installed, off at user scope")
         self.assertTrue(any("disable %s" % BETA in l["Text"] for l in out["Lines"]), out)
         self.assertEqual(self.rows(self.run_project()), rows)
@@ -5503,6 +5512,37 @@ class LeadProjectBase:
         with open(self.settings, encoding="utf-8") as f:
             self.assertEqual(json.load(f)["enabledPlugins"], {ALPHA: False, BETA: False})
 
+    def test_the_tracked_settings_plugins_are_installed_at_project_scope_beside_the_lead_files(self):
+        # Story 20: .claude/settings.json stays for what every session in the clone needs, so its plugins are installed
+        # as in a clone with no lead file, at project scope with the file's bytes put back; the lead file's go to user
+        # scope, off there. Each has its row.
+        self.assertEqual(self.check()[GAMMA], ("FAIL", "missing"))
+        before = self.project_files()
+        out = self.run_project()
+        self.assertIn("claude plugin install %s --scope project" % GAMMA, self.calls())
+        rows = self.rows(out)
+        self.assertEqual(rows[GAMMA], ("ok", "installed"), out)
+        self.assertEqual((rows[ALPHA], rows[BETA]), (("ok", "installed, off at user scope"),) * 2, out)
+        self.assertEqual(self.project_files(), before)   # the tracked file keeps its bytes
+        with open(self.settings, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["enabledPlugins"], {ALPHA: False, BETA: False})
+        self.assertEqual(self.rows(self.run_project()), rows)
+        self.assertEqual(self.calls(), [])   # a second run changes nothing
+
+    def test_a_plugin_in_both_files_is_installed_at_project_scope_alone(self):
+        # The tracked file turns it on for every session in the clone, the lead's included, so its project-scope install
+        # is the one they need; a user-scope one would add nothing for the lead and touch every other project's scope.
+        self.lead("acme", {"enabledPlugins": {ALPHA: True, GAMMA: True}})
+        out = self.run_project()
+        calls = self.calls()
+        self.assertIn("claude plugin install %s --scope project" % GAMMA, calls)
+        self.assertEqual([c for c in calls if GAMMA in c and c.endswith("--scope user")], [], calls)
+        self.assertEqual([r["Name"] for r in out["Rows"]].count(GAMMA), 1, out)
+        self.assertEqual(self.rows(out)[GAMMA], ("ok", "installed"), out)
+        with open(self.settings, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["enabledPlugins"], {ALPHA: False})
+        self.assertEqual([r["Name"] for r in self.run_project(dry=True)["Rows"]].count(GAMMA), 1)
+
     def check(self):
         """-Check -Project: the rows, after asserting it ran only the list commands and wrote nothing."""
         self.calls()
@@ -5517,7 +5557,7 @@ class LeadProjectBase:
     def test_the_check_reads_the_lead_file_and_writes_nothing(self):
         lead_file = os.path.join(self.project, ".claude", "acme-settings.json")
         self.assertEqual(self.check(), {"Lead settings": ("ok", lead_file + ": JSON, none of those keys"),
-                                        ALPHA: ("FAIL", "missing"), BETA: ("FAIL", "missing")})
+                                        ALPHA: ("FAIL", "missing"), BETA: ("FAIL", "missing"), GAMMA: ("FAIL", "missing")})
 
     def test_the_lead_settings_row_fails_a_file_that_is_not_json_or_sets_a_per_pc_key(self):
         # C15: a --settings file outranks .claude/settings.local.json, which keeps the advisor and the shared memory, and
@@ -5557,13 +5597,16 @@ class LeadProjectBase:
                 self.assertEqual((row["Name"], row["Status"]), ("Lead settings", "FAIL"), row)
                 self.assertIn(actual, row["Actual"])
 
-    def test_matt_named_in_the_lead_file_is_left_to_the_pcs_own_run(self):
-        # #291 put Matt Pocock's plugin on at user scope on every run; -Project never installs or turns him off.
+    def test_matt_named_in_either_file_is_left_to_the_pcs_own_run(self):
+        # #291 put Matt Pocock's plugin on at user scope on every run; -Project never installs or turns him off,
+        # whether the lead file or the tracked one names him.
         self.lead("acme", {"enabledPlugins": {MATT: True}})
+        self.write(".claude/settings.json", {"enabledPlugins": {MATT: True}})
         for out in (self.run_project(dry=True), self.run_project()):
             self.assertEqual(self.calls(), [])
-            self.assertEqual(self.rows(out)["Project plugins"][0], "ok", out)
-            self.assertIn("on at user scope from the PC's own run: " + MATT, self.rows(out)["Project plugins"][1])
+            for name in ("Lead plugins", "Project plugins"):
+                self.assertEqual(self.rows(out)[name][0], "ok", out)
+                self.assertIn("on at user scope from the PC's own run: " + MATT, self.rows(out)[name][1])
         self.assertFalse(os.path.exists(self.settings))
 
     def test_a_local_marketplace_is_added_from_its_full_path_in_the_project(self):
