@@ -888,8 +888,15 @@ class RosterTest(unittest.TestCase):
             for token in ("new test module", "brief", "ticket", "the lead agreed", "`## Standing seams`"):
                 self.assertIn(token, step, name)
             self.assertTrue(self.section(name, "Standing seams"), name)  # the heading step 3 names resolves
+            # PR #316 review round 1: a module only the ticket named was "outside both" seams step 3 tests at, so the
+            # stop and the seam line clashed; the brief and the ticket both name seams.
+            self.assertIn("seams the brief or ticket names", step, name)
         with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
-            rule = f.read().split("\n### Ticket routing\n", 1)[1].split("\n## ", 1)[0]
+            text = f.read()
+        builders = lines_with_text(text, "a seam outside them comes back to you")
+        self.assertEqual(len(builders), 1, builders)
+        self.assertIn("seams the brief or ticket names", builders[0])
+        rule = text.split("\n### Ticket routing\n", 1)[1].split("\n## ", 1)[0]
         doc_line = lines_with_text(rule, "doc lines stay in that ticket")
         self.assertEqual(len(doc_line), 1, rule)
         lines = rule.splitlines()
