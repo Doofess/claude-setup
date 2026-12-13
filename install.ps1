@@ -7,7 +7,8 @@
   1. Backs up ~/.claude/{CLAUDE.md,settings.json,statusbar.py,statusline.py,keybindings.json,claude-setup-state.json,agents/}
      and ~/.claude.json to ~/.claude/backups/claude-setup-<stamp>/
   2. Once per PC (the `cleanSlate` key in ~/.claude/claude-setup-state.json), resets the PC to a clean slate: uninstalls
-     every user-scope plugin (project and local scope ones are listed with the command to run in their project), removes
+     every user-scope plugin but Matt Pocock's (project and local scope ones are listed with the command to run in
+     their project, but Matt Pocock's, which step 10 uninstalls), removes
      every plugin marketplace but claude-plugins-official, deletes ~/.claude/agents/*, ~/.claude/CLAUDE.md, the
      underwater-photoshop, find-skills and codex skill folders and ~/.claude/photo-edit, removes the Kotlin language
      server (%LOCALAPPDATA%\Programs\kotlin-lsp and its user Path entry), drops claudeInChromeDefaultEnabled and every
@@ -59,12 +60,13 @@
      resvg, ImageMagick 7, Inkscape and pastel (winget; the ImageMagick and Inkscape installers are machine-wide, so
      Windows asks for permission; an ImageMagick 7 already there is upgraded in place), svgo (npm) and the vtracer CLI (its pinned release zip, into
      %LOCALAPPDATA%\designer-tools\bin, added to the user Path); never Photoshop. Then installs Matt Pocock's plugin
-     (mattpocock-skills@claude-plugins-official, which this repo's .claude/settings.json enables) at project scope from
-     this clone when it is not installed for it, adding the claude-plugins-official marketplace first when it is missing.
-     Then, on every run and after step 2, the designer plugins: a checkout of logo-design-skill's repo at the commit
-     read (e9eaddc) in %LOCALAPPDATA%\designer-tools, added as the logo-design-skill marketplace (one known from
-     anywhere else is removed first), then logo-design, frontend-design and mattpocock-skills installed at user scope
-     and turned off there
+     (mattpocock-skills@claude-plugins-official) at user scope when it is missing there, adding the
+     claude-plugins-official marketplace first when it is missing, turns it on there (claude plugin enable --scope
+     user) when it is off, and uninstalls each install of it at project scope, putting back the clone's
+     .claude/settings.json the uninstall rewrites. Then, on every run and after step 2, the designer plugins: a
+     checkout of logo-design-skill's repo at the commit read (e9eaddc) in %LOCALAPPDATA%\designer-tools, added as the
+     logo-design-skill marketplace (one known from anywhere else is removed first), then logo-design and
+     frontend-design installed at user scope and turned off there
  11. Runs the status bar command from the installed settings.json on sample data and fails when its line is wrong
      (only our own command: another app's is not run, and its `Status line command` row reads kept)
  12. Checks the session-cards mod is in CLAUDE_CODE_PLUGIN_DIRS (this clone's, or a worktree's main checkout's) and
@@ -72,7 +74,7 @@
  13. Prints the `Same experience` table (font, colour scheme, the settings file, Claude Code theme, status line, Opus
      5.5's auto-compact window, mod folder, tool versions and the native Claude Code install, the global rules file,
      the saved workflows, the agent-wiki clone, this clone's and the wiki's commit identities, the pre-merge gate
-     script, no retired skill folder, ruff, Biome, Matt Pocock's plugin, the designer's tools and the newest Photoshop ProgID, the designer's agent
+     script, no retired skill folder, ruff, Biome, Matt Pocock's plugin on at user scope, the designer's tools and the newest Photoshop ProgID, the designer's agent
      files, settings file, launcher, the file each shell (Windows PowerShell, PowerShell 7, Git Bash, cmd) runs for
      `designer`, the taste-notes folder and the designer plugins, and the OneDrive sync's folder, shared memory, keybindings and memory
      conflicts) and fails when a row is FAIL
@@ -1072,9 +1074,10 @@ function Set-StateValue([string]$statePath, [string]$name, $value) {
 # the session (@inline) and claude.ai (@synced) ones are not the setup's, so they stay. A plugin at project or local scope
 # is not touched: it comes back as Elsewhere (Id, Scope, Path, Errors: the entry's errors, such as "enabled in project
 # settings but isn't installed") for the caller to print. $claude runs the CLI: a scriptblock that gets the arguments,
-# so a test can pass a fake. A failed uninstall, or a list that cannot be read, is added to $failed.
-function Remove-AllUserPlugins([scriptblock]$claude = { & claude @args }, $failed = $null) {
-  $r = [pscustomobject]@{ Removed = @(); Elsewhere = @() }
+# so a test can pass a fake. A failed uninstall, or a list that cannot be read, is added to $failed. Plugin $keep at user
+# scope is not uninstalled: it comes back in Kept.
+function Remove-AllUserPlugins([scriptblock]$claude = { & claude @args }, $failed = $null, [string]$keep = '') {
+  $r = [pscustomobject]@{ Removed = @(); Elsewhere = @(); Kept = @() }
   try {
     # An empty string goes through ConvertFrom-Json without an error, so a CLI that failed and printed nothing would read
     # as "no plugins" and the reset would be recorded as done.
@@ -1090,7 +1093,8 @@ function Remove-AllUserPlugins([scriptblock]$claude = { & claude @args }, $faile
   foreach ($p in $listed) {
     $id = [string]$p.id
     if ($id -match '@(builtin|inline|synced)$') { continue }
-    if ($p.scope -eq 'user') {
+    if ($p.scope -eq 'user' -and $keep -and $id -eq $keep) { $r.Kept += $id }
+    elseif ($p.scope -eq 'user') {
       $global:LASTEXITCODE = 0
       & $claude plugin uninstall $id --scope user 2>&1 | Out-Null
       if ($LASTEXITCODE -eq 0) { $r.Removed += $id } elseif ($null -ne $failed) { $failed.Add("uninstall $id") }
@@ -1349,7 +1353,7 @@ function Remove-StateValue([string]$statePath, [string]$name) {
 function Invoke-CleanSlate([string]$id, [string]$claudeDir, [string]$claudeJson, [string]$statePath, [string]$repoDir, $template,
                            [string]$kotlinRoot, [string]$pyScript, [scriptblock]$claude = { & claude @args },
                            [scriptblock]$python = { & python -S @args }, [string]$pathSubKey = 'Environment',
-                           [string]$setupPlugin = '', [scriptblock]$git = { & git @args }) {
+                           [string]$setupPlugin = '') {
   $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
   $cleanSlateSkills = @('underwater-photoshop', 'find-skills', 'codex')   # folders under ~/.claude/skills; photo-edit is a folder of ~/.claude itself
   $keepMarketplace = 'claude-plugins-official'
@@ -1367,25 +1371,22 @@ function Invoke-CleanSlate([string]$id, [string]$claudeDir, [string]$claudeJson,
     }
   }
 
-  # 1. Plugins at user scope; the others are listed with the command to run in their project, but $setupPlugin at project
-  # scope for this clone (Test-UnderFolder of its main checkout, as Get-ProjectPluginState reads it): the setup installs
-  # that one itself.
+  # 1. Plugins at user scope, but $setupPlugin, which the setup keeps on there (Install-UserPlugin); the others are
+  # listed with the command to run in their project, but $setupPlugin at project scope, which the setup uninstalls itself.
   & $step 'plugins' 'plugins' {
     $failed = New-Object 'System.Collections.Generic.List[string]'
-    $pl = Remove-AllUserPlugins $claude $failed
+    $pl = Remove-AllUserPlugins $claude $failed $setupPlugin
     foreach ($p in $pl.Removed) { & $line "uninstalled plugin $p" }
-    $root = Get-MainCheckout $repoDir $git
+    foreach ($p in $pl.Kept) { & $line "plugin $p is the setup's own, at user scope; kept" 'none' }
     foreach ($e in $pl.Elsewhere) {
-      if ($setupPlugin -and $e.Id -eq $setupPlugin -and $e.Scope -eq 'project' -and (Test-UnderFolder $e.Path $root)) {
-        # An entry with an error is one Get-ProjectPluginState reads as missing: it is not an install to keep.
-        if (@($e.Errors).Count -eq 0) { & $line "plugin $($e.Id) is the setup's own, installed at project scope for this clone; kept" 'none' }
-        else { & $line "plugin $($e.Id) is the setup's own, enabled for this clone but not installed ($(@($e.Errors)[0])); the setup installs it" }
+      if ($setupPlugin -and $e.Id -eq $setupPlugin -and $e.Scope -eq 'project') {
+        & $line "plugin $($e.Id) is the setup's own, at project scope in $($e.Path); the setup uninstalls it there and keeps it at user scope" 'none'
         continue
       }
       & $line "plugin $($e.Id) is installed at $($e.Scope) scope in $($e.Path); not touched, though step 2 removes its marketplace. To remove it: cd `"$($e.Path)`"; claude plugin uninstall $($e.Id) --scope $($e.Scope)" 'warn'
     }
     foreach ($f in $failed) { $r.Failures.Add("clean slate: $f"); & $line "failed: $f" 'warn' }
-    if ($pl.Removed.Count -eq 0 -and $pl.Elsewhere.Count -eq 0 -and $failed.Count -eq 0) { & $line 'no user plugins to uninstall' 'none' }
+    if ($pl.Removed.Count -eq 0 -and $pl.Elsewhere.Count -eq 0 -and $pl.Kept.Count -eq 0 -and $failed.Count -eq 0) { & $line 'no user plugins to uninstall' 'none' }
   }
 
   # 2. Marketplaces
@@ -2031,8 +2032,9 @@ function Install-TextFile([string]$path, [string]$text) {
 }
 
 # The designer plugins (#201, spec #182), each as <name>@<marketplace>: installed at user scope and turned off there
-# (Install-DesignerPlugins), so only a session the designer settings file turns them on in loads them.
-function Get-DesignerPlugins { @('logo-design@logo-design-skill', 'frontend-design@claude-plugins-official', 'mattpocock-skills@claude-plugins-official') }
+# (Install-DesignerPlugins), so only a session the designer settings file turns them on in loads them. Matt Pocock's
+# plugin left them in #291: it is on at user scope in every session (Install-UserPlugin).
+function Get-DesignerPlugins { @('logo-design@logo-design-skill', 'frontend-design@claude-plugins-official') }
 
 # The designer settings file, which the designer command passes to `claude --settings`. Effort comes from here: a main
 # session started with --agent ignores the agent's own effort key (2.1.336). It turns the designer plugins on, which
@@ -2171,11 +2173,11 @@ function Get-DesignerCommandRows([string]$binDir, [string]$settingsPath, [script
   }
 }
 
-# ---- Matt Pocock's plugin ----
-# This repo's .claude/settings.json turns mattpocock-skills@claude-plugins-official on at project scope, but Claude Code
-# does not download a plugin that only project settings enable: each clone installs it once, at project scope, from the
-# clone. One install covers the clone and every worktree of it, whichever of them it ran in (2.1.332). $claude runs the
-# CLI (a scriptblock that gets the arguments), so the tests pass a fake.
+# ---- A plugin at project scope ----
+# Claude Code does not download a plugin that only a clone's project settings enable: each clone installs it once, at
+# project scope, from the clone (-Project does it; Matt Pocock's plugin is at user scope since #291, Install-UserPlugin).
+# One install covers the clone and every worktree of it, whichever of them it ran in (2.1.332). $claude runs the CLI (a
+# scriptblock that gets the arguments), so the tests pass a fake.
 
 # Plugin $id as `claude plugin list --json`, run in $repoDir, shows it. State: 'installed' (at project scope for this
 # clone, with no error), 'missing' (not listed, listed for another clone, or listed with an error such as "enabled in
@@ -2345,7 +2347,7 @@ function Get-ProjectPluginReport($r, [string]$repoDir, [string]$id, [string]$mar
 
 # ---- -Project <path> ----
 # Any clone that enables a plugin in its tracked .claude/settings.json needs that plugin installed once per clone on each
-# PC, as this one does Matt Pocock's (above); -Project does it for the clone it names.
+# PC (above); -Project does it for the clone it names.
 
 # The plugins $projectDir's .claude/settings.json turns on (an enabledPlugins value of true), each with Id, Marketplace
 # (the part after the last '@') and Source, what `claude plugin marketplace add` takes for it: the github repo, git or
@@ -2771,6 +2773,121 @@ function Get-DesignerPluginsRow($s, [string[]]$ids, $pin) {
   $status = 'ok'
   if ($gaps.Count) { $status = 'FAIL' }
   [pscustomobject]@{ Name = 'Designer plugins'; Expected = "$names installed and off at user scope; $($pin.Marketplace) from $($pin.Dir) at $short"; Actual = $actual; Status = $status }
+}
+
+# ---- Matt Pocock's plugin ----
+# On in every CLI session (spec #285): installed at user scope and turned on there with `claude plugin enable --scope
+# user` (C28), never through the template, whose enabledPlugins would replace the PC's whole object and drop the
+# designer plugins' off switches (Merge-ClaudeSettings). Each install of it at project scope, the setup's own from before
+# #291 and -Project's among them, is uninstalled (C25). Each function takes the CLI and the paths as parameters, so the
+# tests run them on a fake `claude` and scratch folders.
+
+# Plugin $id at user scope, read only. State: 'on' (listed at user scope and true in $userSettingsFile's enabledPlugins,
+# its exact key, as Claude Code reads it), 'off' (listed, and not true there), 'missing' (not listed at user scope, or
+# listed with errorDetails that say it is absent: plugin-not-installed or plugin-cache-miss, 2.1.336) or 'unreadable'
+# (no readable list). Error: the first error of a listed user-scope entry with another error, a load failure a reinstall
+# would not clear. Projects: the projectPath of each project-scope entry with no error, an install; one with an error,
+# such as "enabled in project settings but isn't installed", is none.
+function Get-UserPluginState([string]$id, [string]$userSettingsFile, [scriptblock]$claude = { & claude @args }) {
+  $s = [pscustomobject]@{ State = 'unreadable'; Error = ''; Projects = @() }
+  $c = Invoke-Git $claude @('plugin', 'list', '--json')   # UTF-8, as git's output (Invoke-Git)
+  $text = ($c.Lines -join "`n").Trim()
+  try {
+    if ($c.Code -ne 0 -or -not $text) { throw 'no list' }
+    $listed = @($text | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_ -and $_.id -ceq $id })   # 5.1 returns a JSON array as one object
+  } catch { return $s }
+  $s.State = 'missing'
+  foreach ($p in $listed) {
+    $errors = @()
+    if ($p.PSObject.Properties['errors']) { $errors = @($p.errors | Where-Object { $_ }) }
+    if ($p.scope -eq 'project') {
+      if ($errors.Count -eq 0 -and $p.PSObject.Properties['projectPath'] -and $p.projectPath) { $s.Projects += [string]$p.projectPath }
+      continue
+    }
+    if ($p.scope -ne 'user') { continue }
+    $kinds = @()
+    if ($p.PSObject.Properties['errorDetails']) { $kinds = @($p.errorDetails | Where-Object { $_ -and $_.PSObject.Properties['type'] } | ForEach-Object { [string]$_.type }) }
+    if (@($kinds | Where-Object { $_ -eq 'plugin-not-installed' -or $_ -eq 'plugin-cache-miss' }).Count) { continue }
+    $s.State = 'off'
+    if ($errors.Count) { $s.Error = [string]$errors[0] }
+  }
+  if ($s.State -ne 'off') { return $s }
+  $set = $null
+  if ($userSettingsFile -and (Test-Path -LiteralPath $userSettingsFile -PathType Leaf)) { try { $set = ConvertFrom-JsonExact (Read-Utf8 $userSettingsFile) } catch { $set = $null } }
+  $enabled = $null
+  if (Test-IsObject $set) { $enabled = Get-ExactProperty $set 'enabledPlugins' }
+  if ($enabled -and (Test-IsObject $enabled.Value)) {
+    $v = Get-ExactProperty $enabled.Value $id
+    if ($v -and $v.Value -is [bool] -and $v.Value) { $s.State = 'on' }
+  }
+  return $s
+}
+
+# Installs plugin $id at user scope and turns it on there, then uninstalls each install of it at project scope; a second
+# run changes nothing. Marketplace $marketplace is added from $source before the install when Claude Code's marketplaces
+# (Get-MarketplaceNames: the CLI's list, else $knownPath) lack it or neither says (adding one the config has already
+# exits 0, 2.1.332). The user-scope commands run in $runDir, no clone, as Install-DesignerPlugins's do: an install in a
+# clone can rewrite its tracked .claude/settings.json (2.1.332). A project-scope uninstall runs in the folder its install
+# was made from, as the CLI takes the project from where it runs, and that folder's .claude/settings.json, which the CLI
+# rewrites, gets its bytes back: the installer changes no file of a clone. Returns Done (each change), Failures (each
+# with its reason) and Gone (each install's folder that is no longer there: its record stays and loads nothing).
+function Install-UserPlugin([string]$id, [string]$marketplace, [string]$source, [string]$knownPath, [string]$userSettingsFile, [string]$runDir, [scriptblock]$claude = { & claude @args }) {
+  $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
+  $r = [pscustomobject]@{ Done = @(); Failures = @(); Gone = @() }
+  # Runs one CLI command in the current folder; returns whether it worked, and records it in Done or, with its last
+  # line, in Failures. $where names the folder in the record.
+  $run = {
+    param([string[]]$a, [string]$where = '')
+    $said = "claude $($a -join ' ')"
+    if ($where) { $said = "$said in $where" }
+    $global:LASTEXITCODE = 0
+    $o = @(& $claude @a 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    if ($LASTEXITCODE -eq 0) { $r.Done += $said; return $true }
+    $r.Failures += "$said failed: $(@($o)[-1])"
+    return $false
+  }
+  New-Item -ItemType Directory -Force $runDir | Out-Null
+  Push-Location -LiteralPath $runDir
+  try {
+    $st = Get-UserPluginState $id $userSettingsFile $claude
+    if ($st.State -eq 'unreadable') { $r.Failures += 'claude plugin list --json printed no readable JSON'; return $r }
+    if ($st.State -eq 'missing') {
+      $names = Get-MarketplaceNames $claude $knownPath
+      if ($null -eq $names -or @($names) -notcontains $marketplace) { [void](& $run @('plugin', 'marketplace', 'add', $source, '--scope', 'user')) }
+      [void](& $run @('plugin', 'install', $id, '--scope', 'user'))
+      $st = Get-UserPluginState $id $userSettingsFile $claude
+    }
+    if ($st.State -eq 'off') { [void](& $run @('plugin', 'enable', $id, '--scope', 'user')) }
+    foreach ($path in @($st.Projects)) {
+      if (-not (Test-Path -LiteralPath $path -PathType Container)) { $r.Gone += $path; continue }
+      $file = Join-Path $path '.claude\settings.json'
+      $saved = $null
+      if (Test-Path -LiteralPath $file -PathType Leaf) { $saved = [IO.File]::ReadAllBytes($file) }
+      Push-Location -LiteralPath $path
+      try { [void](& $run @('plugin', 'uninstall', $id, '--scope', 'project') $path) }
+      finally {
+        Pop-Location
+        $now = $null
+        if (Test-Path -LiteralPath $file -PathType Leaf) { $now = [IO.File]::ReadAllBytes($file) }
+        if ($null -eq $saved -and $null -ne $now) { Remove-Item -LiteralPath $file -Force }
+        elseif ($null -ne $saved -and ($null -eq $now -or [Convert]::ToBase64String($now) -ne [Convert]::ToBase64String($saved))) { [IO.File]::WriteAllBytes($file, $saved) }
+      }
+    }
+  } finally { Pop-Location }
+  return $r
+}
+
+# The `Matt Pocock plugin` row from Get-UserPluginState's $s: ok when $id is installed and on at user scope with no
+# error. Reads only.
+function Get-MattPluginRow($s, [string]$id) {
+  $actual = 'claude plugin list --json printed no readable JSON'
+  if ($s.State -eq 'on') { $actual = 'installed and on at user scope' }
+  elseif ($s.State -eq 'off') { $actual = 'off at user scope' }
+  elseif ($s.State -eq 'missing') { $actual = 'not installed at user scope' }
+  if ($s.Error) { $actual = "${actual}: $($s.Error)" }
+  $status = 'FAIL'
+  if ($s.State -eq 'on' -and -not $s.Error) { $status = 'ok' }
+  [pscustomobject]@{ Name = 'Matt Pocock plugin'; Expected = "$id installed and on at user scope"; Actual = $actual; Status = $status }
 }
 
 # ---- agent-wiki ----
@@ -4042,8 +4159,8 @@ $designerBin = Join-Path $designerTools 'bin'
 # marketplaces, where the row reads where logo-design-skill comes from.
 $designerPin = Get-DesignerPin $designerTools
 $knownMarketplaces = Join-Path $claudeDir 'plugins\known_marketplaces.json'
-# The one plugin a run without -Project installs (the user's decision, 2026-11-30): Matt Pocock's, which this repo's
-# .claude/settings.json turns on at project scope, from the marketplace it comes from.
+# Matt Pocock's plugin, which every run installs and turns on at user scope (spec #285, C28), from the marketplace it
+# comes from.
 $mattPlugin = 'mattpocock-skills@claude-plugins-official'
 $mattMarketplace = 'claude-plugins-official'
 $mattMarketplaceSource = 'anthropics/claude-plugins-official'
@@ -4551,25 +4668,30 @@ if (-not $Check) {
     else { Write-Color "    $($tool.Name) is already installed: $($toolNow.Path)" 244 }
   }
 
-  # 10c. Matt Pocock's plugin, at project scope from this clone (one install covers its worktrees too), after every
-  # settings.json write above: adding the marketplace declares it in ~/.claude/settings.json. The row below fails while
-  # it is not installed here.
+  # 10c. Matt Pocock's plugin (spec #285), on every run: installed and turned on at user scope (C28), then each install
+  # of it at project scope uninstalled in its clone, whose tracked .claude/settings.json gets its bytes back (C25). After
+  # the clean slate (step 2), which writes settings.json fresh once per PC, and after every settings.json write above:
+  # adding the marketplace declares it in ~/.claude/settings.json. The CLI runs in ~/.claude/plugins, no clone. The row
+  # below fails while it is not on at user scope; a failed uninstall fails the run.
   Write-Step "Matt Pocock's plugin ($mattPlugin)"
   try {
-    $mattNow = Install-ProjectPlugin $repo $mattPlugin $mattMarketplace $mattMarketplaceSource -knownPath (Join-Path $claudeDir 'plugins\known_marketplaces.json')
+    $mattNow = Install-UserPlugin $mattPlugin $mattMarketplace $mattMarketplaceSource $knownMarketplaces $settingsPath (Join-Path $claudeDir 'plugins')
   } catch {
-    $mattNow = New-ProjectPluginFailure $repo $mattPlugin $mattMarketplace $mattMarketplaceSource $_.Exception.Message
+    $mattNow = [pscustomobject]@{ Done = @(); Failures = @("Matt Pocock's plugin: $($_.Exception.Message)"); Gone = @() }
   }
-  foreach ($l in @(Get-ProjectPluginReport $mattNow $repo $mattPlugin $mattMarketplace $mattMarketplaceSource)) {
-    if ($l.Color -eq 0) { Write-Host $l.Text } else { Write-Color $l.Text $l.Color }
+  foreach ($d in @($mattNow.Done)) { Write-Host "    $d" }
+  foreach ($f in @($mattNow.Failures)) {
+    Write-Color "    $f" 203
+    if ($f -like '* --scope project *') { $failures += $f }   # the row reads user scope alone
   }
+  foreach ($g in @($mattNow.Gone)) { Write-Color "    an install at project scope from $g, which is gone: its record stays and loads nothing" 244 }
+  if (-not @($mattNow.Done).Count -and -not @($mattNow.Failures).Count) { Write-Color '    installed and on at user scope' 244 }
 
   # 10d. The designer plugins (#201), on every run: after the clean slate (step 2), which uninstalls every user plugin,
   # removes every marketplace but claude-plugins-official and writes settings.json fresh once per PC, and after every
-  # settings.json write above. logo-design from its checkout at the pin, frontend-design and a user-scope record of
-  # mattpocock-skills, each installed and off at user scope; the designer settings file turns them on. A failure is the
-  # `Designer plugins` row's.
-  Write-Step 'Designer plugins (logo-design, frontend-design, mattpocock-skills)'
+  # settings.json write above. logo-design from its checkout at the pin and frontend-design, each installed and off at
+  # user scope; the designer settings file turns them on. A failure is the `Designer plugins` row's.
+  Write-Step 'Designer plugins (logo-design, frontend-design)'
   try {
     $designerPlugins = Install-DesignerPlugins @(Get-DesignerPlugins) $designerPin $knownMarketplaces $settingsPath
   } catch {
@@ -4784,10 +4906,9 @@ try { $sameRows += (Install-TasteNotesFolder $syncDir -DryRun).Row } catch { Add
 # The designer plugins (#201): each installed and off at user scope, and logo-design-skill's checkout at the pin and
 # known as its marketplace. Reads only.
 try { $sameRows += Get-DesignerPluginsRow (Get-DesignerPluginsState @(Get-DesignerPlugins) $designerPin $knownMarketplaces $settingsPath) @(Get-DesignerPlugins) $designerPin } catch { Add-SameRow 'Designer plugins' 'installed and off at user scope' "unreadable: $($_.Exception.Message)" $false }
-# Matt Pocock's plugin, as `claude plugin list --json` run in this clone shows it: without it the builders lose their
-# preloaded tdd and the lead its /mattpocock-skills:* commands, with only a debug-log warning.
-try { $matt = Get-ProjectPluginState $repo $mattPlugin } catch { $matt = [pscustomobject]@{ State = 'unreadable'; Detail = $_.Exception.Message } }
-Add-SameRow 'Matt Pocock plugin' "$mattPlugin at project scope" $(if ($matt.Detail) { "$($matt.State): $($matt.Detail)" } else { $matt.State }) ($matt.State -eq 'installed')
+# Matt Pocock's plugin, installed and on at user scope: without it the builders lose their preloaded tdd and the lead
+# its /mattpocock-skills:* commands, with only a debug-log warning. Reads only.
+try { $sameRows += Get-MattPluginRow (Get-UserPluginState $mattPlugin $settingsPath) $mattPlugin } catch { Add-SameRow 'Matt Pocock plugin' "$mattPlugin installed and on at user scope" "unreadable: $($_.Exception.Message)" $false }
 # The OneDrive sync (#143): the folder, each setup clone's memory key, keybindings.json in step (a gap -Check finds is
 # kept, as the next install closes it; one left after an install fails), and conflict copies left to merge by hand.
 try { $sameRows += (Install-SyncFolder $syncDir -DryRun).Row } catch { Add-SameRow 'OneDrive folder' "$syncDir, pinned" "unreadable: $($_.Exception.Message)" $false }
