@@ -68,8 +68,23 @@ test("Terminal's settings: a profile that says neither takes profiles.defaults' 
   expect(terminalBackground(withDefaults({ background: '#F6F5F3', colorScheme: 'Campbell' }), ID)).toBe('#f6f5f3')
   expect(terminalBackground(withDefaults({ colorScheme: 'Mine' }), ID)).toBe('#eeeeee')
   expect(terminalBackground(withDefaults({ colorScheme: 'Tango Light' }), ID)).toBe('#ffffff')
-  // The profile's own scheme comes first.
+  // The profile's own scheme comes before the defaults' scheme.
   expect(terminalBackground(withDefaults({ colorScheme: 'Tango Light' }, { colorScheme: 'Mine' }), ID)).toBe('#eeeeee')
+})
+
+test("Terminal's settings: any background, the defaults' too, comes before any scheme, the profile's own too", () => {
+  // Terminal resolves `background` and `colorScheme` each on its own (profile, then profiles.defaults), applies the
+  // scheme, then a resolved background over it (microsoft/terminal TerminalSettings.cpp `_ApplyAppearanceSettings`;
+  // agent-wiki shared/notes/windows/2026-12-14-wt-profile-background-precedence.md): profile background, defaults
+  // background, profile scheme, defaults scheme, Campbell.
+  const file = (defaults: object, profile: object) =>
+    JSON.stringify({ profiles: { defaults, list: [{ guid: ID, name: 'PowerShell', ...profile }] }, schemes: [{ name: 'Mine', background: '#EEEEEE' }] })
+
+  expect(terminalBackground(file({ background: '#F6F5F3' }, { colorScheme: 'Mine' }), ID)).toBe('#f6f5f3')
+  expect(terminalBackground(file({ background: '#F6F5F3' }, { background: '#101010', colorScheme: 'Mine' }), ID)).toBe('#101010')
+  // A scheme name that matches nothing moves on down the list: the defaults' scheme, then Campbell.
+  expect(terminalBackground(file({ colorScheme: 'Mine' }, { colorScheme: 'Nowhere' }), ID)).toBe('#eeeeee')
+  expect(terminalBackground(file({ colorScheme: 'Nowhere' }, { colorScheme: 'Nowhere either' }), ID)).toBe('#0c0c0c')
 })
 
 test("Terminal's settings are JSON with comments and trailing commas", () => {
@@ -121,8 +136,6 @@ test("Terminal's settings: a fragment's profile, and a scheme pair that follows 
   const pair = { light: 'One Half Light', dark: 'One Half Dark' }
   expect(terminalBackground(file({ colorScheme: pair }), ID)).toBeNull()
   expect(terminalBackground(file({}, { colorScheme: pair }), ID)).toBeNull()
-  // A profile naming a scheme the file and the table lack (a fragment's) says nothing either: not the defaults'.
-  expect(terminalBackground(file({ colorScheme: 'Ubuntu Light' }), ID)).toBeNull()
 })
 
 test("Terminal's settings: a profile whose file names no colour anywhere is in Campbell, Terminal's default scheme", () => {

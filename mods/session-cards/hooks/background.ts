@@ -177,30 +177,29 @@ export function terminalBackground(text: string, profileId: string): string | nu
     schemes.find(s => s.name === name)?.background ?? (typeof name === 'string' && Object.hasOwn(BUNDLED, name) ? BUNDLED[name] : undefined)
   const defaults = isObject(profiles) && isObject(profiles.defaults) ? profiles.defaults : {}
 
-  // One layer's answer (the profile's, then profiles.defaults'): its own background, else its scheme's; null where it
-  // names one the mod cannot read (a scheme pair that follows Windows' light or dark mode, a scheme neither the file
-  // nor the table holds), undefined where it names neither.
-  const layer = (at: Json): string | null | undefined =>
-    at.background !== undefined
-      ? (hexIn(at.background) ?? null)
-      : at.colorScheme !== undefined
-        ? (hexIn(scheme(at.colorScheme)) ?? null)
-        : undefined
+  // A fragment's profile (its `source` an app's, not one of Terminal's own generators, `Windows.Terminal.*`) that sets
+  // no colour in this file may take its colours from the fragment's file, which is not read.
+  const fragment = typeof profile.source === 'string' && !profile.source.startsWith('Windows.Terminal.')
 
-  const own = layer(profile)
-
-  if (own !== undefined) {
-    return own
-  }
-
-  // A fragment's profile (its `source` an app's, not one of Terminal's own generators, `Windows.Terminal.*`) may take
-  // its colours from the fragment's file, which is not read.
-  if (typeof profile.source === 'string' && !profile.source.startsWith('Windows.Terminal.')) {
+  if (fragment && profile.background === undefined && profile.colorScheme === undefined) {
     return null
   }
 
-  // Named nowhere, the scheme is Terminal's default, Campbell.
-  const shared = layer(defaults)
+  // A layer's background: its colour, null where it is not one the mod reads, undefined where it sets none.
+  const background = (at: Json) => (at.background === undefined ? undefined : (hexIn(at.background) ?? null))
+  // A layer's scheme: its background, null for a pair that follows Windows' light or dark mode (or any other form but
+  // a name), undefined where it names none or one that matches nothing, which moves on down the list.
+  const named = (at: Json) =>
+    at.colorScheme === undefined ? undefined : typeof at.colorScheme === 'string' ? hexIn(scheme(at.colorScheme)) : null
 
-  return shared === undefined ? (BUNDLED.Campbell as string) : shared
+  // Terminal resolves `background` and `colorScheme` each from the profile, then profiles.defaults, and draws any
+  // background over any scheme (TerminalSettings.cpp's _ApplyAppearanceSettings): so the profile's background, the
+  // defaults', the profile's scheme, the defaults', then Terminal's default scheme, Campbell.
+  for (const found of [background(profile), background(defaults), named(profile), named(defaults)]) {
+    if (found !== undefined) {
+      return found
+    }
+  }
+
+  return BUNDLED.Campbell as string
 }

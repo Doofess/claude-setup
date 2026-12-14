@@ -112,10 +112,11 @@ The mod finds the terminal background when the session starts, in this order:
    rest; a value of another form is passed over.
 2. Windows Terminal's settings, unless `TERM_PROGRAM` is set (VS Code's terminal, an ssh session started from a
    Terminal tab). The mod finds the profile `WT_PROFILE_ID` names in the Stable, Preview or unpackaged Terminal's
-   `settings.json` (comments and trailing commas are fine) and takes the profile's `background`, else its scheme's,
-   else those of `profiles.defaults`, else Campbell's, Terminal's default. A scheme is the file's own or one Terminal
-   bundles. A profile from a fragment (another app's, such as WSL's Ubuntu) with no colours of its own in the file, a
-   scheme pair that follows Windows' light or dark mode, and a scheme the mod cannot find all pass to the fallback.
+   `settings.json` (comments and trailing commas are fine) and takes, as Terminal does, the first of: the profile's
+   `background`, the `background` of `profiles.defaults`, the profile's scheme, the scheme of `profiles.defaults`,
+   and Campbell, Terminal's default. A scheme is the file's own or one Terminal bundles; a scheme name that matches
+   neither moves on down that list. A profile from a fragment (another app's, such as WSL's Ubuntu) with no colours
+   of its own in the file, and a scheme pair that follows Windows' light or dark mode, pass to the fallback.
 3. The fallback, from Claude Code's theme: `#f6f5f3` for a `light` theme (`light`, `light-daltonized`,
    `light-ansi`), `clear-light`, or a custom theme whose file says `"base": "light"`; `#0C0C0C` for any other, `auto`
    included. `/theme` tells the mod nothing, so a theme changed mid-session counts from the next session.
