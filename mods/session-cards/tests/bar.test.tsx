@@ -26,7 +26,7 @@ type Drawn = { findAll: (q: { type: 'Text' }) => Promise<{ text: string; props: 
 /** The bar's text: the one Text that holds the line. */
 const bar = async (ui: Drawn) => (await ui.findAll({ type: 'Text' }))[0]?.text
 
-test('the bar draws statusbar.py\'s demo row in the status line', async ($, on) => {
+test('the bar draws the demo figures in the status line', async ($, on) => {
   engine(on)
   await start($)
 
@@ -283,8 +283,8 @@ const after = (spans: { text: string; color: unknown; bold: unknown }[], icon: s
   return { icon: spans[at]?.color, letters: spans.slice(at + 1, at + 1 + n).map(s => [s.text, s.color, s.bold]) }
 }
 
-// The three effects stay still, as statusbar.py draws them (the owner's Q83, #322): each is drawn the same a minute on.
-test('xhigh is statusbar.py\'s still shimmer: the violet word with its middle letter in the lighter violet', async ($, on) => {
+// The three effects stay still (the owner's Q83, #322): each is drawn the same a minute on.
+test('xhigh is a still shimmer: the violet word with its middle letter in the lighter violet', async ($, on) => {
   const time = engine(on, { env: { CLAUDE_CODE_EFFORT_LEVEL: 'xhigh' } })
   await start($)
   const still = [...'xhigh'].map((c, i) => [c, i === 2 ? INK.autoAcceptShimmer : INK.autoAccept, false])
@@ -296,7 +296,7 @@ test('xhigh is statusbar.py\'s still shimmer: the violet word with its middle le
   }
 })
 
-test('max is statusbar.py\'s still rainbow: a red bolt, then orange, yellow and green', async ($, on) => {
+test('max is a still rainbow: a red bolt, then orange, yellow and green', async ($, on) => {
   const time = engine(on, { env: { CLAUDE_CODE_EFFORT_LEVEL: 'max' } })
   await start($)
 
@@ -315,7 +315,7 @@ test('max is statusbar.py\'s still rainbow: a red bolt, then orange, yellow and 
   }
 })
 
-test('Fable\'s name is statusbar.py\'s still gold gradient in bold, gold to amber, the robot in the first gold', async ($, on) => {
+test('Fable\'s name is a still gold gradient in bold, gold to amber, the robot in the first gold', async ($, on) => {
   const time = engine(on, { model: () => 'claude-fable-5-1', label: () => 'Fable 5.1' })
   await start($)
   const G = [INK.fableGold1, INK.fableGold2, INK.fableGold3, INK.fableGold4, INK.fableGold5]
@@ -481,7 +481,7 @@ const narrow = (on: Parameters<typeof engine>[0], branch: string) =>
     files: { [USER_SETTINGS]: { autoCompactWindow: 400_000, effortLevel: 'high' } },
   })
 
-test('at an 80-column window the bar is statusbar.py\'s row there, the repo cut to fit', async ($, on) => {
+test('at an 80-column window the bar keeps its pieces, the repo cut to fit', async ($, on) => {
   narrow(on, 'mod-statusbar-317')
   await start($)
 

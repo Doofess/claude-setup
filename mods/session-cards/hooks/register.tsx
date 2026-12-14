@@ -1,10 +1,14 @@
-import { atom, read, update } from 'claude-code'
+import { atom, derive, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import type { BarData, PromptTimes, TurnRecord } from '../types'
 import {
   barInk,
   compactWindow,
+  effortRole,
+  familyOf,
+  modelRole,
+  ROBOT,
   type BarInk,
   layout,
   type Layout,
@@ -20,6 +24,7 @@ import {
 import { envBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from './background'
 import { agentRole, conversions, palette, REFERENCE, tracks, type Palette, type Role } from './colour'
 import { addPlugin, colourOf, definitions } from './definitions'
+import { folders } from './home'
 import { neon, NEON_MS } from './neon'
 
 export type { BarData, Overflow, Palette, Role, TurnRecord }
@@ -224,51 +229,28 @@ export function rowText(d: Described, state: RowState, width: number): string {
 }
 
 // Every colour the mod draws is a role of the colour module's palette (./colour.ts), worked out from the terminal
-// background; the roles are named after the theme keys whose dark colours they keep on REFERENCE.
-const FAMILIES = ['opus', 'sonnet', 'haiku', 'fable', 'mythos'] as const
-const FAMILY_COLOURS: Record<(typeof FAMILIES)[number], Role> = {
-  opus: 'claude',
-  sonnet: 'ide',
-  haiku: 'planMode',
-  // Fable's own colour, apart from the verb's `permission` and from every effort level's (#235, item 2).
-  fable: 'fable',
-  mythos: 'text',
-}
-const EFFORT_COLOURS: Record<string, Role> = {
-  low: 'success',
-  medium: 'warning',
-  high: 'error', // the red of `bypass permissions on`, as the status bar draws it
-  // xhigh and max are still frames of the /effort picker's animations: xhigh's shimmer lit on its middle letter
-  // (bold), max's rainbow starting at the bolt (red) and running on through the word.
-  xhigh: 'autoAccept',
-  max: 'error',
-}
-/** The status bar's model icon (md-robot), drawn before an agent's model in the model's colour. */
-const ROBOT = '\u{F06A9}'
+// background; the roles are named after the theme keys whose dark colours they keep on REFERENCE. A model's and an
+// effort level's come from the one map the status bar draws them by (./bar.ts).
 
 /**
  * A Nerd Font icon and the gap after it, or nothing where the font lacks the glyphs (SESSION_CARDS_NO_NERD_FONT): on
  * the cards each icon stands before words that say the same, so the words alone are the row (#317, user story 33).
  */
 const icon = (none: boolean | undefined, glyph: string, gap = ' ') => (none ? '' : `${glyph}${gap}`)
-// Yellow and green, the steps after the bolt's red, in turn. Orange is Opus's and magenta Fable's, so neither.
+// An agent row's max: yellow and green after the bolt's red, in turn. The row draws every effort colour apart from
+// every model's (palette.test.tsx), so its rainbow leaves out the bar's orange (Opus's) and magenta (Fable's).
 const RAINBOW: Role[] = ['warning', 'success']
 
-const familyOf = (model: string) => FAMILIES.find(family => model.toLowerCase().includes(family))
-
 /** The palette role for a model name or id, undefined when unknown. */
-export function modelColour(model: string): Role | undefined {
-  const family = familyOf(model)
-
-  return family === undefined ? undefined : FAMILY_COLOURS[family]
-}
+export const modelColour = modelRole
 
 /** The palette role for an effort level, undefined when unknown. */
-export function effortColour(level: string): Role | undefined {
-  return EFFORT_COLOURS[level]
-}
+export const effortColour = effortRole
 
-/** An effort level as runs of palette roles: xhigh and max letter by letter, as the /effort picker draws them, held still. */
+/**
+ * An effort level as runs of palette roles: xhigh and max letter by letter, as the /effort picker draws them, held
+ * still: xhigh's middle letter bold, max's rainbow in the two colours an agent row keeps apart from its model's.
+ */
 export function effortLetters(level: string): { text: string; color: Role; bold?: true }[] {
   const letters = [...level]
 
@@ -512,21 +494,69 @@ const neonTick = atom({ plugin: 'session-cards', key: 'neonTick' } as const, 0)
 /** The ids of the background shells that run now: the turn-end lines read it, so they redraw as one starts or ends. */
 const runningShells = atom({ plugin: 'session-cards', key: 'runningShells' } as const, [] as string[])
 
-/**
- * The status bar's figures, gathered on events and each minute (`gather`): its line and the hint line both read it,
- * so a gather draws both again, and each lays the bar out at its width (`laidOut`).
- */
+/** The status bar's figures, gathered on events and each minute (`gather`); null until first gathered. */
 const barAtom = atom({ plugin: 'session-cards', key: 'bar' } as const, null as BarData | null)
 
-/** The last layout, for the draw that asks for it again: the status line and the hint line share it at one width. */
-let laid: { data: BarData; ink: BarInk; icons: boolean; room: number; out: Layout } | undefined
+/**
+ * The status line as its last draw found it: the footer's width (`columns`, the setting's padding among them) and
+ * whether a status line command printed (`aside`, its `text` non-null). Only a draw sees them, and a draw cannot write
+ * (2.1.346 observed: `state.set: denied ... drawing is pure`), so the status line's draw asks a timer to write them
+ * once it has ended (`tell`): the hint line reads them, so it lays out at the status line's own width and drops its
+ * pieces as soon as a command prints. Null until the status line is first drawn.
+ */
+const footerAtom = atom({ plugin: 'session-cards', key: 'footer' } as const, null as { columns: number; aside: boolean } | null)
 
-function laidOut(data: BarData, ink: BarInk, icons: boolean, room: number): Layout {
-  if (laid === undefined || laid.data !== data || laid.ink !== ink || laid.icons !== icons || laid.room !== room) {
-    laid = { data, ink, icons, room, out: layout(data, ink, icons, room) }
+/** The bar's layout at a footer width, drawn in colour or not and with icons or words. */
+type LayoutAt = (columns: number, colourless: boolean, icons: boolean) => Layout
+
+/**
+ * The bar laid out from the figures and the background, the one layout the status line and the hint line both draw:
+ * derived from both atoms, so a gather or a new background draws both lines again. The width is a draw's alone (no
+ * other event carries it but `command.run`), so the layout is made once per width asked, and both lines asking at the
+ * status line's width share it. Null until the figures are first gathered.
+ */
+const barLayout = derive([barAtom, backgroundAtom], (data, background): LayoutAt | null => {
+  if (data === null) {
+    return null
   }
 
-  return laid.out
+  const made = new Map<string, Layout>()
+
+  return (columns, colourless, icons) => {
+    const key = `${columns} ${colourless} ${icons}`
+    let out = made.get(key)
+
+    if (out === undefined) {
+      // A resize asks a width at a time; the two lines' widths are all that is ever asked again.
+      if (made.size >= 4) {
+        made.clear()
+      }
+
+      out = layout(data, colourless ? NO_BAR_INK : inkFor(background).bar, icons, columns)
+      made.set(key, out)
+    }
+
+    return out
+  }
+})
+
+/** Tries for `tell`'s write while a draw is still running (refused then), before the next status line draw asks again. */
+const TELL_TRIES = 40
+const TELL_RETRY_MS = 50
+
+/** Writes what the status line's draw saw, once no draw runs; the readers draw again on the write. */
+async function tell($: EngineInterface, seen: { columns: number; aside: boolean }, tries = 1): Promise<void> {
+  try {
+    const now = await read($, footerAtom)
+
+    if (now?.columns !== seen.columns || now.aside !== seen.aside) {
+      await update($, footerAtom, () => seen)
+    }
+  } catch {
+    if (tries < TELL_TRIES) {
+      $.clock.after(TELL_RETRY_MS, () => void tell($, seen, tries + 1))
+    }
+  }
 }
 
 /** Cells of the mode label the engine draws before the hint, by the live permission mode (measured on 2.1.310). */
@@ -756,13 +786,6 @@ async function inkOf($: EngineInterface, colouring: Colouring): Promise<Ink> {
   return colouring.none ? NO_INK : inkFor(await read($, backgroundAtom)).ink
 }
 
-/** The status bar's colours a draw uses: the terminal background's, or none under NO_COLOR. */
-async function barInkOf($: EngineInterface, colouring: Colouring): Promise<BarInk> {
-  colouring.none ??= await noColourIn($)
-
-  return colouring.none ? NO_BAR_INK : inkFor(await read($, backgroundAtom)).bar
-}
-
 /**
  * What a gather does not ask the engine for each time: the settings files as last read (at the session's start and
  * each minute), the model whose display name was last asked for, whether anything draws the session, and the minute.
@@ -771,7 +794,7 @@ type Sources = { settings?: unknown[]; labelled?: { id: string; label: string };
 
 /** Reads the settings files again: user, project, local and managed, lowest precedence first (an unreadable one: none). */
 async function readSettings($: EngineInterface, sources: Sources): Promise<void> {
-  const home = ((await $.env.get('USERPROFILE').catch(() => undefined)) || (await $.env.get('HOME').catch(() => undefined))) ?? ''
+  const { home } = await folders($)
   const project = await $.session.root().catch(() => '')
   const files: unknown[] = []
 
@@ -824,9 +847,8 @@ async function findBackground($: EngineInterface, changed?: string): Promise<str
 
   const theme = (await $.config.list().catch(() => [])).find(row => row.key === 'theme')?.value
   const setting = typeof theme === 'string' ? theme : undefined
-  const home = (await envOf($.env.get('USERPROFILE'))) || (await envOf($.env.get('HOME'))) || ''
-  const configDir = (await envOf($.env.get('CLAUDE_CONFIG_DIR'))) || `${home}/.claude`
-  const file = themeFile(setting, configDir, { name: $.plugin.name, root: $.plugin.root })
+  const { config } = await folders($)
+  const file = config === '' ? undefined : themeFile(setting, config, { name: $.plugin.name, root: $.plugin.root })
   const fallback = themeBackground(setting, file === undefined ? undefined : await $.fs.read(file).catch(() => undefined))
 
   return resolveBackground({ env, termProgram, profileId, terminal, fallback })
@@ -968,11 +990,9 @@ export const register: Register = on => {
   const seconds: Ticker = { at: 0 }
   const pulse: Ticker = { at: 0 }
 
-  // The status bar's sources (Sources), and whether the font has the Nerd Font glyphs. The status line's command
-  // printed something at its last draw: the bar steps aside, and the hint line draws none of its pieces.
+  // The status bar's sources (Sources), and whether the font has the Nerd Font glyphs.
   const sources: Sources = { minute: { at: 0 } }
   const glyphs: { none?: boolean } = {}
-  let steppedAside = false
 
   // The session's slash command names, asked for at most once a turn: the first row that needs them asks, and they
   // go stale at the main loop's turn end (or a session start), as commands come and go between turns (a skill
@@ -1767,20 +1787,27 @@ export const register: Register = on => {
   // printed something (`text` non-null; null with no command, an empty or failing one, and before its first output,
   // 2.1.346 observed), that output untouched, and none of the bar's pieces on the hint line.
   on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
-    steppedAside = e.props.text !== null
-
-    if (e.surface !== 'terminal' || steppedAside) {
+    if (e.surface !== 'terminal') {
       return next(e)
     }
 
-    const data = await read($, barAtom)
+    // What this draw sees goes to the hint line through `footerAtom`, written by a timer once the draw has ended.
+    const seen = { columns: e.props.columns, aside: e.props.text !== null }
+    const told = await read($, footerAtom)
 
-    if (data === null) {
+    if (told?.columns !== seen.columns || told.aside !== seen.aside) {
+      $.clock.after(0, () => void tell($, seen))
+    }
+
+    const at = await read($, barLayout)
+
+    if (seen.aside || at === null) {
       return next(e)
     }
 
+    colouring.none ??= await noColourIn($)
     glyphs.none ??= await noGlyphsIn($)
-    const { line } = laidOut(data, await barInkOf($, colouring), !glyphs.none, e.props.columns)
+    const { line } = at(e.props.columns, colouring.none, !glyphs.none)
     const { Text } = $.ui.resolve(e)
 
     // One Text, so a row narrower than the layout cuts its end instead of wrapping onto a second line.
@@ -1800,7 +1827,8 @@ export const register: Register = on => {
       return next(e)
     }
 
-    const data = await read($, barAtom)
+    const laidAt = await read($, barLayout)
+    const footer = await read($, footerAtom)
     // The live permission mode: a get while drawing redraws the line on Shift+Tab (2.1.346, observed within 4 ms).
     const { value: mode } = await $.state.get({ plugin: 'engine', key: 'mode' })
     glyphs.none ??= await noGlyphsIn($)
@@ -1814,12 +1842,14 @@ export const register: Register = on => {
     const label = defaultHint ? 0 : typeof mode === 'string' ? (LABEL_CELLS[mode] ?? MODE_LABEL) : MODE_LABEL
     const shown = withShield(label)
 
-    if (data === null || steppedAside) {
+    if (laidAt === null || footer?.aside === true) {
       return pass(shown)
     }
 
     const columns = e.viewport?.columns ?? 80
-    const record: Overflow = { ...laidOut(data, await barInkOf($, colouring), !glyphs.none, columns - MARGIN).overflow, label }
+    colouring.none ??= await noColourIn($)
+    // The status line's own width, as its last draw found it; before that draw, the footer's as the engine keeps it.
+    const record: Overflow = { ...laidAt(footer?.columns ?? columns - MARGIN, colouring.none, !glyphs.none).overflow, label }
     const cells = [...shown].length
 
     const overflow: Overflow = record // for the closures below

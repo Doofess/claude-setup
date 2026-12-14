@@ -12,6 +12,7 @@
 import type { EngineInterface } from 'claude-code'
 
 import { AGENT_COLOURS, type AgentColour } from './colour'
+import { folders } from './home'
 
 /** How many agent types' colours the mod keeps, and how many definitions it reads in one folder, at most. */
 const KEPT = 1000
@@ -108,8 +109,7 @@ async function lookUp($: EngineInterface, defs: Definitions, type: string): Prom
   }
 
   const project = await $.session.root().catch(() => '')
-  const home = (await $.env.get('USERPROFILE').catch(() => undefined)) || (await $.env.get('HOME').catch(() => undefined)) || ''
-  const config = (await $.env.get('CLAUDE_CONFIG_DIR').catch(() => undefined)) || (home === '' ? '' : `${home}/.claude`)
+  const { config } = await folders($)
 
   for (const path of [project === '' ? '' : `${project}/.claude/agents`, config === '' ? '' : `${config}/agents`]) {
     const folder = path.replace(/\\/g, '/')

@@ -27,8 +27,8 @@ test('effortColour names the level colour', () => {
 })
 
 test('xhigh and max are the effort picker\'s still frames, letter by letter', () => {
-  // The status bar's frames: xhigh's shimmer lit on its middle letter, max's rainbow going on from the bolt's red
-  // (yellow and green in turn: orange is Opus's key and blue Fable's, so the rainbow leaves them out).
+  // The row's own frames: xhigh's middle letter bold, max's rainbow going on from the bolt's red (yellow and green in
+  // turn: the row keeps each effort colour apart from each model's, and orange is Opus's and magenta Fable's).
   expect(effortLetters('xhigh')).toEqual([
     { text: 'x', color: 'autoAccept' },
     { text: 'h', color: 'autoAccept' },

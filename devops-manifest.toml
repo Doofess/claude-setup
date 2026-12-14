@@ -1116,7 +1116,7 @@ decided = "#317, #322"
 name = "Session cards status bar steps aside"
 status = "shipped"
 area = "mod-dev"
-does = "Hands another app's status line command's output through untouched, with no pieces on the hint line, whenever that command prints something; a set command that prints nothing gets the mod's bar. Built (#322); the hint line learns of it at its next draw."
+does = "Hands another app's status line command's output through untouched, with no pieces on the hint line, whenever that command prints something; a set command that prints nothing gets the mod's bar. Built (#322); the hint line drops or regains its pieces as soon as the status line's draw ends, through state a timer writes for that draw, since a draw cannot write."
 needs = ["the StatusLine render component"]
 decided = "#317, #322"
 
@@ -1156,7 +1156,7 @@ decided = "#24, #231, #235, #317, #321"
 name = "Session cards status bar overflow on the hint line"
 status = "shipped"
 area = "mod-dev"
-does = "Draws the pieces the status bar dropped on Claude Code's hint line in the bar's colours, after the mode label it reserves (its width from the engine's live permission mode): reset times under their meters, moved meters lined up under the last one left, the rest at the right margin or in the free gap before a moved meter, the highest rank dropping where pieces collide. Reads the mod's own bar layout in memory (#322), no file; none while a status line command prints."
+does = "Draws the pieces the status bar dropped on Claude Code's hint line in the bar's colours, after the mode label it reserves (its width from the engine's live permission mode): reset times under their meters, moved meters lined up under the last one left, the rest at the right margin or in the free gap before a moved meter, the highest rank dropping where pieces collide. Reads the one bar layout the status line draws, derived from the bar's figures and the background and laid out at the status line's own width (#322), no file; none while a status line command prints."
 needs = ["feature:session-cards-bar-width-fitting", "the PromptHint render component", "the engine's live permission mode ($.state engine mode)"]
 decided = "#17, #24, #25, #40, #42, #317, #322"
 

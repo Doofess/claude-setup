@@ -1,8 +1,8 @@
 /**
- * The status bar, ported from statusbar.py (#322): its pieces, their drop order, the meters and the auto-compact
- * window, and where the pieces a narrow window drops go on the hint line. Pure: the hooks module gathers the
- * figures (BarData) on events and a minute timer, and both the StatusLine and PromptHint draws lay them out here, at
- * their width, from the one value they share. A draw converts no colour: the colours come in as a built palette.
+ * The status bar (#322): its pieces, their drop order, the meters and the auto-compact window, and where the pieces
+ * a narrow window drops go on the hint line. Pure: the hooks module gathers the figures (BarData) on events and a
+ * minute timer, and lays them out here once per footer width, the one layout the StatusLine and PromptHint draws
+ * share. A layout converts no colour: the colours come in as a built palette.
  *
  * The line reads left to right: repo (owner/name), git branch │ model, a bolt, effort │ a context meter with tokens
  * used out of the auto-compact point │ the 5-hour and 7-day plan meters with the time until each resets │ cost │
@@ -59,18 +59,39 @@ const ICONS = {
 } as const
 const LABELS = { effort: '·', ctx: 'ctx', '5h': '5H', '7d': '7D', time: 'session' } as const
 
-// The models' colours, as the agent rows draw them.
-const FAMILIES: [string, Role][] = [
-  ['opus', 'claude'],
-  ['sonnet', 'ide'],
-  ['haiku', 'planMode'],
-  ['fable', 'fable'],
-  ['mythos', 'text'],
-]
-const EFFORTS: Record<string, Role> = { low: 'success', medium: 'warning', high: 'error', xhigh: 'autoAccept', max: 'rainbowRed' }
+/** The status bar's model icon (md-robot): the agent rows draw it before an agent's model too. */
+export const ROBOT = ICONS.model
 
-// statusbar.py's three effects, held still as it draws them (the owner's Q83, #322): xhigh's shimmer light on its
-// middle letter, max's rainbow from the bolt's red on through the word, and Fable's gold gradient in five stops.
+/**
+ * Each model family's colour, the one map the status bar and the agent rows both draw a model in: every colour is a
+ * role of the colour module's palette, worked out from the terminal background. Fable's is its own, apart from the
+ * verb's `permission` and from every effort level's (#235, item 2).
+ */
+const FAMILIES = { opus: 'claude', sonnet: 'ide', haiku: 'planMode', fable: 'fable', mythos: 'text' } as const satisfies Record<string, Role>
+
+/**
+ * Each effort level's colour, the one map the status bar and the agent rows both draw a level and its bolt in: high
+ * is the red of `bypass permissions on`. xhigh and max are drawn as still frames of the /effort picker's animations,
+ * each line its own (the bar's in `segments`, the rows' in register.tsx's `effortLetters`); max's colour here is the
+ * rows' bolt and the red its rainbow starts from.
+ */
+const EFFORTS: Record<string, Role> = { low: 'success', medium: 'warning', high: 'error', xhigh: 'autoAccept', max: 'error' }
+
+/** A model family named in a model name or id (`claude-fable-5-1`, `Sonnet 5`), undefined when none is. */
+export const familyOf = (name: string) => (Object.keys(FAMILIES) as (keyof typeof FAMILIES)[]).find(family => name.toLowerCase().includes(family))
+
+/** The palette role of a model name or id, undefined when its family is unknown. */
+export const modelRole = (name: string): Role | undefined => {
+  const family = familyOf(name)
+  return family === undefined ? undefined : FAMILIES[family]
+}
+
+/** The palette role of an effort level, undefined when the level is unknown. */
+export const effortRole = (level: string): Role | undefined => EFFORTS[level]
+
+// The bar's three effects, still frames of the /effort picker's animations (the owner's Q83, #322): xhigh's shimmer
+// light on its middle letter, max's rainbow from the bolt's red on through the word, and Fable's gold gradient in five
+// stops.
 const RAINBOW: Role[] = ['rainbowRed', 'rainbowOrange', 'rainbowYellow', 'rainbowGreen']
 const GOLD: Role[] = ['fableGold1', 'fableGold2', 'fableGold3', 'fableGold4', 'fableGold5']
 
@@ -159,9 +180,6 @@ export function shortRepo(repo: string, room: number): string {
   return `${[...name].slice(0, Math.max(room - 1, 1)).join('')}…`
 }
 
-/** The palette role of a model name or id, undefined when its family is unknown. */
-export const modelRole = (name: string): Role | undefined => FAMILIES.find(([family]) => name.toLowerCase().includes(family))?.[1]
-
 /** `text` in at most `room` cells, cut with an ellipsis (one letter at least). */
 const cutEnd = (text: string, room: number) => (cellsOf(text) <= room ? text : `${[...text].slice(0, Math.max(room - 1, 1)).join('')}…`)
 
@@ -181,8 +199,8 @@ function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number): S
   }
 
   if (data.branch !== undefined) {
-    // What the repo at its shortest cannot give up comes off the branch's end (not statusbar.py's: it left such a line
-    // too wide, and the engine cut it at the row's edge, through the context meter; live check of #322 at 80 columns).
+    // What the repo at its shortest cannot give up comes off the branch's end, so the line fits its row: one too wide
+    // would be cut by the engine at the row's edge, through the context meter (live check of #322 at 80 columns).
     const branch = left > 0 ? cutEnd(data.branch, cellsOf(data.branch) - left) : data.branch
     // The branch icon is the meters' yellow; the name stays in the text colour.
     out.push({ spans: [...mark(icons ? ICONS.branch : undefined, ink.meterMid), span(branch, ink.text)], priority: 0, group: G_PLACE, role: '' })
@@ -192,7 +210,7 @@ function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number): S
     const role = modelRole(data.model.id) ?? modelRole(data.model.label)
 
     if (role === 'fable') {
-      // statusbar.py's gold gradient (goldStops); the robot takes the first letter's colour.
+      // Fable's name in a gold gradient, gold to amber, bold (goldStops); the robot takes the first letter's colour.
       const stops = goldStops(cellsOf(data.model.label))
       const letters = [...data.model.label].map((c, i) => span(c, ink[GOLD[stops[i] as number] as Role], true))
       out.push({ spans: [...mark(icons ? ICONS.model : undefined, letters[0]?.colour ?? undefined), ...letters], priority: 0, group: G_MODEL, role: '' })
@@ -204,16 +222,17 @@ function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number): S
     if (data.effort !== undefined) {
       const level = data.effort.toLowerCase()
       const letters = [...data.effort]
-      // xhigh and max as statusbar.py holds the /effort picker's animations still: xhigh's shimmer light on its middle
-      // letter, max's rainbow going on from the bolt's red (orange, yellow, green, and round again past three letters).
+      const role = effortRole(level)
+      // xhigh and max held still: xhigh's shimmer light on its middle letter, max's rainbow going on from the bolt's red
+      // (orange, yellow, green, and round again past three letters).
       const word =
         level === 'xhigh'
           ? letters.map((c, i) => span(c, i === Math.floor(letters.length / 2) ? ink.autoAcceptShimmer : ink.autoAccept))
           : level === 'max'
             ? letters.map((c, i) => span(c, ink[RAINBOW[1 + (i % 3)] as Role]))
-            : [span(data.effort, EFFORTS[level] === undefined ? ink.text : ink[EFFORTS[level] as Role])]
+            : [span(data.effort, role === undefined ? ink.text : ink[role])]
       // The bolt takes the level's colour (max's: the rainbow's red); the word's dot stays in the text colour.
-      const bolt = EFFORTS[level] === undefined ? ink.text : ink[EFFORTS[level] as Role]
+      const bolt = level === 'max' ? ink.rainbowRed : role === undefined ? ink.text : ink[role]
       const marker = icons ? mark(ICONS.effort, bolt) : mark(LABELS.effort)
       out.push({ spans: [...marker, ...word], priority: 0, group: G_MODEL, role: '' })
     }
@@ -420,16 +439,16 @@ const SAFE_INTEGER = Number.MAX_SAFE_INTEGER
 /**
  * A model id or modelSettings key as the engine reads it, in its order: lowercase, then a dot right after the major
  * turned into a hyphen (the engine's own rewrite, unanchored, run with any [1m] still in the string), then [1m] and
- * [2m] removed anywhere (agent-wiki notes/claude-code/2026-12-04-auto-compact-window-parsing-5.md, section 4). Any
- * Unicode digit, as statusbar.py's `\d` (its engine traces, -5.md section 4).
+ * [2m] removed anywhere (agent-wiki notes/claude-code/2026-12-04-auto-compact-window-parsing-5.md, section 4). A
+ * digit is any Unicode decimal digit, as the engine's own `\d` matches (its traces, -5.md section 4).
  */
 const canonical = (name: string) => name.toLowerCase().replace(/(claude-(?:[a-z]+-)?\p{Nd}{1,2})\.(?=\p{Nd})/gu, '$1-').replace(/\[[12]m\]/g, '')
 
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
- * The modelSettings value for the running model, or undefined, by the owner's #168 rule (statusbar.py's
- * `model_entry`, engine 2.1.336): the canonical key wins; else the first key in file order that contains the
+ * The modelSettings value for the running model, or undefined, by the owner's #168 rule (as engine 2.1.336 matches
+ * a key): the canonical key wins; else the first key in file order that contains the
  * canonical id with no digit or version segment right after it. A trailing -YYYYMMDD of the id is dropped first.
  */
 export function modelEntry<T>(byModel: ReadonlyMap<string, T>, modelId: string): T | undefined {
@@ -577,7 +596,10 @@ export function settingEffort(modelId: string, env: string | undefined, files: r
   return effort
 }
 
-/** The settings files in precedence order, lowest first: user, project, local, managed (statusbar.py's `settings_files`). */
+/**
+ * The settings files in precedence order, lowest first: the user's (`~/.claude/settings.json`), the project's, its
+ * local one, and the managed one where the OS keeps it (Windows', macOS's or Linux's, told by the home folder's form).
+ */
 export function settingsFiles(home: string, project: string): string[] {
   const windows = /^[A-Za-z]:/.test(home)
   const managed = windows

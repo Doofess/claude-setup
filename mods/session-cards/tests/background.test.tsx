@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { envBackground, palette, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from '../hooks/register'
-import { engine, HOME, type Raise, STATUS, start } from './engine'
+import { engine, HINT_ROW, HOME, type Raise, STATUS, start } from './engine'
 
 test('TERMINAL_BACKGROUND takes #rrggbb or rrggbb in any case; anything else moves on', () => {
   expect(envBackground('#F6F5F3')).toBe('#f6f5f3')
@@ -292,13 +292,19 @@ test("a Terminal scheme change redraws the mod in the new colours with no restar
   })
   const border = async () => (await card.findAll({ type: 'Box' })).find(b => b.props.borderColor !== undefined)?.props.borderColor
   expect(await border()).toBe(palette('#0c0c0c').permissionMark)
+  // And the hint line, narrow enough to hold pieces the bar dropped: they share the bar's layout.
+  const hint = await $.ui.mount(HINT_ROW('? for shortcuts', 124))
+  const hintSeparator = async () => (await hint.findAll({ type: 'Text' })).find(t => t.text === ' │ ')?.props.color
+  expect(await hintSeparator()).toBe(palette('#0c0c0c').text)
 
   // The file as Terminal writes it, and the change as the engine raises it (d.ts FileChangedHookInput, 7522).
   files[STABLE] = settings({ colorScheme: 'Solarized Light' })
   await $.classic.FileChanged({ file_path: STABLE.replace(/\//g, '\\'), event: 'change' })
   expect(await colour()).toBe(palette('#fdf6e3').text)
   expect(await border()).toBe(palette('#fdf6e3').permissionMark)
+  expect(await hintSeparator()).toBe(palette('#fdf6e3').text)
   await card.unmount()
+  await hint.unmount()
 
   // Half written, then gone: the colours stay.
   files[STABLE] = '{ "profiles": '
