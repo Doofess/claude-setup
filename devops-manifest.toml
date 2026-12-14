@@ -1172,9 +1172,9 @@ name = "Session cards computed colours"
 status = "being built"
 spec = "#317"
 area = "mod-dev"
-does = "Works out every colour the mod draws, on the bar and the cards, from the terminal background by OKLCH offsets once per background change, today's dark colours on #0C0C0C; NO_COLOR draws none. Built so far (#321): mods/session-cards/hooks/colour.ts, each role a lightness step from the background (up below OKLCH lightness 0.5, down from it unless black cannot reach 4.5:1 there) with its hue held, its contrast held by search between 4.5:1 and the one it has on #0C0C0C; on a light background a coloured word takes the lowest contrast at or above 7:1 and a mark (icon, border) at or above 4.5:1, keeping chroma; dimmed words are the palette's own dim grey (Claude Code's inactive, rgb(153,153,153), on #0C0C0C), the engine's dimColor left off; the cards draw the palette built for #0C0C0C at the module's load, a draw only reading it."
+does = "Works out every colour the mod draws, on the bar and the cards, from the terminal background by OKLCH offsets once per background change, today's dark colours on #0C0C0C; NO_COLOR draws none. Built so far (#321): mods/session-cards/hooks/colour.ts, each role a lightness step from the background (up below OKLCH lightness 0.5, down from it unless black cannot reach 4.5:1 there) with its hue held, its contrast held by search between 4.5:1 and the one it has on #0C0C0C; on a light background a coloured word takes the lowest contrast at or above 7:1 and a mark (icon, border) at or above 4.5:1, keeping chroma; dimmed words are the palette's own dim grey (Claude Code's inactive, rgb(153,153,153), on #0C0C0C), the engine's dimColor left off; the bar and the cards draw the palette built for the terminal background the mod found (#323), built when it is found, a draw only reading it."
 needs = ["feature:session-cards-terminal-background"]
-decided = "#235, #317, #321"
+decided = "#235, #317, #321, #323"
 
 [feature.session-cards-fable-neon]
 name = "Session cards Fable neon"
@@ -1262,18 +1262,18 @@ name = "Session cards terminal background"
 status = "being built"
 spec = "#317"
 area = "mod-dev"
-does = "Finds the terminal background at session start: TERMINAL_BACKGROUND, then Windows Terminal's profile or scheme background (skipped when TERM_PROGRAM is set), then a fallback from Claude Code's theme; watches Terminal's settings and keeps the last palette when it is unreadable."
-needs = ["the mod's file and env readers"]
-decided = "#317"
+does = "Finds the terminal background at session start: TERMINAL_BACKGROUND, then Windows Terminal's profile or scheme background (skipped when TERM_PROGRAM is set), then a fallback from Claude Code's theme; watches Terminal's settings and keeps the last palette when it is unreadable. Built (#323): mods/session-cards/hooks/background.ts; TERMINAL_BACKGROUND as #rrggbb or rrggbb in any case; WT_PROFILE_ID's profile in the Stable, Preview or unpackaged settings.json (JSONC), its background, its scheme's (the file's or the 16 Terminal 1.25 bundles), then profiles.defaults', else Campbell, a fragment's profile with no colours of its own, a light/dark scheme pair or an unknown scheme passing on; the fallback #f6f5f3 for a light-prefixed theme, clear-light or a custom theme whose file says a light base, #0C0C0C otherwise. The background is one $.state value every draw reads, so a FileChanged on a watched settings file redraws the bar and the cards in the new palette; an unreadable file leaves it."
+needs = ["the mod's file and env readers", "SessionStart's watchPaths and the FileChanged event"]
+decided = "#317, #323"
 
 [feature.session-cards-themes]
 name = "Session cards themes"
 status = "being built"
 spec = "#317"
 area = "mod-dev"
-does = "The plugin's clear (dark) and clear-light Claude Code themes, each with the prompt's grey background cleared."
+does = "The plugin's clear (dark) and clear-light Claude Code themes, each with the prompt's grey background cleared. Built (#323): mods/session-cards/themes/clear.json (the dark base, userMessageBackground #0c0c0c and background #F2F2F2, as themes/clear.json) and clear-light.json (the light base, userMessageBackground #f6f5f3, no background override), the settings custom:session-cards:clear and custom:session-cards:clear-light."
 needs = ["the plugin themes folder"]
-decided = "#317"
+decided = "#317, #323"
 
 [feature.session-cards-tool-rows]
 name = "Session cards tool rows"

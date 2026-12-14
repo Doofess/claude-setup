@@ -35,6 +35,7 @@ You build the session-cards mod: `mods/session-cards` (`hooks/register.tsx`, `ho
 - The status bar (`tests/bar.test.tsx`, #322): the bar's rows through the harness, from the engine's usage, model, working copy, settings and effort events (the shared fixture `tests/engine.tsx`), and the pure helpers `register.tsx` exports from `hooks/bar.ts` (`compactWindow`, `fmtReset`, `fmtSession`, `fmtTokens`, `remoteRepo`, `settingsFiles`, `shortRepo`), ported from `tests/test_statusbar.py`.
 - The hint line from the bar's shared layout (`tests/overflow.test.tsx`): the pieces a width drops, placed by `placeRow` under their bars.
 - The palette from a background (`tests/palette.test.tsx`, #321): `palette`, `REFERENCE` and the `conversions` counter `register.tsx` exports from `hooks/colour.ts`, and every row's colours through the harness.
+- The terminal background (`tests/background.test.tsx`, #323): the pure helpers `register.tsx` exports from `hooks/background.ts` (`envBackground`, `resolveBackground`, `terminalBackground`, `terminalSettings`, `themeBackground`, `themeFile`), and through the harness the rows drawn on the background found, the watch on Terminal's settings and the redraw on their change.
 - The mod's source spelling: no literal private-use glyph in its hooks or tests (`tests/test_mod_glyphs.py`, a Python test, as the mod harness cannot read source text; #238).
 
 ## Commands

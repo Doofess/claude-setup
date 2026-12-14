@@ -17,26 +17,44 @@ import {
   settingsFiles,
   type Span,
 } from './bar'
+import { envBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from './background'
 import { conversions, palette, REFERENCE, tracks, type Palette, type Role } from './colour'
 import { neon, NEON_MS } from './neon'
 
 export type { BarData, Overflow, Palette, Role, TurnRecord }
 export { compactWindow, conversions, palette, REFERENCE, tracks }
 export { fmtReset, fmtSession, HEADROOM, remoteRepo, settingsFiles, shortRepo } from './bar'
+export { envBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile }
+export { LIGHT_REFERENCE } from './background'
 
 /**
- * The colours the mod draws: the palette on REFERENCE, today's dark background, until the mod finds the terminal's
- * (#323). Built here, once; a draw only reads it.
+ * The terminal background the mod draws on (background.ts finds it): every draw reads it, so a new one draws every
+ * row again in its colours. REFERENCE, today's dark background, until the session's start finds the terminal's.
  */
-const INK: Palette = palette(REFERENCE)
+const backgroundAtom = atom({ plugin: 'session-cards', key: 'background' } as const, REFERENCE)
+
+/**
+ * The colours of the last background asked for: the palette and the status bar's (the palette and the meter tracks).
+ * Built when the background is found, before the draws that read it, so a draw only reads them (after a hot reload,
+ * which empties the module, the first draw builds them again).
+ */
+let inks: { background: string; ink: Palette; bar: BarInk } | undefined
+
+function inkFor(background: string): { ink: Palette; bar: BarInk } {
+  if (inks?.background !== background) {
+    const ink = palette(background)
+    inks = { background, ink, bar: barInk(ink, tracks(background)) }
+  }
+
+  return inks
+}
 
 /** What a draw reads under NO_COLOR: no colour for any role. */
-const NO_INK = Object.fromEntries(Object.keys(INK).map(role => [role, undefined])) as Readonly<Record<keyof Palette, undefined>>
+const NO_INK = Object.fromEntries(Object.keys(inkFor(REFERENCE).ink).map(role => [role, undefined])) as Readonly<Record<keyof Palette, undefined>>
 
 type Ink = Palette | typeof NO_INK
 
-/** The status bar's colours: the palette and the meter tracks, built here once; none of either under NO_COLOR. */
-const BAR_INK: BarInk = barInk(INK, tracks(REFERENCE))
+/** The status bar's colours under NO_COLOR: none. */
 const NO_BAR_INK: BarInk = { ...NO_INK, tracks: { low: undefined, mid: undefined, high: undefined, max: undefined } }
 
 /**
@@ -648,8 +666,11 @@ export function hintPieces(hint: string): HintPiece[] {
 // By code point: a Nerd Font icon past U+FFFF (the clock, the robot) is two UTF-16 units but one cell.
 const widthOf = (piece: Span[]): number => piece.reduce((sum, span) => sum + [...span.text].length, 0)
 
-/** The bar between pieces, in the palette's text colour (a NO_COLOR draw leaves every span's colour out). */
-const separatorSpan: Span = { text: SEPARATOR, colour: INK.text, bold: false }
+/**
+ * The bar between pieces placeRow joins, and in the hint line's tail. It has no colour of its own: a draw gives it the
+ * text colour of the background it draws on (the tail is text alone, in the engine's dim grey).
+ */
+const separatorSpan: Span = { text: SEPARATOR, colour: null, bold: false }
 
 /** The pieces joined by the separator, as one run of spans. */
 const joined = (pieces: Span[][]): Span[] => pieces.flatMap((piece, i) => (i === 0 ? piece : [separatorSpan, ...piece]))
@@ -770,11 +791,18 @@ async function noGlyphsIn($: EngineInterface): Promise<boolean> {
 /** Whether NO_COLOR is set, as last read: at the session's start, or at the first draw after a hot reload (which raises none). */
 type Colouring = { none?: boolean }
 
-/** The colours a draw uses: the palette, or none under NO_COLOR. */
+/** The colours a draw uses: the terminal background's palette, or none under NO_COLOR. */
 async function inkOf($: EngineInterface, colouring: Colouring): Promise<Ink> {
   colouring.none ??= await noColourIn($)
 
-  return colouring.none ? NO_INK : INK
+  return colouring.none ? NO_INK : inkFor(await read($, backgroundAtom)).ink
+}
+
+/** The status bar's colours a draw uses: the terminal background's, or none under NO_COLOR. */
+async function barInkOf($: EngineInterface, colouring: Colouring): Promise<BarInk> {
+  colouring.none ??= await noColourIn($)
+
+  return colouring.none ? NO_BAR_INK : inkFor(await read($, backgroundAtom)).bar
 }
 
 /**
@@ -798,6 +826,66 @@ async function readSettings($: EngineInterface, sources: Sources): Promise<void>
   }
 
   sources.settings = files
+}
+
+/** An env value, or undefined where it is unset or the read is refused. */
+const envOf = (value: Promise<string | undefined>) => value.catch(() => undefined)
+
+/** A path as the engine or the mod may spell it, for comparing: forward slashes, one case (Windows' paths are not cased). */
+const samePath = (a: string, b: string) => a.replace(/\\/g, '/').toLowerCase() === b.replace(/\\/g, '/').toLowerCase()
+
+/** The env values the resolution reads, and Windows Terminal's settings files it reads (none where it would not). */
+async function terminalEnv($: EngineInterface) {
+  const env = await envOf($.env.get('TERMINAL_BACKGROUND'))
+  const termProgram = await envOf($.env.get('TERM_PROGRAM'))
+  const profileId = await envOf($.env.get('WT_PROFILE_ID'))
+  const local = (await envOf($.env.get('LOCALAPPDATA'))) ?? ''
+  const skip = envBackground(env) !== undefined || (termProgram ?? '') !== '' || (profileId ?? '') === '' || local === ''
+
+  return { env, termProgram, profileId, files: skip ? [] : terminalSettings(local) }
+}
+
+/**
+ * The terminal background (background.ts): TERMINAL_BACKGROUND, Windows Terminal's settings, then the fallback from
+ * Claude Code's theme. Undefined where `changed`, one of Terminal's settings files, cannot be read now (gone, or no
+ * longer JSON): the last background stays.
+ */
+async function findBackground($: EngineInterface, changed?: string): Promise<string | undefined> {
+  const { env, termProgram, profileId, files } = await terminalEnv($)
+  const terminal: (string | undefined)[] = []
+
+  for (const path of files) {
+    const text = await $.fs.read(path).catch(() => undefined)
+
+    if (changed !== undefined && samePath(path, changed) && (text === undefined || terminalBackground(text, '') === undefined)) {
+      return undefined
+    }
+
+    terminal.push(text)
+  }
+
+  const theme = (await $.config.list().catch(() => [])).find(row => row.key === 'theme')?.value
+  const setting = typeof theme === 'string' ? theme : undefined
+  const home = (await envOf($.env.get('USERPROFILE'))) || (await envOf($.env.get('HOME'))) || ''
+  const configDir = (await envOf($.env.get('CLAUDE_CONFIG_DIR'))) || `${home}/.claude`
+  const file = themeFile(setting, configDir, { name: $.plugin.name, root: $.plugin.root })
+  const fallback = themeBackground(setting, file === undefined ? undefined : await $.fs.read(file).catch(() => undefined))
+
+  return resolveBackground({ env, termProgram, profileId, terminal, fallback })
+}
+
+/** Draws the mod on `background`: its colours built first, so the draws the change sets off only read them. */
+async function useBackground($: EngineInterface, background: string | undefined): Promise<void> {
+  if (background === undefined) {
+    return
+  }
+
+  inkFor(background)
+  const { value } = await $.state.get({ plugin: 'session-cards', key: 'background' })
+
+  if (value !== background) {
+    await update($, backgroundAtom, () => background)
+  }
 }
 
 /**
@@ -936,10 +1024,41 @@ export const register: Register = on => {
     commandsFresh = false
     const result = await next(e)
 
+    // The terminal background, and from it every colour the mod draws.
+    await useBackground($, await findBackground($))
+
     // The bar's figures, and from now on each minute: its session time and reset times move with the clock.
     sources.interactive = interactive
     await readSettings($, sources)
     await gather($, sources)
+
+    return result
+  })
+
+  // The session watches Windows Terminal's settings files that are there, where the background comes from them: a
+  // SessionStart's `watchPaths`, after which each change raises FileChanged (2.1.346, observed for a file outside the
+  // folder: agent-wiki shared/notes/claude-code/2026-12-13-mod-bg-colour-sources-2.1.346.md, section 2).
+  on('classic.SessionStart', async ($, e, next) => {
+    const result = await next(e)
+    const watched: string[] = []
+
+    for (const path of (await terminalEnv($)).files) {
+      if (await $.fs.exists(path).catch(() => false)) {
+        watched.push(path)
+      }
+    }
+
+    return watched.length === 0 ? result : { ...result, watchPaths: [...(result.watchPaths ?? []), ...watched] }
+  })
+
+  // Terminal's settings changed (a scheme picked, a profile's colours): the background again, and the mod drawn in its
+  // colours; a file that cannot be read now keeps the last.
+  on('classic.FileChanged', async ($, e, next) => {
+    const result = await next(e)
+
+    if ((await terminalEnv($)).files.some(path => samePath(path, e.file_path))) {
+      await useBackground($, await findBackground($, e.file_path))
+    }
 
     return result
   })
@@ -1715,9 +1834,8 @@ export const register: Register = on => {
       return next(e)
     }
 
-    colouring.none ??= await noColourIn($)
     glyphs.none ??= await noGlyphsIn($)
-    const { line } = laidOut(data, colouring.none ? NO_BAR_INK : BAR_INK, !glyphs.none, e.props.columns)
+    const { line } = laidOut(data, await barInkOf($, colouring), !glyphs.none, e.props.columns)
     const { Text } = $.ui.resolve(e)
 
     // One Text, so a row narrower than the layout cuts its end instead of wrapping onto a second line.
@@ -1756,8 +1874,7 @@ export const register: Register = on => {
     }
 
     const columns = e.viewport?.columns ?? 80
-    colouring.none ??= await noColourIn($)
-    const record: Overflow = { ...laidOut(data, colouring.none ? NO_BAR_INK : BAR_INK, !glyphs.none, columns - MARGIN).overflow, label }
+    const record: Overflow = { ...laidOut(data, await barInkOf($, colouring), !glyphs.none, columns - MARGIN).overflow, label }
     const cells = [...shown].length
 
     const overflow: Overflow = record // for the closures below
@@ -1804,7 +1921,11 @@ export const register: Register = on => {
       return [
         <Text>{' '.repeat(gap)}</Text>,
         ...piece.spans.map(span => (
-          <Text color={colourless ? undefined : span.colour ?? undefined} bold={span.bold === true} underline={span.underline === true}>
+          <Text
+            color={colourless ? undefined : (span.colour ?? (span === separatorSpan ? ink.text : undefined))}
+            bold={span.bold === true}
+            underline={span.underline === true}
+          >
             {span.text}
           </Text>
         )),

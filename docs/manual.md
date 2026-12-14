@@ -102,10 +102,30 @@ its hue and steps away from the background in lightness, lighter on a dark backg
 lighter on a mid-grey where darker cannot read), and is held between readable (4.5:1) and the contrast it has on dark.
 On a light background a coloured word takes the lowest contrast of 7:1 or more and a mark (an icon, a card's border)
 of 4.5:1 or more, so each keeps as much of its colour as it can. Dimmed words (the turn-end line's `Baked for`, the
-hint, the shell count) are the palette's own grey, Claude Code's dim grey on dark, not Claude Code's dim. For now the
-mod works it out for `#0C0C0C`, the dark background the cards were drawn for, so they keep the colours of Claude
-Code's dark theme; finding the terminal's real background comes later. With `NO_COLOR` set the mod draws no colour at
-all, its status bar included.
+hint, the shell count) are the palette's own grey, Claude Code's dim grey on dark, not Claude Code's dim. On
+`#0C0C0C`, the dark background the cards were drawn for, they keep the colours of Claude Code's dark theme. With
+`NO_COLOR` set the mod draws no colour at all, its status bar included.
+
+The mod finds the terminal background when the session starts, in this order:
+
+1. `TERMINAL_BACKGROUND`, as `#rrggbb` or `rrggbb` in any case. Any terminal or app can set it, and it wins over the
+   rest; a value of another form is passed over.
+2. Windows Terminal's settings, unless `TERM_PROGRAM` is set (VS Code's terminal, an ssh session started from a
+   Terminal tab). The mod finds the profile `WT_PROFILE_ID` names in the Stable, Preview or unpackaged Terminal's
+   `settings.json` (comments and trailing commas are fine) and takes the profile's `background`, else its scheme's,
+   else those of `profiles.defaults`, else Campbell's, Terminal's default. A scheme is the file's own or one Terminal
+   bundles. A profile from a fragment (another app's, such as WSL's Ubuntu) with no colours of its own in the file, a
+   scheme pair that follows Windows' light or dark mode, and a scheme the mod cannot find all pass to the fallback.
+3. The fallback, from Claude Code's theme: `#f6f5f3` for a `light` theme (`light`, `light-daltonized`,
+   `light-ansi`), `clear-light`, or a custom theme whose file says `"base": "light"`; `#0C0C0C` for any other, `auto`
+   included. `/theme` tells the mod nothing, so a theme changed mid-session counts from the next session.
+
+The mod watches Terminal's settings file: pick another scheme in Terminal and the mod draws in its colours at once,
+with no restart. A settings file that goes missing or is half written leaves the colours as they were.
+
+The plugin ships two Claude Code themes in `mods/session-cards/themes/`, `clear` (Claude Code's dark theme, today's
+`custom:clear`) and `clear-light` (its light theme), each with the grey bar behind the prompt cleared: the theme
+settings `custom:session-cards:clear` and `custom:session-cards:clear-light`.
 
 ![A real session: the prompt card with its time, Claude Code's summary of three tool calls, and an Explore agent row showing Haiku, low effort, 4 s and 7k tokens](images/session-cards.png)
 
@@ -947,7 +967,8 @@ plugins and skills and the connectors out of Claude Code sessions (see
   GitHub repo the mod links the badge's number to the PR.
 - Reset times and the session time leave out a zero hour count past a day: `5d`, not `5d0h`.
 - Every colour of the bar and the cards comes from the mod's palette
-  (`mods/session-cards/hooks/colour.ts`), each role named after the dark theme key whose colour it keeps on `#0C0C0C`
+  (`mods/session-cards/hooks/colour.ts`), built once for each terminal background `hooks/background.ts` finds (at the
+  session's start and when Terminal's settings change; a draw only reads it), each role named after the dark theme key whose colour it keeps on `#0C0C0C`
   (Opus `claude`, Sonnet `ide`, Haiku `planMode`, Mythos `text`; effort `success`, `warning`, `error`, xhigh
   `autoAccept`; the repo and session time `permission`), the meters' green and yellow, GitLab's orange, and the
   bar's still effects, from statusbar.py's colours (xhigh's light `autoAcceptShimmer`, max's `rainbowRed` to

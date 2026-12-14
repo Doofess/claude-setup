@@ -12,10 +12,13 @@
  * again, a mark its word's, and `dim` the grey Claude Code's dimColor draws, which the mod draws instead (Q76).
  *
  * Building a palette converts colours; asking again for the one built converts nothing, and a draw reads the one
- * the hooks module built at its load. `conversions` counts each conversion, so a test can see it.
+ * the hooks module built when it found the background. `conversions` counts each conversion, so a test can see it.
  */
 
-/** The background today's colours were drawn on, and the one this ticket's cards use (#323 finds the real one). */
+/**
+ * The background today's colours were drawn on, Windows Terminal's Campbell: the mod draws on it until it finds the
+ * terminal's (background.ts), and the fallback for a dark or unknown Claude Code theme.
+ */
 export const REFERENCE = '#0C0C0C'
 
 /** The contrast every role reaches at least, where the background leaves room for it: WCAG 2's AA for text. */

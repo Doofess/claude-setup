@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 import { hintPieces, palette, placeRow, REFERENCE } from '../hooks/register'
 import { copy, engine, measure, type On, type Raise, STATUS, start, usage } from './engine'
 
-/** The palette on the dark reference background, which this ticket draws on (#323 finds the real one). */
+/** The palette on the dark reference background, which a session that finds no other draws on. */
 const INK = palette(REFERENCE)
 
 const HINT = '? for shortcuts'
