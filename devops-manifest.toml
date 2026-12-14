@@ -1041,6 +1041,15 @@ does = "worktree.baseRef head in claude-setup's lead settings file, .claude/clau
 needs = ["feature:agent-lead"]
 decided = "#75, #273"
 
+[feature.session-cards-agent-colours]
+name = "Session cards agent colours"
+status = "being built"
+spec = "#317"
+area = "mod-dev"
+does = "Draws an agent row's type in the colour the agent's definition sets (`color:` frontmatter: red, blue, green, yellow, purple, orange, pink or cyan), as the palette's own shade of it on the terminal background: on #0C0C0C, #f6f5f3 and white within 25 degrees of the CSS colour of its name and 0.05 in OKLab from the verb, model and effort colours beside it, on a light background at the lowest contrast of 7:1 or more that keeps it so. An agent with no colour, an unknown one, a missing or unreadable file, or a built-in type keeps the text colour. The definition is found by its frontmatter name in the project's .claude/agents, then the user's (CLAUDE_CONFIG_DIR or ~/.claude), and a plugin agent's under the root plugin.register names for a plugin loaded after the mod; each folder is listed and read once a session and each type's colour kept, for the newest thousand types. Built (#331): mods/session-cards/hooks/definitions.ts and the agent roles in hooks/colour.ts."
+needs = ["feature:session-cards-agent-rows", "feature:session-cards-computed-colours", "the agent's definition file, read with $.fs, as the engine gives a mod no agent colour", "plugin.register's root for a plugin agent"]
+decided = "#317, #331"
+
 [feature.session-cards-agent-model-effort]
 name = "Session cards agent model and effort"
 status = "shipped"

@@ -158,6 +158,53 @@ test('no model is drawn near an effort colour or another model, and Fable is apa
   }
 })
 
+/**
+ * The colours an agent's definition may set (`color:`, Claude Code's docs on subagents and the eight
+ * `<colour>_FOR_SUBAGENTS_ONLY` theme keys in the 2.1.346 binary, rg -a -b at 106525376: agent-wiki
+ * shared/notes/claude-code/2026-12-14-agent-color-frontmatter.md), each with its palette key and the hue (OKLCH,
+ * degrees) of the CSS colour of that name, worked from sRGB by Ottosson's matrices as `oklab` here does.
+ */
+const AGENT_COLOURS = [
+  ['red', 'agentRed', 29.23], // #ff0000
+  ['blue', 'agentBlue', 264.05], // #0000ff
+  ['green', 'agentGreen', 142.5], // #008000
+  ['yellow', 'agentYellow', 109.77], // #ffff00
+  ['purple', 'agentPurple', 328.36], // #800080
+  ['orange', 'agentOrange', 70.67], // #ffa500
+  ['pink', 'agentPink', 7.09], // #ffc0cb
+  ['cyan', 'agentCyan', 194.77], // #00ffff
+] as const
+
+const hueOf = (hex: string) => {
+  const [, a, b] = oklab(hex) as [number, number, number]
+  return ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360
+}
+
+test("each colour an agent's definition may set has a shade of its own: readable, near its name's hue, apart from its row's colours", () => {
+  // #331: an agent's name sits on its row beside the verb (permission), the model's robot and name and the effort's
+  // bolt and level, so its shade keeps APART from each of those, word and mark; on a light background it takes the
+  // lowest contrast of 7:1 or more that does (#321's word target), on the dark reference 4.5:1 or more.
+  for (const background of [REFERENCE, '#f6f5f3', '#ffffff']) {
+    const p = palette(background) as Record<string, string>
+    const light = background !== REFERENCE
+    const beside = ['permission', ...MODEL_ROLES, ...EFFORT_ROLES].flatMap(role => (role === 'text' ? [p.text] : [p[role], p[`${role}Mark`]]))
+
+    for (const [name, key, hue] of AGENT_COLOURS) {
+      const hex = p[key] as string
+      const c = contrast(hex, background)
+      const nearest = Math.min(...beside.map(other => distance(hex, other as string)))
+      const off = Math.abs(((hueOf(hex) - hue + 540) % 360) - 180)
+
+      expect([background, name, c >= (light ? 7 : 4.5), nearest >= APART, off <= 25]).toEqual([background, name, true, true, true])
+
+      if (light) {
+        // The lowest: 7:1 itself, or as little past it as stands apart.
+        expect([background, name, c < 7.5 || nearest < APART + 0.01]).toEqual([background, name, true])
+      }
+    }
+  }
+})
+
 type Raise = Parameters<TestBody>[0]
 type On = Parameters<TestBody>[1]
 type Drawn = { findAll: (q: { type: 'Text' | 'Box' }) => Promise<{ props: Record<string, unknown> }[]>; unmount: () => Promise<void> }
@@ -181,8 +228,22 @@ async function everyRow($: Raise, on: On, env: Record<string, string> = {}): Pro
   mock.env(on, { HOME: 'C:/Users/me', ...env })
   on('session.cwd', () => ({ value: 'C:/dev' }))
   on('session.id', () => ({ value: 's1' }))
-  on('fs.read', () => {
-    throw new Error('ENOENT')
+  // The user's agent folder holds the worker's definition, which sets its colour (#331): its rows draw its name in it.
+  // `fs.list` answers FsEntry rows (d.ts 2.1.346 at 7627), `fs.read` the text, or rejects for a file that is not there.
+  const WORKER = 'C:/Users/me/.claude/agents/worker.md'
+  on('fs.list', (_, e) => {
+    if (e.path.replace(/\\/g, '/') !== 'C:/Users/me/.claude/agents') {
+      throw new Error('ENOENT')
+    }
+
+    return { value: [{ name: 'worker.md', kind: 'file' as const, size: 60, mtimeMs: 0, isLink: false }] }
+  })
+  on('fs.read', (_, e) => {
+    if (e.path.replace(/\\/g, '/') !== WORKER) {
+      throw new Error('ENOENT')
+    }
+
+    return { value: '---\nname: worker\ndescription: Does it\ncolor: cyan\n---\n\nYou are the worker.\n' }
   })
   on('command.list', () => ({ value: [{ name: 'compact', description: '', source: 'builtin' as const }] }))
   on('prompt.submit', (_, e) => ({ text: e.text }))
@@ -263,6 +324,7 @@ test('every colour a row draws is one of the palette', async ($, on) => {
 
   expect(drawn.length).toBeGreaterThan(100)
   expect([...new Set(drawn)].filter(c => !ink.has(c as string))).toEqual([])
+  expect(drawn).toContain(palette(REFERENCE).agentCyan)
 })
 
 // The counter is this file's copy of the module's: the harness loads the mod's hooks apart from the test's imports
@@ -274,6 +336,7 @@ test("on the terminal background TERMINAL_BACKGROUND gives, every colour a row d
 
   expect(drawn.length).toBeGreaterThan(100)
   expect([...new Set(drawn)].filter(c => !ink.has(c as string))).toEqual([])
+  expect(drawn).toContain(palette('#f6f5f3').agentCyan)
 })
 
 test('once the palette is built, asking for it again converts no colour; a background change builds again', () => {
