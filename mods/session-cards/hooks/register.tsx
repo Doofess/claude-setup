@@ -24,7 +24,7 @@ import { neon, NEON_MS } from './neon'
 
 export type { BarData, Overflow, Palette, Role, TurnRecord }
 export { compactWindow, conversions, palette, REFERENCE, tracks }
-export { fmtReset, fmtSession, HEADROOM, remoteRepo, settingsFiles, shortRepo } from './bar'
+export { barInk, fmtReset, fmtSession, HEADROOM, layout, remoteRepo, settingsFiles, shortRepo } from './bar'
 export { envBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile }
 export { LIGHT_REFERENCE } from './background'
 
@@ -907,7 +907,8 @@ async function gather($: EngineInterface, sources: Sources, effort?: string | nu
     compact: compactWindow(id, window, await $.env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW').catch(() => undefined), files),
     plans,
     ...(figures?.cost === undefined ? {} : { cost: figures.cost.usd }),
-    ...(figures === undefined ? {} : { startedAt: figures.startedAt }),
+    // Only a time: NaN would reach the state as null (JSON), and an infinite start is none.
+    ...(figures !== undefined && Number.isFinite(figures.startedAt) ? { startedAt: figures.startedAt } : {}),
     now: await $.clock.now(),
   }
 

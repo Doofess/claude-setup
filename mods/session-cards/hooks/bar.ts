@@ -264,7 +264,7 @@ function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number): S
     out.push({ spans: [span('$ ', ink.success), span(data.cost.toFixed(2), ink.text)], priority: P_COST, group: G_COST, role: '' })
   }
 
-  if (data.startedAt !== undefined && data.now >= data.startedAt) {
+  if (typeof data.startedAt === 'number' && Number.isFinite(data.startedAt) && data.now >= data.startedAt) {
     out.push({
       spans: [...mark(icons ? ICONS.time : LABELS.time, ink.permission), span(fmtSession(data.now - data.startedAt), ink.permission)],
       priority: P_TIME,

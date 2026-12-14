@@ -65,6 +65,61 @@ test('the pieces a narrow window drops go on the hint line: each reset time unde
   expect(cellsOf(row)).toBeLessThanOrEqual(124 - MARGIN - HINT_X)
 })
 
+/** The bar and the hint line at a window of `columns`, the hint the default one (no mode label). */
+const both = async ($: Raise, columns: number) => ({
+  bar: await drawnLine($, STATUS(columns - MARGIN)),
+  row: await drawnLine($, HINT_ROW(HINT, columns)),
+})
+
+/** The widest window, from 204 columns down, whose bar and hint line pass `test`. */
+const widest = async ($: Raise, test: (bar: string, row: string) => boolean) => {
+  for (let columns = 204; columns > 60; columns--) {
+    const { bar, row } = await both($, columns)
+
+    if (test(bar, row)) {
+      return { columns, bar, row }
+    }
+  }
+
+  throw new Error('no such width')
+}
+
+/** Screen column of the first block after `name` on the hint line (no mode label). */
+const hintBlock = (row: string, name: string) => HINT_X + cellsOf(row.slice(0, row.indexOf('█', row.indexOf(name))))
+
+// statusbar.py's test_meter_and_reset_move_together, end to end: the bar's own layout, drawn on both lines.
+test('a meter the bar drops moves to the hint line with its reset time, and neither stays behind', async ($, on) => {
+  engine(on)
+  await start($)
+
+  const { bar, row } = await widest($, bar => !bar.includes('41%'))
+  expect(row).toContain('7D ████████ 41%  → 3d4h')
+  expect(bar).not.toContain('3d4h')
+  // Once only: the reset is not also under a bar or at the margin.
+  expect(row.split('3d4h').length).toBe(2)
+})
+
+// statusbar.py's test_moved_bar_lines_up_under_the_last_top_bar.
+// On screen; bar.test.tsx has the record's columns where two move, and where a reset is under the last bar.
+test('a moved meter lines up on the hint line under the last meter left on the bar', async ($, on) => {
+  engine(on)
+  await start($)
+
+  const { bar, row } = await widest($, bar => !bar.includes('41%'))
+  expect(hintBlock(row, '7D')).toBe(blockColumn(bar, '5H'))
+})
+
+// statusbar.py's test_put_back_never_keeps_a_reset_without_its_meter, at every width.
+test('at no width does the bar keep a reset time without its meter', async ($, on) => {
+  engine(on)
+  await start($)
+
+  for (let columns = 204; columns > 60; columns--) {
+    const bar = await drawnLine($, STATUS(columns - MARGIN))
+    expect([columns, bar.includes('2h10m') && !bar.includes('23%'), bar.includes('3d4h') && !bar.includes('41%')]).toEqual([columns, false, false])
+  }
+})
+
 test('with only the cost and the session time dropped, they end at the margin', async ($, on) => {
   engine(on, { usage: () => usage({ rateLimits: [] }) })
   await start($)
