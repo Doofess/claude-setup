@@ -7836,7 +7836,7 @@ class ModBarInstallBase:
 
     # ---- the no-Nerd-Font switch (user stories 33 and 34) ----
     def no_nerd_font(self, settings, font):
-        return self.run_fn(("Test-IsObject", "Set-NoNerdFontEnv"), "$s = $in.settings; $r = Set-NoNerdFontEnv $s ([bool]$in.font); "
+        return self.run_fn(("Test-IsObject", "Get-ExactProperties", "Get-ExactProperty", "Set-NoNerdFontEnv"), "$s = $in.settings; $r = Set-NoNerdFontEnv $s ([bool]$in.font); "
                            "[pscustomobject]@{ Result = $r; Settings = $s }", settings=settings, font=font)
 
     def test_the_switch_is_set_only_while_the_pc_has_no_nerd_font(self):
@@ -7856,6 +7856,37 @@ class ModBarInstallBase:
                 self.assertEqual(r["Result"], result)
                 self.assertEqual(r["Settings"].get("env"), after)
         self.assertEqual(self.no_nerd_font({"x": 1}, True), {"Result": "", "Settings": {"x": 1}})
+
+    def test_the_switch_writes_env_in_its_exact_case_as_claude_code_reads_it(self):
+        # #317 review: Claude Code reads only env, so the switch goes there and a mis-cased Env is never written to,
+        # removed from or counted. A lone Env (no env) is refused, named, as the merge refuses it (Read-SettingsForMerge):
+        # one object cannot hold both spellings, so env cannot be made beside it.
+        def run(text, font):
+            return self.run_fn(self.SETTINGS_IO + ("Set-NoNerdFontEnv", "Get-NoNerdFontRow"),
+                               "$s = ConvertFrom-JsonExact $in.text; try { $r = Set-NoNerdFontEnv $s ([bool]$in.font) } "
+                               "catch { return [pscustomobject]@{ Error = $_.Exception.Message } }; "
+                               "[pscustomobject]@{ Result = $r; After = (ConvertTo-SettingsJson $s); "
+                               "Row = (Get-NoNerdFontRow $s ([bool]$in.font)).Ok }", text=text, font=font)
+
+        switch = "SESSION_CARDS_NO_NERD_FONT"
+        cases = [('{"Env": {"%s": "1"}, "env": {"B": "2"}}' % switch, False,
+                  "set", {"Env": {switch: "1"}, "env": {"B": "2", switch: "1"}}),
+                 ('{"env": {"B": "2"}, "Env": {"%s": "1"}}' % switch, False,
+                  "set", {"env": {"B": "2", switch: "1"}, "Env": {switch: "1"}}),
+                 ('{"Env": {"%s": "1"}, "env": {"%s": "1"}}' % (switch, switch), True,
+                  "removed", {"Env": {switch: "1"}, "env": {}}),
+                 ('{"Env": {"%s": "1"}}' % switch, True, "", {"Env": {switch: "1"}})]
+        for text, font, result, after in cases:
+            with self.subTest(text=text, font=font):
+                r = run(text, font)
+                self.assertEqual((r.get("Result"), json.loads(r["After"])), (result, after), r)
+                self.assertTrue(r["Row"])   # the row reads what the install wrote
+        for text in ('{"Env": {"A": "1"}}', '{"Env": {"%s": "1"}}' % switch):
+            with self.subTest(text=text):
+                r = run(text, False)
+                self.assertEqual(list(r), ["Error"])
+                self.assertIn("Env", r["Error"])
+                self.assertIn("Rename it to env", r["Error"])
 
     def test_the_no_nerd_font_row_wants_the_switch_exactly_while_there_is_no_nerd_font(self):
         # Q42: the row Set-NoNerdFontEnv answers. Claude Code reads env in its own case only (Env is no block to it).
