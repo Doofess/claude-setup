@@ -3,6 +3,7 @@ name: test-runner
 description: Verifier that runs the test suites in a folder you name and reports counts and failures. It fixes nothing. Give it the folder and which suites (python, mod or both).
 model: haiku
 effort: low
+color: yellow
 tools: Bash, Read
 omitClaudeMd: true
 maxTurns: 15

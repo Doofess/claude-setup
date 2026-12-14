@@ -3,6 +3,7 @@ name: docs-writer
 description: Builder for docs-led tickets (README.md, docs/manual.md, terminal/README.md, docs/images). Use when the docs are the ticket; a code ticket's own doc lines belong to its builder.
 model: sonnet
 effort: medium
+color: green
 tools: Read, Edit, Write, Grep, Glob, Bash
 isolation: worktree
 hooks:

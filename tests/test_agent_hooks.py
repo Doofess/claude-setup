@@ -248,7 +248,7 @@ class BuilderGitGuardTest(GuardCase):
             PR + "view 12 --json files",
             PR + "list --state merged",
             PR + "diff 12",
-            "python -m unittest tests.test_statusbar -q",
+            "python -m unittest tests.test_roster -q",
             "grep -n pushd install.ps1",
         ):
             self.allowed(command)
@@ -1894,7 +1894,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         # without it measures less than the real session. The demo's own keys win a clash.
         home = self.plugin_home()
         write(os.path.join(home, ".claude"), "designer-settings.json", json.dumps(
-            {"effortLevel": "high", "enabledPlugins": {"p@m": True}, "statusLine": {"type": "command", "command": "x"}}))
+            {"effortLevel": "high", "enabledPlugins": {"p@m": True}, "env": {"X": "1"}}))
         env = {"USERPROFILE": home}
         code, out, png, settings = self.capture("-Launcher", "designer", "-Worktree", "'%s'" % ROOT, "-Keep",
                                                 window=False, env=env)
@@ -1902,7 +1902,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
             cfg = json.load(f)
         self.assertEqual(cfg["effortLevel"], "high", out)
         self.assertEqual(cfg["enabledPlugins"], {"p@m": True})
-        self.assertIn("statusbar.py", cfg["statusLine"]["command"])  # the demo's
+        self.assertEqual(list(cfg["env"]), ["CLAUDE_CODE_PLUGIN_DIRS"])  # the demo's
         code, out, png, settings = self.capture("-Agent", "other", "-Keep", window=False, env=env)
         with open(settings, encoding="utf-8") as f:
             self.assertNotIn("effortLevel", json.load(f))
@@ -2276,12 +2276,16 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
     NO_STATUS_LINE = {"type": "command", "command": ""}
 
     def test_a_demo_with_no_status_line_command_draws_the_mods_bar(self):
-        # #320 (spec #317): with no status line command the mod's own bar draws, not statusbar.py's.
+        # #320 (spec #317): with an empty status line command the mod's own bar draws, over any other's.
         cfg, line, out = self.kept_settings("-NoStatusLine")
         self.assertEqual(cfg["statusLine"], self.NO_STATUS_LINE, out)
         cfg, line, out = self.kept_settings("-NoStatusLine", "-Worktree", "'%s'" % ROOT)
-        self.assertEqual(cfg["statusLine"], self.NO_STATUS_LINE, out)  # over the worktree's statusbar.py
+        self.assertEqual(cfg["statusLine"], self.NO_STATUS_LINE, out)
         self.assertIn("session-cards", cfg["env"]["CLAUDE_CODE_PLUGIN_DIRS"])  # the worktree's mod still loads
+        # #326: statusbar.py is gone and the worktree's mod draws the bar, so a -Worktree demo sets no status line.
+        cfg, line, out = self.kept_settings("-Worktree", "'%s'" % ROOT)
+        self.assertNotIn("statusLine", cfg, out)
+        self.assertEqual(cfg["env"]["CLAUDE_CODE_PLUGIN_DIRS"], ROOT.replace("\\", "/") + "/mods/session-cards", out)
         home = self.plugin_home()
         write(os.path.join(home, ".claude"), "designer-settings.json",
               json.dumps({"statusLine": {"type": "command", "command": "x"}}))

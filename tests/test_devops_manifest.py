@@ -320,7 +320,7 @@ decided = "#3"
 [feature.omega]
 name = "Omega"
 status = "removed"
-area = "statusbar-dev"
+area = "skill-writer"
 does = "Did omega."
 decided = "#4"
 replaced_by = "nothing"

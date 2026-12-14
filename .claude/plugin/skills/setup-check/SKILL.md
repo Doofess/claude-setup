@@ -24,8 +24,8 @@ Proves every shell on this PC shows the same setup, and repairs drift. Run every
    timeout set to 600000 ms, because it takes a few minutes and the 2-minute default would cut it off. Every shell
    runs `install.cmd -Check`. Its last line is `shell matrix: all N shells match` (exit 0) or
    `shell matrix: K difference(s)` (exit 1). Quote the failing lines of the table.
-5. **Repair.** For any FAIL run `& "<repo>\install.cmd"` with the `flags` from step 1 added (only `-KeepFont`,
-   `-KeepScheme` and `-SkipFont`, so a repair never overwrites a font or scheme the user kept). Set the PowerShell
+5. **Repair.** For any FAIL run `& "<repo>\install.cmd"` with the `flags` from step 1 added (only `-KeepFont`
+   and `-SkipFont`, so a repair never overwrites a font the user kept). Set the PowerShell
    tool's timeout to 600000 ms: a full install outlasts the 2-minute default. Then run step 4 again. If it still fails after one repair, show the rows and stop; do not loop.
 6. **Hand over what the installer can't fix.** Name the row and give the exact command:
 

@@ -6355,8 +6355,9 @@ class SetupCheckStaticTest(unittest.TestCase):
         text = read(*SETUP_CHECK)
         self.assertRegex(text, r"\)\.flags")
         step5 = self.steps()[5]
-        for word in ("flags", "-KeepFont", "-KeepScheme", "-SkipFont"):
+        for word in ("flags", "-KeepFont", "-SkipFont"):
             self.assertIn(word, step5)
+        self.assertNotIn("-KeepScheme", step5)  # #324 retired it, a no-op; #326 took it off the repair
 
     def test_the_global_layer_is_expected_not_absent(self):
         text = read(*SETUP_CHECK)

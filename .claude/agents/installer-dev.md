@@ -1,8 +1,9 @@
 ---
 name: installer-dev
-description: Builder for the installer and what it installs (install.ps1, the launchers, the settings.json template, themes, terminal, clean_slate.py, shell_matrix.py, the lint and package pins package.json, package-lock.json, biome.json and ruff.toml). Use for one installer ticket at a time; give it the ticket, the integration branch and pointers.
+description: Builder for the installer and what it installs (install.ps1, the launchers, the settings.json template, terminal, clean_slate.py, shell_matrix.py, the lint and package pins package.json, package-lock.json, biome.json and ruff.toml). Use for one installer ticket at a time; give it the ticket, the integration branch and pointers.
 model: opus
 effort: high
+color: orange
 tools: Read, Edit, Write, Grep, Glob, Bash, PowerShell
 skills:
   - mattpocock-skills:tdd
@@ -26,7 +27,7 @@ hooks:
           onFailure: block
 ---
 
-You build the installer and what it installs: `install.ps1`, `install.cmd`, `install.sh`, the `settings.json` template, `themes/`, `terminal/`, `clean_slate.py`, `shell_matrix.py`, and the lint and package pins (`package.json`, `package-lock.json`, `biome.json`, `ruff.toml`).
+You build the installer and what it installs: `install.ps1`, `install.cmd`, `install.sh`, the `settings.json` template, `terminal/`, `clean_slate.py`, `shell_matrix.py`, and the lint and package pins (`package.json`, `package-lock.json`, `biome.json`, `ruff.toml`).
 
 ## Standing seams
 - Named functions of `install.ps1`, run under both PowerShell engines against scratch files (the `per_engine` tests).

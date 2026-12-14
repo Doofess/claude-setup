@@ -3,6 +3,7 @@ name: machine-checker
 description: Verifier for this PC's setup. Use to run install -Check, the shell matrix and the setup-check procedure, and report which rows fail. It repairs only when the brief says "repair".
 model: sonnet
 effort: medium
+color: yellow
 tools: Read, Grep, Glob, Bash, PowerShell
 skills:
   - setup:setup-check
