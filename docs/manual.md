@@ -36,7 +36,7 @@ session late in a busy day (the picture's demo uses a 1M window, so its context 
 
 When the window is narrow, the least important pieces drop first: session time, cost, then reset times and
 the plan meters. Repo, branch, model with its effort, and context always stay; on a very narrow window the repo loses its owner, then
-letters of its name. Once the line fits, any dropped piece that still fits comes back, so
+letters of its name, and past that a long branch name loses letters from its end, so the line always fits. Once the line fits, any dropped piece that still fits comes back, so
 no room is wasted:
 
 <img src="images/statusbar-narrow.png" width="380" alt="The bar on a very narrow window: the repo cut to c…, then branch, model with its effort and context">

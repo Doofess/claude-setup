@@ -153,22 +153,30 @@ export function shortRepo(repo: string, room: number): string {
 /** The palette role of a model name or id, undefined when its family is unknown. */
 export const modelRole = (name: string): Role | undefined => FAMILIES.find(([family]) => name.toLowerCase().includes(family))?.[1]
 
+/** `text` in at most `room` cells, cut with an ellipsis (one letter at least). */
+const cutEnd = (text: string, room: number) => (cellsOf(text) <= room ? text : `${[...text].slice(0, Math.max(room - 1, 1)).join('')}…`)
+
 function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number): Segment[] {
   const out: Segment[] = []
   const span = (text: string, colour: string | undefined, bold = false): Span => ({ text, colour: colour ?? null, bold })
   // A marker (icon or word) in front of a piece, in `colour`, the text colour by default; none where the set has none.
   const mark = (marker: string | undefined, colour?: string): Span[] => (marker ? [span(`${marker} `, colour ?? ink.text)] : [])
+  let left = shrink
 
   if (data.repo !== undefined) {
     const colour = data.repo.kind === 'gitlab' ? ink.gitlab : ink.permission
     const icon = data.repo.kind === 'github' ? ICONS.github : data.repo.kind === 'gitlab' ? ICONS.gitlab : ICONS.git
-    const repo = shrink > 0 ? shortRepo(data.repo.path, cellsOf(data.repo.path) - shrink) : data.repo.path
+    const repo = left > 0 ? shortRepo(data.repo.path, cellsOf(data.repo.path) - left) : data.repo.path
+    left -= cellsOf(data.repo.path) - cellsOf(repo)
     out.push({ spans: [...mark(icons ? icon : undefined, colour), span(repo, colour)], priority: 0, group: G_PLACE, role: '' })
   }
 
   if (data.branch !== undefined) {
+    // What the repo at its shortest cannot give up comes off the branch's end (not statusbar.py's: it left such a line
+    // too wide, and the engine cut it at the row's edge, through the context meter; live check of #322 at 80 columns).
+    const branch = left > 0 ? cutEnd(data.branch, cellsOf(data.branch) - left) : data.branch
     // The branch icon is the meters' yellow; the name stays in the text colour.
-    out.push({ spans: [...mark(icons ? ICONS.branch : undefined, ink.meterMid), span(data.branch, ink.text)], priority: 0, group: G_PLACE, role: '' })
+    out.push({ spans: [...mark(icons ? ICONS.branch : undefined, ink.meterMid), span(branch, ink.text)], priority: 0, group: G_PLACE, role: '' })
   }
 
   if (data.model !== undefined) {
@@ -367,7 +375,8 @@ function overflowOf(row: Segment[], kept: Segment[], separator: Span, pull: stri
 
 /**
  * The bar at `room` cells: the fitted line and the overflow. Where even the pieces that always stay are too wide,
- * the repo gives up the difference: its owner first, then its name is cut with an ellipsis.
+ * the repo gives up the difference: its owner first, then its name is cut with an ellipsis; what is left after that
+ * comes off the branch's end.
  */
 export function layout(data: BarData, ink: BarInk, icons: boolean, room: number): Layout {
   const separator: Span = { text: SEPARATOR, colour: ink.text ?? null, bold: false }

@@ -248,6 +248,23 @@ test('the PR badge: its mark in the warning colour, its number in text and under
   await pill.unmount()
 })
 
+test('the PR badge comes from Claude Code\'s own hint, so a branch with an open PR shows it at 80 columns too', async ($, on) => {
+  // The mod writes no PR piece (statusbar.py has had none since #29): Claude Code adds `· PR #328` to the hint of a
+  // branch with an open PR (B80.png in #322's live check), and the mod keeps it, with its link from the remote.
+  engine(on, { mode: () => 'dontAsk' })
+  await start($)
+
+  const row = await drawnLine($, HINT_ROW(`${BYPASS} · PR #328`, 80))
+  expect(row).toContain('PR #328')
+
+  const ui = await $.ui.mount(HINT_ROW(`${BYPASS} · PR #328`, 124))
+  expect((await ui.find({ type: 'Link' }))?.props.href).toBe('https://github.com/Doofess/claude-setup/pull/328')
+  await ui.unmount()
+
+  // No PR on the branch, no badge: the mod adds none of its own.
+  expect(await drawnLine($, HINT_ROW(BYPASS, 80))).not.toContain('PR #')
+})
+
 // placeRow lays a layout's overflow out on the hint line: `under` reset times at their bar's screen column, moved
 // `bars` lined up under the top row, the `right` group ending at the margin.
 const span = (text: string, colour: string | null = null, bold = false) => ({ text, colour, bold })

@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { compactWindow, fmtReset, fmtSession, fmtTokens, HEADROOM, palette, REFERENCE, remoteRepo, settingsFiles, shortRepo } from '../hooks/register'
-import { CWD, engine, measure, NOW, plain, type Raise, STATUS, start, USER_SETTINGS, usage } from './engine'
+import { CWD, copy, engine, measure, NOW, plain, type Raise, STATUS, start, USER_SETTINGS, usage } from './engine'
 
 /** The palette on the dark reference background, which this ticket draws on (#323 finds the real one). */
 const INK = palette(REFERENCE)
@@ -104,11 +104,13 @@ test('the pieces drop by importance, and the repo, branch, model and context alw
       }
     }
 
-    for (const stays of ['main', 'Opus', '42%', '112k/267k']) {
+    for (const stays of ['Opus', '42%', '112k/267k']) {
       expect([columns, line.includes(stays)]).toEqual([columns, true])
     }
 
+    // The repo gives up its cells first; the branch, past it, keeps its first letter at least.
     expect([columns, /^ *(?:Doofess\/)?c/.test(line)]).toEqual([columns, true])
+    expect([columns, / m(?:ain|a?i?…) │/.test(line), !line.includes('main') && /claude-setup/.test(line)]).toEqual([columns, true, false])
   }
 
   expect(Object.keys(goneAt)).toEqual(Object.keys(markers))
@@ -354,6 +356,46 @@ test('with NO_COLOR set, the bar draws no colour', async ($, on) => {
   const { line, spans } = await drawn($, 200)
   expect(plain(line)).toBe(DEMO_ROW)
   expect(spans.filter(s => s.color !== undefined)).toEqual([])
+})
+
+/**
+ * The live check's world at an 80-column window (2026-12-14, `-Columns 80`): Opus 5.5 at high effort in its 400k
+ * auto-compact window, 37k of context, no plan reading yet. The engine's `columns` is the window's less 4, the cells
+ * statusbar.py fitted to (observed 116 at 120: agent-wiki shared/notes/claude-code/
+ * 2026-12-13-mod-statusbar-port-refresh-2.1.346.md, "Width").
+ */
+const AT_80 = 80 - 4
+const narrow = (on: Parameters<typeof engine>[0], branch: string) =>
+  engine(on, {
+    usage: () => usage({ context: { tokens: 37_000, window: 1_000_000 }, rateLimits: [], cost: undefined }),
+    label: () => 'Opus 5.5',
+    vcs: () => copy('https://github.com/Doofess/claude-setup.git', branch),
+    files: { [USER_SETTINGS]: { autoCompactWindow: 400_000, effortLevel: 'high' } },
+  })
+
+test('at an 80-column window the bar is statusbar.py\'s row there, the repo cut to fit', async ($, on) => {
+  narrow(on, 'mod-statusbar-317')
+  await start($)
+
+  // statusbar.py's row in the live check's B80.png, on the integration tip.
+  expect(plain((await drawn($, AT_80)).line)).toBe('  claud…    mod-statusbar-317 │   Opus 5.5   high │   ████████ 10%  37k/367k')
+})
+
+test('a branch too long for the window is cut with an ellipsis once the repo is at its shortest, so no piece is cut by the engine', async ($, on) => {
+  // Live at 80 columns on a worktree branch (A80.png): the pieces that always stay came to 89 cells, and the engine
+  // cut the line at the row's edge through the context meter.
+  narrow(on, 'worktree-agent-ae6698831d44487a6')
+  await start($)
+
+  const line = plain((await drawn($, AT_80)).line)
+  expect(line).toBe('  c…    worktree-agent-ae669… │   Opus 5.5   high │   ████████ 10%  37k/367k')
+  expect([...line].length).toBe(AT_80)
+
+  // The fit is the footer row's `columns`, not the window's: `viewport.columns` is the whole surface (d.ts
+  // RenderViewport, "Cells across"), 4 cells wider than the row the line is cut at.
+  const ui = await $.ui.mount({ ...STATUS(AT_80), viewport: { columns: 80, rows: 30 } } as never)
+  expect(plain((await ui.findAll({ type: 'Text' }))[0]?.text)).toBe(line)
+  await ui.unmount()
 })
 
 const FIVE = (percentUsed: number, inMs?: number) => ({

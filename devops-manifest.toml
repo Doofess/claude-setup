@@ -1064,7 +1064,7 @@ name = "Session cards status bar branch"
 status = "being built"
 spec = "#317"
 area = "mod-dev"
-does = "Shows the git branch, or the first 7 characters of a detached commit, with its icon in the meters' yellow and the name in the text colour, from the engine's working copy (vcs.detect), in a linked worktree too. Built (#322): mods/session-cards/hooks/bar.ts."
+does = "Shows the git branch, or the first 7 characters of a detached commit, with its icon in the meters' yellow and the name in the text colour, from the engine's working copy (vcs.detect), in a linked worktree too; where the repo at its shortest still leaves the line too wide, the branch is cut with an ellipsis (statusbar.py left that line for the engine to cut). Built (#322): mods/session-cards/hooks/bar.ts."
 needs = ["feature:session-cards-computed-colours", "the engine's vcs.detect"]
 decided = "#317, #322"
 
