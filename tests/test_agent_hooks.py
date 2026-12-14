@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import uuid
 from unittest import mock
@@ -1760,6 +1761,11 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
       [IO.File]::WriteAllText($start, "@$($hooks.SessionStart[0].hooks[0].command) < `"$startInput`"`r`n")
       & cmd.exe /d /c "call `"$start`""
     }
+    # With FAKE_HOLD_INPUT, hold.cmd runs the PreToolUse hook as the engine does before a Read, on that input.
+    if ($env:FAKE_HOLD_INPUT) {
+      $hold = Join-Path (Split-Path $env:FAKE_CLAUDE) 'hold.cmd'
+      [IO.File]::WriteAllText($hold, "@$($hooks.PreToolUse[0].hooks[0].command) < `"$env:FAKE_HOLD_INPUT`"`r`n")
+    }
     if ($env:FAKE_FIRST_ROW) { [IO.File]::AppendAllText($env:FAKE_TRANSCRIPT, $env:FAKE_FIRST_ROW) }
     else { & cmd.exe /d /c "call `"$stop`"" }   # the first turn ends
   }
@@ -2260,6 +2266,110 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertIn(os.path.normcase(STOP_DEMO), os.path.normcase(command))
         self.assertTrue(os.path.exists(settings))  # kept: the demo still needs it
 
+    def kept_settings(self, *args, **kwargs):
+        """The demo's settings file, kept, and the line wt was started with."""
+        code, out, png, settings = self.capture(*args, "-Keep", window=False, **kwargs)
+        with open(settings, encoding="utf-8") as f:
+            return json.load(f), self.started(out), out
+
+    # #320: an empty command drops the status line for one session (2.1.346, wiki note of 2026-12-14, section 7).
+    NO_STATUS_LINE = {"type": "command", "command": ""}
+
+    def test_a_demo_with_no_status_line_command_draws_the_mods_bar(self):
+        # #320 (spec #317): with no status line command the mod's own bar draws, not statusbar.py's.
+        cfg, line, out = self.kept_settings("-NoStatusLine")
+        self.assertEqual(cfg["statusLine"], self.NO_STATUS_LINE, out)
+        cfg, line, out = self.kept_settings("-NoStatusLine", "-Worktree", "'%s'" % ROOT)
+        self.assertEqual(cfg["statusLine"], self.NO_STATUS_LINE, out)  # over the worktree's statusbar.py
+        self.assertIn("session-cards", cfg["env"]["CLAUDE_CODE_PLUGIN_DIRS"])  # the worktree's mod still loads
+        home = self.plugin_home()
+        write(os.path.join(home, ".claude"), "designer-settings.json",
+              json.dumps({"statusLine": {"type": "command", "command": "x"}}))
+        cfg, line, out = self.kept_settings("-NoStatusLine", "-Launcher", "designer", env={"USERPROFILE": home})
+        self.assertEqual(cfg["statusLine"], self.NO_STATUS_LINE, out)  # over a launcher's own
+        cfg, line, out = self.kept_settings()
+        self.assertNotIn("statusLine", cfg)  # without it, the user's own status line runs
+
+    def test_a_background_reaches_the_mod_and_opens_the_window_in_a_matching_scheme(self):
+        # #320 (spec #317): TERMINAL_BACKGROUND for the mod, and wt --colorScheme for the window (2.1.346, observed). The
+        # schemes' backgrounds are Windows Terminal's bundled ones (its defaults.json, 1.25): Campbell #0C0C0C, One Half
+        # Light #FAFAFA (none is #f6f5f3; One Half Light is the nearest), Solarized Light #FDF6E3.
+        for given, scheme in (("'#0C0C0C'", "Campbell"), ("f6f5f3", '"One Half Light"'), ("'#fdf6e3'", '"Solarized Light"')):
+            cfg, line, out = self.kept_settings("-Background", given)
+            self.assertEqual(cfg["env"]["TERMINAL_BACKGROUND"], given.strip("'"), out)  # as given: the mod reads both forms
+            self.assertRegex(line, r" --colorScheme %s claude\.exe " % re.escape(scheme))  # a new-tab option, before it
+        cfg, line, out = self.kept_settings("-Background", "f6f5f3", "-Worktree", "'%s'" % ROOT)
+        self.assertEqual(sorted(cfg["env"]), ["CLAUDE_CODE_PLUGIN_DIRS", "TERMINAL_BACKGROUND"], out)
+        cfg, line, out = self.kept_settings()
+        self.assertNotIn("--colorScheme", line)  # without it, the profile's own scheme
+
+    @staticmethod
+    def tool_list(line, option):
+        """The words wt hands claude.exe after option, up to the next option."""
+        words = re.search(r" %s ((?:(?!--)\S+ )+)" % option, line)
+        return words.group(1).split() if words else []
+
+    def test_a_tool_demo_gets_agents_and_file_tools_in_its_project_folder_only(self):
+        # #236 (SIM 0034 attempt 2): a check of an agent row needs Agent and SendMessage. The turn still runs in dontAsk,
+        # which refuses an unlisted Read or Edit (2.1.332), so the file tools reach the project folder alone; deny rules,
+        # honoured in any mode, take the shells and the web out.
+        folder = "//c/dev/livecheck-scratch/lc-tools/**"
+        for args in (("-Prompt", "hello"), ("-Agent", "designer"), ("-Launcher", "designer")):
+            code, out, png, settings = self.capture("-Tools", "-Project", "lc-tools", *args, window=False,
+                                                    env={"FAKE_SCRATCH": "1", "USERPROFILE": self.plugin_home()})
+            line = self.started(out)
+            self.assertIn(" --permission-mode dontAsk ", line, args)
+            self.assertEqual(sorted(self.tool_list(line, "--allowedTools")),
+                             sorted(["Agent", "SendMessage", "Read(%s)" % folder, "Edit(%s)" % folder]), line)
+            denied = self.tool_list(line, "--disallowedTools")
+            self.assertNotIn("Agent", denied, line)
+            for tool in ("Bash", "PowerShell", "Monitor", "WebFetch", "WebSearch"):
+                self.assertIn(tool, denied, line)
+            self.assertIn("--append-system-prompt", line)
+        code, out, png, settings = self.capture("-Prompt", "hello", window=False)
+        self.assertNotIn("--allowedTools", self.started(out))  # without it, no tool at all
+        self.assertEqual(self.tool_list(self.started(out), "--disallowedTools"), ["Agent"])
+
+    def test_a_tool_demo_holds_an_agent_that_reads_the_hold_file(self):
+        # #236 live check on cdf068f: the resumed agent had finished by the capture, so no agent row showed. A -Tools
+        # demo's Read hook holds an agent that reads livecheck-hold.txt until the demo is stopped.
+        cfg, line, out = self.kept_settings("-Tools", "-Project", "lc-tools", "-Prompt", "hello",
+                                            env={"FAKE_SCRATCH": "1"})
+        (entry,) = cfg["hooks"]["PreToolUse"]
+        self.assertEqual(entry["matcher"], "Read")
+        (hook,) = entry["hooks"]
+        self.assertIn("hold.py", hook["command"])
+        self.assertGreater(hook["timeout"], 300)  # past hold.py's longest wait, so the engine never cuts it short
+        cfg, line, out = self.kept_settings("-Prompt", "hello")
+        self.assertNotIn("hooks", cfg)  # without -Tools, no hold
+
+    def test_a_tool_demo_is_captured_once_its_agent_is_held(self):
+        # The engine ends a turn only once its background agents finish, so a held agent's turn has no Stop before the
+        # capture: the hold marker ends the second wait instead. The typed line runs the Read hook on the hold file.
+        env, folder = self.fake_engine()
+        env.update(FAKE_SCRATCH="1", FAKE_HOLD_INPUT=write(folder, "hold.json", json.dumps(
+            {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": "livecheck-hold.txt"}})))
+        then = 'call "%s"' % os.path.join(folder, "hold.cmd")
+        code, out, png, settings = self.capture("-Tools", "-Project", "lc-tools", "-Prompt", "hello", "-Then",
+                                                "'%s'" % then, *self.GIVE_UP, env=env)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"(?s)first turn ended.*second turn's agent is held.*saved ")
+        self.assertFalse(os.path.exists(settings))
+        self.assertEqual(glob.glob(settings[:-len(".json")] + ".*"), [])  # the hold marker goes with it
+
+    def test_a_tool_demo_needs_a_project_folder_and_a_turn(self):
+        # #236: the tools are confined to a fresh scratch folder, so a demo in the checkout or a worktree gets none; and
+        # with no turn there is nothing to give them to.
+        self.assert_refused_before_a_window("-Tools", "-Prompt", "hello")
+        self.assert_refused_before_a_window("-Tools", "-Prompt", "hello", "-Worktree", "'%s'" % ROOT)
+        self.assert_refused_before_a_window("-Tools", "-Project", "lc-tools", env={"FAKE_SCRATCH": "1"})
+        self.assert_refused_before_a_window("-Tools", "-Project", "lc-tools", "-Prompt", "hello", "-Mode",
+                                            "bypassPermissions", env={"FAKE_SCRATCH": "1"})
+
+    def test_a_background_that_is_no_hex_colour_is_refused_before_a_window_starts(self):
+        for given in ("'#0C0C0'", "red", "'#0C0C0CFF'", "'#GGGGGG'", "'0x0C0C0C'", "'# 0C0C0C'", "'#0C0C0C;x'"):
+            self.assert_refused_before_a_window("-Background", given)
+
 
 TURN_END = os.path.join(LIVE_CHECK, "turn_end.py")
 
@@ -2284,6 +2394,59 @@ class TurnEndScriptTest(unittest.TestCase):
     def test_a_marker_it_cannot_write_or_a_missing_one_still_exits_0(self):
         self.assertEqual(self.run_hook_args(), 0)
         self.assertEqual(self.run_hook_args(os.path.join(tempfile.gettempdir(), uuid.uuid4().hex, "m.turns")), 0)
+
+
+HOLD = os.path.join(LIVE_CHECK, "hold.py")
+
+
+class HoldScriptTest(unittest.TestCase):
+    """hold.py, a -Tools demo's PreToolUse hook on Read: a Read of livecheck-hold.txt notes itself in the hold marker and
+    waits while the demo's settings file is there, so the agent that made it is still running at the capture (#236
+    live check on cdf068f: the resumed agent had finished, and its row was gone). Every other call passes at once."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp(prefix="hold ")
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        self.marker = os.path.join(self.folder, "livecheck-x.hold")
+        self.settings = write(self.folder, "livecheck-x.json", "{}")
+
+    def start(self, payload, *extra):
+        p = subprocess.Popen([sys.executable, "-I", "-S", HOLD, self.marker, self.settings, *extra],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(lambda: p.poll() is None and (p.kill(), p.wait(30)))
+        p.stdin.write(payload if isinstance(payload, bytes) else json.dumps(payload).encode())
+        p.stdin.close()
+        return p
+
+    @staticmethod
+    def read(path):
+        return {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": path}}
+
+    def test_a_read_of_the_hold_file_waits_until_the_settings_file_goes(self):
+        p = self.start(self.read("C:\\dev\\livecheck-scratch\\lc\\LiveCheck-Hold.txt"))
+        for _ in range(100):  # the marker comes first: capture.ps1 takes it as the agent being held
+            if os.path.exists(self.marker):
+                break
+            time.sleep(0.1)
+        self.assertTrue(os.path.exists(self.marker))
+        self.assertIsNone(p.poll())  # still holding while the demo's settings file is there
+        os.remove(self.settings)  # stop-demo.ps1 removes it
+        self.assertEqual(p.wait(30), 0)
+        self.assertEqual(p.stdout.read(), b"")  # no decision: the allow rules decide the Read
+
+    def test_every_other_call_passes_at_once(self):
+        for payload in (self.read("C:/dev/livecheck-scratch/lc/notes.txt"), b"{", b"[]",
+                        {"tool_name": "Read", "tool_input": "x"}):
+            p = self.start(payload)
+            self.assertEqual(p.wait(30), 0, payload)
+        self.assertFalse(os.path.exists(self.marker))
+
+    def test_the_hold_ends_after_its_longest_wait(self):
+        # Why a bound: a kept demo nobody stops would otherwise hold its agent, and the hook's python, for good.
+        p = self.start(self.read("livecheck-hold.txt"), "1")
+        self.assertEqual(p.wait(30), 0)
+        self.assertTrue(os.path.exists(self.settings))
 
 
 EMPTY_SCRATCH = os.path.join(LIVE_CHECK, "empty_scratch.py")

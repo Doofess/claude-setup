@@ -1435,8 +1435,8 @@ name = "Live-check demo capture"
 status = "shipped"
 spec = "#317"
 area = "skill-writer"
-does = "capture.ps1 starts a demo Claude Code session in a window of its own, with Chrome off, optionally as an agent or as the session `lead` or `designer` starts (-Launcher: the same agent, plugins and settings keys, the install's plugin copy or a worktree's, /designer:loop first when no prompt is given), with a prompt and a second prompt, a worktree's or a probe's mod, a project folder or a permission mode, and screenshots it to a PNG; a demo whose first turn runs is in dontAsk, and -Keep leaves it running and prints its stop token."
-decided = "#45, #52, #113, #223, #226, #285, #317"
+does = "capture.ps1 starts a demo Claude Code session in a window of its own, with Chrome off, optionally as an agent or as the session `lead` or `designer` starts (-Launcher: the same agent, plugins and settings keys, the install's plugin copy or a worktree's, /designer:loop first when no prompt is given), with a prompt and a second prompt, a worktree's or a probe's mod, a project folder or a permission mode, with no status line command (-NoStatusLine, so the session-cards mod's own bar draws) and on a chosen terminal background (-Background: TERMINAL_BACKGROUND in the demo's settings env and the nearest bundled Windows Terminal scheme), and screenshots it to a PNG; a demo whose first turn runs is in dontAsk, and -Keep leaves it running and prints its stop token."
+decided = "#45, #52, #113, #223, #226, #285, #317, #320"
 
 [feature.skill-live-check-engine-search]
 name = "Live-check engine search"
@@ -1481,9 +1481,9 @@ name = "Live-check demos with tools"
 status = "being built"
 spec = "#317"
 area = "skill-writer"
-does = "capture.ps1 runs a demo that can use tools (Agent, SendMessage, a shell), confined to a fresh scratch project folder under C:/dev/livecheck-scratch, so a live check of an agent row needs no step by the owner."
+does = "capture.ps1 -Tools runs a demo whose turn can use Agent, SendMessage, and Read and Edit of its -Project folder under C:/dev/livecheck-scratch alone (allow rules under dontAsk), with shells and the web denied in any mode; a Read of livecheck-hold.txt holds the agent that makes it until the demo stops, so its row is on screen at the capture, and a live check of a tool or agent row needs no step by the owner."
 needs = ["feature:skill-live-check-capture", "feature:skill-live-check-scratch-folder"]
-decided = "#236, #317"
+decided = "#236, #317, #320"
 
 [feature.skill-pre-merge-review]
 name = "pre-merge-review skill"
