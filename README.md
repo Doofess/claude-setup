@@ -89,9 +89,9 @@ After the first run the installer merges into each machine's own settings: `env`
 
 ### Status bar
 
-The session-cards mod draws the bar in Claude Code's status line from the figures the engine hands it (`hooks/bar.ts`). The context meter reaches 100% at the auto-compact point. On a narrow terminal the least important pieces drop, any that still fit come back, and the dropped ones go onto the hint line from the same layout, in memory. While a status line command prints something, the mod's bar steps aside for it. The installer sets none: it takes out the `statusbar.py` command earlier installs set, with `~/.claude/statusbar.py` and its overflow folder, and keeps another app's command (and the file, while that command still runs it). On a PC without a Nerd Font it sets `SESSION_CARDS_NO_NERD_FONT=1`, and the mod draws words for its icons. The mod works out its colours from the terminal's background, so the bar reads on a light terminal as well (a light Windows Terminal profile with the `clear-light` theme):
+The session-cards mod draws the bar in Claude Code's status line from the figures the engine hands it (`hooks/bar.ts`). The context meter reaches 100% at the auto-compact point. On a narrow terminal the least important pieces drop, any that still fit come back, and the dropped ones go onto the hint line from the same layout, in memory. While a status line command prints something, the mod's bar steps aside for it. The installer sets none: it takes out the `statusbar.py` command earlier installs set, with `~/.claude/statusbar.py` and its overflow folder, and keeps another app's command (and the file, while that command still runs it). On a PC without a Nerd Font it sets `SESSION_CARDS_NO_NERD_FONT=1`, and the mod draws words for its icons. The mod works out its colours from the terminal's background, so the bar reads on a light terminal as well (a One Half Light Windows Terminal window, `#FAFAFA`, with the `clear-light` theme, the mod drawing for `#f6f5f3`):
 
-![The same bar on a light background, #f6f5f3, at 160 columns: the same pieces in darker colours](docs/images/statusbar-light.png)
+![The same bar in a One Half Light window, #FAFAFA, at 160 columns, the mod drawing for #f6f5f3: the same pieces in darker colours](docs/images/statusbar-light.png)
 
 ### Session-cards mod
 

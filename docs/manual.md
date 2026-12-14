@@ -34,17 +34,19 @@ The 5-hour meter shows only when the account reports one (the account in the pic
 colour as they fill: green below 50%, yellow from 50%, orange from 70% and red from 90%.
 
 The bar works out its colours from the terminal's background (see [Session cards](#session-cards) below), so it reads on
-a light terminal too. The same bar on `#f6f5f3`:
+a light terminal too. The same bar in a One Half Light window (`#FAFAFA`), the mod drawing for `#f6f5f3`:
 
-![The same bar on a light background, #f6f5f3, at 160 columns: the same pieces in darker colours](images/statusbar-light.png)
+![The same bar in a One Half Light window, #FAFAFA, at 160 columns, the mod drawing for #f6f5f3: the same pieces in darker colours](images/statusbar-light.png)
 
 When the window is narrow, the least important pieces drop first: session time, cost, then reset times and
-the plan meters. Repo, model with its effort, and context always stay; on a very narrow window the repo loses its owner, then
-letters of its name, and past that a long branch name loses letters from its end. Where even one letter of each is too
-wide, the branch goes, so the model, its effort and the context stay whole; only on a narrower window still does Claude
-Code cut the line at the edge. Once the line fits, any dropped piece that still fits comes back, so no room is wasted:
+the plan meters. Branch, model with its effort, and context always stay; on a very narrow window the repo loses its
+owner, then letters of its name, and past that a long branch name loses letters from its end. Where even one letter of
+each is too wide, the repo goes and the branch takes back its room (the repo doesn't change in a session; the branch
+tells worktrees and pull requests apart), so the model, its effort and the context stay whole; only on a narrower window
+still does Claude Code cut the line at the edge. Once the line fits, any dropped piece that still fits comes back, so no
+room is wasted:
 
-<img src="images/statusbar-narrow.png" width="380" alt="The bar at 40 columns: the repo cut to c…, then the model with its effort and the context meter, itself cut">
+<img src="images/statusbar-narrow.png" width="380" alt="The bar at 40 columns: the branch cut, then the model with its effort and the context meter, itself cut">
 
 Dropped pieces aren't lost. The mod moves them onto Claude Code's hint line, beside the permissions text, from the
 same layout as the bar:
@@ -146,9 +148,10 @@ stays. The value it replaced is recorded as `replacedTheme` in `~/.claude/claude
 
 ![A real session on a dark background: a prompt card with its time, a finished Explore agent row (Opus, high effort, 3s, 10k tokens), Claude's replies, and the status bar below the prompt](images/session-cards.png)
 
-The same session on a light terminal, `#f6f5f3`, with the `clear-light` theme:
+The same session on a light terminal, a One Half Light window (`#FAFAFA`) with the `clear-light` theme, the mod drawing
+for `#f6f5f3`:
 
-![The same session on a light background: the prompt card, the Explore agent row (Opus, high effort, 2s, 10k tokens), the replies and the status bar, each in colours worked out for the light background](images/session-cards-light.png)
+![The same session in a One Half Light window, #FAFAFA, the mod drawing for #f6f5f3: the prompt card, the Explore agent row (Opus, high effort, 2s, 10k tokens), the replies and the status bar, each in colours worked out for the light background](images/session-cards-light.png)
 
 The status bar in these two has no repo or branch, because the demo's folder is not a git repo.
 

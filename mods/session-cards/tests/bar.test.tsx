@@ -104,12 +104,12 @@ test('the model and its effort stay together', async ($, on) => {
   expect(line).toContain('high')
 })
 
-test('the pieces drop by importance, and the repo, model and context always stay, the repo first', async ($, on) => {
+test('the pieces drop by importance, and the branch, model and context always stay, the repo giving up its cells first', async ($, on) => {
   engine(on)
   await start($)
   const markers = { 'session time': '1h33m', cost: '$ 1.23', '7d reset': '→ 3d4h', '5h reset': '→ 2h10m', '7d meter': '41%', '5h meter': '23%' }
   const goneAt: Record<string, number> = {}
-  let branchGone: number | undefined
+  let repoGone: number | undefined
 
   for (let columns = 200; columns > 10; columns--) {
     const line = plain((await drawn($, columns)).line)
@@ -124,18 +124,18 @@ test('the pieces drop by importance, and the repo, model and context always stay
       expect([columns, line.includes(stays)]).toEqual([columns, true])
     }
 
-    // The repo gives up its cells first; the branch, past it, keeps its first letter at least, and goes, for good, once
-    // the line is too wide even so.
-    expect([columns, /^ *(?:Doofess\/)?c/.test(line)]).toEqual([columns, true])
-    const branch = / m(?:ain|a?i?…) │/.test(line)
-    branchGone ??= branch ? undefined : columns
-    expect([columns, branch, !line.includes('main') && /claude-setup/.test(line)]).toEqual([columns, branchGone === undefined, false])
+    // The repo gives up its cells first and the branch, past it, keeps its first letter at least; once the line is too
+    // wide even so, the repo goes, for good (the owner's Q89, #317), and the branch stays.
+    const repo = /^ *(?:Doofess\/)?c/.test(line)
+    repoGone ??= repo ? undefined : columns
+    expect([columns, repo]).toEqual([columns, repoGone === undefined])
+    expect([columns, / m(?:ain|a?i?…) │/.test(line), !line.includes('main') && /claude-setup/.test(line)]).toEqual([columns, true, false])
   }
 
   expect(Object.keys(goneAt)).toEqual(Object.keys(markers))
   expect(new Set(Object.values(goneAt)).size).toBeGreaterThan(1)
   // At a 53-cell footer the repo and the branch at one letter each still leave the line a cell too wide.
-  expect(branchGone).toBe(53)
+  expect(repoGone).toBe(53)
 })
 
 test('a 116-cell footer keeps the repo whole', async ($, on) => {
@@ -512,26 +512,26 @@ test('a branch too long for the window is cut with an ellipsis once the repo is 
   await ui.unmount()
 })
 
-test('where the repo and branch at their shortest still leave the line too wide, the branch goes and the context stays whole', async ($, on) => {
+test('where the repo and branch at their shortest still leave the line too wide, the repo goes, the branch takes its room and the context stays whole', async ($, on) => {
   // Live at 60 columns on a worktree branch (c60.png, the live check of f3c5690): `c… │ w… │ … 37k/36…`, the pieces
   // that always stay a cell over the 56-cell footer even with the repo and the branch at one letter each, and the
-  // engine cut the context's figure. The branch at one letter says nothing, so it goes before the context is cut, and
-  // the repo takes back the room it leaves.
+  // engine cut the context's figure. The repo goes then, not the branch (the owner's Q89, #317: the repo does not
+  // change in a session, and the branch tells worktrees and pull requests apart).
   narrow(on, 'worktree-agent-ae6698831d44487a6')
   await start($)
 
   const line = plain((await drawn($, 60 - 4)).line)
-  expect(line).toBe('  claude… │   Opus 5.5   high │   ████████ 10%  37k/367k')
+  expect(line).toBe('  worktr… │   Opus 5.5   high │   ████████ 10%  37k/367k')
   expect([...line].length).toBe(56)
 })
 
-test('where even without the branch the line cannot fit, the branch stays gone and the engine cuts the line at the row\'s edge', async ($, on) => {
-  // The manual's 40-column picture (statusbar-narrow.png): the repo cut to c…, then the model with its effort and the
-  // context meter, itself cut by the engine.
+test('where even without the repo the line cannot fit, the repo stays gone and the engine cuts the line at the row\'s edge', async ($, on) => {
+  // The manual's 40-column picture (statusbar-narrow.png): the branch cut to w…, then the model with its effort and
+  // the context meter, itself cut by the engine.
   narrow(on, 'worktree-agent-ae6698831d44487a6')
   await start($)
 
-  expect(plain((await drawn($, 40 - 4)).line)).toStartWith('  c… │   Opus 5.5   high │ ')
+  expect(plain((await drawn($, 40 - 4)).line)).toStartWith('  w… │   Opus 5.5   high │ ')
 })
 
 const FIVE = (percentUsed: number, inMs?: number) => ({
