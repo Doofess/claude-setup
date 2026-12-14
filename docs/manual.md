@@ -39,11 +39,12 @@ a light terminal too. The same bar on `#f6f5f3`:
 ![The same bar on a light background, #f6f5f3, at 160 columns: the same pieces in darker colours](images/statusbar-light.png)
 
 When the window is narrow, the least important pieces drop first: session time, cost, then reset times and
-the plan meters. Repo, branch, model with its effort, and context always stay; on a very narrow window the repo loses its owner, then
-letters of its name, and past that a long branch name loses letters from its end, so the line always fits. Once the line fits, any dropped piece that still fits comes back, so
-no room is wasted:
+the plan meters. Repo, model with its effort, and context always stay; on a very narrow window the repo loses its owner, then
+letters of its name, and past that a long branch name loses letters from its end. Where even one letter of each is too
+wide, the branch goes, so the model, its effort and the context stay whole; only on a narrower window still does Claude
+Code cut the line at the edge. Once the line fits, any dropped piece that still fits comes back, so no room is wasted:
 
-<img src="images/statusbar-narrow.png" width="380" alt="The bar at 40 columns: the repo cut to c…, the branch cut, then the model with its effort and the context meter, itself cut">
+<img src="images/statusbar-narrow.png" width="380" alt="The bar at 40 columns: the repo cut to c…, then the model with its effort and the context meter, itself cut">
 
 Dropped pieces aren't lost. The mod moves them onto Claude Code's hint line, beside the permissions text, from the
 same layout as the bar:
@@ -53,7 +54,8 @@ same layout as the bar:
   left on the top row. Where it can't line up, it goes to the right.
 - The rest (cost, session time) is right-aligned at the margin, or, when a moved meter holds the margin, in the
   free space before it.
-- Where pieces collide, the least important one drops, in the bar's own order; the hint always stays.
+- Where pieces collide, the least important one drops, in the bar's own order, but a piece too wide for all the room
+  after the hint drops first, so what can fit still shows; the hint always stays.
 - While background work shows on the hint line (`1 shell`, monitors, agents) and Claude is idle, the row keeps this
   layout and the pill is the mod's own: a white block that opens the background-tasks list when clicked. While Claude
   works, Claude Code's own line stays instead, since a mod's `/tasks` waits for the turn to end and Claude Code's pill

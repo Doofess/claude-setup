@@ -1124,7 +1124,7 @@ decided = "#317, #322"
 name = "Session cards status bar width fitting"
 status = "shipped"
 area = "mod-dev"
-does = "Fits the bar to the status area's width by the same drop order as before (session time, cost, reset times, meters), puts back what still fits, and hands the dropped pieces to the hint line through the shared in-memory layout. Built (#322): the figures are one $.state value; each surface lays it out at its own width (layout in mods/session-cards/hooks/bar.ts), kept for the last width and figures."
+does = "Fits the bar to the status area's width by the same drop order as before (session time, cost, reset times, meters), puts back what still fits, and hands the dropped pieces to the hint line through the shared in-memory layout. Where the repo and the branch at one letter each still leave the line too wide, the branch goes, so the model, its effort and the context stay whole. Built (#322): the figures are one $.state value, and the status line and the hint line draw one layout derived from them and the background, at the status line's own width (layout in mods/session-cards/hooks/bar.ts)."
 needs = ["the shared in-memory layout the hint line reads"]
 decided = "#317, #322"
 

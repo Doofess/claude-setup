@@ -203,7 +203,7 @@ function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number): S
     // would be cut by the engine at the row's edge, through the context meter (live check of #322 at 80 columns).
     const branch = left > 0 ? cutEnd(data.branch, cellsOf(data.branch) - left) : data.branch
     // The branch icon is the meters' yellow; the name stays in the text colour.
-    out.push({ spans: [...mark(icons ? ICONS.branch : undefined, ink.meterMid), span(branch, ink.text)], priority: 0, group: G_PLACE, role: '' })
+    out.push({ spans: [...mark(icons ? ICONS.branch : undefined, ink.meterMid), span(branch, ink.text)], priority: 0, group: G_PLACE, role: 'branch' })
   }
 
   if (data.model !== undefined) {
@@ -412,18 +412,26 @@ function overflowOf(row: Segment[], kept: Segment[], separator: Span, pull: stri
 /**
  * The bar at `room` cells: the fitted line and the overflow. Where even the pieces that always stay are too wide,
  * the repo gives up the difference: its owner first, then its name is cut with an ellipsis; what is left after that
- * comes off the branch's end.
+ * comes off the branch's end. Where the line is too wide even then, the branch goes (at one letter it says nothing),
+ * so the model, its effort and the context stay whole where they can, and the repo takes back what room it leaves;
+ * past that the engine cuts the line at the row's edge.
  */
 export function layout(data: BarData, ink: BarInk, icons: boolean, room: number): Layout {
   const separator: Span = { text: SEPARATOR, colour: ink.text ?? null, bold: false }
-  let row = segments(data, ink, icons, 0)
-  let kept = fit(row, room, separator)
-  const over = width(join(kept, separator)) - room
+  const fitted = (rowOf: (shrink: number) => Segment[]) => {
+    let row = rowOf(0)
+    let kept = fit(row, room, separator)
+    const over = width(join(kept, separator)) - room
 
-  if (over > 0) {
-    row = segments(data, ink, icons, over)
-    kept = fit(row, room, separator)
+    if (over > 0) {
+      row = rowOf(over)
+      kept = fit(row, room, separator)
+    }
+
+    return { row, kept, fits: width(join(kept, separator)) <= room }
   }
+  const whole = fitted(shrink => segments(data, ink, icons, shrink))
+  const { row, kept } = whole.fits ? whole : fitted(shrink => segments(data, ink, icons, shrink).filter(s => s.role !== 'branch'))
 
   const pull = data.repo?.kind === 'github' ? `https://github.com/${data.repo.path}/pull/` : undefined
 

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { hintPieces, palette, placeRow, REFERENCE } from '../hooks/register'
-import { copy, engine, HINT_ROW, measure, type On, type Raise, STATUS, start, usage } from './engine'
+import { copy, engine, HINT_ROW, measure, NOW, type On, type Raise, STATUS, start, USER_SETTINGS, usage } from './engine'
 
 /** The palette on the dark reference background, which a session that finds no other draws on. */
 const INK = palette(REFERENCE)
@@ -122,6 +122,27 @@ test('the hint line lays out at the width the status line was drawn at', async (
   expect(bar).not.toContain('41%')
   expect(row).toContain('7D ████████ 41%  → 3d4h')
   expect(hintBlock(row, '7D')).toBe(blockColumn(bar, '5H'))
+})
+
+// Live at 60 columns in dontAsk mode (c60.png, the live check of f3c5690): the hint line showed none of the dropped
+// pieces. The plan meters, which outrank the cost on the bar, can never fit the 12 cells after the hint, yet the cost
+// and the session time dropped first, by rank, and then the meters too.
+test('a piece too wide for the room after the hint drops first, so the cost still fits at a 60-column window', async ($, on) => {
+  const time = engine(on, {
+    usage: () => usage({ startedAt: NOW - 20_000, context: { tokens: 37_000, window: 1_000_000 }, cost: { usd: 0.05 } }),
+    label: () => 'Opus 5.5',
+    vcs: () => copy('https://github.com/Doofess/claude-setup.git', 'worktree-agent-ae6698831d44487a6'),
+    files: { [USER_SETTINGS]: { autoCompactWindow: 400_000, effortLevel: 'high' } },
+    mode: () => 'dontAsk',
+  })
+  await start($)
+
+  await drawnLine($, { ...STATUS(56), viewport: { columns: 60, rows: 30 } } as never)
+  await time.advance(100)
+  const row = await drawnLine($, HINT_ROW(BYPASS, 60))
+  // `⏵⏵ don't ask on · ` (18 cells, the engine's) and the shield's hint, then the cost at the margin.
+  expect(row).toBe(`${SHIELD} ${BYPASS}        $ 0.05`)
+  expect(18 + cellsOf(row)).toBe(60 - MARGIN - HINT_X)
 })
 
 test('with only the cost and the session time dropped, they end at the margin', async ($, on) => {
@@ -362,12 +383,14 @@ test('the PR badge comes from Claude Code\'s own hint, so a branch with an open 
   engine(on, { mode: () => 'dontAsk' })
   await start($)
 
-  const row = await drawnLine($, HINT_ROW(`${BYPASS} · PR #328`, 80))
-  expect(row).toContain('PR #328')
-
-  const ui = await $.ui.mount(HINT_ROW(`${BYPASS} · PR #328`, 124))
-  expect((await ui.find({ type: 'Link' }))?.props.href).toBe('https://github.com/Doofess/claude-setup/pull/328')
-  await ui.unmount()
+  // At 80 the cost and the session time fit after it; the badge's number is its link (a Link's text carries its href).
+  for (const columns of [80, 124]) {
+    const ui = await $.ui.mount(HINT_ROW(`${BYPASS} · PR #328`, columns))
+    expect([columns, (await ui.find({ type: 'Link' }))?.props.href]).toEqual([columns, 'https://github.com/Doofess/claude-setup/pull/328'])
+    expect([columns, (await ui.find({ type: 'Text', text: /^328$/ }))?.props.underline]).toEqual([columns, true])
+    await ui.unmount()
+  }
+  expect(await drawnLine($, HINT_ROW(`${BYPASS} · PR #328`, 80))).toContain('$ 1.23 │ ')
 
   // No PR on the branch, no badge: the mod adds none of its own.
   expect(await drawnLine($, HINT_ROW(BYPASS, 80))).not.toContain('PR #')

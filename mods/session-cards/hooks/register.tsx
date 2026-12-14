@@ -726,7 +726,9 @@ export function placeRow(record: Overflow, hintCells: number, columns: number): 
     }
 
     const contenders: Ranked[] = start < left ? right : [...right, ...blocking]
-    const worst = contenders.reduce((a, b) => (b.rank > a.rank ? b : a))
+    // A piece wider than all the room after the hint can never be drawn, so it goes before any that could.
+    const never = contenders.filter(piece => widthOf(piece.spans) > end - left)
+    const worst = (never.length > 0 ? never : contenders).reduce((a, b) => (b.rank > a.rank ? b : a))
     right = right.filter(piece => piece !== worst)
     fixed = fixed.filter(piece => piece !== worst)
   }
