@@ -37,6 +37,11 @@ declare module 'claude-code' {
   interface PluginState {
     'session-cards': {
       promptTimes: PromptTimes
+      /**
+       * The terminal background (`#rrggbb`) every colour the mod draws is worked out from: found at the session's start
+       * and again when Windows Terminal's settings change; the dark reference, #0C0C0C, until then.
+       */
+      background: string
       /** The status bar's figures, which its line and the hint line both draw from; null until first gathered. */
       bar: BarData | null
       /** Bumped when an agent record changes and each second while a subagent runs, so Agent rows redraw. */

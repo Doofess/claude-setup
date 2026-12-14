@@ -1,0 +1,205 @@
+/**
+ * Background resolution: the terminal background the mod's colours are worked out from (#317, "Background
+ * resolution"), found at the session's start from, in order, TERMINAL_BACKGROUND, Windows Terminal's settings and
+ * Claude Code's theme. Each step is a pure helper here; the hooks module reads the env and the files.
+ */
+
+import { REFERENCE } from './colour'
+
+/** What the resolution reads: the env's values, the text of each of Terminal's settings files, and the fallback. */
+export type BackgroundSources = {
+  /** TERMINAL_BACKGROUND. */
+  env?: string
+  /** TERM_PROGRAM: set and not empty, the window is not the Terminal profile's own (VS Code's terminal, ssh). */
+  termProgram?: string
+  /** WT_PROFILE_ID, which Windows Terminal sets. */
+  profileId?: string
+  /** The text of each of Terminal's settings files, in order (terminalSettings), undefined where one is unreadable. */
+  terminal: readonly (string | undefined)[]
+  /** The fallback from Claude Code's theme (themeBackground). */
+  fallback: string
+}
+
+/**
+ * The terminal background, in #317's order: TERMINAL_BACKGROUND; then, unless TERM_PROGRAM is set, the first of
+ * Terminal's settings files that gives WT_PROFILE_ID's profile a colour; then the fallback.
+ */
+export function resolveBackground(sources: BackgroundSources): string {
+  const own = envBackground(sources.env)
+
+  if (own !== undefined) {
+    return own
+  }
+
+  const { profileId } = sources
+
+  if ((sources.termProgram ?? '') === '' && profileId !== undefined && profileId !== '') {
+    for (const text of sources.terminal) {
+      const found = text === undefined ? undefined : terminalBackground(text, profileId)
+
+      if (typeof found === 'string') {
+        return found
+      }
+    }
+  }
+
+  return sources.fallback
+}
+
+/**
+ * Windows Terminal's settings files under `localAppData` (%LOCALAPPDATA%), in the order they are read: Stable's and
+ * Preview's (each its package's LocalState) and the unpackaged build's.
+ */
+export function terminalSettings(localAppData: string): string[] {
+  return [
+    `${localAppData}/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json`,
+    `${localAppData}/Packages/Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe/LocalState/settings.json`,
+    `${localAppData}/Microsoft/Windows Terminal/settings.json`,
+  ]
+}
+
+/**
+ * The file of a custom theme the setting `theme` names: `custom:<name>`, the user's, in the config folder's
+ * `themes`; `custom:<plugin>:<name>`, a plugin's, where the plugin is this one (`plugin`). Undefined for any other.
+ */
+export function themeFile(theme: string | undefined, configDir: string, plugin: { name: string; root: string }): string | undefined {
+  const parts = theme?.split(':') ?? []
+
+  if (parts[0] !== 'custom' || parts.some(part => part === '' || /[\\/]/.test(part))) {
+    return undefined
+  }
+
+  return parts.length === 2
+    ? `${configDir}/themes/${parts[1]}.json`
+    : parts.length === 3 && parts[1] === plugin.name
+      ? `${plugin.root}/themes/${parts[2]}.json`
+      : undefined
+}
+
+/** The fallback for a light Claude Code theme: a light reference background (#317's). */
+export const LIGHT_REFERENCE = '#f6f5f3'
+
+/**
+ * The fallback from Claude Code's theme setting, read at the session's start (`/theme` gives a mod no signal):
+ * LIGHT_REFERENCE for a `light`-prefixed theme, a `clear-light` plugin theme, or a custom theme whose file (its
+ * text, `file`) says `base: light` (or another light base); REFERENCE for anything else, `auto` and unset included.
+ */
+export function themeBackground(theme: string | undefined, file?: string): string {
+  const custom = theme?.startsWith('custom:') === true
+  const named = custom ? (theme?.split(':').pop() ?? '') : (theme ?? '')
+  const read = file === undefined || !custom ? undefined : jsonc(file)
+  const base = read !== undefined && isObject(read.value) ? read.value.base : undefined
+  const light = custom ? named === 'clear-light' || (typeof base === 'string' && base.startsWith('light')) : named.startsWith('light')
+
+  return light ? LIGHT_REFERENCE : REFERENCE
+}
+
+/** TERMINAL_BACKGROUND as `#rrggbb` (lower case), from `#rrggbb` or `rrggbb` in any case; anything else is no value. */
+export function envBackground(value: string | undefined): string | undefined {
+  const match = /^#?([0-9a-f]{6})$/i.exec(value ?? '')
+
+  return match === null ? undefined : `#${match[1]?.toLowerCase()}`
+}
+
+/**
+ * The schemes Windows Terminal bundles and their backgrounds, as its defaults.json gives them (Terminal 1.25.3131.0):
+ * a profile may name one that its settings file does not define.
+ */
+const BUNDLED: Readonly<Record<string, string>> = {
+  Dimidium: '#141414',
+  Ottosson: '#000000',
+  Campbell: '#0c0c0c',
+  'Campbell Powershell': '#012456',
+  Vintage: '#000000',
+  'One Half Dark': '#282c34',
+  'One Half Light': '#fafafa',
+  'Solarized Dark': '#002b36',
+  'Solarized Light': '#fdf6e3',
+  'Tango Dark': '#000000',
+  'Tango Light': '#ffffff',
+  'Dark+': '#1e1e1e',
+  'VSCode Dark Modern': '#1f1f1f',
+  'VSCode Light Modern': '#ffffff',
+  CGA: '#000000',
+  'IBM 5153': '#000000',
+}
+
+type Json = Record<string, unknown>
+
+/**
+ * JSON with comments (`//` to the line's end, `/* … *\/`) and trailing commas, as Terminal reads its settings:
+ * `{ value }`, or undefined where the text is not that.
+ */
+function jsonc(text: string): { value: unknown } | undefined {
+  // A string is kept whole; a comment, and a comma with only space or comments before a closing bracket, go. The
+  // matches run left to right, so a string's `//` or `,]` is inside the string's own match and stays.
+  const plain = text.replace(JSONC, (_, string: string | undefined) => string ?? '')
+
+  try {
+    return { value: JSON.parse(plain) }
+  } catch {
+    return undefined
+  }
+}
+
+const JSONC = /("(?:[^"\\\n]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\/|,(?=(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*[}\]])/g
+
+const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** A colour Terminal's settings give, as `#rrggbb` (lower case), or undefined. */
+const hexIn = (value: unknown): string | undefined => (typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : undefined)
+
+/**
+ * The background Windows Terminal draws the profile `profileId` (WT_PROFILE_ID) in, from the text of its
+ * settings.json: `#rrggbb`, null where the file does not say, undefined where the text cannot be read as settings
+ * text at all (JSON with comments and trailing commas).
+ */
+export function terminalBackground(text: string, profileId: string): string | null | undefined {
+  const read = jsonc(text)
+
+  if (read === undefined) {
+    return undefined
+  }
+
+  const settings = read.value
+  const profiles = isObject(settings) ? settings.profiles : undefined
+  // `{ defaults, list }`, or the bare list Terminal's own defaults.json keeps.
+  const list = Array.isArray(profiles) ? profiles : isObject(profiles) && Array.isArray(profiles.list) ? profiles.list : []
+  const profile = list.find((p): p is Json => isObject(p) && typeof p.guid === 'string' && p.guid.toLowerCase() === profileId.toLowerCase())
+
+  if (profile === undefined) {
+    return null
+  }
+
+  // A scheme by name: the file's own, else one Terminal bundles.
+  const schemes = isObject(settings) && Array.isArray(settings.schemes) ? settings.schemes.filter(isObject) : []
+  const scheme = (name: unknown) =>
+    schemes.find(s => s.name === name)?.background ?? (typeof name === 'string' && Object.hasOwn(BUNDLED, name) ? BUNDLED[name] : undefined)
+  const defaults = isObject(profiles) && isObject(profiles.defaults) ? profiles.defaults : {}
+
+  // A fragment's profile (its `source` an app's, not one of Terminal's own generators, `Windows.Terminal.*`) that sets
+  // no colour in this file may take its colours from the fragment's file, which is not read.
+  const fragment = typeof profile.source === 'string' && !profile.source.startsWith('Windows.Terminal.')
+
+  if (fragment && profile.background === undefined && profile.colorScheme === undefined) {
+    return null
+  }
+
+  // A layer's background: its colour, null where it is not one the mod reads, undefined where it sets none.
+  const background = (at: Json) => (at.background === undefined ? undefined : (hexIn(at.background) ?? null))
+  // A layer's scheme: its background, null for a pair that follows Windows' light or dark mode (or any other form but
+  // a name), undefined where it names none or one that matches nothing, which moves on down the list.
+  const named = (at: Json) =>
+    at.colorScheme === undefined ? undefined : typeof at.colorScheme === 'string' ? hexIn(scheme(at.colorScheme)) : null
+
+  // Terminal resolves `background` and `colorScheme` each from the profile, then profiles.defaults, and draws any
+  // background over any scheme (TerminalSettings.cpp's _ApplyAppearanceSettings): so the profile's background, the
+  // defaults', the profile's scheme, the defaults', then Terminal's default scheme, Campbell.
+  for (const found of [background(profile), background(defaults), named(profile), named(defaults)]) {
+    if (found !== undefined) {
+      return found
+    }
+  }
+
+  return BUNDLED.Campbell as string
+}

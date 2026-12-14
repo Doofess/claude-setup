@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import { compactWindow, fmtReset, fmtSession, fmtTokens, HEADROOM, palette, REFERENCE, remoteRepo, settingsFiles, shortRepo } from '../hooks/register'
 import { CWD, copy, engine, measure, NOW, plain, type Raise, STATUS, start, USER_SETTINGS, usage } from './engine'
 
-/** The palette on the dark reference background, which this ticket draws on (#323 finds the real one). */
+/** The palette on the dark reference background, which a session that finds no other draws on. */
 const INK = palette(REFERENCE)
 
 type Drawn = { findAll: (q: { type: 'Text' }) => Promise<{ text: string; props: Record<string, unknown> }[]> }

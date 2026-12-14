@@ -4,7 +4,7 @@ import type { PromptOrigin } from 'claude-code'
 
 import { clock, palette, promptText, REFERENCE } from '../hooks/register'
 
-/** The cards' colours: the palette on the dark reference background, until the mod finds the terminal's (#323). */
+/** The cards' colours: the palette on the dark reference background, which a session that finds no other draws on. */
 const INK = palette(REFERENCE)
 
 const MESSAGE = (requestId: string, text: string, origin: PromptOrigin = { kind: 'composer' }) =>

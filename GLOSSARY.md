@@ -94,6 +94,10 @@ _Avoid_: colour scheme (that is the terminal's), palette
 The terminal's 16 colours.
 _Avoid_: theme (that is Claude Code's)
 
+**Terminal background**:
+The colour behind the terminal's text; every colour the session-cards mod draws is worked out from it, so the mod reads on any background.
+_Avoid_: theme, colour scheme
+
 ### Session cards
 
 **Mod**:
