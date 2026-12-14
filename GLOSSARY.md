@@ -91,7 +91,7 @@ The Claude Code theme this setup installs, `clear`: Claude Code's dark theme wit
 _Avoid_: colour scheme (that is the terminal's), palette
 
 **Colour scheme**:
-The terminal's 16 colours, which the status bar and the session-cards mod mostly draw in.
+The terminal's 16 colours.
 _Avoid_: theme (that is Claude Code's)
 
 ### Session cards
