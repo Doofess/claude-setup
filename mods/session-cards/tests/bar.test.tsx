@@ -1,0 +1,834 @@
+import { expect, test } from 'claude-code/testing'
+
+import { compactWindow, fmtReset, fmtSession, fmtTokens, HEADROOM, palette, REFERENCE, remoteRepo, settingsFiles, shortRepo } from '../hooks/register'
+import { CWD, copy, engine, measure, NOW, plain, type Raise, STATUS, start, USER_SETTINGS, usage } from './engine'
+
+/** The palette on the dark reference background, which this ticket draws on (#323 finds the real one). */
+const INK = palette(REFERENCE)
+
+type Drawn = { findAll: (q: { type: 'Text' }) => Promise<{ text: string; props: Record<string, unknown> }[]> }
+
+/** The bar's text: the one Text that holds the line. */
+const bar = async (ui: Drawn) => (await ui.findAll({ type: 'Text' }))[0]?.text
+
+test('the bar draws statusbar.py\'s demo row in the status line', async ($, on) => {
+  engine(on)
+  await start($)
+
+  const ui = await $.ui.mount(STATUS(200))
+  expect(plain(await bar(ui))).toBe(DEMO_ROW)
+  await ui.unmount()
+})
+
+const DEMO_ROW =
+  '  Doofess/claude-setup    main │   Opus   high │   ████████ 42%  112k/267k │   5H ████████ 23%  → 2h10m │   7D ████████ 41%  → 3d4h │ $ 1.23 │   1h33m'
+
+/** The bar at `columns`, its whole text and its spans (each Text but the one that holds them). */
+const drawn = async ($: Raise, columns: number, text: string | null = null) => {
+  const ui = await $.ui.mount(STATUS(columns, text))
+  const texts = await ui.findAll({ type: 'Text' })
+  await ui.unmount()
+  return { line: texts[0]?.text ?? '', spans: texts.slice(1).map(t => ({ text: t.text, color: t.props.color, bold: t.props.bold })) }
+}
+
+/** The span whose text is exactly `text`. */
+const spanOf = (spans: { text: string; color: unknown; bold: unknown }[], text: string) => spans.find(s => s.text === text)
+
+const ICON = {
+  github: '\u{F09B} ',
+  gitlab: '\u{F296} ',
+  branch: '\u{E0A0} ',
+  robot: '\u{F06A9} ',
+  bolt: '\u{F0E7} ',
+  ctx: '\u{F1C0} ',
+  clock: '\u{F0150} ',
+  fiveHour: '\u{F017} ',
+}
+
+test('with SESSION_CARDS_NO_NERD_FONT set, short words replace the icons and the rest of the line is the same', async ($, on) => {
+  engine(on, { env: { SESSION_CARDS_NO_NERD_FONT: '1' } })
+  await start($)
+
+  const { line } = await drawn($, 200)
+  expect(line).toBe('Doofess/claude-setup  main │ Opus · high │ ctx ████████ 42%  112k/267k │ 5H ████████ 23%  → 2h10m │ 7D ████████ 41%  → 3d4h │ $ 1.23 │ session 1h33m')
+  // No private-use (Nerd Font) code point: it reads the same in Consolas or Cascadia Mono.
+  expect([...line].filter(c => (c.codePointAt(0) ?? 0) > 0x2fff)).toEqual([])
+})
+
+test('the window meters name their window once, in the meter\'s colour', async ($, on) => {
+  engine(on)
+  await start($)
+
+  const { line, spans } = await drawn($, 200)
+  expect(spanOf(spans, '5H')?.color).toBe(INK.meterLow)
+  expect(spanOf(spans, ICON.fiveHour)?.color).toBe(INK.meterLow)
+  expect(plain(line).split('5H').length - 1).toBe(1)
+})
+
+test('leftover room is filled again with smaller pieces', async ($, on) => {
+  // At 122 cells the 7-day reset drops before the 5-hour one, but once the 5-hour reset (one cell wider) has gone
+  // too, the 7-day reset fits again and comes back.
+  engine(on)
+  await start($)
+
+  const { line } = await drawn($, 122)
+  expect([...line].length).toBe(122)
+  expect(line).not.toContain('$ 1.23')
+  expect(line).not.toContain('→ 2h10m')
+  for (const piece of ['Doofess/claude-setup', 'high', '→ 3d4h']) {
+    expect(line).toContain(piece)
+  }
+})
+
+test('the model and its effort stay together', async ($, on) => {
+  engine(on)
+  await start($)
+
+  const { line } = await drawn($, 110)
+  expect(line).toContain('Opus')
+  expect(line).toContain('high')
+})
+
+test('the pieces drop by importance, and the repo, branch, model and context always stay, the repo first', async ($, on) => {
+  engine(on)
+  await start($)
+  const markers = { 'session time': '1h33m', cost: '$ 1.23', '7d reset': '→ 3d4h', '5h reset': '→ 2h10m', '7d meter': '41%', '5h meter': '23%' }
+  const goneAt: Record<string, number> = {}
+
+  for (let columns = 200; columns > 10; columns--) {
+    const line = plain((await drawn($, columns)).line)
+
+    for (const [name, marker] of Object.entries(markers)) {
+      if (!line.includes(marker) && goneAt[name] === undefined) {
+        goneAt[name] = columns
+      }
+    }
+
+    for (const stays of ['Opus', '42%', '112k/267k']) {
+      expect([columns, line.includes(stays)]).toEqual([columns, true])
+    }
+
+    // The repo gives up its cells first; the branch, past it, keeps its first letter at least.
+    expect([columns, /^ *(?:Doofess\/)?c/.test(line)]).toEqual([columns, true])
+    expect([columns, / m(?:ain|a?i?…) │/.test(line), !line.includes('main') && /claude-setup/.test(line)]).toEqual([columns, true, false])
+  }
+
+  expect(Object.keys(goneAt)).toEqual(Object.keys(markers))
+  expect(new Set(Object.values(goneAt)).size).toBeGreaterThan(1)
+})
+
+test('a 116-cell footer keeps the repo whole', async ($, on) => {
+  engine(on)
+  await start($)
+
+  const { line } = await drawn($, 116)
+  expect([...line].length).toBeLessThanOrEqual(116)
+  expect(line).toContain('Doofess/claude-setup')
+})
+
+test('a 56-cell footer keeps the context and the model, and the repo gives up its owner, then most letters', async ($, on) => {
+  // statusbar.py at COLUMNS=60, less its margin of 4.
+  engine(on)
+  await start($)
+
+  const line = plain((await drawn($, 56)).line)
+  expect([...line].length).toBeLessThanOrEqual(56)
+  for (const stays of ['Opus', 'main', '42%', 'high']) {
+    expect(line).toContain(stays)
+  }
+  expect(line.trimStart().startsWith('c…')).toBe(true)
+})
+
+test('absent figures leave their pieces out', async ($, on) => {
+  engine(on, {
+    usage: () => usage({ rateLimits: [], cost: undefined, startedAt: NOW + 1, context: { tokens: 0, window: 300_000 } }),
+    files: { [USER_SETTINGS]: { autoCompactWindow: 300_000 } },
+  })
+  await start($)
+
+  expect(plain((await drawn($, 200)).line)).toBe('  Doofess/claude-setup    main │   Opus │   ████████ 0%  0/267k')
+})
+
+test('the cost, the model and the effort are coloured', async ($, on) => {
+  engine(on)
+  await start($)
+
+  const { spans } = await drawn($, 200)
+  // The dollar sign is the cost's icon, green with a space after it; the amount is in the text colour.
+  expect(spanOf(spans, '$ ')?.color).toBe(INK.success)
+  expect(spanOf(spans, '1.23')?.color).toBe(INK.text)
+  expect(spanOf(spans, 'Opus')).toEqual({ text: 'Opus', color: INK.claude, bold: true })
+  expect(spanOf(spans, 'high')?.color).toBe(INK.error)
+})
+
+test('the repo and its icon are the permission violet, the session time and its own clock too', async ($, on) => {
+  engine(on)
+  await start($)
+
+  const { spans } = await drawn($, 200)
+  for (const text of [ICON.github, 'Doofess/claude-setup', ICON.clock, '1h33m']) {
+    expect([text, spanOf(spans, text)?.color]).toEqual([text, INK.permission])
+  }
+  expect(ICON.clock).not.toBe(ICON.fiveHour)
+})
+
+test('a GitLab repo takes GitLab\'s icon and orange, and the words keep the bare name', async ($, on) => {
+  const gitlab = () => ({ vcs: 'git', root: CWD, mainRoot: CWD, revision: 'abc', branch: 'main', defaultBranch: null, remote: 'https://gitlab.com/grp/proj.git' })
+  engine(on, { vcs: gitlab })
+  await start($)
+
+  const { line, spans } = await drawn($, 200)
+  expect(spanOf(spans, ICON.gitlab)?.color).toBe(INK.gitlab)
+  expect(spanOf(spans, 'grp/proj')?.color).toBe(INK.gitlab)
+  expect(line.startsWith(`${ICON.gitlab}grp/proj  `)).toBe(true)
+})
+
+test('outside a repo there is no repo or branch; a detached head shows its short sha', async ($, on) => {
+  let copy: object | null = null
+  engine(on, { vcs: () => copy })
+  await start($)
+  expect(plain((await drawn($, 200)).line).startsWith('  Opus')).toBe(true)
+
+  copy = { vcs: 'git', root: CWD, mainRoot: CWD, revision: '0123456789abcdef', branch: null, defaultBranch: null, remote: null }
+  await measure($)
+  expect(plain((await drawn($, 200)).line).startsWith('  0123456 │   Opus')).toBe(true)
+})
+
+test('the model icon is the robot, in the model\'s colour, or the text colour for a model with no family', async ($, on) => {
+  let model = 'claude-opus-5-5'
+  engine(on, { model: () => model, label: () => (model === 'claude-opus-5-5' ? 'Opus' : undefined) })
+  await start($)
+  expect(spanOf((await drawn($, 200)).spans, ICON.robot)?.color).toBe(INK.claude)
+
+  // A model the engine has no display name for shows its id.
+  model = 'x-model'
+  await measure($)
+  const { spans } = await drawn($, 200)
+  expect(spanOf(spans, ICON.robot)?.color).toBe(INK.text)
+  expect(spanOf(spans, 'x-model')?.color).toBe(INK.text)
+})
+
+test('each model family its own colour, as the agent rows draw it', async ($, on) => {
+  let model = ''
+  engine(on, { model: () => model, label: () => model })
+  await start($)
+
+  for (const [id, role] of [
+    ['claude-opus-5-5', 'claude'],
+    ['claude-sonnet-5-5', 'ide'],
+    ['claude-haiku-5-5', 'planMode'],
+    ['claude-mythos-1', 'text'],
+  ] as const) {
+    model = id
+    await measure($)
+    expect([id, spanOf((await drawn($, 200)).spans, id)]).toEqual([id, { text: id, color: INK[role], bold: true }])
+  }
+})
+
+test('the effort has a bolt in its colour, each level its own; the words keep a dot', async ($, on) => {
+  let level = 'low'
+  engine(on, { env: { CLAUDE_CODE_EFFORT_LEVEL: 'low' } })
+  on('turn.step', async function* () {
+    return { turnId: 't', index: 0, answer: '', toolUses: [], stopReason: 'end_turn', usage: null } as never
+  })
+  await start($)
+
+  for (const [effort, role] of [['low', 'success'], ['medium', 'warning'], ['high', 'error']] as const) {
+    level = effort
+    await steps($, level)
+    const { spans } = await drawn($, 200)
+    expect([effort, spanOf(spans, ICON.bolt)?.color, spanOf(spans, effort)?.color]).toEqual([effort, INK[role], INK[role]])
+  }
+
+})
+
+/** The colours of the `n` spans after the span `after` (an icon), letter by letter, and that icon's. */
+const after = (spans: { text: string; color: unknown; bold: unknown }[], icon: string, n: number) => {
+  const at = spans.findIndex(s => s.text === icon)
+  return { icon: spans[at]?.color, letters: spans.slice(at + 1, at + 1 + n).map(s => [s.text, s.color, s.bold]) }
+}
+
+// The three effects stay still, as statusbar.py draws them (the owner's Q83, #322): each is drawn the same a minute on.
+test('xhigh is statusbar.py\'s still shimmer: the violet word with its middle letter in the lighter violet', async ($, on) => {
+  const time = engine(on, { env: { CLAUDE_CODE_EFFORT_LEVEL: 'xhigh' } })
+  await start($)
+  const still = [...'xhigh'].map((c, i) => [c, i === 2 ? INK.autoAcceptShimmer : INK.autoAccept, false])
+
+  for (const at of ['now', 'a minute on']) {
+    const { icon, letters } = after((await drawn($, 200)).spans, ICON.bolt, 5)
+    expect([at, icon, letters]).toEqual([at, INK.autoAccept, still])
+    await time.advance(60_000)
+  }
+})
+
+test('max is statusbar.py\'s still rainbow: a red bolt, then orange, yellow and green', async ($, on) => {
+  const time = engine(on, { env: { CLAUDE_CODE_EFFORT_LEVEL: 'max' } })
+  await start($)
+
+  for (const at of ['now', 'a minute on']) {
+    const { icon, letters } = after((await drawn($, 200)).spans, ICON.bolt, 3)
+    expect([at, icon, letters]).toEqual([
+      at,
+      INK.rainbowRed,
+      [
+        ['m', INK.rainbowOrange, false],
+        ['a', INK.rainbowYellow, false],
+        ['x', INK.rainbowGreen, false],
+      ],
+    ])
+    await time.advance(60_000)
+  }
+})
+
+test('Fable\'s name is statusbar.py\'s still gold gradient in bold, gold to amber, the robot in the first gold', async ($, on) => {
+  const time = engine(on, { model: () => 'claude-fable-5-1', label: () => 'Fable 5.1' })
+  await start($)
+  const G = [INK.fableGold1, INK.fableGold2, INK.fableGold3, INK.fableGold4, INK.fableGold5]
+  // statusbar.py's linear gradient over the name's nine letters, in the palette's five stops.
+  const stops = [0, 1, 1, 2, 2, 3, 3, 4, 4]
+
+  for (const at of ['now', 'a minute on']) {
+    const { icon, letters } = after((await drawn($, 200)).spans, ICON.robot, 9)
+    expect([at, icon, letters]).toEqual([at, INK.fableGold1, [...'Fable 5.1'].map((c, i) => [c, G[stops[i] as number], true])])
+    await time.advance(60_000)
+  }
+})
+
+/** How many `$.clock.every` periods of each length ran beneath the plugin. */
+const periodsOf = (on: Parameters<typeof engine>[0]) => {
+  const by: Record<number, number> = {}
+  on('*', (_, e, next) => {
+    if (next.is('clock.every', e)) {
+      by[e.ms] = (by[e.ms] ?? 0) + 1
+    }
+
+    return next(e as never)
+  })
+  return by
+}
+
+test('no timer runs for the effects: whatever the model or effort, the bar\'s only timer is its minute', async ($, on) => {
+  const periods = periodsOf(on)
+  let model = 'claude-opus-5-5'
+  const time = engine(on, { model: () => model, label: () => model })
+  on('turn.step', async function* () {
+    return { turnId: 't', index: 0, answer: '', toolUses: [], stopReason: 'end_turn', usage: null } as never
+  })
+  await start($)
+  const ui = await $.ui.mount(STATUS(200))
+
+  for (const [id, effort] of [
+    ['claude-opus-5-5', 'high'],
+    ['claude-opus-5-5', 'xhigh'],
+    ['claude-opus-5-5', 'max'],
+    ['claude-fable-5-1', 'high'],
+    ['claude-fable-5-1', 'max'],
+  ] as const) {
+    model = id
+    await steps($, effort)
+    await measure($)
+    await time.advance(60_000)
+  }
+
+  await ui.unmount()
+  expect(Object.keys(periods)).toEqual(['60000'])
+})
+
+/** A main-loop request at `effort` (d.ts TurnStepInput: no agentId on main; `effort` the level it asks for). */
+const steps = async ($: Raise, effort?: string) => {
+  for await (const _ of $.turn.step({ turnId: 't', index: 0, model: 'claude-opus-5-5', messageCount: 1, ...(effort === undefined ? {} : { effort }) } as never)) {
+    // the chunks are the engine's
+  }
+}
+
+test('the branch icon is the meters\' yellow and the name the text colour', async ($, on) => {
+  engine(on)
+  await start($)
+
+  const { spans } = await drawn($, 200)
+  expect(spanOf(spans, ICON.branch)?.color).toBe(INK.meterMid)
+  expect(spanOf(spans, 'main')?.color).toBe(INK.text)
+})
+
+test('a meter\'s icon and figures take its level\'s colour, its blocks the level\'s fill and track', async ($, on) => {
+  let used = 42
+  engine(on, { usage: () => usage({ rateLimits: [{ kind: 'five_hour', percentUsed: used }] }) })
+  await start($)
+  const tracks = trackColours()
+
+  const { spans } = await drawn($, 200)
+  expect(spanOf(spans, ICON.ctx)?.color).toBe(INK.meterLow)
+  expect(spanOf(spans, ' 42%  112k/267k')?.color).toBe(INK.meterLow)
+
+  // Green below 50, yellow from 50, orange from 70, red from 90: 8 cells filled to the percentage, rounded half up.
+  for (const [pct, fill, track, filled] of [
+    [49, INK.meterLow, tracks.low, 4],
+    [50, INK.meterMid, tracks.mid, 4],
+    [70, INK.claude, tracks.high, 6],
+    [90, INK.error, tracks.max, 7],
+    [100, INK.error, tracks.max, 8],
+    [0, INK.meterLow, tracks.low, 0],
+  ] as const) {
+    used = pct
+    await measure($)
+    const meter = (await drawn($, 200)).spans
+    const blocks = [
+      ...(filled > 0 ? [{ text: '█'.repeat(filled), color: fill, bold: false }] : []),
+      ...(filled < 8 ? [{ text: '█'.repeat(8 - filled), color: track, bold: false }] : []),
+    ]
+    // The window's name, a space, then the blocks.
+    const at = meter.findIndex(s => s.text === '5H') + 2
+    expect([pct, ...meter.slice(at, at + blocks.length)]).toEqual([pct, ...blocks])
+  }
+})
+
+/** Today's meter tracks on the dark reference (statusbar.py's LEVELS), each its fill's hue at a third of the brightness. */
+const trackColours = () => ({ low: '#194325', mid: '#4e4314', high: '#48281d', max: '#55242b' })
+
+test('in words the context meter\'s word takes its colour', async ($, on) => {
+  engine(on, { env: { SESSION_CARDS_NO_NERD_FONT: '1' } })
+  await start($)
+
+  expect(spanOf((await drawn($, 200)).spans, 'ctx ')?.color).toBe(INK.meterLow)
+})
+
+test('everything visible has a colour, the separators and reset times the text colour, nothing dim', async ($, on) => {
+  let words = ''
+  engine(on, { env: { SESSION_CARDS_NO_NERD_FONT: words } })
+  await start($)
+
+  for (const set of ['', '1']) {
+    words = set
+    const { spans } = await drawn($, 200)
+
+    for (const span of spans.filter(s => s.text.trim() !== '')) {
+      expect([span.text, span.color === undefined]).toEqual([span.text, false])
+      expect([span.text, span.color === INK.dim]).toEqual([span.text, false])
+    }
+  }
+
+  const { spans } = await drawn($, 200)
+  expect(spanOf(spans, ' │ ')?.color).toBe(INK.text)
+  expect(spanOf(spans, '→ 2h10m')?.color).toBe(INK.text)
+})
+
+test('every colour the bar draws is one of the palette or a meter track', async ($, on) => {
+  engine(on, { usage: () => usage({ rateLimits: [{ kind: 'five_hour', percentUsed: 95 }, { kind: 'seven_day', percentUsed: 75 }] }) })
+  await start($)
+  const allowed = new Set<unknown>([...Object.values(INK), ...Object.values(trackColours())])
+
+  for (const span of (await drawn($, 200)).spans.filter(s => s.color !== undefined)) {
+    expect([span.text, allowed.has(span.color)]).toEqual([span.text, true])
+  }
+})
+
+test('with NO_COLOR set, the bar draws no colour', async ($, on) => {
+  engine(on, { env: { NO_COLOR: '1' } })
+  await start($)
+
+  const { line, spans } = await drawn($, 200)
+  expect(plain(line)).toBe(DEMO_ROW)
+  expect(spans.filter(s => s.color !== undefined)).toEqual([])
+})
+
+/**
+ * The live check's world at an 80-column window (2026-12-14, `-Columns 80`): Opus 5.5 at high effort in its 400k
+ * auto-compact window, 37k of context, no plan reading yet. The engine's `columns` is the window's less 4, the cells
+ * statusbar.py fitted to (observed 116 at 120: agent-wiki shared/notes/claude-code/
+ * 2026-12-13-mod-statusbar-port-refresh-2.1.346.md, "Width").
+ */
+const AT_80 = 80 - 4
+const narrow = (on: Parameters<typeof engine>[0], branch: string) =>
+  engine(on, {
+    usage: () => usage({ context: { tokens: 37_000, window: 1_000_000 }, rateLimits: [], cost: undefined }),
+    label: () => 'Opus 5.5',
+    vcs: () => copy('https://github.com/Doofess/claude-setup.git', branch),
+    files: { [USER_SETTINGS]: { autoCompactWindow: 400_000, effortLevel: 'high' } },
+  })
+
+test('at an 80-column window the bar is statusbar.py\'s row there, the repo cut to fit', async ($, on) => {
+  narrow(on, 'mod-statusbar-317')
+  await start($)
+
+  // statusbar.py's row in the live check's B80.png, on the integration tip.
+  expect(plain((await drawn($, AT_80)).line)).toBe('  claud…    mod-statusbar-317 │   Opus 5.5   high │   ████████ 10%  37k/367k')
+})
+
+test('a branch too long for the window is cut with an ellipsis once the repo is at its shortest, so no piece is cut by the engine', async ($, on) => {
+  // Live at 80 columns on a worktree branch (A80.png): the pieces that always stay came to 89 cells, and the engine
+  // cut the line at the row's edge through the context meter.
+  narrow(on, 'worktree-agent-ae6698831d44487a6')
+  await start($)
+
+  const line = plain((await drawn($, AT_80)).line)
+  expect(line).toBe('  c…    worktree-agent-ae669… │   Opus 5.5   high │   ████████ 10%  37k/367k')
+  expect([...line].length).toBe(AT_80)
+
+  // The fit is the footer row's `columns`, not the window's: `viewport.columns` is the whole surface (d.ts
+  // RenderViewport, "Cells across"), 4 cells wider than the row the line is cut at.
+  const ui = await $.ui.mount({ ...STATUS(AT_80), viewport: { columns: 80, rows: 30 } } as never)
+  expect(plain((await ui.findAll({ type: 'Text' }))[0]?.text)).toBe(line)
+  await ui.unmount()
+})
+
+const FIVE = (percentUsed: number, inMs?: number) => ({
+  kind: 'five_hour',
+  percentUsed,
+  ...(inMs === undefined ? {} : { resetsAt: new Date(NOW + inMs).toISOString() }),
+})
+const SEVEN = (percentUsed: number) => ({ kind: 'seven_day', percentUsed, resetsAt: new Date(NOW + (3 * 86400 + 4 * 3600) * 1000).toISOString() })
+
+test('a plan meter keeps its last value until its window resets, then shows 0% with no reset time', async ($, on) => {
+  // A response reports only the windows it has a reading for (observed: only seven_day came, 2026-12-13 note).
+  let limits: object[] = [FIVE(23, (2 * 3600 + 10 * 60) * 1000), SEVEN(41)]
+  const time = engine(on, { usage: () => usage({ rateLimits: limits }) })
+  await start($)
+
+  limits = [SEVEN(42)]
+  await measure($, usage({ rateLimits: limits }))
+  expect(plain((await drawn($, 200)).line)).toContain('5H ████████ 23%  → 2h10m │   7D ████████ 42%')
+
+  // Past the 5-hour reset with no new report: empty again, its reset time unknown.
+  await time.advance((2 * 3600 + 11 * 60) * 1000)
+  const line = plain((await drawn($, 200)).line)
+  expect(line).toContain('5H ████████ 0% │')
+  expect(line).not.toContain('→ 0m')
+
+  // A new report sets it again.
+  limits = [FIVE(5, 5 * 3600 * 1000), SEVEN(42)]
+  await measure($, usage({ rateLimits: limits }))
+  expect(plain((await drawn($, 200)).line)).toContain('5H ████████ 5%  → 2h49m')
+})
+
+test('the plan meters are blank in a new session until a response reports them', async ($, on) => {
+  let limits: object[] = []
+  engine(on, { usage: () => usage({ rateLimits: limits }) })
+  await start($)
+
+  expect(plain((await drawn($, 200)).line)).not.toContain('5H')
+  expect(plain((await drawn($, 200)).line)).not.toContain('7D')
+
+  limits = [SEVEN(41)]
+  await measure($, usage({ rateLimits: limits }))
+  const line = plain((await drawn($, 200)).line)
+  expect(line).toContain('7D ████████ 41%')
+  expect(line).not.toContain('5H')
+})
+
+test('before any request the effort is CLAUDE_CODE_EFFORT_LEVEL, else the effortLevel setting', async ($, on) => {
+  engine(on, { env: { CLAUDE_CODE_EFFORT_LEVEL: 'low' } })
+  await start($)
+
+  expect(plain((await drawn($, 200)).line)).toContain('Opus   low │')
+})
+
+test('a model\'s own effortLevel in a later settings file wins over an earlier top-level one', async ($, on) => {
+  engine(on, {
+    files: {
+      [USER_SETTINGS]: { effortLevel: 'low' },
+      [`${CWD}/.claude/settings.local.json`]: { modelSettings: { 'claude-opus-5-5': { effortLevel: 'medium' } } },
+    },
+  })
+  await start($)
+
+  expect(plain((await drawn($, 200)).line)).toContain('Opus   medium │')
+})
+
+test('the main loop\'s request sets the effort, a subagent\'s does not, and a request with none clears it', async ($, on) => {
+  engine(on)
+  on('turn.step', async function* () {
+    return { turnId: 't', index: 0, answer: '', toolUses: [], stopReason: 'end_turn', usage: null } as never
+  })
+  await start($)
+  expect(plain((await drawn($, 200)).line)).toContain('Opus   high │')
+
+  await steps($, 'medium')
+  expect(plain((await drawn($, 200)).line)).toContain('Opus   medium │')
+
+  // A subagent's step (d.ts TurnStepInput.agentId: its id; absent on main) is the agent row's, not the bar's.
+  for await (const _ of $.turn.step({ turnId: 't', index: 0, model: 'claude-opus-5-5', messageCount: 1, effort: 'max', agentId: 'a1' } as never)) {
+    // the chunks are the engine's
+  }
+  expect(plain((await drawn($, 200)).line)).toContain('Opus   medium │')
+
+  // No effort on the request (`unset` or `auto`, or a model without effort): none shown, and the setting not read again.
+  await steps($)
+  expect(plain((await drawn($, 200)).line)).toContain('  Opus │')
+  await measure($)
+  expect(plain((await drawn($, 200)).line)).toContain('  Opus │')
+})
+
+/**
+ * A slash command's result row as session.append raises it: a user row whose text holds `<local-command-stdout>` (d.ts
+ * SessionAppendInput; the texts observed on 2.1.346, agent-wiki shared/notes/claude-code/
+ * 2026-12-14-mod-effort-model-live-signals-2.1.346.md, A2). The door and origin were not logged there; the mod reads
+ * only the text.
+ */
+const commandRow = ($: Raise, text: string) =>
+  $.session.append({
+    message: { type: 'user', role: 'user', content: [{ type: 'text', text: `<local-command-stdout>${text}</local-command-stdout>` }] },
+    door: 'command',
+    origin: { kind: 'composer' },
+    uuid: 'row-1',
+  } as never)
+
+test('/effort and /model show at once, with no turn', async ($, on) => {
+  let model = 'claude-opus-5-5'
+  engine(on, { model: () => model, label: () => (model === 'claude-opus-5-5' ? 'Opus' : 'Sonnet 5.5') })
+  await start($)
+  const ui = await $.ui.mount(STATUS(200))
+
+  await commandRow($, 'Set effort level to medium (this session only): Balanced')
+  expect(plain(await bar(ui))).toContain('Opus   medium │')
+
+  model = 'claude-sonnet-5-5'
+  await commandRow($, 'Set model to `Sonnet 5.5` and saved as your default for new sessions')
+  expect(plain(await bar(ui))).toContain('Sonnet 5.5   medium │')
+
+  // Another command's output changes nothing.
+  await commandRow($, 'Set effort level to')
+  expect(plain(await bar(ui))).toContain('Sonnet 5.5   medium │')
+  await ui.unmount()
+})
+
+test('a model switch shows the new model\'s name', async ($, on) => {
+  let model = 'claude-opus-5-5'
+  engine(on, { model: () => model, label: () => (model === 'claude-opus-5-5' ? 'Opus' : 'Haiku 5.5') })
+  on('classic.PostModelSwitch', () => ({}))
+  await start($)
+
+  model = 'claude-haiku-5-5'
+  // d.ts / 2.1.346 observed (A3): `from_model`, `to_model`, `requested_model`, `source`.
+  await $.classic.PostModelSwitch({ from_model: 'claude-opus-5-5', to_model: model, requested_model: 'haiku', source: 'command' } as never)
+  const { spans } = await drawn($, 200)
+  expect(spanOf(spans, 'Haiku 5.5')?.color).toBe(INK.planMode)
+})
+
+test('the bar redraws when usage moves, and each minute for the clock', async ($, on) => {
+  let tokens = 112_000
+  const time = engine(on, { usage: () => usage({ context: { tokens, window: 1_000_000 } }) })
+  await start($)
+  const ui = await $.ui.mount(STATUS(200))
+
+  tokens = 200_000
+  await measure($, usage({ context: { tokens, window: 1_000_000 } }))
+  expect(plain(await bar(ui))).toContain('75%  200k/267k')
+
+  await time.advance(60_000)
+  expect(plain(await bar(ui))).toContain('1h34m')
+  await ui.unmount()
+})
+
+test('idle, the bar runs one timer period a minute', async ($, on) => {
+  const periods: number[] = []
+  on('*', (_, e, next) => {
+    if (next.is('clock.every', e)) {
+      periods.push(e.ms)
+    }
+
+    return next(e as never)
+  })
+  const time = engine(on)
+  await start($)
+  periods.length = 0
+
+  await time.advance(10 * 60_000)
+  expect(periods).toEqual(Array(10).fill(60_000))
+})
+
+test('a long session keeps the bar\'s state one bounded value', { timeoutMs: 60_000 }, async ($, on) => {
+  const sizes: number[] = []
+  on('*', (_, e, next) => {
+    if (next.is('state.set', e) && e.key === 'bar') {
+      sizes.push(JSON.stringify(e.value).length)
+    }
+
+    return next(e as never)
+  })
+  let i = 0
+  const time = engine(on, { usage: () => usage({ cost: { usd: i }, context: { tokens: 1000 * i, window: 1_000_000 } }) })
+  on('turn.step', async function* () {
+    return { turnId: 't', index: 0, answer: '', toolUses: [], stopReason: 'end_turn', usage: null } as never
+  })
+  await start($)
+
+  for (i = 0; i < 2000; i++) {
+    await steps($, i % 2 === 0 ? 'high' : 'low')
+    await measure($)
+    await commandRow($, 'Set effort level to max (this session only)')
+    await time.advance(1000)
+  }
+
+  expect(Math.max(...sizes)).toBeLessThan(800)
+})
+
+// statusbar.py's FormatTest and its short_repo, fmt_elapsed and origin_remote tests, at the helpers register.tsx exports.
+test('tokens: 950, 12k, 1.2M', () => {
+  for (const [n, text] of [[950, '950'], [12_345, '12k'], [135_000, '135k'], [267_000, '267k'], [1_000_000, '1M'], [1_234_567, '1.2M']] as const) {
+    expect(fmtTokens(n)).toBe(text)
+  }
+})
+
+test('reset times: minutes, hours and minutes, days and hours, and no 0h; under a minute or past is now', () => {
+  const now = NOW
+  expect(fmtReset(now + 45 * 60_000, now)).toBe('→ 45m')
+  expect(fmtReset(now + (2 * 3600 + 10 * 60) * 1000, now)).toBe('→ 2h10m')
+  expect(fmtReset(now + (3 * 86400 + 4 * 3600 + 20 * 60) * 1000, now)).toBe('→ 3d4h')
+  expect(fmtReset(now + (5 * 86400 + 20 * 60) * 1000, now)).toBe('→ 5d')
+  expect(fmtReset(now - 5000, now)).toBe('→now')
+})
+
+test('session time: 0m, 12m, 1h33m, 1d2h, 1d', () => {
+  for (const [ms, text] of [[0, '0m'], [59_000, '0m'], [12 * 60_000, '12m'], [5_580_000, '1h33m'], [26 * 3_600_000 + 60_000, '1d2h'], [24 * 3_600_000 + 60_000, '1d']] as const) {
+    expect([ms, fmtSession(ms)]).toEqual([ms, text])
+  }
+})
+
+test('a short repo: whole, then without its owner, then cut with an ellipsis', () => {
+  expect(shortRepo('Doofess/claude-setup', 20)).toBe('Doofess/claude-setup')
+  expect(shortRepo('Doofess/claude-setup', 19)).toBe('claude-setup')
+  expect(shortRepo('Doofess/claude-setup', 9)).toBe('claude-s…')
+  expect(shortRepo('Doofess/claude-setup', 0)).toBe('c…')
+})
+
+test('the repo from the remote: its host kind and path', () => {
+  expect(remoteRepo('https://gitlab.com/grp/sub/proj.git')).toEqual({ kind: 'gitlab', path: 'grp/sub/proj' })
+  expect(remoteRepo('git@github.com:Doofess/claude-setup.git')).toEqual({ kind: 'github', path: 'Doofess/claude-setup' })
+  expect(remoteRepo('https://gitlab.example.org/a/b')).toEqual({ kind: 'gitlab', path: 'a/b' })
+  expect(remoteRepo('ssh://git@gitlab.example.org:2222/a/b.git')).toEqual({ kind: 'gitlab', path: 'a/b' })
+  expect(remoteRepo('https://bitbucket.org/a/b')).toEqual({ kind: 'other', path: 'a/b' })
+  expect(remoteRepo('https://github.com/')).toBeUndefined()
+})
+
+test('the settings files in precedence order on Windows', () => {
+  expect(settingsFiles('C:/u', 'C:\\p')).toEqual([
+    'C:/u/.claude/settings.json',
+    'C:/p/.claude/settings.json',
+    'C:/p/.claude/settings.local.json',
+    'C:/ProgramData/ClaudeCode/managed-settings.json',
+  ])
+})
+
+// statusbar.py's CompactWindowTest, its engine sources cited there: agent-wiki notes/claude-code/
+// 2026-12-04-auto-compact-window-parsing*.md (engine 2.1.336) and the owner's #168 rule.
+const modelWindow = (key: string, model = 'claude-opus-5-5', others: Record<string, object> = {}) =>
+  compactWindow(model, 1_000_000, undefined, [{ modelSettings: { [key]: { autoCompactWindow: 200_000 }, ...others } }])
+const fromFiles = (...files: object[]) => compactWindow('m', 1_000_000, undefined, files)
+const fromEnv = (text: string) => compactWindow('m', 2_000_000, text, [{ autoCompactWindow: 300_000 }])
+
+test('the compact window: a model entry under another spelling of the running model applies', () => {
+  for (const [key, model] of [
+    ['claude-opus-5-5[1m]', 'claude-opus-5-5'], ['claude-opus-5-5', 'claude-opus-5-5[1m]'], ['[1m]', '[1m]'],
+    ['claude-opus-5-5[1M]', 'claude-opus-5-5'], ['claude-opus-5-5', 'claude-opus-5-5[1M]'], ['[1M]', '[1m]'],
+    ['claude-opus-5-5[2m]', 'claude-opus-5-5'], ['claude-opus-5-5[1m', 'claude-opus-5-5'],
+    ['CLAUDE-OPUS-5-5', 'claude-opus-5-5'], ['Claude-Opus-5-5[1m]', 'claude-opus-5-5'], ['claude-opus-5-5', 'Claude-Opus-5-5'],
+    ['claude-opus-5-5-20251101', 'claude-opus-5-5'], ['claude-opus-5-5-20991231', 'claude-opus-5-5'], ['claude-opus-5-5-2099123', 'claude-opus-5-5'],
+    ['claude-opus-5-5-209912311', 'claude-opus-5-5'], ['claude-opus-5-5-２０９９１２３１', 'claude-opus-5-5'], ['claude-opus-5-5-foo', 'claude-opus-5-5'],
+    ['my-claude-opus-5-5', 'claude-opus-5-5'], ['claude-opus-5-5', 'claude-opus-5-5-20251101'], ['claude-opus-5-5-20991231', 'claude-opus-5-5-20251101[1m]'],
+    ['claude-opus-5-5', 'claude-opus-5-5-٢٠٢٥١١٠١'], ['claude-opus-4-20250514', 'claude-opus-4'], ['claude-opus-4-x', 'claude-opus-4'],
+    ['claude-opus-5.5', 'claude-opus-5-5'], ['claude-opus-5-5', 'claude-opus-5.5'], ['claude-sonnet-5.5', 'claude-sonnet-5-5'],
+    ['claude-sonnet-5-5', 'claude-sonnet-5.5'], ['claude-opus-5.5[1m]', 'claude-opus-5-5'], ['claude-opus-5.5-20251101', 'claude-opus-5.5'],
+    ['claude-sonnet-5[1m].5', 'claude-sonnet-5'], ['claude-sonnet-5.[1m]5', 'claude-sonnet-5'], ['claude-sonnet-5[1M].5', 'claude-sonnet-5'],
+    ['claude-opus-5-[1m]5', 'claude-opus-5-5'], ['claude-sonnet-[1m]5.5', 'claude-sonnet-5'], ['claude-opus-5.٥', 'claude-opus-5-٥'],
+    ['', ''], ['[1m]', ''],
+    ...['claude-opus-5-5.1', 'claude-opus-5-5.1[1m]', 'claude-opus-5-5_5', 'claude-opus-5-5-x', 'claude-opus-5-5-latest', 'claude-opus-5-5x',
+      'claude-opus-5-5-v2', 'claude-opus-5-5@20251101', 'xclaude-opus-5-5', 'x-claude-opus-5-5', 'anthropic/claude-opus-5-5'].map(k => [k, 'claude-opus-5-5']),
+  ] as const) {
+    expect([key, model, modelWindow(key, model)]).toEqual([key, model, 200_000])
+  }
+})
+
+test('the compact window: an entry for another model, or with a digit or version segment after the id, does not apply', () => {
+  for (const [key, model] of [
+    ...['claude-opus-4-5', 'claude-opus-5', 'claude-opus-5-50', 'sonnet', 'opus'].map(k => [k, 'claude-opus-5-5']),
+    ['claude-opus-4-1', 'claude-opus-4'], ['claude-sonnet-4-5', 'claude-sonnet-4'], ['claude-sonnet-5-5', 'claude-sonnet-5'],
+    ['claude-opus-5-5', 'claude-opus-5'], ['claude-opus-5-5[1m]', 'claude-opus-5'], ['claude-opus-5-12', 'claude-opus-5'],
+    ['claude-sonnet-5.5', 'claude-sonnet-5'], ['claude-sonnet-5.1', 'claude-sonnet-5'], ['claude-sonnet-5.5[1m]', 'claude-sonnet-5'],
+    ['claude-sonnet-5-5.5', 'claude-sonnet-5'], ['claude-sonnet-5-5', 'claude-sonnet-5'], ['claude-opus-5-[1m]5', 'claude-opus-5'],
+    ['claude-opus-٥.5', 'claude-opus-٥'], ['claude-opus-5-5', ''],
+  ] as const) {
+    expect([key, model, modelWindow(key, model)]).toEqual([key, model, 1_000_000])
+  }
+})
+
+test('the compact window: the canonical key wins, else the first variant in file order; a later file overrides', () => {
+  const variant = { autoCompactWindow: 200_000 }
+  const canonicalKey = { autoCompactWindow: 300_000 }
+  for (const entries of [{ 'claude-opus-5-5[1m]': variant, 'claude-opus-5-5': canonicalKey }, { 'claude-opus-5-5': canonicalKey, 'claude-opus-5-5[1m]': variant }]) {
+    expect(compactWindow('claude-opus-5-5[1m]', 1_000_000, undefined, [{ modelSettings: entries }])).toBe(300_000)
+  }
+  const others = { 'my-claude-opus-5-5': { autoCompactWindow: 150_000 }, 'claude-opus-5-5-20251101': { autoCompactWindow: 250_000 } }
+  expect(modelWindow('claude-opus-5-5', 'claude-opus-5-5', others)).toBe(200_000)
+  expect(modelWindow('claude-opus-5-5', 'claude-opus-5-5-20251101', others)).toBe(200_000)
+
+  const mine = { autoCompactWindow: 150_000 }
+  const dated = { autoCompactWindow: 250_000 }
+  expect(compactWindow('claude-opus-5-5-20251101', 1_000_000, undefined, [{ modelSettings: { 'my-claude-opus-5-5': mine, 'Claude-Opus-5-5-20251101': dated } }])).toBe(150_000)
+  expect(compactWindow('claude-opus-5-5-20251101', 1_000_000, undefined, [{ modelSettings: { 'Claude-Opus-5-5-20251101': dated, 'my-claude-opus-5-5': mine } }])).toBe(250_000)
+
+  for (const [earlier, later, expected] of [['claude-opus-5-5', 'claude-opus-5-5[1m]', 200_000], ['my-claude-opus-5-5', 'claude-opus-5-5-20251101', 250_000]] as const) {
+    const files = [{ modelSettings: { [earlier]: { autoCompactWindow: expected === 200_000 ? 400_000 : 150_000 } } }, { modelSettings: { [later]: { autoCompactWindow: expected } } }]
+    expect(compactWindow('claude-opus-5-5', 1_000_000, undefined, files)).toBe(expected)
+  }
+  const files = [{ modelSettings: { 'claude-opus-5-5[1m]': { autoCompactWindow: 200_000 } } }, { modelSettings: { 'claude-sonnet-5-5': { autoCompactWindow: 150_000 } } }]
+  expect(compactWindow('claude-opus-5-5', 1_000_000, undefined, files)).toBe(200_000)
+})
+
+test('the compact window from the settings files: an integer of 100k or more; a top-level value resets per-model ones', () => {
+  expect(compactWindow('m', 200_000, '150000', [{ autoCompactWindow: 300_000 }])).toBe(150_000)
+  expect(compactWindow('m', 200_000, '500000', [])).toBe(200_000)
+  expect(fromFiles({ modelSettings: { m: { autoCompactWindow: 150_000 } } }, { autoCompactWindow: 300_000 })).toBe(300_000)
+  expect(fromFiles({ autoCompactWindow: 300_000 }, { modelSettings: { m: { autoCompactWindow: 150_000 } } })).toBe(150_000)
+  expect(compactWindow('m', 200_000, undefined, [{ modelSettings: { m: { autoCompactWindow: 'auto' } } }])).toBe(200_000)
+  expect(compactWindow('m', 200_000, undefined, [])).toBe(200_000)
+  for (const w of [350_000, 150_000, 100_000]) {
+    expect(fromFiles({ autoCompactWindow: w })).toBe(w)
+  }
+  for (const dropped of ['400k', '0.4M', '400000', 'auto', 400, 99_999, 0, true, null]) {
+    expect([dropped, fromFiles({ autoCompactWindow: 300_000 }, { autoCompactWindow: dropped })]).toEqual([dropped, 300_000])
+  }
+  expect(fromFiles({ modelSettings: { m: { autoCompactWindow: 150_000 } } }, { autoCompactWindow: 'auto' })).toBe(150_000)
+  for (const dropped of ['400k', 'auto', 400]) {
+    expect(fromFiles({ autoCompactWindow: dropped })).toBe(1_000_000)
+  }
+  expect(fromFiles({ autoCompactWindow: 300_000, modelSettings: { m: { autoCompactWindow: 400_000 } } })).toBe(400_000)
+  expect(fromFiles({ autoCompactWindow: 300_000, modelSettings: { m: { autoCompactWindow: 'auto' } } })).toBe(1_000_000)
+  for (const dropped of ['400k', '0.4M', '400000', 400, 99_999]) {
+    expect(fromFiles({ autoCompactWindow: 350_000, modelSettings: { m: { autoCompactWindow: dropped } } })).toBe(350_000)
+  }
+  // Past JavaScript's Number.MAX_SAFE_INTEGER, which the engine's settings schema keeps. The figures come as the
+  // settings file's text, as `fs.read` hands them over.
+  const read = (text: string) => JSON.parse(text) as object
+  expect(fromFiles({ autoCompactWindow: 300_000 }, read('{"autoCompactWindow": 9007199254740991}'))).toBe(1_000_000)
+  expect(fromFiles({ autoCompactWindow: 300_000 }, read('{"autoCompactWindow": 9007199254740993}'))).toBe(300_000)
+  expect(fromFiles({ autoCompactWindow: 300_000 }, read('{"autoCompactWindow": 1e20}'))).toBe(300_000)
+  expect(fromFiles(read('{"autoCompactWindow": 300000, "modelSettings": {"m": {"autoCompactWindow": 9007199254740993}}}'))).toBe(300_000)
+})
+
+test('the compact window from CLAUDE_CODE_AUTO_COMPACT_WINDOW, as the engine reads it', () => {
+  for (const [text, tokens] of [['400k', 400_000], ['0.4M', 400_000], ['400K', 400_000], ['1m', 1_000_000], ['150000', 150_000], ['1000000.0', 1_000_000]] as const) {
+    expect([text, compactWindow('m', 1_000_000, text, [])]).toEqual([text, tokens])
+  }
+  for (const [text, tokens] of [
+    ['400_000', 400_000], ['400,000', 400_000], ['400 000', 400_000], ['400\u00a0000', 400_000], ['1,000,000', 1_000_000],
+    ['+400000', 400_000], ['4e5', 400_000], ['1e6', 1_000_000], ['1.5e5', 150_000],
+    ['400 k', 400_000], ['400K', 400_000], ['0.4M', 400_000], ['  400k  ', 400_000], ['100.0006k', 100_001],
+    // The leading digits of trailing text are tokens, raised to 100,000; exactly 1 token is usable.
+    ['400abc', 100_000], ['1,5', 100_000], ['0.001k', 100_000],
+    // Below one token, unusable, or not an integer exponent form: the settings stand.
+    ['0.5', 300_000], ['auto', 300_000], ['', 300_000], ['-400000', 300_000], ['1e999k', 300_000],
+    ['1.5e0', 300_000], ['4.00005e4', 300_000], ['1e-1', 300_000], ['0.0007k', 300_000], ['0.0004k', 300_000],
+  ] as const) {
+    expect([text, fromEnv(text)]).toEqual([text, tokens])
+  }
+  for (const text of ['400', '99999', '1000']) {
+    expect(compactWindow('m', 1_000_000, text, [{ autoCompactWindow: 300_000 }])).toBe(100_000)
+  }
+  for (const text of ['abc', '0']) {
+    expect(compactWindow('m', 1_000_000, text, [{ autoCompactWindow: 300_000 }])).toBe(300_000)
+  }
+})
+
+test('the context meter is full 33k below the compact window', () => {
+  expect(300_000 - HEADROOM).toBe(267_000)
+})

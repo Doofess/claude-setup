@@ -12,13 +12,37 @@ export type PromptCounts = Record<string, number>
 /** One finished main-loop turn: its number (counting from the session's first), how long it ran and when it ended (ms since the epoch). */
 export type TurnRecord = { seq: number; durationMs: number; endedAt: number }
 
+/** A plan window as last reported: its use in percent and when it resets (ms since the epoch), when it said. */
+export type PlanWindow = { percent: number; resetsAt?: number }
+
+/**
+ * What the status bar shows, gathered on events and each minute: the repo (host kind and owner/name), the branch,
+ * the model (id and display name), the effort (`stepped` once a request or `/effort` said it, after which the
+ * settings are not read for it), the context (`tokens` of `window`; `compact` the auto-compact window), the plan
+ * windows as last reported, the cost in dollars, when the session began and when these were gathered (ms).
+ */
+export type BarData = {
+  repo?: { kind: 'github' | 'gitlab' | 'other'; path: string }
+  branch?: string
+  model?: { id: string; label: string }
+  effort?: string
+  stepped?: boolean
+  tokens: number
+  window: number
+  compact: number
+  plans: { five_hour?: PlanWindow; seven_day?: PlanWindow }
+  cost?: number
+  startedAt?: number
+  now: number
+}
+
 declare module 'claude-code' {
   interface PluginState {
     'session-cards': {
       promptTimes: PromptTimes
       promptCounts: PromptCounts
-      /** Bumped every minute so the hint line reads the status bar's overflow file again. */
-      overflowTick: number
+      /** The status bar's figures, which its line and the hint line both draw from; null until first gathered. */
+      bar: BarData | null
       /** Bumped when an agent record changes and each second while a subagent runs, so Agent rows redraw. */
       agentTick: number
       /** Bumped when a finished agent's record changes (a resume, its end): finished Agent rows redraw on it alone. */

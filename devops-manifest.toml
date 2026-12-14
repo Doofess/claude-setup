@@ -1046,117 +1046,117 @@ name = "Session cards agent model and effort"
 status = "shipped"
 spec = "#317"
 area = "mod-dev"
-does = "Puts the subagent's model on its Agent row after a robot, each in the family's palette colour (Opus claude, Sonnet ide, Haiku planMode, Mythos text, Fable a magenta of its own apart from the verb's permission and every level's colour), then a bolt and the effort level in the level's colour, xhigh and max held still as the /effort picker draws them; no model's colour within 0.05 in OKLab of a level's or another model's, so they differ from the status bar's colours."
-needs = ["feature:session-cards-agent-rows", "feature:session-cards-computed-colours", "the model from agent.spawn's result and the effort from each turn.step", "a Nerd Font for the robot and the bolt"]
-decided = "#17, #27, #33, #35, #37, #231, #235, #317, #321"
+does = "Puts the subagent's model on its Agent row after a robot, each in the family's palette colour (Opus claude, Sonnet ide, Haiku planMode, Mythos text, Fable a magenta of its own apart from the verb's permission and every level's colour), then a bolt and the effort level in the level's colour, xhigh and max held still as the /effort picker draws them; no model's colour within 0.05 in OKLab of a level's or another model's; the mod's status bar draws the same colours but for Fable's gold and its xhigh and max as statusbar.py draws them. Without a Nerd Font (SESSION_CARDS_NO_NERD_FONT) no robot, and a dot for the bolt."
+needs = ["feature:session-cards-agent-rows", "feature:session-cards-computed-colours", "the model from agent.spawn's result and the effort from each turn.step", "a Nerd Font for the robot and the bolt, or feature:session-cards-no-nerd-font"]
+decided = "#17, #27, #33, #35, #37, #231, #235, #317, #321, #322"
 
 [feature.session-cards-agent-rows]
 name = "Session cards agent rows"
 status = "shipped"
 spec = "#317"
 area = "mod-dev"
-does = "Draws each Agent call as one row: Running or Ran in the permission colour, the agent type, what it does now (from its latest step's tool use), the elapsed time and the latest step's tokens; it follows ctrl+b, background and remote agents and a SendMessage resume, and a spawn the mod never saw keeps the type and description. An agent whose Agent call ends in an error, a refusal or a throw is done, and so is a background agent the session no longer runs at a turn's end."
+does = "Draws each Agent call as one row: Running or Ran in the permission colour, the agent type, what it does now (from its latest step's tool use), the elapsed time and the latest step's tokens; it follows ctrl+b, background and remote agents and a SendMessage resume, and a spawn the mod never saw keeps the type and description. An agent whose Agent call ends in an error, a refusal or a throw is done, and so is a background agent the session no longer runs at a turn's end. A subagent's turn.step is the row's alone; the main loop's sets the status bar's effort. Without a Nerd Font (SESSION_CARDS_NO_NERD_FONT) the row has no icon."
 needs = ["Claude Code's agent.spawn, turn.step and turn.complete events and the Agent tool's result status", "the ToolUse render component", "the session's agent list ($.agent.list) at Claude Code's Stop event"]
-decided = "#17, #21, #231, #234, #235, #317"
+decided = "#17, #21, #231, #234, #235, #317, #322"
 
 [feature.session-cards-bar-branch]
 name = "Session cards status bar branch"
 status = "being built"
 spec = "#317"
 area = "mod-dev"
-does = "Shows the git branch, or the first 7 characters of a detached commit, with its icon, in a linked worktree too."
-needs = ["feature:session-cards-computed-colours"]
-decided = "#317"
+does = "Shows the git branch, or the first 7 characters of a detached commit, with its icon in the meters' yellow and the name in the text colour, from the engine's working copy (vcs.detect), in a linked worktree too; where the repo at its shortest still leaves the line too wide, the branch is cut with an ellipsis (statusbar.py left that line for the engine to cut). Built (#322): mods/session-cards/hooks/bar.ts."
+needs = ["feature:session-cards-computed-colours", "the engine's vcs.detect"]
+decided = "#317, #322"
 
 [feature.session-cards-bar-compact-window]
 name = "Session cards status bar auto-compact window"
 status = "being built"
 spec = "#317"
 area = "mod-dev"
-does = "Resolves the auto-compact window as the engine does: CLAUDE_CODE_AUTO_COMPACT_WINDOW, then the user, project, local and managed settings files' autoCompactWindow and per-model modelSettings entries, else the model's own window; a --settings file stays invisible."
+does = "Resolves the auto-compact window as the engine does: CLAUDE_CODE_AUTO_COMPACT_WINDOW, then the user, project, local and managed settings files' autoCompactWindow and per-model modelSettings entries, else the model's own window; a --settings file stays invisible. Built (#322): compactWindow in mods/session-cards/hooks/bar.ts, statusbar.py's rules and tests ported; the settings files are read at session start and each minute."
 needs = ["the mod's file and env readers"]
-decided = "#317"
+decided = "#317, #322"
 
 [feature.session-cards-bar-context-meter]
 name = "Session cards status bar context meter"
 status = "being built"
 spec = "#317"
 area = "mod-dev"
-does = "Draws the context meter with tokens used out of the auto-compact point, coloured green through red by level; 100% means compaction is due."
-needs = ["feature:session-cards-bar-compact-window", "feature:session-cards-computed-colours"]
-decided = "#317"
+does = "Draws the context meter with tokens used out of the auto-compact point (the window less 33k), 8 cells in the level's colour over its dark track, green through red by level; 100% means compaction is due. Built (#322): the fills and tracks are palette roles (meterLow, meterMid, claude, error; tracks())."
+needs = ["feature:session-cards-bar-compact-window", "feature:session-cards-computed-colours", "the session's usage (context tokens and window)"]
+decided = "#317, #322"
 
 [feature.session-cards-bar-cost]
 name = "Session cards status bar cost"
 status = "being built"
 spec = "#317"
 area = "mod-dev"
-does = "Shows the session's cost, dropped second after the session time on a narrow window."
-needs = ["feature:session-cards-computed-colours"]
-decided = "#317"
+does = "Shows the session's cost after a `$` in the palette's green, dropped second after the session time on a narrow window. Built (#322)."
+needs = ["feature:session-cards-computed-colours", "the session's usage (cost)"]
+decided = "#317, #322"
 
 [feature.session-cards-bar-effort]
 name = "Session cards status bar effort"
 status = "being built"
 spec = "#317"
 area = "mod-dev"
-does = "Shows the effort level after the model, from the main session's turn.step (before the first step, the effortLevel setting or CLAUDE_CODE_EFFORT_LEVEL), in the level's colour; it never drops, like the model."
-needs = ["feature:session-cards-bar-model"]
-decided = "#317"
+does = "Shows the effort level after the model, from the main session's turn.step (before the first step, CLAUDE_CODE_EFFORT_LEVEL or the settings files' effortLevel and the model's own), in the level's colour; a request with no effort clears it; /effort's result row shows a new level at once, with no turn. It never drops, like the model. xhigh and max are statusbar.py's still frames of the /effort picker's animations (Q83): xhigh's middle letter in a lighter violet, max a red bolt and letters in orange, yellow and green; no timer. Built (#322)."
+needs = ["feature:session-cards-bar-model", "the main loop's turn.step effort", "session.append's local-command-stdout row for /effort"]
+decided = "#317, #322"
 
 [feature.session-cards-bar-model]
 name = "Session cards status bar model"
 status = "being built"
 spec = "#317"
 area = "mod-dev"
-does = "Shows the model by the engine's display name in bold, in its family's colour, with a matching robot icon."
-needs = ["feature:session-cards-computed-colours", "the engine's model label"]
-decided = "#317"
+does = "Shows the model by the engine's display name in bold, in its family's colour, with a matching robot icon; Fable's name is statusbar.py's gold gradient in five palette stops, held still (Q83), the robot in its first letter's colour; a model switch (/model's result row, PostModelSwitch) shows at once. Built (#322)."
+needs = ["feature:session-cards-computed-colours", "the engine's model label (the usage summary breakdown's modelLabel)", "session.append's local-command-stdout row for /model, and the PostModelSwitch event"]
+decided = "#317, #322"
 
 [feature.session-cards-bar-plan-meters]
 name = "Session cards status bar plan meters"
 status = "being built"
 spec = "#317"
 area = "mod-dev"
-does = "Draws the 5-hour and 7-day plan meters with the time until each resets, keeping each window's last reported value until its reset time; past it with no report a meter shows 0% with no reset time, and after a restart it is blank until reported."
+does = "Draws the 5-hour and 7-day plan meters with the time until each resets, keeping each window's last reported value until its reset time; past it with no report a meter shows 0% with no reset time, and after a restart it is blank until reported. Built (#322)."
 needs = ["feature:session-cards-computed-colours", "usage rate limits"]
-decided = "#317"
+decided = "#317, #322"
 
 [feature.session-cards-bar-repo]
 name = "Session cards status bar repo"
 status = "being built"
 spec = "#317"
 area = "mod-dev"
-does = "Opens the mod's status bar with the repo as owner/name, with the GitHub or GitLab icon or the plain git glyph by the origin remote's host; it never drops and shortens when the line is too wide."
-needs = ["feature:session-cards-computed-colours"]
-decided = "#317"
+does = "Opens the mod's status bar with the repo as owner/name, with the GitHub or GitLab icon or the plain git glyph by the origin remote's host, in the permission violet or GitLab's orange; it never drops and shortens when the line is too wide. Built (#322): from the engine's working copy's remote, so a folder with no remote shows no repo."
+needs = ["feature:session-cards-computed-colours", "the engine's vcs.detect"]
+decided = "#317, #322"
 
 [feature.session-cards-bar-session-time]
 name = "Session cards status bar session time"
 status = "being built"
 spec = "#317"
 area = "mod-dev"
-does = "Shows how long the session has run (12m, 1h33m, 1d2h) with a clock icon, the first piece to drop, redrawn by one minute timer."
-needs = ["feature:session-cards-computed-colours"]
-decided = "#317"
+does = "Shows how long the session has run (12m, 1h33m, 1d2h) with a clock icon, the first piece to drop, redrawn by one minute timer, the only timer the bar runs while idle. Built (#322)."
+needs = ["feature:session-cards-computed-colours", "the session's usage (startedAt)"]
+decided = "#317, #322"
 
 [feature.session-cards-bar-step-aside]
 name = "Session cards status bar steps aside"
 status = "being built"
 spec = "#317"
 area = "mod-dev"
-does = "Hands another app's status line command's output through untouched, with no pieces on the hint line, whenever that command prints something; a set command that prints nothing gets the mod's bar."
+does = "Hands another app's status line command's output through untouched, with no pieces on the hint line, whenever that command prints something; a set command that prints nothing gets the mod's bar. Built (#322); the hint line learns of it at its next draw."
 needs = ["the StatusLine render component"]
-decided = "#317"
+decided = "#317, #322"
 
 [feature.session-cards-bar-width-fitting]
 name = "Session cards status bar width fitting"
 status = "being built"
 spec = "#317"
 area = "mod-dev"
-does = "Fits the bar to the status area's width by the same drop order as before (session time, cost, reset times, meters), puts back what still fits, and hands the dropped pieces to the hint line through the shared in-memory layout."
+does = "Fits the bar to the status area's width by the same drop order as before (session time, cost, reset times, meters), puts back what still fits, and hands the dropped pieces to the hint line through the shared in-memory layout. Built (#322): the figures are one $.state value; each surface lays it out at its own width (layout in mods/session-cards/hooks/bar.ts), kept for the last width and figures."
 needs = ["the shared in-memory layout the hint line reads"]
-decided = "#317"
+decided = "#317, #322"
 
 [feature.session-cards-command-card]
 name = "Session cards command output card"
@@ -1190,36 +1190,36 @@ name = "Session cards status bar overflow on the hint line"
 status = "shipped"
 spec = "#317"
 area = "mod-dev"
-does = "Draws the pieces the status bar dropped on Claude Code's hint line in the bar's colours, after the mode label it reserves: reset times under their meters, moved meters lined up under the last one left, the rest at the right margin or in the free gap before a moved meter, the highest rank dropping where pieces collide; an older record's pieces pack left. Reads the file again each minute."
-needs = ["feature:statusbar-overflow", "the PromptHint render component"]
-decided = "#17, #24, #25, #40, #42, #317"
+does = "Draws the pieces the status bar dropped on Claude Code's hint line in the bar's colours, after the mode label it reserves (its width from the engine's live permission mode): reset times under their meters, moved meters lined up under the last one left, the rest at the right margin or in the free gap before a moved meter, the highest rank dropping where pieces collide. Reads the mod's own bar layout in memory (#322), no file; none while a status line command prints."
+needs = ["feature:session-cards-bar-width-fitting", "the PromptHint render component", "the engine's live permission mode ($.state engine mode)"]
+decided = "#17, #24, #25, #40, #42, #317, #322"
 
 [feature.session-cards-hint-pill]
 name = "Session cards background-tasks pill"
 status = "shipped"
 spec = "#317"
 area = "mod-dev"
-does = "While Claude is idle, a hint of the background-tasks pill (shells, monitors, agents, workflows and the other 2.1.332 labels) keeps the overflow layout with the mod's own inverted pill that opens /tasks; while Claude works, or beside any other live part, Claude Code's line and pill stay and the pieces follow in its dim tail, packed left, a meter as its percentage alone."
+does = "While Claude is idle, a hint of the background-tasks pill (shells, monitors, agents, workflows and the other 2.1.332 labels) keeps the overflow layout with the mod's own inverted pill that opens /tasks; while Claude works, or beside any other live part, Claude Code's line and pill stay and the pieces follow in its dim tail, packed left, a meter as its percentage alone. The pieces come from the mod's own bar layout (#322)."
 needs = ["feature:session-cards-computed-colours", "feature:session-cards-hint-overflow", "the pill labels Claude Code uses, as read from 2.1.332"]
-decided = "#51, #52, #55, #116, #317, #321"
+decided = "#51, #52, #55, #116, #317, #321, #322"
 
 [feature.session-cards-hint-shield]
 name = "Session cards permissions shield"
 status = "shipped"
 spec = "#317"
 area = "mod-dev"
-does = "Starts a plain hint (`(shift+tab to cycle)`) behind a mode label with a dim permissions shield, after the label's own dot; the default mode's `? for shortcuts` has no label and no shield. The line the mod draws takes its badge, pill and separator colours from the palette, and none under NO_COLOR."
+does = "Starts a plain hint (`(shift+tab to cycle)`) behind a mode label with a dim permissions shield, after the label's own dot; the default mode's `? for shortcuts` has no label and no shield, and with SESSION_CARDS_NO_NERD_FONT set no hint has one (#322). The label is read from the engine's live permission mode. The line the mod draws takes its badge, pill and separator colours from the palette, and none under NO_COLOR."
 needs = ["feature:session-cards-computed-colours", "the PromptHint render component", "a Nerd Font for the shield"]
-decided = "#34, #317, #321"
+decided = "#34, #317, #321, #322"
 
 [feature.session-cards-no-nerd-font]
 name = "Session cards words without a Nerd Font"
 status = "being built"
 spec = "#317"
 area = "mod-dev"
-does = "With SESSION_CARDS_NO_NERD_FONT set, draws short words instead of Nerd Font glyphs on the bar and the cards (robot, bolt, shield, PR mark, meters' icons)."
+does = "With SESSION_CARDS_NO_NERD_FONT set, draws short words instead of Nerd Font glyphs. Built (#322): on the bar, ctx, 5H, 7D and session for the meters' and clock's icons and a dot for the effort bolt, the repo, branch and model icons left out; on the cards the icons are left out before their words (tool, prompt, command and agent rows, the robot), the bolt a dot, and the hint line has no shield."
 needs = ["feature:installer-no-nerd-font"]
-decided = "#317"
+decided = "#317, #322"
 
 [feature.session-cards-pr-badge]
 name = "Session cards PR badge"
@@ -1227,8 +1227,8 @@ status = "shipped"
 spec = "#317"
 area = "mod-dev"
 does = "On a hint line the mod draws, keeps Claude Code's PR badge (`PR #12`, GitLab's `MR !12`) in colour: the word dim, the mark in the palette's yellow, the number underlined in its text colour, a link to the pull request in a GitHub repo."
-needs = ["feature:session-cards-computed-colours", "feature:session-cards-hint-overflow", "the overflow record's pull address for the link"]
-decided = "#55, #231, #317, #321"
+needs = ["feature:session-cards-computed-colours", "feature:session-cards-hint-overflow", "the GitHub repo from the engine's working copy's remote, for the link (#322)"]
+decided = "#55, #231, #317, #321, #322"
 
 [feature.session-cards-prompt-card]
 name = "Session cards prompt card"
