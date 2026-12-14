@@ -1,6 +1,6 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
-import { fmtElapsed, turnLine } from '../hooks/register'
+import { capMap, fmtElapsed, turnLine } from '../hooks/register'
 
 type Raise = Parameters<TestBody>[0]
 type On = Parameters<TestBody>[1]
@@ -341,6 +341,24 @@ test("a row whose record dropped out stays the engine's, and never takes a newer
   const newest = await $.ui.mount(ROW('new', { durationMs: 5000 }))
   expect(await line(newest)).toBe('✻Brewed for 5s · done 3:55 PM')
   await newest.unmount()
+})
+
+test('capMap drops the oldest entries past the cap, but never one it is told is live', () => {
+  // A turn-end row's claim on a kept record is live; a marker of a row whose record dropped out is not.
+  const claims = new Map<string, number>([
+    ['live-old', 7],
+    ['m1', -1],
+    ['m2', -1],
+    ['live', 8],
+    ['m3', -1],
+  ])
+  expect(capMap(claims, 3, row => claims.get(row) !== -1)).toEqual(['m1', 'm2'])
+  expect([...claims.keys()]).toEqual(['live-old', 'live', 'm3'])
+
+  // With nothing live it drops by age alone, a Set's entries too.
+  const marks = new Set(['a', 'b', 'c'])
+  expect(capMap(marks, 1)).toEqual(['a', 'b'])
+  expect([...marks]).toEqual(['c'])
 })
 
 test('turnLine holds the words', () => {

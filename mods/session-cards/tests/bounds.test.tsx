@@ -199,6 +199,51 @@ test('past a thousand finished agents only the newest thousand keep their record
   await running.unmount()
 })
 
+test('an agent resumed late is pruned as one of the newest, not by its first spawn', { timeoutMs: 60_000 }, async ($, on) => {
+  const time = mock.clock(on)
+  on('agent.spawn', (_, e) => ({ model: 'claude-sonnet-5-5', agentId: `a-${e.tool_use_id}` }))
+  on('turn.complete', () => ({ text: '' }))
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>engine</Text>
+  })
+  const spawn = (id: string) =>
+    $.agent.spawn({ prompt: 'p', description: `task ${id}`, subagentType: 'worker', tool_use_id: id, background: true } as never)
+  const finish = (id: string) =>
+    $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 'u1', reason: 'answer', agentId: `a-${id}` })
+  const run = async (id: string) => {
+    await spawn(id)
+    await time.advance(1000)
+    await finish(id)
+  }
+
+  await run('early')
+
+  for (let i = 0; i < 600; i++) {
+    await run(`t${i}`)
+  }
+
+  // SendMessage resumes it (agent.spawn again with `resume`, 2.1.337, as in agents.test.tsx), and it ends again.
+  await $.agent.spawn({ prompt: 'p', description: 'd', subagentType: 'worker', tool_use_id: 'send1', background: true, resume: { agentId: 'a-early' } } as never)
+  await time.advance(1000)
+  await finish('early')
+
+  for (let i = 600; i < 1100; i++) {
+    await run(`t${i}`)
+  }
+
+  // The last spawn prunes with 1100 finished: the 100 oldest by their last run drop, t0 to t99, and the agent resumed
+  // after t599 stays.
+  const early = await $.ui.mount(AGENT_ROW('early', false))
+  expect(await rowText(early)).toMatch(/Ran worker · .*Sonnet {2}done {3}1s · 0$/)
+  await early.unmount()
+
+  const gone = await $.ui.mount(AGENT_ROW('t99', false))
+  expect(await rowText(gone)).toBe('\u{F0C0} Ran worker  the call')
+  await gone.unmount()
+})
+
 /** The Agent call the model made for `spawnAgent`'s agent, as the engine raises it at `tool.call`. */
 const callAgent = ($: Parameters<TestBody>[0]) =>
   $.tool.call({ tool: 'Agent', tool_use_id: 'tu1', description: 'd', prompt: 'p' } as never)

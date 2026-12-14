@@ -172,6 +172,29 @@ test("a prompt never takes the time of another of its length whose 32-bit FNV-1a
   await own.unmount()
 })
 
+test("a prompt a hook refused takes no number: the next one of its text keeps its own time", async ($, on) => {
+  const time = mock.clock(on, { now: new Date(2026, 11, 14, 9, 0).getTime() })
+  // What `next(e)` resolves to for a refused prompt: `{ drop: reason }` (d.ts 2.1.346, `PromptSubmitResult`).
+  let refuse = true
+  on('prompt.submit', (_, e) => (refuse ? ({ drop: 'blocked' } as never) : { text: e.text }))
+  on('command.list', () => ({ value: [] }))
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>engine</Text>
+  })
+
+  await $.prompt.submit({ text: 'deploy', wait: false, origin: { kind: 'composer' } })
+  await time.advance(5 * 60_000)
+  refuse = false
+  await $.prompt.submit({ text: 'deploy', wait: false, origin: { kind: 'composer' } })
+  const sent = time.now()
+
+  const ui = await $.ui.mount(MESSAGE('m1', 'deploy'))
+  expect((await ui.find({ type: 'Text', text: /You prompted/ }))?.text).toBe(`${HEADER} · ${clock(sent)}`)
+  await ui.unmount()
+})
+
 test('a row with no recorded time has no clock', async ($, on) => {
   mock.clock(on)
   engine(on)
@@ -330,6 +353,154 @@ test('only a prompt typed in the composer gives a card its time', async ($, on) 
   const ui = await $.ui.mount(MESSAGE('m1', 'go on'))
   expect((await ui.find({ type: 'Text', text: /You prompted/ }))?.text).toBe(`${HEADER} · ${clock(typed)}`)
   await ui.unmount()
+})
+
+/**
+ * The engine with a transcript behind it. Each prompt that enters is stored as a user message, then answered; a row's
+ * `requestId` is its message's uuid (engine-scout, 2.1.346: agent-wiki `shared/notes/claude-code/
+ * 2026-12-14-stop-background-tasks-and-row-ids.md`), and a fresh prompt's row first draws as `placeholder`.
+ * `$.session.messages` answers as the d.ts says (2.1.346, `messages: SessionMessagesCall`): the newest `last`, or the
+ * oldest 4096 `after` a row's uuid, each with its `uuid` on such a ranged read; `{ deny }` for an `after` that is gone.
+ */
+const transcribed = (on: Parameters<TestBody>[1]) => {
+  const rows: { role: 'user' | 'assistant'; text: string; toolUses: never[]; uuid: string }[] = []
+  let ids = 0
+  const add = (role: 'user' | 'assistant', text: string) => {
+    const uuid = `${role === 'user' ? 'u' : 'a'}${ids++}`
+    rows.push({ role, text, toolUses: [], uuid })
+
+    return uuid
+  }
+  const uuids: string[] = []
+  // /clear binds a new session id (observed on 2.1.346, same note).
+  let session = 1
+  on('session.id', () => ({ value: `s${session}` }))
+
+  on('prompt.submit', (_, e) => {
+    uuids.push(add('user', e.text))
+    add('assistant', 'ok')
+
+    return { text: e.text }
+  })
+  on('session.messages', (_, e) => {
+    const args = e as { last?: number; after?: string }
+
+    if (args.after !== undefined) {
+      const at = rows.findIndex(r => r.uuid === args.after)
+
+      return { value: at < 0 ? { deny: `no row ${args.after}` } : rows.slice(at + 1, at + 1 + 4096) } as never
+    }
+
+    return { value: rows.slice(-(args.last ?? 4096)) } as never
+  })
+  on('command.list', () => ({ value: [] }))
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>engine</Text>
+  })
+
+  return {
+    /** The uuid of each prompt that entered, in order. */
+    uuids,
+    /** A row of an earlier session (`claude --continue`) or one no hook of this mod saw submitted. */
+    old: (text: string) => add('user', text),
+    /** `/clear`: a new, empty transcript. */
+    clear: () => {
+      rows.splice(0, rows.length)
+      session++
+    },
+  }
+}
+
+const headOf = async ($: Parameters<TestBody>[0], id: string, text: string) => {
+  const ui = await $.ui.mount(MESSAGE(id, text))
+  const head = (await ui.find({ type: 'Text', text: /You prompted/ }))?.text
+  await ui.unmount()
+
+  return head
+}
+
+test('rows of one text drawn out of order each take their own time, by their place in the transcript', async ($, on) => {
+  const start = new Date(2026, 11, 14, 9, 0).getTime()
+  const time = mock.clock(on, { now: start })
+  const engine = transcribed(on)
+
+  for (let i = 0; i < 3; i++) {
+    await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+    await time.advance(60_000)
+  }
+
+  // Lazy fullscreen drawing, or a hot reload, draws the newest row first.
+  const [first, second, third] = engine.uuids as [string, string, string]
+  expect(await headOf($, third, 'go on')).toBe(`${HEADER} · ${clock(start + 2 * 60_000)}`)
+  expect(await headOf($, first, 'go on')).toBe(`${HEADER} · ${clock(start)}`)
+  expect(await headOf($, second, 'go on')).toBe(`${HEADER} · ${clock(start + 60_000)}`)
+})
+
+test('a fresh prompt drawn as the placeholder shows its time and claims nothing, its stored row keeps it', async ($, on) => {
+  const start = new Date(2026, 11, 14, 9, 0).getTime()
+  const time = mock.clock(on, { now: start })
+  const engine = transcribed(on)
+
+  await $.prompt.submit({ text: 'hello', wait: false, origin: { kind: 'composer' } })
+  expect(await headOf($, 'placeholder', 'hello')).toBe(`${HEADER} · ${clock(start)}`)
+  await time.advance(60_000)
+  await $.prompt.submit({ text: 'world', wait: false, origin: { kind: 'composer' } })
+  expect(await headOf($, 'placeholder', 'world')).toBe(`${HEADER} · ${clock(start + 60_000)}`)
+
+  const [hello, world] = engine.uuids as [string, string]
+  expect(await headOf($, hello, 'hello')).toBe(`${HEADER} · ${clock(start)}`)
+  expect(await headOf($, world, 'world')).toBe(`${HEADER} · ${clock(start + 60_000)}`)
+})
+
+test("an earlier session's row of the same text (claude --continue) takes no time, drawn before or after", async ($, on) => {
+  const start = new Date(2026, 11, 14, 9, 0).getTime()
+  const time = mock.clock(on, { now: start })
+  const engine = transcribed(on)
+  const before = engine.old('go on')
+
+  await time.advance(60_000)
+  await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+  const [typed] = engine.uuids as [string]
+
+  // Drawn after the prompt was kept (as after a hot reload empties the module's claims): it takes nothing.
+  expect(await headOf($, before, 'go on')).toBe(HEADER)
+  expect(await headOf($, typed, 'go on')).toBe(`${HEADER} · ${clock(start + 60_000)}`)
+})
+
+test('after /clear, a prompt of an earlier text pairs in the new transcript with its own time', async ($, on) => {
+  const start = new Date(2026, 11, 14, 9, 0).getTime()
+  const time = mock.clock(on, { now: start })
+  const engine = transcribed(on)
+
+  await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+  engine.clear()
+  await time.advance(60_000)
+  await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+
+  expect(await headOf($, engine.uuids[1] as string, 'go on')).toBe(`${HEADER} · ${clock(start + 60_000)}`)
+})
+
+test('a row whose claim went past the cap pairs again by the transcript, with its own time', { timeoutMs: 60_000 }, async ($, on) => {
+  const start = new Date(2026, 11, 14, 9, 0).getTime()
+  const time = mock.clock(on, { now: start })
+  const engine = transcribed(on)
+
+  await $.prompt.submit({ text: 'again', wait: false, origin: { kind: 'composer' } })
+  const [old] = engine.uuids as [string]
+  expect(await headOf($, old, 'again')).toBe(`${HEADER} · ${clock(start)}`)
+
+  // A thousand and more rows drawn since push the old row's claim past the cap.
+  for (let i = 0; i < 1100; i++) {
+    await headOf($, engine.old(`p${i}`), `p${i}`)
+  }
+
+  await time.advance(3 * 60 * 60 * 1000)
+  await $.prompt.submit({ text: 'again', wait: false, origin: { kind: 'composer' } })
+
+  expect(await headOf($, old, 'again')).toBe(`${HEADER} · ${clock(start)}`)
+  expect(await headOf($, engine.uuids[1] as string, 'again')).toBe(`${HEADER} · ${clock(time.now())}`)
 })
 
 test('test_paste_wrapper_lines_are_hidden', () => {

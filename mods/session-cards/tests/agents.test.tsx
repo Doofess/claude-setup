@@ -576,6 +576,50 @@ test('a finished row redraws when its agent is resumed (SendMessage), and not ea
   await ui.unmount()
 })
 
+/** A SendMessage resume as the engine raises it (2.1.337, as in the test above): agent.spawn again, `resume` naming the agent. */
+const resume = ($: Raise, agentId: string) =>
+  $.agent.spawn({
+    prompt: 'Reply with the word two, then stop.',
+    description: 'Reply one and stop',
+    subagentType: 'worker',
+    tool_use_id: 'send1',
+    background: true,
+    resume: { agentId },
+  } as never)
+
+test("a resumed row runs from the resume without the last run's action", async ($, on) => {
+  const time = mock.clock(on)
+  engine(on, { toolUses: [{ name: 'Grep', input: { pattern: 'cwd', path: 'reference.md' } }] })
+
+  const { agentId } = await spawn($)
+  await step($, agentId as string)
+  await time.advance(5000)
+  await finish($, agentId as string)
+  await time.advance(60_000)
+
+  await resume($, agentId as string)
+  await time.advance(2000)
+
+  // Until its first step ends the resumed run has done nothing yet: the row says what the agent was asked to do.
+  const ui = await $.ui.mount(ROW(TU, { isRunning: false }))
+  expect(await line(ui)).toMatch(/^\u{F0C0} Running worker .* {2}Implement Task 1 {3}2s · /u)
+  await ui.unmount()
+})
+
+test('a message to an agent that still runs keeps its start', async ($, on) => {
+  const time = mock.clock(on)
+  engine(on)
+
+  const { agentId } = await spawn($, true)
+  await time.advance(5000)
+  await resume($, agentId as string)
+  await time.advance(2000)
+
+  const ui = await $.ui.mount(ROW(TU, { isRunning: false }))
+  expect(await line(ui)).toMatch(/^\u{F0C0} Running worker .* {3}7s · /u)
+  await ui.unmount()
+})
+
 test("a subagent's effort shows while its first step still streams", async ($, on) => {
   mock.clock(on)
   on('session.cwd', () => ({ value: 'C:/dev' }))
