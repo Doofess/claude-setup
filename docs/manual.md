@@ -46,7 +46,7 @@ tells worktrees and pull requests apart), so the model, its effort and the conte
 still does Claude Code cut the line at the edge. Once the line fits, any dropped piece that still fits comes back, so no
 room is wasted:
 
-<img src="images/statusbar-narrow.png" width="380" alt="The bar at 40 columns: the branch cut, then the model with its effort and the context meter, itself cut">
+<img src="images/statusbar-narrow.png" width="380" alt="The bar at 40 columns, with no repo: the branch cut to w…, then Opus 5.5 with high effort, then the context meter cut at the window's edge partway through its blocks, so its figure does not show; the bypass permissions on mode line below">
 
 Dropped pieces aren't lost. The mod moves them onto Claude Code's hint line, beside the permissions text, from the
 same layout as the bar:
