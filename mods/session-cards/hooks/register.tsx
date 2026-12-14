@@ -6,11 +6,9 @@ import {
   barInk,
   compactWindow,
   type BarInk,
-  FRAME_MS,
   layout,
   type Layout,
   MARGIN,
-  moves,
   type Overflow,
   type Placed,
   type Ranked,
@@ -544,15 +542,12 @@ const runningShells = atom({ plugin: 'session-cards', key: 'runningShells' } as 
  */
 const barAtom = atom({ plugin: 'session-cards', key: 'bar' } as const, null as BarData | null)
 
-/** The frame of the bar's moving effects (Fable's gold, xhigh's shimmer, max's rainbow): only the status line reads it. */
-const barFrame = atom({ plugin: 'session-cards', key: 'barFrame' } as const, 0)
-
 /** The last layout, for the draw that asks for it again: the status line and the hint line share it at one width. */
-let laid: { data: BarData; ink: BarInk; icons: boolean; room: number; frame: number; out: Layout } | undefined
+let laid: { data: BarData; ink: BarInk; icons: boolean; room: number; out: Layout } | undefined
 
-function laidOut(data: BarData, ink: BarInk, icons: boolean, room: number, frame = 0): Layout {
-  if (laid === undefined || laid.data !== data || laid.ink !== ink || laid.icons !== icons || laid.room !== room || laid.frame !== frame) {
-    laid = { data, ink, icons, room, frame, out: layout(data, ink, icons, room, frame) }
+function laidOut(data: BarData, ink: BarInk, icons: boolean, room: number): Layout {
+  if (laid === undefined || laid.data !== data || laid.ink !== ink || laid.icons !== icons || laid.room !== room) {
+    laid = { data, ink, icons, room, out: layout(data, ink, icons, room) }
   }
 
   return laid.out
@@ -786,20 +781,7 @@ async function inkOf($: EngineInterface, colouring: Colouring): Promise<Ink> {
  * What a gather does not ask the engine for each time: the settings files as last read (at the session's start and
  * each minute), the model whose display name was last asked for, whether anything draws the session, and the minute.
  */
-/**
- * What gather keeps between calls: the settings files, the model's display name, whether the session draws, the
- * minute timer, and the effects' frame timer with what it runs on: the bar shows a moving effect (`moving`) and is
- * not stepped aside for a status line command (`aside`, set by the status line's draw).
- */
-type Sources = {
-  settings?: unknown[]
-  labelled?: { id: string; label: string }
-  interactive?: boolean
-  minute: Ticker
-  frames: Ticker
-  moving?: boolean
-  aside?: boolean
-}
+type Sources = { settings?: unknown[]; labelled?: { id: string; label: string }; interactive?: boolean; minute: Ticker }
 
 /** Reads the settings files again: user, project, local and managed, lowest precedence first (an unreadable one: none). */
 async function readSettings($: EngineInterface, sources: Sources): Promise<void> {
@@ -886,13 +868,6 @@ async function gather($: EngineInterface, sources: Sources, effort?: string | nu
   if (JSON.stringify(data) !== JSON.stringify(before)) {
     await update($, barAtom, () => data)
   }
-
-  // The effects' frames run only while one shows; the timer lapses at its next frame once none does.
-  sources.moving = moves(data)
-
-  if (sources.interactive) {
-    await keepTicking($, sources.frames, FRAME_MS, () => sources.moving === true && sources.aside !== true, () => update($, barFrame, n => n + 1))
-  }
 }
 
 export const register: Register = on => {
@@ -944,7 +919,7 @@ export const register: Register = on => {
 
   // The status bar's sources (Sources), and whether the font has the Nerd Font glyphs. The status line's command
   // printed something at its last draw: the bar steps aside, and the hint line draws none of its pieces.
-  const sources: Sources = { minute: { at: 0 }, frames: { at: 0 } }
+  const sources: Sources = { minute: { at: 0 } }
   const glyphs: { none?: boolean } = {}
   let steppedAside = false
 
@@ -1729,7 +1704,6 @@ export const register: Register = on => {
   // 2.1.346 observed), that output untouched, and none of the bar's pieces on the hint line.
   on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
     steppedAside = e.props.text !== null
-    sources.aside = steppedAside
 
     if (e.surface !== 'terminal' || steppedAside) {
       return next(e)
@@ -1743,9 +1717,7 @@ export const register: Register = on => {
 
     colouring.none ??= await noColourIn($)
     glyphs.none ??= await noGlyphsIn($)
-    // Only a bar with a moving effect reads the frame, so no other redraws on it.
-    const frame = moves(data) ? await read($, barFrame) : 0
-    const { line } = laidOut(data, colouring.none ? NO_BAR_INK : BAR_INK, !glyphs.none, e.props.columns, frame)
+    const { line } = laidOut(data, colouring.none ? NO_BAR_INK : BAR_INK, !glyphs.none, e.props.columns)
     const { Text } = $.ui.resolve(e)
 
     // One Text, so a row narrower than the layout cuts its end instead of wrapping onto a second line.

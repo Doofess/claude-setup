@@ -1046,7 +1046,7 @@ name = "Session cards agent model and effort"
 status = "shipped"
 spec = "#317"
 area = "mod-dev"
-does = "Puts the subagent's model on its Agent row after a robot, each in the family's palette colour (Opus claude, Sonnet ide, Haiku planMode, Mythos text, Fable a magenta of its own apart from the verb's permission and every level's colour), then a bolt and the effort level in the level's colour, xhigh and max held still as the /effort picker draws them; no model's colour within 0.05 in OKLab of a level's or another model's; the mod's status bar draws the same colours but for Fable's gold and its moving xhigh and max. Without a Nerd Font (SESSION_CARDS_NO_NERD_FONT) no robot, and a dot for the bolt."
+does = "Puts the subagent's model on its Agent row after a robot, each in the family's palette colour (Opus claude, Sonnet ide, Haiku planMode, Mythos text, Fable a magenta of its own apart from the verb's permission and every level's colour), then a bolt and the effort level in the level's colour, xhigh and max held still as the /effort picker draws them; no model's colour within 0.05 in OKLab of a level's or another model's; the mod's status bar draws the same colours but for Fable's gold and its xhigh and max as statusbar.py draws them. Without a Nerd Font (SESSION_CARDS_NO_NERD_FONT) no robot, and a dot for the bolt."
 needs = ["feature:session-cards-agent-rows", "feature:session-cards-computed-colours", "the model from agent.spawn's result and the effort from each turn.step", "a Nerd Font for the robot and the bolt, or feature:session-cards-no-nerd-font"]
 decided = "#17, #27, #33, #35, #37, #231, #235, #317, #321, #322"
 
@@ -1100,7 +1100,7 @@ name = "Session cards status bar effort"
 status = "being built"
 spec = "#317"
 area = "mod-dev"
-does = "Shows the effort level after the model, from the main session's turn.step (before the first step, CLAUDE_CODE_EFFORT_LEVEL or the settings files' effortLevel and the model's own), in the level's colour; a request with no effort clears it; /effort's result row shows a new level at once, with no turn. It never drops, like the model. xhigh and max move (Q82): xhigh's lighter violet runs across the word a letter a frame from its middle letter, max's rainbow (red, orange, yellow, green) turns a colour a frame from the bolt, each from statusbar.py's still frame, at 200 ms a frame, the timer running only while one of them or Fable shows and the bar is not stepped aside. Built (#322)."
+does = "Shows the effort level after the model, from the main session's turn.step (before the first step, CLAUDE_CODE_EFFORT_LEVEL or the settings files' effortLevel and the model's own), in the level's colour; a request with no effort clears it; /effort's result row shows a new level at once, with no turn. It never drops, like the model. xhigh and max are statusbar.py's still frames of the /effort picker's animations (Q83): xhigh's middle letter in a lighter violet, max a red bolt and letters in orange, yellow and green; no timer. Built (#322)."
 needs = ["feature:session-cards-bar-model", "the main loop's turn.step effort", "session.append's local-command-stdout row for /effort"]
 decided = "#317, #322"
 
@@ -1109,7 +1109,7 @@ name = "Session cards status bar model"
 status = "being built"
 spec = "#317"
 area = "mod-dev"
-does = "Shows the model by the engine's display name in bold, in its family's colour, with a matching robot icon; Fable's name is statusbar.py's gold gradient in five palette stops, sweeping a quarter of the name a frame and back (Q82), the robot in its first letter's colour; a model switch (/model's result row, PostModelSwitch) shows at once. Built (#322)."
+does = "Shows the model by the engine's display name in bold, in its family's colour, with a matching robot icon; Fable's name is statusbar.py's gold gradient in five palette stops, held still (Q83), the robot in its first letter's colour; a model switch (/model's result row, PostModelSwitch) shows at once. Built (#322)."
 needs = ["feature:session-cards-computed-colours", "the engine's model label (the usage summary breakdown's modelLabel)", "session.append's local-command-stdout row for /model, and the PostModelSwitch event"]
 decided = "#317, #322"
 

@@ -19,8 +19,8 @@ read left to right:
 
 - **Where you are**: the repo (GitHub in violet, GitLab in its orange with its own icon, read from the origin remote) and the branch (Claude Code shows the PR badge itself; on the hint line the mod draws its `#` in its own yellow and the number in its text colour, underlined, still a link to the PR).
 - **Who is working**: the model and the effort level. Each model and each effort level has its own colour, so you can
-  tell at a glance whether you're on Opus (Claude orange) or Sonnet, at high or medium. Fable's name is a gold gradient that sweeps to and fro, xhigh shimmers and max is a turning rainbow (the
-  bar runs their timer, 5 frames a second, only while one of them shows), and a running Fable subagent's row pulses.
+  tell at a glance whether you're on Opus (Claude orange) or Sonnet, at high or medium. Fable's name is a gold gradient, xhigh has a lighter middle letter and max is a rainbow, all held still,
+  and a running Fable subagent's row pulses.
   The effort is the one the last request used; `/effort` and `/model` show at once, with no turn.
 - **How full the context is**: a meter that reaches 100% at the auto-compact point (about 367k of Opus 5.5's 400k auto-compact
   window, in its 1M context; 267k of the 300k auto-compact window other models get), not at the end of the window. When it's full, it's time to `/clear`.
@@ -929,13 +929,10 @@ plugins and skills and the connectors out of Claude Code sessions (see
   palette's tracks); its icon and numbers take that colour too.
 - Separators, the other icons, the branch name and reset times are in the palette's text colour, so nothing on the line
   is grey. The branch icon is the meters' yellow.
-- Effort runs green, yellow, the bypass red, then xhigh and max moving as the `/effort` picker animates them: xhigh in
-  the violet of `accept edits` with a lighter violet running across it a letter a frame, from its middle letter, then
-  resting two frames; max a rainbow (red, orange, yellow, green) that turns a colour a frame from the bolt. Fable's
-  name is statusbar.py's gold gradient, gold to amber, sweeping a quarter of the name a frame and back. Each starts
-  from statusbar.py's still frame. A frame is 200 ms, half Claude Code's redraw cap; the timer runs only while one
-  of the three is on the bar and the bar is not stepped aside, and each frame redraws the status line alone. The
-  picker's own frame rate is not something a mod can read, so the rate is the bar's own.
+- Effort runs green, yellow, the bypass red, then xhigh and max as the `/effort` picker draws them, held still: xhigh in
+  the violet of `accept edits` with its middle letter in a lighter violet, max a red bolt and letters in orange,
+  yellow and green. Fable's name is a gold gradient, gold to amber from first letter to last, in five steps. No timer
+  runs for any of them.
 - The figures come from Claude Code: usage, cost and the plan windows from the session's usage, the model and its
   name from the session, the repo and branch from the working copy's origin remote, the compact window and the effort
   before the first request from the settings files and `CLAUDE_CODE_AUTO_COMPACT_WINDOW` and
@@ -953,7 +950,7 @@ plugins and skills and the connectors out of Claude Code sessions (see
   (`mods/session-cards/hooks/colour.ts`), each role named after the dark theme key whose colour it keeps on `#0C0C0C`
   (Opus `claude`, Sonnet `ide`, Haiku `planMode`, Mythos `text`; effort `success`, `warning`, `error`, xhigh
   `autoAccept`; the repo and session time `permission`), the meters' green and yellow, GitLab's orange, and the
-  bar's effects, from statusbar.py's colours (xhigh's light `autoAcceptShimmer`, max's `rainbowRed` to
+  bar's still effects, from statusbar.py's colours (xhigh's light `autoAcceptShimmer`, max's `rainbowRed` to
   `rainbowGreen`, Fable's gold in five stops `fableGold1` to `fableGold5`), roles of its own. On the agent rows xhigh
   keeps its middle letter bold, max is `warning` and `success` in turn, and Fable is a magenta of its own,
   chalk-animation's neon, its running row pulsing in it between its magenta and the palette's dim grey. On every

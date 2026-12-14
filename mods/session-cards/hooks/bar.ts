@@ -69,33 +69,14 @@ const FAMILIES: [string, Role][] = [
 ]
 const EFFORTS: Record<string, Role> = { low: 'success', medium: 'warning', high: 'error', xhigh: 'autoAccept', max: 'rainbowRed' }
 
-// The moving effects (#322, Q82: the owner's call to port them live). One frame is FRAME_MS; frame 0 of each is
-// statusbar.py's still frame. The /effort picker's own frame rate is not read from the engine (its code is compiled):
-// these are the bar's own, at half the engine's redraw cap of 10 a second.
-export const FRAME_MS = 200
+// statusbar.py's three effects, held still as it draws them (the owner's Q83, #322): xhigh's shimmer light on its
+// middle letter, max's rainbow from the bolt's red on through the word, and Fable's gold gradient in five stops.
 const RAINBOW: Role[] = ['rainbowRed', 'rainbowOrange', 'rainbowYellow', 'rainbowGreen']
 const GOLD: Role[] = ['fableGold1', 'fableGold2', 'fableGold3', 'fableGold4', 'fableGold5']
 
-/** xhigh's lit letter at `frame`: the middle one first, then on to the end, then two frames dark (null), then from the start. */
-const shimmerAt = (letters: number, frame: number): number | null => {
-  const at = (Math.floor(letters / 2) + frame) % (letters + 2)
-  return at < letters ? at : null
-}
-
-/**
- * The gold stop (0 to 4) of each of `letters` letters at `frame`: frame 0 runs gold to amber, first letter to last;
- * each frame moves the gradient a quarter of the name on, and it turns back at the far end, a sweep to and fro.
- */
-const goldStops = (letters: number, frame: number): number[] =>
-  Array.from({ length: letters }, (_, i) => {
-    const phase = (i / Math.max(letters - 1, 1) + frame / 4) % 2
-    return Math.round((phase <= 1 ? phase : 2 - phase) * (GOLD.length - 1))
-  })
-
-/** Whether the bar shows a moving effect for these figures: Fable's name, or xhigh or max. */
-export const moves = (data: BarData): boolean =>
-  (data.model !== undefined && (modelRole(data.model.id) ?? modelRole(data.model.label)) === 'fable') ||
-  ['xhigh', 'max'].includes(data.effort?.toLowerCase() ?? '')
+/** The gold stop (0 to 4) of each of `letters` letters: gold to amber, first letter to last, linear. */
+const goldStops = (letters: number): number[] =>
+  Array.from({ length: letters }, (_, i) => Math.round((i / Math.max(letters - 1, 1)) * (GOLD.length - 1)))
 
 /** Cells a text takes: one a code point, as a Nerd Font icon past U+FFFF is two UTF-16 units but one cell. */
 export const cellsOf = (text: string): number => [...text].length
@@ -184,7 +165,7 @@ export const modelRole = (name: string): Role | undefined => FAMILIES.find(([fam
 /** `text` in at most `room` cells, cut with an ellipsis (one letter at least). */
 const cutEnd = (text: string, room: number) => (cellsOf(text) <= room ? text : `${[...text].slice(0, Math.max(room - 1, 1)).join('')}…`)
 
-function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number, frame: number): Segment[] {
+function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number): Segment[] {
   const out: Segment[] = []
   const span = (text: string, colour: string | undefined, bold = false): Span => ({ text, colour: colour ?? null, bold })
   // A marker (icon or word) in front of a piece, in `colour`, the text colour by default; none where the set has none.
@@ -211,8 +192,8 @@ function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number, fr
     const role = modelRole(data.model.id) ?? modelRole(data.model.label)
 
     if (role === 'fable') {
-      // statusbar.py's gold gradient, frame by frame (goldStops); the robot takes the first letter's colour.
-      const stops = goldStops(cellsOf(data.model.label), frame)
+      // statusbar.py's gold gradient (goldStops); the robot takes the first letter's colour.
+      const stops = goldStops(cellsOf(data.model.label))
       const letters = [...data.model.label].map((c, i) => span(c, ink[GOLD[stops[i] as number] as Role], true))
       out.push({ spans: [...mark(icons ? ICONS.model : undefined, letters[0]?.colour ?? undefined), ...letters], priority: 0, group: G_MODEL, role: '' })
     } else {
@@ -223,17 +204,16 @@ function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number, fr
     if (data.effort !== undefined) {
       const level = data.effort.toLowerCase()
       const letters = [...data.effort]
-      // xhigh and max move, as the /effort picker animates them (statusbar.py's still frames at frame 0): xhigh's
-      // shimmer light runs across the word, max's rainbow turns from the bolt on.
-      const lit = level === 'xhigh' ? shimmerAt(letters.length, frame) : null
+      // xhigh and max as statusbar.py holds the /effort picker's animations still: xhigh's shimmer light on its middle
+      // letter, max's rainbow going on from the bolt's red (orange, yellow, green, and round again past three letters).
       const word =
         level === 'xhigh'
-          ? letters.map((c, i) => span(c, i === lit ? ink.autoAcceptShimmer : ink.autoAccept))
+          ? letters.map((c, i) => span(c, i === Math.floor(letters.length / 2) ? ink.autoAcceptShimmer : ink.autoAccept))
           : level === 'max'
-            ? letters.map((c, i) => span(c, ink[RAINBOW[(1 + i + frame) % RAINBOW.length] as Role]))
+            ? letters.map((c, i) => span(c, ink[RAINBOW[1 + (i % 3)] as Role]))
             : [span(data.effort, EFFORTS[level] === undefined ? ink.text : ink[EFFORTS[level] as Role])]
-      // The bolt takes the level's colour (max's: the rainbow's first, this frame); the word's dot stays in the text colour.
-      const bolt = level === 'max' ? ink[RAINBOW[frame % RAINBOW.length] as Role] : EFFORTS[level] === undefined ? ink.text : ink[EFFORTS[level] as Role]
+      // The bolt takes the level's colour (max's: the rainbow's red); the word's dot stays in the text colour.
+      const bolt = EFFORTS[level] === undefined ? ink.text : ink[EFFORTS[level] as Role]
       const marker = icons ? mark(ICONS.effort, bolt) : mark(LABELS.effort)
       out.push({ spans: [...marker, ...word], priority: 0, group: G_MODEL, role: '' })
     }
@@ -415,14 +395,14 @@ function overflowOf(row: Segment[], kept: Segment[], separator: Span, pull: stri
  * the repo gives up the difference: its owner first, then its name is cut with an ellipsis; what is left after that
  * comes off the branch's end.
  */
-export function layout(data: BarData, ink: BarInk, icons: boolean, room: number, frame = 0): Layout {
+export function layout(data: BarData, ink: BarInk, icons: boolean, room: number): Layout {
   const separator: Span = { text: SEPARATOR, colour: ink.text ?? null, bold: false }
-  let row = segments(data, ink, icons, 0, frame)
+  let row = segments(data, ink, icons, 0)
   let kept = fit(row, room, separator)
   const over = width(join(kept, separator)) - room
 
   if (over > 0) {
-    row = segments(data, ink, icons, over, frame)
+    row = segments(data, ink, icons, over)
     kept = fit(row, room, separator)
   }
 

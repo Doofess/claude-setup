@@ -46,7 +46,7 @@ const ROLES = {
   meterLow: [0.58779, 0.16873, 149.397], // rgb(76,200,110)
   meterMid: [0.68535, 0.15437, 94.354], // rgb(235,200,60)
   gitlab: [0.54734, 0.1913, 42.955], // rgb(252,109,38), #FC6D26
-  // The bar's moving effects (#322, Q82), from statusbar.py's still frames of the /effort picker's animations: xhigh's
+  // The bar's still effects (#322, Q83), from statusbar.py's still frames of the /effort picker's animations: xhigh's
   // shimmer light on its autoAccept violet, and max's rainbow (red, orange, yellow, green).
   autoAcceptShimmer: [0.66585, 0.10735, 301.198], // rgb(208,180,255)
   rainbowRed: [0.50883, 0.17512, 26.221], // rgb(235,95,87)
