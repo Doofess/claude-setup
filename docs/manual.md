@@ -14,15 +14,19 @@ load their own toolset, so a session loads only what its job uses.
 
 ### The status bar
 
-The line along the bottom of Claude Code, read left to right:
+The line along the bottom of Claude Code, drawn by the session-cards mod (below) from the figures Claude Code hands it,
+read left to right:
 
 - **Where you are**: the repo (GitHub in violet, GitLab in its orange with its own icon, read from the origin remote) and the branch (Claude Code shows the PR badge itself; on the hint line the mod draws its `#` in its own yellow and the number in its text colour, underlined, still a link to the PR).
 - **Who is working**: the model and the effort level. Each model and each effort level has its own colour, so you can
-  tell at a glance whether you're on Opus (Claude orange) or Sonnet, at high or medium. Fable's name is a gold gradient, and a running Fable subagent's row pulses.
+  tell at a glance whether you're on Opus (Claude orange) or Sonnet, at high or medium. Fable's name is its own magenta, and a running Fable subagent's row pulses.
+  The effort is the one the last request used; `/effort` and `/model` show at once, with no turn.
 - **How full the context is**: a meter that reaches 100% at the auto-compact point (about 367k of Opus 5.5's 400k auto-compact
   window, in its 1M context; 267k of the 300k auto-compact window other models get), not at the end of the window. When it's full, it's time to `/clear`.
-- **How much plan is left**: the 5-hour and 7-day usage meters, each with the time until it resets.
-- **What the session has cost**, in green.
+- **How much plan is left**: the 5-hour and 7-day usage meters, each with the time until it resets. A meter keeps its
+  last reading until its reset time, then shows 0% with no reset time; in a new session it is blank until a reply
+  reports it.
+- **What the session has cost**, after a green `$`.
 - **How long the session has run**, beside a clock, both in the repo name's violet.
 
 The meters change colour as they fill: green below 50%, yellow from 50%, orange from 70% and red from 90%. The same
@@ -37,8 +41,8 @@ no room is wasted:
 
 <img src="images/statusbar-narrow.png" width="380" alt="The bar on a very narrow window: the repo cut to c…, then branch, model with its effort and context">
 
-Dropped pieces aren't lost. The session-cards mod (below) moves them onto Claude Code's hint line, beside the
-permissions text:
+Dropped pieces aren't lost. The mod moves them onto Claude Code's hint line, beside the permissions text, from the
+same layout as the bar:
 
 - A reset time whose meter stays on the top row sits right under the meter's first block, without its `→`.
 - A meter that moves takes its reset time with it (`7D ████ 32%  → 4d21h`), its first block under the last meter
@@ -54,10 +58,13 @@ permissions text:
 
 ![At 104 columns the bar keeps repo, branch, model, effort, context and the 5-hour meter; the 7-day meter moves onto the hint line with its reset time, right-aligned](images/hint-overflow.png)
 
-The icons come from a Nerd Font. On a machine without one, the installer switches the bar to short words instead
-(`ctx`, `5H`, `7D`), so it reads fine in any monospace font. It decides after its font step, so the run that installs
-the Nerd Font gives icons, and a later run that finds one takes the words away. To see the bar without starting Claude Code, run
-`python statusbar.py --demo`.
+While a status line command prints something (another app's, say), the mod's bar steps aside: that line shows as it
+is, and no piece of the bar goes on the hint line. The installer still sets `statusbar.py` as that command, so on an
+installed PC its line shows, until the installer retires it.
+
+The icons come from a Nerd Font. With `SESSION_CARDS_NO_NERD_FONT` set, the mod draws short words instead (`ctx`,
+`5H`, `7D`, `session`, a `·` for the effort bolt) and leaves the icons off the cards, so it reads fine in any monospace
+font.
 
 ### Session cards
 
@@ -84,7 +91,7 @@ the Nerd Font gives icons, and a later run that finds one takes the words away. 
   those lines as they are.
 - **Agents** get a row showing the agent type, its model and effort, what it's doing right now, how long it has been
   running and how many tokens it has used. Its icon and verb are in the permission colour too. The model and effort
-  are drawn in the mod's own colours, so they differ from the status bar's: Opus, Sonnet, Haiku and Fable each in a
+  are drawn in the mod's own colours, the same as on its status bar: Opus, Sonnet, Haiku and Fable each in a
   colour of its own (Fable in magenta, apart from the verb's lavender and from every level's colour), Mythos in the
   text colour; each level in its own colour, the bolt before it too, with xhigh violet and its middle letter bold,
   and max a red bolt and letters in yellow and green by turns.
@@ -97,7 +104,7 @@ of 4.5:1 or more, so each keeps as much of its colour as it can. Dimmed words (t
 hint, the shell count) are the palette's own grey, Claude Code's dim grey on dark, not Claude Code's dim. For now the
 mod works it out for `#0C0C0C`, the dark background the cards were drawn for, so they keep the colours of Claude
 Code's dark theme; finding the terminal's real background comes later. With `NO_COLOR` set the mod draws no colour at
-all, and the pieces the mod moves from the status bar keep the bar's colours.
+all, its status bar included.
 
 ![A real session: the prompt card with its time, Claude Code's summary of three tool calls, and an Explore agent row showing Haiku, low effort, 4 s and 7k tokens](images/session-cards.png)
 
@@ -917,26 +924,32 @@ plugins and skills and the connectors out of Claude Code sessions (see
 ### Status bar details
 
 - The context meter's end is the auto-compact window minus 33k: 13k that Claude Code keeps free plus 20k reserved for the reply.
-- Each meter has 8 cells: the filled part in the bright level colour, the rest in a dark shade of the same colour; its
-  icon and numbers take that colour too.
-- Separators, the other icons, the branch name and reset times are sent as exact white rather than the terminal's
-  default foreground (light grey in most schemes), so nothing on the line is grey. The branch icon is the meters' yellow.
+- Each meter has 8 cells: the filled part in the bright level colour, the rest in a dark shade of the same colour (the
+  palette's tracks); its icon and numbers take that colour too.
+- Separators, the other icons, the branch name and reset times are in the palette's text colour, so nothing on the line
+  is grey. The branch icon is the meters' yellow.
 - Effort runs green, yellow, the bypass red, then xhigh and max as the `/effort` picker draws them, held still: xhigh in
-  the violet of `accept edits` with its middle letter lit, max a rainbow that starts at the bolt.
-- The pieces dropped on a narrow terminal are written to `~/.claude/statusbar-overflow/<session_id>.json`, as text with
-  their colours, with where each one goes and the width of the mode label in front of the hint (read from the session
-  transcript); files older than a day are removed. The session-cards mod reads them for the hint line. Beside the
-  plain hints (`? for shortcuts`, `(shift+tab to cycle)`), and beside a hint of only the background pill and the PR
+  the violet of `accept edits` with its middle letter bold, max a red bolt and letters in yellow and green by turns.
+- The figures come from Claude Code: usage, cost and the plan windows from the session's usage, the model and its
+  name from the session, the repo and branch from the working copy's origin remote, the compact window and the effort
+  before the first request from the settings files and `CLAUDE_CODE_AUTO_COMPACT_WINDOW` and
+  `CLAUDE_CODE_EFFORT_LEVEL`. The mod gathers them when the session starts, when usage moves, after each request and
+  turn of the main loop, on `/effort` and `/model`, and once a minute while idle (the one timer, so the session time
+  and reset times move), and keeps them in one small state value that the bar and the hint line both draw from.
+- The pieces dropped on a narrow terminal go on the hint line from the bar's own layout at that width, worked out in
+  memory, with the width of the mode label in front of the hint read from Claude Code's live permission mode. Beside
+  the plain hints (`? for shortcuts`, `(shift+tab to cycle)`), and beside a hint of only the background pill and the PR
   badge while Claude is idle, it draws the line itself, the pill as its own Button that runs `/tasks`; beside any other
   hint it hands the pieces to Claude Code's `tail`, since a rewritten hint turns the engine's pills into dead text. In a
-  GitHub repo the file also holds `pull`, the PR address the mod links the badge's number to.
+  GitHub repo the mod links the badge's number to the PR.
 - Reset times and the session time leave out a zero hour count past a day: `5d`, not `5d0h`.
-- Most of the bar's colours are the colour scheme's own 16; Claude orange, the repo's violet and high effort's red (the
-  red of `bypass permissions on`) are Claude Code's exact theme colours. The mod's own colours come from its palette
+- Every colour of the bar and the cards comes from the mod's palette
   (`mods/session-cards/hooks/colour.ts`), each role named after the dark theme key whose colour it keeps on `#0C0C0C`
-  (Sonnet `ide`, Haiku `planMode`, Mythos `text`; effort `success`, `warning`, `error`, xhigh `autoAccept` with its
-  middle letter bold, max `warning` and `success` in turn), and Fable a magenta of its own, chalk-animation's neon,
-  its running row pulsing in it between its magenta and the palette's dim grey. On every background the palette's
+  (Opus `claude`, Sonnet `ide`, Haiku `planMode`, Mythos `text`; effort `success`, `warning`, `error`, xhigh
+  `autoAccept` with its middle letter bold, max `warning` and `success` in turn; the repo and session time
+  `permission`), the meters' green and yellow and GitLab's orange roles of its own, and Fable a magenta of its own,
+  chalk-animation's neon, its running row pulsing in it between its magenta and the palette's dim grey. On every
+  background the palette's
   tests try (`#0C0C0C`, mid-grey, Solarized dark and light, `#f6f5f3`, white) each colour reads at 4.5:1 or more (a
   coloured word on the light ones at 7:1), and no model's colour sits within 0.05 in OKLab of an effort level's or
   another model's (on mid-grey, where readable leaves little colour, within 0.02). The icons depend

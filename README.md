@@ -8,8 +8,8 @@ A coding-agent setup kept as code: one installer makes every Windows PC look and
 
 - `install.ps1`: one re-runnable command for all of it, plus the terminal's font and colours. The first run on a PC resets it to a clean slate (below).
 - `global/CLAUDE.md`: the global rules every session loads, which make the main agent a team lead.
-- `statusbar.py`: the line in the picture.
-- `mods/session-cards`: a Claude Code mod that restyles the conversation view.
+- `mods/session-cards`: a Claude Code mod that draws the line in the picture and restyles the conversation view.
+- `statusbar.py`: the status line command the installer still sets, which the mod's bar steps aside for, until it retires.
 - `themes/clear.json`: the Claude Code theme.
 - `plugins/lead`: the lead plugin, `pre-merge-review` (a pull request review procedure and `gate.py`) with its merge gate as the plugin's own hook. Every lead agent loads it.
 - `skills/`: `chief-of-staff` (the team lead's procedures and the wiki's conventions) and `advisor-switch`.
@@ -92,11 +92,11 @@ After the first run the installer merges into each machine's own settings: `env`
 
 ### Status bar
 
-Claude Code runs `statusbar.py` every 60 s: session JSON in, one line out. The context meter reaches 100% at the auto-compact point. On a narrow terminal the least important pieces drop, any that still fit come back, and the dropped ones go through a per-session file to the mod, which draws them on the hint line. `tests/test_statusbar.py` covers it, from layout at several widths to remote URL parsing.
+The session-cards mod draws the bar in Claude Code's status line from the figures the engine hands it (`hooks/bar.ts`). The context meter reaches 100% at the auto-compact point. On a narrow terminal the least important pieces drop, any that still fit come back, and the dropped ones go onto the hint line from the same layout, in memory. While a status line command prints something, the mod's bar steps aside for it. The installer still sets `statusbar.py` as that command, run every 60 s (session JSON in, one line out), until the installer retires it; `tests/test_statusbar.py` covers it.
 
 ### Session-cards mod
 
-`register.tsx` uses Claude Code's mod API for prompt cards, one-row tool calls and agent rows with model, effort, time and tokens. Its tests cover those rows and the hint-line placement.
+`register.tsx` uses Claude Code's mod API for the status bar, prompt cards, one-row tool calls and agent rows with model, effort, time and tokens. Its tests cover those rows, the bar at several widths and its data, and the hint-line placement.
 
 ## Testing
 

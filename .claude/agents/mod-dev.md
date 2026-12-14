@@ -32,7 +32,8 @@ You build the session-cards mod: `mods/session-cards` (`hooks/register.tsx`, `ho
 ## Standing seams
 - The hooks, through the `claude-code/testing` harness: events in, rendered rows out (`tests/*.test.tsx`).
 - The pure helpers `register.tsx` exports (`clock`, `promptText` and their kind).
-- The overflow record the status bar writes and the mod reads (`tests/overflow.test.tsx`).
+- The status bar (`tests/bar.test.tsx`, #322): the bar's rows through the harness, from the engine's usage, model, working copy, settings and effort events (the shared fixture `tests/engine.tsx`), and the pure helpers `register.tsx` exports from `hooks/bar.ts` (`compactWindow`, `fmtReset`, `fmtSession`, `fmtTokens`, `remoteRepo`, `settingsFiles`, `shortRepo`), ported from `tests/test_statusbar.py`.
+- The hint line from the bar's shared layout (`tests/overflow.test.tsx`): the pieces a width drops, placed by `placeRow` under their bars.
 - The palette from a background (`tests/palette.test.tsx`, #321): `palette`, `REFERENCE` and the `conversions` counter `register.tsx` exports from `hooks/colour.ts`, and every row's colours through the harness.
 - The mod's source spelling: no literal private-use glyph in its hooks or tests (`tests/test_mod_glyphs.py`, a Python test, as the mod harness cannot read source text; #238).
 
@@ -49,7 +50,7 @@ You build the session-cards mod: `mods/session-cards` (`hooks/register.tsx`, `ho
 - Before you build, Read the "Engine surfaces a mod cannot change" section of `.claude/plugin/skills/live-check/SKILL.md`: engine behaviour the d.ts cannot show. If the ticket asks for one of those surfaces, report that instead of building around it.
 - Your worktree has no `node_modules` and no `tsconfig.json` (both gitignored). The edit hook borrows the lead checkout's Biome.
 - The installed mod loads from the main checkout. Your copy is live only through the live checker (`capture.ps1 -Worktree <your worktree>`): mark each change to how the mod looks, a criterion or not, in your report (step 9).
-- The overflow record is a contract with `statusbar.py`. If a ticket changes its shape, report it so the status bar side gets its own ticket.
+- The mod draws the status bar itself and steps aside while a status line command prints; no file passes between the mod and `statusbar.py` any more. Until the installer retires `statusbar.py`, an installed PC shows its line, not the mod's bar.
 
 ## Guards
 - Stop only processes you started yourself, by their PID, and a kept live-check demo only through `stop-demo.ps1` with its literal token, as the live-check skill says. Never stop `claude.exe`, `WindowsTerminal.exe`, OpenConsole or conhost, and never use a port killer (`kill-port`, `fkill`): Windows Terminal hosts every window and the user's own session is a `claude.exe`.
