@@ -1015,11 +1015,14 @@ function Remove-RetiredStatusBar($settings, [string]$claudeDir, [string]$homeDir
 # The no-Nerd-Font switch (user stories 33 and 34): the session-cards mod draws short words for its Nerd Font glyphs, on
 # the bar and the cards, while SESSION_CARDS_NO_NERD_FONT is set and not empty. The install writes it as "1" into the
 # settings env only while the PC has no Nerd Font ($hasNerdFont, read after the font step, so the run that installs
-# one gives glyphs) and takes it out, whatever its value, once one is there. The PC's other variables stay. Changes
-# $settings in place; returns 'set', 'removed' or '' (nothing to change).
+# one gives glyphs) and takes it out, whatever its value, once one is there. The PC's other variables stay. env counts
+# only in its exact case, as Claude Code reads it (Get-ExactProperty, as Get-NoNerdFontRow reads it): a mis-cased Env is
+# never written to or removed from. With a lone mis-cased block (Env, no env) it refuses, named, as the merge does
+# (Read-SettingsForMerge), since one object cannot hold env beside Env. Changes $settings in place; returns 'set',
+# 'removed' or '' (nothing to change).
 function Set-NoNerdFontEnv($settings, [bool]$hasNerdFont) {
   $name = 'SESSION_CARDS_NO_NERD_FONT'
-  $envProp = $settings.PSObject.Properties['env']
+  $envProp = Get-ExactProperty $settings 'env'
   $envObj = if ($envProp -and (Test-IsObject $envProp.Value)) { $envProp.Value } else { $null }
   $have = if ($envObj) { $envObj.PSObject.Properties[$name] } else { $null }
   if ($hasNerdFont) {
@@ -1028,6 +1031,10 @@ function Set-NoNerdFontEnv($settings, [bool]$hasNerdFont) {
     return 'removed'
   }
   if ($have -and $have.Value -ceq '1') { return '' }
+  if (-not $envProp) {
+    $mis = @(Get-ExactProperties $settings | Where-Object { $_.Name -ieq 'env' -and (Test-IsObject $_.Value) })
+    if ($mis.Count) { throw "settings.json has a mis-cased block that Claude Code does not read (its settings keys are case-sensitive): $($mis[0].Name). Rename it to env, or delete it, then run the install again." }
+  }
   if (-not $envObj) {
     $envObj = [pscustomobject]@{}
     $settings | Add-Member -NotePropertyName env -NotePropertyValue $envObj -Force
