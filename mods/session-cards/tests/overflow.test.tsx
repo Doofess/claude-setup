@@ -1,5 +1,8 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
-import { hintPieces, placeRow } from '../hooks/register'
+import { hintPieces, palette, placeRow, REFERENCE } from '../hooks/register'
+
+/** The cards' colours: the palette on the dark reference background, until the mod finds the terminal's (#323). */
+const INK = palette(REFERENCE)
 
 type On = Parameters<TestBody>[1]
 
@@ -61,7 +64,7 @@ test('test_overflow_is_drawn_after_the_hint', async ($, on) => {
   const ui = await $.ui.mount(HINT_ROW(HINT, 160))
   expect(await line(ui)).toBe(`${HINT}  $1.23`)
   expect((await ui.find({ type: 'Text', text: /^\$1\.23$/ }))?.props.color).toBe('green')
-  expect((await ui.find({ type: 'Text', text: /^\? for shortcuts$/ }))?.props.dimColor).toBe(true)
+  expect((await ui.find({ type: 'Text', text: /^\? for shortcuts$/ }))?.props.color).toBe(INK.dim)
   await ui.unmount()
 })
 
@@ -76,7 +79,7 @@ test('pieces are joined by a bar, spans keep their colour and bold', async ($, o
   expect(first?.props.bold).toBe(true)
   expect((await ui.find({ type: 'Text', text: /^b$/ }))?.props.bold).not.toBe(true)
   expect((await ui.find({ type: 'Text', text: /^c$/ }))?.props.color).toBe('redBright')
-  expect((await ui.find({ type: 'Text', text: /^ │ $/ }))?.props.color).toBe('text')
+  expect((await ui.find({ type: 'Text', text: /^ │ $/ }))?.props.color).toBe(INK.text)
   await ui.unmount()
 })
 
@@ -328,7 +331,7 @@ test('the shield is drawn dim in front of the hint beside the overflow', async (
 
   const ui = await $.ui.mount(HINT_ROW('(shift+tab to cycle)', 160))
   expect(await line(ui)).toBe(`${SHIELD} (shift+tab to cycle)  $1.23`)
-  expect((await ui.find({ type: 'Text', text: /^\u{F0BC5} \(shift\+tab to cycle\)$/u }))?.props.dimColor).toBe(true)
+  expect((await ui.find({ type: 'Text', text: /^\u{F0BC5} \(shift\+tab to cycle\)$/u }))?.props.color).toBe(INK.dim)
   await ui.unmount()
 })
 
@@ -365,7 +368,7 @@ test('right pieces end at the margin', async ($, on) => {
   const text = (await line(ui)) ?? ''
   expect(text.endsWith('$1.23 │ 1h 33m')).toBe(true)
   expect(cellsOf(text)).toBe(120 - 4 - HINT_X - 27)
-  expect((await ui.find({ type: 'Text', text: /^ │ $/ }))?.props.color).toBe('text')
+  expect((await ui.find({ type: 'Text', text: /^ │ $/ }))?.props.color).toBe(INK.text)
   await ui.unmount()
 })
 
@@ -559,8 +562,8 @@ test('idle, a pill hint keeps the placed row, its pill the hook\'s own inverted 
   expect(await ui.find({ type: 'Text', text: /^engine / })).toBeUndefined()
   const pill = await ui.find({ type: 'Text', text: /^1 shell$/ })
   expect(pill?.props.inverse).toBe(true)
-  // The one colour outside ThemeKey: `background` is a token of every built-in palette, so it follows the theme too.
-  expect(pill?.props.color).toBe('background')
+  // The palette's pill: on the dark reference, the #F2F2F2 custom:clear gives the theme's `background`.
+  expect(pill?.props.color).toBe(INK.pill)
   // The cost ends at the margin, as on a plain hint's row: 120 - 4 - HINT_X - 27 cells, the pill's 7 and the cost's 5 in it.
   expect((await ui.find({ type: 'Text', text: /^ +$/ }))?.text.length).toBe(120 - 4 - HINT_X - 27 - 7 - 5)
   expect((await ui.find({ type: 'Text', text: /^\$0\.12$/ }))?.props.color).toBe('green')
@@ -578,7 +581,7 @@ test('a pill hint beside a part the hook does not know keeps the engine\'s line'
   await ui.unmount()
 })
 
-test('the PR badge: its mark in the warning key, its number in text and underlined, a link to the PR', async ($, on) => {
+test('the PR badge: its mark in the warning colour, its number in text and underlined, a link to the PR', async ($, on) => {
   const pull = 'https://github.com/Doofess/claude-setup/pull/'
   const right = [{ rank: 5, spans: [span('$0.12')] }]
   let file = JSON.stringify(record({ label: 0, right, pull }))
@@ -587,11 +590,11 @@ test('the PR badge: its mark in the warning key, its number in text and underlin
   const ui = await $.ui.mount(HINT_ROW(`${HINT} · PR #66`, 120))
   // The test surface writes a link's address out, as a terminal without OSC 8 does.
   expect(await line(ui)).toMatch(/^\? for shortcuts · PR .*#66 +\$0\.12$/)
-  expect((await ui.find({ type: 'Text', text: /^\? for shortcuts · $/ }))?.props.dimColor).toBe(true)
-  expect((await ui.find({ type: 'Text', text: /^PR $/ }))?.props.dimColor).toBe(true)
-  expect((await ui.find({ type: 'Text', text: /^#$/ }))?.props.color).toBe('warning')
+  expect((await ui.find({ type: 'Text', text: /^\? for shortcuts · $/ }))?.props.color).toBe(INK.dim)
+  expect((await ui.find({ type: 'Text', text: /^PR $/ }))?.props.color).toBe(INK.dim)
+  expect((await ui.find({ type: 'Text', text: /^#$/ }))?.props.color).toBe(INK.warningMark)
   const number = await ui.find({ type: 'Text', text: /^66$/ })
-  expect(number?.props.color).toBe('text')
+  expect(number?.props.color).toBe(INK.text)
   expect(number?.props.underline).toBe(true)
   expect((await ui.find({ type: 'Link' }))?.props.href).toBe(`${pull}66`)
   await ui.unmount()
@@ -599,7 +602,7 @@ test('the PR badge: its mark in the warning key, its number in text and underlin
   // Beside the pill, idle, too; no address the status bar wrote (or one that is not https), no link.
   file = JSON.stringify(record({ label: 0, right, pull: 'javascript:alert(1)' }))
   const pill = await $.ui.mount(HINT_ROW('PR #66 · 1 shell', 120))
-  expect((await pill.find({ type: 'Text', text: /^#$/ }))?.props.color).toBe('warning')
+  expect((await pill.find({ type: 'Text', text: /^#$/ }))?.props.color).toBe(INK.warningMark)
   expect((await pill.find({ type: 'Text', text: /^1 shell$/ }))?.props.inverse).toBe(true)
   expect(await pill.find({ type: 'Link' })).toBeUndefined()
   await pill.unmount()

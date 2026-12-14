@@ -1,6 +1,9 @@
 import { expect, test, type TestBody } from 'claude-code/testing'
 
-import { describeTool, rowText } from '../hooks/register'
+import { describeTool, palette, REFERENCE, rowText } from '../hooks/register'
+
+/** The cards' colours: the palette on the dark reference background, until the mod finds the terminal's (#323). */
+const INK = palette(REFERENCE)
 
 const TOOL = (tool: string, input: unknown, props: object = {}, extra: object = {}) =>
   ({
@@ -68,30 +71,30 @@ test('test_long_command_is_cut_to_the_row', () => {
   expect(rowText(d, 'done', 40)).not.toContain('second')
 })
 
-test('a running row and a done row: the icon and the verb in the permission key, the detail in text', async ($, on) => {
+test('a running row and a done row: the icon and the verb in the permission colour, the detail in text', async ($, on) => {
   engine(on)
 
   const running = await $.ui.mount(TOOL('Bash', BASH, { isRunning: true }))
   const box = await running.find({ type: 'Box' })
   expect(box?.props.flexDirection).toBe('row')
-  expect((await running.find({ type: 'Text', text: /^\uf120 $/ }))?.props.color).toBe('permission')
+  expect((await running.find({ type: 'Text', text: /^\uf120 $/ }))?.props.color).toBe(INK.permissionMark)
 
   const verb = await running.find({ type: 'Text', text: /^Running$/ })
   expect(verb?.props.bold).toBe(true)
-  expect(verb?.props.color).toBe('permission')
-  expect((await running.find({ type: 'Text', text: /Show status/ }))?.props.color).toBe('text')
+  expect(verb?.props.color).toBe(INK.permission)
+  expect((await running.find({ type: 'Text', text: /Show status/ }))?.props.color).toBe(INK.text)
   expect(await running.find({ type: 'Text', text: /✗|stopped/ })).toBeUndefined()
   await running.unmount()
 
   const done = await $.ui.mount(TOOL('Bash', BASH))
   const ran = await done.find({ type: 'Text', text: /^Ran$/ })
   expect(ran?.props.bold).toBe(true)
-  expect(ran?.props.color).toBe('permission')
+  expect(ran?.props.color).toBe(INK.permission)
   expect(await done.find({ type: 'Text', text: /^Running$/ })).toBeUndefined()
   await done.unmount()
 })
 
-test('rows that never fold into a count line: the icon and the verb in the permission key', async ($, on) => {
+test('rows that never fold into a count line: the icon and the verb in the permission colour', async ($, on) => {
   // Reads, searches and (in fullscreen) shell commands fold into the engine's ToolGroup line, which the mod leaves
   // alone (the user's decision of 2026-12-06); these rows stay the mod's, AskUserQuestion's among them.
   engine(on)
@@ -108,8 +111,8 @@ test('rows that never fold into a count line: the icon and the verb in the permi
 
   for (const [tool, input, icon, verb] of rows) {
     const ui = await $.ui.mount(TOOL(tool, input))
-    expect([tool, (await ui.find({ type: 'Text', text: icon }))?.props.color]).toEqual([tool, 'permission'])
-    expect([tool, (await ui.find({ type: 'Text', text: verb }))?.props.color]).toEqual([tool, 'permission'])
+    expect([tool, (await ui.find({ type: 'Text', text: icon }))?.props.color]).toEqual([tool, INK.permissionMark])
+    expect([tool, (await ui.find({ type: 'Text', text: verb }))?.props.color]).toEqual([tool, INK.permission])
     await ui.unmount()
   }
 })
@@ -130,14 +133,14 @@ test('test_failed_call_adds_a_mark', async ($, on) => {
   const failed = await $.ui.mount(TOOL('Bash', BASH, { isErrored: true }))
   const mark = await failed.find({ type: 'Text', text: /✗/ })
   expect(mark?.text).toBe(' ✗')
-  expect(mark?.props.color).toBe('error')
-  expect((await failed.find({ type: 'Text', text: /^Ran$/ }))?.props.color).toBe('permission')
+  expect(mark?.props.color).toBe(INK.errorMark)
+  expect((await failed.find({ type: 'Text', text: /^Ran$/ }))?.props.color).toBe(INK.permission)
   await failed.unmount()
 
   const stopped = await $.ui.mount(TOOL('Bash', BASH, { isInterrupted: true }))
   const note = await stopped.find({ type: 'Text', text: /stopped/ })
   expect(note?.text).toBe(' (stopped)')
-  expect(note?.props.color).toBe('text')
+  expect(note?.props.color).toBe(INK.text)
   await stopped.unmount()
 })
 

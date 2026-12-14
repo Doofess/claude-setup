@@ -3,8 +3,8 @@
 ## chalk-animation 2.0.3
 
 - Source: https://github.com/bokub/chalk-animation (MIT)
-- What was taken: the `neon` effect, a two-frame animation that alternates every 500 ms. Its colours are replaced; only the timing and the dim/bold alternation remain.
-- Where it is used: `hooks/neon.ts` in this folder.
+- What was taken: the `neon` effect, a two-frame animation that alternates every 500 ms: its timing, its dim/bold alternation, and its bright colour, rgb(213,70,242), as Fable's palette colour on the dark reference background. Its dim colour is replaced by the palette's dim grey.
+- Where it is used: `hooks/neon.ts` and `hooks/colour.ts` in this folder.
 
 The upstream licence, as published in the repository at version 2.0.3:
 

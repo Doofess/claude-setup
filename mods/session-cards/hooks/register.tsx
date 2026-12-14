@@ -1,10 +1,29 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, ThemeKey, Timer } from 'claude-code'
+import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import type { PromptTimes, TurnRecord } from '../types'
+import { conversions, palette, REFERENCE, type Palette, type Role } from './colour'
 import { neon, NEON_MS } from './neon'
 
-export type { TurnRecord }
+export type { Palette, Role, TurnRecord }
+export { conversions, palette, REFERENCE }
+
+/**
+ * The colours the mod draws: the palette on REFERENCE, today's dark background, until the mod finds the terminal's
+ * (#323). Built here, once; a draw only reads it.
+ */
+const INK: Palette = palette(REFERENCE)
+
+/** What a draw reads under NO_COLOR: no colour for any role. */
+const NO_INK = Object.fromEntries(Object.keys(INK).map(role => [role, undefined])) as Readonly<Record<keyof Palette, undefined>>
+
+type Ink = Palette | typeof NO_INK
+
+/**
+ * The palette key a mark (an icon, a card border) of a role's colour is drawn in: its hue's mark, which on a light
+ * background reads at 4.5:1 where its word reads at 7:1, and on dark is its word's colour; a grey's is the grey.
+ */
+const markOf = (role: Role): keyof Palette => (role === 'text' || role === 'dim' || role === 'pill' ? role : `${role}Mark`)
 
 
 /** Claude Code's own wrapper lines around a pasted block: `<pasted_content …>` and `</pasted_content …>`. */
@@ -165,50 +184,47 @@ export function rowText(d: Described, state: RowState, width: number): string {
   return cut(`${d.icon} ${verb} ${d.detail}${MARK[state]}`, width)
 }
 
-// Every colour the mod draws itself is a theme key (ThemeKey in claude-code.d.ts), so the rows follow the light,
-// dark, daltonized, ansi and custom themes with no code of their own.
+// Every colour the mod draws is a role of the colour module's palette (./colour.ts), worked out from the terminal
+// background; the roles are named after the theme keys whose dark colours they keep on REFERENCE.
 const FAMILIES = ['opus', 'sonnet', 'haiku', 'fable', 'mythos'] as const
-const FAMILY_COLOURS: Record<(typeof FAMILIES)[number], ThemeKey> = {
+const FAMILY_COLOURS: Record<(typeof FAMILIES)[number], Role> = {
   opus: 'claude',
-  sonnet: 'ide', // the one plain blue that stays blue in every theme
+  sonnet: 'ide',
   haiku: 'planMode',
-  // Keys whose colours no effort level and no other model share in any built-in theme (checked against the 2.1.337
-  // palettes in agents.test.tsx): magenta is xhigh's in the ansi themes, and the other blues are `permission`'s or
-  // `ide`'s, so one model is the blue `remember` and the other plain text. The colour module replaces these.
-  fable: 'remember',
+  // Fable's own colour, apart from the verb's `permission` and from every effort level's (#235, item 2).
+  fable: 'fable',
   mythos: 'text',
 }
-const EFFORT_COLOURS: Record<string, ThemeKey> = {
+const EFFORT_COLOURS: Record<string, Role> = {
   low: 'success',
   medium: 'warning',
   high: 'error', // the red of `bypass permissions on`, as the status bar draws it
-  // xhigh and max are still frames of the /effort picker's animations, drawn in theme keys that differ from the
-  // status bar's colours: xhigh's shimmer lit on its middle letter (bold, as no key is a lighter violet in light
-  // themes too), max's rainbow starting at the bolt (red) and running on through the word.
+  // xhigh and max are still frames of the /effort picker's animations: xhigh's shimmer lit on its middle letter
+  // (bold), max's rainbow starting at the bolt (red) and running on through the word.
   xhigh: 'autoAccept',
   max: 'error',
 }
 /** The status bar's model icon (md-robot), drawn before an agent's model in the model's colour. */
 const ROBOT = '\u{F06A9}'
-// Yellow and green, the steps after the bolt's red, in turn. Orange is Opus's (`claude`) and blue Fable's, so neither.
-const RAINBOW: ThemeKey[] = ['warning', 'success']
+// Yellow and green, the steps after the bolt's red, in turn. Orange is Opus's and magenta Fable's, so neither.
+const RAINBOW: Role[] = ['warning', 'success']
 
 const familyOf = (model: string) => FAMILIES.find(family => model.toLowerCase().includes(family))
 
-/** The theme key for a model name or id, undefined when unknown: theme keys, which differ from the status bar's colours. */
-export function modelColour(model: string): ThemeKey | undefined {
+/** The palette role for a model name or id, undefined when unknown. */
+export function modelColour(model: string): Role | undefined {
   const family = familyOf(model)
 
   return family === undefined ? undefined : FAMILY_COLOURS[family]
 }
 
-/** The theme key for an effort level, undefined when unknown. */
-export function effortColour(level: string): ThemeKey | undefined {
+/** The palette role for an effort level, undefined when unknown. */
+export function effortColour(level: string): Role | undefined {
   return EFFORT_COLOURS[level]
 }
 
-/** An effort level as coloured runs: xhigh and max letter by letter, as the /effort picker draws them, held still. */
-export function effortLetters(level: string): { text: string; color: ThemeKey; bold?: true }[] {
+/** An effort level as runs of palette roles: xhigh and max letter by letter, as the /effort picker draws them, held still. */
+export function effortLetters(level: string): { text: string; color: Role; bold?: true }[] {
   const letters = [...level]
 
   if (level === 'xhigh') {
@@ -218,7 +234,7 @@ export function effortLetters(level: string): { text: string; color: ThemeKey; b
   }
 
   if (level === 'max') {
-    return letters.map((text, i) => ({ text, color: RAINBOW[i % RAINBOW.length] as ThemeKey }))
+    return letters.map((text, i) => ({ text, color: RAINBOW[i % RAINBOW.length] as Role }))
   }
 
   return [{ text: level, color: effortColour(level) ?? 'text' }]
@@ -549,9 +565,9 @@ const PILL = new RegExp(
 /** The PR badge as the hint line reads it: `PR #12`, or GitLab's `MR !12`. */
 const PR_BADGE = /^([PM]R) ([#!])(\d+)$/
 
-/** The PR badge's mark in the theme's yellow, its number in its text colour: both follow light and dark. */
-const BADGE_MARK: ThemeKey = 'warning'
-const BADGE_NUMBER: ThemeKey = 'text'
+/** The PR badge's mark in the palette's yellow, its number in its text colour. */
+const BADGE_MARK: Role = 'warning'
+const BADGE_NUMBER: Role = 'text'
 
 /** One part of a hint the hook draws: dim text, the PR badge, or the background-tasks pill. */
 export type HintPiece =
@@ -667,7 +683,8 @@ function parseOverflow(text: string): Overflow | null {
 // By code point: a Nerd Font icon past U+FFFF (the clock, the robot) is two UTF-16 units but one cell.
 const widthOf = (piece: Span[]): number => piece.reduce((sum, span) => sum + [...span.text].length, 0)
 
-const separatorSpan: Span = { text: SEPARATOR, colour: 'text', bold: false }
+/** The bar between pieces, in the palette's text colour (a NO_COLOR draw leaves every span's colour out). */
+const separatorSpan: Span = { text: SEPARATOR, colour: INK.text, bold: false }
 
 /** The pieces joined by the separator, as one run of spans. */
 const joined = (pieces: Span[][]): Span[] => pieces.flatMap((piece, i) => (i === 0 ? piece : [separatorSpan, ...piece]))
@@ -775,7 +792,24 @@ export function fitPieces(pieces: Span[][], hintWidth: number, room: number): Sp
   return fits
 }
 
+/** NO_COLOR (no-color.org): set and not empty, the mod draws no colour. A refused read counts as unset. */
+async function noColourIn($: EngineInterface): Promise<boolean> {
+  return ((await $.env.get('NO_COLOR').catch(() => undefined)) ?? '') !== ''
+}
+
+/** Whether NO_COLOR is set, as last read: at the session's start, or at the first draw after a hot reload (which raises none). */
+type Colouring = { none?: boolean }
+
+/** The colours a draw uses: the palette, or none under NO_COLOR. */
+async function inkOf($: EngineInterface, colouring: Colouring): Promise<Ink> {
+  colouring.none ??= await noColourIn($)
+
+  return colouring.none ? NO_INK : INK
+}
+
 export const register: Register = on => {
+  const colouring: Colouring = {}
+
   // What the mod knows of each subagent, by the Agent call's tool_use_id, and
   // the subagent id its loop's events carry, mapped back to that tool_use_id.
   // A hot reload empties both; rows are then the unknown kind until the next spawn.
@@ -833,6 +867,7 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     interactive = e.isInteractive
+    colouring.none = await noColourIn($)
     overflowFolder = undefined
     commandsFresh = false
 
@@ -1191,21 +1226,22 @@ export const register: Register = on => {
     const running = shells.size
 
     const line = turnLine(record)
+    const ink = await inkOf($, colouring)
     const { Box, Text } = $.ui.resolve(e)
 
     // The engine's line keeps a blank line above it; the row it replaces is that whole line.
     return (
       <Box flexDirection="row" width="100%" marginTop={1}>
         <Box minWidth={2}>
-          <Text color="claude">✻</Text>
+          <Text color={ink.claudeMark}>✻</Text>
         </Box>
-        <Text dimColor>{`${word} for`}</Text>
+        <Text color={ink.dim}>{`${word} for`}</Text>
         <Text>{' '}</Text>
-        <Text bold color="text">
+        <Text bold color={ink.text}>
           {line.duration}
         </Text>
-        <Text color="success">{` · done ${line.done}`}</Text>
-        {running > 0 && <Text dimColor>{` · ${running} ${running === 1 ? 'shell' : 'shells'} still running`}</Text>}
+        <Text color={ink.success}>{` · done ${line.done}`}</Text>
+        {running > 0 && <Text color={ink.dim}>{` · ${running} ${running === 1 ? 'shell' : 'shells'} still running`}</Text>}
       </Box>
     )
   })
@@ -1320,9 +1356,10 @@ export const register: Register = on => {
     }
 
     const { Box, Text } = $.ui.resolve(e)
+    const ink = await inkOf($, colouring)
     const { text } = e.props
     // A slash command's row (the one /compact keeps reaches here; a typed one is the engine's echo) is a card in the
-    // permission blue of the command output cards. A prompt that starts with a path (`/tmp is full`) names no command.
+    // permission violet of the command output cards. A prompt that starts with a path (`/tmp is full`) names no command.
     const name = /^\/(\S+)/.exec(text)?.[1]
 
     if (name !== undefined && !commandsFresh) {
@@ -1332,8 +1369,8 @@ export const register: Register = on => {
 
     if (name !== undefined && commandNames.has(name)) {
       return (
-        <Box borderStyle="round" borderColor="permission" paddingX={1}>
-          <Text color="permission" bold>
+        <Box borderStyle="round" borderColor={ink.permissionMark} paddingX={1}>
+          <Text color={ink.permission} bold>
             {`\u{F120}  You ran ${text}`}
           </Text>
         </Box>
@@ -1389,8 +1426,8 @@ export const register: Register = on => {
     const header = `\u{F007}  You prompted${at === null ? '' : ` · ${clock(at)}`}`
 
     return (
-      <Box flexDirection="column" borderStyle="round" borderColor="claude" paddingX={1}>
-        <Text color="claude" bold>
+      <Box flexDirection="column" borderStyle="round" borderColor={ink.claudeMark} paddingX={1}>
+        <Text color={ink.claude} bold>
           {header}
         </Text>
         <Text>{promptText(text)}</Text>
@@ -1411,11 +1448,13 @@ export const register: Register = on => {
     }
 
     const { Box, Text } = $.ui.resolve(e)
+    const ink = await inkOf($, colouring)
     const { command, args, isErrored } = e.props
-    const colour = isErrored ? 'error' : 'permission'
+    const role: Role = isErrored ? 'error' : 'permission'
+    const colour = ink[role]
 
     return (
-      <Box flexDirection="column" borderStyle="round" borderColor={colour} paddingX={1}>
+      <Box flexDirection="column" borderStyle="round" borderColor={ink[markOf(role)]} paddingX={1}>
         <Text color={colour} bold>
           {`\u{F120}  /${command}${args === '' ? '' : ` ${args}`}`}
         </Text>
@@ -1433,8 +1472,9 @@ export const register: Register = on => {
     }
 
     const { Box, Text } = $.ui.resolve(e)
+    const ink = await inkOf($, colouring)
 
-    // Every row the mod draws here puts its icon and verb in the permission key, an Agent row's too. Reads, searches
+    // Every row the mod draws here puts its icon and verb in the permission colour, an Agent row's too. Reads, searches
     // and (in fullscreen) shell commands fold into the engine's ToolGroup count line, which the mod leaves as it is.
     if (tool === 'Agent') {
       const columns = e.viewport?.columns ?? 120
@@ -1456,11 +1496,11 @@ export const register: Register = on => {
 
         return (
           <Box flexDirection="row">
-            <Text color="permission">{'\u{F0C0} '}</Text>
-            <Text color="permission" bold>
+            <Text color={ink.permissionMark}>{'\u{F0C0} '}</Text>
+            <Text color={ink.permission} bold>
               {running ? 'Running' : 'Ran'}
             </Text>
-            <Text color="text">{` ${type}  ${cut(asString(field(input, 'description')), columns - head.length)}`}</Text>
+            <Text color={ink.text}>{` ${type}  ${cut(asString(field(input, 'description')), columns - head.length)}`}</Text>
           </Box>
         )
       }
@@ -1476,7 +1516,13 @@ export const register: Register = on => {
       const row = agentRow(record, now)
       const pulsing = row.verb === 'Running' && familyOf(row.model ?? '') === 'fable'
       const frame = pulsing ? await read($, neonTick) : 0
-      const modelStyle = pulsing ? neon(frame) : familyOf(row.model ?? '') === 'fable' ? { bold: true } : {}
+      const modelRole = (row.model === undefined ? undefined : modelColour(row.model)) ?? 'text'
+      const effortRole = (row.effort === undefined ? undefined : effortColour(row.effort)) ?? 'text'
+      // The neon's dim frame in the palette's dim grey (what the engine's dimColor drew over any colour), its bright one
+      // bold in Fable's own; a finished Fable row stays bold.
+      const pulse = pulsing ? neon(frame) : undefined
+      const modelText = pulse?.dim === true ? ink.dim : ink[modelRole]
+      const modelBold = pulse === undefined ? familyOf(row.model ?? '') === 'fable' : pulse.bold
       const mark = isInterrupted ? ' (stopped)' : isErrored ? ' ✗' : ''
       const tail = `   ${row.elapsed} · ${row.tokens}`
       const fixed =
@@ -1489,23 +1535,23 @@ export const register: Register = on => {
 
       return (
         <Box flexDirection="row">
-          <Text color="permission">{'\u{F0C0} '}</Text>
-          <Text color="permission" bold>
+          <Text color={ink.permissionMark}>{'\u{F0C0} '}</Text>
+          <Text color={ink.permission} bold>
             {row.verb}
           </Text>
-          <Text color="text">{` ${row.type}`}</Text>
-          {row.model !== undefined && <Text color="text">{' · '}</Text>}
-          {row.model !== undefined && <Text color={modelColour(row.model) ?? 'text'}>{`${ROBOT} `}</Text>}
-          {row.model !== undefined && <Text color={modelColour(row.model) ?? 'text'} {...modelStyle}>
+          <Text color={ink.text}>{` ${row.type}`}</Text>
+          {row.model !== undefined && <Text color={ink.text}>{' · '}</Text>}
+          {row.model !== undefined && <Text color={ink[markOf(modelRole)]}>{`${ROBOT} `}</Text>}
+          {row.model !== undefined && <Text color={modelText} bold={modelBold}>
               {row.model}
             </Text>}
-          {/* The bolt between model and effort takes the level's colour (its theme key, not the status bar's colour). */}
-          {row.effort !== undefined && <Text color={effortColour(row.effort) ?? 'text'}>{' \u{F0E7} '}</Text>}
-          {row.effort !== undefined && effortLetters(row.effort).map(run => <Text color={run.color} bold={run.bold}>{run.text}</Text>)}
-          <Text color="text">{`  ${cut(row.action, columns - fixed)}`}</Text>
-          {mark === ' ✗' && <Text color="error">{mark}</Text>}
-          {mark === ' (stopped)' && <Text color="text">{mark}</Text>}
-          <Text color="text">{tail}</Text>
+          {/* The bolt between model and effort takes the level's colour. */}
+          {row.effort !== undefined && <Text color={ink[markOf(effortRole)]}>{' \u{F0E7} '}</Text>}
+          {row.effort !== undefined && effortLetters(row.effort).map(run => <Text color={ink[run.color]} bold={run.bold}>{run.text}</Text>)}
+          <Text color={ink.text}>{`  ${cut(row.action, columns - fixed)}`}</Text>
+          {mark === ' ✗' && <Text color={ink.errorMark}>{mark}</Text>}
+          {mark === ' (stopped)' && <Text color={ink.text}>{mark}</Text>}
+          <Text color={ink.text}>{tail}</Text>
         </Box>
       )
     }
@@ -1516,16 +1562,16 @@ export const register: Register = on => {
     const mark = MARK[state]
     const room = (e.viewport?.columns ?? 120) - `${d.icon} ${verb} `.length - mark.length
 
-    // The icon and the verb in the permission key (blue-violet in light themes, lavender in dark), the detail in text.
+    // The icon and the verb in the permission colour (lavender on the dark reference), the detail in text.
     return (
       <Box flexDirection="row">
-        <Text color="permission">{`${d.icon} `}</Text>
-        <Text color="permission" bold>
+        <Text color={ink.permissionMark}>{`${d.icon} `}</Text>
+        <Text color={ink.permission} bold>
           {verb}
         </Text>
-        <Text color="text">{` ${cut(d.detail, room)}`}</Text>
-        {state === 'failed' && <Text color="error">{mark}</Text>}
-        {state === 'stopped' && <Text color="text">{mark}</Text>}
+        <Text color={ink.text}>{` ${cut(d.detail, room)}`}</Text>
+        {state === 'failed' && <Text color={ink.errorMark}>{mark}</Text>}
+        {state === 'stopped' && <Text color={ink.text}>{mark}</Text>}
       </Box>
     )
   })
@@ -1623,37 +1669,40 @@ export const register: Register = on => {
     }
 
     const { Box, Text, Link, Button } = $.ui.resolve(e)
+    const ink = await inkOf($, colouring)
+    const colourless = ink === NO_INK
     let at = cells
 
-    // The record's spans keep the colours statusbar.py gave them until the status bar moves into the mod.
+    // The record's spans keep the colours statusbar.py gave them until the status bar moves into the mod; under
+    // NO_COLOR they go too.
     const rest = placed.map(piece => {
       const gap = piece.col - at
       at = piece.col + widthOf(piece.spans)
       return [
         <Text>{' '.repeat(gap)}</Text>,
         ...piece.spans.map(span => (
-          <Text color={span.colour ?? undefined} bold={span.bold === true} underline={span.underline === true}>
+          <Text color={colourless ? undefined : span.colour ?? undefined} bold={span.bold === true} underline={span.underline === true}>
             {span.text}
           </Text>
         )),
       ]
     })
 
-    // The hint dim, but the PR badge: its mark in the `warning` key and its number in `text`, underlined, a link to the PR when the
-    // status bar knows the repo (the engine's badge is one, and a rewritten line would lose it).
+    // The hint dim, but the PR badge: its mark in the palette's yellow and its number in its text colour, underlined, a
+    // link to the PR when the status bar knows the repo (the engine's badge is one, and a rewritten line would lose it).
     const run = (part: Exclude<HintPiece, { kind: 'pill' }>) => {
       if (part.kind === 'text') {
-        return <Text dimColor>{part.text}</Text>
+        return <Text color={ink.dim}>{part.text}</Text>
       }
 
       const number = [
-        <Text color={BADGE_MARK}>{part.mark}</Text>,
-        <Text color={BADGE_NUMBER} underline>
+        <Text color={ink[markOf(BADGE_MARK)]}>{part.mark}</Text>,
+        <Text color={ink[BADGE_NUMBER]} underline>
           {part.number}
         </Text>,
       ]
       return [
-        <Text dimColor>{`${part.word} `}</Text>,
+        <Text color={ink.dim}>{`${part.word} `}</Text>,
         overflow.pull !== undefined && part.mark === '#' ? <Link href={`${overflow.pull}${part.number}`}>{number}</Link> : number,
       ]
     }
@@ -1668,15 +1717,14 @@ export const register: Register = on => {
       )
     }
 
-    // The pill inverted at rest, as the engine's is under the pointer; a press opens the background tasks list.
-    // `background` is not in ThemeKey but is a token of every built-in palette (dark rgb(0,204,204), light
-    // rgb(0,153,153), the ansi ones cyan, 2.1.337), so it follows the theme as a key does: the pill's own colour.
+    // The pill inverted at rest, as the engine's is under the pointer; a press opens the background tasks list. Its
+    // colour is the palette's pill, which keeps the #F2F2F2 custom:clear gives the theme's `background` on REFERENCE.
     return (
       <Box flexDirection="row">
         {parts.map(part =>
           part.kind === 'pill' ? (
             <Button key="tasks" plain onPress={() => void $.command.run({ command: 'tasks' })}>
-              <Text color="background" inverse>
+              <Text color={ink.pill} inverse>
                 {part.text}
               </Text>
             </Button>
