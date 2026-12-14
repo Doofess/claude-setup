@@ -55,8 +55,19 @@ test('thousands of prompts, 20 KB ones among them, keep the prompt store small, 
   const big = 'x'.repeat(20_000)
   const text = (i: number) => (i % 4 === 0 ? `p${i} ${big}` : `p${i}`)
 
+  // Each prompt's row is appended by the door `prompt` under a uuid, which its row draws under (d.ts 2.1.346
+  // `SessionAppendInput`; engine-scout, agent-wiki `shared/notes/claude-code/2026-12-14-prompt-typed-over-running-
+  // turn.md`, item 3). A uuid's full length, so the store holds what it would.
+  const uuid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`
+
   for (let i = 0; i < 2000; i++) {
     await $.prompt.submit({ text: text(i), wait: false, origin: { kind: 'composer' } })
+    await $.session.append({
+      message: { type: 'user', role: 'user', content: [{ type: 'text', text: text(i) }] },
+      door: 'prompt',
+      origin: { kind: 'composer' },
+      uuid: uuid(i),
+    })
     await time.advance(60_000)
   }
 
@@ -65,12 +76,12 @@ test('thousands of prompts, 20 KB ones among them, keep the prompt store small, 
   expect(sizes.total()).toBeLessThan(STATE_LIMIT)
 
   // The last 20 KB prompt, p1996, was submitted four prompts (4 minutes) before the clock's time now.
-  const last = await $.ui.mount(MESSAGE('m-last', text(1996)))
+  const last = await $.ui.mount(MESSAGE(uuid(1996), text(1996)))
   expect(await header(last)).toBe(`${HEADER} · ${clock(time.now() - 4 * 60_000)}`)
   await last.unmount()
 
   // The oldest prompts have dropped out of the store: their cards have no time.
-  const first = await $.ui.mount(MESSAGE('m-first', text(0)))
+  const first = await $.ui.mount(MESSAGE(uuid(0), text(0)))
   expect(await header(first)).toBe(HEADER)
   await first.unmount()
 })

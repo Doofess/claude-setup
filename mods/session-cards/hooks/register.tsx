@@ -382,154 +382,86 @@ async function end($: EngineInterface, record: AgentRecord): Promise<void> {
 }
 
 /**
- * The transcript as far as the mod has read it, oldest first: each row's uuid (a message row's `e.requestId`, 2.1.346)
- * and, for a user row with text, its key; a row the mod has drawn takes its own text's key. `place` finds a row by
- * its uuid. The text itself is never kept.
- */
-type Transcript = { rows: { uuid: string; key?: string }[]; place: Map<string, number> }
-
-/** How many rows one `$.session.messages` read returns at most (d.ts: "the newest 4096 entries"), and how many the mod keeps. */
-const READ = 4096
-const ROWS_KEPT = 10_000
-
-/** A kept prompt's anchor when the transcript was empty: the transcript's start, in the session of that id. */
-const START = 'start:'
-
-/**
- * Reads the transcript on from its newest row the mod has (`after`), or its newest READ rows when it has none or that
- * row is gone (cleared, rewound or left behind a compaction: `{ deny }`, d.ts). False when it cannot be read.
- */
-async function readOn($: EngineInterface, t: Transcript): Promise<boolean> {
-  try {
-    for (;;) {
-      const last = t.rows.at(-1)?.uuid
-      let read = last === undefined ? await $.session.messages({ last: READ }) : await $.session.messages({ after: last })
-      let whole = last === undefined
-
-      if (!Array.isArray(read)) {
-        t.rows = []
-        read = await $.session.messages({ last: READ })
-        whole = true
-
-        if (!Array.isArray(read)) {
-          return false
-        }
-      }
-
-      for (const m of read) {
-        if (m.uuid !== undefined) {
-          t.rows.push({ uuid: m.uuid, key: m.role === 'user' && m.text !== '' ? promptKey(m.text) : undefined })
-        }
-      }
-
-      if (whole || read.length < READ) {
-        break
-      }
-    }
-  } catch {
-    return false
-  }
-
-  t.rows = t.rows.slice(-ROWS_KEPT)
-  t.place = new Map(t.rows.map((row, i) => [row.uuid, i]))
-
-  return true
-}
-
-/**
- * The kept prompt the row `uuid` was, by the transcript, or null for none: a row from before every kept prompt (an
- * earlier session's, under `claude --continue`), or one whose record dropped out.
+ * Binds the row a kept prompt became to it, at the row's `session.append` (which "fires ... before it is stored", with
+ * the row's `uuid`, "the same in the transcript file and on every later read"; d.ts 2.1.346). The row's `ui.render`
+ * `requestId` is that uuid (engine-scout, 2.1.346: agent-wiki `shared/notes/claude-code/2026-12-14-prompt-typed-over-
+ * running-turn.md`).
  *
- * A prompt typed while the session was idle starts a turn as a user message: its row is the first row of its key
- * after its anchor (the transcript's newest row when it was submitted) and after the row the prompt before it took,
- * so rows pair in the transcript's order, however they are drawn. A prompt whose anchor the transcript no longer
- * holds (before a /clear) pairs with nothing.
- *
- * A prompt typed over a running turn (`mid`), a turn a background agent keeps running too, may be delivered into it:
- * the engine files it as a `queued_command` attachment, which `$.session.messages` does not list, or may start a turn
- * of its own. It takes no idle prompt's row; its row is one the transcript does not list, or a listed one after its
- * anchor that no idle prompt took, the first such row of its key to draw. `taken` holds which row each has (by its
- * `seq`), so it keeps it on every redraw; a hot reload empties it, and those rows pair again in draw order.
+ * A prompt typed while the session is idle comes in by the door `prompt`, the person's (`composer`, or `unclassified`
+ * from a channel the engine cannot attest): it binds the oldest unbound prompt of its text typed while idle, else one
+ * typed over a turn that ended before taking it (not probed), else, the person's, the newest typed while idle (a row
+ * whose text a later hook rewrote). One typed over a running turn
+ * (`mid`) is delivered into it, by the door `delivery`, as a `queued_command` attachment whose text holds the prompt's
+ * (its origin is the engine's, d.ts `PromptAttachmentOrigin`, so the text tells it from a notification's): it binds
+ * the oldest unbound such prompt whose text (`pending`) the delivery holds. One whose text a hot reload forgot stays
+ * unbound, and its row draws by its text (`rowTime`).
  */
-function pairRow(
-  t: Transcript,
-  uuid: string,
-  key: string,
-  kept: PromptTimes,
-  session: string | undefined,
-  taken: Map<number, string>,
-): PromptTimes[number] | null {
-  const anchorOf = (r: PromptTimes[number]) =>
-    r.after === undefined ? undefined : r.after.startsWith(START) ? (r.after === `${START}${session}` ? -1 : undefined) : t.place.get(r.after)
-  const pos = t.place.get(uuid)
-  const row = pos === undefined ? undefined : t.rows[pos]
+async function bindRow(
+  $: EngineInterface,
+  row: { uuid: string; door: string; name?: string; origin: string; text: string },
+  pending: Map<number, string>,
+): Promise<void> {
+  const delivered = row.door === 'delivery' && row.name === 'queued_command'
 
-  if (pos !== undefined && row !== undefined) {
-    row.key = key
-    let from = -1
-
-    for (const r of kept) {
-      const anchor = r.key === key && r.mid !== true ? anchorOf(r) : undefined
-
-      if (anchor === undefined) {
-        continue
-      }
-
-      let p = Math.max(anchor, from) + 1
-
-      while (p < t.rows.length && t.rows[p]?.key !== key) {
-        p++
-      }
-
-      if (p >= t.rows.length) {
-        continue
-      }
-
-      if (p === pos) {
-        return r
-      }
-
-      if (p > pos) {
-        break
-      }
-
-      from = p
-    }
+  if (!delivered && !(row.door === 'prompt' && (row.origin === 'composer' || row.origin === 'unclassified'))) {
+    return
   }
 
-  for (const [seq, owner] of taken) {
-    if (owner === uuid) {
-      return kept.find(r => r.seq === seq) ?? null
-    }
-  }
-
-  for (const r of kept) {
-    const anchor = r.key === key && r.mid === true && !taken.has(r.seq) ? anchorOf(r) : undefined
-
-    if (anchor !== undefined && (pos === undefined || anchor < pos)) {
-      taken.set(r.seq, uuid)
-      return r
-    }
-  }
-
-  return null
-}
-
-/**
- * Takes back a kept prompt that never entered: its record goes, and its number too unless a later prompt of its key
- * has taken the next one (that one keeps its own; the gap only leaves a number no row draws).
- */
-async function forget($: EngineInterface, prompt: { seq: number; key: string; n: number }): Promise<void> {
   const ref = { plugin: 'session-cards', key: 'promptTimes' } as const
   const { value } = await $.state.get(ref)
-  await $.state.set(ref, (Array.isArray(value) ? value : []).filter(r => r.seq !== prompt.seq))
+  const kept: PromptTimes = Array.isArray(value) ? value : []
+  const open = kept.filter(r => r.row === undefined)
+  const idle = open.filter(r => r.mid !== true)
+  let bound: PromptTimes[number] | undefined
 
-  const countsRef = { plugin: 'session-cards', key: 'promptCounts' } as const
-  const { value: counts = {} } = await $.state.get(countsRef)
-
-  if (counts[prompt.key] === prompt.n + 1) {
-    await $.state.set(countsRef, { ...counts, [prompt.key]: prompt.n })
+  if (delivered) {
+    bound = open.find(r => {
+      const typed = pending.get(r.seq)
+      return r.mid === true && typed !== undefined && row.text.includes(typed)
+    })
+  } else {
+    const key = promptKey(row.text)
+    bound =
+      idle.find(r => r.key === key) ??
+      open.find(r => r.mid === true && r.key === key) ??
+      (row.origin === 'composer' ? idle.at(-1) : undefined)
   }
+
+  if (bound !== undefined) {
+    pending.delete(bound.seq)
+    await $.state.set(ref, kept.map(r => (r === bound ? { ...r, row: row.uuid } : r)))
+  }
+}
+
+/**
+ * The time a prompt row draws: its bound prompt's (`bindRow`). A row not bound yet draws the time of the prompt it
+ * will be, should the screen show it before its `session.append` (d.ts: "may show the row just before its rewrite"):
+ * the newest kept prompt when that is unbound, typed while idle and of its text (a fresh prompt's `placeholder` draws
+ * too); a prompt typed over a running turn waiting for its delivery, whose row draws under a new id each time
+ * (engine-scout, same note), the oldest unbound such prompt of its text. Any other row has none: an earlier session's
+ * (`claude --continue`), or one whose record dropped out. Nothing is cached, so a row draws its time once bound.
+ */
+export function rowTime(kept: PromptTimes, requestId: string, key: string): number | null {
+  const bound = kept.find(r => r.row === requestId)
+
+  if (bound !== undefined) {
+    return bound.at
+  }
+
+  const newest = kept.at(-1)
+
+  if (newest !== undefined && newest.row === undefined && newest.mid !== true && newest.key === key) {
+    return newest.at
+  }
+
+  return kept.find(r => r.row === undefined && r.mid === true && r.key === key)?.at ?? null
+}
+
+/** Takes back a kept prompt that never entered (a hook's `{ drop }`, a throw beneath): it has no row. */
+async function forget($: EngineInterface, seq: number): Promise<void> {
+  const ref = { plugin: 'session-cards', key: 'promptTimes' } as const
+  const { value } = await $.state.get(ref)
+  await $.state.set(ref, (Array.isArray(value) ? value : []).filter(r => r.seq !== seq))
 }
 
 /** One of the mod's `$.clock.every` timers, and the time it ticked to: its start plus a period for each tick. */
@@ -1002,7 +934,7 @@ export const register: Register = on => {
 
   // The newest AGENTS_KEPT finished records stay, and every running one; an older finished row is then drawn as the
   // kind the mod never saw, on a redraw that reaches it (a resize redraws the whole transcript). A record is a few
-  // hundred bytes, so the cap matches the rows' claims (CLAIMS_KEPT).
+  // hundred bytes, so a thousand stay small.
   const AGENTS_KEPT = 1000
   const prune = () => {
     let finished = [...agents.values()].filter(a => !runs(a)).length
@@ -1100,11 +1032,18 @@ export const register: Register = on => {
     return result
   })
 
+  // A prompt's row is bound to its prompt before it goes on, as the screen may draw it before it is stored (`bindRow`).
   // A slash command's result row: `/effort` and `/model` say what they set, the picker's choice too, with no turn
   // (2.1.346, observed: agent-wiki shared/notes/claude-code/2026-12-14-mod-effort-model-live-signals-2.1.346.md, A2).
   on('session.append', async ($, e, next) => {
-    const result = await next(e)
     const text = e.message.content.map(block => (block.type === 'text' ? block.text : '')).join('')
+
+    if (e.agentId === undefined && (e.door === 'prompt' || e.door === 'delivery')) {
+      const row = { uuid: e.uuid, door: e.door, name: e.message.name, origin: e.origin.kind, text }
+      await serial(() => bindRow($, row, pending)).catch(() => undefined)
+    }
+
+    const result = await next(e)
 
     if (text.includes('<local-command-stdout>')) {
       const effort = /Set effort level to (\w+)/.exec(text)?.[1]
@@ -1526,74 +1465,65 @@ export const register: Register = on => {
     )
   })
 
-  // A row's time is settled at its first draw and kept for every redraw. A ui.render hook may not write $.state, so
-  // the claims live here, in the module: `claimed` maps a row (e.requestId, its transcript uuid) to its time or null,
-  // the last CLAIMS_KEPT rows. A row pairs with its prompt by the transcript (`pairRow`): by its place there, so
-  // identical prompts show their own times whatever order they are drawn in, a hot reload's and lazy fullscreen
-  // drawing's too, and a row with no kept prompt behind it (an earlier session's, a record that dropped out) shows
-  // none. A fresh prompt's first draws all share the id `placeholder`: those show the newest kept time of their text
-  // and claim nothing.
+  // Each kept prompt is bound to the row it became, by that row's uuid, at its `session.append` (`bindRow`), and a
+  // row draws its bound prompt's time (`rowTime`). So identical prompts show their own times whatever order their rows
+  // are drawn in (a hot reload's and lazy fullscreen drawing's too: the binding is in $.state), and a row with no kept
+  // prompt behind it (an earlier session's, a record that dropped out) shows none.
   //
-  // Where the transcript cannot be read, rows pair in draw order instead: `drawn` counts the rows of each key claimed
-  // so far, and the next row of a key takes the record whose `n` is that count. `drawn` holds only keys
-  // `promptCounts` holds, and loses one when the counts do. A hot reload empties it, and rows are claimed again in
-  // draw order. A claim pushed past the cap leaves its row in `dropped`, which then draws no time rather than claim
-  // again in draw order and take a newer row's. The markers (ids alone) have a cap of their own, MARKS_KEPT, far
-  // past a session's rows; so do the turn-end rows' (above).
+  // A turn-end row whose record dropped out keeps a marker (above); the markers have a cap of their own, MARKS_KEPT,
+  // far past a session's rows.
   const PROMPTS_KEPT = 200
-  const CLAIMS_KEPT = 1000
   const MARKS_KEPT = 10_000
-  const PLACEHOLDER = 'placeholder'
-  const claimed = new Map<string, number | null>()
-  const dropped = new Set<string>()
-  const drawn = new Map<string, number>()
-  const transcript: Transcript = { rows: [], place: new Map() }
-  /** The row each kept prompt typed over a running turn has drawn as, by the prompt's `seq` (`pairRow`). */
-  const taken = new Map<number, string>()
+  /**
+   * The text of each kept prompt typed over a running turn until its delivery binds it, by its `seq`: the delivery's
+   * text frames it. In the module alone, as the store never holds a prompt's text; a hot reload empties it.
+   */
+  const pending = new Map<number, string>()
+  /**
+   * Runs `work` on the kept prompts once the work before it is done: a prompt kept and a row bound together each read
+   * and write the whole store, and one would undo the other.
+   */
+  let queue: Promise<void> = Promise.resolve()
+  const serial = <T,>(work: () => Promise<T>): Promise<T> => {
+    const run = queue.then(work)
+    queue = run.then(
+      () => undefined,
+      () => undefined,
+    )
+
+    return run
+  }
 
   on('prompt.submit', async ($, e, next) => {
-    let stored: { seq: number; key: string; n: number } | undefined
+    let stored: number | undefined
 
     // Only the composer's prompts get a card, so only theirs are kept.
     if (e.origin.kind === 'composer') {
-      const ref = { plugin: 'session-cards', key: 'promptTimes' } as const
-      const { value } = await $.state.get(ref)
-      // An older copy of the mod kept { text: times }: that store starts over.
-      const kept = Array.isArray(value) ? value : []
-      const seq = (kept.at(-1)?.seq ?? -1) + 1
-      const key = promptKey(e.text)
-
-      // The prompt's number among those with its key, counted past the records that dropped out: a row pairs with
-      // the record of its own number, however many of its key there are. The counts keep the keys used last.
-      const countsRef = { plugin: 'session-cards', key: 'promptCounts' } as const
-      const { value: counts = {} } = await $.state.get(countsRef)
-      const n = counts[key] ?? 0
-      const { [key]: _, ...others } = counts
-      const recent = Object.fromEntries(Object.entries({ ...others, [key]: n + 1 }).slice(-CLAIMS_KEPT))
-      await $.state.set(countsRef, recent)
-
-      // The rows' counts go with the prompts' counts, so a key that comes back starts again at 0 on both sides.
-      for (const k of drawn.keys()) {
-        if (!(k in recent)) {
-          drawn.delete(k)
-        }
-      }
-
-      // The prompt is not in the transcript yet: its anchor is the newest row there now, and its own row is the first
-      // of its key after that. /clear empties the transcript and changes the session id (2.1.346), so an empty one's
-      // anchor names the session.
-      let after: string | undefined
-
-      if (await readOn($, transcript)) {
-        after = transcript.rows.at(-1)?.uuid ?? (await $.session.id().then(id => `${START}${id}`, () => undefined))
-      }
-
       const at = await $.clock.now()
-      // Typed over a running turn (one a background agent keeps running too): it may be delivered into that turn
-      // with no user message of its own (`pairRow`).
-      const record = { seq, key, n, at, ...(after === undefined ? {} : { after }), ...(e.turnId === undefined ? {} : { mid: true as const }) }
-      await $.state.set(ref, [...kept, record].slice(-PROMPTS_KEPT))
-      stored = { seq, key, n }
+
+      stored = await serial(async () => {
+        const ref = { plugin: 'session-cards', key: 'promptTimes' } as const
+        const { value } = await $.state.get(ref)
+        // An older copy of the mod kept { text: times }: that store starts over.
+        const kept: PromptTimes = Array.isArray(value) ? value : []
+        const seq = (kept.at(-1)?.seq ?? -1) + 1
+        // Typed over a running turn (`turnId` set): delivered into it, with no user row of its own (engine-scout,
+        // 2.1.346: the same with the queue key). A turn that only waits for a background agent has ended: no `turnId`.
+        const mid = e.turnId !== undefined
+
+        if (mid) {
+          pending.set(seq, e.text)
+        }
+
+        for (const s of pending.keys()) {
+          if (s <= seq - PROMPTS_KEPT) {
+            pending.delete(s)
+          }
+        }
+
+        await $.state.set(ref, [...kept, { seq, key: promptKey(e.text), at, ...(mid ? { mid: true as const } : {}) }].slice(-PROMPTS_KEPT))
+        return seq
+      })
     }
 
     // A finished background task reaches the session as a notification naming it.
@@ -1603,17 +1533,19 @@ export const register: Register = on => {
       await update($, runningShells, all)
     }
 
-    // The prompt is kept before it goes on, as its row may draw before `next` resolves. One that does not enter
-    // (a hook's `{ drop }`, or a throw beneath) has no row: its record goes, and its number when no later prompt of
-    // its key took the next one.
+    // The prompt is kept before it goes on, as its row is appended and may draw before `next` resolves. One that does
+    // not enter (a hook's `{ drop }`, or a throw beneath) has no row: its record goes.
     let result: Awaited<ReturnType<typeof next>> | undefined
 
     try {
       result = await next(e)
       return result
     } finally {
-      if (stored !== undefined && (result === undefined || result.drop !== undefined)) {
-        await forget($, stored)
+      const dropped = stored
+
+      if (dropped !== undefined && (result === undefined || result.drop !== undefined)) {
+        pending.delete(dropped)
+        await serial(() => forget($, dropped))
       }
     }
   })
@@ -1664,59 +1596,9 @@ export const register: Register = on => {
       )
     }
 
-    const key = promptKey(text)
-    let at = claimed.get(e.requestId)
-
-    if (at === undefined) {
-      const { value } = await $.state.get({ plugin: 'session-cards', key: 'promptTimes' })
-      const kept: PromptTimes = Array.isArray(value) ? value : []
-
-      if (e.requestId === PLACEHOLDER) {
-        // A prompt just sent, not stored yet: the newest kept prompt, when it has this text. Every such row shares the
-        // id, so none claims.
-        const newest = kept.at(-1)
-        at = newest?.key === key ? newest.at : null
-      } else if (await readOn($, transcript)) {
-        const session = kept.some(r => r.key === key && r.after?.startsWith(START))
-          ? await $.session.id().catch(() => undefined)
-          : undefined
-        // A delivered prompt's row is held only while its record is kept.
-        for (const seq of taken.keys()) {
-          if (!kept.some(r => r.seq === seq)) {
-            taken.delete(seq)
-          }
-        }
-
-        at = pairRow(transcript, e.requestId, key, kept, session, taken)?.at ?? null
-      } else if (dropped.has(e.requestId)) {
-        at = null
-      } else {
-        const { value: counts = {} } = await $.state.get({ plugin: 'session-cards', key: 'promptCounts' })
-        // Draw order: this row is its key's next one, and takes the record of that number, or no time once that
-        // record has dropped out, never a later row's. A row with no prompt submitted behind it, drawn before any
-        // was (a row from before `claude --continue`, an older store), moves nothing, so the next prompt's row still
-        // finds its own; drawn after one was, as after a hot reload, it takes that prompt's number.
-        const n = drawn.get(key) ?? 0
-
-        if (n < (counts[key] ?? 0)) {
-          drawn.set(key, n + 1)
-          at = kept.find(r => r.key === key && r.n === n)?.at ?? null
-        } else {
-          at = null
-        }
-      }
-    }
-
-    if (e.requestId !== PLACEHOLDER && !claimed.has(e.requestId)) {
-      claimed.set(e.requestId, at)
-
-      for (const row of capMap(claimed, CLAIMS_KEPT)) {
-        dropped.add(row)
-      }
-
-      capMap(dropped, MARKS_KEPT)
-    }
-
+    // Read at every draw, so a row the screen showed before its `session.append` draws its time once bound.
+    const { value } = await $.state.get({ plugin: 'session-cards', key: 'promptTimes' })
+    const at = rowTime(Array.isArray(value) ? value : [], e.requestId, promptKey(text))
     const header = `${icon(glyphs.none, '\u{F007}', '  ')}You prompted${at === null ? '' : ` · ${clock(at)}`}`
 
     return (
