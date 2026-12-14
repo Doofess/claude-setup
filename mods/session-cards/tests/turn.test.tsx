@@ -74,8 +74,10 @@ test('a finished turn is coloured', async ($, on) => {
   const ui = await $.ui.mount(ROW('r1'))
   const parts = await runs(ui)
   expect(parts.map(t => t.text)).toEqual(['✻', 'Brewed for', '16m 56s', ' · done 12:34 PM'])
-  expect(parts[0]?.props.color).toBe(INK.claude)
-  expect(parts[1]?.props.dimColor).toBe(true)
+  // The star is a mark; the verb is dimmed in the palette's own grey, not the engine's dim (#321, the owner's Q76).
+  expect(parts[0]?.props.color).toBe(INK.claudeMark)
+  expect(parts[1]?.props.color).toBe(INK.dim)
+  expect(parts[1]?.props.dimColor).toBeFalsy()
   expect(parts[2]?.props.bold).toBe(true)
   expect(parts[2]?.props.color).toBe(INK.text)
   expect(parts[3]?.props.color).toBe(INK.success)
@@ -95,7 +97,7 @@ test('a turn that ended with a shell running is coloured and says so until the s
 
   const ui = await $.ui.mount(ROW('r1', { durationMs: 5_000 }))
   expect(await line(ui)).toBe('✻Brewed for 5s · done 12:34 PM · 1 shell still running')
-  expect((await ui.find({ type: 'Text', text: /still running/ }))?.props.dimColor).toBe(true)
+  expect((await ui.find({ type: 'Text', text: /still running/ }))?.props.color).toBe(INK.dim)
 
   // A second shell, then each one's notification: the drawn line follows without a remount.
   await background($, 'b2')

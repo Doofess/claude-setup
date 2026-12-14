@@ -64,7 +64,7 @@ test('test_overflow_is_drawn_after_the_hint', async ($, on) => {
   const ui = await $.ui.mount(HINT_ROW(HINT, 160))
   expect(await line(ui)).toBe(`${HINT}  $1.23`)
   expect((await ui.find({ type: 'Text', text: /^\$1\.23$/ }))?.props.color).toBe('green')
-  expect((await ui.find({ type: 'Text', text: /^\? for shortcuts$/ }))?.props.dimColor).toBe(true)
+  expect((await ui.find({ type: 'Text', text: /^\? for shortcuts$/ }))?.props.color).toBe(INK.dim)
   await ui.unmount()
 })
 
@@ -331,7 +331,7 @@ test('the shield is drawn dim in front of the hint beside the overflow', async (
 
   const ui = await $.ui.mount(HINT_ROW('(shift+tab to cycle)', 160))
   expect(await line(ui)).toBe(`${SHIELD} (shift+tab to cycle)  $1.23`)
-  expect((await ui.find({ type: 'Text', text: /^\u{F0BC5} \(shift\+tab to cycle\)$/u }))?.props.dimColor).toBe(true)
+  expect((await ui.find({ type: 'Text', text: /^\u{F0BC5} \(shift\+tab to cycle\)$/u }))?.props.color).toBe(INK.dim)
   await ui.unmount()
 })
 
@@ -590,9 +590,9 @@ test('the PR badge: its mark in the warning colour, its number in text and under
   const ui = await $.ui.mount(HINT_ROW(`${HINT} · PR #66`, 120))
   // The test surface writes a link's address out, as a terminal without OSC 8 does.
   expect(await line(ui)).toMatch(/^\? for shortcuts · PR .*#66 +\$0\.12$/)
-  expect((await ui.find({ type: 'Text', text: /^\? for shortcuts · $/ }))?.props.dimColor).toBe(true)
-  expect((await ui.find({ type: 'Text', text: /^PR $/ }))?.props.dimColor).toBe(true)
-  expect((await ui.find({ type: 'Text', text: /^#$/ }))?.props.color).toBe(INK.warning)
+  expect((await ui.find({ type: 'Text', text: /^\? for shortcuts · $/ }))?.props.color).toBe(INK.dim)
+  expect((await ui.find({ type: 'Text', text: /^PR $/ }))?.props.color).toBe(INK.dim)
+  expect((await ui.find({ type: 'Text', text: /^#$/ }))?.props.color).toBe(INK.warningMark)
   const number = await ui.find({ type: 'Text', text: /^66$/ })
   expect(number?.props.color).toBe(INK.text)
   expect(number?.props.underline).toBe(true)
@@ -602,7 +602,7 @@ test('the PR badge: its mark in the warning colour, its number in text and under
   // Beside the pill, idle, too; no address the status bar wrote (or one that is not https), no link.
   file = JSON.stringify(record({ label: 0, right, pull: 'javascript:alert(1)' }))
   const pill = await $.ui.mount(HINT_ROW('PR #66 · 1 shell', 120))
-  expect((await pill.find({ type: 'Text', text: /^#$/ }))?.props.color).toBe(INK.warning)
+  expect((await pill.find({ type: 'Text', text: /^#$/ }))?.props.color).toBe(INK.warningMark)
   expect((await pill.find({ type: 'Text', text: /^1 shell$/ }))?.props.inverse).toBe(true)
   expect(await pill.find({ type: 'Link' })).toBeUndefined()
   await pill.unmount()

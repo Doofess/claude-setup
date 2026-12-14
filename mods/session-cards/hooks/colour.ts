@@ -2,11 +2,14 @@
  * The colour module: every colour the session-cards mod draws, worked out from the terminal background.
  *
  * Each role is an OKLCH offset from the background (Björn Ottosson's OKLab, in polar form): a lightness step away
- * from it and a chroma and hue held. A background below lightness 0.5 takes the step upwards, any other downwards,
- * each scaled to the room between the background and white or black. Then the role's contrast with the background
- * (WCAG 2's ratio) is held between READABLE and the contrast the role has on REFERENCE, by a search along lightness
- * alone, so the hue stays put; where a colour falls outside sRGB only its chroma gives way. On REFERENCE every
- * role is today's dark colour again.
+ * from it and a chroma and hue held. A background below lightness 0.5 takes the step upwards, any other downwards
+ * (but upwards where even black cannot read at READABLE), each scaled to the room between the background and white
+ * or black. Then the role's contrast with the background (WCAG 2's ratio) is held between READABLE and the contrast
+ * the role has on REFERENCE, by a search along lightness alone, so the hue stays put; where a colour falls outside
+ * sRGB only its chroma gives way. On a light background a hue's word takes the lowest contrast at or above WORD and
+ * its mark (`claudeMark`: an icon, a card border) the lowest at or above READABLE, the lightness nearest the
+ * background, where the most chroma fits (#321, the owner's Q74). On REFERENCE every role is today's dark colour
+ * again, a mark its word's, and `dim` the grey Claude Code's dimColor draws, which the mod draws instead (Q76).
  *
  * Building a palette converts colours; asking again for the one built converts nothing, and a draw reads the one
  * the hooks module built at its load. `conversions` counts each conversion, so a test can see it.
@@ -24,6 +27,8 @@ const READABLE = 4.5
  */
 const ROLES = {
   text: [0.84566, 0, 89.876], // the dark theme's text, rgb(255,255,255)
+  // the dark theme's inactive, rgb(153,153,153), which dimColor draws: dimmed words, drawn as this hex instead
+  dim: [0.52861, 0, 89.876],
   claude: [0.51543, 0.12858, 39.083], // claude, rgb(215,119,87): Opus, the prompt card, the turn-end star
   success: [0.55112, 0.15721, 148.081], // success, rgb(78,186,101): low effort, a turn's `done`
   error: [0.56159, 0.18048, 14.254], // error, rgb(255,107,128): high effort, max's bolt, a failure
@@ -39,10 +44,17 @@ const ROLES = {
   pill: [0.80681, 0, 89.876], // background as custom:clear sets it, #F2F2F2: the background-tasks pill
 } as const satisfies Record<string, readonly [number, number, number]>
 
+/** The greys: text, dimmed text and the pill keep the contrast they have on REFERENCE on every background. */
+const GREYS = ['text', 'dim', 'pill'] as const
+
+/** A role a word is drawn in. */
 export type Role = keyof typeof ROLES
 
-/** A `#rrggbb` colour for each role. */
-export type Palette = Readonly<Record<Role, string>>
+/** A role with a hue: on a light background a word in it aims at WORD, a mark (an icon, a card border) at READABLE. */
+export type Hue = Exclude<Role, (typeof GREYS)[number]>
+
+/** A `#rrggbb` colour for each role's words, and for each hue's marks (`claudeMark`), one with its word on dark. */
+export type Palette = Readonly<Record<Role | `${Hue}Mark`, string>>
 
 type Rgb = readonly [number, number, number]
 
@@ -132,18 +144,25 @@ function colourAt(l: number, c: number, h: number): Rgb {
   return linear.map(v => Math.round(toGamma(Math.min(1, Math.max(0, v))))) as unknown as Rgb
 }
 
+/** The contrast a coloured word aims at on a light background: the lowest at or above it, keeping the most colour. */
+const WORD = 7
+
 /**
  * One role on a background: its offset (scaled by the room the background leaves, against REFERENCE's
- * `referenceRoom`), then its contrast held between READABLE and `ceiling` by lightness.
+ * `referenceRoom`), then its contrast held between READABLE and `ceiling` by lightness. On a light background a
+ * role with an `aim` takes instead the lowest contrast at or above it (or at or above READABLE, where the aim is out
+ * of reach), the lightness nearest the background, where sRGB holds the most chroma.
  */
-function roleOn(background: Rgb, role: Role, referenceRoom: number, ceiling: number): Rgb {
+function roleOn(background: Rgb, role: Role, referenceRoom: number, ceiling: number, aim?: number): Rgb {
   const [step, chroma, hue] = ROLES[role]
   const base = lightness(background)
   const bgLuminance = luminance(background)
-  const up = base < 0.5
+  const contrast = (l: number) => ratio(luminance(colourAt(l, chroma, hue)), bgLuminance)
+  // Lighter below lightness 0.5, darker from it, unless the darker side cannot read at READABLE even at black (a
+  // background from 0.50 to about 0.56): then lighter, as white reads there.
+  const up = base < 0.5 || contrast(0) < READABLE
   const room = (up ? 1 - base : base) / referenceRoom
   const start = up ? base + step * room : base - step * room
-  const contrast = (l: number) => ratio(luminance(colourAt(l, chroma, hue)), bgLuminance)
   // Bisects lightness between a value that breaks the bound and one that keeps it, ending on the one that keeps it.
   const search = (breaks: number, keeps: number, ok: (l: number) => boolean) => {
     for (let i = 0; i < 20; i++) {
@@ -153,8 +172,16 @@ function roleOn(background: Rgb, role: Role, referenceRoom: number, ceiling: num
 
     return keeps
   }
-  const now = contrast(start)
   const far = up ? 1 : 0
+
+  if (!up && aim !== undefined) {
+    const most = contrast(far)
+    const target = most >= aim ? aim : READABLE
+
+    return colourAt(most < target ? far : search(base, far, l => contrast(l) >= target), chroma, hue)
+  }
+
+  const now = contrast(start)
 
   if (now < READABLE) {
     return colourAt(contrast(far) < READABLE ? far : search(start, far, l => contrast(l) >= READABLE), chroma, hue)
@@ -168,6 +195,7 @@ function roleOn(background: Rgb, role: Role, referenceRoom: number, ceiling: num
 }
 
 const ROLE_NAMES = Object.keys(ROLES) as Role[]
+const HUES = ROLE_NAMES.filter((role): role is Hue => !(GREYS as readonly Role[]).includes(role))
 
 /** REFERENCE's room above it, and each role's contrast there, where it is today's colour: the most it takes anywhere. */
 let reference: { room: number; ceilings: Readonly<Record<Role, number>> } | undefined
@@ -190,7 +218,11 @@ export function palette(background: string): Palette {
 
   const { room, ceilings } = reference
   const rgb = rgbOf(key)
-  const built = Object.fromEntries(ROLE_NAMES.map(role => [role, hexOf(roleOn(rgb, role, room, ceilings[role]))])) as Palette
+  const on = (role: Role, aim?: number) => hexOf(roleOn(rgb, role, room, ceilings[role], aim))
+  const built = Object.fromEntries([
+    ...ROLE_NAMES.map(role => [role, on(role, (HUES as Role[]).includes(role) ? WORD : undefined)]),
+    ...HUES.map(hue => [`${hue}Mark`, on(hue, READABLE)]),
+  ]) as Palette
   last = { background: key, palette: built }
 
   return built

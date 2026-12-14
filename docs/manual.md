@@ -90,12 +90,14 @@ the Nerd Font gives icons, and a later run that finds one takes the words away. 
   and max a red bolt and letters in yellow and green by turns.
 
 Every colour the mod draws itself comes from one palette, worked out from the terminal background: each colour keeps
-its hue and steps away from the background in lightness, lighter on a dark background and darker on a light one, and
-is held between readable (4.5:1) and the contrast it has on dark. For now the mod works it out for `#0C0C0C`, the dark
-background the cards were drawn for, so they keep the colours of Claude Code's dark theme; finding the terminal's real
-background comes later. With `NO_COLOR` set the mod draws no colour at all. Dimmed words (the turn-end line's `Baked
-for`, the hint) are still Claude Code's own dim colour, and the pieces the mod moves from the status bar keep the
-bar's colours.
+its hue and steps away from the background in lightness, lighter on a dark background and darker on a light one (or
+lighter on a mid-grey where darker cannot read), and is held between readable (4.5:1) and the contrast it has on dark.
+On a light background a coloured word takes the lowest contrast of 7:1 or more and a mark (an icon, a card's border)
+of 4.5:1 or more, so each keeps as much of its colour as it can. Dimmed words (the turn-end line's `Baked for`, the
+hint, the shell count) are the palette's own grey, Claude Code's dim grey on dark, not Claude Code's dim. For now the
+mod works it out for `#0C0C0C`, the dark background the cards were drawn for, so they keep the colours of Claude
+Code's dark theme; finding the terminal's real background comes later. With `NO_COLOR` set the mod draws no colour at
+all, and the pieces the mod moves from the status bar keep the bar's colours.
 
 ![A real session: the prompt card with its time, Claude Code's summary of three tool calls, and an Explore agent row showing Haiku, low effort, 4 s and 7k tokens](images/session-cards.png)
 
@@ -934,9 +936,10 @@ plugins and skills and the connectors out of Claude Code sessions (see
   (`mods/session-cards/hooks/colour.ts`), each role named after the dark theme key whose colour it keeps on `#0C0C0C`
   (Sonnet `ide`, Haiku `planMode`, Mythos `text`; effort `success`, `warning`, `error`, xhigh `autoAccept` with its
   middle letter bold, max `warning` and `success` in turn), and Fable a magenta of its own, chalk-animation's neon,
-  its running row pulsing in it. On every background the palette's tests try (`#0C0C0C`, mid-grey, Solarized dark and
-  light, `#f6f5f3`, white) each colour reads at 4.5:1 or more, and no model's colour sits within 0.05 in OKLab of an
-  effort level's or another model's (on mid-grey, where readable leaves little colour, within 0.02). The icons depend
+  its running row pulsing in it between its magenta and the palette's dim grey. On every background the palette's
+  tests try (`#0C0C0C`, mid-grey, Solarized dark and light, `#f6f5f3`, white) each colour reads at 4.5:1 or more (a
+  coloured word on the light ones at 7:1), and no model's colour sits within 0.05 in OKLab of an effort level's or
+  another model's (on mid-grey, where readable leaves little colour, within 0.02). The icons depend
   on the Nerd Font's glyph widths, so a different scheme or font gives a different screen.
 
 ### User level vs project level

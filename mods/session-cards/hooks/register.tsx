@@ -15,9 +15,15 @@ export { conversions, palette, REFERENCE }
 const INK: Palette = palette(REFERENCE)
 
 /** What a draw reads under NO_COLOR: no colour for any role. */
-const NO_INK = Object.fromEntries(Object.keys(INK).map(role => [role, undefined])) as Readonly<Record<Role, undefined>>
+const NO_INK = Object.fromEntries(Object.keys(INK).map(role => [role, undefined])) as Readonly<Record<keyof Palette, undefined>>
 
 type Ink = Palette | typeof NO_INK
+
+/**
+ * The palette key a mark (an icon, a card border) of a role's colour is drawn in: its hue's mark, which on a light
+ * background reads at 4.5:1 where its word reads at 7:1, and on dark is its word's colour; a grey's is the grey.
+ */
+const markOf = (role: Role): keyof Palette => (role === 'text' || role === 'dim' || role === 'pill' ? role : `${role}Mark`)
 
 
 /** Claude Code's own wrapper lines around a pasted block: `<pasted_content …>` and `</pasted_content …>`. */
@@ -1227,15 +1233,15 @@ export const register: Register = on => {
     return (
       <Box flexDirection="row" width="100%" marginTop={1}>
         <Box minWidth={2}>
-          <Text color={ink.claude}>✻</Text>
+          <Text color={ink.claudeMark}>✻</Text>
         </Box>
-        <Text dimColor>{`${word} for`}</Text>
+        <Text color={ink.dim}>{`${word} for`}</Text>
         <Text>{' '}</Text>
         <Text bold color={ink.text}>
           {line.duration}
         </Text>
         <Text color={ink.success}>{` · done ${line.done}`}</Text>
-        {running > 0 && <Text dimColor>{` · ${running} ${running === 1 ? 'shell' : 'shells'} still running`}</Text>}
+        {running > 0 && <Text color={ink.dim}>{` · ${running} ${running === 1 ? 'shell' : 'shells'} still running`}</Text>}
       </Box>
     )
   })
@@ -1363,7 +1369,7 @@ export const register: Register = on => {
 
     if (name !== undefined && commandNames.has(name)) {
       return (
-        <Box borderStyle="round" borderColor={ink.permission} paddingX={1}>
+        <Box borderStyle="round" borderColor={ink.permissionMark} paddingX={1}>
           <Text color={ink.permission} bold>
             {`\u{F120}  You ran ${text}`}
           </Text>
@@ -1420,7 +1426,7 @@ export const register: Register = on => {
     const header = `\u{F007}  You prompted${at === null ? '' : ` · ${clock(at)}`}`
 
     return (
-      <Box flexDirection="column" borderStyle="round" borderColor={ink.claude} paddingX={1}>
+      <Box flexDirection="column" borderStyle="round" borderColor={ink.claudeMark} paddingX={1}>
         <Text color={ink.claude} bold>
           {header}
         </Text>
@@ -1444,10 +1450,11 @@ export const register: Register = on => {
     const { Box, Text } = $.ui.resolve(e)
     const ink = await inkOf($, colouring)
     const { command, args, isErrored } = e.props
-    const colour = isErrored ? ink.error : ink.permission
+    const role: Role = isErrored ? 'error' : 'permission'
+    const colour = ink[role]
 
     return (
-      <Box flexDirection="column" borderStyle="round" borderColor={colour} paddingX={1}>
+      <Box flexDirection="column" borderStyle="round" borderColor={ink[markOf(role)]} paddingX={1}>
         <Text color={colour} bold>
           {`\u{F120}  /${command}${args === '' ? '' : ` ${args}`}`}
         </Text>
@@ -1489,7 +1496,7 @@ export const register: Register = on => {
 
         return (
           <Box flexDirection="row">
-            <Text color={ink.permission}>{'\u{F0C0} '}</Text>
+            <Text color={ink.permissionMark}>{'\u{F0C0} '}</Text>
             <Text color={ink.permission} bold>
               {running ? 'Running' : 'Ran'}
             </Text>
@@ -1509,9 +1516,13 @@ export const register: Register = on => {
       const row = agentRow(record, now)
       const pulsing = row.verb === 'Running' && familyOf(row.model ?? '') === 'fable'
       const frame = pulsing ? await read($, neonTick) : 0
-      const modelStyle = pulsing ? neon(frame) : familyOf(row.model ?? '') === 'fable' ? { bold: true } : {}
-      const model = ink[(row.model === undefined ? undefined : modelColour(row.model)) ?? 'text']
-      const effort = ink[(row.effort === undefined ? undefined : effortColour(row.effort)) ?? 'text']
+      const modelRole = (row.model === undefined ? undefined : modelColour(row.model)) ?? 'text'
+      const effortRole = (row.effort === undefined ? undefined : effortColour(row.effort)) ?? 'text'
+      // The neon's dim frame in the palette's dim grey (what the engine's dimColor drew over any colour), its bright one
+      // bold in Fable's own; a finished Fable row stays bold.
+      const pulse = pulsing ? neon(frame) : undefined
+      const modelText = pulse?.dim === true ? ink.dim : ink[modelRole]
+      const modelBold = pulse === undefined ? familyOf(row.model ?? '') === 'fable' : pulse.bold
       const mark = isInterrupted ? ' (stopped)' : isErrored ? ' ✗' : ''
       const tail = `   ${row.elapsed} · ${row.tokens}`
       const fixed =
@@ -1524,21 +1535,21 @@ export const register: Register = on => {
 
       return (
         <Box flexDirection="row">
-          <Text color={ink.permission}>{'\u{F0C0} '}</Text>
+          <Text color={ink.permissionMark}>{'\u{F0C0} '}</Text>
           <Text color={ink.permission} bold>
             {row.verb}
           </Text>
           <Text color={ink.text}>{` ${row.type}`}</Text>
           {row.model !== undefined && <Text color={ink.text}>{' · '}</Text>}
-          {row.model !== undefined && <Text color={model}>{`${ROBOT} `}</Text>}
-          {row.model !== undefined && <Text color={model} {...modelStyle}>
+          {row.model !== undefined && <Text color={ink[markOf(modelRole)]}>{`${ROBOT} `}</Text>}
+          {row.model !== undefined && <Text color={modelText} bold={modelBold}>
               {row.model}
             </Text>}
           {/* The bolt between model and effort takes the level's colour. */}
-          {row.effort !== undefined && <Text color={effort}>{' \u{F0E7} '}</Text>}
+          {row.effort !== undefined && <Text color={ink[markOf(effortRole)]}>{' \u{F0E7} '}</Text>}
           {row.effort !== undefined && effortLetters(row.effort).map(run => <Text color={ink[run.color]} bold={run.bold}>{run.text}</Text>)}
           <Text color={ink.text}>{`  ${cut(row.action, columns - fixed)}`}</Text>
-          {mark === ' ✗' && <Text color={ink.error}>{mark}</Text>}
+          {mark === ' ✗' && <Text color={ink.errorMark}>{mark}</Text>}
           {mark === ' (stopped)' && <Text color={ink.text}>{mark}</Text>}
           <Text color={ink.text}>{tail}</Text>
         </Box>
@@ -1554,12 +1565,12 @@ export const register: Register = on => {
     // The icon and the verb in the permission colour (lavender on the dark reference), the detail in text.
     return (
       <Box flexDirection="row">
-        <Text color={ink.permission}>{`${d.icon} `}</Text>
+        <Text color={ink.permissionMark}>{`${d.icon} `}</Text>
         <Text color={ink.permission} bold>
           {verb}
         </Text>
         <Text color={ink.text}>{` ${cut(d.detail, room)}`}</Text>
-        {state === 'failed' && <Text color={ink.error}>{mark}</Text>}
+        {state === 'failed' && <Text color={ink.errorMark}>{mark}</Text>}
         {state === 'stopped' && <Text color={ink.text}>{mark}</Text>}
       </Box>
     )
@@ -1681,17 +1692,17 @@ export const register: Register = on => {
     // link to the PR when the status bar knows the repo (the engine's badge is one, and a rewritten line would lose it).
     const run = (part: Exclude<HintPiece, { kind: 'pill' }>) => {
       if (part.kind === 'text') {
-        return <Text dimColor>{part.text}</Text>
+        return <Text color={ink.dim}>{part.text}</Text>
       }
 
       const number = [
-        <Text color={ink[BADGE_MARK]}>{part.mark}</Text>,
+        <Text color={ink[markOf(BADGE_MARK)]}>{part.mark}</Text>,
         <Text color={ink[BADGE_NUMBER]} underline>
           {part.number}
         </Text>,
       ]
       return [
-        <Text dimColor>{`${part.word} `}</Text>,
+        <Text color={ink.dim}>{`${part.word} `}</Text>,
         overflow.pull !== undefined && part.mark === '#' ? <Link href={`${overflow.pull}${part.number}`}>{number}</Link> : number,
       ]
     }

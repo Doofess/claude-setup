@@ -1172,7 +1172,7 @@ name = "Session cards computed colours"
 status = "being built"
 spec = "#317"
 area = "mod-dev"
-does = "Works out every colour the mod draws, on the bar and the cards, from the terminal background by OKLCH offsets once per background change, today's dark colours on #0C0C0C; NO_COLOR draws none. Built so far (#321): mods/session-cards/hooks/colour.ts, each role a lightness step from the background (up below OKLCH lightness 0.5, down from it) with its hue held, its contrast held by search between 4.5:1 and the one it has on #0C0C0C; the cards draw the palette built for #0C0C0C at the module's load, a draw only reading it; Claude Code's dim colour still draws dimmed words."
+does = "Works out every colour the mod draws, on the bar and the cards, from the terminal background by OKLCH offsets once per background change, today's dark colours on #0C0C0C; NO_COLOR draws none. Built so far (#321): mods/session-cards/hooks/colour.ts, each role a lightness step from the background (up below OKLCH lightness 0.5, down from it unless black cannot reach 4.5:1 there) with its hue held, its contrast held by search between 4.5:1 and the one it has on #0C0C0C; on a light background a coloured word takes the lowest contrast at or above 7:1 and a mark (icon, border) at or above 4.5:1, keeping chroma; dimmed words are the palette's own dim grey (Claude Code's inactive, rgb(153,153,153), on #0C0C0C), the engine's dimColor left off; the cards draw the palette built for #0C0C0C at the module's load, a draw only reading it."
 needs = ["feature:session-cards-terminal-background"]
 decided = "#235, #317, #321"
 
@@ -1181,7 +1181,7 @@ name = "Session cards Fable neon"
 status = "shipped"
 spec = "#317"
 area = "mod-dev"
-does = "Pulses the model name on a running Fable subagent's row with chalk-animation's neon effect (dim, then bold, every 500 ms) in Fable's palette colour, the neon's own magenta on #0C0C0C; the timer runs only while such an agent runs."
+does = "Pulses the model name on a running Fable subagent's row with chalk-animation's neon effect (every 500 ms, the palette's dim grey, then bold in Fable's palette colour, the neon's own magenta on #0C0C0C); the timer runs only while such an agent runs."
 needs = ["feature:session-cards-agent-model-effort", "feature:session-cards-computed-colours", "chalk-animation 2.0.3's neon, ported under its MIT licence (mods/session-cards/THIRD_PARTY_NOTICES.md)"]
 decided = "#24, #231, #235, #317, #321"
 

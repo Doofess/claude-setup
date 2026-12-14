@@ -77,7 +77,7 @@ test('a running row and a done row: the icon and the verb in the permission colo
   const running = await $.ui.mount(TOOL('Bash', BASH, { isRunning: true }))
   const box = await running.find({ type: 'Box' })
   expect(box?.props.flexDirection).toBe('row')
-  expect((await running.find({ type: 'Text', text: /^\uf120 $/ }))?.props.color).toBe(INK.permission)
+  expect((await running.find({ type: 'Text', text: /^\uf120 $/ }))?.props.color).toBe(INK.permissionMark)
 
   const verb = await running.find({ type: 'Text', text: /^Running$/ })
   expect(verb?.props.bold).toBe(true)
@@ -111,7 +111,7 @@ test('rows that never fold into a count line: the icon and the verb in the permi
 
   for (const [tool, input, icon, verb] of rows) {
     const ui = await $.ui.mount(TOOL(tool, input))
-    expect([tool, (await ui.find({ type: 'Text', text: icon }))?.props.color]).toEqual([tool, INK.permission])
+    expect([tool, (await ui.find({ type: 'Text', text: icon }))?.props.color]).toEqual([tool, INK.permissionMark])
     expect([tool, (await ui.find({ type: 'Text', text: verb }))?.props.color]).toEqual([tool, INK.permission])
     await ui.unmount()
   }
@@ -133,7 +133,7 @@ test('test_failed_call_adds_a_mark', async ($, on) => {
   const failed = await $.ui.mount(TOOL('Bash', BASH, { isErrored: true }))
   const mark = await failed.find({ type: 'Text', text: /✗/ })
   expect(mark?.text).toBe(' ✗')
-  expect(mark?.props.color).toBe(INK.error)
+  expect(mark?.props.color).toBe(INK.errorMark)
   expect((await failed.find({ type: 'Text', text: /^Ran$/ }))?.props.color).toBe(INK.permission)
   await failed.unmount()
 

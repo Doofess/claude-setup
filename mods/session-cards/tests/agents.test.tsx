@@ -160,15 +160,15 @@ test('test_agent_row_shows_type_model_effort_and_action', async ($, on) => {
   expect((await ui.find({ type: 'Box' }))?.props.flexDirection).toBe('row')
 
   // An Agent row never folds into the engine's count line, so its icon and verb take the permission colour, as the
-  // other tool rows do (the user's decision of 2026-12-06).
-  expect((await ui.find({ type: 'Text', text: /^\u{F0C0} $/u }))?.props.color).toBe(INK.permission)
+  // other tool rows do (the user's decision of 2026-12-06). The icons are marks (#321): one with their word on dark.
+  expect((await ui.find({ type: 'Text', text: /^\u{F0C0} $/u }))?.props.color).toBe(INK.permissionMark)
   const verb = await ui.find({ type: 'Text', text: /^Running$/ })
   expect(verb?.props.bold).toBe(true)
   expect(verb?.props.color).toBe(INK.permission)
   expect((await ui.find({ type: 'Text', text: /Sonnet/ }))?.props.color).toBe(INK.ide)
   // The status bar's robot (md-robot) goes before the model, in the model's colour.
-  expect((await ui.find({ type: 'Text', text: /^\u{F06A9} $/u }))?.props.color).toBe(INK.ide)
-  expect((await ui.find({ type: 'Text', text: /^ \u{F0E7} $/u }))?.props.color).toBe(INK.error)
+  expect((await ui.find({ type: 'Text', text: /^\u{F06A9} $/u }))?.props.color).toBe(INK.ideMark)
+  expect((await ui.find({ type: 'Text', text: /^ \u{F0E7} $/u }))?.props.color).toBe(INK.errorMark)
   expect((await ui.find({ type: 'Text', text: /^high$/ }))?.props.color).toBe(INK.error)
 
   for (const t of await ui.findAll({ type: 'Text' })) {
@@ -213,7 +213,7 @@ test('test_finished_agent_row', async ($, on) => {
 
   const failed = await $.ui.mount(ROW(TU, { isRunning: false, isErrored: true }))
   expect(await line(failed)).toBe('\uf0c0 Ran worker · \u{F06A9} Sonnet \u{F0E7} high  done ✗   48s · 72k')
-  expect((await failed.find({ type: 'Text', text: /✗/ }))?.props.color).toBe(INK.error)
+  expect((await failed.find({ type: 'Text', text: /✗/ }))?.props.color).toBe(INK.errorMark)
   await failed.unmount()
 
   const stopped = await $.ui.mount(ROW(TU, { isRunning: false, isInterrupted: true }))
@@ -242,7 +242,7 @@ test('test_unknown_agent_row_shows_the_description', async ($, on) => {
   expect(await line(running)).toBe('\uf0c0 Running worker  Implement Task 1')
   expect((await running.find({ type: 'Text', text: /^Running$/ }))?.props.bold).toBe(true)
   expect((await running.find({ type: 'Text', text: /^Running$/ }))?.props.color).toBe(INK.permission)
-  expect((await running.find({ type: 'Text', text: /^\uf0c0 $/ }))?.props.color).toBe(INK.permission)
+  expect((await running.find({ type: 'Text', text: /^\uf0c0 $/ }))?.props.color).toBe(INK.permissionMark)
   expect((await running.find({ type: 'Text', text: /Implement Task 1/ }))?.props.color).toBe(INK.text)
   await running.unmount()
 
@@ -727,8 +727,8 @@ test('each model and effort level has a colour of its own beside its neighbours'
 
 test('neon is the chalk-animation neon effect: dim, then bold', () => {
   expect(NEON_MS).toBe(500)
-  expect(neon(0)).toEqual({ bold: false, dimColor: true })
-  expect(neon(1)).toEqual({ bold: true, dimColor: false })
+  expect(neon(0)).toEqual({ bold: false, dim: true })
+  expect(neon(1)).toEqual({ bold: true, dim: false })
   expect(neon(2)).toEqual(neon(0))
 })
 
@@ -744,7 +744,9 @@ test('a running Fable row pulses dim and bold, a finished one is plain bold, Opu
   await step($, agentId as string)
 
   const at0 = await $.ui.mount(ROW(TU))
-  expect(await modelText(at0, /Fable/)).toMatchObject({ color: INK.fable, dimColor: true })
+  // The dim frame in the palette's dim grey, the one the engine's dimColor drew over Fable's colour until #321.
+  expect(await modelText(at0, /Fable/)).toMatchObject({ color: INK.dim, bold: false })
+  expect((await modelText(at0, /Fable/))?.dimColor).toBeFalsy()
   await at0.unmount()
 
   await time.advance(NEON_MS)

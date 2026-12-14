@@ -10,10 +10,12 @@ const rgb = (hex: string) => [1, 3, 5].map(i => Number.parseInt(hex.slice(i, i +
  * PALETTES); each string is still in the 2.1.346 binary (`rg -a -b -F`): rgb(255,255,255) at 117711400,
  * rgb(215,119,87) at 117461125, rgb(78,186,101) at 117831811, rgb(255,107,128) at 117600248, rgb(255,193,7) at
  * 117391632, rgb(177,185,249) at 117596737, rgb(72,150,140) at 117705299, rgb(175,135,255) at 117147758,
- * rgb(71,130,200) at 117795729.
+ * rgb(71,130,200) at 117795729. Dimmed text is the theme's `inactive`, rgb(153,153,153), whatever colour it is given:
+ * measured in a demo window on 2.1.346 (agent-wiki shared/notes/claude-code/2026-12-14-dimcolor-what-reaches-terminal.md).
  */
 const TODAY = {
   text: '#ffffff', // text
+  dim: '#999999', // dimColor, drawn as inactive: the turn-end line's verb, the hint, the shell count, neon's dim frame
   claude: '#d77757', // claude: Opus, the prompt card, the turn-end star
   success: '#4eba65', // success: low effort, `done` on the turn-end line
   error: '#ff6b80', // error: high effort, max's bolt, a failed row
@@ -46,11 +48,48 @@ test('on each other background every colour reads at 4.5:1 or more', () => {
   }
 })
 
-test('the colours flip from lighter to darker than the background at OKLCH lightness 0.5', () => {
-  // OKLab lightness 0.4997 and 0.5032 (Ottosson's matrices, worked in Python): the greys either side of 0.5.
-  for (const [background, lighter] of [['#636363', true], ['#646464', false], ['#0C0C0C', true], ['#f6f5f3', false]] as const) {
+const LIGHT = ['#fdf6e3', '#f6f5f3', '#ffffff'] as const
+
+/** The roles with a hue, which words and marks are drawn in; text, dim and the pill are greys. */
+const HUES = ['claude', 'success', 'error', 'warning', 'permission', 'planMode', 'autoAccept', 'ide', 'fable'] as const
+
+test('on a light background a coloured word reads at the lowest contrast of 7:1 or more, to keep its colour', () => {
+  // #321, the owner's Q74: readable but colourful, not the dark side's contrast (warning's 12:1 made a near-black brown).
+  for (const background of LIGHT) {
+    const p = palette(background)
+
+    for (const role of HUES) {
+      const c = contrast(p[role], background)
+      expect([background, role, c >= 7 && c < 7.5 ? 'lowest' : c]).toEqual([background, role, 'lowest'])
+    }
+  }
+})
+
+test('a mark (an icon, a card border) reads at the lowest contrast of 4.5:1 or more on a light background, as its word on dark', () => {
+  // #321, the owner's Q74: decorations at 4.5:1, words at 7:1, each keeping as much colour as that allows.
+  for (const background of LIGHT) {
+    const p = palette(background)
+
+    for (const role of HUES) {
+      const c = contrast(p[`${role}Mark`], background)
+      expect([background, role, c >= 4.5 && c < 4.9 ? 'lowest' : c]).toEqual([background, role, 'lowest'])
+    }
+  }
+
+  const dark = palette(REFERENCE)
+  expect(HUES.filter(role => dark[`${role}Mark`] !== dark[role])).toEqual([])
+})
+
+test('the colours flip from lighter to darker at OKLCH lightness 0.5, but where darker cannot read', () => {
+  // OKLab lightness (Ottosson's matrices, worked in Python): #636363 0.4997, #646464 0.5032, #767676 0.5658. On
+  // #646464 black reads at 3.55:1 and white at 5.92:1, so the colours stay lighter (#321, the owner's Q75); on
+  // #767676 black reads at 4.62:1, and from 0.5 the darker side is the one taken.
+  const cases = [['#636363', true], ['#646464', true], ['#767676', false], ['#0C0C0C', true], ['#f6f5f3', false]] as const
+
+  for (const [background, lighter] of cases) {
     for (const [role, hex] of Object.entries(palette(background))) {
       expect([background, role, luminance(hex) > luminance(background)]).toEqual([background, role, lighter])
+      expect([background, role, contrast(hex, background) >= 4.5]).toEqual([background, role, true])
     }
   }
 })
@@ -98,9 +137,14 @@ test('no model is drawn near an effort colour or another model, and Fable is apa
       pairs.push(...MODEL_ROLES.slice(i + 1).map(other => [model, other] as [string, string]))
     }
 
-    for (const [a, b] of pairs) {
-      const d = distance(p[a as keyof typeof p], p[b as keyof typeof p])
-      expect([background, a, b, d >= apart ? 'apart' : d]).toEqual([background, a, b, 'apart'])
+    // The words, and the marks beside them (the robot before a model, the bolt before a level; Mythos's is text's).
+    for (const tier of ['', 'Mark']) {
+      const of = (role: string) => p[(role === 'text' ? role : `${role}${tier}`) as keyof typeof p]
+
+      for (const [a, b] of pairs) {
+        const d = distance(of(a), of(b))
+        expect([background, tier, a, b, d >= apart ? 'apart' : d]).toEqual([background, tier, a, b, 'apart'])
+      }
     }
   }
 })
@@ -117,7 +161,7 @@ const OVERFLOW = 'C:/Users/me/.claude/statusbar-overflow/s1.json'
  * Draws a row of every kind the mod draws: a turn-end line with a shell still running, a prompt card, a You ran card,
  * command cards, tool rows in each state, an Agent row for each model at each effort, running and done, and hint lines
  * with the PR badge, the pill and the status bar's pieces. Each row's colours (`color`, `borderColor`,
- * `backgroundColor`) go to `colours`. The events and props are in the shapes the d.ts (2.1.346) gives:
+ * `backgroundColor`, and `dimColor` as the word `dimColor`) go to `colours`. The events and props are in the shapes the d.ts (2.1.346) gives:
  * `AgentSpawnInput` (588), `AgentSpawnResult` (777), `TurnStepInput` (22045), `TurnCompleteInput` (21919), and the
  * render props of `UserMessage` (15170), `ToolUse` (15315), `CommandOutput` (15488), `TurnDuration` (15596) and
  * `PromptHint` (15743).
@@ -158,6 +202,8 @@ async function everyRow($: Raise, on: On, env: Record<string, string> = {}): Pro
 
     for (const node of [...(await ui.findAll({ type: 'Text' })), ...(await ui.findAll({ type: 'Box' }))]) {
       colours.push(node.props.color, node.props.borderColor, node.props.backgroundColor)
+      // The engine's dim is a colour too, its theme's `inactive`, drawn over any colour given (2.1.346, observed).
+      colours.push(node.props.dimColor === true ? 'dimColor' : undefined)
     }
 
     await ui.unmount()
