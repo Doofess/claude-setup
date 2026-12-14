@@ -217,7 +217,6 @@ test('each model family its own colour, as the agent rows draw it', async ($, on
     ['claude-opus-5-5', 'claude'],
     ['claude-sonnet-5-5', 'ide'],
     ['claude-haiku-5-5', 'planMode'],
-    ['claude-fable-5-1', 'fable'],
     ['claude-mythos-1', 'text'],
   ] as const) {
     model = id
@@ -241,24 +240,125 @@ test('the effort has a bolt in its colour, each level its own; the words keep a 
     expect([effort, spanOf(spans, ICON.bolt)?.color, spanOf(spans, effort)?.color]).toEqual([effort, INK[role], INK[role]])
   }
 
-  // xhigh lit on its middle letter, max's rainbow going on from its red bolt, as the agent rows draw them.
-  await steps($, 'xhigh')
-  const xhigh = (await drawn($, 200)).spans
-  expect(['x', 'h', 'i', 'g', 'h'].map((c, i) => xhigh.filter(s => s.text === c).map(s => [s.color, s.bold])[i === 4 ? 1 : 0])).toEqual([
-    [INK.autoAccept, false],
-    [INK.autoAccept, false],
-    [INK.autoAccept, true],
-    [INK.autoAccept, false],
-    [INK.autoAccept, false],
-  ])
+})
+
+/** The bar's frame length: 5 frames a second, half the engine's redraw cap of 10 a second. */
+const FRAME = 200
+
+/** The colours of the `n` spans after the span `after` (an icon), letter by letter, and that icon's. */
+const after = (spans: { text: string; color: unknown; bold: unknown }[], icon: string, n: number) => {
+  const at = spans.findIndex(s => s.text === icon)
+  return { icon: spans[at]?.color, letters: spans.slice(at + 1, at + 1 + n).map(s => [s.text, s.color, s.bold]) }
+}
+
+test('xhigh shimmers: its light runs across the word from the middle letter, a frame a letter, then rests two frames', async ($, on) => {
+  const time = engine(on, { env: { CLAUDE_CODE_EFFORT_LEVEL: 'xhigh' } })
+  await start($)
+  const lit = (at: number | null) =>
+    [...'xhigh'].map((c, i) => [c, i === at ? INK.autoAcceptShimmer : INK.autoAccept, false])
+
+  // statusbar.py's still frame first (the middle letter lit), then the light moves on.
+  for (const at of [2, 3, 4, null, null, 0, 1, 2]) {
+    const { icon, letters } = after((await drawn($, 200)).spans, ICON.bolt, 5)
+    expect([at, icon, letters]).toEqual([at, INK.autoAccept, lit(at)])
+    await time.advance(FRAME)
+  }
+})
+
+test('max\'s rainbow turns a colour a frame, starting from the bolt\'s red', async ($, on) => {
+  const time = engine(on, { env: { CLAUDE_CODE_EFFORT_LEVEL: 'max' } })
+  await start($)
+  const R = [INK.rainbowRed, INK.rainbowOrange, INK.rainbowYellow, INK.rainbowGreen]
+
+  for (const [frame, bolt, m, a, x] of [
+    [0, R[0], R[1], R[2], R[3]],
+    [1, R[1], R[2], R[3], R[0]],
+    [2, R[2], R[3], R[0], R[1]],
+    [3, R[3], R[0], R[1], R[2]],
+    [4, R[0], R[1], R[2], R[3]],
+  ] as const) {
+    const { icon, letters } = after((await drawn($, 200)).spans, ICON.bolt, 3)
+    expect([frame, icon, letters]).toEqual([frame, bolt, [['m', m, false], ['a', a, false], ['x', x, false]]])
+    await time.advance(FRAME)
+  }
+})
+
+test('Fable\'s name is a gold gradient in bold that sweeps to and fro, the robot in its first letter\'s colour', async ($, on) => {
+  const time = engine(on, { model: () => 'claude-fable-5-1', label: () => 'Fable 5.1' })
+  await start($)
+  const G = [INK.fableGold1, INK.fableGold2, INK.fableGold3, INK.fableGold4, INK.fableGold5]
+  // Frame 0 is statusbar.py's gradient, gold to amber first letter to last, in the palette's five stops; each frame
+  // moves it a quarter of the name on, and it comes back at the far end.
+  const frames = [
+    [0, 1, 1, 2, 2, 3, 3, 4, 4],
+    [1, 2, 2, 3, 3, 4, 4, 4, 3],
+  ]
+
+  for (const [frame, stops] of frames.entries()) {
+    const { icon, letters } = after((await drawn($, 200)).spans, ICON.robot, 9)
+    expect([frame, icon, letters]).toEqual([frame, G[stops[0] as number], [...'Fable 5.1'].map((c, i) => [c, G[stops[i] as number], true])])
+    await time.advance(FRAME)
+  }
+})
+
+/** How many `$.clock.every` periods of each length ran beneath the plugin. */
+const periodsOf = (on: Parameters<typeof engine>[0]) => {
+  const by: Record<number, number> = {}
+  on('*', (_, e, next) => {
+    if (next.is('clock.every', e)) {
+      by[e.ms] = (by[e.ms] ?? 0) + 1
+    }
+
+    return next(e as never)
+  })
+  return by
+}
+
+test('the effects\' timer runs only while Fable, xhigh or max is on the bar, at 5 frames a second', async ($, on) => {
+  const periods = periodsOf(on)
+  let model = 'claude-opus-5-5'
+  const time = engine(on, { model: () => model, label: () => model })
+  on('turn.step', async function* () {
+    return { turnId: 't', index: 0, answer: '', toolUses: [], stopReason: 'end_turn', usage: null } as never
+  })
+  await start($)
+
+  // Opus at high: no frame timer.
+  await time.advance(10_000)
+  expect(periods[FRAME] ?? 0).toBe(0)
+
+  // max: 5 frames a second, under the engine's cap of 10 (counted after the timer's own start, one dispatch too).
   await steps($, 'max')
-  const max = (await drawn($, 200)).spans
-  expect([spanOf(max, ICON.bolt)?.color, spanOf(max, 'm')?.color, spanOf(max, 'a')?.color, spanOf(max, 'x')?.color]).toEqual([
-    INK.error,
-    INK.warning,
-    INK.success,
-    INK.warning,
-  ])
+  const started = periods[FRAME] ?? 0
+  await time.advance(1000)
+  expect((periods[FRAME] ?? 0) - started).toBe(5)
+
+  // Back to high: the timer lapses at its next frame, and none runs after.
+  await steps($, 'high')
+  await time.advance(FRAME)
+  const lapsed = periods[FRAME]
+  await time.advance(10_000)
+  expect(periods[FRAME]).toBe(lapsed)
+
+  // Fable, even at high.
+  model = 'claude-fable-5-1'
+  await measure($)
+  const again = periods[FRAME] ?? 0
+  expect(again - (lapsed ?? 0)).toBe(1)
+  await time.advance(1000)
+  expect((periods[FRAME] ?? 0) - again).toBe(5)
+})
+
+test('a status line command that prints stops the effects\' timer: the bar is not shown', async ($, on) => {
+  const periods = periodsOf(on)
+  const time = engine(on, { env: { CLAUDE_CODE_EFFORT_LEVEL: 'xhigh' } })
+  await start($)
+
+  await drawn($, 200, 'cmd-out')
+  await time.advance(FRAME)
+  const before = periods[FRAME] ?? 0
+  await time.advance(10_000)
+  expect(periods[FRAME] ?? 0).toBe(before)
 })
 
 /** A main-loop request at `effort` (d.ts TurnStepInput: no agentId on main; `effort` the level it asks for). */

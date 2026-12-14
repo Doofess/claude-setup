@@ -19,7 +19,8 @@ read left to right:
 
 - **Where you are**: the repo (GitHub in violet, GitLab in its orange with its own icon, read from the origin remote) and the branch (Claude Code shows the PR badge itself; on the hint line the mod draws its `#` in its own yellow and the number in its text colour, underlined, still a link to the PR).
 - **Who is working**: the model and the effort level. Each model and each effort level has its own colour, so you can
-  tell at a glance whether you're on Opus (Claude orange) or Sonnet, at high or medium. Fable's name is its own magenta, and a running Fable subagent's row pulses.
+  tell at a glance whether you're on Opus (Claude orange) or Sonnet, at high or medium. Fable's name is a gold gradient that sweeps to and fro, xhigh shimmers and max is a turning rainbow (the
+  bar runs their timer, 5 frames a second, only while one of them shows), and a running Fable subagent's row pulses.
   The effort is the one the last request used; `/effort` and `/model` show at once, with no turn.
 - **How full the context is**: a meter that reaches 100% at the auto-compact point (about 367k of Opus 5.5's 400k auto-compact
   window, in its 1M context; 267k of the 300k auto-compact window other models get), not at the end of the window. When it's full, it's time to `/clear`.
@@ -91,7 +92,7 @@ font.
   those lines as they are.
 - **Agents** get a row showing the agent type, its model and effort, what it's doing right now, how long it has been
   running and how many tokens it has used. Its icon and verb are in the permission colour too. The model and effort
-  are drawn in the mod's own colours, the same as on its status bar: Opus, Sonnet, Haiku and Fable each in a
+  are drawn in the mod's own colours, as on its status bar but held still and with Fable in magenta: Opus, Sonnet, Haiku and Fable each in a
   colour of its own (Fable in magenta, apart from the verb's lavender and from every level's colour), Mythos in the
   text colour; each level in its own colour, the bolt before it too, with xhigh violet and its middle letter bold,
   and max a red bolt and letters in yellow and green by turns.
@@ -928,8 +929,13 @@ plugins and skills and the connectors out of Claude Code sessions (see
   palette's tracks); its icon and numbers take that colour too.
 - Separators, the other icons, the branch name and reset times are in the palette's text colour, so nothing on the line
   is grey. The branch icon is the meters' yellow.
-- Effort runs green, yellow, the bypass red, then xhigh and max as the `/effort` picker draws them, held still: xhigh in
-  the violet of `accept edits` with its middle letter bold, max a red bolt and letters in yellow and green by turns.
+- Effort runs green, yellow, the bypass red, then xhigh and max moving as the `/effort` picker animates them: xhigh in
+  the violet of `accept edits` with a lighter violet running across it a letter a frame, from its middle letter, then
+  resting two frames; max a rainbow (red, orange, yellow, green) that turns a colour a frame from the bolt. Fable's
+  name is statusbar.py's gold gradient, gold to amber, sweeping a quarter of the name a frame and back. Each starts
+  from statusbar.py's still frame. A frame is 200 ms, half Claude Code's redraw cap; the timer runs only while one
+  of the three is on the bar and the bar is not stepped aside, and each frame redraws the status line alone. The
+  picker's own frame rate is not something a mod can read, so the rate is the bar's own.
 - The figures come from Claude Code: usage, cost and the plan windows from the session's usage, the model and its
   name from the session, the repo and branch from the working copy's origin remote, the compact window and the effort
   before the first request from the settings files and `CLAUDE_CODE_AUTO_COMPACT_WINDOW` and
@@ -946,8 +952,10 @@ plugins and skills and the connectors out of Claude Code sessions (see
 - Every colour of the bar and the cards comes from the mod's palette
   (`mods/session-cards/hooks/colour.ts`), each role named after the dark theme key whose colour it keeps on `#0C0C0C`
   (Opus `claude`, Sonnet `ide`, Haiku `planMode`, Mythos `text`; effort `success`, `warning`, `error`, xhigh
-  `autoAccept` with its middle letter bold, max `warning` and `success` in turn; the repo and session time
-  `permission`), the meters' green and yellow and GitLab's orange roles of its own, and Fable a magenta of its own,
+  `autoAccept`; the repo and session time `permission`), the meters' green and yellow, GitLab's orange, and the
+  bar's effects, from statusbar.py's colours (xhigh's light `autoAcceptShimmer`, max's `rainbowRed` to
+  `rainbowGreen`, Fable's gold in five stops `fableGold1` to `fableGold5`), roles of its own. On the agent rows xhigh
+  keeps its middle letter bold, max is `warning` and `success` in turn, and Fable is a magenta of its own,
   chalk-animation's neon, its running row pulsing in it between its magenta and the palette's dim grey. On every
   background the palette's
   tests try (`#0C0C0C`, mid-grey, Solarized dark and light, `#f6f5f3`, white) each colour reads at 4.5:1 or more (a

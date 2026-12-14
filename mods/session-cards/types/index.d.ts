@@ -43,6 +43,8 @@ declare module 'claude-code' {
       promptCounts: PromptCounts
       /** The status bar's figures, which its line and the hint line both draw from; null until first gathered. */
       bar: BarData | null
+      /** Bumped every 200 ms while the bar shows Fable, xhigh or max: the frame of their moving effects. */
+      barFrame: number
       /** Bumped when an agent record changes and each second while a subagent runs, so Agent rows redraw. */
       agentTick: number
       /** Bumped when a finished agent's record changes (a resume, its end): finished Agent rows redraw on it alone. */

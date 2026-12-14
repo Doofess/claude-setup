@@ -25,6 +25,15 @@ const TODAY = {
   autoAccept: '#af87ff', // autoAccept: xhigh
   ide: '#4782c8', // ide: Sonnet
   pill: '#f2f2f2', // background, as custom:clear sets it: the background-tasks pill
+  // statusbar.py's 24-bit effect colours (#322, Q82): xhigh's shimmer light, max's rainbow, Fable's gold gradient.
+  autoAcceptShimmer: '#d0b4ff',
+  rainbowRed: '#eb5f57',
+  rainbowOrange: '#f58b57',
+  rainbowYellow: '#fac35f',
+  rainbowGreen: '#91c882',
+  fableGold1: '#ffd700',
+  fableGold3: '#ffb200',
+  fableGold5: '#ff8c00',
 } as const
 
 /** WCAG 2's relative luminance and contrast ratio, from the spec's formulas. */
