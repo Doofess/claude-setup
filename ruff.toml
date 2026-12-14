@@ -5,9 +5,14 @@ target-version = "py311"
 ignore = [
     "PLW1510",  # subprocess.run without check=: callers read returncode themselves; adding check would change behaviour
     "UP031",    # percent formatting in the installer tests; rewriting is churn, not a bug
-    "BLE001",   # blind except in statusbar.py is deliberate (the status line must never crash)
-    "S110",     # try/except/pass in statusbar.py is deliberate for the same reason
     "RUF012",   # mutable class attribute in a test fixture; changing it risks shared-state behaviour
     "RUF059",   # unused unpacked variable in a test; the unpacking documents the tuple shape
     "TRY004",   # advisor.py raises ValueError by design; TypeError would change what callers catch
 ]
+
+[lint.per-file-ignores]
+# BLE001 (blind except): each hook's last-resort handler catches every error on purpose, since a crash exits 1,
+# which Claude Code takes as allow; the two guards turn it into a refusal (fail closed), the gate refuses a merge.
+".claude/hooks/git_guard.py" = ["BLE001"]
+".claude/hooks/notes_guard.py" = ["BLE001"]
+"plugins/lead/skills/pre-merge-review/gate.py" = ["BLE001"]
