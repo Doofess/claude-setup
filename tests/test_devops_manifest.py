@@ -8,10 +8,8 @@ import re
 import shutil
 import sys
 import tempfile
+import tomllib  # standard library from Python 3.11, the suite's floor (ruff.toml's target)
 import unittest
-
-# Standard library from Python 3.11; ruff.toml's py310 target sorts it as a third-party import.
-import tomllib
 
 # Why: `python -m unittest tests.test_devops_manifest` from the root puts the root on sys.path, not tests/ (#91).
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

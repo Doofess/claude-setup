@@ -14,7 +14,7 @@
      server (%LOCALAPPDATA%\Programs\kotlin-lsp and its user Path entry), drops claudeInChromeDefaultEnabled and every
      project's disabledMcpServers from ~/.claude.json (clean_slate.py), and writes ~/.claude/settings.json fresh from
      the template. The key is written only when nothing failed
-  3. Copies statusbar.py, themes/, skills/ (each folder with a SKILL.md) and the lead plugin's pre-merge-review, and
+  3. Copies skills/ (each folder with a SKILL.md) and the lead plugin's pre-merge-review, and
      the saved workflows (workflows/*.js, into ~/.claude/workflows/, where a
      workflow the user added stays) into ~/.claude, deletes the retired skill folders ~/.claude/skills/app-icon, the
      five designer-* ones and setup-check (copied into the backup folder's skills\ first) and the retired agent files
@@ -28,8 +28,7 @@
      GitHub account gh is signed in to (the name, else the login, and <id>+<login>@users.noreply.github.com), and a
      wiki clone with none gets this clone's, in its own .git/config
   4. Merges settings.json keys into the existing file (env and skillOverrides per key, modelSettings per model and key;
-     machine-local keys survive; statusLine only when it is missing, runs ~/.claude/statusbar.py or is the retired
-     statusline.py one, so another app's is kept). The skill overrides it wrote are recorded in the state file (`skillOverrides`), and
+     machine-local keys survive, theme and statusLine among them: the template holds neither). The skill overrides it wrote are recorded in the state file (`skillOverrides`), and
      one the template later drops is removed while the machine still holds the recorded value. Then, with OneDrive on
      the PC ($env:OneDrive), makes and pins <OneDrive>\Claude (attrib -U +P /S /D), shares this clone's auto-memory through
      <OneDrive>\Claude\memory (its memory so far copied in without overwriting, from where Claude Code keeps it now,
@@ -46,14 +45,18 @@
      <step 3's lead plugin copy> with the arguments typed after it; none, several, a missing agent file, a worktree or a
      typed --agent, --settings or --plugin-dir stops it with one line
   5. Removes the retired visual setup (custom theme, status line, readable-session mod, keybinding, Windows Terminal
-     Readable scheme) from the machine
+     Readable scheme) from the machine, then the retired status bar: our statusLine (statusbar.py, --labels or not),
+     ~/.claude/statusbar.py and ~/.claude/statusbar-overflow (both in step 1's backup). Another app's status line stays
+     and is named; while its command calls ~/.claude/statusbar.py, that file stays too, and the output says so
   6. Installs a Nerd Font through winget when the machine has none, and sets terminal/profile.json's font (face and
      cellHeight) as the Windows Terminal default font whenever it differs, and drops a font face or cellHeight set
-     on any profile, so every profile looks the same. Then the status line command ends in --labels exactly when the
-     machine still has no Nerd Font, so the run that installs one gives icons; another app's command is left as it
-     is, and named
-  7. Sets the Windows Terminal default colour scheme to terminal/profile.json's (Campbell) and drops a colorScheme
-     set on any profile, so the default applies
+     on any profile, so every profile looks the same. Then (under -SkipFont too) sets SESSION_CARDS_NO_NERD_FONT=1 in
+     the settings env exactly while the machine still has no Nerd Font, so the session-cards mod draws words for its
+     icons; the run that installs one takes it out. No colour scheme is set: every profile keeps its own
+  7. Maps Claude Code's theme to the session-cards plugin's: unset, dark or the retired custom:clear becomes
+     custom:session-cards:clear and light custom:session-cards:clear-light (any other pick stays), recorded in the
+     state file (`replacedTheme`); then deletes ~/.claude/themes/clear.json (into step 1's backup's themes\). Full
+     installs only, after the step 4 merge
   8. Sets the Windows Terminal start folder, adds a profile block that leaves System32 for C:\dev to both the PowerShell 7
      and the Windows PowerShell 5.1 profile, and sets the 5.1 execution policy to RemoteSigned for this user when it is
      stricter and no group policy pins it
@@ -61,7 +64,8 @@
      its profile is there or PowerShell 7 is installed) and adds a Git Bash profile unless one, or Git for Windows'
      own Windows Terminal fragment, already exists
  10. Sets VS Code's integrated terminal (and VS Code Insiders' when installed) from terminal/vscode.json in the user
-     settings.json: the Nerd Font, Campbell's colours and a minimum contrast ratio of 1; every other key stays, then
+     settings.json: the Nerd Font and a minimum contrast ratio of 1, and takes back Campbell's terminal colours earlier
+     installs set (terminal/vscode-retired.json), each only while it still holds that value; every other key stays, then
      installs the linters the builders' check hooks run when missing: ruff (winget) and package.json's Biome (npm ci,
      in the main checkout when this clone is a worktree), then each of the designer's tools that is missing: Python
      3.13 (winget, off PATH), rembg under it (pip), Playwright with Chromium in %LOCALAPPDATA%\designer-tools (npm),
@@ -75,11 +79,10 @@
      checkout of logo-design-skill's repo at the commit read (e9eaddc) in %LOCALAPPDATA%\designer-tools, added as the
      logo-design-skill marketplace (one known from anywhere else is removed first), then logo-design and
      frontend-design installed at user scope and turned off there
- 11. Runs the status bar command from the installed settings.json on sample data and fails when its line is wrong
-     (only our own command: another app's is not run, and its `Status line command` row reads kept)
- 12. Checks the session-cards mod is in CLAUDE_CODE_PLUGIN_DIRS (this clone's, or a worktree's main checkout's) and
+ 11. Checks the session-cards mod is in CLAUDE_CODE_PLUGIN_DIRS (this clone's, or a worktree's main checkout's) and
      that this clone's own mods/session-cards (a worktree's, not main's) passes `claude plugin validate --strict`
- 13. Prints the `Same experience` table (font, colour scheme, the settings file, Claude Code theme, status line, Opus
+ 12. Prints the `Same experience` table (font, the settings file, Claude Code theme (any but a missing custom one),
+     status line (none of ours; another app's reads kept), the no-Nerd-Font switch, Opus
      5.5's auto-compact window, mod folder, tool versions and the native Claude Code install, the global rules file,
      the saved workflows, the agent-wiki clone, this clone's and the wiki's commit identities, the pre-merge gate
      script, no retired skill folder or agent file, the two plugin copies, ruff, Biome, Matt Pocock's plugin on at user scope, the designer's tools and the newest Photoshop ProgID, the designer's
@@ -95,10 +98,10 @@
   Keep the machine's own Windows Terminal and VS Code terminal font instead of terminal/profile.json's (its check rows read `kept`).
 
 .PARAMETER KeepScheme
-  Keep the machine's own Windows Terminal colour scheme and VS Code terminal colours instead of Campbell (its check row reads `kept`).
+  Retired with #324: no colour scheme is set any more, so it does nothing. Still taken, so an older command line runs.
 
 .PARAMETER Check
-  Run only the checks (status bar, session cards mod, `Same experience`): nothing is backed up, copied, merged,
+  Run only the checks (session cards mod, `Same experience`): nothing is backed up, copied, merged,
   cloned, fetched or installed, and no file changes. Exits 1 when a check fails. A wiki that is only behind its remote
   reads `kept`, since the next full run fast-forwards it.
 
@@ -162,7 +165,7 @@ function Write-Utf8NoBom($path, $text) {
 }
 
 function Set-StateRepo([string]$statePath, [string]$repoDir, [string[]]$flags = @()) {
-  # Records the clone and the keep flags this install ran with (-KeepFont, -KeepScheme, -SkipFont; /setup:setup-check and
+  # Records the clone and the keep flags this install ran with (-KeepFont, -SkipFont; /setup:setup-check and
   # shell_matrix.py read them so a check or repair respects them) in the state file. Keeps every other key; writes
   # only on change. `flags` is always written as a JSON array, [] when empty.
   $state = $null
@@ -229,9 +232,10 @@ function Merge-PluginDirs([string]$current, [string]$ours) {
 #   permissions     arrays unioned, scalars repo
 #   modelSettings   per model and per key (repo wins): other models and the keys the template doesn't set survive;
 #                   a key it sets (claude-opus-5-5's autoCompactWindow) is put back on every install
-#   statusLine      another app's (Get-ForeignStatusLine) kept as it is; a missing one, ours or the retired one's is
-#                   replaced by the repo's (#209)
 #   everything else replaced wholesale by the repo's value
+# A key the template does not hold stays as the PC has it. theme and statusLine left the template with #324: step 5
+# takes our own status line out (Remove-RetiredStatusBar, another app's stays, #209) and step 7 maps a plain or unset
+# theme to the session-cards plugin's (Install-PluginTheme).
 # CLAUDE_CODE_PLUGIN_DIRS inside env is a union (see Merge-PluginDirs), so a machine's own mod folders survive.
 # "<repo>" in a template string value stands for this clone's path (forward slashes).
 function Merge-ClaudeSettings($current, $template, [string]$repoDir) {
@@ -268,8 +272,6 @@ function Merge-ClaudeSettings($current, $template, [string]$repoDir) {
     } elseif ($prop.Name -eq 'permissions' -and $hasObj) {
       $merged = Merge-Json $existing.Value $prop.Value
       $current | Add-Member -NotePropertyName 'permissions' -NotePropertyValue $merged -Force
-    } elseif ($prop.Name -eq 'statusLine' -and (Get-ForeignStatusLine $current)) {
-      # Another app's status line, kept as it is (#209).
     } else {
       $current | Add-Member -NotePropertyName $prop.Name -NotePropertyValue $prop.Value -Force
     }
@@ -488,13 +490,14 @@ function Get-WtProfileName([string]$t, [int]$obj, [int]$n) {
   return "profile $($n + 1)"
 }
 
-# What the file says today (DefaultGuid / DefaultName: the defaultProfile guid and the name of the list profile that has it, $null when none does): profiles.defaults font face, cellHeight and colorScheme, the font face, cellHeight and
-# colorScheme set on the default profile itself (each $null when not set), and Overrides: one "<profile name>: <key>
-# <value>" for every profile in the list (the default one included) that sets a face, cellHeight or colorScheme.
+# What the file says today (DefaultGuid / DefaultName: the defaultProfile guid and the name of the list profile that has it, $null when none does): profiles.defaults font face and cellHeight, the font face and
+# cellHeight set on the default profile itself (each $null when not set), and Overrides: one "<profile name>: <key>
+# <value>" for every profile in the list (the default one included) that sets a face or cellHeight. No colour scheme:
+# since #324 every profile's is the PC's own, so a light profile stays light.
 function Read-TerminalLook([string]$path) {
   $t = [IO.File]::ReadAllText($path)
   $l = Get-WtLayout $t
-  $r = [pscustomobject]@{ HasDefaults = ($l.Defaults -ge 0); Face = $null; CellHeight = $null; Scheme = $null; ProfileFace = $null; ProfileCellHeight = $null; ProfileScheme = $null; Overrides = [string[]]@(); DefaultGuid = $null; DefaultName = $null }
+  $r = [pscustomobject]@{ HasDefaults = ($l.Defaults -ge 0); Face = $null; CellHeight = $null; ProfileFace = $null; ProfileCellHeight = $null; Overrides = [string[]]@(); DefaultGuid = $null; DefaultName = $null }
   $over = @()
   for ($n = 0; $n -lt $l.Profiles.Count; $n++) {
     $o = $l.Profiles[$n]
@@ -503,7 +506,6 @@ function Read-TerminalLook([string]$path) {
     if ($f -and $t[$f.ValueStart] -eq '{') {
       foreach ($k in 'face', 'cellHeight') { $x = Find-JsoncKey $t $f.ValueStart $k; if ($x) { $over += "${name}: $k $(Get-JsoncString $t $x)" } }
     }
-    $x = Find-JsoncKey $t $o 'colorScheme'; if ($x) { $over += "${name}: colorScheme $(Get-JsoncString $t $x)" }
   }
   $r.Overrides = [string[]]@($over)
   $dpRoot = Get-JsoncRoot $t
@@ -516,7 +518,6 @@ function Read-TerminalLook([string]$path) {
       $x = Find-JsoncKey $t $f.ValueStart 'face'; if ($x) { $r.Face = Get-JsoncString $t $x }
       $x = Find-JsoncKey $t $f.ValueStart 'cellHeight'; if ($x) { $r.CellHeight = Get-JsoncString $t $x }
     }
-    $x = Find-JsoncKey $t $l.Defaults 'colorScheme'; if ($x) { $r.Scheme = Get-JsoncString $t $x }
   }
   if ($l.Profile -ge 0) {
     $f = Find-JsoncKey $t $l.Profile 'font'
@@ -524,24 +525,23 @@ function Read-TerminalLook([string]$path) {
       $x = Find-JsoncKey $t $f.ValueStart 'face'; if ($x) { $r.ProfileFace = Get-JsoncString $t $x }
       $x = Find-JsoncKey $t $f.ValueStart 'cellHeight'; if ($x) { $r.ProfileCellHeight = Get-JsoncString $t $x }
     }
-    $x = Find-JsoncKey $t $l.Profile 'colorScheme'; if ($x) { $r.ProfileScheme = Get-JsoncString $t $x }
   }
   return $r
 }
 
 # The `Terminal profile overrides` row, from Read-TerminalLook's Overrides ("<profile name>: <key> <value>"). A font
-# override (face, cellHeight) is the machine's own choice under -KeepFont / -SkipFont ($fontKept) and a colorScheme
-# one under -KeepScheme, so those are set aside; any other must be gone. Ok: nothing left and nothing set aside.
-# Kept: nothing left but something set aside. Neither: Actual names what is left. The key is the last ": <key> " in
-# the string, since a profile name may itself contain ': '.
-function Get-OverridesRow([string[]]$overrides, [bool]$fontKept, [bool]$keepScheme) {
+# override (face, cellHeight) is the machine's own choice under -KeepFont / -SkipFont ($fontKept), so it is set aside;
+# otherwise it must be gone. Ok: nothing left and nothing set aside. Kept: nothing left but something set aside.
+# Neither: Actual names what is left. The key is the last ": <key> " in the string, since a profile name may itself
+# contain ': '.
+function Get-OverridesRow([string[]]$overrides, [bool]$fontKept) {
   $left = @()
   $aside = @()
   foreach ($o in @($overrides)) {
     if (-not $o) { continue }
-    $m = [regex]::Match([string]$o, '(?s)^.*: (face|cellHeight|colorScheme) ')
+    $m = [regex]::Match([string]$o, '(?s)^.*: (face|cellHeight) ')
     $key = if ($m.Success) { $m.Groups[1].Value } else { '' }
-    if (($key -eq 'colorScheme' -and $keepScheme) -or (($key -eq 'face' -or $key -eq 'cellHeight') -and $fontKept)) { $aside += $o } else { $left += $o }
+    if (($key -eq 'face' -or $key -eq 'cellHeight') -and $fontKept) { $aside += $o } else { $left += $o }
   }
   $actual = if ($left.Count) { $left -join '; ' } elseif ($aside.Count) { 'kept: ' + ($aside -join '; ') } else { 'none' }
   return [pscustomobject]@{ Actual = $actual; Ok = (($left.Count -eq 0) -and ($aside.Count -eq 0)); Kept = (($left.Count -eq 0) -and ($aside.Count -gt 0)) }
@@ -588,34 +588,6 @@ function Set-TerminalFont([string]$path, [string]$face, [string]$cellHeight) {
       }
     }
     if ($removed -and (Test-JsoncEmpty $t $pf.ValueStart)) { $t = Remove-JsoncKey $t $o 'font' }
-  }
-  if ($changed.Count -gt 0) { Write-Utf8NoBom $path $t }
-  return [pscustomobject]@{ Result = $(if ($changed.Count -gt 0) { 'set' } else { 'already set' }); Changed = $changed }
-}
-
-# Sets profiles.defaults.colorScheme and drops a colorScheme set on any profile in the list (it would outrank the
-# default). Returns the result ('set', 'already set' or 'none') and what changed.
-function Set-TerminalScheme([string]$path, [string]$scheme) {
-  $t = [IO.File]::ReadAllText($path)
-  $l = Get-WtLayout $t
-  if ($l.Defaults -lt 0) { return [pscustomobject]@{ Result = 'none'; Changed = @() } }
-  $changed = @()
-  $x = Find-JsoncKey $t $l.Defaults 'colorScheme'
-  $old = if ($x) { Get-JsoncString $t $x } else { 'unset' }
-  if ($old -ne $scheme) {
-    $t = Set-JsoncString $t $l.Defaults 'colorScheme' $scheme
-    $changed += "colorScheme $old -> $scheme"
-  }
-  $count = (Get-WtLayout $t).Profiles.Count
-  for ($n = 0; $n -lt $count; $n++) {
-    $l = Get-WtLayout $t   # every edit moved what follows it, so the positions are read again; the count stays
-    $o = $l.Profiles[$n]
-    $x = Find-JsoncKey $t $o 'colorScheme'
-    if ($x) {
-      $label = (Get-WtProfileName $t $o $n) + $(if ($o -eq $l.Profile) { ' (default profile)' } else { '' })
-      $changed += "removed colorScheme $(Get-JsoncString $t $x) from $label"
-      $t = Remove-JsoncKey $t $o 'colorScheme'
-    }
   }
   if ($changed.Count -gt 0) { Write-Utf8NoBom $path $t }
   return [pscustomobject]@{ Result = $(if ($changed.Count -gt 0) { 'set' } else { 'already set' }); Changed = $changed }
@@ -725,13 +697,15 @@ function Test-JsoncValueIs([string]$t, $kv, $want) {
 }
 
 # Sets the keys of terminal/vscode.json ($want, parsed) in VS Code's user settings.json, which is JSON with comments, so
-# it is edited as text: the font family, the contrast ratio and, inside workbench.colorCustomizations, only the listed
-# colours (the user's other colours and every other key stay). A value already there counts as set when it means the
-# same. $keepFont skips the font family and $keepScheme the colours. A missing file is created as {} (folder included)
-# when VS Code is $installed, else nothing is written ('no VS Code'). Returns the result ('set', 'already set' or
-# 'no VS Code') and what changed. With -DryRun the same result comes back and nothing is written; 'set' then means
-# "would change".
-function Set-VsCodeTerminal([string]$path, $want, [bool]$installed, [bool]$keepFont, [bool]$keepScheme, [switch]$DryRun) {
+# it is edited as text: the font family and the contrast ratio (every other key stays). A value already there counts
+# as set when it means the same. $keepFont skips the font family. Then it takes back the colours installs before #324
+# set (terminal/vscode-retired.json, $retired, parsed): each one inside workbench.colorCustomizations goes only while it
+# still holds that value (a hex colour in any case), so a colour the user changed since stays, and the object goes
+# when that leaves it empty; a light theme's terminal then stays light (spec #317, story 32). A missing file is
+# created as {} (folder included) when VS Code is $installed, else nothing is written ('no VS Code'). Returns the
+# result ('set', 'already set' or 'no VS Code') and what changed. With -DryRun the same result comes back and nothing
+# is written; 'set' then means "would change".
+function Set-VsCodeTerminal([string]$path, $want, $retired, [bool]$installed, [bool]$keepFont, [switch]$DryRun) {
   if (Test-Path -LiteralPath $path) {
     $t = [IO.File]::ReadAllText($path, [Text.Encoding]::UTF8)
     if (-not $t.Trim()) { $t = '{}' }
@@ -745,32 +719,28 @@ function Set-VsCodeTerminal([string]$path, $want, [bool]$installed, [bool]$keepF
   $changed = @()
   foreach ($prop in $want.PSObject.Properties) {
     $key = $prop.Name
-    if ($key -eq 'workbench.colorCustomizations') { continue }
     if ($keepFont -and $key -eq 'terminal.integrated.fontFamily') { continue }
     $kv = Find-JsoncKey $t $root $key
     if ($kv -and (Test-JsoncValueIs $t $kv $prop.Value)) { continue }
     $t = Set-JsoncRaw $t $root $key (ConvertTo-JsonValue $prop.Value)
     $changed += $key
   }
-  $colours = $want.PSObject.Properties['workbench.colorCustomizations']
-  if ($colours -and -not $keepScheme) {
-    $ck = 'workbench.colorCustomizations'
-    $cc = Find-JsoncKey $t $root $ck
-    if ($cc -and $t[$cc.ValueStart] -ne '{') {   # not an object (rare): replaced by one holding the wanted colours
-      $t = $t.Substring(0, $cc.ValueStart) + '{}' + $t.Substring($cc.ValueEnd)
-      $changed += "$ck replaced (it was not an object)"
-    } elseif (-not $cc) {
-      $t = Add-JsoncRaw $t $root $ck '{}'
-    }
-    $cc = Find-JsoncKey $t $root $ck   # the object's opening brace stays put while its keys change
-    $n = 0
-    foreach ($c in $colours.Value.PSObject.Properties) {
+  $ck = 'workbench.colorCustomizations'
+  $old = if ($retired) { $retired.PSObject.Properties[$ck] } else { $null }
+  $cc = Find-JsoncKey $t $root $ck
+  if ($old -and $cc -and $t[$cc.ValueStart] -eq '{') {   # an object that is no object holds none of ours: it stays
+    $removed = $false
+    foreach ($c in $old.Value.PSObject.Properties) {
       $kv = Find-JsoncKey $t $cc.ValueStart $c.Name
-      if ($kv -and (Test-JsoncValueIs $t $kv $c.Value)) { continue }
-      $t = Set-JsoncRaw $t $cc.ValueStart $c.Name (ConvertTo-JsonValue $c.Value)
-      $n++
+      if (-not $kv -or -not (Test-JsoncValueIs $t $kv $c.Value)) { continue }
+      $t = Remove-JsoncKey $t $cc.ValueStart $c.Name   # only text after the object's opening brace moves
+      $changed += "removed $ck $($c.Name) $($c.Value)"
+      $removed = $true
     }
-    if ($n -gt 0) { $changed += "$ck ($n colours)" }
+    if ($removed -and (Test-JsoncEmpty $t $cc.ValueStart)) {
+      $t = Remove-JsoncKey $t $root $ck
+      $changed += "removed $ck (left empty)"
+    }
   }
   if ($changed.Count -eq 0) { return [pscustomobject]@{ Result = 'already set'; Changed = [string[]]@() } }
   if (-not $DryRun) {
@@ -976,6 +946,126 @@ function Remove-VisualKeybinding($kb) {
   return $done
 }
 
+# ---- The session-cards mod as the only status bar, and Claude Code in its themes (#324, spec #317) ----
+# The theme a full install leaves (user stories 29 to 31): an unset theme (Claude Code's default, dark), `dark` and the
+# retired user-level `custom:clear` become the session-cards plugin's clear, and `light` its clear-light, named as
+# Claude Code's `theme` setting names a plugin theme, custom:<plugin>:<file name> (observed on 2.1.337); a mod cannot
+# set one itself ($.config.set refuses a custom: value, 2.1.346). Every other value (auto, the daltonized and ANSI
+# themes, another custom theme) is the user's pick and stays. The value it replaced goes to the state file as
+# replacedTheme ({theme: <the old value, null for unset>, with: <the new one>}), so it can be put back. Then the retired
+# copy ~/.claude/themes/clear.json, which custom:clear named, is copied into $backup\themes and deleted, so the plugin's
+# is the one clear; the user's other themes stay. Returns Replaced and Theme, both $null when nothing was mapped, and
+# Removed, whether the copy was deleted.
+function Install-PluginTheme([string]$settingsPath, [string]$statePath, [string]$claudeDir, [string]$backup) {
+  $settings = ConvertFrom-JsonExact (Read-Utf8 $settingsPath)
+  $p = Get-ExactProperty $settings 'theme'
+  $old = $null
+  if ($p) { $old = $p.Value }
+  $new = $null
+  if ($null -eq $old -or $old -ceq 'dark' -or $old -ceq 'custom:clear') { $new = 'custom:session-cards:clear' }
+  elseif ($old -ceq 'light') { $new = 'custom:session-cards:clear-light' }
+  if ($new) {
+    $settings | Add-Member -NotePropertyName theme -NotePropertyValue $new -Force
+    Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $settings) + "`n")
+    Set-StateValue $statePath 'replacedTheme' ([pscustomobject]@{ theme = $old; with = $new })
+  } else {
+    $old = $null
+  }
+  $copy = Join-Path $claudeDir 'themes\clear.json'
+  $removed = $false
+  if (Test-Path -LiteralPath $copy -PathType Leaf) {
+    $saved = Join-Path $backup 'themes'
+    New-Item -ItemType Directory -Force $saved | Out-Null
+    Copy-Item -LiteralPath $copy (Join-Path $saved 'clear.json') -Force
+    Remove-Item -LiteralPath $copy -Force
+    $removed = $true
+  }
+  [pscustomobject]@{ Replaced = $old; Theme = $new; Removed = $removed }
+}
+
+# statusbar.py retires (user stories 37 to 39): the session-cards mod draws the bar. On every full install this takes
+# out of $settings (changed in place) our own status line entry (Get-StatusLineOwner's 'ours', --labels or not; another
+# app's stays, #209), deletes $claudeDir\statusbar.py, and deletes the bar's overflow folder, statusbar-overflow, which a
+# session still open during an install can write again. The file stays while another app's status line command still
+# names a statusbar.py under a .claude folder (a wrapper, a pipe): that app would break without it. Step 1's backup holds
+# the file. Returns StatusLine (the entry was removed), File ('deleted', 'kept' or 'none'), Overflow (the folder was
+# deleted) and KeptFor (the command that keeps the file, else '').
+function Remove-RetiredStatusBar($settings, [string]$claudeDir, [string]$homeDir = $HOME) {
+  $sl = Get-ExactProperty $settings 'statusLine'
+  $c = if ($sl -and (Test-IsObject $sl.Value)) { Get-ExactProperty $sl.Value 'command' } else { $null }
+  $line = $false
+  if ($c -and $c.Value -is [string] -and (Get-StatusLineOwner $c.Value $homeDir) -eq 'ours') {
+    $settings.PSObject.Properties.Remove($sl.Name)
+    $line = $true
+  }
+  $keptFor = ''
+  $foreign = Get-ForeignStatusLine $settings $homeDir
+  if ($foreign -and $foreign -match '\.claude[\\/]statusbar\.py(?![\w.])') { $keptFor = $foreign }
+  $file = 'none'
+  $bar = Join-Path $claudeDir 'statusbar.py'
+  if (Test-Path -LiteralPath $bar -PathType Leaf) {
+    if ($keptFor) { $file = 'kept' } else { Remove-Item -LiteralPath $bar -Force; $file = 'deleted' }
+  }
+  $overflow = Join-Path $claudeDir 'statusbar-overflow'
+  $gone = $false
+  if (Test-Path -LiteralPath $overflow) { Remove-Item -LiteralPath $overflow -Recurse -Force; $gone = $true }
+  [pscustomobject]@{ StatusLine = $line; File = $file; Overflow = $gone; KeptFor = $keptFor }
+}
+
+# The no-Nerd-Font switch (user stories 33 and 34): the session-cards mod draws short words for its Nerd Font glyphs, on
+# the bar and the cards, while SESSION_CARDS_NO_NERD_FONT is set and not empty. The install writes it as "1" into the
+# settings env only while the PC has no Nerd Font ($hasNerdFont, read after the font step, so the run that installs
+# one gives glyphs) and takes it out, whatever its value, once one is there. The PC's other variables stay. Changes
+# $settings in place; returns 'set', 'removed' or '' (nothing to change).
+function Set-NoNerdFontEnv($settings, [bool]$hasNerdFont) {
+  $name = 'SESSION_CARDS_NO_NERD_FONT'
+  $envProp = $settings.PSObject.Properties['env']
+  $envObj = if ($envProp -and (Test-IsObject $envProp.Value)) { $envProp.Value } else { $null }
+  $have = if ($envObj) { $envObj.PSObject.Properties[$name] } else { $null }
+  if ($hasNerdFont) {
+    if (-not $have) { return '' }
+    $envObj.PSObject.Properties.Remove($name)
+    return 'removed'
+  }
+  if ($have -and $have.Value -ceq '1') { return '' }
+  if (-not $envObj) {
+    $envObj = [pscustomobject]@{}
+    $settings | Add-Member -NotePropertyName env -NotePropertyValue $envObj -Force
+  }
+  $envObj | Add-Member -NotePropertyName $name -NotePropertyValue '1' -Force
+  'set'
+}
+
+# The `No-Nerd-Font switch` row: SESSION_CARDS_NO_NERD_FONT in the settings env is "1" exactly while the PC has no Nerd
+# Font, as Set-NoNerdFontEnv leaves it. env counts only in its exact case, as Claude Code reads it; the variable's
+# name in any case, as Windows reads it.
+function Get-NoNerdFontRow($settings, [bool]$hasNerdFont) {
+  $envProp = Get-ExactProperty $settings 'env'
+  $p = if ($envProp -and (Test-IsObject $envProp.Value)) { $envProp.Value.PSObject.Properties['SESSION_CARDS_NO_NERD_FONT'] } else { $null }
+  [pscustomobject]@{
+    Expected = $(if ($hasNerdFont) { 'unset (a Nerd Font is installed)' } else { '1 (no Nerd Font on this PC)' })
+    Actual = $(if ($p) { [string]$p.Value } else { 'unset' })
+    Ok = [bool]($(if ($hasNerdFont) { -not $p } else { $p -and ([string]$p.Value) -ceq '1' }))
+  }
+}
+
+# The `Claude Code theme` row (user story 41): any built-in theme, auto, an unset one or a plugin's
+# (custom:<plugin>:<name>) is a real choice and passes; it fails only on a user custom theme, custom:<name>, whose
+# $claudeDir\themes\<name>.json is not there, as Claude Code then falls back to its default. The key counts only in its
+# exact case, as Claude Code reads it.
+function Get-ThemeRow($settings, [string]$claudeDir) {
+  $p = Get-ExactProperty $settings 'theme'
+  $theme = if ($p) { [string]$p.Value } else { '' }
+  $ok = $true
+  $m = [regex]::Match($theme, '^custom:([^:]+)$')
+  if ($m.Success) { $ok = Test-Path -LiteralPath (Join-Path $claudeDir "themes\$($m.Groups[1].Value).json") -PathType Leaf }
+  [pscustomobject]@{
+    Expected = 'a built-in, plugin or existing custom theme, or unset'
+    Actual = $(if ($p) { $theme } else { 'unset' })
+    Ok = [bool]$ok
+  }
+}
+
 # Git Bash, the shell Claude Code runs status lines in: CLAUDE_CODE_GIT_BASH_PATH when set, else bin\bash.exe next to the
 # git on PATH. A plain `bash` on PATH is often the WSL launcher in WindowsApps, which has no Windows python.
 function Get-GitBash {
@@ -1008,36 +1098,6 @@ function Test-Pwsh {
 # (`code`, `code-insiders`) is on PATH.
 function Test-VsCode([string]$folder, [string]$exe, [string]$command) {
   return [bool]((Test-Path (Join-Path $env:LOCALAPPDATA "Programs\$folder\$exe")) -or (Get-Command $command -ErrorAction SilentlyContinue))
-}
-
-# Runs $command (statusLine.command from the installed settings) the way Claude Code does on Windows: Git Bash
-# `-c` (a non-login shell: Claude Code spawns hooks with execa's shell option, which never reads the bash profile,
-# so python must be on the Windows PATH itself), the session JSON on stdin, COLUMNS=160. CLAUDE_CODE_AUTO_COMPACT_WINDOW is pinned to
-# 1000000, the demo sample's whole context, not the template's Opus window (the environment outranks every settings
-# file), so the context meter reads the same on every machine. The
-# environment and the console encodings (the bar prints UTF-8) are put back afterwards. The input encoding is UTF-8
-# without a BOM for the pipe: at code page 65001 Windows PowerShell 5.1 writes the console's UTF-8 BOM in front of the
-# sample, and the bar's JSON parse refuses it (#86). 5.1 also encodes the piped text in $OutputEncoding (ASCII), so a
-# local one, UTF-8 without a BOM, carries a non-ASCII character as UTF-8; being local, it ends with the function.
-function Test-StatusBar([string]$command, [string]$sample) {
-  $savedEnv = @{}
-  foreach ($n in 'COLUMNS', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW') { $savedEnv[$n] = [Environment]::GetEnvironmentVariable($n) }
-  $savedEnc = [Console]::OutputEncoding
-  $savedIn = [Console]::InputEncoding
-  try {
-    $env:COLUMNS = '160'  # wide enough for every piece of the sample, cost included
-    $env:CLAUDE_CODE_AUTO_COMPACT_WINDOW = '1000000'
-    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-    [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
-    $OutputEncoding = [Text.UTF8Encoding]::new($false)
-    $out = $sample | & (Get-GitBash) -c $command 2>&1
-    $ok = ($LASTEXITCODE -eq 0)
-  } finally {
-    foreach ($n in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($n, $savedEnv[$n]) }
-    [Console]::OutputEncoding = $savedEnc
-    [Console]::InputEncoding = $savedIn
-  }
-  [pscustomobject]@{ Ok = $ok; Output = (@($out | ForEach-Object { "$_" }) -join "`n") }
 }
 
 # ---- Backup ----
@@ -3823,14 +3883,13 @@ function Read-InstalledSettings([string]$path) {
 }
 
 # Whose status line command $command is (#209): 'ours' when python (a bare name or a path, quoted when it has a space)
-# runs the statusbar.py the installer copies, ~/.claude/statusbar.py or <$homeDir>/.claude/statusbar.py in either slash
-# form (quoted or not), with or without --labels: the template's command; 'retired' for any command of the retired
+# runs the statusbar.py installs before #324 copied, ~/.claude/statusbar.py or <$homeDir>/.claude/statusbar.py in either
+# slash form (quoted or not), with or without --labels: the template's command then, which step 5 now takes out (Remove-RetiredStatusBar); 'retired' for any command of the retired
 # visual setup: one naming a statusline.py right under a .claude folder (any interpreter, flags or path form, quoted or
 # not), or importing statusline (its own installer's -c form, whatever folder it named), since step 5 deletes that file
 # (PR #211 review round 2); else 'other': another app's, a wrapper around statusbar.py, a statusbar.py in any other
 # folder and tools whose names only contain statusline (ccstatusline) included, which the install keeps and -Check reads
-# as kept. shell_matrix.py's status_line_owner is the same rule; tests/test_shell_matrix.py's OwnerParityTest holds them
-# together.
+# as kept. tests/test_install.py's test_the_owner_rule holds the cases.
 function Get-StatusLineOwner([string]$command, [string]$homeDir = $HOME) {
   $python = '^\s*("[^"]*[\\/]python[0-9.]*(\.exe)?"|(\S*[\\/])?python[0-9.]*(\.exe)?)(\s+-[A-Za-z]+)*\s+'
   $homes = '~'
@@ -3859,22 +3918,6 @@ function Get-StatusLineNote($settings) {
   if ($kept) { "kept another app's status line: $kept" } else { '' }
 }
 
-# The status bar draws Nerd Font icons; on a PC without a Nerd Font its command ends in --labels (short words instead
-# of glyphs), so the bar reads in whatever font the terminal uses. Runs after the font step, so the run that installs
-# the font gives icons. Changes $settings in place; returns 'added', 'removed' or '' (nothing to change). Only our own
-# command (Get-StatusLineOwner): another app's is kept as it is (#209).
-function Set-StatusLineLabels($settings, [bool]$hasNerdFont) {
-  $sl = $settings.PSObject.Properties['statusLine']
-  if (-not $sl -or -not $sl.Value -or -not $sl.Value.PSObject.Properties['command']) { return '' }
-  $cmd = [string]$sl.Value.command
-  if ((Get-StatusLineOwner $cmd) -ne 'ours') { return '' }
-  # A trailing space still counts (PR #211 review round 2): Get-StatusLineOwner takes it as ours.
-  $has = $cmd -match '\s--labels\s*$'
-  if ($hasNerdFont -and $has) { $sl.Value.command = $cmd -replace '\s+--labels\s*$', ''; return 'removed' }
-  if (-not $hasNerdFont -and -not $has) { $sl.Value.command = $cmd.TrimEnd() + ' --labels'; return 'added' }
-  return ''
-}
-
 # The `Claude Code version` row: new enough, and from the native installer, which updates itself (the template's
 # autoUpdatesChannel) and keeps each version's binary in ~/.local/share/claude/versions, where the engine notes search
 # it. A winget or npm install does neither. $claudePath is where `claude` resolves on PATH ('' when it does not).
@@ -3895,8 +3938,8 @@ function Get-ClaudeVersionRow([string]$versionText, [string]$claudePath, [string
 }
 
 # The `Python version` row, from `python --version`: the suite's floor, 3.11 (#250 decision 9), as both PCs run the
-# suite and tests/test_devops_manifest.py reads TOML with tomllib. statusbar.py's own code still runs on 3.10: the
-# `Status bar check` step holds that floor, and ruff.toml's target with it.
+# suite and tests/test_devops_manifest.py reads TOML with tomllib. ruff.toml's target follows it (#324, which took
+# the status bar check and its 3.10 floor).
 function Get-PythonVersionRow([string]$versionText) {
   $min = '3.11'
   $have = [regex]::Match($versionText, '\d+\.\d+(\.\d+)?').Value
@@ -4190,33 +4233,19 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
   [pscustomobject]@{ Expected = ($want -join '; '); Actual = ($have -join '; '); Ok = $ok }
 }
 
-# Whether Claude Code's Git Bash (`bash -c`) runs $command's paths as written (PR #211 review round 3): no quoted ~ (bash
-# expands only an unquoted one), no backslash outside double quotes (bash drops it), and $homeDir, when it has a space,
-# only inside quotes (bash splits it there). Get-StatusLineOwner still takes such a command as ours, so the merge
-# replaces it; the row fails it.
-function Test-BashRunnable([string]$command, [string]$homeDir = $HOME) {
-  if ($command -match '"~[\\/]') { return $false }
-  $unquoted = $command -replace '"[^"]*"', '""'
-  if ($unquoted.Contains('\')) { return $false }
-  $h = $homeDir.TrimEnd('\', '/')
-  if ($h.Contains(' ') -and $unquoted -match ([regex]::Escape($h) -replace '\\\\|/', '[\\/]')) { return $false }
-  $true
-}
-
-# The `Status line command` row: --labels exactly when the PC has no Nerd Font, as Set-StatusLineLabels leaves it. Its
-# keys count only in their exact case, as Claude Code reads them. Another app's command (Get-ForeignStatusLine) is Kept,
-# neither run nor judged (#209).
-function Get-StatusLineRow($settings, [bool]$hasNerdFont, [string]$homeDir = $HOME) {
+# The `Status line command` row (#324, user story 40): the session-cards mod draws the bar, so no command of ours
+# (statusbar.py, --labels or not) and none of the retired visual setup's; the next install takes either out. None, an
+# empty one or another app's passes, the last Kept: the mod's bar steps aside while it prints something, and it is
+# neither run nor judged here (#209). Its keys count only in their exact case, as Claude Code reads them.
+function Get-StatusLineRow($settings, [string]$homeDir = $HOME) {
   $sl = Get-ExactProperty $settings 'statusLine'
   $c = if ($sl -and (Test-IsObject $sl.Value)) { Get-ExactProperty $sl.Value 'command' } else { $null }
   $cmd = if ($c) { [string]$c.Value } else { '' }
-  # Ok for a spelling of ours (Get-StatusLineOwner) that Git Bash runs (Test-BashRunnable), with --labels exactly when
-  # there is no Nerd Font (PR #211).
-  $labels = $cmd -match '\s--labels\s*$'
+  $owner = if ($cmd.Trim()) { Get-StatusLineOwner $cmd $homeDir } else { 'none' }
   [pscustomobject]@{
-    Expected = 'ends with statusbar.py' + $(if ($hasNerdFont) { '' } else { ' --labels' })
+    Expected = 'none of ours (the session-cards mod draws the bar)'
     Actual = $(if ($cmd) { $cmd } else { 'unset' })
-    Ok = [bool]($cmd -and (Get-StatusLineOwner $cmd $homeDir) -eq 'ours' -and (Test-BashRunnable $cmd $homeDir) -and $labels -ne $hasNerdFont)
+    Ok = [bool]($owner -ne 'ours' -and $owner -ne 'retired')
     Kept = [bool](Get-ForeignStatusLine $settings $homeDir)
   }
 }
@@ -4830,12 +4859,8 @@ if (-not $Check) {
   foreach ($f in $cs.Failures) { Write-Color "    $f" 203; $failures += $f }
 
   # 3. Copy files
-  Write-Step 'Copying statusbar.py, themes/, skills/, workflows/, plugins/'
-  Copy-Item (Join-Path $repo 'statusbar.py') $claudeDir -Force
-  # Themes: settings.json selects custom:clear, which Claude Code reads from ~/.claude/themes/clear.json.
-  $themesDir = Join-Path $claudeDir 'themes'
-  New-Item -ItemType Directory -Force $themesDir | Out-Null
-  Copy-Item (Join-Path $repo 'themes\*.json') $themesDir -Force
+  # No statusbar.py and no theme any more (#324): the session-cards mod draws the bar and ships the themes.
+  Write-Step 'Copying skills/, workflows/, plugins/'
   # Skills: each skills/<name> with a SKILL.md, and the lead plugin's pre-merge-review, become ~/.claude/skills/<name>
   # (Get-UserSkillSources). The copy keeps a skill's local .venv.
   [void](Install-UserSkills @(Get-UserSkillSources $repo) (Join-Path $claudeDir 'skills'))
@@ -4939,7 +4964,6 @@ if (-not $Check) {
   $current = Merge-ClaudeSettings $current $template $repo
   foreach ($n in @(Remove-DroppedSkillOverrides $current $template $writtenOverrides)) { Write-Host "    removed from settings.json: skillOverrides.$n (the template no longer sets it)" }
   foreach ($d in @(Remove-UserAdvisor $current)) { Write-Host "    removed from settings.json: $d (the advisor is per project: advisor-switch skill)" }
-  # The status line gets --labels or not after the font step (6b), once this run has installed the font or not.
   Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $current) + "`n")
   Save-SkillOverrides $stateFile $template   # only once settings.json holds them
 
@@ -4994,17 +5018,27 @@ if (-not $Check) {
     elseif (-not $syncDir) { Write-Color '    no OneDrive here (OneDrive is unset): no taste-notes folder' 228 }
   } catch { Write-Color "    taste notes folder: $($_.Exception.Message)" 203 }
 
-  # 5. The visual setup (theme, status line, readable-session mod, Windows Terminal Readable scheme) is retired. The
-  # settings merge keeps machine keys the repo no longer has, so an earlier install is undone here, after the merge.
-  # Step 1 backed up settings.json, statusline.py and keybindings.json; Windows Terminal settings are backed up below.
-  Write-Step 'Removing the retired visual setup'
+  # 5. The visual setup (theme, status line, readable-session mod, Windows Terminal Readable scheme) is retired, and
+  # so is statusbar.py (#324): the session-cards mod draws the bar (Remove-RetiredStatusBar; another app's status line
+  # stays, and so does the file while that app's command still runs it). The settings merge keeps machine keys the repo
+  # no longer has, so an earlier install is undone here, after the merge. Step 1 backed up settings.json, statusbar.py,
+  # statusline.py and keybindings.json; Windows Terminal settings are backed up below.
+  Write-Step 'Removing the retired visual setup and statusbar.py'
   $removed = 0
   $cur = ConvertFrom-JsonExact (Read-Utf8 $settingsPath)
-  $done = Remove-VisualSettings $cur
+  $done = @(Remove-VisualSettings $cur)
+  $bar = Remove-RetiredStatusBar $cur $claudeDir
+  if ($bar.StatusLine) { $done += 'statusLine (statusbar.py)' }
   if ($done.Count -gt 0) {
     Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $cur) + "`n")
     Write-Host "    removed from settings.json: $($done -join ', ')"; $removed++
   }
+  if ($bar.File -eq 'deleted') { Write-Host '    deleted ~/.claude/statusbar.py (retired: the session-cards mod draws the bar)'; $removed++ }
+  if ($bar.Overflow) { Write-Host '    deleted ~/.claude/statusbar-overflow (retired with statusbar.py)'; $removed++ }
+  if ($bar.KeptFor) { Write-Color "    kept ~/.claude/statusbar.py: another app's status line still runs it: $($bar.KeptFor)" 228; $removed++ }
+  # Another app's status line, kept by the merge and here (#209): named, as the mod's bar steps aside while it prints.
+  $barNote = Get-StatusLineNote $cur
+  if ($barNote) { Write-Color "    $barNote" 228 }
   $gone = @()
   foreach ($f in 'statusline.py', 'themes\readable.json') {
     $p = Join-Path $claudeDir $f
@@ -5041,7 +5075,7 @@ if (-not $Check) {
 
   $ranWith = @()
   if ($KeepFont) { $ranWith += '-KeepFont' }
-  if ($KeepScheme) { $ranWith += '-KeepScheme' }
+  # -KeepScheme is no longer recorded (#324: no scheme is set); a record of it from an earlier run goes on this one.
   if ($SkipFont) { $ranWith += '-SkipFont' }
   Set-StateRepo (Join-Path $claudeDir 'claude-setup-state.json') $repo $ranWith
 
@@ -5076,34 +5110,33 @@ if (-not $Check) {
     }
   }
 
-  # 6b. Status bar icons, after the font step (and under -SkipFont too), so the run that installs the font gives icons.
+  # 6b. The no-Nerd-Font switch (#324), after the font step (and under -SkipFont too), so the run that installs a Nerd
+  # Font gives the mod's glyphs: SESSION_CARDS_NO_NERD_FONT=1 in the settings env only while the PC has none.
   $hasNerdFont = @(Get-NerdFontFiles).Count -gt 0
-  $barSettings = ConvertFrom-JsonExact (Read-Utf8 $settingsPath)
-  $barChange = Set-StatusLineLabels $barSettings $hasNerdFont
-  if ($barChange) {
-    Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $barSettings) + "`n")
-    if ($barChange -eq 'added') { Write-Color '    no Nerd Font: the status bar shows words (--labels) instead of icons' 228 }
-    else { Write-Host '    a Nerd Font is installed: the status bar shows icons (--labels removed)' }
+  $switchSettings = ConvertFrom-JsonExact (Read-Utf8 $settingsPath)
+  $fontSwitch = Set-NoNerdFontEnv $switchSettings $hasNerdFont
+  if ($fontSwitch) {
+    Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $switchSettings) + "`n")
+    if ($fontSwitch -eq 'set') { Write-Color '    no Nerd Font: the session-cards mod draws words for its icons (SESSION_CARDS_NO_NERD_FONT=1 in settings.json)' 228 }
+    else { Write-Host '    a Nerd Font is installed: the session-cards mod draws its icons (SESSION_CARDS_NO_NERD_FONT removed)' }
   }
-  # Another app's status line, kept by the merge (#209): named, so the summary says why the bar is not ours.
-  $barNote = Get-StatusLineNote $barSettings
-  if ($barNote) { Write-Color "    $barNote" 228 }
 
-  # 7. Colour scheme. The status bar's and the session-cards mod's colours are the terminal's own 16, so every machine
-  # runs the scheme in terminal/profile.json (Campbell). A colorScheme set on the default profile itself would outrank
-  # the default, so it is removed. -KeepScheme keeps the machine's own.
-  Write-Step 'Terminal scheme'
-  if ($KeepScheme) {
-    Write-Color '    -KeepScheme: the Windows Terminal colour scheme stays as it is' 244
-  } else {
-    foreach ($wt in $wtSettings) {
-      Backup-TerminalSettings $wt
-      $r = Set-TerminalScheme $wt ([string]$terminalLook.colorScheme)
-      $msg = switch ($r.Result) { 'set' { "scheme changed in $wt ($($r.Changed -join ', '))" } 'already set' { "scheme already set in $wt" } default { "no defaults block in $wt; set the scheme by hand" } }
-      Write-Host "    $msg"
+  # 7. Claude Code's theme (#324): a plain or unset one becomes the session-cards plugin's (Install-PluginTheme), on
+  # full installs only, after the merge, which keeps the PC's own theme as the template sets none. The value it replaced
+  # is recorded in the state file; the retired user-level clear copy goes, after a backup. A failure is the theme row's.
+  Write-Step 'Claude Code theme'
+  try {
+    $theme = Install-PluginTheme $settingsPath $stateFile $claudeDir $backup
+    if ($theme.Theme) {
+      $was = if ($null -eq $theme.Replaced) { 'unset' } else { $theme.Replaced }
+      Write-Host "    theme $was -> $($theme.Theme) (the replaced value is recorded as replacedTheme in $stateFile)"
+    } else {
+      Write-Color '    the theme is the PC''s own pick; left as it is' 244
     }
-    if (@($wtSettings).Count -eq 0) { Write-Color '    Windows Terminal not found; set the colour scheme to Campbell by hand' 228 }
-  }
+    if ($theme.Removed) { Write-Host "    deleted ~/.claude/themes/clear.json (retired: the plugin's clear replaces it; a copy is in $backup\themes)" }
+  } catch { Write-Color "    theme: $($_.Exception.Message)" 203 }
+  # No colour scheme is set any more (#324): the session-cards mod works out its colours from the terminal background,
+  # so every Windows Terminal profile keeps its own scheme, a light one included.
 
   # 8. Start folder (independent of the font): Windows Terminal's default, the profile block in both the PowerShell 7
   # and the Windows PowerShell 5.1 profile, and RemoteSigned for 5.1 so that profile can load.
@@ -5181,18 +5214,20 @@ if (-not $Check) {
   if (@($wtSettings).Count -eq 0) { Write-Color '    Windows Terminal not found; set PowerShell 7 as the default profile and add Git Bash by hand' 228 }
   elseif (-not $haveGitBash) { Write-Color '    Git Bash not found; no Git Bash profile added' 228 }
 
-  # 10. VS Code's integrated terminal (stable, and Insiders when it is installed): the Nerd Font, Campbell's colours and a
-  # contrast ratio of 1 from terminal/vscode.json, so it looks like Windows Terminal. -KeepFont / -SkipFont keep the font
-  # and -KeepScheme the colours.
+  # 10. VS Code's integrated terminal (stable, and Insiders when it is installed): the Nerd Font and a contrast ratio of 1
+  # from terminal/vscode.json (the mod's colours shown as it draws them); -KeepFont / -SkipFont keep the font. No colours
+  # since #324: the ones earlier installs set (terminal/vscode-retired.json) are taken back while they still hold them,
+  # so the terminal follows VS Code's own theme, a light one included.
   Write-Step 'VS Code terminal'
   $vsWant = Read-Utf8 (Join-Path $repo 'terminal\vscode.json') | ConvertFrom-Json
+  $vsRetired = Read-Utf8 (Join-Path $repo 'terminal\vscode-retired.json') | ConvertFrom-Json
   foreach ($vs in @(@('Code', 'Microsoft VS Code', 'Code.exe', 'code'), @('Code - Insiders', 'Microsoft VS Code Insiders', 'Code - Insiders.exe', 'code-insiders'))) {
     $vsInstalled = Test-VsCode $vs[1] $vs[2] $vs[3]
     if ($vs[0] -ne 'Code' -and -not $vsInstalled) { continue }
     $vsPath = Join-Path $env:APPDATA "$($vs[0])\User\settings.json"
     try {
       if (Test-Path $vsPath) { Copy-Item $vsPath (Join-Path $backup ('vscode-' + ($vs[0] -replace ' ', '') + '-settings.json')) -Force }
-      $r = Set-VsCodeTerminal $vsPath $vsWant $vsInstalled ([bool]($KeepFont -or $SkipFont)) ([bool]$KeepScheme)
+      $r = Set-VsCodeTerminal $vsPath $vsWant $vsRetired $vsInstalled ([bool]($KeepFont -or $SkipFont))
       $msg = switch ($r.Result) {
         'set' { "terminal settings changed in $vsPath ($($r.Changed -join ', '))" }
         'already set' { "terminal settings already set in $vsPath" }
@@ -5316,43 +5351,12 @@ if (-not $Check) {
   if (-not @($designerPlugins.Done).Count -and -not @($designerPlugins.Failures).Count) { Write-Color "    installed and off at user scope; $($designerPin.Marketplace) at $($designerPin.Commit.Substring(0, 7))" 244 }
 }
 
-# 11. Verify (help steps 11 to 13)
+# 11. Verify (help steps 11 and 12). No status bar check since #324: the session-cards mod draws the bar, and its own
+# tests (claude plugin test) prove it. Before the first install there is no settings.json: the checks then read an
+# empty one, and its row below fails.
 $ErrorActionPreference = 'Continue'
-# The status bar fails silently inside Claude Code (an empty bar), so prove it here: take the command from the
-# installed settings.json (what this machine will run), feed it the sample from statusbar.py --demo-json, and
-# require one row with the sample's model, branch, context percentage and cost, plus the meter glyph (so the
-# UTF-8 round trip through Git Bash is proven, not assumed). The bar uses no icon font: its only non-ASCII
-# characters are ones every monospace font has.
-# Before the first install there is no settings.json: the checks then read an empty one, and its row below fails.
 $settingsRead = Read-InstalledSettings $settingsPath
 $installed = $settingsRead.Settings
-Write-Step 'Status bar check'
-# Another app's command is kept (#209): not run, not judged, and our bar's python 3.10+ is not needed for it (PR #211
-# review round 3); its `Status line command` row reads kept.
-$keptBar = Get-ForeignStatusLine $installed
-if ($keptBar) {
-  if (-not $quiet) { Write-Color "    kept, not run (another app's): $keptBar" 228 }
-} else {
-  $py = & python -c "import sys;print(sys.version_info[:2]>=(3,10))" 2>&1
-  $slProp = Get-ExactProperty $installed 'statusLine'   # the keys in their exact case, as Claude Code reads them
-  $slCommand = if ($slProp -and (Test-IsObject $slProp.Value)) { Get-ExactProperty $slProp.Value 'command' } else { $null }
-  $barCommand = if ($slCommand) { [string]$slCommand.Value } else { '' }
-  if (("$py").Trim() -ne 'True') {
-    $failures += "status bar: python is not Python 3.10+ (the Windows Store alias?): $py"
-  } elseif (-not $barCommand) {
-    $failures += 'status bar: ~/.claude/settings.json has no statusLine.command'
-  } else {
-    $sample = (& python -I -S (Join-Path $repo 'statusbar.py') --demo-json) -join "`n"
-    $bar = Test-StatusBar $barCommand $sample
-    $rows = @($bar.Output -split "\r?\n" | Where-Object { $_ -ne '' })
-    $missing = @('Opus', 'main', '12%', '$ ', '1.23', [string][char]0x2588 | Where-Object { -not $bar.Output.Contains($_) })
-    if ($bar.Ok -and $rows.Count -eq 1 -and $missing.Count -eq 0) {
-      if (-not $quiet) { foreach ($row in $rows) { Write-Host "    $row" } }
-    } else {
-      $failures += "status bar: '$barCommand' gave $($rows.Count) row(s) (exit ok: $($bar.Ok), missing: $($missing -join ' ')): $($rows -join ' / ')"
-    }
-  }
-}
 # The session-cards mod loads through CLAUDE_CODE_PLUGIN_DIRS in the installed settings.json (the settings merge put
 # <repo>/mods/session-cards there). Prove the variable names this clone's folder (a worktree's main checkout's will do)
 # and that Claude Code accepts this clone's own folder (a worktree's, so a branch's -Check checks the branch's mod).
@@ -5368,7 +5372,7 @@ if ($cards.Failure) { $failures += $cards.Failure }
 elseif (-not $quiet) { Write-Host "    $claudeVersionText loads $modDir and accepts $($cards.Validated)" }
 
 # What shapes the screen and the session, checked against what the repo asks for (terminal/profile.json, settings.json,
-# global/CLAUDE.md, the wiki's remote) and the minimum tool versions. A FAIL fails the install with the row named; -KeepFont / -KeepScheme (and -SkipFont for the
+# global/CLAUDE.md, the wiki's remote) and the minimum tool versions. A FAIL fails the install with the row named; -KeepFont (and -SkipFont for the
 # font rows) turn the rows they cover into `kept`.
 Write-Step 'Same experience'
 $sameRows = @()
@@ -5381,21 +5385,17 @@ $nerdFile = @(Get-FaceFiles $nerdFontFace | Select-Object -First 1)
 Add-SameRow 'Nerd Font file' 'JetBrainsMono*Nerd*Font*' $(if ($nerdFile.Count) { $nerdFile[0].Name } else { 'none' }) ($nerdFile.Count -gt 0) ([bool]$SkipFont)
 $wtLook = if (@($wtSettings).Count -gt 0) { Read-TerminalLook @($wtSettings)[0] } else { $null }
 $wantHeight = [string]$terminalLook.font.cellHeight
-$wantScheme = [string]$terminalLook.colorScheme
 $faceActual = if (-not $wtLook) { 'no Windows Terminal settings' } elseif ($wtLook.ProfileFace) { "$($wtLook.Face); default profile sets $($wtLook.ProfileFace)" } else { "$($wtLook.Face)" }
 $heightActual = if (-not $wtLook) { 'no Windows Terminal settings' } elseif ($wtLook.ProfileCellHeight) { "$($wtLook.CellHeight); default profile sets $($wtLook.ProfileCellHeight)" } else { "$($wtLook.CellHeight)" }
 Add-SameRow 'Terminal font face' "$nerdFontFace, none on the default profile" $faceActual ([bool]($wtLook -and $wtLook.Face -eq $nerdFontFace -and -not $wtLook.ProfileFace)) $fontKept
 Add-SameRow 'Terminal cellHeight' "$wantHeight, none on the default profile" $heightActual ([bool]($wtLook -and $wtLook.CellHeight -eq $wantHeight -and -not $wtLook.ProfileCellHeight)) $fontKept
-$schemeActual = if (-not $wtLook) { 'no Windows Terminal settings' } elseif ($wtLook.ProfileScheme) { "$($wtLook.Scheme); default profile sets $($wtLook.ProfileScheme)" } else { "$($wtLook.Scheme)" }
-Add-SameRow 'Terminal colour scheme' "$wantScheme, none on the default profile" $schemeActual ([bool]($wtLook -and $wtLook.Scheme -eq $wantScheme -and -not $wtLook.ProfileScheme)) ([bool]$KeepScheme)
 Add-SameRow 'Claude Code settings' '~/.claude/settings.json, a JSON object' $settingsRead.State ($settingsRead.State -eq 'ok')
-$themeProp = Get-ExactProperty $installed 'theme'
-$wantTheme = [string]$template.theme
-# A custom theme (custom:<slug>) also needs its file, or Claude Code falls back to its default theme.
-$themeFileOk = -not $wantTheme.StartsWith('custom:') -or (Test-Path (Join-Path $claudeDir "themes\$($wantTheme.Substring(7)).json"))
-Add-SameRow 'Claude Code theme' $wantTheme $(if ($themeProp) { [string]$themeProp.Value } else { 'unset' }) ([bool]($themeProp -and $themeProp.Value -eq $wantTheme -and $themeFileOk))
-$slRow = Get-StatusLineRow $installed (@(Get-NerdFontFiles).Count -gt 0)
+try { $themeRow = Get-ThemeRow $installed $claudeDir } catch { $themeRow = [pscustomobject]@{ Expected = 'a built-in, plugin or existing custom theme, or unset'; Actual = "unreadable: $($_.Exception.Message)"; Ok = $false } }
+Add-SameRow 'Claude Code theme' $themeRow.Expected $themeRow.Actual $themeRow.Ok
+$slRow = Get-StatusLineRow $installed
 Add-SameRow 'Status line command' $slRow.Expected $slRow.Actual $slRow.Ok $slRow.Kept
+$fontRow = Get-NoNerdFontRow $installed (@(Get-NerdFontFiles).Count -gt 0)
+Add-SameRow 'No-Nerd-Font switch' $fontRow.Expected $fontRow.Actual $fontRow.Ok
 $windowRow = Get-AutoCompactRow $installed $template ([string]$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW)
 Add-SameRow 'Auto-compact window' $windowRow.Expected $windowRow.Actual $windowRow.Ok
 Add-SameRow 'Session cards mod' $modDir $(if ($modListed) { 'in CLAUDE_CODE_PLUGIN_DIRS' } else { 'not in CLAUDE_CODE_PLUGIN_DIRS' }) ([bool]$modListed)
@@ -5407,8 +5407,8 @@ $pythonRow = Get-PythonVersionRow (& python --version 2>&1 | Out-String)
 Add-SameRow 'Python version' $pythonRow.Expected $pythonRow.Actual $pythonRow.Ok
 $gitBash = Get-GitBash
 Add-SameRow 'Git Bash' 'bash.exe found' $(if (Test-Path $gitBash) { $gitBash } else { 'not found' }) (Test-Path $gitBash)
-$overridesRow = Get-OverridesRow $(if ($wtLook) { [string[]]@($wtLook.Overrides) } else { [string[]]@() }) $fontKept ([bool]$KeepScheme)
-Add-SameRow 'Terminal profile overrides' 'none' $(if (-not $wtLook) { 'no Windows Terminal settings' } else { $overridesRow.Actual }) ([bool]($wtLook -and $overridesRow.Ok)) ([bool]($(if ($wtLook) { $overridesRow.Kept } else { $fontKept -and $KeepScheme })))
+$overridesRow = Get-OverridesRow $(if ($wtLook) { [string[]]@($wtLook.Overrides) } else { [string[]]@() }) $fontKept
+Add-SameRow 'Terminal profile overrides' 'no font face or cellHeight on a profile' $(if (-not $wtLook) { 'no Windows Terminal settings' } else { $overridesRow.Actual }) ([bool]($wtLook -and $overridesRow.Ok)) ([bool]($(if ($wtLook) { $overridesRow.Kept } else { $fontKept })))
 $defActual = if (-not $wtLook) { 'no Windows Terminal settings' } elseif ($wtLook.DefaultName) { $wtLook.DefaultName } elseif ($wtLook.DefaultGuid) { $wtLook.DefaultGuid } else { 'not set' }
 Add-SameRow 'Terminal default profile' 'PowerShell 7' $defActual ([bool]($wtLook -and $wtLook.DefaultGuid -eq $ps7Guid))
 $gbActual = 'no Windows Terminal settings'
@@ -5433,11 +5433,12 @@ foreach ($pp in (Get-PowerShellProfiles)) {
 }
 Add-SameRow 'PowerShell profiles' 'block in both' $(if ($profMissing.Count) { 'missing in ' + ($profMissing -join '; ') } else { 'block in both' }) ($profMissing.Count -eq 0)
 $vsRowWant = Read-Utf8 (Join-Path $repo 'terminal\vscode.json') | ConvertFrom-Json
+$vsRowRetired = Read-Utf8 (Join-Path $repo 'terminal\vscode-retired.json') | ConvertFrom-Json
 $vsRowInstalled = Test-VsCode 'Microsoft VS Code' 'Code.exe' 'code'
 $vsRowPath = Join-Path $env:APPDATA 'Code\User\settings.json'
 $vsStatusKept = $false; $vsOk = $false
 try {
-  $vsRow = Set-VsCodeTerminal $vsRowPath $vsRowWant $vsRowInstalled $fontKept ([bool]$KeepScheme) -DryRun
+  $vsRow = Set-VsCodeTerminal $vsRowPath $vsRowWant $vsRowRetired $vsRowInstalled $fontKept -DryRun
   if ($vsRow.Result -eq 'no VS Code') { $vsActual = 'no VS Code'; $vsStatusKept = $true }
   elseif ($vsRow.Result -eq 'already set') { $vsActual = 'set'; $vsOk = $true }
   else { $vsActual = @($vsRow.Changed) -join '; ' }

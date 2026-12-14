@@ -1,8 +1,8 @@
 # claude-setup
 
 My Claude Code setup, kept in git so every PC I use looks and behaves the same. One script, `install.ps1`, sets up a fresh
-Windows machine: a custom status bar, a mod that tidies the conversation view, a theme, skills, the global rules
-that make a project's main agent a team lead, the wiki that lead keeps, and the terminal's font and colours. At user
+Windows machine: a mod that draws a custom status bar, tidies the conversation view and brings its own themes, skills,
+the global rules that make a project's main agent a team lead, the wiki that lead keeps, and the terminal's font. At user
 level there are no hooks, MCP servers, language servers or agents, and no plugins on but Matt Pocock's, which is on in
 every session (the two third-party designer plugins are installed but off). A plain `claude` loads user level and nothing
 else. A project's lead agent, started by the `lead` command, and the designer, started by the `designer` command, each
@@ -60,12 +60,13 @@ same layout as the bar:
 ![At 104 columns the bar keeps repo, branch, model, effort, context and the 5-hour meter; the 7-day meter moves onto the hint line with its reset time, right-aligned](images/hint-overflow.png)
 
 While a status line command prints something (another app's, say), the mod's bar steps aside: that line shows as it
-is, and no piece of the bar goes on the hint line. The installer still sets `statusbar.py` as that command, so on an
-installed PC its line shows, until the installer retires it.
+is, and no piece of the bar goes on the hint line. The installer sets no status line command: it takes out the
+`statusbar.py` one earlier installs set, and keeps another app's.
 
 The icons come from a Nerd Font. With `SESSION_CARDS_NO_NERD_FONT` set, the mod draws short words instead (`ctx`,
 `5H`, `7D`, `session`, a `·` for the effort bolt) and leaves the icons off the cards, so it reads fine in any monospace
-font.
+font. The installer sets it to `1` in the settings `env` while the PC has no Nerd Font, and takes it out once one is
+installed.
 
 ### Session cards
 
@@ -124,9 +125,13 @@ The mod finds the terminal background when the session starts, in this order:
 The mod watches Terminal's settings file: pick another scheme in Terminal and the mod draws in its colours at once,
 with no restart. A settings file that goes missing or is half written leaves the colours as they were.
 
-The plugin ships two Claude Code themes in `mods/session-cards/themes/`, `clear` (Claude Code's dark theme, today's
-`custom:clear`) and `clear-light` (its light theme), each with the grey bar behind the prompt cleared: the theme
-settings `custom:session-cards:clear` and `custom:session-cards:clear-light`.
+The plugin ships two Claude Code themes in `mods/session-cards/themes/`, `clear` (Claude Code's dark theme, which
+replaced the retired user-level `custom:clear`) and `clear-light` (its light theme), each with the grey bar behind the
+prompt cleared: the theme settings `custom:session-cards:clear` and `custom:session-cards:clear-light`. On a full
+install a theme left unset, `dark` or the old `custom:clear` becomes `custom:session-cards:clear`, and `light` becomes
+`custom:session-cards:clear-light`; any other pick (`auto`, a daltonized or ANSI theme, a custom theme of your own)
+stays. The value it replaced is recorded as `replacedTheme` in `~/.claude/claude-setup-state.json`, and the retired
+`~/.claude/themes/clear.json` is deleted after a copy goes into the run's backup.
 
 ![A real session: the prompt card with its time, Claude Code's summary of three tool calls, and an Explore agent row showing Haiku, low effort, 4 s and 7k tokens](images/session-cards.png)
 
@@ -501,9 +506,16 @@ not the ones Claude Code loads itself (`@skills-dir`, from the clone's `.claude/
 
 5. Restart Claude Code and open a new terminal tab.
 
-The installer installs JetBrainsMono Nerd Font through winget if the machine has no Nerd Font, sets Windows Terminal's
-font and colour scheme. On a PC that still has the old setup, its first run also does the
-[clean-slate reset](#clean-slate-once-per-pc). On every run it also:
+The installer installs JetBrainsMono Nerd Font through winget if the machine has no Nerd Font and sets Windows
+Terminal's font; it sets no colour scheme, so every profile keeps its own, a light one included. On a PC that still has
+the old setup, its first run also does the [clean-slate reset](#clean-slate-once-per-pc). On every run it also:
+
+- takes out the retired status bar: our `statusLine` (`statusbar.py`, with or without `--labels`),
+  `~/.claude/statusbar.py` and `~/.claude/statusbar-overflow`, all in the run's backup first. Another app's status line
+  stays and is named; while its command still runs `~/.claude/statusbar.py`, that file stays too, and the output says so;
+- sets `SESSION_CARDS_NO_NERD_FONT=1` in the settings `env` while the PC has no Nerd Font, and takes it out once one is
+  installed (after the font step, under `-SkipFont` too);
+- maps Claude Code's theme to the session-cards plugin's (see [Session cards](#session-cards));
 
 - writes `global/CLAUDE.md` as `~/.claude/CLAUDE.md` when that file is missing or differs (after the clean slate, so a
   PC's first run deletes the old file and writes the new one);
@@ -651,7 +663,7 @@ Options:
 | Flag | Effect |
 | --- | --- |
 | `-KeepFont` | keep the machine's own terminal font |
-| `-KeepScheme` | keep the machine's own colour scheme |
+| `-KeepScheme` | retired: no colour scheme is set any more, so it does nothing (still taken, so an older command line runs) |
 | `-SkipFont` | skip the font install and the font change |
 | `-Project <clone>` | do only that clone's plugins and its shared memory, none of the PC's other steps; see below |
 
@@ -768,13 +780,15 @@ failure: each `hooks` entry in `~/.claude/settings.json`, with its command, and 
 
 After installing, the installer prints a `Same experience` table (`name  expected  actual  ok|FAIL`) and fails if any
 row is wrong. It checks everything that decides what the screen looks like: the Nerd Font and Windows Terminal's font
-face and `cellHeight`, the `Campbell` colour scheme, `Claude Code settings` (`~/.claude/settings.json` there and a
+face and `cellHeight` (no colour scheme: every profile keeps its own), `Claude Code settings` (`~/.claude/settings.json` there and a
 JSON object; before the first install it reads `missing`, a FAIL, and the rows that read the file fail with it, with
 no raw error; keys that differ only in case and a lone mis-cased block, which the install refuses (see the merge
-rules), fail it too, named, while the other rows still read the file), Claude Code's theme (`custom:clear` with its file), the status line command (ending in `--labels`
-exactly when the PC has no Nerd Font, and written so Git Bash runs it: no quoted `~`, no backslash outside quotes, a
-home path with a space only in quotes; another app's command shows `kept`, named, and is not run: see the merge
-rules), `Auto-compact window` (the auto-compact window `~/.claude/settings.json` gives
+rules), fail it too, named, while the other rows still read the file), Claude Code's theme (any built-in, `auto`,
+unset or plugin theme passes; only a `custom:<name>` whose `~/.claude/themes/<name>.json` is missing fails), the status
+line command (none of ours, as the session-cards mod draws the bar: our retired `statusbar.py` one or the older
+`statusline.py` one is a FAIL until the next install takes it out; another app's command shows `kept`, named, and is
+not run: see the merge rules), the `No-Nerd-Font switch` (`SESSION_CARDS_NO_NERD_FONT` in the settings `env` is `1`
+exactly while the PC has no Nerd Font, unset once it has one), `Auto-compact window` (the auto-compact window `~/.claude/settings.json` gives
 Opus 5.5, in Claude Code's order, probed on 2.1.332: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in its `env` or the shell's (one
 in `env` hides the shell's), then the model's `modelSettings` entry, then the top-level `autoCompactWindow`. Each value
 is read as Claude Code 2.1.336 reads it (engine probes, 2026-12-04, in the agent-wiki's
@@ -809,15 +823,13 @@ the session-cards mod
 being loaded (from the clone's `mods/session-cards`, or for a worktree's `-Check` its main checkout's, which the
 install from main listed; the `claude plugin validate --strict` before the table runs on the worktree's own folder, so
 a branch's mod errors fail its `-Check`), and Claude Code 2.1.308+ from the native installer (`claude` resolving to `~/.local/bin/claude.exe`,
-with its version in `~/.local/share/claude/versions`), Python 3.11+ (the test suite's floor; the status bar itself runs on 3.10) and Git Bash. The shell rows cover the rest:
-`Terminal profile overrides` (no profile sets its own font or colour scheme; `-KeepFont` / `-SkipFont` excuse font overrides and `-KeepScheme` colour scheme ones, and the row shows `kept`), `Terminal default profile` (PowerShell 7),
+with its version in `~/.local/share/claude/versions`), Python 3.11+ (the test suite's floor, and ruff's target) and Git Bash. The shell rows cover the rest:
+`Terminal profile overrides` (no profile sets its own font face or `cellHeight`; `-KeepFont` / `-SkipFont` excuse them, and the row shows `kept`; a profile's own colour scheme is fine), `Terminal default profile` (PowerShell 7),
 `Git Bash profile` (present in Windows Terminal), `PowerShell 7` (pwsh found), `Windows PowerShell policy`
 (RemoteSigned or looser; a group-policy pin that is stricter is a FAIL and named), `PowerShell profiles` (the
-claude-setup block in both profile files) and `VS Code terminal` (font, Campbell colours and contrast set; `no VS Code`
-shows `kept`). These rows only read, so they run under `-Check` too. It also runs the status bar on
-sample data and prints it, so a broken bar or a mangled meter glyph stops the install (only when the command is ours;
-another app's is kept, not run). Rows covered by `-KeepFont`,
-`-KeepScheme` or `-SkipFont` show `kept`.
+claude-setup block in both profile files) and `VS Code terminal` (font and contrast set, and none of the Campbell
+terminal colours earlier installs set still there with their old values; `no VS Code` shows `kept`). These rows only
+read, so they run under `-Check` too. Rows covered by `-KeepFont` or `-SkipFont` show `kept`.
 Two rows cover the linters: `ruff` (found, with its version) and `Biome` (the Biome the edit check runs, from the
 clone's `node_modules` or, in a worktree, the main checkout's, is the version that folder's `package.json` pins; the
 row names the folder, and another version is a FAIL until the next install's `npm ci` there).
@@ -886,7 +898,8 @@ check until a clash has named it here. Also listed: the first sync's clash copie
 PC, that `memory-clashes.txt` records and that are still there. These show `kept`, and deleting a copy once merged
 clears it).
 The install records the keep flags it ran with in `~/.claude/claude-setup-state.json` (`flags`); `/setup:setup-check` and
-`shell_matrix.py` pass them to the check and the repair, so a font or scheme you kept is never overwritten.
+`shell_matrix.py` pass them to the check and the repair, so a font you kept is never overwritten (`-KeepScheme`, retired,
+is no longer recorded or passed on).
 
 ## Changing something
 
@@ -921,19 +934,19 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 
 | In this repo | On the machine |
 | --- | --- |
-| `settings.json` | written fresh as `~/.claude/settings.json` on a PC's first run, merged into it after (model and effort, theme, status line, `env`, skill overrides, Opus 5.5's window in `modelSettings`, permissions; see the merge rules below) |
+| `settings.json` | written fresh as `~/.claude/settings.json` on a PC's first run, merged into it after (model and effort, `env`, skill overrides, Opus 5.5's window in `modelSettings`, permissions; see the merge rules below) |
 | `global/CLAUDE.md` | `~/.claude/CLAUDE.md`, the global rules, written on every run when missing or different (after the clean slate's one-time deletion of the old file); the file it replaces goes to the run's backup folder |
 | none (`Doofess/agent-wiki`, a private repo of its own) | cloned to `C:\dev\agent-wiki`, whatever folder the claude-setup clone is in, through `gh`'s credentials, fast-forwarded on every run when clean; local changes and unpushed commits are left alone |
-| `themes/*.json` | `~/.claude/themes/`; `custom:clear` is Claude Code's `dark` with `userMessageBackground` set to Campbell's background `#0c0c0c`, so the sticky prompt line at the top (the last prompt, once it scrolls away) has no grey bar, and `background` set to Campbell's bright white `#F2F2F2`, so background work (the `1 shell` pill under the prompt, the background-tasks dialog) is white instead of cyan. A typed `/command`'s echo row and the selected row in the background-tasks list lose their grey too. Its text stays the dim `subtle` grey and it has no border: Claude Code draws that one-row line itself, with no mod hook |
-| `statusbar.py` | `~/.claude/statusbar.py`, run by `statusLine` in `settings.json` every 60 s so the reset countdowns move |
+| `statusbar.py` | not copied since #324, and still in the repo until it is deleted: an install deletes `~/.claude/statusbar.py` and `~/.claude/statusbar-overflow` and takes our `statusLine` out of `settings.json` (another app's stays, and so does the file while that app's command runs it) |
 | `skills/<name>/` | `~/.claude/skills/<name>/`, each folder that holds a `SKILL.md` |
 | `plugins/lead/`, `plugins/designer/` | `~/.claude/claude-setup-plugins\lead` and `\designer`, exact copies of the clone's `main` branch that the launchers load by `--plugin-dir`; `plugins/lead/skills/pre-merge-review/` also goes to `~/.claude/skills/pre-merge-review/` until it retires at user level |
 | `workflows/*.js` | `~/.claude/workflows/`, each file written when missing or different (`setup-review.js` is `/setup-review`); a workflow you add there yourself is never changed or deleted |
 | none (the designer launcher) | `~/.claude/designer-settings.json`, and `designer.cmd` and `designer` in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path), each written when missing or different; the folder `<OneDrive>\Claude\designer` for the taste notes, made when missing |
 | none (the lead launcher) | `lead.cmd` and `lead` beside the designer launcher, in `%LOCALAPPDATA%\designer-tools\bin`, each written when missing or different |
 | `.claude/agents/claude-setup.md`, `.claude/claude-setup-settings.json`, `.claude/plugin/` | not copied; claude-setup's own lead agent, which `lead` starts in the clone from these files (the roster in `.claude/agents/` and its hooks in `.claude/hooks/` stay in the repo too) |
-| `mods/session-cards/` | stays in the repo; `install.ps1` adds its folder to `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json` and checks it with `claude plugin validate --strict` |
-| `terminal/profile.json` | not copied; its font and `colorScheme` are written into Windows Terminal's `profiles.defaults`, and a `colorScheme` on the default profile itself is removed (see [`terminal/README.md`](../terminal/README.md)) |
+| `mods/session-cards/` | stays in the repo; `install.ps1` adds its folder to `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json` and checks it with `claude plugin validate --strict`. Its `themes/` are the Claude Code themes `custom:session-cards:clear` and `custom:session-cards:clear-light`, which the install maps a plain theme to (see [Session cards](#session-cards)); the retired `~/.claude/themes/clear.json` an older install copied is deleted |
+| `terminal/profile.json` | not copied; its font is written into Windows Terminal's `profiles.defaults`, and a font face or `cellHeight` on any profile is removed; no colour scheme is set (see [`terminal/README.md`](../terminal/README.md)) |
+| `terminal/vscode.json`, `terminal/vscode-retired.json` | not copied; the first's font and contrast ratio are written into VS Code's user `settings.json`, and each of the second's Campbell terminal colours that an older install set is taken back while it still holds that value |
 | `clean_slate.py` | not copied; the one-time reset runs it to edit `~/.claude.json` and the state file |
 | `package.json`, `package-lock.json` | not copied; `npm ci` installs the pinned Biome into the clone's `node_modules/` (a worktree's main checkout's) when it is missing or another version |
 | none (the designer's local tools) | Python 3.13 for this user, off PATH (`py -3.13`), with rembg under it; Playwright in `%LOCALAPPDATA%\designer-tools`, with its Chromium in `%LOCALAPPDATA%\ms-playwright`; resvg, ImageMagick 7, Inkscape and pastel (winget), svgo (`npm install -g`) and the vtracer CLI in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path); each installed when missing, and ImageMagick 7 upgraded in place when winget has a newer one |
@@ -986,8 +999,8 @@ plugins and skills and the connectors out of Claude Code sessions (see
 
 The user level (written into `~/.claude/` on every PC) holds only:
 
-- the template (`settings.json` here, written into `~/.claude/settings.json`): the status line, the `custom:clear`
-  theme, the session-cards mod, permissions (`bypassPermissions`), the model (`opus`) at `xhigh` effort, the 10 skills
+- the template (`settings.json` here, written into `~/.claude/settings.json`): the session-cards mod (no status line
+  and no theme: the install maps a plain theme to the plugin's), permissions (`bypassPermissions`), the model (`opus`) at `xhigh` effort, the 10 skills
   no project uses turned off, and a few preferences (`autoCompactWindow` at 300k, with Opus 5.5's own 400k auto-compact window in
   `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run), and `syncClaudeAiSkills: false` and `syncClaudeAiPlugins: false`: no Claude Code session on the PC (the CLI, the desktop app's Code tab, Remote Control) loads claude.ai's synced skills or synced plugins; only claude.ai chat (web and desktop) keeps them. By Claude Code 2.1.340, the setting's description, only `false` is honoured and a project's `.claude/settings.json` is not read for them; in user settings the synced skills and plugins are hidden and moved to `~/.claude/skills/.trash` and `~/.claude/plugins/.trash` at the next launch (turning sync back on downloads them again, it does not restore them), and in `.claude/settings.local.json` or `--settings` they are hidden for that workspace or run only. It also sets `disableClaudeAiConnectors: true`, so no CLI session or subagent loads a claude.ai connector set up for the desktop app's chats; by the owner's choice of 2026-12-13, which overruled the 2026-12-09 one that kept it out, this also turns off Claude in Chrome's tab reading and `/schedule`'s connector setup in CLI sessions. It also turns Claude artifacts off in every CLI session and subagent (the owner's choice of 2026-12-13): `Artifact` and its three sibling tools `ArtifactComments`, `ArtifactData` and `ArtifactCheck` in `permissions.deny`, which removes the built-in claude-artifacts server, its tools and its instructions, and `skillOverrides` turning off every `artifact-*` skill an interactive session lists (so far `artifact-design`, `artifact-diagramming` and `artifact-capabilities`), which the deny rule leaves listed. The session scratchpad line stays. It deliberately does not use `enableArtifact: false`, the simpler switch, because that also drops the session scratchpad line from the system prompt, which the lead's briefs and the scouts' rules lean on. The installer writes the switches back on every run too. The template turns no plugin on: Matt Pocock's is turned on at user scope by `claude plugin enable` (see the installer's run), since a template `enabledPlugins` would replace the PC's whole object, the third-party designer plugins' off switches with it;
 - the global rules (`global/CLAUDE.md` here, written as `~/.claude/CLAUDE.md`; see [The team lead](#the-team-lead));
@@ -1036,15 +1049,14 @@ windows that `/effort` and `/autocompact` save, and every other model's entry, s
 unioned, and every other key replaced by the repo's value. A key removed from the repo stays on the machine, so
 retiring one needs an explicit step in `install.ps1`.
 
-`statusLine` is set to the template's only when it is missing (no `statusLine` object, or a command that is not a
-string or is blank), when its command is ours (`python` running the installed `~/.claude/statusbar.py`, written so or
-as the expanded home path in either slash form, with or without `--labels`), or when it is the retired `statusline.py`
-setup's command. Another app's (one an app's onboarding wrote, say), a command that wraps `statusbar.py` and a
-`statusbar.py` in any other folder included, is kept as it is, byte for byte: neither the merge nor
-the `--labels` step touches it, and the install prints `kept another app's status line: <command>`. `-Check`'s
-`Status line command` row then reads `kept` with that command, and the status bar check neither runs nor judges it;
-nor does `shell_matrix.py`, whose `status bar` row reads `kept: <command>` in each shell.
-The one-time clean slate still writes `settings.json` fresh, so a new clean-slate id would wipe it again.
+The template holds no `statusLine` and no `theme` since #324, so the merge leaves both as the machine has them. The
+step after it takes `statusLine` out when its command is ours (`python` running `~/.claude/statusbar.py`, written so
+or as the expanded home path in either slash form, with or without `--labels`) or the retired `statusline.py` setup's.
+Another app's (one an app's onboarding wrote, say), a command that wraps `statusbar.py` and a `statusbar.py` in any
+other folder included, is kept as it is, byte for byte, and the install prints `kept another app's status line:
+<command>`. `-Check`'s `Status line command` row then reads `kept` with that command, and nothing runs or judges it.
+The theme step maps only a plain or unset theme (see [Session cards](#session-cards)).
+The one-time clean slate still writes `settings.json` fresh, so a new clean-slate id would wipe an app's status line.
 
 The merge matches keys ignoring case, so it refuses a `settings.json` with two keys at any depth that differ only in
 case (`env` and `Env`): the install stops at its merge step, names the keys, and leaves the file as it is. Keep one

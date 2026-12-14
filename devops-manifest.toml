@@ -266,9 +266,9 @@ name = "Terminal profile note"
 status = "shipped"
 spec = "#317"
 area = "docs-writer"
-does = "terminal/README.md, three lines on profile.json, this PC's measured Windows Terminal look (the font face and cell height, the Campbell scheme), how install.ps1 writes it (-KeepFont and -KeepScheme) and why a different scheme or font is a different screen."
-needs = ["feature:installer-terminal-font", "feature:installer-terminal-colour-scheme"]
-decided = "#17, #317"
+does = "terminal/README.md, four lines on the terminal/ files: profile.json, this PC's measured Windows Terminal font (the face and cell height), how install.ps1 writes it (-KeepFont and -SkipFont) with no colour scheme since #324, the no-Nerd-Font switch the mod's icons need, and vscode.json and vscode-retired.json (the VS Code font and contrast, and the Campbell colours an install takes back)."
+needs = ["feature:installer-terminal-font", "feature:installer-no-nerd-font", "feature:installer-vscode-terminal"]
+decided = "#17, #317, #324"
 
 [feature.global-rule-devops-manifest]
 name = "Global rule: the DevOps manifest"
@@ -432,8 +432,8 @@ name = "Installer backup"
 status = "shipped"
 spec = "#317"
 area = "installer-dev"
-does = "Before it changes anything, copies ~/.claude's CLAUDE.md, settings.json, statusbar.py, keybindings.json, state file and agents/, ~/.claude.json, the plugin records and the Windows Terminal settings to ~/.claude/backups/claude-setup-<timestamp>/ on every run, and each retired skill folder or agent file into its skills\\ or agents\\ before deleting it; a -Project run backs up all but the terminal settings, and -Check backs up nothing."
-decided = "commit c827446, #12, #72, #317"
+does = "Before it changes anything, copies ~/.claude's CLAUDE.md, settings.json, statusbar.py, keybindings.json, state file and agents/, ~/.claude.json, the plugin records and the Windows Terminal settings to ~/.claude/backups/claude-setup-<timestamp>/ on every run, each retired skill folder or agent file into its skills\\ or agents\\ before deleting it, and the retired ~/.claude/themes/clear.json into its themes\\ (statusbar.py, which the run then deletes, is in the first list); a -Project run backs up all but the terminal settings, and -Check backs up nothing."
+decided = "commit c827446, #12, #72, #317, #324"
 
 [feature.installer-bigquery-mcp]
 name = "BigQuery MCP server"
@@ -448,8 +448,8 @@ name = "Installer -Check and the Same experience table"
 status = "shipped"
 spec = "#317"
 area = "installer-dev"
-does = "Ends every run with the `Same experience` table (name, expected, actual, then ok, FAIL or kept) of what decides the screen and the setup, and fails the run on any FAIL row; `-Check` runs only the status bar check, the mod check and the table, and writes, backs up, fetches and installs nothing. `-Check -Project <clone>` prints that clone's rows alone: its plugins, its shared memory, and for a project with a lead agent the `Lead settings` row first."
-decided = "#17, #47, #92, #285 (#294, #293), #317"
+does = "Ends every run with the `Same experience` table (name, expected, actual, then ok, FAIL or kept) of what decides the screen and the setup, and fails the run on any FAIL row; `-Check` runs only the mod check and the table, and writes, backs up, fetches and installs nothing. Since #324 there is no status bar check, no colour scheme row, a `Claude Code theme` row that fails only a missing custom theme, a `Status line command` row that expects none of ours, and a `No-Nerd-Font switch` row. `-Check -Project <clone>` prints that clone's rows alone: its plugins, its shared memory, and for a project with a lead agent the `Lead settings` row first."
+decided = "#17, #47, #92, #285 (#294, #293), #317, #324"
 
 [feature.installer-check-json]
 name = "Installer -Check -Json"
@@ -521,9 +521,9 @@ name = "Installer keeps another app's status line"
 status = "shipped"
 spec = "#317"
 area = "installer-dev"
-does = "Sets statusLine only when it is missing, ours (python running ~/.claude/statusbar.py, with or without --labels) or the retired statusline.py one; another app's command is kept byte for byte and named, and the `Status line command` row reads kept without running it."
+does = "Takes statusLine out only when it is ours (python running ~/.claude/statusbar.py, with or without --labels) or the retired statusline.py one, and sets none (the template has none since #324); another app's command is kept byte for byte and named, and the `Status line command` row reads kept without running it."
 needs = ["feature:installer-settings-merge"]
-decided = "#202, #209, #211, #317"
+decided = "#202, #209, #211, #317, #324"
 
 [feature.installer-git-bash-profile]
 name = "Installer Git Bash terminal profile"
@@ -552,8 +552,8 @@ name = "Installer keep flags"
 status = "shipped"
 spec = "#317"
 area = "installer-dev"
-does = "-KeepFont keeps the PC's own terminal font, -KeepScheme its colour scheme, and -SkipFont skips the font install and change; their rows read kept, and the run records the flags and the clone's path in ~/.claude/claude-setup-state.json, so /setup:setup-check and shell_matrix.py pass them on."
-decided = "#17, #47, #317"
+does = "-KeepFont keeps the PC's own terminal font and -SkipFont skips the font install and change; their rows read kept, and the run records the flags and the clone's path in ~/.claude/claude-setup-state.json, so /setup:setup-check and shell_matrix.py pass them on. -KeepScheme is retired since #324 (no scheme is set): still taken, so an older command line runs, but it does nothing and is not recorded."
+decided = "#17, #47, #317, #324"
 
 [feature.installer-keybindings-sync]
 name = "Installer keybindings sync"
@@ -639,17 +639,17 @@ name = "Installer Claude Code and Python rows"
 status = "shipped"
 spec = "#317"
 area = "installer-dev"
-does = "The `Claude Code version` row fails a Claude Code older than 2.1.308 or not from the native installer (claude resolving to ~/.local/bin/claude.exe, its version under ~/.local/share/claude/versions), and the `Python version` row a Python older than 3.11, the test suite's floor (statusbar.py itself still runs on 3.10)."
-decided = "#17, #92, #250, #317"
+does = "The `Claude Code version` row fails a Claude Code older than 2.1.308 or not from the native installer (claude resolving to ~/.local/bin/claude.exe, its version under ~/.local/share/claude/versions), and the `Python version` row a Python older than 3.11, the test suite's floor, which ruff.toml's target-version follows since #324 took the status bar check's 3.10 floor."
+decided = "#17, #92, #250, #317, #324"
 
 [feature.installer-no-nerd-font]
 name = "Installer no-Nerd-Font switch"
 status = "being built"
 spec = "#317"
 area = "installer-dev"
-does = "Writes SESSION_CARDS_NO_NERD_FONT=1 into the settings env while the PC has no Nerd Font and removes it once one is installed, with a check row."
+does = "Writes SESSION_CARDS_NO_NERD_FONT=1 into the settings env while the PC has no Nerd Font and removes it once one is installed, with a check row. Built (#324): Set-NoNerdFontEnv in step 6b, after the font step and under -SkipFont too (it overwrites another value with 1, and removes the key whatever its value), and Get-NoNerdFontRow's `No-Nerd-Font switch` row (1 with no Nerd Font, unset with one; env read in its exact case)."
 needs = ["feature:installer-terminal-nerd-font"]
-decided = "#317"
+decided = "#317, #324"
 
 [feature.installer-onedrive-folder]
 name = "Installer OneDrive folder"
@@ -732,8 +732,8 @@ name = "Installer retired visual setup removal"
 status = "shipped"
 spec = "#317"
 area = "installer-dev"
-does = "On every run removes what visual-v1 left on a PC: theme custom:readable and the retired statusLine from settings.json, the readable-session folder from CLAUDE_CODE_PLUGIN_DIRS, ~/.claude/statusline.py, its .pyc and themes/readable.json, the ctrl+x ctrl+a unbind in keybindings.json, and Windows Terminal's Readable scheme and the colorScheme settings naming it."
-decided = "#12, #317"
+does = "On every run removes what visual-v1 left on a PC: theme custom:readable and the retired statusLine from settings.json, the readable-session folder from CLAUDE_CODE_PLUGIN_DIRS, ~/.claude/statusline.py, its .pyc and themes/readable.json, the ctrl+x ctrl+a unbind in keybindings.json, and Windows Terminal's Readable scheme and the colorScheme settings naming it. Since #324 the same step also takes out the retired status bar (installer-statusbar-retirement)."
+decided = "#12, #317, #324"
 
 [feature.installer-session-cards-mod]
 name = "Installer session-cards mod"
@@ -796,9 +796,9 @@ name = "Installer status bar retirement"
 status = "being built"
 spec = "#317"
 area = "installer-dev"
-does = "On every run removes ~/.claude/statusbar.py and the template's statusLine entry when it is ours, and the status bar overflow folder; keeps the file, with a note in the install output, while another app's statusLine command still calls it."
+does = "On every run removes ~/.claude/statusbar.py and the template's statusLine entry when it is ours, and the status bar overflow folder; keeps the file, with a note in the install output, while another app's statusLine command still calls it. Built (#324): Remove-RetiredStatusBar in step 5, after the merge (our statusLine, --labels or not; ~/.claude/statusbar.py unless another app's command names ~/.claude/statusbar.py; ~/.claude/statusbar-overflow always); step 3 copies no statusbar.py, the template has no statusLine, and Test-StatusBar, Set-StatusLineLabels, Test-BashRunnable and the status bar check are gone. statusbar.py and tests/test_statusbar.py stay in the repo for #325."
 needs = ["feature:installer-session-cards-mod"]
-decided = "#317"
+decided = "#317, #324"
 
 [feature.installer-taste-notes-folder]
 name = "Installer designer taste-notes folder"
@@ -903,9 +903,9 @@ name = "Installer theme mapping"
 status = "being built"
 spec = "#317"
 area = "installer-dev"
-does = "On full installs, maps an unset, light or dark theme, and the old custom:clear, to the plugin's clear-light or clear, records the replaced value in the state file, and removes the user-level clear theme copy; the theme row fails only on a custom theme that does not exist."
+does = "On full installs, maps an unset, light or dark theme, and the old custom:clear, to the plugin's clear-light or clear, records the replaced value in the state file, and removes the user-level clear theme copy; the theme row fails only on a custom theme that does not exist. Built (#324): Install-PluginTheme in step 7, after the merge, on full installs only (unset, null, dark and custom:clear to custom:session-cards:clear, light to custom:session-cards:clear-light, case-sensitive; any other value stays and nothing is written), replacedTheme {theme, with} in the state file, ~/.claude/themes/clear.json backed up to the run's themes\\ and deleted; Get-ThemeRow fails only custom:<name> with no ~/.claude/themes/<name>.json. The template has no theme, and the repo's themes/ is gone."
 needs = ["feature:session-cards-themes"]
-decided = "#317"
+decided = "#317, #324"
 
 [feature.installer-ts-rust-lsp]
 name = "TypeScript and Rust language servers"
@@ -943,8 +943,8 @@ name = "Installer VS Code terminal"
 status = "shipped"
 spec = "#317"
 area = "installer-dev"
-does = "Sets VS Code's integrated terminal (and VS Code Insiders') from terminal/vscode.json in its user settings.json: the Nerd Font, Campbell's colours and minimumContrastRatio 1, every other key kept; the `VS Code terminal` row reads kept without VS Code."
-decided = "#47, #317"
+does = "Sets VS Code's integrated terminal (and VS Code Insiders') from terminal/vscode.json in its user settings.json: the Nerd Font and minimumContrastRatio 1, every other key kept. No colours since #324: each Campbell terminal colour earlier installs set (terminal/vscode-retired.json) is taken back while it still holds that value, and workbench.colorCustomizations goes when that empties it, so a light VS Code theme's terminal stays light; the `VS Code terminal` row fails while one is left, and reads kept without VS Code."
+decided = "#47, #317, #324"
 
 [feature.installer-wiki-commit-identity]
 name = "Installer wiki commit identity"
@@ -1298,9 +1298,9 @@ name = "Shell matrix"
 status = "shipped"
 spec = "#317"
 area = "installer-dev"
-does = "shell_matrix.py starts Windows PowerShell, PowerShell 7, Git Bash and cmd as Windows Terminal does and runs the installer's -Check -Json, claude --version, python and the installed status line on the demo session in each, printing a column per shell and exiting 1 when a shell is missing or differs; another app's status line is kept, not run."
-needs = ["feature:installer-check-json", "feature:installer-launchers", "feature:statusbar-demo"]
-decided = "#47, #48, #317"
+does = "shell_matrix.py starts Windows PowerShell, PowerShell 7, Git Bash and cmd as Windows Terminal does and runs the installer's -Check -Json, claude --version and python in each, printing a column per shell and exiting 1 when a shell is missing or differs. No status bar column or probe since #324 (the mod draws the bar), and -KeepScheme is no longer passed on."
+needs = ["feature:installer-check-json", "feature:installer-launchers"]
+decided = "#47, #48, #317, #324"
 
 [feature.skill-advisor-switch]
 name = "advisor-switch skill"

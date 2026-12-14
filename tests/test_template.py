@@ -6,10 +6,12 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# Keys the template once held and no longer may: each is back at Claude Code's default.
+# Keys the template once held and no longer may: each is back at Claude Code's default. theme and statusLine left with
+# #324 (spec #317): the install maps a plain or unset theme to the session-cards plugin's own and pins none, and the
+# mod draws the status bar, so no status line command of ours is set.
 REMOVED_KEYS = (
     "enabledPlugins", "extraKnownMarketplaces", "hooks", "deniedMcpServers",
-    "enableArtifact", "disableArtifact", "enableWorkflows",
+    "enableArtifact", "disableArtifact", "enableWorkflows", "theme", "statusLine",
 )
 REMOVED_ENV = ("CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_DISABLE_FAST_MODE", "CLAUDE_CODE_DISABLE_ARTIFACT")
 # The skills no project uses, off for every project. deep-research's bare name is reserved in 2.1.332: an override
@@ -41,18 +43,17 @@ class TemplatePolicyTest(unittest.TestCase):
     def test_the_keys_are_exactly_these(self):
         t = template()
         self.assertEqual(sorted(t), sorted([
-            "permissions", "model", "effortLevel", "theme", "env", "statusLine", "autoCompactWindow", "feedbackDrafts",
+            "permissions", "model", "effortLevel", "env", "autoCompactWindow", "feedbackDrafts",
             "autoUpdatesChannel", "skipDangerousModePermissionPrompt", "switchModelsOnFlag", "agentPushNotifEnabled",
             "tui", "editorMode", "remoteControlAtStartup", "skillOverrides", "modelSettings",
             "syncClaudeAiPlugins", "syncClaudeAiSkills", "disableClaudeAiConnectors",
         ]))
         self.assertEqual(t["permissions"], {"defaultMode": "bypassPermissions", "deny": list(ARTIFACT_DENIES)})
+        # SESSION_CARDS_NO_NERD_FONT is the install's to write, only on a PC without a Nerd Font (#324), never the template's.
         self.assertEqual(sorted(t["env"]), ["CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION", "CLAUDE_CODE_NATIVE_CURSOR", "CLAUDE_CODE_PLUGIN_DIRS"])
-        self.assertEqual(t["statusLine"], {"type": "command", "command": "python -I -S ~/.claude/statusbar.py", "refreshInterval": 60})
 
     def test_the_kept_pieces_are_wired(self):
         t = template()
-        self.assertEqual(t["theme"], "custom:clear")
         self.assertEqual(t["env"]["CLAUDE_CODE_PLUGIN_DIRS"], "<repo>/mods/session-cards")
         self.assertEqual(t["feedbackDrafts"], "off")
 
