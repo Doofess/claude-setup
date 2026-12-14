@@ -18,7 +18,8 @@ import {
   type Span,
 } from './bar'
 import { envBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from './background'
-import { conversions, palette, REFERENCE, tracks, type Palette, type Role } from './colour'
+import { agentRole, conversions, palette, REFERENCE, tracks, type Palette, type Role } from './colour'
+import { addPlugin, colourOf, definitions } from './definitions'
 import { neon, NEON_MS } from './neon'
 
 export type { BarData, Overflow, Palette, Role, TurnRecord }
@@ -927,6 +928,10 @@ export const register: Register = on => {
   const pulses = (a: AgentRecord) => runs(a) && familyOf(a.model ?? '') === 'fable'
   const any = (test: (a: AgentRecord) => boolean) => [...agents.values()].some(test)
 
+  // The colour each agent type's definition sets (definitions.ts), read once per type, and the plugin roots its
+  // plugin agents' definitions are under. A hot reload empties both: the next spawn or draw of a type reads it again.
+  const defs = definitions()
+
   // The newest AGENTS_KEPT finished records stay, and every running one; an older finished row is then drawn as the
   // kind the mod never saw, on a redraw that reaches it (a resize redraws the whole transcript). A record is a few
   // hundred bytes, so a thousand stay small.
@@ -1058,6 +1063,19 @@ export const register: Register = on => {
     return result
   })
 
+  // A plugin the engine loads: its agents' definitions are under its root (`<plugin>:<agent>` types). The engine raises
+  // this for each plugin loaded after this mod, and its judges are the plugins admitted before it (d.ts 2.1.346,
+  // 'plugin.register'); a bundled plugin's root is `builtin`, no folder.
+  on('plugin.register', async ($, e, next) => {
+    const result = await next(e)
+
+    if (result.refuse === undefined && e.root !== 'builtin') {
+      addPlugin(defs, e.name, e.root)
+    }
+
+    return result
+  })
+
   const known = (agentId: string | undefined) => {
     const toolUseId = agentId === undefined ? undefined : byAgentId.get(agentId)
 
@@ -1162,6 +1180,8 @@ export const register: Register = on => {
       }
 
       prune()
+      // The type's colour, read now (once per type), so its row's first draw reads no file.
+      await colourOf($, defs, e.subagentType)
     }
 
     // "Empty in a plain -p run" (d.ts, `$.session.surfaces`); a call another mod's hook refuses counts as none.
@@ -1648,10 +1668,11 @@ export const register: Register = on => {
         await read($, agentChange)
       }
 
-      // A spawn the mod never saw: the call's description and nothing else.
+      // A spawn the mod never saw: the call's description and nothing else, the name in its definition's colour.
       if (record === undefined) {
         const type = asString(field(input, 'subagent_type')) || 'general-purpose'
         const head = `${icon(none, '\u{F0C0}')}${running ? 'Running' : 'Ran'} ${type}  `
+        const colour = await colourOf($, defs, type)
 
         return (
           <Box flexDirection="row">
@@ -1659,7 +1680,8 @@ export const register: Register = on => {
             <Text color={ink.permission} bold>
               {running ? 'Running' : 'Ran'}
             </Text>
-            <Text color={ink.text}>{` ${type}  ${cut(asString(field(input, 'description')), columns - head.length)}`}</Text>
+            <Text color={colour === undefined ? ink.text : ink[agentRole(colour)]}>{` ${type}`}</Text>
+            <Text color={ink.text}>{`  ${cut(asString(field(input, 'description')), columns - head.length)}`}</Text>
           </Box>
         )
       }
@@ -1673,6 +1695,9 @@ export const register: Register = on => {
       }
 
       const row = agentRow(record, now)
+      // The agent's name in the palette's shade of the colour its definition sets (#331), else in the text colour.
+      const colour = await colourOf($, defs, row.type)
+      const nameInk = colour === undefined ? ink.text : ink[agentRole(colour)]
       const pulsing = row.verb === 'Running' && familyOf(row.model ?? '') === 'fable'
       const frame = pulsing ? await read($, neonTick) : 0
       const modelRole = (row.model === undefined ? undefined : modelColour(row.model)) ?? 'text'
@@ -1700,7 +1725,7 @@ export const register: Register = on => {
           <Text color={ink.permission} bold>
             {row.verb}
           </Text>
-          <Text color={ink.text}>{` ${row.type}`}</Text>
+          <Text color={nameInk}>{` ${row.type}`}</Text>
           {row.model !== undefined && <Text color={ink.text}>{' · '}</Text>}
           {row.model !== undefined && !none && <Text color={ink[markOf(modelRole)]}>{`${ROBOT} `}</Text>}
           {row.model !== undefined && <Text color={modelText} bold={modelBold}>
