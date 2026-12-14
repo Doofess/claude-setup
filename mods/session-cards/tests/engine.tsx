@@ -1,0 +1,127 @@
+// The world beneath the plugin for the status bar's tests (bar.test.tsx, overflow.test.tsx): what the engine answers
+// the mod's reads with, and the events it raises, each in the shape the engine sends.
+import { mock, type TestBody } from 'claude-code/testing'
+
+export type On = Parameters<TestBody>[1]
+export type Raise = Parameters<TestBody>[0]
+
+/** statusbar.py's demo time: its reset countdowns read 2h10m and 3d4h from here. */
+export const NOW = 1_700_000_000_000
+export const HOME = 'C:/Users/me'
+export const CWD = 'C:/dev/claude-setup'
+export const USER_SETTINGS = `${HOME}/.claude/settings.json`
+
+/**
+ * statusbar.py's DEMO, as the engine hands it to a mod (2.1.346 d.ts: SessionUsage at its `$.session.usage()`,
+ * SessionRateLimit's `kind`, `percentUsed` and ISO `resetsAt`; observed in turn.complete in agent-wiki
+ * shared/notes/claude-code/2026-12-13-mod-statusbar-port-refresh-2.1.346.md, section 1).
+ */
+export const usage = (over: Record<string, unknown> = {}) => ({
+  startedAt: NOW - 5_580_000,
+  context: { tokens: 112_000, window: 1_000_000, percent: 11 },
+  rateLimits: [
+    { kind: 'five_hour', percentUsed: 23, resetsAt: new Date(NOW + (2 * 3600 + 10 * 60) * 1000).toISOString() },
+    { kind: 'seven_day', percentUsed: 41, resetsAt: new Date(NOW + (3 * 86400 + 4 * 3600) * 1000).toISOString() },
+  ],
+  cost: { usd: 1.23 },
+  ...over,
+})
+
+/** A working copy as `vcs.detect` answers (d.ts VcsWorkingCopy; the engine takes any credential out of `remote`). */
+export const copy = (remote: string | null = 'https://github.com/Doofess/claude-setup.git', branch: string | null = 'main') => ({
+  vcs: 'git',
+  root: CWD,
+  mainRoot: CWD,
+  revision: '0123456789abcdef0123456789abcdef01234567',
+  branch,
+  defaultBranch: 'main',
+  remote,
+})
+
+/** The world beneath the plugin, each answer read again at every call, so a test can change it as it goes. */
+export const engine = (
+  on: On,
+  options: {
+    usage?: () => object
+    model?: () => string
+    label?: () => string | undefined
+    vcs?: () => object | null
+    files?: Record<string, object>
+    env?: Record<string, string>
+    mode?: () => string | undefined
+  } = {},
+) => {
+  const time = mock.clock(on, { now: NOW })
+  mock.env(on, { USERPROFILE: HOME, ...options.env })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  // d.ts SessionMeasureResult: `{ changed }`, echoed by core.
+  on('session.measure', (_, e) => ({ changed: e.changed }))
+  on('session.cwd', () => ({ value: CWD }))
+  on('session.root', () => ({ value: CWD }))
+  on('session.model', () => ({ value: options.model?.() ?? 'claude-opus-5-5' }))
+  // The display name comes with a summary breakdown (d.ts SessionContextBreakdown.modelLabel; observed as
+  // `Haiku 5.5` in the 2026-12-14 note mod-statusline-redraw-text-chain, section 6).
+  on('session.usage', (_, e) => {
+    const figures = (options.usage ?? usage)() as { context: object }
+    const label = options.label === undefined ? 'Opus' : options.label()
+    return { value: (e.breakdown === undefined ? figures : { ...figures, context: { ...figures.context, breakdown: { modelLabel: label } } }) as never }
+  })
+  // The event's own result (d.ts VcsDetectResult: a VcsWorkingCopy, or null outside one).
+  on('vcs.detect', () => (options.vcs === undefined ? copy() : options.vcs()) as never)
+  // The live permission mode (d.ts EngineState.mode, as settings spell it); unset, the host serves none.
+  on('state.get', (_, e, next) => {
+    const at = e as { plugin: string; key: string }
+    return at.plugin === 'engine' && at.key === 'mode' && options.mode !== undefined ? { value: { value: options.mode(), version: 1 } as never } : next(e)
+  })
+  const files = options.files ?? { [USER_SETTINGS]: { autoCompactWindow: 300_000, effortLevel: 'high' } }
+  on('fs.read', (_, e) => {
+    const file = files[e.path.replace(/\\/g, '/')]
+
+    if (file === undefined) {
+      throw new Error('ENOENT')
+    }
+
+    return { value: JSON.stringify(file) }
+  })
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    if (e.component === 'PromptHint') {
+      // As on 2.1.310: the engine draws its own ` · ` before a hook's tail.
+      const props = e.props as { hint: string; tail?: string }
+      return <Text>{`engine ${props.hint}${props.tail ? ` · ${props.tail}` : ''}`}</Text>
+    }
+
+    if (e.component === 'StatusLine') {
+      // The command's output, as the engine draws it.
+      return <Text>{`engine ${(e.props as { text: string | null }).text ?? ''}`}</Text>
+    }
+
+    return <Text>engine</Text>
+  })
+
+  return time
+}
+
+export const start = ($: Raise) => $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true } as never)
+
+/**
+ * Usage moved, as the engine says it (d.ts SessionMeasureInput: the figures `$.session.usage()` answers, less
+ * `startedAt`, and the units that moved; observed with `changed: ["context","rateLimits","cost"]` on a first request,
+ * agent-wiki shared/notes/claude-code/2026-12-14-mod-statusline-redraw-text-chain-2.1.346.md, section 1).
+ */
+export const measure = ($: Raise, figures: { context: object; rateLimits: object[]; cost?: object } = usage()) =>
+  $.session.measure({ context: figures.context, rateLimits: figures.rateLimits, ...(figures.cost ? { cost: figures.cost } : {}), changed: ['context', 'rateLimits', 'cost'] } as never)
+
+/** The status line as the engine asks for it (d.ts StatusLine; `text` null with no command or an empty one, observed). */
+export const STATUS = (columns: number, text: string | null = null) =>
+  ({
+    plugin: 'session-cards',
+    surface: 'terminal',
+    component: 'StatusLine',
+    requestId: 'status',
+    props: { text, isManaged: false, isWorking: false, maxRows: 5, columns },
+  }) as const
+
+/** Each Nerd Font icon as one space, as statusbar.py's `plain` shows it, to read without the font. */
+export const plain = (text: string | undefined) => (text ?? '').replace(/[\u{E000}-\u{F8FF}\u{F0000}-\u{FFFFD}]/gu, ' ')

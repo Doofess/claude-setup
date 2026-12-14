@@ -41,8 +41,31 @@ const ROLES = {
   // dark theme's `remember` it had was `permission`'s lavender, the verb's beside it (#235, item 2); magenta is the
   // widest hue gap between xhigh's violet and high's red.
   fable: [0.50886, 0.25987, 320.298],
+  // The status bar's own (#322), from statusbar.py's 24-bit colours: a meter's green and yellow fills (its orange and
+  // red are `claude` and `error`), the yellow its branch icon shares, and GitLab's orange for a GitLab repo.
+  meterLow: [0.58779, 0.16873, 149.397], // rgb(76,200,110)
+  meterMid: [0.68535, 0.15437, 94.354], // rgb(235,200,60)
+  gitlab: [0.54734, 0.1913, 42.955], // rgb(252,109,38), #FC6D26
   pill: [0.80681, 0, 89.876], // background as custom:clear sets it, #F2F2F2: the background-tasks pill
 } as const satisfies Record<string, readonly [number, number, number]>
+
+/**
+ * A meter's unfilled cells at each level, from statusbar.py's tracks (each its fill's hue at a third of the
+ * brightness): a step from the background, not a word, so no contrast is sought; the step scales with the room the
+ * background leaves, as a role's does.
+ */
+const TRACKS = {
+  low: [0.18972, 0.07024, 150.481], // rgb(25,67,37)
+  mid: [0.22967, 0.06602, 95.865], // rgb(78,67,20)
+  high: [0.16097, 0.05197, 39.673], // rgb(72,40,29)
+  max: [0.17772, 0.07302, 13.035], // rgb(85,36,43)
+} as const satisfies Record<string, readonly [number, number, number]>
+
+/** A meter level: below 50%, from 50, from 70, from 90. */
+export type Level = keyof typeof TRACKS
+
+/** A `#rrggbb` colour for each level's unfilled meter cells. */
+export type Tracks = Readonly<Record<Level, string>>
 
 /** The greys: text, dimmed text and the pill keep the contrast they have on REFERENCE on every background. */
 const GREYS = ['text', 'dim', 'pill'] as const
@@ -199,7 +222,24 @@ const HUES = ROLE_NAMES.filter((role): role is Hue => !(GREYS as readonly Role[]
 
 /** REFERENCE's room above it, and each role's contrast there, where it is today's colour: the most it takes anywhere. */
 let reference: { room: number; ceilings: Readonly<Record<Role, number>> } | undefined
-let last: { background: string; palette: Palette } | undefined
+let last: { background: string; palette: Palette; tracks: Tracks } | undefined
+
+/** A track on a background: its step, scaled by the room the background leaves, on the side its words take. */
+function trackOn(background: Rgb, level: Level, referenceRoom: number): Rgb {
+  const [step, chroma, hue] = TRACKS[level]
+  const base = lightness(background)
+  const bgLuminance = luminance(background)
+  const up = base < 0.5 || ratio(luminance(colourAt(0, 0, 0)), bgLuminance) < READABLE
+
+  return colourAt(up ? base + step * ((1 - base) / referenceRoom) : base - step * (base / referenceRoom), chroma, hue)
+}
+
+/** Each meter level's unfilled cells on `background`, built with its palette (`palette`), kept as it is. */
+export function tracks(background: string): Tracks {
+  palette(background)
+
+  return (last as NonNullable<typeof last>).tracks
+}
 
 /** Every role's colour on `background` (`#rrggbb` or `#rgb`): built once per background, kept until another is asked for. */
 export function palette(background: string): Palette {
@@ -223,7 +263,8 @@ export function palette(background: string): Palette {
     ...ROLE_NAMES.map(role => [role, on(role, (HUES as Role[]).includes(role) ? WORD : undefined)]),
     ...HUES.map(hue => [`${hue}Mark`, on(hue, READABLE)]),
   ]) as Palette
-  last = { background: key, palette: built }
+  const levels = Object.fromEntries((Object.keys(TRACKS) as Level[]).map(level => [level, hexOf(trackOn(rgb, level, room))])) as Tracks
+  last = { background: key, palette: built, tracks: levels }
 
   return built
 }

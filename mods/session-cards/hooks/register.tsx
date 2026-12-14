@@ -1,12 +1,28 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
-import type { PromptTimes, TurnRecord } from '../types'
-import { conversions, palette, REFERENCE, type Palette, type Role } from './colour'
+import type { BarData, PromptTimes, TurnRecord } from '../types'
+import {
+  barInk,
+  compactWindow,
+  type BarInk,
+  layout,
+  type Layout,
+  MARGIN,
+  type Overflow,
+  type Placed,
+  type Ranked,
+  remoteRepo,
+  settingEffort,
+  settingsFiles,
+  type Span,
+} from './bar'
+import { conversions, palette, REFERENCE, tracks, type Palette, type Role } from './colour'
 import { neon, NEON_MS } from './neon'
 
-export type { Palette, Role, TurnRecord }
-export { conversions, palette, REFERENCE }
+export type { BarData, Overflow, Palette, Role, TurnRecord }
+export { compactWindow, conversions, palette, REFERENCE, tracks }
+export { fmtReset, fmtSession, HEADROOM, remoteRepo, settingsFiles, shortRepo } from './bar'
 
 /**
  * The colours the mod draws: the palette on REFERENCE, today's dark background, until the mod finds the terminal's
@@ -18,6 +34,10 @@ const INK: Palette = palette(REFERENCE)
 const NO_INK = Object.fromEntries(Object.keys(INK).map(role => [role, undefined])) as Readonly<Record<keyof Palette, undefined>>
 
 type Ink = Palette | typeof NO_INK
+
+/** The status bar's colours: the palette and the meter tracks, built here once; none of either under NO_COLOR. */
+const BAR_INK: BarInk = barInk(INK, tracks(REFERENCE))
+const NO_BAR_INK: BarInk = { ...NO_INK, tracks: { low: undefined, mid: undefined, high: undefined, max: undefined } }
 
 /**
  * The palette key a mark (an icon, a card border) of a role's colour is drawn in: its hue's mark, which on a light
@@ -504,17 +524,31 @@ async function keepTicking(
   ticker.timer = timer
 }
 
-/** One run of the status bar's overflow: `colour` is a colour name, a hex string, or null for the default. */
-type Span = { text: string; colour: string | null; bold: boolean; underline?: boolean }
-
 /** Bumped every NEON_MS while a Fable subagent runs: the frame of chalk-animation's neon on its row. */
 const neonTick = atom({ plugin: 'session-cards', key: 'neonTick' } as const, 0)
 
 /** The ids of the background shells that run now: the turn-end lines read it, so they redraw as one starts or ends. */
 const runningShells = atom({ plugin: 'session-cards', key: 'runningShells' } as const, [] as string[])
 
-/** Bumped every minute so the hint line reads the overflow file again. */
-const overflowTick = atom({ plugin: 'session-cards', key: 'overflowTick' } as const, 0)
+/**
+ * The status bar's figures, gathered on events and each minute (`gather`): its line and the hint line both read it,
+ * so a gather draws both again, and each lays the bar out at its width (`laidOut`).
+ */
+const barAtom = atom({ plugin: 'session-cards', key: 'bar' } as const, null as BarData | null)
+
+/** The last layout, for the draw that asks for it again: the status line and the hint line share it at one width. */
+let laid: { data: BarData; ink: BarInk; icons: boolean; room: number; out: Layout } | undefined
+
+function laidOut(data: BarData, ink: BarInk, icons: boolean, room: number): Layout {
+  if (laid === undefined || laid.data !== data || laid.ink !== ink || laid.icons !== icons || laid.room !== room) {
+    laid = { data, ink, icons, room, out: layout(data, ink, icons, room) }
+  }
+
+  return laid.out
+}
+
+/** Cells of the mode label the engine draws before the hint, by the live permission mode (measured on 2.1.310). */
+const LABEL_CELLS: Record<string, number> = { default: 0, acceptEdits: 21, auto: 18, bypassPermissions: 27, dontAsk: 18, plan: 17 }
 
 const SEPARATOR = ' │ '
 
@@ -523,10 +557,9 @@ const HINT_X = 2
 
 /**
  * Cells of the mode label the engine draws in front of the hint on the same row, the widest one with its
- * separator (`⏵⏵ bypass permissions on · `), for a record from an older statusbar.py that does not say the
- * label's width. The hint text leaves the label out and the mode is not on the event, so it is reserved in front
- * of every hint but the default mode's own (`? for shortcuts`), which has no label: a background shell's hint is
- * `1 shell` in any mode.
+ * separator (`⏵⏵ bypass permissions on · `), where the host serves no permission mode (LABEL_CELLS has the rest).
+ * The hint text leaves the label out, so it is reserved in front of every hint but the default mode's own
+ * (`? for shortcuts`), which has no label: a background shell's hint is `1 shell` in any mode.
  */
 const MODE_LABEL = 27
 
@@ -604,80 +637,6 @@ export function hintPieces(hint: string): HintPiece[] {
   })
 
   return pieces
-}
-
-function isSpan(value: unknown): value is Span {
-  return typeof field(value, 'text') === 'string'
-}
-
-/** A moved piece of the status bar: `col` is a screen column, `rank` its drop priority (higher drops first). */
-type Placed = { col: number; spans: Span[] }
-type Ranked = { rank: number; spans: Span[] }
-
-/**
- * The status bar's overflow file: `pieces` is the flat list every statusbar.py writes; a newer one also says
- * where each piece goes (`under` its bar, moved `bars`, the `right` group) and the mode label's width.
- */
-export type Overflow = {
-  pieces: Span[][]
-  label?: number
-  under?: (Placed & Ranked)[]
-  bars?: (Placed & Ranked)[]
-  right?: Ranked[]
-  /** The address a PR number goes after (`https://github.com/<owner>/<name>/pull/`), in a GitHub repo. */
-  pull?: string
-}
-
-const spansOf = (value: unknown): Span[] | null => {
-  const spans = field(value, 'spans')
-  return Array.isArray(spans) ? spans.filter(isSpan) : null
-}
-
-const numberOf = (value: unknown, key: string): number | null => {
-  const n = field(value, key)
-  return typeof n === 'number' && Number.isFinite(n) ? n : null
-}
-
-/** The entries of `key` that have a span list and every number in `numbers`, or undefined when there is no list. */
-function entries<T>(parsed: unknown, key: string, numbers: string[]): T[] | undefined {
-  const list = field(parsed, key)
-
-  if (!Array.isArray(list)) {
-    return undefined
-  }
-
-  return list.flatMap(item => {
-    const spans = spansOf(item)
-    const values = numbers.map(n => numberOf(item, n))
-    return spans === null || values.includes(null) ? [] : [{ ...Object.fromEntries(numbers.map((n, i) => [n, values[i]])), spans } as T]
-  })
-}
-
-/** The status bar's overflow file, or null when it is missing, unreadable or not the shape. */
-function parseOverflow(text: string): Overflow | null {
-  let parsed: unknown
-
-  try {
-    parsed = JSON.parse(text)
-  } catch {
-    return null
-  }
-
-  const pieces = field(parsed, 'pieces')
-  const pull = field(parsed, 'pull')
-
-  if (!Array.isArray(pieces)) {
-    return null
-  }
-
-  return {
-    pieces: pieces.map(piece => (Array.isArray(piece) ? piece.filter(isSpan) : [])),
-    label: numberOf(parsed, 'label') ?? undefined,
-    under: entries<Placed & Ranked>(parsed, 'under', ['col', 'rank']),
-    bars: entries<Placed & Ranked>(parsed, 'bars', ['col', 'rank']),
-    right: entries<Ranked>(parsed, 'right', ['rank']),
-    pull: typeof pull === 'string' && pull.startsWith('https://') ? pull : undefined,
-  }
 }
 
 // By code point: a Nerd Font icon past U+FFFF (the clock, the robot) is two UTF-16 units but one cell.
@@ -797,6 +756,11 @@ async function noColourIn($: EngineInterface): Promise<boolean> {
   return ((await $.env.get('NO_COLOR').catch(() => undefined)) ?? '') !== ''
 }
 
+/** SESSION_CARDS_NO_NERD_FONT set and not empty: the font lacks the Nerd Font glyphs. A refused read counts as unset. */
+async function noGlyphsIn($: EngineInterface): Promise<boolean> {
+  return ((await $.env.get('SESSION_CARDS_NO_NERD_FONT').catch(() => undefined)) ?? '') !== ''
+}
+
 /** Whether NO_COLOR is set, as last read: at the session's start, or at the first draw after a hot reload (which raises none). */
 type Colouring = { none?: boolean }
 
@@ -805,6 +769,98 @@ async function inkOf($: EngineInterface, colouring: Colouring): Promise<Ink> {
   colouring.none ??= await noColourIn($)
 
   return colouring.none ? NO_INK : INK
+}
+
+/**
+ * What a gather does not ask the engine for each time: the settings files as last read (at the session's start and
+ * each minute), the model whose display name was last asked for, whether anything draws the session, and the minute.
+ */
+type Sources = { settings?: unknown[]; labelled?: { id: string; label: string }; interactive?: boolean; minute: Ticker }
+
+/** Reads the settings files again: user, project, local and managed, lowest precedence first (an unreadable one: none). */
+async function readSettings($: EngineInterface, sources: Sources): Promise<void> {
+  const home = ((await $.env.get('USERPROFILE').catch(() => undefined)) || (await $.env.get('HOME').catch(() => undefined))) ?? ''
+  const project = await $.session.root().catch(() => '')
+  const files: unknown[] = []
+
+  for (const path of home === '' ? [] : settingsFiles(home, project === '' ? home : project)) {
+    try {
+      files.push(JSON.parse(await $.fs.read(path)))
+    } catch {
+      files.push({})
+    }
+  }
+
+  sources.settings = files
+}
+
+/**
+ * Gathers the bar's figures and writes them to `barAtom` when they changed: usage, the model and its display name,
+ * the working copy, the auto-compact window, and the effort (`effort` given: a request or `/effort` said it, null for
+ * none; not given, the last one, or before any said it the settings'). A plan window keeps its last report. While the
+ * session is drawn it keeps one timer going, each minute: the session time and the reset times move with the clock.
+ */
+async function gather($: EngineInterface, sources: Sources, effort?: string | null): Promise<void> {
+  if (sources.interactive) {
+    await keepTicking($, sources.minute, 60_000, () => true, async () => {
+      await readSettings($, sources)
+      await gather($, sources)
+    })
+  }
+
+  const { value: before } = await $.state.get({ plugin: 'session-cards', key: 'bar' })
+  const figures = await $.session.usage().catch(() => undefined)
+  const id = await $.session.model().catch(() => '')
+
+  if (sources.labelled?.id !== id) {
+    const named = await $.session.usage({ breakdown: 'summary' }).catch(() => undefined)
+    sources.labelled = { id, label: named?.context.breakdown?.modelLabel ?? id }
+  }
+
+  const copy = await $.vcs.detect({ path: await $.session.cwd() }).catch(() => null)
+
+  if (sources.settings === undefined) {
+    await readSettings($, sources)
+  }
+
+  const files = sources.settings ?? []
+  const window = figures?.context.window || 200_000
+  const plans = { ...before?.plans }
+
+  for (const limit of figures?.rateLimits ?? []) {
+    if (limit.kind === 'five_hour' || limit.kind === 'seven_day') {
+      const resetsAt = limit.resetsAt === undefined ? Number.NaN : Date.parse(limit.resetsAt)
+      plans[limit.kind] = Number.isFinite(resetsAt) ? { percent: limit.percentUsed, resetsAt } : { percent: limit.percentUsed }
+    }
+  }
+
+  const stepped = effort !== undefined || before?.stepped === true
+  const level =
+    effort !== undefined
+      ? (effort ?? undefined)
+      : stepped
+        ? before?.effort
+        : settingEffort(id, await $.env.get('CLAUDE_CODE_EFFORT_LEVEL').catch(() => undefined), files)
+  const repo = copy?.remote ? remoteRepo(copy.remote) : undefined
+  const branch = copy?.branch ?? copy?.revision?.slice(0, 7) ?? undefined
+  const data: BarData = {
+    ...(repo === undefined ? {} : { repo }),
+    ...(branch === undefined ? {} : { branch }),
+    ...(id === '' ? {} : { model: sources.labelled }),
+    ...(level === undefined ? {} : { effort: level }),
+    ...(stepped ? { stepped } : {}),
+    tokens: figures?.context.tokens ?? 0,
+    window,
+    compact: compactWindow(id, window, await $.env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW').catch(() => undefined), files),
+    plans,
+    ...(figures?.cost === undefined ? {} : { cost: figures.cost.usd }),
+    ...(figures === undefined ? {} : { startedAt: figures.startedAt }),
+    now: await $.clock.now(),
+  }
+
+  if (JSON.stringify(data) !== JSON.stringify(before)) {
+    await update($, barAtom, () => data)
+  }
 }
 
 export const register: Register = on => {
@@ -854,11 +910,12 @@ export const register: Register = on => {
   const seconds: Ticker = { at: 0 }
   const pulse: Ticker = { at: 0 }
 
-  // The hint line's lookups, kept for its redraws: the overflow files' folder (null: no home folder; undefined: not
-  // looked up since the session started), and the last text read with what it parsed to.
-  let overflowFolder: string | null | undefined
-  let overflowText: string | undefined
-  let overflowRecord: Overflow | null = null
+  // The status bar's sources (Sources), and whether the font has the Nerd Font glyphs. The status line's command
+  // printed something at its last draw: the bar steps aside, and the hint line draws none of its pieces.
+  const sources: Sources = { minute: { at: 0 } }
+  const glyphs: { none?: boolean } = {}
+  let steppedAside = false
+
   // The session's slash command names, asked for at most once a turn: the first row that needs them asks, and they
   // go stale at the main loop's turn end (or a session start), as commands come and go between turns (a skill
   // written, a plugin turned off; /clear, /resume and /branch raise no session.start).
@@ -868,16 +925,47 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     interactive = e.isInteractive
     colouring.none = await noColourIn($)
-    overflowFolder = undefined
+    glyphs.none = await noGlyphsIn($)
     commandsFresh = false
+    const result = await next(e)
 
-    // The status bar rewrites the overflow file about once a minute; the hint
-    // line only redraws on its own events, so a tick makes it read the file again.
-    if (interactive) {
-      $.clock.every(60_000, () => update($, overflowTick, n => n + 1))
+    // The bar's figures, and from now on each minute: its session time and reset times move with the clock.
+    sources.interactive = interactive
+    await readSettings($, sources)
+    await gather($, sources)
+
+    return result
+  })
+
+  // Usage moved: the first request's and the turn's end (2.1.346, observed; not each request mid-turn).
+  on('session.measure', async ($, e, next) => {
+    const result = await next(e)
+    await gather($, sources)
+    return result
+  })
+
+  // A slash command's result row: `/effort` and `/model` say what they set, the picker's choice too, with no turn
+  // (2.1.346, observed: agent-wiki shared/notes/claude-code/2026-12-14-mod-effort-model-live-signals-2.1.346.md, A2).
+  on('session.append', async ($, e, next) => {
+    const result = await next(e)
+    const text = e.message.content.map(block => (block.type === 'text' ? block.text : '')).join('')
+
+    if (text.includes('<local-command-stdout>')) {
+      const effort = /Set effort level to (\w+)/.exec(text)?.[1]
+
+      if (effort !== undefined || /Set model to /.test(text)) {
+        await gather($, sources, effort)
+      }
     }
 
-    return next(e)
+    return result
+  })
+
+  // The model changed (2.1.346, observed for `/model sonnet`, A3): its id and display name.
+  on('classic.PostModelSwitch', async ($, e, next) => {
+    const result = await next(e)
+    await gather($, sources)
+    return result
   })
 
   const known = (agentId: string | undefined) => {
@@ -988,6 +1076,7 @@ export const register: Register = on => {
 
     // "Empty in a plain -p run" (d.ts, `$.session.surfaces`); a call another mod's hook refuses counts as none.
     interactive ??= (await $.session.surfaces().catch(() => [])).length > 0
+    sources.interactive = interactive
 
     if (interactive) {
       await keepTicking($, seconds, 1000, () => any(runs), () => update($, agentTick, n => n + 1))
@@ -999,10 +1088,23 @@ export const register: Register = on => {
     return result
   })
 
-  // Meant for subagents' steps: a main-loop step has no agentId. The d.ts says a RegExp matcher tests the value as a
-  // string, so an absent agentId is tested as `undefined`, which /./ matches; whether the matcher keeps main-loop
-  // steps from the hook is unchecked. Either way such a step finds no record below and changes nothing.
-  on('turn.step', { agentId: /./ }, async function* ($, e, next) {
+  // A subagent's step moves its row. A main-loop step (no agentId) says the effort the request asks for, the
+  // authoritative one (a cap or CLAUDE_CODE_EFFORT_LEVEL can differ from what /effort said; d.ts TurnStepInput.effort,
+  // absent for none), and moves the usage the bar shows (d.ts: read `$.session.usage()` after the step's `next`).
+  on('turn.step', async function* ($, e, next) {
+    if (e.agentId === undefined) {
+      const effort = e.effort === undefined ? null : String(e.effort)
+      const { value: shown } = await $.state.get({ plugin: 'session-cards', key: 'bar' })
+
+      if (shown !== null && shown !== undefined && (shown.effort ?? null) !== effort) {
+        await update($, barAtom, d => (d === null ? d : { ...d, effort: effort ?? undefined, stepped: true }))
+      }
+
+      const result = yield* next(e)
+      await gather($, sources, effort)
+      return result
+    }
+
     const record = known(e.agentId)
 
     if (interactive && record !== undefined && runs(record)) {
@@ -1081,7 +1183,14 @@ export const register: Register = on => {
       await bump($, record)
     }
 
-    return next(e)
+    const result = await next(e)
+
+    // The main turn's end: its tools may have moved the branch or the files the bar reads.
+    if (e.agentId === undefined) {
+      await gather($, sources)
+    }
+
+    return result
   })
 
   // Background shells that run now, by the id the Bash/PowerShell result gave.
@@ -1576,59 +1685,68 @@ export const register: Register = on => {
     )
   })
 
+  // The status bar: the bar's figures laid out at the footer's width, or, where the person's status line command
+  // printed something (`text` non-null; null with no command, an empty or failing one, and before its first output,
+  // 2.1.346 observed), that output untouched, and none of the bar's pieces on the hint line.
+  on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
+    steppedAside = e.props.text !== null
+
+    if (e.surface !== 'terminal' || steppedAside) {
+      return next(e)
+    }
+
+    const data = await read($, barAtom)
+
+    if (data === null) {
+      return next(e)
+    }
+
+    colouring.none ??= await noColourIn($)
+    glyphs.none ??= await noGlyphsIn($)
+    const { line } = laidOut(data, colouring.none ? NO_BAR_INK : BAR_INK, !glyphs.none, e.props.columns)
+    const { Text } = $.ui.resolve(e)
+
+    // One Text, so a row narrower than the layout cuts its end instead of wrapping onto a second line.
+    return (
+      <Text wrap="truncate-end">
+        {line.map(span => (
+          <Text color={span.colour ?? undefined} bold={span.bold}>
+            {span.text}
+          </Text>
+        ))}
+      </Text>
+    )
+  })
+
   on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
     if (e.surface !== 'terminal') {
       return next(e)
     }
 
-    await read($, overflowTick)
+    const data = await read($, barAtom)
+    // The live permission mode: a get while drawing redraws the line on Shift+Tab (2.1.346, observed within 4 ms).
+    const { value: mode } = await $.state.get({ plugin: 'engine', key: 'mode' })
 
     const { hint } = e.props
     const defaultHint = hint.startsWith('? for shortcuts')
     const plain = isPlainHint(hint)
     const withShield = (label: number) => (label === 0 || !plain ? hint : `${SHIELD} ${hint}`)
     const pass = (shown: string) => next(shown === hint ? e : { ...e, props: { ...e.props, hint: shown } })
+    // The default mode's own hint never has a label in front; where no mode is served, the widest one is reserved.
+    const label = defaultHint ? 0 : typeof mode === 'string' ? (LABEL_CELLS[mode] ?? MODE_LABEL) : MODE_LABEL
+    const shown = withShield(label)
 
-    const guess = withShield(defaultHint ? 0 : MODE_LABEL)
-
-    if (overflowFolder === undefined) {
-      // statusbar.py writes under Python's expanduser("~"), which on Windows is USERPROFILE.
-      const home = (await $.env.get('USERPROFILE')) || (await $.env.get('HOME'))
-      overflowFolder = home ? `${home}/.claude/statusbar-overflow` : null
-    }
-
-    if (overflowFolder === null) {
-      return pass(guess)
-    }
-
-    try {
-      // The id is asked for at each draw: /clear, /resume, /branch and a rewind bind another session with no
-      // session.start (2.1.337), and the kit cannot complete the session.load that would say so.
-      const text = await $.fs.read(`${overflowFolder}/${await $.session.id()}.json`)
-
-      // The file changes about once a minute and the line redraws far more often: parse only new text.
-      if (text !== overflowText) {
-        overflowText = text
-        overflowRecord = parseOverflow(text)
-      }
-    } catch {
-      return pass(guess)
-    }
-
-    const record = overflowRecord
-
-    if (record === null) {
-      return pass(guess)
+    if (data === null || steppedAside) {
+      return pass(shown)
     }
 
     const columns = e.viewport?.columns ?? 80
-    const placedRecord = record.under !== undefined || record.bars !== undefined || record.right !== undefined
-    // The record's label is the transcript's mode; the default mode's own hint never has one in front.
-    const label = defaultHint ? 0 : placedRecord ? (record.label ?? MODE_LABEL) : MODE_LABEL
-    const shown = withShield(label)
+    colouring.none ??= await noColourIn($)
+    glyphs.none ??= await noGlyphsIn($)
+    const record: Overflow = { ...laidOut(data, colouring.none ? NO_BAR_INK : BAR_INK, !glyphs.none, columns - MARGIN).overflow, label }
     const cells = [...shown].length
 
-    const overflow: Overflow = record // narrowed, for the closures below
+    const overflow: Overflow = record // for the closures below
     const withTail = () => {
       // The engine draws its own ` · ` before the tail and squeezes its spaces, so the pieces cannot line up under
       // their bars: the flat list packs left, the ` · ` counted as the hint's two spaces and one more cell. The tail is
@@ -1654,15 +1772,7 @@ export const register: Register = on => {
       return withTail()
     }
 
-    let placed: Placed[] | null
-
-    if (placedRecord) {
-      placed = placeRow({ ...record, label }, cells, columns)
-    } else {
-      // An older statusbar.py: its pieces packed left after the hint, the label's cells reserved in front.
-      const fits = fitPieces(record.pieces, label + cells, columns - 4)
-      placed = fits.length === 0 ? null : [{ col: cells + 2, spans: joined(fits) }]
-    }
+    const placed = placeRow(record, cells, columns)
 
     if (placed === null) {
       return plain ? pass(shown) : withTail()
@@ -1673,8 +1783,7 @@ export const register: Register = on => {
     const colourless = ink === NO_INK
     let at = cells
 
-    // The record's spans keep the colours statusbar.py gave them until the status bar moves into the mod; under
-    // NO_COLOR they go too.
+    // The pieces keep the bar's own colours, the palette's; under NO_COLOR they have none.
     const rest = placed.map(piece => {
       const gap = piece.col - at
       at = piece.col + widthOf(piece.spans)
