@@ -8,7 +8,7 @@ every session (the two third-party designer plugins are installed but off). A pl
 else. A project's lead agent, started by the `lead` command, and the designer, started by the `designer` command, each
 load their own toolset, so a session loads only what its job uses.
 
-![The status bar: repo, branch, model and effort, context meter, 5-hour and 7-day plan meters, cost, session time](images/statusbar.png)
+![The status bar on a dark background at 160 columns: repo, branch, model and effort, context meter at 10% (37k/367k), 7-day plan meter at 48% with its reset time, session cost and session time](images/statusbar.png)
 
 ## What you see
 
@@ -30,17 +30,20 @@ read left to right:
 - **What the session has cost**, after a green `$`.
 - **How long the session has run**, beside a clock, both in the repo name's violet.
 
-The meters change colour as they fill: green below 50%, yellow from 50%, orange from 70% and red from 90%. The same
-session late in a busy day (the picture's demo uses a 1M window, so its context meter ends at 967k):
+The 5-hour meter shows only when the account reports one (the account in the pictures reports none). The meters change
+colour as they fill: green below 50%, yellow from 50%, orange from 70% and red from 90%.
 
-![The same bar with the context meter orange at 75% (725k/967k, from the demo's 1M window), the 5-hour meter red at 93% and the 7-day meter yellow at 57%](images/statusbar-busy.png)
+The bar works out its colours from the terminal's background (see [Session cards](#session-cards) below), so it reads on
+a light terminal too. The same bar on `#f6f5f3`:
+
+![The same bar on a light background, #f6f5f3, at 160 columns: the same pieces in darker colours](images/statusbar-light.png)
 
 When the window is narrow, the least important pieces drop first: session time, cost, then reset times and
 the plan meters. Repo, branch, model with its effort, and context always stay; on a very narrow window the repo loses its owner, then
 letters of its name, and past that a long branch name loses letters from its end, so the line always fits. Once the line fits, any dropped piece that still fits comes back, so
 no room is wasted:
 
-<img src="images/statusbar-narrow.png" width="380" alt="The bar on a very narrow window: the repo cut to c…, then branch, model with its effort and context">
+<img src="images/statusbar-narrow.png" width="380" alt="The bar at 40 columns: the repo cut to c…, the branch cut, then the model with its effort and the context meter, itself cut">
 
 Dropped pieces aren't lost. The mod moves them onto Claude Code's hint line, beside the permissions text, from the
 same layout as the bar:
@@ -57,7 +60,7 @@ same layout as the bar:
   opens at once; the pieces then follow it dim, packed left after a ` · `, a meter as its percentage alone, since dim
   blocks can't show how full it is.
 
-![At 104 columns the bar keeps repo, branch, model, effort, context and the 5-hour meter; the 7-day meter moves onto the hint line with its reset time, right-aligned](images/hint-overflow.png)
+![At 104 columns the bar keeps repo, branch, model, effort, context meter and cost; the 7-day meter moves onto the hint line with its reset time, right of the PR #328 badge](images/hint-overflow.png)
 
 While a status line command prints something (another app's, say), the mod's bar steps aside: that line shows as it
 is, and no piece of the bar goes on the hint line. The installer sets no status line command: it takes out the
@@ -89,7 +92,7 @@ installed.
 - **Tool calls** shrink to one short row each: an icon and a few words, the icon and the verb in the permission
   colour (lavender, the colour Claude Code's dark theme gives it), the rest in the text colour. Runs of reads
   and searches, and in the fullscreen view every shell command, even a lone one, keep Claude Code's own one-line
-  summary ("Searched for 1 pattern, read 1 file…", "Ran 1 shell command"), as in the picture below; the mod leaves
+  summary ("Searched for 1 pattern, read 1 file…", "Ran 1 shell command"); the mod leaves
   those lines as they are.
 - **Agents** get a row showing the agent type, its model and effort, what it's doing right now, how long it has been
   running and how many tokens it has used. Its icon and verb are in the permission colour too. The model and effort
@@ -139,7 +142,13 @@ install a theme left unset, `dark` or the old `custom:clear` becomes `custom:ses
 stays. The value it replaced is recorded as `replacedTheme` in `~/.claude/claude-setup-state.json`, and the retired
 `~/.claude/themes/clear.json` is deleted after a copy goes into the run's backup.
 
-![A real session: the prompt card with its time, Claude Code's summary of three tool calls, and an Explore agent row showing Haiku, low effort, 4 s and 7k tokens](images/session-cards.png)
+![A real session on a dark background: a prompt card with its time, a finished Explore agent row (Opus, high effort, 3s, 10k tokens), Claude's replies, and the status bar below the prompt](images/session-cards.png)
+
+The same session on a light terminal, `#f6f5f3`, with the `clear-light` theme:
+
+![The same session on a light background: the prompt card, the Explore agent row (Opus, high effort, 2s, 10k tokens), the replies and the status bar, each in colours worked out for the light background](images/session-cards-light.png)
+
+The status bar in these two has no repo or branch, because the demo's folder is not a git repo.
 
 ### Behind the scenes
 
@@ -395,7 +404,7 @@ clone's main checkout to start it, and its toolset is:
 
 - **The lead agent**, `.claude/agents/claude-setup.md`, with its settings file `.claude/claude-setup-settings.json` and
   the project plugin `setup` in `.claude/plugin/` (`setup:live-check` and `setup:setup-check`). The lead agent is the one
-  agent file with the Agent tool and sits outside the 11-agent roster. There is no `.claude/settings.json`.
+  agent file with the Agent tool and sits outside the 10-agent roster. There is no `.claude/settings.json`.
 - **Matt Pocock's per-repo setup.** His plugin, `mattpocock-skills@claude-plugins-official`, is on in every CLI session
   at user scope (the installer's run, below). His per-repo setup is done as his `setup-matt-pocock-skills`
   would do it, and CLAUDE.md's `## Agent skills` block points at its three files:
@@ -411,11 +420,11 @@ clone's main checkout to start it, and its toolset is:
   With them, `/mattpocock-skills:to-spec`, `to-tickets` and `triage` work here.
 - **The glossary.** `GLOSSARY.md` names this repo's own things (the template, the clean slate, the status bar's second
   row, the gate, a live check, the roster and the rest), so agents and you use the same words.
-- **The roster.** Eleven agents in `.claude/agents/`, sized from the repo's merged pull requests: five builders, two
+- **The roster.** Ten agents in `.claude/agents/`, sized from the repo's merged pull requests: four builders, two
   scouts, three verifiers and a merger. CLAUDE.md's Agents section says what each does and when the lead uses it.
   Claude Code's built-in agents (Explore, Plan, general-purpose) stay. [The roster](#the-roster) below has each agent's
   toolset.
-- **Project trims.** On top of the 10 skills the template turns off everywhere, this repo turns off
+- **Project trims.** On top of the 13 skills the template turns off everywhere, this repo turns off
   `built-in-browser` and `chrome-browser` (its browser is Playwright) and `claude-api` (nothing here calls the Claude
   API).
 - **A browser, for one agent**: the Playwright MCP server (headless Edge) is written into the live checker's own file,
@@ -447,9 +456,8 @@ a brief only names the ticket, the integration branch and pointers.
 
 | Agent | Tools | Skills it preloads | MCP server | Guards (`.claude/hooks/`) |
 |---|---|---|---|---|
-| `statusbar-dev` (Sonnet, high) | Read, Edit, Write, Grep, Glob, Bash | `tdd` | none | edit check, builder git guard |
-| `mod-dev` (Opus, high) | those plus Skill | `tdd`, `plugin-authoring` | none | edit check, builder git guard |
-| `installer-dev` (Opus, high) | `statusbar-dev`'s plus PowerShell | `tdd` | none | edit check, builder git guard |
+| `mod-dev` (Opus, high), the status bar's builder too | Read, Edit, Write, Grep, Glob, Bash, Skill | `tdd`, `plugin-authoring` | none | edit check, builder git guard |
+| `installer-dev` (Opus, high) | Read, Edit, Write, Grep, Glob, Bash, PowerShell | `tdd` | none | edit check, builder git guard |
 | `skill-writer` (Opus, high) | `installer-dev`'s plus Skill | `tdd`, `writing-for-agents` | none | edit check, builder git guard |
 | `docs-writer` (Sonnet, medium) | Read, Edit, Write, Grep, Glob, Bash | none | none | builder git guard |
 | `engine-scout` (Sonnet, medium) | Read, Grep, Glob, Bash, PowerShell, WebFetch, WebSearch, Write | `setup:live-check` | none | notes guard (its Write reaches only `shared/notes/claude-code` in the wiki clone), scout git guard |
@@ -459,10 +467,10 @@ a brief only names the ticket, the integration branch and pointers.
 | `test-runner` (Haiku, low) | Bash, Read | none | none | scout git guard |
 | `merger` (Sonnet, medium) | Read, Edit, Grep, Glob, Bash | none | none | edit check, merger git guard |
 
-The builders (the first five rows) run in a worktree of their own, fresh per ticket. The three verifiers and the merger
+The builders (the first four rows) run in a worktree of their own, fresh per ticket. The three verifiers and the merger
 skip both CLAUDE.md files and the auto-memory index (`omitClaudeMd`): their own file and preloads carry their job, so
 they spend nothing on the lead's rules. Only mod-dev and skill-writer hold the Skill tool, which brings the whole skill
-listing into a spawn; statusbar-dev and installer-dev get their preloaded `tdd` without it. The three verifiers and the merger
+listing into a spawn; installer-dev gets its preloaded `tdd` without it. The three verifiers and the merger
 have a turn limit (`maxTurns`), the scouts and builders none.
 
 This repo's own lead agent and roster are the worked example. Another project gets the same shape, not the same
@@ -943,7 +951,7 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 | `settings.json` | written fresh as `~/.claude/settings.json` on a PC's first run, merged into it after (model and effort, `env`, skill overrides, Opus 5.5's window in `modelSettings`, permissions; see the merge rules below) |
 | `global/CLAUDE.md` | `~/.claude/CLAUDE.md`, the global rules, written on every run when missing or different (after the clean slate's one-time deletion of the old file); the file it replaces goes to the run's backup folder |
 | none (`Doofess/agent-wiki`, a private repo of its own) | cloned to `C:\dev\agent-wiki`, whatever folder the claude-setup clone is in, through `gh`'s credentials, fast-forwarded on every run when clean; local changes and unpushed commits are left alone |
-| `statusbar.py` | not copied since #324, and still in the repo until it is deleted: an install deletes `~/.claude/statusbar.py` and `~/.claude/statusbar-overflow` and takes our `statusLine` out of `settings.json` (another app's stays, and so does the file while that app's command runs it) |
+| none (the retired `statusbar.py`, deleted from the repo) | an install deletes `~/.claude/statusbar.py` and `~/.claude/statusbar-overflow` and takes our `statusLine` out of `settings.json` (another app's stays, and so does the file while that app's command runs it); the mod draws the bar |
 | `skills/<name>/` | `~/.claude/skills/<name>/`, each folder that holds a `SKILL.md` |
 | `plugins/lead/`, `plugins/designer/` | `~/.claude/claude-setup-plugins\lead` and `\designer`, exact copies of the clone's `main` branch that the launchers load by `--plugin-dir`; `plugins/lead/skills/pre-merge-review/` also goes to `~/.claude/skills/pre-merge-review/` until it retires at user level |
 | `workflows/*.js` | `~/.claude/workflows/`, each file written when missing or different (`setup-review.js` is `/setup-review`); a workflow you add there yourself is never changed or deleted |
@@ -991,7 +999,7 @@ plugins and skills and the connectors out of Claude Code sessions (see
   session's start and when Terminal's settings change; a draw only reads it), each role named after the dark theme key whose colour it keeps on `#0C0C0C`
   (Opus `claude`, Sonnet `ide`, Haiku `planMode`, Mythos `text`; effort `success`, `warning`, `error`, xhigh
   `autoAccept`; the repo and session time `permission`), the meters' green and yellow, GitLab's orange, and the
-  bar's still effects, from statusbar.py's colours (xhigh's light `autoAcceptShimmer`, max's `rainbowRed` to
+  bar's still effects, from the retired `statusbar.py`'s colours (xhigh's light `autoAcceptShimmer`, max's `rainbowRed` to
   `rainbowGreen`, Fable's gold in five stops `fableGold1` to `fableGold5`), roles of its own. On the agent rows xhigh
   keeps its middle letter bold, max is `warning` and `success` in turn, and Fable is a magenta of its own,
   chalk-animation's neon, its running row pulsing in it between its magenta and the palette's dim grey. An agent's
@@ -1011,7 +1019,7 @@ plugins and skills and the connectors out of Claude Code sessions (see
 The user level (written into `~/.claude/` on every PC) holds only:
 
 - the template (`settings.json` here, written into `~/.claude/settings.json`): the session-cards mod (no status line
-  and no theme: the install maps a plain theme to the plugin's), permissions (`bypassPermissions`), the model (`opus`) at `xhigh` effort, the 10 skills
+  and no theme: the install maps a plain theme to the plugin's), permissions (`bypassPermissions`), the model (`opus`) at `xhigh` effort, the 13 skills
   no project uses turned off, and a few preferences (`autoCompactWindow` at 300k, with Opus 5.5's own 400k auto-compact window in
   `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run), and `syncClaudeAiSkills: false` and `syncClaudeAiPlugins: false`: no Claude Code session on the PC (the CLI, the desktop app's Code tab, Remote Control) loads claude.ai's synced skills or synced plugins; only claude.ai chat (web and desktop) keeps them. By Claude Code 2.1.340, the setting's description, only `false` is honoured and a project's `.claude/settings.json` is not read for them; in user settings the synced skills and plugins are hidden and moved to `~/.claude/skills/.trash` and `~/.claude/plugins/.trash` at the next launch (turning sync back on downloads them again, it does not restore them), and in `.claude/settings.local.json` or `--settings` they are hidden for that workspace or run only. It also sets `disableClaudeAiConnectors: true`, so no CLI session or subagent loads a claude.ai connector set up for the desktop app's chats; by the owner's choice of 2026-12-13, which overruled the 2026-12-09 one that kept it out, this also turns off Claude in Chrome's tab reading and `/schedule`'s connector setup in CLI sessions. It also turns Claude artifacts off in every CLI session and subagent (the owner's choice of 2026-12-13): `Artifact` and its three sibling tools `ArtifactComments`, `ArtifactData` and `ArtifactCheck` in `permissions.deny`, which removes the built-in claude-artifacts server, its tools and its instructions, and `skillOverrides` turning off every `artifact-*` skill an interactive session lists (so far `artifact-design`, `artifact-diagramming` and `artifact-capabilities`), which the deny rule leaves listed. The session scratchpad line stays. It deliberately does not use `enableArtifact: false`, the simpler switch, because that also drops the session scratchpad line from the system prompt, which the lead's briefs and the scouts' rules lean on. The installer writes the switches back on every run too. The template turns no plugin on: Matt Pocock's is turned on at user scope by `claude plugin enable` (see the installer's run), since a template `enabledPlugins` would replace the PC's whole object, the third-party designer plugins' off switches with it;
 - the global rules (`global/CLAUDE.md` here, written as `~/.claude/CLAUDE.md`; see [The team lead](#the-team-lead));
@@ -1144,3 +1152,11 @@ copies. Matt Pocock's plugin moved to user scope and `disableClaudeAiConnectors`
 Claude in Chrome's tab reading and `/schedule`'s connector setup in CLI sessions as well. The template also turns Claude
 artifacts off in CLI sessions (ticket #302). claude-setup moved onto its own
 lead agent and project plugin `setup`, and `setup-check` is run through `lead` in the clone.
+
+The status bar moved into the session-cards mod (spec #317, ADR 0002, 2026-12-14), so it follows the terminal's
+background and works on a light one. The mod now draws the bar and the hint line's pieces from one layout, finds the
+terminal background itself and works out every colour from it, and ships the `clear` and `clear-light` themes; the
+installer sets no status line command, takes out the one earlier installs set, maps a plain theme to the plugin's,
+sets no Windows Terminal colour scheme and sets `SESSION_CARDS_NO_NERD_FONT` on a PC with no Nerd Font. `statusbar.py`,
+its tests and the `statusbar-dev` agent are deleted, and the roster stands at 10. The docs' pictures are retaken from
+real demo windows on a dark and a light background. A light-terminal hand check by the owner follows the install.
