@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
-import type { Register, ThemeKey, Timer } from 'claude-code'
+import type { EngineInterface, Register, ThemeKey, Timer } from 'claude-code'
 
-import type { TurnRecord } from '../types'
+import type { PromptTimes, TurnRecord } from '../types'
 import { neon, NEON_MS } from './neon'
 
 export type { TurnRecord }
@@ -16,15 +16,29 @@ export function promptText(text: string): string {
 }
 
 
-/** A prompt's key in the store: its length and the 32-bit FNV-1a hash of its text, so the store never holds the text. */
+/**
+ * A prompt's key in the store: its length and the 64-bit FNV-1a hash of its text (one UTF-16 unit a step), so the store
+ * never holds the text. Two prompts of one length that share 32 bits of hash (`declinate`, `macallums`) would share
+ * records; 64 bits make that about 4e9 times less likely. The sum runs in four 16-bit limbs, lowest first, as no
+ * Number holds 64 bits: the prime is 2^40 + 0x1b3.
+ */
 function promptKey(text: string): string {
-  let hash = 0x811c9dc5
+  let [v0, v1, v2, v3] = [0x2325, 0x8422, 0x9ce4, 0xcbf2]
 
   for (let i = 0; i < text.length; i++) {
-    hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193)
+    v0 ^= text.charCodeAt(i)
+    const t0 = v0 * 0x1b3
+    const t1 = v1 * 0x1b3 + (t0 >>> 16)
+    const t2 = v2 * 0x1b3 + (v0 << 8) + (t1 >>> 16)
+    v3 = (v3 * 0x1b3 + (v1 << 8) + (t2 >>> 16)) & 0xffff
+    v0 = t0 & 0xffff
+    v1 = t1 & 0xffff
+    v2 = t2 & 0xffff
   }
 
-  return `${text.length}:${(hash >>> 0).toString(36)}`
+  const hex = [v3, v2, v1, v0].map(limb => limb.toString(16).padStart(4, '0')).join('')
+
+  return `${text.length}:${hex}`
 }
 
 
@@ -69,17 +83,22 @@ function cut(text: string, width: number): string {
 
 const firstLine = (text: string): string => (text.split(/\r?\n/)[0] ?? '').trim()
 
-/** Drops a map's or set's oldest entries (by first insertion) until it holds `cap`; returns what it dropped. */
-function capMap(map: Map<string, unknown> | Set<string>, cap: number): string[] {
+/**
+ * Drops a map's or set's oldest entries (by first insertion) until it holds `cap`, but none that `live` names: a
+ * row's claim on a record still kept, which dropped would let the row claim again. Returns what it dropped.
+ */
+export function capMap(map: Map<string, unknown> | Set<string>, cap: number, live: (key: string) => boolean = () => false): string[] {
   const dropped: string[] = []
 
-  for (const key of map.keys()) {
+  for (const key of [...map.keys()]) {
     if (map.size <= cap) {
       break
     }
 
-    map.delete(key)
-    dropped.push(key)
+    if (!live(key)) {
+      map.delete(key)
+      dropped.push(key)
+    }
   }
 
   return dropped
@@ -291,6 +310,182 @@ async function bump($: Parameters<typeof update>[0], record: AgentRecord): Promi
   if (record.finishedAt !== undefined) {
     await update($, agentChange, n => n + 1)
   }
+}
+
+/** Ends a record that still runs, as of now. */
+async function end($: EngineInterface, record: AgentRecord): Promise<void> {
+  if (record.finishedAt === undefined) {
+    record.finishedAt = await $.clock.now()
+    await bump($, record)
+  }
+}
+
+/**
+ * The transcript as far as the mod has read it, oldest first: each row's uuid (a message row's `e.requestId`, 2.1.346)
+ * and, for a user row with text, its key; a row the mod has drawn takes its own text's key. `place` finds a row by
+ * its uuid. The text itself is never kept.
+ */
+type Transcript = { rows: { uuid: string; key?: string }[]; place: Map<string, number> }
+
+/** How many rows one `$.session.messages` read returns at most (d.ts: "the newest 4096 entries"), and how many the mod keeps. */
+const READ = 4096
+const ROWS_KEPT = 10_000
+
+/** A kept prompt's anchor when the transcript was empty: the transcript's start, in the session of that id. */
+const START = 'start:'
+
+/**
+ * Reads the transcript on from its newest row the mod has (`after`), or its newest READ rows when it has none or that
+ * row is gone (cleared, rewound or left behind a compaction: `{ deny }`, d.ts). False when it cannot be read.
+ */
+async function readOn($: EngineInterface, t: Transcript): Promise<boolean> {
+  try {
+    for (;;) {
+      const last = t.rows.at(-1)?.uuid
+      let read = last === undefined ? await $.session.messages({ last: READ }) : await $.session.messages({ after: last })
+      let whole = last === undefined
+
+      if (!Array.isArray(read)) {
+        t.rows = []
+        read = await $.session.messages({ last: READ })
+        whole = true
+
+        if (!Array.isArray(read)) {
+          return false
+        }
+      }
+
+      for (const m of read) {
+        if (m.uuid !== undefined) {
+          t.rows.push({ uuid: m.uuid, key: m.role === 'user' && m.text !== '' ? promptKey(m.text) : undefined })
+        }
+      }
+
+      if (whole || read.length < READ) {
+        break
+      }
+    }
+  } catch {
+    return false
+  }
+
+  t.rows = t.rows.slice(-ROWS_KEPT)
+  t.place = new Map(t.rows.map((row, i) => [row.uuid, i]))
+
+  return true
+}
+
+/**
+ * The kept prompt the row `uuid` was, by the transcript, or null for none: a row from before every kept prompt (an
+ * earlier session's, under `claude --continue`), one whose record dropped out, or one the transcript does not hold.
+ *
+ * Each prompt's row is the first row of its key after its anchor (the transcript's newest row when it was submitted)
+ * and after the row the prompt before it took, so rows pair in the transcript's order, however they are drawn. A
+ * prompt whose anchor the transcript no longer holds (before a /clear) pairs with nothing.
+ */
+function pairRow(t: Transcript, uuid: string, key: string, kept: PromptTimes, session: string | undefined): PromptTimes[number] | null {
+  const pos = t.place.get(uuid)
+  const row = pos === undefined ? undefined : t.rows[pos]
+
+  if (pos === undefined || row === undefined) {
+    return null
+  }
+
+  row.key = key
+  let from = -1
+
+  for (const r of kept) {
+    if (r.key !== key || r.after === undefined) {
+      continue
+    }
+
+    const anchor = r.after.startsWith(START) ? (r.after === `${START}${session}` ? -1 : undefined) : t.place.get(r.after)
+
+    if (anchor === undefined) {
+      continue
+    }
+
+    let p = Math.max(anchor, from) + 1
+
+    while (p < t.rows.length && t.rows[p]?.key !== key) {
+      p++
+    }
+
+    if (p >= t.rows.length) {
+      continue
+    }
+
+    if (p === pos) {
+      return r
+    }
+
+    if (p > pos) {
+      return null
+    }
+
+    from = p
+  }
+
+  return null
+}
+
+/**
+ * Takes back a kept prompt that never entered: its record goes, and its number too unless a later prompt of its key
+ * has taken the next one (that one keeps its own; the gap only leaves a number no row draws).
+ */
+async function forget($: EngineInterface, prompt: { seq: number; key: string; n: number }): Promise<void> {
+  const ref = { plugin: 'session-cards', key: 'promptTimes' } as const
+  const { value } = await $.state.get(ref)
+  await $.state.set(ref, (Array.isArray(value) ? value : []).filter(r => r.seq !== prompt.seq))
+
+  const countsRef = { plugin: 'session-cards', key: 'promptCounts' } as const
+  const { value: counts = {} } = await $.state.get(countsRef)
+
+  if (counts[prompt.key] === prompt.n + 1) {
+    await $.state.set(countsRef, { ...counts, [prompt.key]: prompt.n })
+  }
+}
+
+/** One of the mod's `$.clock.every` timers, and the time it ticked to: its start plus a period for each tick. */
+type Ticker = { timer?: Timer; at: number }
+
+/**
+ * Starts `ticker`, every `ms`, while `needed()` holds: each period runs `tick`, and the first that finds nothing
+ * needs it cancels it. A refused period ends the interval with no word to the mod (d.ts, `$.clock.every`), so one
+ * three periods behind the clock is taken as ended and started again.
+ */
+async function keepTicking(
+  $: EngineInterface,
+  ticker: Ticker,
+  ms: number,
+  needed: () => boolean,
+  tick: () => Promise<unknown>,
+): Promise<void> {
+  if (!needed()) {
+    return
+  }
+
+  const now = await $.clock.now()
+
+  if (ticker.timer !== undefined && now - ticker.at <= 3 * ms) {
+    return
+  }
+
+  ticker.timer?.cancel()
+  ticker.at = now
+  const timer = $.clock.every(ms, () => {
+    if (needed()) {
+      ticker.at += ms
+      return tick()
+    }
+
+    timer.cancel()
+
+    if (ticker.timer === timer) {
+      ticker.timer = undefined
+    }
+  })
+  ticker.timer = timer
 }
 
 /** One run of the status bar's overflow: `colour` is a colour name, a hex string, or null for the default. */
@@ -616,10 +811,14 @@ export const register: Register = on => {
   }
 
   // Each timer period is a dispatch through the host, so a timer runs only while something needs it, and none in a
-  // session no one sees. `every` stops at a hot reload, which starts these over too.
-  let interactive = true
-  let seconds: Timer | undefined
-  let pulse: Timer | undefined
+  // session no one sees. `every` stops at a hot reload, which starts these over too. A reload raises no session.start,
+  // so `interactive` starts unknown (no timer) and the first spawn asks the session whether anything draws it.
+  let interactive: boolean | undefined
+  // A running agent's row shows its elapsed time: a tick each second while one runs, which lapses once none does. A
+  // running Fable agent's row pulses (neon): one tick per frame, while one runs. A spawn starts them, and so does a
+  // step, should another mod's hook have ended one by refusing a period.
+  const seconds: Ticker = { at: 0 }
+  const pulse: Ticker = { at: 0 }
 
   // The hint line's lookups, kept for its redraws: the overflow files' folder (null: no home folder; undefined: not
   // looked up since the session started), and the last text read with what it parsed to.
@@ -654,12 +853,33 @@ export const register: Register = on => {
 
   // The Agent call wraps the agent's whole run: it returns at completion, or at
   // once when the agent was backgrounded (from the start or by ctrl+b mid-run).
+  // Any other end of the call (an error, a deny, a throw beneath) ends the run too:
+  // no turn.complete may follow, and a record left running keeps the timers on.
   on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
-    const answer = await next(e)
+    let answer: Awaited<ReturnType<typeof next>>
+
+    try {
+      answer = await next(e)
+    } catch (error) {
+      const record = agents.get(e.tool_use_id)
+
+      if (record !== undefined) {
+        await end($, record)
+      }
+
+      throw error
+    }
+
     const record = agents.get(e.tool_use_id)
     const status = answer.result === undefined ? undefined : (answer.result as { status?: string }).status
 
-    if (record !== undefined && status !== undefined) {
+    if (record === undefined) {
+      return answer
+    }
+
+    if (answer.isError === true || answer.deny !== undefined || answer.result === undefined) {
+      await end($, record)
+    } else if (status !== undefined) {
       const now = await $.clock.now()
 
       if (status === 'async_launched' || status === 'remote_launched') {
@@ -692,15 +912,26 @@ export const register: Register = on => {
     // the background (the message's answer comes as a notification). A resume of an agent the mod never saw (spawned
     // before a reload) makes no record: no Agent row of this session would draw it.
     if (e.resume !== undefined) {
-      const record = known(e.resume.agentId)
+      const toolUseId = byAgentId.get(e.resume.agentId)
+      const record = toolUseId === undefined ? undefined : agents.get(toolUseId)
 
-      if (record === undefined) {
+      if (toolUseId === undefined || record === undefined) {
         return result
+      }
+
+      // The record moves last, so `prune` drops it by this run, not by its first spawn.
+      agents.delete(toolUseId)
+      agents.set(toolUseId, record)
+
+      // The resumed run has done nothing yet: until its first step ends the row says what the agent was asked to do,
+      // not the last run's action. A message to an agent that still runs goes on with its run and keeps its start.
+      if (!runs(record)) {
+        record.startedAt = now
       }
 
       record.finishedAt = undefined
       record.background = true
-      record.startedAt = now
+      record.action = undefined
       // The finished row reads agentChange, not the tick: this draws it again, running, and from then on it reads the tick.
       await update($, agentChange, n => n + 1)
     } else {
@@ -720,28 +951,12 @@ export const register: Register = on => {
       prune()
     }
 
-    // A running agent's row shows its elapsed time: a tick each second while one runs, which lapses once none does.
-    if (interactive && seconds === undefined) {
-      seconds = $.clock.every(1000, () => {
-        if (any(runs)) {
-          return update($, agentTick, n => n + 1)
-        }
+    // "Empty in a plain -p run" (d.ts, `$.session.surfaces`); a call another mod's hook refuses counts as none.
+    interactive ??= (await $.session.surfaces().catch(() => [])).length > 0
 
-        seconds?.cancel()
-        seconds = undefined
-      })
-    }
-
-    // A running Fable agent's row pulses (neon): one tick per frame, while one runs.
-    if (interactive && pulse === undefined && any(pulses)) {
-      pulse = $.clock.every(NEON_MS, () => {
-        if (any(pulses)) {
-          return update($, neonTick, n => n + 1)
-        }
-
-        pulse?.cancel()
-        pulse = undefined
-      })
+    if (interactive) {
+      await keepTicking($, seconds, 1000, () => any(runs), () => update($, agentTick, n => n + 1))
+      await keepTicking($, pulse, NEON_MS, () => any(pulses), () => update($, neonTick, n => n + 1))
     }
 
     await update($, agentTick, n => n + 1)
@@ -754,6 +969,11 @@ export const register: Register = on => {
   // steps from the hook is unchecked. Either way such a step finds no record below and changes nothing.
   on('turn.step', { agentId: /./ }, async function* ($, e, next) {
     const record = known(e.agentId)
+
+    if (interactive && record !== undefined && runs(record)) {
+      await keepTicking($, seconds, 1000, () => any(runs), () => update($, agentTick, n => n + 1))
+      await keepTicking($, pulse, NEON_MS, () => any(pulses), () => update($, neonTick, n => n + 1))
+    }
 
     // The effort is the step's own, known before it streams: the row shows it from the first step's start.
     if (record !== undefined && e.effort !== undefined && record.effort !== String(e.effort)) {
@@ -813,7 +1033,10 @@ export const register: Register = on => {
         }
       }
 
-      capMap(claimedTurns, MARKS_KEPT)
+      // A claim on a kept record stays whatever the cap: only markers go, the oldest first. A row whose marker went
+      // (past MARKS_KEPT rows) can claim again, and takes a record of its length only while that one's own row has
+      // not been drawn.
+      capMap(claimedTurns, MARKS_KEPT, row => claimedTurns.get(row) !== DROPPED)
     }
 
     const record = known(e.agentId)
@@ -880,6 +1103,26 @@ export const register: Register = on => {
   // forever: the engine's Stop lists the background work still in flight, so a shell missing there has ended (its
   // `id` is the Bash result's backgroundTaskId, observed on 2.1.337). The field is optional: absent, it says nothing.
   on('classic.Stop', async ($, e, next) => {
+    // A background agent stopped with no turn.complete (TaskStop, a kill) would run on here forever: the session's own
+    // list says which agents still run, by the id agent.spawn answered (d.ts, AgentInfo). One it no longer lists, or
+    // lists as ended, is over.
+    const background = [...byAgentId].filter(([, id]) => {
+      const a = agents.get(id)
+      return a !== undefined && a.background && runs(a)
+    })
+
+    if (background.length > 0) {
+      const live = new Set((await $.agent.list()).filter(a => a.taskStatus === 'running' || a.taskStatus === 'pending' || a.taskStatus === 'paused').map(a => a.id))
+
+      for (const [agentId, id] of background) {
+        const record = agents.get(id)
+
+        if (record !== undefined && !live.has(agentId)) {
+          await end($, record)
+        }
+      }
+    }
+
     const tasks = e.background_tasks
 
     if (tasks !== undefined) {
@@ -967,27 +1210,32 @@ export const register: Register = on => {
     )
   })
 
-  // A row's time is settled at its first draw and kept for every redraw. A
-  // ui.render hook may not write $.state, so the claims live here, in the
-  // module: `claimed` maps a row (e.requestId, the message id) to its time or
-  // null, the last CLAIMS_KEPT rows, and `drawn` counts the rows of each key
-  // claimed so far: the next row of a key takes the record whose `n` is that
-  // count. So identical prompts show their own times, the earlier row the
-  // earlier time, and rows whose records dropped out show none. `drawn` holds
-  // only keys `promptCounts` holds, and loses one when the counts do.
-  // A hot reload empties both; rows are then claimed again in draw order,
-  // which is their order in the log. A claim pushed past the cap leaves its row
-  // in `dropped`: that row draws no time from then on, rather than claim again
-  // and take a newer row's. The markers (ids alone) have a cap of their own,
-  // MARKS_KEPT, far past a session's rows; so do the turn-end rows' (above).
+  // A row's time is settled at its first draw and kept for every redraw. A ui.render hook may not write $.state, so
+  // the claims live here, in the module: `claimed` maps a row (e.requestId, its transcript uuid) to its time or null,
+  // the last CLAIMS_KEPT rows. A row pairs with its prompt by the transcript (`pairRow`): by its place there, so
+  // identical prompts show their own times whatever order they are drawn in, a hot reload's and lazy fullscreen
+  // drawing's too, and a row with no kept prompt behind it (an earlier session's, a record that dropped out) shows
+  // none. A fresh prompt's first draws all share the id `placeholder`: those show the newest kept time of their text
+  // and claim nothing.
+  //
+  // Where the transcript cannot be read, rows pair in draw order instead: `drawn` counts the rows of each key claimed
+  // so far, and the next row of a key takes the record whose `n` is that count. `drawn` holds only keys
+  // `promptCounts` holds, and loses one when the counts do. A hot reload empties it, and rows are claimed again in
+  // draw order. A claim pushed past the cap leaves its row in `dropped`, which then draws no time rather than claim
+  // again in draw order and take a newer row's. The markers (ids alone) have a cap of their own, MARKS_KEPT, far
+  // past a session's rows; so do the turn-end rows' (above).
   const PROMPTS_KEPT = 200
   const CLAIMS_KEPT = 1000
   const MARKS_KEPT = 10_000
+  const PLACEHOLDER = 'placeholder'
   const claimed = new Map<string, number | null>()
   const dropped = new Set<string>()
   const drawn = new Map<string, number>()
+  const transcript: Transcript = { rows: [], place: new Map() }
 
   on('prompt.submit', async ($, e, next) => {
+    let stored: { seq: number; key: string; n: number } | undefined
+
     // Only the composer's prompts get a card, so only theirs are kept.
     if (e.origin.kind === 'composer') {
       const ref = { plugin: 'session-cards', key: 'promptTimes' } as const
@@ -1013,7 +1261,18 @@ export const register: Register = on => {
         }
       }
 
-      await $.state.set(ref, [...kept, { seq, key, n, at: await $.clock.now() }].slice(-PROMPTS_KEPT))
+      // The prompt is not in the transcript yet: its anchor is the newest row there now, and its own row is the first
+      // of its key after that. /clear empties the transcript and changes the session id (2.1.346), so an empty one's
+      // anchor names the session.
+      let after: string | undefined
+
+      if (await readOn($, transcript)) {
+        after = transcript.rows.at(-1)?.uuid ?? (await $.session.id().then(id => `${START}${id}`, () => undefined))
+      }
+
+      const at = await $.clock.now()
+      await $.state.set(ref, [...kept, after === undefined ? { seq, key, n, at } : { seq, key, n, at, after }].slice(-PROMPTS_KEPT))
+      stored = { seq, key, n }
     }
 
     // A finished background task reaches the session as a notification naming it.
@@ -1023,7 +1282,29 @@ export const register: Register = on => {
       await update($, runningShells, all)
     }
 
-    return next(e)
+    // The prompt is kept before it goes on, as its row may draw before `next` resolves. One that does not enter
+    // (a hook's `{ drop }`, or a throw beneath) has no row: its record goes, and its number when no later prompt of
+    // its key took the next one.
+    let result: Awaited<ReturnType<typeof next>> | undefined
+
+    try {
+      result = await next(e)
+      return result
+    } finally {
+      if (stored !== undefined && (result === undefined || result.drop !== undefined)) {
+        await forget($, stored)
+      }
+    }
+  })
+
+  // A slash command may change the commands with no turn to end (/plugin, /reload-plugins, /clear): every one raises
+  // command.run, the engine's own too (d.ts), so the names go stale once it has run.
+  on('command.run', async (_, e, next) => {
+    try {
+      return await next(e)
+    } finally {
+      commandsFresh = false
+    }
   })
 
   on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
@@ -1059,24 +1340,43 @@ export const register: Register = on => {
       )
     }
 
-    let at = dropped.has(e.requestId) ? null : claimed.get(e.requestId)
+    const key = promptKey(text)
+    let at = claimed.get(e.requestId)
 
     if (at === undefined) {
       const { value } = await $.state.get({ plugin: 'session-cards', key: 'promptTimes' })
-      const kept = Array.isArray(value) ? value : []
-      const key = promptKey(text)
-      const { value: counts = {} } = await $.state.get({ plugin: 'session-cards', key: 'promptCounts' })
-      // This row is its key's next one in draw order: it takes the record of that number, or no time once that
-      // record has dropped out, never a later row's. A row with no prompt submitted behind it (a row from before
-      // `claude --continue` or an older store) moves nothing, so the next prompt's row still finds its own.
-      const n = drawn.get(key) ?? 0
+      const kept: PromptTimes = Array.isArray(value) ? value : []
 
-      if (n < (counts[key] ?? 0)) {
-        drawn.set(key, n + 1)
-        at = kept.find(r => r.key === key && r.n === n)?.at ?? null
-      } else {
+      if (e.requestId === PLACEHOLDER) {
+        // A prompt just sent, not stored yet: the newest kept prompt, when it has this text. Every such row shares the
+        // id, so none claims.
+        const newest = kept.at(-1)
+        at = newest?.key === key ? newest.at : null
+      } else if (await readOn($, transcript)) {
+        const session = kept.some(r => r.key === key && r.after?.startsWith(START))
+          ? await $.session.id().catch(() => undefined)
+          : undefined
+        at = pairRow(transcript, e.requestId, key, kept, session)?.at ?? null
+      } else if (dropped.has(e.requestId)) {
         at = null
+      } else {
+        const { value: counts = {} } = await $.state.get({ plugin: 'session-cards', key: 'promptCounts' })
+        // Draw order: this row is its key's next one, and takes the record of that number, or no time once that
+        // record has dropped out, never a later row's. A row with no prompt submitted behind it, drawn before any
+        // was (a row from before `claude --continue`, an older store), moves nothing, so the next prompt's row still
+        // finds its own; drawn after one was, as after a hot reload, it takes that prompt's number.
+        const n = drawn.get(key) ?? 0
+
+        if (n < (counts[key] ?? 0)) {
+          drawn.set(key, n + 1)
+          at = kept.find(r => r.key === key && r.n === n)?.at ?? null
+        } else {
+          at = null
+        }
       }
+    }
+
+    if (e.requestId !== PLACEHOLDER && !claimed.has(e.requestId)) {
       claimed.set(e.requestId, at)
 
       for (const row of capMap(claimed, CLAIMS_KEPT)) {

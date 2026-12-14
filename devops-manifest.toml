@@ -1055,9 +1055,9 @@ name = "Session cards agent rows"
 status = "shipped"
 spec = "#317"
 area = "mod-dev"
-does = "Draws each Agent call as one row: Running or Ran in the permission colour, the agent type, what it does now (from its latest step's tool use), the elapsed time and the latest step's tokens; it follows ctrl+b, background and remote agents and a SendMessage resume, and a spawn the mod never saw keeps the type and description."
-needs = ["Claude Code's agent.spawn, turn.step and turn.complete events and the Agent tool's result status", "the ToolUse render component"]
-decided = "#17, #21, #231, #317"
+does = "Draws each Agent call as one row: Running or Ran in the permission colour, the agent type, what it does now (from its latest step's tool use), the elapsed time and the latest step's tokens; it follows ctrl+b, background and remote agents and a SendMessage resume, and a spawn the mod never saw keeps the type and description. An agent whose Agent call ends in an error, a refusal or a throw is done, and so is a background agent the session no longer runs at a turn's end."
+needs = ["Claude Code's agent.spawn, turn.step and turn.complete events and the Agent tool's result status", "the ToolUse render component", "the session's agent list ($.agent.list) at Claude Code's Stop event"]
+decided = "#17, #21, #231, #234, #235, #317"
 
 [feature.session-cards-bar-branch]
 name = "Session cards status bar branch"
@@ -1235,9 +1235,9 @@ name = "Session cards prompt card"
 status = "shipped"
 spec = "#317"
 area = "mod-dev"
-does = "Draws each prompt typed in the composer as a round card in Claude orange headed `You prompted · HH:MM`, the time it was sent, with the paste wrapper tags taken out; the times of the last 200 prompts are kept by length and hash, never the text, and identical prompts keep their own times."
-needs = ["Claude Code's prompt.submit event and the UserMessage render component", "the session's $.state"]
-decided = "#9, #17, #231, #317"
+does = "Draws each prompt typed in the composer as a round card in Claude orange headed `You prompted · HH:MM`, the time it was sent, with the paste wrapper tags taken out; the times of the last 200 prompts are kept by length and hash, never the text, and identical prompts keep their own times, each row paired with its prompt by its place in the transcript whatever order the rows are drawn in; a prompt a hook refuses keeps no time."
+needs = ["Claude Code's prompt.submit event and the UserMessage render component", "the session's $.state", "the transcript ($.session.messages) and each message row's uuid as its render requestId"]
+decided = "#9, #17, #231, #235, #317"
 
 [feature.session-cards-queued-command-card]
 name = "Session cards You ran card"
