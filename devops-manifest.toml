@@ -1235,7 +1235,7 @@ name = "Session cards prompt card"
 status = "shipped"
 spec = "#317"
 area = "mod-dev"
-does = "Draws each prompt typed in the composer as a round card in Claude orange headed `You prompted · HH:MM`, the time it was sent, with the paste wrapper tags taken out; the times of the last 200 prompts are kept by length and hash, never the text, and identical prompts keep their own times, each row paired with its prompt by its place in the transcript whatever order the rows are drawn in; a prompt a hook refuses keeps no time."
+does = "Draws each prompt typed in the composer as a round card in Claude orange headed `You prompted · HH:MM`, the time it was sent, with the paste wrapper tags taken out; the times of the last 200 prompts are kept by length and hash, never the text, and identical prompts keep their own times, each row paired with its prompt by its place in the transcript whatever order the rows are drawn in, and a prompt typed over a running turn (one a background agent keeps running too) by the row it draws as; a prompt a hook refuses keeps no time."
 needs = ["feature:session-cards-computed-colours", "Claude Code's prompt.submit event and the UserMessage render component", "the session's $.state", "the transcript ($.session.messages) and each message row's uuid as its render requestId"]
 decided = "#9, #17, #231, #235, #317, #321"
 
