@@ -3,6 +3,7 @@ name: skill-writer
 description: Builder for what agents read and run (skills/ and their scripts, the plugins in plugins/ (the lead plugin and the designer plugin), the project plugin .claude/plugin, .claude/agents, .claude/hooks, workflows/, the suite runner tests/run.py with tests/test_runner.py, the global rules source, CLAUDE.md). Use for one such ticket at a time; give it the ticket, the integration branch and pointers.
 model: opus
 effort: high
+color: blue
 tools: Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill
 skills:
   - mattpocock-skills:tdd

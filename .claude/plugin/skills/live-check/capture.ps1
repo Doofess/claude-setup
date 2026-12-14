@@ -199,12 +199,10 @@ Get-ChildItem env: | Where-Object { $_.Name -like 'CLAUDE_CODE_*' } | ForEach-Ob
 $token = [guid]::NewGuid().ToString('N')
 $title = "LIVECHK$($token.Substring(0, 8))"
 $settings = Join-Path ([IO.Path]::GetTempPath()) "livecheck-$token.json"   # the token also marks the demo's command line
+# Why no status line of the demo's own (#326): the session-cards mod draws the bar, the worktree's one here.
 if ($Worktree) {
   $wt = (Resolve-Path $Worktree).Path.Replace([string][char]92, '/')
-  $cfg = [ordered]@{
-    statusLine = [ordered]@{ type = 'command'; command = "python -I -S $wt/statusbar.py"; refreshInterval = 60 }
-    env        = [ordered]@{ CLAUDE_CODE_PLUGIN_DIRS = "$wt/mods/session-cards" }
-  }
+  $cfg = [ordered]@{ env = [ordered]@{ CLAUDE_CODE_PLUGIN_DIRS = "$wt/mods/session-cards" } }
 } else { $cfg = [ordered]@{} }
 # Why an empty command (#320): it drops the status line for this one session, the user's and a launcher's alike, so the
 # mod's own bar draws (2.1.346, observed); a null or {} statusLine is a settings error that skips the whole file.

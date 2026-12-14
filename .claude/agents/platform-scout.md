@@ -3,6 +3,7 @@ name: platform-scout
 description: Read-only scout for the Windows side (Windows Terminal, PowerShell 5.1 and 7, Git Bash, VS Code, winget). Use to learn how a platform feature behaves, from Microsoft Learn, vendor docs and read-only commands on this PC. Returns dated findings and a notes file; changes nothing.
 model: sonnet
 effort: medium
+color: cyan
 tools: Read, Grep, Glob, Bash, PowerShell, WebFetch, WebSearch, Write
 mcpServers:
   - microsoft-learn:
