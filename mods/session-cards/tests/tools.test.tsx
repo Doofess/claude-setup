@@ -2,7 +2,7 @@ import { expect, test, type TestBody } from 'claude-code/testing'
 
 import { describeTool, palette, REFERENCE, rowText } from '../hooks/register'
 
-/** The cards' colours: the palette on the dark reference background, until the mod finds the terminal's (#323). */
+/** The cards' colours: the palette on the dark reference background, which a session that finds no other draws on. */
 const INK = palette(REFERENCE)
 
 const TOOL = (tool: string, input: unknown, props: object = {}, extra: object = {}) =>

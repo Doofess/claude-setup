@@ -5,7 +5,7 @@ import { capMap, fmtElapsed, palette, REFERENCE, turnLine } from '../hooks/regis
 type Raise = Parameters<TestBody>[0]
 type On = Parameters<TestBody>[1]
 
-/** The cards' colours: the palette on the dark reference background, until the mod finds the terminal's (#323). */
+/** The cards' colours: the palette on the dark reference background, which a session that finds no other draws on. */
 const INK = palette(REFERENCE)
 
 const AT = new Date(2026, 9, 24, 12, 34).getTime()

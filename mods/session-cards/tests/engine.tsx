@@ -46,7 +46,8 @@ export const engine = (
     model?: () => string
     label?: () => string | undefined
     vcs?: () => object | null
-    files?: Record<string, object>
+    /** Each file's JSON, or its text as a string; read again at every call, so a test may change or drop one. */
+    files?: Record<string, object | string>
     env?: Record<string, string>
     mode?: () => string | undefined
   } = {},
@@ -73,7 +74,7 @@ export const engine = (
     const at = e as { plugin: string; key: string }
     return at.plugin === 'engine' && at.key === 'mode' && options.mode !== undefined ? { value: { value: options.mode(), version: 1 } as never } : next(e)
   })
-  const files = options.files ?? { [USER_SETTINGS]: { autoCompactWindow: 300_000, effortLevel: 'high' } }
+  const files: Record<string, object | string> = options.files ?? { [USER_SETTINGS]: { autoCompactWindow: 300_000, effortLevel: 'high' } }
   on('fs.read', (_, e) => {
     const file = files[e.path.replace(/\\/g, '/')]
 
@@ -81,8 +82,9 @@ export const engine = (
       throw new Error('ENOENT')
     }
 
-    return { value: JSON.stringify(file) }
+    return { value: typeof file === 'string' ? file : JSON.stringify(file) }
   })
+  on('fs.exists', (_, e) => ({ value: files[e.path.replace(/\\/g, '/')] !== undefined }))
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
 

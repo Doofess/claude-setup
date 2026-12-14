@@ -268,6 +268,14 @@ test('every colour a row draws is one of the palette', async ($, on) => {
 // The counter is this file's copy of the module's: the harness loads the mod's hooks apart from the test's imports
 // (a draw's conversions in the harness never reach it, tried 2026-12-14), so it shows what a draw asks for, the built
 // palette, at the module's own seam; the test above shows every drawn colour is that palette's.
+test("on the terminal background TERMINAL_BACKGROUND gives, every colour a row draws is that background's palette", async ($, on) => {
+  const ink = new Set(Object.values(palette('#f6f5f3')))
+  const drawn = (await everyRow($, on, { TERMINAL_BACKGROUND: '#F6F5F3' })).filter(c => c !== undefined)
+
+  expect(drawn.length).toBeGreaterThan(100)
+  expect([...new Set(drawn)].filter(c => !ink.has(c as string))).toEqual([])
+})
+
 test('once the palette is built, asking for it again converts no colour; a background change builds again', () => {
   palette(REFERENCE)
   const before = conversions()

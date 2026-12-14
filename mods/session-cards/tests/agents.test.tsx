@@ -5,7 +5,7 @@ import { effortColour, effortLetters, fmtElapsed, fmtTokens, modelColour, palett
 
 type On = Parameters<TestBody>[1]
 
-/** The cards' colours: the palette on the dark reference background, until the mod finds the terminal's (#323). */
+/** The cards' colours: the palette on the dark reference background, which a session that finds no other draws on. */
 const INK = palette(REFERENCE)
 
 test('modelColour names the family colour', () => {
