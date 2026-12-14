@@ -784,3 +784,236 @@ test('an Opus row does not pulse', async ($, on) => {
     await ui.unmount()
   }
 })
+
+const HOME = 'C:/Users/me'
+const ROOT = 'C:/dev/project'
+const PROJECT_AGENTS = `${ROOT}/.claude/agents`
+const USER_AGENTS = `${HOME}/.claude/agents`
+
+/**
+ * An agent's definition as Claude Code's docs on subagents write one: YAML frontmatter between `---` lines, with
+ * `name`, `description` and an optional `color`, then the prompt.
+ */
+const definition = (name: string, colour?: string) =>
+  `---\nname: ${name}\ndescription: Does the work, as asked\n${colour === undefined ? '' : `color: ${colour}\n`}---\n\nYou are ${name}.\n`
+
+/**
+ * The files beneath the plugin, by path with forward slashes, read again at each call: `fs.read` answers a file's
+ * text (d.ts FsReadCall; rejects when missing), `fs.list` a folder's entries (d.ts 4783, FsEntry at 7627; rejects when
+ * there is no such folder). A file given as an Error is listed but its read rejects with it. Every read and listing
+ * goes to `reads`, so a test can count them.
+ */
+const files = (on: On, tree: Record<string, string | Error>) => {
+  const reads: string[] = []
+  const at = (path: string) => path.replace(/\\/g, '/')
+  mock.env(on, { USERPROFILE: HOME })
+  on('session.root', () => ({ value: ROOT }))
+  on('fs.read', (_, e) => {
+    reads.push(at(e.path))
+    const file = tree[at(e.path)]
+
+    if (file === undefined || file instanceof Error) {
+      throw file ?? new Error('ENOENT')
+    }
+
+    return { value: file }
+  })
+  on('fs.list', (_, e) => {
+    reads.push(`${at(e.path)}/`)
+    const dir = `${at(e.path).replace(/\/$/, '')}/`
+    const names = Object.keys(tree).filter(path => path.startsWith(dir)).map(path => path.slice(dir.length))
+
+    if (names.length === 0) {
+      throw new Error('ENOENT')
+    }
+
+    const entry = (name: string) => ({ name, kind: 'file' as const, size: 100, mtimeMs: 0, isLink: false })
+    return { value: [...new Set(names.map(name => name.split('/')[0] as string))].map(name => (names.includes(name) ? entry(name) : { ...entry(name), kind: 'dir' as const, size: 0 })) }
+  })
+
+  return reads
+}
+
+const spawnAs = ($: Raise, type: string, toolUseId: string) =>
+  $.agent.spawn({ prompt: 'Do Task 1', description: 'Implement Task 1', subagentType: type, tool_use_id: toolUseId, background: false } as never)
+
+/** The Agent call's row for an agent of `type`. */
+const ROW_AS = (toolUseId: string, type: string, props: object = {}) =>
+  ROW(toolUseId, { input: { description: 'Implement Task 1', subagent_type: type }, ...props })
+
+/** The colour of the agent's name on its row: the Text that holds the name alone, after its space. */
+const nameColour = async ($: Raise, type: string, toolUseId: string) => {
+  const ui = await $.ui.mount(ROW_AS(toolUseId, type))
+  const name = await ui.find({ type: 'Text', text: new RegExp(`^ ${type}$`) })
+  await ui.unmount()
+
+  return name?.props.color
+}
+
+const COLOURS = [
+  ['red', 'agentRed'],
+  ['blue', 'agentBlue'],
+  ['green', 'agentGreen'],
+  ['yellow', 'agentYellow'],
+  ['purple', 'agentPurple'],
+  ['orange', 'agentOrange'],
+  ['pink', 'agentPink'],
+  ['cyan', 'agentCyan'],
+] as const
+
+test("an agent's name is drawn in the palette's shade of the colour its definition sets, each of the eight", async ($, on) => {
+  mock.clock(on)
+  engine(on)
+  files(on, Object.fromEntries(COLOURS.map(([colour]) => [`${PROJECT_AGENTS}/${colour}-agent.md`, definition(`${colour}-agent`, colour)])))
+
+  for (const [colour, key] of COLOURS) {
+    const type = `${colour}-agent`
+    await spawnAs($, type, `tu-${colour}`)
+    expect([colour, await nameColour($, type, `tu-${colour}`)]).toEqual([colour, INK[key]])
+
+    const ui = await $.ui.mount(ROW_AS(`tu-${colour}`, type))
+    // The rest of the row keeps its colours: the verb's, the text's.
+    expect((await ui.find({ type: 'Text', text: /^Running$/ }))?.props.color).toBe(INK.permission)
+    expect((await ui.find({ type: 'Text', text: /Implement Task 1/ }))?.props.color).toBe(INK.text)
+    await ui.unmount()
+  }
+})
+
+test("an agent with no colour of its own keeps today's look: no color line, an unknown one, no file, an unreadable one, a built-in type", async ($, on) => {
+  mock.clock(on)
+  engine(on)
+  files(on, {
+    [`${PROJECT_AGENTS}/plain.md`]: definition('plain'),
+    [`${PROJECT_AGENTS}/odd.md`]: definition('odd', 'magenta'),
+    [`${PROJECT_AGENTS}/locked.md`]: new Error('EACCES'),
+    [`${PROJECT_AGENTS}/loose.md`]: 'name: loose\ncolor: red\n', // no frontmatter: the lines are the prompt's
+  })
+
+  for (const type of ['plain', 'odd', 'locked', 'loose', 'missing', 'general-purpose', 'Explore']) {
+    await spawnAs($, type, `tu-${type}`)
+    expect([type, await nameColour($, type, `tu-${type}`)]).toEqual([type, INK.text])
+  }
+})
+
+test("an agent's definition is found by the name it gives, in the project's folder before the user's", async ($, on) => {
+  mock.clock(on)
+  engine(on)
+  files(on, {
+    // Claude Code names an agent by its frontmatter's `name`, whatever the file is called.
+    [`${PROJECT_AGENTS}/reviewer.md`]: definition('code-reviewer', 'green'),
+    [`${PROJECT_AGENTS}/shared.md`]: definition('shared', 'blue'),
+    [`${USER_AGENTS}/shared.md`]: definition('shared', 'red'),
+    [`${USER_AGENTS}/mine.md`]: definition('mine', '"orange"'),
+  })
+
+  const cases = [['code-reviewer', INK.agentGreen], ['shared', INK.agentBlue], ['mine', INK.agentOrange]] as const
+
+  for (const [type, colour] of cases) {
+    await spawnAs($, type, `tu-${type}`)
+    expect([type, await nameColour($, type, `tu-${type}`)]).toEqual([type, colour])
+  }
+})
+
+test("a row the mod never saw spawn (as after a hot reload) draws its agent's name in its colour too", async ($, on) => {
+  engine(on)
+  files(on, { [`${PROJECT_AGENTS}/worker.md`]: definition('worker', 'cyan') })
+
+  const ui = await $.ui.mount(ROW('never-seen'))
+  expect(await line(ui)).toBe('\uf0c0 Running worker  Implement Task 1')
+  expect((await ui.find({ type: 'Text', text: /^ worker$/ }))?.props.color).toBe(INK.agentCyan)
+  expect((await ui.find({ type: 'Text', text: /Implement Task 1/ }))?.props.color).toBe(INK.text)
+  await ui.unmount()
+})
+
+// A plugin loaded beside the mod: the kit raises `plugin.register` for it as the engine does for a plugin loaded after
+// the mod (d.ts PluginRegisterInput, 2.1.346 at 11670: `name`, and its `root` folder, absolute, which the kit makes).
+test("a plugin's agent is found under the plugin's root, which plugin.register names", { plugins: [{ name: 'designer', register: () => {} }] }, async ($, on) => {
+  mock.clock(on)
+  engine(on)
+  const tree: Record<string, string> = {}
+  files(on, tree)
+  on('plugin.register', (_, e) => {
+    if (e.name === 'designer') {
+      // An agent type is `<plugin>:<agent>`, each folder on the way between joined by `:` (PluginProvides.agents).
+      const root = e.root.replace(/\\/g, '/')
+      tree[`${root}/agents/design-critic.md`] = definition('design-critic', 'pink')
+      tree[`${root}/agents/review/deep.md`] = definition('deep', 'purple')
+    }
+
+    return { allow: true }
+  })
+
+  const cases = [['designer:design-critic', INK.agentPink], ['designer:review:deep', INK.agentPurple], ['other:design-critic', INK.text]] as const
+
+  for (const [type, colour] of cases) {
+    await spawnAs($, type, `tu-${type}`)
+    expect([type, await nameColour($, type, `tu-${type}`)]).toEqual([type, colour])
+  }
+})
+
+test('each definition is read once a session, however many agents of its type spawn and draw', async ($, on) => {
+  const time = mock.clock(on)
+  engine(on)
+  const reads = files(on, {
+    [`${PROJECT_AGENTS}/worker.md`]: definition('worker', 'red'),
+    [`${PROJECT_AGENTS}/helper.md`]: definition('helper'),
+    [`${USER_AGENTS}/mine.md`]: definition('mine', 'blue'),
+  })
+
+  for (let i = 0; i < 50; i++) {
+    for (const type of ['worker', 'helper', 'mine', 'general-purpose']) {
+      await spawnAs($, type, `tu-${type}-${i}`)
+      await nameColour($, type, `tu-${type}-${i}`)
+      await time.advance(1000)
+    }
+  }
+
+  // Each folder listed once, each file in it read once: the user's folder is reached for `mine` and the built-in type.
+  const counts: Record<string, number> = {}
+  for (const path of reads) {
+    counts[path] = (counts[path] ?? 0) + 1
+  }
+
+  expect(counts).toEqual({
+    [`${PROJECT_AGENTS}/`]: 1,
+    [`${PROJECT_AGENTS}/worker.md`]: 1,
+    [`${PROJECT_AGENTS}/helper.md`]: 1,
+    [`${USER_AGENTS}/`]: 1,
+    [`${USER_AGENTS}/mine.md`]: 1,
+  })
+})
+
+test('past a thousand agent types only the newest thousand keep their colour: an older one is read again', { plugins: [{ name: 'many', register: () => {} }], timeoutMs: 60_000 }, async ($, on) => {
+  mock.clock(on)
+  engine(on)
+  const tree: Record<string, string> = {}
+  const reads = files(on, tree)
+  let root = ''
+  on('plugin.register', (_, e) => {
+    if (e.name === 'many') {
+      root = e.root.replace(/\\/g, '/')
+    }
+
+    return { allow: true }
+  })
+
+  // The kit loads the plugins at the test's first call on `$`, raising their plugin.register.
+  await spawnAs($, 'general-purpose', 'tu-first')
+  expect(root).not.toBe('')
+
+  // A plugin's agent is read alone, by its path under the root: one read for each type looked up.
+  const type = (i: number) => `many:a${i}`
+  const read = (i: number) => reads.filter(path => path === `${root}/agents/a${i}.md`).length
+
+  for (let i = 0; i <= 1000; i++) {
+    tree[`${root}/agents/a${i}.md`] = definition(`a${i}`, 'green')
+    await spawnAs($, type(i), `tu-${i}`)
+  }
+
+  expect([read(0), read(1000)]).toEqual([1, 1])
+
+  // a1000 is among the newest thousand: kept. a0 dropped out as a1000 came: read again, and drawn in its colour.
+  await spawnAs($, type(1000), 'tu-again-1000')
+  expect(await nameColour($, type(0), 'tu-0')).toBe(INK.agentGreen)
+  expect([read(0), read(1000)]).toEqual([2, 1])
+})

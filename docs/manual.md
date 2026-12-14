@@ -96,13 +96,19 @@ installed.
   are drawn in the mod's own colours, as on its status bar but held still and with Fable in magenta: Opus, Sonnet, Haiku and Fable each in a
   colour of its own (Fable in magenta, apart from the verb's lavender and from every level's colour), Mythos in the
   text colour; each level in its own colour, the bolt before it too, with xhigh violet and its middle letter bold,
-  and max a red bolt and letters in yellow and green by turns.
+  and max a red bolt and letters in yellow and green by turns. The agent type is in the colour the agent's definition
+  sets (`color:` in its frontmatter: red, blue, green, yellow, purple, orange, pink or cyan), as the mod's own shade
+  of it; an agent with none, or one the mod cannot read, a built-in one among them, keeps the text colour. The mod
+  reads each definition once a session: the project's `.claude/agents` folder, then your own `~/.claude/agents`, and
+  a plugin's agent in that plugin's folder, for a plugin Claude Code loads after the mod.
 
 Every colour the mod draws itself comes from one palette, worked out from the terminal background: each colour keeps
 its hue and steps away from the background in lightness, lighter on a dark background and darker on a light one (or
 lighter on a mid-grey where darker cannot read), and is held between readable (4.5:1) and the contrast it has on dark.
 On a light background a coloured word takes the lowest contrast of 7:1 or more and a mark (an icon, a card's border)
-of 4.5:1 or more, so each keeps as much of its colour as it can. Dimmed words (the turn-end line's `Baked for`, the
+of 4.5:1 or more, so each keeps as much of its colour as it can; an agent's name takes the lowest at which it also
+stands apart from the verb, model and effort colours beside it, so on a light background some are a little darker.
+Dimmed words (the turn-end line's `Baked for`, the
 hint, the shell count) are the palette's own grey, Claude Code's dim grey on dark, not Claude Code's dim. On
 `#0C0C0C`, the dark background the cards were drawn for, they keep the colours of Claude Code's dark theme. With
 `NO_COLOR` set the mod draws no colour at all, its status bar included.
@@ -988,11 +994,16 @@ plugins and skills and the connectors out of Claude Code sessions (see
   bar's still effects, from statusbar.py's colours (xhigh's light `autoAcceptShimmer`, max's `rainbowRed` to
   `rainbowGreen`, Fable's gold in five stops `fableGold1` to `fableGold5`), roles of its own. On the agent rows xhigh
   keeps its middle letter bold, max is `warning` and `success` in turn, and Fable is a magenta of its own,
-  chalk-animation's neon, its running row pulsing in it between its magenta and the palette's dim grey. On every
+  chalk-animation's neon, its running row pulsing in it between its magenta and the palette's dim grey. An agent's
+  name is `agentRed` to `agentCyan`, a shade of the mod's own for each colour a definition's `color:` may set
+  (Claude Code gives a mod none), read by `hooks/definitions.ts` once per agent type and kept for the newest thousand
+  types. On every
   background the palette's
   tests try (`#0C0C0C`, mid-grey, Solarized dark and light, `#f6f5f3`, white) each colour reads at 4.5:1 or more (a
   coloured word on the light ones at 7:1), and no model's colour sits within 0.05 in OKLab of an effort level's or
-  another model's (on mid-grey, where readable leaves little colour, within 0.02). The icons depend
+  another model's (on mid-grey, where readable leaves little colour, within 0.02); on `#0C0C0C`, `#f6f5f3` and white
+  each agent colour stays within 25 degrees of the CSS colour of its name and 0.05 from the verb, model and effort
+  colours its row draws beside it, words and marks. The icons depend
   on the Nerd Font's glyph widths, so a different scheme or font gives a different screen.
 
 ### User level vs project level

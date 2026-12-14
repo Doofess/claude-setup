@@ -8,7 +8,8 @@
  * the role has on REFERENCE, by a search along lightness alone, so the hue stays put; where a colour falls outside
  * sRGB only its chroma gives way. On a light background a hue's word takes the lowest contrast at or above WORD and
  * its mark (`claudeMark`: an icon, a card border) the lowest at or above READABLE, the lightness nearest the
- * background, where the most chroma fits (#321, the owner's Q74). On REFERENCE every role is today's dark colour
+ * background, where the most chroma fits (#321, the owner's Q74); an agent's name (#331) the lowest at or above WORD at
+ * which it stands APART from every colour its row draws beside it. On REFERENCE every role is today's dark colour
  * again, a mark its word's, and `dim` the grey Claude Code's dimColor draws, which the mod draws instead (Q76).
  *
  * Building a palette converts colours; asking again for the one built converts nothing, and a draw reads the one
@@ -63,7 +64,40 @@ const ROLES = {
   fableGold4: [0.62787, 0.17215, 67.583], // rgb(255,159,0)
   fableGold5: [0.5962, 0.17911, 58.283], // rgb(255,140,0)
   pill: [0.80681, 0, 89.876], // background as custom:clear sets it, #F2F2F2: the background-tasks pill
+  // An agent's name in the colour its definition sets (#331): the palette's own shades, as the engine gives a mod no
+  // agent colour. Each within 25 degrees of the CSS colour of its name, apart from the colours its row draws beside it
+  // (AGENT_ROW) on the dark reference with no search; a light background searches (`palette`). Each has a mark too, as
+  // every hue does, which the row does not draw.
+  agentRed: [0.423, 0.215, 30], // rgb(229,52,35)
+  agentBlue: [0.392, 0.215, 264], // rgb(55,112,249)
+  agentGreen: [0.473, 0.17, 140], // rgb(71,160,49)
+  agentYellow: [0.6, 0.16, 100], // rgb(199,176,0)
+  agentPurple: [0.403, 0.252, 305], // rgb(167,69,247)
+  agentOrange: [0.492, 0.194, 58], // rgb(210,113,0)
+  agentPink: [0.437, 0.218, 350], // rgb(217,50,148)
+  agentCyan: [0.455, 0.111, 215], // rgb(0,147,171)
 } as const satisfies Record<string, readonly [number, number, number]>
+
+/** The colours an agent's definition may set (`color:`), Claude Code's eight. */
+export const AGENT_COLOURS = ['red', 'blue', 'green', 'yellow', 'purple', 'orange', 'pink', 'cyan'] as const
+
+/** A colour an agent's definition may set. */
+export type AgentColour = (typeof AGENT_COLOURS)[number]
+
+/** The palette role an agent colour's name is drawn in. */
+export const agentRole = (colour: AgentColour): Role => `agent${colour[0]?.toUpperCase()}${colour.slice(1)}` as Role
+
+/**
+ * The colours an agent row draws beside the agent's name, each as a word and as a mark: the verb (permission), the
+ * models' (Opus, Sonnet, Haiku, Fable; Mythos's is text) and the effort levels' (low, medium, high and max's bolt, xhigh).
+ */
+const AGENT_ROW = ['permission', 'claude', 'ide', 'planMode', 'fable', 'text', 'success', 'warning', 'error', 'autoAccept'] as const
+
+/**
+ * How far apart in OKLab two colours a row draws side by side stand at least: about 2.5 times its just-noticeable
+ * difference (0.02), as palette.test.tsx holds the model and effort colours.
+ */
+const APART = 0.05
 
 /**
  * A meter's unfilled cells at each level, from statusbar.py's tracks (each its fill's hue at a third of the
@@ -124,16 +158,23 @@ function rgbOf(hex: string): Rgb {
 
 const hexOf = (rgb: Rgb) => `#${rgb.map(c => c.toString(16).padStart(2, '0')).join('')}`
 
-/** OKLab's lightness of an sRGB colour (Ottosson's matrices). */
-function lightness(rgb: Rgb): number {
+/** OKLab of an sRGB colour (Ottosson's matrices): lightness, then a and b. */
+function oklab(rgb: Rgb): Rgb {
   count()
   const [r, g, b] = rgb.map(toLinear) as unknown as Rgb
   const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
   const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
   const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
 
-  return 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ]
 }
+
+/** OKLab's lightness of an sRGB colour. */
+const lightness = (rgb: Rgb): number => oklab(rgb)[0]
 
 /** WCAG 2's relative luminance. */
 function luminance(rgb: Rgb): number {
@@ -186,13 +227,17 @@ function colourAt(l: number, c: number, h: number): Rgb {
 /** The contrast a coloured word aims at on a light background: the lowest at or above it, keeping the most colour. */
 const WORD = 7
 
+/** The lightness step an agent's name takes past WORD on a light background, until it stands apart: about 0.1:1 of contrast. */
+const STEP = 0.005
+
 /**
  * One role on a background: its offset (scaled by the room the background leaves, against REFERENCE's
  * `referenceRoom`), then its contrast held between READABLE and `ceiling` by lightness. On a light background a
  * role with an `aim` takes instead the lowest contrast at or above it (or at or above READABLE, where the aim is out
- * of reach), the lightness nearest the background, where sRGB holds the most chroma.
+ * of reach), the lightness nearest the background, where sRGB holds the most chroma; with `apart` too, the lowest
+ * from there that `apart` holds for, by steps of STEP away from the background (or the farthest, where none does).
  */
-function roleOn(background: Rgb, role: Role, referenceRoom: number, ceiling: number, aim?: number): Rgb {
+function roleOn(background: Rgb, role: Role, referenceRoom: number, ceiling: number, aim?: number, apart?: (rgb: Rgb) => boolean): Rgb {
   const [step, chroma, hue] = ROLES[role]
   const base = lightness(background)
   const bgLuminance = luminance(background)
@@ -216,8 +261,13 @@ function roleOn(background: Rgb, role: Role, referenceRoom: number, ceiling: num
   if (!up && aim !== undefined) {
     const most = contrast(far)
     const target = most >= aim ? aim : READABLE
+    let at = most < target ? far : search(base, far, l => contrast(l) >= target)
 
-    return colourAt(most < target ? far : search(base, far, l => contrast(l) >= target), chroma, hue)
+    while (apart !== undefined && at > far && !apart(colourAt(at, chroma, hue))) {
+      at = Math.max(far, at - STEP)
+    }
+
+    return colourAt(at, chroma, hue)
   }
 
   const now = contrast(start)
@@ -234,6 +284,7 @@ function roleOn(background: Rgb, role: Role, referenceRoom: number, ceiling: num
 }
 
 const ROLE_NAMES = Object.keys(ROLES) as Role[]
+const AGENT_NAMES: readonly Role[] = AGENT_COLOURS.map(agentRole)
 const HUES = ROLE_NAMES.filter((role): role is Hue => !(GREYS as readonly Role[]).includes(role))
 
 /** REFERENCE's room above it, and each role's contrast there, where it is today's colour: the most it takes anywhere. */
@@ -274,13 +325,25 @@ export function palette(background: string): Palette {
 
   const { room, ceilings } = reference
   const rgb = rgbOf(key)
-  const on = (role: Role, aim?: number) => hexOf(roleOn(rgb, role, room, ceilings[role], aim))
-  const built = Object.fromEntries([
-    ...ROLE_NAMES.map(role => [role, on(role, (HUES as Role[]).includes(role) ? WORD : undefined)]),
+  const on = (role: Role, aim?: number, apart?: (c: Rgb) => boolean) => roleOn(rgb, role, room, ceilings[role], aim, apart)
+  const built: Record<string, Rgb> = Object.fromEntries([
+    ...ROLE_NAMES.filter(role => !AGENT_NAMES.includes(role)).map(role => [role, on(role, (HUES as Role[]).includes(role) ? WORD : undefined)]),
     ...HUES.map(hue => [`${hue}Mark`, on(hue, READABLE)]),
-  ]) as Palette
-  const levels = Object.fromEntries((Object.keys(TRACKS) as Level[]).map(level => [level, hexOf(trackOn(rgb, level, room))])) as Tracks
-  last = { background: key, palette: built, tracks: levels }
+  ])
+  // An agent's name stands apart from each colour its row draws beside it, word and mark.
+  const beside = AGENT_ROW.flatMap(role => (role === 'text' ? [built.text] : [built[role], built[`${role}Mark`]])).map(c => oklab(c as Rgb))
+  const apart = (c: Rgb) => {
+    const [l, a, b] = oklab(c)
+    return beside.every(other => Math.hypot(l - other[0], a - other[1], b - other[2]) >= APART)
+  }
 
-  return built
+  for (const name of AGENT_NAMES) {
+    built[name] = on(name, WORD, apart)
+  }
+
+  const made = Object.fromEntries(Object.entries(built).map(([role, c]) => [role, hexOf(c)])) as Palette
+  const levels = Object.fromEntries((Object.keys(TRACKS) as Level[]).map(level => [level, hexOf(trackOn(rgb, level, room))])) as Tracks
+  last = { background: key, palette: made, tracks: levels }
+
+  return made
 }

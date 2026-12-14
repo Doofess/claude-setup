@@ -1,14 +1,10 @@
 /**
  * The composer prompts prompt.submit saw, oldest first, the last 200: each one's number (counting from the session's
- * first), its key (its length and a hash of its text, never the text), its number among the prompts with that key
- * (`n`, from 0), when it came (ms since the epoch) and, where the transcript could be read, its anchor (`after`): the
- * uuid of the transcript's newest row then, or `start:<session id>` when it had none. `mid` marks one typed over a
- * running turn (prompt.submit's `turnId` set), which may be delivered into that turn with no user message of its own.
+ * first), its key (its length and a hash of its text, never the text), when it came (ms since the epoch) and, once its
+ * row was appended, that row's uuid (`row`, its `ui.render` `requestId`). `mid` marks one typed over a running turn
+ * (prompt.submit's `turnId` set), which is delivered into that turn as a `queued_command` attachment.
  */
-export type PromptTimes = { seq: number; key: string; n: number; at: number; after?: string; mid?: true }[]
-
-/** How many composer prompts each key has had this session, the 1000 keys used last: where each new `n` comes from. */
-export type PromptCounts = Record<string, number>
+export type PromptTimes = { seq: number; key: string; at: number; row?: string; mid?: true }[]
 
 /** One finished main-loop turn: its number (counting from the session's first), how long it ran and when it ended (ms since the epoch). */
 export type TurnRecord = { seq: number; durationMs: number; endedAt: number }
@@ -41,7 +37,6 @@ declare module 'claude-code' {
   interface PluginState {
     'session-cards': {
       promptTimes: PromptTimes
-      promptCounts: PromptCounts
       /**
        * The terminal background (`#rrggbb`) every colour the mod draws is worked out from: found at the session's start
        * and again when Windows Terminal's settings change; the dark reference, #0C0C0C, until then.
