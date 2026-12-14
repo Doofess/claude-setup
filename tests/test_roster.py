@@ -1,4 +1,5 @@
-"""The roster contract: the 11 agent files in .claude/agents, as the user approved them on 2026-11-29 (ticket #78).
+"""The roster contract: the 10 agent files in .claude/agents, as the user approved them on 2026-11-29 (ticket #78), less
+statusbar-dev, retired with statusbar.py (#326, spec #317).
 
 It pins promises, not wording: a name, a model, an allowlist, a preloaded skill that resolves, a guard that is wired
 and carries its reason. What each lever does on the engine was proven by live probes; this test keeps the files from
@@ -22,7 +23,7 @@ CHECK_EDIT = ("PostToolUse", "Edit|Write", "check_edit.py")
 BUILDER_GUARD = ("PreToolUse", "Bash|PowerShell", "git_guard.py builder")
 SCOUT_GUARD = ("PreToolUse", "Bash|PowerShell", "git_guard.py scout")
 TDD = "mattpocock-skills:tdd"
-# claude-setup's lead agent (spec #285, C5, C34): the main session `lead` starts, outside the 11, the one agent file with
+# claude-setup's lead agent (spec #285, C5, C34): the main session `lead` starts, outside the roster, the one agent file with
 # the Agent tool; its settings file sits beside it as .claude/<name>-settings.json.
 LEAD = "claude-setup"
 LEAD_SETTINGS = os.path.join(ROOT, ".claude", LEAD + "-settings.json")
@@ -40,7 +41,6 @@ LEAD_LAUNCH = "--agent %s --settings .claude/%s-settings.json --plugin-dir .clau
 # name: (model, effort, tools, preloaded skills, hooks as (event, matcher, script and arguments))
 # #286 (the owner, 2026-12-13): demo_guard.py is gone; a demo's stop through stop-demo.ps1 is an instruction now.
 ROSTER = {
-    "statusbar-dev": ("sonnet", "high", "Read, Edit, Write, Grep, Glob, Bash", [TDD], [CHECK_EDIT, BUILDER_GUARD]),
     # mod-dev hands live checks to the live-checker and engine questions to engine-scout (the user, 2026-11-30, #94).
     "mod-dev": ("opus", "high", BUILDER_TOOLS, [TDD, "plugin-authoring"], [CHECK_EDIT, BUILDER_GUARD]),
     "installer-dev": ("opus", "high", "Read, Edit, Write, Grep, Glob, Bash, PowerShell", [TDD], [CHECK_EDIT, BUILDER_GUARD]),
@@ -58,8 +58,9 @@ ROSTER = {
     "merger": ("sonnet", "medium", "Read, Edit, Grep, Glob, Bash", [],
                [CHECK_EDIT, ("PreToolUse", "Bash|PowerShell", "git_guard.py merger")]),
 }
-BUILDERS = ("statusbar-dev", "mod-dev", "installer-dev", "skill-writer", "docs-writer")
-CODE_BUILDERS = BUILDERS[:4]
+# #326 (spec #317, "Roster"): statusbar-dev retired with statusbar.py; the bar's code is mod-dev's area.
+BUILDERS = ("mod-dev", "installer-dev", "skill-writer", "docs-writer")
+CODE_BUILDERS = BUILDERS[:3]
 SCOUTS = ("engine-scout", "platform-scout")
 # The agents that can run a live-check demo: two preload live-check, and two hold the Skill tool, which loads it as it
 # is model-invocable (#286, PR #288 review round 3).
@@ -88,7 +89,15 @@ OUTSIDE_SKILLS = {"plugin-authoring", TDD, "mattpocock-skills:writing-for-agents
 # Every key a roster file may use. permissionMode, background and initialPrompt do nothing for a subagent here
 # (2.1.332); memory would hand a scout Write and Edit and keep a second memory beside the wiki.
 KEYS = {"name", "description", "model", "effort", "tools", "disallowedTools", "skills", "mcpServers", "hooks",
-        "isolation", "maxTurns", "omitClaudeMd"}
+        "isolation", "maxTurns", "omitClaudeMd", "color"}
+# Each agent's colour, by role (the owner's decisions Q79 and Q81 on #326, 2026-12-14): the mod draws an agent row's name
+# in it (#331). Red stays unused, as the mod draws errors in red.
+COLOURS = {"mod-dev": "purple", "installer-dev": "orange", "skill-writer": "blue", "docs-writer": "green",
+           "engine-scout": "cyan", "platform-scout": "cyan", "live-checker": "yellow", "machine-checker": "yellow",
+           "test-runner": "yellow", "merger": "pink"}
+# The eight values the engine takes (read from the docs and the 2.1.346 binary, wiki note of 2026-12-14); a typo fails
+# silently.
+ENGINE_COLOURS = {"red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"}
 # @playwright/mcp's tools at the pinned version (tools/list over stdio, 2026-11-30), and the ones the live-checker's jobs
 # use: open the served page, size it, wait for it, read it, screenshot it, close it.
 PLAYWRIGHT_VERSION = "0.0.86"
@@ -200,8 +209,8 @@ class RosterTest(unittest.TestCase):
     def section(self, name, heading):
         return self.agents[name][1].split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
 
-    def test_the_roster_is_exactly_these_11_files(self):
-        self.assertEqual(len(ROSTER), 11)
+    def test_the_roster_is_exactly_these_10_files(self):
+        self.assertEqual(len(ROSTER), 10)
         self.assertEqual(sorted(os.listdir(AGENTS)), sorted(name + ".md" for name in (*ROSTER, LEAD)))
 
     def test_the_lead_agent_is_the_main_session_lead_starts_outside_the_roster(self):
@@ -227,6 +236,12 @@ class RosterTest(unittest.TestCase):
             self.assertEqual(keys["tools"], tools, name)
             self.assertGreater(len(keys["description"]), 60, name)
             self.assertNotIn(": ", keys["description"], name)  # an unquoted `: ` would break the YAML
+
+    def test_each_agent_has_its_roles_colour_from_the_engines_eight_and_none_is_red(self):
+        self.assertEqual(set(COLOURS), set(ROSTER))
+        self.assertLessEqual(set(COLOURS.values()), ENGINE_COLOURS - {"red"})
+        for name, colour in COLOURS.items():
+            self.assertEqual(self.agents[name][0].get("color"), colour, name)
 
     def test_no_agent_can_spawn_agents_or_uses_an_unproven_key(self):
         for name in ROSTER:
@@ -480,7 +495,7 @@ class RosterTest(unittest.TestCase):
                     self.assertTrue(seconds, "%s states no measured time: %s" % (name, line))
                     if max(seconds) >= SUBAGENT_FOREGROUND_CAP_S:
                         self.assertIn("run_in_background", line, name)
-        self.assertGreaterEqual(runs, 7)
+        self.assertGreaterEqual(runs, 6)  # the four builders, the test-runner and the merger
         self.assertGreaterEqual(files, 2)
 
     def test_every_whole_suite_run_says_what_the_foreground_cap_does_in_one_shared_note(self):
@@ -506,7 +521,7 @@ class RosterTest(unittest.TestCase):
                 note = re.search(r"`%s` \(([^)]*)\)" % re.escape(SUITE), line)
                 self.assertTrue(note, "%s: %s" % (name, line))
                 notes[name] = note.group(1)
-        self.assertGreaterEqual(len(notes), 7, notes)
+        self.assertGreaterEqual(len(notes), 6, notes)
         self.assertEqual(len(set(notes.values())), 1, notes)
         return next(iter(notes.values()))
 
@@ -720,12 +735,11 @@ class RosterTest(unittest.TestCase):
             self.assertEqual(body.count("needs a live check"), 1, name)
             self.assertNotIn("real window", report, name)  # the term's meaning lives in GLOSSARY.md (PR #125 review 2)
         # #127 item 3 (the user, 2026-11-30): a change to how the bar or the mod looks gets the mark, a criterion or not,
-        # and the lead's Flow rule takes whatever carries it.
-        for name in ("statusbar-dev", "mod-dev"):
-            pitfalls = self.agents[name][1].split("\n## Pitfalls\n", 1)[1].split("\n## ", 1)[0]
-            mark = lines_with_text(pitfalls, "(step 9)")
-            self.assertEqual(len(mark), 1, name)
-            self.assertIn("a criterion or not", mark[0], name)
+        # and the lead's Flow rule takes whatever carries it. The bar is the mod's since #326.
+        pitfalls = self.section("mod-dev", "Pitfalls")
+        mark = lines_with_text(pitfalls, "(step 9)")
+        self.assertEqual(len(mark), 1)
+        self.assertIn("a criterion or not", mark[0])
         with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
             rule = lines_with_text(f.read(), '"needs a live check":')
         self.assertEqual(len(rule), 1)
@@ -759,7 +773,6 @@ class RosterTest(unittest.TestCase):
         # added later needs no new command.
         plugins = PLUGINS_VALIDATE
         for name, commands in {
-            "statusbar-dev": [suite, "python -m unittest tests.test_statusbar -q"],
             "mod-dev": [suite, mod, validate],
             # #104: each cycle runs one class; a slow seam's whole file runs through the runner's pool.
             "installer-dev": [suite, "tests.test_install.ParseTest_powershell", "install.ps1 -Check",
@@ -769,7 +782,7 @@ class RosterTest(unittest.TestCase):
             "docs-writer": [suite],
             "test-runner": [suite, mod, validate, plugins],
             "merger": [suite, mod, validate, plugins],  # #103 item 8: the merge commit's mod is type-checked too
-            "live-checker": ["capture.ps1", "python statusbar.py --demo"],  # the docs picture's sample (#94)
+            "live-checker": ["capture.ps1", "-NoStatusLine"],  # a docs picture is a demo window of the mod's bar (#326)
             "engine-scout": [".claude/plugin/skills/live-check/engine.ps1"],
             "machine-checker": ["install.ps1 -Check -Json"],
         }.items():
@@ -1124,9 +1137,28 @@ class RosterTest(unittest.TestCase):
                 self.assertIn(token, first, name)
         self.assertEqual(len(resumes), 1, resumes)
 
+    def test_no_rule_skill_or_agent_points_at_the_retired_bar_or_its_builder(self):
+        # #326 (spec #317): statusbar.py and statusbar-dev are gone, and the mod draws the bar, so an agent sent to
+        # either would find nothing. The installer's code that removes a PC's old statusbar.py is installer-dev's.
+        roots = [AGENTS, PROJECT_PLUGIN, os.path.join(ROOT, "skills"), os.path.join(ROOT, "plugins")]
+        files = [os.path.join(ROOT, "CLAUDE.md"), os.path.join(ROOT, "global", "CLAUDE.md")]
+        files += [os.path.join(d, f) for root in roots for d, _, names in os.walk(root) for f in names]
+        for path in files:
+            if not path.endswith((".md", ".ps1", ".py", ".json", ".js")):
+                continue
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            for retired in ("statusbar.py", "statusbar-dev"):
+                self.assertFalse(retired in text, "%s names %s" % (os.path.relpath(path, ROOT), retired))
+
     def test_claude_md_lists_every_agent_and_every_guard(self):
         with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
-            section = f.read().split("\n## Agents\n", 1)[1]
+            text = f.read()
+        # #326: each roster count CLAUDE.md states is the roster's (it said 11 after statusbar-dev retired).
+        counts = re.findall(r"\b(\d+)-agent roster\b|\bThe roster: (\d+) agents\b", text)
+        self.assertEqual(len(counts), 2, counts)
+        self.assertEqual({a or b for a, b in counts}, {str(len(ROSTER))})
+        section = text.split("\n## Agents\n", 1)[1]
         self.assertNotIn("\n## ", section)  # the last section of the file
         for name in (*ROSTER, LEAD):
             self.assertIn("`%s`" % name, section)
@@ -1169,13 +1201,13 @@ class LeadInClaudeMdTest(unittest.TestCase):
         for token in ("lead plugin", "gate"):
             self.assertIn(token, gate[0])
 
-    def test_the_agents_section_keeps_the_lead_outside_the_11(self):
+    def test_the_agents_section_keeps_the_lead_outside_the_roster(self):
         agents = self.section("Agents")
         rows = re.findall(r"^\| `([\w-]+)` \|", agents, re.MULTILINE)
-        self.assertEqual(sorted(rows), sorted(ROSTER))  # the table stays the 11 (story 54)
+        self.assertEqual(sorted(rows), sorted(ROSTER))  # the table stays the roster (story 54)
         lead = [line for line in agents.splitlines() if line.startswith("- **The lead agent**")]
         self.assertEqual(len(lead), 1, agents)
-        # The rows above keep it outside the 11 and its frontmatter gives it every tool; the line names the lead agent
+        # The rows above keep it outside the roster and its frontmatter gives it every tool; the line names the lead agent
         # and the Agent tool only it holds.
         for token in ("`%s`" % LEAD, "Agent tool"):
             self.assertIn(token, lead[0])

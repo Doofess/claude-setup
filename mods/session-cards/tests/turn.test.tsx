@@ -1,9 +1,12 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
-import { fmtElapsed, turnLine } from '../hooks/register'
+import { capMap, fmtElapsed, palette, REFERENCE, turnLine } from '../hooks/register'
 
 type Raise = Parameters<TestBody>[0]
 type On = Parameters<TestBody>[1]
+
+/** The cards' colours: the palette on the dark reference background, which a session that finds no other draws on. */
+const INK = palette(REFERENCE)
 
 const AT = new Date(2026, 9, 24, 12, 34).getTime()
 
@@ -71,11 +74,13 @@ test('a finished turn is coloured', async ($, on) => {
   const ui = await $.ui.mount(ROW('r1'))
   const parts = await runs(ui)
   expect(parts.map(t => t.text)).toEqual(['✻', 'Brewed for', '16m 56s', ' · done 12:34 PM'])
-  expect(parts[0]?.props.color).toBe('claude')
-  expect(parts[1]?.props.dimColor).toBe(true)
+  // The star is a mark; the verb is dimmed in the palette's own grey, not the engine's dim (#321, the owner's Q76).
+  expect(parts[0]?.props.color).toBe(INK.claudeMark)
+  expect(parts[1]?.props.color).toBe(INK.dim)
+  expect(parts[1]?.props.dimColor).toBeFalsy()
   expect(parts[2]?.props.bold).toBe(true)
-  expect(parts[2]?.props.color).toBe('text')
-  expect(parts[3]?.props.color).toBe('success')
+  expect(parts[2]?.props.color).toBe(INK.text)
+  expect(parts[3]?.props.color).toBe(INK.success)
   expect(await ui.find({ type: 'Text', text: /still running/ })).toBeUndefined()
 
   // The ✻ sits in a cell two wide, in a row a blank line below the reply, as the engine lays it out.
@@ -92,7 +97,7 @@ test('a turn that ended with a shell running is coloured and says so until the s
 
   const ui = await $.ui.mount(ROW('r1', { durationMs: 5_000 }))
   expect(await line(ui)).toBe('✻Brewed for 5s · done 12:34 PM · 1 shell still running')
-  expect((await ui.find({ type: 'Text', text: /still running/ }))?.props.dimColor).toBe(true)
+  expect((await ui.find({ type: 'Text', text: /still running/ }))?.props.color).toBe(INK.dim)
 
   // A second shell, then each one's notification: the drawn line follows without a remount.
   await background($, 'b2')
@@ -265,6 +270,30 @@ test("a shell whose notification never came ends when the turn's end no longer l
   await ui.unmount()
 })
 
+test("a refused agent list at the turn's end still ends the shells the turn's end no longer lists", async ($, on) => {
+  const time = mock.clock(on, { now: AT })
+  engine(on)
+  on('classic.Stop', () => ({}))
+  // A background agent that runs, spawned after the turn ended (so its line is the mod's): d.ts 2.1.346
+  // AgentSpawnResult's `model` and `agentId`.
+  on('agent.spawn', () => ({ model: 'claude-sonnet-5-5', agentId: 'a1' }))
+  // `$.agent.list()` is a hookable op (d.ts 2.1.346, `'agent.list': NoArgs`): a hook above may refuse it, or it throws.
+  on('agent.list', () => {
+    throw new Error('refused')
+  })
+  await background($, 'b1')
+  await finish($, 4000)
+  await time.advance(1000)
+  await $.agent.spawn({ prompt: 'p', description: 'd', subagentType: 'worker', tool_use_id: 'tu-a', background: true } as never)
+
+  const ui = await $.ui.mount(ROW('r1', { durationMs: 4000 }))
+  expect(await line(ui)).toBe('✻Brewed for 4s · done 12:34 PM · 1 shell still running')
+
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: [] } as never)
+  expect(await line(ui)).toBe('✻Brewed for 4s · done 12:34 PM')
+  await ui.unmount()
+})
+
 test('a call that did not go to the background is not a running shell', async ($, on) => {
   mock.clock(on, { now: AT })
   engine(on)
@@ -341,6 +370,24 @@ test("a row whose record dropped out stays the engine's, and never takes a newer
   const newest = await $.ui.mount(ROW('new', { durationMs: 5000 }))
   expect(await line(newest)).toBe('✻Brewed for 5s · done 3:55 PM')
   await newest.unmount()
+})
+
+test('capMap drops the oldest entries past the cap, but never one it is told is live', () => {
+  // A turn-end row's claim on a kept record is live; a marker of a row whose record dropped out is not.
+  const claims = new Map<string, number>([
+    ['live-old', 7],
+    ['m1', -1],
+    ['m2', -1],
+    ['live', 8],
+    ['m3', -1],
+  ])
+  expect(capMap(claims, 3, row => claims.get(row) !== -1)).toEqual(['m1', 'm2'])
+  expect([...claims.keys()]).toEqual(['live-old', 'live', 'm3'])
+
+  // With nothing live it drops by age alone, a Set's entries too.
+  const marks = new Set(['a', 'b', 'c'])
+  expect(capMap(marks, 1)).toEqual(['a', 'b'])
+  expect([...marks]).toEqual(['c'])
 })
 
 test('turnLine holds the words', () => {

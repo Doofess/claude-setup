@@ -3,6 +3,7 @@ name: engine-scout
 description: Read-only scout for Claude Code facts. Use to learn what the installed engine does (a setting, a frontmatter field, a mod surface, a hook event) from the binary, claude-code.d.ts, the docs and live probes. Returns dated findings and a notes file; changes nothing in the repo.
 model: sonnet
 effort: medium
+color: cyan
 tools: Read, Grep, Glob, Bash, PowerShell, WebFetch, WebSearch, Write
 skills:
   - setup:live-check

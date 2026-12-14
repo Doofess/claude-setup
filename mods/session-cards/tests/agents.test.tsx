@@ -1,16 +1,18 @@
-import type { ThemeKey } from 'claude-code'
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 import { neon, NEON_MS } from '../hooks/neon'
-import { effortColour, effortLetters, fmtElapsed, fmtTokens, modelColour } from '../hooks/register'
+import { effortColour, effortLetters, fmtElapsed, fmtTokens, modelColour, palette, REFERENCE } from '../hooks/register'
 
 type On = Parameters<TestBody>[1]
+
+/** The cards' colours: the palette on the dark reference background, which a session that finds no other draws on. */
+const INK = palette(REFERENCE)
 
 test('modelColour names the family colour', () => {
   expect(modelColour('claude-opus-5-5')).toBe('claude')
   expect(modelColour('Sonnet')).toBe('ide')
   expect(modelColour('haiku')).toBe('planMode')
-  expect(modelColour('claude-fable-5-1')).toBe('remember')
+  expect(modelColour('claude-fable-5-1')).toBe('fable')
   expect(modelColour('Mythos')).toBe('text')
   expect(modelColour('other')).toBeUndefined()
 })
@@ -25,8 +27,8 @@ test('effortColour names the level colour', () => {
 })
 
 test('xhigh and max are the effort picker\'s still frames, letter by letter', () => {
-  // The status bar's frames: xhigh's shimmer lit on its middle letter, max's rainbow going on from the bolt's red
-  // (yellow and green in turn: orange is Opus's key and blue Fable's, so the rainbow leaves them out).
+  // The row's own frames: xhigh's middle letter bold, max's rainbow going on from the bolt's red (yellow and green in
+  // turn: the row keeps each effort colour apart from each model's, and orange is Opus's and magenta Fable's).
   expect(effortLetters('xhigh')).toEqual([
     { text: 'x', color: 'autoAccept' },
     { text: 'h', color: 'autoAccept' },
@@ -157,21 +159,21 @@ test('test_agent_row_shows_type_model_effort_and_action', async ($, on) => {
   expect(await line(ui)).toBe('\uf0c0 Running worker · \u{F06A9} Sonnet \u{F0E7} high  Searching cwd in reference.md   48s · 72k')
   expect((await ui.find({ type: 'Box' }))?.props.flexDirection).toBe('row')
 
-  // An Agent row never folds into the engine's count line, so its icon and verb take the permission key, as the
-  // other tool rows do (the user's decision of 2026-12-06).
-  expect((await ui.find({ type: 'Text', text: /^\u{F0C0} $/u }))?.props.color).toBe('permission')
+  // An Agent row never folds into the engine's count line, so its icon and verb take the permission colour, as the
+  // other tool rows do (the user's decision of 2026-12-06). The icons are marks (#321): one with their word on dark.
+  expect((await ui.find({ type: 'Text', text: /^\u{F0C0} $/u }))?.props.color).toBe(INK.permissionMark)
   const verb = await ui.find({ type: 'Text', text: /^Running$/ })
   expect(verb?.props.bold).toBe(true)
-  expect(verb?.props.color).toBe('permission')
-  expect((await ui.find({ type: 'Text', text: /Sonnet/ }))?.props.color).toBe('ide')
+  expect(verb?.props.color).toBe(INK.permission)
+  expect((await ui.find({ type: 'Text', text: /Sonnet/ }))?.props.color).toBe(INK.ide)
   // The status bar's robot (md-robot) goes before the model, in the model's colour.
-  expect((await ui.find({ type: 'Text', text: /^\u{F06A9} $/u }))?.props.color).toBe('ide')
-  expect((await ui.find({ type: 'Text', text: /^ \u{F0E7} $/u }))?.props.color).toBe('error')
-  expect((await ui.find({ type: 'Text', text: /^high$/ }))?.props.color).toBe('error')
+  expect((await ui.find({ type: 'Text', text: /^\u{F06A9} $/u }))?.props.color).toBe(INK.ideMark)
+  expect((await ui.find({ type: 'Text', text: /^ \u{F0E7} $/u }))?.props.color).toBe(INK.errorMark)
+  expect((await ui.find({ type: 'Text', text: /^high$/ }))?.props.color).toBe(INK.error)
 
   for (const t of await ui.findAll({ type: 'Text' })) {
     if (!/^(\u{F0C0} |Running|\u{F06A9} |Sonnet| \u{F0E7} |high)$/u.test(t.text)) {
-      expect(t.props.color).toBe('text')
+      expect(t.props.color).toBe(INK.text)
     }
   }
 
@@ -211,12 +213,12 @@ test('test_finished_agent_row', async ($, on) => {
 
   const failed = await $.ui.mount(ROW(TU, { isRunning: false, isErrored: true }))
   expect(await line(failed)).toBe('\uf0c0 Ran worker · \u{F06A9} Sonnet \u{F0E7} high  done ✗   48s · 72k')
-  expect((await failed.find({ type: 'Text', text: /✗/ }))?.props.color).toBe('error')
+  expect((await failed.find({ type: 'Text', text: /✗/ }))?.props.color).toBe(INK.errorMark)
   await failed.unmount()
 
   const stopped = await $.ui.mount(ROW(TU, { isRunning: false, isInterrupted: true }))
   expect(await line(stopped)).toBe('\uf0c0 Ran worker · \u{F06A9} Sonnet \u{F0E7} high  done (stopped)   48s · 72k')
-  expect((await stopped.find({ type: 'Text', text: /stopped/ }))?.props.color).toBe('text')
+  expect((await stopped.find({ type: 'Text', text: /stopped/ }))?.props.color).toBe(INK.text)
   await stopped.unmount()
 })
 
@@ -239,14 +241,14 @@ test('test_unknown_agent_row_shows_the_description', async ($, on) => {
   const running = await $.ui.mount(ROW('never-seen'))
   expect(await line(running)).toBe('\uf0c0 Running worker  Implement Task 1')
   expect((await running.find({ type: 'Text', text: /^Running$/ }))?.props.bold).toBe(true)
-  expect((await running.find({ type: 'Text', text: /^Running$/ }))?.props.color).toBe('permission')
-  expect((await running.find({ type: 'Text', text: /^\uf0c0 $/ }))?.props.color).toBe('permission')
-  expect((await running.find({ type: 'Text', text: /Implement Task 1/ }))?.props.color).toBe('text')
+  expect((await running.find({ type: 'Text', text: /^Running$/ }))?.props.color).toBe(INK.permission)
+  expect((await running.find({ type: 'Text', text: /^\uf0c0 $/ }))?.props.color).toBe(INK.permissionMark)
+  expect((await running.find({ type: 'Text', text: /Implement Task 1/ }))?.props.color).toBe(INK.text)
   await running.unmount()
 
   const done = await $.ui.mount(ROW('never-seen', { isRunning: false, isErrored: true }))
   expect(await line(done)).toBe('\uf0c0 Ran worker  Implement Task 1')
-  expect((await done.find({ type: 'Text', text: /^Ran$/ }))?.props.color).toBe('permission')
+  expect((await done.find({ type: 'Text', text: /^Ran$/ }))?.props.color).toBe(INK.permission)
   await done.unmount()
 })
 
@@ -368,6 +370,64 @@ test('a background agent is done when its turn completes', async ($, on) => {
 
   const ui = await $.ui.mount(ROW(TU, { isRunning: false }))
   expect(await line(ui)).toMatch(/^\u{F0C0} Ran worker .* done {3}5s · /u)
+  await ui.unmount()
+})
+
+/** One of `$.agent.list()`'s entries, in AgentInfo's shape (d.ts 2.1.346, `export type AgentInfo`; `'agent.list': AgentInfo[]`). */
+const listed = (id: string, taskStatus: 'running' | 'completed' | 'failed' | 'killed') => ({
+  id,
+  description: 'Implement Task 1',
+  type: 'worker',
+  status: taskStatus === 'running' ? 'running' : taskStatus,
+  kind: 'local_agent',
+  taskStatus,
+  label: 'Implement Task 1',
+  startTime: 0,
+  cwd: 'C:/dev',
+  tokenCount: 0,
+})
+
+test("a background agent the session no longer runs is done at the turn's end, though no turn.complete came", async ($, on) => {
+  const time = mock.clock(on)
+  engine(on)
+  const agents: object[] = []
+  on('agent.list', () => ({ value: agents }) as never)
+  on('classic.Stop', () => ({}))
+  const stop = () => $.classic.Stop({ stop_hook_active: false } as never)
+
+  const { agentId } = await spawn($, true)
+  await time.advance(5000)
+
+  // Still listed as running: the row runs on.
+  agents.push(listed(agentId as string, 'running'))
+  await stop()
+  await time.advance(1000)
+  const running = await $.ui.mount(ROW(TU, { isRunning: false }))
+  expect(await line(running)).toMatch(/^\u{F0C0} Running worker .* 6s · /u)
+  await running.unmount()
+
+  // Stopped (TaskStop, a kill) with no turn.complete: listed as killed, or not listed at all, it is over.
+  agents.splice(0, agents.length, listed(agentId as string, 'killed'))
+  await stop()
+  await time.advance(10_000)
+  const done = await $.ui.mount(ROW(TU, { isRunning: false }))
+  expect(await line(done)).toMatch(/^\u{F0C0} Ran worker .* done {3}6s · /u)
+  await done.unmount()
+})
+
+test('a background agent missing from the list is done', async ($, on) => {
+  const time = mock.clock(on)
+  engine(on)
+  on('agent.list', () => ({ value: [] }) as never)
+  on('classic.Stop', () => ({}))
+
+  await spawn($, true)
+  await time.advance(2000)
+  await $.classic.Stop({ stop_hook_active: false } as never)
+  await time.advance(10_000)
+
+  const ui = await $.ui.mount(ROW(TU, { isRunning: false }))
+  expect(await line(ui)).toMatch(/^\u{F0C0} Ran worker .* done {3}2s · /u)
   await ui.unmount()
 })
 
@@ -518,6 +578,50 @@ test('a finished row redraws when its agent is resumed (SendMessage), and not ea
   await ui.unmount()
 })
 
+/** A SendMessage resume as the engine raises it (2.1.337, as in the test above): agent.spawn again, `resume` naming the agent. */
+const resume = ($: Raise, agentId: string) =>
+  $.agent.spawn({
+    prompt: 'Reply with the word two, then stop.',
+    description: 'Reply one and stop',
+    subagentType: 'worker',
+    tool_use_id: 'send1',
+    background: true,
+    resume: { agentId },
+  } as never)
+
+test("a resumed row runs from the resume without the last run's action", async ($, on) => {
+  const time = mock.clock(on)
+  engine(on, { toolUses: [{ name: 'Grep', input: { pattern: 'cwd', path: 'reference.md' } }] })
+
+  const { agentId } = await spawn($)
+  await step($, agentId as string)
+  await time.advance(5000)
+  await finish($, agentId as string)
+  await time.advance(60_000)
+
+  await resume($, agentId as string)
+  await time.advance(2000)
+
+  // Until its first step ends the resumed run has done nothing yet: the row says what the agent was asked to do.
+  const ui = await $.ui.mount(ROW(TU, { isRunning: false }))
+  expect(await line(ui)).toMatch(/^\u{F0C0} Running worker .* {2}Implement Task 1 {3}2s · /u)
+  await ui.unmount()
+})
+
+test('a message to an agent that still runs keeps its start', async ($, on) => {
+  const time = mock.clock(on)
+  engine(on)
+
+  const { agentId } = await spawn($, true)
+  await time.advance(5000)
+  await resume($, agentId as string)
+  await time.advance(2000)
+
+  const ui = await $.ui.mount(ROW(TU, { isRunning: false }))
+  expect(await line(ui)).toMatch(/^\u{F0C0} Running worker .* {3}7s · /u)
+  await ui.unmount()
+})
+
 test("a subagent's effort shows while its first step still streams", async ($, on) => {
   mock.clock(on)
   on('session.cwd', () => ({ value: 'C:/dev' }))
@@ -577,18 +681,11 @@ test('a step bumps the tick once at its end, and once more at its start when it 
   await ui.unmount()
 })
 
-/** ThemeKey in claude-code.d.ts (2.1.337): the colours that follow the person's theme, light, dark, daltonized or ansi. */
-const THEME_KEYS = new Set([
-  'text', 'inverseText', 'inactive', 'subtle', 'suggestion', 'remember', 'success', 'error', 'warning', 'merged', 'claude',
-  'permission', 'planMode', 'autoAccept', 'promptBorder', 'bashBorder', 'ide', 'diffAdded', 'diffRemoved',
-  'diffAddedDimmed', 'diffRemovedDimmed', 'diffAddedWord', 'diffRemovedWord',
-])
-
 const MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5', 'claude-fable-5-1', 'claude-mythos-1'] as const
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 
 for (const model of MODELS) {
-  test(`every colour on a ${model} row is a theme key, at each effort, running and done`, async ($, on) => {
+  test(`every colour on a ${model} row is one of the palette, at each effort, running and done`, async ($, on) => {
     mock.clock(on)
     engine(on, {}, { status: 'completed' }, model)
 
@@ -609,7 +706,8 @@ for (const model of MODELS) {
       }
     }
 
-    expect([...colours].filter(c => c !== undefined && !THEME_KEYS.has(c as string))).toEqual([])
+    const ink = new Set<unknown>(Object.values(INK))
+    expect([...colours].filter(c => !ink.has(c))).toEqual([])
   })
 }
 
@@ -625,54 +723,12 @@ test('each model and effort level has a colour of its own beside its neighbours'
 
 })
 
-/**
- * The built-in themes' colours for the keys an agent row uses, read from the Claude Code 2.1.337 binary: the theme
- * objects `cce()` returns (`case "light": return k`, "light-ansi" A, "dark-ansi" R, "light-daltonized" y,
- * "dark-daltonized" E, any other name u, the dark theme).
- */
-const PALETTES: Record<string, Partial<Record<ThemeKey, string>>> = {
-  light: { text: 'rgb(0,0,0)', success: 'rgb(44,122,57)', error: 'rgb(171,43,63)', warning: 'rgb(150,108,30)', claude: 'rgb(215,119,87)', permission: 'rgb(87,105,247)', planMode: 'rgb(0,102,102)', autoAccept: 'rgb(135,0,255)', ide: 'rgb(71,130,200)', remember: 'rgb(0,0,255)', bashBorder: 'rgb(255,0,135)' },
-  dark: { text: 'rgb(255,255,255)', success: 'rgb(78,186,101)', error: 'rgb(255,107,128)', warning: 'rgb(255,193,7)', claude: 'rgb(215,119,87)', permission: 'rgb(177,185,249)', planMode: 'rgb(72,150,140)', autoAccept: 'rgb(175,135,255)', ide: 'rgb(71,130,200)', remember: 'rgb(177,185,249)', bashBorder: 'rgb(253,93,177)' },
-  'light-daltonized': { text: 'rgb(0,0,0)', success: 'rgb(0,102,153)', error: 'rgb(204,0,0)', warning: 'rgb(255,153,0)', claude: 'rgb(255,153,51)', permission: 'rgb(51,102,255)', planMode: 'rgb(51,102,102)', autoAccept: 'rgb(135,0,255)', ide: 'rgb(71,130,200)', remember: 'rgb(51,102,255)', bashBorder: 'rgb(0,102,204)' },
-  'dark-daltonized': { text: 'rgb(255,255,255)', success: 'rgb(51,153,255)', error: 'rgb(255,102,102)', warning: 'rgb(255,204,0)', claude: 'rgb(255,153,51)', permission: 'rgb(153,204,255)', planMode: 'rgb(102,153,153)', autoAccept: 'rgb(175,135,255)', ide: 'rgb(71,130,200)', remember: 'rgb(153,204,255)', bashBorder: 'rgb(51,153,255)' },
-  'light-ansi': { text: 'ansi:black', success: 'ansi:green', error: 'ansi:red', warning: 'ansi:yellow', claude: 'ansi:redBright', permission: 'ansi:blue', planMode: 'ansi:cyan', autoAccept: 'ansi:magenta', ide: 'ansi:blueBright', remember: 'ansi:blue', bashBorder: 'ansi:magenta' },
-  'dark-ansi': { text: 'ansi:whiteBright', success: 'ansi:greenBright', error: 'ansi:redBright', warning: 'ansi:yellowBright', claude: 'ansi:redBright', permission: 'ansi:blueBright', planMode: 'ansi:cyanBright', autoAccept: 'ansi:magentaBright', ide: 'ansi:blue', remember: 'ansi:blueBright', bashBorder: 'ansi:magentaBright' },
-}
+// How far apart each model's colour is from every effort level's, in each palette: palette.test.tsx.
 
-// The one pair no key choice can part: dark-ansi draws `claude` and `error` both as redBright, and has no other red,
-// so Opus beside high's bolt (or max's) is one colour there. The colour module, which draws exact colours, ends it.
-const SAME_IN = (theme: string, model: string, colour: string) =>
-  theme === 'dark-ansi' && model === 'claude-opus-5-5' && colour === 'ansi:redBright'
-
-test('in every built-in theme, no model is drawn in a colour of any effort level, nor of another model', () => {
-  for (const [theme, palette] of Object.entries(PALETTES)) {
-    const resolve = (key: ThemeKey | undefined) => {
-      const colour = palette[key ?? 'text']
-      expect([theme, key, colour === undefined]).toEqual([theme, key, false])
-
-      return colour as string
-    }
-
-    const models = MODELS.map(model => resolve(modelColour(model)))
-    expect([theme, new Set(models).size]).toEqual([theme, models.length])
-
-    for (const model of MODELS) {
-      const own = resolve(modelColour(model))
-
-      for (const level of EFFORTS) {
-        // The bolt and each letter of the level: a row reads model, bolt and effort side by side.
-        const colours = [effortColour(level), ...effortLetters(level).map(run => run.color)].map(resolve)
-        const clash = colours.some(colour => colour === own && !SAME_IN(theme, model, colour))
-        expect([theme, model, level, clash]).toEqual([theme, model, level, false])
-      }
-    }
-  }
-})
-
-test('neon is the chalk-animation neon effect in the Fable family key', () => {
+test('neon is the chalk-animation neon effect: dim, then bold', () => {
   expect(NEON_MS).toBe(500)
-  expect(neon(0)).toEqual({ color: 'remember', bold: false, dimColor: true })
-  expect(neon(1)).toEqual({ color: 'remember', bold: true, dimColor: false })
+  expect(neon(0)).toEqual({ bold: false, dim: true })
+  expect(neon(1)).toEqual({ bold: true, dim: false })
   expect(neon(2)).toEqual(neon(0))
 })
 
@@ -688,12 +744,14 @@ test('a running Fable row pulses dim and bold, a finished one is plain bold, Opu
   await step($, agentId as string)
 
   const at0 = await $.ui.mount(ROW(TU))
-  expect(await modelText(at0, /Fable/)).toMatchObject({ color: 'remember', dimColor: true })
+  // The dim frame in the palette's dim grey, the one the engine's dimColor drew over Fable's colour until #321.
+  expect(await modelText(at0, /Fable/)).toMatchObject({ color: INK.dim, bold: false })
+  expect((await modelText(at0, /Fable/))?.dimColor).toBeFalsy()
   await at0.unmount()
 
   await time.advance(NEON_MS)
   const at1 = await $.ui.mount(ROW(TU))
-  expect(await modelText(at1, /Fable/)).toMatchObject({ color: 'remember', bold: true })
+  expect(await modelText(at1, /Fable/)).toMatchObject({ color: INK.fable, bold: true })
   expect((await modelText(at1, /Fable/))?.dimColor).toBeFalsy()
   await at1.unmount()
 
@@ -702,7 +760,7 @@ test('a running Fable row pulses dim and bold, a finished one is plain bold, Opu
     await time.advance(NEON_MS)
     const done = await $.ui.mount(ROW(TU, { isRunning: false }))
     const props = await modelText(done, /Fable/)
-    expect(props).toMatchObject({ color: 'remember', bold: true })
+    expect(props).toMatchObject({ color: INK.fable, bold: true })
     expect(props?.dimColor).toBeFalsy()
     await done.unmount()
   }
@@ -720,9 +778,242 @@ test('an Opus row does not pulse', async ($, on) => {
     if (n) await time.advance(NEON_MS)
     const ui = await $.ui.mount(ROW(TU))
     const props = await modelText(ui, /Opus/)
-    expect(props?.color).toBe('claude')
+    expect(props?.color).toBe(INK.claude)
     expect(props?.dimColor).toBeFalsy()
     expect(props?.bold).toBeFalsy()
     await ui.unmount()
   }
+})
+
+const HOME = 'C:/Users/me'
+const ROOT = 'C:/dev/project'
+const PROJECT_AGENTS = `${ROOT}/.claude/agents`
+const USER_AGENTS = `${HOME}/.claude/agents`
+
+/**
+ * An agent's definition as Claude Code's docs on subagents write one: YAML frontmatter between `---` lines, with
+ * `name`, `description` and an optional `color`, then the prompt.
+ */
+const definition = (name: string, colour?: string) =>
+  `---\nname: ${name}\ndescription: Does the work, as asked\n${colour === undefined ? '' : `color: ${colour}\n`}---\n\nYou are ${name}.\n`
+
+/**
+ * The files beneath the plugin, by path with forward slashes, read again at each call: `fs.read` answers a file's
+ * text (d.ts FsReadCall; rejects when missing), `fs.list` a folder's entries (d.ts 4783, FsEntry at 7627; rejects when
+ * there is no such folder). A file given as an Error is listed but its read rejects with it. Every read and listing
+ * goes to `reads`, so a test can count them.
+ */
+const files = (on: On, tree: Record<string, string | Error>) => {
+  const reads: string[] = []
+  const at = (path: string) => path.replace(/\\/g, '/')
+  mock.env(on, { USERPROFILE: HOME })
+  on('session.root', () => ({ value: ROOT }))
+  on('fs.read', (_, e) => {
+    reads.push(at(e.path))
+    const file = tree[at(e.path)]
+
+    if (file === undefined || file instanceof Error) {
+      throw file ?? new Error('ENOENT')
+    }
+
+    return { value: file }
+  })
+  on('fs.list', (_, e) => {
+    reads.push(`${at(e.path)}/`)
+    const dir = `${at(e.path).replace(/\/$/, '')}/`
+    const names = Object.keys(tree).filter(path => path.startsWith(dir)).map(path => path.slice(dir.length))
+
+    if (names.length === 0) {
+      throw new Error('ENOENT')
+    }
+
+    const entry = (name: string) => ({ name, kind: 'file' as const, size: 100, mtimeMs: 0, isLink: false })
+    return { value: [...new Set(names.map(name => name.split('/')[0] as string))].map(name => (names.includes(name) ? entry(name) : { ...entry(name), kind: 'dir' as const, size: 0 })) }
+  })
+
+  return reads
+}
+
+const spawnAs = ($: Raise, type: string, toolUseId: string) =>
+  $.agent.spawn({ prompt: 'Do Task 1', description: 'Implement Task 1', subagentType: type, tool_use_id: toolUseId, background: false } as never)
+
+/** The Agent call's row for an agent of `type`. */
+const ROW_AS = (toolUseId: string, type: string, props: object = {}) =>
+  ROW(toolUseId, { input: { description: 'Implement Task 1', subagent_type: type }, ...props })
+
+/** The colour of the agent's name on its row: the Text that holds the name alone, after its space. */
+const nameColour = async ($: Raise, type: string, toolUseId: string) => {
+  const ui = await $.ui.mount(ROW_AS(toolUseId, type))
+  const name = await ui.find({ type: 'Text', text: new RegExp(`^ ${type}$`) })
+  await ui.unmount()
+
+  return name?.props.color
+}
+
+const COLOURS = [
+  ['red', 'agentRed'],
+  ['blue', 'agentBlue'],
+  ['green', 'agentGreen'],
+  ['yellow', 'agentYellow'],
+  ['purple', 'agentPurple'],
+  ['orange', 'agentOrange'],
+  ['pink', 'agentPink'],
+  ['cyan', 'agentCyan'],
+] as const
+
+test("an agent's name is drawn in the palette's shade of the colour its definition sets, each of the eight", async ($, on) => {
+  mock.clock(on)
+  engine(on)
+  files(on, Object.fromEntries(COLOURS.map(([colour]) => [`${PROJECT_AGENTS}/${colour}-agent.md`, definition(`${colour}-agent`, colour)])))
+
+  for (const [colour, key] of COLOURS) {
+    const type = `${colour}-agent`
+    await spawnAs($, type, `tu-${colour}`)
+    expect([colour, await nameColour($, type, `tu-${colour}`)]).toEqual([colour, INK[key]])
+
+    const ui = await $.ui.mount(ROW_AS(`tu-${colour}`, type))
+    // The rest of the row keeps its colours: the verb's, the text's.
+    expect((await ui.find({ type: 'Text', text: /^Running$/ }))?.props.color).toBe(INK.permission)
+    expect((await ui.find({ type: 'Text', text: /Implement Task 1/ }))?.props.color).toBe(INK.text)
+    await ui.unmount()
+  }
+})
+
+test("an agent with no colour of its own keeps today's look: no color line, an unknown one, no file, an unreadable one, a built-in type", async ($, on) => {
+  mock.clock(on)
+  engine(on)
+  files(on, {
+    [`${PROJECT_AGENTS}/plain.md`]: definition('plain'),
+    [`${PROJECT_AGENTS}/odd.md`]: definition('odd', 'magenta'),
+    [`${PROJECT_AGENTS}/locked.md`]: new Error('EACCES'),
+    [`${PROJECT_AGENTS}/loose.md`]: 'name: loose\ncolor: red\n', // no frontmatter: the lines are the prompt's
+  })
+
+  for (const type of ['plain', 'odd', 'locked', 'loose', 'missing', 'general-purpose', 'Explore']) {
+    await spawnAs($, type, `tu-${type}`)
+    expect([type, await nameColour($, type, `tu-${type}`)]).toEqual([type, INK.text])
+  }
+})
+
+test("an agent's definition is found by the name it gives, in the project's folder before the user's", async ($, on) => {
+  mock.clock(on)
+  engine(on)
+  files(on, {
+    // Claude Code names an agent by its frontmatter's `name`, whatever the file is called.
+    [`${PROJECT_AGENTS}/reviewer.md`]: definition('code-reviewer', 'green'),
+    [`${PROJECT_AGENTS}/shared.md`]: definition('shared', 'blue'),
+    [`${USER_AGENTS}/shared.md`]: definition('shared', 'red'),
+    [`${USER_AGENTS}/mine.md`]: definition('mine', '"orange"'),
+  })
+
+  const cases = [['code-reviewer', INK.agentGreen], ['shared', INK.agentBlue], ['mine', INK.agentOrange]] as const
+
+  for (const [type, colour] of cases) {
+    await spawnAs($, type, `tu-${type}`)
+    expect([type, await nameColour($, type, `tu-${type}`)]).toEqual([type, colour])
+  }
+})
+
+test("a row the mod never saw spawn (as after a hot reload) draws its agent's name in its colour too", async ($, on) => {
+  engine(on)
+  files(on, { [`${PROJECT_AGENTS}/worker.md`]: definition('worker', 'cyan') })
+
+  const ui = await $.ui.mount(ROW('never-seen'))
+  expect(await line(ui)).toBe('\uf0c0 Running worker  Implement Task 1')
+  expect((await ui.find({ type: 'Text', text: /^ worker$/ }))?.props.color).toBe(INK.agentCyan)
+  expect((await ui.find({ type: 'Text', text: /Implement Task 1/ }))?.props.color).toBe(INK.text)
+  await ui.unmount()
+})
+
+// A plugin loaded beside the mod: the kit raises `plugin.register` for it as the engine does for a plugin loaded after
+// the mod (d.ts PluginRegisterInput, 2.1.346 at 11670: `name`, and its `root` folder, absolute, which the kit makes).
+test("a plugin's agent is found under the plugin's root, which plugin.register names", { plugins: [{ name: 'designer', register: () => {} }] }, async ($, on) => {
+  mock.clock(on)
+  engine(on)
+  const tree: Record<string, string> = {}
+  files(on, tree)
+  on('plugin.register', (_, e) => {
+    if (e.name === 'designer') {
+      // An agent type is `<plugin>:<agent>`, each folder on the way between joined by `:` (PluginProvides.agents).
+      const root = e.root.replace(/\\/g, '/')
+      tree[`${root}/agents/design-critic.md`] = definition('design-critic', 'pink')
+      tree[`${root}/agents/review/deep.md`] = definition('deep', 'purple')
+    }
+
+    return { allow: true }
+  })
+
+  const cases = [['designer:design-critic', INK.agentPink], ['designer:review:deep', INK.agentPurple], ['other:design-critic', INK.text]] as const
+
+  for (const [type, colour] of cases) {
+    await spawnAs($, type, `tu-${type}`)
+    expect([type, await nameColour($, type, `tu-${type}`)]).toEqual([type, colour])
+  }
+})
+
+test('each definition is read once a session, however many agents of its type spawn and draw', async ($, on) => {
+  const time = mock.clock(on)
+  engine(on)
+  const reads = files(on, {
+    [`${PROJECT_AGENTS}/worker.md`]: definition('worker', 'red'),
+    [`${PROJECT_AGENTS}/helper.md`]: definition('helper'),
+    [`${USER_AGENTS}/mine.md`]: definition('mine', 'blue'),
+  })
+
+  for (let i = 0; i < 50; i++) {
+    for (const type of ['worker', 'helper', 'mine', 'general-purpose']) {
+      await spawnAs($, type, `tu-${type}-${i}`)
+      await nameColour($, type, `tu-${type}-${i}`)
+      await time.advance(1000)
+    }
+  }
+
+  // Each folder listed once, each file in it read once: the user's folder is reached for `mine` and the built-in type.
+  const counts: Record<string, number> = {}
+  for (const path of reads) {
+    counts[path] = (counts[path] ?? 0) + 1
+  }
+
+  expect(counts).toEqual({
+    [`${PROJECT_AGENTS}/`]: 1,
+    [`${PROJECT_AGENTS}/worker.md`]: 1,
+    [`${PROJECT_AGENTS}/helper.md`]: 1,
+    [`${USER_AGENTS}/`]: 1,
+    [`${USER_AGENTS}/mine.md`]: 1,
+  })
+})
+
+test('past a thousand agent types only the newest thousand keep their colour: an older one is read again', { plugins: [{ name: 'many', register: () => {} }], timeoutMs: 60_000 }, async ($, on) => {
+  mock.clock(on)
+  engine(on)
+  const tree: Record<string, string> = {}
+  const reads = files(on, tree)
+  let root = ''
+  on('plugin.register', (_, e) => {
+    if (e.name === 'many') {
+      root = e.root.replace(/\\/g, '/')
+    }
+
+    return { allow: true }
+  })
+
+  // The kit loads the plugins at the test's first call on `$`, raising their plugin.register.
+  await spawnAs($, 'general-purpose', 'tu-first')
+  expect(root).not.toBe('')
+
+  // A plugin's agent is read alone, by its path under the root: one read for each type looked up.
+  const type = (i: number) => `many:a${i}`
+  const read = (i: number) => reads.filter(path => path === `${root}/agents/a${i}.md`).length
+
+  for (let i = 0; i <= 1000; i++) {
+    tree[`${root}/agents/a${i}.md`] = definition(`a${i}`, 'green')
+    await spawnAs($, type(i), `tu-${i}`)
+  }
+
+  expect([read(0), read(1000)]).toEqual([1, 1])
+
+  // a1000 is among the newest thousand: kept. a0 dropped out as a1000 came: read again, and drawn in its colour.
+  await spawnAs($, type(1000), 'tu-again-1000')
+  expect(await nameColour($, type(0), 'tu-0')).toBe(INK.agentGreen)
+  expect([read(0), read(1000)]).toEqual([2, 1])
 })
