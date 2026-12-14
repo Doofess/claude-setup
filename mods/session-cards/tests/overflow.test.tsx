@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { hintPieces, palette, placeRow, REFERENCE } from '../hooks/register'
-import { copy, engine, measure, type On, type Raise, STATUS, start, usage } from './engine'
+import { copy, engine, HINT_ROW, measure, NOW, type On, type Raise, STATUS, start, USER_SETTINGS, usage } from './engine'
 
 /** The palette on the dark reference background, which a session that finds no other draws on. */
 const INK = palette(REFERENCE)
@@ -12,17 +12,6 @@ const CLOCK = '\u{F0150}'
 /** Where the engine starts the status line and the hint line, and the margin it keeps (measured on 2.1.310). */
 const HINT_X = 2
 const MARGIN = 4
-
-const HINT_ROW = (hint: string, columns: number, extra: object = {}) =>
-  ({
-    plugin: 'session-cards',
-    surface: 'terminal',
-    component: 'PromptHint',
-    requestId: 'h1',
-    props: { isDraft: false, isWorking: false, hint },
-    viewport: { columns, rows: 30 },
-    ...extra,
-  }) as const
 
 // A turn runs: the engine's pills stay, since a plugin's /tasks would wait for the turn to end.
 const WORKING = (hint: string, columns: number) => HINT_ROW(hint, columns, { props: { isDraft: false, isWorking: true, hint } })
@@ -120,6 +109,42 @@ test('at no width does the bar keep a reset time without its meter', async ($, o
   }
 })
 
+// The footer's columns are the status line's props (d.ts StatusLine `columns`: "The columns of the footer's row, the
+// setting's padding among them"); the hint line has only the window's. Once the status line has drawn, the hint line
+// lays out at the status line's width, so the two lines are one layout whatever the footer keeps.
+test('the hint line lays out at the width the status line was drawn at', async ($, on) => {
+  const time = engine(on)
+  await start($)
+
+  const bar = await drawnLine($, STATUS(110))
+  await time.advance(100)
+  const row = await drawnLine($, HINT_ROW(HINT, 124))
+  expect(bar).not.toContain('41%')
+  expect(row).toContain('7D ████████ 41%  → 3d4h')
+  expect(hintBlock(row, '7D')).toBe(blockColumn(bar, '5H'))
+})
+
+// Live at 60 columns in dontAsk mode (c60.png, the live check of f3c5690): the hint line showed none of the dropped
+// pieces. The plan meters, which outrank the cost on the bar, can never fit the 12 cells after the hint, yet the cost
+// and the session time dropped first, by rank, and then the meters too.
+test('a piece too wide for the room after the hint drops first, so the cost still fits at a 60-column window', async ($, on) => {
+  const time = engine(on, {
+    usage: () => usage({ startedAt: NOW - 20_000, context: { tokens: 37_000, window: 1_000_000 }, cost: { usd: 0.05 } }),
+    label: () => 'Opus 5.5',
+    vcs: () => copy('https://github.com/Doofess/claude-setup.git', 'worktree-agent-ae6698831d44487a6'),
+    files: { [USER_SETTINGS]: { autoCompactWindow: 400_000, effortLevel: 'high' } },
+    mode: () => 'dontAsk',
+  })
+  await start($)
+
+  await drawnLine($, { ...STATUS(56), viewport: { columns: 60, rows: 30 } } as never)
+  await time.advance(100)
+  const row = await drawnLine($, HINT_ROW(BYPASS, 60))
+  // `⏵⏵ don't ask on · ` (18 cells, the engine's) and the shield's hint, then the cost at the margin.
+  expect(row).toBe(`${SHIELD} ${BYPASS}        $ 0.05`)
+  expect(18 + cellsOf(row)).toBe(60 - MARGIN - HINT_X)
+})
+
 test('with only the cost and the session time dropped, they end at the margin', async ($, on) => {
   engine(on, { usage: () => usage({ rateLimits: [] }) })
   await start($)
@@ -202,16 +227,65 @@ test('with nothing dropped the engine\'s line stays', async ($, on) => {
 })
 
 test('the bar steps aside for a status line command that prints, and the hint line then draws none of its pieces', async ($, on) => {
-  engine(on)
+  const time = engine(on)
   await start($)
 
   // Non-null `text`: the command's output, untouched, as the engine draws it.
   expect(await drawnLine($, STATUS(120, 'cmd-out'))).toBe('engine cmd-out')
+  await time.advance(100)
   expect(await drawnLine($, HINT_ROW(HINT, 124))).toBe(`engine ${HINT}`)
 
   // Null (no command, an empty or failing one, or none printed yet): the mod's bar, and its pieces on the hint line.
   expect(await drawnLine($, STATUS(120))).toContain('Doofess/claude-setup')
+  await time.advance(100)
   expect(await drawnLine($, HINT_ROW(HINT, 124))).toContain('$ 1.23')
+})
+
+// Nothing draws the hint line again for the status line's own props, so the status line's draw tells it, through
+// state the hint line reads, written once that draw has ended (a draw's own write is refused: agent-wiki
+// shared/notes/claude-code/2026-12-14-mod-statusline-redraw-text-chain-2.1.346.md, section 2).
+test('a hint line already drawn loses the pieces as soon as a status line command prints, and gets them back when it stops', async ($, on) => {
+  const time = engine(on)
+  await start($)
+
+  const hint = await $.ui.mount(HINT_ROW(HINT, 124))
+  expect(await line(hint as never)).toContain('$ 1.23')
+
+  // The command's first output arrives: the status line is asked again, the hint line is not.
+  await drawnLine($, STATUS(120, 'cmd-out'))
+  await time.advance(100)
+  expect(await line(hint as never)).toBe(`engine ${HINT}`)
+
+  // It prints nothing now (`text` null again): the bar is back, and its pieces with it.
+  await drawnLine($, STATUS(120))
+  await time.advance(100)
+  expect(await line(hint as never)).toContain('$ 1.23')
+  await hint.unmount()
+})
+
+test('a write refused while a draw still runs is made again a moment later', async ($, on) => {
+  const time = engine(on)
+  // The engine refuses a state write made while a draw is being dispatched (2.1.346 observed, the note above,
+  // section 2: `state.set: denied: it was made while ui.render is being dispatched`); here the next two are refused.
+  let refuse = 0
+  on('state.set', (_, e, next) => {
+    if ((e as { key: string }).key === 'footer' && refuse > 0) {
+      refuse--
+      return { deny: 'it was made while ui.render is being dispatched, and drawing is pure' } as never
+    }
+
+    return next(e)
+  })
+  await start($)
+
+  const hint = await $.ui.mount(HINT_ROW(HINT, 124))
+  refuse = 2
+  await drawnLine($, STATUS(120, 'cmd-out'))
+  await time.advance(1)
+  expect(await line(hint as never)).toContain('$ 1.23')
+  await time.advance(200)
+  expect(await line(hint as never)).toBe(`engine ${HINT}`)
+  await hint.unmount()
 })
 
 test('while a turn runs, a pill hint keeps the engine\'s line and the pieces go in its tail, a meter without its blocks', async ($, on) => {
@@ -309,12 +383,14 @@ test('the PR badge comes from Claude Code\'s own hint, so a branch with an open 
   engine(on, { mode: () => 'dontAsk' })
   await start($)
 
-  const row = await drawnLine($, HINT_ROW(`${BYPASS} · PR #328`, 80))
-  expect(row).toContain('PR #328')
-
-  const ui = await $.ui.mount(HINT_ROW(`${BYPASS} · PR #328`, 124))
-  expect((await ui.find({ type: 'Link' }))?.props.href).toBe('https://github.com/Doofess/claude-setup/pull/328')
-  await ui.unmount()
+  // At 80 the cost and the session time fit after it; the badge's number is its link (a Link's text carries its href).
+  for (const columns of [80, 124]) {
+    const ui = await $.ui.mount(HINT_ROW(`${BYPASS} · PR #328`, columns))
+    expect([columns, (await ui.find({ type: 'Link' }))?.props.href]).toEqual([columns, 'https://github.com/Doofess/claude-setup/pull/328'])
+    expect([columns, (await ui.find({ type: 'Text', text: /^328$/ }))?.props.underline]).toEqual([columns, true])
+    await ui.unmount()
+  }
+  expect(await drawnLine($, HINT_ROW(`${BYPASS} · PR #328`, 80))).toContain('$ 1.23 │ ')
 
   // No PR on the branch, no badge: the mod adds none of its own.
   expect(await drawnLine($, HINT_ROW(BYPASS, 80))).not.toContain('PR #')

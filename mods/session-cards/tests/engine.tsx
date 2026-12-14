@@ -5,14 +5,15 @@ import { mock, type TestBody } from 'claude-code/testing'
 export type On = Parameters<TestBody>[1]
 export type Raise = Parameters<TestBody>[0]
 
-/** statusbar.py's demo time: its reset countdowns read 2h10m and 3d4h from here. */
+/** The tests' time: the demo figures' reset countdowns read 2h10m and 3d4h from here. */
 export const NOW = 1_700_000_000_000
 export const HOME = 'C:/Users/me'
 export const CWD = 'C:/dev/claude-setup'
 export const USER_SETTINGS = `${HOME}/.claude/settings.json`
 
 /**
- * statusbar.py's DEMO, as the engine hands it to a mod (2.1.346 d.ts: SessionUsage at its `$.session.usage()`,
+ * The demo figures (an Opus session 1h33m in, its context at 11%, the plan windows at 23% and 41%, $1.23 spent),
+ * as the engine hands them to a mod (2.1.346 d.ts: SessionUsage at its `$.session.usage()`,
  * SessionRateLimit's `kind`, `percentUsed` and ISO `resetsAt`; observed in turn.complete in agent-wiki
  * shared/notes/claude-code/2026-12-13-mod-statusbar-port-refresh-2.1.346.md, section 1).
  */
@@ -125,5 +126,17 @@ export const STATUS = (columns: number, text: string | null = null) =>
     props: { text, isManaged: false, isWorking: false, maxRows: 5, columns },
   }) as const
 
-/** Each Nerd Font icon as one space, as statusbar.py's `plain` shows it, to read without the font. */
+/** The hint line as the engine asks for it (d.ts PromptHint), in a window `columns` wide. */
+export const HINT_ROW = (hint: string, columns: number, extra: object = {}) =>
+  ({
+    plugin: 'session-cards',
+    surface: 'terminal',
+    component: 'PromptHint',
+    requestId: 'h1',
+    props: { isDraft: false, isWorking: false, hint },
+    viewport: { columns, rows: 30 },
+    ...extra,
+  }) as const
+
+/** Each Nerd Font icon (a private-use code point) as one space, to read a line without the font. */
 export const plain = (text: string | undefined) => (text ?? '').replace(/[\u{E000}-\u{F8FF}\u{F0000}-\u{FFFFD}]/gu, ' ')

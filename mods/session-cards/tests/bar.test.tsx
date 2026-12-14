@@ -26,7 +26,7 @@ type Drawn = { findAll: (q: { type: 'Text' }) => Promise<{ text: string; props: 
 /** The bar's text: the one Text that holds the line. */
 const bar = async (ui: Drawn) => (await ui.findAll({ type: 'Text' }))[0]?.text
 
-test('the bar draws statusbar.py\'s demo row in the status line', async ($, on) => {
+test('the bar draws the demo figures in the status line', async ($, on) => {
   engine(on)
   await start($)
 
@@ -104,11 +104,12 @@ test('the model and its effort stay together', async ($, on) => {
   expect(line).toContain('high')
 })
 
-test('the pieces drop by importance, and the repo, branch, model and context always stay, the repo first', async ($, on) => {
+test('the pieces drop by importance, and the branch, model and context always stay, the repo giving up its cells first', async ($, on) => {
   engine(on)
   await start($)
   const markers = { 'session time': '1h33m', cost: '$ 1.23', '7d reset': '→ 3d4h', '5h reset': '→ 2h10m', '7d meter': '41%', '5h meter': '23%' }
   const goneAt: Record<string, number> = {}
+  let repoGone: number | undefined
 
   for (let columns = 200; columns > 10; columns--) {
     const line = plain((await drawn($, columns)).line)
@@ -123,13 +124,18 @@ test('the pieces drop by importance, and the repo, branch, model and context alw
       expect([columns, line.includes(stays)]).toEqual([columns, true])
     }
 
-    // The repo gives up its cells first; the branch, past it, keeps its first letter at least.
-    expect([columns, /^ *(?:Doofess\/)?c/.test(line)]).toEqual([columns, true])
+    // The repo gives up its cells first and the branch, past it, keeps its first letter at least; once the line is too
+    // wide even so, the repo goes, for good (the owner's Q89, #317), and the branch stays.
+    const repo = /^ *(?:Doofess\/)?c/.test(line)
+    repoGone ??= repo ? undefined : columns
+    expect([columns, repo]).toEqual([columns, repoGone === undefined])
     expect([columns, / m(?:ain|a?i?…) │/.test(line), !line.includes('main') && /claude-setup/.test(line)]).toEqual([columns, true, false])
   }
 
   expect(Object.keys(goneAt)).toEqual(Object.keys(markers))
   expect(new Set(Object.values(goneAt)).size).toBeGreaterThan(1)
+  // At a 53-cell footer the repo and the branch at one letter each still leave the line a cell too wide.
+  expect(repoGone).toBe(53)
 })
 
 test('a 116-cell footer keeps the repo whole', async ($, on) => {
@@ -283,8 +289,8 @@ const after = (spans: { text: string; color: unknown; bold: unknown }[], icon: s
   return { icon: spans[at]?.color, letters: spans.slice(at + 1, at + 1 + n).map(s => [s.text, s.color, s.bold]) }
 }
 
-// The three effects stay still, as statusbar.py draws them (the owner's Q83, #322): each is drawn the same a minute on.
-test('xhigh is statusbar.py\'s still shimmer: the violet word with its middle letter in the lighter violet', async ($, on) => {
+// The three effects stay still (the owner's Q83, #322): each is drawn the same a minute on.
+test('xhigh is a still shimmer: the violet word with its middle letter in the lighter violet', async ($, on) => {
   const time = engine(on, { env: { CLAUDE_CODE_EFFORT_LEVEL: 'xhigh' } })
   await start($)
   const still = [...'xhigh'].map((c, i) => [c, i === 2 ? INK.autoAcceptShimmer : INK.autoAccept, false])
@@ -296,7 +302,7 @@ test('xhigh is statusbar.py\'s still shimmer: the violet word with its middle le
   }
 })
 
-test('max is statusbar.py\'s still rainbow: a red bolt, then orange, yellow and green', async ($, on) => {
+test('max is a still rainbow: a red bolt, then orange, yellow and green', async ($, on) => {
   const time = engine(on, { env: { CLAUDE_CODE_EFFORT_LEVEL: 'max' } })
   await start($)
 
@@ -315,7 +321,7 @@ test('max is statusbar.py\'s still rainbow: a red bolt, then orange, yellow and 
   }
 })
 
-test('Fable\'s name is statusbar.py\'s still gold gradient in bold, gold to amber, the robot in the first gold', async ($, on) => {
+test('Fable\'s name is a still gold gradient in bold, gold to amber, the robot in the first gold', async ($, on) => {
   const time = engine(on, { model: () => 'claude-fable-5-1', label: () => 'Fable 5.1' })
   await start($)
   const G = [INK.fableGold1, INK.fableGold2, INK.fableGold3, INK.fableGold4, INK.fableGold5]
@@ -481,7 +487,7 @@ const narrow = (on: Parameters<typeof engine>[0], branch: string) =>
     files: { [USER_SETTINGS]: { autoCompactWindow: 400_000, effortLevel: 'high' } },
   })
 
-test('at an 80-column window the bar is statusbar.py\'s row there, the repo cut to fit', async ($, on) => {
+test('at an 80-column window the bar keeps its pieces, the repo cut to fit', async ($, on) => {
   narrow(on, 'mod-statusbar-317')
   await start($)
 
@@ -504,6 +510,28 @@ test('a branch too long for the window is cut with an ellipsis once the repo is 
   const ui = await $.ui.mount({ ...STATUS(AT_80), viewport: { columns: 80, rows: 30 } } as never)
   expect(plain((await ui.findAll({ type: 'Text' }))[0]?.text)).toBe(line)
   await ui.unmount()
+})
+
+test('where the repo and branch at their shortest still leave the line too wide, the repo goes, the branch takes its room and the context stays whole', async ($, on) => {
+  // Live at 60 columns on a worktree branch (c60.png, the live check of f3c5690): `c… │ w… │ … 37k/36…`, the pieces
+  // that always stay a cell over the 56-cell footer even with the repo and the branch at one letter each, and the
+  // engine cut the context's figure. The repo goes then, not the branch (the owner's Q89, #317: the repo does not
+  // change in a session, and the branch tells worktrees and pull requests apart).
+  narrow(on, 'worktree-agent-ae6698831d44487a6')
+  await start($)
+
+  const line = plain((await drawn($, 60 - 4)).line)
+  expect(line).toBe('  worktr… │   Opus 5.5   high │   ████████ 10%  37k/367k')
+  expect([...line].length).toBe(56)
+})
+
+test('where even without the repo the line cannot fit, the repo stays gone and the engine cuts the line at the row\'s edge', async ($, on) => {
+  // The manual's 40-column picture (statusbar-narrow.png): the branch cut to w…, then the model with its effort and
+  // the context meter, itself cut by the engine.
+  narrow(on, 'worktree-agent-ae6698831d44487a6')
+  await start($)
+
+  expect(plain((await drawn($, 40 - 4)).line)).toStartWith('  w… │   Opus 5.5   high │ ')
 })
 
 const FIVE = (percentUsed: number, inMs?: number) => ({

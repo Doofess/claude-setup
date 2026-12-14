@@ -45,19 +45,19 @@ const ROLES = {
   // dark theme's `remember` it had was `permission`'s lavender, the verb's beside it (#235, item 2); magenta is the
   // widest hue gap between xhigh's violet and high's red.
   fable: [0.50886, 0.25987, 320.298],
-  // The status bar's own (#322), from statusbar.py's 24-bit colours: a meter's green and yellow fills (its orange and
-  // red are `claude` and `error`), the yellow its branch icon shares, and GitLab's orange for a GitLab repo.
+  // The status bar's own (#322), each kept as its colour on the reference: a meter's green and yellow fills (its orange
+  // and red are `claude` and `error`), the yellow its branch icon shares, and GitLab's orange for a GitLab repo.
   meterLow: [0.58779, 0.16873, 149.397], // rgb(76,200,110)
   meterMid: [0.68535, 0.15437, 94.354], // rgb(235,200,60)
   gitlab: [0.54734, 0.1913, 42.955], // rgb(252,109,38), #FC6D26
-  // The bar's still effects (#322, Q83), from statusbar.py's still frames of the /effort picker's animations: xhigh's
-  // shimmer light on its autoAccept violet, and max's rainbow (red, orange, yellow, green).
+  // The bar's still effects (#322, Q83), still frames of the /effort picker's animations: xhigh's shimmer light on its
+  // autoAccept violet, and max's rainbow (red, orange, yellow, green).
   autoAcceptShimmer: [0.66585, 0.10735, 301.198], // rgb(208,180,255)
   rainbowRed: [0.50883, 0.17512, 26.221], // rgb(235,95,87)
   rainbowOrange: [0.587, 0.14545, 45.806], // rgb(245,139,87)
   rainbowYellow: [0.69335, 0.13255, 80.247], // rgb(250,195,95)
   rainbowGreen: [0.62282, 0.11213, 139.081], // rgb(145,200,130)
-  // Fable's name on the bar, statusbar.py's gold gradient (#FFD700 to #FF8C00, linear in RGB) in five stops.
+  // Fable's name on the bar: a gold gradient (#FFD700 to #FF8C00, linear in RGB) in five stops.
   fableGold1: [0.73243, 0.18219, 95.33], // rgb(255,215,0)
   fableGold2: [0.69545, 0.17387, 86.552], // rgb(255,196,0)
   fableGold3: [0.66173, 0.17046, 77.43], // rgb(255,178,0)
@@ -100,8 +100,7 @@ const AGENT_ROW = ['permission', 'claude', 'ide', 'planMode', 'fable', 'text', '
 const APART = 0.05
 
 /**
- * A meter's unfilled cells at each level, from statusbar.py's tracks (each its fill's hue at a third of the
- * brightness): a step from the background, not a word, so no contrast is sought; the step scales with the room the
+ * A meter's unfilled cells at each level, each its fill's hue at a third of the brightness on the reference: a step from the background, not a word, so no contrast is sought; the step scales with the room the
  * background leaves, as a role's does.
  */
 const TRACKS = {

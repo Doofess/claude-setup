@@ -44,6 +44,12 @@ declare module 'claude-code' {
       background: string
       /** The status bar's figures, which its line and the hint line both draw from; null until first gathered. */
       bar: BarData | null
+      /**
+       * The status line as its last draw found it: the footer's width and whether a status line command printed (the
+       * bar then steps aside); the hint line lays out at that width and draws no pieces while it printed. Null until
+       * the status line is first drawn.
+       */
+      footer: { columns: number; aside: boolean } | null
       /** Bumped when an agent record changes and each second while a subagent runs, so Agent rows redraw. */
       agentTick: number
       /** Bumped when a finished agent's record changes (a resume, its end): finished Agent rows redraw on it alone. */
