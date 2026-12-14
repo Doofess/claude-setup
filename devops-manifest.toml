@@ -30,9 +30,9 @@ decided = "#75, #78"
 name = "engine-scout"
 status = "shipped"
 area = "skill-writer"
-does = "The roster's read-only Sonnet medium scout for Claude Code facts, from the installed binary, claude-code.d.ts, the docs and live probes in dontAsk sessions (a probe of the lead's or the designer's session passes its command's arguments); it preloads setup:live-check and writes only its dated notes under the wiki's shared/notes/claude-code/."
+does = "The roster's read-only Sonnet medium scout for Claude Code facts, from the installed binary, claude-code.d.ts, the docs and live probes in dontAsk sessions (a probe of the lead's or the designer's session passes its command's arguments, never copies the user's credentials, and runs in a scratch config folder only with no login, writing any token it shows as <redacted>); it preloads setup:live-check and writes only its dated notes under the wiki's shared/notes/claude-code/."
 needs = ["feature:guard-notes", "feature:guard-git-scout", "feature:skill-live-check-engine-search", "feature:project-plugin"]
-decided = "#75, #78"
+decided = "#75, #78, #329"
 
 [feature.agent-explore]
 name = "User-level Explore agent"
