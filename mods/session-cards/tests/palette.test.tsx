@@ -155,12 +155,11 @@ type Drawn = { findAll: (q: { type: 'Text' | 'Box' }) => Promise<{ props: Record
 
 const MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5', 'claude-fable-5-1', 'claude-mythos-1'] as const
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
-const OVERFLOW = 'C:/Users/me/.claude/statusbar-overflow/s1.json'
 
 /**
  * Draws a row of every kind the mod draws: a turn-end line with a shell still running, a prompt card, a You ran card,
  * command cards, tool rows in each state, an Agent row for each model at each effort, running and done, and hint lines
- * with the PR badge, the pill and the status bar's pieces. Each row's colours (`color`, `borderColor`,
+ * with the PR badge and the pill (the status bar's own colours are bar.test.tsx's). Each row's colours (`color`, `borderColor`,
  * `backgroundColor`, and `dimColor` as the word `dimColor`) go to `colours`. The events and props are in the shapes the d.ts (2.1.346) gives:
  * `AgentSpawnInput` (588), `AgentSpawnResult` (777), `TurnStepInput` (22045), `TurnCompleteInput` (21919), and the
  * render props of `UserMessage` (15170), `ToolUse` (15315), `CommandOutput` (15488), `TurnDuration` (15596) and
@@ -173,12 +172,8 @@ async function everyRow($: Raise, on: On, env: Record<string, string> = {}): Pro
   mock.env(on, { HOME: 'C:/Users/me', ...env })
   on('session.cwd', () => ({ value: 'C:/dev' }))
   on('session.id', () => ({ value: 's1' }))
-  on('fs.read', (_, e) => {
-    if (e.path.replace(/\\/g, '/') !== OVERFLOW) {
-      throw new Error('ENOENT')
-    }
-
-    return { value: JSON.stringify({ written_at: 1, columns: 120, pieces: [[{ text: '$1.23', colour: 'green', bold: false }], [{ text: '12m', colour: null, bold: false }]] }) }
+  on('fs.read', () => {
+    throw new Error('ENOENT')
   })
   on('command.list', () => ({ value: [{ name: 'compact', description: '', source: 'builtin' as const }] }))
   on('prompt.submit', (_, e) => ({ text: e.text }))
@@ -255,12 +250,10 @@ async function everyRow($: Raise, on: On, env: Record<string, string> = {}): Pro
 
 test('every colour a row draws is one of the palette', async ($, on) => {
   const ink = new Set(Object.values(palette(REFERENCE)))
-  // The status bar's own colours come with its pieces, from its record: the bar keeps them until it moves into the mod.
-  const bar = new Set(['green'])
   const drawn = (await everyRow($, on)).filter(c => c !== undefined)
 
   expect(drawn.length).toBeGreaterThan(100)
-  expect([...new Set(drawn)].filter(c => !ink.has(c as string) && !bar.has(c as string))).toEqual([])
+  expect([...new Set(drawn)].filter(c => !ink.has(c as string))).toEqual([])
 })
 
 // The counter is this file's copy of the module's: the harness loads the mod's hooks apart from the test's imports

@@ -226,6 +226,12 @@ const EFFORT_COLOURS: Record<string, Role> = {
 }
 /** The status bar's model icon (md-robot), drawn before an agent's model in the model's colour. */
 const ROBOT = '\u{F06A9}'
+
+/**
+ * A Nerd Font icon and the gap after it, or nothing where the font lacks the glyphs (SESSION_CARDS_NO_NERD_FONT): on
+ * the cards each icon stands before words that say the same, so the words alone are the row (#317, user story 33).
+ */
+const icon = (none: boolean | undefined, glyph: string, gap = ' ') => (none ? '' : `${glyph}${gap}`)
 // Yellow and green, the steps after the bolt's red, in turn. Orange is Opus's and magenta Fable's, so neither.
 const RAINBOW: Role[] = ['warning', 'success']
 
@@ -817,7 +823,8 @@ async function gather($: EngineInterface, sources: Sources, effort?: string | nu
     sources.labelled = { id, label: named?.context.breakdown?.modelLabel ?? id }
   }
 
-  const copy = await $.vcs.detect({ path: await $.session.cwd() }).catch(() => null)
+  const cwd = await $.session.cwd().catch(() => '')
+  const copy = cwd === '' ? null : await $.vcs.detect({ path: cwd }).catch(() => null)
 
   if (sources.settings === undefined) {
     await readSettings($, sources)
@@ -1476,11 +1483,13 @@ export const register: Register = on => {
       commandsFresh = true
     }
 
+    glyphs.none ??= await noGlyphsIn($)
+
     if (name !== undefined && commandNames.has(name)) {
       return (
         <Box borderStyle="round" borderColor={ink.permissionMark} paddingX={1}>
           <Text color={ink.permission} bold>
-            {`\u{F120}  You ran ${text}`}
+            {`${icon(glyphs.none, '\u{F120}', '  ')}You ran ${text}`}
           </Text>
         </Box>
       )
@@ -1532,7 +1541,7 @@ export const register: Register = on => {
       capMap(dropped, MARKS_KEPT)
     }
 
-    const header = `\u{F007}  You prompted${at === null ? '' : ` · ${clock(at)}`}`
+    const header = `${icon(glyphs.none, '\u{F007}', '  ')}You prompted${at === null ? '' : ` · ${clock(at)}`}`
 
     return (
       <Box flexDirection="column" borderStyle="round" borderColor={ink.claudeMark} paddingX={1}>
@@ -1561,11 +1570,12 @@ export const register: Register = on => {
     const { command, args, isErrored } = e.props
     const role: Role = isErrored ? 'error' : 'permission'
     const colour = ink[role]
+    glyphs.none ??= await noGlyphsIn($)
 
     return (
       <Box flexDirection="column" borderStyle="round" borderColor={ink[markOf(role)]} paddingX={1}>
         <Text color={colour} bold>
-          {`\u{F120}  /${command}${args === '' ? '' : ` ${args}`}`}
+          {`${icon(glyphs.none, '\u{F120}', '  ')}/${command}${args === '' ? '' : ` ${args}`}`}
         </Text>
         {inner}
       </Box>
@@ -1582,6 +1592,8 @@ export const register: Register = on => {
 
     const { Box, Text } = $.ui.resolve(e)
     const ink = await inkOf($, colouring)
+    glyphs.none ??= await noGlyphsIn($)
+    const none = glyphs.none
 
     // Every row the mod draws here puts its icon and verb in the permission colour, an Agent row's too. Reads, searches
     // and (in fullscreen) shell commands fold into the engine's ToolGroup count line, which the mod leaves as it is.
@@ -1601,11 +1613,11 @@ export const register: Register = on => {
       // A spawn the mod never saw: the call's description and nothing else.
       if (record === undefined) {
         const type = asString(field(input, 'subagent_type')) || 'general-purpose'
-        const head = `\u{F0C0} ${running ? 'Running' : 'Ran'} ${type}  `
+        const head = `${icon(none, '\u{F0C0}')}${running ? 'Running' : 'Ran'} ${type}  `
 
         return (
           <Box flexDirection="row">
-            <Text color={ink.permissionMark}>{'\u{F0C0} '}</Text>
+            {!none && <Text color={ink.permissionMark}>{'\u{F0C0} '}</Text>}
             <Text color={ink.permission} bold>
               {running ? 'Running' : 'Ran'}
             </Text>
@@ -1634,28 +1646,30 @@ export const register: Register = on => {
       const modelBold = pulse === undefined ? familyOf(row.model ?? '') === 'fable' : pulse.bold
       const mark = isInterrupted ? ' (stopped)' : isErrored ? ' ✗' : ''
       const tail = `   ${row.elapsed} · ${row.tokens}`
+      // Without the font the bolt is the bar's dot.
+      const bolt = none ? ' · ' : ' \u{F0E7} '
       const fixed =
-        `\u{F0C0} ${row.verb} ${row.type}`.length +
-        (row.model === undefined ? 0 : [...` · ${ROBOT} ${row.model}`].length) +
-        (row.effort === undefined ? 0 : ` \u{F0E7} ${row.effort}`.length) +
+        `${icon(none, '\u{F0C0}')}${row.verb} ${row.type}`.length +
+        (row.model === undefined ? 0 : [...` · ${icon(none, ROBOT)}${row.model}`].length) +
+        (row.effort === undefined ? 0 : `${bolt}${row.effort}`.length) +
         2 +
         mark.length +
         tail.length
 
       return (
         <Box flexDirection="row">
-          <Text color={ink.permissionMark}>{'\u{F0C0} '}</Text>
+          {!none && <Text color={ink.permissionMark}>{'\u{F0C0} '}</Text>}
           <Text color={ink.permission} bold>
             {row.verb}
           </Text>
           <Text color={ink.text}>{` ${row.type}`}</Text>
           {row.model !== undefined && <Text color={ink.text}>{' · '}</Text>}
-          {row.model !== undefined && <Text color={ink[markOf(modelRole)]}>{`${ROBOT} `}</Text>}
+          {row.model !== undefined && !none && <Text color={ink[markOf(modelRole)]}>{`${ROBOT} `}</Text>}
           {row.model !== undefined && <Text color={modelText} bold={modelBold}>
               {row.model}
             </Text>}
           {/* The bolt between model and effort takes the level's colour. */}
-          {row.effort !== undefined && <Text color={ink[markOf(effortRole)]}>{' \u{F0E7} '}</Text>}
+          {row.effort !== undefined && <Text color={ink[markOf(effortRole)]}>{bolt}</Text>}
           {row.effort !== undefined && effortLetters(row.effort).map(run => <Text color={ink[run.color]} bold={run.bold}>{run.text}</Text>)}
           <Text color={ink.text}>{`  ${cut(row.action, columns - fixed)}`}</Text>
           {mark === ' ✗' && <Text color={ink.errorMark}>{mark}</Text>}
@@ -1669,12 +1683,12 @@ export const register: Register = on => {
     const state: RowState = isInterrupted ? 'stopped' : isErrored ? 'failed' : isRunning ? 'running' : 'done'
     const verb = state === 'running' ? d.verb[0] : d.verb[1]
     const mark = MARK[state]
-    const room = (e.viewport?.columns ?? 120) - `${d.icon} ${verb} `.length - mark.length
+    const room = (e.viewport?.columns ?? 120) - `${icon(none, d.icon)}${verb} `.length - mark.length
 
     // The icon and the verb in the permission colour (lavender on the dark reference), the detail in text.
     return (
       <Box flexDirection="row">
-        <Text color={ink.permissionMark}>{`${d.icon} `}</Text>
+        {!none && <Text color={ink.permissionMark}>{`${d.icon} `}</Text>}
         <Text color={ink.permission} bold>
           {verb}
         </Text>
@@ -1726,11 +1740,12 @@ export const register: Register = on => {
     const data = await read($, barAtom)
     // The live permission mode: a get while drawing redraws the line on Shift+Tab (2.1.346, observed within 4 ms).
     const { value: mode } = await $.state.get({ plugin: 'engine', key: 'mode' })
+    glyphs.none ??= await noGlyphsIn($)
 
     const { hint } = e.props
     const defaultHint = hint.startsWith('? for shortcuts')
     const plain = isPlainHint(hint)
-    const withShield = (label: number) => (label === 0 || !plain ? hint : `${SHIELD} ${hint}`)
+    const withShield = (label: number) => (label === 0 || !plain || glyphs.none ? hint : `${SHIELD} ${hint}`)
     const pass = (shown: string) => next(shown === hint ? e : { ...e, props: { ...e.props, hint: shown } })
     // The default mode's own hint never has a label in front; where no mode is served, the widest one is reserved.
     const label = defaultHint ? 0 : typeof mode === 'string' ? (LABEL_CELLS[mode] ?? MODE_LABEL) : MODE_LABEL
@@ -1742,7 +1757,6 @@ export const register: Register = on => {
 
     const columns = e.viewport?.columns ?? 80
     colouring.none ??= await noColourIn($)
-    glyphs.none ??= await noGlyphsIn($)
     const record: Overflow = { ...laidOut(data, colouring.none ? NO_BAR_INK : BAR_INK, !glyphs.none, columns - MARGIN).overflow, label }
     const cells = [...shown].length
 

@@ -596,3 +596,81 @@ test('a command the engine drew empty stays empty', async ($, on) => {
   expect(await ui.find({ type: 'Text', text: /review/ })).toBeUndefined()
   await ui.unmount()
 })
+
+/** A Nerd Font glyph: the private-use planes, where its icons sit. */
+const GLYPH = /[\u{E000}-\u{F8FF}\u{F0000}-\u{FFFFD}]/u
+
+/**
+ * Each card's text with the env given: a prompt card, a You ran card, a command card, a tool row, an Agent row with
+ * its model and effort, and a hint line in a mode with a label. The events and props are in the d.ts's shapes
+ * (2.1.346): `AgentSpawnInput` (588), `AgentSpawnResult` (777), `TurnStepInput` (22045), and the render props of
+ * `UserMessage` (15170), `ToolUse` (15315), `CommandOutput` (15488) and `PromptHint` (15743); the engine's mode is
+ * `EngineState.mode` (7312).
+ */
+async function cardTexts($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], env: Record<string, string>): Promise<string[]> {
+  mock.clock(on)
+  mock.env(on, env)
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('command.list', () => ({ value: [{ name: 'compact', description: '', source: 'builtin' as const }] }))
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>{e.component === 'PromptHint' ? (e.props as { hint: string }).hint : 'engine'}</Text>
+  })
+  on('session.cwd', () => ({ value: 'C:/dev' }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('agent.spawn', (_, e) => ({ model: 'claude-opus-5-5', agentId: `a-${e.tool_use_id}` }))
+  on('turn.step', async function* () {
+    return { turnId: 'u1', index: 0, answer: '', toolUses: [], stopReason: 'end_turn', usage: null } as never
+  })
+  on('state.get', (_, e, next) => {
+    const at = e as { plugin: string; key: string }
+    return at.plugin === 'engine' && at.key === 'mode' ? { value: { value: 'bypassPermissions', version: 1 } as never } : next(e)
+  })
+  await $.session.start({ cwd: 'C:/dev', surface: 'terminal', isInteractive: true })
+  await $.agent.spawn({ prompt: 'Do it', description: 'Do it', subagentType: 'worker', tool_use_id: 'tu1', background: false } as never)
+
+  for await (const _ of $.turn.step({ turnId: 'u1', index: 0, model: 'claude-opus-5-5', effort: 'high', messageCount: 1, agentId: 'a-tu1' })) {
+    // the chunks are the engine's
+  }
+
+  await $.prompt.submit({ text: 'hello', wait: false, origin: { kind: 'composer' } })
+  const terminal = { plugin: 'session-cards', surface: 'terminal' } as const
+  const texts: string[] = []
+
+  for (const target of [
+    MESSAGE('m1', 'hello'),
+    MESSAGE('m2', '/compact'),
+    COMMAND(),
+    { ...terminal, component: 'ToolUse', requestId: 't1', props: { tool_use_id: 't1', tool: 'Bash', input: { command: 'ls' }, isRunning: true, isErrored: false, isInterrupted: false } },
+    { ...terminal, component: 'ToolUse', requestId: 'tu1', props: { tool_use_id: 'tu1', tool: 'Agent', input: { description: 'Do it', subagent_type: 'worker' }, isRunning: true, isErrored: false, isInterrupted: false } },
+    { ...terminal, component: 'ToolUse', requestId: 'tu2', props: { tool_use_id: 'tu2', tool: 'Agent', input: { description: 'Do it', subagent_type: 'worker' }, isRunning: true, isErrored: false, isInterrupted: false } },
+    { ...terminal, component: 'PromptHint', requestId: 'h1', props: { isDraft: false, isWorking: false, hint: '(shift+tab to cycle)' }, viewport: { columns: 200, rows: 30 } },
+  ] as const) {
+    const ui = await $.ui.mount(target as never)
+    texts.push((await ui.findAll({ type: 'Text' })).map(t => t.text).join(''))
+    await ui.unmount()
+  }
+
+  return texts
+}
+
+test('with SESSION_CARDS_NO_NERD_FONT set the cards draw words and no glyph: the icons go, the bolt is a dot', async ($, on) => {
+  const texts = await cardTexts($, on, { SESSION_CARDS_NO_NERD_FONT: '1' })
+
+  expect(texts.filter(t => GLYPH.test(t))).toEqual([])
+  const [prompt, ran, command, tool, agent, unknown, hint] = texts
+  expect(prompt).toStartWith('You prompted · ')
+  expect(ran).toBe('You ran /compact')
+  expect(command).toStartWith('/review ultra')
+  expect(tool).toBe('Running ls')
+  expect(agent).toStartWith('Running worker · Opus · high  ')
+  expect(unknown).toStartWith('Running worker  Do it')
+  expect(hint).toBe('(shift+tab to cycle)')
+})
+
+test('with the Nerd Font, every card keeps its glyph', async ($, on) => {
+  const texts = await cardTexts($, on, {})
+
+  expect(texts.map(t => GLYPH.test(t))).toEqual([true, true, true, true, true, true, true])
+})
