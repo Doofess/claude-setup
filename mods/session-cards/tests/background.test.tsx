@@ -104,6 +104,13 @@ test("Terminal's settings are JSON with comments and trailing commas", () => {
   expect(terminalBackground(text, ID)).toBe('#abcdef')
 })
 
+test("Terminal's settings saved with a UTF-8 byte order mark are read as the same settings", () => {
+  // An editor that saves UTF-8 with a BOM (Notepad's "UTF-8 with BOM") puts U+FEFF first; Terminal reads the file
+  // still. The d.ts (2.1.346, `$.fs.read`: "Reads a file and returns its text") does not say whether the read drops it.
+  expect(terminalBackground(`\u{FEFF}${settings({ background: '#FDF6E3' })}`, ID)).toBe('#fdf6e3')
+  expect(themeBackground('custom:mine', `\u{FEFF}${JSON.stringify({ base: 'light' })}`)).toBe('#f6f5f3')
+})
+
 test("Terminal's settings: an unknown profile says nothing (null); a file that is not JSON is unreadable (undefined)", () => {
   expect(terminalBackground(settings({ background: '#ffffff' }), '{00000000-0000-0000-0000-000000000000}')).toBeNull()
   expect(terminalBackground(settings({ background: '#ffffff' }), '')).toBeNull()
@@ -213,6 +220,21 @@ test('the order: TERMINAL_BACKGROUND, then Terminal (not with TERM_PROGRAM set),
   // the profile, passes to the next.
   const other = JSON.stringify({ profiles: { list: [] } })
   expect(resolveBackground({ ...sources, terminal: [undefined, '{', other, light] })).toBe('#fafafa')
+})
+
+test("where two of Terminal's settings files hold the profile in different colours, neither is trusted: the fallback", () => {
+  // Terminal's generated profiles (Windows PowerShell, Command Prompt) take the same GUID in Stable and in Preview, so
+  // WT_PROFILE_ID cannot say which of the two draws the window.
+  const stable = settings({ colorScheme: 'One Half Light' })
+  const preview = settings({ colorScheme: 'One Half Dark' })
+  const sources = { profileId: ID, fallback: '#0C0C0C' }
+
+  expect(resolveBackground({ ...sources, terminal: [stable, preview] })).toBe('#0C0C0C')
+  expect(resolveBackground({ ...sources, terminal: [stable, undefined, preview] })).toBe('#0C0C0C')
+  // Both in the same colour: no doubt.
+  expect(resolveBackground({ ...sources, terminal: [stable, settings({ background: '#FAFAFA' })] })).toBe('#fafafa')
+  // One file holding the profile and one that does not say: the one that says.
+  expect(resolveBackground({ ...sources, terminal: [JSON.stringify({ profiles: { list: [] } }), preview] })).toBe('#282c34')
 })
 
 const LOCAL = `${HOME}/AppData/Local`

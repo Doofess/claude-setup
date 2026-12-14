@@ -1076,9 +1076,9 @@ decided = "#317, #322"
 name = "Session cards status bar effort"
 status = "shipped"
 area = "mod-dev"
-does = "Shows the effort level after the model, from the main session's turn.step (before the first step, CLAUDE_CODE_EFFORT_LEVEL or the settings files' effortLevel and the model's own), in the level's colour; a request with no effort clears it; /effort's result row shows a new level at once, with no turn. It never drops, like the model. xhigh and max are statusbar.py's still frames of the /effort picker's animations (Q83): xhigh's middle letter in a lighter violet, max a red bolt and letters in orange, yellow and green; no timer. Built (#322)."
+does = "Shows the effort level after the model, from the main session's turn.step (before the first step, CLAUDE_CODE_EFFORT_LEVEL or the settings files' effortLevel and the model's own), in the level's colour; a request with no effort clears it; /effort's result row (the main conversation's own row at the command door, not a response, tool result or subagent row quoting it) shows a new level at once, with no turn, and a gather running meanwhile does not undo it, as the bar's gathers run one at a time. It never drops, like the model. xhigh and max are statusbar.py's still frames of the /effort picker's animations (Q83): xhigh's middle letter in a lighter violet, max a red bolt and letters in orange, yellow and green; no timer. Built (#322)."
 needs = ["feature:session-cards-bar-model", "the main loop's turn.step effort", "session.append's local-command-stdout row for /effort"]
-decided = "#317, #322"
+decided = "#317, #322, #328"
 
 [feature.session-cards-bar-model]
 name = "Session cards status bar model"
@@ -1108,9 +1108,9 @@ decided = "#317, #322"
 name = "Session cards status bar session time"
 status = "shipped"
 area = "mod-dev"
-does = "Shows how long the session has run (12m, 1h33m, 1d2h) with a clock icon, the first piece to drop, redrawn by one minute timer, the only timer the bar runs while idle. Built (#322)."
+does = "Shows how long the session has run (12m, 1h33m, 1d2h) with a clock icon, the first piece to drop, redrawn by one minute timer, the only timer the bar runs while idle, which after a hot reload (no session start) starts at the bar's next gather where the session's surfaces say it is drawn. Built (#322)."
 needs = ["feature:session-cards-computed-colours", "the session's usage (startedAt)"]
-decided = "#317, #322"
+decided = "#317, #322, #328"
 
 [feature.session-cards-bar-step-aside]
 name = "Session cards status bar steps aside"
@@ -1220,9 +1220,9 @@ decided = "#24, #54, #231, #317, #321"
 name = "Session cards terminal background"
 status = "shipped"
 area = "mod-dev"
-does = "Finds the terminal background at session start: TERMINAL_BACKGROUND, then Windows Terminal's profile or scheme background (skipped when TERM_PROGRAM is set), then a fallback from Claude Code's theme; watches Terminal's settings and keeps the last palette when it is unreadable. Built (#323): mods/session-cards/hooks/background.ts; TERMINAL_BACKGROUND as #rrggbb or rrggbb in any case; WT_PROFILE_ID's profile in the Stable, Preview or unpackaged settings.json (JSONC), in Terminal's own order: the profile's background, profiles.defaults' background, the profile's scheme, profiles.defaults' scheme (the file's or the 16 Terminal 1.25 bundles; a name matching neither moves on), then Campbell, a fragment's profile with no colours of its own or a light/dark scheme pair passing to the fallback; the fallback #f6f5f3 for a light-prefixed theme, clear-light or a custom theme whose file says a light base, #0C0C0C otherwise. The background is one $.state value every draw reads, so a FileChanged on a watched settings file redraws the bar and the cards in the new palette; an unreadable file leaves it."
+does = "Finds the terminal background at session start: TERMINAL_BACKGROUND, then Windows Terminal's profile or scheme background (skipped when TERM_PROGRAM is set), then a fallback from Claude Code's theme; watches Terminal's settings and keeps the last palette when it is unreadable. Built (#323): mods/session-cards/hooks/background.ts; TERMINAL_BACKGROUND as #rrggbb or rrggbb in any case; WT_PROFILE_ID's profile in the Stable, Preview and unpackaged settings.json (JSONC, a leading UTF-8 BOM dropped; where two files give the profile different colours, as a generated profile's GUID is the same in Stable and Preview, neither is trusted and the fallback stands), in Terminal's own order: the profile's background, profiles.defaults' background, the profile's scheme, profiles.defaults' scheme (the file's or the 16 Terminal 1.25 bundles; a name matching neither moves on), then Campbell, a fragment's profile with no colours of its own or a light/dark scheme pair passing to the fallback; the fallback #f6f5f3 for a light-prefixed theme, clear-light or a custom theme whose file says a light base, #0C0C0C otherwise. The background is one $.state value every draw reads, so a FileChanged on a watched settings file redraws the bar and the cards in the new palette; an unreadable file leaves it."
 needs = ["the mod's file and env readers", "SessionStart's watchPaths and the FileChanged event"]
-decided = "#317, #323"
+decided = "#317, #323, #328"
 
 [feature.session-cards-themes]
 name = "Session cards themes"

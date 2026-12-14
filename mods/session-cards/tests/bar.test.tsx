@@ -622,17 +622,19 @@ test('the main loop\'s request sets the effort, a subagent\'s does not, and a re
 })
 
 /**
- * A slash command's result row as session.append raises it: a user row whose text holds `<local-command-stdout>` (d.ts
- * SessionAppendInput; the texts observed on 2.1.346, agent-wiki shared/notes/claude-code/
- * 2026-12-14-mod-effort-model-live-signals-2.1.346.md, A2). The door and origin were not logged there; the mod reads
- * only the text.
+ * A slash command's result row as session.append raises it: a user row of the main conversation (no `agentId`), at
+ * the door `command`, whose text is `<local-command-stdout>` around the command's output (d.ts 2.1.346
+ * SessionAppendInput, SessionAppendDoor; the texts observed on 2.1.346, agent-wiki shared/notes/claude-code/
+ * 2026-12-14-mod-effort-model-live-signals-2.1.346.md, A2, and the probe's logged rows there, run e2 for
+ * `/effort medium` and `/model sonnet`: `"door":"command","origin":{"kind":"unclassified"}`, no agentId).
  */
-const commandRow = ($: Raise, text: string) =>
+const commandRow = ($: Raise, text: string, over: object = {}) =>
   $.session.append({
     message: { type: 'user', role: 'user', content: [{ type: 'text', text: `<local-command-stdout>${text}</local-command-stdout>` }] },
     door: 'command',
-    origin: { kind: 'composer' },
+    origin: { kind: 'unclassified' },
     uuid: 'row-1',
+    ...over,
   } as never)
 
 test('/effort and /model show at once, with no turn', async ($, on) => {
@@ -651,6 +653,102 @@ test('/effort and /model show at once, with no turn', async ($, on) => {
   // Another command's output changes nothing.
   await commandRow($, 'Set effort level to')
   expect(plain(await bar(ui))).toContain('Sonnet 5.5   medium │')
+  await ui.unmount()
+})
+
+test('only a command\'s own output row sets the effort: a quote of one in a response, a tool result or a subagent\'s row does not', async ($, on) => {
+  engine(on)
+  await start($)
+  const ui = await $.ui.mount(STATUS(200))
+  const said = '<local-command-stdout>Set effort level to low (this session only): Quick</local-command-stdout>'
+
+  // The model quoting a command's output (d.ts SessionAppendOrigin `model`, door `response`).
+  await $.session.append({
+    message: { type: 'assistant', role: 'assistant', content: [{ type: 'text', text: `It printed ${said}` }] },
+    door: 'response',
+    origin: { kind: 'model', model: 'claude-opus-5-5' },
+    uuid: 'row-2',
+  } as never)
+  // A tool's result holding that text (door `tool-result`, origin `tool`).
+  await $.session.append({
+    message: { type: 'user', role: 'user', content: [{ type: 'text', text: said }] },
+    door: 'tool-result',
+    origin: { kind: 'tool', tool: 'Read' },
+    uuid: 'row-3',
+  } as never)
+  // A row of a subagent's conversation (d.ts SessionAppendInput.agentId: its id; absent on main).
+  await commandRow($, 'Set effort level to low (this session only): Quick', { agentId: 'a1', uuid: 'row-4' })
+  // The command's text quoted inside a prompt row at the command door is not its output.
+  await $.session.append({
+    message: { type: 'user', role: 'user', content: [{ type: 'text', text: `<command-args>${said}</command-args>` }] },
+    door: 'command',
+    origin: { kind: 'unclassified' },
+    uuid: 'row-5',
+  } as never)
+  expect(plain(await bar(ui))).toContain('Opus   high │')
+
+  await commandRow($, 'Set effort level to low (this session only): Quick', { uuid: 'row-6' })
+  expect(plain(await bar(ui))).toContain('Opus   low │')
+  await ui.unmount()
+})
+
+test('an effort said while the bar\'s figures are being gathered is not undone when that gather ends', async ($, on) => {
+  let wrote = () => {}
+  const lowWritten = new Promise<void>(resolve => {
+    wrote = resolve
+  })
+  on('*', (_, e, next) => {
+    if (next.is('state.set', e) && e.key === 'bar' && (e.value as { effort?: string } | null)?.effort === 'low') {
+      wrote()
+    }
+
+    return next(e as never)
+  })
+  // The working copy's answer for one gather is held back until the test lets it go.
+  let hold: Promise<object> | undefined
+  let reached = () => {}
+  const atHold = new Promise<void>(resolve => {
+    reached = resolve
+  })
+  let tokens = 112_000
+  engine(on, {
+    usage: () => usage({ context: { tokens, window: 1_000_000 } }),
+    vcs: () => {
+      const held = hold
+      hold = undefined
+
+      if (held === undefined) {
+        return copy()
+      }
+
+      reached()
+      return held
+    },
+  })
+  await start($)
+  const ui = await $.ui.mount(STATUS(200))
+  expect(plain(await bar(ui))).toContain('Opus   high │')
+
+  let release = () => {}
+  hold = new Promise(resolve => {
+    release = () => resolve(copy())
+  })
+  // Usage moved: its gather reads the bar, then waits on the working copy.
+  tokens = 200_000
+  const measured = measure($, usage({ context: { tokens, window: 1_000_000 } }))
+  await atHold
+  // `/effort low` meanwhile: its own gather runs, unless it waits its turn behind the first (then 200 real ms pass;
+  // the test runner has setTimeout, which the mod's types do not declare).
+  const said = commandRow($, 'Set effort level to low (this session only): Quick')
+  const { setTimeout: later } = globalThis as unknown as { setTimeout: (run: () => void, ms: number) => unknown }
+  await Promise.race([lowWritten, new Promise<void>(resolve => later(resolve, 200))])
+  release()
+  await measured
+  await said
+
+  // Both stand: the usage that moved, and the effort said.
+  expect(plain(await bar(ui))).toContain('Opus   low │')
+  expect(plain(await bar(ui))).toContain('200k/267k')
   await ui.unmount()
 })
 
@@ -681,6 +779,37 @@ test('the bar redraws when usage moves, and each minute for the clock', async ($
   expect(plain(await bar(ui))).toContain('1h34m')
   await ui.unmount()
 })
+
+// A hot reload runs `register` again with no session.start, so the bar asks the session where it draws: "Empty in a
+// plain -p run" (d.ts 2.1.346, `$.session.surfaces`), `terminal` under the REPL.
+for (const [where, surfaces, ticks] of [
+  ['under the REPL', ['terminal'], true],
+  ['in a -p run', [], false],
+] as const) {
+  test(`after a hot reload (no session.start), an idle session's bar ${ticks ? 'moves' : 'runs no timer'} with the clock ${where}`, async ($, on) => {
+    const periods: number[] = []
+    on('*', (_, e, next) => {
+      if (next.is('clock.every', e)) {
+        periods.push(e.ms)
+      }
+
+      return next(e as never)
+    })
+    const time = engine(on)
+    on('session.surfaces', () => ({ value: surfaces }) as never)
+
+    // The first gather after the reload: usage moved.
+    await measure($)
+    const ui = await $.ui.mount(STATUS(200))
+    expect(plain(await bar(ui))).toContain('1h33m')
+    periods.length = 0
+
+    await time.advance(60_000)
+    expect(plain(await bar(ui))).toContain(ticks ? '1h34m' : '1h33m')
+    expect(periods).toEqual(ticks ? [60_000] : [])
+    await ui.unmount()
+  })
+}
 
 test('idle, the bar runs one timer period a minute', async ($, on) => {
   const periods: number[] = []

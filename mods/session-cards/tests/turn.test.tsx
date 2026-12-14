@@ -270,6 +270,30 @@ test("a shell whose notification never came ends when the turn's end no longer l
   await ui.unmount()
 })
 
+test("a refused agent list at the turn's end still ends the shells the turn's end no longer lists", async ($, on) => {
+  const time = mock.clock(on, { now: AT })
+  engine(on)
+  on('classic.Stop', () => ({}))
+  // A background agent that runs, spawned after the turn ended (so its line is the mod's): d.ts 2.1.346
+  // AgentSpawnResult's `model` and `agentId`.
+  on('agent.spawn', () => ({ model: 'claude-sonnet-5-5', agentId: 'a1' }))
+  // `$.agent.list()` is a hookable op (d.ts 2.1.346, `'agent.list': NoArgs`): a hook above may refuse it, or it throws.
+  on('agent.list', () => {
+    throw new Error('refused')
+  })
+  await background($, 'b1')
+  await finish($, 4000)
+  await time.advance(1000)
+  await $.agent.spawn({ prompt: 'p', description: 'd', subagentType: 'worker', tool_use_id: 'tu-a', background: true } as never)
+
+  const ui = await $.ui.mount(ROW('r1', { durationMs: 4000 }))
+  expect(await line(ui)).toBe('✻Brewed for 4s · done 12:34 PM · 1 shell still running')
+
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: [] } as never)
+  expect(await line(ui)).toBe('✻Brewed for 4s · done 12:34 PM')
+  await ui.unmount()
+})
+
 test('a call that did not go to the background is not a running shell', async ($, on) => {
   mock.clock(on, { now: AT })
   engine(on)

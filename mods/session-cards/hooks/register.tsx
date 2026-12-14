@@ -790,9 +790,10 @@ async function inkOf($: EngineInterface, colouring: Colouring): Promise<Ink> {
 
 /**
  * What a gather does not ask the engine for each time: the settings files as last read (at the session's start and
- * each minute), the model whose display name was last asked for, whether anything draws the session, and the minute.
+ * each minute), the model whose display name was last asked for, whether anything draws the session, the minute, and
+ * the last gather asked for (`queue`), which the next waits for.
  */
-type Sources = { settings?: unknown[]; labelled?: { id: string; label: string }; interactive?: boolean; minute: Ticker }
+type Sources = { settings?: unknown[]; labelled?: { id: string; label: string }; interactive?: boolean; minute: Ticker; queue?: Promise<void> }
 
 /** Reads the settings files again: user, project, local and managed, lowest precedence first (an unreadable one: none). */
 async function readSettings($: EngineInterface, sources: Sources): Promise<void> {
@@ -875,8 +876,22 @@ async function useBackground($: EngineInterface, background: string | undefined)
  * the working copy, the auto-compact window, and the effort (`effort` given: a request or `/effort` said it, null for
  * none; not given, the last one, or before any said it the settings'). A plan window keeps its last report. While the
  * session is drawn it keeps one timer going, each minute: the session time and the reset times move with the clock.
+ *
+ * One gather at a time, in the order they are asked for: each reads the bar, waits on the engine, then writes the bar
+ * from what it read, so one running beside another (usage moved as `/effort` ran) would undo the other's write.
  */
-async function gather($: EngineInterface, sources: Sources, effort?: string | null): Promise<void> {
+function gather($: EngineInterface, sources: Sources, effort?: string | null): Promise<void> {
+  const run = (sources.queue ?? Promise.resolve()).then(() => gatherNow($, sources, effort))
+  sources.queue = run.catch(() => undefined)
+
+  return run
+}
+
+async function gatherNow($: EngineInterface, sources: Sources, effort?: string | null): Promise<void> {
+  // After a hot reload no session.start says whether anything draws the session: the session's surfaces do ("Empty
+  // in a plain -p run", d.ts `$.session.surfaces`); a call another mod's hook refuses counts as none.
+  sources.interactive ??= (await $.session.surfaces().catch(() => [])).length > 0
+
   if (sources.interactive) {
     await keepTicking($, sources.minute, 60_000, () => true, async () => {
       await readSettings($, sources)
@@ -984,7 +999,7 @@ export const register: Register = on => {
 
   // Each timer period is a dispatch through the host, so a timer runs only while something needs it, and none in a
   // session no one sees. `every` stops at a hot reload, which starts these over too. A reload raises no session.start,
-  // so `interactive` starts unknown (no timer) and the first spawn asks the session whether anything draws it.
+  // so `interactive` starts unknown (no timer) and the first spawn or gather asks the session whether anything draws it.
   let interactive: boolean | undefined
   // A running agent's row shows its elapsed time: a tick each second while one runs, which lapses once none does. A
   // running Fable agent's row pulses (neon): one tick per frame, while one runs. A spawn starts them, and so does a
@@ -1058,6 +1073,8 @@ export const register: Register = on => {
   // A prompt's row is bound to its prompt before it goes on, as the screen may draw it before it is stored (`bindRow`).
   // A slash command's result row: `/effort` and `/model` say what they set, the picker's choice too, with no turn
   // (2.1.346, observed: agent-wiki shared/notes/claude-code/2026-12-14-mod-effort-model-live-signals-2.1.346.md, A2).
+  // Only the main conversation's own output row, a user row at the door `command` whose text is the output's
+  // (observed there: no agentId, door `command`): a response, a tool result or a prompt that quotes one sets nothing.
   on('session.append', async ($, e, next) => {
     const text = e.message.content.map(block => (block.type === 'text' ? block.text : '')).join('')
 
@@ -1068,7 +1085,7 @@ export const register: Register = on => {
 
     const result = await next(e)
 
-    if (text.includes('<local-command-stdout>')) {
+    if (e.agentId === undefined && e.door === 'command' && e.message.type === 'user' && text.startsWith('<local-command-stdout>')) {
       const effort = /Set effort level to (\w+)/.exec(text)?.[1]
 
       if (effort !== undefined || /Set model to /.test(text)) {
@@ -1207,8 +1224,9 @@ export const register: Register = on => {
       await colourOf($, defs, e.subagentType)
     }
 
-    // "Empty in a plain -p run" (d.ts, `$.session.surfaces`); a call another mod's hook refuses counts as none.
-    interactive ??= (await $.session.surfaces().catch(() => [])).length > 0
+    // "Empty in a plain -p run" (d.ts, `$.session.surfaces`); a call another mod's hook refuses counts as none. A
+    // gather may have asked already.
+    interactive ??= sources.interactive ?? (await $.session.surfaces().catch(() => [])).length > 0
     sources.interactive = interactive
 
     if (interactive) {
@@ -1382,14 +1400,15 @@ export const register: Register = on => {
   on('classic.Stop', async ($, e, next) => {
     // A background agent stopped with no turn.complete (TaskStop, a kill) would run on here forever: the session's own
     // list says which agents still run, by the id agent.spawn answered (d.ts, AgentInfo). One it no longer lists, or
-    // lists as ended, is over.
+    // lists as ended, is over. A list another mod's hook refuses, or one that throws, says nothing: no agent ends.
     const background = [...byAgentId].filter(([, id]) => {
       const a = agents.get(id)
       return a !== undefined && a.background && runs(a)
     })
+    const listed = background.length === 0 ? undefined : await $.agent.list().catch(() => undefined)
 
-    if (background.length > 0) {
-      const live = new Set((await $.agent.list()).filter(a => a.taskStatus === 'running' || a.taskStatus === 'pending' || a.taskStatus === 'paused').map(a => a.id))
+    if (listed !== undefined) {
+      const live = new Set(listed.filter(a => a.taskStatus === 'running' || a.taskStatus === 'pending' || a.taskStatus === 'paused').map(a => a.id))
 
       for (const [agentId, id] of background) {
         const record = agents.get(id)

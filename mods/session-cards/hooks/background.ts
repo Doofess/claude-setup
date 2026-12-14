@@ -21,8 +21,10 @@ export type BackgroundSources = {
 }
 
 /**
- * The terminal background, in #317's order: TERMINAL_BACKGROUND; then, unless TERM_PROGRAM is set, the first of
- * Terminal's settings files that gives WT_PROFILE_ID's profile a colour; then the fallback.
+ * The terminal background, in #317's order: TERMINAL_BACKGROUND; then, unless TERM_PROGRAM is set, the colour
+ * Terminal's settings files give WT_PROFILE_ID's profile; then the fallback. Terminal's generated profiles take the
+ * same GUID in Stable and Preview, so where two files give the profile different colours neither is trusted: the
+ * fallback.
  */
 export function resolveBackground(sources: BackgroundSources): string {
   const own = envBackground(sources.env)
@@ -32,23 +34,24 @@ export function resolveBackground(sources: BackgroundSources): string {
   }
 
   const { profileId } = sources
+  const found = new Set<string>()
 
   if ((sources.termProgram ?? '') === '' && profileId !== undefined && profileId !== '') {
     for (const text of sources.terminal) {
-      const found = text === undefined ? undefined : terminalBackground(text, profileId)
+      const colour = text === undefined ? undefined : terminalBackground(text, profileId)
 
-      if (typeof found === 'string') {
-        return found
+      if (typeof colour === 'string') {
+        found.add(colour)
       }
     }
   }
 
-  return sources.fallback
+  return found.size === 1 ? ([...found][0] as string) : sources.fallback
 }
 
 /**
- * Windows Terminal's settings files under `localAppData` (%LOCALAPPDATA%), in the order they are read: Stable's and
- * Preview's (each its package's LocalState) and the unpackaged build's.
+ * Windows Terminal's settings files under `localAppData` (%LOCALAPPDATA%), each read: Stable's and Preview's (each its
+ * package's LocalState) and the unpackaged build's.
  */
 export function terminalSettings(localAppData: string): string[] {
   return [
@@ -127,13 +130,14 @@ const BUNDLED: Readonly<Record<string, string>> = {
 type Json = Record<string, unknown>
 
 /**
- * JSON with comments (`//` to the line's end, `/* … *\/`) and trailing commas, as Terminal reads its settings:
- * `{ value }`, or undefined where the text is not that.
+ * JSON with comments (`//` to the line's end, `/* … *\/`) and trailing commas, as Terminal reads its settings, after
+ * a leading UTF-8 byte order mark, which a file saved "with BOM" starts with (the d.ts does not say whether `$.fs.read`
+ * drops it): `{ value }`, or undefined where the text is not that.
  */
 function jsonc(text: string): { value: unknown } | undefined {
   // A string is kept whole; a comment, and a comma with only space or comments before a closing bracket, go. The
   // matches run left to right, so a string's `//` or `,]` is inside the string's own match and stays.
-  const plain = text.replace(JSONC, (_, string: string | undefined) => string ?? '')
+  const plain = text.replace(/^\u{FEFF}/u, '').replace(JSONC, (_, string: string | undefined) => string ?? '')
 
   try {
     return { value: JSON.parse(plain) }
