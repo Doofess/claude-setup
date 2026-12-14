@@ -2,7 +2,10 @@ import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 import type { PromptOrigin } from 'claude-code'
 
-import { clock, promptText } from '../hooks/register'
+import { clock, palette, promptText, REFERENCE } from '../hooks/register'
+
+/** The cards' colours: the palette on the dark reference background, until the mod finds the terminal's (#323). */
+const INK = palette(REFERENCE)
 
 const MESSAGE = (requestId: string, text: string, origin: PromptOrigin = { kind: 'composer' }) =>
   ({
@@ -34,14 +37,14 @@ test('a prompt is an accent card headed You prompted and the time', async ($, on
 
   const ui = await $.ui.mount(MESSAGE('m1', 'hello'))
   const box = await ui.find({ type: 'Box' })
-  expect(box?.props.borderColor).toBe('claude')
+  expect(box?.props.borderColor).toBe(INK.claude)
   expect(box?.props.borderStyle).toBe('round')
 
   const head = await ui.find({ type: 'Text', text: /You prompted/ })
   expect(head?.text).toBe(`${HEADER} · ${clock(time.now())}`)
   expect(head?.text).toMatch(/ · \d\d:\d\d$/)
   expect(head?.props.bold).toBe(true)
-  expect(head?.props.color).toBe('claude')
+  expect(head?.props.color).toBe(INK.claude)
 
   expect((await ui.find({ type: 'Text', text: /^hello$/ }))?.props.color).toBeUndefined()
   await ui.unmount()
@@ -53,7 +56,7 @@ test('a prompt that starts with a path is a prompt card', async ($, on) => {
   engine(on)
 
   const ui = await $.ui.mount(MESSAGE('m1', '/tmp is full, why?'))
-  expect((await ui.find({ type: 'Box' }))?.props.borderColor).toBe('claude')
+  expect((await ui.find({ type: 'Box' }))?.props.borderColor).toBe(INK.claude)
   expect((await ui.find({ type: 'Text', text: /You prompted/ }))?.text).toBe(HEADER)
   await ui.unmount()
 })
@@ -66,17 +69,17 @@ test('a slash command row is a blue You ran card, a path is not', async ($, on) 
 
   for (const text of ['/compact', '/compact keep the plan']) {
     const ui = await $.ui.mount(MESSAGE('c1', text))
-    expect((await ui.find({ type: 'Box' }))?.props.borderColor).toBe('permission')
+    expect((await ui.find({ type: 'Box' }))?.props.borderColor).toBe(INK.permission)
     const head = await ui.find({ type: 'Text', text: /You ran/ })
     expect(head?.text).toBe(`\u{F120}  You ran ${text}`)
-    expect(head?.props.color).toBe('permission')
+    expect(head?.props.color).toBe(INK.permission)
     expect(head?.props.bold).toBe(true)
     expect(await ui.find({ type: 'Text', text: /You prompted/ })).toBeUndefined()
     await ui.unmount()
   }
 
   const path = await $.ui.mount(MESSAGE('p1', '/tmp is full, why?'))
-  expect((await path.find({ type: 'Box' }))?.props.borderColor).toBe('claude')
+  expect((await path.find({ type: 'Box' }))?.props.borderColor).toBe(INK.claude)
   await path.unmount()
 })
 
@@ -104,26 +107,26 @@ test('the command names are asked for at most once a turn, and afresh after each
 
   // Commands, redrawn, and a path (`/tmp`), redrawn: one list for the whole turn.
   for (const id of ['c1', 'c2', 'c1']) {
-    expect(await card(id, '/compact')).toBe('permission')
+    expect(await card(id, '/compact')).toBe(INK.permission)
   }
   for (const id of ['p1', 'p1', 'p2']) {
-    expect(await card(id, '/tmp is full, why?')).toBe('claude')
+    expect(await card(id, '/tmp is full, why?')).toBe(INK.claude)
   }
   expect(lists).toBe(1)
 
   // A command added mid-turn (a new skill) is found once the turn ends: then the names are asked for again.
   commands.push('fresh')
-  expect(await card('f1', '/fresh')).toBe('claude')
+  expect(await card('f1', '/fresh')).toBe(INK.claude)
   expect(lists).toBe(1)
   await endTurn()
-  expect(await card('f1', '/fresh')).toBe('permission')
+  expect(await card('f1', '/fresh')).toBe(INK.permission)
   expect(lists).toBe(2)
 
   // A command that goes (a plugin turned off; /clear, /resume and /branch start no session.start) is a prompt card
   // after the next turn's end.
   commands.splice(0, commands.length)
   await endTurn()
-  expect(await card('c3', '/compact')).toBe('claude')
+  expect(await card('c3', '/compact')).toBe(INK.claude)
   expect(lists).toBe(3)
 })
 
@@ -145,13 +148,13 @@ test('the command names are asked for afresh after a slash command runs, with no
     return colour
   }
 
-  expect(await card('c1', '/compact')).toBe('permission')
+  expect(await card('c1', '/compact')).toBe(INK.permission)
 
   // /plugin, /reload-plugins or /clear change the commands and end no turn: the next row reads the new list.
   commands.splice(0, commands.length, 'fresh')
   await $.command.run({ command: 'reload-plugins' } as never)
-  expect(await card('c1', '/compact')).toBe('claude')
-  expect(await card('f1', '/fresh')).toBe('permission')
+  expect(await card('c1', '/compact')).toBe(INK.claude)
+  expect(await card('f1', '/fresh')).toBe(INK.permission)
 })
 
 test("a prompt never takes the time of another of its length whose 32-bit FNV-1a hash is the same", async ($, on) => {
@@ -551,13 +554,13 @@ test('a slash command is a violet card headed by the command and its arguments',
 
   const ui = await $.ui.mount(COMMAND())
   const box = await ui.find({ type: 'Box' })
-  expect(box?.props.borderColor).toBe('permission')
+  expect(box?.props.borderColor).toBe(INK.permission)
   expect(box?.props.borderStyle).toBe('round')
 
   const head = await ui.find({ type: 'Text', text: /review/ })
   expect(head?.text).toBe('\u{F120}  /review ultra')
   expect(head?.props.bold).toBe(true)
-  expect(head?.props.color).toBe('permission')
+  expect(head?.props.color).toBe(INK.permission)
 
   // The engine's own output sits inside the card.
   expect((await ui.find({ type: 'Text', text: /^engine$/ }))?.text).toBe('engine')
@@ -576,8 +579,8 @@ test('an errored command is bordered in error', async ($, on) => {
   engine(on)
 
   const ui = await $.ui.mount(COMMAND({ isErrored: true }))
-  expect((await ui.find({ type: 'Box' }))?.props.borderColor).toBe('error')
-  expect((await ui.find({ type: 'Text', text: /review/ }))?.props.color).toBe('error')
+  expect((await ui.find({ type: 'Box' }))?.props.borderColor).toBe(INK.error)
+  expect((await ui.find({ type: 'Text', text: /review/ }))?.props.color).toBe(INK.error)
   await ui.unmount()
 })
 

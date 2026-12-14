@@ -1,0 +1,197 @@
+/**
+ * The colour module: every colour the session-cards mod draws, worked out from the terminal background.
+ *
+ * Each role is an OKLCH offset from the background (Björn Ottosson's OKLab, in polar form): a lightness step away
+ * from it and a chroma and hue held. A background below lightness 0.5 takes the step upwards, any other downwards,
+ * each scaled to the room between the background and white or black. Then the role's contrast with the background
+ * (WCAG 2's ratio) is held between READABLE and the contrast the role has on REFERENCE, by a search along lightness
+ * alone, so the hue stays put; where a colour falls outside sRGB only its chroma gives way. On REFERENCE every
+ * role is today's dark colour again.
+ *
+ * Building a palette converts colours; asking again for the one built converts nothing, and a draw reads the one
+ * the hooks module built at its load. `conversions` counts each conversion, so a test can see it.
+ */
+
+/** The background today's colours were drawn on, and the one this ticket's cards use (#323 finds the real one). */
+export const REFERENCE = '#0C0C0C'
+
+/** The contrast every role reaches at least, where the background leaves room for it: WCAG 2's AA for text. */
+const READABLE = 4.5
+
+/**
+ * Each role as its lightness step from REFERENCE, its chroma and its hue (degrees), worked out from the colour it
+ * has there today: the dark theme's key it stood for, or for Fable a colour of its own.
+ */
+const ROLES = {
+  text: [0.84566, 0, 89.876], // the dark theme's text, rgb(255,255,255)
+  claude: [0.51543, 0.12858, 39.083], // claude, rgb(215,119,87): Opus, the prompt card, the turn-end star
+  success: [0.55112, 0.15721, 148.081], // success, rgb(78,186,101): low effort, a turn's `done`
+  error: [0.56159, 0.18048, 14.254], // error, rgb(255,107,128): high effort, max's bolt, a failure
+  warning: [0.68983, 0.17216, 84.934], // warning, rgb(255,193,7): medium effort, max's letters, the PR mark
+  permission: [0.64814, 0.09101, 278.615], // permission, rgb(177,185,249): tool and agent verbs, command cards
+  planMode: [0.46653, 0.07872, 184.384], // planMode, rgb(72,150,140): Haiku
+  autoAccept: [0.55764, 0.17236, 297.202], // autoAccept, rgb(175,135,255): xhigh
+  ide: [0.44475, 0.12405, 253.975], // ide, rgb(71,130,200): Sonnet
+  // Fable's own: chalk-animation's neon magenta, rgb(213,70,242), whose effect its running row pulses with. The
+  // dark theme's `remember` it had was `permission`'s lavender, the verb's beside it (#235, item 2); magenta is the
+  // widest hue gap between xhigh's violet and high's red.
+  fable: [0.50886, 0.25987, 320.298],
+  pill: [0.80681, 0, 89.876], // background as custom:clear sets it, #F2F2F2: the background-tasks pill
+} as const satisfies Record<string, readonly [number, number, number]>
+
+export type Role = keyof typeof ROLES
+
+/** A `#rrggbb` colour for each role. */
+export type Palette = Readonly<Record<Role, string>>
+
+type Rgb = readonly [number, number, number]
+
+let converted = 0
+
+const count = () => {
+  converted++
+}
+
+/** How many colour conversions the module has made so far. */
+export const conversions = (): number => converted
+
+const toLinear = (c: number) => {
+  const v = c / 255
+  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+}
+
+const toGamma = (v: number) => 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)
+
+/** `#rrggbb` or `#rgb`, any case, as 0 to 255 a channel. */
+function rgbOf(hex: string): Rgb {
+  const digits = hex.replace(/^#/, '')
+  const full = digits.length === 3 ? [...digits].map(d => d + d).join('') : digits
+  const n = Number.parseInt(full, 16)
+
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+}
+
+const hexOf = (rgb: Rgb) => `#${rgb.map(c => c.toString(16).padStart(2, '0')).join('')}`
+
+/** OKLab's lightness of an sRGB colour (Ottosson's matrices). */
+function lightness(rgb: Rgb): number {
+  count()
+  const [r, g, b] = rgb.map(toLinear) as unknown as Rgb
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+
+  return 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s
+}
+
+/** WCAG 2's relative luminance. */
+function luminance(rgb: Rgb): number {
+  count()
+  const [r, g, b] = rgb.map(toLinear) as unknown as Rgb
+
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/** WCAG 2's contrast ratio of two luminances, 1 to 21. */
+const ratio = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+
+/** Linear sRGB of an OKLCH colour, each channel possibly outside 0 to 1. */
+function linearOf(l: number, c: number, h: number): Rgb {
+  count()
+  const a = c * Math.cos((h * Math.PI) / 180)
+  const b = c * Math.sin((h * Math.PI) / 180)
+  const l3 = (l + 0.3963377774 * a + 0.2158037573 * b) ** 3
+  const m3 = (l - 0.1055613458 * a - 0.0638541728 * b) ** 3
+  const s3 = (l - 0.0894841775 * a - 1.291485548 * b) ** 3
+
+  return [
+    4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3,
+    -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3,
+    -0.0041960863 * l3 - 0.7034186147 * m3 + 1.707614701 * s3,
+  ]
+}
+
+const inGamut = (rgb: Rgb) => rgb.every(v => v >= -1e-4 && v <= 1 + 1e-4)
+
+/** The sRGB colour at lightness `l` and hue `h`, with chroma `c` or, where that falls outside sRGB, the most that fits. */
+function colourAt(l: number, c: number, h: number): Rgb {
+  const at = Math.min(1, Math.max(0, l))
+  let linear = linearOf(at, c, h)
+
+  if (!inGamut(linear)) {
+    let [lo, hi] = [0, c]
+
+    for (let i = 0; i < 16; i++) {
+      const mid = (lo + hi) / 2
+      ;[lo, hi] = inGamut(linearOf(at, mid, h)) ? [mid, hi] : [lo, mid]
+    }
+
+    linear = linearOf(at, lo, h)
+  }
+
+  return linear.map(v => Math.round(toGamma(Math.min(1, Math.max(0, v))))) as unknown as Rgb
+}
+
+/**
+ * One role on a background: its offset (scaled by the room the background leaves, against REFERENCE's
+ * `referenceRoom`), then its contrast held between READABLE and `ceiling` by lightness.
+ */
+function roleOn(background: Rgb, role: Role, referenceRoom: number, ceiling: number): Rgb {
+  const [step, chroma, hue] = ROLES[role]
+  const base = lightness(background)
+  const bgLuminance = luminance(background)
+  const up = base < 0.5
+  const room = (up ? 1 - base : base) / referenceRoom
+  const start = up ? base + step * room : base - step * room
+  const contrast = (l: number) => ratio(luminance(colourAt(l, chroma, hue)), bgLuminance)
+  // Bisects lightness between a value that breaks the bound and one that keeps it, ending on the one that keeps it.
+  const search = (breaks: number, keeps: number, ok: (l: number) => boolean) => {
+    for (let i = 0; i < 20; i++) {
+      const mid = (breaks + keeps) / 2
+      ;[breaks, keeps] = ok(mid) ? [breaks, mid] : [mid, keeps]
+    }
+
+    return keeps
+  }
+  const now = contrast(start)
+  const far = up ? 1 : 0
+
+  if (now < READABLE) {
+    return colourAt(contrast(far) < READABLE ? far : search(start, far, l => contrast(l) >= READABLE), chroma, hue)
+  }
+
+  if (now > ceiling) {
+    return colourAt(search(start, base, l => contrast(l) <= ceiling), chroma, hue)
+  }
+
+  return colourAt(start, chroma, hue)
+}
+
+const ROLE_NAMES = Object.keys(ROLES) as Role[]
+
+/** REFERENCE's room above it, and each role's contrast there, where it is today's colour: the most it takes anywhere. */
+let reference: { room: number; ceilings: Readonly<Record<Role, number>> } | undefined
+let last: { background: string; palette: Palette } | undefined
+
+/** Every role's colour on `background` (`#rrggbb` or `#rgb`): built once per background, kept until another is asked for. */
+export function palette(background: string): Palette {
+  const key = background.toLowerCase()
+
+  if (last?.background === key) {
+    return last.palette
+  }
+
+  if (reference === undefined) {
+    const rgb = rgbOf(REFERENCE)
+    const room = 1 - lightness(rgb)
+    const contrast = (role: Role) => ratio(luminance(roleOn(rgb, role, room, Number.POSITIVE_INFINITY)), luminance(rgb))
+    reference = { room, ceilings: Object.fromEntries(ROLE_NAMES.map(role => [role, contrast(role)])) as Record<Role, number> }
+  }
+
+  const { room, ceilings } = reference
+  const rgb = rgbOf(key)
+  const built = Object.fromEntries(ROLE_NAMES.map(role => [role, hexOf(roleOn(rgb, role, room, ceilings[role]))])) as Palette
+  last = { background: key, palette: built }
+
+  return built
+}
