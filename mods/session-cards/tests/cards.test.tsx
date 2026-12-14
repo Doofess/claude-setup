@@ -366,10 +366,10 @@ test('only a prompt typed in the composer gives a card its time', async ($, on) 
  * oldest 4096 `after` a row's uuid, each with its `uuid` on such a ranged read; `{ deny }` for an `after` that is gone.
  */
 const transcribed = (on: Parameters<TestBody>[1]) => {
-  const rows: { role: 'user' | 'assistant'; text: string; toolUses: never[]; uuid: string }[] = []
+  const rows: { role: 'user' | 'assistant' | 'attachment'; text: string; toolUses: never[]; uuid: string }[] = []
   let ids = 0
-  const add = (role: 'user' | 'assistant', text: string) => {
-    const uuid = `${role === 'user' ? 'u' : 'a'}${ids++}`
+  const add = (role: 'user' | 'assistant' | 'attachment', text: string) => {
+    const uuid = `${role.charAt(0)}${ids++}`
     rows.push({ role, text, toolUses: [], uuid })
 
     return uuid
@@ -379,22 +379,32 @@ const transcribed = (on: Parameters<TestBody>[1]) => {
   let session = 1
   on('session.id', () => ({ value: `s${session}` }))
 
+  // A prompt typed over a running turn (`turnId` set, d.ts 2.1.346 `PromptSubmitInput.turnId`) without asking to wait
+  // its turn is delivered into that turn: the engine's own framing ("a prompt or notification delivered into a running
+  // turn are the engine's too", `PromptAttachmentOrigin`), filed as a `queued_command` attachment (`SessionAppendMessage
+  // .name`), which `$.session.messages` does not list ("one SessionMessage per user or assistant message"). Its row
+  // still draws as the person's prompt, under the attachment's uuid. One that waits starts a turn of its own.
   on('prompt.submit', (_, e) => {
-    uuids.push(add('user', e.text))
-    add('assistant', 'ok')
+    if (e.turnId !== undefined && !e.wait) {
+      uuids.push(add('attachment', e.text))
+    } else {
+      uuids.push(add('user', e.text))
+      add('assistant', 'ok')
+    }
 
     return { text: e.text }
   })
   on('session.messages', (_, e) => {
     const args = e as { last?: number; after?: string }
+    const messages = rows.filter(r => r.role !== 'attachment')
 
     if (args.after !== undefined) {
-      const at = rows.findIndex(r => r.uuid === args.after)
+      const at = messages.findIndex(r => r.uuid === args.after)
 
-      return { value: at < 0 ? { deny: `no row ${args.after}` } : rows.slice(at + 1, at + 1 + 4096) } as never
+      return { value: at < 0 ? { deny: `no row ${args.after}` } : messages.slice(at + 1, at + 1 + 4096) } as never
     }
 
-    return { value: rows.slice(-(args.last ?? 4096)) } as never
+    return { value: messages.slice(-(args.last ?? 4096)) } as never
   })
   on('command.list', () => ({ value: [] }))
   on('ui.render', ($, e) => {
@@ -423,6 +433,51 @@ const headOf = async ($: Parameters<TestBody>[0], id: string, text: string) => {
 
   return head
 }
+
+// The owner's case: the turn before had ended `Waiting for 1 background agent to finish`, which keeps it running (the
+// engine ends a turn once its background agents finish), so the prompt typed then is delivered into that turn.
+test('a prompt typed while a background agent keeps the turn running shows its time', async ($, on) => {
+  const start = new Date(2026, 11, 14, 9, 0).getTime()
+  const time = mock.clock(on, { now: start })
+  const engine = transcribed(on)
+
+  await $.prompt.submit({ text: 'first', wait: false, origin: { kind: 'composer' } })
+  await time.advance(60_000)
+  await $.prompt.submit({ text: 'and this', wait: false, turnId: 't1', origin: { kind: 'composer' } })
+
+  const [first, delivered] = engine.uuids as [string, string]
+  expect(await headOf($, first, 'first')).toBe(`${HEADER} · ${clock(start)}`)
+  expect(await headOf($, delivered, 'and this')).toBe(`${HEADER} · ${clock(start + 60_000)}`)
+})
+
+test('a delivered prompt and a later prompt of the same text each keep their own time', async ($, on) => {
+  const start = new Date(2026, 11, 14, 9, 0).getTime()
+  const time = mock.clock(on, { now: start })
+  const engine = transcribed(on)
+
+  await $.prompt.submit({ text: 'go on', wait: false, turnId: 't1', origin: { kind: 'composer' } })
+  await time.advance(60_000)
+  await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+
+  const [delivered, own] = engine.uuids as [string, string]
+  // Drawn newest first, as lazy fullscreen drawing may.
+  expect(await headOf($, own, 'go on')).toBe(`${HEADER} · ${clock(start + 60_000)}`)
+  expect(await headOf($, delivered, 'go on')).toBe(`${HEADER} · ${clock(start)}`)
+})
+
+test('a prompt typed mid-turn that waits its turn has a row of its own, and its time', async ($, on) => {
+  const start = new Date(2026, 11, 14, 9, 0).getTime()
+  const time = mock.clock(on, { now: start })
+  const engine = transcribed(on)
+
+  await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+  await time.advance(60_000)
+  await $.prompt.submit({ text: 'go on', wait: true, turnId: 't1', origin: { kind: 'composer' } })
+
+  const [first, waited] = engine.uuids as [string, string]
+  expect(await headOf($, waited, 'go on')).toBe(`${HEADER} · ${clock(start + 60_000)}`)
+  expect(await headOf($, first, 'go on')).toBe(`${HEADER} · ${clock(start)}`)
+})
 
 test('rows of one text drawn out of order each take their own time, by their place in the transcript', async ($, on) => {
   const start = new Date(2026, 11, 14, 9, 0).getTime()

@@ -419,53 +419,78 @@ async function readOn($: EngineInterface, t: Transcript): Promise<boolean> {
 
 /**
  * The kept prompt the row `uuid` was, by the transcript, or null for none: a row from before every kept prompt (an
- * earlier session's, under `claude --continue`), one whose record dropped out, or one the transcript does not hold.
+ * earlier session's, under `claude --continue`), or one whose record dropped out.
  *
- * Each prompt's row is the first row of its key after its anchor (the transcript's newest row when it was submitted)
- * and after the row the prompt before it took, so rows pair in the transcript's order, however they are drawn. A
- * prompt whose anchor the transcript no longer holds (before a /clear) pairs with nothing.
+ * A prompt typed while the session was idle starts a turn as a user message: its row is the first row of its key
+ * after its anchor (the transcript's newest row when it was submitted) and after the row the prompt before it took,
+ * so rows pair in the transcript's order, however they are drawn. A prompt whose anchor the transcript no longer
+ * holds (before a /clear) pairs with nothing.
+ *
+ * A prompt typed over a running turn (`mid`), a turn a background agent keeps running too, may be delivered into it:
+ * the engine files it as a `queued_command` attachment, which `$.session.messages` does not list, or may start a turn
+ * of its own. It takes no idle prompt's row; its row is one the transcript does not list, or a listed one after its
+ * anchor that no idle prompt took, the first such row of its key to draw. `taken` holds which row each has (by its
+ * `seq`), so it keeps it on every redraw; a hot reload empties it, and those rows pair again in draw order.
  */
-function pairRow(t: Transcript, uuid: string, key: string, kept: PromptTimes, session: string | undefined): PromptTimes[number] | null {
+function pairRow(
+  t: Transcript,
+  uuid: string,
+  key: string,
+  kept: PromptTimes,
+  session: string | undefined,
+  taken: Map<number, string>,
+): PromptTimes[number] | null {
+  const anchorOf = (r: PromptTimes[number]) =>
+    r.after === undefined ? undefined : r.after.startsWith(START) ? (r.after === `${START}${session}` ? -1 : undefined) : t.place.get(r.after)
   const pos = t.place.get(uuid)
   const row = pos === undefined ? undefined : t.rows[pos]
 
-  if (pos === undefined || row === undefined) {
-    return null
+  if (pos !== undefined && row !== undefined) {
+    row.key = key
+    let from = -1
+
+    for (const r of kept) {
+      const anchor = r.key === key && r.mid !== true ? anchorOf(r) : undefined
+
+      if (anchor === undefined) {
+        continue
+      }
+
+      let p = Math.max(anchor, from) + 1
+
+      while (p < t.rows.length && t.rows[p]?.key !== key) {
+        p++
+      }
+
+      if (p >= t.rows.length) {
+        continue
+      }
+
+      if (p === pos) {
+        return r
+      }
+
+      if (p > pos) {
+        break
+      }
+
+      from = p
+    }
   }
 
-  row.key = key
-  let from = -1
+  for (const [seq, owner] of taken) {
+    if (owner === uuid) {
+      return kept.find(r => r.seq === seq) ?? null
+    }
+  }
 
   for (const r of kept) {
-    if (r.key !== key || r.after === undefined) {
-      continue
-    }
+    const anchor = r.key === key && r.mid === true && !taken.has(r.seq) ? anchorOf(r) : undefined
 
-    const anchor = r.after.startsWith(START) ? (r.after === `${START}${session}` ? -1 : undefined) : t.place.get(r.after)
-
-    if (anchor === undefined) {
-      continue
-    }
-
-    let p = Math.max(anchor, from) + 1
-
-    while (p < t.rows.length && t.rows[p]?.key !== key) {
-      p++
-    }
-
-    if (p >= t.rows.length) {
-      continue
-    }
-
-    if (p === pos) {
+    if (anchor !== undefined && (pos === undefined || anchor < pos)) {
+      taken.set(r.seq, uuid)
       return r
     }
-
-    if (p > pos) {
-      return null
-    }
-
-    from = p
   }
 
   return null
@@ -1384,6 +1409,8 @@ export const register: Register = on => {
   const dropped = new Set<string>()
   const drawn = new Map<string, number>()
   const transcript: Transcript = { rows: [], place: new Map() }
+  /** The row each kept prompt typed over a running turn has drawn as, by the prompt's `seq` (`pairRow`). */
+  const taken = new Map<number, string>()
 
   on('prompt.submit', async ($, e, next) => {
     let stored: { seq: number; key: string; n: number } | undefined
@@ -1423,7 +1450,10 @@ export const register: Register = on => {
       }
 
       const at = await $.clock.now()
-      await $.state.set(ref, [...kept, after === undefined ? { seq, key, n, at } : { seq, key, n, at, after }].slice(-PROMPTS_KEPT))
+      // Typed over a running turn (one a background agent keeps running too): it may be delivered into that turn
+      // with no user message of its own (`pairRow`).
+      const record = { seq, key, n, at, ...(after === undefined ? {} : { after }), ...(e.turnId === undefined ? {} : { mid: true as const }) }
+      await $.state.set(ref, [...kept, record].slice(-PROMPTS_KEPT))
       stored = { seq, key, n }
     }
 
@@ -1511,7 +1541,14 @@ export const register: Register = on => {
         const session = kept.some(r => r.key === key && r.after?.startsWith(START))
           ? await $.session.id().catch(() => undefined)
           : undefined
-        at = pairRow(transcript, e.requestId, key, kept, session)?.at ?? null
+        // A delivered prompt's row is held only while its record is kept.
+        for (const seq of taken.keys()) {
+          if (!kept.some(r => r.seq === seq)) {
+            taken.delete(seq)
+          }
+        }
+
+        at = pairRow(transcript, e.requestId, key, kept, session, taken)?.at ?? null
       } else if (dropped.has(e.requestId)) {
         at = null
       } else {
