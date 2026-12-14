@@ -1,6 +1,21 @@
 import { expect, test } from 'claude-code/testing'
 
-import { compactWindow, fmtReset, fmtSession, fmtTokens, HEADROOM, palette, REFERENCE, remoteRepo, settingsFiles, shortRepo } from '../hooks/register'
+import {
+  type BarData,
+  barInk,
+  compactWindow,
+  fmtReset,
+  fmtSession,
+  fmtTokens,
+  HEADROOM,
+  layout,
+  palette,
+  REFERENCE,
+  remoteRepo,
+  settingsFiles,
+  shortRepo,
+  tracks,
+} from '../hooks/register'
 import { CWD, copy, engine, measure, NOW, plain, type Raise, STATUS, start, USER_SETTINGS, usage } from './engine'
 
 /** The palette on the dark reference background, which a session that finds no other draws on. */
@@ -181,6 +196,26 @@ test('a GitLab repo takes GitLab\'s icon and orange, and the words keep the bare
   expect(spanOf(spans, ICON.gitlab)?.color).toBe(INK.gitlab)
   expect(spanOf(spans, 'grp/proj')?.color).toBe(INK.gitlab)
   expect(line.startsWith(`${ICON.gitlab}grp/proj  `)).toBe(true)
+})
+
+test('in words, a GitLab repo is its bare name in GitLab\'s orange, with no icon', async ($, on) => {
+  engine(on, { vcs: () => copy('https://gitlab.com/grp/proj.git'), env: { SESSION_CARDS_NO_NERD_FONT: '1' } })
+  await start($)
+
+  const { line, spans } = await drawn($, 200)
+  expect(line.startsWith('grp/proj  main │ ')).toBe(true)
+  expect(spanOf(spans, 'grp/proj')?.color).toBe(INK.gitlab)
+})
+
+test('a self-hosted GitLab remote, over ssh with a port, takes the GitLab look too', async ($, on) => {
+  // statusbar.py's workspace.repo case: the mod has no workspace.repo (the repo comes from the engine's working
+  // copy's remote alone), so its GitLab look comes from the remote, whatever its host and form.
+  engine(on, { vcs: () => copy('ssh://git@gitlab.example.org:2222/a/b.git') })
+  await start($)
+
+  const { line, spans } = await drawn($, 200)
+  expect(line.startsWith(`${ICON.gitlab}a/b  `)).toBe(true)
+  expect(spanOf(spans, 'a/b')?.color).toBe(INK.gitlab)
 })
 
 test('outside a repo there is no repo or branch; a detached head shows its short sha', async ($, on) => {
@@ -831,4 +866,111 @@ test('the compact window from CLAUDE_CODE_AUTO_COMPACT_WINDOW, as the engine rea
 
 test('the context meter is full 33k below the compact window', () => {
   expect(300_000 - HEADROOM).toBe(267_000)
+})
+
+// The overflow record the bar's layout gives the hint line, from statusbar.py's DEMO figures (the figures the gather
+// above makes of `usage()`, settings and the working copy): statusbar.py's record tests, at `layout`.
+const DEMO: BarData = {
+  repo: { kind: 'github', path: 'Doofess/claude-setup' },
+  branch: 'main',
+  model: { id: 'claude-opus-5-5', label: 'Opus' },
+  effort: 'high',
+  tokens: 112_000,
+  window: 1_000_000,
+  compact: 300_000,
+  plans: {
+    five_hour: { percent: 23, resetsAt: NOW + (2 * 3600 + 10 * 60) * 1000 },
+    seven_day: { percent: 41, resetsAt: NOW + (3 * 86400 + 4 * 3600) * 1000 },
+  },
+  cost: 1.23,
+  startedAt: NOW - 5_580_000,
+  now: NOW,
+}
+const BAR_INK = barInk(INK, tracks(REFERENCE))
+const textOf = (spans: { text: string }[]) => plain(spans.map(s => s.text).join(''))
+/** Where the hint line's columns start: the status line's first cell (statusbar.py's STATUS_X, measured on 2.1.310). */
+const STATUS_X = 2
+
+/** The widest room, from 200 cells down, whose fitted line passes `test`, with its line and record. */
+const recordWhere = (test: (line: string) => boolean) => {
+  for (let room = 200; room > 56; room--) {
+    const { line, overflow } = layout(DEMO, BAR_INK, true, room)
+
+    if (test(textOf(line))) {
+      return { room, line: textOf(line), overflow }
+    }
+  }
+
+  throw new Error('no such room')
+}
+
+/** Cells to the first meter block in `text` after `from`. */
+const blockAt = (text: string, from = 0) => [...text.slice(0, text.indexOf('█', from))].length
+
+test('a dropped meter moves with its reset time, as one bar of its rank; neither is left under a bar or at the margin', () => {
+  const { overflow } = recordWhere(line => !line.includes('41%'))
+
+  expect((overflow.bars ?? []).map(b => textOf(b.spans).trim())).toEqual(['7D ████████ 41%  → 3d4h'])
+  // statusbar.py's P_7D, the 7-day meter's place in the drop order: after the 5-hour meter's 1.
+  expect(overflow.bars?.[0]?.rank).toBe(2)
+
+  for (const entry of [...(overflow.under ?? []), ...(overflow.right ?? [])]) {
+    expect([textOf(entry.spans).includes('3d4h'), textOf(entry.spans).includes('41%')]).toEqual([false, false])
+  }
+})
+
+test('a moved meter lines up under the last meter left on the bar; a second one starts a separator after the first', () => {
+  const one = recordWhere(line => !line.includes('41%'))
+  const seven = one.overflow.bars?.[0]
+  expect((seven?.col ?? 0) + blockAt(textOf(seven?.spans ?? []))).toBe(STATUS_X + blockAt(one.line, one.line.indexOf('5H')))
+
+  const two = recordWhere(line => !line.includes('23%'))
+  const [first, second] = two.overflow.bars ?? []
+  expect([textOf(first?.spans ?? []).includes('5H'), textOf(second?.spans ?? []).includes('7D')]).toEqual([true, true])
+  // Under the context meter, the last left; the 7D bar a ` │ ` after the 5H bar's end.
+  expect((first?.col ?? 0) + blockAt(textOf(first?.spans ?? []))).toBe(STATUS_X + blockAt(two.line))
+  expect(second?.col).toBe((first?.col ?? 0) + [...textOf(first?.spans ?? [])].length + 3)
+})
+
+test('a moved meter clears the reset time under the last bar: it starts a separator after it', () => {
+  const { line, overflow } = recordWhere(line => line.includes('23%') && !line.includes('2h10m') && !line.includes('41%'))
+  const [reset] = overflow.under ?? []
+
+  expect(textOf(reset?.spans ?? [])).toBe('2h10m')
+  expect(reset?.col).toBe(STATUS_X + blockAt(line, line.indexOf('5H')))
+  expect(overflow.bars?.[0]?.col).toBe((reset?.col ?? 0) + 5 + 3)
+})
+
+test('the pieces at the right carry their rank: the session time drops before the cost', () => {
+  const { overflow } = recordWhere(line => !line.includes('1.23') && !line.includes('1h33m'))
+  const ranks = Object.fromEntries((overflow.right ?? []).map(r => [textOf(r.spans).trim(), r.rank]))
+
+  expect(ranks['1h33m']).toBeGreaterThan(ranks['$ 1.23'] as number)
+})
+
+test('an effort level the bar does not know is drawn in the text colour, its bolt too', async ($, on) => {
+  engine(on)
+  on('turn.step', async function* () {
+    return { turnId: 't', index: 0, answer: '', toolUses: [], stopReason: 'end_turn', usage: null } as never
+  })
+  await start($)
+
+  await steps($, 'odd')
+  const { spans } = await drawn($, 200)
+  expect([spanOf(spans, ICON.bolt)?.color, spanOf(spans, 'odd')?.color]).toEqual([INK.text, INK.text])
+})
+
+test('a session start that is not a time draws no session time, and the rest of the bar stays', async ($, on) => {
+  // d.ts SessionUsage.startedAt is a number (claude-code.d.ts 18488), so a boolean cannot come; a number can still be
+  // NaN or infinite, or after now.
+  let startedAt = Number.NaN
+  engine(on, { usage: () => usage({ startedAt }) })
+  await start($)
+
+  for (const at of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, NOW + 60_000]) {
+    startedAt = at
+    await measure($)
+    const line = plain((await drawn($, 200)).line)
+    expect([at, line.endsWith('$ 1.23'), /NaN|Infinity/.test(line)]).toEqual([at, true, false])
+  }
 })
