@@ -52,10 +52,11 @@
   6. Installs a Nerd Font through winget when the machine has none, and sets terminal/profile.json's font (face and
      cellHeight) as the Windows Terminal default font whenever it differs, and drops a font face or cellHeight set
      on any profile, so every profile looks the same. No colour scheme is set: every profile keeps its own
-  7. Clears the session-cards settings earlier installs wrote: the plugin's retired themes become Claude Code's own,
-     custom:session-cards:clear dark and custom:session-cards:clear-light light, recorded in the state file
-     (`replacedTheme`; any other theme stays), and SESSION_CARDS_NO_NERD_FONT leaves the settings env. Full installs
-     only, after the step 4 merge
+  7. Clears the session-cards settings earlier installs wrote: the retired themes become Claude Code's own,
+     custom:session-cards:clear and the older custom:clear dark and custom:session-cards:clear-light light, recorded
+     in the state file (`replacedTheme`; any other theme stays), SESSION_CARDS_NO_NERD_FONT leaves the settings env,
+     and ~/.claude/themes/clear.json is deleted (into step 1's backup's themes\). Full installs only, after the step 4
+     merge
   8. Sets the Windows Terminal start folder, adds a profile block that leaves System32 for C:\dev to both the PowerShell 7
      and the Windows PowerShell 5.1 profile, and sets the 5.1 execution policy to RemoteSigned for this user when it is
      stricter and no group policy pins it
@@ -233,8 +234,8 @@ function Merge-PluginDirs([string]$current, [string]$ours) {
 #                   a key it sets (claude-opus-5-5's autoCompactWindow) is put back on every install
 #   everything else replaced wholesale by the repo's value
 # A key the template does not hold stays as the PC has it. theme and statusLine left the template with #324: step 5
-# takes our own status line out (Remove-RetiredStatusBar, another app's stays, #209). Step 7 moves only the
-# session-cards plugin's retired themes to dark and light, and takes out the retired SESSION_CARDS_NO_NERD_FONT env
+# takes our own status line out (Remove-RetiredStatusBar, another app's stays, #209). Step 7 moves only the retired
+# themes (the session-cards plugin's two and the older custom:clear) to dark and light, and takes out the retired SESSION_CARDS_NO_NERD_FONT env
 # variable, which no template held (Clear-RetiredModSettings, #337).
 # CLAUDE_CODE_PLUGIN_DIRS inside env is a union (see Merge-PluginDirs), so a machine's own mod folders survive.
 # "<repo>" in a template string value stands for this clone's path (forward slashes).
@@ -950,20 +951,22 @@ function Remove-VisualKeybinding($kb) {
 # The mod settings earlier installs wrote, which the mod no longer needs (#337, spec #334 user stories 17 and 18): it
 # ships no themes and recognises a Nerd Font itself. A theme of the session-cards plugin's clear, as Claude Code's
 # `theme` setting names a plugin theme (custom:<plugin>:<file name>, observed on 2.1.337), becomes Claude Code's own
-# `dark`, and its clear-light `light`, case-sensitive as Claude Code reads the name; the value replaced goes to the state
-# file as replacedTheme ({theme: <the old value>, with: <the new one>}), so it can be put back. Any other theme is the
-# PC's own pick and stays: the installer maps no theme any more (#324's mapping of unset, dark, light and custom:clear
-# is retired). SESSION_CARDS_NO_NERD_FONT, #324's no-Nerd-Font switch, leaves the settings env whatever its value; env
-# counts only in its exact case, as Claude Code reads it, so a mis-cased Env stays as it is. settings.json is written
-# once, and only when something changed. Returns Replaced and Theme (both $null when the theme stayed) and NoNerdFont
-# (the switch was removed).
-function Clear-RetiredModSettings([string]$settingsPath, [string]$statePath) {
+# `dark`, and its clear-light `light`; so does the older user-level custom:clear, `dark`, which a PC that never ran
+# #324's install can still have. Each name is case-sensitive, as Claude Code reads it. The value replaced goes to the
+# state file as replacedTheme ({theme: <the old value>, with: <the new one>}), so it can be put back. Any other theme
+# is the PC's own pick and stays: the installer maps no theme any more (an unset, dark or light one needs no move).
+# SESSION_CARDS_NO_NERD_FONT, #324's no-Nerd-Font switch, leaves the settings env whatever its value; env counts only in
+# its exact case, as Claude Code reads it, so a mis-cased Env stays as it is. settings.json is written once, and only
+# when something changed. Then the retired copy $claudeDir\themes\clear.json, which custom:clear named, is copied into
+# $backup\themes and deleted, whatever the theme; the user's other themes stay. Returns Replaced and Theme (both $null
+# when the theme stayed), NoNerdFont (the switch was removed) and Removed (the clear copy was deleted).
+function Clear-RetiredModSettings([string]$settingsPath, [string]$statePath, [string]$claudeDir, [string]$backup) {
   $settings = ConvertFrom-JsonExact (Read-Utf8 $settingsPath)
   $p = Get-ExactProperty $settings 'theme'
   $old = $null
   $new = $null
   if ($p -and $p.Value -is [string]) {
-    if ($p.Value -ceq 'custom:session-cards:clear') { $new = 'dark' }
+    if ($p.Value -ceq 'custom:session-cards:clear' -or $p.Value -ceq 'custom:clear') { $new = 'dark' }
     elseif ($p.Value -ceq 'custom:session-cards:clear-light') { $new = 'light' }
   }
   if ($new) {
@@ -979,7 +982,16 @@ function Clear-RetiredModSettings([string]$settingsPath, [string]$statePath) {
     Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $settings) + "`n")
   }
   if ($new) { Set-StateValue $statePath 'replacedTheme' ([pscustomobject]@{ theme = $old; with = $new }) }
-  [pscustomobject]@{ Replaced = $old; Theme = $new; NoNerdFont = $switch }
+  $copy = Join-Path $claudeDir 'themes\clear.json'
+  $removed = $false
+  if (Test-Path -LiteralPath $copy -PathType Leaf) {
+    $saved = Join-Path $backup 'themes'
+    New-Item -ItemType Directory -Force $saved | Out-Null
+    Copy-Item -LiteralPath $copy (Join-Path $saved 'clear.json') -Force
+    Remove-Item -LiteralPath $copy -Force
+    $removed = $true
+  }
+  [pscustomobject]@{ Replaced = $old; Theme = $new; NoNerdFont = $switch; Removed = $removed }
 }
 
 # statusbar.py retires (user stories 37 to 39): the session-cards mod draws the bar. On every full install this takes
@@ -5087,15 +5099,17 @@ if (-not $Check) {
   }
 
   # 7. The mod settings earlier installs wrote and the mod no longer needs (#337): the session-cards plugin's retired
-  # themes become Claude Code's dark and light, and the retired SESSION_CARDS_NO_NERD_FONT leaves the env
-  # (Clear-RetiredModSettings), on full installs only, after the merge, which keeps the PC's theme and env keys. Any
-  # other theme stays. The theme replaced is recorded in the state file. A failure is the theme row's.
+  # themes become Claude Code's dark and light, and the older custom:clear dark; the retired SESSION_CARDS_NO_NERD_FONT
+  # leaves the env, and the retired user-level clear copy goes, after a backup (Clear-RetiredModSettings); on full
+  # installs only, after the merge, which keeps the PC's theme and env keys. Any other theme stays. The theme replaced
+  # is recorded in the state file. A failure is the theme row's.
   Write-Step 'Retired session-cards settings'
   try {
-    $retired = Clear-RetiredModSettings $settingsPath $stateFile
+    $retired = Clear-RetiredModSettings $settingsPath $stateFile $claudeDir $backup
     if ($retired.Theme) { Write-Host "    theme $($retired.Replaced) -> $($retired.Theme) (retired; the replaced value is recorded as replacedTheme in $stateFile)" }
     if ($retired.NoNerdFont) { Write-Host '    removed SESSION_CARDS_NO_NERD_FONT from the settings env (retired: the mod recognises a Nerd Font itself)' }
-    if (-not ($retired.Theme -or $retired.NoNerdFont)) { Write-Color '    nothing to clear' 244 }
+    if ($retired.Removed) { Write-Host "    deleted ~/.claude/themes/clear.json (retired; a copy is in $backup\themes)" }
+    if (-not ($retired.Theme -or $retired.NoNerdFont -or $retired.Removed)) { Write-Color '    nothing to clear' 244 }
   } catch { Write-Color "    retired settings: $($_.Exception.Message)" 203 }
   # No colour scheme is set any more (#324): the session-cards mod works out its colours from the terminal background,
   # so every Windows Terminal profile keeps its own scheme, a light one included.

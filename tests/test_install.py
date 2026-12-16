@@ -49,7 +49,7 @@ class SettingsTest(unittest.TestCase):
         self.settings = json.loads(read("settings.json"))
 
     def test_the_template_sets_no_theme(self):
-        # #324: the PC's theme is its own pick; #337: the install maps none, it only moves the retired plugin themes.
+        # #324: the PC's theme is its own pick; #337: the install maps none, it only moves the retired themes.
         self.assertNotIn("theme", self.settings)
 
     def test_mod_folder_is_loaded(self):
@@ -6935,7 +6935,8 @@ class NewPcBase:
                                 "$s = ConvertFrom-JsonExact $t; [void](Remove-VisualSettings $s); "
                                 "[void](Remove-RetiredStatusBar $s $in.claude 'C:\\Users\\Home Office'); "
                                 "$path = Join-Path $in.claude 'settings.json'; Write-Utf8NoBom $path ((ConvertTo-SettingsJson $s) + \"`n\"); "
-                                "[void](Clear-RetiredModSettings $path (Join-Path $in.claude 'state.json')); $t = Read-Utf8 $path; "
+                                "[void](Clear-RetiredModSettings $path (Join-Path $in.claude 'state.json') $in.claude "
+                                "(Join-Path $in.claude 'backup')); $t = Read-Utf8 $path; "
                                 "[pscustomobject]@{ Before = $before; After = $t; Note = Get-StatusLineNote (ConvertFrom-JsonExact $t) }",
                                 text=json.dumps(settings), template=os.path.join(ROOT, "settings.json"), claude=claude)
 
@@ -7657,12 +7658,14 @@ class ModBarInstallBase:
 
     def clear_retired(self, claude):
         return self.run_fn(self.RETIRED, "Clear-RetiredModSettings (Join-Path $in.claude 'settings.json') "
-                           "(Join-Path $in.claude 'claude-setup-state.json')", claude=claude)
+                           "(Join-Path $in.claude 'claude-setup-state.json') $in.claude (Join-Path $in.claude 'backup')",
+                           claude=claude)
 
-    def test_the_plugins_retired_themes_become_claude_codes_dark_and_light(self):
-        # Q114: the plugin ships no themes, so nothing may point at them. The value replaced goes to the state file, over
-        # the record #324's mapping left, so it can be put back; the state file's other keys stay.
-        for before, after in ((CLEAR, "dark"), (CLEAR_LIGHT, "light")):
+    def test_the_retired_themes_become_claude_codes_dark_and_light(self):
+        # Q114: the plugin ships no themes, so nothing may point at them; nor at the older user-level custom:clear, which a
+        # PC that never ran #324's install can still have (#337). The value replaced goes to the state file, over the
+        # record #324's mapping left, so it can be put back; the state file's other keys stay.
+        for before, after in ((CLEAR, "dark"), (CLEAR_LIGHT, "light"), ("custom:clear", "dark")):
             with self.subTest(before=before):
                 settings = {"model": "opus", "theme": before, "env": {"A": "1"}}
                 state = '{"repo": "C:\\\\r", "replacedTheme": {"theme": null, "with": "%s"}}' % before
@@ -7674,15 +7677,15 @@ class ModBarInstallBase:
                 self.assertEqual(state, {"repo": "C:\\r", "replacedTheme": {"theme": before, "with": after}})
 
     def test_any_other_theme_is_left_alone_and_nothing_is_written(self):
-        # The installer maps no theme any more: unset, dark and light stay, and so do a theme of the user's own (the old
-        # custom:clear with its ~/.claude/themes/clear.json among them, which stays too), another plugin's, and a
-        # spelling Claude Code would not read as the retired one (its theme names are case-sensitive).
-        for theme in (None, "dark", "light", "auto", "light-daltonized", "dark-ansi", "Dark", "custom:clear", "custom:mine",
+        # The installer maps no theme any more: unset, dark and light need no move and stay, and so do a theme of the
+        # user's own (its file too), another plugin's, and a spelling Claude Code would not read as a retired one (its
+        # theme names are case-sensitive).
+        for theme in (None, "dark", "light", "auto", "light-daltonized", "dark-ansi", "Dark", "custom:mine", "custom:Clear",
                       "custom:other:clear", "custom:Session-cards:clear", "custom:session-cards:Clear-light"):
             with self.subTest(theme=theme):
                 settings = '{"x": 1}' if theme is None else '{"theme": "%s", "x": 1}' % theme
                 state = '{"replacedTheme": {"theme": "dark", "with": "%s"}}' % CLEAR
-                claude = self.claude_dir(settings, {"claude-setup-state.json": state, "themes/clear.json": "{}"})
+                claude = self.claude_dir(settings, {"claude-setup-state.json": state, "themes/mine.json": "{}"})
                 before = snapshot(claude)
                 r = self.clear_retired(claude)
                 self.assertEqual((r["Replaced"], r["Theme"], r["NoNerdFont"]), (None, None, False))
@@ -7714,6 +7717,22 @@ class ModBarInstallBase:
                 before = snapshot(claude)
                 self.assertFalse(self.clear_retired(claude)["NoNerdFont"])
                 self.assertEqual(snapshot(claude), before)
+
+    def test_the_user_level_clear_copy_is_backed_up_and_deleted_and_other_themes_stay(self):
+        # #324's Q31, kept by #337: the retired copy custom:clear named goes, whatever the theme, after a copy into the
+        # run's backup; a theme of the user's own in the same folder stays.
+        old = '{"name": "Clear", "base": "dark"}'
+        for theme in ("custom:clear", "auto"):
+            with self.subTest(theme=theme):
+                claude = self.claude_dir({"theme": theme}, {"themes/clear.json": old, "themes/mine.json": "{}"})
+                self.assertTrue(self.clear_retired(claude)["Removed"])
+                self.assertEqual(sorted(os.listdir(os.path.join(claude, "themes"))), ["mine.json"])
+                with open(os.path.join(claude, "backup", "themes", "clear.json"), encoding="utf-8") as f:
+                    self.assertEqual(f.read(), old)
+        claude = self.claude_dir({"theme": "auto"})
+        before = snapshot(claude)
+        self.assertFalse(self.clear_retired(claude)["Removed"])
+        self.assertEqual(snapshot(claude), before)
 
     def test_a_theme_and_the_switch_go_in_one_write(self):
         claude = self.claude_dir({"theme": CLEAR_LIGHT, "env": {NO_NERD_FONT: "1", "A": "1"}})
@@ -7899,7 +7918,7 @@ class ModBarInstallStaticTest(unittest.TestCase):
         # #337: full installs only (-SkipFont and -KeepFont too), so -Check writes nothing and -Project leaves the PC's
         # settings alone; after the merge, which keeps the PC's theme and env keys.
         block, tail = install_block()
-        call = "$retired = Clear-RetiredModSettings $settingsPath $stateFile"
+        call = "$retired = Clear-RetiredModSettings $settingsPath $stateFile $claudeDir $backup"
         self.assertEqual(re.findall(r"(?m)^\s*(\$\w+ = Clear-RetiredModSettings .*)$", read("install.ps1")), [call])
         self.assertLess(block.index("Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $current)"), block.index(call))
         step = block[block.index("# 7. "):block.index("# 8. ")]
@@ -7910,8 +7929,7 @@ class ModBarInstallStaticTest(unittest.TestCase):
     def test_no_theme_is_mapped_and_the_no_nerd_font_switch_is_never_written(self):
         # #337 (Q109, Q114): the installer's theme mapping and no-Nerd-Font switch retire, the switch's row with them.
         text = read("install.ps1")
-        for gone in ("Install-PluginTheme", "Set-NoNerdFontEnv", "Get-NoNerdFontRow", "'No-Nerd-Font switch'",
-                     "themes\\clear.json"):
+        for gone in ("Install-PluginTheme", "Set-NoNerdFontEnv", "Get-NoNerdFontRow", "'No-Nerd-Font switch'"):
             self.assertNotIn(gone, text)
         _block, tail = install_block()
         self.assertNotIn("SESSION_CARDS_NO_NERD_FONT", tail)

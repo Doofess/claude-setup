@@ -7,8 +7,8 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Keys the template once held and no longer may: each is back at Claude Code's default. theme and statusLine left with
-# #324 (spec #317): the install pins no theme (#337: it only moves the session-cards plugin's retired two to dark and
-# light), and the mod draws the status bar, so no status line command of ours is set.
+# #324 (spec #317): the install pins no theme (#337: it only moves the retired ones, the session-cards plugin's two and
+# the older custom:clear, to dark and light), and the mod draws the status bar, so no status line command of ours is set.
 REMOVED_KEYS = (
     "enabledPlugins", "extraKnownMarketplaces", "hooks", "deniedMcpServers",
     "enableArtifact", "disableArtifact", "enableWorkflows", "theme", "statusLine",

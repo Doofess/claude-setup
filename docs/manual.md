@@ -144,10 +144,12 @@ with no restart. A settings file that goes missing or is half written leaves the
 The plugin ships two Claude Code themes in `mods/session-cards/themes/`, `clear` (Claude Code's dark theme, which
 replaced the retired user-level `custom:clear`) and `clear-light` (its light theme), each with the grey bar behind the
 prompt cleared: the theme settings `custom:session-cards:clear` and `custom:session-cards:clear-light`. They are
-retiring (spec #334), so the installer picks no theme any more: a full install moves `custom:session-cards:clear` to
-Claude Code's `dark` and `custom:session-cards:clear-light` to `light`, recording the value it replaced as
-`replacedTheme` in `~/.claude/claude-setup-state.json`; any other theme (unset, `dark`, `light`, `auto`, a daltonized
-or ANSI theme, a custom theme of your own) stays. The `Claude Code theme` row fails either retired theme until then.
+retiring (spec #334), so the installer picks no theme any more: a full install moves `custom:session-cards:clear` and
+the older user-level `custom:clear` to Claude Code's `dark` and `custom:session-cards:clear-light` to `light`,
+recording the value it replaced as `replacedTheme` in `~/.claude/claude-setup-state.json`; any other theme (unset,
+`dark`, `light`, `auto`, a daltonized or ANSI theme, a custom theme of your own) stays. The retired
+`~/.claude/themes/clear.json` is deleted after a copy goes into the run's backup. The `Claude Code theme` row fails
+each retired theme until then.
 
 ![A real session on a dark background: a prompt card with its time, a finished Explore agent row (Opus, high effort, 3s, 10k tokens), Claude's replies, and the status bar below the prompt](images/session-cards.png)
 
@@ -540,7 +542,8 @@ the old setup, its first run also does the [clean-slate reset](#clean-slate-once
   A delete Windows refuses (a file in use, such as a session still running the old bar) is a warning naming the path;
   the install goes on, and the next run deletes what is left;
 - takes out the session-cards settings earlier installs wrote: `SESSION_CARDS_NO_NERD_FONT` leaves the settings `env`,
-  and a theme of the plugin's retiring `clear` or `clear-light` becomes Claude Code's `dark` or `light` (see
+  a theme of the plugin's retiring `clear` or `clear-light`, or the older `custom:clear`, becomes Claude Code's `dark`
+  or `light`, and the retired `~/.claude/themes/clear.json` goes (see
   [Session cards](#session-cards));
 
 - writes `global/CLAUDE.md` as `~/.claude/CLAUDE.md` when that file is missing or differs (after the clean slate, so a
@@ -971,7 +974,7 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 | none (the designer launcher) | `~/.claude/designer-settings.json`, and `designer.cmd` and `designer` in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path), each written when missing or different; the folder `<OneDrive>\Claude\designer` for the taste notes, made when missing |
 | none (the lead launcher) | `lead.cmd` and `lead` beside the designer launcher, in `%LOCALAPPDATA%\designer-tools\bin`, each written when missing or different |
 | `.claude/agents/claude-setup.md`, `.claude/claude-setup-settings.json`, `.claude/plugin/` | not copied; claude-setup's own lead agent, which `lead` starts in the clone from these files (the roster in `.claude/agents/` and its hooks in `.claude/hooks/` stay in the repo too) |
-| `mods/session-cards/` | stays in the repo; `install.ps1` adds its folder to `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json` and checks it with `claude plugin validate --strict`. Its `themes/` are the retiring Claude Code themes `custom:session-cards:clear` and `custom:session-cards:clear-light`, which the install moves to Claude Code's `dark` and `light` (see [Session cards](#session-cards)) |
+| `mods/session-cards/` | stays in the repo; `install.ps1` adds its folder to `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json` and checks it with `claude plugin validate --strict`. Its `themes/` are the retiring Claude Code themes `custom:session-cards:clear` and `custom:session-cards:clear-light`, which the install moves to Claude Code's `dark` and `light` (see [Session cards](#session-cards)); the retired `~/.claude/themes/clear.json` an older install copied is deleted |
 | `terminal/profile.json` | not copied; its font is written into Windows Terminal's `profiles.defaults`, and a font face or `cellHeight` on any profile is removed; no colour scheme is set (see [`terminal/README.md`](../terminal/README.md)) |
 | `terminal/vscode.json`, `terminal/vscode-retired.json` | not copied; the first's font and contrast ratio are written into VS Code's user `settings.json`, and each of the second's Campbell terminal colours that an older install set is taken back while it still holds that value |
 | `clean_slate.py` | not copied; the one-time reset runs it to edit `~/.claude.json` and the state file |
