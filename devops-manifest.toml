@@ -469,8 +469,8 @@ name = "Installer -Check and the Same experience table"
 status = "shipped"
 spec = "#334"
 area = "installer-dev"
-does = "Ends every run with the `Same experience` table (name, expected, actual, then ok, FAIL or kept) of what decides the screen and the setup, and fails the run on any FAIL row; `-Check` runs only the table, and writes, backs up, fetches and installs nothing. Since #324 there is no status bar check, no colour scheme row, a `Claude Code theme` row that fails only a missing custom theme, a `Status line command` row that expects none of ours, and a `No-Nerd-Font switch` row. Since #336 a `better-tui plugin` row, which fails while better-tui@rotemgrinhut is not installed and on at user scope with no error, replaces the `Session cards mod` row and the `claude plugin validate --strict` of the clone's mod folder before the table. `-Check -Project <clone>` prints that clone's rows alone: its plugins, its shared memory, and for a project with a lead agent the `Lead settings` row first."
-decided = "#17, #47, #92, #285 (#294, #293), #317, #324, #336"
+does = "Ends every run with the `Same experience` table (name, expected, actual, then ok, FAIL or kept) of what decides the screen and the setup, and fails the run on any FAIL row; `-Check` runs only the table, and writes, backs up, fetches and installs nothing. Since #324 there is no status bar check, no colour scheme row, a `Claude Code theme` row that fails only a missing custom theme and (since #337) the session-cards plugin's two retired themes, and a `Status line command` row that expects none of ours; #337 took out the `No-Nerd-Font switch` row. Since #336 a `better-tui plugin` row, which fails while better-tui@rotemgrinhut is not installed and on at user scope with no error, replaces the `Session cards mod` row and the `claude plugin validate --strict` of the clone's mod folder before the table. `-Check -Project <clone>` prints that clone's rows alone: its plugins, its shared memory, and for a project with a lead agent the `Lead settings` row first."
+decided = "#17, #47, #92, #285 (#294, #293), #317, #324, #336, #337"
 
 [feature.installer-check-json]
 name = "Installer -Check -Json"
@@ -761,8 +761,8 @@ name = "Installer clears the retired mod settings"
 status = "being built"
 spec = "#334"
 area = "installer-dev"
-does = "Moves a theme of custom:session-cards:clear to Claude Code's dark and custom:session-cards:clear-light to light, recording the value it replaced in the state file, and removes the retired SESSION_CARDS_NO_NERD_FONT from the settings env."
-decided = "#334"
+does = "Moves a theme of custom:session-cards:clear to Claude Code's dark and custom:session-cards:clear-light to light, recording the value it replaced in the state file, and removes the retired SESSION_CARDS_NO_NERD_FONT from the settings env. Built (#337): Clear-RetiredModSettings in step 7, on full installs only, after the merge (-SkipFont and -KeepFont too): the older user-level custom:clear also moved to dark (a PC that never ran #324's install), the names case-sensitive, any other theme left alone (unset, dark and light need no move), replacedTheme {theme, with} in the state file, and ~/.claude/themes/clear.json backed up to the run's themes\\ and deleted, whatever the theme; the switch removed from env in its exact case whatever its value, a mis-cased Env left as it is; settings.json written once, only on a change. The `Claude Code theme` row fails the two retired themes until the next install moves them."
+decided = "#334, #337"
 
 [feature.installer-retired-visual-cleanup]
 name = "Installer retired visual setup removal"
@@ -833,9 +833,9 @@ name = "Installer status bar retirement"
 status = "shipped"
 spec = "#334"
 area = "installer-dev"
-does = "On every run removes ~/.claude/statusbar.py and the template's statusLine entry when it is ours, and the status bar overflow folder; keeps the file, with a note in the install output, while another app's statusLine command still calls it. Built (#324): Remove-RetiredStatusBar in step 5, after the merge (our statusLine, --labels or not; ~/.claude/statusbar.py unless another app's command names ~/.claude/statusbar.py; ~/.claude/statusbar-overflow always); step 3 copies no statusbar.py, the template has no statusLine, and Test-StatusBar, Set-StatusLineLabels, Test-BashRunnable and the status bar check are gone. statusbar.py and tests/test_statusbar.py are deleted from the repo."
+does = "On every run removes ~/.claude/statusbar.py and the template's statusLine entry when it is ours, and the status bar overflow folder; keeps the file, with a note in the install output, while another app's statusLine command still calls it. Built (#324): Remove-RetiredStatusBar in step 5, after the merge (our statusLine, --labels or not; ~/.claude/statusbar.py unless another app's command names ~/.claude/statusbar.py; ~/.claude/statusbar-overflow always); step 3 copies no statusbar.py, the template has no statusLine, and Test-StatusBar, Set-StatusLineLabels, Test-BashRunnable and the status bar check are gone. statusbar.py and tests/test_statusbar.py are deleted from the repo. Since #337 (#333) a delete Windows refuses (a file in use: a session still running the old bar, or writing its overflow file) is caught: the install prints a warning naming the path and goes on, our statusLine still leaves settings.json, and the next run deletes what is left."
 needs = ["feature:installer-session-cards-mod"]
-decided = "#317, #324"
+decided = "#317, #324, #333, #337"
 
 [feature.installer-taste-notes-folder]
 name = "Installer designer taste-notes folder"
@@ -1553,14 +1553,26 @@ decided = "#65, #126, #148, #252, #342"
 [feature.skill-pre-merge-review-gate]
 name = "Pre-merge gate"
 status = "shipped"
+spec = "#334"
 area = "skill-writer"
 does = "gate.py check, a PreToolUse hook on Bash, PowerShell and Monitor: the lead plugin's own hook (plugins/lead/hooks/hooks.json), and the user-level copy's in a project's .claude/settings.json, as this repo's still is: refuses a merge (through gh pr, the REST endpoint or a GraphQL merge, auto-merge or enqueue) until gate.py record holds a review of the PR's head and the merge pins it, and a push while the branch's PR has auto-merge on; it lets every command run where the plugin, gate.py or python is missing."
 needs = ["feature:plugin-lead", "feature:installer-skills", "python on PATH", "gh signed in"]
 decided = "#65, #95, #98, #99"
 
+[feature.skill-pre-merge-review-one-round]
+name = "Pre-merge review in one round"
+status = "being built"
+spec = "#334"
+area = "skill-writer"
+does = "One round per PR: Claude Code's built-in /code-review high and Matt Pocock's /mattpocock-skills:code-review review the same head in parallel; the lead checks every finding, fixes the real ones and merges with no second review, gate.py recording the fix commits as fixes of the reviewed head, with a comment saying they were not re-reviewed; what the round does not fix goes to one follow-up issue."
+needs = ["feature:skill-pre-merge-review", "feature:skill-pre-merge-review-gate", "feature:installer-matt-plugin"]
+decided = "#334 (the owner's decisions of 2026-12-16)"
+
 [feature.skill-pre-merge-review-round-cap]
 name = "Pre-merge review round cap"
-status = "shipped"
+status = "being removed"
+spec = "#334"
+replaced_by = "feature:skill-pre-merge-review-one-round"
 area = "skill-writer"
 does = "gate.py round counts a PR's review rounds from its own record comments, one per head; the project's checks run on every reviewed head, in the checkout or worktree that has the PR's branch (one added for the review when none has, removed before the merge), and a red one runs once more (green then, it is noted as flaky) and then on the base branch's tip: red there too, or unable to run on the PC, it goes to the user and the round's record waits for the answer; otherwise it is fixed in every round, from round 2 on after asking the user when the fix needs their decision; only round 1's findings are fixed, after it the head moves only for a merge conflict, a red check (one the project lists, or CI), a stale manifest entry or a missing release, and every later round files its real findings and the workflow or policy ones, with round 1's known limits, in one needs-triage follow-up issue the PR refers to, and the PR merges without asking."
 needs = ["feature:skill-pre-merge-review"]
@@ -1718,6 +1730,7 @@ replaced_by = "feature:session-cards-bar-width-fitting"
 [feature.suite-runner]
 name = "Suite runner"
 status = "shipped"
+spec = "#334"
 area = "skill-writer"
 does = "tests/run.py runs the tests `python -m unittest discover -s tests` finds, each class in slices of four, across a pool of spawned worker processes (one per CPU by default), prints a progress line to stderr at most every 15 s, and ends with unittest's own report and exit code; -p runs one file's tests, -s another folder's, and --list prints the test ids. A whole run (no -p or --list) takes the PC's whole-run lock before it finds the tests, an OS file lock on claude-setup-run-py.lock in the temp folder (RUN_PY_LOCK names another), which frees itself when its holder dies and which no worker shares: it waits with no time limit while another whole run holds it, saying on stderr whose run that is and again each minute with the time waited, and a run nested in the holder goes on without it."
 decided = "#91, #104, #281, #282"
