@@ -17,14 +17,14 @@ Proves every shell on this PC shows the same setup, and repairs drift. Run every
    - `git -C <repo> rev-parse --git-dir` prints the same as `git -C <repo> rev-parse --git-common-dir`
    - `git -C <repo> branch --show-current` prints `main`
 
-   Never run a worktree's `install.cmd`: it repoints `CLAUDE_CODE_PLUGIN_DIRS` at the worktree.
+   Never run a worktree's `install.ps1`: it puts the branch's skills and rules on the PC.
 3. **Fresh?** Run `git -C <repo> fetch -q`, then `git -C <repo> status -sb`. If main is behind, say so and run
    `git -C <repo> pull --ff-only` only after the user says yes.
 4. **Prove.** Run `python -I "<repo>\shell_matrix.py"` (quoted: the path may hold spaces) with the PowerShell tool's
    timeout set to 600000 ms, because it takes a few minutes and the 2-minute default would cut it off. Every shell
-   runs `install.cmd -Check`. Its last line is `shell matrix: all N shells match` (exit 0) or
+   runs the clone's `install.ps1 -Check -Json` under PowerShell 7. Its last line is `shell matrix: all N shells match` (exit 0) or
    `shell matrix: K difference(s)` (exit 1). Quote the failing lines of the table.
-5. **Repair.** For any FAIL run `& "<repo>\install.cmd"` with the `flags` from step 1 added (only `-KeepFont`
+5. **Repair.** For any FAIL run `pwsh -NoProfile -File "<repo>\install.ps1"` with the `flags` from step 1 added (only `-KeepFont`
    and `-SkipFont`, so a repair never overwrites a font the user kept). Set the PowerShell
    tool's timeout to 600000 ms: a full install outlasts the 2-minute default. Then run step 4 again. If it still fails after one repair, show the rows and stop; do not loop.
 6. **Hand over what the installer can't fix.** Name the row and give the exact command:
@@ -42,14 +42,14 @@ Proves every shell on this PC shows the same setup, and repairs drift. Run every
 
 7. **Clean slate.** The `cleanSlate` key in the state file (read it like `repo` in step 1) must equal `$cleanSlateId` in
    the clone's `install.ps1` (another value is an older reset), and `cleanSlateSteps` must be gone (it lists the steps
-   of an unfinished reset). Then `claude plugin list --json` must show no user-scope plugin besides the designer plugins
+   of an unfinished reset). Then `claude plugin list --json` must show no user-scope plugin besides `better-tui@rotemgrinhut`, the designer plugins
    (`Get-DesignerPlugins` in `install.ps1`), Matt's, the state file's `leadPlugins` (from `-Project`; missing means none)
    and the ones the installer leaves alone: `@builtin` (Claude Code's own), `@inline` (session) and `@synced` (claude.ai);
    `~/.claude/skills` must hold every folder of `<repo>\skills` with a `SKILL.md`, and `pre-merge-review`, with
    claude.ai's `synced` allowed but never required, since the template's sync switches move synced skills and plugins to
    `.trash` at the next launch (Claude Code 2.1.340, the setting's description), and no `underwater-photoshop`, `find-skills` or `codex`, nor `app-icon`, `designer-app-icons`, `designer-brief`, `designer-loop`, `designer-photoshop`, `designer-taste` or `setup-check` (the `Retired skills`
    row: step 5 backs them up and removes them); `~/.claude/agents` no `designer.md` or `design-critic.md` (`Retired agents`);
-   `~/.claude/settings.json` must have no `deniedMcpServers`, and in `enabledPlugins` only Matt's as `true` and the
+   `~/.claude/settings.json` must have no `deniedMcpServers`, and in `enabledPlugins` only Matt's and `better-tui@rotemgrinhut` as `true` and the
    designer plugins and `leadPlugins` as `false`. A missing key or a leftover means the one-time reset did not finish:
    repair with step 5 and read its `Clean slate` lines. A plugin or agent the user adds on purpose later is theirs, and
    so is every `hooks` entry in `settings.json` (the user's or another app's): report each one and leave it. This prints
@@ -66,7 +66,7 @@ Proves every shell on this PC shows the same setup, and repairs drift. Run every
      shows `main...origin/main` with no changes and nothing ahead (behind is fine: the next full install fast-forwards it).
    - `git -C <repo> config user.name` and `user.email`, and the same in `<wiki>`, each print a value, or the builders'
      commits in `<repo>` and the lead's in the wiki fail. A missing one is a repair with step 5: it sets `<repo>`'s from the GitHub
-     account `gh` is signed in to (`<id>+<login>@users.noreply.github.com`), then copies it to the wiki. If gh is signed out, the row names what the user types: `gh auth login`, then `<repo>\install.cmd`.
+     account `gh` is signed in to (`<id>+<login>@users.noreply.github.com`), then copies it to the wiki. If gh is signed out, the row names what the user types: `gh auth login`, then `pwsh -NoProfile -File "<repo>\install.ps1"`.
    - `~/.claude/skills/pre-merge-review/gate.py` exists. A project without a lead agent wires it as a gate hook that ends
      in `; exit 0`, so without the script every merge there goes through unchecked: repair with step 5.
    - `claude plugin list --json` lists `mattpocock-skills@claude-plugins-official` at `user` scope, enabled, with no
@@ -75,7 +75,7 @@ Proves every shell on this PC shows the same setup, and repairs drift. Run every
    - The lead's rows, each a repair with step 5: a copy unlike `plugins\lead` on the clone's `main` fails `Lead plugin copy` (the
      copy `lead` loads); a file unlike the installer's `Lead launcher`; a shell that runs another `lead` or none its own
      row, `lead in Windows PowerShell`, `lead in PowerShell 7`, `lead in Git Bash` or `lead in cmd`. Then run
-     `& "<repo>\install.cmd" -Check -Project "<repo>"`: its `Lead settings` row fails when claude-setup's
+     `pwsh -NoProfile -File "<repo>\install.ps1" -Check -Project "<repo>"`: its `Lead settings` row fails when claude-setup's
      `.claude/claude-setup-settings.json` is not JSON, sets `advisorModel`, `autoMemoryDirectory` or
      `env.CLAUDE_CODE_PLUGIN_DIRS`, or has no `.claude/agents/claude-setup.md` beside it: a repo change, so report it.
    - The designer's rows, each a repair with step 5. A missing tool fails `resvg`, `ImageMagick 7`, `Inkscape` (both need
