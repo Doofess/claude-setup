@@ -1043,9 +1043,9 @@ plugins and skills and the connectors out of Claude Code sessions (see
   (`mods/better-tui/hooks/colour.ts`), built once for each terminal background `hooks/background.ts` finds (at the
   session's start and when Terminal's settings change; a draw only reads it) by colour correction (`correct`) from the
   reference colours (`REFERENCE_COLOURS`, the dark theme's 68 keys as measured on 2.1.348), each role named after the
-  dark theme key whose colour it keeps on `#0C0C0C`, dimmed words that theme's `inactive`
+  dark theme key whose colour it keeps on `#0C0C0C`
   (Opus `claude`, Sonnet `ide`, Haiku `planMode`, Mythos `text`; effort `success`, `warning`, `error`, xhigh
-  `autoAccept`; the repo and session time `permission`), the meters' green and yellow, GitLab's orange, and the
+  `autoAccept`; the repo and session time `permission`; dimmed words `dim`, the theme's `inactive`), the meters' green and yellow, GitLab's orange, and the
   bar's still effects, from the retired `statusbar.py`'s colours (xhigh's light `autoAcceptShimmer`, max's `rainbowRed` to
   `rainbowGreen`, Fable's gold in five stops `fableGold1` to `fableGold5`), roles of its own. On the agent rows xhigh
   keeps its middle letter bold, max is `warning` and `success` in turn, and Fable is a magenta of its own,
