@@ -1709,7 +1709,7 @@ function Get-RuffVersion([scriptblock]$ruff) {
 # the code is matched, never its text (the PC's language). $elevated (this run's own token) picks the wording: an
 # elevated run is the user's terminal; otherwise something elevated winget alone (winget-cli #6701). The install never
 # skips such a package itself: with UAC off (EnableLUA=0) the token is an administrator's and winget installs it fine.
-# No launcher is named: the install may start from install.cmd, install.sh or install.ps1.
+# No command is named: Claude Code may run the install, or the user from any shell.
 function Get-WingetAdminRefusal([string]$name, [bool]$elevated) {
   if ($elevated) {
     return "${name}: the install runs as administrator, and winget installs $name only for your user from a normal terminal: open one without admin and run the install again"
@@ -3636,8 +3636,9 @@ function Get-GitIdentity([string]$dir, [scriptblock]$git = { & git @args }) {
   return [pscustomobject]$id
 }
 
-# What the user types when the claude-setup clone at $dir has no identity and gh could not give one.
-function Get-RepoIdentityFix([string]$dir) { "gh auth login, then & `"$(Join-Path $dir 'install.cmd')`"" }
+# What the user types when the claude-setup clone at $dir has no identity and gh could not give one: the install as Q112
+# decided it (no launcher since #338), which cmd, both PowerShells and Git Bash all run as typed.
+function Get-RepoIdentityFix([string]$dir) { "gh auth login, then pwsh -NoProfile -File `"$(Join-Path $dir 'install.ps1')`"" }
 
 # The claude-setup clone's commit identity (#105). A `git clone` writes none and neither PC has a global one, so a
 # builder's first commit failed with "Author identity unknown" and the wiki (Set-WikiIdentity) had nothing to copy. Each

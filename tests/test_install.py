@@ -190,6 +190,20 @@ class InstallerTest(unittest.TestCase):
         row = [l for l in text.splitlines() if l.startswith("Add-SameRow 'Claude Code theme'")]
         self.assertEqual(row, ["Add-SameRow 'Claude Code theme' $themeRow.Expected $themeRow.Actual $themeRow.Ok"])
 
+    def test_there_is_no_launcher_and_nothing_of_the_installer_names_one(self):
+        # #338 (spec #334, Q112): the owner clones or pulls and has Claude Code run install.ps1, or runs it with
+        # PowerShell; the shell matrix runs install.ps1 itself in each shell.
+        launchers = ("install.cmd", "install.sh")
+        for name in launchers:
+            self.assertFalse(os.path.exists(os.path.join(ROOT, name)), name)
+        owned = ["install.ps1", "shell_matrix.py", "clean_slate.py", "settings.json", "package.json", "biome.json",
+                 "ruff.toml", os.path.join("tests", "test_shell_matrix.py")]
+        owned += [os.path.join("terminal", f) for f in os.listdir(os.path.join(ROOT, "terminal"))]
+        for path in owned:
+            text = read(path)
+            for name in launchers:
+                self.assertNotIn(name, text, path)
+
     def test_installer_copies_the_global_rules_file_and_no_agents_or_presets(self):
         text = read("install.ps1")
         # agents/ held the designer's two agent files from #190 to #290, which moved them into the designer plugin; #292
@@ -6178,7 +6192,8 @@ class WikiBase:
         before = snapshot(setup)
         out = self.run_wiki("repo-identity", setup, fresh=True, account="signed-out")
         self.assertEqual(out["Set"], [], out)
-        fix = 'gh auth login, then & "%s"' % os.path.join(setup, "install.cmd")
+        # No launcher since #338: the fix names install.ps1 under PowerShell 7, which any shell runs as typed.
+        fix = 'gh auth login, then pwsh -NoProfile -File "%s"' % os.path.join(setup, "install.ps1")
         self.assertIn("gh auth login", out["Error"])   # gh's own advice, from its stderr
         self.assertTrue(out["Error"].endswith("; type: " + fix), out)
         self.assertEqual(snapshot(setup), before)
@@ -6334,7 +6349,7 @@ class SetupCheckStaticTest(unittest.TestCase):
     def test_skill_exists_with_name_and_references(self):
         text = read(*SETUP_CHECK)
         self.assertRegex(text, r"\A---\n(?:.*\n)*?name: setup-check\n(?:.*\n)*?---\n")
-        for word in ("shell_matrix.py", "install.cmd", "claude-setup-state.json"):
+        for word in ("shell_matrix.py", "install.ps1", "claude-setup-state.json"):   # no launcher since #338
             self.assertIn(word, text)
         self.assertLess(len(text.splitlines()), 90)
 

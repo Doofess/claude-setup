@@ -1354,9 +1354,9 @@ name = "Shell matrix"
 status = "shipped"
 spec = "#334"
 area = "installer-dev"
-does = "shell_matrix.py starts Windows PowerShell, PowerShell 7, Git Bash and cmd as Windows Terminal does and runs the installer's -Check -Json, claude --version and python in each, printing a column per shell and exiting 1 when a shell is missing or differs. No status bar column or probe since #324 (the mod draws the bar), and -KeepScheme is no longer passed on."
-needs = ["feature:installer-check-json", "feature:installer-launchers"]
-decided = "#47, #48, #317, #324"
+does = "shell_matrix.py starts Windows PowerShell, PowerShell 7, Git Bash and cmd as Windows Terminal does and runs `pwsh -NoProfile -File <the repo's install.ps1> -Check -Json` (no launcher and no Windows PowerShell fallback since #338), claude --version and python in each, printing a column per shell and exiting 1 when a shell is missing or differs. No status bar column or probe since #324 (the mod draws the bar), and -KeepScheme is no longer passed on."
+needs = ["feature:installer-check-json"]
+decided = "#47, #48, #317, #324, #334, #338"
 
 [feature.skill-advisor-switch]
 name = "advisor-switch skill"
