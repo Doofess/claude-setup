@@ -12,7 +12,7 @@ const AT = new Date(2026, 9, 24, 12, 34).getTime()
 
 const ROW = (requestId: string, props: object = {}, extra: object = {}) =>
   ({
-    plugin: 'session-cards',
+    plugin: 'better-tui',
     surface: 'terminal',
     component: 'TurnDuration',
     requestId,
@@ -22,7 +22,7 @@ const ROW = (requestId: string, props: object = {}, extra: object = {}) =>
 
 const NOTE = (requestId: string, id: string) =>
   ({
-    plugin: 'session-cards',
+    plugin: 'better-tui',
     surface: 'terminal',
     component: 'UserMessage',
     requestId,

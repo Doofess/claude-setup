@@ -27,7 +27,7 @@ const stateSizes = (on: On) => {
 
 const MESSAGE = (requestId: string, text: string) =>
   ({
-    plugin: 'session-cards',
+    plugin: 'better-tui',
     surface: 'terminal',
     component: 'UserMessage',
     requestId,
@@ -151,7 +151,7 @@ test('idle, no second or neon timer runs; they run while an agent does and stop 
 
 const AGENT_ROW = (toolUseId: string, isRunning: boolean) =>
   ({
-    plugin: 'session-cards',
+    plugin: 'better-tui',
     surface: 'terminal',
     component: 'ToolUse',
     requestId: toolUseId,

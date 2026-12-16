@@ -767,8 +767,8 @@ class RosterTest(unittest.TestCase):
 
     def test_each_area_names_its_commands(self):
         suite = SUITE
-        mod = "claude plugin test mods/session-cards"
-        validate = "claude plugin validate --strict mods/session-cards"  # #107: --strict fails on a type error
+        mod = "claude plugin test mods/better-tui"
+        validate = "claude plugin validate --strict mods/better-tui"  # #107: --strict fails on a type error
         # #289: every folder under plugins/ (the lead plugin, the designer's), validated as the mod is, so a plugin
         # added later needs no new command.
         plugins = PLUGINS_VALIDATE

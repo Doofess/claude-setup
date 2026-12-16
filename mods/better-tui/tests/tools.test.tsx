@@ -7,7 +7,7 @@ const INK = palette(REFERENCE)
 
 const TOOL = (tool: string, input: unknown, props: object = {}, extra: object = {}) =>
   ({
-    plugin: 'session-cards',
+    plugin: 'better-tui',
     surface: 'terminal',
     component: 'ToolUse',
     requestId: 't1',

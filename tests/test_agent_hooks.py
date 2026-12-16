@@ -362,7 +362,7 @@ class MergerGitGuardTest(GuardCase):
             "git log main..HEAD --oneline",
             "git merge-base --is-ancestor main HEAD",
             "python -m unittest discover -s tests -q",
-            "claude plugin test mods/session-cards",
+            "claude plugin test mods/better-tui",
             PR + "view 12",
         ):
             self.allowed(command, cwd=on_branch)
@@ -1206,8 +1206,8 @@ class VerifierGitGuardJobsTest(GuardCase):
         for command, tool in (
             ("python -m unittest discover -s tests -q", "Bash"),
             ("python -m unittest tests.test_agent_hooks.BuilderGitGuardTest.test_every_push_is_refused -q", "Bash"),
-            ("claude plugin test mods/session-cards", "Bash"),
-            ("claude plugin validate mods/session-cards", "Bash"),
+            ("claude plugin test mods/better-tui", "Bash"),
+            ("claude plugin validate mods/better-tui", "Bash"),
             ("git rev-parse --short HEAD", "Bash"),
             ("pwsh -NoProfile -File C:\\dev\\claude-setup\\.claude\\worktrees\\x\\install.ps1 -Check -Json", "PowerShell"),
             ("pwsh -NoProfile -File install.ps1", "PowerShell"),
@@ -2281,11 +2281,11 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertEqual(cfg["statusLine"], self.NO_STATUS_LINE, out)
         cfg, line, out = self.kept_settings("-NoStatusLine", "-Worktree", "'%s'" % ROOT)
         self.assertEqual(cfg["statusLine"], self.NO_STATUS_LINE, out)
-        self.assertIn("session-cards", cfg["env"]["CLAUDE_CODE_PLUGIN_DIRS"])  # the worktree's mod still loads
+        self.assertIn("better-tui", cfg["env"]["CLAUDE_CODE_PLUGIN_DIRS"])  # the worktree's mod still loads
         # #326: statusbar.py is gone and the worktree's mod draws the bar, so a -Worktree demo sets no status line.
         cfg, line, out = self.kept_settings("-Worktree", "'%s'" % ROOT)
         self.assertNotIn("statusLine", cfg, out)
-        self.assertEqual(cfg["env"]["CLAUDE_CODE_PLUGIN_DIRS"], ROOT.replace("\\", "/") + "/mods/session-cards", out)
+        self.assertEqual(cfg["env"]["CLAUDE_CODE_PLUGIN_DIRS"], ROOT.replace("\\", "/") + "/mods/better-tui", out)
         home = self.plugin_home()
         write(os.path.join(home, ".claude"), "designer-settings.json",
               json.dumps({"statusLine": {"type": "command", "command": "x"}}))

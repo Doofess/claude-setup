@@ -5,8 +5,8 @@ import { conversions, palette, REFERENCE } from '../hooks/register'
 const rgb = (hex: string) => [1, 3, 5].map(i => Number.parseInt(hex.slice(i, i + 2), 16))
 
 /**
- * Today's card colours on this PC's dark setup: the `custom:clear` theme, Claude Code's dark base with `background`
- * set to #F2F2F2 (themes/clear.json). The dark base's colours were read from the 2.1.337 binary (agents.test.tsx's
+ * The card colours on this PC's dark setup before the mod's themes were retired (#339): the `custom:clear` theme,
+ * Claude Code's dark base with `background` set to #F2F2F2. The dark base's colours were read from the 2.1.337 binary (agents.test.tsx's
  * PALETTES); each string is still in the 2.1.346 binary (`rg -a -b -F`): rgb(255,255,255) at 117711400,
  * rgb(215,119,87) at 117461125, rgb(78,186,101) at 117831811, rgb(255,107,128) at 117600248, rgb(255,193,7) at
  * 117391632, rgb(177,185,249) at 117596737, rgb(72,150,140) at 117705299, rgb(175,135,255) at 117147758,
@@ -24,7 +24,7 @@ const TODAY = {
   planMode: '#48968c', // planMode: Haiku
   autoAccept: '#af87ff', // autoAccept: xhigh
   ide: '#4782c8', // ide: Sonnet
-  pill: '#f2f2f2', // background, as custom:clear sets it: the background-tasks pill
+  pill: '#f2f2f2', // background, as the retired custom:clear set it: the background-tasks pill
   // statusbar.py's 24-bit effect colours (#322, Q82): xhigh's shimmer light, max's rainbow, Fable's gold gradient.
   autoAcceptShimmer: '#d0b4ff',
   rainbowRed: '#eb5f57',
@@ -273,7 +273,7 @@ async function everyRow($: Raise, on: On, env: Record<string, string> = {}): Pro
 
     await ui.unmount()
   }
-  const terminal = { plugin: 'session-cards', surface: 'terminal' } as const
+  const terminal = { plugin: 'better-tui', surface: 'terminal' } as const
 
   await $.tool.call({ tool: 'Bash', tool_use_id: 'b1', command: 'sleep 120', run_in_background: true } as never)
   await $.turn.complete({ answer: 'done', durationMs: 4000, isAborted: false, turnId: 't1', reason: 'answer' })

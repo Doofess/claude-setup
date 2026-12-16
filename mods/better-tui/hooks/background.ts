@@ -62,21 +62,18 @@ export function terminalSettings(localAppData: string): string[] {
 }
 
 /**
- * The file of a custom theme the setting `theme` names: `custom:<name>`, the user's, in the config folder's
- * `themes`; `custom:<plugin>:<name>`, a plugin's, where the plugin is this one (`plugin`). Undefined for any other.
+ * The file of a custom theme the setting `theme` names: `custom:<name>`, the user's, in the config folder's `themes`.
+ * Undefined for any other, a plugin's `custom:<plugin>:<name>` among them: the mod ships no themes (#339) and knows no
+ * other plugin's folder.
  */
-export function themeFile(theme: string | undefined, configDir: string, plugin: { name: string; root: string }): string | undefined {
+export function themeFile(theme: string | undefined, configDir: string): string | undefined {
   const parts = theme?.split(':') ?? []
 
-  if (parts[0] !== 'custom' || parts.some(part => part === '' || /[\\/]/.test(part))) {
+  if (parts.length !== 2 || parts[0] !== 'custom' || parts[1] === '' || /[\\/]/.test(parts[1] ?? '')) {
     return undefined
   }
 
-  return parts.length === 2
-    ? `${configDir}/themes/${parts[1]}.json`
-    : parts.length === 3 && parts[1] === plugin.name
-      ? `${plugin.root}/themes/${parts[2]}.json`
-      : undefined
+  return `${configDir}/themes/${parts[1]}.json`
 }
 
 /** The fallback for a light Claude Code theme: a light reference background (#317's). */
@@ -84,15 +81,14 @@ export const LIGHT_REFERENCE = '#f6f5f3'
 
 /**
  * The fallback from Claude Code's theme setting, read at the session's start (`/theme` gives a mod no signal):
- * LIGHT_REFERENCE for a `light`-prefixed theme, a `clear-light` plugin theme, or a custom theme whose file (its
- * text, `file`) says `base: light` (or another light base); REFERENCE for anything else, `auto` and unset included.
+ * LIGHT_REFERENCE for a `light`-prefixed theme, or a custom theme whose file (its text, `file`) says `base: light` (or
+ * another light base); REFERENCE for anything else, `auto` and unset included.
  */
 export function themeBackground(theme: string | undefined, file?: string): string {
   const custom = theme?.startsWith('custom:') === true
-  const named = custom ? (theme?.split(':').pop() ?? '') : (theme ?? '')
   const read = file === undefined || !custom ? undefined : jsonc(file)
   const base = read !== undefined && isObject(read.value) ? read.value.base : undefined
-  const light = custom ? named === 'clear-light' || (typeof base === 'string' && base.startsWith('light')) : named.startsWith('light')
+  const light = custom ? typeof base === 'string' && base.startsWith('light') : (theme ?? '').startsWith('light')
 
   return light ? LIGHT_REFERENCE : REFERENCE
 }

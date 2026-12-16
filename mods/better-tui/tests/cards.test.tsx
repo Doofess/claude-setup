@@ -9,7 +9,7 @@ const INK = palette(REFERENCE)
 
 const MESSAGE = (requestId: string, text: string, origin: PromptOrigin = { kind: 'composer' }) =>
   ({
-    plugin: 'session-cards',
+    plugin: 'better-tui',
     surface: 'terminal',
     component: 'UserMessage',
     requestId,
@@ -47,6 +47,45 @@ test('a prompt is an accent card headed You prompted and the time', async ($, on
   expect(head?.props.color).toBe(INK.claude)
 
   expect((await ui.find({ type: 'Text', text: /^hello$/ }))?.props.color).toBeUndefined()
+  await ui.unmount()
+})
+
+test("under Claude Code's dark theme a prompt card has no grey bar: the card is the whole row, with no fill", async ($, on) => {
+  // The mod ships no themes (#339), whose one job was clearing the grey behind a prompt. A UserMessage hook's tree is
+  // the row: the theme's userMessageBackground belongs to the engine's own row and goes with it (agent-wiki
+  // shared/notes/claude-code/2026-12-15-session-cards-grey-bar-and-name-rules.md, F1, observed on 2.1.347 under
+  // `dark`). The config row is d.ts ConfigRow's shape, its value the setting as written (background.test.tsx's themeRow).
+  mock.clock(on)
+  on('config.list', () => ({
+    value: [
+      {
+        key: 'theme',
+        label: 'Theme',
+        kind: 'choice' as const,
+        value: 'dark',
+        options: ['auto', 'dark', 'light', 'light-daltonized', 'dark-daltonized', 'light-ansi', 'dark-ansi'],
+        provider: { plugin: 'engine' },
+        isLocked: false,
+      },
+    ] as never,
+  }))
+  on('command.list', () => ({ value: [] }))
+  // The engine's own row, a grey bar behind the prompt (the grey stands for dark's userMessageBackground).
+  on('ui.render', ($, e) => {
+    const { Box, Text } = $.ui.resolve(e)
+
+    return (
+      <Box backgroundColor="#373737">
+        <Text>engine</Text>
+      </Box>
+    )
+  })
+
+  const ui = await $.ui.mount(MESSAGE('m1', 'hello'))
+  expect((await ui.find({ type: 'Box' }))?.props.borderColor).toBe(INK.claudeMark)
+  expect(await ui.find({ type: 'Text', text: /engine/ })).toBeUndefined()
+  const fills = [...(await ui.findAll({ type: 'Box' })), ...(await ui.findAll({ type: 'Text' }))].map(n => n.props.backgroundColor)
+  expect(fills.filter(fill => fill !== undefined)).toEqual([])
   await ui.unmount()
 })
 
@@ -584,7 +623,7 @@ test("other origins and other surfaces are the engine's", async ($, on) => {
 
 const COMMAND = (props: object = {}) =>
   ({
-    plugin: 'session-cards',
+    plugin: 'better-tui',
     surface: 'terminal',
     component: 'CommandOutput',
     requestId: 'c1',
@@ -677,7 +716,7 @@ async function cardTexts($: Parameters<TestBody>[0], on: Parameters<TestBody>[1]
   }
 
   await $.prompt.submit({ text: 'hello', wait: false, origin: { kind: 'composer' } })
-  const terminal = { plugin: 'session-cards', surface: 'terminal' } as const
+  const terminal = { plugin: 'better-tui', surface: 'terminal' } as const
   const texts: string[] = []
 
   for (const target of [
@@ -697,8 +736,8 @@ async function cardTexts($: Parameters<TestBody>[0], on: Parameters<TestBody>[1]
   return texts
 }
 
-test('with SESSION_CARDS_NO_NERD_FONT set the cards draw words and no glyph: the icons go, the bolt is a dot', async ($, on) => {
-  const texts = await cardTexts($, on, { SESSION_CARDS_NO_NERD_FONT: '1' })
+test('with BETTER_TUI_NO_NERD_FONT set the cards draw words and no glyph: the icons go, the bolt is a dot', async ($, on) => {
+  const texts = await cardTexts($, on, { BETTER_TUI_NO_NERD_FONT: '1' })
 
   expect(texts.filter(t => GLYPH.test(t))).toEqual([])
   const [prompt, ran, command, tool, agent, unknown, hint] = texts
