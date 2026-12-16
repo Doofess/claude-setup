@@ -471,8 +471,8 @@ name = "Installer -Check and the Same experience table"
 status = "shipped"
 spec = "#334"
 area = "installer-dev"
-does = "Ends every run with the `Same experience` table (name, expected, actual, then ok, FAIL or kept) of what decides the screen and the setup, and fails the run on any FAIL row; `-Check` runs only the mod check and the table, and writes, backs up, fetches and installs nothing. Since #324 there is no status bar check, no colour scheme row, a `Claude Code theme` row that fails only a missing custom theme and (since #337) the session-cards plugin's two retired themes, and a `Status line command` row that expects none of ours; #337 took out the `No-Nerd-Font switch` row. `-Check -Project <clone>` prints that clone's rows alone: its plugins, its shared memory, and for a project with a lead agent the `Lead settings` row first."
-decided = "#17, #47, #92, #285 (#294, #293), #317, #324, #337"
+does = "Ends every run with the `Same experience` table (name, expected, actual, then ok, FAIL or kept) of what decides the screen and the setup, and fails the run on any FAIL row; `-Check` runs only the table, and writes, backs up, fetches and installs nothing. Since #324 there is no status bar check, no colour scheme row, a `Claude Code theme` row that fails only a missing custom theme and (since #337) the session-cards plugin's two retired themes, and a `Status line command` row that expects none of ours; #337 took out the `No-Nerd-Font switch` row. Since #336 a `better-tui plugin` row, which fails while better-tui@rotemgrinhut is not installed and on at user scope with no error, replaces the `Session cards mod` row and the `claude plugin validate --strict` of the clone's mod folder before the table. `-Check -Project <clone>` prints that clone's rows alone: its plugins, its shared memory, and for a project with a lead agent the `Lead settings` row first."
+decided = "#17, #47, #92, #285 (#294, #293), #317, #324, #336, #337"
 
 [feature.installer-check-json]
 name = "Installer -Check -Json"
@@ -661,9 +661,9 @@ name = "Installer installs better-tui from the marketplace"
 status = "being built"
 spec = "#334"
 area = "installer-dev"
-does = "On every run installs better-tui@rotemgrinhut at user scope from the marketplace on GitHub when missing and updates it when present, and takes the clone's mod folder out of env.CLAUDE_CODE_PLUGIN_DIRS (a folder copy of the same name would win over the installed one), with a row that fails while it is not installed and on."
+does = "On every run installs better-tui@rotemgrinhut at user scope from the marketplace on GitHub when missing and updates it when present, and takes the clone's mod folder out of env.CLAUDE_CODE_PLUGIN_DIRS (a folder copy of the same name would win over the installed one), with a row that fails while it is not installed and on. Built (#336): step 10e runs Install-UserPlugin -Update in ~/.claude/plugins after the clean slate, adding Doofess/claude-setup when Claude Code lacks the rotemgrinhut marketplace, then `claude plugin install`; for an installed one `claude plugin marketplace update rotemgrinhut` then `claude plugin update`, a failed update failing the run and leaving the installed copy on; `claude plugin enable` when it is off. Step 4's Remove-ClonePluginDirs drops each entry that is a folder in a mods folder of the clone's main checkout or a worktree under it, and each folder in a mods folder anywhere with the mod's retired folder name (an older clone's), keeping the PC's other entries and dropping the variable when none is left. The `better-tui plugin` row reads `claude plugin list --json` and enabledPlugins, as Matt Pocock's row does. The installer and its tests name the mod by its plugin id alone."
 needs = ["feature:better-tui-marketplace", "the claude CLI's plugin install and update"]
-decided = "#334"
+decided = "#334, #336"
 
 [feature.installer-new-pc-rows]
 name = "Installer Claude Code and Python rows"
@@ -873,8 +873,8 @@ name = "Template model and preferences"
 status = "shipped"
 spec = "#334"
 area = "installer-dev"
-does = "The template's base: bypassPermissions with its prompt skipped, model opus at xhigh effort, the native cursor on and prompt suggestions off in env, feedbackDrafts off, autoUpdatesChannel latest, tui fullscreen, editorMode normal, switchModelsOnFlag off and agent push notifications on; written fresh by the clean slate, merged after."
-decided = "#72, #75"
+does = "The template's base: bypassPermissions with its prompt skipped, model opus at xhigh effort, the native cursor on and prompt suggestions off in env, feedbackDrafts off, autoUpdatesChannel latest, tui fullscreen, editorMode normal, switchModelsOnFlag off and agent push notifications on; written fresh by the clean slate, merged after. Since #336 its env sets no CLAUDE_CODE_PLUGIN_DIRS: the mod is installed from its marketplace, and the install takes the clone's mod folders out of a PC's list."
+decided = "#72, #75, #336"
 
 [feature.installer-template-gate-hook]
 name = "Template pre-merge gate hook"

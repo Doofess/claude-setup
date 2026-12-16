@@ -13,7 +13,10 @@ REMOVED_KEYS = (
     "enabledPlugins", "extraKnownMarketplaces", "hooks", "deniedMcpServers",
     "enableArtifact", "disableArtifact", "enableWorkflows", "theme", "statusLine",
 )
-REMOVED_ENV = ("CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_DISABLE_FAST_MODE", "CLAUDE_CODE_DISABLE_ARTIFACT")
+# CLAUDE_CODE_PLUGIN_DIRS left with #336 (spec #334): the install puts better-tui@rotemgrinhut in from its marketplace,
+# and a folder of the same name in the variable would win over that copy.
+REMOVED_ENV = ("CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_DISABLE_FAST_MODE", "CLAUDE_CODE_DISABLE_ARTIFACT",
+               "CLAUDE_CODE_PLUGIN_DIRS")
 # The skills no project uses, off for every project. deep-research's bare name is reserved in 2.1.332: an override
 # stored under it is ignored, so it takes the qualified one.
 UNIVERSAL_SKILLS_OFF = (
@@ -50,12 +53,10 @@ class TemplatePolicyTest(unittest.TestCase):
         ]))
         self.assertEqual(t["permissions"], {"defaultMode": "bypassPermissions", "deny": list(ARTIFACT_DENIES)})
         # SESSION_CARDS_NO_NERD_FONT, #324's no-Nerd-Font switch, is retired (#337): the install takes it out, and no one writes it.
-        self.assertEqual(sorted(t["env"]), ["CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION", "CLAUDE_CODE_NATIVE_CURSOR", "CLAUDE_CODE_PLUGIN_DIRS"])
+        self.assertEqual(sorted(t["env"]), ["CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION", "CLAUDE_CODE_NATIVE_CURSOR"])
 
     def test_the_kept_pieces_are_wired(self):
-        t = template()
-        self.assertEqual(t["env"]["CLAUDE_CODE_PLUGIN_DIRS"], "<repo>/mods/session-cards")
-        self.assertEqual(t["feedbackDrafts"], "off")
+        self.assertEqual(template()["feedbackDrafts"], "off")
 
     def test_no_cli_session_loads_claude_ais_synced_plugins_or_skills(self):
         # Both are for claude.ai chat, not Claude Code sessions. assertIs, so a "false" string or a 0 fails.
@@ -120,7 +121,7 @@ class ProjectConfigTest(unittest.TestCase):
     def test_the_lead_settings_keys_are_exactly_these(self):
         # Connectors off and Matt's plugin on are user level's since #291; the lead's plugins load by --plugin-dir and
         # the gate is the lead plugin's own hook (#289). Never advisorModel, autoMemoryDirectory or env (story 23): a
-        # --settings file outranks .claude/settings.local.json, and its CLAUDE_CODE_PLUGIN_DIRS drops the mod.
+        # --settings file outranks .claude/settings.local.json, and its CLAUDE_CODE_PLUGIN_DIRS replaces the PC's own.
         self.assertEqual(sorted(load(*LEAD_SETTINGS)), sorted(["$schema", "worktree", "skillOverrides"]))
 
     def test_the_skill_overrides_are_exactly_these(self):

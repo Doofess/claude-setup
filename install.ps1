@@ -78,14 +78,18 @@
      .claude/settings.json the uninstall rewrites. Then, on every run and after step 2, the designer plugins: a
      checkout of logo-design-skill's repo at the commit read (e9eaddc) in %LOCALAPPDATA%\designer-tools, added as the
      logo-design-skill marketplace (one known from anywhere else is removed first), then logo-design and
-     frontend-design installed at user scope and turned off there
- 11. Checks the session-cards mod is in CLAUDE_CODE_PLUGIN_DIRS (this clone's, or a worktree's main checkout's) and
-     that this clone's own mods/session-cards (a worktree's, not main's) passes `claude plugin validate --strict`
- 12. Prints the `Same experience` table (font, the settings file, Claude Code theme (any but a missing custom one or
+     frontend-design installed at user scope and turned off there. Then the mod, better-tui@rotemgrinhut, as any user
+     gets it: installed at user scope from this repo's marketplace on GitHub (Doofess/claude-setup, added first when
+     Claude Code lacks the rotemgrinhut marketplace) when it is missing, else that marketplace refreshed and the plugin
+     updated (`claude plugin update`, which moves it only to a new version), and turned on there when it is off. Step 4
+     takes the clone's mod folder, each worktree's and an older clone's out of env.CLAUDE_CODE_PLUGIN_DIRS, where a
+     folder of the same plugin name would win over the installed copy; the PC's other entries stay
+ 11. Prints the `Same experience` table (font, the settings file, Claude Code theme (any but a missing custom one or
      the plugin's retired two), status line (none of ours; another app's reads kept), Opus
-     5.5's auto-compact window, mod folder, tool versions and the native Claude Code install, the global rules file,
+     5.5's auto-compact window, tool versions and the native Claude Code install, the global rules file,
      the saved workflows, the agent-wiki clone, this clone's and the wiki's commit identities, the pre-merge gate
-     script, no retired skill folder or agent file, the two plugin copies, ruff, Biome, Matt Pocock's plugin on at user scope, the designer's tools and the newest Photoshop ProgID, the designer's
+     script, no retired skill folder or agent file, the two plugin copies, ruff, Biome, Matt Pocock's plugin and
+     better-tui each installed and on at user scope, the designer's tools and the newest Photoshop ProgID, the designer's
      settings file, launcher, the file each shell (Windows PowerShell, PowerShell 7, Git Bash, cmd) runs for
      `designer`, the lead launcher and the file each shell runs for `lead`, the taste-notes folder and the designer
      plugins, and the OneDrive sync's folder, shared memory, keybindings and memory
@@ -101,7 +105,7 @@
   Retired with #324: no colour scheme is set any more, so it does nothing. Still taken, so an older command line runs.
 
 .PARAMETER Check
-  Run only the checks (session cards mod, `Same experience`): nothing is backed up, copied, merged,
+  Run only the checks (`Same experience`): nothing is backed up, copied, merged,
   cloned, fetched or installed, and no file changes. Exits 1 when a check fails. A wiki that is only behind its remote
   reads `kept`, since the next full run fast-forwards it.
 
@@ -207,22 +211,38 @@ function Merge-Json($existing, $incoming) {
   return $incoming
 }
 
-# CLAUDE_CODE_PLUGIN_DIRS is ';'-separated. Entries compare ignoring slash style, trailing slash and case. The result is
-# the machine's other entries, then ours (once): an existing entry ending in /mods/session-cards (an older clone or
-# worktree path) is replaced by ours, every other entry stays.
+# A folder path as a key: slash style, trailing slash and case ignored.
 function Format-DirKey([string]$d) { ($d.Trim() -replace '\\', '/').TrimEnd('/').ToLowerInvariant() }
-function Merge-PluginDirs([string]$current, [string]$ours) {
-  $mine = @($ours.Split(';') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-  $mineKeys = @($mine | ForEach-Object { Format-DirKey $_ })
-  $keep = @()
-  foreach ($d in $current.Split(';')) {
-    $d = $d.Trim()
-    if (-not $d) { continue }
-    $k = Format-DirKey $d
-    if ($k.EndsWith('/mods/session-cards') -or $mineKeys -contains $k) { continue }
-    $keep += $d
+
+# The clone's mod folders out of env.CLAUDE_CODE_PLUGIN_DIRS (';'-separated), #336 (spec #334): the template put this
+# clone's there until the mod came from its marketplace, as better-tui@rotemgrinhut, and a folder of the same plugin name
+# in the variable would win over that installed copy (2.1.347). An entry goes when it is a folder in a mods folder inside
+# $repoDir's main checkout (Get-MainCheckout): the clone's own, or a worktree's under it, one removed since included;
+# compared ignoring slash style, trailing slash and case (Test-UnderFolder). So does, anywhere (an older clone's, its
+# worktrees'), a folder in a mods folder named as the mod was before it became better-tui ($retired, the whole name in
+# any case; the coordinator's ruling of 2026-12-16: nothing loads the mod from a folder any more). It is the retired
+# name, data for this step, not the mod's folder now: a rename of that folder leaves it as it is. The PC's other entries
+# stay, in their order, and the variable goes when none is left. Changes $settings; returns each entry removed, as it was
+# written.
+function Remove-ClonePluginDirs($settings, [string]$repoDir, [scriptblock]$git = { & git @args }) {
+  $retired = 'session-cards'
+  $envProp = $settings.PSObject.Properties['env']
+  if (-not $envProp -or -not ($envProp.Value -is [System.Management.Automation.PSCustomObject])) { return @() }
+  $pd = $envProp.Value.PSObject.Properties['CLAUDE_CODE_PLUGIN_DIRS']
+  if (-not $pd) { return @() }
+  $main = Get-MainCheckout $repoDir $git
+  $keep = @(); $gone = @()
+  foreach ($d in ([string]$pd.Value).Split(';')) {
+    $e = $d.Trim()
+    if (-not $e) { continue }
+    $parts = @(($e -replace '/', '\').Split('\') | Where-Object { $_ })
+    $inMods = $parts.Count -ge 2 -and $parts[-2] -ieq 'mods'
+    if ($inMods -and ($parts[-1] -ieq $retired -or (Test-UnderFolder $e $main))) { $gone += $e } else { $keep += $e }
   }
-  return (($keep + $mine) -join ';')
+  if (-not $gone.Count) { return @() }
+  if ($keep.Count) { $envProp.Value | Add-Member -NotePropertyName $pd.Name -NotePropertyValue ($keep -join ';') -Force }
+  else { $envProp.Value.PSObject.Properties.Remove($pd.Name) }
+  return $gone
 }
 
 # Merges the repo's settings.json (template) into the machine's (current). Keys:
@@ -236,8 +256,9 @@ function Merge-PluginDirs([string]$current, [string]$ours) {
 # A key the template does not hold stays as the PC has it. theme and statusLine left the template with #324: step 5
 # takes our own status line out (Remove-RetiredStatusBar, another app's stays, #209). Step 7 moves only the retired
 # themes (the session-cards plugin's two and the older custom:clear) to dark and light, and takes out the retired SESSION_CARDS_NO_NERD_FONT env
-# variable, which no template held (Clear-RetiredModSettings, #337).
-# CLAUDE_CODE_PLUGIN_DIRS inside env is a union (see Merge-PluginDirs), so a machine's own mod folders survive.
+# variable, which no template held (Clear-RetiredModSettings, #337). env.CLAUDE_CODE_PLUGIN_DIRS left it with #336:
+# step 4 takes the mod's folders out of the PC's (Remove-ClonePluginDirs), and step 10e installs the mod from its
+# marketplace.
 # "<repo>" in a template string value stands for this clone's path (forward slashes).
 function Merge-ClaudeSettings($current, $template, [string]$repoDir) {
   $repoFwd = $repoDir -replace '\\', '/'
@@ -256,8 +277,6 @@ function Merge-ClaudeSettings($current, $template, [string]$repoDir) {
       } else {
         foreach ($v in $ours.PSObject.Properties) {
           $val = $v.Value
-          $cur = $existing.Value.PSObject.Properties[$v.Name]
-          if ($v.Name -eq 'CLAUDE_CODE_PLUGIN_DIRS' -and $cur) { $val = Merge-PluginDirs ([string]$cur.Value) ([string]$val) }
           $existing.Value | Add-Member -NotePropertyName $v.Name -NotePropertyValue $val -Force
         }
       }
@@ -2171,8 +2190,7 @@ function Install-DesignerLauncher([string]$binDir, [string]$settingsPath, [strin
 # The `lead` command (#293, spec #285, stories 7 to 14): run anywhere in a project, it starts that project's lead agent
 # from the repo's top level. It refuses a worktree (C17), so a lead never runs another branch's settings, and a typed
 # --agent, --settings or --plugin-dir (C29): two --settings do not merge, the last wins whole (2.1.346). Plugins load by
-# --plugin-dir alone, never by CLAUDE_CODE_PLUGIN_DIRS, whose value would replace the user-level one that loads the
-# session-cards mod. It lives beside the designer command, in the folder the install puts on the user Path.
+# --plugin-dir alone, never by CLAUDE_CODE_PLUGIN_DIRS, whose value would replace the PC's own user-level one. It lives beside the designer command, in the folder the install puts on the user Path.
 
 # The two files of the `lead` command in $binDir: lead.cmd, which cmd and both PowerShells run, and lead, the bash script
 # Git Bash runs (as Get-DesignerLauncherFiles' two). Each finds the git top level, stops on a worktree, finds the one
@@ -2972,7 +2990,7 @@ function Get-LeadSettings([string]$projectDir) {
 # The `Lead settings` row for Get-LeadSettings' $lead: ok when it found one lead file and that file is a JSON object
 # setting none of advisorModel, autoMemoryDirectory and env.CLAUDE_CODE_PLUGIN_DIRS (C15). A --settings file outranks
 # .claude/settings.local.json, which keeps the advisor and the shared memory per PC, and its env value of
-# CLAUDE_CODE_PLUGIN_DIRS replaces the user-level one that loads the session-cards mod (2.1.346; agent-wiki
+# CLAUDE_CODE_PLUGIN_DIRS replaces the PC's own user-level one (2.1.346; agent-wiki
 # shared/notes/claude-code/2026-12-12-settings-flag-memory-advisor-precedence-2.1.346.md). Settings keys are read in
 # their exact case, as Claude Code reads them; an env name in any case, as Windows keeps one variable whatever its case.
 function Get-LeadSettingsRow($lead) {
@@ -3439,9 +3457,11 @@ function Get-UserPluginState([string]$id, [string]$userSettingsFile, [scriptbloc
 # exits 0, 2.1.332). The user-scope commands run in $runDir, no clone, as Install-DesignerPlugins's do: an install in a
 # clone can rewrite its tracked .claude/settings.json (2.1.332). A project-scope uninstall runs in the folder its install
 # was made from, as the CLI takes the project from where it runs, and that folder's .claude/settings.json, which the CLI
-# rewrites, gets its bytes back: the installer changes no file of a clone. Returns Done (each change), Failures (each
-# with its reason) and Gone (each install's folder that is no longer there: its record stays and loads nothing).
-function Install-UserPlugin([string]$id, [string]$marketplace, [string]$source, [string]$knownPath, [string]$userSettingsFile, [string]$runDir, [scriptblock]$claude = { & claude @args }) {
+# rewrites, gets its bytes back: the installer changes no file of a clone. With -Update (better-tui, #336), a plugin
+# already installed at user scope is updated first: its marketplace refreshed, then `claude plugin update`, which moves
+# it only to a new version (2.1.347); a failed one leaves the installed copy, on. Returns Done (each change), Failures
+# (each with its reason) and Gone (each install's folder that is no longer there: its record stays and loads nothing).
+function Install-UserPlugin([string]$id, [string]$marketplace, [string]$source, [string]$knownPath, [string]$userSettingsFile, [string]$runDir, [scriptblock]$claude = { & claude @args }, [switch]$Update) {
   $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
   $r = [pscustomobject]@{ Done = @(); Failures = @(); Gone = @() }
   # Runs one CLI command in the current folder; returns whether it worked, and records it in Done or, with its last
@@ -3466,6 +3486,8 @@ function Install-UserPlugin([string]$id, [string]$marketplace, [string]$source, 
       if ($null -eq $names -or @($names) -notcontains $marketplace) { [void](& $run @('plugin', 'marketplace', 'add', $source, '--scope', 'user')) }
       [void](& $run @('plugin', 'install', $id, '--scope', 'user'))
       $st = Get-UserPluginState $id $userSettingsFile $claude
+    } elseif ($Update) {
+      if (& $run @('plugin', 'marketplace', 'update', $marketplace)) { [void](& $run @('plugin', 'update', $id, '--scope', 'user')) }
     }
     if ($st.State -eq 'off') { [void](& $run @('plugin', 'enable', $id, '--scope', 'user')) }
     # The project-scope installs go only once a fresh read shows it on at user scope with no error, as the row's ok:
@@ -3506,9 +3528,9 @@ function Install-UserPlugin([string]$id, [string]$marketplace, [string]$source, 
   return $r
 }
 
-# The `Matt Pocock plugin` row from Get-UserPluginState's $s: ok when $id is installed and on at user scope with no
-# error. Reads only.
-function Get-MattPluginRow($s, [string]$id) {
+# The row $name (`Matt Pocock plugin`, `better-tui plugin`) from Get-UserPluginState's $s: ok when $id is installed and on
+# at user scope with no error. Reads only.
+function Get-UserPluginRow($s, [string]$id, [string]$name) {
   $actual = 'claude plugin list --json printed no readable JSON'
   if ($s.State -eq 'on') { $actual = 'installed and on at user scope' }
   elseif ($s.State -eq 'off') { $actual = 'off at user scope' }
@@ -3516,7 +3538,7 @@ function Get-MattPluginRow($s, [string]$id) {
   if ($s.Error) { $actual = "${actual}: $($s.Error)" }
   $status = 'FAIL'
   if ($s.State -eq 'on' -and -not $s.Error) { $status = 'ok' }
-  [pscustomobject]@{ Name = 'Matt Pocock plugin'; Expected = "$id installed and on at user scope"; Actual = $actual; Status = $status }
+  [pscustomobject]@{ Name = $name; Expected = "$id installed and on at user scope"; Actual = $actual; Status = $status }
 }
 
 # ---- agent-wiki ----
@@ -4237,37 +4259,6 @@ function Get-StatusLineRow($settings, [string]$homeDir = $HOME) {
   }
 }
 
-# The session-cards folder the installed CLAUDE_CODE_PLUGIN_DIRS ($pluginDirs) must name: this clone's
-# mods/session-cards, or for a worktree its main checkout's (Get-MainCheckout), which the install from main put there,
-# so a branch's -Check passes on a healthy PC. Returns Dir (the folder listed, else this clone's) and Listed. Reads only.
-function Get-SessionCardsDir([string]$repoDir, [string]$pluginDirs, [scriptblock]$git = { & git @args }) {
-  $listed = @($pluginDirs.Split(';') | ForEach-Object { Format-DirKey $_ })
-  $own = ($repoDir -replace '\\', '/') + '/mods/session-cards'
-  $main = ((Get-MainCheckout $repoDir $git) -replace '\\', '/') + '/mods/session-cards'
-  foreach ($dir in @($own, $main)) {
-    if ($listed -contains (Format-DirKey $dir)) { return [pscustomobject]@{ Dir = $dir; Listed = $true } }
-  }
-  [pscustomobject]@{ Dir = $own; Listed = $false }
-}
-
-# The Session cards mod check: Get-SessionCardsDir's folder must be listed in $pluginDirs, and Claude Code ($claude) must
-# accept this clone's own mods/session-cards. A worktree's -Check accepts its main checkout's folder as listed but
-# validates its own, so the branch's type errors fail it (PR #108 review). Returns Dir and Listed (Get-SessionCardsDir's),
-# Validated (the folder validated, '' when unlisted) and Failure ('' when it passed). Reads only.
-function Test-SessionCardsMod([string]$repoDir, [string]$pluginDirs, [scriptblock]$claude = { & claude @args }, [scriptblock]$git = { & git @args }) {
-  $cards = Get-SessionCardsDir $repoDir $pluginDirs $git
-  $r = [pscustomobject]@{ Dir = $cards.Dir; Listed = $cards.Listed; Validated = ''; Failure = '' }
-  if (-not $cards.Listed) {
-    $r.Failure = "session cards mod: ~/.claude/settings.json env.CLAUDE_CODE_PLUGIN_DIRS does not contain $($cards.Dir)"
-    return $r
-  }
-  $r.Validated = ($repoDir -replace '\\', '/') + '/mods/session-cards'
-  $global:LASTEXITCODE = 0
-  $out = & $claude plugin validate --strict $r.Validated 2>&1
-  if ($LASTEXITCODE -ne 0) { $r.Failure = "session cards mod: claude plugin validate $($r.Validated) failed: $(($out | Out-String).Trim())" }
-  return $r
-}
-
 # ---- OneDrive sync ----
 # The user's choice of 2026-12-01 (#143): one folder, <OneDrive>\Claude, carries what the PCs share, the auto-memory of
 # this setup's clones (this clone and each clone installed with -Project) and keybindings.json. Repos, the wiki,
@@ -4772,6 +4763,11 @@ $knownMarketplaces = Join-Path $claudeDir 'plugins\known_marketplaces.json'
 $mattPlugin = 'mattpocock-skills@claude-plugins-official'
 $mattMarketplace = 'claude-plugins-official'
 $mattMarketplaceSource = 'anthropics/claude-plugins-official'
+# The mod (#336, spec #334): the status bar and session cards, which every run installs at user scope from this repo's
+# marketplace on GitHub, as any user gets it, and updates.
+$tuiPlugin = 'better-tui@rotemgrinhut'
+$tuiMarketplace = 'rotemgrinhut'
+$tuiMarketplaceSource = 'Doofess/claude-setup'
 # The OneDrive sync (#143): <OneDrive>\Claude from the machine's own OneDrive variable ('' when there is none), its
 # memory folder and keybindings.json, and this clone's main checkout, the setup clone whose memory is shared.
 $syncDir = Get-SyncFolder $env:OneDrive
@@ -4951,6 +4947,9 @@ if (-not $Check) {
   $current = Merge-ClaudeSettings $current $template $repo
   foreach ($n in @(Remove-DroppedSkillOverrides $current $template $writtenOverrides)) { Write-Host "    removed from settings.json: skillOverrides.$n (the template no longer sets it)" }
   foreach ($d in @(Remove-UserAdvisor $current)) { Write-Host "    removed from settings.json: $d (the advisor is per project: advisor-switch skill)" }
+  # The clone's mod folders, which the template once put in CLAUDE_CODE_PLUGIN_DIRS, would win over the marketplace
+  # install of step 10e (#336); the PC's other entries stay.
+  foreach ($d in @(Remove-ClonePluginDirs $current $repo)) { Write-Host "    removed from settings.json: $d from env.CLAUDE_CODE_PLUGIN_DIRS (the mod is $tuiPlugin, from its marketplace)" }
   Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $current) + "`n")
   Save-SkillOverrides $stateFile $template   # only once settings.json holds them
 
@@ -5326,27 +5325,34 @@ if (-not $Check) {
   foreach ($d in @($designerPlugins.Done)) { Write-Host "    $d" }
   foreach ($f in @($designerPlugins.Failures)) { Write-Color "    $f" 203 }
   if (-not @($designerPlugins.Done).Count -and -not @($designerPlugins.Failures).Count) { Write-Color "    installed and off at user scope; $($designerPin.Marketplace) at $($designerPin.Commit.Substring(0, 7))" 244 }
+
+  # 10e. The mod (#336, spec #334), on every run, as any user gets it: installed at user scope from this repo's
+  # marketplace on GitHub when it is missing, else updated, and turned on there (Install-UserPlugin -Update). After the
+  # clean slate (step 2), which uninstalls it and removes its marketplace once per PC, and after every settings.json
+  # write above. The CLI runs in ~/.claude/plugins, no clone. The row below fails while it is not on at user scope with
+  # no error; a failed update, which leaves the installed copy on, fails the run.
+  Write-Step "The mod ($tuiPlugin)"
+  try {
+    $tuiNow = Install-UserPlugin $tuiPlugin $tuiMarketplace $tuiMarketplaceSource $knownMarketplaces $settingsPath (Join-Path $claudeDir 'plugins') -Update
+  } catch {
+    $tuiNow = [pscustomobject]@{ Done = @(); Failures = @("${tuiPlugin}: $($_.Exception.Message)"); Gone = @() }
+  }
+  foreach ($d in @($tuiNow.Done)) { Write-Host "    $d" }
+  foreach ($f in @($tuiNow.Failures)) {
+    Write-Color "    $f" 203
+    if ($f -like 'claude plugin *update *' -or $f -like '* --scope project *') { $failures += $f }   # the row reads user scope alone
+  }
+  foreach ($g in @($tuiNow.Gone)) { Write-Color "    an install at project scope from $g, which is gone: its record stays and loads nothing" 244 }
 }
 
-# 11. Verify (help steps 11 and 12). No status bar check since #324: the session-cards mod draws the bar, and its own
-# tests (claude plugin test) prove it. Before the first install there is no settings.json: the checks then read an
-# empty one, and its row below fails.
+# 11. Verify (help step 11). No status bar check since #324: the session-cards mod draws the bar, and its own tests
+# (claude plugin test) prove it. Before the first install there is no settings.json: the checks then read an empty one,
+# and its row below fails. The mod is a plugin installed from its marketplace since #336: its row is beside Matt
+# Pocock's.
 $ErrorActionPreference = 'Continue'
 $settingsRead = Read-InstalledSettings $settingsPath
 $installed = $settingsRead.Settings
-# The session-cards mod loads through CLAUDE_CODE_PLUGIN_DIRS in the installed settings.json (the settings merge put
-# <repo>/mods/session-cards there). Prove the variable names this clone's folder (a worktree's main checkout's will do)
-# and that Claude Code accepts this clone's own folder (a worktree's, so a branch's -Check checks the branch's mod).
-Write-Step 'Session cards mod'
-# env in its exact case, as Claude Code reads it; the variable's name in any case, as Windows reads it.
-$envProp = Get-ExactProperty $installed 'env'
-$pdEnv = if ($envProp -and (Test-IsObject $envProp.Value)) { $envProp.Value.PSObject.Properties['CLAUDE_CODE_PLUGIN_DIRS'] } else { $null }
-$cards = Test-SessionCardsMod $repo $(if ($pdEnv) { [string]$pdEnv.Value } else { '' })
-$modDir = $cards.Dir
-$modListed = $cards.Listed
 $claudeVersionText = (& claude --version 2>&1 | Out-String).Trim()
-if ($cards.Failure) { $failures += $cards.Failure }
-elseif (-not $quiet) { Write-Host "    $claudeVersionText loads $modDir and accepts $($cards.Validated)" }
 
 # What shapes the screen and the session, checked against what the repo asks for (terminal/profile.json, settings.json,
 # global/CLAUDE.md, the wiki's remote) and the minimum tool versions. A FAIL fails the install with the row named; -KeepFont (and -SkipFont for the
@@ -5373,7 +5379,6 @@ $slRow = Get-StatusLineRow $installed
 Add-SameRow 'Status line command' $slRow.Expected $slRow.Actual $slRow.Ok $slRow.Kept
 $windowRow = Get-AutoCompactRow $installed $template ([string]$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW)
 Add-SameRow 'Auto-compact window' $windowRow.Expected $windowRow.Actual $windowRow.Ok
-Add-SameRow 'Session cards mod' $modDir $(if ($modListed) { 'in CLAUDE_CODE_PLUGIN_DIRS' } else { 'not in CLAUDE_CODE_PLUGIN_DIRS' }) ([bool]$modListed)
 $claudeCmd = Get-Command claude -ErrorAction SilentlyContinue | Select-Object -First 1
 $claudePath = if ($claudeCmd) { [string]$claudeCmd.Source } else { '' }
 $claudeVersionRow = Get-ClaudeVersionRow $claudeVersionText $claudePath $HOME '2.1.308'
@@ -5505,7 +5510,10 @@ try { $sameRows += (Install-TasteNotesFolder $syncDir -DryRun).Row } catch { Add
 try { $sameRows += Get-DesignerPluginsRow (Get-DesignerPluginsState @(Get-DesignerPlugins) $designerPin $knownMarketplaces $settingsPath) @(Get-DesignerPlugins) $designerPin } catch { Add-SameRow 'Designer plugins' 'installed and off at user scope' "unreadable: $($_.Exception.Message)" $false }
 # Matt Pocock's plugin, installed and on at user scope: without it the builders lose their preloaded tdd and the lead
 # its /mattpocock-skills:* commands, with only a debug-log warning. Reads only.
-try { $sameRows += Get-MattPluginRow (Get-UserPluginState $mattPlugin $settingsPath) $mattPlugin } catch { Add-SameRow 'Matt Pocock plugin' "$mattPlugin installed and on at user scope" "unreadable: $($_.Exception.Message)" $false }
+try { $sameRows += Get-UserPluginRow (Get-UserPluginState $mattPlugin $settingsPath) $mattPlugin 'Matt Pocock plugin' } catch { Add-SameRow 'Matt Pocock plugin' "$mattPlugin installed and on at user scope" "unreadable: $($_.Exception.Message)" $false }
+# The mod, installed and on at user scope from its marketplace (#336): without it no session draws the status bar or the
+# session cards. Reads only.
+try { $sameRows += Get-UserPluginRow (Get-UserPluginState $tuiPlugin $settingsPath) $tuiPlugin 'better-tui plugin' } catch { Add-SameRow 'better-tui plugin' "$tuiPlugin installed and on at user scope" "unreadable: $($_.Exception.Message)" $false }
 # The OneDrive sync (#143): the folder, each setup clone's memory key, keybindings.json in step (a gap -Check finds is
 # kept, as the next install closes it; one left after an install fails), and conflict copies left to merge by hand.
 try { $sameRows += (Install-SyncFolder $syncDir -DryRun).Row } catch { Add-SameRow 'OneDrive folder' "$syncDir, pinned" "unreadable: $($_.Exception.Message)" $false }
