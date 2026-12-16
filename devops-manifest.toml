@@ -48,9 +48,9 @@ name = "installer-dev builder"
 status = "shipped"
 spec = "#334"
 area = "skill-writer"
-does = "The roster's Opus high builder for installer tickets (install.ps1, the launchers, the template, terminal/, clean_slate.py, shell_matrix.py, the lint and package pins), in a worktree of its own per ticket; it preloads Matt's tdd and tests at its standing seams."
+does = "The roster's Opus high builder for installer tickets (install.ps1, the template, terminal/, clean_slate.py, shell_matrix.py, the lint and package pins), in a worktree of its own per ticket; it preloads Matt's tdd and tests at its standing seams. No launchers since #341 (#338 removed them)."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
-decided = "#75, #78, #317, #326, #345"
+decided = "#75, #78, #317, #326, #345, #341"
 
 [feature.agent-lead]
 name = "claude-setup's lead agent"
@@ -65,9 +65,9 @@ name = "live-checker"
 status = "shipped"
 spec = "#334"
 area = "skill-writer"
-does = "The roster's Sonnet medium verifier that looks at the real thing: it screenshots demo Claude Code windows through setup:live-check, which it preloads, docs pictures of the mod's bar among them (a demo window with -NoStatusLine and -Background since #326), and renders web pages in its own Playwright browser (@playwright/mcp 0.0.86 through npx, headless Edge, profile in memory, no click or type tools), which starts and stops with it; no CLAUDE.md, at most 60 turns."
+does = "The roster's Sonnet medium verifier that looks at the real thing: it screenshots demo Claude Code windows through setup:live-check, which it preloads, docs pictures of the mod's bar among them (a demo window with -NoStatusLine and -Background since #326) and a worktree's better-tui (it replaces the installed one in that demo alone, #341); it renders web pages in its own Playwright browser (@playwright/mcp 0.0.86 through npx, headless Edge, profile in memory, no click or type tools), which starts and stops with it; no CLAUDE.md, at most 60 turns."
 needs = ["feature:skill-live-check-capture", "feature:skill-live-check-stop-demo", "feature:guard-git-scout", "Node, for npx", "Microsoft Edge"]
-decided = "#74, #75, #78, #317, #326"
+decided = "#74, #75, #78, #317, #326, #341"
 
 [feature.agent-machine-checker]
 name = "machine-checker"
@@ -91,9 +91,9 @@ name = "mod-dev builder"
 status = "shipped"
 spec = "#334"
 area = "skill-writer"
-does = "The roster's Opus high builder for better-tui tickets (mods/better-tui), the status bar the mod draws among them since statusbar-dev retired, in a worktree of its own per ticket; it preloads Matt's tdd and plugin-authoring, and builds the engine events in its tests from cited evidence. Each cycle it runs the mod's tests unlocked; its whole-suite step runs them as `python tests/run.py --mod`, under the whole-run lock."
+does = "The roster's Opus high builder for better-tui tickets (mods/better-tui), the status bar the mod draws among them since statusbar-dev retired, in a worktree of its own per ticket; it preloads Matt's tdd and plugin-authoring, and builds the engine events in its tests from cited evidence. Each cycle it runs the mod's tests unlocked; its whole-suite step runs them as `python tests/run.py --mod`, under the whole-run lock. It owns the marketplace too (.claude-plugin/), validated by `claude plugin validate --strict .` after a change there (#341)."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
-decided = "#75, #78, #239, #317, #326, #345"
+decided = "#75, #78, #239, #317, #326, #345, #341"
 
 [feature.agent-platform-scout]
 name = "platform-scout"
@@ -1496,8 +1496,8 @@ name = "Live-check demo capture"
 status = "shipped"
 spec = "#334"
 area = "skill-writer"
-does = "capture.ps1 starts a demo Claude Code session in a window of its own, with Chrome off, optionally as an agent or as the session `lead` or `designer` starts (-Launcher: the same agent, plugins and settings keys, the install's plugin copy or a worktree's, /designer:loop first when no prompt is given), with a prompt and a second prompt, a worktree's (its mods/better-tui) or a probe's mod, a project folder or a permission mode, setting no status line of its own since #326 (the mod draws the bar), with an empty status line command over the user's or a launcher's (-NoStatusLine, so the better-tui mod's own bar draws) and on a chosen terminal background (-Background: TERMINAL_BACKGROUND in the demo's settings env and the nearest bundled Windows Terminal scheme), and screenshots it to a PNG; a demo whose first turn runs is in dontAsk, and -Keep leaves it running and prints its stop token."
-decided = "#45, #52, #113, #223, #226, #285, #317, #320, #326"
+does = "capture.ps1 starts a demo Claude Code session in a window of its own, with Chrome off, optionally as an agent or as the session `lead` or `designer` starts (-Launcher: the same agent, plugins and settings keys, the install's plugin copy or a worktree's, /designer:loop first when no prompt is given), with a prompt and a second prompt, a worktree's (its mods/better-tui, loaded by folder, which replaces the installed better-tui in that demo alone since #341) or a probe's mod, a project folder or a permission mode, setting no status line of its own since #326 (the mod draws the bar), with an empty status line command over the user's or a launcher's (-NoStatusLine, so the better-tui mod's own bar draws) and on a chosen terminal background (-Background: TERMINAL_BACKGROUND in the demo's settings env and the nearest bundled Windows Terminal scheme), and screenshots it to a PNG; a demo whose first turn runs is in dontAsk, and -Keep leaves it running and prints its stop token."
+decided = "#45, #52, #113, #223, #226, #285, #317, #320, #326, #341"
 
 [feature.skill-live-check-engine-search]
 name = "Live-check engine search"
@@ -1511,9 +1511,9 @@ name = "Live checks on a frozen copy"
 status = "planned"
 spec = "#334"
 area = "skill-writer"
-does = "A live check loads a frozen copy of the commit the builder reported (a detached worktree at that commit, or a copy of the mod in a scratch folder), through capture.ps1 and a --settings file for the owner's own window, so the builder's later edits never reload the mod under check."
+does = "A live check loads a frozen copy of the commit the builder reported (a detached worktree at that commit, or a copy of the mod in a scratch folder), through capture.ps1 and a --settings file for the owner's own window, so the builder's later edits never reload the mod under check. The copy, loaded by folder, replaces the installed better-tui in that window alone (#341)."
 needs = ["feature:skill-live-check-capture"]
-decided = "#237"
+decided = "#237, #341"
 
 [feature.skill-live-check-mod-reload]
 name = "Live-check mod without restarting"
@@ -1597,9 +1597,9 @@ name = "setup-check skill"
 status = "shipped"
 spec = "#334"
 area = "skill-writer"
-does = "/setup:setup-check, in claude-setup's project plugin, run through `lead` in the clone: from the main checkout recorded in ~/.claude/claude-setup-state.json, offers a pull when main is behind, runs shell_matrix.py, repairs any FAIL with one install run carrying the PC's kept flags, reads the clone's own `Lead settings` row through -Check -Project, and hands the user the command for each row the installer cannot fix, another app's kept settings among them."
+does = "/setup:setup-check, in claude-setup's project plugin, run through `lead` in the clone: from the main checkout recorded in ~/.claude/claude-setup-state.json, offers a pull when main is behind, runs shell_matrix.py, repairs any FAIL with one run of the clone's install.ps1 under PowerShell 7 carrying the PC's kept flags (no launcher since #341), reads the clone's own `Lead settings` row through install.ps1 -Check -Project, allows the installed better-tui@rotemgrinhut at user scope, and hands the user the command for each row the installer cannot fix, another app's kept settings among them."
 needs = ["feature:shell-matrix", "feature:installer-keep-flags", "feature:project-plugin"]
-decided = "#47, #67, #84, #145, #205, #210"
+decided = "#47, #67, #84, #145, #205, #210, #341"
 
 [feature.skill-underwater-photoshop]
 name = "underwater-photoshop skill"
