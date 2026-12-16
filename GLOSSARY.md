@@ -138,11 +138,11 @@ The coloured line that closes each turn, with how long the turn took and when it
 ### Review and checks
 
 **Pre-merge review**:
-The review every pull request gets before it merges: Claude Code's built-in code review at high effort, on the exact commit that merges, with every finding checked against the code.
-_Avoid_: PR review, code review (Matt's skill of that name is a different review)
+The one round of review every pull request gets before it merges: Claude Code's built-in code review at high effort and Matt's code review, side by side on the same commit, with every finding checked against the code.
+_Avoid_: PR review, code review (each names one of the two reviews it runs)
 
 **Reviewed head**:
-The pull-request commit a pre-merge review saw, and the only one that may merge on that review.
+The pull-request commit a pre-merge review saw. It may merge on that review, and so may a later commit that only adds its fixes.
 
 **Gate**:
 The check that refuses a pull request's merge until a pre-merge review of its current head is recorded, and refuses a push to a pull request whose auto-merge is on.
