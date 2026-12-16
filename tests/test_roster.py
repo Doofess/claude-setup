@@ -881,21 +881,42 @@ class RosterTest(unittest.TestCase):
     def test_a_probe_that_falls_back_to_the_real_config_says_so_in_the_report(self):
         # #365 (SIM 0061 attempt 2): a brief asked for a scratch config, the probe had no login there and ran on the
         # real config, said only in a friction line. The `claude -p` probe step (not a capture.ps1 demo, which runs on
-        # the real config by design) names both causes and puts the fallback, with what it may leave behind, in the
-        # report; no credential is copied to make the scratch folder work.
+        # the real config by design) runs on the real config (the owner's Q244 (a)), falls back to it only for want of
+        # a login, and the report names the fallback; no credential is copied to make the scratch folder work.
+        def one(lines, *tokens):
+            found = [line for line in lines if all(token in line for token in tokens)]
+            self.assertEqual(len(found), 1, (tokens, lines))
+            return found[0]
+
+        # #365 review: "you change nothing" says what the user's settings cover, so it agrees with a real-config probe.
+        scope = self.scope("engine-scout")
+        for token in ("`settings*.json`", "enabled plugins", "known marketplaces", "trust entries", "live-probe step"):
+            self.assertIn(token, scope)
         step = self.section("engine-scout", "Sources, strongest first")
-        step = step[step.index("3. **A live probe**"):step.index("\n4. ")]
-        lines = [line for line in step.splitlines() if "scratch config" in line and "real config" in line]
-        self.assertEqual(len(lines), 1, step)
-        for token in ("no login", "trust", "report", "`~/.claude/projects/`", "session state"):
-            self.assertIn(token, lines[0])
-        self.assertNotIn("friction", lines[0])
-        self.assertIn("`.credentials.json`", step)
-        # #365 review: the clean-up trap removes only the probe's own files; what it leaves in the real config stays.
-        removes = [line for line in self.section("engine-scout", "Probe traps").splitlines() if "Remove" in line]
-        self.assertEqual(len(removes), 1)
-        for token in ("real config", "stays"):
-            self.assertIn(token, removes[0])
+        step = step[step.index("3. **A live probe**"):step.index("\n4. ")].splitlines()
+        self.assertIn("`.credentials.json`", one(step, "credentials"))
+        fallback = one(step, "scratch config", "fallback")
+        for token in ("real config", "login", "report"):
+            self.assertIn(token, fallback)
+        self.assertNotIn("friction", fallback)
+        # #365 review: the real config trusts no scratchpad either, so a trust-dependent probe runs from the repo root.
+        self.assertNotIn("trust", fallback)
+        self.assertIn("never accept trust", one(step, "trust", "repo root"))
+        # #365 review: a probe whose answer depends on the config's contents stops; the real config cannot stand in.
+        for token in ("user's settings", "config's contents", "first run"):
+            self.assertIn(token, one(step, "stays unknown"))
+        # #365 review: a headless run can re-add user-level plugins or marketplaces (the clean-slate leak); the scout
+        # compares them before and after and names every leftover once, here; the lead repairs a change.
+        leftovers = one(step, "`enabledPlugins`", "known_marketplaces.json")
+        for token in ("Before", "after", "`~/.claude/projects/`", "session state", "project entry", "lead"):
+            self.assertIn(token, leftovers)
+        traps = self.section("engine-scout", "Probe traps").splitlines()
+        removes = one(traps, "Remove")
+        self.assertIn("live-probe step", removes)
+        self.assertNotIn("session state", removes)
+        report = one(self.section("engine-scout", "Findings").splitlines(), "Report under")
+        for token in ("fallback", "leftovers"):
+            self.assertIn(token, report)
 
     def test_every_tracked_top_level_entry_has_a_builder_and_the_global_ones_are_on_the_map(self):
         # #94 item 10: workflows/ shipped with no builder and was missing from "What lives where". #103 (the user,
