@@ -8,7 +8,7 @@
  * the role has on REFERENCE, by a search along lightness alone, so the hue stays put; where a colour falls outside
  * sRGB only its chroma gives way. On a light background a hue's word takes the lowest contrast at or above WORD and
  * its mark (`claudeMark`: an icon, a card border) the lowest at or above READABLE, the lightness nearest the
- * background, where the most chroma fits (#321, the owner's Q74); an agent's name (#331) the lowest at or above WORD at
+ * background, where the most chroma fits (#321, the owner's Q74); an agent colour's shade (#331) the lowest at or above WORD at
  * which it stands APART from every colour its row draws beside it. On REFERENCE every role is today's dark colour
  * again, a mark its word's, and `dim` the grey Claude Code's dimColor draws, which the mod draws instead (Q76). An agent
  * colour's chip (#348), the block its agent's name is drawn on in white, is no background's: its shade on REFERENCE,
@@ -238,7 +238,7 @@ function colourAt(l: number, c: number, h: number): Rgb {
 /** The contrast a coloured word aims at on a light background: the lowest at or above it, keeping the most colour. */
 const WORD = 7
 
-/** The lightness step an agent's name takes past WORD on a light background, until it stands apart: about 0.1:1 of contrast. */
+/** The lightness step an agent colour's shade takes past WORD on a light background, until it stands apart: about 0.1:1 of contrast. */
 const STEP = 0.005
 
 /**
