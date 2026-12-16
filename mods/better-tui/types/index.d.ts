@@ -35,7 +35,7 @@ export type BarData = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'session-cards': {
+    'better-tui': {
       promptTimes: PromptTimes
       /**
        * The terminal background (`#rrggbb`) every colour the mod draws is worked out from: found at the session's start

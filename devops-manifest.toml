@@ -91,7 +91,7 @@ name = "mod-dev builder"
 status = "shipped"
 spec = "#334"
 area = "skill-writer"
-does = "The roster's Opus high builder for session-cards tickets, the status bar the mod draws among them since statusbar-dev retired, in a worktree of its own per ticket; it preloads Matt's tdd and plugin-authoring, and builds the engine events in its tests from cited evidence. Each cycle it runs the mod's tests unlocked; its whole-suite step runs them as `python tests/run.py --mod`, under the whole-run lock."
+does = "The roster's Opus high builder for better-tui tickets (mods/better-tui), the status bar the mod draws among them since statusbar-dev retired, in a worktree of its own per ticket; it preloads Matt's tdd and plugin-authoring, and builds the engine events in its tests from cited evidence. Each cycle it runs the mod's tests unlocked; its whole-suite step runs them as `python tests/run.py --mod`, under the whole-run lock."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
 decided = "#75, #78, #239, #317, #326, #345"
 
@@ -142,8 +142,8 @@ name = "better-tui marketplace"
 status = "being built"
 spec = "#334"
 area = "mod-dev"
-does = "A plugin marketplace at the repo root named rotemgrinhut lists the better-tui plugin (the status bar and session cards mod) and nothing else, so `claude plugin install better-tui --marketplace Doofess/claude-setup` installs it as better-tui@rotemgrinhut with no clone; `claude plugin validate --strict` on the repo root checks it."
-needs = ["git on the PC", "the session-cards mod as better-tui"]
+does = "A plugin marketplace at the repo root named rotemgrinhut lists the better-tui plugin (the status bar and session cards mod) and nothing else, so `claude plugin install better-tui --marketplace Doofess/claude-setup` installs it as better-tui@rotemgrinhut with no clone; `claude plugin validate --strict` on the repo root checks it. Built (#339): .claude-plugin/marketplace.json, its one entry the relative path ./mods/better-tui with no version of its own, so the plugin's manifest is the one place a release is set."
+needs = ["git on the PC", "the better-tui plugin in mods/better-tui"]
 decided = "#334"
 
 [feature.better-tui-releases]
@@ -151,7 +151,7 @@ name = "better-tui releases"
 status = "being built"
 spec = "#334"
 area = "mod-dev"
-does = "The plugin's version in its manifest starts at 1.0.0 and goes up in every pull request that changes its shipped files (patch for a fix, minor for a feature), as a user receives a change only through a version bump."
+does = "The plugin's version in its manifest starts at 1.0.0 and goes up in every pull request that changes its shipped files (patch for a fix, minor for a feature), as a user receives a change only through a version bump. Built (#339): mods/better-tui/.claude-plugin/plugin.json at 1.0.0, the plugin named better-tui."
 decided = "#334"
 
 [feature.builder-ticket-loop]
@@ -1088,7 +1088,7 @@ name = "Session cards agent colours"
 status = "shipped"
 spec = "#334"
 area = "mod-dev"
-does = "Draws an agent row's type in the colour the agent's definition sets (`color:` frontmatter: red, blue, green, yellow, purple, orange, pink or cyan), as the palette's own shade of it on the terminal background: on #0C0C0C, #f6f5f3 and white within 25 degrees of the CSS colour of its name and 0.05 in OKLab from the verb, model and effort colours beside it, on a light background at the lowest contrast of 7:1 or more that keeps it so. An agent with no colour, an unknown one, a missing or unreadable file, or a built-in type keeps the text colour. The definition is found by its frontmatter name in the project's .claude/agents, then the user's (CLAUDE_CONFIG_DIR or ~/.claude), and a plugin agent's under the root plugin.register names for a plugin loaded after the mod; each folder is listed and read once a session and each type's colour kept, for the newest thousand types. Built (#331): mods/session-cards/hooks/definitions.ts and the agent roles in hooks/colour.ts."
+does = "Draws an agent row's type in the colour the agent's definition sets (`color:` frontmatter: red, blue, green, yellow, purple, orange, pink or cyan), as the palette's own shade of it on the terminal background: on #0C0C0C, #f6f5f3 and white within 25 degrees of the CSS colour of its name and 0.05 in OKLab from the verb, model and effort colours beside it, on a light background at the lowest contrast of 7:1 or more that keeps it so. An agent with no colour, an unknown one, a missing or unreadable file, or a built-in type keeps the text colour. The definition is found by its frontmatter name in the project's .claude/agents, then the user's (CLAUDE_CONFIG_DIR or ~/.claude), and a plugin agent's under the root plugin.register names for a plugin loaded after the mod; each folder is listed and read once a session and each type's colour kept, for the newest thousand types. Built (#331): mods/better-tui/hooks/definitions.ts and the agent roles in hooks/colour.ts."
 needs = ["feature:session-cards-agent-rows", "feature:session-cards-computed-colours", "the agent's definition file, read with $.fs, as the engine gives a mod no agent colour", "plugin.register's root for a plugin agent"]
 decided = "#317, #331"
 
@@ -1097,7 +1097,7 @@ name = "Session cards agent model and effort"
 status = "shipped"
 spec = "#334"
 area = "mod-dev"
-does = "Puts the subagent's model on its Agent row after a robot, each in the family's palette colour (Opus claude, Sonnet ide, Haiku planMode, Mythos text, Fable a magenta of its own apart from the verb's permission and every level's colour), then a bolt and the effort level in the level's colour, xhigh and max held still as the /effort picker draws them; no model's colour within 0.05 in OKLab of a level's or another model's; the mod's status bar draws the same colours but for Fable's gold and its xhigh and max as statusbar.py draws them. Without a Nerd Font (SESSION_CARDS_NO_NERD_FONT) no robot, and a dot for the bolt."
+does = "Puts the subagent's model on its Agent row after a robot, each in the family's palette colour (Opus claude, Sonnet ide, Haiku planMode, Mythos text, Fable a magenta of its own apart from the verb's permission and every level's colour), then a bolt and the effort level in the level's colour, xhigh and max held still as the /effort picker draws them; no model's colour within 0.05 in OKLab of a level's or another model's; the mod's status bar draws the same colours but for Fable's gold and its xhigh and max as statusbar.py draws them. Without a Nerd Font (BETTER_TUI_NO_NERD_FONT) no robot, and a dot for the bolt."
 needs = ["feature:session-cards-agent-rows", "feature:session-cards-computed-colours", "the model from agent.spawn's result and the effort from each turn.step", "a Nerd Font for the robot and the bolt, or feature:session-cards-no-nerd-font"]
 decided = "#17, #27, #33, #35, #37, #231, #235, #317, #321, #322"
 
@@ -1106,7 +1106,7 @@ name = "Session cards agent rows"
 status = "shipped"
 spec = "#334"
 area = "mod-dev"
-does = "Draws each Agent call as one row: Running or Ran in the permission colour, the agent type, what it does now (from its latest step's tool use), the elapsed time and the latest step's tokens; it follows ctrl+b, background and remote agents and a SendMessage resume, and a spawn the mod never saw keeps the type and description. An agent whose Agent call ends in an error, a refusal or a throw is done, and so is a background agent the session no longer runs at a turn's end. A subagent's turn.step is the row's alone; the main loop's sets the status bar's effort. Without a Nerd Font (SESSION_CARDS_NO_NERD_FONT) the row has no icon."
+does = "Draws each Agent call as one row: Running or Ran in the permission colour, the agent type, what it does now (from its latest step's tool use), the elapsed time and the latest step's tokens; it follows ctrl+b, background and remote agents and a SendMessage resume, and a spawn the mod never saw keeps the type and description. An agent whose Agent call ends in an error, a refusal or a throw is done, and so is a background agent the session no longer runs at a turn's end. A subagent's turn.step is the row's alone; the main loop's sets the status bar's effort. Without a Nerd Font (BETTER_TUI_NO_NERD_FONT) the row has no icon."
 needs = ["Claude Code's agent.spawn, turn.step and turn.complete events and the Agent tool's result status", "the ToolUse render component", "the session's agent list ($.agent.list) at Claude Code's Stop event"]
 decided = "#17, #21, #231, #234, #235, #317, #322"
 
@@ -1115,7 +1115,7 @@ name = "Session cards status bar branch"
 status = "shipped"
 spec = "#334"
 area = "mod-dev"
-does = "Shows the git branch, or the first 7 characters of a detached commit, with its icon in the meters' yellow and the name in the text colour, from the engine's working copy (vcs.detect), in a linked worktree too; where the repo at its shortest still leaves the line too wide, the branch is cut with an ellipsis (statusbar.py left that line for the engine to cut). Built (#322): mods/session-cards/hooks/bar.ts."
+does = "Shows the git branch, or the first 7 characters of a detached commit, with its icon in the meters' yellow and the name in the text colour, from the engine's working copy (vcs.detect), in a linked worktree too; where the repo at its shortest still leaves the line too wide, the branch is cut with an ellipsis (statusbar.py left that line for the engine to cut). Built (#322): mods/better-tui/hooks/bar.ts."
 needs = ["feature:session-cards-computed-colours", "the engine's vcs.detect"]
 decided = "#317, #322"
 
@@ -1124,7 +1124,7 @@ name = "Session cards status bar auto-compact window"
 status = "shipped"
 spec = "#334"
 area = "mod-dev"
-does = "Resolves the auto-compact window as the engine does: CLAUDE_CODE_AUTO_COMPACT_WINDOW, then the user, project, local and managed settings files' autoCompactWindow and per-model modelSettings entries, else the model's own window; a --settings file stays invisible. Built (#322): compactWindow in mods/session-cards/hooks/bar.ts, statusbar.py's rules and tests ported; the settings files are read at session start and each minute."
+does = "Resolves the auto-compact window as the engine does: CLAUDE_CODE_AUTO_COMPACT_WINDOW, then the user, project, local and managed settings files' autoCompactWindow and per-model modelSettings entries, else the model's own window; a --settings file stays invisible. Built (#322): compactWindow in mods/better-tui/hooks/bar.ts, statusbar.py's rules and tests ported; the settings files are read at session start and each minute."
 needs = ["the mod's file and env readers"]
 decided = "#317, #322"
 
@@ -1205,7 +1205,7 @@ name = "Session cards status bar width fitting"
 status = "shipped"
 spec = "#334"
 area = "mod-dev"
-does = "Fits the bar to the status area's width by the same drop order as before (session time, cost, reset times, meters), puts back what still fits, and hands the dropped pieces to the hint line through the shared in-memory layout. Where the repo and the branch at one letter each still leave the line too wide, the repo goes and the branch takes back its room (the owner's Q89: the repo does not change in a session, the branch tells worktrees and PRs apart), so the model, its effort and the context stay whole. Built (#322): the figures are one $.state value, and the status line and the hint line draw one layout derived from them and the background, at the status line's own width (layout in mods/session-cards/hooks/bar.ts)."
+does = "Fits the bar to the status area's width by the same drop order as before (session time, cost, reset times, meters), puts back what still fits, and hands the dropped pieces to the hint line through the shared in-memory layout. Where the repo and the branch at one letter each still leave the line too wide, the repo goes and the branch takes back its room (the owner's Q89: the repo does not change in a session, the branch tells worktrees and PRs apart), so the model, its effort and the context stay whole. Built (#322): the figures are one $.state value, and the status line and the hint line draw one layout derived from them and the background, at the status line's own width (layout in mods/better-tui/hooks/bar.ts)."
 needs = ["the shared in-memory layout the hint line reads"]
 decided = "#317, #322"
 
@@ -1223,7 +1223,7 @@ name = "Session cards computed colours"
 status = "shipped"
 spec = "#334"
 area = "mod-dev"
-does = "Works out every colour the mod draws, on the bar and the cards, from the terminal background by OKLCH offsets once per background change, today's dark colours on #0C0C0C; NO_COLOR draws none. Built (#321):mods/session-cards/hooks/colour.ts, each role a lightness step from the background (up below OKLCH lightness 0.5, down from it unless black cannot reach 4.5:1 there) with its hue held, its contrast held by search between 4.5:1 and the one it has on #0C0C0C; on a light background a coloured word takes the lowest contrast at or above 7:1 and a mark (icon, border) at or above 4.5:1, keeping chroma; dimmed words are the palette's own dim grey (Claude Code's inactive, rgb(153,153,153), on #0C0C0C), the engine's dimColor left off; the bar and the cards draw the palette built for the terminal background the mod found (#323), built when it is found, a draw only reading it."
+does = "Works out every colour the mod draws, on the bar and the cards, from the terminal background by OKLCH offsets once per background change, today's dark colours on #0C0C0C; NO_COLOR draws none. Built (#321):mods/better-tui/hooks/colour.ts, each role a lightness step from the background (up below OKLCH lightness 0.5, down from it unless black cannot reach 4.5:1 there) with its hue held, its contrast held by search between 4.5:1 and the one it has on #0C0C0C; on a light background a coloured word takes the lowest contrast at or above 7:1 and a mark (icon, border) at or above 4.5:1, keeping chroma; dimmed words are the palette's own dim grey (Claude Code's inactive, rgb(153,153,153), on #0C0C0C), the engine's dimColor left off; the bar and the cards draw the palette built for the terminal background the mod found (#323), built when it is found, a draw only reading it."
 needs = ["feature:session-cards-terminal-background"]
 decided = "#235, #317, #321, #323"
 
@@ -1233,7 +1233,7 @@ status = "shipped"
 spec = "#334"
 area = "mod-dev"
 does = "Pulses the model name on a running Fable subagent's row with chalk-animation's neon effect (every 500 ms, the palette's dim grey, then bold in Fable's palette colour, the neon's own magenta on #0C0C0C); the timer runs only while such an agent runs."
-needs = ["feature:session-cards-agent-model-effort", "feature:session-cards-computed-colours", "chalk-animation 2.0.3's neon, ported under its MIT licence (mods/session-cards/THIRD_PARTY_NOTICES.md)"]
+needs = ["feature:session-cards-agent-model-effort", "feature:session-cards-computed-colours", "chalk-animation 2.0.3's neon, ported under its MIT licence (mods/better-tui/THIRD_PARTY_NOTICES.md)"]
 decided = "#24, #231, #235, #317, #321"
 
 [feature.session-cards-hint-overflow]
@@ -1259,7 +1259,7 @@ name = "Session cards permissions shield"
 status = "shipped"
 spec = "#334"
 area = "mod-dev"
-does = "Starts a plain hint (`(shift+tab to cycle)`) behind a mode label with a dim permissions shield, after the label's own dot; the default mode's `? for shortcuts` has no label and no shield, and with SESSION_CARDS_NO_NERD_FONT set no hint has one (#322). The label is read from the engine's live permission mode. The line the mod draws takes its badge, pill and separator colours from the palette, and none under NO_COLOR."
+does = "Starts a plain hint (`(shift+tab to cycle)`) behind a mode label with a dim permissions shield, after the label's own dot; the default mode's `? for shortcuts` has no label and no shield, and with BETTER_TUI_NO_NERD_FONT set no hint has one (#322). The label is read from the engine's live permission mode. The line the mod draws takes its badge, pill and separator colours from the palette, and none under NO_COLOR."
 needs = ["feature:session-cards-computed-colours", "the PromptHint render component", "a Nerd Font for the shield"]
 decided = "#34, #317, #321, #322"
 
@@ -1277,7 +1277,7 @@ name = "Session cards words without a Nerd Font"
 status = "shipped"
 spec = "#334"
 area = "mod-dev"
-does = "With SESSION_CARDS_NO_NERD_FONT set, draws short words instead of Nerd Font glyphs. Built (#322): on the bar, ctx, 5H, 7D and session for the meters' and clock's icons and a dot for the effort bolt, the repo, branch and model icons left out; on the cards the icons are left out before their words (tool, prompt, command and agent rows, the robot), the bolt a dot, and the hint line has no shield."
+does = "With BETTER_TUI_NO_NERD_FONT set (SESSION_CARDS_NO_NERD_FONT before #339), draws short words instead of Nerd Font glyphs. Built (#322): on the bar, ctx, 5H, 7D and session for the meters' and clock's icons and a dot for the effort bolt, the repo, branch and model icons left out; on the cards the icons are left out before their words (tool, prompt, command and agent rows, the robot), the bolt a dot, and the hint line has no shield."
 needs = ["feature:installer-no-nerd-font"]
 decided = "#317, #322"
 
@@ -1322,7 +1322,7 @@ name = "Session cards terminal background"
 status = "shipped"
 spec = "#334"
 area = "mod-dev"
-does = "Finds the terminal background at session start: TERMINAL_BACKGROUND, then Windows Terminal's profile or scheme background (skipped when TERM_PROGRAM is set), then a fallback from Claude Code's theme; watches Terminal's settings and keeps the last palette when it is unreadable. Built (#323): mods/session-cards/hooks/background.ts; TERMINAL_BACKGROUND as #rrggbb or rrggbb in any case; WT_PROFILE_ID's profile in the Stable, Preview and unpackaged settings.json (JSONC, a leading UTF-8 BOM dropped; where two files give the profile different colours, as a generated profile's GUID is the same in Stable and Preview, neither is trusted and the fallback stands), in Terminal's own order: the profile's background, profiles.defaults' background, the profile's scheme, profiles.defaults' scheme (the file's or the 16 Terminal 1.25 bundles; a name matching neither moves on), then Campbell, a fragment's profile with no colours of its own or a light/dark scheme pair passing to the fallback; the fallback #f6f5f3 for a light-prefixed theme, clear-light or a custom theme whose file says a light base, #0C0C0C otherwise. The background is one $.state value every draw reads, so a FileChanged on a watched settings file redraws the bar and the cards in the new palette; an unreadable file leaves it."
+does = "Finds the terminal background at session start: TERMINAL_BACKGROUND, then Windows Terminal's profile or scheme background (skipped when TERM_PROGRAM is set), then a fallback from Claude Code's theme; watches Terminal's settings and keeps the last palette when it is unreadable. Built (#323): mods/better-tui/hooks/background.ts; TERMINAL_BACKGROUND as #rrggbb or rrggbb in any case; WT_PROFILE_ID's profile in the Stable, Preview and unpackaged settings.json (JSONC, a leading UTF-8 BOM dropped; where two files give the profile different colours, as a generated profile's GUID is the same in Stable and Preview, neither is trusted and the fallback stands), in Terminal's own order: the profile's background, profiles.defaults' background, the profile's scheme, profiles.defaults' scheme (the file's or the 16 Terminal 1.25 bundles; a name matching neither moves on), then Campbell, a fragment's profile with no colours of its own or a light/dark scheme pair passing to the fallback; the fallback #f6f5f3 for a light-prefixed theme or a user's custom theme whose file says a light base, #0C0C0C otherwise, a plugin's theme included, as the mod ships none (#339) and reads no other plugin's. The background is one $.state value every draw reads, so a FileChanged on a watched settings file redraws the bar and the cards in the new palette; an unreadable file leaves it."
 needs = ["the mod's file and env readers", "SessionStart's watchPaths and the FileChanged event"]
 decided = "#317, #323, #328"
 
@@ -1496,7 +1496,7 @@ name = "Live-check demo capture"
 status = "shipped"
 spec = "#334"
 area = "skill-writer"
-does = "capture.ps1 starts a demo Claude Code session in a window of its own, with Chrome off, optionally as an agent or as the session `lead` or `designer` starts (-Launcher: the same agent, plugins and settings keys, the install's plugin copy or a worktree's, /designer:loop first when no prompt is given), with a prompt and a second prompt, a worktree's or a probe's mod, a project folder or a permission mode, setting no status line of its own since #326 (the mod draws the bar), with an empty status line command over the user's or a launcher's (-NoStatusLine, so the session-cards mod's own bar draws) and on a chosen terminal background (-Background: TERMINAL_BACKGROUND in the demo's settings env and the nearest bundled Windows Terminal scheme), and screenshots it to a PNG; a demo whose first turn runs is in dontAsk, and -Keep leaves it running and prints its stop token."
+does = "capture.ps1 starts a demo Claude Code session in a window of its own, with Chrome off, optionally as an agent or as the session `lead` or `designer` starts (-Launcher: the same agent, plugins and settings keys, the install's plugin copy or a worktree's, /designer:loop first when no prompt is given), with a prompt and a second prompt, a worktree's (its mods/better-tui) or a probe's mod, a project folder or a permission mode, setting no status line of its own since #326 (the mod draws the bar), with an empty status line command over the user's or a launcher's (-NoStatusLine, so the better-tui mod's own bar draws) and on a chosen terminal background (-Background: TERMINAL_BACKGROUND in the demo's settings env and the nearest bundled Windows Terminal scheme), and screenshots it to a PNG; a demo whose first turn runs is in dontAsk, and -Keep leaves it running and prints its stop token."
 decided = "#45, #52, #113, #223, #226, #285, #317, #320, #326"
 
 [feature.skill-live-check-engine-search]

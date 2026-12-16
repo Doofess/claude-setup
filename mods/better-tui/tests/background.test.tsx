@@ -160,11 +160,13 @@ test("Terminal's settings: profiles as a bare list, the form Terminal's own defa
 test("the fallback from Claude Code's theme: a light one gives #f6f5f3, anything else #0C0C0C", () => {
   // The theme row's value is the setting as written (observed on 2.1.346: `custom:clear`, `auto`, `dark` unset; agent-wiki
   // shared/notes/claude-code/2026-12-13-mod-bg-colour-sources-2.1.346.md, section 4); its options name the built-ins.
-  for (const light of ['light', 'light-daltonized', 'light-ansi', 'custom:session-cards:clear-light']) {
+  for (const light of ['light', 'light-daltonized', 'light-ansi']) {
     expect([light, themeBackground(light)]).toEqual([light, '#f6f5f3'])
   }
 
-  for (const dark of [undefined, '', 'auto', 'dark', 'dark-daltonized', 'dark-ansi', 'custom:session-cards:clear', 'custom:clear']) {
+  // The mod ships no themes (#339): a plugin theme's name says nothing, the retired clear-light's included, as the
+  // settings may still name it until the installer moves it (#337).
+  for (const dark of [undefined, '', 'auto', 'dark', 'dark-daltonized', 'dark-ansi', 'custom:clear', 'custom:session-cards:clear-light']) {
     expect([dark, themeBackground(dark)]).toEqual([dark, '#0C0C0C'])
   }
 
@@ -190,15 +192,14 @@ test("Terminal's settings files: Stable's, Preview's and the unpackaged build's"
   ])
 })
 
-test("a custom theme's file: a user's in the config folder's themes, this plugin's in its own", () => {
+test("a custom theme's file: a user's in the config folder's themes, and none for a plugin's", () => {
   // `custom:<slug>` is `<config dir>/themes/<slug>.json`; a plugin's theme is `custom:<plugin>:<name>` (the 2026-12-06
-  // theme note, section 4, and this wiki's 2026-12-06 light-mode page, 2.1.337 facts).
-  const plugin = { name: 'session-cards', root: 'C:/mods/session-cards' }
-  expect(themeFile('custom:paper', 'C:/Users/me/.claude', plugin)).toBe('C:/Users/me/.claude/themes/paper.json')
-  expect(themeFile('custom:session-cards:clear-light', 'C:/Users/me/.claude', plugin)).toBe('C:/mods/session-cards/themes/clear-light.json')
+  // theme note, section 4, and this wiki's 2026-12-06 light-mode page, 2.1.337 facts). The mod ships no themes (#339)
+  // and knows no other plugin's folder, so a plugin's theme has no file it reads.
+  expect(themeFile('custom:paper', 'C:/Users/me/.claude')).toBe('C:/Users/me/.claude/themes/paper.json')
 
-  for (const none of [undefined, 'dark', 'light', 'auto', 'custom:other-plugin:paper', 'custom:', 'custom:../x', 'custom:a:b:c']) {
-    expect([none, themeFile(none, 'C:/Users/me/.claude', plugin)]).toEqual([none, undefined])
+  for (const none of [undefined, 'dark', 'light', 'auto', 'custom:better-tui:clear-light', 'custom:other-plugin:paper', 'custom:', 'custom:../x', 'custom:a:b:c']) {
+    expect([none, themeFile(none, 'C:/Users/me/.claude')]).toEqual([none, undefined])
   }
 })
 
@@ -279,7 +280,7 @@ test("with nothing found, the mod draws on the fallback Claude Code's theme give
   for (const [setting, background] of [
     ['light', '#f6f5f3'],
     ['custom:paper', '#f6f5f3'],
-    ['custom:session-cards:clear-light', '#f6f5f3'],
+    ['custom:session-cards:clear-light', '#0C0C0C'],
     ['dark', '#0C0C0C'],
     ['auto', '#0C0C0C'],
   ] as const) {
@@ -306,7 +307,7 @@ test("a Terminal scheme change redraws the mod in the new colours with no restar
   expect(await colour()).toBe(palette('#0c0c0c').text)
   // A card too: a command's output card (d.ts CommandOutput's props, 15488), its border in the verb colour's mark.
   const card = await $.ui.mount({
-    plugin: 'session-cards',
+    plugin: 'better-tui',
     surface: 'terminal',
     component: 'CommandOutput',
     requestId: 'c1',

@@ -70,14 +70,15 @@ While a status line command prints something (another app's, say), the mod's bar
 is, and no piece of the bar goes on the hint line. The installer sets no status line command: it takes out the
 `statusbar.py` one earlier installs set, and keeps another app's.
 
-The icons come from a Nerd Font. With `SESSION_CARDS_NO_NERD_FONT` set, the mod draws short words instead (`ctx`,
+The icons come from a Nerd Font. With `BETTER_TUI_NO_NERD_FONT` set, the mod draws short words instead (`ctx`,
 `5H`, `7D`, `session`, a `·` for the effort bolt) and leaves the icons off the cards, so it reads fine in any monospace
-font. The installer no longer sets it: a full install takes it out of the settings `env`, whatever its value, as the
+font. The installer no longer sets its older name, `SESSION_CARDS_NO_NERD_FONT`: a full install takes that out of the
+settings `env`, whatever its value, as the
 mod is to recognise a Nerd Font itself (spec #334).
 
 ### Session cards
 
-`mods/session-cards` is a Claude Code mod that makes a long session easier to scan:
+`mods/better-tui` is a Claude Code mod that makes a long session easier to scan:
 
 - **Your prompts** become a coloured card headed with the time you sent them, so you can find your own messages again.
 - **Slash-command output** gets a violet card of its own. A command row the engine hands to the mod (one queued while
@@ -141,7 +142,7 @@ The mod finds the terminal background when the session starts, in this order:
 The mod watches Terminal's settings file: pick another scheme in Terminal and the mod draws in its colours at once,
 with no restart. A settings file that goes missing or is half written leaves the colours as they were.
 
-The plugin ships two Claude Code themes in `mods/session-cards/themes/`, `clear` (Claude Code's dark theme, which
+The plugin ships two Claude Code themes in `mods/better-tui/themes/`, `clear` (Claude Code's dark theme, which
 replaced the retired user-level `custom:clear`) and `clear-light` (its light theme), each with the grey bar behind the
 prompt cleared: the theme settings `custom:session-cards:clear` and `custom:session-cards:clear-light`. They are
 retiring (spec #334), so the installer picks no theme any more: a full install moves `custom:session-cards:clear` and
@@ -976,7 +977,7 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 | none (the designer launcher) | `~/.claude/designer-settings.json`, and `designer.cmd` and `designer` in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path), each written when missing or different; the folder `<OneDrive>\Claude\designer` for the taste notes, made when missing |
 | none (the lead launcher) | `lead.cmd` and `lead` beside the designer launcher, in `%LOCALAPPDATA%\designer-tools\bin`, each written when missing or different |
 | `.claude/agents/claude-setup.md`, `.claude/claude-setup-settings.json`, `.claude/plugin/` | not copied; claude-setup's own lead agent, which `lead` starts in the clone from these files (the roster in `.claude/agents/` and its hooks in `.claude/hooks/` stay in the repo too) |
-| `mods/session-cards/` | stays in the repo; `install.ps1` installs the mod as any user gets it, the plugin `better-tui@rotemgrinhut` from this repo's marketplace on GitHub, updates it on every run, and takes the clone's folder, each worktree's and an older clone's out of `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json`, where a folder of the same plugin name would win over the installed copy. Its `themes/` are the retiring Claude Code themes `custom:session-cards:clear` and `custom:session-cards:clear-light`, which the install moves to Claude Code's `dark` and `light` (see [Session cards](#session-cards)); the retired `~/.claude/themes/clear.json` an older install copied is deleted |
+| `mods/better-tui/` | stays in the repo; `install.ps1` installs the mod as any user gets it, the plugin `better-tui@rotemgrinhut` from this repo's marketplace on GitHub, updates it on every run, and takes the clone's folder, each worktree's and an older clone's out of `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json`, where a folder of the same plugin name would win over the installed copy. Its `themes/` are the retiring Claude Code themes `custom:session-cards:clear` and `custom:session-cards:clear-light`, which the install moves to Claude Code's `dark` and `light` (see [Session cards](#session-cards)); the retired `~/.claude/themes/clear.json` an older install copied is deleted |
 | `terminal/profile.json` | not copied; its font is written into Windows Terminal's `profiles.defaults`, and a font face or `cellHeight` on any profile is removed; no colour scheme is set (see [`terminal/README.md`](../terminal/README.md)) |
 | `terminal/vscode.json`, `terminal/vscode-retired.json` | not copied; the first's font and contrast ratio are written into VS Code's user `settings.json`, and each of the second's Campbell terminal colours that an older install set is taken back while it still holds that value |
 | `clean_slate.py` | not copied; the one-time reset runs it to edit `~/.claude.json` and the state file |
@@ -1013,7 +1014,7 @@ plugins and skills and the connectors out of Claude Code sessions (see
   GitHub repo the mod links the badge's number to the PR.
 - Reset times and the session time leave out a zero hour count past a day: `5d`, not `5d0h`.
 - Every colour of the bar and the cards comes from the mod's palette
-  (`mods/session-cards/hooks/colour.ts`), built once for each terminal background `hooks/background.ts` finds (at the
+  (`mods/better-tui/hooks/colour.ts`), built once for each terminal background `hooks/background.ts` finds (at the
   session's start and when Terminal's settings change; a draw only reads it), each role named after the dark theme key whose colour it keeps on `#0C0C0C`
   (Opus `claude`, Sonnet `ide`, Haiku `planMode`, Mythos `text`; effort `success`, `warning`, `error`, xhigh
   `autoAccept`; the repo and session time `permission`), the meters' green and yellow, GitLab's orange, and the

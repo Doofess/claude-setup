@@ -8,7 +8,7 @@ A coding-agent setup kept as code: one installer makes every Windows PC look and
 
 - `install.ps1`: one re-runnable command for all of it, plus the terminal's font. The first run on a PC resets it to a clean slate (below).
 - `global/CLAUDE.md`: the global rules every session loads, which make the main agent a team lead.
-- `mods/session-cards`: a Claude Code mod that draws the line in the picture, on a dark or a light terminal, restyles the conversation view and ships the Claude Code themes `clear` (dark) and `clear-light`.
+- `mods/better-tui`: a Claude Code mod that draws the line in the picture, on a dark or a light terminal, restyles the conversation view and ships the Claude Code themes `clear` (dark) and `clear-light`.
 - `plugins/lead`: the lead plugin, `pre-merge-review` (a pull request review procedure and `gate.py`) with its merge gate as the plugin's own hook. Every lead agent loads it.
 - `skills/`: `chief-of-staff` (the team lead's procedures and the wiki's conventions) and `advisor-switch`.
 - `plugins/designer/` and the `designer` command: the designer plugin, a graphic-designer agent for logos, app icons and picture edits in any project, with a design critic that judges its finalists, its skills `designer:loop`, `designer:brief`, `designer:taste`, `designer:app-icons` and `designer:photoshop`, and its Recraft server (the manual's [designer section](docs/manual.md#the-designer)).
@@ -103,8 +103,8 @@ Python `unittest` files under `tests/`, and the mod's own test files. `unittest`
 
 ```powershell
 python tests/run.py
-claude plugin test mods/session-cards
-claude plugin validate --strict mods/session-cards
+claude plugin test mods/better-tui
+claude plugin validate --strict mods/better-tui
 foreach ($p in (Get-ChildItem plugins -Directory) + (Get-Item .claude/plugin)) { claude plugin validate --strict $p.FullName }
 ```
 

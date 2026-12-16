@@ -337,11 +337,11 @@ test('idle, a pill hint keeps the placed row, its pill the hook\'s own inverted 
   expect(await ui.find({ type: 'Text', text: /^engine / })).toBeUndefined()
   const pill = await ui.find({ type: 'Text', text: /^1 shell$/ })
   expect(pill?.props.inverse).toBe(true)
-  // The palette's pill: on the dark reference, the #F2F2F2 custom:clear gives the theme's `background`.
+  // The palette's pill: on the dark reference, the #F2F2F2 the retired custom:clear gave the theme's `background`.
   expect(pill?.props.color).toBe(INK.pill)
   expect(await ui.find({ type: 'Text', text: /^1\.23$/ })).toBeDefined()
 
-  await ui.press({ plugin: 'session-cards', key: 'tasks' })
+  await ui.press({ plugin: 'better-tui', key: 'tasks' })
   expect(commands).toEqual(['tasks'])
   await ui.unmount()
 })

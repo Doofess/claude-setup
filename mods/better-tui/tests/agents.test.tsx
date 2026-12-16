@@ -61,7 +61,7 @@ test('fmtTokens', () => {
 
 const ROW = (toolUseId: string, props: object = {}, extra: object = {}) =>
   ({
-    plugin: 'session-cards',
+    plugin: 'better-tui',
     surface: 'terminal',
     component: 'ToolUse',
     requestId: toolUseId,

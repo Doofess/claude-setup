@@ -60,8 +60,8 @@ const ICON = {
   fiveHour: '\u{F017} ',
 }
 
-test('with SESSION_CARDS_NO_NERD_FONT set, short words replace the icons and the rest of the line is the same', async ($, on) => {
-  engine(on, { env: { SESSION_CARDS_NO_NERD_FONT: '1' } })
+test('with BETTER_TUI_NO_NERD_FONT set, short words replace the icons and the rest of the line is the same', async ($, on) => {
+  engine(on, { env: { BETTER_TUI_NO_NERD_FONT: '1' } })
   await start($)
 
   const { line } = await drawn($, 200)
@@ -205,7 +205,7 @@ test('a GitLab repo takes GitLab\'s icon and orange, and the words keep the bare
 })
 
 test('in words, a GitLab repo is its bare name in GitLab\'s orange, with no icon', async ($, on) => {
-  engine(on, { vcs: () => copy('https://gitlab.com/grp/proj.git'), env: { SESSION_CARDS_NO_NERD_FONT: '1' } })
+  engine(on, { vcs: () => copy('https://gitlab.com/grp/proj.git'), env: { BETTER_TUI_NO_NERD_FONT: '1' } })
   await start($)
 
   const { line, spans } = await drawn($, 200)
@@ -427,7 +427,7 @@ test('a meter\'s icon and figures take its level\'s colour, its blocks the level
 const trackColours = () => ({ low: '#194325', mid: '#4e4314', high: '#48281d', max: '#55242b' })
 
 test('in words the context meter\'s word takes its colour', async ($, on) => {
-  engine(on, { env: { SESSION_CARDS_NO_NERD_FONT: '1' } })
+  engine(on, { env: { BETTER_TUI_NO_NERD_FONT: '1' } })
   await start($)
 
   expect(spanOf((await drawn($, 200)).spans, 'ctx ')?.color).toBe(INK.meterLow)
@@ -435,7 +435,7 @@ test('in words the context meter\'s word takes its colour', async ($, on) => {
 
 test('everything visible has a colour, the separators and reset times the text colour, nothing dim', async ($, on) => {
   let words = ''
-  engine(on, { env: { SESSION_CARDS_NO_NERD_FONT: words } })
+  engine(on, { env: { BETTER_TUI_NO_NERD_FONT: words } })
   await start($)
 
   for (const set of ['', '1']) {

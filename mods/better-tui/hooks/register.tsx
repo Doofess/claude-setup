@@ -37,7 +37,7 @@ export { LIGHT_REFERENCE } from './background'
  * The terminal background the mod draws on (background.ts finds it): every draw reads it, so a new one draws every
  * row again in its colours. REFERENCE, today's dark background, until the session's start finds the terminal's.
  */
-const backgroundAtom = atom({ plugin: 'session-cards', key: 'background' } as const, REFERENCE)
+const backgroundAtom = atom({ plugin: 'better-tui', key: 'background' } as const, REFERENCE)
 
 /**
  * The colours of the last background asked for: the palette and the status bar's (the palette and the meter tracks).
@@ -233,7 +233,7 @@ export function rowText(d: Described, state: RowState, width: number): string {
 // effort level's come from the one map the status bar draws them by (./bar.ts).
 
 /**
- * A Nerd Font icon and the gap after it, or nothing where the font lacks the glyphs (SESSION_CARDS_NO_NERD_FONT): on
+ * A Nerd Font icon and the gap after it, or nothing where the font lacks the glyphs (BETTER_TUI_NO_NERD_FONT): on
  * the cards each icon stands before words that say the same, so the words alone are the row (#317, user story 33).
  */
 const icon = (none: boolean | undefined, glyph: string, gap = ' ') => (none ? '' : `${glyph}${gap}`)
@@ -338,13 +338,13 @@ export function turnLine(r: TurnRecord): { duration: string; done: string } {
 }
 
 /** Bumped on every change to an agent record and once a second while one runs. */
-const agentTick = atom({ plugin: 'session-cards', key: 'agentTick' } as const, 0)
+const agentTick = atom({ plugin: 'better-tui', key: 'agentTick' } as const, 0)
 
 /**
  * Bumped when a finished agent's record changes (a SendMessage resume brings it new steps and a second end), and
  * at the finish itself. Finished rows read this one, not the tick, so they redraw then and not every second.
  */
-const agentChange = atom({ plugin: 'session-cards', key: 'agentChange' } as const, 0)
+const agentChange = atom({ plugin: 'better-tui', key: 'agentChange' } as const, 0)
 
 /** A record changed: running rows redraw on the tick; a finished record's change reaches its row through agentChange. */
 async function bump($: Parameters<typeof update>[0], record: AgentRecord): Promise<void> {
@@ -389,7 +389,7 @@ async function bindRow(
     return
   }
 
-  const ref = { plugin: 'session-cards', key: 'promptTimes' } as const
+  const ref = { plugin: 'better-tui', key: 'promptTimes' } as const
   const { value } = await $.state.get(ref)
   const kept: PromptTimes = Array.isArray(value) ? value : []
   const open = kept.filter(r => r.row === undefined)
@@ -441,7 +441,7 @@ export function rowTime(kept: PromptTimes, requestId: string, key: string): numb
 
 /** Takes back a kept prompt that never entered (a hook's `{ drop }`, a throw beneath): it has no row. */
 async function forget($: EngineInterface, seq: number): Promise<void> {
-  const ref = { plugin: 'session-cards', key: 'promptTimes' } as const
+  const ref = { plugin: 'better-tui', key: 'promptTimes' } as const
   const { value } = await $.state.get(ref)
   await $.state.set(ref, (Array.isArray(value) ? value : []).filter(r => r.seq !== seq))
 }
@@ -489,13 +489,13 @@ async function keepTicking(
 }
 
 /** Bumped every NEON_MS while a Fable subagent runs: the frame of chalk-animation's neon on its row. */
-const neonTick = atom({ plugin: 'session-cards', key: 'neonTick' } as const, 0)
+const neonTick = atom({ plugin: 'better-tui', key: 'neonTick' } as const, 0)
 
 /** The ids of the background shells that run now: the turn-end lines read it, so they redraw as one starts or ends. */
-const runningShells = atom({ plugin: 'session-cards', key: 'runningShells' } as const, [] as string[])
+const runningShells = atom({ plugin: 'better-tui', key: 'runningShells' } as const, [] as string[])
 
 /** The status bar's figures, gathered on events and each minute (`gather`); null until first gathered. */
-const barAtom = atom({ plugin: 'session-cards', key: 'bar' } as const, null as BarData | null)
+const barAtom = atom({ plugin: 'better-tui', key: 'bar' } as const, null as BarData | null)
 
 /**
  * The status line as its last draw found it: the footer's width (`columns`, the setting's padding among them) and
@@ -504,7 +504,7 @@ const barAtom = atom({ plugin: 'session-cards', key: 'bar' } as const, null as B
  * once it has ended (`tell`): the hint line reads them, so it lays out at the status line's own width and drops its
  * pieces as soon as a command prints. Null until the status line is first drawn.
  */
-const footerAtom = atom({ plugin: 'session-cards', key: 'footer' } as const, null as { columns: number; aside: boolean } | null)
+const footerAtom = atom({ plugin: 'better-tui', key: 'footer' } as const, null as { columns: number; aside: boolean } | null)
 
 /** The bar's layout at a footer width, drawn in colour or not and with icons or words. */
 type LayoutAt = (columns: number, colourless: boolean, icons: boolean) => Layout
@@ -773,9 +773,9 @@ async function noColourIn($: EngineInterface): Promise<boolean> {
   return ((await $.env.get('NO_COLOR').catch(() => undefined)) ?? '') !== ''
 }
 
-/** SESSION_CARDS_NO_NERD_FONT set and not empty: the font lacks the Nerd Font glyphs. A refused read counts as unset. */
+/** BETTER_TUI_NO_NERD_FONT set and not empty: the font lacks the Nerd Font glyphs. A refused read counts as unset. */
 async function noGlyphsIn($: EngineInterface): Promise<boolean> {
-  return ((await $.env.get('SESSION_CARDS_NO_NERD_FONT').catch(() => undefined)) ?? '') !== ''
+  return ((await $.env.get('BETTER_TUI_NO_NERD_FONT').catch(() => undefined)) ?? '') !== ''
 }
 
 /** Whether NO_COLOR is set, as last read: at the session's start, or at the first draw after a hot reload (which raises none). */
@@ -851,7 +851,7 @@ async function findBackground($: EngineInterface, changed?: string): Promise<str
   const theme = (await $.config.list().catch(() => [])).find(row => row.key === 'theme')?.value
   const setting = typeof theme === 'string' ? theme : undefined
   const { config } = await folders($)
-  const file = config === '' ? undefined : themeFile(setting, config, { name: $.plugin.name, root: $.plugin.root })
+  const file = config === '' ? undefined : themeFile(setting, config)
   const fallback = themeBackground(setting, file === undefined ? undefined : await $.fs.read(file).catch(() => undefined))
 
   return resolveBackground({ env, termProgram, profileId, terminal, fallback })
@@ -864,7 +864,7 @@ async function useBackground($: EngineInterface, background: string | undefined)
   }
 
   inkFor(background)
-  const { value } = await $.state.get({ plugin: 'session-cards', key: 'background' })
+  const { value } = await $.state.get({ plugin: 'better-tui', key: 'background' })
 
   if (value !== background) {
     await update($, backgroundAtom, () => background)
@@ -899,7 +899,7 @@ async function gatherNow($: EngineInterface, sources: Sources, effort?: string |
     })
   }
 
-  const { value: before } = await $.state.get({ plugin: 'session-cards', key: 'bar' })
+  const { value: before } = await $.state.get({ plugin: 'better-tui', key: 'bar' })
   const figures = await $.session.usage().catch(() => undefined)
   const id = await $.session.model().catch(() => '')
 
@@ -1245,7 +1245,7 @@ export const register: Register = on => {
   on('turn.step', async function* ($, e, next) {
     if (e.agentId === undefined) {
       const effort = e.effort === undefined ? null : String(e.effort)
-      const { value: shown } = await $.state.get({ plugin: 'session-cards', key: 'bar' })
+      const { value: shown } = await $.state.get({ plugin: 'better-tui', key: 'bar' })
 
       if (shown !== null && shown !== undefined && (shown.effort ?? null) !== effort) {
         await update($, barAtom, d => (d === null ? d : { ...d, effort: effort ?? undefined, stepped: true }))
@@ -1305,7 +1305,7 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       commandsFresh = false
 
-      const key = { plugin: 'session-cards', key: 'turns' } as const
+      const key = { plugin: 'better-tui', key: 'turns' } as const
       const { value = [] } = await $.state.get(key)
       const seq = (value.at(-1)?.seq ?? -1) + 1
       const kept = [...value, { seq, durationMs: e.durationMs, endedAt: await $.clock.now() }].slice(-TURNS_KEPT)
@@ -1452,7 +1452,7 @@ export const register: Register = on => {
       return next(e)
     }
 
-    const { value = [] } = await $.state.get({ plugin: 'session-cards', key: 'turns' })
+    const { value = [] } = await $.state.get({ plugin: 'better-tui', key: 'turns' })
     let at = claimedTurns.get(e.requestId)
 
     if (at === DROPPED) {
@@ -1544,7 +1544,7 @@ export const register: Register = on => {
       const at = await $.clock.now()
 
       stored = await serial(async () => {
-        const ref = { plugin: 'session-cards', key: 'promptTimes' } as const
+        const ref = { plugin: 'better-tui', key: 'promptTimes' } as const
         const { value } = await $.state.get(ref)
         // An older copy of the mod kept { text: times }: that store starts over.
         const kept: PromptTimes = Array.isArray(value) ? value : []
@@ -1639,7 +1639,7 @@ export const register: Register = on => {
     }
 
     // Read at every draw, so a row the screen showed before its `session.append` draws its time once bound.
-    const { value } = await $.state.get({ plugin: 'session-cards', key: 'promptTimes' })
+    const { value } = await $.state.get({ plugin: 'better-tui', key: 'promptTimes' })
     const at = rowTime(Array.isArray(value) ? value : [], e.requestId, promptKey(text))
     const header = `${icon(glyphs.none, '\u{F007}', '  ')}You prompted${at === null ? '' : ` · ${clock(at)}`}`
 
@@ -1958,7 +1958,7 @@ export const register: Register = on => {
     }
 
     // The pill inverted at rest, as the engine's is under the pointer; a press opens the background tasks list. Its
-    // colour is the palette's pill, which keeps the #F2F2F2 custom:clear gives the theme's `background` on REFERENCE.
+    // colour is the palette's pill, which keeps the #F2F2F2 the retired custom:clear gave the theme's `background` on REFERENCE.
     return (
       <Box flexDirection="row">
         {parts.map(part =>
