@@ -614,6 +614,25 @@ async function keepTicking(
 /** Bumped every NEON_MS while a Fable subagent runs: the frame of chalk-animation's neon on its row. */
 const neonTick = atom({ plugin: 'better-tui', key: 'neonTick' } as const, 0)
 
+/**
+ * An agent row's head as a draw makes it, the transcript's and the task list's alike (`agentHead`): a running Fable
+ * agent's model in the neon's frame of now (the draw reads the frame, so it redraws each frame), and the agent's name
+ * on the chip of the colour kept for its type (`drawnColour`, its lookups pending in `pending`).
+ */
+async function drawnHead(
+  $: EngineInterface,
+  ink: Ink,
+  defs: Definitions,
+  pending: Set<string>,
+  row: ReturnType<typeof agentRow>,
+  running: boolean,
+  none: boolean,
+): Promise<Run[]> {
+  const pulse = running && familyOf(row.model ?? '') === 'fable' ? neon(await read($, neonTick)) : undefined
+
+  return agentHead(ink, await drawnColour($, defs, pending, row.type), row, pulse, none)
+}
+
 /** The ids of the background shells that run now: the turn-end lines read it, so they redraw as one starts or ends. */
 const runningShells = atom({ plugin: 'better-tui', key: 'runningShells' } as const, [] as string[])
 
@@ -1986,10 +2005,8 @@ export const register: Register = on => {
       }
 
       const row = agentRow(record, now)
-      const pulsing = record.finishedAt === undefined && familyOf(row.model ?? '') === 'fable'
-      const pulse = pulsing ? neon(await read($, neonTick)) : undefined
       // The agent's name on a chip of the colour its definition sets (#331, #348), else in the text colour.
-      const head = agentHead(ink, await drawnColour($, defs, waiting,row.type), row, pulse, none)
+      const head = await drawnHead($, ink, defs, waiting, row, record.finishedAt === undefined, none)
       const mark = isInterrupted ? ' (stopped)' : isErrored ? ' ✗' : ''
       const tail = `   ${row.elapsed} · ${row.tokens}`
       const fixed = icon(none, '\u{F0C0}').length + cellsOf(head) + 2 + mark.length + tail.length
@@ -2025,6 +2042,15 @@ export const register: Register = on => {
       </Box>
     )
   })
+
+  /** The cells a nested task-list row's connector takes for each level it is nested (d.ts 2.1.348, AgentRow `columns`). */
+  const NEST_CELLS = 2
+  /** The most levels of nesting a task-list row counts: a bound on the walk up its parents, should their ids loop. */
+  const MAX_DEPTH = 16
+  /** The spaces between an agent row's head and its activity, as on the transcript's row. */
+  const ACTION_GAP = 2
+  /** The fewest spaces between a task-list row's activity and its right column, as on the transcript's row. */
+  const TAIL_GAP = 3
 
   // A subagent's row in the task list under the hint line (#356): its agent row, as the transcript draws it, after the
   // engine's pointer, connector and bullet, which stay the engine's as the `● main` row does (d.ts 2.1.348 AgentRow: a
@@ -2071,22 +2097,21 @@ export const register: Register = on => {
     }
 
     const row = agentRow(seen, now)
-    const pulsing = running && familyOf(row.model ?? '') === 'fable'
-    const pulse = pulsing ? neon(await read($, neonTick)) : undefined
-    const head = agentHead(ink, await drawnColour($, defs, waiting,row.type), row, pulse, none)
+    const head = await drawnHead($, ink, defs, waiting, row, running, none)
     const tail = record === undefined && !running ? row.tokens : `${row.elapsed} · ${row.tokens}`
-    // `columns` is a top-level row's body; a nested row's connector takes two of them a level (d.ts 2.1.348, AgentRow).
-    // The levels: its parent, then each parent's own as the mod saw it spawn (a parent it never saw ends the count).
+    // `columns` is a top-level row's body; a nested row's connector takes NEST_CELLS of them a level (d.ts 2.1.348,
+    // AgentRow). The levels: its parent, then each parent's own as the mod saw it spawn (a parent it never saw ends the
+    // count).
     let depth = 0
 
-    for (let parent = props.parentId; parent !== undefined && depth < 16; parent = known(parent)?.parent) {
+    for (let parent = props.parentId; parent !== undefined && depth < MAX_DEPTH; parent = known(parent)?.parent) {
       depth++
     }
 
-    const columns = props.columns === undefined ? undefined : props.columns - 2 * depth
-    const room = columns === undefined ? Number.POSITIVE_INFINITY : columns - cellsOf(head) - 2 - 3 - tail.length
-    const action = `  ${cut(row.action, room)}`
-    const gap = columns === undefined ? 3 : Math.max(3, columns - cellsOf(head) - [...action].length - tail.length)
+    const columns = props.columns === undefined ? undefined : props.columns - NEST_CELLS * depth
+    const room = columns === undefined ? Number.POSITIVE_INFINITY : columns - cellsOf(head) - ACTION_GAP - TAIL_GAP - tail.length
+    const action = `${' '.repeat(ACTION_GAP)}${cut(row.action, room)}`
+    const gap = columns === undefined ? TAIL_GAP : Math.max(TAIL_GAP, columns - cellsOf(head) - [...action].length - tail.length)
 
     return (
       <Box flexDirection="row">
