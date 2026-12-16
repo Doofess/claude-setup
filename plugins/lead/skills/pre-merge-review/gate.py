@@ -11,6 +11,9 @@ record  `gate.py record <pr> --head <sha> --summary <file> [-R repo] [--pending]
         The comment names the review's round. --pending posts the comment only (the head may have moved).
 round   `gate.py round <pr> [-R repo]`: prints the round of a review of the PR's head, counted from the record comments
         on the PR in order: one round per run of comments at one head.
+release `gate.py release <base> <head>`, run in the repository: prints a `release missing:` line for each plugin its
+        marketplace (`.claude-plugin/marketplace.json`) lists at both commits from a folder of the repository whose
+        files the change from `base` to `head` touches while its version is not above the one `base` has.
 
 Choices: a `gh pr merge` or `git push` is found anywhere in the command text, quoted or not, so `bash -c "gh pr merge 3"`
 is caught and `grep 'gh pr merge' README.md` is refused too (a false refusal is cheap, a missed merge is not; telling
@@ -22,6 +25,7 @@ import argparse
 import hashlib
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -112,26 +116,31 @@ def gh_command():
 
 
 def run_gh(args, cwd=None, timeout=GH_TIMEOUT):
-    """(returncode, stdout, first stderr line). Any failure to run gh is returncode -1.
-
-    Output goes to temporary files, not pipes: on a timeout, subprocess kills gh and then reads its pipes with no
-    timeout, which on Windows can hang while a child of gh still holds them."""
+    """(returncode, stdout, first stderr line). Any failure to run gh is returncode -1."""
     if _deadline is not None:
         timeout = min(timeout, _deadline - time.monotonic())
         if timeout < 1:
             return -1, "", "the gate's gh calls used up their %d s budget" % GH_BUDGET
+    return run_program("gh", gh_command() + list(args), cwd, timeout)
+
+
+def run_program(name, argv, cwd=None, timeout=GH_TIMEOUT):
+    """(returncode, stdout, first stderr line) of `argv`. Any failure to run it is returncode -1.
+
+    Output goes to temporary files, not pipes: on a timeout, subprocess kills the program and then reads its pipes
+    with no timeout, which on Windows can hang while a child of it still holds them."""
     try:
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-            p = subprocess.run(gh_command() + list(args), cwd=cwd or None, stdin=subprocess.DEVNULL, stdout=out,
-                               stderr=err, timeout=timeout)
+            p = subprocess.run(argv, cwd=cwd or None, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                               timeout=timeout)
             out.seek(0)
             err.seek(0)
             stdout = out.read().decode("utf-8", errors="replace")
             stderr = err.read().decode("utf-8", errors="replace")
     except (OSError, subprocess.SubprocessError, ValueError) as e:
-        return -1, "", "gh could not run (%s)" % type(e).__name__
+        return -1, "", "%s could not run (%s)" % (name, type(e).__name__)
     lines = [ln.strip() for ln in stderr.splitlines() if ln.strip()]
-    return p.returncode, stdout, (lines[0] if lines else "gh exited with code %d" % p.returncode)
+    return p.returncode, stdout, (lines[0] if lines else "%s exited with code %d" % (name, p.returncode))
 
 
 def view_pr(selector, repo, fields, cwd=None, timeout=GH_TIMEOUT):
@@ -810,6 +819,125 @@ def record(argv):
     return 0
 
 
+# ---- release ----
+
+MARKETPLACE = ".claude-plugin/marketplace.json"  # where Claude Code reads a repository's marketplace
+MISSING = "release missing: "  # the start of each finding release prints
+
+
+class ReleaseError(Exception):
+    pass
+
+
+def git_text(args):
+    code, out, err = run_program("git", ["git"] + args, timeout=RECORD_TIMEOUT)
+    if code != 0:
+        raise ReleaseError("git %s failed (%s)" % (args[0], err))
+    return out
+
+
+def json_at(rev, path):
+    """The JSON object in `path` at commit `rev`, or None when the commit has no such file."""
+    code, out, _ = run_program("git", ["git", "show", "%s:%s" % (rev, path)], timeout=RECORD_TIMEOUT)
+    if code != 0:  # the commit is verified first, so a failed show is a missing file
+        return None
+    try:
+        data = json.loads(out.lstrip("﻿"))
+    except ValueError:
+        raise ReleaseError("%s at %s is not JSON" % (path, rev)) from None
+    if not isinstance(data, dict):
+        raise ReleaseError("%s at %s is not a JSON object" % (path, rev))
+    return data
+
+
+def listed(rev):
+    """{name: (folder, entry)} for each plugin the marketplace at `rev` lists from a folder of the repository: a
+    `./` path from the repository's root, or a bare name under `metadata.pluginRoot`, as Claude Code resolves them.
+    The folder is "." for the root itself."""
+    market = json_at(rev, MARKETPLACE) or {}
+    root = (market.get("metadata") or {}).get("pluginRoot")
+    out = {}
+    for entry in market.get("plugins") or []:
+        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+            continue
+        source = entry.get("source")
+        if isinstance(source, str) and source.startswith("./"):
+            out[entry["name"]] = (posixpath.normpath(source), entry)
+        elif isinstance(source, str) and isinstance(root, str):
+            out[entry["name"]] = (posixpath.normpath(posixpath.join(root, source)), entry)
+    return out
+
+
+def in_folder(path, folder):
+    return folder == "." or path.startswith(folder + "/")
+
+
+def version_of(rev, folder, entry):
+    """(version, file it is set in) at `rev`, resolved as Claude Code does: the plugin's manifest, then its marketplace
+    entry. (None, None) when neither sets one."""
+    # Why normpath: `<rev>:./x` is read from the current folder, `<rev>:x` from the repository's root
+    manifest = posixpath.normpath(posixpath.join(folder, ".claude-plugin/plugin.json"))
+    for value, where in (((json_at(rev, manifest) or {}).get("version"), manifest), (entry.get("version"), MARKETPLACE)):
+        if isinstance(value, str) and value.strip():
+            return value.strip(), where
+    return None, None
+
+
+def raised(old, new):
+    """Whether `new` is above `old`, part by part when both are dotted numbers (1.0.10 above 1.0.9), else whether it
+    differs: Claude Code updates a plugin whenever its version string changes. No `new` version is a release on every
+    commit, as Claude Code then versions the plugin by its commit."""
+    if new is None:
+        return True
+    parts = [v.split(".") if v and re.fullmatch(r"\d+(?:\.\d+)*", v) else None for v in (old, new)]
+    if None in parts:
+        return new != old
+    width = max(len(p) for p in parts)
+    old_key, new_key = ([int(n) for n in p] + [0] * (width - len(p)) for p in parts)
+    return new_key > old_key
+
+
+def release_findings(base, head):
+    """One line per plugin listed at `base` and `head` whose files the change from `base` to `head` touches while its
+    version stays where `base` has it. Why both: a plugin the base does not list has no release yet to raise."""
+    for rev in (base, head):
+        code, _, err = run_program("git", ["git", "rev-parse", "--verify", "--quiet", rev + "^{commit}"],
+                                   timeout=RECORD_TIMEOUT)
+        if code != 0:
+            raise ReleaseError("this repository has no commit %s (%s); fetch it first" % (rev, err))
+    # Why --no-renames: a rename lists only its new path, so a file moved out of a plugin would not count as its change
+    diff = git_text(["diff", "--name-only", "--no-renames", "-z", "%s...%s" % (base, head)])
+    changed = [p for p in diff.split("\0") if p]
+    before, after = listed(base), listed(head)
+    findings = []
+    for name, (folder, entry) in sorted(after.items()):
+        touched = [p for p in changed if in_folder(p, folder)]
+        if name not in before or not touched:
+            continue
+        old, _ = version_of(base, *before[name])
+        new, where = version_of(head, folder, entry)
+        if not raised(old, new):
+            more = " and %d more" % (len(touched) - 1) if len(touched) > 1 else ""
+            findings.append("%s%s (%s): the change touches %s%s and leaves its version at %s; raise it in %s"
+                            % (MISSING, name, folder, touched[0], more, new, where))
+    return findings
+
+
+def release(argv):
+    ap = argparse.ArgumentParser(prog="gate.py release", description="Name each plugin the repository's marketplace "
+                                 "lists whose files the change touches without raising its version.")
+    ap.add_argument("base", help="the base branch's tip, as git names it (origin/main)")
+    ap.add_argument("head", help="the PR's head commit")
+    args = ap.parse_args(argv)
+    try:
+        findings = release_findings(args.base, args.head)
+    except ReleaseError as e:
+        print("release failed: %s" % e, file=sys.stderr)
+        return 1
+    print("\n".join(findings) or "no release missing")
+    return 0
+
+
 def main(argv):
     if len(argv) >= 2 and argv[1] == "check":
         return check(sys.stdin.buffer.read())
@@ -817,8 +945,10 @@ def main(argv):
         return record(argv[2:])
     if len(argv) >= 2 and argv[1] == "round":
         return round_cmd(argv[2:])
+    if len(argv) >= 2 and argv[1] == "release":
+        return release(argv[2:])
     print("usage: gate.py check | gate.py record <pr> --head <sha> --summary <file> [-R repo] [--pending] | "
-          "gate.py round <pr> [-R repo]", file=sys.stderr)
+          "gate.py round <pr> [-R repo] | gate.py release <base> <head>", file=sys.stderr)
     return 2
 
 
