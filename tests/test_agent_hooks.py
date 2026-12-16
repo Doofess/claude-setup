@@ -1772,6 +1772,7 @@ public class QuietForm : System.Windows.Forms.Form {
 function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePath, $ArgumentList)
   Write-Output "started: $ArgumentList"
   Write-Output "wt: $FilePath"
+  Write-Output "demo NO_COLOR=[$env:NO_COLOR]"   # the environment wt hands the demo: capture.ps1's own
   # With FAKE_THEME_DIR, the demo's better-tui writes its generated themes there, as the mod does at session start.
   if ($env:FAKE_THEME_DIR) {
     foreach ($kind in 'dark', 'light') { [IO.File]::WriteAllText("$env:FAKE_THEME_DIR\better-tui-$kind.json", 'demo') }
@@ -2405,6 +2406,20 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertNotIn("put back", out)
         self.assertNotIn("took out", out)
 
+    def test_no_color_reaches_the_demo_only_with_the_switch(self):
+        # #364: a check under NO_COLOR (#353's) needed a patched capture.ps1, which strips the tool shell's NO_COLOR. With
+        # -NoColor it is set in the demo's environment and its settings env (as TERMINAL_BACKGROUND reaches the mod).
+        for shell_has in ("1", ""):
+            cfg, line, out = self.kept_settings("-NoColor", env={"NO_COLOR": shell_has})
+            self.assertEqual(cfg["env"]["NO_COLOR"], "1", out)
+            self.assertIn("demo NO_COLOR=[1]", out)
+        cfg, line, out = self.kept_settings(env={"NO_COLOR": "1"})  # without it, stripped as before
+        self.assertNotIn("NO_COLOR", cfg.get("env", {}), out)
+        self.assertIn("demo NO_COLOR=[]", out)
+        cfg, line, out = self.kept_settings("-NoColor", "-Background", "f6f5f3")  # the window's scheme stays
+        self.assertEqual(cfg["env"], {"TERMINAL_BACKGROUND": "f6f5f3", "NO_COLOR": "1"}, out)
+        self.assertIn(' --colorScheme "One Half Light" ', line)
+
     def test_a_demos_theme_wins_over_a_launchers(self):
         home = self.plugin_home()
         write(os.path.join(home, ".claude"), "designer-settings.json", json.dumps({"theme": "dark"}))
@@ -2720,6 +2735,11 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
     def test_a_theme_that_is_no_theme_name_is_refused_before_a_window_starts(self):
         for given in ("'custom:'", "'custom:../x'", "'my theme'", "'custom:a b'", "'-dark'", "'Custom:x'", "'dark;x'"):
             self.assert_refused_before_a_window("-Theme", given)
+
+    def test_no_color_with_a_theme_is_refused_before_a_window_starts(self):
+        # #364: no theme applies under NO_COLOR (mods/better-tui/hooks/theme.ts), so the picture could not show it.
+        for given in ("dark", "custom:better-tui-light"):
+            self.assert_refused_before_a_window("-NoColor", "-Theme", given)
 
 
 CONTRAST = os.path.join(LIVE_CHECK, "contrast.py")
