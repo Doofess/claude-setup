@@ -791,8 +791,8 @@ async function noGlyphsIn($: EngineInterface): Promise<boolean> {
 
 /**
  * The terminal's font setting: in VS Code's terminal (TERM_PROGRAM vscode), its terminal font family; in a Windows
- * Terminal window, the face its settings files give WT_PROFILE_ID's profile, where every file that holds the profile
- * gives the same (Stable and Preview share generated profiles' GUIDs). Undefined where it cannot be read.
+ * Terminal window, the face its settings files give WT_PROFILE_ID's profile (font.ts's terminalFont). Undefined where
+ * it cannot be read.
  */
 async function fontIn($: EngineInterface): Promise<string | undefined> {
   const { termProgram, profileId, files } = await terminalWindow($)
@@ -803,18 +803,13 @@ async function fontIn($: EngineInterface): Promise<string | undefined> {
     return text === undefined ? undefined : vscodeFont(text)
   }
 
-  const faces = new Set<string>()
+  const texts: (string | undefined)[] = []
 
   for (const path of files) {
-    const text = await $.fs.read(path).catch(() => undefined)
-    const face = text === undefined ? undefined : terminalFont(text, profileId)
-
-    if (typeof face === 'string') {
-      faces.add(face)
-    }
+    texts.push(await $.fs.read(path).catch(() => undefined))
   }
 
-  return faces.size === 1 ? [...faces][0] : undefined
+  return terminalFont(texts, profileId)
 }
 
 /** Whether NO_COLOR is set, as last read: at the session's start, or at the first draw after a hot reload (which raises none). */

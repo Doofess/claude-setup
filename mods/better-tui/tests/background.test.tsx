@@ -472,6 +472,39 @@ test("Terminal's older `fontFace` key is read where `font.face` is absent: the p
   }
 })
 
+/**
+ * The profile a tab Terminal opens for a bare command line runs as (`wt -w new ... claude.exe`, as capture.ps1's demos
+ * do): WT_PROFILE_ID `{3ad42e7b-e073-5f3e-ac57-1c259ffa86a8}` in a demo window (agent-wiki
+ * shared/notes/claude-code/2026-12-13-mod-bg-colour-sources-2.1.346.md, section 1), a GUID no settings file on this
+ * PC lists (its Stable settings.json read 2026-12-16: twelve profiles, none of them this one). Such a tab draws in
+ * profiles.defaults' font: #340's live check on 2026-12-16 (Terminal 1.25.3131.0) showed the demo window in this PC's
+ * defaults face, JetBrainsMono Nerd Font, which no listed profile overrides.
+ */
+const COMMAND_LINE_TAB = '{3ad42e7b-e073-5f3e-ac57-1c259ffa86a8}'
+
+test("a tab whose profile no settings file lists (a bare command line's) draws in profiles.defaults' font", async ($, on) => {
+  const files = terminalWindow(on, { WT_PROFILE_ID: COMMAND_LINE_TAB })
+  // This PC's file in its shape: the face in profiles.defaults alone, the listed profiles naming none.
+  const file = (defaults: object) => JSON.stringify({ profiles: { defaults, list: [{ guid: '{574e775e-4f2a-5b96-ac1e-a2962a402336}', name: 'PowerShell' }] } })
+
+  files[STABLE] = file({ font: { face: 'JetBrainsMono Nerd Font', cellHeight: '1.25' } })
+  await start($)
+  expect(await drawsIcons($)).toBe(true)
+
+  files[STABLE] = file({ fontFace: 'CaskaydiaCove NF' })
+  await start($)
+  expect(await drawsIcons($)).toBe(true)
+
+  files[STABLE] = file({ font: { face: 'Consolas' } })
+  await start($)
+  expect(await drawsIcons($)).toBe(false)
+
+  // No face in the defaults: Terminal's default, Cascadia Mono.
+  files[STABLE] = file({})
+  await start($)
+  expect(await drawsIcons($)).toBe(false)
+})
+
 /** Terminal Preview's settings file (terminalSettings' second). */
 const PREVIEW = `${LOCAL}/Packages/Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe/LocalState/settings.json`
 
@@ -482,7 +515,16 @@ test("a font the mod cannot read draws words: an unreadable or missing file, two
   for (const [name, set] of [
     ['no settings file', {}],
     ['a file that is not settings text', { [STABLE]: '{ "profiles": ' }],
-    ['a file without the profile', { [STABLE]: JSON.stringify({ profiles: { defaults: { font: { face: 'JetBrainsMono Nerd Font' } }, list: [] } }) }],
+    // A profile no file lists is drawn in profiles.defaults' face: the files' defaults disagree.
+    ['two files without the profile, their defaults in different faces', {
+      [STABLE]: JSON.stringify({ profiles: { defaults: { font: { face: 'JetBrainsMono Nerd Font' } }, list: [] } }),
+      [PREVIEW]: JSON.stringify({ profiles: { defaults: { font: { face: 'Consolas' } }, list: [] } }),
+    }],
+    // A file that lists the profile says, not another's defaults: Preview's plain face, not Stable's Nerd Font defaults.
+    ['one file listing the profile in a plain face', {
+      [STABLE]: JSON.stringify({ profiles: { defaults: { font: { face: 'JetBrainsMono Nerd Font' } }, list: [] } }),
+      [PREVIEW]: settings({ font: { face: 'Consolas' } }),
+    }],
     // Stable and Preview give generated profiles the same GUID: which of the two draws the window is not known.
     ['Stable and Preview in different fonts', { [STABLE]: nerd, [PREVIEW]: settings({ font: { face: 'Consolas' } }) }],
     // A fragment's profile (Microsoft.WSL's, as on this PC) may take its font from the fragment's own file, not read.

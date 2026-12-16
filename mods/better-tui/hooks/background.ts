@@ -154,6 +154,29 @@ const isObject = (value: unknown): value is Json => typeof value === 'object' &&
  * fragment's own file, which is not read.
  */
 export function terminalProfile(text: string, profileId: string): { settings: unknown; profile: Json; defaults: Json; fragment: boolean } | null | undefined {
+  const layers = terminalLayers(text)
+
+  if (layers === undefined) {
+    return undefined
+  }
+
+  const { settings, list, defaults } = layers
+  const profile = list.find((p): p is Json => isObject(p) && typeof p.guid === 'string' && p.guid.toLowerCase() === profileId.toLowerCase())
+
+  if (profile === undefined) {
+    return null
+  }
+
+  const fragment = typeof profile.source === 'string' && !profile.source.startsWith('Windows.Terminal.')
+
+  return { settings, profile, defaults, fragment }
+}
+
+/**
+ * The text of Windows Terminal's settings.json as settings: the whole, its profiles' list and profiles.defaults (`{}`
+ * where it has none); undefined where the text cannot be read as settings text.
+ */
+export function terminalLayers(text: string): { settings: unknown; list: unknown[]; defaults: Json } | undefined {
   const read = jsonc(text)
 
   if (read === undefined) {
@@ -164,16 +187,9 @@ export function terminalProfile(text: string, profileId: string): { settings: un
   const profiles = isObject(settings) ? settings.profiles : undefined
   // `{ defaults, list }`, or the bare list Terminal's own defaults.json keeps.
   const list = Array.isArray(profiles) ? profiles : isObject(profiles) && Array.isArray(profiles.list) ? profiles.list : []
-  const profile = list.find((p): p is Json => isObject(p) && typeof p.guid === 'string' && p.guid.toLowerCase() === profileId.toLowerCase())
-
-  if (profile === undefined) {
-    return null
-  }
-
   const defaults = isObject(profiles) && isObject(profiles.defaults) ? profiles.defaults : {}
-  const fragment = typeof profile.source === 'string' && !profile.source.startsWith('Windows.Terminal.')
 
-  return { settings, profile, defaults, fragment }
+  return { settings, list, defaults }
 }
 
 /** A colour Terminal's settings give, as `#rrggbb` (lower case), or undefined. */

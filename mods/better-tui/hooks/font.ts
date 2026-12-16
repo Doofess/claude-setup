@@ -4,7 +4,7 @@
  * reads the env and the files.
  */
 
-import { jsonc, terminalProfile } from './background'
+import { jsonc, terminalLayers, terminalProfile } from './background'
 
 /** A font name a setting gives: a string that is not empty, else undefined. */
 const named = (value: unknown): string | undefined => (typeof value === 'string' && value !== '' ? value : undefined)
@@ -47,22 +47,34 @@ const faceOf = (at: Record<string, unknown>): string | undefined => {
 }
 
 /**
- * The font face Windows Terminal draws the profile `profileId` (WT_PROFILE_ID) in, from the text of its settings.json:
- * the profile's own, else profiles.defaults', else Terminal's default. Null where the file does not say (no such
- * profile, or a fragment's that names no face here); undefined where the text cannot be read as settings text.
+ * The font face Windows Terminal draws the profile `profileId` (WT_PROFILE_ID) in, from the texts of its settings
+ * files (terminalSettings, undefined where one is unreadable): the profile's own face, else profiles.defaults', else
+ * Terminal's default. A profile no file lists (the one a tab opened for a bare command line runs as) is drawn in
+ * profiles.defaults' face. Undefined where that cannot be told: files that give different faces (Stable and Preview
+ * share generated profiles' GUIDs), a fragment's profile that names no face here, or no file read.
  */
-export function terminalFont(text: string, profileId: string): string | null | undefined {
-  const found = terminalProfile(text, profileId)
+export function terminalFont(texts: readonly (string | undefined)[], profileId: string): string | undefined {
+  const listed = new Set<string>()
+  const unlisted = new Set<string>()
+  let holds = false
 
-  if (found === undefined || found === null) {
-    return found
+  for (const text of texts) {
+    const found = text === undefined ? undefined : terminalProfile(text, profileId)
+
+    if (found === null) {
+      unlisted.add(faceOf(terminalLayers(text ?? '')?.defaults ?? {}) ?? TERMINAL_DEFAULT_FACE)
+    } else if (found !== undefined) {
+      holds = true
+      const own = faceOf(found.profile)
+
+      // A fragment's profile that names no face here may take one from the fragment's own file, which is not read.
+      if (!found.fragment || own !== undefined) {
+        listed.add(own ?? faceOf(found.defaults) ?? TERMINAL_DEFAULT_FACE)
+      }
+    }
   }
 
-  const own = faceOf(found.profile)
-
-  if (found.fragment && own === undefined) {
-    return null
-  }
-
-  return own ?? faceOf(found.defaults) ?? TERMINAL_DEFAULT_FACE
+  // Where a file lists the profile, only those that do say; else every file read speaks for its defaults.
+  const faces = holds ? listed : unlisted
+  return faces.size === 1 ? [...faces][0] : undefined
 }
