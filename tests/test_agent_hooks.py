@@ -363,6 +363,7 @@ class MergerGitGuardTest(GuardCase):
             "git merge-base --is-ancestor main HEAD",
             "python -m unittest discover -s tests -q",
             "claude plugin test mods/session-cards",
+            "python tests/run.py --mod",
             PR + "view 12",
         ):
             self.allowed(command, cwd=on_branch)
@@ -1207,6 +1208,7 @@ class VerifierGitGuardJobsTest(GuardCase):
             ("python -m unittest discover -s tests -q", "Bash"),
             ("python -m unittest tests.test_agent_hooks.BuilderGitGuardTest.test_every_push_is_refused -q", "Bash"),
             ("claude plugin test mods/session-cards", "Bash"),
+            ("python tests/run.py --mod", "Bash"),
             ("claude plugin validate mods/session-cards", "Bash"),
             ("git rev-parse --short HEAD", "Bash"),
             ("pwsh -NoProfile -File C:\\dev\\claude-setup\\.claude\\worktrees\\x\\install.ps1 -Check -Json", "PowerShell"),
