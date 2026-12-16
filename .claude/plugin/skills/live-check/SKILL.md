@@ -1,15 +1,15 @@
 ---
 name: live-check
-description: Use for a "live check", to "screenshot the status bar" or the better-tui mod's session cards in a real Claude Code window, or to answer "what does the engine do" by searching the installed claude binary and claude-code.d.ts.
+description: Use for a "live check", to "screenshot the status bar" or the better-tui mod's session cards in a real Claude Code window and measure their contrast, or to answer "what does the engine do" by searching the installed claude binary and claude-code.d.ts.
 ---
 
 # live-check
 
-Three scripts, run from the repo root with `pwsh -NoProfile -File`, and `empty_scratch.py` for a demo's project folder. `capture.ps1` runs its helpers, `turn_end.py`, `hold.py`, `profile_id.py` and `type_prompt.py`, itself.
+Three scripts, run from the repo root with `pwsh -NoProfile -File`, and two run with `python -I -S`: `contrast.py` to measure a capture, `empty_scratch.py` for a demo's project folder. `capture.ps1` runs its helpers, `turn_end.py`, `hold.py`, `profile_id.py` and `type_prompt.py`, itself.
 
 ## capture.ps1: screenshot a demo session
 
-`.claude/plugin/skills/live-check/capture.ps1 -Out <png> [-Columns 120] [-Rows 30] [-Prompt <word>] [-Agent <name> | -Launcher lead|designer] [-Then <prompt>] [-TurnWait 180] [-Worktree <path>] [-Project <name>] [-Tools] [-NoStatusLine] [-Background <hex>] [-Profile <name> | -Font <face>] [-Mode <permission mode>] [-PluginDir <probe mod>] [-Keep]`
+`.claude/plugin/skills/live-check/capture.ps1 -Out <png> [-Columns 120] [-Rows 30] [-Prompt <word>] [-Agent <name> | -Launcher lead|designer] [-Then <prompt>] [-TurnWait 180] [-Worktree <path>] [-Project <name>] [-Tools] [-NoStatusLine] [-Background <hex>] [-Theme <name>] [-Profile <name> | -Font <face>] [-Mode <permission mode>] [-PluginDir <probe mod>] [-Keep]`
 
 - Every demo runs with `--no-chrome`: in any mode but bypass, startup otherwise stops on the Claude in Chrome dialog, whose answer is written to the global `~/.claude.json` and so reaches the user's own sessions.
 - `-Agent <name>` starts the demo as `claude --agent <name>`: that agent is the session's main agent, and its `initialPrompt`, if it has one, runs as the first turn.
@@ -23,6 +23,7 @@ Three scripts, run from the repo root with `pwsh -NoProfile -File`, and `empty_s
 - `-Tools` gives the turn tools, for a check that needs them (a tool row, an agent row, a SendMessage resume): see "A demo with tools" below.
 - The better-tui mod draws the status bar, so a demo sets no status line command of its own; one the user's or a launcher's settings set still prints, and the mod steps aside for it. `-NoStatusLine` sets an empty one for this one session (`{"type":"command","command":""}`, 2.1.346), over the user's and a launcher's, so the mod's own bar draws whatever the PC has.
 - `-Background <hex>` (`#rrggbb` or `rrggbb`) sets `TERMINAL_BACKGROUND` in the demo's settings `env`, which the mod reads first, and opens the window in the bundled Windows Terminal scheme whose background is nearest (`wt --colorScheme`), printing which: `#0C0C0C` gets Campbell (`#0C0C0C`); `#f6f5f3` gets One Half Light (`#FAFAFA`), as no bundled scheme has that background. Anything but six hex digits is refused (exit 1) before a window starts. For a colour change, capture on both: `-NoStatusLine -Background '#0C0C0C'` and `-NoStatusLine -Background '#f6f5f3'`.
+- `-Theme <name>` sets `theme` in the demo's settings file, which wins over the user's for that session alone (2.1.348), so the demo draws in that theme and the user's settings stay as they are: a built-in name (`dark`, `light`) or `custom:<slug>`, a generated theme among them (`-Theme custom:better-tui-light -Background f6f5f3`, measured with `contrast.py` below). Anything else is refused (exit 1) before a window starts. A custom theme draws only while its file, `themes/<slug>.json` in the config folder (`CLAUDE_CONFIG_DIR`, else `~/.claude`), exists; without it the demo draws dark and says nothing, so when a picture shows plain dark, check that file before you report the theme.
 - `-Profile <name>` opens the demo's tab in that Windows Terminal profile (`wt --profile`), so it draws in that profile's font and Terminal sets `WT_PROFILE_ID` to its guid, which the mod reads. Without it the tab takes `profiles.defaults`, whatever `defaultProfile` names. `-Background`'s scheme still applies on top. The name, or guid, must be a profile's, with a `guid` of its own, in the settings file of the Terminal `wt` starts: the package its app alias names or whose install folder holds it (Stable or Preview), or the unpackaged build beside it (`WindowsTerminal.exe` in the same folder). One that is not there (a profile only a fragment adds is not seen), or a file that cannot be told or read (no `wt` on PATH, a portable build, a `wt.exe` that is none of these), is refused (exit 1) before a window starts. For a font of your choice, use `-Font` (below).
 - `-Font <face>` opens the demo in a temporary profile of that font face (see "A plain-font demo" below). It takes neither `-Profile` nor `-Keep`.
 - With `-Profile` or `-Font`, the tab reports the profile it opened in (`WT_PROFILE_ID`, through a SessionStart hook, `profile_id.py`). A tab in another profile gets one more try 10 s later; missed again, or never reported, the capture fails (exit 1, "capture failed", no PNG): Terminal did not open the profile, so report that, never a picture of the mod.
@@ -53,6 +54,18 @@ A check of what better-tui draws in a font that is no Nerd Font (its words in pl
 - A settings file that already holds a `livecheck-<32 hex>` profile is refused (exit 1) before a window starts, naming it: another `-Font` check is running, or one stopped before taking its profile out.
 - A capture whose process is killed takes nothing out, so give its PowerShell tool call a timeout past the capture's longest run: 2 × (`-Wait` + S) + 40 s, where S is `-Wait` held to 15 to 60 s, plus 2 × `-TurnWait` with `-Then`. At the defaults that is 120 s, so set the timeout to at least 150000 ms, or 510000 ms with `-Then` (480 s).
 - Report the add and removal lines it printed. Report first a refusal of a leftover profile, a removal that failed (exit 1, "stays in"), or an add line with neither "took ... out" nor "stays in" after it (the capture was cut off): the lead takes that entry out of the user's file.
+
+## contrast.py: measure a capture's contrast
+
+`python -I -S .claude/plugin/skills/live-check/contrast.py <capture.png> <background> [<rated against>]`, each colour `#rrggbb` or `rrggbb`
+
+The one measure of "every text row at 4.5:1 or more" (spec #353): run it on the capture's PNG, as it was saved, and report its lines.
+
+- The background is the colour the window is drawn on, the scheme's background `capture.ps1` printed; one that is not the capture's most common colour is refused (exit 2), naming the one it is. Text on it is rated against the third colour when one is given: pass the `-Background` you captured with when the scheme's differs, as the mod works its colours out for that one. So a `-Background f6f5f3` capture, drawn on One Half Light's `#FAFAFA`, is measured with `contrast.py <png> fafafa f6f5f3`; rated against `#FAFAFA` alone, dark text would read about 4% high.
+- One line per text row, `y <first>-<last>: <lowest>:1[, under 4.5:1]: <colours>`: each colour is a glyph's core colour, its pixel of the highest contrast (its anti-aliased edges are blends of it), with its ratio and glyph count, lowest first. A row's ratio is its lowest colour's. Text on a fill (an agent chip) is measured against the fill (`#ffffff on #346df6`); a fill is no text. A box's sides do not join the rows inside it, and each row measures the piece of a side beside it. Then a count line.
+- Exit 0 when every row reaches 4.5:1, 1 when one is under, 2 when the capture cannot be measured (no 8-bit RGB or RGBA PNG, no colour).
+- A run of pixel rows that is mostly not the background (the window's tab strip, a line across the terminal, a message's background) is said as "not on the background, not measured". When text you must measure sits there, report it unmeasured.
+- A glyph under a quarter of the row's median size, whose core could be an edge of a larger glyph's colour (a `·` that covers no pixel whole), counts as that colour; the line names its core after the colours (`1 small glyph read as an edge (#a8a8a8)`). When that core is a dim colour beside darker text, look at the glyph in the picture and report it.
 
 ## stop-demo.ps1: stop a kept demo
 
