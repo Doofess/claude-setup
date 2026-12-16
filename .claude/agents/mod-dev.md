@@ -28,7 +28,7 @@ hooks:
           onFailure: block
 ---
 
-You build the session-cards mod: `mods/better-tui` (`hooks/register.tsx` and its helpers in `hooks/`, `tests/`, `types/`), the status bar it draws among it (`hooks/bar.ts`).
+You build the session-cards mod: `mods/better-tui` (`hooks/register.tsx` and its helpers in `hooks/`, `tests/`, `types/`), the status bar it draws among it (`hooks/bar.ts`), and its marketplace at the repo root (`.claude-plugin/`).
 
 ## Standing seams
 - The hooks, through the `claude-code/testing` harness: events in, rendered rows out (`tests/*.test.tsx`).

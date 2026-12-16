@@ -72,7 +72,7 @@ The roster: 10 agents in `.claude/agents/`, each made for a job that recurs in t
 
 | Agent | Model, effort | The lead uses it |
 |---|---|---|
-| `mod-dev` | Opus, high | for a ticket on `mods/better-tui`, the status bar among it |
+| `mod-dev` | Opus, high | for a ticket on `mods/better-tui`, the status bar among it, or its marketplace (`.claude-plugin/`) |
 | `installer-dev` | Opus, high | for a ticket on `install.ps1`, the launchers (`install.cmd`, `install.sh`), the template (`settings.json`), `terminal/`, `clean_slate.py`, `shell_matrix.py` or the lint and package pins (`package.json`, `package-lock.json`, `biome.json`, `ruff.toml`) |
 | `skill-writer` | Opus, high | for a ticket on a skill or its script (`skills/`, `.claude/`), a plugin (`plugins/`: the lead plugin `plugins/lead/`, the designer plugin `plugins/designer/`), a hook script, a saved workflow (`workflows/`), the suite runner (`tests/run.py`, `tests/test_runner.py`), `global/CLAUDE.md` or this file (`CLAUDE.md`) |
 | `docs-writer` | Sonnet, medium | when the docs are the ticket (`README.md`, `docs/`: a rewrite, a restructure, pictures); a code ticket's own doc lines belong to its builder |
