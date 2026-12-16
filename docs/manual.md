@@ -179,7 +179,15 @@ folder's `themes` (`CLAUDE_CONFIG_DIR`, else `~/.claude`): each the reference co
 latest background of its kind, `base` dark or light. A session writes only its own kind's, at its start and when the
 background changes, and only when the file's text would change; never while it draws, and none under `NO_COLOR` (for a
 background it falls back to, the fallback's kind). `/theme` lists them as "better-tui dark" and "better-tui light";
-the mod never sets the theme. The echo of a slash command keeps Claude Code's own grey, which no mod can reach. The installer
+the mod never sets the theme, nor does the installer: you pick one once, "better-tui dark" on a dark terminal and
+"better-tui light" on a light one (the files are written at a session's start, so they are listed from the next session
+on). A host app that runs Claude Code on the other kind of background picks the other for its sessions alone with
+`--settings '{"theme":"custom:better-tui-light"}'` (`custom:better-tui-dark` for a dark one). A running session redraws
+the moment the file its theme names changes, and a dark and a light session at once each keep their own. What a theme
+cannot reach: syntax highlighting and markdown follow Claude Code's own colours for the theme's kind (its `base`), and
+in the task list the `● main` line, the bullets and their connectors stay Claude Code's. The echo of a slash command
+keeps Claude Code's own grey, which no mod can reach. Pick another theme in `/theme` before you uninstall better-tui:
+nothing updates a generated theme afterwards, and a theme whose file is gone draws dark, with no error. The installer
 picks no theme: a full install moves a theme an earlier install set (the mod's retired dark or light one, or the older
 user-level custom one) to Claude Code's `dark` or `light`, recording the value it replaced as `replacedTheme` in
 `~/.claude/claude-setup-state.json`, and any other theme (unset, `dark`, `light`, `auto`, a daltonized or ANSI theme, a
@@ -1230,3 +1238,9 @@ the installer's no-Nerd-Font switch is retired, and it ships no themes, so the i
 retired ones to Claude Code's `dark` and `light`. The owner's PCs install it from the marketplace like any user. The
 Windows install launchers are gone: the install is a clone or a pull, then Claude Code runs `install.ps1`, or
 `pwsh -NoProfile -File install.ps1`. The mod's folder got its own README for people who install it.
+
+better-tui got one look on any terminal background on 2026-12-16 (spec #353, ADR 0004, better-tui 1.1.0). Every colour
+starts from the reference colours, the ones Claude Code's dark theme draws, and colour correction moves each to the
+terminal's background. The mod writes two generated themes, `better-tui-dark` and `better-tui-light`, for you to pick once
+in `/theme`; a host app picks the other with a `--settings` line. The task list's agent rows are drawn as the transcript's
+agent rows. The mod never changes your settings, and its README says to pick another theme before uninstalling.
