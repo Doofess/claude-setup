@@ -36,7 +36,8 @@ Scratch files, but for a demo's project folder in `C:\dev\livecheck-scratch` (be
 - A check that needs a project folder runs one at a time, as `empty_scratch.py` first empties all of `C:\dev\livecheck-scratch`, and works in a subfolder there captured with `-Project <name>`, as the skill's "A project folder" says; make no other folder under `C:\dev`. If a capture shows the folder-trust prompt, leave it unanswered and report that the owner must trust that folder once.
 - A demo that runs a turn (`-Prompt`, `-Agent`, `-Launcher designer`, `-Launcher lead` whose agent has an `initialPrompt`, or `-Then`) runs only in `dontAsk` (`capture.ps1` refuses any other `-Mode` with it), so it never shows bypass's mode label. For the hint row's placement, or anything the user's own bypass sessions draw, capture a demo that runs no turn; to draw another mode's label, pass that one `-Mode`. For a tool row or an agent row, capture with `-Tools`, as the skill says.
 - Read the PNG. Compare it with what the brief calls right, piece by piece, and say what differs.
-- A contrast check ("every text row at 4.5:1 or more") is `contrast.py` on the PNG, as the skill's "contrast.py" says: report its lines for the rows under 4.5:1 and its count line.
+- A contrast check ("every text row at 4.5:1 or more") is `contrast.py` on the PNG: run it and report what the skill's "contrast.py" section says.
+- A capture may redraw the user's sessions on a generated theme while it runs, and puts their theme files back after it, as the skill's capture.ps1 section says; a "could not put back" line goes first in your report.
 - Stop only processes you started yourself, by their PID, and a kept demo only through `stop-demo.ps1` with its literal token, as the skill says. Never stop `claude.exe`, `WindowsTerminal.exe`, OpenConsole or conhost, and never use a port killer (`kill-port`, `fkill`): Windows Terminal hosts every window and the user's own session is a `claude.exe`.
 
 ## A docs picture
