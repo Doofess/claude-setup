@@ -108,6 +108,9 @@ PLAYWRIGHT_TOOLS = {"browser_" + t for t in (
 BROWSER_JOB_TOOLS = {"browser_" + t for t in ("navigate", "resize", "wait_for", "snapshot", "take_screenshot", "close")}
 HOOK_COMMAND ='python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/'
 SUITE = "python tests/run.py"  # the whole Python suite, test classes in parallel (#91)
+# The mod suite's whole run, under the same lock as a whole Python run (#345), and mod-dev's quick unlocked run.
+MOD_SUITE = SUITE + " --mod"
+MOD_CYCLE = "claude plugin test mods/"
 # Each plugin claude-setup ships, by its folder (#289); `|| exit 1` stops at the first that fails.
 # #296: and the project plugin, .claude/plugin, validated beside them.
 PLUGINS_VALIDATE = 'for p in plugins/*/ .claude/plugin/; do claude plugin validate --strict "$p" || exit 1; done'
@@ -487,7 +490,8 @@ class RosterTest(unittest.TestCase):
                     timeouts = [int(n) for n in re.findall(r"\btimeout\D{0,20}?(\d+)", line)]
                     self.assertTrue(timeouts, "%s names no timeout: %s" % (name, line))
                     self.assertGreaterEqual(min(timeouts), 600000, "%s: %s" % (name, line))
-                    if "`%s`" % SUITE in line:
+                    # #345: the mod suite's whole run waits on the same lock, so it is timed as a whole run is.
+                    if "`%s`" % SUITE in line or "`%s`" % MOD_SUITE in line:
                         runs += 1
                         continue
                     files += 1
@@ -767,21 +771,20 @@ class RosterTest(unittest.TestCase):
 
     def test_each_area_names_its_commands(self):
         suite = SUITE
-        mod = "claude plugin test mods/session-cards"
         validate = "claude plugin validate --strict mods/session-cards"  # #107: --strict fails on a type error
         # #289: every folder under plugins/ (the lead plugin, the designer's), validated as the mod is, so a plugin
         # added later needs no new command.
         plugins = PLUGINS_VALIDATE
         for name, commands in {
-            "mod-dev": [suite, mod, validate],
+            "mod-dev": [suite, MOD_CYCLE, MOD_SUITE, validate],
             # #104: each cycle runs one class; a slow seam's whole file runs through the runner's pool.
             "installer-dev": [suite, "tests.test_install.ParseTest_powershell", "install.ps1 -Check",
                               "python -m unittest tests.test_install.<Class> -q", suite + " -p test_install.py"],
             "skill-writer": [suite, "python -m unittest tests.test_agent_hooks.<Class> -q",
                              suite + " -p test_agent_hooks.py", plugins],
             "docs-writer": [suite],
-            "test-runner": [suite, mod, validate, plugins],
-            "merger": [suite, mod, validate, plugins],  # #103 item 8: the merge commit's mod is type-checked too
+            "test-runner": [suite, MOD_SUITE, validate, plugins],
+            "merger": [suite, MOD_SUITE, validate, plugins],  # #103 item 8: the merge commit's mod is type-checked too
             "live-checker": ["capture.ps1", "-NoStatusLine"],  # a docs picture is a demo window of the mod's bar (#326)
             "engine-scout": [".claude/plugin/skills/live-check/engine.ps1"],
             "machine-checker": ["install.ps1 -Check -Json"],
@@ -791,6 +794,23 @@ class RosterTest(unittest.TestCase):
         with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
             tests = f.read().split("\n## Tests\n", 1)[1].split("\n## ", 1)[0]
         self.assertIn(plugins, tests)
+
+    def test_every_whole_mod_suite_run_is_the_locked_one(self):
+        # #345 (wiki SIM 0031 attempt 3): the merger's mod suite timed out three runs in a row beside builders' whole
+        # Python runs, so a whole-suite step runs it under the runner's lock. Only mod-dev's per-cycle run stays plain,
+        # as a -p run does for Python.
+        for name in ROSTER:
+            for line in lines_with_text(self.agents[name][1], MOD_CYCLE):
+                self.assertEqual(name, "mod-dev", line)
+                self.assertIn("each cycle", line.lower())
+                self.assertNotIn(MOD_SUITE, line)
+        for name in ("mod-dev", "merger", "test-runner", "installer-dev", "skill-writer", "docs-writer"):
+            self.assertIn("`%s`" % MOD_SUITE, self.agents[name][1], name)
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            tests = f.read().split("\n## Tests\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("`%s`" % MOD_SUITE, tests)
+        for line in lines_with_text(tests, MOD_CYCLE):
+            self.assertIn("each cycle", line.lower())
 
     def test_every_claude_session_an_agent_starts_runs_outside_bypass(self):
         # #113 (SIM 0009 attempt 3): a `claude -p` from an agent's shell takes the user's bypass default and none of the

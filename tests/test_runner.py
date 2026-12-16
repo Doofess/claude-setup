@@ -1,6 +1,7 @@
 """The suite itself: tests/run.py, the parallel whole-suite runner, at its command line, and the two ways a test module
 is run by hand (by its dotted name from the root, from a checkout anywhere). Ticket #91."""
 import itertools
+import json
 import os
 import re
 import shutil
@@ -407,6 +408,149 @@ class RunnerTest(unittest.TestCase):
         except subprocess.TimeoutExpired:
             self.fail("the nested run waited on its parent's lock")
         self.assertEqual(summary(p.stderr), ("1", "OK"), p.stderr)
+
+    def test_a_mod_suite_run_nested_in_a_whole_run_goes_on(self):
+        # #345: a mod suite run from a test, or from a script inside a whole run, would wait forever on its parent's lock.
+        env = self.stand_in_claude("print('stand-in ran')")
+        outer = os.path.join(self.folder, "outer")
+        write(outer, "test_nests.py", """
+            import subprocess, sys, unittest
+
+            class NestsTest(unittest.TestCase):
+                def test_runs_a_mod_suite_run_inside(self):
+                    p = subprocess.run([sys.executable, %r, "--mod"], capture_output=True, text=True, timeout=30)
+                    self.assertEqual(p.returncode, 0, p.stderr)
+                    self.assertIn("stand-in ran", p.stdout)
+        """ % RUNNER)
+        try:
+            p = run(RUNNER, "-s", outer, env=env, timeout=120)
+        except subprocess.TimeoutExpired:
+            self.fail("the nested mod suite run waited on its parent's lock")
+        self.assertEqual(summary(p.stderr), ("1", "OK"), p.stderr)
+
+    def test_a_mod_suite_run_ends_with_the_suites_own_counts_and_exit_code(self):
+        # #345: the merger's green step reads `claude plugin test`'s pass or fail count and its exit code, as from a
+        # plain run, so a failing mod suite fails the step.
+        env = self.stand_in_claude("""
+            import sys
+            print("Tests: 245 passed, 3 failed")
+            sys.exit(1)
+        """)
+        p = run(RUNNER, "--mod", env=env, timeout=60)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertEqual(p.stdout.splitlines()[-1], "Tests: 245 passed, 3 failed", p.stdout + p.stderr)
+        self.assertEqual(p.stderr, "")
+
+    def test_a_mod_suite_run_tests_each_mod_of_its_own_checkout_from_any_folder(self):
+        # #345: agents name no mod folder, so a renamed mod (#339) changes no agent file; a mod is a folder in mods/
+        # with a plugin manifest.
+        env = self.stand_in_claude("import json, sys; print(json.dumps(sys.argv[1:]))")
+        p = run(RUNNER, "--mod", cwd=self.folder, env=env, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        mods = os.path.join(ROOT, "mods")
+        expected = [["plugin", "test", os.path.join(mods, name)] for name in sorted(os.listdir(mods))
+                    if os.path.isfile(os.path.join(mods, name, ".claude-plugin", "plugin.json"))]
+        self.assertTrue(expected)
+        self.assertEqual([json.loads(line) for line in p.stdout.splitlines()], expected)
+
+    def test_a_mod_suite_run_with_no_claude_on_path_says_so_and_fails(self):
+        empty = os.path.join(self.folder, "empty")
+        os.mkdir(empty)
+        p = run(RUNNER, "--mod", env=dict(self.env, PATH=empty), timeout=60)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertEqual(p.stderr, "run.py: no claude on PATH, so the mod suite did not run\n")
+
+    def test_a_mod_suite_run_refuses_the_python_suites_options(self):
+        # A mod suite run with -p, --list or -s would otherwise run the whole mod suite and ignore them.
+        env = self.stand_in_claude("print('stand-in ran')")
+        for args in (["-p", "test_green.py"], ["--list"], ["-s", self.folder]):
+            with self.subTest(args=args):
+                p = run(RUNNER, "--mod", *args, env=env, timeout=60)
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertIn("--mod", p.stderr)
+                self.assertNotIn("stand-in ran", p.stdout)
+
+    def stand_in_claude(self, source):
+        """An environment whose `claude` is a claude.cmd running `source` with claude's arguments, the folder holding
+        both first on PATH, as the runner finds claude there."""
+        folder = os.path.join(self.folder, "bin")
+        write(folder, "stand_in.py", source)
+        with open(os.path.join(folder, "claude.cmd"), "w", encoding="utf-8") as f:
+            f.write('@"%s" -I "%s" %%*\r\n' % (sys.executable, os.path.join(folder, "stand_in.py")))
+        return dict(self.env, PATH=folder + os.pathsep + self.env.get("PATH", ""))
+
+    def test_a_mod_suite_run_waits_for_a_whole_python_run_and_says_who_holds_it(self):
+        # #345, wiki SIM 0031 attempt 3: the merger's mod suite timed out three runs in a row beside builders' whole
+        # Python runs. The stand-in passes only if it runs after the holder was released.
+        holder, held, go = self.hold_the_lock()
+        env = self.stand_in_claude("""
+            import os, sys
+            print("stand-in ran:", *sys.argv[1:])
+            sys.exit(0 if os.path.exists(%r) else 7)
+        """ % go)
+        p = subprocess.Popen([sys.executable, RUNNER, "--mod"], cwd=ROOT, env=env, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        try:
+            said = p.stderr.readline()
+            self.assertIsNone(p.poll(), said)
+            open(go, "w").close()
+            out, err = p.communicate(timeout=120)
+        finally:
+            if p.poll() is None:
+                p.terminate()
+        self.assertIn("waiting", said)
+        self.assertIn("pid %d" % holder.pid, said)
+        self.assertIn(held, said)
+        self.assertEqual(p.returncode, 0, said + out + err)
+        self.assertIn("stand-in ran: plugin test", out)
+
+    def test_a_whole_python_run_waits_for_a_mod_suite_run_and_says_who_holds_it(self):
+        # #345: the other way round, a builder's whole Python run starting while the merger's mod suite runs.
+        go, started = os.path.join(self.folder, "go"), os.path.join(self.folder, "started")
+        env = self.stand_in_claude("""
+            import os, time
+            open(%r, "w").close()
+            for _ in range(1200):
+                if os.path.exists(%r):
+                    break
+                time.sleep(0.1)
+        """ % (started, go))
+        holder = subprocess.Popen([sys.executable, RUNNER, "--mod"], cwd=ROOT, env=env, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True, encoding="utf-8")
+
+        def release():
+            open(go, "w").close()
+            holder.communicate(timeout=120)
+
+        self.addCleanup(release)
+        for _ in range(600):
+            if os.path.exists(started) or holder.poll() is not None:
+                break
+            time.sleep(0.1)
+        self.assertTrue(os.path.exists(started), "the mod suite never started")
+        second = os.path.join(self.folder, "second")
+        write(second, "test_after.py", """
+            import os, unittest
+
+            class AfterTest(unittest.TestCase):
+                def test_runs_after_the_mod_suite_was_released(self):
+                    self.assertTrue(os.path.exists(%r))
+        """ % go)
+        p = subprocess.Popen([sys.executable, RUNNER, "-s", second, "-j", "1"], cwd=ROOT, env=self.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        try:
+            said = p.stderr.readline()
+            self.assertIsNone(p.poll(), said)
+            open(go, "w").close()
+            out, err = p.communicate(timeout=120)
+        finally:
+            if p.poll() is None:
+                p.terminate()
+        self.assertIn("waiting", said)
+        self.assertIn("pid %d" % holder.pid, said)
+        self.assertIn("the mod suite", said)
+        self.assertEqual(summary(out + err), ("1", "OK"), said + err)
+        self.assertEqual(holder.wait(timeout=120), 0)
 
     def compare_with_discover(self, names, *args):
         write_fixture(self.folder, names)

@@ -79,19 +79,20 @@ decided = "#75, #78, #84"
 [feature.agent-merger]
 name = "merger"
 status = "shipped"
+spec = "#334"
 area = "skill-writer"
-does = "The roster's Sonnet medium flow agent, working in the lead's checkout: merges a builder's branch into the integration branch, runs both suites, and pushes the integration branch only when told; no CLAUDE.md, at most 40 turns."
-needs = ["feature:guard-git-merger", "feature:guard-check-edit"]
-decided = "#75, #78, #114"
+does = "The roster's Sonnet medium flow agent, working in the lead's checkout: merges a builder's branch into the integration branch, runs both suites (the mod's as `python tests/run.py --mod`, under the whole-run lock), and pushes the integration branch only when told; no CLAUDE.md, at most 40 turns."
+needs = ["feature:guard-git-merger", "feature:guard-check-edit", "feature:suite-runner"]
+decided = "#75, #78, #114, #345"
 
 [feature.agent-mod-dev]
 name = "mod-dev builder"
 status = "shipped"
 spec = "#334"
 area = "skill-writer"
-does = "The roster's Opus high builder for session-cards tickets, the status bar the mod draws among them since statusbar-dev retired, in a worktree of its own per ticket; it preloads Matt's tdd and plugin-authoring, and builds the engine events in its tests from cited evidence."
+does = "The roster's Opus high builder for session-cards tickets, the status bar the mod draws among them since statusbar-dev retired, in a worktree of its own per ticket; it preloads Matt's tdd and plugin-authoring, and builds the engine events in its tests from cited evidence. Each cycle it runs the mod's tests unlocked; its whole-suite step runs them as `python tests/run.py --mod`, under the whole-run lock."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
-decided = "#75, #78, #239, #317, #326"
+decided = "#75, #78, #239, #317, #326, #345"
 
 [feature.agent-platform-scout]
 name = "platform-scout"
@@ -120,10 +121,11 @@ replaced_by = "feature:agent-mod-dev"
 [feature.agent-test-runner]
 name = "test-runner"
 status = "shipped"
+spec = "#334"
 area = "skill-writer"
-does = "The roster's Haiku low verifier that runs the suites in a folder it is given and reports their counts and failures, fixing nothing; Bash and Read only, no CLAUDE.md, at most 15 turns."
-needs = ["feature:guard-git-scout"]
-decided = "#75, #78"
+does = "The roster's Haiku low verifier that runs the suites in a folder it is given (the mod's as `python tests/run.py --mod`, under the whole-run lock) and reports their counts and failures, fixing nothing; Bash and Read only, no CLAUDE.md, at most 15 turns."
+needs = ["feature:guard-git-scout", "feature:suite-runner"]
+decided = "#75, #78, #345"
 
 [feature.agent-worker]
 name = "User-level worker agent"
@@ -1732,8 +1734,8 @@ name = "Suite runner"
 status = "shipped"
 spec = "#334"
 area = "skill-writer"
-does = "tests/run.py runs the tests `python -m unittest discover -s tests` finds, each class in slices of four, across a pool of spawned worker processes (one per CPU by default), prints a progress line to stderr at most every 15 s, and ends with unittest's own report and exit code; -p runs one file's tests, -s another folder's, and --list prints the test ids. A whole run (no -p or --list) takes the PC's whole-run lock before it finds the tests, an OS file lock on claude-setup-run-py.lock in the temp folder (RUN_PY_LOCK names another), which frees itself when its holder dies and which no worker shares: it waits with no time limit while another whole run holds it, saying on stderr whose run that is and again each minute with the time waited, and a run nested in the holder goes on without it."
-decided = "#91, #104, #281, #282"
+does = "tests/run.py runs the tests `python -m unittest discover -s tests` finds, each class in slices of four, across a pool of spawned worker processes (one per CPU by default), prints a progress line to stderr at most every 15 s, and ends with unittest's own report and exit code; -p runs one file's tests, -s another folder's, and --list prints the test ids. A whole run (no -p or --list) takes the PC's whole-run lock before it finds the tests, an OS file lock on claude-setup-run-py.lock in the temp folder (RUN_PY_LOCK names another), which frees itself when its holder dies and which no worker shares: it waits with no time limit while another whole run holds it, saying on stderr whose run that is and again each minute with the time waited, and a run nested in the holder goes on without it. --mod is the mod suite's whole run under the same lock: `claude plugin test` on each folder in mods/ with a plugin manifest, found by shutil.which, its output and exit code straight through, so its own counts line ends the run; it takes no -s, -p or --list, and with no claude on PATH says so and exits 1 before it takes the lock."
+decided = "#91, #104, #281, #282, #345"
 
 [feature.visual-v1-readable-scheme]
 name = "Readable terminal scheme"
