@@ -23,13 +23,13 @@ import {
 } from './bar'
 import { envBackground, fragmentFolders, isSettingsText, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from './background'
 import { nerdFont, terminalFont, vscodeFont, vscodeSettings } from './font'
-import { type AgentColour, chipOf, conversions, palette, REFERENCE, tracks, type Palette, type Role } from './colour'
+import { type AgentColour, chipOf, conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks, type Palette, type Role } from './colour'
 import { addPlugin, colourOf, definitions } from './definitions'
 import { folders } from './home'
 import { neon, NEON_MS } from './neon'
 
 export type { BarData, Overflow, Palette, Role, TurnRecord }
-export { compactWindow, conversions, palette, REFERENCE, tracks }
+export { compactWindow, conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks }
 export { barInk, fmtReset, fmtSession, HEADROOM, layout, remoteRepo, settingsFiles, shortRepo } from './bar'
 export { envBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile }
 export { LIGHT_REFERENCE } from './background'

@@ -127,15 +127,18 @@ The font is read when the session starts, so a font change needs a restart. In a
   reads each definition once a session: the project's `.claude/agents` folder, then your own `~/.claude/agents`, and
   a plugin's agent in that plugin's folder, for a plugin Claude Code loads after the mod.
 
-Every colour the mod draws itself comes from one palette, worked out from the terminal background: each colour keeps
-its hue and steps away from the background in lightness, lighter on a dark background and darker on a light one (or
-lighter on a mid-grey where darker cannot read), and is held between readable (4.5:1) and the contrast it has on dark.
-On a light background a coloured word takes the lowest contrast of 7:1 or more and a mark (an icon, a card's border)
-of 4.5:1 or more, so each keeps as much of its colour as it can. An agent's chip is the one colour no background
-changes: its white name is read against its block, not against the terminal. Dimmed words (the turn-end line's `Baked for`, the
-hint, the shell count) are the palette's own grey, Claude Code's dim grey on dark, not Claude Code's dim. On
-`#0C0C0C`, the dark background the cards were drawn for, they keep the colours of Claude Code's dark theme. With
-`NO_COLOR` set the mod draws no colour at all, its status bar included.
+Every colour the mod draws itself comes from one palette, worked out from the terminal background. Each starts as a
+reference colour, one of the 68 colours Claude Code's dark theme draws (measured on Claude Code 2.1.348), or one of
+the mod's own few, and colour correction moves it to the background: it keeps its hue and steps away from the
+background in lightness, lighter on a dark background and darker on a light one (or lighter on a mid-grey where
+darker cannot read), and is held between readable (4.5:1) and the contrast it has on dark; a colour no word is drawn
+in, such as a meter's empty cells, keeps the contrast it has on dark. On a light background a coloured word takes the
+lowest contrast of 7:1 or more and a mark (an icon, a card's border) of 4.5:1 or more, so each keeps as much of its
+colour as it can. An agent's chip is the one colour no background changes: its white name is read against its block,
+not against the terminal. Dimmed words (the turn-end line's `Baked for`, the hint, the shell count) are the palette's
+own grey, Claude Code's dim grey on dark, not Claude Code's dim. On `#0C0C0C`, the reference background, every colour
+is its reference colour, exactly the dark theme's. With `NO_COLOR` set the mod draws no colour at all, its status bar
+included.
 
 The mod finds the terminal background when the session starts, in this order:
 
@@ -1038,7 +1041,9 @@ plugins and skills and the connectors out of Claude Code sessions (see
 - Reset times and the session time leave out a zero hour count past a day: `5d`, not `5d0h`.
 - Every colour of the bar and the cards comes from the mod's palette
   (`mods/better-tui/hooks/colour.ts`), built once for each terminal background `hooks/background.ts` finds (at the
-  session's start and when Terminal's settings change; a draw only reads it), each role named after the dark theme key whose colour it keeps on `#0C0C0C`
+  session's start and when Terminal's settings change; a draw only reads it) by colour correction (`correct`) from the
+  reference colours (`REFERENCE_COLOURS`, the dark theme's 68 keys as measured on 2.1.348), each role named after the
+  dark theme key whose colour it keeps on `#0C0C0C`, dimmed words that theme's `inactive`
   (Opus `claude`, Sonnet `ide`, Haiku `planMode`, Mythos `text`; effort `success`, `warning`, `error`, xhigh
   `autoAccept`; the repo and session time `permission`), the meters' green and yellow, GitLab's orange, and the
   bar's still effects, from the retired `statusbar.py`'s colours (xhigh's light `autoAcceptShimmer`, max's `rainbowRed` to
