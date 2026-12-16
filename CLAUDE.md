@@ -47,7 +47,7 @@ Each ticket stays inside one builder's area, as the roster table under `## Agent
 - Each plugin and the project plugin, by the same warning rule, with Bash: `for p in plugins/*/ .claude/plugin/; do claude plugin validate --strict "$p" || exit 1; done`.
 
 ## Install
-- Only from main, after merging: `pwsh -NoProfile -File install.ps1`. A worktree's install repoints `CLAUDE_CODE_PLUGIN_DIRS`.
+- Only from main, after merging: `pwsh -NoProfile -File install.ps1`. A worktree's install puts the branch's skills and rules on the PC.
 - `install.ps1` must parse under Windows PowerShell 5.1. The tests check it under both engines (`ParseTest_powershell` and `ParseTest_pwsh` in `tests/test_install.py`).
 - The first run on a PC does the one-time clean-slate reset (`cleanSlate` key in `~/.claude/claude-setup-state.json`); `-Check` never changes anything.
 
