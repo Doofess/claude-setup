@@ -114,7 +114,7 @@ The font is read when the session starts, so a font change needs a restart. In a
   those lines as they are.
 - **Agents** get a row showing the agent type, its model and effort, what it's doing right now, how long it has been
   running and how many tokens it has used. Its icon and verb (`Running Agent`, then `Ran Agent`) are in the
-  permission colour too. The model and effort
+  permission colour too, and a colon in the text colour follows the verb before the agent's name. The model and effort
   are drawn in the mod's own colours, as on its status bar but held still and with Fable in magenta: Opus, Sonnet, Haiku and Fable each in a
   colour of its own (Fable in magenta, apart from the verb's lavender and from every level's colour), Mythos in the
   text colour; each level in its own colour, the bolt before it too, with xhigh violet and its middle letter bold,
