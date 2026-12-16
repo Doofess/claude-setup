@@ -83,8 +83,8 @@ It works with whatever Claude Code theme you use and ships none. Under Claude Co
 The icons come from a [Nerd Font](https://www.nerdfonts.com). With another font they show as boxes, so better-tui draws them only where it recognises a Nerd Font in the terminal's own font setting, and short words otherwise (`ctx`, `5H`, `7D`, `session`) that read in any monospace font.
 
 - **Windows Terminal:** the font of the profile the session runs in (its font face, else the one in `profiles.defaults`, as Terminal itself decides).
-- **VS Code's terminal:** the first family of `terminal.integrated.fontFamily` in VS Code's user settings, else of `editor.fontFamily`.
-- A name with `Nerd Font` in it, or ending in `NF`, `NFM` or `NFP`, is a Nerd Font. Any other font, or one it cannot read, gets words.
+- **VS Code's terminal:** `terminal.integrated.fontFamily` in VS Code's user settings, else `editor.fontFamily`.
+- A name with `Nerd Font` in it, or ending in `NF`, `NFM` or `NFP`, is a Nerd Font. A list of fonts (`JetBrainsMono NF, Segoe UI Emoji`, or `Consolas, 'Symbols Nerd Font Mono'`) counts when any font in it is one, as the terminal draws an icon the first font lacks from the next that has it. Any other font, or one it cannot read, gets words.
 
 The font is read once, when a session starts: after you change it, restart Claude Code.
 

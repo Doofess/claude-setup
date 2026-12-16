@@ -196,6 +196,9 @@ const JSONC = /("(?:[^"\\\n]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\/|,(?=(?:\s|\/\/[
 
 const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value)
 
+/** Whether a text reads as Windows Terminal's settings text: JSON with comments and trailing commas. */
+export const isSettingsText = (text: string) => terminalLayers(text) !== undefined
+
 /** The entry of the profile `profileId` in a settings file's list, its guid matched in any case. */
 const entryOf = (list: unknown[], profileId: string) =>
   list.find((p): p is Json => isObject(p) && typeof p.guid === 'string' && p.guid.toLowerCase() === profileId.toLowerCase())
@@ -256,7 +259,7 @@ function backgroundOf({ layers, complete, schemes }: ProfileLayers): string | nu
   const background = (at: Json) => (at.background === undefined ? undefined : (hexIn(at.background) ?? null))
   // A layer's scheme: its background, null for a pair that follows Windows' light or dark mode (or any other form but
   // a name), undefined where it names none or one that matches nothing, which moves on down the layers.
-  const named = (at: Json) =>
+  const schemeOf = (at: Json) =>
     at.colorScheme === undefined ? undefined : typeof at.colorScheme === 'string' ? hexIn(scheme(at.colorScheme)) : null
 
   for (const found of layers.map(background)) {
@@ -270,7 +273,7 @@ function backgroundOf({ layers, complete, schemes }: ProfileLayers): string | nu
     return null
   }
 
-  for (const found of layers.map(named)) {
+  for (const found of layers.map(schemeOf)) {
     if (found !== undefined) {
       return found
     }
