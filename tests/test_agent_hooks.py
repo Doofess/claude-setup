@@ -1772,6 +1772,10 @@ public class QuietForm : System.Windows.Forms.Form {
 function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePath, $ArgumentList)
   Write-Output "started: $ArgumentList"
   Write-Output "wt: $FilePath"
+  # With FAKE_THEME_DIR, the demo's better-tui writes its generated themes there, as the mod does at session start.
+  if ($env:FAKE_THEME_DIR) {
+    foreach ($kind in 'dark', 'light') { [IO.File]::WriteAllText("$env:FAKE_THEME_DIR\better-tui-$kind.json", 'demo') }
+  }
   # With FAKE_WT_SETTINGS, Terminal's settings file as the tab finds it is kept beside it (.seen), and FAKE_WT_FROM and
   # FAKE_WT_TO are an edit someone makes to it while the demo runs.
   if ($env:FAKE_WT_SETTINGS) {
@@ -1851,7 +1855,10 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.addCleanup(shutil.rmtree, folder, True)
         png = os.path.join(folder, "a.png")
         command = self.QUIET_WINDOW + "& '%s' -Out '%s' -Wait 2 %s; exit $LASTEXITCODE" % (CAPTURE, png, " ".join(args))
-        env = dict(os.environ, QUIET_WINDOW="1" if window else "", **(env or {}))
+        # Why a scratch config folder by default: capture.ps1 puts back the generated themes there, never the user's.
+        config = tempfile.mkdtemp(prefix="capture config ")
+        self.addCleanup(shutil.rmtree, config, True)
+        env = dict(os.environ, QUIET_WINDOW="1" if window else "", **{"CLAUDE_CONFIG_DIR": config, **(env or {})})
         # Why a stub claude by default: a one-word -Prompt is checked with claude --help, never the installed engine's.
         if env["PATH"] == os.environ["PATH"]:
             env["PATH"] = self.fake_claude("echo %s\r\n" % self.TOP_USAGE)
@@ -2372,6 +2379,32 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         cfg, line, out = self.kept_settings()
         self.assertNotIn("theme", cfg, out)  # without it, the user's own theme
 
+    def test_the_generated_themes_the_demo_writes_are_put_back_as_they_were(self):
+        # PR #360 review: the demo's better-tui writes the user's own themes/better-tui-*.json for the demo's
+        # background, and every user session on that theme redraws in it; the capture puts each back as it ends.
+        for where in ("CLAUDE_CONFIG_DIR", "USERPROFILE"):
+            top = tempfile.mkdtemp(prefix="capture themes ")
+            self.addCleanup(shutil.rmtree, top, True)
+            config = top if where == "CLAUDE_CONFIG_DIR" else os.path.join(top, ".claude")
+            themes = os.path.join(config, "themes")
+            os.makedirs(themes)
+            light = b'\xef\xbb\xbf{"name": "better-tui light"}\r\n'  # the user's, bytes and all
+            with open(os.path.join(themes, "better-tui-light.json"), "wb") as f:
+                f.write(light)
+            write(themes, "other.json", "{}")
+            env = {"FAKE_THEME_DIR": themes, "CLAUDE_CONFIG_DIR": config} if where == "CLAUDE_CONFIG_DIR" else \
+                {"FAKE_THEME_DIR": themes, "CLAUDE_CONFIG_DIR": "", "USERPROFILE": top}
+            for window in (True, False):  # saved or not, the capture puts them back
+                code, out, png, settings = self.capture("-Theme", "custom:better-tui-light", window=window, env=env)
+                with open(os.path.join(themes, "better-tui-light.json"), "rb") as f:
+                    self.assertEqual(f.read(), light, "%s %s\n%s" % (where, window, out))
+                self.assertEqual(sorted(os.listdir(themes)), ["better-tui-light.json", "other.json"], out)
+                self.assertIn("put back better-tui-light.json", out)
+                self.assertIn("took out better-tui-dark.json", out)
+        code, out, png, settings = self.capture()  # nothing written: nothing said
+        self.assertNotIn("put back", out)
+        self.assertNotIn("took out", out)
+
     def test_a_demos_theme_wins_over_a_launchers(self):
         home = self.plugin_home()
         write(os.path.join(home, ".claude"), "designer-settings.json", json.dumps({"theme": "dark"}))
@@ -2890,6 +2923,19 @@ class ContrastScriptTest(unittest.TestCase):
                 code, out = self.measure(canvas, "#ffffff", colour=colour, filters=filters)
                 self.assertEqual(self.rows(out), [(4, 11, "4.48", True), (18, 25, "4.54", False)],
                                  "%s %s\n%s" % (colour, filters, out))
+
+    def test_a_capture_with_no_text_to_measure_exits_2(self):
+        # PR #360 review: a capture of an empty window, or of a theme drawn on another background, measures nothing,
+        # which is no pass.
+        code, out = self.measure(Canvas(60, 30, "#ffffff"), "#ffffff")
+        self.assertEqual(code, 2, out)
+        self.assertIn("no text row", out)
+        canvas = Canvas(80, 40, "#fafafa")  # a fill with nothing on it: no text either
+        for y in range(4, 16):
+            for x in range(30, 60):
+                canvas.pixels[y][x] = hex_rgb("#767676")
+        code, out = self.measure(canvas, "#fafafa")
+        self.assertEqual(code, 2, out)
 
     def test_a_capture_it_cannot_read_exits_2(self):
         folder = tempfile.mkdtemp(prefix="contrast test ")

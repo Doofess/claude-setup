@@ -587,6 +587,49 @@ function Read-TabProfile {
 # its name, as text, so the file's comments stay, and the finally below takes out that entry alone, so anyone's edits
 # meanwhile stay too. The guid opens the tab, and Terminal hands it to the mod as WT_PROFILE_ID. Added just before the
 # try, so nothing that can fail comes between the add and the finally that takes it out.
+# Why the generated themes are saved and put back (PR #360 review): the demo's better-tui, installed or a worktree's,
+# writes themes\better-tui-*.json in the user's own config folder for the demo's background, and every user session on
+# that theme redraws in it. Each file's bytes, or its absence, are saved here, before the demo, and the finally below
+# puts each back as it was, however the capture ends. The folder is the one the demo's engine and mod read.
+$configDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
+$themeDir = Join-Path $configDir 'themes'
+# The generated theme files in $themeDir now.
+function Get-GeneratedThemes {
+  @(Get-ChildItem -LiteralPath $themeDir -File -Force -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -like 'better-tui-*.json' })
+}
+$themesBefore = @{}
+try { foreach ($file in Get-GeneratedThemes) { $themesBefore[$file.Name] = [IO.File]::ReadAllBytes($file.FullName) } }
+catch {
+  Write-Output "refused: the generated themes in $themeDir cannot be saved to put back after the demo: $($_.Exception.Message)"
+  exit 1
+}
+# Puts each generated theme back as it was before the demo, setting $themesLeft when one could not be.
+function Restore-GeneratedThemes {
+  $now = @(Get-GeneratedThemes)
+  $names = @(@($now | ForEach-Object { $_.Name }) + @($themesBefore.Keys) | Sort-Object -Unique)
+  foreach ($themeName in $names) {
+    $path = Join-Path $themeDir $themeName
+    try {
+      if (-not $themesBefore.ContainsKey($themeName)) {
+        Remove-Item -LiteralPath $path -Force
+        Write-Output "took out $themeName, which the demo wrote, from $themeDir"
+        continue
+      }
+      $was = $themesBefore[$themeName]
+      $is = if (Test-Path -LiteralPath $path -PathType Leaf) { [IO.File]::ReadAllBytes($path) } else { $null }
+      if ($null -eq $is -or [Convert]::ToBase64String($is) -cne [Convert]::ToBase64String($was)) {
+        if (-not (Test-Path -LiteralPath $themeDir -PathType Container)) { [void](New-Item -ItemType Directory -Path $themeDir) }
+        [IO.File]::WriteAllBytes($path, $was)
+        Write-Output "put back $themeName in $themeDir as it was before the demo"
+      }
+    } catch {
+      $script:themesLeft = $true
+      Write-Output "could not put back $themeName in ${themeDir}: $($_.Exception.Message). Report it to the lead."
+    }
+  }
+}
+$themesLeft = $false
 $tabProfile = $Profile
 if ($Font) {
   $fontGuid = '{' + [guid]::NewGuid().ToString() + '}'
@@ -693,6 +736,9 @@ try {
       Write-Output "temporary profile livecheck-$token ($fontGuid) stays in ${wtFile}: $why. Report it to the lead."
     } else { Write-Output "took temporary profile livecheck-$token out of $wtFile" }
   }
+  # After the stop, so the demo writes no theme after its files are put back; a kept demo runs on, and draws in them.
+  Restore-GeneratedThemes
+  if ($Keep) { Write-Output 'the kept demo now draws in the generated themes as they were before it, dark where there was none' }
 }
-if (-not $saved -or ($Then -and -not $thenEnded) -or $fontLeft) { exit 1 }
+if (-not $saved -or ($Then -and -not $thenEnded) -or $fontLeft -or $themesLeft) { exit 1 }
 exit 0
