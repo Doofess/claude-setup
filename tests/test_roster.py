@@ -71,7 +71,6 @@ NO_BUILDER = {
     "GLOSSARY.md": "Matt's domain-modeling writes it, in the lead's grilling with the user (docs/agents/domain.md)",
     "LICENSE": "the user's own choice of licence",
     ".gitignore": "a line goes with the change that needs it, as a test does",
-    ".gitattributes": "a line goes with the change that needs it, as a test does",
     ".worktreeinclude": "a line goes with the change that needs it, as a test does (#143: the shared memory setting)",
     "devops-manifest.toml": "an entry goes with the change that needs it, so any builder edits its own feature's entry (#261)",
     "devops-manifest.schema.json": "it changes with tests/test_devops_manifest.py, which checks the manifest by it (#261)",
@@ -108,9 +107,13 @@ PLAYWRIGHT_TOOLS = {"browser_" + t for t in (
 BROWSER_JOB_TOOLS = {"browser_" + t for t in ("navigate", "resize", "wait_for", "snapshot", "take_screenshot", "close")}
 HOOK_COMMAND ='python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/'
 SUITE = "python tests/run.py"  # the whole Python suite, test classes in parallel (#91)
+# The mod suite's whole run, under the same lock as a whole Python run (#345), and mod-dev's quick unlocked run.
+MOD_SUITE = SUITE + " --mod"
+MOD_CYCLE = "claude plugin test mods/"
 # Each plugin claude-setup ships, by its folder (#289); `|| exit 1` stops at the first that fails.
-# #296: and the project plugin, .claude/plugin, validated beside them.
-PLUGINS_VALIDATE = 'for p in plugins/*/ .claude/plugin/; do claude plugin validate --strict "$p" || exit 1; done'
+# #296: and the project plugin, .claude/plugin, validated beside them. #341 (spec #334): and the repo root first, which
+# validates the marketplace, .claude-plugin/marketplace.json.
+PLUGINS_VALIDATE = 'for p in . plugins/*/ .claude/plugin/; do claude plugin validate --strict "$p" || exit 1; done'
 # An async subagent's foreground shell call moves to the background after this, whatever its timeout (2.1.332).
 SUBAGENT_FOREGROUND_CAP_S = 180
 
@@ -487,7 +490,8 @@ class RosterTest(unittest.TestCase):
                     timeouts = [int(n) for n in re.findall(r"\btimeout\D{0,20}?(\d+)", line)]
                     self.assertTrue(timeouts, "%s names no timeout: %s" % (name, line))
                     self.assertGreaterEqual(min(timeouts), 600000, "%s: %s" % (name, line))
-                    if "`%s`" % SUITE in line:
+                    # #345: the mod suite's whole run waits on the same lock, so it is timed as a whole run is.
+                    if "`%s`" % SUITE in line or "`%s`" % MOD_SUITE in line:
                         runs += 1
                         continue
                     files += 1
@@ -767,21 +771,21 @@ class RosterTest(unittest.TestCase):
 
     def test_each_area_names_its_commands(self):
         suite = SUITE
-        mod = "claude plugin test mods/session-cards"
-        validate = "claude plugin validate --strict mods/session-cards"  # #107: --strict fails on a type error
+        validate = "claude plugin validate --strict mods/better-tui"  # #107: --strict fails on a type error
         # #289: every folder under plugins/ (the lead plugin, the designer's), validated as the mod is, so a plugin
         # added later needs no new command.
         plugins = PLUGINS_VALIDATE
         for name, commands in {
-            "mod-dev": [suite, mod, validate],
+            # #341: and the marketplace it owns, by the repo root.
+            "mod-dev": [suite, MOD_CYCLE, MOD_SUITE, validate, "`claude plugin validate --strict .`"],
             # #104: each cycle runs one class; a slow seam's whole file runs through the runner's pool.
             "installer-dev": [suite, "tests.test_install.ParseTest_powershell", "install.ps1 -Check",
                               "python -m unittest tests.test_install.<Class> -q", suite + " -p test_install.py"],
             "skill-writer": [suite, "python -m unittest tests.test_agent_hooks.<Class> -q",
                              suite + " -p test_agent_hooks.py", plugins],
             "docs-writer": [suite],
-            "test-runner": [suite, mod, validate, plugins],
-            "merger": [suite, mod, validate, plugins],  # #103 item 8: the merge commit's mod is type-checked too
+            "test-runner": [suite, MOD_SUITE, validate, plugins],
+            "merger": [suite, MOD_SUITE, validate, plugins],  # #103 item 8: the merge commit's mod is type-checked too
             "live-checker": ["capture.ps1", "-NoStatusLine"],  # a docs picture is a demo window of the mod's bar (#326)
             "engine-scout": [".claude/plugin/skills/live-check/engine.ps1"],
             "machine-checker": ["install.ps1 -Check -Json"],
@@ -791,6 +795,53 @@ class RosterTest(unittest.TestCase):
         with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
             tests = f.read().split("\n## Tests\n", 1)[1].split("\n## ", 1)[0]
         self.assertIn(plugins, tests)
+
+    def test_what_agents_read_names_install_ps1_never_a_removed_launcher(self):
+        # #341 (spec #334, Q112): #338 removed install.cmd and install.sh, and with them tests/test_launchers.py; every
+        # agent file, skill, plugin, workflow and rules file runs or names install.ps1 itself.
+        gone = ("install.cmd", "install.sh", "test_launchers")
+        paths = [os.path.join(ROOT, "CLAUDE.md"), os.path.join(ROOT, "global", "CLAUDE.md")]
+        for folder in (os.path.join(ROOT, ".claude", "agents"), os.path.join(ROOT, ".claude", "hooks"), PROJECT_PLUGIN,
+                       os.path.join(ROOT, "skills"), os.path.join(ROOT, "plugins"), os.path.join(ROOT, "workflows")):
+            for dirpath, _, files in os.walk(folder):
+                paths += [os.path.join(dirpath, n) for n in files if n.endswith((".md", ".py", ".ps1", ".js", ".json"))]
+        self.assertIn(os.path.join(PROJECT_PLUGIN, "skills", "setup-check", "SKILL.md"), paths)
+        for path in paths:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+            self.assertEqual([n for n in gone if n in text], [], os.path.relpath(path, ROOT))
+
+    def test_the_tests_rules_hold_better_tuis_release_rule(self):
+        # #341 (spec #334, Q103): users get a change only through a version bump, so the rule every builder reads names
+        # the file the version lives in, which resolves and holds one, and the bump for a fix and for a feature.
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            tests = f.read().split("\n## Tests\n", 1)[1].split("\n## ", 1)[0]
+        manifest = "mods/better-tui/.claude-plugin/plugin.json"
+        rule = lines_with_text(tests, "`%s`" % manifest)
+        self.assertEqual(len(rule), 1, tests)
+        for token in ("`version`", "patch for a fix", "minor for a feature", "`mods/better-tui/`", "ADR 0003"):
+            self.assertIn(token, rule[0])
+        with open(os.path.join(ROOT, manifest), encoding="utf-8") as f:
+            self.assertRegex(json.load(f)["version"], r"^\d+\.\d+\.\d+$")
+        adr = [n for n in os.listdir(os.path.join(ROOT, "docs", "adr")) if n.startswith("0003-")]
+        self.assertEqual(len(adr), 1)
+
+    def test_every_whole_mod_suite_run_is_the_locked_one(self):
+        # #345 (wiki SIM 0031 attempt 3): the merger's mod suite timed out three runs in a row beside builders' whole
+        # Python runs, so a whole-suite step runs it under the runner's lock. Only mod-dev's per-cycle run stays plain,
+        # as a -p run does for Python.
+        for name in ROSTER:
+            for line in lines_with_text(self.agents[name][1], MOD_CYCLE):
+                self.assertEqual(name, "mod-dev", line)
+                self.assertIn("each cycle", line.lower())
+                self.assertNotIn(MOD_SUITE, line)
+        for name in ("mod-dev", "merger", "test-runner", "installer-dev", "skill-writer", "docs-writer"):
+            self.assertIn("`%s`" % MOD_SUITE, self.agents[name][1], name)
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            tests = f.read().split("\n## Tests\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("`%s`" % MOD_SUITE, tests)
+        for line in lines_with_text(tests, MOD_CYCLE):
+            self.assertIn("each cycle", line.lower())
 
     def test_every_claude_session_an_agent_starts_runs_outside_bypass(self):
         # #113 (SIM 0009 attempt 3): a `claude -p` from an agent's shell takes the user's bypass default and none of the
@@ -839,6 +890,8 @@ class RosterTest(unittest.TestCase):
             self.skipTest("not a git checkout: " + p.stderr)
         entries = {path.split("/", 1)[0] + ("/" if "/" in path else "") for path in p.stdout.splitlines()}
         self.assertIn("install.ps1", entries)
+        # #341: #338 deleted .gitattributes and NO_BUILDER kept it, so each entry there is a tracked one.
+        self.assertEqual(sorted(set(NO_BUILDER) - entries), [])
         for entry in sorted(entries - set(NO_BUILDER)):
             token = "`" + entry + ("" if entry.endswith("/") else "`")
             owners = [name for name in BUILDERS if token in rows[name] and token in self.scope(name)]

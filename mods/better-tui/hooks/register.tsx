@@ -21,8 +21,9 @@ import {
   settingsFiles,
   type Span,
 } from './bar'
-import { envBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from './background'
-import { agentRole, conversions, palette, REFERENCE, tracks, type Palette, type Role } from './colour'
+import { envBackground, fragmentFolders, isSettingsText, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from './background'
+import { nerdFont, terminalFont, vscodeFont, vscodeSettings } from './font'
+import { type AgentColour, chipOf, conversions, palette, REFERENCE, tracks, type Palette, type Role } from './colour'
 import { addPlugin, colourOf, definitions } from './definitions'
 import { folders } from './home'
 import { neon, NEON_MS } from './neon'
@@ -37,7 +38,7 @@ export { LIGHT_REFERENCE } from './background'
  * The terminal background the mod draws on (background.ts finds it): every draw reads it, so a new one draws every
  * row again in its colours. REFERENCE, today's dark background, until the session's start finds the terminal's.
  */
-const backgroundAtom = atom({ plugin: 'session-cards', key: 'background' } as const, REFERENCE)
+const backgroundAtom = atom({ plugin: 'better-tui', key: 'background' } as const, REFERENCE)
 
 /**
  * The colours of the last background asked for: the palette and the status bar's (the palette and the meter tracks).
@@ -68,6 +69,22 @@ const NO_BAR_INK: BarInk = { ...NO_INK, tracks: { low: undefined, mid: undefined
  * background reads at 4.5:1 where its word reads at 7:1, and on dark is its word's colour; a grey's is the grey.
  */
 const markOf = (role: Role): keyof Palette => (role === 'text' || role === 'dim' || role === 'pill' ? role : `${role}Mark`)
+
+/**
+ * An agent's name on its row, after the verb, as runs of Text (#348): where its definition sets a colour and colour is
+ * drawn, a chip (the name in white on its colour's fill, a space each side), else the name in the text colour; one
+ * space before it either way, outside the chip.
+ */
+function agentName(ink: Ink, colour: AgentColour | undefined, type: string): { text: string; color?: string; backgroundColor?: string }[] {
+  const fill = colour === undefined ? undefined : ink[chipOf(colour)]
+
+  return fill === undefined
+    ? [{ text: ` ${type}`, color: ink.text }]
+    : [
+        { text: ' ', color: ink.text },
+        { text: ` ${type} `, color: ink.chipText, backgroundColor: fill },
+      ]
+}
 
 
 /** Claude Code's own wrapper lines around a pasted block: `<pasted_content …>` and `</pasted_content …>`. */
@@ -233,7 +250,7 @@ export function rowText(d: Described, state: RowState, width: number): string {
 // effort level's come from the one map the status bar draws them by (./bar.ts).
 
 /**
- * A Nerd Font icon and the gap after it, or nothing where the font lacks the glyphs (SESSION_CARDS_NO_NERD_FONT): on
+ * A Nerd Font icon and the gap after it, or nothing where the font lacks the glyphs (noGlyphsIn): on
  * the cards each icon stands before words that say the same, so the words alone are the row (#317, user story 33).
  */
 const icon = (none: boolean | undefined, glyph: string, gap = ' ') => (none ? '' : `${glyph}${gap}`)
@@ -313,12 +330,15 @@ export type AgentRecord = {
   action?: string
 }
 
+/** An agent row's state word (#348, the owner's): `Running Agent` while it runs, then `Ran Agent`. */
+const agentVerb = (running: boolean) => (running ? 'Running Agent' : 'Ran Agent')
+
 /** The words of an agent row: `finishedAt` set means finished. */
 export function agentRow(a: AgentRecord, now: number) {
   const finished = a.finishedAt !== undefined
 
   return {
-    verb: finished ? 'Ran' : 'Running',
+    verb: agentVerb(!finished),
     type: a.type,
     model: a.model === undefined ? undefined : modelName(a.model),
     effort: a.effort,
@@ -338,13 +358,13 @@ export function turnLine(r: TurnRecord): { duration: string; done: string } {
 }
 
 /** Bumped on every change to an agent record and once a second while one runs. */
-const agentTick = atom({ plugin: 'session-cards', key: 'agentTick' } as const, 0)
+const agentTick = atom({ plugin: 'better-tui', key: 'agentTick' } as const, 0)
 
 /**
  * Bumped when a finished agent's record changes (a SendMessage resume brings it new steps and a second end), and
  * at the finish itself. Finished rows read this one, not the tick, so they redraw then and not every second.
  */
-const agentChange = atom({ plugin: 'session-cards', key: 'agentChange' } as const, 0)
+const agentChange = atom({ plugin: 'better-tui', key: 'agentChange' } as const, 0)
 
 /** A record changed: running rows redraw on the tick; a finished record's change reaches its row through agentChange. */
 async function bump($: Parameters<typeof update>[0], record: AgentRecord): Promise<void> {
@@ -389,7 +409,7 @@ async function bindRow(
     return
   }
 
-  const ref = { plugin: 'session-cards', key: 'promptTimes' } as const
+  const ref = { plugin: 'better-tui', key: 'promptTimes' } as const
   const { value } = await $.state.get(ref)
   const kept: PromptTimes = Array.isArray(value) ? value : []
   const open = kept.filter(r => r.row === undefined)
@@ -441,7 +461,7 @@ export function rowTime(kept: PromptTimes, requestId: string, key: string): numb
 
 /** Takes back a kept prompt that never entered (a hook's `{ drop }`, a throw beneath): it has no row. */
 async function forget($: EngineInterface, seq: number): Promise<void> {
-  const ref = { plugin: 'session-cards', key: 'promptTimes' } as const
+  const ref = { plugin: 'better-tui', key: 'promptTimes' } as const
   const { value } = await $.state.get(ref)
   await $.state.set(ref, (Array.isArray(value) ? value : []).filter(r => r.seq !== seq))
 }
@@ -489,13 +509,13 @@ async function keepTicking(
 }
 
 /** Bumped every NEON_MS while a Fable subagent runs: the frame of chalk-animation's neon on its row. */
-const neonTick = atom({ plugin: 'session-cards', key: 'neonTick' } as const, 0)
+const neonTick = atom({ plugin: 'better-tui', key: 'neonTick' } as const, 0)
 
 /** The ids of the background shells that run now: the turn-end lines read it, so they redraw as one starts or ends. */
-const runningShells = atom({ plugin: 'session-cards', key: 'runningShells' } as const, [] as string[])
+const runningShells = atom({ plugin: 'better-tui', key: 'runningShells' } as const, [] as string[])
 
 /** The status bar's figures, gathered on events and each minute (`gather`); null until first gathered. */
-const barAtom = atom({ plugin: 'session-cards', key: 'bar' } as const, null as BarData | null)
+const barAtom = atom({ plugin: 'better-tui', key: 'bar' } as const, null as BarData | null)
 
 /**
  * The status line as its last draw found it: the footer's width (`columns`, the setting's padding among them) and
@@ -504,7 +524,7 @@ const barAtom = atom({ plugin: 'session-cards', key: 'bar' } as const, null as B
  * once it has ended (`tell`): the hint line reads them, so it lays out at the status line's own width and drops its
  * pieces as soon as a command prints. Null until the status line is first drawn.
  */
-const footerAtom = atom({ plugin: 'session-cards', key: 'footer' } as const, null as { columns: number; aside: boolean } | null)
+const footerAtom = atom({ plugin: 'better-tui', key: 'footer' } as const, null as { columns: number; aside: boolean } | null)
 
 /** The bar's layout at a footer width, drawn in colour or not and with icons or words. */
 type LayoutAt = (columns: number, colourless: boolean, icons: boolean) => Layout
@@ -773,9 +793,35 @@ async function noColourIn($: EngineInterface): Promise<boolean> {
   return ((await $.env.get('NO_COLOR').catch(() => undefined)) ?? '') !== ''
 }
 
-/** SESSION_CARDS_NO_NERD_FONT set and not empty: the font lacks the Nerd Font glyphs. A refused read counts as unset. */
-async function noGlyphsIn($: EngineInterface): Promise<boolean> {
-  return ((await $.env.get('SESSION_CARDS_NO_NERD_FONT').catch(() => undefined)) ?? '') !== ''
+/**
+ * Whether the font lacks the Nerd Font glyphs (font.ts): BETTER_TUI_NERD_FONT at 1 or 0 says so either way; else the
+ * terminal's font setting, where it names a Nerd Font, has them, and any other font, or one the mod cannot read, not.
+ */
+async function noGlyphsIn($: EngineInterface, terminal?: TerminalFiles): Promise<boolean> {
+  const set = await envOf($.env.get('BETTER_TUI_NERD_FONT'))
+
+  if (set === '1' || set === '0') {
+    return set === '0'
+  }
+
+  const font = await fontIn($, terminal)
+  return font === undefined || !nerdFont(font)
+}
+
+/**
+ * The terminal's font setting: in VS Code's terminal (TERM_PROGRAM vscode), its terminal font family; in a Windows
+ * Terminal window, the face its files (`terminal`, as read already, else read now) give WT_PROFILE_ID's profile
+ * (font.ts's terminalFont). Undefined where it cannot be read.
+ */
+async function fontIn($: EngineInterface, terminal?: TerminalFiles): Promise<string | undefined> {
+  if ((await envOf($.env.get('TERM_PROGRAM'))) === 'vscode') {
+    const appData = (await envOf($.env.get('APPDATA'))) ?? ''
+    const text = appData === '' ? undefined : await $.fs.read(vscodeSettings(appData)).catch(() => undefined)
+    return text === undefined ? undefined : vscodeFont(text)
+  }
+
+  const { profileId, settings, fragments } = terminal ?? (await readTerminal($))
+  return terminalFont(settings.map(file => file.text), profileId, fragments)
 }
 
 /** Whether NO_COLOR is set, as last read: at the session's start, or at the first draw after a hot reload (which raises none). */
@@ -818,43 +864,88 @@ const envOf = (value: Promise<string | undefined>) => value.catch(() => undefine
 /** A path as the engine or the mod may spell it, for comparing: forward slashes, one case (Windows' paths are not cased). */
 const samePath = (a: string, b: string) => a.replace(/\\/g, '/').toLowerCase() === b.replace(/\\/g, '/').toLowerCase()
 
-/** The env values the resolution reads, and Windows Terminal's settings files it reads (none where it would not). */
-async function terminalEnv($: EngineInterface) {
-  const env = await envOf($.env.get('TERMINAL_BACKGROUND'))
+/**
+ * A Windows Terminal window's profile (WT_PROFILE_ID) and Terminal's settings files, which say how it draws it: none
+ * where TERM_PROGRAM says another terminal draws the window (VS Code's, an ssh session), or Terminal is not there.
+ */
+async function terminalWindow($: EngineInterface) {
   const termProgram = await envOf($.env.get('TERM_PROGRAM'))
-  const profileId = await envOf($.env.get('WT_PROFILE_ID'))
+  const profileId = (await envOf($.env.get('WT_PROFILE_ID'))) ?? ''
   const local = (await envOf($.env.get('LOCALAPPDATA'))) ?? ''
-  const skip = envBackground(env) !== undefined || (termProgram ?? '') !== '' || (profileId ?? '') === '' || local === ''
+  const skip = (termProgram ?? '') !== '' || profileId === '' || local === ''
+  const programData = skip ? '' : ((await envOf($.env.get('ProgramData'))) ?? '')
 
-  return { env, termProgram, profileId, files: skip ? [] : terminalSettings(local) }
+  return { termProgram, profileId, files: skip ? [] : terminalSettings(local), fragments: skip ? [] : fragmentFolders(local, programData) }
+}
+
+/** The text of each JSON file in Terminal's fragment folders (fragmentFolders): each app's folder, listed, then read. */
+async function fragmentTexts($: EngineInterface, roots: readonly string[]): Promise<(string | undefined)[]> {
+  const texts: (string | undefined)[] = []
+
+  for (const root of roots) {
+    for (const app of await $.fs.list(root).catch(() => [])) {
+      if (app.kind !== 'dir') {
+        continue
+      }
+
+      for (const file of await $.fs.list(`${root}/${app.name}`).catch(() => [])) {
+        if (file.kind === 'file' && file.name.toLowerCase().endsWith('.json')) {
+          texts.push(await $.fs.read(`${root}/${app.name}/${file.name}`).catch(() => undefined))
+        }
+      }
+    }
+  }
+
+  return texts
 }
 
 /**
- * The terminal background (background.ts): TERMINAL_BACKGROUND, Windows Terminal's settings, then the fallback from
- * Claude Code's theme. Undefined where `changed`, one of Terminal's settings files, cannot be read now (gone, or no
- * longer JSON): the last background stays.
+ * What Windows Terminal's files say of the window, read once for the font and the background alike: its profile
+ * (WT_PROFILE_ID), each settings file's text by path, and each fragment file's text; no file where Terminal does not
+ * draw the window (terminalWindow).
  */
-async function findBackground($: EngineInterface, changed?: string): Promise<string | undefined> {
-  const { env, termProgram, profileId, files } = await terminalEnv($)
-  const terminal: (string | undefined)[] = []
+type TerminalFiles = { profileId: string; settings: { path: string; text: string | undefined }[]; fragments: (string | undefined)[] }
+
+async function readTerminal($: EngineInterface): Promise<TerminalFiles> {
+  const { profileId, files, fragments } = await terminalWindow($)
+  const settings: TerminalFiles['settings'] = []
 
   for (const path of files) {
-    const text = await $.fs.read(path).catch(() => undefined)
+    settings.push({ path, text: await $.fs.read(path).catch(() => undefined) })
+  }
 
-    if (changed !== undefined && samePath(path, changed) && (text === undefined || terminalBackground(text, '') === undefined)) {
+  return { profileId, settings, fragments: await fragmentTexts($, fragments) }
+}
+
+/** Windows Terminal's settings files the background comes from: none where TERMINAL_BACKGROUND sets it. */
+async function backgroundFiles($: EngineInterface): Promise<string[]> {
+  const own = envBackground(await envOf($.env.get('TERMINAL_BACKGROUND'))) !== undefined
+  return own ? [] : (await terminalWindow($)).files
+}
+
+/**
+ * The terminal background (background.ts): TERMINAL_BACKGROUND, Windows Terminal's settings (`terminal`, as read
+ * already, else read now), then the fallback from Claude Code's theme. Undefined where `changed`, one of Terminal's
+ * settings files, cannot be read now (gone, or no longer settings text): the last background stays.
+ */
+async function findBackground($: EngineInterface, changed?: string, terminal?: TerminalFiles): Promise<string | undefined> {
+  const env = await envOf($.env.get('TERMINAL_BACKGROUND'))
+  const termProgram = await envOf($.env.get('TERM_PROGRAM'))
+  const { profileId, settings, fragments } = envBackground(env) !== undefined ? { profileId: '', settings: [], fragments: [] } : (terminal ?? (await readTerminal($)))
+
+  for (const { path, text } of settings) {
+    if (changed !== undefined && samePath(path, changed) && (text === undefined || !isSettingsText(text))) {
       return undefined
     }
-
-    terminal.push(text)
   }
 
   const theme = (await $.config.list().catch(() => [])).find(row => row.key === 'theme')?.value
   const setting = typeof theme === 'string' ? theme : undefined
   const { config } = await folders($)
-  const file = config === '' ? undefined : themeFile(setting, config, { name: $.plugin.name, root: $.plugin.root })
+  const file = config === '' ? undefined : themeFile(setting, config)
   const fallback = themeBackground(setting, file === undefined ? undefined : await $.fs.read(file).catch(() => undefined))
 
-  return resolveBackground({ env, termProgram, profileId, terminal, fallback })
+  return resolveBackground({ env, termProgram, profileId, terminal: settings.map(s => s.text), fragments, fallback })
 }
 
 /** Draws the mod on `background`: its colours built first, so the draws the change sets off only read them. */
@@ -864,7 +955,7 @@ async function useBackground($: EngineInterface, background: string | undefined)
   }
 
   inkFor(background)
-  const { value } = await $.state.get({ plugin: 'session-cards', key: 'background' })
+  const { value } = await $.state.get({ plugin: 'better-tui', key: 'background' })
 
   if (value !== background) {
     await update($, backgroundAtom, () => background)
@@ -899,7 +990,7 @@ async function gatherNow($: EngineInterface, sources: Sources, effort?: string |
     })
   }
 
-  const { value: before } = await $.state.get({ plugin: 'session-cards', key: 'bar' })
+  const { value: before } = await $.state.get({ plugin: 'better-tui', key: 'bar' })
   const figures = await $.session.usage().catch(() => undefined)
   const id = await $.session.model().catch(() => '')
 
@@ -1020,12 +1111,14 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     interactive = e.isInteractive
     colouring.none = await noColourIn($)
-    glyphs.none = await noGlyphsIn($)
     commandsFresh = false
     const result = await next(e)
 
-    // The terminal background, and from it every colour the mod draws.
-    await useBackground($, await findBackground($))
+    // Windows Terminal's files, read once: whether the font has the Nerd Font glyphs, and the terminal background,
+    // from which every colour the mod draws comes.
+    const terminal = await readTerminal($)
+    glyphs.none = await noGlyphsIn($, terminal)
+    await useBackground($, await findBackground($, undefined, terminal))
 
     // The bar's figures, and from now on each minute: its session time and reset times move with the clock.
     sources.interactive = interactive
@@ -1042,7 +1135,7 @@ export const register: Register = on => {
     const result = await next(e)
     const watched: string[] = []
 
-    for (const path of (await terminalEnv($)).files) {
+    for (const path of await backgroundFiles($)) {
       if (await $.fs.exists(path).catch(() => false)) {
         watched.push(path)
       }
@@ -1056,7 +1149,7 @@ export const register: Register = on => {
   on('classic.FileChanged', async ($, e, next) => {
     const result = await next(e)
 
-    if ((await terminalEnv($)).files.some(path => samePath(path, e.file_path))) {
+    if ((await backgroundFiles($)).some(path => samePath(path, e.file_path))) {
       await useBackground($, await findBackground($, e.file_path))
     }
 
@@ -1245,7 +1338,7 @@ export const register: Register = on => {
   on('turn.step', async function* ($, e, next) {
     if (e.agentId === undefined) {
       const effort = e.effort === undefined ? null : String(e.effort)
-      const { value: shown } = await $.state.get({ plugin: 'session-cards', key: 'bar' })
+      const { value: shown } = await $.state.get({ plugin: 'better-tui', key: 'bar' })
 
       if (shown !== null && shown !== undefined && (shown.effort ?? null) !== effort) {
         await update($, barAtom, d => (d === null ? d : { ...d, effort: effort ?? undefined, stepped: true }))
@@ -1305,7 +1398,7 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       commandsFresh = false
 
-      const key = { plugin: 'session-cards', key: 'turns' } as const
+      const key = { plugin: 'better-tui', key: 'turns' } as const
       const { value = [] } = await $.state.get(key)
       const seq = (value.at(-1)?.seq ?? -1) + 1
       const kept = [...value, { seq, durationMs: e.durationMs, endedAt: await $.clock.now() }].slice(-TURNS_KEPT)
@@ -1452,7 +1545,7 @@ export const register: Register = on => {
       return next(e)
     }
 
-    const { value = [] } = await $.state.get({ plugin: 'session-cards', key: 'turns' })
+    const { value = [] } = await $.state.get({ plugin: 'better-tui', key: 'turns' })
     let at = claimedTurns.get(e.requestId)
 
     if (at === DROPPED) {
@@ -1544,7 +1637,7 @@ export const register: Register = on => {
       const at = await $.clock.now()
 
       stored = await serial(async () => {
-        const ref = { plugin: 'session-cards', key: 'promptTimes' } as const
+        const ref = { plugin: 'better-tui', key: 'promptTimes' } as const
         const { value } = await $.state.get(ref)
         // An older copy of the mod kept { text: times }: that store starts over.
         const kept: PromptTimes = Array.isArray(value) ? value : []
@@ -1639,7 +1732,7 @@ export const register: Register = on => {
     }
 
     // Read at every draw, so a row the screen showed before its `session.append` draws its time once bound.
-    const { value } = await $.state.get({ plugin: 'session-cards', key: 'promptTimes' })
+    const { value } = await $.state.get({ plugin: 'better-tui', key: 'promptTimes' })
     const at = rowTime(Array.isArray(value) ? value : [], e.requestId, promptKey(text))
     const header = `${icon(glyphs.none, '\u{F007}', '  ')}You prompted${at === null ? '' : ` · ${clock(at)}`}`
 
@@ -1713,16 +1806,17 @@ export const register: Register = on => {
       // A spawn the mod never saw: the call's description and nothing else, the name in its definition's colour.
       if (record === undefined) {
         const type = asString(field(input, 'subagent_type')) || 'general-purpose'
-        const head = `${icon(none, '\u{F0C0}')}${running ? 'Running' : 'Ran'} ${type}  `
-        const colour = await colourOf($, defs, type)
+        const verb = agentVerb(running)
+        const name = agentName(ink, await colourOf($, defs, type), type)
+        const head = `${icon(none, '\u{F0C0}')}${verb}${name.map(run => run.text).join('')}  `
 
         return (
           <Box flexDirection="row">
             {!none && <Text color={ink.permissionMark}>{'\u{F0C0} '}</Text>}
             <Text color={ink.permission} bold>
-              {running ? 'Running' : 'Ran'}
+              {verb}
             </Text>
-            <Text color={colour === undefined ? ink.text : ink[agentRole(colour)]}>{` ${type}`}</Text>
+            {name.map(run => <Text color={run.color} backgroundColor={run.backgroundColor}>{run.text}</Text>)}
             <Text color={ink.text}>{`  ${cut(asString(field(input, 'description')), columns - head.length)}`}</Text>
           </Box>
         )
@@ -1737,10 +1831,9 @@ export const register: Register = on => {
       }
 
       const row = agentRow(record, now)
-      // The agent's name in the palette's shade of the colour its definition sets (#331), else in the text colour.
-      const colour = await colourOf($, defs, row.type)
-      const nameInk = colour === undefined ? ink.text : ink[agentRole(colour)]
-      const pulsing = row.verb === 'Running' && familyOf(row.model ?? '') === 'fable'
+      // The agent's name on a chip of the colour its definition sets (#331, #348), else in the text colour.
+      const name = agentName(ink, await colourOf($, defs, row.type), row.type)
+      const pulsing = record.finishedAt === undefined && familyOf(row.model ?? '') === 'fable'
       const frame = pulsing ? await read($, neonTick) : 0
       const modelRole = (row.model === undefined ? undefined : modelColour(row.model)) ?? 'text'
       const effortRole = (row.effort === undefined ? undefined : effortColour(row.effort)) ?? 'text'
@@ -1754,7 +1847,7 @@ export const register: Register = on => {
       // Without the font the bolt is the bar's dot.
       const bolt = none ? ' · ' : ' \u{F0E7} '
       const fixed =
-        `${icon(none, '\u{F0C0}')}${row.verb} ${row.type}`.length +
+        `${icon(none, '\u{F0C0}')}${row.verb}${name.map(run => run.text).join('')}`.length +
         (row.model === undefined ? 0 : [...` · ${icon(none, ROBOT)}${row.model}`].length) +
         (row.effort === undefined ? 0 : `${bolt}${row.effort}`.length) +
         2 +
@@ -1767,7 +1860,7 @@ export const register: Register = on => {
           <Text color={ink.permission} bold>
             {row.verb}
           </Text>
-          <Text color={nameInk}>{` ${row.type}`}</Text>
+          {name.map(run => <Text color={run.color} backgroundColor={run.backgroundColor}>{run.text}</Text>)}
           {row.model !== undefined && <Text color={ink.text}>{' · '}</Text>}
           {row.model !== undefined && !none && <Text color={ink[markOf(modelRole)]}>{`${ROBOT} `}</Text>}
           {row.model !== undefined && <Text color={modelText} bold={modelBold}>
@@ -1958,7 +2051,7 @@ export const register: Register = on => {
     }
 
     // The pill inverted at rest, as the engine's is under the pointer; a press opens the background tasks list. Its
-    // colour is the palette's pill, which keeps the #F2F2F2 custom:clear gives the theme's `background` on REFERENCE.
+    // colour is the palette's pill, which keeps the #F2F2F2 the retired custom:clear gave the theme's `background` on REFERENCE.
     return (
       <Box flexDirection="row">
         {parts.map(part =>

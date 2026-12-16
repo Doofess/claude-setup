@@ -47,16 +47,16 @@
   5. Removes the retired visual setup (custom theme, status line, readable-session mod, keybinding, Windows Terminal
      Readable scheme) from the machine, then the retired status bar: our statusLine (statusbar.py, --labels or not),
      ~/.claude/statusbar.py and ~/.claude/statusbar-overflow (both in step 1's backup). Another app's status line stays
-     and is named; while its command calls ~/.claude/statusbar.py, that file stays too, and the output says so
+     and is named; while its command calls ~/.claude/statusbar.py, that file stays too, and the output says so. A delete
+     Windows refuses (a file in use) is a warning naming the path, the install goes on and the next run deletes it
   6. Installs a Nerd Font through winget when the machine has none, and sets terminal/profile.json's font (face and
      cellHeight) as the Windows Terminal default font whenever it differs, and drops a font face or cellHeight set
-     on any profile, so every profile looks the same. Then (under -SkipFont too) sets SESSION_CARDS_NO_NERD_FONT=1 in
-     the settings env exactly while the machine still has no Nerd Font, so the session-cards mod draws words for its
-     icons; the run that installs one takes it out. No colour scheme is set: every profile keeps its own
-  7. Maps Claude Code's theme to the session-cards plugin's: unset, dark or the retired custom:clear becomes
-     custom:session-cards:clear and light custom:session-cards:clear-light (any other pick stays), recorded in the
-     state file (`replacedTheme`); then deletes ~/.claude/themes/clear.json (into step 1's backup's themes\). Full
-     installs only, after the step 4 merge
+     on any profile, so every profile looks the same. No colour scheme is set: every profile keeps its own
+  7. Clears the mod settings earlier installs wrote: the retired themes become Claude Code's own,
+     custom:session-cards:clear and the older custom:clear dark and custom:session-cards:clear-light light, recorded
+     in the state file (`replacedTheme`; any other theme stays), SESSION_CARDS_NO_NERD_FONT leaves the settings env,
+     and ~/.claude/themes/clear.json is deleted (into step 1's backup's themes\). Full installs only, after the step 4
+     merge
   8. Sets the Windows Terminal start folder, adds a profile block that leaves System32 for C:\dev to both the PowerShell 7
      and the Windows PowerShell 5.1 profile, and sets the 5.1 execution policy to RemoteSigned for this user when it is
      stricter and no group policy pins it
@@ -78,14 +78,18 @@
      .claude/settings.json the uninstall rewrites. Then, on every run and after step 2, the designer plugins: a
      checkout of logo-design-skill's repo at the commit read (e9eaddc) in %LOCALAPPDATA%\designer-tools, added as the
      logo-design-skill marketplace (one known from anywhere else is removed first), then logo-design and
-     frontend-design installed at user scope and turned off there
- 11. Checks the session-cards mod is in CLAUDE_CODE_PLUGIN_DIRS (this clone's, or a worktree's main checkout's) and
-     that this clone's own mods/session-cards (a worktree's, not main's) passes `claude plugin validate --strict`
- 12. Prints the `Same experience` table (font, the settings file, Claude Code theme (any but a missing custom one),
-     status line (none of ours; another app's reads kept), the no-Nerd-Font switch, Opus
-     5.5's auto-compact window, mod folder, tool versions and the native Claude Code install, the global rules file,
+     frontend-design installed at user scope and turned off there. Then the mod, better-tui@rotemgrinhut, as any user
+     gets it: installed at user scope from this repo's marketplace on GitHub (Doofess/claude-setup, added first when
+     Claude Code lacks the rotemgrinhut marketplace) when it is missing, else that marketplace refreshed and the plugin
+     updated (`claude plugin update`, which moves it only to a new version), and turned on there when it is off. Step 4
+     takes the clone's mod folder, each worktree's and an older clone's out of env.CLAUDE_CODE_PLUGIN_DIRS, where a
+     folder of the same plugin name would win over the installed copy; the PC's other entries stay
+ 11. Prints the `Same experience` table (font, the settings file, Claude Code theme (any but a missing custom one or
+     a retired one, custom:clear included), status line (none of ours; another app's reads kept), Opus
+     5.5's auto-compact window, tool versions and the native Claude Code install, the global rules file,
      the saved workflows, the agent-wiki clone, this clone's and the wiki's commit identities, the pre-merge gate
-     script, no retired skill folder or agent file, the two plugin copies, ruff, Biome, Matt Pocock's plugin on at user scope, the designer's tools and the newest Photoshop ProgID, the designer's
+     script, no retired skill folder or agent file, the two plugin copies, ruff, Biome, Matt Pocock's plugin and
+     better-tui each installed and on at user scope, the designer's tools and the newest Photoshop ProgID, the designer's
      settings file, launcher, the file each shell (Windows PowerShell, PowerShell 7, Git Bash, cmd) runs for
      `designer`, the lead launcher and the file each shell runs for `lead`, the taste-notes folder and the designer
      plugins, and the OneDrive sync's folder, shared memory, keybindings and memory
@@ -101,7 +105,7 @@
   Retired with #324: no colour scheme is set any more, so it does nothing. Still taken, so an older command line runs.
 
 .PARAMETER Check
-  Run only the checks (session cards mod, `Same experience`): nothing is backed up, copied, merged,
+  Run only the checks (`Same experience`): nothing is backed up, copied, merged,
   cloned, fetched or installed, and no file changes. Exits 1 when a check fails. A wiki that is only behind its remote
   reads `kept`, since the next full run fast-forwards it.
 
@@ -207,22 +211,38 @@ function Merge-Json($existing, $incoming) {
   return $incoming
 }
 
-# CLAUDE_CODE_PLUGIN_DIRS is ';'-separated. Entries compare ignoring slash style, trailing slash and case. The result is
-# the machine's other entries, then ours (once): an existing entry ending in /mods/session-cards (an older clone or
-# worktree path) is replaced by ours, every other entry stays.
+# A folder path as a key: slash style, trailing slash and case ignored.
 function Format-DirKey([string]$d) { ($d.Trim() -replace '\\', '/').TrimEnd('/').ToLowerInvariant() }
-function Merge-PluginDirs([string]$current, [string]$ours) {
-  $mine = @($ours.Split(';') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-  $mineKeys = @($mine | ForEach-Object { Format-DirKey $_ })
-  $keep = @()
-  foreach ($d in $current.Split(';')) {
-    $d = $d.Trim()
-    if (-not $d) { continue }
-    $k = Format-DirKey $d
-    if ($k.EndsWith('/mods/session-cards') -or $mineKeys -contains $k) { continue }
-    $keep += $d
+
+# The clone's mod folders out of env.CLAUDE_CODE_PLUGIN_DIRS (';'-separated), #336 (spec #334): the template put this
+# clone's there until the mod came from its marketplace, as better-tui@rotemgrinhut, and a folder of the same plugin name
+# in the variable would win over that installed copy (2.1.347). An entry goes when it is a folder in a mods folder inside
+# $repoDir's main checkout (Get-MainCheckout): the clone's own, or a worktree's under it, one removed since included;
+# compared ignoring slash style, trailing slash and case (Test-UnderFolder). So does, anywhere (an older clone's, its
+# worktrees'), a folder in a mods folder named as the mod was before it became better-tui ($retired, the whole name in
+# any case; the coordinator's ruling of 2026-12-16: nothing loads the mod from a folder any more). It is the retired
+# name, data for this step, not the mod's folder now: a rename of that folder leaves it as it is. The PC's other entries
+# stay, in their order, and the variable goes when none is left. Changes $settings; returns each entry removed, as it was
+# written.
+function Remove-ClonePluginDirs($settings, [string]$repoDir, [scriptblock]$git = { & git @args }) {
+  $retired = 'session-cards'
+  $envProp = $settings.PSObject.Properties['env']
+  if (-not $envProp -or -not ($envProp.Value -is [System.Management.Automation.PSCustomObject])) { return @() }
+  $pd = $envProp.Value.PSObject.Properties['CLAUDE_CODE_PLUGIN_DIRS']
+  if (-not $pd) { return @() }
+  $main = Get-MainCheckout $repoDir $git
+  $keep = @(); $gone = @()
+  foreach ($d in ([string]$pd.Value).Split(';')) {
+    $e = $d.Trim()
+    if (-not $e) { continue }
+    $parts = @(($e -replace '/', '\').Split('\') | Where-Object { $_ })
+    $inMods = $parts.Count -ge 2 -and $parts[-2] -ieq 'mods'
+    if ($inMods -and ($parts[-1] -ieq $retired -or (Test-UnderFolder $e $main))) { $gone += $e } else { $keep += $e }
   }
-  return (($keep + $mine) -join ';')
+  if (-not $gone.Count) { return @() }
+  if ($keep.Count) { $envProp.Value | Add-Member -NotePropertyName $pd.Name -NotePropertyValue ($keep -join ';') -Force }
+  else { $envProp.Value.PSObject.Properties.Remove($pd.Name) }
+  return $gone
 }
 
 # Merges the repo's settings.json (template) into the machine's (current). Keys:
@@ -234,9 +254,11 @@ function Merge-PluginDirs([string]$current, [string]$ours) {
 #                   a key it sets (claude-opus-5-5's autoCompactWindow) is put back on every install
 #   everything else replaced wholesale by the repo's value
 # A key the template does not hold stays as the PC has it. theme and statusLine left the template with #324: step 5
-# takes our own status line out (Remove-RetiredStatusBar, another app's stays, #209) and step 7 maps a plain or unset
-# theme to the session-cards plugin's (Install-PluginTheme).
-# CLAUDE_CODE_PLUGIN_DIRS inside env is a union (see Merge-PluginDirs), so a machine's own mod folders survive.
+# takes our own status line out (Remove-RetiredStatusBar, another app's stays, #209). Step 7 moves only the retired
+# themes (the mod's two retired plugin themes and the older custom:clear) to dark and light, and takes out the retired SESSION_CARDS_NO_NERD_FONT env
+# variable, which no template held (Clear-RetiredModSettings, #337). env.CLAUDE_CODE_PLUGIN_DIRS left it with #336:
+# step 4 takes the mod's folders out of the PC's (Remove-ClonePluginDirs), and step 10e installs the mod from its
+# marketplace.
 # "<repo>" in a template string value stands for this clone's path (forward slashes).
 function Merge-ClaudeSettings($current, $template, [string]$repoDir) {
   $repoFwd = $repoDir -replace '\\', '/'
@@ -255,8 +277,6 @@ function Merge-ClaudeSettings($current, $template, [string]$repoDir) {
       } else {
         foreach ($v in $ours.PSObject.Properties) {
           $val = $v.Value
-          $cur = $existing.Value.PSObject.Properties[$v.Name]
-          if ($v.Name -eq 'CLAUDE_CODE_PLUGIN_DIRS' -and $cur) { $val = Merge-PluginDirs ([string]$cur.Value) ([string]$val) }
           $existing.Value | Add-Member -NotePropertyName $v.Name -NotePropertyValue $val -Force
         }
       }
@@ -946,31 +966,50 @@ function Remove-VisualKeybinding($kb) {
   return $done
 }
 
-# ---- The session-cards mod as the only status bar, and Claude Code in its themes (#324, spec #317) ----
-# The theme a full install leaves (user stories 29 to 31): an unset theme (Claude Code's default, dark), `dark` and the
-# retired user-level `custom:clear` become the session-cards plugin's clear, and `light` its clear-light, named as
-# Claude Code's `theme` setting names a plugin theme, custom:<plugin>:<file name> (observed on 2.1.337); a mod cannot
-# set one itself ($.config.set refuses a custom: value, 2.1.346). Every other value (auto, the daltonized and ANSI
-# themes, another custom theme) is the user's pick and stays. The value it replaced goes to the state file as
-# replacedTheme ({theme: <the old value, null for unset>, with: <the new one>}), so it can be put back. Then the retired
-# copy ~/.claude/themes/clear.json, which custom:clear named, is copied into $backup\themes and deleted, so the plugin's
-# is the one clear; the user's other themes stay. Returns Replaced and Theme, both $null when nothing was mapped, and
-# Removed, whether the copy was deleted.
-function Install-PluginTheme([string]$settingsPath, [string]$statePath, [string]$claudeDir, [string]$backup) {
+# ---- The better-tui mod as the only status bar (#324, spec #317), and the mod settings it no longer needs (#337) ----
+# The retired themes, as Claude Code's `theme` setting names them, each with the built-in theme that replaces it: the
+# two the mod shipped as the session-cards plugin, its name before better-tui (#339 dropped them; custom:<plugin>:<file
+# name>, observed on 2.1.337), and the older user-level custom:clear, which a PC that never ran #324's install can still
+# have (its themes\clear.json is retired too). The one list Clear-RetiredModSettings moves and Get-ThemeRow fails, so
+# the two cannot drift apart (the owner's Q162).
+function Get-RetiredThemes {
+  [pscustomobject]@{ Theme = 'custom:session-cards:clear'; With = 'dark' }
+  [pscustomobject]@{ Theme = 'custom:session-cards:clear-light'; With = 'light' }
+  [pscustomobject]@{ Theme = 'custom:clear'; With = 'dark' }
+}
+
+# The mod settings earlier installs wrote, which the mod no longer needs (#337, spec #334 user stories 17 and 18): it
+# ships no themes and recognises a Nerd Font itself. A retired theme (Get-RetiredThemes) becomes the built-in theme
+# listed with it: the old plugin's clear and the older custom:clear `dark`, its clear-light `light`. Each name is
+# case-sensitive, as Claude Code reads it. The value replaced goes to the
+# state file as replacedTheme ({theme: <the old value>, with: <the new one>}), so it can be put back. Any other theme
+# is the PC's own pick and stays: the installer maps no theme any more (an unset, dark or light one needs no move).
+# SESSION_CARDS_NO_NERD_FONT, #324's no-Nerd-Font switch, leaves the settings env whatever its value; env counts only in
+# its exact case, as Claude Code reads it, so a mis-cased Env stays as it is. settings.json is written once, and only
+# when something changed. Then the retired copy $claudeDir\themes\clear.json, which custom:clear named, is copied into
+# $backup\themes and deleted, whatever the theme; the user's other themes stay. Returns Replaced and Theme (both $null
+# when the theme stayed), NoNerdFont (the switch was removed) and Removed (the clear copy was deleted).
+function Clear-RetiredModSettings([string]$settingsPath, [string]$statePath, [string]$claudeDir, [string]$backup) {
   $settings = ConvertFrom-JsonExact (Read-Utf8 $settingsPath)
   $p = Get-ExactProperty $settings 'theme'
   $old = $null
-  if ($p) { $old = $p.Value }
   $new = $null
-  if ($null -eq $old -or $old -ceq 'dark' -or $old -ceq 'custom:clear') { $new = 'custom:session-cards:clear' }
-  elseif ($old -ceq 'light') { $new = 'custom:session-cards:clear-light' }
-  if ($new) {
-    $settings | Add-Member -NotePropertyName theme -NotePropertyValue $new -Force
-    Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $settings) + "`n")
-    Set-StateValue $statePath 'replacedTheme' ([pscustomobject]@{ theme = $old; with = $new })
-  } else {
-    $old = $null
+  if ($p -and $p.Value -is [string]) {
+    foreach ($t in Get-RetiredThemes) { if ($p.Value -ceq $t.Theme) { $new = $t.With } }
   }
+  if ($new) {
+    $old = $p.Value
+    $settings | Add-Member -NotePropertyName theme -NotePropertyValue $new -Force
+  }
+  $name = 'SESSION_CARDS_NO_NERD_FONT'
+  $envProp = Get-ExactProperty $settings 'env'
+  $envObj = if ($envProp -and (Test-IsObject $envProp.Value)) { $envProp.Value } else { $null }
+  $switch = [bool]($envObj -and $envObj.PSObject.Properties[$name])
+  if ($switch) { $envObj.PSObject.Properties.Remove($name) }
+  if ($new -or $switch) {
+    Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $settings) + "`n")
+  }
+  if ($new) { Set-StateValue $statePath 'replacedTheme' ([pscustomobject]@{ theme = $old; with = $new }) }
   $copy = Join-Path $claudeDir 'themes\clear.json'
   $removed = $false
   if (Test-Path -LiteralPath $copy -PathType Leaf) {
@@ -980,16 +1019,19 @@ function Install-PluginTheme([string]$settingsPath, [string]$statePath, [string]
     Remove-Item -LiteralPath $copy -Force
     $removed = $true
   }
-  [pscustomobject]@{ Replaced = $old; Theme = $new; Removed = $removed }
+  [pscustomobject]@{ Replaced = $old; Theme = $new; NoNerdFont = $switch; Removed = $removed }
 }
 
-# statusbar.py retires (user stories 37 to 39): the session-cards mod draws the bar. On every full install this takes
+# statusbar.py retires (user stories 37 to 39): the better-tui mod draws the bar. On every full install this takes
 # out of $settings (changed in place) our own status line entry (Get-StatusLineOwner's 'ours', --labels or not; another
 # app's stays, #209), deletes $claudeDir\statusbar.py, and deletes the bar's overflow folder, statusbar-overflow, which a
 # session still open during an install can write again. The file stays while another app's status line command still
 # names a statusbar.py under a .claude folder (a wrapper, a pipe): that app would break without it. Step 1's backup holds
-# the file. Returns StatusLine (the entry was removed), File ('deleted', 'kept' or 'none'), Overflow (the folder was
-# deleted) and KeptFor (the command that keeps the file, else '').
+# the file. A delete Windows refuses (a file in use: a session from an earlier install still running the old bar, or
+# writing its overflow file) stops nothing (#333, the owner's Q111): it is reported in Failed and the next run deletes
+# what is left. Returns StatusLine (the entry was removed), File ('deleted', 'kept', 'failed' or 'none'), Overflow (the
+# folder was deleted), KeptFor (the command that keeps the file, else '') and Failed (Path and Error of each delete that
+# failed: the file, the overflow folder).
 function Remove-RetiredStatusBar($settings, [string]$claudeDir, [string]$homeDir = $HOME) {
   $sl = Get-ExactProperty $settings 'statusLine'
   $c = if ($sl -and (Test-IsObject $sl.Value)) { Get-ExactProperty $sl.Value 'command' } else { $null }
@@ -1001,71 +1043,38 @@ function Remove-RetiredStatusBar($settings, [string]$claudeDir, [string]$homeDir
   $keptFor = ''
   $foreign = Get-ForeignStatusLine $settings $homeDir
   if ($foreign -and $foreign -match '\.claude[\\/]statusbar\.py(?![\w.])') { $keptFor = $foreign }
+  $failed = @()
   $file = 'none'
   $bar = Join-Path $claudeDir 'statusbar.py'
   if (Test-Path -LiteralPath $bar -PathType Leaf) {
-    if ($keptFor) { $file = 'kept' } else { Remove-Item -LiteralPath $bar -Force; $file = 'deleted' }
+    if ($keptFor) { $file = 'kept' }
+    else {
+      try { Remove-Item -LiteralPath $bar -Force -ErrorAction Stop; $file = 'deleted' }
+      catch { $file = 'failed'; $failed += [pscustomobject]@{ Path = $bar; Error = $_.Exception.Message } }
+    }
   }
   $overflow = Join-Path $claudeDir 'statusbar-overflow'
   $gone = $false
-  if (Test-Path -LiteralPath $overflow) { Remove-Item -LiteralPath $overflow -Recurse -Force; $gone = $true }
-  [pscustomobject]@{ StatusLine = $line; File = $file; Overflow = $gone; KeptFor = $keptFor }
-}
-
-# The no-Nerd-Font switch (user stories 33 and 34): the session-cards mod draws short words for its Nerd Font glyphs, on
-# the bar and the cards, while SESSION_CARDS_NO_NERD_FONT is set and not empty. The install writes it as "1" into the
-# settings env only while the PC has no Nerd Font ($hasNerdFont, read after the font step, so the run that installs
-# one gives glyphs) and takes it out, whatever its value, once one is there. The PC's other variables stay. env counts
-# only in its exact case, as Claude Code reads it (Get-ExactProperty, as Get-NoNerdFontRow reads it): a mis-cased Env is
-# never written to or removed from. With a lone mis-cased block (Env, no env) it refuses, named, as the merge does
-# (Read-SettingsForMerge), since one object cannot hold env beside Env. Changes $settings in place; returns 'set',
-# 'removed' or '' (nothing to change).
-function Set-NoNerdFontEnv($settings, [bool]$hasNerdFont) {
-  $name = 'SESSION_CARDS_NO_NERD_FONT'
-  $envProp = Get-ExactProperty $settings 'env'
-  $envObj = if ($envProp -and (Test-IsObject $envProp.Value)) { $envProp.Value } else { $null }
-  $have = if ($envObj) { $envObj.PSObject.Properties[$name] } else { $null }
-  if ($hasNerdFont) {
-    if (-not $have) { return '' }
-    $envObj.PSObject.Properties.Remove($name)
-    return 'removed'
+  if (Test-Path -LiteralPath $overflow) {
+    try { Remove-Item -LiteralPath $overflow -Recurse -Force -ErrorAction Stop; $gone = $true }
+    catch { $failed += [pscustomobject]@{ Path = $overflow; Error = $_.Exception.Message } }
   }
-  if ($have -and $have.Value -ceq '1') { return '' }
-  if (-not $envProp) {
-    $mis = @(Get-ExactProperties $settings | Where-Object { $_.Name -ieq 'env' -and (Test-IsObject $_.Value) })
-    if ($mis.Count) { throw "settings.json has a mis-cased block that Claude Code does not read (its settings keys are case-sensitive): $($mis[0].Name). Rename it to env, or delete it, then run the install again." }
-  }
-  if (-not $envObj) {
-    $envObj = [pscustomobject]@{}
-    $settings | Add-Member -NotePropertyName env -NotePropertyValue $envObj -Force
-  }
-  $envObj | Add-Member -NotePropertyName $name -NotePropertyValue '1' -Force
-  'set'
-}
-
-# The `No-Nerd-Font switch` row: SESSION_CARDS_NO_NERD_FONT in the settings env is "1" exactly while the PC has no Nerd
-# Font, as Set-NoNerdFontEnv leaves it. env counts only in its exact case, as Claude Code reads it; the variable's
-# name in any case, as Windows reads it.
-function Get-NoNerdFontRow($settings, [bool]$hasNerdFont) {
-  $envProp = Get-ExactProperty $settings 'env'
-  $p = if ($envProp -and (Test-IsObject $envProp.Value)) { $envProp.Value.PSObject.Properties['SESSION_CARDS_NO_NERD_FONT'] } else { $null }
-  [pscustomobject]@{
-    Expected = $(if ($hasNerdFont) { 'unset (a Nerd Font is installed)' } else { '1 (no Nerd Font on this PC)' })
-    Actual = $(if ($p) { [string]$p.Value } else { 'unset' })
-    Ok = [bool]($(if ($hasNerdFont) { -not $p } else { $p -and ([string]$p.Value) -ceq '1' }))
-  }
+  [pscustomobject]@{ StatusLine = $line; File = $file; Overflow = $gone; KeptFor = $keptFor; Failed = @($failed) }
 }
 
 # The `Claude Code theme` row (user story 41): any built-in theme, auto, an unset one or a plugin's
-# (custom:<plugin>:<name>) is a real choice and passes; it fails only on a user custom theme, custom:<name>, whose
-# $claudeDir\themes\<name>.json is not there, as Claude Code then falls back to its default. The key counts only in its
-# exact case, as Claude Code reads it.
+# (custom:<plugin>:<name>) is a real choice and passes; it fails on a user custom theme, custom:<name>, whose
+# $claudeDir\themes\<name>.json is not there, as Claude Code then falls back to its default, and on each retired theme
+# (Get-RetiredThemes: the mod's two old plugin themes, #337, and custom:clear, even with its themes\clear.json there,
+# the owner's Q162), which the next full install moves (Clear-RetiredModSettings). The key counts only in its exact
+# case, as Claude Code reads it.
 function Get-ThemeRow($settings, [string]$claudeDir) {
   $p = Get-ExactProperty $settings 'theme'
   $theme = if ($p) { [string]$p.Value } else { '' }
   $ok = $true
   $m = [regex]::Match($theme, '^custom:([^:]+)$')
   if ($m.Success) { $ok = Test-Path -LiteralPath (Join-Path $claudeDir "themes\$($m.Groups[1].Value).json") -PathType Leaf }
+  foreach ($t in Get-RetiredThemes) { if ($theme -ceq $t.Theme) { $ok = $false } }
   [pscustomobject]@{
     Expected = 'a built-in, plugin or existing custom theme, or unset'
     Actual = $(if ($p) { $theme } else { 'unset' })
@@ -1730,7 +1739,7 @@ function Get-RuffVersion([scriptblock]$ruff) {
 # the code is matched, never its text (the PC's language). $elevated (this run's own token) picks the wording: an
 # elevated run is the user's terminal; otherwise something elevated winget alone (winget-cli #6701). The install never
 # skips such a package itself: with UAC off (EnableLUA=0) the token is an administrator's and winget installs it fine.
-# No launcher is named: the install may start from install.cmd, install.sh or install.ps1.
+# No command is named: Claude Code may run the install, or the user from any shell.
 function Get-WingetAdminRefusal([string]$name, [bool]$elevated) {
   if ($elevated) {
     return "${name}: the install runs as administrator, and winget installs $name only for your user from a normal terminal: open one without admin and run the install again"
@@ -2192,8 +2201,7 @@ function Install-DesignerLauncher([string]$binDir, [string]$settingsPath, [strin
 # The `lead` command (#293, spec #285, stories 7 to 14): run anywhere in a project, it starts that project's lead agent
 # from the repo's top level. It refuses a worktree (C17), so a lead never runs another branch's settings, and a typed
 # --agent, --settings or --plugin-dir (C29): two --settings do not merge, the last wins whole (2.1.346). Plugins load by
-# --plugin-dir alone, never by CLAUDE_CODE_PLUGIN_DIRS, whose value would replace the user-level one that loads the
-# session-cards mod. It lives beside the designer command, in the folder the install puts on the user Path.
+# --plugin-dir alone, never by CLAUDE_CODE_PLUGIN_DIRS, whose value would replace the PC's own user-level one. It lives beside the designer command, in the folder the install puts on the user Path.
 
 # The two files of the `lead` command in $binDir: lead.cmd, which cmd and both PowerShells run, and lead, the bash script
 # Git Bash runs (as Get-DesignerLauncherFiles' two). Each finds the git top level, stops on a worktree, finds the one
@@ -2993,7 +3001,7 @@ function Get-LeadSettings([string]$projectDir) {
 # The `Lead settings` row for Get-LeadSettings' $lead: ok when it found one lead file and that file is a JSON object
 # setting none of advisorModel, autoMemoryDirectory and env.CLAUDE_CODE_PLUGIN_DIRS (C15). A --settings file outranks
 # .claude/settings.local.json, which keeps the advisor and the shared memory per PC, and its env value of
-# CLAUDE_CODE_PLUGIN_DIRS replaces the user-level one that loads the session-cards mod (2.1.346; agent-wiki
+# CLAUDE_CODE_PLUGIN_DIRS replaces the PC's own user-level one (2.1.346; agent-wiki
 # shared/notes/claude-code/2026-12-12-settings-flag-memory-advisor-precedence-2.1.346.md). Settings keys are read in
 # their exact case, as Claude Code reads them; an env name in any case, as Windows keeps one variable whatever its case.
 function Get-LeadSettingsRow($lead) {
@@ -3460,9 +3468,11 @@ function Get-UserPluginState([string]$id, [string]$userSettingsFile, [scriptbloc
 # exits 0, 2.1.332). The user-scope commands run in $runDir, no clone, as Install-DesignerPlugins's do: an install in a
 # clone can rewrite its tracked .claude/settings.json (2.1.332). A project-scope uninstall runs in the folder its install
 # was made from, as the CLI takes the project from where it runs, and that folder's .claude/settings.json, which the CLI
-# rewrites, gets its bytes back: the installer changes no file of a clone. Returns Done (each change), Failures (each
-# with its reason) and Gone (each install's folder that is no longer there: its record stays and loads nothing).
-function Install-UserPlugin([string]$id, [string]$marketplace, [string]$source, [string]$knownPath, [string]$userSettingsFile, [string]$runDir, [scriptblock]$claude = { & claude @args }) {
+# rewrites, gets its bytes back: the installer changes no file of a clone. With -Update (better-tui, #336), a plugin
+# already installed at user scope is updated first: its marketplace refreshed, then `claude plugin update`, which moves
+# it only to a new version (2.1.347); a failed one leaves the installed copy, on. Returns Done (each change), Failures
+# (each with its reason) and Gone (each install's folder that is no longer there: its record stays and loads nothing).
+function Install-UserPlugin([string]$id, [string]$marketplace, [string]$source, [string]$knownPath, [string]$userSettingsFile, [string]$runDir, [scriptblock]$claude = { & claude @args }, [switch]$Update) {
   $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
   $r = [pscustomobject]@{ Done = @(); Failures = @(); Gone = @() }
   # Runs one CLI command in the current folder; returns whether it worked, and records it in Done or, with its last
@@ -3487,6 +3497,8 @@ function Install-UserPlugin([string]$id, [string]$marketplace, [string]$source, 
       if ($null -eq $names -or @($names) -notcontains $marketplace) { [void](& $run @('plugin', 'marketplace', 'add', $source, '--scope', 'user')) }
       [void](& $run @('plugin', 'install', $id, '--scope', 'user'))
       $st = Get-UserPluginState $id $userSettingsFile $claude
+    } elseif ($Update) {
+      if (& $run @('plugin', 'marketplace', 'update', $marketplace)) { [void](& $run @('plugin', 'update', $id, '--scope', 'user')) }
     }
     if ($st.State -eq 'off') { [void](& $run @('plugin', 'enable', $id, '--scope', 'user')) }
     # The project-scope installs go only once a fresh read shows it on at user scope with no error, as the row's ok:
@@ -3527,9 +3539,9 @@ function Install-UserPlugin([string]$id, [string]$marketplace, [string]$source, 
   return $r
 }
 
-# The `Matt Pocock plugin` row from Get-UserPluginState's $s: ok when $id is installed and on at user scope with no
-# error. Reads only.
-function Get-MattPluginRow($s, [string]$id) {
+# The row $name (`Matt Pocock plugin`, `better-tui plugin`) from Get-UserPluginState's $s: ok when $id is installed and on
+# at user scope with no error. Reads only.
+function Get-UserPluginRow($s, [string]$id, [string]$name) {
   $actual = 'claude plugin list --json printed no readable JSON'
   if ($s.State -eq 'on') { $actual = 'installed and on at user scope' }
   elseif ($s.State -eq 'off') { $actual = 'off at user scope' }
@@ -3537,7 +3549,7 @@ function Get-MattPluginRow($s, [string]$id) {
   if ($s.Error) { $actual = "${actual}: $($s.Error)" }
   $status = 'FAIL'
   if ($s.State -eq 'on' -and -not $s.Error) { $status = 'ok' }
-  [pscustomobject]@{ Name = 'Matt Pocock plugin'; Expected = "$id installed and on at user scope"; Actual = $actual; Status = $status }
+  [pscustomobject]@{ Name = $name; Expected = "$id installed and on at user scope"; Actual = $actual; Status = $status }
 }
 
 # ---- agent-wiki ----
@@ -3657,8 +3669,9 @@ function Get-GitIdentity([string]$dir, [scriptblock]$git = { & git @args }) {
   return [pscustomobject]$id
 }
 
-# What the user types when the claude-setup clone at $dir has no identity and gh could not give one.
-function Get-RepoIdentityFix([string]$dir) { "gh auth login, then & `"$(Join-Path $dir 'install.cmd')`"" }
+# What the user types when the claude-setup clone at $dir has no identity and gh could not give one: the install as Q112
+# decided it (no launcher since #338), which cmd, both PowerShells and Git Bash all run as typed.
+function Get-RepoIdentityFix([string]$dir) { "gh auth login, then pwsh -NoProfile -File `"$(Join-Path $dir 'install.ps1')`"" }
 
 # The claude-setup clone's commit identity (#105). A `git clone` writes none and neither PC has a global one, so a
 # builder's first commit failed with "Author identity unknown" and the wiki (Set-WikiIdentity) had nothing to copy. Each
@@ -4240,7 +4253,7 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
   [pscustomobject]@{ Expected = ($want -join '; '); Actual = ($have -join '; '); Ok = $ok }
 }
 
-# The `Status line command` row (#324, user story 40): the session-cards mod draws the bar, so no command of ours
+# The `Status line command` row (#324, user story 40): the better-tui mod draws the bar, so no command of ours
 # (statusbar.py, --labels or not) and none of the retired visual setup's; the next install takes either out. None, an
 # empty one or another app's passes, the last Kept: the mod's bar steps aside while it prints something, and it is
 # neither run nor judged here (#209). Its keys count only in their exact case, as Claude Code reads them.
@@ -4250,42 +4263,11 @@ function Get-StatusLineRow($settings, [string]$homeDir = $HOME) {
   $cmd = if ($c) { [string]$c.Value } else { '' }
   $owner = if ($cmd.Trim()) { Get-StatusLineOwner $cmd $homeDir } else { 'none' }
   [pscustomobject]@{
-    Expected = 'none of ours (the session-cards mod draws the bar)'
+    Expected = 'none of ours (the better-tui mod draws the bar)'
     Actual = $(if ($cmd) { $cmd } else { 'unset' })
     Ok = [bool]($owner -ne 'ours' -and $owner -ne 'retired')
     Kept = [bool](Get-ForeignStatusLine $settings $homeDir)
   }
-}
-
-# The session-cards folder the installed CLAUDE_CODE_PLUGIN_DIRS ($pluginDirs) must name: this clone's
-# mods/session-cards, or for a worktree its main checkout's (Get-MainCheckout), which the install from main put there,
-# so a branch's -Check passes on a healthy PC. Returns Dir (the folder listed, else this clone's) and Listed. Reads only.
-function Get-SessionCardsDir([string]$repoDir, [string]$pluginDirs, [scriptblock]$git = { & git @args }) {
-  $listed = @($pluginDirs.Split(';') | ForEach-Object { Format-DirKey $_ })
-  $own = ($repoDir -replace '\\', '/') + '/mods/session-cards'
-  $main = ((Get-MainCheckout $repoDir $git) -replace '\\', '/') + '/mods/session-cards'
-  foreach ($dir in @($own, $main)) {
-    if ($listed -contains (Format-DirKey $dir)) { return [pscustomobject]@{ Dir = $dir; Listed = $true } }
-  }
-  [pscustomobject]@{ Dir = $own; Listed = $false }
-}
-
-# The Session cards mod check: Get-SessionCardsDir's folder must be listed in $pluginDirs, and Claude Code ($claude) must
-# accept this clone's own mods/session-cards. A worktree's -Check accepts its main checkout's folder as listed but
-# validates its own, so the branch's type errors fail it (PR #108 review). Returns Dir and Listed (Get-SessionCardsDir's),
-# Validated (the folder validated, '' when unlisted) and Failure ('' when it passed). Reads only.
-function Test-SessionCardsMod([string]$repoDir, [string]$pluginDirs, [scriptblock]$claude = { & claude @args }, [scriptblock]$git = { & git @args }) {
-  $cards = Get-SessionCardsDir $repoDir $pluginDirs $git
-  $r = [pscustomobject]@{ Dir = $cards.Dir; Listed = $cards.Listed; Validated = ''; Failure = '' }
-  if (-not $cards.Listed) {
-    $r.Failure = "session cards mod: ~/.claude/settings.json env.CLAUDE_CODE_PLUGIN_DIRS does not contain $($cards.Dir)"
-    return $r
-  }
-  $r.Validated = ($repoDir -replace '\\', '/') + '/mods/session-cards'
-  $global:LASTEXITCODE = 0
-  $out = & $claude plugin validate --strict $r.Validated 2>&1
-  if ($LASTEXITCODE -ne 0) { $r.Failure = "session cards mod: claude plugin validate $($r.Validated) failed: $(($out | Out-String).Trim())" }
-  return $r
 }
 
 # ---- OneDrive sync ----
@@ -4792,6 +4774,11 @@ $knownMarketplaces = Join-Path $claudeDir 'plugins\known_marketplaces.json'
 $mattPlugin = 'mattpocock-skills@claude-plugins-official'
 $mattMarketplace = 'claude-plugins-official'
 $mattMarketplaceSource = 'anthropics/claude-plugins-official'
+# The mod (#336, spec #334): the status bar and session cards, which every run installs at user scope from this repo's
+# marketplace on GitHub, as any user gets it, and updates.
+$tuiPlugin = 'better-tui@rotemgrinhut'
+$tuiMarketplace = 'rotemgrinhut'
+$tuiMarketplaceSource = 'Doofess/claude-setup'
 # The OneDrive sync (#143): <OneDrive>\Claude from the machine's own OneDrive variable ('' when there is none), its
 # memory folder and keybindings.json, and this clone's main checkout, the setup clone whose memory is shared.
 $syncDir = Get-SyncFolder $env:OneDrive
@@ -4866,7 +4853,7 @@ if (-not $Check) {
   foreach ($f in $cs.Failures) { Write-Color "    $f" 203; $failures += $f }
 
   # 3. Copy files
-  # No statusbar.py and no theme any more (#324): the session-cards mod draws the bar and ships the themes.
+  # No statusbar.py and no theme any more (#324): the better-tui mod draws the bar.
   Write-Step 'Copying skills/, workflows/, plugins/'
   # Skills: each skills/<name> with a SKILL.md, and the lead plugin's pre-merge-review, become ~/.claude/skills/<name>
   # (Get-UserSkillSources). The copy keeps a skill's local .venv.
@@ -4971,6 +4958,9 @@ if (-not $Check) {
   $current = Merge-ClaudeSettings $current $template $repo
   foreach ($n in @(Remove-DroppedSkillOverrides $current $template $writtenOverrides)) { Write-Host "    removed from settings.json: skillOverrides.$n (the template no longer sets it)" }
   foreach ($d in @(Remove-UserAdvisor $current)) { Write-Host "    removed from settings.json: $d (the advisor is per project: advisor-switch skill)" }
+  # The clone's mod folders, which the template once put in CLAUDE_CODE_PLUGIN_DIRS, would win over the marketplace
+  # install of step 10e (#336); the PC's other entries stay.
+  foreach ($d in @(Remove-ClonePluginDirs $current $repo)) { Write-Host "    removed from settings.json: $d from env.CLAUDE_CODE_PLUGIN_DIRS (the mod is $tuiPlugin, from its marketplace)" }
   Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $current) + "`n")
   Save-SkillOverrides $stateFile $template   # only once settings.json holds them
 
@@ -5026,7 +5016,7 @@ if (-not $Check) {
   } catch { Write-Color "    taste notes folder: $($_.Exception.Message)" 203 }
 
   # 5. The visual setup (theme, status line, readable-session mod, Windows Terminal Readable scheme) is retired, and
-  # so is statusbar.py (#324): the session-cards mod draws the bar (Remove-RetiredStatusBar; another app's status line
+  # so is statusbar.py (#324): the better-tui mod draws the bar (Remove-RetiredStatusBar; another app's status line
   # stays, and so does the file while that app's command still runs it). The settings merge keeps machine keys the repo
   # no longer has, so an earlier install is undone here, after the merge. Step 1 backed up settings.json, statusbar.py,
   # statusline.py and keybindings.json; Windows Terminal settings are backed up below.
@@ -5040,9 +5030,11 @@ if (-not $Check) {
     Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $cur) + "`n")
     Write-Host "    removed from settings.json: $($done -join ', ')"; $removed++
   }
-  if ($bar.File -eq 'deleted') { Write-Host '    deleted ~/.claude/statusbar.py (retired: the session-cards mod draws the bar)'; $removed++ }
+  if ($bar.File -eq 'deleted') { Write-Host '    deleted ~/.claude/statusbar.py (retired: the better-tui mod draws the bar)'; $removed++ }
   if ($bar.Overflow) { Write-Host '    deleted ~/.claude/statusbar-overflow (retired with statusbar.py)'; $removed++ }
   if ($bar.KeptFor) { Write-Color "    kept ~/.claude/statusbar.py: another app's status line still runs it: $($bar.KeptFor)" 228; $removed++ }
+  # A delete Windows refused (#333: a session still running the old bar holds the file) warns and the run goes on.
+  foreach ($f in $bar.Failed) { Write-Color "    warning: could not delete $($f.Path) (the next install deletes it): $($f.Error)" 228; $removed++ }
   # Another app's status line, kept by the merge and here (#209): named, as the mod's bar steps aside while it prints.
   $barNote = Get-StatusLineNote $cur
   if ($barNote) { Write-Color "    $barNote" 228 }
@@ -5117,32 +5109,21 @@ if (-not $Check) {
     }
   }
 
-  # 6b. The no-Nerd-Font switch (#324), after the font step (and under -SkipFont too), so the run that installs a Nerd
-  # Font gives the mod's glyphs: SESSION_CARDS_NO_NERD_FONT=1 in the settings env only while the PC has none.
-  $hasNerdFont = @(Get-NerdFontFiles).Count -gt 0
-  $switchSettings = ConvertFrom-JsonExact (Read-Utf8 $settingsPath)
-  $fontSwitch = Set-NoNerdFontEnv $switchSettings $hasNerdFont
-  if ($fontSwitch) {
-    Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $switchSettings) + "`n")
-    if ($fontSwitch -eq 'set') { Write-Color '    no Nerd Font: the session-cards mod draws words for its icons (SESSION_CARDS_NO_NERD_FONT=1 in settings.json)' 228 }
-    else { Write-Host '    a Nerd Font is installed: the session-cards mod draws its icons (SESSION_CARDS_NO_NERD_FONT removed)' }
-  }
-
-  # 7. Claude Code's theme (#324): a plain or unset one becomes the session-cards plugin's (Install-PluginTheme), on
-  # full installs only, after the merge, which keeps the PC's own theme as the template sets none. The value it replaced
-  # is recorded in the state file; the retired user-level clear copy goes, after a backup. A failure is the theme row's.
-  Write-Step 'Claude Code theme'
+  # 7. The mod settings earlier installs wrote and the mod no longer needs (#337): the retired themes
+  # (Get-RetiredThemes: the mod's old plugin themes and the older custom:clear) become Claude Code's dark and light; the
+  # retired SESSION_CARDS_NO_NERD_FONT
+  # leaves the env, and the retired user-level clear copy goes, after a backup (Clear-RetiredModSettings); on full
+  # installs only, after the merge, which keeps the PC's theme and env keys. Any other theme stays. The theme replaced
+  # is recorded in the state file. A failure is the theme row's.
+  Write-Step 'Retired mod settings'
   try {
-    $theme = Install-PluginTheme $settingsPath $stateFile $claudeDir $backup
-    if ($theme.Theme) {
-      $was = if ($null -eq $theme.Replaced) { 'unset' } else { $theme.Replaced }
-      Write-Host "    theme $was -> $($theme.Theme) (the replaced value is recorded as replacedTheme in $stateFile)"
-    } else {
-      Write-Color '    the theme is the PC''s own pick; left as it is' 244
-    }
-    if ($theme.Removed) { Write-Host "    deleted ~/.claude/themes/clear.json (retired: the plugin's clear replaces it; a copy is in $backup\themes)" }
-  } catch { Write-Color "    theme: $($_.Exception.Message)" 203 }
-  # No colour scheme is set any more (#324): the session-cards mod works out its colours from the terminal background,
+    $retired = Clear-RetiredModSettings $settingsPath $stateFile $claudeDir $backup
+    if ($retired.Theme) { Write-Host "    theme $($retired.Replaced) -> $($retired.Theme) (retired; the replaced value is recorded as replacedTheme in $stateFile)" }
+    if ($retired.NoNerdFont) { Write-Host '    removed SESSION_CARDS_NO_NERD_FONT from the settings env (retired: the mod recognises a Nerd Font itself)' }
+    if ($retired.Removed) { Write-Host "    deleted ~/.claude/themes/clear.json (retired; a copy is in $backup\themes)" }
+    if (-not ($retired.Theme -or $retired.NoNerdFont -or $retired.Removed)) { Write-Color '    nothing to clear' 244 }
+  } catch { Write-Color "    retired settings: $($_.Exception.Message)" 203 }
+  # No colour scheme is set any more (#324): the better-tui mod works out its colours from the terminal background,
   # so every Windows Terminal profile keeps its own scheme, a light one included.
 
   # 8. Start folder (independent of the font): Windows Terminal's default, the profile block in both the PowerShell 7
@@ -5356,27 +5337,34 @@ if (-not $Check) {
   foreach ($d in @($designerPlugins.Done)) { Write-Host "    $d" }
   foreach ($f in @($designerPlugins.Failures)) { Write-Color "    $f" 203 }
   if (-not @($designerPlugins.Done).Count -and -not @($designerPlugins.Failures).Count) { Write-Color "    installed and off at user scope; $($designerPin.Marketplace) at $($designerPin.Commit.Substring(0, 7))" 244 }
+
+  # 10e. The mod (#336, spec #334), on every run, as any user gets it: installed at user scope from this repo's
+  # marketplace on GitHub when it is missing, else updated, and turned on there (Install-UserPlugin -Update). After the
+  # clean slate (step 2), which uninstalls it and removes its marketplace once per PC, and after every settings.json
+  # write above. The CLI runs in ~/.claude/plugins, no clone. The row below fails while it is not on at user scope with
+  # no error; a failed update, which leaves the installed copy on, fails the run.
+  Write-Step "The mod ($tuiPlugin)"
+  try {
+    $tuiNow = Install-UserPlugin $tuiPlugin $tuiMarketplace $tuiMarketplaceSource $knownMarketplaces $settingsPath (Join-Path $claudeDir 'plugins') -Update
+  } catch {
+    $tuiNow = [pscustomobject]@{ Done = @(); Failures = @("${tuiPlugin}: $($_.Exception.Message)"); Gone = @() }
+  }
+  foreach ($d in @($tuiNow.Done)) { Write-Host "    $d" }
+  foreach ($f in @($tuiNow.Failures)) {
+    Write-Color "    $f" 203
+    if ($f -like 'claude plugin *update *' -or $f -like '* --scope project *') { $failures += $f }   # the row reads user scope alone
+  }
+  foreach ($g in @($tuiNow.Gone)) { Write-Color "    an install at project scope from $g, which is gone: its record stays and loads nothing" 244 }
 }
 
-# 11. Verify (help steps 11 and 12). No status bar check since #324: the session-cards mod draws the bar, and its own
-# tests (claude plugin test) prove it. Before the first install there is no settings.json: the checks then read an
-# empty one, and its row below fails.
+# 11. Verify (help step 11). No status bar check since #324: the better-tui mod draws the bar, and its own tests
+# (claude plugin test) prove it. Before the first install there is no settings.json: the checks then read an empty one,
+# and its row below fails. The mod is a plugin installed from its marketplace since #336: its row is beside Matt
+# Pocock's.
 $ErrorActionPreference = 'Continue'
 $settingsRead = Read-InstalledSettings $settingsPath
 $installed = $settingsRead.Settings
-# The session-cards mod loads through CLAUDE_CODE_PLUGIN_DIRS in the installed settings.json (the settings merge put
-# <repo>/mods/session-cards there). Prove the variable names this clone's folder (a worktree's main checkout's will do)
-# and that Claude Code accepts this clone's own folder (a worktree's, so a branch's -Check checks the branch's mod).
-Write-Step 'Session cards mod'
-# env in its exact case, as Claude Code reads it; the variable's name in any case, as Windows reads it.
-$envProp = Get-ExactProperty $installed 'env'
-$pdEnv = if ($envProp -and (Test-IsObject $envProp.Value)) { $envProp.Value.PSObject.Properties['CLAUDE_CODE_PLUGIN_DIRS'] } else { $null }
-$cards = Test-SessionCardsMod $repo $(if ($pdEnv) { [string]$pdEnv.Value } else { '' })
-$modDir = $cards.Dir
-$modListed = $cards.Listed
 $claudeVersionText = (& claude --version 2>&1 | Out-String).Trim()
-if ($cards.Failure) { $failures += $cards.Failure }
-elseif (-not $quiet) { Write-Host "    $claudeVersionText loads $modDir and accepts $($cards.Validated)" }
 
 # What shapes the screen and the session, checked against what the repo asks for (terminal/profile.json, settings.json,
 # global/CLAUDE.md, the wiki's remote) and the minimum tool versions. A FAIL fails the install with the row named; -KeepFont (and -SkipFont for the
@@ -5401,11 +5389,8 @@ try { $themeRow = Get-ThemeRow $installed $claudeDir } catch { $themeRow = [pscu
 Add-SameRow 'Claude Code theme' $themeRow.Expected $themeRow.Actual $themeRow.Ok
 $slRow = Get-StatusLineRow $installed
 Add-SameRow 'Status line command' $slRow.Expected $slRow.Actual $slRow.Ok $slRow.Kept
-$fontRow = Get-NoNerdFontRow $installed (@(Get-NerdFontFiles).Count -gt 0)
-Add-SameRow 'No-Nerd-Font switch' $fontRow.Expected $fontRow.Actual $fontRow.Ok
 $windowRow = Get-AutoCompactRow $installed $template ([string]$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW)
 Add-SameRow 'Auto-compact window' $windowRow.Expected $windowRow.Actual $windowRow.Ok
-Add-SameRow 'Session cards mod' $modDir $(if ($modListed) { 'in CLAUDE_CODE_PLUGIN_DIRS' } else { 'not in CLAUDE_CODE_PLUGIN_DIRS' }) ([bool]$modListed)
 $claudeCmd = Get-Command claude -ErrorAction SilentlyContinue | Select-Object -First 1
 $claudePath = if ($claudeCmd) { [string]$claudeCmd.Source } else { '' }
 $claudeVersionRow = Get-ClaudeVersionRow $claudeVersionText $claudePath $HOME '2.1.308'
@@ -5537,7 +5522,10 @@ try { $sameRows += (Install-TasteNotesFolder $syncDir -DryRun).Row } catch { Add
 try { $sameRows += Get-DesignerPluginsRow (Get-DesignerPluginsState @(Get-DesignerPlugins) $designerPin $knownMarketplaces $settingsPath) @(Get-DesignerPlugins) $designerPin } catch { Add-SameRow 'Designer plugins' 'installed and off at user scope' "unreadable: $($_.Exception.Message)" $false }
 # Matt Pocock's plugin, installed and on at user scope: without it the builders lose their preloaded tdd and the lead
 # its /mattpocock-skills:* commands, with only a debug-log warning. Reads only.
-try { $sameRows += Get-MattPluginRow (Get-UserPluginState $mattPlugin $settingsPath) $mattPlugin } catch { Add-SameRow 'Matt Pocock plugin' "$mattPlugin installed and on at user scope" "unreadable: $($_.Exception.Message)" $false }
+try { $sameRows += Get-UserPluginRow (Get-UserPluginState $mattPlugin $settingsPath) $mattPlugin 'Matt Pocock plugin' } catch { Add-SameRow 'Matt Pocock plugin' "$mattPlugin installed and on at user scope" "unreadable: $($_.Exception.Message)" $false }
+# The mod, installed and on at user scope from its marketplace (#336): without it no session draws the status bar or the
+# session cards. Reads only.
+try { $sameRows += Get-UserPluginRow (Get-UserPluginState $tuiPlugin $settingsPath) $tuiPlugin 'better-tui plugin' } catch { Add-SameRow 'better-tui plugin' "$tuiPlugin installed and on at user scope" "unreadable: $($_.Exception.Message)" $false }
 # The OneDrive sync (#143): the folder, each setup clone's memory key, keybindings.json in step (a gap -Check finds is
 # kept, as the next install closes it; one left after an install fails), and conflict copies left to merge by hand.
 try { $sameRows += (Install-SyncFolder $syncDir -DryRun).Row } catch { Add-SameRow 'OneDrive folder' "$syncDir, pinned" "unreadable: $($_.Exception.Message)" $false }

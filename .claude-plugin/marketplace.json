@@ -1,0 +1,12 @@
+{
+  "name": "rotemgrinhut",
+  "owner": { "name": "Doofess" },
+  "description": "Claude Code plugins from Doofess/claude-setup: better-tui, a status bar and prompt and agent cards for the terminal.",
+  "plugins": [
+    {
+      "name": "better-tui",
+      "source": "./mods/better-tui",
+      "description": "Draws a status bar and prompt and agent cards that make a long Claude Code session easier to scan."
+    }
+  ]
+}

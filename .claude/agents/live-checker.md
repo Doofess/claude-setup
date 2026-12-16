@@ -1,6 +1,6 @@
 ---
 name: live-checker
-description: Verifier that looks at the real thing. Use to screenshot a demo Claude Code window (the session-cards mod and its status bar, a worktree's version of it) and say what it shows, to take a docs picture of one, or to screenshot a web page. Give it what to show, the worktree if any, and what "right" looks like.
+description: Verifier that looks at the real thing. Use to screenshot a demo Claude Code window (the better-tui mod's status bar and session cards, a worktree's version of it) and say what it shows, to take a docs picture of one, or to screenshot a web page. Give it what to show, the worktree if any, and what "right" looks like.
 model: sonnet
 effort: medium
 color: yellow

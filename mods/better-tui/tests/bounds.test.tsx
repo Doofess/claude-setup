@@ -1,6 +1,7 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 import { clock } from '../hooks/register'
+import { ICONS } from './engine'
 
 type On = Parameters<TestBody>[1]
 
@@ -27,7 +28,7 @@ const stateSizes = (on: On) => {
 
 const MESSAGE = (requestId: string, text: string) =>
   ({
-    plugin: 'session-cards',
+    plugin: 'better-tui',
     surface: 'terminal',
     component: 'UserMessage',
     requestId,
@@ -35,6 +36,7 @@ const MESSAGE = (requestId: string, text: string) =>
   }) as const
 
 const engine = (on: On) => {
+  mock.env(on, ICONS)
   on('prompt.submit', (_, e) => ({ text: e.text }))
   on('command.list', () => ({ value: [] }))
   on('ui.render', ($, e) => {
@@ -115,6 +117,7 @@ const timerPeriods = (on: On, refuse: (ms: number) => boolean = () => false) => 
 }
 
 const agentEngine = (on: On, model: string) => {
+  mock.env(on, ICONS)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('agent.spawn', () => ({ model, agentId: 'a1' }))
   on('turn.complete', () => ({ text: '' }))
@@ -151,7 +154,7 @@ test('idle, no second or neon timer runs; they run while an agent does and stop 
 
 const AGENT_ROW = (toolUseId: string, isRunning: boolean) =>
   ({
-    plugin: 'session-cards',
+    plugin: 'better-tui',
     surface: 'terminal',
     component: 'ToolUse',
     requestId: toolUseId,
@@ -170,6 +173,7 @@ const rowText = async (ui: { findAll: (q: { type: 'Text' }) => Promise<{ text: s
 
 test('past a thousand finished agents only the newest thousand keep their records; a running one keeps its own', { timeoutMs: 60_000 }, async ($, on) => {
   const time = mock.clock(on)
+  mock.env(on, ICONS)
   on('agent.spawn', (_, e) => ({ model: 'claude-sonnet-5-5', agentId: `a-${e.tool_use_id}` }))
   on('turn.complete', () => ({ text: '' }))
   on('ui.render', ($, e) => {
@@ -192,26 +196,27 @@ test('past a thousand finished agents only the newest thousand keep their record
 
   // The oldest finished agent's record is gone: its row is the kind the mod never saw, the call's description alone.
   const oldest = await $.ui.mount(AGENT_ROW('t0', false))
-  expect(await rowText(oldest)).toBe('\u{F0C0} Ran worker  the call')
+  expect(await rowText(oldest)).toBe('\u{F0C0} Ran Agent worker  the call')
   await oldest.unmount()
 
   // A redraw (a resize redraws the whole transcript) of a row 950 agents back still has its model and time.
   const back = await $.ui.mount(AGENT_ROW('t150', false))
-  expect(await rowText(back)).toMatch(/Ran worker · .*Sonnet {2}done {3}1s · 0$/)
+  expect(await rowText(back)).toMatch(/Ran Agent worker · .*Sonnet {2}done {3}1s · 0$/)
   await back.unmount()
 
   const newest = await $.ui.mount(AGENT_ROW('t1099', false))
-  expect(await rowText(newest)).toMatch(/Ran worker · .*Sonnet {2}done {3}1s · 0$/)
+  expect(await rowText(newest)).toMatch(/Ran Agent worker · .*Sonnet {2}done {3}1s · 0$/)
   await newest.unmount()
 
   // The agent still running from the start keeps its record and its time.
   const running = await $.ui.mount(AGENT_ROW('long', false))
-  expect(await rowText(running)).toMatch(/Running worker · .*Sonnet {2}task long {3}18m 20s · 0$/)
+  expect(await rowText(running)).toMatch(/Running Agent worker · .*Sonnet {2}task long {3}18m 20s · 0$/)
   await running.unmount()
 })
 
 test('an agent resumed late is pruned as one of the newest, not by its first spawn', { timeoutMs: 60_000 }, async ($, on) => {
   const time = mock.clock(on)
+  mock.env(on, ICONS)
   on('agent.spawn', (_, e) => ({ model: 'claude-sonnet-5-5', agentId: `a-${e.tool_use_id}` }))
   on('turn.complete', () => ({ text: '' }))
   on('ui.render', ($, e) => {
@@ -247,11 +252,11 @@ test('an agent resumed late is pruned as one of the newest, not by its first spa
   // The last spawn prunes with 1100 finished: the 100 oldest by their last run drop, t0 to t99, and the agent resumed
   // after t599 stays.
   const early = await $.ui.mount(AGENT_ROW('early', false))
-  expect(await rowText(early)).toMatch(/Ran worker · .*Sonnet {2}done {3}1s · 0$/)
+  expect(await rowText(early)).toMatch(/Ran Agent worker · .*Sonnet {2}done {3}1s · 0$/)
   await early.unmount()
 
   const gone = await $.ui.mount(AGENT_ROW('t99', false))
-  expect(await rowText(gone)).toBe('\u{F0C0} Ran worker  the call')
+  expect(await rowText(gone)).toBe('\u{F0C0} Ran Agent worker  the call')
   await gone.unmount()
 })
 

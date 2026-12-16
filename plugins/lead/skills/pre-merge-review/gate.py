@@ -6,11 +6,14 @@ check   PreToolUse hook (Bash, PowerShell and Monitor). Refuses a merge unless t
         `gh api` call), or a GraphQL `mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest` (the merge
         queue) with its `pullRequestId` written out in its own input (pinned by `expectedHeadOid` there). Refusal = a
         deny JSON on stdout, exit 0.
-record  `gate.py record <pr> --head <sha> --summary <file> [-R repo] [--pending]`: posts the review summary as a PR
-        comment and writes the record for the PR's head, provided that head is still the commit the review saw (--head).
-        The comment names the review's round. --pending posts the comment only (the head may have moved).
-round   `gate.py round <pr> [-R repo]`: prints the round of a review of the PR's head, counted from the record comments
-        on the PR in order: one round per run of comments at one head.
+record  `gate.py record <pr> --head <sha> --summary <file> [-R repo] [--pending | --fixes-of <sha>]`: posts the
+        summary as a PR comment and writes the record for the PR's head, provided that head is still the commit --head
+        names. --pending (fixes to come) posts the comment only. With --fixes-of, the head adds fix commits to that
+        reviewed commit: it must have a review record comment on this PR and be an ancestor of the head, and the
+        comment says the fix commits were not reviewed again.
+release `gate.py release <base> <head>`, run in the repository: prints a `release missing:` line for each plugin its
+        marketplace (`.claude-plugin/marketplace.json`) lists at both commits from a folder of the repository whose
+        files the change from `base` to `head` touches while its version is not above the one `base` has.
 
 Choices: a `gh pr merge` or `git push` is found anywhere in the command text, quoted or not, so `bash -c "gh pr merge 3"`
 is caught and `grep 'gh pr merge' README.md` is refused too (a false refusal is cheap, a missed merge is not; telling
@@ -22,6 +25,7 @@ import argparse
 import hashlib
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -112,26 +116,31 @@ def gh_command():
 
 
 def run_gh(args, cwd=None, timeout=GH_TIMEOUT):
-    """(returncode, stdout, first stderr line). Any failure to run gh is returncode -1.
-
-    Output goes to temporary files, not pipes: on a timeout, subprocess kills gh and then reads its pipes with no
-    timeout, which on Windows can hang while a child of gh still holds them."""
+    """(returncode, stdout, first stderr line). Any failure to run gh is returncode -1."""
     if _deadline is not None:
         timeout = min(timeout, _deadline - time.monotonic())
         if timeout < 1:
             return -1, "", "the gate's gh calls used up their %d s budget" % GH_BUDGET
+    return run_program("gh", gh_command() + list(args), cwd, timeout)
+
+
+def run_program(name, argv, cwd=None, timeout=GH_TIMEOUT):
+    """(returncode, stdout, first stderr line) of `argv`. Any failure to run it is returncode -1.
+
+    Output goes to temporary files, not pipes: on a timeout, subprocess kills the program and then reads its pipes
+    with no timeout, which on Windows can hang while a child of it still holds them."""
     try:
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-            p = subprocess.run(gh_command() + list(args), cwd=cwd or None, stdin=subprocess.DEVNULL, stdout=out,
-                               stderr=err, timeout=timeout)
+            p = subprocess.run(argv, cwd=cwd or None, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                               timeout=timeout)
             out.seek(0)
             err.seek(0)
             stdout = out.read().decode("utf-8", errors="replace")
             stderr = err.read().decode("utf-8", errors="replace")
     except (OSError, subprocess.SubprocessError, ValueError) as e:
-        return -1, "", "gh could not run (%s)" % type(e).__name__
+        return -1, "", "%s could not run (%s)" % (name, type(e).__name__)
     lines = [ln.strip() for ln in stderr.splitlines() if ln.strip()]
-    return p.returncode, stdout, (lines[0] if lines else "gh exited with code %d" % p.returncode)
+    return p.returncode, stdout, (lines[0] if lines else "%s exited with code %d" % (name, p.returncode))
 
 
 def view_pr(selector, repo, fields, cwd=None, timeout=GH_TIMEOUT):
@@ -569,7 +578,8 @@ def review_problem(pr, err, where, merge):
         return "Merge refused: gh gave no URL or head commit for %s. Use %s before merging." % (where, SKILL)
     if not has_record(url, sha):
         return ("Merge refused: PR #%s (%s) has no pre-merge review at head %s. Use %s: review this head, fix the real "
-                "findings, record the review, then merge. If the head changes, the review has to be done again."
+                "findings, record the review, then merge. A head that adds commits to a recorded one is recorded with "
+                "`record --fixes-of <reviewed sha>`."
                 % (pr.get("number"), url, sha[:7], SKILL))
     return pin_problem(merge["pin"], merge["pins"], sha)
 
@@ -660,72 +670,55 @@ def body_posted(comments, body):
     return isinstance(comments, list) and any(isinstance(c, dict) and norm(c.get("body")) == want for c in comments)
 
 
-RECORD_HEAD_RE = re.compile(r"\s*\*\*Pre-merge review\*\* of ([0-9a-fA-F]{7,64})(?![0-9a-fA-F])(?:, round (\d{1,6})(?!\d))?")
+SHA = r"[0-9a-f]{40}|[0-9a-f]{64}"
+REVIEW_HEADER = "**Pre-merge review** of %s (built-in `/code-review high` and `/mattpocock-skills:code-review`)"
+FIXES_HEADER = "**Pre-merge review** of %s: fixes of the reviewed %s, not reviewed again"
+RECORD_RE = re.compile(r"\s*\*\*Pre-merge review\*\* of (%s)(?: \(|: fixes of the reviewed (%s),)" % (SHA, SHA))
 
 
-def round_of(comments, sha, late=False):
-    """The review round of `sha`, from the record comments the gh user posted on the PR, in order: a run of comments
-    at one head is one round, and so is a comment naming an earlier run's head and round (a late `--pending`). If the
-    last run is at `sha`, that is its round; a `late` record (`--pending` after the head moved) of a head with an
-    earlier run keeps that run's round; otherwise `sha` starts the next one.
-    Why the user's own: anyone can comment, and a quoted record would raise the count.
-    Why a late --pending keeps its round (#175): a new round there would shift every later head up one.
-    Known limits: a head force-pushed back to, reviewed again and moved from before its record gets, recorded late,
-    its earlier run's round, not a new one; a late record of a head with no earlier run starts a round, shifting the
-    current head's up one."""
-    runs = []
+def recorded_heads(comments):
+    """(the heads reviewed, {head: the reviewed head it fixes}) from the record comments the gh user posted on the PR.
+    Why the PR's comments: a pending review writes no record file, and another PC has none of a review recorded here.
+    Why the user's own: anyone can comment, and a quoted record would pass for one."""
+    reviews, fixes = set(), {}
     for c in comments if isinstance(comments, list) else []:
         if isinstance(c, dict) and c.get("viewerDidAuthor") is True and isinstance(c.get("body"), str):
-            m = RECORD_HEAD_RE.match(c["body"])
-            if m is None:
-                continue
-            head, k = m.group(1).lower(), int(m.group(2)) if m.group(2) else 0
-            if (not runs or runs[-1] != head) and not (0 < k <= len(runs) and runs[k - 1] == head):
-                runs.append(head)
-    sha = sha.lower()
-    if runs and runs[-1] == sha:
-        return len(runs)
-    if late and sha in runs:
-        return len(runs) - runs[::-1].index(sha)
-    return len(runs) + 1
+            m = RECORD_RE.match(c["body"])
+            if m and m.group(2):
+                fixes[m.group(1)] = m.group(2)
+            elif m:
+                reviews.add(m.group(1))
+    return reviews, fixes
 
 
-def round_cmd(argv):
-    ap = argparse.ArgumentParser(prog="gate.py round", description="Print the review round of the PR's head.")
-    ap.add_argument("pr")
-    ap.add_argument("-R", "--repo")
-    args = ap.parse_args(argv)
-    pr, err = view_pr(args.pr, args.repo, "headRefOid,comments", timeout=RECORD_TIMEOUT)
-    sha = pr.get("headRefOid") if pr else None
-    if not valid_sha(sha):
-        print("round failed: could not read the PR's head (%s)" % (err or "gh gave no head commit"), file=sys.stderr)
-        return 1
-    print("round %d at %s" % (round_of(pr.get("comments"), sha), sha[:7]))
-    return 0
-
-
-def commit_known(url, sha):
-    """(True, None) when GitHub resolves the commit `sha` in the PR's repository, which includes its forks' commits,
-    else (False, reason). It does not check that the PR ever had the commit."""
+def descends_from(url, reviewed, head):
+    """(whether GitHub has `reviewed` among the ancestors of `head`, or as `head`, in the PR's repository, the reason).
+    Why GitHub's compare: it is the history GitHub merges, and a PR's commit list stops at 250."""
     m = re.match(r"https?://([^/]+)/([^/]+)/([^/]+)/pull/", url)
     if m is None:
         return False, "cannot read the repository from %s" % url
-    code, out, err = run_gh(["api", "--hostname", m.group(1), "repos/%s/%s/commits/%s" % (m.group(2), m.group(3), sha),
-                             "--jq", ".sha"], timeout=RECORD_TIMEOUT)
+    code, out, err = run_gh(["api", "--hostname", m.group(1), "repos/%s/%s/compare/%s...%s"
+                             % (m.group(2), m.group(3), reviewed, head), "--jq", ".status"], timeout=RECORD_TIMEOUT)
     if code != 0:
         return False, err
-    return out.strip().lower() == sha, None if out.strip().lower() == sha else "gh named another commit"
+    status = out.strip()
+    return status in ("ahead", "identical"), "GitHub compares them as %s" % (status or "nothing")
 
 
 def record(argv):
     ap = argparse.ArgumentParser(prog="gate.py record", description="Post the review summary and record the review.")
     ap.add_argument("pr")
-    ap.add_argument("--head", required=True, help="the commit the review saw (full SHA or a prefix of 7+ characters)")
+    ap.add_argument("--head", required=True, help="the PR's head this records, the reviewed commit or with --fixes-of "
+                    "the fixed one (full SHA or a prefix of 7+ characters)")
     ap.add_argument("--summary", required=True)
     ap.add_argument("-R", "--repo")
+    ap.add_argument("--fixes-of", metavar="SHA",
+                    help="the reviewed commit, in full: the head only adds commits to it, which are not reviewed again")
     ap.add_argument("--pending", action="store_true",
-                    help="post the comment only, so the round counts, with no gate record; the head may have moved")
+                    help="fixes are to come: post the review comment, which --fixes-of starts from, with no gate record")
     args = ap.parse_args(argv)
+    if args.pending and args.fixes_of:
+        ap.error("--pending is for the reviewed head, before its fixes; --fixes-of records them")
 
     def fail(msg):
         print("record failed: %s" % msg, file=sys.stderr)
@@ -741,8 +734,12 @@ def record(argv):
                     % SKILL)
     seen = args.head.strip().lower()
     if re.fullmatch(r"[0-9a-f]{7,64}", seen) is None:  # 40 for SHA-1, 64 for SHA-256 repositories
-        return fail("--head must be the reviewed commit, 7 to 64 hex characters, got %r" % args.head)
-    pr, err = view_pr(args.pr, args.repo, VIEW_MERGE + ",comments,commits", timeout=RECORD_TIMEOUT)
+        return fail("--head must be the PR's head, 7 to 64 hex characters, got %r" % args.head)
+    reviewed = (args.fixes_of or "").strip().lower()
+    if args.fixes_of is not None and re.fullmatch(SHA, reviewed) is None:
+        return fail("--fixes-of must be the reviewed commit's full SHA, as its record comment names it, got %r"
+                    % args.fixes_of)
+    pr, err = view_pr(args.pr, args.repo, VIEW_MERGE + ",comments", timeout=RECORD_TIMEOUT)
     if pr is None:
         return fail("could not read the PR (%s)" % err)
     url, sha = pr.get("url"), pr.get("headRefOid")
@@ -751,26 +748,28 @@ def record(argv):
     if pr.get("state") != "OPEN":
         return fail("PR #%s is %s, not OPEN. Only an open PR is reviewed and recorded (%s)."
                     % (pr.get("number"), pr.get("state"), SKILL))
-    moved = not sha.lower().startswith(seen)
-    if moved:
-        if not args.pending:
-            return fail("the head moved since the review: it saw %s, the PR is now at %s. Review the new head with %s "
-                        "(--pending still posts this round's comment)." % (seen[:7], sha[:7], SKILL))
-        # Why: round_of compares full SHAs, and a prefix can no longer be completed from the PR's head.
-        if len(seen) not in (40, 64):
-            return fail("the head moved, so --head must be the reviewed commit's full SHA, got %r" % args.head)
-        # Why: a commit GitHub cannot resolve would add a round the PR never had; one a force-push left behind resolves.
-        commits = pr.get("commits") if isinstance(pr.get("commits"), list) else []
-        if seen not in [str(c.get("oid") or "").lower() for c in commits if isinstance(c, dict)]:
-            known, why = commit_known(url, seen)
-            if not known:
-                return fail("GitHub resolves no commit %s in the PR's repository or its forks (%s). Give the head "
-                            "the review saw." % (seen[:7], why))
-        sha = seen  # the comment names the reviewed head, so its round counts
-    k = round_of(pr.get("comments"), sha, moved)  # moved implies --pending: a plain record refused above
-    body = "**Pre-merge review** of %s, round %d (built-in `/code-review high`)\n\n%s\n" % (sha, k, summary)
-    posted = not body_posted(pr.get("comments"), body)
-    if not posted:  # a retry after a timeout or a failed record write: post it once
+    if not sha.lower().startswith(seen):
+        return fail("the head moved: --head names %s, the PR is now at %s. Record %s as fixes of the reviewed head "
+                    "(--fixes-of), or review it with %s." % (seen[:7], sha[:7], sha[:7], SKILL))
+    if reviewed:
+        reviews, fixes = recorded_heads(pr.get("comments"))
+        # Why: the new comment would call it the reviewed head, and no review saw it
+        if reviewed in fixes and reviewed not in reviews:
+            return fail("%s is itself recorded as fixes of %s: name %s, the head the review saw."
+                        % (reviewed[:7], fixes[reviewed][:7], fixes[reviewed][:7]))
+        if reviewed not in reviews:
+            return fail("PR #%s has no review record of %s. Record the reviewed head before its fixes are pushed, or "
+                        "review this head with %s." % (pr.get("number"), reviewed[:7], SKILL))
+        descends, why = descends_from(url, reviewed, sha)
+        if not descends:
+            return fail("the head %s does not descend from the reviewed %s (%s), so its commits are no fixes of that "
+                        "review. Review this head with %s." % (sha[:7], reviewed[:7], why, SKILL))
+        body = (FIXES_HEADER % (sha, reviewed)) + "\n\n%s\n" % summary
+        done = "recorded %s at %s, fixes of %s" % (url, sha[:7], reviewed[:7])
+    else:
+        body = (REVIEW_HEADER % sha) + "\n\n%s\n" % summary
+        done = "recorded %s at %s" % (url, sha[:7])
+    if body_posted(pr.get("comments"), body):  # a retry after a timeout or a failed record write: post it once
         print("the same review comment is already on the PR; not posting it again")
     else:
         fd, tmp = tempfile.mkstemp(prefix="pre-merge-review-", suffix=".md")
@@ -786,7 +785,7 @@ def record(argv):
                 pass
         if code != 0:
             return fail("the PR comment was not posted, so nothing is recorded (%s)" % err)
-    if args.pending:  # Why: a head with fixes still to push must not pass the gate if the push fails
+    if args.pending:  # Why: a failed push or a stopped session must not let the head merge without its fixes (#170)
         try:  # an earlier record of this head is withdrawn too
             os.remove(record_path(url, sha))
         except FileNotFoundError:
@@ -794,8 +793,7 @@ def record(argv):
         except OSError as e:
             return fail("the comment is posted but the earlier gate record of %s could not be removed (%s)"
                         % (sha[:7], e))
-        print("%s round %d at %s for %s; no gate record (--pending)"
-              % ("posted" if posted else "kept", k, sha[:7], url))
+        print("%s at %s, fixes to come: no gate record" % (url, sha[:7]))
         return 0
     try:
         os.makedirs(record_dir(), exist_ok=True)
@@ -806,7 +804,126 @@ def record(argv):
         os.replace(part, path)
     except OSError as e:
         return fail("the comment is posted but the record could not be written (%s)" % e)
-    print("recorded %s at %s, round %d" % (url, sha[:7], k))
+    print(done)
+    return 0
+
+
+# ---- release ----
+
+MARKETPLACE = ".claude-plugin/marketplace.json"  # where Claude Code reads a repository's marketplace
+MISSING = "release missing: "  # the start of each finding release prints
+
+
+class ReleaseError(Exception):
+    pass
+
+
+def git_text(args):
+    code, out, err = run_program("git", ["git"] + args, timeout=RECORD_TIMEOUT)
+    if code != 0:
+        raise ReleaseError("git %s failed (%s)" % (args[0], err))
+    return out
+
+
+def json_at(rev, path):
+    """The JSON object in `path` at commit `rev`, or None when the commit has no such file."""
+    code, out, _ = run_program("git", ["git", "show", "%s:%s" % (rev, path)], timeout=RECORD_TIMEOUT)
+    if code != 0:  # the commit is verified first, so a failed show is a missing file
+        return None
+    try:
+        data = json.loads(out.lstrip("﻿"))
+    except ValueError:
+        raise ReleaseError("%s at %s is not JSON" % (path, rev)) from None
+    if not isinstance(data, dict):
+        raise ReleaseError("%s at %s is not a JSON object" % (path, rev))
+    return data
+
+
+def listed(rev):
+    """{name: (folder, entry)} for each plugin the marketplace at `rev` lists from a folder of the repository: a
+    `./` path from the repository's root, or a bare name under `metadata.pluginRoot`, as Claude Code resolves them.
+    The folder is "." for the root itself."""
+    market = json_at(rev, MARKETPLACE) or {}
+    root = (market.get("metadata") or {}).get("pluginRoot")
+    out = {}
+    for entry in market.get("plugins") or []:
+        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+            continue
+        source = entry.get("source")
+        if isinstance(source, str) and source.startswith("./"):
+            out[entry["name"]] = (posixpath.normpath(source), entry)
+        elif isinstance(source, str) and isinstance(root, str):
+            out[entry["name"]] = (posixpath.normpath(posixpath.join(root, source)), entry)
+    return out
+
+
+def in_folder(path, folder):
+    return folder == "." or path.startswith(folder + "/")
+
+
+def version_of(rev, folder, entry):
+    """(version, file it is set in) at `rev`, resolved as Claude Code does: the plugin's manifest, then its marketplace
+    entry. (None, None) when neither sets one."""
+    # Why normpath: `<rev>:./x` is read from the current folder, `<rev>:x` from the repository's root
+    manifest = posixpath.normpath(posixpath.join(folder, ".claude-plugin/plugin.json"))
+    for value, where in (((json_at(rev, manifest) or {}).get("version"), manifest), (entry.get("version"), MARKETPLACE)):
+        if isinstance(value, str) and value.strip():
+            return value.strip(), where
+    return None, None
+
+
+def raised(old, new):
+    """Whether `new` is above `old`, part by part when both are dotted numbers (1.0.10 above 1.0.9), else whether it
+    differs: Claude Code updates a plugin whenever its version string changes. No `new` version is a release on every
+    commit, as Claude Code then versions the plugin by its commit."""
+    if new is None:
+        return True
+    parts = [v.split(".") if v and re.fullmatch(r"\d+(?:\.\d+)*", v) else None for v in (old, new)]
+    if None in parts:
+        return new != old
+    width = max(len(p) for p in parts)
+    old_key, new_key = ([int(n) for n in p] + [0] * (width - len(p)) for p in parts)
+    return new_key > old_key
+
+
+def release_findings(base, head):
+    """One line per plugin listed at `base` and `head` whose files the change from `base` to `head` touches while its
+    version stays where `base` has it. Why both: a plugin the base does not list has no release yet to raise."""
+    for rev in (base, head):
+        code, _, err = run_program("git", ["git", "rev-parse", "--verify", "--quiet", rev + "^{commit}"],
+                                   timeout=RECORD_TIMEOUT)
+        if code != 0:
+            raise ReleaseError("this repository has no commit %s (%s); fetch it first" % (rev, err))
+    # Why --no-renames: a rename lists only its new path, so a file moved out of a plugin would not count as its change
+    diff = git_text(["diff", "--name-only", "--no-renames", "-z", "%s...%s" % (base, head)])
+    changed = [p for p in diff.split("\0") if p]
+    before, after = listed(base), listed(head)
+    findings = []
+    for name, (folder, entry) in sorted(after.items()):
+        touched = [p for p in changed if in_folder(p, folder)]
+        if name not in before or not touched:
+            continue
+        old, _ = version_of(base, *before[name])
+        new, where = version_of(head, folder, entry)
+        if not raised(old, new):
+            more = " and %d more" % (len(touched) - 1) if len(touched) > 1 else ""
+            findings.append("%s%s (%s): the change touches %s%s and leaves its version at %s; raise it in %s"
+                            % (MISSING, name, folder, touched[0], more, new, where))
+    return findings
+
+
+def release(argv):
+    ap = argparse.ArgumentParser(prog="gate.py release", description="Name each plugin the repository's marketplace "
+                                 "lists whose files the change touches without raising its version.")
+    ap.add_argument("base", help="the base branch's tip, as git names it (origin/main)")
+    ap.add_argument("head", help="the PR's head commit")
+    args = ap.parse_args(argv)
+    try:
+        findings = release_findings(args.base, args.head)
+    except ReleaseError as e:
+        print("release failed: %s" % e, file=sys.stderr)
+        return 1
+    print("\n".join(findings) or "no release missing")
     return 0
 
 
@@ -815,10 +932,11 @@ def main(argv):
         return check(sys.stdin.buffer.read())
     if len(argv) >= 2 and argv[1] == "record":
         return record(argv[2:])
-    if len(argv) >= 2 and argv[1] == "round":
-        return round_cmd(argv[2:])
-    print("usage: gate.py check | gate.py record <pr> --head <sha> --summary <file> [-R repo] [--pending] | "
-          "gate.py round <pr> [-R repo]", file=sys.stderr)
+    if len(argv) >= 2 and argv[1] == "release":
+        return release(argv[2:])
+    print("usage: gate.py check | gate.py record <pr> --head <sha> --summary <file> [-R repo] "
+          "[--pending | --fixes-of <sha>] | "
+          "gate.py release <base> <head>", file=sys.stderr)
     return 2
 
 

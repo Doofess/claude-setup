@@ -60,7 +60,7 @@ class CompareTest(unittest.TestCase):
         self.assertIn("missing", lines[0])
 
     def test_no_status_bar_is_probed_or_compared(self):
-        # #324: the session-cards mod draws the bar inside Claude Code; no shell runs a status line command any more.
+        # #324: the better-tui mod draws the bar inside Claude Code; no shell runs a status line command any more.
         for shell in shell_matrix.SHELL_NAMES:
             self.assertEqual(sorted(shell_matrix.commands(shell)), ["claude", "install", "python"])
         for name in ("bar_child", "status_line_owner"):
@@ -134,6 +134,37 @@ class FlagsTest(unittest.TestCase):
                 json.dump({"repo": "C:/x", "flags": ["-KeepScheme", "-KeepFont"]}, f)
             self.assertEqual(shell_matrix.recorded_flags(path), ["-KeepFont"])
             self.assertEqual(shell_matrix.recorded_flags(os.path.join(d, "missing.json")), [])
+
+
+# Stands in for install.ps1: what engine ran it, the path it ran as, and its arguments, then a failing exit.
+STUB = ("[Console]::Out.WriteLine((@{ edition = [string]$PSVersionTable.PSEdition; path = $PSCommandPath; "
+        "args = ($args -join '|') } | ConvertTo-Json -Compress))\nexit 3\n")
+
+
+class InstallCommandTest(unittest.TestCase):
+    """#338 (Q122, Q123): no launcher; each shell types `pwsh -NoProfile -File "<repo>\\install.ps1" -Check -Json`."""
+
+    @unittest.skipUnless(os.name == "nt" and shell_matrix._pwsh(), "Windows with PowerShell 7 only")
+    def test_every_shell_runs_install_ps1_under_pwsh_from_a_spaced_folder_with_quotes(self):
+        # #115: through cmd's /c rule a quoted path with a space lost its quotes; the folder holds a space and a '.
+        with tempfile.TemporaryDirectory(prefix="matrix test o'") as tmp:
+            with open(os.path.join(tmp, "install.ps1"), "w", encoding="ascii", newline="\n") as f:
+                f.write(STUB)
+            paths = {}
+            with mock.patch.object(shell_matrix, "REPO", shell_matrix.Path(tmp)):
+                for shell in shell_matrix.SHELL_NAMES:
+                    if not shell_matrix.SHELLS[shell]:
+                        continue
+                    with self.subTest(shell=shell):
+                        code, out, err = shell_matrix.run_in(shell, shell_matrix.commands(shell, ["-KeepFont"])["install"],
+                                                             timeout=120)
+                        doc = shell_matrix.last_json(out)
+                        self.assertIsNotNone(doc, out + err)
+                        self.assertEqual((doc["edition"], doc["args"]), ("Core", "-Check|-Json|-KeepFont"))
+                        self.assertNotEqual(code, 0)   # both PowerShells turn exit 3 into 1 under -Command
+                        paths[shell] = doc["path"]
+            # The same path in every shell, so no row reads the repo differently in one of them.
+            self.assertEqual(set(paths.values()), {os.path.join(tmp, "install.ps1")}, paths)
 
 
 class RunInTest(unittest.TestCase):

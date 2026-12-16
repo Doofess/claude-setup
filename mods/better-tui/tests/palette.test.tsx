@@ -1,12 +1,13 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 import { conversions, palette, REFERENCE } from '../hooks/register'
+import { ICONS } from './engine'
 
 const rgb = (hex: string) => [1, 3, 5].map(i => Number.parseInt(hex.slice(i, i + 2), 16))
 
 /**
- * Today's card colours on this PC's dark setup: the `custom:clear` theme, Claude Code's dark base with `background`
- * set to #F2F2F2 (themes/clear.json). The dark base's colours were read from the 2.1.337 binary (agents.test.tsx's
+ * The card colours on this PC's dark setup before the mod's themes were retired (#339): the `custom:clear` theme,
+ * Claude Code's dark base with `background` set to #F2F2F2. The dark base's colours were read from the 2.1.337 binary (agents.test.tsx's
  * PALETTES); each string is still in the 2.1.346 binary (`rg -a -b -F`): rgb(255,255,255) at 117711400,
  * rgb(215,119,87) at 117461125, rgb(78,186,101) at 117831811, rgb(255,107,128) at 117600248, rgb(255,193,7) at
  * 117391632, rgb(177,185,249) at 117596737, rgb(72,150,140) at 117705299, rgb(175,135,255) at 117147758,
@@ -24,7 +25,7 @@ const TODAY = {
   planMode: '#48968c', // planMode: Haiku
   autoAccept: '#af87ff', // autoAccept: xhigh
   ide: '#4782c8', // ide: Sonnet
-  pill: '#f2f2f2', // background, as custom:clear sets it: the background-tasks pill
+  pill: '#f2f2f2', // background, as the retired custom:clear set it: the background-tasks pill
   // statusbar.py's 24-bit effect colours (#322, Q82): xhigh's shimmer light, max's rainbow, Fable's gold gradient.
   autoAcceptShimmer: '#d0b4ff',
   rainbowRed: '#eb5f57',
@@ -49,9 +50,15 @@ const contrast = (a: string, b: string) => {
 // Mid-grey, Solarized dark and light, a warm light background and white (#317's testing decisions).
 const OTHERS = ['#808080', '#002b36', '#fdf6e3', '#f6f5f3', '#ffffff'] as const
 
+/**
+ * The palette's colours drawn on the terminal background: all but a chip's (#348), whose white is read on its fill and
+ * which no background changes (the chip test below).
+ */
+const onBackground = (background: string) => Object.entries(palette(background)).filter(([role]) => !role.startsWith('chip'))
+
 test('on each other background every colour reads at 4.5:1 or more', () => {
   for (const background of OTHERS) {
-    for (const [role, hex] of Object.entries(palette(background))) {
+    for (const [role, hex] of onBackground(background)) {
       expect([background, role, contrast(hex, background) >= 4.5]).toEqual([background, role, true])
     }
   }
@@ -96,7 +103,7 @@ test('the colours flip from lighter to darker at OKLCH lightness 0.5, but where 
   const cases = [['#636363', true], ['#646464', true], ['#767676', false], ['#0C0C0C', true], ['#f6f5f3', false]] as const
 
   for (const [background, lighter] of cases) {
-    for (const [role, hex] of Object.entries(palette(background))) {
+    for (const [role, hex] of onBackground(background)) {
       expect([background, role, luminance(hex) > luminance(background)]).toEqual([background, role, lighter])
       expect([background, role, contrast(hex, background) >= 4.5]).toEqual([background, role, true])
     }
@@ -161,18 +168,19 @@ test('no model is drawn near an effort colour or another model, and Fable is apa
 /**
  * The colours an agent's definition may set (`color:`, Claude Code's docs on subagents and the eight
  * `<colour>_FOR_SUBAGENTS_ONLY` theme keys in the 2.1.346 binary, rg -a -b at 106525376: agent-wiki
- * shared/notes/claude-code/2026-12-14-agent-color-frontmatter.md), each with its palette key and the hue (OKLCH,
- * degrees) of the CSS colour of that name, worked from sRGB by Ottosson's matrices as `oklab` here does.
+ * shared/notes/claude-code/2026-12-14-agent-color-frontmatter.md), each with the shade its name was drawn in on
+ * #0C0C0C before its chip (#331, live-checked; 4.34:1 at most with white) and the hue (OKLCH, degrees) of the CSS
+ * colour of that name, worked from sRGB by Ottosson's matrices as `oklab` here does.
  */
 const AGENT_COLOURS = [
-  ['red', 'agentRed', 29.23], // #ff0000
-  ['blue', 'agentBlue', 264.05], // #0000ff
-  ['green', 'agentGreen', 142.5], // #008000
-  ['yellow', 'agentYellow', 109.77], // #ffff00
-  ['purple', 'agentPurple', 328.36], // #800080
-  ['orange', 'agentOrange', 70.67], // #ffa500
-  ['pink', 'agentPink', 7.09], // #ffc0cb
-  ['cyan', 'agentCyan', 194.77], // #00ffff
+  ['red', '#e53423', 29.23], // #ff0000
+  ['blue', '#3770f9', 264.05], // #0000ff
+  ['green', '#47a031', 142.5], // #008000
+  ['yellow', '#c7b000', 109.77], // #ffff00
+  ['purple', '#a745f7', 328.36], // #800080
+  ['orange', '#d27100', 70.67], // #ffa500
+  ['pink', '#d93294', 7.09], // #ffc0cb
+  ['cyan', '#0093ab', 194.77], // #00ffff
 ] as const
 
 const hueOf = (hex: string) => {
@@ -180,28 +188,38 @@ const hueOf = (hex: string) => {
   return ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360
 }
 
-test("each colour an agent's definition may set has a shade of its own: readable, near its name's hue, apart from its row's colours", () => {
-  // #331: an agent's name sits on its row beside the verb (permission), the model's robot and name and the effort's
-  // bolt and level, so its shade keeps APART from each of those, word and mark; on a light background it takes the
-  // lowest contrast of 7:1 or more that does (#321's word target), on the dark reference 4.5:1 or more.
-  for (const background of [REFERENCE, '#f6f5f3', '#ffffff']) {
-    const p = palette(background) as Record<string, string>
-    const light = background !== REFERENCE
-    const beside = ['permission', ...MODEL_ROLES, ...EFFORT_ROLES].flatMap(role => (role === 'text' ? [p.text] : [p[role], p[`${role}Mark`]]))
+/** Degrees between two hues, either way round. */
+const hueGap = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180)
 
-    for (const [name, key, hue] of AGENT_COLOURS) {
-      const hex = p[key] as string
-      const c = contrast(hex, background)
-      const nearest = Math.min(...beside.map(other => distance(hex, other as string)))
-      const off = Math.abs(((hueOf(hex) - hue + 540) % 360) - 180)
+test("each agent colour has one chip fill on every background: its shade on dark, darkened only as far as white reads on it at 4.5:1", () => {
+  // #348, the owner's Q158: the agent's name in white on a block of its colour, the same block on dark and light
+  // terminals, so blue stays a blue block and yellow becomes a darker gold (Q159: #867700, olive, stays).
+  const dark = palette(REFERENCE) as Record<string, string>
 
-      expect([background, name, c >= (light ? 7 : 4.5), nearest >= APART, off <= 25]).toEqual([background, name, true, true, true])
+  for (const [name, shade, css] of AGENT_COLOURS) {
+    const chip = `chip${name[0]?.toUpperCase()}${name.slice(1)}`
+    const fill = dark[chip] as string
+    const c = contrast('#ffffff', fill)
+    const off = hueGap(hueOf(fill), hueOf(shade))
 
-      if (light) {
-        // The lowest: 7:1 itself, or as little past it as stands apart.
-        expect([background, name, c < 7.5 || nearest < APART + 0.01]).toEqual([background, name, true])
-      }
+    // Readable, and no darker than that; its shade's hue held, within 25 degrees of the CSS colour of its name.
+    expect([name, c >= 4.5 && c < 4.6 ? 'lowest' : c, luminance(fill) < luminance(shade), off <= 3 ? 'hue' : off, hueGap(hueOf(fill), css) <= 25]).toEqual([
+      name,
+      'lowest',
+      true,
+      'hue',
+      true,
+    ])
+
+    for (const background of [...OTHERS, '#636363']) {
+      expect([name, background, palette(background)[chip as keyof ReturnType<typeof palette>]]).toEqual([name, background, fill])
     }
+  }
+
+  for (const background of [REFERENCE, ...OTHERS]) {
+    expect([background, palette(background).chipText]).toEqual([background, '#ffffff'])
+    // The chip is an agent colour's only colour (Q160): no shade of it on the background, word or mark.
+    expect([background, Object.keys(palette(background)).filter(role => role.startsWith('agent'))]).toEqual([background, []])
   }
 })
 
@@ -225,10 +243,10 @@ async function everyRow($: Raise, on: On, env: Record<string, string> = {}): Pro
   const colours: unknown[] = []
   let model: string = MODELS[0]
   mock.clock(on)
-  mock.env(on, { HOME: 'C:/Users/me', ...env })
+  mock.env(on, { HOME: 'C:/Users/me', ...ICONS, ...env })
   on('session.cwd', () => ({ value: 'C:/dev' }))
   on('session.id', () => ({ value: 's1' }))
-  // The user's agent folder holds the worker's definition, which sets its colour (#331): its rows draw its name in it.
+  // The user's agent folder holds the worker's definition, which sets its colour (#331): its rows draw its name on its chip (#348).
   // `fs.list` answers FsEntry rows (d.ts 2.1.346 at 7627), `fs.read` the text, or rejects for a file that is not there.
   const WORKER = 'C:/Users/me/.claude/agents/worker.md'
   on('fs.list', (_, e) => {
@@ -273,7 +291,7 @@ async function everyRow($: Raise, on: On, env: Record<string, string> = {}): Pro
 
     await ui.unmount()
   }
-  const terminal = { plugin: 'session-cards', surface: 'terminal' } as const
+  const terminal = { plugin: 'better-tui', surface: 'terminal' } as const
 
   await $.tool.call({ tool: 'Bash', tool_use_id: 'b1', command: 'sleep 120', run_in_background: true } as never)
   await $.turn.complete({ answer: 'done', durationMs: 4000, isAborted: false, turnId: 't1', reason: 'answer' })
@@ -324,7 +342,8 @@ test('every colour a row draws is one of the palette', async ($, on) => {
 
   expect(drawn.length).toBeGreaterThan(100)
   expect([...new Set(drawn)].filter(c => !ink.has(c as string))).toEqual([])
-  expect(drawn).toContain(palette(REFERENCE).agentCyan)
+  expect(drawn).toContain(palette(REFERENCE).chipCyan)
+  expect(drawn).toContain(palette(REFERENCE).chipText)
 })
 
 // The counter is this file's copy of the module's: the harness loads the mod's hooks apart from the test's imports
@@ -336,7 +355,8 @@ test("on the terminal background TERMINAL_BACKGROUND gives, every colour a row d
 
   expect(drawn.length).toBeGreaterThan(100)
   expect([...new Set(drawn)].filter(c => !ink.has(c as string))).toEqual([])
-  expect(drawn).toContain(palette('#f6f5f3').agentCyan)
+  expect(drawn).toContain(palette('#f6f5f3').chipCyan)
+  expect(drawn).toContain(palette('#f6f5f3').chipText)
 })
 
 test('once the palette is built, asking for it again converts no colour; a background change builds again', () => {

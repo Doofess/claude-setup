@@ -67,14 +67,15 @@ if args[:2] == ["api", "graphql"]:  # the gate looks a pull request up by its no
             sys.exit(0)
     sys.stderr.write("GraphQL: Could not resolve to a node with the global id of '%s'\n" % node_id)
     sys.exit(1)
-commit_paths = [a for a in args if a.startswith("repos/") and "/commits/" in a]
-if args[:1] == ["api"] and commit_paths:  # a commit GitHub resolves in the repository or its forks
-    sha = commit_paths[0].rsplit("/", 1)[1]
-    if sha in state.get("known_commits", []):
-        print(sha if args[-2:] == ["--jq", ".sha"] else json.dumps({"sha": sha}))
-        sys.exit(0)
-    sys.stderr.write("gh: No commit found for SHA: %s (HTTP 422)\n" % sha)
-    sys.exit(1)
+compare_paths = [a for a in args if a.startswith("repos/") and "/compare/" in a]
+if args[:1] == ["api"] and compare_paths:  # how the head stands to the base, from the [ancestor, descendant] pairs
+    base, head = compare_paths[0].rsplit("/", 1)[1].split("...")
+    if base not in state.get("known_commits", [base]):
+        sys.stderr.write("gh: Not Found (HTTP 404)\n")
+        sys.exit(1)
+    status = "identical" if base == head else "ahead" if [base, head] in state.get("ancestors", []) else "diverged"
+    print(status if args[-2:] == ["--jq", ".status"] else json.dumps({"status": status}))
+    sys.exit(0)
 if args[:2] == ["pr", "comment"]:
     if state.get("comment_fail"):
         sys.stderr.write("gh: comment refused\n")
@@ -845,11 +846,13 @@ class RecordTest(GateCase):
     def test_posts_the_comment_and_writes_the_record(self):
         p = self.record("7", SHA_A, self.write_summary("Found two things.\nBoth fixed."))
         self.assertEqual((p.returncode, p.stderr), (0, ""))
-        self.assertEqual(p.stdout.strip(), "recorded %s at aaaaaaa, round 1" % URL)
+        self.assertEqual(p.stdout.strip(), "recorded %s at aaaaaaa" % URL)
         (comment,) = [c for c in self.calls() if c["args"][:2] == ["pr", "comment"]]
         self.assertEqual(comment["args"][2], "7")
         first, _, rest = comment["body"].partition("\n")
-        self.assertEqual(first, "**Pre-merge review** of %s, round 1 (built-in `/code-review high`)" % SHA_A)
+        # #347 (Q141): the one round is both reviews.
+        self.assertEqual(first, "**Pre-merge review** of %s (built-in `/code-review high` and "
+                         "`/mattpocock-skills:code-review`)" % SHA_A)
         self.assertIn("Found two things.\nBoth fixed.", rest)
         name = "%s-%s.json" % (hashlib.sha256(URL.encode()).hexdigest()[:16], SHA_A)
         self.assertEqual(self.record_files(), [name])
@@ -869,7 +872,7 @@ class RecordTest(GateCase):
         self.assertEqual(len([c for c in self.calls() if c["args"][:2] == ["pr", "comment"]]), 1)
         self.assertEqual(len(self.record_files()), 1)
         # a changed summary is a new comment
-        self.assertEqual(self.record("7", SHA_A, self.write_summary("Round two: one more fix.")).returncode, 0)
+        self.assertEqual(self.record("7", SHA_A, self.write_summary("One more fix.")).returncode, 0)
         self.assertEqual(len([c for c in self.calls() if c["args"][:2] == ["pr", "comment"]]), 2)
 
     def test_the_comment_goes_through_the_repo_flag(self):
@@ -946,6 +949,13 @@ class RecordTest(GateCase):
         self.assertEqual(self.record_files(), [])
         self.assertIn("#7", self.denial("gh pr merge 7"))
 
+    def test_round_counting_is_gone(self):
+        # #347 (Q127): one round per PR, so nothing counts rounds.
+        p = self.run_gate(["round", URL])
+        self.assertEqual(p.returncode, 2)
+        self.assertNotIn("round", p.stderr)
+        self.assertEqual((self.calls(), self.record_files()), ([], []))
+
     def test_gh_failing_on_the_view_records_nothing(self):
         self.set_state([pr()], fail=True)
         p = self.record()
@@ -954,189 +964,278 @@ class RecordTest(GateCase):
         self.assertEqual(self.record_files(), [])
 
 
-def record_comment(sha, mine=True, rest=" (built-in `/code-review high`)\n\nno findings\n"):
-    return {"body": "**Pre-merge review** of %s%s" % (sha, rest), "viewerDidAuthor": mine}
+class FixesOfTest(GateCase):
+    """#347 (Q125, Q126): a PR gets one review round. The commits that fix its findings, and those the merge needs
+    after it, are recorded as fixes of the reviewed head, whose own record comes first, and are not reviewed again."""
 
-
-class RoundTest(GateCase):
-    """#167: the round count lives in the PR's own record comments, one per round, so a temp cleanup or another PC
-    keeps it. A round is a head: a second record at one head is the same round."""
-
-    def with_comments(self, sha, comments):
-        p = pr(sha=sha)
-        p["comments"] = comments
-        self.set_state([p])
-
-    def test_round_counts_the_other_heads_the_viewers_record_comments_name(self):
-        sha_c = "c" * 40
-        cases = [
-            ([], 1),
-            ([record_comment(SHA_A)], 2),
-            ([record_comment(SHA_A), record_comment(SHA_A, rest=", round 1 (built-in)\n\nfixed: x\n")], 2),
-            ([record_comment(SHA_A), record_comment(sha_c)], 3),
-            ([record_comment(SHA_A), record_comment(SHA_B)], 2),  # the current head's own record adds none
-            # PR #170 round 1: rounds go in order, and a head reviewed again after another is a new round
-            ([record_comment(SHA_B), record_comment(SHA_A)], 3),
-            ([record_comment(SHA_B), record_comment(SHA_A), record_comment(SHA_B)], 3),
-            # #175 item 1: a comment naming an earlier run's head and round joins that run (a late `--pending`)
-            ([record_comment(SHA_A, rest=", round 1 (built-in)\n"), record_comment(sha_c, rest=", round 2 (x)\n"),
-              record_comment(SHA_A, rest=", round 1 (built-in)\n\nfixed: x\n")], 3),
-            ([record_comment(SHA_A), {"body": "LGTM", "viewerDidAuthor": True}, record_comment(SHA_A),
-              record_comment(sha_c), record_comment(SHA_B), record_comment(SHA_B)], 3),
-            ([record_comment(SHA_A, mine=False), {"body": "Pre-merge review of " + sha_c, "viewerDidAuthor": True},
-              {"body": "LGTM", "viewerDidAuthor": True}], 1),
-        ]
-        for comments, want in cases:
-            with self.subTest(comments=comments):
-                self.with_comments(SHA_B, comments)
-                p = self.run_gate(["round", URL])
-                self.assertEqual((p.returncode, p.stderr), (0, ""))
-                self.assertEqual(p.stdout.strip(), "round %d at bbbbbbb" % want)
-
-    def test_a_round_number_too_long_for_int_is_read_as_none(self):
-        # PR #184 round 2: int() of over 4300 digits raises ValueError on Python 3.11 and later.
-        self.with_comments(SHA_B, [record_comment(SHA_A, rest=", round %s (x)\n" % ("9" * 5000))])
-        p = self.run_gate(["round", URL])
-        self.assertEqual((p.returncode, p.stderr), (0, ""))
-        self.assertEqual(p.stdout.strip(), "round 2 at bbbbbbb")
-
-    def test_round_reads_the_pr_through_the_repo_flag_and_fails_when_gh_does(self):
-        self.assertEqual(self.run_gate(["round", "7", "-R", "o/r"]).returncode, 0)
-        (call,) = self.view_calls()
-        self.assertEqual(call["args"][call["args"].index("-R") + 1], "o/r")
-        self.set_state([pr()], fail=True)
-        p = self.run_gate(["round", URL])
-        self.assertEqual(p.returncode, 1)
-        self.assertIn("network down", p.stderr)
-
-    def test_each_record_names_its_round_and_the_next_head_counts_it(self):
-        p = self.record(URL, SHA_A)
-        self.assertEqual((p.returncode, p.stderr), (0, ""))
-        self.assertEqual(p.stdout.strip(), "recorded %s at aaaaaaa, round 1" % URL)
+    def move_head(self, sha, ancestors=(), **extra):
+        """The PR's head moves to `sha`; the comments gh keeps on it stay."""
         with open(self.state_path, encoding="utf-8") as f:
             state = json.load(f)
-        state["prs"][0]["headRefOid"] = SHA_B  # the fixes are pushed: a new head
+        state["prs"][0]["headRefOid"] = sha
+        state.update(ancestors=[list(a) for a in ancestors], **extra)
         with open(self.state_path, "w", encoding="utf-8") as f:
             json.dump(state, f)
-        self.assertEqual(self.run_gate(["round", URL]).stdout.strip(), "round 2 at bbbbbbb")
-        p = self.record(URL, SHA_B)
-        self.assertEqual(p.stdout.strip(), "recorded %s at bbbbbbb, round 2" % URL)
-        bodies = [c["body"] for c in self.calls() if c["args"][:2] == ["pr", "comment"]]
-        self.assertEqual([b.partition("\n")[0] for b in bodies],
-                         ["**Pre-merge review** of %s, round %d (built-in `/code-review high`)" % (sha, k)
-                          for sha, k in ((SHA_A, 1), (SHA_B, 2))])
-        self.assertIsNone(self.check("gh pr merge 7" + " --match-head-commit " + SHA_B))
 
-    def test_a_pending_round_posts_its_comment_and_writes_no_gate_record(self):
-        # PR #170 round 1: a round whose fixes are still to be pushed counts, but its head must not merge if the
-        # push fails or the session stops.
+    def reviewed_then_fixed(self):
+        self.assertEqual(self.record(URL, SHA_A).returncode, 0)
+        self.move_head(SHA_B, [(SHA_A, SHA_B)])
+
+    def fixes(self, reviewed=SHA_A, head=SHA_B, summary=None):
+        return self.record(URL, head, summary, "--fixes-of", reviewed)
+
+    def comments(self):
+        return [c for c in self.calls() if c["args"][:2] == ["pr", "comment"]]
+
+    def test_refused_when_the_reviewed_head_has_no_record(self):
+        self.set_state([pr(sha=SHA_B)], ancestors=[[SHA_A, SHA_B]])
+        p = self.fixes()
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("no review record of aaaaaaa", p.stderr)
+        self.assertEqual((self.comments(), self.record_files()), ([], []))
+        self.assertIn("#7", self.denial("gh pr merge 7 --match-head-commit " + SHA_B))
+
+    def test_the_review_record_is_the_prs_own_comment_so_another_pc_or_session_finds_it(self):
+        # #347 (AC1: a review record on the PR): the review's record comment, as the skill reads the round from the
+        # PR's record comments (#167: a file on one PC loses it to the other PC). Only the gh user's own comment
+        # counts, as anyone can comment.
+        review = {"body": "**Pre-merge review** of %s (built-in `/code-review high` and "
+                          "`/mattpocock-skills:code-review`)\n\nno findings\n" % SHA_A, "viewerDidAuthor": False}
+        moved = pr(sha=SHA_B)
+        moved["comments"] = [review]
+        self.set_state([moved], ancestors=[[SHA_A, SHA_B]])
+        p = self.fixes()
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("no review record of aaaaaaa", p.stderr)
+        review["viewerDidAuthor"] = True
+        self.set_state([moved], ancestors=[[SHA_A, SHA_B]])
+        p = self.fixes()
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertIsNone(self.check("gh pr merge 7 --match-head-commit " + SHA_B))
+
+    def test_a_pending_review_keeps_its_head_from_merging_and_its_fixes_head_records(self):
+        # #347 (Q127's other use, the coordinator's ruling): with fixes to come, the reviewed head's comment is posted
+        # with no gate record, so a failed push or a stopped session cannot merge that head without its fixes (#170).
         p = self.record(URL, SHA_A, None, "--pending")
         self.assertEqual((p.returncode, p.stderr), (0, ""))
-        self.assertIn("round 1", p.stdout)
         self.assertIn("no gate record", p.stdout)
         self.assertEqual(self.record_files(), [])
         self.assertIn("#7", self.denial("gh pr merge 7" + PIN))
-        (comment,) = [c for c in self.calls() if c["args"][:2] == ["pr", "comment"]]
-        self.assertTrue(comment["body"].startswith("**Pre-merge review** of %s, round 1 " % SHA_A))
-
-    def test_a_pending_retry_says_only_that_its_comment_is_already_posted(self):
-        # PR #184 round 1: a retry skipped the duplicate comment, then still printed "posted round 1".
-        self.assertEqual(self.record(URL, SHA_A, None, "--pending").returncode, 0)
-        p = self.record(URL, SHA_A, None, "--pending")
+        self.move_head(SHA_B, [(SHA_A, SHA_B)])
+        p = self.fixes()
         self.assertEqual((p.returncode, p.stderr), (0, ""))
-        self.assertIn("already on the PR", p.stdout)
-        self.assertNotIn("posted round", p.stdout)
-        self.assertIn("no gate record", p.stdout)
-        self.assertEqual(len([c for c in self.calls() if c["args"][:2] == ["pr", "comment"]]), 1)
+        self.assertIsNone(self.check("gh pr merge 7 --match-head-commit " + SHA_B))
 
-    def test_a_pending_round_withdraws_an_earlier_gate_record_of_its_head(self):
-        # PR #170 round 2: a record at A, then fixes found at A, left A mergeable.
+    def test_a_pending_review_withdraws_an_earlier_gate_record_of_its_head(self):
+        # PR #170 round 2, again on PR #344: a record at A, then fixes found at A, left A mergeable.
         self.assertEqual(self.record(URL, SHA_A).returncode, 0)
         self.assertIsNone(self.check("gh pr merge 7" + PIN))
-        p = self.record(URL, SHA_A, self.write_summary("fixed: x.py:1, now pending."), "--pending")
+        p = self.record(URL, SHA_A, self.write_summary("fixed: x.py:1, fixes to come."), "--pending")
         self.assertEqual((p.returncode, p.stderr), (0, ""))
         self.assertEqual(self.record_files(), [])
         self.assertIn("#7", self.denial("gh pr merge 7" + PIN))
 
-    def test_a_pending_round_counts_for_a_head_that_moved(self):
-        # PR #170 round 1: a head that moved before step 6 left its round uncounted, so the cap could be put off.
-        # Round 2: only a commit GitHub resolves in the PR's repository or its forks counts (#175 item 5: not only a
-        # head the PR had).
-        moved = pr(sha=SHA_B)
-        moved["commits"] = [{"oid": SHA_A}, {"oid": SHA_B}]
-        self.set_state([moved])
-        p = self.record(URL, SHA_A[:7], None, "--pending")  # a prefix cannot name a head the PR no longer has
+    def test_records_the_fixed_head_says_it_was_not_reviewed_again_and_lets_its_merge_through(self):
+        self.reviewed_then_fixed()
+        p = self.fixes(summary=self.write_summary("bbbbbbb fixes x.py:3."))
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertEqual(p.stdout.strip(), "recorded %s at bbbbbbb, fixes of aaaaaaa" % URL)
+        first, _, rest = self.comments()[-1]["body"].partition("\n")
+        self.assertEqual(first, "**Pre-merge review** of %s: fixes of the reviewed %s, not reviewed again"
+                         % (SHA_B, SHA_A))
+        self.assertIn("bbbbbbb fixes x.py:3.", rest)
+        self.assertIsNone(self.check("gh pr merge 7 --match-head-commit " + SHA_B))
+        self.assertIn("names aaaaaaa, not the reviewed head", self.denial("gh pr merge 7" + PIN))
+
+    def test_the_reviewed_head_is_named_in_full_and_was_reviewed_itself(self):
+        # A record is kept by the full SHA; a fixes record names a head no review saw, so the comment's "the reviewed"
+        # would be false of it: later commits the merge needs are fixes of the reviewed head too (Q126).
+        self.reviewed_then_fixed()
+        p = self.fixes(reviewed=SHA_A[:7])
         self.assertEqual(p.returncode, 1)
         self.assertIn("full", p.stderr)
-        p = self.record(URL, "c" * 40, None, "--pending")
+        self.assertEqual(self.fixes().returncode, 0)
+        sha_c = "c" * 40
+        self.move_head(sha_c, [(SHA_A, sha_c), (SHA_B, sha_c)])
+        p = self.fixes(reviewed=SHA_B, head=sha_c)
         self.assertEqual(p.returncode, 1)
-        self.assertIn("GitHub resolves no commit cccccc", p.stderr)
-        self.assertIn("in the PR's repository or its forks", p.stderr)
-        self.assertEqual([c for c in self.calls() if c["args"][:2] == ["pr", "comment"]], [])
-        p = self.record(URL, SHA_A, None, "--pending")
+        self.assertIn("bbbbbbb is itself recorded as fixes of aaaaaaa: name aaaaaaa", p.stderr)
+        p = self.fixes(head=sha_c)
         self.assertEqual((p.returncode, p.stderr), (0, ""))
-        self.assertEqual(self.record_files(), [])
-        self.assertEqual(self.run_gate(["round", URL]).stdout.strip(), "round 2 at bbbbbbb")
+        self.assertIsNone(self.check("gh pr merge 7 --match-head-commit " + sha_c))
 
-    def test_a_pending_round_counts_for_a_head_a_force_push_left_behind(self):
-        # PR #170 round 3: after a rebase the reviewed head is gone from the PR's commits but GitHub still has it,
-        # and a null oid in the list must not crash the record.
-        moved = pr(sha=SHA_B)
-        moved["commits"] = [{"oid": None}, {"oid": SHA_B}]
-        self.set_state([moved], known_commits=[SHA_A])
-        p = self.record(URL, SHA_A, None, "--pending")
-        self.assertEqual((p.returncode, p.stderr), (0, ""))
+    def test_refused_when_the_head_does_not_descend_from_the_reviewed_one(self):
+        # A rebase or a force-push drops the reviewed commit from the head's history, so nothing of it was reviewed.
+        self.assertEqual(self.record(URL, SHA_A).returncode, 0)
+        self.move_head(SHA_B)
+        p = self.fixes()
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("bbbbbbb does not descend from the reviewed aaaaaaa", p.stderr)
         (call,) = [c for c in self.calls() if c["args"][:1] == ["api"]]
-        self.assertIn("repos/o/r/commits/" + SHA_A, call["args"])
-        self.assertEqual(self.run_gate(["round", URL]).stdout.strip(), "round 2 at bbbbbbb")
+        self.assertIn("repos/o/r/compare/%s...%s" % (SHA_A, SHA_B), call["args"])
+        self.assertEqual(len(self.comments()), 1)  # the reviewed head's own
+        self.assertIn("#7", self.denial("gh pr merge 7 --match-head-commit " + SHA_B))
+        self.move_head(SHA_B, [(SHA_A, SHA_B)], known_commits=[])  # GitHub cannot compare them
+        p = self.fixes()
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("Not Found", p.stderr)
+        self.assertEqual(self.record_files(), ["%s-%s.json" % (hashlib.sha256(URL.encode()).hexdigest()[:16], SHA_A)])
 
-    def test_a_late_record_of_an_earlier_head_keeps_its_round(self):
-        # #175 item 1: a late `--pending` at A after records at A and B counted as round 3, and every later head one
-        # higher. The owner's ruling: a head already recorded keeps that round.
-        sha_c = "c" * 40
-        moved = pr(sha=sha_c)
-        moved["commits"] = [{"oid": SHA_A}, {"oid": SHA_B}, {"oid": sha_c}]
-        moved["comments"] = [record_comment(SHA_A), record_comment(SHA_B)]
-        self.set_state([moved])
-        p = self.record(URL, SHA_A, None, "--pending")
+
+MISSING = "release missing: "  # the start of each finding `gate.py release` prints
+
+
+class ReleaseTest(unittest.TestCase):
+    """#342: `gate.py release <base> <head>` names each plugin the repository's marketplace lists whose files the pull
+    request changes without raising its version, in a fixture repository: the base branch `main`, the PR's `pr`."""
+
+    def setUp(self):
+        self.repo = tempfile.mkdtemp(prefix="release ")
+        self.addCleanup(shutil.rmtree, self.repo, True)
+        self.git("init", "-q", "-b", "main")
+        self.write(".claude-plugin/marketplace.json", {"name": "m", "owner": {"name": "o"},
+                                                       "plugins": [{"name": "tui", "source": "./mods/tui"}]})
+        self.write("mods/tui/.claude-plugin/plugin.json", {"name": "tui", "version": "1.0.0"})
+        self.write("mods/tui/hooks/a.ts", "a")
+        self.write("README.md", "r")
+        self.commit()
+        self.root = self.git("rev-parse", "HEAD").strip()
+        self.git("switch", "-q", "-c", "pr")
+
+    def git(self, *args):
+        p = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args],
+                           cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout
+
+    def write(self, path, content):
+        full = os.path.join(self.repo, *path.split("/"))
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(content) if isinstance(content, dict) else content)
+
+    def commit(self):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "x")
+
+    def release(self, base="main", head="pr", cwd=None):
+        return subprocess.run([sys.executable, "-I", "-S", GATE, "release", base, head], cwd=cwd or self.repo,
+                              capture_output=True, text=True, encoding="utf-8")
+
+    def missing(self, base="main", head="pr", cwd=None):
+        """The plugins `gate.py release` names, each line's first word after MISSING."""
+        p = self.release(base, head, cwd)
         self.assertEqual((p.returncode, p.stderr), (0, ""))
-        self.assertIn("posted round 1 at aaaaaaa", p.stdout)
-        self.assertEqual(self.run_gate(["round", URL]).stdout.strip(), "round 3 at ccccccc")
+        lines = p.stdout.splitlines()
+        self.assertTrue(lines, "gate.py release printed nothing")
+        return [ln[len(MISSING):].split()[0] for ln in lines if ln.startswith(MISSING)]
 
-    def late(self, comments):
-        sha_c = "c" * 40
-        moved = pr(sha=sha_c)
-        moved["commits"] = [{"oid": SHA_A}, {"oid": SHA_B}, {"oid": sha_c}]
-        moved["comments"] = comments
-        self.set_state([moved])
+    def test_a_change_to_a_listed_plugins_files_without_a_version_raise_is_a_finding(self):
+        self.write("mods/tui/hooks/a.ts", "b")
+        self.commit()
+        self.assertEqual(self.missing(), ["tui"])
 
-    def test_a_late_record_of_a_head_with_two_runs_keeps_the_last_ones_round(self):
-        # PR #184 round 4: A, B, A, C, then a late record of A is round 3, and C keeps round 4.
-        sha_c = "c" * 40
-        self.late([record_comment(SHA_A), record_comment(SHA_B), record_comment(SHA_A), record_comment(sha_c)])
-        p = self.record(URL, SHA_A, None, "--pending")
-        self.assertEqual((p.returncode, p.stderr), (0, ""))
-        self.assertIn("posted round 3 at aaaaaaa", p.stdout)
-        self.assertEqual(self.run_gate(["round", URL]).stdout.strip(), "round 4 at ccccccc")
+    def test_a_change_with_its_version_raised_or_outside_every_listed_plugin_is_no_finding(self):
+        self.write("mods/tui/hooks/a.ts", "b")
+        self.write("mods/tui/.claude-plugin/plugin.json", {"name": "tui", "version": "1.0.1"})
+        self.write("README.md", "s")
+        self.write("mods/other/x.ts", "x")  # a folder the marketplace does not list
+        self.commit()
+        self.assertEqual(self.missing(), [])
 
-    def test_a_late_retry_says_only_that_its_comment_is_already_posted(self):
-        # PR #184 round 4: the retry of a late record, not only of one at the current head, posts once.
-        self.late([record_comment(SHA_A), record_comment(SHA_B)])
-        self.assertEqual(self.record(URL, SHA_A, None, "--pending").returncode, 0)
-        p = self.record(URL, SHA_A, None, "--pending")
-        self.assertEqual((p.returncode, p.stderr), (0, ""))
-        self.assertIn("kept round 1 at aaaaaaa", p.stdout)
-        self.assertEqual(len([c for c in self.calls() if c["args"][:2] == ["pr", "comment"]]), 1)
+    def test_a_plugin_the_base_does_not_list_has_no_release_to_raise(self):
+        # Its first release reaches users as whatever version it has.
+        self.write(".claude-plugin/marketplace.json", {"name": "m", "owner": {"name": "o"}, "plugins": [
+            {"name": "tui", "source": "./mods/tui"}, {"name": "new", "source": "./mods/new"}]})
+        self.write("mods/new/.claude-plugin/plugin.json", {"name": "new", "version": "1.0.0"})
+        self.commit()
+        self.assertEqual(self.missing(), [])
 
-    def test_a_pending_record_of_the_current_head_seen_before_is_a_new_round(self):
-        # PR #184 round 1: a force-push back to A after B, then fixes at A, recorded `--pending` as round 1. Only a
-        # late record (the head moved) keeps an earlier round.
-        back = pr(sha=SHA_A)
-        back["comments"] = [record_comment(SHA_A), record_comment(SHA_B)]
-        self.set_state([back])
-        p = self.record(URL, SHA_A, None, "--pending")
-        self.assertEqual((p.returncode, p.stderr), (0, ""))
-        self.assertIn("posted round 3 at aaaaaaa", p.stdout)
+    def test_the_version_is_raised_above_the_base_branchs_tip(self):
+        # Another PR's release on the base since this one branched: users already have that version.
+        for pr_version, finding in (("1.0.0", ["tui"]), ("1.0.1", ["tui"]), ("1.1.0", []), ("1.0.10", [])):
+            with self.subTest(pr_version=pr_version):
+                self.git("switch", "-q", "-C", "main", self.root)
+                self.write("mods/tui/.claude-plugin/plugin.json", {"name": "tui", "version": "1.0.1"})
+                self.commit()
+                self.git("switch", "-q", "-C", "pr", self.root)
+                self.write("mods/tui/hooks/a.ts", "b")
+                self.write("mods/tui/.claude-plugin/plugin.json", {"name": "tui", "version": pr_version})
+                self.commit()
+                self.assertEqual(self.missing(), finding)
+
+    def test_the_version_is_the_manifests_else_the_marketplace_entrys_else_the_commit(self):
+        # Claude Code's order (wiki, 2026-12-15-marketplace-distribution-of-mods): with neither set, each commit is a
+        # version of its own, so every change reaches users.
+        for base_entry, pr_entry, finding in (
+                ({"version": "2.0.0"}, {"version": "2.0.0"}, ["tui"]),
+                ({"version": "2.0.0"}, {"version": "2.0.1"}, []),
+                ({"version": "1.0.0-beta.1"}, {"version": "1.0.0-beta.1"}, ["tui"]),
+                ({"version": "1.0.0-beta.1"}, {"version": "1.0.0-beta.2"}, []),
+                ({}, {}, [])):
+            with self.subTest(base_entry=base_entry, pr_entry=pr_entry):
+                for branch, entry in (("main", base_entry), ("pr", pr_entry)):
+                    self.git("switch", "-q", "-C", branch, self.root if branch == "main" else "main")
+                    self.write(".claude-plugin/marketplace.json", {"name": "m", "owner": {"name": "o"}, "plugins": [
+                        dict(name="tui", source="./mods/tui", **entry)]})
+                    self.write("mods/tui/.claude-plugin/plugin.json", {"name": "tui"})
+                    self.write("mods/tui/hooks/a.ts", branch)
+                    self.commit()
+                self.assertEqual(self.missing(), finding)
+                if finding:
+                    self.assertIn(".claude-plugin/marketplace.json", self.release().stdout)
+
+    def test_a_plugin_is_listed_by_a_relative_path_or_a_bare_name_under_the_plugin_root(self):
+        # Claude Code 2.1.348 resolves a bare source name under `metadata.pluginRoot`, and `./` from the marketplace's
+        # root, the repository's; a source object (github, url, npm) has no files here.
+        github = {"name": "ext", "source": {"source": "github", "repo": "o/ext"}}
+        for market, change, finding in (
+                ({"metadata": {"pluginRoot": "./mods"}, "plugins": [{"name": "tui", "source": "tui"}, github]},
+                 "mods/tui/hooks/a.ts", ["tui"]),
+                ({"plugins": [{"name": "tui", "source": "tui"}]}, "mods/tui/hooks/a.ts", []),
+                ({"plugins": [{"name": "tui", "source": "./", "version": "1.0.0"}]}, "README.md", ["tui"])):
+            with self.subTest(market=market):
+                for branch in ("main", "pr"):
+                    self.git("switch", "-q", "-C", branch, self.root if branch == "main" else "main")
+                    self.write(".claude-plugin/marketplace.json", dict(name="m", owner={"name": "o"}, **market))
+                    self.write(change, branch)
+                    self.commit()
+                self.assertEqual(self.missing(), finding)
+
+    def test_it_reads_the_repository_from_any_folder_in_it(self):
+        self.write(".claude-plugin/marketplace.json", {"name": "m", "owner": {"name": "o"},
+                                                       "plugins": [{"name": "tui", "source": "./"}]})
+        self.write(".claude-plugin/plugin.json", {"name": "tui", "version": "1.0.0"})
+        self.git("switch", "-q", "-C", "main")
+        self.commit()
+        self.git("switch", "-q", "-C", "pr")
+        self.write("mods/tui/hooks/a.ts", "b")
+        self.commit()
+        self.assertEqual(self.missing(cwd=os.path.join(self.repo, "mods", "tui")), ["tui"])
+
+    def test_a_repository_without_a_marketplace_has_no_finding(self):
+        self.git("rm", "-q", ".claude-plugin/marketplace.json")
+        self.git("switch", "-q", "-C", "main")
+        self.commit()
+        self.git("switch", "-q", "-C", "pr")
+        self.write("mods/tui/hooks/a.ts", "b")
+        self.commit()
+        self.assertEqual(self.missing(), [])
+
+    def test_a_commit_or_marketplace_it_cannot_read_fails_with_the_reason(self):
+        self.write(".claude-plugin/marketplace.json", "{ not json")
+        self.commit()
+        for base, head, reason in (("nosuch", "pr", "nosuch"), ("main", "pr", "marketplace.json")):
+            with self.subTest(base=base):
+                p = self.release(base, head)
+                self.assertEqual((p.returncode, p.stdout), (1, ""))
+                self.assertIn("release failed", p.stderr)
+                self.assertIn(reason, p.stderr)
+
+    def test_a_file_moved_out_of_a_listed_plugin_changes_its_files(self):
+        self.git("mv", "mods/tui/hooks/a.ts", "docs-a.ts")
+        self.commit()
+        self.assertEqual(self.missing(), ["tui"])
 
 
 class PatternTimeTest(unittest.TestCase):
@@ -1227,6 +1326,8 @@ class FixStepTest(unittest.TestCase):
         # #152: step 4's program rule settles a claim by a run, so a run is a reason too.
         for anchor in ("or the user decided to leave it", "the line, test, program run or user decision"):
             self.assertIn(anchor, not_changed)
+        # #347 (Q129): with one round, the user decides before the merge, never in a later round's filing.
+        self.assertIn("workflow or policy, not about what the code does, goes to the user before the merge", check)
         row = [line for line in self.text().splitlines() if line.startswith("| \"`not changed: fine`")]
         self.assertEqual(len(row), 1)
         self.assertIn("each reason names what settles the finding, as step 4 says", self.flat(row[0]))
@@ -1234,14 +1335,26 @@ class FixStepTest(unittest.TestCase):
     def test_a_feature_change_without_its_manifest_update_is_a_finding_where_the_project_keeps_one(self):
         # #246 item 4 (the owner's decision of 2026-12-09): the built-in review knows nothing of the DevOps manifest,
         # so the session adds the finding itself, before step 4 checks every finding; a project without one has none.
-        # PR #247 review round 1: the project names its manifest where the global rule says. #306 decision 2: a later
-        # round still fixes it, as step 5's merge-needs exception (the test above).
+        # PR #247 review round 1: the project names its manifest where the global rule says. #347 (Q142): a merge need,
+        # as the release finding (the test below).
         check = self.step("4. **Check the findings.**")
         self.assertIn("where the project names a devops manifest", check)
         self.assertLess(check.index("devops manifest"), check.index("a finding is a claim to check"))
         # Round 2, the owner's decision: only a change to what an entry records needs its update.
         for anchor in ("`## devops manifest`", "what an entry records"):
             self.assertIn(anchor, check[:check.index("a finding is a claim to check")])
+
+    def test_a_listed_plugins_change_without_a_release_is_a_finding_the_merge_needs(self):
+        # #342 (spec #334, the owner's Q103): the reviews know nothing of a marketplace's releases, so the session adds
+        # each finding `gate.py release` prints (ReleaseTest) as its own, beside the manifest one, before step 4 checks
+        # every finding. #347 (Q142): both are merge needs, counted once where a review raises the same point, and a
+        # commit after the round may still fix them (step 8).
+        check = self.step("4. **Check the findings.**")
+        before = check[:check.index("a finding is a claim to check")]
+        for anchor in ('gate.py" release origin/<baserefname> <headrefoid>', "`" + MISSING.strip() + "`",
+                       "merge needs", "counted once where a review raises the same point"):
+            self.assertIn(anchor, before)
+        self.assertIn("step 4's manifest or release finding", self.step("8. **New commits after the round**"))
 
     def test_a_claim_about_another_program_is_settled_by_running_it(self):
         # SIM 0024 (#148): a finding's claim about how bash reads a quote was "verified" by reading the guard, never
@@ -1262,64 +1375,111 @@ class FixStepTest(unittest.TestCase):
                        "commit the fixes on the pr's branch, in the checkout or worktree that has it"):
             self.assertIn(anchor, fixes)
 
-    def test_only_round_1_fixes_and_every_later_round_files_its_findings_and_merges(self):
-        # SIM 0016 attempt 7 (#306, the owner's decisions of 2026-12-13): PR #300 ran six rounds under attempt 4's
-        # "from round 3 on, fix a defect the PR introduces", each fix drawing the next round's defect. Now only round 1
-        # fixes. After it the head moves only for what the merge needs (a conflict, a red check, a stale manifest entry;
-        # #308: a check the project lists counts as CI does, run on every reviewed head, in the test below),
-        # and every round from 2 on files its findings, serious ones too, with no question to the user, in one
-        # follow-up issue (a comment on the open one the PR already names) that the PR refers to.
-        # #167: every round records, so step 6, after the record, sends a round with fix commits back to step 2 and
-        # one without to the merge. PR #170 round 1: a round with fixes, or whose head moved, records `--pending`, so
-        # it counts and its head gets no gate record; only the round that goes on to step 7 writes one.
+    def test_one_round_fixes_its_findings_and_records_the_fixes_unreviewed(self):
+        # SIM 0016 attempt 8 (#347, the owner's decisions of 2026-12-16): attempt 7 still ran a second review, whose
+        # defects, most from round 1's fixes, went to a follow-up. Now a PR gets one round (Q124): it fixes its real
+        # findings, and the fix commits are recorded as fixes of the reviewed head, not reviewed again (Q125). The
+        # reviewed head's record comes first, while the PR's head is still that commit, as `--fixes-of` needs it.
+        # One follow-up issue keeps what the round does not fix (Q128).
+        intro = self.flat(self.text().split("## Steps", 1)[0])
+        self.assertIn("one review round", intro)
+        # Q146: on a spec's PR, implement-spec's review of the integration tip is the round.
+        self.assertIn("`implement-spec`'s review of the integration tip is that round", intro)
         fixes = self.step("5. **Fixes.**")
-        later = fixes[fixes.index("round 2"):]
-        self.assertIn("round 1", fixes[:fixes.index("round 2")])
-        self.assertIn("a round is a head's review (a step-3 rerun is the same round", fixes)
-        for anchor in ("merge conflict", "a red check", "manifest", "one follow-up issue", "needs-triage",
-                       "**not changed**, left to #n", "gh issue comment", "refs #n", "no tracker", "known limit"):
-            self.assertIn(anchor, later)
-        for step in ("4. **Check the findings.**", "5. **Fixes.**", "8. **New commits after the merge is on**"):
-            for gone in ("round 3", "round 4", "defect the pr introduces", "late fix"):
-                self.assertNotIn(gone, self.step(step), step)
+        for anchor in ("the round fixes its real findings", "a fix declined", "no test can show", "flaky",
+                       "red on the base", "**not changed**, left to #n", "one follow-up issue", "needs-triage",
+                       "refs #n", "no tracker", "known limit"):
+            self.assertIn(anchor, fixes)
         record = self.step("6. **Record.**")
-        for anchor in ("add `--pending` if step 5 committed fixes or the head moved since step 2",
-                       "the gate gets no record", "go back to step 2 for the new head, however small the change",
-                       "otherwise go on to step 7, without asking about the filed ones"):
+        for anchor in ("before the fixes are pushed", "--fixes-of <full reviewed headrefoid>",
+                       "not reviewed again", "go on to step 7, without asking about the filed ones",
+                       # the coordinator's ruling on Q127: the reviewed head with fixes to come gets no gate record
+                       "add `--pending` if step 5 committed fixes"):
             self.assertIn(anchor, record)
-        self.assertLess(record.index("--pending"), record.index("step 7"))
-        # Step 4 sends a workflow or policy finding to the user in round 1; read in order, it points at step 5's filing.
-        check = self.step("4. **Check the findings.**")
-        self.assertIn("step 5 files", check[check.index("workflow or policy"):])
-        # Decision 3: the user hears of the worst filed findings when the merge is reported, and of none before it.
+        self.assertLess(record.index("--pending"), record.index("git push origin"))
+        self.assertLess(record.index("record <pr url> --head <headrefoid"), record.index("git push origin"))
+        self.assertLess(record.index("git push origin"), record.index("--fixes-of"))
+        # Q127: nothing counts rounds any more, and no verdict file is per round.
+        text = self.flat(self.text())
+        for gone in ('gate.py" round', "-r<k>", "round 2", "round <k>"):
+            self.assertNotIn(gone, text)
+        # Q126: commits the merge needs, and pushes after auto-merge is on, are recorded the same way.
+        new = self.step("8. **New commits after the round**")
+        for anchor in ("merge conflict", "a red check (one the project lists, or ci)", "--disable-auto",
+                       "as step 6 records fixes"):
+            self.assertIn(anchor, new)
+        # #306 decision 3: the user hears of the worst filed findings when the merge is reported, and of none before it.
         # PR #307 round 1: this repo merges without `--auto`, so the report holds for every merge, not only auto-merge.
         tell = self.flat(self.text().split("\nTell the user", 1)[1].split("\n\n", 1)[0])
         for anchor in ("follow-up", "worst"):
             self.assertIn(anchor, tell.split("auto-merge", 1)[0])
 
-    def test_every_red_check_on_every_reviewed_head_is_a_merge_need(self):
+    def test_both_reviews_run_in_one_turn_and_matts_reads_a_worktree_at_the_head(self):
+        # #347 (Q141, Q147): the built-in's correctness hunt stays beside Matt's two axes; the lead calls both itself,
+        # as no roster agent can spawn agents. The built-in takes the PR URL (it reviews `gh pr diff`); Matt's reads a
+        # worktree detached at the reviewed head, against the fetched base (Q137), a folder per PR so two reviews at
+        # once do not share one. Q135: no fallback to the built-in alone.
+        review = self.step("3. **Review.**")
+        for anchor in ("git fetch origin <baserefname> pull/<n>/head",
+                       "git worktree add --detach <folder> <headrefoid>", "pre-merge-<owner>.<repo>-<n>",
+                       "in the same turn", "skill `code-review`, args `high <pr url>`",
+                       "skill `mattpocock-skills:code-review`", "origin/<baserefname>",
+                       "git -c <folder> diff origin/<baserefname>...head",
+                       "if matt's skill is missing (his plugin off or not installed), stop and tell the user"):
+            self.assertIn(anchor, review)
+        self.assertLess(review.index("git fetch"), review.index("git worktree add"))
+        self.assertIn("remove it before step 7, or if you stop sooner", review)
+
+    def test_matts_review_gets_its_tracker_spec_and_standards_as_arguments(self):
+        # #347 (Q132 to Q134): it runs without Matt's per-repo setup, so the skill passes the tracker and the issues;
+        # the spec is what the PR closes or refers to, skipped without asking when there is none; the standards add the
+        # global rules by path and the lint configs to his smell baseline.
+        review = self.step("3. **Review.**")
+        for anchor in ("gh issue view <n> -r <owner>/<repo>", "`closes` and `refs` lines",
+                       "on a manifest-only pr, the spec each changed entry cites",
+                       "no spec: skip the spec axis without asking", "the project's claude.md or agents.md",
+                       "`~/.claude/claude.md` by that path", "lint configs", "smell baseline"):
+            self.assertIn(anchor, review)
+
+    def test_a_review_that_reads_something_else_or_is_lost_runs_once_more(self):
+        # #347 (Q138): a lost sub-agent reruns once, then the session stops; a Standards finding (or the built-in's)
+        # outside the diff means it read something else; a Spec axis skipped for want of an issue is complete; an empty
+        # diff has nothing to review, and the record says so.
+        review = self.step("3. **Review.**")
+        for anchor in ("runs once more; if that fails too, stop and tell the user",
+                       "a built-in or standards finding that names a file outside the pr's diff",
+                       "gh pr diff <pr url> --name-only", "a spec axis skipped for want of an issue is complete",
+                       "`nothing to review`"):
+            self.assertIn(anchor, review)
+        self.assertIn("`nothing to review`", self.step("6. **Record.**"))
+
+    def test_smells_and_spec_findings_are_checked_like_any_other(self):
+        # #347 (Q139, Q140): a smell is judged on the code; a missing requirement is fixed inside the PR's tickets and
+        # goes to the user outside them, as scope creep does.
+        check = self.step("4. **Check the findings.**")
+        for anchor in ("a smell", "a missing requirement outside the pr's tickets", "scope creep",
+                       "one inside them is fixed"):
+            self.assertIn(anchor, check)
+        self.assertLess(check.index("a smell"), check.index("for each one"))
+
+    def test_every_red_check_on_the_head_that_merges_is_a_merge_need(self):
         # #308 (the owner's decisions of 2026-12-13): this repo has no CI, so a round-1 fix that broke another test
         # module, found in round 2, was filed and the PR merged red. Step 5 runs the project's checks on every reviewed
         # head, round 1's and one with nothing to commit too (PR #309 round 1, the owner's decision), and any red check,
         # listed or CI, moves the head. Step 8 points at step 5 instead of listing the causes again.
+        # #347: one round, so the checks run once, on the head that will merge (the reviewed head and its fixes).
         fixes = self.step("5. **Fixes.**")
-        self.assertIn("a red check (one the project lists, or ci)", fixes.split("round 2", 1)[1])
-        for anchor in (("run the project's checks there at the head step 2 pulled, on every reviewed head, even with "
-                        "nothing to commit"),
-                       "any other red check is a merge need in every round"):
+        for anchor in ("run the project's checks there, on the head that will merge, even with nothing to commit",
+                       "any other red check is a merge need"):
             self.assertIn(anchor, fixes)
-        self.assertNotIn("from round 2 on even", fixes)
-        # PR #309 round 1: a red check is fixed, committed and checked again. #310 decision 0: step 5 points at step 6,
-        # which holds the `--pending` condition, so a clean round does not read as always `--pending`.
+        # PR #309 round 1: a red check is fixed, committed and checked again.
         for anchor in ("in the checkout or worktree that has it",
                        "fixed and committed there, then the checks run again", "step 6 pushes the fixes"):
             self.assertIn(anchor, fixes)
-        self.assertNotIn("records the round `--pending`", fixes)
         # #310 decision 1: after step 2's detached switch (unchanged) no checkout may hold the PR's branch, so asking
-        # stopped every round. The checks run where the branch is, at the head step 2 pulled; with no checkout of it,
-        # step 2 adds a worktree, which its pull covers; only a review with no clone of the repository asks.
-        self.assertIn("in the checkout or worktree that has it (step 2), and run the project's checks there at the "
-                      "head step 2 pulled", fixes)
+        # stopped every round. The checks run where the branch is; with no checkout of it, step 2 adds a worktree,
+        # which its pull covers; only a review with no clone of the repository asks.
+        self.assertIn("in the checkout or worktree that has it (step 2), and run the project's checks there", fixes)
         self.assertNotIn("with none, ask the user", fixes)
         pushed = self.step("2. **Everything pushed.**")
         for anchor in (("if no checkout has the pr's branch, add a worktree on it for the review, in a folder under the "
@@ -1331,12 +1491,8 @@ class FixStepTest(unittest.TestCase):
         # checked out ("cannot delete branch ... used by worktree"), so the worktree goes before the merge; step 8 adds
         # it again through step 2.
         self.assertNotIn("once the pr merges", pushed)
-        self.assertIn("in the checkout or worktree that has it (step 2)",
-                      self.step("8. **New commits after the merge is on**"))
+        self.assertIn("in the checkout or worktree that has it (step 2)", self.step("8. **New commits after the round**"))
         self.assertLess(pushed.index("git worktree add"), pushed.index("then `git pull` there"))
-        new = self.step("8. **New commits after the merge is on**")
-        self.assertIn("for what step 5 lets the head move for", new)
-        self.assertNotIn("failing ci", new)
 
     def test_a_red_check_the_pr_may_not_have_caused_goes_to_the_user(self):
         # #310 (the owner's decisions of 2026-12-13): "a red one is a merge need in every round" left a check red on
@@ -1352,9 +1508,9 @@ class FixStepTest(unittest.TestCase):
                         "(`git fetch origin <baserefname>`, then `git worktree add --detach <folder> "
                         "origin/<baserefname>`; ci's is its latest run there, `gh run list --branch <baserefname>`)"),
                        # PR #311 round 1: a wait before only the merge still let step 6 record and go on to step 7.
-                       "if the same tests fail there, it goes to the user and step 6 waits for the answer, in any round",
-                       ("the answer stands for later rounds while the same tests fail on the head, even if the base is "
-                        "fixed meanwhile"),
+                       "if the same tests fail there, it goes to the user and step 6 waits for the answer",
+                       ("the answer stands while the same tests fail on the head, even if the base is fixed "
+                        "meanwhile"),
                        "the follow-up points at an open issue that already tracks it instead of filing it again"):
             self.assertIn(anchor, fixes)
         self.assertLess(fixes.index("the base branch's tip"), fixes.index("any other red check is a merge need"))
@@ -1372,15 +1528,7 @@ class FixStepTest(unittest.TestCase):
                       "way, pointing at the project's setup check where it has one: it is neither a pass nor a merge "
                       "need", fixes)
         self.assertNotIn("setup:setup-check", self.flat(self.text()))
-        # Decision 5: a red check the PR caused stays a merge need, but from round 2 on a fix that needs the user's
-        # decision waits for it, against step 6's "without asking".
-        caused = fixes[fixes.index("any other red check"):]
-        self.assertIn("from round 2 on, one whose fix needs the user's decision goes to the user, and step 6 waits "
-                      "for the answer", caused)
         self.assertNotIn("the merge waits", fixes)
-        # PR #311 round 1: step 4's "from round 2 on, step 5 files what would go to the user" contradicted these.
-        self.assertIn("step 5 files what would go to the user, but for the red checks it sends there",
-                      self.step("4. **Check the findings.**"))
 
     def test_the_follow_up_issue_is_filed_in_the_prs_repository_from_a_body_file(self):
         # #160: a session reviewing another repository's PR, as step 3 allows, filed in its own repository; and a body
@@ -1451,17 +1599,17 @@ class FixStepTest(unittest.TestCase):
                        "note its branch", "its commit if it has none", "git switch --detach <headrefoid>",
                        ("switch back there once step 4 is done, or if you stop sooner; until then, start no agent that "
                         "writes in this checkout or starts a worktree from its head (a builder, the merger)"),
-                       "otherwise skip the switch", "the diff alone",
-                       ("step 4 reads files at the head (`git show <headrefoid>:<path>`, or `gh pr diff <pr url>` if "
-                        "the head is not local)")):
+                       "otherwise skip the switch", "the diff alone"):
             self.assertIn(anchor, pushed)
+        # #347: step 3's worktree is detached at the head, so step 4 reads the head's files there.
+        self.assertIn("read the lines it names in step 3's worktree", self.step("4. **Check the findings.**"))
         self.assertLess(pushed.index("prints nothing"), pushed.index("git switch --detach"))
         for gone in ("otherwise ask the user how to go on", "`behind`", "stops on a conflict", "push -u"):
             self.assertNotIn(gone, pushed)
         # PR #184 round 2: a push from another checkout (detached, or the integration branch) pushes the wrong HEAD,
         # so steps 6 and 8 push where the PR's branch is.
-        self.assertIn("push the fixes, if any, where step 5 committed them, with " + push, self.step("6. **Record.**"))
-        new = self.step("8. **New commits after the merge is on**")
+        self.assertIn("push them where it committed them, with " + push, self.step("6. **Record.**"))
+        new = self.step("8. **New commits after the round**")
         self.assertIn("commit on the pr's branch, in the checkout or worktree that has it", new)
         self.assertIn("then " + push + " there", new)
         # PR #184 round 1: the gate's push check finds the PR by the current branch, so this push escapes it; round 2:
@@ -1472,33 +1620,27 @@ class FixStepTest(unittest.TestCase):
                       "pr by the current branch's name)", uncovered)
         self.assertNotIn("no upstream", uncovered)
 
-    def test_the_round_count_comes_from_the_prs_record_comments(self):
-        # #160: the cap counts rounds, but nothing said where, so a compacted or new session could restart at round 1.
-        # #167 (the owner's decision of 2026-12-04): a file in the temp folder still lost the count to a cleanup or the
-        # other PC, so each round posts its record and `gate.py round` counts the heads those comments name (RoundTest).
-        # The record runs before the fixes are pushed, while the PR's head is still the reviewed one.
-        self.assertIn('`python "<this skill\'s folder>/gate.py" round <pr url>` prints its number',
-                      self.step("5. **Fixes.**"))
-        # PR #170 round 1: one verdict file per round, as the file-writing tool will not overwrite a file the session
-        # has not read, and the closing report reads every round from the PR's record comments.
+    def test_the_record_comments_hold_the_round_and_the_refusals_lead_back_to_it(self):
+        # PR #170 round 1: the verdicts go in a file in the temp folder, which the file-writing tool overwrites only once
+        # read (a rerun in a new session finds it), and the closing report reads the round from the PR's record
+        # comments. #347: one file per PR, and a second one for the fix commits' record.
         record = self.step("6. **Record.**")
-        # Round 2: a rerun in a new session finds the round's file, which the tool overwrites only once read.
-        for anchor in ("each round", "pre-merge-<owner>.<repo>-<n>-r<k>.txt", "recorded <url> at <sha7>, round <k>",
-                       "owner and repository in lowercase", "if it exists, read it first"):
+        for anchor in ("pre-merge-<owner>.<repo>-<n>.txt", "pre-merge-<owner>.<repo>-<n>-fixes.txt",
+                       "recorded <url> at <sha7>", "owner and repository in lowercase", "if it exists, read it first"):
             self.assertIn(anchor, record)
-        # Round 2: a head that moved before the record still posts its round, then the new head is reviewed.
-        (row,) = [line for line in self.text().splitlines() if line.startswith("| the head moved since the review")]
-        self.assertIn("record --pending` with the full reviewed sha, then step 2 for the new head", self.flat(row))
-        self.assertLess(record.index("record <pr url> --head"), record.index("push the fixes"))
-        # PR #184 round 2: a late `--pending` of a head recorded before keeps its round and posts no duplicate.
-        self.assertIn("a late one of a head recorded before keeps that round, and an identical comment is not posted "
-                      "again", record)
         tell = self.flat(self.text().split("\nTell the user", 1)[1].split("\n\n", 1)[0])
         self.assertIn("from the pr's record comments", tell)
         self.assertIn("do not push again until step 6", self.step("2. **Everything pushed.**"))
-        text = self.flat(self.text())
-        for gone in ("round <k> <sha7>", "verdict file counts", "this round's line"):
-            self.assertNotIn(gone, text)
+        # #347 (Q125): a head the reviewed one's record cannot reach is reviewed from step 2, and that is the round.
+        rows = {line.split("|")[1].strip(): self.flat(line.split("|")[2]) for line in self.text().splitlines()
+                if line.startswith("| ") and line.count("|") == 3}
+        moved = [v for k, v in rows.items() if "head moved" in k]
+        self.assertEqual(moved, ["review the new head from step 2; that is the round"])
+        refused = [v for k, v in rows.items() if "--fixes-of" in k]
+        self.assertEqual(refused, ["review the new head from step 2; that is the round"])
+        self.assertIn("step 6's `--fixes-of` record", rows["no review recorded for the head"])
+        # Q124: no second review, whatever the fixes.
+        self.assertIn("review the head again", " ".join(rows).lower())
 
     def test_every_gh_pr_call_names_the_pr_by_its_url(self):
         # PR #164 round 2 and #167 item 1: a bare number resolves against the session's own repository, which may be

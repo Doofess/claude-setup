@@ -12,6 +12,12 @@ export const CWD = 'C:/dev/claude-setup'
 export const USER_SETTINGS = `${HOME}/.claude/settings.json`
 
 /**
+ * The tests' terminal draws icons: BETTER_TUI_NERD_FONT at 1 says the font has the Nerd Font glyphs (#340), as no font
+ * setting the mod reads is there. A test of the recognition itself sets it to '', no override.
+ */
+export const ICONS = { BETTER_TUI_NERD_FONT: '1' } as const
+
+/**
  * The demo figures (an Opus session 1h33m in, its context at 11%, the plan windows at 23% and 41%, $1.23 spent),
  * as the engine hands them to a mod (2.1.346 d.ts: SessionUsage at its `$.session.usage()`,
  * SessionRateLimit's `kind`, `percentUsed` and ISO `resetsAt`; observed in turn.complete in agent-wiki
@@ -54,7 +60,7 @@ export const engine = (
   } = {},
 ) => {
   const time = mock.clock(on, { now: NOW })
-  mock.env(on, { USERPROFILE: HOME, ...options.env })
+  mock.env(on, { USERPROFILE: HOME, ...ICONS, ...options.env })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   // d.ts SessionMeasureResult: `{ changed }`, echoed by core.
   on('session.measure', (_, e) => ({ changed: e.changed }))
@@ -86,6 +92,19 @@ export const engine = (
     return { value: typeof file === 'string' ? file : JSON.stringify(file) }
   })
   on('fs.exists', (_, e) => ({ value: files[e.path.replace(/\\/g, '/')] !== undefined }))
+  // A folder's entries (2.1.348 d.ts `fs.list` at 10922, FsEntry at 7641), from the files under it;
+  // rejects where no file is under it, as for a folder that is not there.
+  on('fs.list', (_, e) => {
+    const dir = `${e.path.replace(/\\/g, '/').replace(/\/$/, '')}/`
+    const names = Object.keys(files).filter(path => path.startsWith(dir)).map(path => path.slice(dir.length))
+
+    if (names.length === 0) {
+      throw new Error('ENOENT')
+    }
+
+    const entry = (name: string) => ({ name, kind: names.includes(name) ? ('file' as const) : ('dir' as const), size: 100, mtimeMs: 0, isLink: false })
+    return { value: [...new Set(names.map(name => name.split('/')[0] as string))].map(entry) }
+  })
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
 
@@ -119,7 +138,7 @@ export const measure = ($: Raise, figures: { context: object; rateLimits: object
 /** The status line as the engine asks for it (d.ts StatusLine; `text` null with no command or an empty one, observed). */
 export const STATUS = (columns: number, text: string | null = null) =>
   ({
-    plugin: 'session-cards',
+    plugin: 'better-tui',
     surface: 'terminal',
     component: 'StatusLine',
     requestId: 'status',
@@ -129,7 +148,7 @@ export const STATUS = (columns: number, text: string | null = null) =>
 /** The hint line as the engine asks for it (d.ts PromptHint), in a window `columns` wide. */
 export const HINT_ROW = (hint: string, columns: number, extra: object = {}) =>
   ({
-    plugin: 'session-cards',
+    plugin: 'better-tui',
     surface: 'terminal',
     component: 'PromptHint',
     requestId: 'h1',
