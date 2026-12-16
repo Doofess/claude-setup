@@ -61,6 +61,7 @@ decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13), #317, #326"
 [feature.agent-live-checker]
 name = "live-checker"
 status = "shipped"
+spec = "#361"
 area = "skill-writer"
 does = "The roster's Sonnet medium verifier that looks at the real thing: it screenshots demo Claude Code windows through setup:live-check, which it preloads, docs pictures of the mod's bar among them (a demo window with -NoStatusLine and -Background since #326) and a worktree's better-tui (it replaces the installed one in that demo alone, #341); it renders web pages in its own Playwright browser (@playwright/mcp 0.0.86 through npx, headless Edge, profile in memory, no click or type tools), which starts and stops with it; no CLAUDE.md, at most 60 turns."
 needs = ["feature:skill-live-check-capture", "feature:skill-live-check-stop-demo", "feature:guard-git-scout", "Node, for npx", "Microsoft Edge"]
@@ -1015,7 +1016,7 @@ name = "Lead session notices"
 status = "being built"
 spec = "#361"
 area = "skill-writer"
-does = "Lead sessions find each other by name (<project>-lead-<name>) and send notices that need no reply: a spec's start (spec, integration worktree, areas), a merge to main, an advisor switch, a spec's end or drop to the project's other leads; an install to every lead on the PC. A lead starting later asks the running ones for their specs, areas and large work. A message is information; a decision it raises goes to the owner."
+does = "Lead sessions find each other by name (<project>-lead-<name>) and send notices that need no reply, to the project's other leads at a spec's start (spec, integration worktree, areas), before a merge to main or an advisor switch, and at a spec's end or drop; and to every lead on the PC before an install. A lead starting later asks the running ones for their specs, areas and large work. A new spec touching a builder area another running spec touches, and a lead name shown twice, go to the owner. A message is information; a decision it raises goes to the owner."
 needs = ["feature:installer-lead-launcher", "Claude Code's session messaging (ListAgents, SendMessage to another local session), bypass to bypass delivered (2.1.348)"]
 decided = "#361"
 
