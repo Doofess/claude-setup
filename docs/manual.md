@@ -60,7 +60,7 @@ same layout as the bar:
 - Where pieces collide, the least important one drops, in the bar's own order, but a piece too wide for all the room
   after the hint drops first, so what can fit still shows; the hint always stays.
 - While background work shows on the hint line (`1 shell`, monitors, agents) and Claude is idle, the row keeps this
-  layout and the pill is the mod's own: a white block that opens the background-tasks list when clicked. While Claude
+  layout and the pill is the mod's own: a white block that opens the task list when clicked. While Claude
   works, Claude Code's own line stays instead, since a mod's `/tasks` waits for the turn to end and Claude Code's pill
   opens at once; the pieces then follow it dim, packed left after a ` · `, a meter as its percentage alone, since dim
   blocks can't show how full it is.
