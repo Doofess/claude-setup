@@ -196,21 +196,21 @@ test('past a thousand finished agents only the newest thousand keep their record
 
   // The oldest finished agent's record is gone: its row is the kind the mod never saw, the call's description alone.
   const oldest = await $.ui.mount(AGENT_ROW('t0', false))
-  expect(await rowText(oldest)).toBe('\u{F0C0} Ran Agent worker  the call')
+  expect(await rowText(oldest)).toBe('\u{F0C0} Ran Agent : worker  the call')
   await oldest.unmount()
 
   // A redraw (a resize redraws the whole transcript) of a row 950 agents back still has its model and time.
   const back = await $.ui.mount(AGENT_ROW('t150', false))
-  expect(await rowText(back)).toMatch(/Ran Agent worker · .*Sonnet {2}done {3}1s · 0$/)
+  expect(await rowText(back)).toMatch(/Ran Agent : worker · .*Sonnet {2}done {3}1s · 0$/)
   await back.unmount()
 
   const newest = await $.ui.mount(AGENT_ROW('t1099', false))
-  expect(await rowText(newest)).toMatch(/Ran Agent worker · .*Sonnet {2}done {3}1s · 0$/)
+  expect(await rowText(newest)).toMatch(/Ran Agent : worker · .*Sonnet {2}done {3}1s · 0$/)
   await newest.unmount()
 
   // The agent still running from the start keeps its record and its time.
   const running = await $.ui.mount(AGENT_ROW('long', false))
-  expect(await rowText(running)).toMatch(/Running Agent worker · .*Sonnet {2}task long {3}18m 20s · 0$/)
+  expect(await rowText(running)).toMatch(/Running Agent : worker · .*Sonnet {2}task long {3}18m 20s · 0$/)
   await running.unmount()
 })
 
@@ -252,11 +252,11 @@ test('an agent resumed late is pruned as one of the newest, not by its first spa
   // The last spawn prunes with 1100 finished: the 100 oldest by their last run drop, t0 to t99, and the agent resumed
   // after t599 stays.
   const early = await $.ui.mount(AGENT_ROW('early', false))
-  expect(await rowText(early)).toMatch(/Ran Agent worker · .*Sonnet {2}done {3}1s · 0$/)
+  expect(await rowText(early)).toMatch(/Ran Agent : worker · .*Sonnet {2}done {3}1s · 0$/)
   await early.unmount()
 
   const gone = await $.ui.mount(AGENT_ROW('t99', false))
-  expect(await rowText(gone)).toBe('\u{F0C0} Ran Agent worker  the call')
+  expect(await rowText(gone)).toBe('\u{F0C0} Ran Agent : worker  the call')
   await gone.unmount()
 })
 
