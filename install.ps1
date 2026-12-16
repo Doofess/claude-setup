@@ -85,7 +85,7 @@
      takes the clone's mod folder, each worktree's and an older clone's out of env.CLAUDE_CODE_PLUGIN_DIRS, where a
      folder of the same plugin name would win over the installed copy; the PC's other entries stay
  11. Prints the `Same experience` table (font, the settings file, Claude Code theme (any but a missing custom one or
-     the plugin's retired two), status line (none of ours; another app's reads kept), Opus
+     a retired one, custom:clear included), status line (none of ours; another app's reads kept), Opus
      5.5's auto-compact window, tool versions and the native Claude Code install, the global rules file,
      the saved workflows, the agent-wiki clone, this clone's and the wiki's commit identities, the pre-merge gate
      script, no retired skill folder or agent file, the two plugin copies, ruff, Biome, Matt Pocock's plugin and
@@ -967,19 +967,21 @@ function Remove-VisualKeybinding($kb) {
 }
 
 # ---- The better-tui mod as the only status bar (#324, spec #317), and the mod settings it no longer needs (#337) ----
-# The two themes the mod shipped as the session-cards plugin, its name before better-tui (#339 dropped them), as Claude
-# Code's `theme` setting named them (custom:<plugin>:<file name>, observed on 2.1.337), each with the built-in theme
-# that replaces it. The one list Clear-RetiredModSettings moves and Get-ThemeRow fails, so the two cannot drift apart.
-function Get-RetiredPluginThemes {
+# The retired themes, as Claude Code's `theme` setting names them, each with the built-in theme that replaces it: the
+# two the mod shipped as the session-cards plugin, its name before better-tui (#339 dropped them; custom:<plugin>:<file
+# name>, observed on 2.1.337), and the older user-level custom:clear, which a PC that never ran #324's install can still
+# have (its themes\clear.json is retired too). The one list Clear-RetiredModSettings moves and Get-ThemeRow fails, so
+# the two cannot drift apart (the owner's Q162).
+function Get-RetiredThemes {
   [pscustomobject]@{ Theme = 'custom:session-cards:clear'; With = 'dark' }
   [pscustomobject]@{ Theme = 'custom:session-cards:clear-light'; With = 'light' }
+  [pscustomobject]@{ Theme = 'custom:clear'; With = 'dark' }
 }
 
 # The mod settings earlier installs wrote, which the mod no longer needs (#337, spec #334 user stories 17 and 18): it
-# ships no themes and recognises a Nerd Font itself. A theme of one of its retired plugin themes
-# (Get-RetiredPluginThemes) becomes the built-in theme listed with it, clear `dark` and clear-light `light`; so does the
-# older user-level custom:clear, `dark`, which a PC that never ran
-# #324's install can still have. Each name is case-sensitive, as Claude Code reads it. The value replaced goes to the
+# ships no themes and recognises a Nerd Font itself. A retired theme (Get-RetiredThemes) becomes the built-in theme
+# listed with it: the old plugin's clear and the older custom:clear `dark`, its clear-light `light`. Each name is
+# case-sensitive, as Claude Code reads it. The value replaced goes to the
 # state file as replacedTheme ({theme: <the old value>, with: <the new one>}), so it can be put back. Any other theme
 # is the PC's own pick and stays: the installer maps no theme any more (an unset, dark or light one needs no move).
 # SESSION_CARDS_NO_NERD_FONT, #324's no-Nerd-Font switch, leaves the settings env whatever its value; env counts only in
@@ -993,8 +995,7 @@ function Clear-RetiredModSettings([string]$settingsPath, [string]$statePath, [st
   $old = $null
   $new = $null
   if ($p -and $p.Value -is [string]) {
-    foreach ($t in Get-RetiredPluginThemes) { if ($p.Value -ceq $t.Theme) { $new = $t.With } }
-    if ($p.Value -ceq 'custom:clear') { $new = 'dark' }
+    foreach ($t in Get-RetiredThemes) { if ($p.Value -ceq $t.Theme) { $new = $t.With } }
   }
   if ($new) {
     $old = $p.Value
@@ -1063,16 +1064,17 @@ function Remove-RetiredStatusBar($settings, [string]$claudeDir, [string]$homeDir
 
 # The `Claude Code theme` row (user story 41): any built-in theme, auto, an unset one or a plugin's
 # (custom:<plugin>:<name>) is a real choice and passes; it fails on a user custom theme, custom:<name>, whose
-# $claudeDir\themes\<name>.json is not there, as Claude Code then falls back to its default, and on the mod's two
-# retired plugin themes (Get-RetiredPluginThemes; #337: it ships none), which the next full install moves
-# (Clear-RetiredModSettings). The key counts only in its exact case, as Claude Code reads it.
+# $claudeDir\themes\<name>.json is not there, as Claude Code then falls back to its default, and on each retired theme
+# (Get-RetiredThemes: the mod's two old plugin themes, #337, and custom:clear, even with its themes\clear.json there,
+# the owner's Q162), which the next full install moves (Clear-RetiredModSettings). The key counts only in its exact
+# case, as Claude Code reads it.
 function Get-ThemeRow($settings, [string]$claudeDir) {
   $p = Get-ExactProperty $settings 'theme'
   $theme = if ($p) { [string]$p.Value } else { '' }
   $ok = $true
-  foreach ($t in Get-RetiredPluginThemes) { if ($theme -ceq $t.Theme) { $ok = $false } }
   $m = [regex]::Match($theme, '^custom:([^:]+)$')
   if ($m.Success) { $ok = Test-Path -LiteralPath (Join-Path $claudeDir "themes\$($m.Groups[1].Value).json") -PathType Leaf }
+  foreach ($t in Get-RetiredThemes) { if ($theme -ceq $t.Theme) { $ok = $false } }
   [pscustomobject]@{
     Expected = 'a built-in, plugin or existing custom theme, or unset'
     Actual = $(if ($p) { $theme } else { 'unset' })
@@ -5107,8 +5109,9 @@ if (-not $Check) {
     }
   }
 
-  # 7. The mod settings earlier installs wrote and the mod no longer needs (#337): the mod's retired plugin themes
-  # (Get-RetiredPluginThemes) become Claude Code's dark and light, and the older custom:clear dark; the retired SESSION_CARDS_NO_NERD_FONT
+  # 7. The mod settings earlier installs wrote and the mod no longer needs (#337): the retired themes
+  # (Get-RetiredThemes: the mod's old plugin themes and the older custom:clear) become Claude Code's dark and light; the
+  # retired SESSION_CARDS_NO_NERD_FONT
   # leaves the env, and the retired user-level clear copy goes, after a backup (Clear-RetiredModSettings); on full
   # installs only, after the merge, which keeps the PC's theme and env keys. Any other theme stays. The theme replaced
   # is recorded in the state file. A failure is the theme row's.
