@@ -27,6 +27,33 @@ PR = "gh pr "  # joined below, so no line of this file holds a whole PR command
 OWN_CONSOLE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
+def app_alias(path, package):
+    """Make path an app execution alias of package, as Windows makes %LOCALAPPDATA%\\Microsoft\\WindowsApps\\wt.exe: a
+    reparse point (tag IO_REPARSE_TAG_APPEXECLINK, version 3) whose data names the package, its app id and its exe,
+    each a UTF-16 string ending in NUL. A user without admin rights may set one (probed on 2026-12-16)."""
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+                                wintypes.DWORD, wintypes.HANDLE]
+    k32.DeviceIoControl.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.LPVOID,
+                                    wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    open(path, "wb").close()
+    strings = [package, package + "!App", "C:\\Program Files\\WindowsApps\\%s\\wt.exe" % package, "0", ""]
+    payload = (3).to_bytes(4, "little") + "\0".join(strings).encode("utf-16-le")
+    data = (0x8000001B).to_bytes(4, "little") + len(payload).to_bytes(2, "little") + bytes(2) + payload
+    # GENERIC_WRITE; FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS; FSCTL_SET_REPARSE_POINT
+    h = k32.CreateFileW(path, 0x40000000, 7, None, 3, 0x00200000 | 0x02000000, None)
+    try:
+        done = wintypes.DWORD()
+        if not k32.DeviceIoControl(h, 0x900A4, data, len(data), None, 0, ctypes.byref(done), None):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        k32.CloseHandle(h)
+
+
 def load(path, name):
     spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
@@ -1742,6 +1769,16 @@ public class QuietForm : System.Windows.Forms.Form {
 '@
 function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePath, $ArgumentList)
   Write-Output "started: $ArgumentList"
+  Write-Output "wt: $FilePath"
+  # With FAKE_WT_SETTINGS, Terminal's settings file as the tab finds it is kept beside it (.seen), and FAKE_WT_EDIT is
+  # the user's own edit while the demo runs: it takes the place of "Windows PowerShell" there.
+  if ($env:FAKE_WT_SETTINGS) {
+    Copy-Item -LiteralPath $env:FAKE_WT_SETTINGS -Destination "$env:FAKE_WT_SETTINGS.seen"
+    if ($env:FAKE_WT_EDIT) {
+      $t = [IO.File]::ReadAllText($env:FAKE_WT_SETTINGS)
+      [IO.File]::WriteAllText($env:FAKE_WT_SETTINGS, $t.Replace('"Windows PowerShell"', $env:FAKE_WT_EDIT))
+    }
+  }
   if ($env:FAKE_CLAUDE) {
     # The engine's part: a cmd.exe named claude.exe, in a console of its own with no window, carrying the settings
     # file's name, and stop.cmd, which runs the settings file's Stop hook as the engine does at a turn's end.
@@ -2323,48 +2360,145 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
     },
 }
 """
-    STABLE = ("Packages", "Microsoft.WindowsTerminal_8wekyb3d8bbwe", "LocalState")
+    STABLE = "Microsoft.WindowsTerminal_8wekyb3d8bbwe"
+    PREVIEW = "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe"
+    UNPACKAGED = None  # an unpackaged build's own wt.exe
+    TEMPORARY = r"livecheck-[0-9a-f]{32}"  # a -Font capture's profile name
 
-    def terminal_home(self, text=TERMINAL_SETTINGS, where=STABLE):
-        """A stand-in %LOCALAPPDATA% whose Windows Terminal settings file (Stable's by default) holds text."""
-        home = tempfile.mkdtemp(prefix="capture local ")
-        self.addCleanup(shutil.rmtree, home, True)
-        os.makedirs(os.path.join(home, *where))
-        write(os.path.join(home, *where), "settings.json", text)
-        return home
+    @staticmethod
+    def settings_path(local, install):
+        """Where the Terminal install keeps settings.json under %LOCALAPPDATA% local."""
+        if install is None:
+            return os.path.join(local, "Microsoft", "Windows Terminal", "settings.json")
+        return os.path.join(local, "Packages", install, "LocalState", "settings.json")
+
+    def terminal(self, wt=STABLE, files=None, portable=False):
+        """A stand-in %LOCALAPPDATA%, its Terminal settings files {install: text} (by default Stable's and Preview's,
+        each TERMINAL_SETTINGS), and a PATH whose wt starts install wt: an app alias of that package, an unpackaged
+        build's wt.exe (UNPACKAGED, with a .portable file beside it when portable), or none (''). Returns the env."""
+        local = tempfile.mkdtemp(prefix="capture local ")
+        self.addCleanup(shutil.rmtree, local, True)
+        for install, text in (files if files is not None else {self.STABLE: self.TERMINAL_SETTINGS,
+                                                                self.PREVIEW: self.TERMINAL_SETTINGS}).items():
+            path = self.settings_path(local, install)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                f.write(text)
+        bin_dir = os.path.join(local, "bin")
+        os.makedirs(bin_dir)
+        if wt is None:
+            write(bin_dir, "wt.exe", "")
+            if portable:
+                write(bin_dir, ".portable", "")
+        elif wt:
+            app_alias(os.path.join(bin_dir, "wt.exe"), wt)
+        # Why every folder holding a wt.exe goes: this PC's own alias must never answer for the stand-in.
+        path = [p for p in os.environ["PATH"].split(os.pathsep) if p and not os.path.isfile(os.path.join(p, "wt.exe"))]
+        claude = self.fake_claude("echo %s\r\n" % self.TOP_USAGE).split(os.pathsep)[0]
+        return {"LOCALAPPDATA": local, "PATH": os.pathsep.join([bin_dir, claude, *path])}
 
     def test_a_profile_opens_the_demo_tab_in_that_terminal_profile(self):
         # #351 (spec #334, Q157): a bare wt tab takes profiles.defaults (wiki note 2026-12-16, wt profile layering), so a
         # plain-font check opens its tab in a profile of its own: wt's new-tab --profile, before the command line.
-        env = {"LOCALAPPDATA": self.terminal_home()}
+        env = self.terminal()
         cfg, line, out = self.kept_settings("-Profile", "'LiveCheck Plain'", env=env)
         self.assertRegex(line, r' --profile "LiveCheck Plain" claude\.exe ')
+        self.assertIn("wt: " + os.path.join(env["LOCALAPPDATA"], "bin", "wt.exe"), out)  # the wt whose file was read
         cfg, line, out = self.kept_settings("-Profile", "'LiveCheck Plain'", "-Background", "f6f5f3", env=env)
         self.assertRegex(line, r' --profile "LiveCheck Plain" --colorScheme "One Half Light" claude\.exe ')
 
-    def test_a_profile_terminal_does_not_know_is_refused_before_a_window_starts(self):
-        # #351: wt opens a tab for a --profile it does not know (in the default profile), so the check would run in the
-        # wrong font unseen. A name is known when a profile in one of Terminal's settings files has it, or that guid.
-        env = {"LOCALAPPDATA": self.terminal_home()}
-        # An unreadable file, and no file at all, cannot tell whether Terminal knows the name: refused the same way.
-        for name, local in (("LiveCheck Mono", env), ("Defaults", env), ("Plain", {"LOCALAPPDATA": self.terminal_home("{")}),
-                            ("Plain", {"LOCALAPPDATA": os.path.join(self.terminal_home(), "none")})):
-            p, png = self.run_capture("-Profile", "'%s'" % name, window=False, env=local)
-            out = p.stdout + p.stderr
-            self.assertEqual(p.returncode, 1, out)
-            self.assertIn("refused", out)
-            self.assertIn("'%s'" % name, out)  # named
-            self.assertNotRegex(out, r"livecheck-[0-9a-f]{32}")  # before the settings file, so before any window
-        code, out, png, settings = self.capture("-Profile", "'{0D5AE3B4-4F0C-4B6E-9A51-3C8F2B7E1A90}'", window=False,
-                                                env=env)
-        self.assertIn(" --profile {0D5AE3B4-4F0C-4B6E-9A51-3C8F2B7E1A90} claude.exe ", out)  # a guid, in any case
-        # Preview's file and the unpackaged build's count too, and the older layout with profiles as the list itself.
+    def assert_refused_naming(self, name, *args, env):
+        """Refused before the demo's settings file, so before any window, with name in the message."""
+        p, png = self.run_capture(*args, window=False, env=env)
+        out = p.stdout + p.stderr
+        self.assertEqual(p.returncode, 1, out)
+        self.assertIn("refused", out)
+        self.assertIn(name, out)
+        self.assertNotRegex(out, r"livecheck-[0-9a-f]{32}\.json")
+        self.assertNotIn("started:", out)
+        return out
+
+    def test_a_profile_the_terminal_wt_starts_does_not_know_is_refused_before_a_window_starts(self):
+        # #351: wt opens a tab for a --profile it does not know in its default profile, so the check would run in the
+        # wrong font unseen. Known: a profile in the settings file of the Terminal wt starts has that name, or guid.
+        for name in ("LiveCheck Mono", "Defaults"):
+            self.assert_refused_naming("'%s'" % name, "-Profile", "'%s'" % name, env=self.terminal())
+        # PR #352 review 1: wt starts only the Terminal its alias names, so a name in another install's file is unknown.
+        only_preview = self.TERMINAL_SETTINGS.replace("LiveCheck Plain", "Preview Plain")
+        files = {self.STABLE: self.TERMINAL_SETTINGS, self.PREVIEW: only_preview}
+        self.assert_refused_naming("'Preview Plain'", "-Profile", "'Preview Plain'", env=self.terminal(files=files))
+        code, out, png, settings = self.capture("-Profile", "'Preview Plain'", window=False,
+                                                env=self.terminal(self.PREVIEW, files))
+        self.assertIn(' --profile "Preview Plain" claude.exe ', out)
+        # The unpackaged build's file, in the older layout with profiles as the list itself.
         older = '{ "profiles": [ { "guid": "{1b4e28ba-2fa1-11d2-883f-0016d3cca427}", "name": "Plain" } ] }'
-        for where in (("Packages", "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe", "LocalState"),
-                      ("Microsoft", "Windows Terminal")):
-            code, out, png, settings = self.capture("-Profile", "Plain", window=False,
-                                                    env={"LOCALAPPDATA": self.terminal_home(older, where)})
-            self.assertIn(" --profile Plain claude.exe ", out, where)
+        code, out, png, settings = self.capture("-Profile", "Plain", window=False,
+                                                env=self.terminal(self.UNPACKAGED, {self.UNPACKAGED: older}))
+        self.assertIn(" --profile Plain claude.exe ", out)
+        code, out, png, settings = self.capture("-Profile", "'{0D5AE3B4-4F0C-4B6E-9A51-3C8F2B7E1A90}'", window=False,
+                                                env=self.terminal())
+        self.assertIn(" --profile {0D5AE3B4-4F0C-4B6E-9A51-3C8F2B7E1A90} claude.exe ", out)  # a guid, in any case
+        # Where the file cannot be told or read, whether Terminal knows the name cannot be told: refused the same way.
+        for env in (self.terminal(files={self.STABLE: "{"}), self.terminal(files={}), self.terminal(""),
+                    self.terminal(self.UNPACKAGED, {self.UNPACKAGED: older}, portable=True)):
+            self.assert_refused_naming("'Plain'", "-Profile", "Plain", env=env)
+
+    def font_check(self, *args, wt=STABLE, files=None, edit="", window=True):
+        """A -Font capture: its out, the started line, and Terminal's settings file before, as the tab found it and
+        after, each as bytes. The stand-in %LOCALAPPDATA% is self.local."""
+        env = self.terminal(wt, files)
+        self.local = env["LOCALAPPDATA"]
+        path = self.settings_path(self.local, wt)
+        with open(path, "rb") as f:
+            before = f.read()
+        env.update(FAKE_WT_SETTINGS=path, FAKE_WT_EDIT=edit)
+        code, out, png, settings = self.capture("-Font", "Consolas", *args, window=window, env=env)
+        with open(path + ".seen", "rb") as f:
+            seen = f.read()
+        with open(path, "rb") as f:
+            after = f.read()
+        return out, self.started(out), before, seen, after
+
+    def test_a_font_opens_the_demo_in_a_temporary_profile_of_that_face(self):
+        # PR #352 review 1, 2: capture.ps1 owns the temporary profile, in the file of the Terminal wt starts.
+        out, line, before, seen, after = self.font_check("-NoStatusLine", wt=self.PREVIEW)
+        profiles = json.loads(re.sub(r",(\s*[}\]])", r"\1", re.sub(r"//[^\n]*|/\*.*?\*/", "", seen.decode(), flags=re.DOTALL)))
+        added = [p for p in profiles["profiles"]["list"] if re.fullmatch(self.TEMPORARY, p["name"])]
+        self.assertEqual(len(added), 1, seen)
+        self.assertEqual(added[0]["font"], {"face": "Consolas"})
+        self.assertIn(" --profile %s claude.exe " % added[0]["guid"], line)
+        self.assertIn(added[0]["name"][len("livecheck-"):], out)  # the capture's own token
+        with open(self.settings_path(self.local, self.STABLE), encoding="utf-8") as f:
+            self.assertEqual(f.read(), self.TERMINAL_SETTINGS)  # another install's file stays untouched
+
+    def test_a_font_capture_takes_out_only_its_own_profile(self):
+        # PR #352 review 3, 4: the entry goes by its guid when the capture ends, however it ends, and nothing else
+        # does: never a backup copied back, so the user's edits meanwhile stay, and no agent step is left to forget.
+        crlf = self.TERMINAL_SETTINGS.replace("\n", "\r\n")
+        empty = '{\n    "profiles": { "list": [] }\n}\n'
+        for text in (self.TERMINAL_SETTINGS, crlf, empty):
+            for window in (True, False):  # saved, or the window never found (exit 1)
+                out, line, before, seen, after = self.font_check(files={self.STABLE: text}, window=window)
+                self.assertRegex(seen.decode(), self.TEMPORARY)
+                self.assertEqual(after, before, out)  # byte for byte, comments and line ends included
+        out, line, before, seen, after = self.font_check(edit='"My PowerShell"')
+        self.assertEqual(after, before.replace(b'"Windows PowerShell"', b'"My PowerShell"'), out)
+
+    def test_a_font_check_refuses_a_file_that_holds_another_captures_profile(self):
+        # PR #352 review 5: a second check at once, or a stopped one's leftover; named, so the lead removes it.
+        left = "livecheck-" + "ab" * 16
+        text = self.TERMINAL_SETTINGS.replace('"name": "LiveCheck Plain"', '"name": "%s"' % left)
+        env = self.terminal(files={self.STABLE: text})
+        self.assert_refused_naming(left, "-Font", "Consolas", env=env)
+        with open(self.settings_path(env["LOCALAPPDATA"], self.STABLE), encoding="utf-8") as f:
+            self.assertEqual(f.read(), text)
+
+    def test_a_font_needs_its_own_profile_and_the_capture_to_end(self):
+        # -Font makes the profile, so a -Profile beside it is refused; -Keep would leave the demo running on a profile
+        # the capture takes out as it ends.
+        self.assert_refused_naming("-Profile", "-Font", "Consolas", "-Profile", "'LiveCheck Plain'",
+                                   env=self.terminal())
+        self.assert_refused_naming("-Keep", "-Font", "Consolas", "-Keep", env=self.terminal())
 
     def test_without_a_profile_the_tab_takes_what_it_took_before(self):
         # #351: without -Profile nothing changes, and Terminal's settings files are not read.
