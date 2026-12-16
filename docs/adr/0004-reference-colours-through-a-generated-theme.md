@@ -13,7 +13,7 @@ sessions through `--settings`. The mod's own rows draw from the same corrected c
 
 ## Considered Options
 
-- **The mod redraws Claude Code's text itself.** A mod can recolour only the components it may replace (2.1.348):
+- **The mod redraws Claude Code's text itself.** A mod can change the colours of only the components it may replace (2.1.348):
   dialogs, menus, thinking, system and error rows, the input box and syntax colours stay with the theme. Rejected as
   the lever; the mod still redraws what it draws today, and the task list's agent rows.
 - **A theme alone, with no redrawing.** The mod's own rows would lose the colours they compute today. Rejected.
@@ -26,7 +26,7 @@ sessions through `--settings`. The mod's own rows draw from the same corrected c
 - The themes' names, `better-tui-dark` and `better-tui-light`, are stored in users' settings as `custom:<name>`, so
   they are hard to change.
 - Claude Code gives a session its own theme only through a settings source (project, local or `--settings`), never
-  through a mod, and a theme file's change recolours every session using it (2.1.348). One theme for every session
+  through a mod, and a theme file's change redraws every session using it in the new colours (2.1.348). One theme for every session
   would let the last session's background decide the others' colours; a theme per kind of background keeps a light
   and a dark session apart, while sessions on two light backgrounds share the latest one's.
 - Syntax and markdown colours are not theme colours; they follow the theme's base, which follows the background
