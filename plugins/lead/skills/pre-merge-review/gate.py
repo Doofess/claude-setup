@@ -678,8 +678,8 @@ RECORD_RE = re.compile(r"\s*\*\*Pre-merge review\*\* of (%s)(?: \(|: fixes of th
 
 def recorded_heads(comments):
     """(the heads reviewed, {head: the reviewed head it fixes}) from the record comments the gh user posted on the PR.
-    Why the PR's comments: the skill reads the round there, and another PC or session has no record file of it. Why
-    the user's own: anyone can comment, and a quoted record would pass for one."""
+    Why the PR's comments: a pending review writes no record file, and another PC has none of a review recorded here.
+    Why the user's own: anyone can comment, and a quoted record would pass for one."""
     reviews, fixes = set(), {}
     for c in comments if isinstance(comments, list) else []:
         if isinstance(c, dict) and c.get("viewerDidAuthor") is True and isinstance(c.get("body"), str):
@@ -786,6 +786,13 @@ def record(argv):
         if code != 0:
             return fail("the PR comment was not posted, so nothing is recorded (%s)" % err)
     if args.pending:  # Why: a failed push or a stopped session must not let the head merge without its fixes (#170)
+        try:  # an earlier record of this head is withdrawn too
+            os.remove(record_path(url, sha))
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            return fail("the comment is posted but the earlier gate record of %s could not be removed (%s)"
+                        % (sha[:7], e))
         print("%s at %s, fixes to come: no gate record" % (url, sha[:7]))
         return 0
     try:
