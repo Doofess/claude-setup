@@ -21,7 +21,6 @@ decided = "#182, #190, #285"
 [feature.agent-docs-writer]
 name = "docs-writer builder"
 status = "shipped"
-spec = "#334"
 area = "skill-writer"
 does = "The roster's Sonnet medium builder for docs-led tickets (README.md, docs/, terminal/README.md, docs/images), in a worktree of its own per ticket; a code ticket's own doc lines stay with its builder."
 needs = ["feature:builder-ticket-loop", "feature:guard-git-builder"]
@@ -46,7 +45,6 @@ replaced_by = "Claude Code's built-in Explore agent"
 [feature.agent-installer-dev]
 name = "installer-dev builder"
 status = "shipped"
-spec = "#334"
 area = "skill-writer"
 does = "The roster's Opus high builder for installer tickets (install.ps1, the template, terminal/, clean_slate.py, shell_matrix.py, the lint and package pins), in a worktree of its own per ticket; it preloads Matt's tdd and tests at its standing seams. No launchers since #341 (#338 removed them)."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
@@ -63,7 +61,6 @@ decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13), #317, #326"
 [feature.agent-live-checker]
 name = "live-checker"
 status = "shipped"
-spec = "#334"
 area = "skill-writer"
 does = "The roster's Sonnet medium verifier that looks at the real thing: it screenshots demo Claude Code windows through setup:live-check, which it preloads, docs pictures of the mod's bar among them (a demo window with -NoStatusLine and -Background since #326) and a worktree's better-tui (it replaces the installed one in that demo alone, #341); it renders web pages in its own Playwright browser (@playwright/mcp 0.0.86 through npx, headless Edge, profile in memory, no click or type tools), which starts and stops with it; no CLAUDE.md, at most 60 turns."
 needs = ["feature:skill-live-check-capture", "feature:skill-live-check-stop-demo", "feature:guard-git-scout", "Node, for npx", "Microsoft Edge"]
@@ -80,7 +77,6 @@ decided = "#75, #78, #84"
 [feature.agent-merger]
 name = "merger"
 status = "shipped"
-spec = "#334"
 area = "skill-writer"
 does = "The roster's Sonnet medium flow agent, working in the lead's checkout: merges a builder's branch into the integration branch, runs both suites (the mod's as `python tests/run.py --mod`, under the whole-run lock), and pushes the integration branch only when told; no CLAUDE.md, at most 40 turns."
 needs = ["feature:guard-git-merger", "feature:guard-check-edit", "feature:suite-runner"]
@@ -89,7 +85,6 @@ decided = "#75, #78, #114, #345"
 [feature.agent-mod-dev]
 name = "mod-dev builder"
 status = "shipped"
-spec = "#334"
 area = "skill-writer"
 does = "The roster's Opus high builder for better-tui tickets (mods/better-tui), the status bar the mod draws among them since statusbar-dev retired, in a worktree of its own per ticket; it preloads Matt's tdd and plugin-authoring, and builds the engine events in its tests from cited evidence. Each cycle it runs the mod's tests unlocked; its whole-suite step runs them as `python tests/run.py --mod`, under the whole-run lock. It owns the marketplace too (.claude-plugin/), validated by `claude plugin validate --strict .` after a change there (#341)."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
@@ -106,7 +101,6 @@ decided = "#75, #78"
 [feature.agent-skill-writer]
 name = "skill-writer builder"
 status = "shipped"
-spec = "#334"
 area = "skill-writer"
 does = "The roster's Opus high builder for what agents read and run (skills/ and their scripts, .claude/, the designer plugin plugins/designer/, workflows/, the suite runner, global/CLAUDE.md, CLAUDE.md), in a worktree of its own per ticket; it preloads Matt's tdd and writing-for-agents."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
@@ -123,7 +117,6 @@ replaced_by = "feature:agent-mod-dev"
 [feature.agent-test-runner]
 name = "test-runner"
 status = "shipped"
-spec = "#334"
 area = "skill-writer"
 does = "The roster's Haiku low verifier that runs the suites in a folder it is given (the mod's as `python tests/run.py --mod`, under the whole-run lock) and reports their counts and failures, fixing nothing; Bash and Read only, no CLAUDE.md, at most 15 turns."
 needs = ["feature:guard-git-scout", "feature:suite-runner"]
@@ -139,8 +132,7 @@ replaced_by = "the roster's builders in .claude/agents (the agent-*-dev, agent-s
 
 [feature.better-tui-marketplace]
 name = "better-tui marketplace"
-status = "being built"
-spec = "#334"
+status = "shipped"
 area = "mod-dev"
 does = "A plugin marketplace at the repo root named rotemgrinhut lists the better-tui plugin (the status bar and session cards mod) and nothing else, so `claude plugin install better-tui --marketplace Doofess/claude-setup` installs it as better-tui@rotemgrinhut with no clone; `claude plugin validate --strict` on the repo root checks it. Built (#339): .claude-plugin/marketplace.json, its one entry the relative path ./mods/better-tui with no version of its own, so the plugin's manifest is the one place a release is set."
 needs = ["git on the PC", "the better-tui plugin in mods/better-tui"]
@@ -148,8 +140,7 @@ decided = "#334"
 
 [feature.better-tui-releases]
 name = "better-tui releases"
-status = "being built"
-spec = "#334"
+status = "shipped"
 area = "mod-dev"
 does = "The plugin's version in its manifest starts at 1.0.0 and goes up in every pull request that changes its shipped files (patch for a fix, minor for a feature), as a user receives a change only through a version bump. Built (#339): mods/better-tui/.claude-plugin/plugin.json at 1.0.0, the plugin named better-tui."
 decided = "#334"
@@ -157,7 +148,6 @@ decided = "#334"
 [feature.builder-ticket-loop]
 name = "Builders' ticket loop"
 status = "shipped"
-spec = "#334"
 area = "skill-writer"
 does = "Each builder's file's loop: read the ticket, building only from its body and owner, member or collaborator comments; on a clean worktree on its own branch, reset to the integration tip whatever HEAD holds, before any commit of its own (a resume checks its worktree and branch and goes on from where it stopped, redoing a base step it stopped inside); red then green at its standing seams, listing under them a new test module the brief or ticket names or the lead agreed; fix the doc lines the change makes false; run the whole suite once, unpiped, a result counting only with its counts line; commit with Refs #n; merge the integration tip; report under 150 words. It changes files with Edit or Write and never pushes."
 needs = ["feature:suite-runner", "feature:guard-git-builder"]
@@ -205,8 +195,7 @@ decided = "#75, #79"
 
 [feature.docs-better-tui-readme]
 name = "better-tui README"
-status = "being built"
-spec = "#334"
+status = "shipped"
 area = "docs-writer"
 does = "mods/better-tui/README.md, a README in the plugin's folder for people who install it: the install command, turning on auto-update for the marketplace, the manual update, what the bar and cards show with pictures from docs/images, Nerd Font recognition and its override (a font change needs a restart; an editor built on VS Code that sets TERM_PROGRAM=vscode needs BETTER_TUI_NERD_FONT), TERMINAL_BACKGROUND, the status line step-aside, and that it is built and tested on Windows; the repo README links to it. Built (#343)."
 needs = ["feature:better-tui-marketplace", "feature:docs-images"]
@@ -215,16 +204,14 @@ decided = "#334, #343"
 [feature.docs-images]
 name = "Docs pictures"
 status = "shipped"
-spec = "#334"
 area = "docs-writer"
-does = "docs/images/: the status bar (statusbar.png and statusbar-light.png, statusbar-narrow.png, hint-overflow.png) and the session cards (session-cards.png and session-cards-light.png) the README and the manual show, on a dark and a light background where colour is the point, each a real window from the live checker and never drawn by hand; the better-tui README (mods/better-tui/README.md) shows them by relative path, and an agent-row picture follows #348's chip."
+does = "docs/images/: the status bar (statusbar.png and statusbar-light.png, statusbar-narrow.png, hint-overflow.png) and the session cards (session-cards.png and session-cards-light.png) the README and the manual show, on a dark and a light background where colour is the point, each a real window from the live checker and never drawn by hand; the better-tui README (mods/better-tui/README.md) shows them by relative path; the session-cards pictures show an agent row with its chip (#348)."
 needs = ["feature:agent-live-checker", "feature:skill-live-check-capture"]
 decided = "#23, #68, #317"
 
 [feature.docs-manual]
 name = "The manual"
 status = "shipped"
-spec = "#334"
 area = "docs-writer"
 does = "docs/manual.md, the full manual: what you see (better-tui's bar and cards, each shown on a dark and a light background, with no themes and the font read from the terminal), the team lead, lead agents and the `lead` command, the roster, setting up a new Windows machine, the clean slate, the check (run through `lead` as /setup:setup-check), changing something, daily habits, a reference, and the dated history; the README stays short and points here."
 needs = ["feature:docs-readme"]
@@ -249,7 +236,6 @@ decided = "#68, #80"
 [feature.docs-manual-install-guide]
 name = "Manual: setting up a machine"
 status = "shipped"
-spec = "#334"
 area = "docs-writer"
 does = "The manual's step-by-step setup of a new Windows PC (the plugin copies and the designer and lead commands included; the install is a clone or a pull, then `install.ps1` under pwsh, with no launchers), the clean slate, how to run the check (`lead` in the clone, then /setup:setup-check) and the same-screen-on-every-PC section, kept in line with what install.ps1 does."
 needs = ["feature:docs-manual", "feature:installer-check", "feature:installer-clean-slate"]
@@ -258,7 +244,6 @@ decided = "#68, #117"
 [feature.docs-manual-reference]
 name = "Manual: the reference"
 status = "shipped"
-spec = "#334"
 area = "docs-writer"
 does = "The manual's reference: what goes where (the plugin copies and the designer and lead commands included, better-tui installed from the marketplace), status bar details (the mod's bar, its palette and layout), user level against project level and lead agents, the connectors switch and the artifacts switch (four tool deny rules and the artifact-* skill trims) with what each turns off, the settings merge rules and the tool policy."
 needs = ["feature:docs-manual"]
@@ -267,7 +252,6 @@ decided = "#68, #79, #317"
 [feature.docs-readme]
 name = "The README"
 status = "shipped"
-spec = "#334"
 area = "docs-writer"
 does = "README.md, the short front page: what the setup is, what is in it, user level (connectors and artifacts off) against a project's lead agent (the `lead` command, the lead and designer plugins, a plain session loading user level alone), the engineered parts and the status bar pictures (dark, and light beside the status bar section), the install (clone or pull, then Claude Code runs install.ps1, or `pwsh -NoProfile -File install.ps1`; no launchers) and a link to the better-tui README, written in plain language with the detail left to the manual."
 needs = ["feature:docs-images", "feature:docs-better-tui-readme"]
@@ -292,7 +276,6 @@ replaced_by = "the wiki's dated pages (decisions, plans, findings) and the specs
 [feature.docs-terminal-readme]
 name = "Terminal profile note"
 status = "shipped"
-spec = "#334"
 area = "docs-writer"
 does = "terminal/README.md, four lines on the terminal/ files: profile.json, this PC's measured Windows Terminal font (the face and cell height), how install.ps1 writes it (-KeepFont and -SkipFont) with no colour scheme since #324, that better-tui draws icons only where it recognises a Nerd Font in the font setting, and vscode.json and vscode-retired.json (the VS Code font and contrast, and the Campbell colours an install takes back)."
 needs = ["feature:installer-terminal-font", "feature:session-cards-nerd-font-detection", "feature:installer-vscode-terminal"]
@@ -473,7 +456,6 @@ replaced_by = "nothing"
 [feature.installer-check]
 name = "Installer -Check and the Same experience table"
 status = "shipped"
-spec = "#334"
 area = "installer-dev"
 does = "Ends every run with the `Same experience` table (name, expected, actual, then ok, FAIL or kept) of what decides the screen and the setup, and fails the run on any FAIL row; `-Check` runs only the table, and writes, backs up, fetches and installs nothing. Since #324 there is no status bar check, no colour scheme row, a `Claude Code theme` row that fails only a missing custom theme and (since #337) the session-cards plugin's two retired themes, and a `Status line command` row that expects none of ours; #337 took out the `No-Nerd-Font switch` row. Since #336 a `better-tui plugin` row, which fails while better-tui@rotemgrinhut is not installed and on at user scope with no error, replaces the `Session cards mod` row and the `claude plugin validate --strict` of the clone's mod folder before the table. `-Check -Project <clone>` prints that clone's rows alone: its plugins, its shared memory, and for a project with a lead agent the `Lead settings` row first."
 decided = "#17, #47, #92, #285 (#294, #293), #317, #324, #336, #337"
@@ -597,8 +579,7 @@ replaced_by = "nothing"
 
 [feature.installer-launchers]
 name = "Installer launchers"
-status = "being removed"
-spec = "#334"
+status = "removed"
 area = "installer-dev"
 does = "install.cmd (cmd and both PowerShells) and install.sh (Git Bash) run install.ps1 with their arguments under PowerShell 7 when installed, else Windows PowerShell, with -ExecutionPolicy Bypass and PSModulePath cleared; install.sh calls the engine directly, so a path with spaces works."
 decided = "#47, #115"
@@ -662,8 +643,7 @@ decided = "#143, #146"
 
 [feature.installer-mod-from-marketplace]
 name = "Installer installs better-tui from the marketplace"
-status = "being built"
-spec = "#334"
+status = "shipped"
 area = "installer-dev"
 does = "On every run installs better-tui@rotemgrinhut at user scope from the marketplace on GitHub when missing and updates it when present, and takes the clone's mod folder out of env.CLAUDE_CODE_PLUGIN_DIRS (a folder copy of the same name would win over the installed one), with a row that fails while it is not installed and on. Built (#336): step 10e runs Install-UserPlugin -Update in ~/.claude/plugins after the clean slate, adding Doofess/claude-setup when Claude Code lacks the rotemgrinhut marketplace, then `claude plugin install`; for an installed one `claude plugin marketplace update rotemgrinhut` then `claude plugin update`, a failed update failing the run and leaving the installed copy on; `claude plugin enable` when it is off. Step 4's Remove-ClonePluginDirs drops each entry that is a folder in a mods folder of the clone's main checkout or a worktree under it, and each folder in a mods folder anywhere with the mod's retired folder name (an older clone's), keeping the PC's other entries and dropping the variable when none is left. The `better-tui plugin` row reads `claude plugin list --json` and enabledPlugins, as Matt Pocock's row does. The installer and its tests name the mod by its plugin id alone."
 needs = ["feature:better-tui-marketplace", "the claude CLI's plugin install and update"]
@@ -678,8 +658,7 @@ decided = "#17, #92, #250, #317, #324"
 
 [feature.installer-no-nerd-font]
 name = "Installer no-Nerd-Font switch"
-status = "being removed"
-spec = "#334"
+status = "removed"
 area = "installer-dev"
 does = "Writes SESSION_CARDS_NO_NERD_FONT=1 into the settings env while the PC has no Nerd Font and removes it once one is installed, with a check row. Built (#324): Set-NoNerdFontEnv in step 6b, after the font step and under -SkipFont too (it overwrites another value with 1, and removes the key whatever its value), and Get-NoNerdFontRow's `No-Nerd-Font switch` row (1 with no Nerd Font, unset with one; env read in its exact case)."
 needs = ["feature:installer-terminal-nerd-font"]
@@ -764,8 +743,7 @@ decided = "#199, #285 (#292, #298)"
 
 [feature.installer-retired-theme-migration]
 name = "Installer clears the retired mod settings"
-status = "being built"
-spec = "#334"
+status = "shipped"
 area = "installer-dev"
 does = "Moves a theme of custom:session-cards:clear to Claude Code's dark and custom:session-cards:clear-light to light, recording the value it replaced in the state file, and removes the retired SESSION_CARDS_NO_NERD_FONT from the settings env. Built (#337): Clear-RetiredModSettings in step 7, on full installs only, after the merge (-SkipFont and -KeepFont too): the older user-level custom:clear also moved to dark (a PC that never ran #324's install), the names case-sensitive, any other theme left alone (unset, dark and light need no move), replacedTheme {theme, with} in the state file, and ~/.claude/themes/clear.json backed up to the run's themes\\ and deleted, whatever the theme; the switch removed from env in its exact case whatever its value, a mis-cased Env left as it is; settings.json written once, only on a change. The `Claude Code theme` row fails the two retired themes until the next install moves them."
 decided = "#334, #337"
@@ -779,8 +757,7 @@ decided = "#12, #317, #324"
 
 [feature.installer-session-cards-mod]
 name = "Installer session-cards mod"
-status = "being removed"
-spec = "#334"
+status = "removed"
 area = "installer-dev"
 does = "Adds the clone's mods/session-cards to env.CLAUDE_CODE_PLUGIN_DIRS in ~/.claude/settings.json, keeping the PC's other folders and replacing an older clone's or worktree's, then runs `claude plugin validate --strict` on it; the `Session cards mod` row fails it unlisted."
 needs = ["the claude CLI"]
@@ -837,7 +814,6 @@ replaced_by = "feature:installer-statusbar-retirement"
 [feature.installer-statusbar-retirement]
 name = "Installer status bar retirement"
 status = "shipped"
-spec = "#334"
 area = "installer-dev"
 does = "On every run removes ~/.claude/statusbar.py and the template's statusLine entry when it is ours, and the status bar overflow folder; keeps the file, with a note in the install output, while another app's statusLine command still calls it. Built (#324): Remove-RetiredStatusBar in step 5, after the merge (our statusLine, --labels or not; ~/.claude/statusbar.py unless another app's command names ~/.claude/statusbar.py; ~/.claude/statusbar-overflow always); step 3 copies no statusbar.py, the template has no statusLine, and Test-StatusBar, Set-StatusLineLabels, Test-BashRunnable and the status bar check are gone. statusbar.py and tests/test_statusbar.py are deleted from the repo. Since #337 (#333) a delete Windows refuses (a file in use: a session still running the old bar, or writing its overflow file) is caught: the install prints a warning naming the path and goes on, our statusLine still leaves settings.json, and the next run deletes what is left."
 needs = ["feature:installer-session-cards-mod"]
@@ -875,7 +851,6 @@ decided = "#245, #285 (C33, overruling the 2026-12-09 ruling that kept connector
 [feature.installer-template-core]
 name = "Template model and preferences"
 status = "shipped"
-spec = "#334"
 area = "installer-dev"
 does = "The template's base: bypassPermissions with its prompt skipped, model opus at xhigh effort, the native cursor on and prompt suggestions off in env, feedbackDrafts off, autoUpdatesChannel latest, tui fullscreen, editorMode normal, switchModelsOnFlag off and agent push notifications on; written fresh by the clean slate, merged after. Since #336 its env sets no CLAUDE_CODE_PLUGIN_DIRS: the mod is installed from its marketplace, and the install takes the clone's mod folders out of a PC's list."
 decided = "#72, #75, #336"
@@ -943,8 +918,7 @@ decided = "commit fb0b5f0, #47"
 
 [feature.installer-theme-mapping]
 name = "Installer theme mapping"
-status = "being removed"
-spec = "#334"
+status = "removed"
 area = "installer-dev"
 does = "On full installs, maps an unset, light or dark theme, and the old custom:clear, to the plugin's clear-light or clear, records the replaced value in the state file, and removes the user-level clear theme copy; the theme row fails only on a custom theme that does not exist. Built (#324): Install-PluginTheme in step 7, after the merge, on full installs only (unset, null, dark and custom:clear to custom:session-cards:clear, light to custom:session-cards:clear-light, case-sensitive; any other value stays and nothing is written), replacedTheme {theme, with} in the state file, ~/.claude/themes/clear.json backed up to the run's themes\\ and deleted; Get-ThemeRow fails only custom:<name> with no ~/.claude/themes/<name>.json. The template has no theme, and the repo's themes/ is gone."
 needs = ["feature:session-cards-themes"]
@@ -1087,7 +1061,6 @@ decided = "#75, #273"
 [feature.session-cards-agent-colours]
 name = "Session cards agent colours"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Draws an agent row's type, on agent and background-agent rows alike, as a chip of the colour the agent's definition sets (`color:` frontmatter: red, blue, green, yellow, purple, orange, pink or cyan): the name in white with one space each side on that colour's fill, the separator after it unchanged. Each colour has one fill, the same on every terminal background: the mod's own shade of it on #0C0C0C (within 25 degrees of the CSS colour of its name), darkened by lightness alone only as far as white reads on it at 4.5:1; the colour has no shade of its own on any background (#334's Q160). An agent with no colour, an unknown one, a missing or unreadable file, or a built-in type keeps its name in the text colour with no chip, as does every agent under NO_COLOR. The definition is found by its frontmatter name in the project's .claude/agents, then the user's (CLAUDE_CONFIG_DIR or ~/.claude), and a plugin agent's under the root plugin.register names for a plugin loaded after the mod; each folder is listed and read once a session and each type's colour kept, for the newest thousand types. Built (#331, #348): mods/better-tui/hooks/definitions.ts, and the agent shades and chip fills in hooks/colour.ts."
 needs = ["feature:session-cards-agent-rows", "feature:session-cards-computed-colours", "the agent's definition file, read with $.fs, as the engine gives a mod no agent colour", "plugin.register's root for a plugin agent"]
@@ -1096,7 +1069,6 @@ decided = "#317, #331, #334, #348"
 [feature.session-cards-agent-model-effort]
 name = "Session cards agent model and effort"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Puts the subagent's model on its Agent row after a robot, each in the family's palette colour (Opus claude, Sonnet ide, Haiku planMode, Mythos text, Fable a magenta of its own apart from the verb's permission and every level's colour), then a bolt and the effort level in the level's colour, xhigh and max held still as the /effort picker draws them; no model's colour within 0.05 in OKLab of a level's or another model's; the mod's status bar draws the same colours but for Fable's gold and its xhigh and max as statusbar.py draws them. Where the mod recognises no Nerd Font (feature:session-cards-nerd-font-detection) no robot, and a dot for the bolt."
 needs = ["feature:session-cards-agent-rows", "feature:session-cards-computed-colours", "the model from agent.spawn's result and the effort from each turn.step", "a Nerd Font for the robot and the bolt, or feature:session-cards-no-nerd-font"]
@@ -1105,7 +1077,6 @@ decided = "#17, #27, #33, #35, #37, #231, #235, #317, #321, #322, #340"
 [feature.session-cards-agent-rows]
 name = "Session cards agent rows"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Draws each Agent call as one row: Running Agent or Ran Agent in the permission colour, the agent type, what it does now (from its latest step's tool use), the elapsed time and the latest step's tokens; it follows ctrl+b, background and remote agents and a SendMessage resume, and a spawn the mod never saw keeps the type and description. An agent whose Agent call ends in an error, a refusal or a throw is done, and so is a background agent the session no longer runs at a turn's end. A subagent's turn.step is the row's alone; the main loop's sets the status bar's effort. Where the mod recognises no Nerd Font (feature:session-cards-nerd-font-detection) the row has no icon."
 needs = ["Claude Code's agent.spawn, turn.step and turn.complete events and the Agent tool's result status", "the ToolUse render component", "the session's agent list ($.agent.list) at Claude Code's Stop event"]
@@ -1114,7 +1085,6 @@ decided = "#17, #21, #231, #234, #235, #317, #322, #340, #348"
 [feature.session-cards-bar-branch]
 name = "Session cards status bar branch"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Shows the git branch, or the first 7 characters of a detached commit, with its icon in the meters' yellow and the name in the text colour, from the engine's working copy (vcs.detect), in a linked worktree too; where the repo at its shortest still leaves the line too wide, the branch is cut with an ellipsis (statusbar.py left that line for the engine to cut). Built (#322): mods/better-tui/hooks/bar.ts."
 needs = ["feature:session-cards-computed-colours", "the engine's vcs.detect"]
@@ -1123,7 +1093,6 @@ decided = "#317, #322"
 [feature.session-cards-bar-compact-window]
 name = "Session cards status bar auto-compact window"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Resolves the auto-compact window as the engine does: CLAUDE_CODE_AUTO_COMPACT_WINDOW, then the user, project, local and managed settings files' autoCompactWindow and per-model modelSettings entries, else the model's own window; a --settings file stays invisible. Built (#322): compactWindow in mods/better-tui/hooks/bar.ts, statusbar.py's rules and tests ported; the settings files are read at session start and each minute."
 needs = ["the mod's file and env readers"]
@@ -1132,7 +1101,6 @@ decided = "#317, #322"
 [feature.session-cards-bar-context-meter]
 name = "Session cards status bar context meter"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Draws the context meter with tokens used out of the auto-compact point (the window less 33k), 8 cells in the level's colour over its dark track, green through red by level; 100% means compaction is due. Built (#322): the fills and tracks are palette roles (meterLow, meterMid, claude, error; tracks())."
 needs = ["feature:session-cards-bar-compact-window", "feature:session-cards-computed-colours", "the session's usage (context tokens and window)"]
@@ -1141,7 +1109,6 @@ decided = "#317, #322"
 [feature.session-cards-bar-cost]
 name = "Session cards status bar cost"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Shows the session's cost after a `$` in the palette's green, dropped second after the session time on a narrow window. Built (#322)."
 needs = ["feature:session-cards-computed-colours", "the session's usage (cost)"]
@@ -1150,7 +1117,6 @@ decided = "#317, #322"
 [feature.session-cards-bar-effort]
 name = "Session cards status bar effort"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Shows the effort level after the model, from the main session's turn.step (before the first step, CLAUDE_CODE_EFFORT_LEVEL or the settings files' effortLevel and the model's own), in the level's colour; a request with no effort clears it; /effort's result row (the main conversation's own row at the command door, not a response, tool result or subagent row quoting it) shows a new level at once, with no turn, and a gather running meanwhile does not undo it, as the bar's gathers run one at a time. It never drops, like the model. xhigh and max are statusbar.py's still frames of the /effort picker's animations (Q83): xhigh's middle letter in a lighter violet, max a red bolt and letters in orange, yellow and green; no timer. Built (#322)."
 needs = ["feature:session-cards-bar-model", "the main loop's turn.step effort", "session.append's local-command-stdout row for /effort"]
@@ -1159,7 +1125,6 @@ decided = "#317, #322, #328"
 [feature.session-cards-bar-model]
 name = "Session cards status bar model"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Shows the model by the engine's display name in bold, in its family's colour, with a matching robot icon; Fable's name is statusbar.py's gold gradient in five palette stops, held still (Q83), the robot in its first letter's colour; a model switch (/model's result row, PostModelSwitch) shows at once. Built (#322)."
 needs = ["feature:session-cards-computed-colours", "the engine's model label (the usage summary breakdown's modelLabel)", "session.append's local-command-stdout row for /model, and the PostModelSwitch event"]
@@ -1168,7 +1133,6 @@ decided = "#317, #322"
 [feature.session-cards-bar-plan-meters]
 name = "Session cards status bar plan meters"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Draws the 5-hour and 7-day plan meters with the time until each resets, keeping each window's last reported value until its reset time; past it with no report a meter shows 0% with no reset time, and after a restart it is blank until reported. Built (#322)."
 needs = ["feature:session-cards-computed-colours", "usage rate limits"]
@@ -1177,7 +1141,6 @@ decided = "#317, #322"
 [feature.session-cards-bar-repo]
 name = "Session cards status bar repo"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Opens the mod's status bar with the repo as owner/name, with the GitHub or GitLab icon or the plain git glyph by the origin remote's host, in the permission violet or GitLab's orange; it never drops and shortens when the line is too wide. Built (#322): from the engine's working copy's remote, so a folder with no remote shows no repo."
 needs = ["feature:session-cards-computed-colours", "the engine's vcs.detect"]
@@ -1186,7 +1149,6 @@ decided = "#317, #322"
 [feature.session-cards-bar-session-time]
 name = "Session cards status bar session time"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Shows how long the session has run (12m, 1h33m, 1d2h) with a clock icon, the first piece to drop, redrawn by one minute timer, the only timer the bar runs while idle, which after a hot reload (no session start) starts at the bar's next gather where the session's surfaces say it is drawn. Built (#322)."
 needs = ["feature:session-cards-computed-colours", "the session's usage (startedAt)"]
@@ -1195,7 +1157,6 @@ decided = "#317, #322, #328"
 [feature.session-cards-bar-step-aside]
 name = "Session cards status bar steps aside"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Hands another app's status line command's output through untouched, with no pieces on the hint line, whenever that command prints something; a set command that prints nothing gets the mod's bar. Built (#322); the hint line drops or regains its pieces as soon as the status line's draw ends, through state a timer writes for that draw, since a draw cannot write."
 needs = ["the StatusLine render component"]
@@ -1204,7 +1165,6 @@ decided = "#317, #322"
 [feature.session-cards-bar-width-fitting]
 name = "Session cards status bar width fitting"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Fits the bar to the status area's width by the same drop order as before (session time, cost, reset times, meters), puts back what still fits, and hands the dropped pieces to the hint line through the shared in-memory layout. Where the repo and the branch at one letter each still leave the line too wide, the repo goes and the branch takes back its room (the owner's Q89: the repo does not change in a session, the branch tells worktrees and PRs apart), so the model, its effort and the context stay whole. Built (#322): the figures are one $.state value, and the status line and the hint line draw one layout derived from them and the background, at the status line's own width (layout in mods/better-tui/hooks/bar.ts)."
 needs = ["the shared in-memory layout the hint line reads"]
@@ -1213,7 +1173,6 @@ decided = "#317, #322"
 [feature.session-cards-command-card]
 name = "Session cards command output card"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Wraps a slash command's output row in a round card headed with the command and its args, in the palette's permission violet, or its error red when the command failed; a row Claude Code drew empty stays empty."
 needs = ["feature:session-cards-computed-colours", "the CommandOutput render component, which pickers, dialogs, /clear and skills do not raise"]
@@ -1222,7 +1181,6 @@ decided = "#17, #317, #321"
 [feature.session-cards-computed-colours]
 name = "Session cards computed colours"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Works out every colour the mod draws, on the bar and the cards, from the terminal background by OKLCH offsets once per background change, today's dark colours on #0C0C0C, but for an agent's chip (#348: white on one fill per agent colour, the same on every background); NO_COLOR draws none. Built (#321):mods/better-tui/hooks/colour.ts, each role a lightness step from the background (up below OKLCH lightness 0.5, down from it unless black cannot reach 4.5:1 there) with its hue held, its contrast held by search between 4.5:1 and the one it has on #0C0C0C; on a light background a coloured word takes the lowest contrast at or above 7:1 and a mark (icon, border) at or above 4.5:1, keeping chroma; dimmed words are the palette's own dim grey (Claude Code's inactive, rgb(153,153,153), on #0C0C0C), the engine's dimColor left off; the bar and the cards draw the palette built for the terminal background the mod found (#323), built when it is found, a draw only reading it."
 needs = ["feature:session-cards-terminal-background"]
@@ -1231,7 +1189,6 @@ decided = "#235, #317, #321, #323"
 [feature.session-cards-fable-neon]
 name = "Session cards Fable neon"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Pulses the model name on a running Fable subagent's row with chalk-animation's neon effect (every 500 ms, the palette's dim grey, then bold in Fable's palette colour, the neon's own magenta on #0C0C0C); the timer runs only while such an agent runs."
 needs = ["feature:session-cards-agent-model-effort", "feature:session-cards-computed-colours", "chalk-animation 2.0.3's neon, ported under its MIT licence (mods/better-tui/THIRD_PARTY_NOTICES.md)"]
@@ -1240,7 +1197,6 @@ decided = "#24, #231, #235, #317, #321"
 [feature.session-cards-hint-overflow]
 name = "Session cards status bar overflow on the hint line"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Draws the pieces the status bar dropped on Claude Code's hint line in the bar's colours, after the mode label it reserves (its width from the engine's live permission mode): reset times under their meters, moved meters lined up under the last one left, the rest at the right margin or in the free gap before a moved meter, the highest rank dropping where pieces collide. Reads the one bar layout the status line draws, derived from the bar's figures and the background and laid out at the status line's own width (#322), no file; none while a status line command prints."
 needs = ["feature:session-cards-bar-width-fitting", "the PromptHint render component", "the engine's live permission mode ($.state engine mode)"]
@@ -1249,7 +1205,6 @@ decided = "#17, #24, #25, #40, #42, #317, #322"
 [feature.session-cards-hint-pill]
 name = "Session cards background-tasks pill"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "While Claude is idle, a hint of the background-tasks pill (shells, monitors, agents, workflows and the other 2.1.332 labels) keeps the overflow layout with the mod's own inverted pill that opens /tasks; while Claude works, or beside any other live part, Claude Code's line and pill stay and the pieces follow in its dim tail, packed left, a meter as its percentage alone. The pieces come from the mod's own bar layout (#322)."
 needs = ["feature:session-cards-computed-colours", "feature:session-cards-hint-overflow", "the pill labels Claude Code uses, as read from 2.1.332"]
@@ -1258,7 +1213,6 @@ decided = "#51, #52, #55, #116, #317, #321, #322"
 [feature.session-cards-hint-shield]
 name = "Session cards permissions shield"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Starts a plain hint (`(shift+tab to cycle)`) behind a mode label with a dim permissions shield, after the label's own dot; the default mode's `? for shortcuts` has no label and no shield, and where the mod recognises no Nerd Font (feature:session-cards-nerd-font-detection) no hint has one (#322). The label is read from the engine's live permission mode. The line the mod draws takes its badge, pill and separator colours from the palette, and none under NO_COLOR."
 needs = ["feature:session-cards-computed-colours", "the PromptHint render component", "a Nerd Font for the shield"]
@@ -1266,8 +1220,7 @@ decided = "#34, #317, #321, #322, #340"
 
 [feature.session-cards-nerd-font-detection]
 name = "Session cards Nerd Font recognition"
-status = "being built"
-spec = "#334"
+status = "shipped"
 area = "mod-dev"
 does = "Draws Nerd Font icons only when it recognises a Nerd Font in the terminal's font setting (the Windows Terminal profile's font face or the defaults'; VS Code's terminal font family), a name with \"Nerd Font\", NF, NFM or NFP; words otherwise, or where it cannot read the font; BETTER_TUI_NERD_FONT set to 1 or 0 overrides. Built (#340): hooks/font.ts, read at the session's start. In a Terminal window (WT_PROFILE_ID, TERM_PROGRAM unset) the face (`font.face`, or the older `fontFace`) in Terminal's layering, found as the background is (background.ts's profileValue): the profile's entry in Stable's, Preview's or the unpackaged build's settings file, profiles.defaults, a fragment's `updates` and own profile (the fragment folders under %LOCALAPPDATA% and %ProgramData%), else Terminal's default Cascadia Mono (a profile no file lists, as a tab opened for a bare command line runs as, the defaults' face); words where two files give the profile different faces, or a fragment's profile has no face but in a fragment file not found; in VS Code's terminal (TERM_PROGRAM vscode) the first family, quotes off, of `terminal.integrated.fontFamily` in %APPDATA%\\Code\\User\\settings.json, else of `editor.fontFamily`; any other terminal words. A name is matched in any case, NF, NFM or NFP as the last word; TERMINAL_BACKGROUND does not stop the Terminal read; any override value but 1 or 0 is none."
 needs = ["Windows Terminal settings.json", "VS Code settings.json", "the WT_PROFILE_ID, TERM_PROGRAM, LOCALAPPDATA and APPDATA env values, read with $.env"]
@@ -1276,7 +1229,6 @@ decided = "#334, #340"
 [feature.session-cards-no-nerd-font]
 name = "Session cards words without a Nerd Font"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Where it recognises no Nerd Font (feature:session-cards-nerd-font-detection; the switch SESSION_CARDS_NO_NERD_FONT before #339, BETTER_TUI_NO_NERD_FONT until #340), or with BETTER_TUI_NERD_FONT set to 0, draws short words instead of Nerd Font glyphs. Built (#322): on the bar, ctx, 5H, 7D and session for the meters' and clock's icons and a dot for the effort bolt, the repo, branch and model icons left out; on the cards the icons are left out before their words (tool, prompt, command and agent rows, the robot), the bolt a dot, and the hint line has no shield."
 needs = ["feature:session-cards-nerd-font-detection"]
@@ -1285,7 +1237,6 @@ decided = "#317, #322, #340"
 [feature.session-cards-pr-badge]
 name = "Session cards PR badge"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "On a hint line the mod draws, keeps Claude Code's PR badge (`PR #12`, GitLab's `MR !12`) in colour: the word dim, the mark in the palette's yellow, the number underlined in its text colour, a link to the pull request in a GitHub repo."
 needs = ["feature:session-cards-computed-colours", "feature:session-cards-hint-overflow", "the GitHub repo from the engine's working copy's remote, for the link (#322)"]
@@ -1294,7 +1245,6 @@ decided = "#55, #231, #317, #321, #322"
 [feature.session-cards-prompt-card]
 name = "Session cards prompt card"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Draws each prompt typed in the composer as a round card in Claude orange headed `You prompted · HH:MM`, the time it was sent, with the paste wrapper tags taken out; the times of the last 200 prompts are kept by length and hash, never the text, and identical prompts keep their own times, each prompt bound to the row it became by that row's uuid when the row is appended, whatever order the rows are drawn in: a prompt typed while idle by its user row (a turn that only waits for a background agent has ended), one typed over a running turn by its delivered queued_command row, and a row the screen draws before it is appended by its text; a prompt a hook refuses keeps no time."
 needs = ["feature:session-cards-computed-colours", "Claude Code's prompt.submit event and the UserMessage render component", "the session's $.state", "the session.append event, and each prompt row's appended uuid as its render requestId"]
@@ -1303,7 +1253,6 @@ decided = "#9, #17, #231, #235, #317, #321"
 [feature.session-cards-queued-command-card]
 name = "Session cards You ran card"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Draws a prompt row whose first word is a slash command the session lists (one queued while Claude works, such as /compact) as a one-line violet `You ran /compact` card; a typed command keeps Claude Code's own echo, and a prompt that starts with a path stays a prompt card."
 needs = ["feature:session-cards-computed-colours", "feature:session-cards-prompt-card", "the session's command list ($.command.list)"]
@@ -1312,7 +1261,6 @@ decided = "#24, #26, #53, #317, #321"
 [feature.session-cards-shell-count]
 name = "Session cards shells still running"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Ends every turn-end line with a dim `· 1 shell still running` while background shells run, counted from the Bash and PowerShell results, and drops a shell at its notification, TaskStop, or a Stop that no longer lists it; the line around it takes the palette's colours."
 needs = ["feature:session-cards-turn-line", "feature:session-cards-computed-colours", "the background task id in Bash and PowerShell results", "background_tasks on Claude Code's Stop event"]
@@ -1321,7 +1269,6 @@ decided = "#24, #54, #231, #317, #321"
 [feature.session-cards-terminal-background]
 name = "Session cards terminal background"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Finds the terminal background at session start: TERMINAL_BACKGROUND, then Windows Terminal's profile or scheme background (skipped when TERM_PROGRAM is set), then a fallback from Claude Code's theme; watches Terminal's settings and keeps the last palette when it is unreadable. Built (#323): mods/better-tui/hooks/background.ts; TERMINAL_BACKGROUND as #rrggbb or rrggbb in any case; WT_PROFILE_ID's profile in the Stable, Preview and unpackaged settings.json (JSONC, a leading UTF-8 BOM dropped; where two files give the profile different colours, as a generated profile's GUID is the same in Stable and Preview, neither is trusted and the fallback stands), in Terminal's own layering (v1.25.3131.0's source, #340): the profile's entry, profiles.defaults, then for a fragment's profile the fragments' `updates` and its own profile (the fragment folders under %LOCALAPPDATA% and %ProgramData%), the first layer's background over any scheme, else the first layer's scheme (the settings file's, a fragment's or the 16 Terminal 1.25 bundles; a name matching none moves on), then Campbell; a fragment's profile whose fragment file is not found and whose entry and defaults set no background, or a light/dark scheme pair, passes to the fallback; a profile no file lists (a tab opened for a bare command line, Terminal's Defaults profile) takes profiles.defaults' colours; the Nerd Font recognition finds its font through the same lookup (#340); the fallback #f6f5f3 for a light-prefixed theme or a user's custom theme whose file says a light base, #0C0C0C otherwise, a plugin's theme included, as the mod ships none (#339) and reads no other plugin's. The background is one $.state value every draw reads, so a FileChanged on a watched settings file redraws the bar and the cards in the new palette; an unreadable file leaves it."
 needs = ["the mod's file and env readers", "SessionStart's watchPaths and the FileChanged event"]
@@ -1329,8 +1276,7 @@ decided = "#317, #323, #328, #340"
 
 [feature.session-cards-themes]
 name = "Session cards themes"
-status = "being removed"
-spec = "#334"
+status = "removed"
 area = "mod-dev"
 does = "The plugin's clear (dark) and clear-light Claude Code themes, each with the prompt's grey background cleared. Built (#323): mods/session-cards/themes/clear.json (the dark base, userMessageBackground #0c0c0c and background #F2F2F2, as themes/clear.json) and clear-light.json (the light base, userMessageBackground #f6f5f3, no background override), the settings custom:session-cards:clear and custom:session-cards:clear-light."
 needs = ["the plugin themes folder"]
@@ -1340,7 +1286,6 @@ replaced_by = "the mod's own prompt card, which draws no grey bar under Claude C
 [feature.session-cards-tool-rows]
 name = "Session cards tool rows"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Shrinks each tool call to one row: an icon and a verb (Running/Ran, Editing/Edited, Calling for an MCP tool) in the palette's permission violet and a short detail in its text colour, a red ✗ on failure, (stopped) when interrupted; expanded rows, tasks and Claude Code's folded summary lines stay its own."
 needs = ["feature:session-cards-computed-colours", "the ToolUse render component", "a Nerd Font for the icons"]
@@ -1349,7 +1294,6 @@ decided = "#17, #231, #317, #321"
 [feature.session-cards-turn-line]
 name = "Session cards turn-end line"
 status = "shipped"
-spec = "#334"
 area = "mod-dev"
 does = "Redraws the end of each turn as a line in the palette's colours with a blank line above it, `✻ Baked for 1s · done 4:20 PM`; while a background agent that ran at the turn's end still runs, Claude Code's own line stays, as only it knows when the agent ends."
 needs = ["feature:session-cards-computed-colours", "Claude Code's turn.complete event and the TurnDuration render component", "the session's $.state"]
@@ -1358,7 +1302,6 @@ decided = "#24, #26, #317, #321"
 [feature.shell-matrix]
 name = "Shell matrix"
 status = "shipped"
-spec = "#334"
 area = "installer-dev"
 does = "shell_matrix.py starts Windows PowerShell, PowerShell 7, Git Bash and cmd as Windows Terminal does and runs `pwsh -NoProfile -File <the repo's install.ps1> -Check -Json` (no launcher and no Windows PowerShell fallback since #338), claude --version and python in each, printing a column per shell and exiting 1 when a shell is missing or differs. No status bar column or probe since #324 (the mod draws the bar), and -KeepScheme is no longer passed on."
 needs = ["feature:installer-check-json"]
@@ -1495,7 +1438,6 @@ replaced_by = "nothing"
 [feature.skill-live-check-capture]
 name = "Live-check demo capture"
 status = "shipped"
-spec = "#334"
 area = "skill-writer"
 does = "capture.ps1 starts a demo Claude Code session in a window of its own, with Chrome off, optionally as an agent or as the session `lead` or `designer` starts (-Launcher: the same agent, plugins and settings keys, the install's plugin copy or a worktree's, /designer:loop first when no prompt is given), with a prompt and a second prompt, a worktree's (its mods/better-tui, loaded by folder, which replaces the installed better-tui in that demo alone since #341) or a probe's mod, a project folder or a permission mode, setting no status line of its own since #326 (the mod draws the bar), with an empty status line command over the user's or a launcher's (-NoStatusLine, so the better-tui mod's own bar draws) and on a chosen terminal background (-Background: TERMINAL_BACKGROUND in the demo's settings env and the nearest bundled Windows Terminal scheme), and screenshots it to a PNG; a demo whose first turn runs is in dontAsk, and -Keep leaves it running and prints its stop token."
 decided = "#45, #52, #113, #223, #226, #285, #317, #320, #326, #341"
@@ -1510,7 +1452,6 @@ decided = "#45, #75"
 [feature.skill-live-check-frozen-copy]
 name = "Live checks on a frozen copy"
 status = "planned"
-spec = "#334"
 area = "skill-writer"
 does = "A live check loads a frozen copy of the commit the builder reported (a detached worktree at that commit, or a copy of the mod in a scratch folder), through capture.ps1 and a --settings file for the owner's own window, so the builder's later edits never reload the mod under check. The copy, loaded by folder, replaces the installed better-tui in that window alone (#341)."
 needs = ["feature:skill-live-check-capture"]
@@ -1550,7 +1491,6 @@ decided = "#236, #317, #320"
 [feature.skill-pre-merge-review]
 name = "pre-merge-review skill"
 status = "shipped"
-spec = "#334"
 area = "skill-writer"
 does = "Before every merge or auto-merge: auto-merge off, everything pushed, Claude Code's /code-review high on the PR's URL and Matt Pocock's /mattpocock-skills:code-review on a temporary worktree detached at the PR's head, against the fetched base, called together (his given the tracker, the issues the PR closes or refers to and the standards; with his plugin missing, it stops), each finding checked against the code (a claim about another program settled by running it, workflow and policy, a missing requirement outside the PR's tickets and scope creep to the user, a manifest entry a change leaves stale and each plugin gate.py release names added as findings), fixes with a test that fails without them, the review recorded with gate.py, then a merge pinned to the recorded head. Its one source is the lead plugin, plugins/lead/skills/pre-merge-review."
 needs = ["feature:plugin-lead", "gh signed in"]
@@ -1559,7 +1499,6 @@ decided = "#65, #126, #148, #252, #342, #334 (the owner's decisions of 2026-12-1
 [feature.skill-pre-merge-review-gate]
 name = "Pre-merge gate"
 status = "shipped"
-spec = "#334"
 area = "skill-writer"
 does = "gate.py check, a PreToolUse hook on Bash, PowerShell and Monitor: the lead plugin's own hook (plugins/lead/hooks/hooks.json), and the user-level copy's in a project's .claude/settings.json, as this repo's still is: refuses a merge (through gh pr, the REST endpoint or a GraphQL merge, auto-merge or enqueue) until gate.py record holds the PR's head, reviewed or with --fixes-of as fixes of a reviewed ancestor whose record comment is on the PR (record --pending posts that comment with no gate record when fixes are to come), and the merge pins it, and a push while the branch's PR has auto-merge on; it lets every command run where the plugin, gate.py or python is missing."
 needs = ["feature:plugin-lead", "feature:installer-skills", "python on PATH", "gh signed in"]
@@ -1567,8 +1506,7 @@ decided = "#65, #95, #98, #99, #334 (Q125)"
 
 [feature.skill-pre-merge-review-one-round]
 name = "Pre-merge review in one round"
-status = "being built"
-spec = "#334"
+status = "shipped"
 area = "skill-writer"
 does = "One round per PR: Claude Code's built-in /code-review high and Matt Pocock's /mattpocock-skills:code-review review the same head in parallel; the lead checks every finding, fixes the real ones and merges with no second review, gate.py recording the fix commits as fixes of the reviewed head, with a comment saying they were not re-reviewed; what the round does not fix goes to one follow-up issue."
 needs = ["feature:skill-pre-merge-review", "feature:skill-pre-merge-review-gate", "feature:installer-matt-plugin"]
@@ -1576,8 +1514,7 @@ decided = "#334 (the owner's decisions of 2026-12-16)"
 
 [feature.skill-pre-merge-review-round-cap]
 name = "Pre-merge review round cap"
-status = "being removed"
-spec = "#334"
+status = "removed"
 replaced_by = "feature:skill-pre-merge-review-one-round"
 area = "skill-writer"
 does = "gate.py round counts a PR's review rounds from its own record comments, one per head; the project's checks run on every reviewed head, in the checkout or worktree that has the PR's branch (one added for the review when none has, removed before the merge), and a red one runs once more (green then, it is noted as flaky) and then on the base branch's tip: red there too, or unable to run on the PC, it goes to the user and the round's record waits for the answer; otherwise it is fixed in every round, from round 2 on after asking the user when the fix needs their decision; only round 1's findings are fixed, after it the head moves only for a merge conflict, a red check (one the project lists, or CI), a stale manifest entry or a missing release, and every later round files its real findings and the workflow or policy ones, with round 1's known limits, in one needs-triage follow-up issue the PR refers to, and the PR merges without asking."
@@ -1586,8 +1523,7 @@ decided = "#158, #160, #167, #175, #306, #308, #310, #342"
 
 [feature.skill-pre-merge-review-version-bump]
 name = "Pre-merge review flags a missing release"
-status = "being built"
-spec = "#334"
+status = "shipped"
 area = "skill-writer"
 does = "gate.py release names each plugin a repository's marketplace (.claude-plugin/marketplace.json) lists, at the base branch's tip and the PR's head, from a folder of the repository, whose files the PR changes while its version (the plugin's manifest's, else its marketplace entry's) is not above the base's; the pre-merge review adds each as a finding of its own beside its manifest finding, both merge needs. Written for any repository with a marketplace; here it holds the better-tui plugin's releases."
 needs = ["feature:skill-pre-merge-review", "feature:better-tui-releases", "python on PATH"]
@@ -1596,7 +1532,6 @@ decided = "#334, #342"
 [feature.skill-setup-check]
 name = "setup-check skill"
 status = "shipped"
-spec = "#334"
 area = "skill-writer"
 does = "/setup:setup-check, in claude-setup's project plugin, run through `lead` in the clone: from the main checkout recorded in ~/.claude/claude-setup-state.json, offers a pull when main is behind, runs shell_matrix.py, repairs any FAIL with one run of the clone's install.ps1 under PowerShell 7 carrying the PC's kept flags (no launcher since #341), reads the clone's own `Lead settings` row through install.ps1 -Check -Project, allows the installed better-tui@rotemgrinhut at user scope, and hands the user the command for each row the installer cannot fix, another app's kept settings among them."
 needs = ["feature:shell-matrix", "feature:installer-keep-flags", "feature:project-plugin"]
@@ -1736,7 +1671,6 @@ replaced_by = "feature:session-cards-bar-width-fitting"
 [feature.suite-runner]
 name = "Suite runner"
 status = "shipped"
-spec = "#334"
 area = "skill-writer"
 does = "tests/run.py runs the tests `python -m unittest discover -s tests` finds, each class in slices of four, across a pool of spawned worker processes (by default the CPU count less 6, at least 1, so a run leaves six CPUs free; -j sets any count), prints a progress line to stderr at most every 15 s, and ends with unittest's own report and exit code; -p runs one file's tests, -s another folder's, and --list prints the test ids. A whole run (no -p or --list) takes the PC's whole-run lock before it finds the tests, an OS file lock on claude-setup-run-py.lock in the temp folder (RUN_PY_LOCK names another), which frees itself when its holder dies and which no worker shares: it waits with no time limit while another whole run holds it, saying on stderr whose run that is and again each minute with the time waited, and a run nested in the holder goes on without it. --mod is the mod suite's whole run under the same lock: `claude plugin test` on each folder in mods/ with a plugin manifest, found by shutil.which, its output and exit code straight through, so its own counts line ends the run; it takes no -s, -p or --list, and with no claude on PATH says so and exits 1 before it takes the lock."
 decided = "#91, #104, #281, #282, #345 (Q148, Q149)"

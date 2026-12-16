@@ -167,12 +167,12 @@ user-level custom one) to Claude Code's `dark` or `light`, recording the value i
 custom theme of your own) stays. The retired `~/.claude/themes/clear.json` is deleted after a copy goes into the run's
 backup. The `Claude Code theme` row fails each retired theme until then.
 
-![A real session on a dark background: a prompt card with its time, a finished Explore agent row (Opus, high effort, 3s, 10k tokens), Claude's replies, and the status bar below the prompt](images/session-cards.png)
+![A real session on a dark background: a prompt card with its time, a finished `Ran Agent` row with the researcher agent's name on a blue chip (Opus, high effort, 2s, 15k tokens), Claude's replies, and the status bar below the prompt](images/session-cards.png)
 
 The same session on a light terminal, a One Half Light window (`#FAFAFA`), the mod drawing
 for `#f6f5f3`:
 
-![The same session in a One Half Light window, #FAFAFA, the mod drawing for #f6f5f3: the prompt card, the Explore agent row (Opus, high effort, 2s, 10k tokens), the replies and the status bar, each in colours worked out for the light background](images/session-cards-light.png)
+![The same session in a One Half Light window, #FAFAFA, the mod drawing for #f6f5f3: the prompt card, the researcher agent row with its blue chip (Opus, high effort, 2s, 15k tokens), the replies and the status bar, each in colours worked out for the light background](images/session-cards-light.png)
 
 The status bar in these two has no repo or branch, because the demo's folder is not a git repo.
 
