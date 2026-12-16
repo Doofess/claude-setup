@@ -53,12 +53,7 @@ class SettingsTest(unittest.TestCase):
         # (`claude plugin validate --strict` lists them as session-cards:clear and session-cards:clear-light).
         self.assertNotIn("theme", self.settings)
         for name in ("clear", "clear-light"):
-            self.assertTrue(os.path.isfile(os.path.join(ROOT, "mods", "session-cards", "themes", name + ".json")), name)
-
-    def test_mod_folder_is_loaded(self):
-        dirs = self.settings["env"]["CLAUDE_CODE_PLUGIN_DIRS"]
-        self.assertTrue(dirs.endswith("mods/session-cards"))
-        self.assertTrue(dirs.startswith("<repo>/"))
+            self.assertTrue(glob.glob(os.path.join(ROOT, "mods", "*", "themes", name + ".json")), name)
 
 
 class InstallerTest(unittest.TestCase):
@@ -69,7 +64,8 @@ class InstallerTest(unittest.TestCase):
         # alone installs, uninstalls and turns off those, each at user scope (DesignerPluginsTest). Spec #285 (C25, C28):
         # Install-UserPlugin alone turns a plugin on, Matt Pocock's at user scope, and uninstalls his project-scope
         # installs (MattPluginTest). Install-LeadPlugin installs a lead settings file's plugins at user scope and turns
-        # off there each one on there, on every run (LeadProjectTest). Nothing updates a plugin.
+        # off there each one on there, on every run (LeadProjectTest). Only Install-UserPlugin's -Update updates one, the
+        # mod's (#336, TuiPluginTest), after its marketplace is refreshed.
         text = read("install.ps1")
         flat = text.replace("\r\n", "\n")
 
@@ -84,7 +80,7 @@ class InstallerTest(unittest.TestCase):
         rest = flat[:l0] + flat[l1:d0] + flat[d1:m0] + flat[m1:]
         rest = rest[rest.index("\n#>\n"):]   # past the help text
         code = "\n".join(l for l in rest.splitlines() if not l.lstrip().startswith("#"))
-        self.assertNotRegex(text, r"claude plugin update\b|'plugin', 'update'")
+        self.assertNotRegex(rest, r"plugin (marketplace )?update\b|'plugin', ('marketplace', )?'update'")
         self.assertNotRegex(code, r"claude plugin (disable|enable)\b|'plugin', '(disable|enable)'")
         runs = re.findall(r"& \$run @\('plugin', ([^)]*)\)", designer)
         self.assertEqual(sorted({a.split(", ")[0].strip("'") for a in runs}), ["disable", "install", "marketplace", "uninstall"])
@@ -94,7 +90,8 @@ class InstallerTest(unittest.TestCase):
         runs = re.findall(r"& \$run @\('plugin', ([^)]*)\)", matt)
         self.assertEqual(sorted(runs), ["'enable', $id, '--scope', 'user'", "'install', $id, '--scope', 'user'",
                                         "'marketplace', 'add', $source, '--scope', 'user'",
-                                        "'uninstall', $id, '--scope', 'project'"])
+                                        "'marketplace', 'update', $marketplace",
+                                        "'uninstall', $id, '--scope', 'project'", "'update', $id, '--scope', 'user'"])
         runs = re.findall(r"& \$run @\('plugin', ([^)]*)\)", lead)
         self.assertEqual(sorted(runs), ["'disable', $id, '--scope', 'user'", "'install', $id, '--scope', 'user'",
                                         "'marketplace', 'add', $source, '--scope', 'user'"])
@@ -104,7 +101,7 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(re.findall(r"& claude plugin (\w+)", text), [])
         run = set(re.findall(r"& \$claude plugin ((?:marketplace )?\w+)", text))
         lists = {m.replace("', '", " ") for m in re.findall(r"Invoke-Git \$claude @\('plugin', '((?:marketplace', ')?\w+)', '--json'\)", text)}
-        self.assertEqual(sorted(run), ["install", "marketplace add", "marketplace remove", "uninstall", "validate"])
+        self.assertEqual(sorted(run), ["install", "marketplace add", "marketplace remove", "uninstall"])
         self.assertEqual(sorted(lists), ["list", "marketplace list"])
         uninstalls = [l for l in lines if re.search(r"\$claude plugin uninstall ", l)]
         self.assertEqual(len(uninstalls), 1)
@@ -124,12 +121,30 @@ class InstallerTest(unittest.TestCase):
         start, tail_at = text.index(INSTALL_BLOCK), text.index("Write-Step 'Same experience'")
         block, tail = text[start:tail_at], text[tail_at:]
         call = "Install-UserPlugin $mattPlugin $mattMarketplace $mattMarketplaceSource $knownMarketplaces $settingsPath (Join-Path $claudeDir 'plugins')"
-        self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = (Install-UserPlugin .*)$", text), [call])
+        self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = (Install-UserPlugin \$matt.*)$", text), [call])
         self.assertLess(block.index("= Invoke-CleanSlate "), block.index(call))
         self.assertLess(block.index("Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $current)"), block.index(call))
         self.assertNotIn("Install-ProjectPlugin", block)   # -Project's alone now
         self.assertNotIn("Install-UserPlugin", tail)   # -Check only reads
-        self.assertIn("$sameRows += Get-MattPluginRow (Get-UserPluginState $mattPlugin $settingsPath) $mattPlugin", tail)
+        self.assertIn("$sameRows += Get-UserPluginRow (Get-UserPluginState $mattPlugin $settingsPath) $mattPlugin 'Matt Pocock plugin'", tail)
+
+    def test_every_run_installs_or_updates_better_tui_after_the_reset_and_the_check_only_reads_it(self):
+        # #336 (spec #334): from this repo's marketplace on GitHub, as any user gets it (TuiPluginTest).
+        text = read("install.ps1")
+        self.assertIn("$tuiPlugin = '%s'" % TUI, text)
+        self.assertIn("$tuiMarketplace = 'rotemgrinhut'", text)
+        self.assertIn("$tuiMarketplaceSource = 'Doofess/claude-setup'", text)
+        start, tail_at = text.index(INSTALL_BLOCK), text.index("Write-Step 'Same experience'")
+        block, tail = text[start:tail_at], text[tail_at:]
+        call = ("Install-UserPlugin $tuiPlugin $tuiMarketplace $tuiMarketplaceSource $knownMarketplaces $settingsPath "
+                "(Join-Path $claudeDir 'plugins') -Update")
+        self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = (Install-UserPlugin \$tui.*)$", text), [call])
+        self.assertLess(block.index("= Invoke-CleanSlate "), block.index(call))
+        self.assertLess(block.index("Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $current)"), block.index(call))
+        self.assertIn("$sameRows += Get-UserPluginRow (Get-UserPluginState $tuiPlugin $settingsPath) $tuiPlugin 'better-tui plugin'", tail)
+        # The plugin dirs are no longer the check's: the folder row and its validate are gone.
+        self.assertNotIn("CLAUDE_CODE_PLUGIN_DIRS", tail)
+        self.assertNotIn("plugin validate", text)
 
     def test_project_runs_only_the_named_clones_plugins_and_their_rows(self):
         # -Project <path> (the user's decision, 2026-11-30): the per-clone plugin step for any clone, alone; under -Check
@@ -165,10 +180,6 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(re.findall(r"(?m)^\s*Backup-ClaudeConfig .*$", step1), ["  " + backup])
         self.assertEqual(text.count("Copy-Item -LiteralPath $claudeJson"), 1)   # one backup code, in the function
 
-    def test_the_mod_is_validated_strictly(self):
-        # Since #107 the mod passes `claude plugin validate --strict`, which also fails on warnings.
-        self.assertIn("& $claude plugin validate --strict $r.Validated 2>&1", ps_functions("Test-SessionCardsMod"))
-
     def test_json_files_are_read_as_utf8(self):
         # Windows PowerShell 5.1's Get-Content reads a BOM-less file in the ANSI code page, so on a PC whose code
         # page is 1252 (not 65001, as on this one) a non-ASCII value in settings.json is garbled and written back.
@@ -178,14 +189,14 @@ class InstallerTest(unittest.TestCase):
 
     def test_installer_names_the_checks_and_switches(self):
         text = read("install.ps1")
-        for needle in ("Same experience", "-KeepFont", "Session cards mod", "-Check", "-Json"):
+        for needle in ("Same experience", "-KeepFont", "better-tui plugin", "-Check", "-Json"):
             self.assertIn(needle, text)
         # #324: no colour scheme to set or check, and no status bar to run.
         for gone in ("Write-Step 'Terminal scheme'", "Add-SameRow 'Terminal colour scheme'", "Write-Step 'Status bar check'"):
             self.assertNotIn(gone, text)
 
     def test_installer_copies_no_theme_and_the_repo_has_none(self):
-        # #324: Claude Code's themes are the session-cards plugin's (mods/session-cards/themes/), so the repo's own
+        # #324: Claude Code's themes are the session-cards plugin's (its themes/ folder), so the repo's own
         # themes/ is gone and nothing is copied into ~/.claude/themes; step 7 deletes the clear.json copy there.
         text = read("install.ps1")
         self.assertNotIn("Join-Path $repo 'themes", text)
@@ -284,6 +295,30 @@ class InstallerTest(unittest.TestCase):
         tail = text[text.index("Write-Step 'Same experience'"):]
         for fn in ("Remove-DroppedSkillOverrides", "Save-SkillOverrides"):
             self.assertNotIn(fn, tail)
+
+    def test_nothing_in_the_installer_or_its_tests_names_the_mods_folder(self):
+        # #336: they name the mod by its plugin id alone (TUI), never by the folder it is built in, which a rename
+        # changes. Each folder in mods/ is looked for as a path in any spelling, so this test names none either.
+        names = [n for n in os.listdir(os.path.join(ROOT, "mods")) if os.path.isdir(os.path.join(ROOT, "mods", n))]
+        self.assertTrue(names)
+        files = ["install.ps1", "clean_slate.py", "shell_matrix.py"] + [
+            os.path.join("tests", "test_%s.py" % m) for m in ("install", "clean_slate", "template", "shell_matrix", "launchers")]
+        for name in names:
+            folder = re.compile(r"""mods(?:[\\/]+|["'],\s*["'])%s\b""" % re.escape(name), re.IGNORECASE)
+            for path in files:
+                if os.path.exists(os.path.join(ROOT, path)):
+                    self.assertEqual(folder.findall(read(path)), [], path)
+
+    def test_the_settings_step_takes_the_clones_mod_folders_out_of_the_plugin_dirs(self):
+        # #336: after the merge, before settings.json is written (ClonePluginDirsTest); -Check never calls it.
+        text = read("install.ps1")
+        block = text[text.index(INSTALL_BLOCK):text.index("Write-Step 'Same experience'")]
+        steps = ["$current = Merge-ClaudeSettings $current $template $repo",
+                 "foreach ($d in @(Remove-ClonePluginDirs $current $repo)) {",
+                 "Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $current) + \"`n\")"]
+        at = [block.index(s) for s in steps]
+        self.assertEqual(at, sorted(at))
+        self.assertEqual(text.count("Remove-ClonePluginDirs $"), 1)
 
     def test_the_lint_tools_are_installed_once_and_checked_read_only(self):
         text = read("install.ps1")
@@ -1183,7 +1218,7 @@ MERGE_FIXTURE = os.path.join(ROOT, "tests", "fixtures", "settings", "current.jso
 def merge_helpers():
     source = read("install.ps1").replace("\r\n", "\n")
     out = []
-    for name in ("Test-IsObject", "Test-IsArray", "Merge-Json", "Format-DirKey", "Merge-PluginDirs", "Get-ExactProperties",
+    for name in ("Test-IsObject", "Test-IsArray", "Merge-Json", "Format-DirKey", "Get-ExactProperties",
                  "Get-ExactProperty", "Get-StatusLineOwner", "Get-ForeignStatusLine", "Merge-ClaudeSettings"):
         m = re.search(r"^function %s.*?(?:^}|\Z)" % name, source, re.DOTALL | re.MULTILINE)
         assert m is not None, name
@@ -3966,9 +4001,9 @@ DESIGNER_PLUGIN_FUNCTIONS = (
     "Test-SameMarketplacePlace", "Get-MarketplaceGap", "Get-DesignerPlugins", "Get-DesignerPin", "Get-PinnedCheckoutState",
     "Install-PinnedCheckout", "Get-DesignerPluginsState", "Install-DesignerPlugins", "Get-DesignerPluginsRow",
     # Matt Pocock's plugin at user scope (MattPluginTest)
-    "Get-UserPluginState", "Install-UserPlugin", "Get-MattPluginRow",
+    "Get-UserPluginState", "Install-UserPlugin", "Get-UserPluginRow",
     # the clean slate's
-    "Merge-Json", "Format-DirKey", "Merge-PluginDirs", "Get-StatusLineOwner", "Get-ForeignStatusLine", "Merge-ClaudeSettings", "Get-StateValue", "Set-StateValue",
+    "Merge-Json", "Format-DirKey", "Get-StatusLineOwner", "Get-ForeignStatusLine", "Merge-ClaudeSettings", "Get-StateValue", "Set-StateValue",
     "Remove-StateValue", "Test-CleanSlateStep", "Set-CleanSlateStep", "Remove-AllUserPlugins", "Remove-Marketplaces",
     "Remove-ClaudeAgentsAndRules", "Remove-NamedFolders", "Remove-PathEntry", "Remove-UserPathEntry", "Remove-KotlinLsp",
     "Clear-ClaudeJson", "Get-MainCheckout", "Test-UnderFolder", "Invoke-CleanSlate")
@@ -4007,7 +4042,12 @@ $fakeClaude = {
     Write-Output (ConvertTo-Json -InputObject @($known.PSObject.Properties | ForEach-Object { [pscustomobject]@{ name = [string]$_.Name } }) -Compress)
   } elseif ($args.Count -eq 6 -and $cmd -like 'plugin marketplace add * --scope user') {
     $at = $args[3]
-    if ($at -match '^[\w.-]+/[\w.-]+$') { $name = ($at -split '/')[-1]; $src = [pscustomobject]@{ source = 'github'; repo = $at } }
+    if ($at -match '^[\w.-]+/[\w.-]+$') {
+      # The name the repo's marketplace.json gives ($in.marketNames), else the repo's.
+      $name = ($at -split '/')[-1]
+      if ($in.PSObject.Properties['marketNames'] -and $in.marketNames.PSObject.Properties[$at]) { $name = $in.marketNames.$at }
+      $src = [pscustomobject]@{ source = 'github'; repo = $at }
+    }
     else {
       $manifest = Join-Path $at '.claude-plugin\marketplace.json'
       if (-not (Test-Path -LiteralPath $manifest)) { Write-Output "no marketplace.json in $at"; $global:LASTEXITCODE = 1; return }
@@ -4021,12 +4061,23 @@ $fakeClaude = {
     if (-not $known.PSObject.Properties[$args[3]]) { Write-Output "Marketplace '$($args[3])' not found"; $global:LASTEXITCODE = 1; return }
     $known.PSObject.Properties.Remove($args[3])
     [IO.File]::WriteAllText($knownFile, (ConvertTo-Json -InputObject $known -Depth 5))
+  } elseif ($args.Count -eq 4 -and $cmd -like 'plugin marketplace update *') {
+    if (-not $known.PSObject.Properties[$args[3]]) { Write-Output "Marketplace '$($args[3])' not found"; $global:LASTEXITCODE = 1; return }
+  } elseif ($args.Count -eq 5 -and $cmd -like 'plugin update * --scope user') {
+    # Moves the user-scope install to the marketplace's version, $in.latest, as 2.1.347 does on a changed version.
+    $id = $args[2]
+    if ($in.updateFail) { Write-Output 'Failed to update plugin: request timed out'; $global:LASTEXITCODE = 1; return }
+    $mine = @($list | Where-Object { $_.id -eq $id -and $_.scope -eq 'user' })
+    if (-not $mine.Count) { Write-Output "Plugin $id is not installed at scope user"; $global:LASTEXITCODE = 1; return }
+    foreach ($p in $mine) { $p | Add-Member -NotePropertyName version -NotePropertyValue $in.latest -Force }
+    & $saveList $list
   } elseif ($args.Count -eq 5 -and $cmd -like 'plugin install * --scope user') {
     $id = $args[2]
     $m = ($id -split '@')[-1]
     if ($in.installFail -and $id -eq $in.installFail) { Write-Output 'Failed to install plugin: request timed out'; $global:LASTEXITCODE = 1; return }
     if (-not $known.PSObject.Properties[$m]) { Write-Output "Plugin $id not found in marketplace $m"; $global:LASTEXITCODE = 1; return }
     $entry = [pscustomobject]@{ id = $id; scope = 'user'; enabled = $true }
+    if ($in.PSObject.Properties['latest']) { $entry | Add-Member -NotePropertyName version -NotePropertyValue $in.latest }
     if ($known.$m.source.source -eq 'directory') {
       # What it was installed from: the checkout's commit then, as installed_plugins.json's gitCommitSha would say.
       $entry | Add-Member -NotePropertyName from -NotePropertyValue ((& git -C $known.$m.source.path rev-parse HEAD) -join '')
@@ -4760,7 +4811,8 @@ class MattPluginBase:
                            "$in.known $in.settings $in.runDir $fakeClaude", **inputs)
 
     def row(self, **inputs):
-        r = self.run_fn("Get-MattPluginRow (Get-UserPluginState $in.id $in.settings $fakeClaude) $in.id", **inputs)
+        r = self.run_fn("Get-UserPluginRow (Get-UserPluginState $in.id $in.settings $fakeClaude) $in.id 'Matt Pocock plugin'", **inputs)
+        self.assertEqual(r["Name"], "Matt Pocock plugin")
         return r["Actual"], r["Status"]
 
     def calls(self, writes_only=True):
@@ -4956,6 +5008,95 @@ class MattPluginBase:
 
 
 per_engine(MattPluginBase, globals())
+
+
+TUI = "better-tui@rotemgrinhut"
+
+
+class TuiPluginBase:
+    """#336 (spec #334): the mod as any user gets it, better-tui@rotemgrinhut from this repo's marketplace on GitHub,
+    installed at user scope when it is missing and updated when it is there, on every run; the -Check row fails while it
+    is not installed and on there. The marketplace is named rotemgrinhut, not after the repo."""
+
+    setUpClass = MattPluginBase.__dict__["setUpClass"]
+    tearDownClass = MattPluginBase.__dict__["tearDownClass"]
+    setUp = MattPluginBase.setUp
+    run_fn = MattPluginBase.run_fn
+    calls = MattPluginBase.calls
+    load = MattPluginBase.load
+    save = MattPluginBase.save
+
+    def install(self, **inputs):
+        return self.run_fn("Install-UserPlugin $in.id 'rotemgrinhut' 'Doofess/claude-setup' $in.known $in.settings "
+                           "$in.runDir $fakeClaude -Update", **dict(self.inputs(), **inputs))
+
+    def row(self):
+        r = self.run_fn("Get-UserPluginRow (Get-UserPluginState $in.id $in.settings $fakeClaude) $in.id 'better-tui plugin'",
+                        **self.inputs())
+        return r["Name"], r["Expected"], r["Actual"], r["Status"]
+
+    def inputs(self):
+        return {"id": TUI, "marketNames": {"Doofess/claude-setup": "rotemgrinhut"}, "latest": "1.0.1"}
+
+    def versions(self):
+        return [(p["id"], p["scope"], p.get("version")) for p in self.load(os.path.join(self.state, "plugins.json"))]
+
+    def installed(self, enabled=True):
+        """better-tui at 1.0.0, installed at user scope from the marketplace, on or off there."""
+        self.save(self.known, {"rotemgrinhut": {"source": {"source": "github", "repo": "Doofess/claude-setup"}}})
+        self.save(os.path.join(self.state, "plugins.json"), [{"id": TUI, "scope": "user", "enabled": enabled, "version": "1.0.0"}])
+        self.save(self.settings, {"enabledPlugins": {TUI: enabled}})
+
+    def test_a_pc_without_it_gets_the_marketplace_then_the_plugin_on_at_user_scope(self):
+        self.save(self.settings, {"enabledPlugins": {MATT: True}})
+        out = self.install()
+        self.assertEqual((out["Failures"], out["Gone"]), ([], []), out)
+        self.assertEqual(self.calls(), ["claude plugin marketplace add Doofess/claude-setup --scope user",
+                                        "claude plugin install %s --scope user" % TUI])
+        self.assertEqual(self.load(self.known), {"rotemgrinhut": {"source": {"source": "github", "repo": "Doofess/claude-setup"}}})
+        self.assertEqual(self.load(self.settings)["enabledPlugins"], {MATT: True, TUI: True})
+        self.assertEqual(self.versions(), [(TUI, "user", "1.0.1")])
+        self.assertEqual(self.row(), ("better-tui plugin", TUI + " installed and on at user scope",
+                                      "installed and on at user scope", "ok"))
+
+    def test_an_installed_one_is_updated_on_every_run(self):
+        self.installed()
+        out = self.install()
+        self.assertEqual(out["Failures"], [], out)
+        update = ["claude plugin marketplace update rotemgrinhut", "claude plugin update %s --scope user" % TUI]
+        self.assertEqual(self.calls(), update)
+        self.assertEqual(out["Done"], update)
+        self.assertEqual(self.versions(), [(TUI, "user", "1.0.1")])
+        out = self.install()
+        self.assertEqual((out["Failures"], self.calls()), ([], update))
+        self.assertEqual(self.row()[3], "ok")
+
+    def test_an_installed_one_that_is_off_is_updated_and_turned_on(self):
+        self.installed(enabled=False)
+        out = self.install()
+        self.assertEqual(out["Failures"], [], out)
+        self.assertEqual(self.calls(), ["claude plugin marketplace update rotemgrinhut",
+                                        "claude plugin update %s --scope user" % TUI,
+                                        "claude plugin enable %s --scope user" % TUI])
+        self.assertEqual(self.load(self.settings)["enabledPlugins"], {TUI: True})
+        self.assertEqual(self.row()[2:], ("installed and on at user scope", "ok"))
+
+    def test_a_failed_update_is_a_failure_and_the_installed_copy_stays_on(self):
+        self.installed()
+        out = self.install(updateFail=True)
+        self.assertEqual(out["Failures"], ["claude plugin update %s --scope user failed: Failed to update plugin: request "
+                                           "timed out" % TUI])
+        self.assertEqual(self.versions(), [(TUI, "user", "1.0.0")])
+        self.assertEqual(self.row()[3], "ok")   # the row reads installed and on; the run's output names the failure
+
+    def test_the_row_fails_while_it_is_not_installed_and_on(self):
+        self.assertEqual(self.row()[2:], ("not installed at user scope", "FAIL"))
+        self.installed(enabled=False)
+        self.assertEqual(self.row()[2:], ("off at user scope", "FAIL"))
+        self.assertEqual(self.calls(writes_only=False), ["claude plugin list --json"] * 2)   # it only reads
+
+
+per_engine(TuiPluginBase, globals())
 
 
 # A fake claude CLI for -Project, with several plugins: FAKE_STATE\known_marketplaces.json is the known marketplaces'
@@ -6876,7 +7017,7 @@ class NewPcBase:
                 self.assertEqual(r, {"Expected": ">= 3.11", "Actual": actual, "Ok": ok})
 
     # Opus 5.5's 400k auto-compact window, a modelSettings entry beside the user's own per-model keys (item 6).
-    MERGE = ("Test-IsObject", "Test-IsArray", "Merge-Json", "Format-DirKey", "Merge-PluginDirs", "Get-ExactProperties",
+    MERGE = ("Test-IsObject", "Test-IsArray", "Merge-Json", "Format-DirKey", "Get-ExactProperties",
              "Get-ExactProperty", "Get-StatusLineOwner", "Get-ForeignStatusLine", "Merge-ClaudeSettings")
 
     def merge(self, current):
@@ -7621,7 +7762,7 @@ per_engine(NewPcBase, globals())
 
 # The plugin's themes as Claude Code's `theme` setting names them: custom:<plugin>:<file name> (observed on 2.1.337,
 # agent-wiki shared/notes/claude-code/2026-12-06-mod-statusline-replacement-2.1.337.md), the files in
-# mods/session-cards/themes/ that `claude plugin validate` lists as session-cards:clear and session-cards:clear-light.
+# the plugin's themes/ that `claude plugin validate` lists as session-cards:clear and session-cards:clear-light.
 CLEAR, CLEAR_LIGHT = "custom:session-cards:clear", "custom:session-cards:clear-light"
 
 
@@ -7842,7 +7983,7 @@ class ModBarInstallBase:
     def test_the_switch_is_set_only_while_the_pc_has_no_nerd_font(self):
         # Q42: SESSION_CARDS_NO_NERD_FONT=1 in the settings env makes the mod draw words for its glyphs; it goes once
         # a Nerd Font is installed, whatever its value, and the PC's other variables stay.
-        env = {"CLAUDE_CODE_PLUGIN_DIRS": "C:/r/mods/session-cards", "MINE": "x"}
+        env = {"CLAUDE_CODE_PLUGIN_DIRS": "C:/r/mods/any-mod", "MINE": "x"}
         cases = [({"env": dict(env)}, False, "set", dict(env, SESSION_CARDS_NO_NERD_FONT="1")),
                  ({"env": dict(env, SESSION_CARDS_NO_NERD_FONT="yes")}, False, "set", dict(env, SESSION_CARDS_NO_NERD_FONT="1")),
                  ({"env": dict(env, SESSION_CARDS_NO_NERD_FONT="1")}, False, "", dict(env, SESSION_CARDS_NO_NERD_FONT="1")),
@@ -7964,20 +8105,25 @@ class ModBarInstallStaticTest(unittest.TestCase):
         self.assertEqual(rows, ["Add-SameRow 'No-Nerd-Font switch' $fontRow.Expected $fontRow.Actual $fontRow.Ok"])
 
 
-class SessionCardsDirBase:
-    """The Session cards row's folder: a worktree's check accepts the main checkout's, which the install from main listed."""
+class ClonePluginDirsBase:
+    """#336 (spec #334): better-tui loads from its marketplace install, and a folder of the same plugin name in
+    env.CLAUDE_CODE_PLUGIN_DIRS would win over that copy (2.1.347), so the install takes the clone's mod folder, and each
+    worktree's, out of the variable, from the clone or a worktree alike. The PC's other entries stay. No test names the
+    mod's own folder: any folder in the clone's mods/ is one."""
 
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp()
-        cls.script = os.path.join(cls.tmp, "cards.ps1")
+        cls.script = os.path.join(cls.tmp, "dirs.ps1")
         with open(cls.script, "w", encoding="utf-8") as f:
-            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions("Invoke-Git", "Get-MainCheckout", "Format-DirKey", "Get-SessionCardsDir"))
-                    .replace("{BODY}", "Get-SessionCardsDir $in.repo $in.dirs"))
+            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions("Invoke-Git", "Get-MainCheckout", "Test-UnderFolder",
+                                                                   "Remove-ClonePluginDirs"))
+                    .replace("{BODY}", "$s = $in.settings; $d = @(Remove-ClonePluginDirs $s $in.repo); "
+                                       "[pscustomobject]@{ Removed = $d; Settings = $s }"))
         # The machine's git config stays out, as in WikiBase.
         gitconfig = os.path.join(cls.tmp, "gitconfig")
         with open(gitconfig, "w", encoding="utf-8") as f:
-            f.write("[user]\n\tname = Cards Test\n\temail = cards@example.invalid\n[init]\n\tdefaultBranch = main\n")
+            f.write("[user]\n\tname = Dirs Test\n\temail = dirs@example.invalid\n[init]\n\tdefaultBranch = main\n")
         env = {k: v for k, v in engine_env(cls.engine[0]).items() if not k.upper().startswith("GIT_")}
         cls.env = dict(env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=gitconfig)
         # The long path, as $PSScriptRoot and git give it (the temp folder can come as an 8.3 short one).
@@ -7987,73 +8133,51 @@ class SessionCardsDirBase:
                      ("-C", cls.main, "worktree", "add", "-q", cls.tree)):
             r = subprocess.run(["git", *args], capture_output=True, text=True, env=cls.env)
             assert r.returncode == 0, r.stderr
-        # The branch's mod differs from main's: the worktree's has a type error, which the fake validate reports.
-        for root, name in ((cls.main, "fine.ts"), (cls.tree, "broken.ts")):
-            os.makedirs(os.path.join(root, "mods", "session-cards"))
-            with open(os.path.join(root, "mods", "session-cards", name), "w", encoding="utf-8") as f:
-                f.write("export {}\n")
-        cls.check = os.path.join(cls.tmp, "check.ps1")
-        fake = ("$fake = { $global:LASTEXITCODE = 0; $dir = [string]$args[-1]; "
-                "if (Test-Path -LiteralPath (Join-Path $dir 'broken.ts')) { \"broken.ts: type error in $dir\"; $global:LASTEXITCODE = 1 } "
-                "else { \"validated $dir\" } }; ")
-        with open(cls.check, "w", encoding="utf-8") as f:
-            f.write(NEWPC_DRIVER.replace("{HELPERS}", ps_functions("Invoke-Git", "Get-MainCheckout", "Format-DirKey", "Get-SessionCardsDir",
-                                                                   "Test-SessionCardsMod"))
-                    .replace("{BODY}", fake + "Test-SessionCardsMod $in.repo $in.dirs $fake"))
 
     @classmethod
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def cards(self, repo, dirs, script=None):
+    def remove(self, repo, settings):
         path = os.path.join(tempfile.mkdtemp(dir=self.tmp), "in.json")
         with open(path, "w", encoding="utf-8") as f:
-            json.dump({"repo": repo, "dirs": dirs}, f)
-        r = run_ps(self.engine[1] + [script or self.script, path], self.env)
+            json.dump({"repo": repo, "settings": settings}, f)
+        r = run_ps(self.engine[1] + [self.script, path], self.env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout)
 
-    def mod(self, root):
-        return (root.replace("\\", "/") + "/mods/session-cards")
+    @staticmethod
+    def fwd(*parts):
+        return os.path.join(*parts).replace("\\", "/")
 
-    def assertRow(self, got, listed, folder):
-        self.assertEqual(got["Listed"], listed, got)
-        self.assertEqual(os.path.normcase(os.path.normpath(got["Dir"])), os.path.normcase(os.path.normpath(folder)), got)
+    def test_the_clones_and_each_worktrees_mod_folder_go_and_the_pcs_other_entries_stay(self):
+        ours = [self.fwd(self.main, "mods", "any-mod"), self.fwd(self.tree, "mods", "any-mod"),
+                # a worktree removed since, and the clone's folder in another spelling
+                self.fwd(self.main, ".claude", "worktrees", "gone", "mods", "any-mod"),
+                os.path.join(self.main, "mods", "other-mod").upper() + "\\"]
+        others = ["D:/other/plugin", "D:/elsewhere/claude-setup/mods/any-mod", self.fwd(self.main, "plugins", "lead")]
+        dirs = ";".join([others[0], ours[0], ours[1], others[1], ours[2], others[2], ours[3]])
+        for repo in (self.main, self.tree):
+            with self.subTest(repo=repo):
+                got = self.remove(repo, {"env": {"CLAUDE_CODE_PLUGIN_DIRS": dirs, "MINE": "x"}, "model": "opus"})
+                self.assertEqual(got["Removed"], ours)
+                self.assertEqual(got["Settings"], {"env": {"CLAUDE_CODE_PLUGIN_DIRS": ";".join(others), "MINE": "x"},
+                                                   "model": "opus"})
 
-    def test_the_main_checkout_needs_its_own_folder_whatever_its_case_or_slashes(self):
-        listed = "D:/other/plugin;" + self.mod(self.main).upper().replace("/", "\\") + "\\"
-        self.assertRow(self.cards(self.main, listed), True, self.mod(self.main))
-        self.assertRow(self.cards(self.main, "D:/other/plugin"), False, self.mod(self.main))
+    def test_the_variable_goes_when_only_the_clones_folders_were_in_it(self):
+        dirs = self.fwd(self.main, "mods", "any-mod") + ";" + self.fwd(self.tree, "mods", "any-mod")
+        got = self.remove(self.tree, {"env": {"CLAUDE_CODE_PLUGIN_DIRS": dirs, "MINE": "x"}})
+        self.assertEqual(got["Settings"], {"env": {"MINE": "x"}})
+        got = self.remove(self.main, {"env": {"CLAUDE_CODE_PLUGIN_DIRS": dirs}})
+        self.assertEqual(got["Settings"], {"env": {}})
 
-    def test_a_worktree_accepts_the_main_checkouts_folder_or_its_own(self):
-        self.assertRow(self.cards(self.tree, "D:/other/plugin;" + self.mod(self.main)), True, self.mod(self.main))
-        self.assertRow(self.cards(self.tree, self.mod(self.tree)), True, self.mod(self.tree))
-
-    def test_a_worktree_with_neither_listed_fails_and_names_its_own_folder(self):
-        for dirs in ("", "D:/other/plugin;D:/elsewhere/claude-setup/mods/session-cards"):
-            with self.subTest(dirs=dirs):
-                self.assertRow(self.cards(self.tree, dirs), False, self.mod(self.tree))
-
-    def same_dir(self, got, folder):
-        self.assertEqual(os.path.normcase(os.path.normpath(got)), os.path.normcase(os.path.normpath(folder)))
-
-    def test_a_worktree_validates_its_own_mod_though_main_s_folder_is_the_one_listed(self):
-        # PR #108 review round 2: the branch's -Check must catch the branch's type errors, not pass on main's mod.
-        got = self.cards(self.tree, "D:/other/plugin;" + self.mod(self.main), self.check)
-        self.assertTrue(got["Listed"], got)
-        self.same_dir(got["Validated"], self.mod(self.tree))
-        self.assertIn("broken.ts: type error", got["Failure"])
-        got = self.cards(self.main, self.mod(self.main), self.check)
-        self.same_dir(got["Validated"], self.mod(self.main))
-        self.assertEqual(got["Failure"], "", got)
-
-    def test_an_unlisted_folder_fails_without_a_validate(self):
-        got = self.cards(self.tree, "D:/other/plugin", self.check)
-        self.assertEqual((got["Listed"], got["Validated"]), (False, ""), got)
-        self.assertIn("env.CLAUDE_CODE_PLUGIN_DIRS does not contain", got["Failure"])
+    def test_settings_without_the_clones_folders_are_left_as_they_are(self):
+        for settings in ({}, {"env": {"MINE": "x"}}, {"env": {"CLAUDE_CODE_PLUGIN_DIRS": "D:/other/plugin;D:/x/mods/y"}}):
+            with self.subTest(settings=settings):
+                self.assertEqual(self.remove(self.main, settings), {"Removed": [], "Settings": settings})
 
 
-per_engine(SessionCardsDirBase, globals())
+per_engine(ClonePluginDirsBase, globals())
 
 
 # #143: the setup's auto-memory and keybindings.json, shared between the PCs through <OneDrive>\Claude. Each case runs the
@@ -8558,14 +8682,14 @@ class OneDriveSyncStaticTest(unittest.TestCase):
 
     def test_the_code_s_step_labels_are_the_help_s_numbers(self):
         # PR #146 review round 2: the help put the sync under 4 and the keybinding removal under 5, the code under 3b
-        # and 4. One numbering: the help's 1 to 12 (13 until #324 took the status bar check), and the code's labels
-        # under them.
+        # and 4. One numbering: the help's 1 to 11 (13 until #324 took the status bar check, 12 until #336 took the mod
+        # folder check), and the code's labels under them.
         text = read("install.ps1").replace("\r\n", "\n")
         helps = re.findall(r"(?m)^ {1,2}(\d+)\. (\w+)", text[:text.index(".PARAMETER")])
-        self.assertEqual([int(n) for n, _ in helps], list(range(1, 13)))
+        self.assertEqual([int(n) for n, _ in helps], list(range(1, 12)))
         labels = re.findall(r"(?m)^ {0,2}# (\d+[a-z]?)\. ", text[text.index(INSTALL_BLOCK):])
         self.assertEqual(labels, ["1", "2", "3", "3b", "3c", "3d", "4", "4b", "4c", "5", "6", "6b", "7", "8", "9", "10",
-                                  "10b", "10c", "10d", "11"])
+                                  "10b", "10c", "10d", "10e", "11"])
         block = text[text.index(INSTALL_BLOCK):]
         for label, words in (("2", "Clean slate"), ("4", "Merge settings.json"), ("4b", "The OneDrive sync"), ("4c", "The designer"),
                              ("5", "The visual setup"), ("6", "Nerd Font"), ("11", "Verify")):
@@ -8612,8 +8736,7 @@ class NewPcStaticTest(unittest.TestCase):
                 self.assertEqual(re.findall(r"\$%s\.PSObject\.Properties\[[^\]]*\]" % name, text), [])
                 self.assertEqual(re.findall(r"\$%s\.(?!PSObject)\w+" % name, text), [])
         # theme and statusLine go through their row functions (Get-ThemeRow, Get-StatusLineRow), which read them so.
-        for line in ("$envProp = Get-ExactProperty $installed 'env'",
-                     "$userMemoryProp = Get-ExactProperty $userSettings 'autoMemoryDirectory'",
+        for line in ("$userMemoryProp = Get-ExactProperty $userSettings 'autoMemoryDirectory'",
                      "$themeRow = Get-ThemeRow $installed $claudeDir", "$slRow = Get-StatusLineRow $installed",
                      "$fontRow = Get-NoNerdFontRow $installed "):
             self.assertTrue(line in text, line)
@@ -8679,10 +8802,3 @@ class NewPcStaticTest(unittest.TestCase):
         self.assertIn("$windowRow = Get-AutoCompactRow $installed $template ([string]$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW)", tail)
         rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow 'Auto-compact window' ")]
         self.assertEqual(rows, ["Add-SameRow 'Auto-compact window' $windowRow.Expected $windowRow.Actual $windowRow.Ok"])
-
-    def test_the_session_cards_row_and_its_validate_take_the_folder_get_session_cards_dir_finds(self):
-        tail = verify_tail()
-        self.assertEqual(re.findall(r"(?m)^\$cards = Test-SessionCardsMod (\S+) ", tail), ["$repo"])
-        self.assertEqual(re.findall(r"(?m)^\$mod(Dir|Listed) = (.*)$", tail), [("Dir", "$cards.Dir"), ("Listed", "$cards.Listed")])
-        self.assertIn("if ($cards.Failure) { $failures += $cards.Failure }", tail)
-        self.assertNotIn("plugin validate", tail)   # only Test-SessionCardsMod validates, and its own folder

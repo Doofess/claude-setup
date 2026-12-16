@@ -377,7 +377,7 @@ project. The command lives beside `designer` in `%LOCALAPPDATA%\designer-tools\b
 top level, so the session sees the whole project, it runs `claude --agent <name> --settings <the settings file>
 --plugin-dir <.claude/plugin, when there is one> --plugin-dir ~/.claude/claude-setup-plugins/lead` and passes on
 whatever else you type, such as a first prompt. Both plugins load by `--plugin-dir`, never through
-`env.CLAUDE_CODE_PLUGIN_DIRS`, whose value would replace the one that loads the session-cards mod. It stops with one
+`env.CLAUDE_CODE_PLUGIN_DIRS`, whose value would replace the PC's own. It stops with one
 line, and starts nothing, when:
 
 - the folder is in no git repository;
@@ -728,7 +728,7 @@ lead file named it, is yours: `-Project` leaves it on and out of the record, and
 the user's own`. A relative local marketplace path is taken from the clone. Its rows read `at user scope, off there`,
 and the pins are compared as above. A `Lead settings` row comes first: a FAIL when the file is not JSON or
 sets `advisorModel`, `autoMemoryDirectory` or `env.CLAUDE_CODE_PLUGIN_DIRS`, since a `--settings` file outranks the
-per-PC `.claude/settings.local.json` and its plugin-dir list replaces the one that loads the session-cards mod. Several
+per-PC `.claude/settings.local.json` and its plugin-dir list replaces the PC's own. Several
 `<name>-settings.json` files, or one without its agent file, fail that row, and no lead file's plugin is installed, as
 `lead` would start no lead; the tracked `.claude/settings.json`'s plugins still are.
 
@@ -841,10 +841,7 @@ entry in `env` still hides the shell's value. A non-string value in `env` is rea
 there is a FAIL too (unprobed), and still hides the shell's value. The window is compared as a token count against the
 template's 400000, and any other window is a FAIL; so is a value Claude Code drops, ignores or raises, with the reason
 beside the window. An `auto` or unset window counts as 400000 for Opus 5.5, the window Claude Code 2.1.336 gives it),
-the session-cards mod
-being loaded (from the clone's `mods/session-cards`, or for a worktree's `-Check` its main checkout's, which the
-install from main listed; the `claude plugin validate --strict` before the table runs on the worktree's own folder, so
-a branch's mod errors fail its `-Check`), and Claude Code 2.1.308+ from the native installer (`claude` resolving to `~/.local/bin/claude.exe`,
+and Claude Code 2.1.308+ from the native installer (`claude` resolving to `~/.local/bin/claude.exe`,
 with its version in `~/.local/share/claude/versions`), Python 3.11+ (the test suite's floor, and ruff's target) and Git Bash. The shell rows cover the rest:
 `Terminal profile overrides` (no profile sets its own font face or `cellHeight`; `-KeepFont` / `-SkipFont` excuse them, and the row shows `kept`; a profile's own colour scheme is fine), `Terminal default profile` (PowerShell 7),
 `Git Bash profile` (present in Windows Terminal), `PowerShell 7` (pwsh found), `Windows PowerShell policy`
@@ -903,6 +900,10 @@ One row covers Matt Pocock's plugin: `Matt Pocock plugin` (`claude plugin list -
 `mattpocock-skills@claude-plugins-official` at user scope with no error, and `enabledPlugins` in
 `~/.claude/settings.json` holds `true` for it; `not installed at user scope` or `off at user scope`, with the CLI's
 error when it has one, is a FAIL until the next full install). An install at project scope does not count.
+One row covers the mod: `better-tui plugin`, read the same way for `better-tui@rotemgrinhut`, which the install puts
+in at user scope from this repo's marketplace on GitHub, as any user gets it, and updates on every run (`claude plugin
+update`, after `claude plugin marketplace update rotemgrinhut`; a failed update fails the run and leaves the installed
+copy on).
 Four rows cover the OneDrive sync, and read only too. Without OneDrive on the PC, each one shows `kept`.
 `OneDrive folder` (`<OneDrive>\Claude` there and pinned; `missing` or `not pinned` is a FAIL).
 `Shared memory` (`autoMemoryDirectory` is the shared memory folder in each setup clone's `.claude/settings.local.json`:
@@ -932,7 +933,7 @@ is no longer recorded or passed on).
 3. Run the `pre-merge-review` skill on it, then merge the reviewed head:
    `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`. Leave the worktree directory
    first, or its removal fails.
-4. Install from `main`, never from a worktree (a worktree's install points `CLAUDE_CODE_PLUGIN_DIRS` at the worktree):
+4. Install from `main`, never from a worktree (a worktree's install puts the branch's skills and rules on the PC):
    `git pull` in `C:\dev\claude-setup`, then `pwsh -NoProfile -File install.ps1`.
 
 On the other machine: `git pull` on `main`, then the same install. From Claude Code's `!` prompt (Git Bash, so use
@@ -966,7 +967,7 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 | none (the designer launcher) | `~/.claude/designer-settings.json`, and `designer.cmd` and `designer` in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path), each written when missing or different; the folder `<OneDrive>\Claude\designer` for the taste notes, made when missing |
 | none (the lead launcher) | `lead.cmd` and `lead` beside the designer launcher, in `%LOCALAPPDATA%\designer-tools\bin`, each written when missing or different |
 | `.claude/agents/claude-setup.md`, `.claude/claude-setup-settings.json`, `.claude/plugin/` | not copied; claude-setup's own lead agent, which `lead` starts in the clone from these files (the roster in `.claude/agents/` and its hooks in `.claude/hooks/` stay in the repo too) |
-| `mods/session-cards/` | stays in the repo; `install.ps1` adds its folder to `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json` and checks it with `claude plugin validate --strict`. Its `themes/` are the Claude Code themes `custom:session-cards:clear` and `custom:session-cards:clear-light`, which the install maps a plain theme to (see [Session cards](#session-cards)); the retired `~/.claude/themes/clear.json` an older install copied is deleted |
+| `mods/session-cards/` | stays in the repo; `install.ps1` installs the mod as any user gets it, the plugin `better-tui@rotemgrinhut` from this repo's marketplace on GitHub, updates it on every run, and takes the clone's folder, and each worktree's, out of `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json`, where a folder of the same plugin name would win over the installed copy. Its `themes/` are the Claude Code themes `custom:session-cards:clear` and `custom:session-cards:clear-light`, which the install maps a plain theme to (see [Session cards](#session-cards)); the retired `~/.claude/themes/clear.json` an older install copied is deleted |
 | `terminal/profile.json` | not copied; its font is written into Windows Terminal's `profiles.defaults`, and a font face or `cellHeight` on any profile is removed; no colour scheme is set (see [`terminal/README.md`](../terminal/README.md)) |
 | `terminal/vscode.json`, `terminal/vscode-retired.json` | not copied; the first's font and contrast ratio are written into VS Code's user `settings.json`, and each of the second's Campbell terminal colours that an older install set is taken back while it still holds that value |
 | `clean_slate.py` | not copied; the one-time reset runs it to edit `~/.claude.json` and the state file |
@@ -1026,8 +1027,9 @@ plugins and skills and the connectors out of Claude Code sessions (see
 
 The user level (written into `~/.claude/` on every PC) holds only:
 
-- the template (`settings.json` here, written into `~/.claude/settings.json`): the session-cards mod (no status line
-  and no theme: the install maps a plain theme to the plugin's), permissions (`bypassPermissions`), the model (`opus`) at `xhigh` effort, the 13 skills
+- the template (`settings.json` here, written into `~/.claude/settings.json`): no status line and no theme (the
+  install maps a plain theme to the plugin's), and nothing that loads the session-cards mod (the install puts it in as
+  the plugin `better-tui@rotemgrinhut`), permissions (`bypassPermissions`), the model (`opus`) at `xhigh` effort, the 13 skills
   no project uses turned off, and a few preferences (`autoCompactWindow` at 300k, with Opus 5.5's own 400k auto-compact window in
   `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run), and `syncClaudeAiSkills: false` and `syncClaudeAiPlugins: false`: no Claude Code session on the PC (the CLI, the desktop app's Code tab, Remote Control) loads claude.ai's synced skills or synced plugins; only claude.ai chat (web and desktop) keeps them. By Claude Code 2.1.340, the setting's description, only `false` is honoured and a project's `.claude/settings.json` is not read for them; in user settings the synced skills and plugins are hidden and moved to `~/.claude/skills/.trash` and `~/.claude/plugins/.trash` at the next launch (turning sync back on downloads them again, it does not restore them), and in `.claude/settings.local.json` or `--settings` they are hidden for that workspace or run only. It also sets `disableClaudeAiConnectors: true`, so no CLI session or subagent loads a claude.ai connector set up for the desktop app's chats; by the owner's choice of 2026-12-13, which overruled the 2026-12-09 one that kept it out, this also turns off Claude in Chrome's tab reading and `/schedule`'s connector setup in CLI sessions. It also turns Claude artifacts off in every CLI session and subagent (the owner's choice of 2026-12-13): `Artifact` and its three sibling tools `ArtifactComments`, `ArtifactData` and `ArtifactCheck` in `permissions.deny`, which removes the built-in claude-artifacts server, its tools and its instructions, and `skillOverrides` turning off every `artifact-*` skill an interactive session lists (so far `artifact-design`, `artifact-diagramming` and `artifact-capabilities`), which the deny rule leaves listed. The session scratchpad line stays. It deliberately does not use `enableArtifact: false`, the simpler switch, because that also drops the session scratchpad line from the system prompt, which the lead's briefs and the scouts' rules lean on. The installer writes the switches back on every run too. The template turns no plugin on: Matt Pocock's is turned on at user scope by `claude plugin enable` (see the installer's run), since a template `enabledPlugins` would replace the PC's whole object, the third-party designer plugins' off switches with it;
 - the global rules (`global/CLAUDE.md` here, written as `~/.claude/CLAUDE.md`; see [The team lead](#the-team-lead));
@@ -1106,10 +1108,10 @@ the next run, a recorded override the template no longer holds is removed from t
 while the machine still has the value the installer wrote: a value you changed is yours and stays, and so does an
 override the record never held (your own, or one written before the record existed). A second run removes nothing.
 
-`env.CLAUDE_CODE_PLUGIN_DIRS` (`;`-separated) is the one `env` entry that is unioned rather than replaced: the
-machine's own folders stay, ours (`<repo>/mods/session-cards`, with `<repo>` being this clone in forward slashes) is
-added once, and an existing entry ending in `/mods/session-cards` (from an older clone or worktree) is replaced by it.
-Entries are compared ignoring slash style, trailing slash and case.
+`env.CLAUDE_CODE_PLUGIN_DIRS` (`;`-separated) left the template when the mod became a plugin installed from its
+marketplace: after the merge, each run takes out every entry that is a folder in a `mods` folder of this clone, or of a
+worktree under it (one removed since included), compared ignoring slash style, trailing slash and case. The machine's
+other folders stay, an older clone's elsewhere among them, and the variable goes when none is left.
 
 ### Tool policy
 

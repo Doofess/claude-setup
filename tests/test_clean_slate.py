@@ -21,7 +21,7 @@ sys.path.insert(0, ROOT)
 import clean_slate
 
 PS_FUNCTIONS = (
-    "Read-Utf8", "Write-Utf8NoBom", "Test-IsObject", "Test-IsArray", "Merge-Json", "Format-DirKey", "Merge-PluginDirs",
+    "Read-Utf8", "Write-Utf8NoBom", "Test-IsObject", "Test-IsArray", "Merge-Json", "Format-DirKey",
     "Get-ExactProperties", "Get-ExactProperty", "Get-StatusLineOwner", "Get-ForeignStatusLine", "Merge-ClaudeSettings",
     "Get-StateValue", "Set-StateValue", "Remove-StateValue", "Test-CleanSlateStep",
     "Set-CleanSlateStep", "Remove-AllUserPlugins", "Get-MarketplaceNames", "Remove-Marketplaces",
@@ -347,7 +347,7 @@ class CleanSlateBase:
         self.mkfile(".claude", "settings.json", text=json.dumps({
             "enabledPlugins": {"superpowers@claude-plugins-official": True},
             "hooks": {"PreToolUse": []}, "deniedMcpServers": [{"serverName": "x"}], "skillOverrides": {"docx": "off"},
-            "env": {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet", "CLAUDE_CODE_PLUGIN_DIRS": "C:/old/mods/session-cards;C:/mine"},
+            "env": {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet", "CLAUDE_CODE_PLUGIN_DIRS": "C:/old/mods/a-mod;C:/mine"},
             "advisorModel": "opus",
             # Another app's status line, which a later install keeps (#209); the clean slate still writes fresh.
             "statusLine": {"type": "command", "command": "npx -y ccstatusline@latest"},
@@ -387,10 +387,8 @@ class CleanSlateBase:
         self.assertFalse(os.path.exists(os.path.join(self.work, ".claude", "photo-edit")))
         self.assertFalse(os.path.exists(paths["root"]))
         self.assertEqual(self.get_path(sub), (r"C:\a;C:\z", winreg.REG_EXPAND_SZ))
-        # settings.json: exactly the template, <repo> resolved, none of the old machine keys
-        want = json.loads(read("settings.json"))
-        want["env"]["CLAUDE_CODE_PLUGIN_DIRS"] = paths["repo"].replace("\\", "/") + "/mods/session-cards"
-        self.assertEqual(self.load(".claude", "settings.json"), want)
+        # settings.json: exactly the template, none of the old machine keys (CLAUDE_CODE_PLUGIN_DIRS among them)
+        self.assertEqual(self.load(".claude", "settings.json"), json.loads(read("settings.json")))
         # ~/.claude.json and the state file
         self.assertEqual(self.load(".claude.json"), {
             "numStartups": 7, "projects": {"C:/dev/x": {"allowedTools": []}, "C:/dev/y": {}}})

@@ -7,8 +7,7 @@
   "effortLevel": "xhigh",
   "env": {
     "CLAUDE_CODE_NATIVE_CURSOR": "1",
-    "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false",
-    "CLAUDE_CODE_PLUGIN_DIRS": "<repo>/mods/session-cards"
+    "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false"
   },
   "autoCompactWindow": 300000,
   "modelSettings": { "claude-opus-5-5": { "autoCompactWindow": 400000 } },
