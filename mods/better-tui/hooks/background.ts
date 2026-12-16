@@ -22,9 +22,7 @@ export type BackgroundSources = {
 
 /**
  * The terminal background, in #317's order: TERMINAL_BACKGROUND; then, unless TERM_PROGRAM is set, the colour
- * Terminal's settings files give WT_PROFILE_ID's profile; then the fallback. Terminal's generated profiles take the
- * same GUID in Stable and Preview, so where two files give the profile different colours neither is trusted: the
- * fallback.
+ * Terminal's settings files give WT_PROFILE_ID's profile (profileValue); then the fallback.
  */
 export function resolveBackground(sources: BackgroundSources): string {
   const own = envBackground(sources.env)
@@ -34,19 +32,47 @@ export function resolveBackground(sources: BackgroundSources): string {
   }
 
   const { profileId } = sources
-  const found = new Set<string>()
+  const read = (sources.termProgram ?? '') === '' && profileId !== undefined && profileId !== ''
 
-  if ((sources.termProgram ?? '') === '' && profileId !== undefined && profileId !== '') {
-    for (const text of sources.terminal) {
-      const colour = text === undefined ? undefined : terminalBackground(text, profileId)
+  return (read ? profileValue(sources.terminal, profileId, backgroundOf) : undefined) ?? sources.fallback
+}
 
-      if (typeof colour === 'string') {
-        found.add(colour)
-      }
+/** A profile as Windows Terminal's settings.json gives it: the file's settings, its own entry and profiles.defaults. */
+export type ProfileLayers = { settings: unknown; profile: Json; defaults: Json; fragment: boolean }
+
+/**
+ * A value Windows Terminal draws the profile `profileId` (WT_PROFILE_ID) with, from the texts of its settings files
+ * (terminalSettings, undefined where one is unreadable), each file's worked out by `value` from the profile's layers
+ * (null where the file cannot say). Where a file lists the profile, those that do decide; where none does (the profile
+ * a tab opened for a bare command line runs as), the tab is drawn from profiles.defaults, so each file read speaks
+ * for its defaults alone. Undefined where the files that speak give different values (Stable and Preview share
+ * generated profiles' GUIDs) or none says.
+ */
+export function profileValue(texts: readonly (string | undefined)[], profileId: string, value: (at: ProfileLayers) => string | null | undefined): string | undefined {
+  const listed = new Set<string>()
+  const unlisted = new Set<string>()
+  let holds = false
+
+  for (const text of texts) {
+    const layers = text === undefined ? undefined : terminalLayers(text)
+
+    if (layers === undefined) {
+      continue
+    }
+
+    const profile = entryOf(layers.list, profileId)
+    const { settings, defaults } = layers
+
+    holds ||= profile !== undefined
+    const found = value({ settings, profile: profile ?? {}, defaults, fragment: profile !== undefined && isFragment(profile) })
+
+    if (typeof found === 'string') {
+      ;(profile === undefined ? unlisted : listed).add(found)
     }
   }
 
-  return found.size === 1 ? ([...found][0] as string) : sources.fallback
+  const values = holds ? listed : unlisted
+  return values.size === 1 ? [...values][0] : undefined
 }
 
 /**
@@ -153,7 +179,7 @@ const isObject = (value: unknown): value is Json => typeof value === 'object' &&
  * one of Terminal's own generators, `Windows.Terminal.*`), which may take what this file does not set from the
  * fragment's own file, which is not read.
  */
-export function terminalProfile(text: string, profileId: string): { settings: unknown; profile: Json; defaults: Json; fragment: boolean } | null | undefined {
+function terminalProfile(text: string, profileId: string): ProfileLayers | null | undefined {
   const layers = terminalLayers(text)
 
   if (layers === undefined) {
@@ -161,22 +187,23 @@ export function terminalProfile(text: string, profileId: string): { settings: un
   }
 
   const { settings, list, defaults } = layers
-  const profile = list.find((p): p is Json => isObject(p) && typeof p.guid === 'string' && p.guid.toLowerCase() === profileId.toLowerCase())
+  const profile = entryOf(list, profileId)
 
-  if (profile === undefined) {
-    return null
-  }
-
-  const fragment = typeof profile.source === 'string' && !profile.source.startsWith('Windows.Terminal.')
-
-  return { settings, profile, defaults, fragment }
+  return profile === undefined ? null : { settings, profile, defaults, fragment: isFragment(profile) }
 }
+
+/** The entry of the profile `profileId` in a settings file's list, its guid matched in any case. */
+const entryOf = (list: unknown[], profileId: string) =>
+  list.find((p): p is Json => isObject(p) && typeof p.guid === 'string' && p.guid.toLowerCase() === profileId.toLowerCase())
+
+/** A fragment's profile: its `source` an app's, not one of Terminal's own generators (`Windows.Terminal.*`). */
+const isFragment = (profile: Json) => typeof profile.source === 'string' && !profile.source.startsWith('Windows.Terminal.')
 
 /**
  * The text of Windows Terminal's settings.json as settings: the whole, its profiles' list and profiles.defaults (`{}`
  * where it has none); undefined where the text cannot be read as settings text.
  */
-export function terminalLayers(text: string): { settings: unknown; list: unknown[]; defaults: Json } | undefined {
+function terminalLayers(text: string): { settings: unknown; list: unknown[]; defaults: Json } | undefined {
   const read = jsonc(text)
 
   if (read === undefined) {
@@ -203,11 +230,11 @@ const hexIn = (value: unknown): string | undefined => (typeof value === 'string'
 export function terminalBackground(text: string, profileId: string): string | null | undefined {
   const found = terminalProfile(text, profileId)
 
-  if (found === undefined || found === null) {
-    return found
-  }
+  return found === undefined || found === null ? found : backgroundOf(found)
+}
 
-  const { settings, profile, defaults, fragment } = found
+/** The background a profile's layers give it: `#rrggbb`, or null where they do not say. */
+function backgroundOf({ settings, profile, defaults, fragment }: ProfileLayers): string | null {
   // A scheme by name: the file's own, else one Terminal bundles.
   const schemes = isObject(settings) && Array.isArray(settings.schemes) ? settings.schemes.filter(isObject) : []
   const scheme = (name: unknown) =>

@@ -114,9 +114,11 @@ test("Terminal's settings saved with a UTF-8 byte order mark are read as the sam
 test("Terminal's settings: an unknown profile says nothing (null); a file that is not JSON is unreadable (undefined)", () => {
   expect(terminalBackground(settings({ background: '#ffffff' }), '{00000000-0000-0000-0000-000000000000}')).toBeNull()
   expect(terminalBackground(settings({ background: '#ffffff' }), '')).toBeNull()
-  // profiles.defaults is no answer for a profile the file does not hold.
+  // One file that does not hold the profile says nothing of it; where no file holds it, resolveBackground takes the
+  // files' profiles.defaults (a tab opened for a bare command line, below).
   const defaults = JSON.stringify({ profiles: { defaults: { background: '#ffffff' }, list: [] } })
   expect(terminalBackground(defaults, ID)).toBeNull()
+  expect(resolveBackground({ profileId: ID, terminal: [defaults], fallback: '#0C0C0C' })).toBe('#ffffff')
 
   for (const broken of ['', '{', '{"profiles": {"list": [}', '{"a": 1} x']) {
     expect([broken, terminalBackground(broken, ID)]).toEqual([broken, undefined])
@@ -503,6 +505,23 @@ test("a tab whose profile no settings file lists (a bare command line's) draws i
   files[STABLE] = file({})
   await start($)
   expect(await drawsIcons($)).toBe(false)
+})
+
+test("a tab whose profile no settings file lists draws on profiles.defaults' colours, as its font", async ($, on) => {
+  const files = terminalWindow(on, { WT_PROFILE_ID: COMMAND_LINE_TAB })
+  const file = (defaults: object, more: object = {}) =>
+    JSON.stringify({ profiles: { defaults, list: [{ guid: '{574e775e-4f2a-5b96-ac1e-a2962a402336}', name: 'PowerShell', colorScheme: 'Campbell' }] }, ...more })
+
+  for (const [name, text, background] of [
+    ["the defaults' scheme, one Terminal bundles", file({ colorScheme: 'One Half Light' }), '#fafafa'],
+    ["the defaults' scheme, one of the file's own", file({ colorScheme: 'Mine' }, { schemes: [{ name: 'Mine', background: '#EEEEEE' }] }), '#eeeeee'],
+    ["the defaults' background over their scheme", file({ background: '#F6F5F3', colorScheme: 'Campbell' }), '#f6f5f3'],
+    ['no colour in the defaults: Campbell', file({}), '#0c0c0c'],
+  ] as const) {
+    files[STABLE] = text
+    await start($)
+    expect([name, await separator($)]).toEqual([name, palette(background).text])
+  }
 })
 
 /** Terminal Preview's settings file (terminalSettings' second). */
