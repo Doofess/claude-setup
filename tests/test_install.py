@@ -4125,8 +4125,12 @@ $fakeClaude = {
     if (-not @($list | Where-Object { & $mine $_ }).Count) { Write-Output "Plugin $id is not installed at project scope here"; $global:LASTEXITCODE = 1; return }
     if ($in.uninstallFail) { Write-Output 'Failed to uninstall plugin: busy'; $global:LASTEXITCODE = 1; return }
     & $saveList @($list | Where-Object { -not (& $mine $_) })
+    # uninstallWrites: a CLI that writes the settings file into a folder without one; uninstallLeaves: one that leaves
+    # a file the installer knows nothing of.
+    if ($in.uninstallWrites) { [void][IO.Directory]::CreateDirectory((Join-Path $here '.claude')) }
     $projectSettings = Join-Path $here '.claude\settings.json'
-    if (Test-Path -LiteralPath $projectSettings) { [IO.File]::WriteAllText($projectSettings, "{`n  `"enabledPlugins`": {}`n}`n") }
+    if ($in.uninstallWrites -or (Test-Path -LiteralPath $projectSettings)) { [IO.File]::WriteAllText($projectSettings, "{`n  `"enabledPlugins`": {}`n}`n") }
+    if ($in.uninstallLeaves) { [IO.File]::WriteAllText((Join-Path $here 'stray.txt'), "x`n") }
   } else { Write-Output "unknown command: $cmd"; $global:LASTEXITCODE = 2 }
 }
 $ids = [string[]]@(Get-DesignerPlugins)
@@ -4950,7 +4954,33 @@ class MattPluginBase:
                                            % (MATT, d) for d in (folders[0], folders[1], folders[3])])
         self.assertEqual(self.files(folders[0]), tracked)
         self.assertFalse(os.path.exists(os.path.join(self.work, "worktrees")))   # the folders made for it go all the same
-        self.assertEqual(self.row()[1], "ok")   # the row reads user scope alone
+        self.assertEqual(self.row()[1], "ok")   # the row reads user scope alone,
+        self.assertEqual(out["RunFailures"], out["Failures"])   # so each fails the run
+
+    def gone_worktree(self):
+        """Matt on at user scope, and installed at project scope from a worktree since removed, its parent too."""
+        gone = os.path.join(self.work, "worktrees", "gone")
+        self.save(self.known, {"claude-plugins-official": {"source": {"source": "github", "repo": "anthropics/claude-plugins-official"}}})
+        self.save(os.path.join(self.state, "plugins.json"), [{"id": MATT, "scope": "user", "enabled": True},
+                                                             {"id": MATT, "scope": "project", "enabled": True, "projectPath": gone}])
+        self.save(self.settings, {"enabledPlugins": {MATT: True}})
+        return gone
+
+    def test_a_settings_file_the_uninstall_writes_in_a_folder_made_for_it_goes_with_its_folder(self):
+        gone = self.gone_worktree()
+        out = self.install(uninstallWrites=True)
+        self.assertEqual((out["Failures"], out["RunFailures"], out["Gone"]), ([], [], []), out)
+        self.assertEqual(out["Done"], ["claude plugin uninstall %s --scope project in %s" % (MATT, gone)])
+        self.assertFalse(os.path.exists(os.path.join(self.work, "worktrees")))
+
+    def test_a_folder_made_for_the_uninstall_that_it_wrote_into_stays_and_fails_the_run(self):
+        gone = self.gone_worktree()
+        out = self.install(uninstallLeaves=True)
+        self.assertEqual(len(out["Failures"]), 1, out)
+        self.assertTrue(out["Failures"][0].startswith("left %s, made for the uninstall of %s there: " % (gone, MATT)), out)
+        self.assertEqual(out["RunFailures"], out["Failures"])   # red, and the run ends with failures
+        self.assertEqual(os.listdir(gone), ["stray.txt"])   # never a recursive delete
+        self.assertEqual(self.row()[1], "ok")
 
     def test_an_install_from_a_folder_that_cannot_be_made_again_stays_and_loads_nothing(self):
         # Here a file stands where its parent was; on a PC, a drive since removed.
@@ -4973,6 +5003,7 @@ class MattPluginBase:
         project-scope records as they were, and the row failing."""
         self.assertEqual(out["Failures"], [failure, "kept the project-scope installs of %s in %s: it is %s at user scope"
                                            % (MATT, ", ".join(folders[:2]), state)])
+        self.assertEqual(out["RunFailures"], [])   # the row fails for them
         self.assertEqual(out["Gone"], [folders[3]])   # it loads nothing, so it is no copy to keep
         self.assertFalse(os.path.exists(os.path.join(self.work, "worktrees")))   # nor made again
         self.assertNotIn("claude plugin uninstall %s --scope project" % MATT, self.calls())
@@ -5129,7 +5160,23 @@ class TuiPluginBase:
         self.assertEqual(out["Failures"], ["claude plugin update %s --scope user failed: Failed to update plugin: request "
                                            "timed out" % TUI])
         self.assertEqual(self.versions(), [(TUI, "user", "1.0.0")])
-        self.assertEqual(self.row()[3], "ok")   # the row reads installed and on; the run's output names the failure
+        self.assertEqual(self.row()[3], "ok")   # the row reads installed and on; the run's output names the failure,
+        self.assertEqual(out["RunFailures"], out["Failures"])   # and the run fails for it
+
+    def test_an_install_from_a_worktree_since_removed_is_uninstalled_from_its_folder_made_again(self):
+        # #370, kept for the mod too by the owner's decision (2026-12-17): the CLI takes the project only from the
+        # folder it runs in, so the folder and its missing parent are made again, empty, for the uninstall, then go.
+        self.installed()
+        gone = os.path.join(self.work, "worktrees", "gone")
+        listed = self.load(os.path.join(self.state, "plugins.json"))
+        self.save(os.path.join(self.state, "plugins.json"),
+                  listed + [{"id": TUI, "scope": "project", "enabled": True, "projectPath": gone}])
+        out = self.install()
+        self.assertEqual((out["Failures"], out["RunFailures"], out["Gone"]), ([], [], []), out)
+        self.assertEqual(out["Done"][-1], "claude plugin uninstall %s --scope project in %s" % (TUI, gone))
+        self.assertEqual([(p["scope"], p.get("projectPath", "")) for p in self.load(os.path.join(self.state, "plugins.json"))],
+                         [("user", "")])
+        self.assertFalse(os.path.exists(os.path.join(self.work, "worktrees")))
 
     def test_the_row_fails_while_it_is_not_installed_and_on(self):
         self.assertEqual(self.row()[2:], ("not installed at user scope", "FAIL"))
@@ -5139,6 +5186,17 @@ class TuiPluginBase:
 
 
 per_engine(TuiPluginBase, globals())
+
+
+class UserPluginRunStaticTest(unittest.TestCase):
+    def test_each_failure_the_row_does_not_show_fails_the_run(self):
+        # The rows read user scope alone, so a failed project-scope uninstall, a folder made for one and left behind,
+        # and a failed update fail the run through Install-UserPlugin's RunFailures, not a pattern over the wording
+        # (#370 review).
+        text = read("install.ps1")
+        for now in ("$mattNow", "$tuiNow"):
+            self.assertIn("$failures += @(%s.RunFailures)" % now, text)
+        self.assertNotIn("$f -like '* --scope project *'", text)
 
 
 # A fake claude CLI for -Project, with several plugins: FAKE_STATE\known_marketplaces.json is the known marketplaces'

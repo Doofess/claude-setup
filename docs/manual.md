@@ -590,7 +590,9 @@ the old setup, its first run also does the [clean-slate reset](#clean-slate-once
   A delete Windows refuses (a file in use, such as a session still running the old bar) is a warning naming the path;
   the install goes on, and the next run deletes what is left;
 - installs better-tui as `better-tui@rotemgrinhut` at user scope from this repo's marketplace on GitHub, as any user
-  gets it, and updates it on each run; the clone's mod folder is no longer in `CLAUDE_CODE_PLUGIN_DIRS`;
+  gets it, and updates it on each run; the clone's mod folder is no longer in `CLAUDE_CODE_PLUGIN_DIRS`. Once it is on
+  at user scope with no error, each install of it at project scope is uninstalled as Matt Pocock's are (below), one
+  from a removed worktree's folder included;
 - takes out what earlier installs wrote for the mod: the retired no-Nerd-Font variable leaves the settings `env`, a
   theme they set becomes Claude Code's `dark` or `light`, and the retired `~/.claude/themes/clear.json` goes (see
   [Session cards](#session-cards));
@@ -679,11 +681,13 @@ the old setup, its first run also does the [clean-slate reset](#clean-slate-once
   project`, run in the folder the install was made from), and puts back that clone's `.claude/settings.json`, which the
   uninstall rewrites, so no tracked file changes. An install whose folder is gone (a removed worktree) is uninstalled
   all the same: the CLI takes the project only from the folder it runs in, so that folder and any missing parent are
-  made again, empty, for the uninstall, and removed after it, never recursively; one whose folder cannot be made (a
-  drive since removed) is named in grey and left, as it loads nothing. Until then, offline or after a failed install or enable, those installs stay, as the PC's only copy that
-  loads, and the run names them in red with the reason; with none to keep, a red line names the state, such as on with
-  a load error. These `claude` calls but the uninstalls run in
-  `~/.claude/plugins`, never in a clone;
+  made again, empty, for the uninstall, and removed after it, with a `.claude` folder the uninstall wrote there, each
+  only while empty, never recursively. A folder made for it that it wrote anything else into stays, and the run ends
+  with failures, as it does for a failed uninstall; one whose folder cannot be made (a drive since removed) is named in
+  grey and left, as it loads nothing. Until then, offline or after a failed install or enable, those installs stay, as
+  the PC's only copy that loads, and the run names them in red with the reason; with none to keep, a red line names the
+  state, such as on with a load error. These `claude` calls but the uninstalls run in `~/.claude/plugins`, never in a
+  clone;
 - installs the third-party designer plugins, on every run and after the clean slate (whose reset would remove them): first the
   checkout of `kaankiziltug/logo-design-skill` at `e9eaddc`, the commit read, in
   `%LOCALAPPDATA%\designer-tools\logo-design-skill` (cloned with no checkout, then switched to that commit, so no
