@@ -6515,6 +6515,37 @@ class SetupCheckStaticTest(unittest.TestCase):
             self.assertIn(word, step5)
         self.assertNotIn("-KeepScheme", step5)  # #324 retired it, a no-op; #326 took it off the repair
 
+    @unittest.skipUnless(PWSH, "pwsh is not on PATH")
+    def test_each_install_command_runs_install_ps1_itself_with_its_arguments(self):
+        # #341 (spec #334, Q112, Q123): no launcher, so the repair and step 8's -Check -Project run the clone's
+        # install.ps1 under PowerShell 7, as Get-RepoIdentityFix tells the user, with no -ExecutionPolicy Bypass. Each
+        # runs here as the PowerShell tool runs it, on a clone path with a space, against a stand-in install.ps1.
+        text = read(*SETUP_CHECK)
+        runs = re.findall(r"`([^`]*\"<repo>\\install\.ps1\"[^`]*)`", text)
+        self.assertGreaterEqual(len(runs), 2, runs)
+        for run in runs:
+            self.assertTrue(run.startswith('pwsh -NoProfile -File "<repo>\\install.ps1"'), run)
+        repair = re.findall(r"`([^`]*\"<repo>\\install\.ps1\"[^`]*)`", self.steps()[5])
+        self.assertEqual(len(repair), 1, repair)
+        check = [r for r in runs if "-Check -Project" in r]
+        self.assertEqual(len(check), 1, runs)
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        repo = os.path.join(tmp, "my clone")
+        os.makedirs(repo)
+        with open(os.path.join(repo, "install.ps1"), "w", encoding="utf-8") as f:
+            f.write("param([switch]$Check, [string]$Project, [switch]$KeepFont, [switch]$SkipFont)\n"
+                    "\"ran Check=$Check Project=$Project KeepFont=$KeepFont SkipFont=$SkipFont\"\n")
+        pwsh = next(e for e in ENGINES if e[0] == "pwsh")
+        for line, expected in ((repair[0] + " -KeepFont", "ran Check=False Project= KeepFont=True SkipFont=False"),
+                               (check[0], "ran Check=True Project=%s KeepFont=False SkipFont=False" % repo)):
+            with self.subTest(line=line):
+                script = os.path.join(tmp, "run.ps1")
+                with open(script, "w", encoding="utf-8-sig") as f:
+                    f.write(line.replace("<repo>", repo) + "\nexit $LASTEXITCODE\n")
+                r = run_engine(pwsh, script)
+                self.assertEqual((r.returncode, r.stdout.strip(), r.stderr), (0, expected, ""))
+
     def test_the_global_layer_is_expected_not_absent(self):
         text = read(*SETUP_CHECK)
         self.assertNotRegex(text, r"CLAUDE\.md` must not\s+exist")   # the clean slate's rule before the global rules file
@@ -6556,6 +6587,16 @@ class SetupCheckStaticTest(unittest.TestCase):
         leftovers = re.search(r"must have no (.+?)\.\s", step).group(1)
         enabled = leftovers[leftovers.index("`enabledPlugins`"):]
         self.assertRegex(enabled, r"`leadPlugins`[^,;]*`false`")
+
+    def test_the_mod_the_installer_installs_is_allowed_at_user_scope_and_on(self):
+        # #341: since #336 the installer installs the mod from its marketplace, on at user scope, so the check that
+        # lists the user-scope plugins a finished reset leaves allows it, and on.
+        plugin = re.search(r"(?m)^\$tuiPlugin = '([^']+)'", read("install.ps1")).group(1)
+        step = " ".join(self.clean_slate_step().split())
+        plugins = step[step.index("`claude plugin list --json`"):step.index("`~/.claude/skills`")]
+        self.assertIn("`%s`" % plugin, plugins)
+        enabled = re.search(r"must have no (.+?)\.\s", step).group(1)
+        self.assertRegex(enabled[enabled.index("`enabledPlugins`"):], r"`%s`[^,;]*`true`" % re.escape(plugin))
 
     def test_every_skill_folder_the_installer_removes_is_named_gone(self):
         # #199 review 4: the clean slate's folders and the retired skills (`Retired skills` row) must be absent, so the

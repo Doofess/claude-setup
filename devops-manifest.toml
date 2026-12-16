@@ -48,9 +48,9 @@ name = "installer-dev builder"
 status = "shipped"
 spec = "#334"
 area = "skill-writer"
-does = "The roster's Opus high builder for installer tickets (install.ps1, the launchers, the template, terminal/, clean_slate.py, shell_matrix.py, the lint and package pins), in a worktree of its own per ticket; it preloads Matt's tdd and tests at its standing seams."
+does = "The roster's Opus high builder for installer tickets (install.ps1, the template, terminal/, clean_slate.py, shell_matrix.py, the lint and package pins), in a worktree of its own per ticket; it preloads Matt's tdd and tests at its standing seams. No launchers since #341 (#338 removed them)."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
-decided = "#75, #78, #317, #326, #345"
+decided = "#75, #78, #317, #326, #345, #341"
 
 [feature.agent-lead]
 name = "claude-setup's lead agent"
@@ -65,9 +65,9 @@ name = "live-checker"
 status = "shipped"
 spec = "#334"
 area = "skill-writer"
-does = "The roster's Sonnet medium verifier that looks at the real thing: it screenshots demo Claude Code windows through setup:live-check, which it preloads, docs pictures of the mod's bar among them (a demo window with -NoStatusLine and -Background since #326), and renders web pages in its own Playwright browser (@playwright/mcp 0.0.86 through npx, headless Edge, profile in memory, no click or type tools), which starts and stops with it; no CLAUDE.md, at most 60 turns."
+does = "The roster's Sonnet medium verifier that looks at the real thing: it screenshots demo Claude Code windows through setup:live-check, which it preloads, docs pictures of the mod's bar among them (a demo window with -NoStatusLine and -Background since #326) and a worktree's better-tui (it replaces the installed one in that demo alone, #341); it renders web pages in its own Playwright browser (@playwright/mcp 0.0.86 through npx, headless Edge, profile in memory, no click or type tools), which starts and stops with it; no CLAUDE.md, at most 60 turns."
 needs = ["feature:skill-live-check-capture", "feature:skill-live-check-stop-demo", "feature:guard-git-scout", "Node, for npx", "Microsoft Edge"]
-decided = "#74, #75, #78, #317, #326"
+decided = "#74, #75, #78, #317, #326, #341"
 
 [feature.agent-machine-checker]
 name = "machine-checker"
@@ -91,9 +91,9 @@ name = "mod-dev builder"
 status = "shipped"
 spec = "#334"
 area = "skill-writer"
-does = "The roster's Opus high builder for better-tui tickets (mods/better-tui), the status bar the mod draws among them since statusbar-dev retired, in a worktree of its own per ticket; it preloads Matt's tdd and plugin-authoring, and builds the engine events in its tests from cited evidence. Each cycle it runs the mod's tests unlocked; its whole-suite step runs them as `python tests/run.py --mod`, under the whole-run lock."
+does = "The roster's Opus high builder for better-tui tickets (mods/better-tui), the status bar the mod draws among them since statusbar-dev retired, in a worktree of its own per ticket; it preloads Matt's tdd and plugin-authoring, and builds the engine events in its tests from cited evidence. Each cycle it runs the mod's tests unlocked; its whole-suite step runs them as `python tests/run.py --mod`, under the whole-run lock. It owns the marketplace too (.claude-plugin/), validated by `claude plugin validate --strict .` after a change there (#341)."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
-decided = "#75, #78, #239, #317, #326, #345"
+decided = "#75, #78, #239, #317, #326, #345, #341"
 
 [feature.agent-platform-scout]
 name = "platform-scout"
@@ -175,7 +175,7 @@ decided = "#79, #120, #314"
 name = "The lead's merge flow"
 status = "shipped"
 area = "skill-writer"
-does = "CLAUDE.md's `## Flow`: work in worktrees, open a PR, run the lead plugin's lead:pre-merge-review, whose own gate hook refuses an unreviewed merge, merge with --squash --delete-branch --match-head-commit on the reviewed head; each finding goes back to the builder of the ticket it touches, resumed in its worktree; before resuming a stopped builder, the lead checks `git worktree list`, and with no worktree left sends a fresh builder briefed with the answer; a pending live check runs on the builder's worktree before the merger, or after the install from main; builder worktrees and branches go once the PR merges or closes."
+does = "CLAUDE.md's `## Flow`: work in worktrees, open a PR, run the lead plugin's lead:pre-merge-review, whose own gate hook refuses an unreviewed merge, merge with --squash --delete-branch --match-head-commit on the recorded head (reviewed, or its fixes as fixes of the reviewed one); each finding goes back to the builder of the ticket it touches, resumed in its worktree; before resuming a stopped builder, the lead checks `git worktree list`, and with no worktree left sends a fresh builder briefed with the answer; a pending live check runs on the builder's worktree before the merger, or after the install from main; builder worktrees and branches go once the PR merges or closes."
 needs = ["feature:skill-pre-merge-review", "feature:plugin-lead", "feature:agent-merger"]
 decided = "#75, #124, #129, #276"
 
@@ -1423,9 +1423,9 @@ decided = "#246, #248, #252, #274"
 name = "Roster routing for Matt's plan chain"
 status = "shipped"
 area = "skill-writer"
-does = "roster-routing.md, Matt's plan chain in a project whose builders own areas: to-tickets held to the ticket routing rule, the step check for each builder's base check and tip merge before every brief, each ticket given to its area's builder under implement-spec, and review fixes resumed with that builder."
+does = "roster-routing.md, Matt's plan chain in a project whose builders own areas: to-tickets held to the ticket routing rule, the step check for each builder's base check and tip merge before every brief, each ticket given to its area's builder under implement-spec, its review of the integration tip run as the spec PR's one pre-merge review round, and review fixes resumed with that builder."
 needs = ["feature:skill-chief-of-staff", "feature:claude-md-ticket-routing"]
-decided = "#120, #131, #150, #157"
+decided = "#120, #131, #150, #157, #334 (Q146)"
 
 [feature.skill-chief-of-staff-sim-records]
 name = "SIM records"
@@ -1496,8 +1496,8 @@ name = "Live-check demo capture"
 status = "shipped"
 spec = "#334"
 area = "skill-writer"
-does = "capture.ps1 starts a demo Claude Code session in a window of its own, with Chrome off, optionally as an agent or as the session `lead` or `designer` starts (-Launcher: the same agent, plugins and settings keys, the install's plugin copy or a worktree's, /designer:loop first when no prompt is given), with a prompt and a second prompt, a worktree's (its mods/better-tui) or a probe's mod, a project folder or a permission mode, setting no status line of its own since #326 (the mod draws the bar), with an empty status line command over the user's or a launcher's (-NoStatusLine, so the better-tui mod's own bar draws) and on a chosen terminal background (-Background: TERMINAL_BACKGROUND in the demo's settings env and the nearest bundled Windows Terminal scheme), and screenshots it to a PNG; a demo whose first turn runs is in dontAsk, and -Keep leaves it running and prints its stop token."
-decided = "#45, #52, #113, #223, #226, #285, #317, #320, #326"
+does = "capture.ps1 starts a demo Claude Code session in a window of its own, with Chrome off, optionally as an agent or as the session `lead` or `designer` starts (-Launcher: the same agent, plugins and settings keys, the install's plugin copy or a worktree's, /designer:loop first when no prompt is given), with a prompt and a second prompt, a worktree's (its mods/better-tui, loaded by folder, which replaces the installed better-tui in that demo alone since #341) or a probe's mod, a project folder or a permission mode, setting no status line of its own since #326 (the mod draws the bar), with an empty status line command over the user's or a launcher's (-NoStatusLine, so the better-tui mod's own bar draws) and on a chosen terminal background (-Background: TERMINAL_BACKGROUND in the demo's settings env and the nearest bundled Windows Terminal scheme), and screenshots it to a PNG; a demo whose first turn runs is in dontAsk, and -Keep leaves it running and prints its stop token."
+decided = "#45, #52, #113, #223, #226, #285, #317, #320, #326, #341"
 
 [feature.skill-live-check-engine-search]
 name = "Live-check engine search"
@@ -1511,9 +1511,9 @@ name = "Live checks on a frozen copy"
 status = "planned"
 spec = "#334"
 area = "skill-writer"
-does = "A live check loads a frozen copy of the commit the builder reported (a detached worktree at that commit, or a copy of the mod in a scratch folder), through capture.ps1 and a --settings file for the owner's own window, so the builder's later edits never reload the mod under check."
+does = "A live check loads a frozen copy of the commit the builder reported (a detached worktree at that commit, or a copy of the mod in a scratch folder), through capture.ps1 and a --settings file for the owner's own window, so the builder's later edits never reload the mod under check. The copy, loaded by folder, replaces the installed better-tui in that window alone (#341)."
 needs = ["feature:skill-live-check-capture"]
-decided = "#237"
+decided = "#237, #341"
 
 [feature.skill-live-check-mod-reload]
 name = "Live-check mod without restarting"
@@ -1551,18 +1551,18 @@ name = "pre-merge-review skill"
 status = "shipped"
 spec = "#334"
 area = "skill-writer"
-does = "Before every merge or auto-merge: auto-merge off, everything pushed, Claude Code's /code-review high on the PR's exact head, each finding checked against the code (a claim about another program settled by running it, workflow and policy to the user, a manifest entry a change leaves stale and each plugin gate.py release names added as findings), fixes with a test that fails without them, the round recorded with gate.py, then a merge pinned to that head. Its one source is the lead plugin, plugins/lead/skills/pre-merge-review."
+does = "Before every merge or auto-merge: auto-merge off, everything pushed, Claude Code's /code-review high on the PR's URL and Matt Pocock's /mattpocock-skills:code-review on a temporary worktree detached at the PR's head, against the fetched base, called together (his given the tracker, the issues the PR closes or refers to and the standards; with his plugin missing, it stops), each finding checked against the code (a claim about another program settled by running it, workflow and policy, a missing requirement outside the PR's tickets and scope creep to the user, a manifest entry a change leaves stale and each plugin gate.py release names added as findings), fixes with a test that fails without them, the review recorded with gate.py, then a merge pinned to the recorded head. Its one source is the lead plugin, plugins/lead/skills/pre-merge-review."
 needs = ["feature:plugin-lead", "gh signed in"]
-decided = "#65, #126, #148, #252, #342"
+decided = "#65, #126, #148, #252, #342, #334 (the owner's decisions of 2026-12-16)"
 
 [feature.skill-pre-merge-review-gate]
 name = "Pre-merge gate"
 status = "shipped"
 spec = "#334"
 area = "skill-writer"
-does = "gate.py check, a PreToolUse hook on Bash, PowerShell and Monitor: the lead plugin's own hook (plugins/lead/hooks/hooks.json), and the user-level copy's in a project's .claude/settings.json, as this repo's still is: refuses a merge (through gh pr, the REST endpoint or a GraphQL merge, auto-merge or enqueue) until gate.py record holds a review of the PR's head and the merge pins it, and a push while the branch's PR has auto-merge on; it lets every command run where the plugin, gate.py or python is missing."
+does = "gate.py check, a PreToolUse hook on Bash, PowerShell and Monitor: the lead plugin's own hook (plugins/lead/hooks/hooks.json), and the user-level copy's in a project's .claude/settings.json, as this repo's still is: refuses a merge (through gh pr, the REST endpoint or a GraphQL merge, auto-merge or enqueue) until gate.py record holds the PR's head, reviewed or with --fixes-of as fixes of a reviewed ancestor whose record comment is on the PR (record --pending posts that comment with no gate record when fixes are to come), and the merge pins it, and a push while the branch's PR has auto-merge on; it lets every command run where the plugin, gate.py or python is missing."
 needs = ["feature:plugin-lead", "feature:installer-skills", "python on PATH", "gh signed in"]
-decided = "#65, #95, #98, #99"
+decided = "#65, #95, #98, #99, #334 (Q125)"
 
 [feature.skill-pre-merge-review-one-round]
 name = "Pre-merge review in one round"
@@ -1588,7 +1588,7 @@ name = "Pre-merge review flags a missing release"
 status = "being built"
 spec = "#334"
 area = "skill-writer"
-does = "gate.py release names each plugin a repository's marketplace (.claude-plugin/marketplace.json) lists, at the base branch's tip and the PR's head, from a folder of the repository, whose files the PR changes while its version (the plugin's manifest's, else its marketplace entry's) is not above the base's; the pre-merge review adds each as a finding of its own beside its manifest finding, one every round fixes. Written for any repository with a marketplace; here it holds the better-tui plugin's releases."
+does = "gate.py release names each plugin a repository's marketplace (.claude-plugin/marketplace.json) lists, at the base branch's tip and the PR's head, from a folder of the repository, whose files the PR changes while its version (the plugin's manifest's, else its marketplace entry's) is not above the base's; the pre-merge review adds each as a finding of its own beside its manifest finding, both merge needs. Written for any repository with a marketplace; here it holds the better-tui plugin's releases."
 needs = ["feature:skill-pre-merge-review", "feature:better-tui-releases", "python on PATH"]
 decided = "#334, #342"
 
@@ -1597,9 +1597,9 @@ name = "setup-check skill"
 status = "shipped"
 spec = "#334"
 area = "skill-writer"
-does = "/setup:setup-check, in claude-setup's project plugin, run through `lead` in the clone: from the main checkout recorded in ~/.claude/claude-setup-state.json, offers a pull when main is behind, runs shell_matrix.py, repairs any FAIL with one install run carrying the PC's kept flags, reads the clone's own `Lead settings` row through -Check -Project, and hands the user the command for each row the installer cannot fix, another app's kept settings among them."
+does = "/setup:setup-check, in claude-setup's project plugin, run through `lead` in the clone: from the main checkout recorded in ~/.claude/claude-setup-state.json, offers a pull when main is behind, runs shell_matrix.py, repairs any FAIL with one run of the clone's install.ps1 under PowerShell 7 carrying the PC's kept flags (no launcher since #341), reads the clone's own `Lead settings` row through install.ps1 -Check -Project, allows the installed better-tui@rotemgrinhut at user scope, and hands the user the command for each row the installer cannot fix, another app's kept settings among them."
 needs = ["feature:shell-matrix", "feature:installer-keep-flags", "feature:project-plugin"]
-decided = "#47, #67, #84, #145, #205, #210"
+decided = "#47, #67, #84, #145, #205, #210, #341"
 
 [feature.skill-underwater-photoshop]
 name = "underwater-photoshop skill"
