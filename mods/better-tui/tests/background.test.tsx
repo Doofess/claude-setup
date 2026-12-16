@@ -433,6 +433,40 @@ test('the cards and the hint line follow the font the bar does', async ($, on) =
   expect(await drawn()).toEqual([false, false])
 })
 
+// A hot reload runs `register` again with no session.start (bar.test.tsx's hot-reload tests), so nothing has read the
+// font when the rows draw again. #353: no file is read in a draw.
+test('after a hot reload a card reads no font file while it draws: words, then icons once the font is read after the draw', async ($, on) => {
+  const calls: string[] = []
+  const time = engine(on, {
+    env: { BETTER_TUI_NERD_FONT: '', WT_PROFILE_ID: ID, LOCALAPPDATA: LOCAL },
+    files: { [STABLE]: settings({ font: { face: 'JetBrainsMono Nerd Font' } }) },
+    calls,
+  })
+  // A command's output card (d.ts CommandOutput's props, 15488) and a tool's row (ToolUse, 15315).
+  const card = await $.ui.mount({ plugin: 'better-tui', surface: 'terminal', component: 'CommandOutput', requestId: 'c1', props: { command: 'review', args: '', text: 'done', isErrored: false } })
+  const tool = await $.ui.mount({
+    plugin: 'better-tui',
+    surface: 'terminal',
+    component: 'ToolUse',
+    requestId: 't1',
+    props: { tool_use_id: 't1', tool: 'Bash', input: { command: 'ls' }, isRunning: false, isErrored: false, isInterrupted: false },
+  })
+  const icons = async () =>
+    await Promise.all([card, tool].map(async ui => {
+      const text = (await ui.findAll({ type: 'Text' })).map(t => t.text).join('')
+      return text !== plain(text)
+    }))
+
+  expect(calls).toEqual([])
+  expect(await icons()).toEqual([false, false])
+
+  await time.advance(1)
+  expect(calls).toContain(`fs.read ${STABLE}`)
+  expect(await icons()).toEqual([true, true])
+  await card.unmount()
+  await tool.unmount()
+})
+
 test("a profile that names no font draws in profiles.defaults' font; with none there, in Terminal's default, Cascadia Mono", async ($, on) => {
   const files = terminalWindow(on)
   const file = (defaults: object, profile: object = {}) => JSON.stringify({ profiles: { defaults, list: [{ guid: ID, name: 'PowerShell', ...profile }] } })

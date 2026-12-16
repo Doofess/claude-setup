@@ -216,7 +216,9 @@ test('no overflow file is written or read: the hint line draws from the layout i
   await drawnLine($, HINT_ROW(HINT, 124))
   await drawnLine($, WORKING('1 shell', 124))
   expect(paths.length).toBe(atStart)
-  expect(paths.filter(p => p.startsWith('fs.write') || p.includes('statusbar-overflow'))).toEqual([])
+  // The session's start writes its generated theme (#358, theme.test.tsx), and nothing else.
+  const theme = /^fs\.write .*[\\/]themes[\\/]better-tui-dark\.json$/
+  expect(paths.filter(p => (p.startsWith('fs.write') && !theme.test(p)) || p.includes('statusbar-overflow'))).toEqual([])
 })
 
 test('with nothing dropped the engine\'s line stays', async ($, on) => {
