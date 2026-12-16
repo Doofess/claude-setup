@@ -48,21 +48,25 @@ const faceOf = (at: Record<string, unknown>): string | undefined => {
 
 /**
  * The font face Windows Terminal draws the profile `profileId` (WT_PROFILE_ID) in, from the texts of its settings
- * files (terminalSettings, undefined where one is unreadable), the profile found as its background is (profileValue):
- * the profile's own face, else profiles.defaults', else Terminal's default. Undefined where that cannot be told.
+ * files (terminalSettings) and fragment files (fragmentFolders), undefined where one is unreadable, the profile found
+ * and layered as its background is (profileValue). Undefined where that cannot be told.
  */
-export function terminalFont(texts: readonly (string | undefined)[], profileId: string): string | undefined {
-  return profileValue(texts, profileId, fontOf)
+export function terminalFont(texts: readonly (string | undefined)[], profileId: string, fragments: readonly (string | undefined)[] = []): string | undefined {
+  return profileValue(texts, profileId, fontOf, fragments)
 }
 
-/** The face a profile's layers give it, or null where they do not say. */
-function fontOf({ profile, defaults, fragment }: ProfileLayers): string | null {
-  const own = faceOf(profile)
+/**
+ * The face a profile's layers give it, field by field as Terminal resolves `font`: the first layer that names one,
+ * else Terminal's default; null where a fragment not read may name it.
+ */
+function fontOf({ layers, complete }: ProfileLayers): string | null {
+  for (const layer of layers) {
+    const face = faceOf(layer)
 
-  // A fragment's profile that names no face here may take one from the fragment's own file, which is not read.
-  if (fragment && own === undefined) {
-    return null
+    if (face !== undefined) {
+      return face
+    }
   }
 
-  return own ?? faceOf(defaults) ?? TERMINAL_DEFAULT_FACE
+  return complete ? TERMINAL_DEFAULT_FACE : null
 }

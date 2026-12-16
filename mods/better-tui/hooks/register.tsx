@@ -21,7 +21,7 @@ import {
   settingsFiles,
   type Span,
 } from './bar'
-import { envBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from './background'
+import { envBackground, fragmentFolders, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from './background'
 import { nerdFont, terminalFont, vscodeFont, vscodeSettings } from './font'
 import { agentRole, conversions, palette, REFERENCE, tracks, type Palette, type Role } from './colour'
 import { addPlugin, colourOf, definitions } from './definitions'
@@ -795,7 +795,7 @@ async function noGlyphsIn($: EngineInterface): Promise<boolean> {
  * it cannot be read.
  */
 async function fontIn($: EngineInterface): Promise<string | undefined> {
-  const { termProgram, profileId, files } = await terminalWindow($)
+  const { termProgram, profileId, files, fragments } = await terminalWindow($)
 
   if (termProgram === 'vscode') {
     const appData = (await envOf($.env.get('APPDATA'))) ?? ''
@@ -809,7 +809,7 @@ async function fontIn($: EngineInterface): Promise<string | undefined> {
     texts.push(await $.fs.read(path).catch(() => undefined))
   }
 
-  return terminalFont(texts, profileId)
+  return terminalFont(texts, profileId, await fragmentTexts($, fragments))
 }
 
 /** Whether NO_COLOR is set, as last read: at the session's start, or at the first draw after a hot reload (which raises none). */
@@ -861,16 +861,39 @@ async function terminalWindow($: EngineInterface) {
   const profileId = (await envOf($.env.get('WT_PROFILE_ID'))) ?? ''
   const local = (await envOf($.env.get('LOCALAPPDATA'))) ?? ''
   const skip = (termProgram ?? '') !== '' || profileId === '' || local === ''
+  const programData = skip ? '' : ((await envOf($.env.get('ProgramData'))) ?? '')
 
-  return { termProgram, profileId, files: skip ? [] : terminalSettings(local) }
+  return { termProgram, profileId, files: skip ? [] : terminalSettings(local), fragments: skip ? [] : fragmentFolders(local, programData) }
+}
+
+/** The text of each JSON file in Terminal's fragment folders (fragmentFolders): each app's folder, listed, then read. */
+async function fragmentTexts($: EngineInterface, roots: readonly string[]): Promise<(string | undefined)[]> {
+  const texts: (string | undefined)[] = []
+
+  for (const root of roots) {
+    for (const app of await $.fs.list(root).catch(() => [])) {
+      if (app.kind !== 'dir') {
+        continue
+      }
+
+      for (const file of await $.fs.list(`${root}/${app.name}`).catch(() => [])) {
+        if (file.kind === 'file' && file.name.toLowerCase().endsWith('.json')) {
+          texts.push(await $.fs.read(`${root}/${app.name}/${file.name}`).catch(() => undefined))
+        }
+      }
+    }
+  }
+
+  return texts
 }
 
 /** The env values the resolution reads, and Windows Terminal's settings files it reads (none where it would not). */
 async function terminalEnv($: EngineInterface) {
   const env = await envOf($.env.get('TERMINAL_BACKGROUND'))
-  const { termProgram, profileId, files } = await terminalWindow($)
+  const { termProgram, profileId, files, fragments } = await terminalWindow($)
+  const own = envBackground(env) !== undefined
 
-  return { env, termProgram, profileId, files: envBackground(env) !== undefined ? [] : files }
+  return { env, termProgram, profileId, files: own ? [] : files, fragments: own ? [] : fragments }
 }
 
 /**
@@ -879,7 +902,7 @@ async function terminalEnv($: EngineInterface) {
  * longer JSON): the last background stays.
  */
 async function findBackground($: EngineInterface, changed?: string): Promise<string | undefined> {
-  const { env, termProgram, profileId, files } = await terminalEnv($)
+  const { env, termProgram, profileId, files, fragments } = await terminalEnv($)
   const terminal: (string | undefined)[] = []
 
   for (const path of files) {
@@ -898,7 +921,7 @@ async function findBackground($: EngineInterface, changed?: string): Promise<str
   const file = config === '' ? undefined : themeFile(setting, config)
   const fallback = themeBackground(setting, file === undefined ? undefined : await $.fs.read(file).catch(() => undefined))
 
-  return resolveBackground({ env, termProgram, profileId, terminal, fallback })
+  return resolveBackground({ env, termProgram, profileId, terminal, fragments: await fragmentTexts($, fragments), fallback })
 }
 
 /** Draws the mod on `background`: its colours built first, so the draws the change sets off only read them. */

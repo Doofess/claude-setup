@@ -16,6 +16,8 @@ export type BackgroundSources = {
   profileId?: string
   /** The text of each of Terminal's settings files, in order (terminalSettings), undefined where one is unreadable. */
   terminal: readonly (string | undefined)[]
+  /** The text of each of Terminal's fragment files (fragmentFolders), undefined where one is unreadable. */
+  fragments?: readonly (string | undefined)[]
   /** The fallback from Claude Code's theme (themeBackground). */
   fallback: string
 }
@@ -34,37 +36,59 @@ export function resolveBackground(sources: BackgroundSources): string {
   const { profileId } = sources
   const read = (sources.termProgram ?? '') === '' && profileId !== undefined && profileId !== ''
 
-  return (read ? profileValue(sources.terminal, profileId, backgroundOf) : undefined) ?? sources.fallback
+  return (read ? profileValue(sources.terminal, profileId, backgroundOf, sources.fragments) : undefined) ?? sources.fallback
 }
 
-/** A profile as Windows Terminal's settings.json gives it: the file's settings, its own entry and profiles.defaults. */
-export type ProfileLayers = { settings: unknown; profile: Json; defaults: Json; fragment: boolean }
+/**
+ * A profile as Windows Terminal layers it, setting by setting (microsoft/terminal v1.25.3131.0,
+ * CascadiaSettingsSerialization.cpp's FinalizeLayering: agent-wiki shared/notes/windows/2026-12-16-wt-profile-layering.md).
+ * `layers`, most important first: the profile's own entry in settings.json, profiles.defaults, the fragments'
+ * `updates` aimed at it, the fragment's own profile; below them Terminal's own defaults. `complete`: false where the
+ * profile is a fragment's whose own profile was not found (a packaged app's, or none read), so a setting no layer
+ * here sets may be the fragment's. `schemes`: the settings file's, then the fragments'.
+ */
+export type ProfileLayers = { layers: readonly Json[]; complete: boolean; schemes: readonly Json[] }
 
 /**
  * A value Windows Terminal draws the profile `profileId` (WT_PROFILE_ID) with, from the texts of its settings files
- * (terminalSettings, undefined where one is unreadable), each file's worked out by `value` from the profile's layers
- * (null where the file cannot say). Where a file lists the profile, those that do decide; where none does (the profile
- * a tab opened for a bare command line runs as), the tab is drawn from profiles.defaults, so each file read speaks
- * for its defaults alone. Undefined where the files that speak give different values (Stable and Preview share
- * generated profiles' GUIDs) or none says.
+ * (terminalSettings) and fragment files (fragmentFolders), undefined where one is unreadable: each settings file's
+ * worked out by `value` from the profile's layers (null where they cannot say). Where a file lists the profile, those
+ * that do decide; where none does (the profile a tab opened for a bare command line runs as, Terminal's Defaults
+ * profile), it is profiles.defaults, so each file read speaks for its defaults alone. Undefined where the files that
+ * speak give different values (Stable and Preview share generated profiles' GUIDs) or none says.
  */
-export function profileValue(texts: readonly (string | undefined)[], profileId: string, value: (at: ProfileLayers) => string | null | undefined): string | undefined {
+export function profileValue(
+  texts: readonly (string | undefined)[],
+  profileId: string,
+  value: (at: ProfileLayers) => string | null | undefined,
+  fragmentTexts: readonly (string | undefined)[] = [],
+): string | undefined {
   const listed = new Set<string>()
   const unlisted = new Set<string>()
+  const fragments = fragmentLayers(fragmentTexts, profileId)
   let holds = false
 
   for (const text of texts) {
-    const layers = text === undefined ? undefined : terminalLayers(text)
+    const read = text === undefined ? undefined : terminalLayers(text)
 
-    if (layers === undefined) {
+    if (read === undefined) {
       continue
     }
 
-    const profile = entryOf(layers.list, profileId)
-    const { settings, defaults } = layers
+    const profile = entryOf(read.list, profileId)
+    const own = isObject(read.settings) && Array.isArray(read.settings.schemes) ? read.settings.schemes.filter(isObject) : []
+    const schemes = [...own, ...fragments.schemes]
+    const at: ProfileLayers =
+      profile === undefined
+        ? { layers: [read.defaults], complete: true, schemes }
+        : {
+            layers: [profile, read.defaults, ...fragments.updates, ...(fragments.own === undefined ? [] : [fragments.own])],
+            complete: !isFragment(profile) || fragments.own !== undefined,
+            schemes,
+          }
 
     holds ||= profile !== undefined
-    const found = value({ settings, profile: profile ?? {}, defaults, fragment: profile !== undefined && isFragment(profile) })
+    const found = value(at)
 
     if (typeof found === 'string') {
       ;(profile === undefined ? unlisted : listed).add(found)
@@ -172,26 +196,6 @@ const JSONC = /("(?:[^"\\\n]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\/|,(?=(?:\s|\/\/[
 
 const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value)
 
-/**
- * The profile `profileId` (WT_PROFILE_ID) in the text of Windows Terminal's settings.json, with the file's settings and
- * its profiles.defaults: null where the file does not hold it, undefined where the text cannot be read as settings text
- * at all (JSON with comments and trailing commas). `fragment`: the profile is a fragment's (its `source` an app's, not
- * one of Terminal's own generators, `Windows.Terminal.*`), which may take what this file does not set from the
- * fragment's own file, which is not read.
- */
-function terminalProfile(text: string, profileId: string): ProfileLayers | null | undefined {
-  const layers = terminalLayers(text)
-
-  if (layers === undefined) {
-    return undefined
-  }
-
-  const { settings, list, defaults } = layers
-  const profile = entryOf(list, profileId)
-
-  return profile === undefined ? null : { settings, profile, defaults, fragment: isFragment(profile) }
-}
-
 /** The entry of the profile `profileId` in a settings file's list, its guid matched in any case. */
 const entryOf = (list: unknown[], profileId: string) =>
   list.find((p): p is Json => isObject(p) && typeof p.guid === 'string' && p.guid.toLowerCase() === profileId.toLowerCase())
@@ -224,42 +228,92 @@ const hexIn = (value: unknown): string | undefined => (typeof value === 'string'
 
 /**
  * The background Windows Terminal draws the profile `profileId` (WT_PROFILE_ID) in, from the text of its
- * settings.json: `#rrggbb`, null where the file does not say, undefined where the text cannot be read as settings
- * text at all (JSON with comments and trailing commas).
+ * settings.json alone (no fragment read): `#rrggbb`, null where the file does not say (it does not hold the profile,
+ * or a fragment's profile may take it from its fragment), undefined where the text cannot be read as settings text at
+ * all (JSON with comments and trailing commas).
  */
 export function terminalBackground(text: string, profileId: string): string | null | undefined {
-  const found = terminalProfile(text, profileId)
+  const read = terminalLayers(text)
+  const profile = read === undefined ? undefined : entryOf(read.list, profileId)
 
-  return found === undefined || found === null ? found : backgroundOf(found)
-}
-
-/** The background a profile's layers give it: `#rrggbb`, or null where they do not say. */
-function backgroundOf({ settings, profile, defaults, fragment }: ProfileLayers): string | null {
-  // A scheme by name: the file's own, else one Terminal bundles.
-  const schemes = isObject(settings) && Array.isArray(settings.schemes) ? settings.schemes.filter(isObject) : []
-  const scheme = (name: unknown) =>
-    schemes.find(s => s.name === name)?.background ?? (typeof name === 'string' && Object.hasOwn(BUNDLED, name) ? BUNDLED[name] : undefined)
-
-  // A fragment's profile that sets no colour in this file may take its colours from the fragment's file.
-  if (fragment && profile.background === undefined && profile.colorScheme === undefined) {
-    return null
+  if (read === undefined || profile === undefined) {
+    return read === undefined ? undefined : null
   }
 
+  return profileValue([text], profileId, backgroundOf) ?? null
+}
+
+/**
+ * The background a profile's layers give it: `#rrggbb`, or null where they do not say. Terminal resolves `background`
+ * and `colorScheme` each down the layers, and draws any background over any scheme (TerminalSettings.cpp's
+ * _ApplyAppearanceSettings): so the first layer's background, else the first layer's scheme, else Campbell.
+ */
+function backgroundOf({ layers, complete, schemes }: ProfileLayers): string | null {
+  // A scheme by name: the settings file's, a fragment's, else one Terminal bundles.
+  const scheme = (name: unknown) =>
+    schemes.find(s => s.name === name)?.background ?? (typeof name === 'string' && Object.hasOwn(BUNDLED, name) ? BUNDLED[name] : undefined)
   // A layer's background: its colour, null where it is not one the mod reads, undefined where it sets none.
   const background = (at: Json) => (at.background === undefined ? undefined : (hexIn(at.background) ?? null))
   // A layer's scheme: its background, null for a pair that follows Windows' light or dark mode (or any other form but
-  // a name), undefined where it names none or one that matches nothing, which moves on down the list.
+  // a name), undefined where it names none or one that matches nothing, which moves on down the layers.
   const named = (at: Json) =>
     at.colorScheme === undefined ? undefined : typeof at.colorScheme === 'string' ? hexIn(scheme(at.colorScheme)) : null
 
-  // Terminal resolves `background` and `colorScheme` each from the profile, then profiles.defaults, and draws any
-  // background over any scheme (TerminalSettings.cpp's _ApplyAppearanceSettings): so the profile's background, the
-  // defaults', the profile's scheme, the defaults', then Terminal's default scheme, Campbell.
-  for (const found of [background(profile), background(defaults), named(profile), named(defaults)]) {
+  for (const found of layers.map(background)) {
+    if (found !== undefined) {
+      return found
+    }
+  }
+
+  // A fragment not read may set a background, which any scheme gives way to.
+  if (!complete) {
+    return null
+  }
+
+  for (const found of layers.map(named)) {
     if (found !== undefined) {
       return found
     }
   }
 
   return BUNDLED.Campbell as string
+}
+
+/**
+ * Windows Terminal's fragment folders: under `localAppData` (%LOCALAPPDATA%) and `programData` (%ProgramData%), each
+ * an app's folder of JSON files (Learn's "JSON fragment extensions"). A packaged app's fragments are not among them.
+ */
+export function fragmentFolders(localAppData: string, programData: string): string[] {
+  return [
+    ...(localAppData === '' ? [] : [`${localAppData}/Microsoft/Windows Terminal/Fragments`]),
+    ...(programData === '' ? [] : [`${programData}/Microsoft/Windows Terminal/Fragments`]),
+  ]
+}
+
+/**
+ * What the fragment files (their texts) give the profile `profileId`: the profiles whose `updates` aim at it, its own
+ * profile (one whose `guid` is it), and every fragment's schemes.
+ */
+function fragmentLayers(texts: readonly (string | undefined)[], profileId: string): { updates: Json[]; own?: Json; schemes: Json[] } {
+  const updates: Json[] = []
+  const schemes: Json[] = []
+  let own: Json | undefined
+  const same = (guid: unknown) => typeof guid === 'string' && guid.toLowerCase() === profileId.toLowerCase()
+
+  for (const text of texts) {
+    const read = text === undefined ? undefined : terminalLayers(text)
+
+    if (read === undefined) {
+      continue
+    }
+
+    updates.push(...read.list.filter((p): p is Json => isObject(p) && same(p.updates)))
+    own ??= read.list.find((p): p is Json => isObject(p) && same(p.guid))
+
+    if (isObject(read.settings) && Array.isArray(read.settings.schemes)) {
+      schemes.push(...read.settings.schemes.filter(isObject))
+    }
+  }
+
+  return own === undefined ? { updates, schemes } : { updates, own, schemes }
 }

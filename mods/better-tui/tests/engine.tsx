@@ -92,6 +92,19 @@ export const engine = (
     return { value: typeof file === 'string' ? file : JSON.stringify(file) }
   })
   on('fs.exists', (_, e) => ({ value: files[e.path.replace(/\\/g, '/')] !== undefined }))
+  // A folder's entries (2.1.348 d.ts `fs.list` at 10922, FsEntry at 7641), from the files under it;
+  // rejects where no file is under it, as for a folder that is not there.
+  on('fs.list', (_, e) => {
+    const dir = `${e.path.replace(/\\/g, '/').replace(/\/$/, '')}/`
+    const names = Object.keys(files).filter(path => path.startsWith(dir)).map(path => path.slice(dir.length))
+
+    if (names.length === 0) {
+      throw new Error('ENOENT')
+    }
+
+    const entry = (name: string) => ({ name, kind: names.includes(name) ? ('file' as const) : ('dir' as const), size: 100, mtimeMs: 0, isLink: false })
+    return { value: [...new Set(names.map(name => name.split('/')[0] as string))].map(entry) }
+  })
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
 

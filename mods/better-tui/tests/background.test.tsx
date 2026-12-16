@@ -134,11 +134,13 @@ test("Terminal's settings: a fragment's profile, and a scheme pair that follows 
   const file = (profile: object, defaults: object = { colorScheme: 'Campbell' }) =>
     JSON.stringify({ profiles: { defaults, list: [{ guid: ID, name: 'Ubuntu', ...profile }] } })
 
-  // A fragment's profile carries the fragment's `source` (Microsoft.WSL's, as this PC's settings.json has it); its
-  // colours may be the fragment file's, which the mod does not read.
+  // A fragment's profile carries the fragment's `source` (Microsoft.WSL's, as this PC's settings.json has it). One
+  // settings file reads no fragment, and a fragment's `background` would come before any scheme, the entry's too
+  // (the 2026-12-16 layering note): so a scheme alone says nothing, a background does.
   expect(terminalBackground(file({ source: 'Microsoft.WSL' }), ID)).toBeNull()
-  // What the settings file itself gives that profile is still read.
-  expect(terminalBackground(file({ source: 'Microsoft.WSL', colorScheme: 'Tango Light' }), ID)).toBe('#ffffff')
+  expect(terminalBackground(file({ source: 'Microsoft.WSL', colorScheme: 'Tango Light' }), ID)).toBeNull()
+  expect(terminalBackground(file({ source: 'Microsoft.WSL', background: '#FFFFFF' }), ID)).toBe('#ffffff')
+  expect(terminalBackground(file({ source: 'Microsoft.WSL' }, { background: '#FAFAFA' }), ID)).toBe('#fafafa')
   // Terminal's own profile generators' sources (Windows.Terminal.PowershellCore on this PC) are no fragment.
   expect(terminalBackground(file({ source: 'Windows.Terminal.PowershellCore' }), ID)).toBe('#0c0c0c')
 
@@ -524,6 +526,85 @@ test("a tab whose profile no settings file lists draws on profiles.defaults' col
   }
 })
 
+/**
+ * Terminal's layering of a profile, setting by setting and `font` field by field (microsoft/terminal at
+ * v1.25.3131.0, this PC's build, CascadiaSettingsSerialization.cpp's FinalizeLayering and _addUserProfileParent:
+ * agent-wiki shared/notes/windows/2026-12-16-wt-profile-layering.md): the profile's own entry in settings.json, then
+ * profiles.defaults, then fragments' `updates` aimed at it, then the fragment's own profile, then Terminal's defaults.
+ * This PC's Ubuntu: its entry in settings.json and its fragment file, as they are (read 2026-12-16).
+ */
+const UBUNTU = '{623493e3-49f5-5489-a6d8-815ba8983059}'
+const WSL_FRAGMENT = `${LOCAL}/Microsoft/Windows Terminal/Fragments/Microsoft.WSL/${UBUNTU}.json`
+const ubuntuSettings = (defaults: object) =>
+  JSON.stringify({ profiles: { defaults, list: [{ guid: UBUNTU, hidden: false, name: 'Ubuntu', source: 'Microsoft.WSL' }] } })
+const ubuntuFragment = (profile: object = {}, updates: object[] = []) =>
+  JSON.stringify({
+    profiles: [
+      { hidden: true, updates: '{2c4de342-38b7-51cf-b940-2309a097f518}' },
+      ...updates.map(u => ({ updates: UBUNTU, ...u })),
+      { colorScheme: 'Ubuntu', font: { face: 'Ubuntu Sans Mono', size: 12 }, guid: UBUNTU, name: 'Ubuntu', ...profile },
+    ],
+    schemes: [{ name: 'Ubuntu', background: '#300A24' }],
+  })
+/** This PC's profiles.defaults. */
+const PC_DEFAULTS = { colorScheme: 'Campbell', font: { cellHeight: '1.25', face: 'JetBrainsMono Nerd Font' }, startingDirectory: 'C:\\dev' }
+
+test("a fragment's profile: profiles.defaults before the fragment, the fragment's own where neither sets the field", async ($, on) => {
+  const files = terminalWindow(on, { WT_PROFILE_ID: UBUNTU })
+
+  for (const [name, set, icons, background] of [
+    // This PC: the defaults' face and scheme, not Ubuntu Sans Mono and Ubuntu's purple.
+    ["this PC's Ubuntu", { [STABLE]: ubuntuSettings(PC_DEFAULTS), [WSL_FRAGMENT]: ubuntuFragment() }, true, '#0c0c0c'],
+    // Neither the entry nor the defaults set them: the fragment's face, and its scheme from its own schemes.
+    ['the defaults setting neither', { [STABLE]: ubuntuSettings({}), [WSL_FRAGMENT]: ubuntuFragment() }, false, '#300a24'],
+    ["the fragment's Nerd Font, the defaults' scheme", { [STABLE]: ubuntuSettings({ colorScheme: 'One Half Light' }), [WSL_FRAGMENT]: ubuntuFragment({ font: { face: 'Hack NFM' } }) }, true, '#fafafa'],
+    // A fragment's `updates` comes before the fragment's own profile.
+    ['an update over the fragment', { [STABLE]: ubuntuSettings({}), [WSL_FRAGMENT]: ubuntuFragment({}, [{ font: { face: 'CaskaydiaCove NF' }, background: '#123456' }]) }, true, '#123456'],
+    // Field by field: a defaults' font with no face leaves the face to the fragment.
+    ["the defaults' font without a face", { [STABLE]: ubuntuSettings({ font: { size: 11 } }), [WSL_FRAGMENT]: ubuntuFragment({ font: { face: 'JetBrainsMono NF' } }) }, true, '#300a24'],
+    // A fragment that sets neither: Terminal's defaults, Cascadia Mono and Campbell.
+    ['a fragment setting neither', { [STABLE]: ubuntuSettings({}), [WSL_FRAGMENT]: ubuntuFragment({ colorScheme: undefined, font: undefined }) }, false, '#0c0c0c'],
+  ] as const) {
+    for (const path of Object.keys(files)) {
+      delete files[path]
+    }
+
+    Object.assign(files, set)
+    await start($)
+    expect([name, await drawsIcons($), await separator($)]).toEqual([name, icons, palette(background).text])
+  }
+})
+
+test("a fragment file in %ProgramData%'s fragment folder is read as one in %LOCALAPPDATA%'s", async ($, on) => {
+  // Learn's "JSON fragment extensions": fragments for all users in %ProgramData%\Microsoft\Windows Terminal\Fragments.
+  const files = terminalWindow(on, { WT_PROFILE_ID: UBUNTU, ProgramData: 'C:/ProgramData' })
+  files[STABLE] = ubuntuSettings({})
+  files[`C:/ProgramData/Microsoft/Windows Terminal/Fragments/Microsoft.WSL/${UBUNTU}.json`] = ubuntuFragment({ font: { face: 'Hack NFM' } })
+  await start($)
+  expect([await drawsIcons($), await separator($)]).toEqual([true, palette('#300a24').text])
+})
+
+test("a fragment's profile whose fragment file is not found: what the entry and the defaults set, else words and the fallback", async ($, on) => {
+  // A light theme, so the fallback (#f6f5f3) is told apart from Campbell.
+  on('config.list', () => ({ value: [themeRow('light')] as never }))
+  const files = terminalWindow(on, { WT_PROFILE_ID: UBUNTU })
+
+  // The defaults' face comes before any fragment's; their scheme does not, as a fragment's background would win over it.
+  files[STABLE] = ubuntuSettings(PC_DEFAULTS)
+  await start($)
+  expect([await drawsIcons($), await separator($)]).toEqual([true, palette('#f6f5f3').text])
+
+  // A background in the defaults comes before any fragment's.
+  files[STABLE] = ubuntuSettings({ ...PC_DEFAULTS, background: '#FAFAFA' })
+  await start($)
+  expect(await separator($)).toBe(palette('#fafafa').text)
+
+  // The defaults set no face, no background and no scheme: the fragment, not read, may set any of them.
+  files[STABLE] = ubuntuSettings({})
+  await start($)
+  expect([await drawsIcons($), await separator($)]).toEqual([false, palette('#f6f5f3').text])
+})
+
 /** Terminal Preview's settings file (terminalSettings' second). */
 const PREVIEW = `${LOCAL}/Packages/Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe/LocalState/settings.json`
 
@@ -546,8 +627,9 @@ test("a font the mod cannot read draws words: an unreadable or missing file, two
     }],
     // Stable and Preview give generated profiles the same GUID: which of the two draws the window is not known.
     ['Stable and Preview in different fonts', { [STABLE]: nerd, [PREVIEW]: settings({ font: { face: 'Consolas' } }) }],
-    // A fragment's profile (Microsoft.WSL's, as on this PC) may take its font from the fragment's own file, not read.
-    ['a fragment profile naming no face', { [STABLE]: JSON.stringify({ profiles: { defaults: { font: { face: 'JetBrainsMono Nerd Font' } }, list: [{ guid: ID, source: 'Microsoft.WSL' }] } }) }],
+    // A fragment's profile (Microsoft.WSL's, as on this PC) whose entry and defaults name no face, and whose fragment
+    // file is not found: the fragment may name one.
+    ['a fragment profile neither its entry nor the defaults name a face for', { [STABLE]: JSON.stringify({ profiles: { defaults: {}, list: [{ guid: ID, source: 'Microsoft.WSL' }] } }) }],
   ] as const) {
     for (const path of Object.keys(files)) {
       delete files[path]
@@ -558,11 +640,13 @@ test("a font the mod cannot read draws words: an unreadable or missing file, two
     expect([name, await drawsIcons($)]).toEqual([name, false])
   }
 
-  // What does say: both files in the same font, one file of two, and a fragment's profile that names its face here.
+  // What does say: both files in the same font, one file of two, a fragment's profile that names its face here, and
+  // one whose defaults name it (they come before any fragment's).
   for (const [name, set] of [
     ['Stable and Preview in the same font', { [STABLE]: nerd, [PREVIEW]: nerd }],
     ['a broken Stable file beside Preview', { [STABLE]: '{', [PREVIEW]: nerd }],
     ['a fragment profile naming its face', { [STABLE]: settings({ source: 'Microsoft.WSL', font: { face: 'Hack NFM' } }) }],
+    ['a fragment profile whose defaults name a face', { [STABLE]: JSON.stringify({ profiles: { defaults: { font: { face: 'JetBrainsMono Nerd Font' } }, list: [{ guid: ID, source: 'Microsoft.WSL' }] } }) }],
   ] as const) {
     for (const path of Object.keys(files)) {
       delete files[path]
