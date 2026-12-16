@@ -1,5 +1,5 @@
 /**
- * The agent definitions the session-cards mod reads for an agent's colour (#331): the engine gives a mod no agent
+ * The agent definitions the better-tui mod reads for an agent's colour (#331): the engine gives a mod no agent
  * colour (Claude Code 2.1.346: no `color` on AgentInfo, an AgentRow's props or agent.spawn; agent-wiki
  * shared/notes/claude-code/2026-12-14-agent-color-frontmatter.md), so the mod reads the `color:` the definition's
  * frontmatter sets.

@@ -1,4 +1,4 @@
-"""The session-cards mod spells every private-use glyph as an escape (#238).
+"""The better-tui mod spells every private-use glyph as an escape (#238).
 The Edit tool cannot match a line holding a literal Nerd Font glyph, so a builder fell back to a script, which skips
 the after-edit lint (wiki SIM 0033). Written as `\\u{...}`, every line stays editable. The mod's own harness cannot
 hold this: it sees the transpiled module, where an escape is already the literal character (owner, 2026-12-13)."""
@@ -7,7 +7,7 @@ import re
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MOD = os.path.join(ROOT, "mods", "session-cards")
+MOD = os.path.join(ROOT, "mods", "better-tui")
 FOLDERS = ("hooks", "tests")   # the hook sources and the tests that hold the glyphs they draw
 
 # The Basic Multilingual Plane's private-use area and the two supplementary private-use planes (15 and 16).

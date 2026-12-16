@@ -1,5 +1,5 @@
 /**
- * The colour module: every colour the session-cards mod draws, worked out from the terminal background.
+ * The colour module: every colour the better-tui mod draws, worked out from the terminal background.
  *
  * Each role is an OKLCH offset from the background (Björn Ottosson's OKLab, in polar form): a lightness step away
  * from it and a chroma and hue held. A background below lightness 0.5 takes the step upwards, any other downwards
@@ -63,7 +63,7 @@ const ROLES = {
   fableGold3: [0.66173, 0.17046, 77.43], // rgb(255,178,0)
   fableGold4: [0.62787, 0.17215, 67.583], // rgb(255,159,0)
   fableGold5: [0.5962, 0.17911, 58.283], // rgb(255,140,0)
-  pill: [0.80681, 0, 89.876], // background as custom:clear sets it, #F2F2F2: the background-tasks pill
+  pill: [0.80681, 0, 89.876], // background as the retired custom:clear set it, #F2F2F2: the background-tasks pill
   // An agent's name in the colour its definition sets (#331): the palette's own shades, as the engine gives a mod no
   // agent colour. Each within 25 degrees of the CSS colour of its name, apart from the colours its row draws beside it
   // (AGENT_ROW) on the dark reference with no search; a light background searches (`palette`). Each has a mark too, as

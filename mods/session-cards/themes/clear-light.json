@@ -1,7 +1,0 @@
-{
-  "name": "Clear Light",
-  "base": "light",
-  "overrides": {
-    "userMessageBackground": "#f6f5f3"
-  }
-}

@@ -6,7 +6,7 @@
  *
  * The line reads left to right: repo (owner/name), git branch │ model, a bolt, effort │ a context meter with tokens
  * used out of the auto-compact point │ the 5-hour and 7-day plan meters with the time until each resets │ cost │
- * how long the session has run. Each piece has a Nerd Font icon in front, or with SESSION_CARDS_NO_NERD_FONT set a
+ * how long the session has run. Each piece has a Nerd Font icon in front, or with BETTER_TUI_NO_NERD_FONT set a
  * short word (ctx, 5H, 7D, session); the repo, branch and model then carry none.
  */
 

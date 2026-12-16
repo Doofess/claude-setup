@@ -119,7 +119,7 @@ export const measure = ($: Raise, figures: { context: object; rateLimits: object
 /** The status line as the engine asks for it (d.ts StatusLine; `text` null with no command or an empty one, observed). */
 export const STATUS = (columns: number, text: string | null = null) =>
   ({
-    plugin: 'session-cards',
+    plugin: 'better-tui',
     surface: 'terminal',
     component: 'StatusLine',
     requestId: 'status',
@@ -129,7 +129,7 @@ export const STATUS = (columns: number, text: string | null = null) =>
 /** The hint line as the engine asks for it (d.ts PromptHint), in a window `columns` wide. */
 export const HINT_ROW = (hint: string, columns: number, extra: object = {}) =>
   ({
-    plugin: 'session-cards',
+    plugin: 'better-tui',
     surface: 'terminal',
     component: 'PromptHint',
     requestId: 'h1',
