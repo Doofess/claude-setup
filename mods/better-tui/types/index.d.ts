@@ -56,6 +56,11 @@ declare module 'claude-code' {
       agentChange: number
       /** Bumped every 500 ms while a Fable subagent runs: the frame of neon on its row. */
       neonTick: number
+      /**
+       * Bumped when the font is found after rows drew words for want of it (after a hot reload, as a draw reads no
+       * file): those rows redraw with the icons it has.
+       */
+      fontFound: number
       /** The main loop's finished turns, oldest first, the last 200: what the turn-end line draws. */
       turns: TurnRecord[]
       /** The ids of the background shells that run now, so the turn-end lines redraw as one starts or ends. */

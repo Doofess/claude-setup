@@ -125,12 +125,14 @@ The font is read when the session starts, so a font change needs a restart. In a
   mod cannot read, a built-in one among them, keeps the name in the text colour, with no chip; so does every agent
   under `NO_COLOR`. The mod
   reads each definition once a session: the project's `.claude/agents` folder, then your own `~/.claude/agents`, and
-  a plugin's agent in that plugin's folder, for a plugin Claude Code loads after the mod.
+  a plugin's agent in that plugin's folder, for a plugin Claude Code loads after the mod. It reads them when an agent
+  starts, never while a row draws: a row of an agent the mod never saw start (after a reload) draws the name plain at
+  first, and gets its chip a moment later, once the definition is read.
 - **The task list** under the hint line draws each subagent as the same agent row, without the icon (Claude Code's
   bullet stands there), its time and tokens at the row's right edge, as a mod's row loses Claude Code's own right
   column. The bullets, their connectors and the `● main` line stay Claude Code's, as do a teammate's row and a row your
-  settings hide. The row reads nothing from disk as it draws: an agent's chip is the colour its spawn looked up, so an
-  agent the mod never saw start (after a reload) has none there.
+  settings hide. The row reads nothing from disk as it draws: an agent's chip is the colour already looked up, as in
+  the transcript, so an agent the mod never saw start (after a reload) gets its chip once its definition is read.
 
 Every colour the mod draws itself comes from one palette, worked out from the terminal background. Each starts as a
 reference colour, one of the 68 colours Claude Code's dark theme draws (measured on Claude Code 2.1.348), or one of
@@ -171,8 +173,13 @@ The mod finds the terminal background when the session starts, in this order:
 The mod watches Terminal's settings file: pick another scheme in Terminal and the mod draws in its colours at once,
 with no restart. A settings file that goes missing or is half written leaves the colours as they were.
 
-The plugin ships no theme and works with whichever Claude Code theme you use: under the plain ones its prompt card has
-no grey bar behind it. The echo of a slash command keeps Claude Code's own grey, which no mod can reach. The installer
+The plugin ships no theme file and works with whichever Claude Code theme you use: under the plain ones its prompt card
+has no grey bar behind it. It writes two generated themes, `better-tui-dark` and `better-tui-light`, in the config
+folder's `themes` (`CLAUDE_CONFIG_DIR`, else `~/.claude`): each the reference colours after colour correction for the
+latest background of its kind, `base` dark or light. A session writes only its own kind's, at its start and when the
+background changes, and only when the file's text would change; never while it draws, and none under `NO_COLOR` (for a
+background it falls back to, the fallback's kind). `/theme` lists them as "better-tui dark" and "better-tui light";
+the mod never sets the theme. The echo of a slash command keeps Claude Code's own grey, which no mod can reach. The installer
 picks no theme: a full install moves a theme an earlier install set (the mod's retired dark or light one, or the older
 user-level custom one) to Claude Code's `dark` or `light`, recording the value it replaced as `replacedTheme` in
 `~/.claude/claude-setup-state.json`, and any other theme (unset, `dark`, `light`, `auto`, a daltonized or ANSI theme, a
