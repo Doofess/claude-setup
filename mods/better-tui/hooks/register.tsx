@@ -1069,9 +1069,11 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     interactive = e.isInteractive
     colouring.none = await noColourIn($)
-    glyphs.none = await noGlyphsIn($)
     commandsFresh = false
     const result = await next(e)
+
+    // Whether the terminal's font has the Nerd Font glyphs, read with its settings files as the background's are.
+    glyphs.none = await noGlyphsIn($)
 
     // The terminal background, and from it every colour the mod draws.
     await useBackground($, await findBackground($))
