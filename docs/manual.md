@@ -972,7 +972,7 @@ On the other machine: `git pull` on `main`, then the same install. From Claude C
 forward slashes):
 
 ```bash
-git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/dev/claude-setup/install.ps1
+git -C C:/dev/claude-setup pull && pwsh -NoProfile -File C:/dev/claude-setup/install.ps1
 ```
 
 ## Daily habits
@@ -1115,7 +1115,9 @@ or as the expanded home path in either slash form, with or without `--labels`) o
 Another app's (one an app's onboarding wrote, say), a command that wraps `statusbar.py` and a `statusbar.py` in any
 other folder included, is kept as it is, byte for byte, and the install prints `kept another app's status line:
 <command>`. `-Check`'s `Status line command` row then reads `kept` with that command, and nothing runs or judges it.
-The theme step maps only a plain or unset theme (see [Session cards](#session-cards)).
+The theme step maps no theme: it moves only a theme an earlier install set, the mod's two retired plugin themes and the
+older `custom:clear`, to Claude Code's `dark` or `light`, and leaves every other pick as it is (see
+[Session cards](#session-cards)).
 The one-time clean slate still writes `settings.json` fresh, so a new clean-slate id would wipe an app's status line.
 
 The merge matches keys ignoring case, so it refuses a `settings.json` with two keys at any depth that differ only in

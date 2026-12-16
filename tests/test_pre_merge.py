@@ -1026,6 +1026,15 @@ class FixesOfTest(GateCase):
         self.assertEqual((p.returncode, p.stderr), (0, ""))
         self.assertIsNone(self.check("gh pr merge 7 --match-head-commit " + SHA_B))
 
+    def test_a_pending_review_withdraws_an_earlier_gate_record_of_its_head(self):
+        # PR #170 round 2, again on PR #344: a record at A, then fixes found at A, left A mergeable.
+        self.assertEqual(self.record(URL, SHA_A).returncode, 0)
+        self.assertIsNone(self.check("gh pr merge 7" + PIN))
+        p = self.record(URL, SHA_A, self.write_summary("fixed: x.py:1, fixes to come."), "--pending")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertEqual(self.record_files(), [])
+        self.assertIn("#7", self.denial("gh pr merge 7" + PIN))
+
     def test_records_the_fixed_head_says_it_was_not_reviewed_again_and_lets_its_merge_through(self):
         self.reviewed_then_fixed()
         p = self.fixes(summary=self.write_summary("bbbbbbb fixes x.py:3."))
