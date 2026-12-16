@@ -1097,18 +1097,18 @@ name = "Session cards agent model and effort"
 status = "shipped"
 spec = "#334"
 area = "mod-dev"
-does = "Puts the subagent's model on its Agent row after a robot, each in the family's palette colour (Opus claude, Sonnet ide, Haiku planMode, Mythos text, Fable a magenta of its own apart from the verb's permission and every level's colour), then a bolt and the effort level in the level's colour, xhigh and max held still as the /effort picker draws them; no model's colour within 0.05 in OKLab of a level's or another model's; the mod's status bar draws the same colours but for Fable's gold and its xhigh and max as statusbar.py draws them. Without a Nerd Font (BETTER_TUI_NO_NERD_FONT) no robot, and a dot for the bolt."
+does = "Puts the subagent's model on its Agent row after a robot, each in the family's palette colour (Opus claude, Sonnet ide, Haiku planMode, Mythos text, Fable a magenta of its own apart from the verb's permission and every level's colour), then a bolt and the effort level in the level's colour, xhigh and max held still as the /effort picker draws them; no model's colour within 0.05 in OKLab of a level's or another model's; the mod's status bar draws the same colours but for Fable's gold and its xhigh and max as statusbar.py draws them. Where the mod recognises no Nerd Font (feature:session-cards-nerd-font-detection) no robot, and a dot for the bolt."
 needs = ["feature:session-cards-agent-rows", "feature:session-cards-computed-colours", "the model from agent.spawn's result and the effort from each turn.step", "a Nerd Font for the robot and the bolt, or feature:session-cards-no-nerd-font"]
-decided = "#17, #27, #33, #35, #37, #231, #235, #317, #321, #322"
+decided = "#17, #27, #33, #35, #37, #231, #235, #317, #321, #322, #340"
 
 [feature.session-cards-agent-rows]
 name = "Session cards agent rows"
 status = "shipped"
 spec = "#334"
 area = "mod-dev"
-does = "Draws each Agent call as one row: Running or Ran in the permission colour, the agent type, what it does now (from its latest step's tool use), the elapsed time and the latest step's tokens; it follows ctrl+b, background and remote agents and a SendMessage resume, and a spawn the mod never saw keeps the type and description. An agent whose Agent call ends in an error, a refusal or a throw is done, and so is a background agent the session no longer runs at a turn's end. A subagent's turn.step is the row's alone; the main loop's sets the status bar's effort. Without a Nerd Font (BETTER_TUI_NO_NERD_FONT) the row has no icon."
+does = "Draws each Agent call as one row: Running or Ran in the permission colour, the agent type, what it does now (from its latest step's tool use), the elapsed time and the latest step's tokens; it follows ctrl+b, background and remote agents and a SendMessage resume, and a spawn the mod never saw keeps the type and description. An agent whose Agent call ends in an error, a refusal or a throw is done, and so is a background agent the session no longer runs at a turn's end. A subagent's turn.step is the row's alone; the main loop's sets the status bar's effort. Where the mod recognises no Nerd Font (feature:session-cards-nerd-font-detection) the row has no icon."
 needs = ["Claude Code's agent.spawn, turn.step and turn.complete events and the Agent tool's result status", "the ToolUse render component", "the session's agent list ($.agent.list) at Claude Code's Stop event"]
-decided = "#17, #21, #231, #234, #235, #317, #322"
+decided = "#17, #21, #231, #234, #235, #317, #322, #340"
 
 [feature.session-cards-bar-branch]
 name = "Session cards status bar branch"
@@ -1259,27 +1259,27 @@ name = "Session cards permissions shield"
 status = "shipped"
 spec = "#334"
 area = "mod-dev"
-does = "Starts a plain hint (`(shift+tab to cycle)`) behind a mode label with a dim permissions shield, after the label's own dot; the default mode's `? for shortcuts` has no label and no shield, and with BETTER_TUI_NO_NERD_FONT set no hint has one (#322). The label is read from the engine's live permission mode. The line the mod draws takes its badge, pill and separator colours from the palette, and none under NO_COLOR."
+does = "Starts a plain hint (`(shift+tab to cycle)`) behind a mode label with a dim permissions shield, after the label's own dot; the default mode's `? for shortcuts` has no label and no shield, and where the mod recognises no Nerd Font (feature:session-cards-nerd-font-detection) no hint has one (#322). The label is read from the engine's live permission mode. The line the mod draws takes its badge, pill and separator colours from the palette, and none under NO_COLOR."
 needs = ["feature:session-cards-computed-colours", "the PromptHint render component", "a Nerd Font for the shield"]
-decided = "#34, #317, #321, #322"
+decided = "#34, #317, #321, #322, #340"
 
 [feature.session-cards-nerd-font-detection]
 name = "Session cards Nerd Font recognition"
 status = "being built"
 spec = "#334"
 area = "mod-dev"
-does = "Draws Nerd Font icons only when it recognises a Nerd Font in the terminal's font setting (the Windows Terminal profile's font face or the defaults'; VS Code's terminal font family), a name with \"Nerd Font\", NF, NFM or NFP; words otherwise, or where it cannot read the font; BETTER_TUI_NERD_FONT set to 1 or 0 overrides."
-needs = ["Windows Terminal settings.json", "VS Code settings.json"]
-decided = "#334"
+does = "Draws Nerd Font icons only when it recognises a Nerd Font in the terminal's font setting (the Windows Terminal profile's font face or the defaults'; VS Code's terminal font family), a name with \"Nerd Font\", NF, NFM or NFP; words otherwise, or where it cannot read the font; BETTER_TUI_NERD_FONT set to 1 or 0 overrides. Built (#340): hooks/font.ts, read at the session's start. In a Terminal window (WT_PROFILE_ID, TERM_PROGRAM unset) the face (`font.face`, or the older `fontFace`) in Terminal's layering, found as the background is (background.ts's profileValue): the profile's entry in Stable's, Preview's or the unpackaged build's settings file, profiles.defaults, a fragment's `updates` and own profile (the fragment folders under %LOCALAPPDATA% and %ProgramData%), else Terminal's default Cascadia Mono (a profile no file lists, as a tab opened for a bare command line runs as, the defaults' face); words where two files give the profile different faces, or a fragment's profile has no face but in a fragment file not found; in VS Code's terminal (TERM_PROGRAM vscode) the first family, quotes off, of `terminal.integrated.fontFamily` in %APPDATA%\\Code\\User\\settings.json, else of `editor.fontFamily`; any other terminal words. A name is matched in any case, NF, NFM or NFP as the last word; TERMINAL_BACKGROUND does not stop the Terminal read; any override value but 1 or 0 is none."
+needs = ["Windows Terminal settings.json", "VS Code settings.json", "the WT_PROFILE_ID, TERM_PROGRAM, LOCALAPPDATA and APPDATA env values, read with $.env"]
+decided = "#334, #340"
 
 [feature.session-cards-no-nerd-font]
 name = "Session cards words without a Nerd Font"
 status = "shipped"
 spec = "#334"
 area = "mod-dev"
-does = "With BETTER_TUI_NO_NERD_FONT set (SESSION_CARDS_NO_NERD_FONT before #339), draws short words instead of Nerd Font glyphs. Built (#322): on the bar, ctx, 5H, 7D and session for the meters' and clock's icons and a dot for the effort bolt, the repo, branch and model icons left out; on the cards the icons are left out before their words (tool, prompt, command and agent rows, the robot), the bolt a dot, and the hint line has no shield."
-needs = ["feature:installer-no-nerd-font"]
-decided = "#317, #322"
+does = "Where it recognises no Nerd Font (feature:session-cards-nerd-font-detection; the switch SESSION_CARDS_NO_NERD_FONT before #339, BETTER_TUI_NO_NERD_FONT until #340), or with BETTER_TUI_NERD_FONT set to 0, draws short words instead of Nerd Font glyphs. Built (#322): on the bar, ctx, 5H, 7D and session for the meters' and clock's icons and a dot for the effort bolt, the repo, branch and model icons left out; on the cards the icons are left out before their words (tool, prompt, command and agent rows, the robot), the bolt a dot, and the hint line has no shield."
+needs = ["feature:session-cards-nerd-font-detection"]
+decided = "#317, #322, #340"
 
 [feature.session-cards-pr-badge]
 name = "Session cards PR badge"
@@ -1322,9 +1322,9 @@ name = "Session cards terminal background"
 status = "shipped"
 spec = "#334"
 area = "mod-dev"
-does = "Finds the terminal background at session start: TERMINAL_BACKGROUND, then Windows Terminal's profile or scheme background (skipped when TERM_PROGRAM is set), then a fallback from Claude Code's theme; watches Terminal's settings and keeps the last palette when it is unreadable. Built (#323): mods/better-tui/hooks/background.ts; TERMINAL_BACKGROUND as #rrggbb or rrggbb in any case; WT_PROFILE_ID's profile in the Stable, Preview and unpackaged settings.json (JSONC, a leading UTF-8 BOM dropped; where two files give the profile different colours, as a generated profile's GUID is the same in Stable and Preview, neither is trusted and the fallback stands), in Terminal's own order: the profile's background, profiles.defaults' background, the profile's scheme, profiles.defaults' scheme (the file's or the 16 Terminal 1.25 bundles; a name matching neither moves on), then Campbell, a fragment's profile with no colours of its own or a light/dark scheme pair passing to the fallback; the fallback #f6f5f3 for a light-prefixed theme or a user's custom theme whose file says a light base, #0C0C0C otherwise, a plugin's theme included, as the mod ships none (#339) and reads no other plugin's. The background is one $.state value every draw reads, so a FileChanged on a watched settings file redraws the bar and the cards in the new palette; an unreadable file leaves it."
+does = "Finds the terminal background at session start: TERMINAL_BACKGROUND, then Windows Terminal's profile or scheme background (skipped when TERM_PROGRAM is set), then a fallback from Claude Code's theme; watches Terminal's settings and keeps the last palette when it is unreadable. Built (#323): mods/better-tui/hooks/background.ts; TERMINAL_BACKGROUND as #rrggbb or rrggbb in any case; WT_PROFILE_ID's profile in the Stable, Preview and unpackaged settings.json (JSONC, a leading UTF-8 BOM dropped; where two files give the profile different colours, as a generated profile's GUID is the same in Stable and Preview, neither is trusted and the fallback stands), in Terminal's own layering (v1.25.3131.0's source, #340): the profile's entry, profiles.defaults, then for a fragment's profile the fragments' `updates` and its own profile (the fragment folders under %LOCALAPPDATA% and %ProgramData%), the first layer's background over any scheme, else the first layer's scheme (the settings file's, a fragment's or the 16 Terminal 1.25 bundles; a name matching none moves on), then Campbell; a fragment's profile whose fragment file is not found and whose entry and defaults set no background, or a light/dark scheme pair, passes to the fallback; a profile no file lists (a tab opened for a bare command line, Terminal's Defaults profile) takes profiles.defaults' colours; the Nerd Font recognition finds its font through the same lookup (#340); the fallback #f6f5f3 for a light-prefixed theme or a user's custom theme whose file says a light base, #0C0C0C otherwise, a plugin's theme included, as the mod ships none (#339) and reads no other plugin's. The background is one $.state value every draw reads, so a FileChanged on a watched settings file redraws the bar and the cards in the new palette; an unreadable file leaves it."
 needs = ["the mod's file and env readers", "SessionStart's watchPaths and the FileChanged event"]
-decided = "#317, #323, #328"
+decided = "#317, #323, #328, #340"
 
 [feature.session-cards-themes]
 name = "Session cards themes"

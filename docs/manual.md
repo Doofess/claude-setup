@@ -70,11 +70,17 @@ While a status line command prints something (another app's, say), the mod's bar
 is, and no piece of the bar goes on the hint line. The installer sets no status line command: it takes out the
 `statusbar.py` one earlier installs set, and keeps another app's.
 
-The icons come from a Nerd Font. With `BETTER_TUI_NO_NERD_FONT` set, the mod draws short words instead (`ctx`,
-`5H`, `7D`, `session`, a `·` for the effort bolt) and leaves the icons off the cards, so it reads fine in any monospace
-font. The installer no longer sets its older name, `SESSION_CARDS_NO_NERD_FONT`: a full install takes that out of the
-settings `env`, whatever its value, as the
-mod is to recognise a Nerd Font itself (spec #334).
+The icons come from a Nerd Font, and the mod draws them only where it recognises one in the terminal's font
+setting: the Windows Terminal profile's font face in a Terminal window (`font.face`, or the older `fontFace`), layered
+as the background is below (the profile's entry, `profiles.defaults`, a fragment's), or in VS Code's terminal the first family of `terminal.integrated.fontFamily` in VS Code's
+user settings (else of `editor.fontFamily`, which that terminal then uses). A name with `Nerd Font` in it, or ending
+in the word `NF`, `NFM` or `NFP`, is a Nerd Font. Any other font, or one it cannot read (another terminal, a
+missing or broken settings file, Stable and Preview giving the profile different faces, a fragment's profile whose
+face only its unread fragment could name), gets short words instead
+(`ctx`, `5H`, `7D`, `session`, a `·` for the effort bolt) and no icons on the cards, so it reads fine in any monospace
+font. `BETTER_TUI_NERD_FONT` set to `1` forces the icons, and `0` the words; any other value leaves it to the font.
+The font is read when the session starts. The installer no longer sets the older switch,
+`SESSION_CARDS_NO_NERD_FONT`: a full install takes that out of the settings `env`, whatever its value.
 
 ### Session cards
 
@@ -127,14 +133,19 @@ The mod finds the terminal background when the session starts, in this order:
    rest; a value of another form is passed over.
 2. Windows Terminal's settings, unless `TERM_PROGRAM` is set (VS Code's terminal, an ssh session started from a
    Terminal tab). The mod finds the profile `WT_PROFILE_ID` names in the Stable, Preview and unpackaged Terminal's
-   `settings.json` (comments, trailing commas and a UTF-8 byte order mark are fine) and takes, as Terminal does, the
-   first of: the profile's `background`, the `background` of `profiles.defaults`, the profile's scheme, the scheme of
-   `profiles.defaults`, and Campbell, Terminal's default. A scheme is the file's own or one Terminal bundles; a scheme
-   name that matches neither moves on down that list. A profile from a fragment (another app's, such as WSL's Ubuntu)
-   with no colours of its own in the file, and a scheme pair that follows Windows' light or dark mode, pass to the
-   fallback. Terminal gives its generated profiles (Windows PowerShell, Command Prompt) the same GUID in Stable and
-   Preview, so where two of the files hold the profile in different colours the mod cannot tell which Terminal draws
-   the window and trusts neither: the fallback.
+   `settings.json` (comments, trailing commas and a UTF-8 byte order mark are fine) and layers it as Terminal does,
+   setting by setting: the profile's own entry, then `profiles.defaults`, then for a fragment's profile (another app's,
+   such as WSL's Ubuntu) the fragments' `updates` aimed at it and the fragment's own profile, read from the fragment
+   folders under `%LOCALAPPDATA%` and `%ProgramData%` (`Microsoft\Windows Terminal\Fragments`). The first layer's
+   `background` wins over any scheme; else the first layer's scheme; else Campbell, Terminal's default. A scheme is the
+   settings file's, a fragment's or one Terminal bundles; a scheme name that matches none moves on down the layers. A
+   fragment's profile whose fragment file is not found (a packaged app's), with no `background` in its entry or the
+   defaults, and a scheme pair that follows Windows' light or dark mode, pass to the fallback. A profile no file lists
+   (a tab Terminal opened for a bare command line, `wt claude.exe`, Terminal's Defaults profile) is drawn from
+   `profiles.defaults`: their `background`, else their scheme, else Campbell. Terminal gives its generated profiles
+   (Windows PowerShell, Command Prompt) the same GUID in Stable and Preview, so where two of the files hold the profile
+   in different colours the mod cannot tell which Terminal draws the window and trusts neither: the fallback. The font
+   (above) is found the same way.
 3. The fallback, from Claude Code's theme: `#f6f5f3` for a `light` theme (`light`, `light-daltonized`,
    `light-ansi`), `clear-light`, or a custom theme whose file says `"base": "light"`; `#0C0C0C` for any other, `auto`
    included. `/theme` tells the mod nothing, so a theme changed mid-session counts from the next session.

@@ -2,6 +2,7 @@ import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 import { neon, NEON_MS } from '../hooks/neon'
 import { effortColour, effortLetters, fmtElapsed, fmtTokens, modelColour, palette, REFERENCE } from '../hooks/register'
+import { ICONS } from './engine'
 
 type On = Parameters<TestBody>[1]
 
@@ -87,6 +88,8 @@ const engine = (
   agentResult: object = { status: 'completed' },
   model = 'claude-sonnet-5-5',
 ) => {
+  // One env for every hook beneath: the home the agent definitions are found under, and icons drawn.
+  mock.env(on, { USERPROFILE: HOME, ...ICONS })
   on('session.cwd', () => ({ value: 'C:/dev' }))
   on('tool.call', { tool: 'Agent' }, () => ({ ref: 'r', text: '', result: agentResult }) as never)
   on('agent.spawn', () => ({ model, agentId: 'a1' }))
@@ -528,6 +531,7 @@ test('a finished row redraws when its agent is resumed (SendMessage), and not ea
     return next(e as never)
   })
   const time = mock.clock(on)
+  mock.env(on, ICONS)
   let tokens = 1000
   on('session.cwd', () => ({ value: 'C:/dev' }))
   on('agent.spawn', () => ({ model: 'claude-sonnet-5-5', agentId: 'a1' }))
@@ -806,7 +810,6 @@ const definition = (name: string, colour?: string) =>
 const files = (on: On, tree: Record<string, string | Error>) => {
   const reads: string[] = []
   const at = (path: string) => path.replace(/\\/g, '/')
-  mock.env(on, { USERPROFILE: HOME })
   on('session.root', () => ({ value: ROOT }))
   on('fs.read', (_, e) => {
     reads.push(at(e.path))

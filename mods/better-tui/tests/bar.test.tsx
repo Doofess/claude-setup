@@ -60,8 +60,8 @@ const ICON = {
   fiveHour: '\u{F017} ',
 }
 
-test('with BETTER_TUI_NO_NERD_FONT set, short words replace the icons and the rest of the line is the same', async ($, on) => {
-  engine(on, { env: { BETTER_TUI_NO_NERD_FONT: '1' } })
+test('with BETTER_TUI_NERD_FONT at 0, short words replace the icons and the rest of the line is the same', async ($, on) => {
+  engine(on, { env: { BETTER_TUI_NERD_FONT: '0' } })
   await start($)
 
   const { line } = await drawn($, 200)
@@ -205,7 +205,7 @@ test('a GitLab repo takes GitLab\'s icon and orange, and the words keep the bare
 })
 
 test('in words, a GitLab repo is its bare name in GitLab\'s orange, with no icon', async ($, on) => {
-  engine(on, { vcs: () => copy('https://gitlab.com/grp/proj.git'), env: { BETTER_TUI_NO_NERD_FONT: '1' } })
+  engine(on, { vcs: () => copy('https://gitlab.com/grp/proj.git'), env: { BETTER_TUI_NERD_FONT: '0' } })
   await start($)
 
   const { line, spans } = await drawn($, 200)
@@ -427,31 +427,29 @@ test('a meter\'s icon and figures take its level\'s colour, its blocks the level
 const trackColours = () => ({ low: '#194325', mid: '#4e4314', high: '#48281d', max: '#55242b' })
 
 test('in words the context meter\'s word takes its colour', async ($, on) => {
-  engine(on, { env: { BETTER_TUI_NO_NERD_FONT: '1' } })
+  engine(on, { env: { BETTER_TUI_NERD_FONT: '0' } })
   await start($)
 
   expect(spanOf((await drawn($, 200)).spans, 'ctx ')?.color).toBe(INK.meterLow)
 })
 
-test('everything visible has a colour, the separators and reset times the text colour, nothing dim', async ($, on) => {
-  let words = ''
-  engine(on, { env: { BETTER_TUI_NO_NERD_FONT: words } })
-  await start($)
+// In icons and in words (BETTER_TUI_NERD_FONT at 1, then 0).
+for (const font of ['1', '0']) {
+  test(`everything visible has a colour, the separators and reset times the text colour, nothing dim (BETTER_TUI_NERD_FONT=${font})`, async ($, on) => {
+    engine(on, { env: { BETTER_TUI_NERD_FONT: font } })
+    await start($)
 
-  for (const set of ['', '1']) {
-    words = set
     const { spans } = await drawn($, 200)
 
     for (const span of spans.filter(s => s.text.trim() !== '')) {
       expect([span.text, span.color === undefined]).toEqual([span.text, false])
       expect([span.text, span.color === INK.dim]).toEqual([span.text, false])
     }
-  }
 
-  const { spans } = await drawn($, 200)
-  expect(spanOf(spans, ' │ ')?.color).toBe(INK.text)
-  expect(spanOf(spans, '→ 2h10m')?.color).toBe(INK.text)
-})
+    expect(spanOf(spans, ' │ ')?.color).toBe(INK.text)
+    expect(spanOf(spans, '→ 2h10m')?.color).toBe(INK.text)
+  })
+}
 
 test('every colour the bar draws is one of the palette or a meter track', async ($, on) => {
   engine(on, { usage: () => usage({ rateLimits: [{ kind: 'five_hour', percentUsed: 95 }, { kind: 'seven_day', percentUsed: 75 }] }) })

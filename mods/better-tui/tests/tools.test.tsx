@@ -1,6 +1,7 @@
-import { expect, test, type TestBody } from 'claude-code/testing'
+import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 import { describeTool, palette, REFERENCE, rowText } from '../hooks/register'
+import { ICONS } from './engine'
 
 /** The cards' colours: the palette on the dark reference background, which a session that finds no other draws on. */
 const INK = palette(REFERENCE)
@@ -17,6 +18,7 @@ const TOOL = (tool: string, input: unknown, props: object = {}, extra: object = 
 
 // Nothing sits beneath the plugin: this hook stands for the engine.
 const engine = (on: Parameters<TestBody>[1]) => {
+  mock.env(on, ICONS)
   on('session.cwd', () => ({ value: 'C:/dev' }))
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
