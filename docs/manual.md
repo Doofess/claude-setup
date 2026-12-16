@@ -1039,12 +1039,13 @@ plugins and skills and the connectors out of Claude Code sessions (see
   bar's still effects, from the retired `statusbar.py`'s colours (xhigh's light `autoAcceptShimmer`, max's `rainbowRed` to
   `rainbowGreen`, Fable's gold in five stops `fableGold1` to `fableGold5`), roles of its own. On the agent rows xhigh
   keeps its middle letter bold, max is `warning` and `success` in turn, and Fable is a magenta of its own,
-  chalk-animation's neon, its running row pulsing in it between its magenta and the palette's dim grey. An agent's
-  name is `agentRed` to `agentCyan`, a shade of the mod's own for each colour a definition's `color:` may set
-  (Claude Code gives a mod none), read by `hooks/definitions.ts` once per agent type and kept for the newest thousand
-  types. On every
+  chalk-animation's neon, its running row pulsing in it between its magenta and the palette's dim grey. Each colour a
+  definition's `color:` may set has a shade of the mod's own, `agentRed` to `agentCyan` (Claude Code gives a mod
+  none), read by `hooks/definitions.ts` once per agent type and kept for the newest thousand types; an agent's name
+  is drawn in `chipText` (white) on its chip, `chipRed` to `chipCyan`: the shade on `#0C0C0C` darkened by lightness
+  only as far as white reads on it at 4.5:1, the same on every background. On every
   background the palette's
-  tests try (`#0C0C0C`, mid-grey, Solarized dark and light, `#f6f5f3`, white) each colour reads at 4.5:1 or more (a
+  tests try (`#0C0C0C`, mid-grey, Solarized dark and light, `#f6f5f3`, white) each colour but a chip's reads at 4.5:1 or more (a
   coloured word on the light ones at 7:1), and no model's colour sits within 0.05 in OKLab of an effort level's or
   another model's (on mid-grey, where readable leaves little colour, within 0.02); on `#0C0C0C`, `#f6f5f3` and white
   each agent colour stays within 25 degrees of the CSS colour of its name and 0.05 from the verb, model and effort
