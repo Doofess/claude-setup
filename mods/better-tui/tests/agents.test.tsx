@@ -1317,7 +1317,65 @@ test("the row is the body alone: no bullet, connector or pointer of the engine's
   await ui.unmount()
 })
 
-test('past a thousand agent types only the newest thousand keep their colour: an older one is read again',{ plugins: [{ name: 'many', register: () => {} }], timeoutMs: 60_000 }, async ($, on) => {
+test('past a thousand agent types, the lookups after the draws end: a refill of a dropped type redraws no row', { plugins: [{ name: 'many', register: () => {} }], timeoutMs: 60_000 }, async ($, on) => {
+  // The rows' redraws, counted as the bumps that set them off (agentTick and agentChange, d.ts `state.set`).
+  const bumps: string[] = []
+  on('*', (_, e, next) => {
+    if (next.is('state.set', e) && (e.key === 'agentTick' || e.key === 'agentChange')) {
+      bumps.push(e.key)
+    }
+
+    return next(e as never)
+  })
+  const time = mock.clock(on)
+  engine(on)
+  const tree: Record<string, string> = {}
+  const reads = files(on, tree)
+  let root = ''
+  on('plugin.register', (_, e) => {
+    if (e.name === 'many') {
+      root = e.root.replace(/\\/g, '/')
+    }
+
+    return { allow: true }
+  })
+
+  await spawnAs($, 'general-purpose', 'tu-first')
+  const type = (i: number) => `many:a${i}`
+  const TYPES = 1003
+
+  for (let i = 0; i < TYPES; i++) {
+    tree[`${root}/agents/a${i}.md`] = definition(`a${i}`, 'green')
+    await spawnAs($, type(i), `tu-${i}`)
+  }
+
+  // Every type's row on screen. The three oldest types dropped out of the thousand kept, so their rows' draws look them
+  // up after; each refill drops the next oldest kept, a3 to a5, whose rows are on screen too. A refill that redrew every
+  // row would drop one more on screen each time, for ever (the test ran out of time so).
+  const rows = []
+
+  for (let i = 0; i < TYPES; i++) {
+    rows.push(await $.ui.mount(ROW_AS(`tu-${i}`, type(i))))
+  }
+
+  const settled = async () => {
+    const before = [reads.length, bumps.length]
+    await time.advance(1)
+    return [reads.length - (before[0] as number), bumps.length - (before[1] as number)]
+  }
+
+  // The lookups refill the three dropped types, dropping a3 to a5, and redraw no row, so no row asks again: three reads,
+  // no redraw, then nothing more.
+  expect(await settled()).toEqual([3, 0])
+  expect(await settled()).toEqual([0, 0])
+  expect(await settled()).toEqual([0, 0])
+
+  for (const ui of rows) {
+    await ui.unmount()
+  }
+})
+
+test('past a thousand agent types only the newest thousand keep their colour: an older one is read again', { plugins: [{ name: 'many', register: () => {} }], timeoutMs: 60_000 }, async ($, on) => {
   const time = mock.clock(on)
   engine(on)
   const tree: Record<string, string> = {}

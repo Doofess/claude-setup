@@ -329,8 +329,11 @@ const WORD = 7
  */
 const isDark = (background: Rgb): boolean => lightness(background) < 0.5 || ratio(luminance([0, 0, 0]), luminance(background)) < READABLE
 
+/** A kind of background: dark or light, as `kindOf` decides, and the base of the generated theme for it. */
+export type Kind = 'dark' | 'light'
+
 /** The kind of a background (`#rrggbb` or `#rgb`): dark where colour correction moves colours lighter than it, else light. */
-export const kindOf = (background: string): 'dark' | 'light' => (isDark(rgbOf(background)) ? 'dark' : 'light')
+export const kindOf = (background: string): Kind => (isDark(rgbOf(background)) ? 'dark' : 'light')
 
 /** A colour as an offset from REFERENCE: its lightness step from it, its chroma and its hue (degrees). */
 type Offset = readonly [number, number, number]
@@ -466,6 +469,17 @@ export function correct(colour: string, background: string, aim?: number): strin
   const { offset, ceiling } = offsetOf(rgb)
 
   return hexOf(colourOn(on, offset, onReference().room, ceiling, aim))
+}
+
+/**
+ * A reference colour moved to `background` as the palette moves a word drawn in it: where a hue's word (`claude`,
+ * `permission`, a rainbow step) is that colour, at that word's aim (WORD on a light background), else by `correct`
+ * alone. The generated themes take every key so, and so agree with the mod's own rows wherever the two share a colour.
+ */
+export function correctAsWord(colour: string, background: string): string {
+  const hex = colour.toLowerCase()
+
+  return correct(hex, background, HUES.some(hue => ROLES[hue] === hex) ? WORD : undefined)
 }
 
 /** The chips, which no background changes, built once. */

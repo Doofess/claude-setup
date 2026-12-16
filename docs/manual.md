@@ -177,8 +177,9 @@ The plugin ships no theme file and works with whichever Claude Code theme you us
 has no grey bar behind it. It writes two generated themes, `better-tui-dark` and `better-tui-light`, in the config
 folder's `themes` (`CLAUDE_CONFIG_DIR`, else `~/.claude`): each the reference colours after colour correction for the
 latest background of its kind, `base` dark or light. A session writes only its own kind's, at its start and when the
-background changes, and only when the file's text would change; never while it draws, and none under `NO_COLOR` (for a
-background it falls back to, the fallback's kind). `/theme` lists them as "better-tui dark" and "better-tui light";
+background changes, and only when the file's text would change; never while it draws, and none under `NO_COLOR`. A
+session that read no background (a headless `claude -p`, a terminal the mod cannot read) writes its fallback's kind
+only where that file does not exist yet, and never overwrites one. `/theme` lists them as "better-tui dark" and "better-tui light";
 the mod never sets the theme, nor does the installer: you pick one once, "better-tui dark" on a dark terminal and
 "better-tui light" on a light one (the files are written at a session's start, so they are listed from the next session
 on). A host app that runs Claude Code on the other kind of background picks the other for its sessions alone with
