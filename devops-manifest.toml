@@ -1546,9 +1546,9 @@ name = "pre-merge-review skill"
 status = "shipped"
 spec = "#334"
 area = "skill-writer"
-does = "Before every merge or auto-merge: auto-merge off, everything pushed, Claude Code's /code-review high on the PR's exact head, each finding checked against the code (a claim about another program settled by running it, workflow and policy to the user, a manifest entry a change leaves stale added as a finding), fixes with a test that fails without them, the round recorded with gate.py, then a merge pinned to that head. Its one source is the lead plugin, plugins/lead/skills/pre-merge-review."
+does = "Before every merge or auto-merge: auto-merge off, everything pushed, Claude Code's /code-review high on the PR's exact head, each finding checked against the code (a claim about another program settled by running it, workflow and policy to the user, a manifest entry a change leaves stale and each plugin gate.py release names added as findings), fixes with a test that fails without them, the round recorded with gate.py, then a merge pinned to that head. Its one source is the lead plugin, plugins/lead/skills/pre-merge-review."
 needs = ["feature:plugin-lead", "gh signed in"]
-decided = "#65, #126, #148, #252"
+decided = "#65, #126, #148, #252, #342"
 
 [feature.skill-pre-merge-review-gate]
 name = "Pre-merge gate"
@@ -1562,18 +1562,18 @@ decided = "#65, #95, #98, #99"
 name = "Pre-merge review round cap"
 status = "shipped"
 area = "skill-writer"
-does = "gate.py round counts a PR's review rounds from its own record comments, one per head; the project's checks run on every reviewed head, in the checkout or worktree that has the PR's branch (one added for the review when none has, removed before the merge), and a red one runs once more (green then, it is noted as flaky) and then on the base branch's tip: red there too, or unable to run on the PC, it goes to the user and the round's record waits for the answer; otherwise it is fixed in every round, from round 2 on after asking the user when the fix needs their decision; only round 1's findings are fixed, after it the head moves only for a merge conflict, a red check (one the project lists, or CI) or a stale manifest entry, and every later round files its real findings and the workflow or policy ones, with round 1's known limits, in one needs-triage follow-up issue the PR refers to, and the PR merges without asking."
+does = "gate.py round counts a PR's review rounds from its own record comments, one per head; the project's checks run on every reviewed head, in the checkout or worktree that has the PR's branch (one added for the review when none has, removed before the merge), and a red one runs once more (green then, it is noted as flaky) and then on the base branch's tip: red there too, or unable to run on the PC, it goes to the user and the round's record waits for the answer; otherwise it is fixed in every round, from round 2 on after asking the user when the fix needs their decision; only round 1's findings are fixed, after it the head moves only for a merge conflict, a red check (one the project lists, or CI), a stale manifest entry or a missing release, and every later round files its real findings and the workflow or policy ones, with round 1's known limits, in one needs-triage follow-up issue the PR refers to, and the PR merges without asking."
 needs = ["feature:skill-pre-merge-review"]
-decided = "#158, #160, #167, #175, #306, #308, #310"
+decided = "#158, #160, #167, #175, #306, #308, #310, #342"
 
 [feature.skill-pre-merge-review-version-bump]
 name = "Pre-merge review flags a missing release"
 status = "being built"
 spec = "#334"
 area = "skill-writer"
-does = "The pre-merge review adds a finding of its own for a pull request that changes the better-tui plugin's shipped files without bumping its version, beside its manifest finding."
-needs = ["feature:better-tui-releases"]
-decided = "#334"
+does = "gate.py release names each plugin a repository's marketplace (.claude-plugin/marketplace.json) lists, at the base branch's tip and the PR's head, from a folder of the repository, whose files the PR changes while its version (the plugin's manifest's, else its marketplace entry's) is not above the base's; the pre-merge review adds each as a finding of its own beside its manifest finding, one every round fixes. Written for any repository with a marketplace; here it holds the better-tui plugin's releases."
+needs = ["feature:skill-pre-merge-review", "feature:better-tui-releases", "python on PATH"]
+decided = "#334, #342"
 
 [feature.skill-setup-check]
 name = "setup-check skill"
