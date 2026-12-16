@@ -6,19 +6,24 @@
 
 import { jsonc, terminalProfile } from './background'
 
+/** A font name a setting gives: a string that is not empty, else undefined. */
+const named = (value: unknown): string | undefined => (typeof value === 'string' && value !== '' ? value : undefined)
+
 /** VS Code's user settings file under `appData` (%APPDATA%), on Windows. */
 export const vscodeSettings = (appData: string) => `${appData}/Code/User/settings.json`
 
 /**
  * The font family VS Code's terminal is set to, from the text of its settings.json (JSON with comments and trailing
- * commas): `terminal.integrated.fontFamily`, or undefined where the text does not set it or cannot be read.
+ * commas): `terminal.integrated.fontFamily`, else `editor.fontFamily`, which the terminal falls back to where its own
+ * is unset or empty; undefined where the text sets neither or cannot be read. A family is a CSS font-family list, and
+ * the terminal draws in its first family: that one, its quotes taken off.
  */
 export function vscodeFont(text: string): string | undefined {
-  const read = jsonc(text)
-  const settings = read?.value
-  const family = typeof settings === 'object' && settings !== null ? (settings as Record<string, unknown>)['terminal.integrated.fontFamily'] : undefined
+  const settings = jsonc(text)?.value
+  const at = typeof settings === 'object' && settings !== null ? (settings as Record<string, unknown>) : {}
+  const list = named(at['terminal.integrated.fontFamily']) ?? named(at['editor.fontFamily'])
 
-  return typeof family === 'string' && family !== '' ? family : undefined
+  return named(list?.split(',')[0]?.trim().replace(/^(["'])(.*)\1$/, '$2').trim())
 }
 
 /** The face Windows Terminal draws a profile in where neither it nor profiles.defaults names one. */
@@ -32,11 +37,13 @@ export function nerdFont(name: string): boolean {
   return /nerd font/i.test(name) || /(?:^|\s)NF[MP]?$/i.test(name.trim())
 }
 
-/** The `face` of a layer's `font` object, or undefined where it names none. */
+/**
+ * The face a layer (a profile, or profiles.defaults) names: its `font.face`, else the older `fontFace` Terminal still
+ * reads; undefined where it names none.
+ */
 const faceOf = (at: Record<string, unknown>): string | undefined => {
   const font = at.font
-  const face = typeof font === 'object' && font !== null ? (font as Record<string, unknown>).face : undefined
-  return typeof face === 'string' && face !== '' ? face : undefined
+  return named(typeof font === 'object' && font !== null ? (font as Record<string, unknown>).face : undefined) ?? named(at.fontFace)
 }
 
 /**

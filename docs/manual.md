@@ -71,9 +71,10 @@ is, and no piece of the bar goes on the hint line. The installer sets no status 
 `statusbar.py` one earlier installs set, and keeps another app's.
 
 The icons come from a Nerd Font, and the mod draws them only where it recognises one in the terminal's font
-setting: the Windows Terminal profile's font face (else `profiles.defaults`' face) in a Terminal window, or
-`terminal.integrated.fontFamily` in VS Code's user settings in VS Code's terminal. A name with `Nerd Font` in it, or
-ending in the word `NF`, `NFM` or `NFP`, is a Nerd Font. Any other font, or one it cannot read (another terminal, a
+setting: the Windows Terminal profile's font face (`font.face`, or the older `fontFace`; else `profiles.defaults`'
+face) in a Terminal window, or in VS Code's terminal the first family of `terminal.integrated.fontFamily` in VS Code's
+user settings (else of `editor.fontFamily`, which that terminal then uses). A name with `Nerd Font` in it, or ending
+in the word `NF`, `NFM` or `NFP`, is a Nerd Font. Any other font, or one it cannot read (another terminal, a
 missing or broken settings file, Stable and Preview giving the profile different faces), gets short words instead
 (`ctx`, `5H`, `7D`, `session`, a `·` for the effort bolt) and no icons on the cards, so it reads fine in any monospace
 font. `BETTER_TUI_NERD_FONT` set to `1` forces the icons, and `0` the words; any other value leaves it to the font.

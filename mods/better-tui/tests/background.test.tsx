@@ -453,6 +453,25 @@ test("a profile that names no font draws in profiles.defaults' font; with none t
   expect(await drawsIcons($)).toBe(false)
 })
 
+test("Terminal's older `fontFace` key is read where `font.face` is absent: the profile's, then the defaults'", async ($, on) => {
+  const files = terminalWindow(on)
+  const file = (defaults: object, profile: object = {}) => JSON.stringify({ profiles: { defaults, list: [{ guid: ID, name: 'PowerShell', ...profile }] } })
+
+  // Terminal still reads the key it named a profile's font with before `font` (Learn's profile appearance page,
+  // "Font face": `fontFace`, the older form of `font.face`).
+  for (const [name, text, icons] of [
+    ["the profile's fontFace", file({}, { fontFace: 'CaskaydiaCove NF' }), true],
+    ["the defaults' fontFace", file({ fontFace: 'JetBrainsMono Nerd Font' }), true],
+    ["the profile's fontFace before the defaults' font.face", file({ font: { face: 'JetBrainsMono Nerd Font' } }, { fontFace: 'Consolas' }), false],
+    ["font.face before fontFace in one layer", file({}, { font: { face: 'Consolas' }, fontFace: 'CaskaydiaCove NF' }), false],
+    ["the profile's font.face before the defaults' fontFace", file({ fontFace: 'Consolas' }, { font: { face: 'Hack NFM' } }), true],
+  ] as const) {
+    files[STABLE] = text
+    await start($)
+    expect([name, await drawsIcons($)]).toEqual([name, icons])
+  }
+})
+
 /** Terminal Preview's settings file (terminalSettings' second). */
 const PREVIEW = `${LOCAL}/Packages/Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe/LocalState/settings.json`
 
@@ -532,6 +551,49 @@ test("in VS Code's terminal, its terminal font family: a Nerd Font draws icons, 
     await start($)
     expect([name, await drawsIcons($)]).toEqual([name, icons])
   }
+})
+
+test("in VS Code's terminal with no terminal font family set, the editor's font family", async ($, on) => {
+  // VS Code's terminal falls back to `editor.fontFamily` where `terminal.integrated.fontFamily` is unset or empty
+  // (VS Code's setting description: "Controls the font family of the terminal. Defaults to `editor.fontFamily`'s
+  // value").
+  const files = terminalWindow(on, { TERM_PROGRAM: 'vscode', APPDATA: ROAMING })
+
+  for (const [name, set, icons] of [
+    ['only the editor in a Nerd Font', { 'editor.fontFamily': 'JetBrainsMono Nerd Font' }, true],
+    ['the terminal empty, the editor in a Nerd Font', { 'terminal.integrated.fontFamily': '', 'editor.fontFamily': 'CaskaydiaCove NF' }, true],
+    ['only the editor in a plain font', { 'editor.fontFamily': 'Consolas' }, false],
+    ['the terminal plain, the editor in a Nerd Font', { 'terminal.integrated.fontFamily': 'Consolas', 'editor.fontFamily': 'JetBrainsMono Nerd Font' }, false],
+    ['the terminal in a Nerd Font, the editor plain', { 'terminal.integrated.fontFamily': 'Hack NFM', 'editor.fontFamily': 'Consolas' }, true],
+  ] as const) {
+    files[VSCODE] = JSON.stringify(set)
+    await start($)
+    expect([name, await drawsIcons($)]).toEqual([name, icons])
+  }
+})
+
+test("in VS Code's terminal, a font list is judged by its first family, its quotes taken off", async ($, on) => {
+  // A VS Code font family is a CSS font-family list, a family quoted where its name has spaces; the terminal draws in
+  // the first one it finds, the list's first.
+  const files = terminalWindow(on, { TERM_PROGRAM: 'vscode', APPDATA: ROAMING })
+
+  for (const [family, icons] of [
+    ["'CaskaydiaCove NF', monospace", true],
+    ['"JetBrainsMono Nerd Font", Consolas, monospace', true],
+    ["  'Hack NFM'  ", true],
+    ['CaskaydiaCove NFP,Consolas', true],
+    ["Consolas, 'JetBrainsMono Nerd Font'", false],
+    ["'Cascadia Mono', 'CaskaydiaCove NF'", false],
+  ] as const) {
+    files[VSCODE] = JSON.stringify({ 'terminal.integrated.fontFamily': family })
+    await start($)
+    expect([family, await drawsIcons($)]).toEqual([family, icons])
+  }
+
+  // The editor's family, where the terminal's is unset, the same way.
+  files[VSCODE] = JSON.stringify({ 'editor.fontFamily': "'CaskaydiaCove NF', Consolas, 'Courier New', monospace" })
+  await start($)
+  expect(await drawsIcons($)).toBe(true)
 })
 
 test('a terminal TERM_PROGRAM names but VS Code is not read: words', async ($, on) => {
