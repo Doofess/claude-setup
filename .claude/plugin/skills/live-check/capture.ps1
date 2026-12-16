@@ -2,7 +2,7 @@ param([Parameter(Mandatory)][string]$Out, [int]$Columns = 120, [int]$Rows = 30, 
       [string]$Worktree = '', [string]$Mode = '', [int]$Wait = 20, [string]$PluginDir = '', [string]$Agent = '',
       [string]$Then = '', [int]$TurnWait = 180, [string]$Project = '', [ValidateSet('lead', 'designer')][string]$Launcher = '',
       [string]$Background = '', [string]$Profile = '', [string]$Font = '', [string]$Theme = '', [switch]$NoStatusLine,
-      [switch]$Tools, [switch]$Keep)
+      [switch]$NoColor, [switch]$Tools, [switch]$Keep)
 # Starts a demo claude.exe in its own Windows Terminal window, captures it with PrintWindow, then stops only that
 # claude.exe through stop-demo.ps1 (with -Keep, prints the stop command instead).
 $ErrorActionPreference = 'Stop'
@@ -64,6 +64,11 @@ if ($Background -and $Background -notmatch '^#?[0-9A-Fa-f]{6}\z') {
 # in the config folder's themes, so anything else is a typo no demo could draw.
 if ($Theme -and $Theme -cnotmatch '^(custom:)?[A-Za-z0-9][A-Za-z0-9_-]*\z') {
   Write-Output "refused: -Theme takes a built-in theme's name (dark, light) or custom:<slug>, not '$Theme'."
+  exit 1
+}
+# Why not both (#364): no theme applies under NO_COLOR (mods/better-tui/hooks/theme.ts), so the picture could not show it.
+if ($NoColor -and $Theme) {
+  Write-Output 'refused: no theme applies under NO_COLOR, so -NoColor draws none: pass -NoColor or -Theme, not both.'
   exit 1
 }
 # Why one of the two (#351): -Font opens the tab in a profile of its own.
@@ -404,9 +409,11 @@ public static class LiveW {
     return found; }
 }
 "@
-# Strip the tool shell's session env, or the demo is colourless and warns about transcripts.
+# Why the tool shell's session env is stripped: with it the demo is colourless and warns about transcripts. The one
+# exception, -NoColor (#364), sets NO_COLOR back, for a check of what the demo draws under it.
 foreach ($v in 'NO_COLOR', 'CLAUDECODE', 'CLAUDE_PID') { Remove-Item "env:$v" -ErrorAction SilentlyContinue }
 Get-ChildItem env: | Where-Object { $_.Name -like 'CLAUDE_CODE_*' } | ForEach-Object { Remove-Item "env:$($_.Name)" -ErrorAction SilentlyContinue }
+if ($NoColor) { $env:NO_COLOR = '1' }
 
 $token = [guid]::NewGuid().ToString('N')
 $title = "LIVECHK$($token.Substring(0, 8))"
@@ -420,10 +427,15 @@ if ($Worktree) {
 # Why an empty command (#320): it drops the status line for this one session, the user's and a launcher's alike, so the
 # mod's own bar draws (2.1.346, observed); a null or {} statusLine is a settings error that skips the whole file.
 if ($NoStatusLine) { $cfg['statusLine'] = [ordered]@{ type = 'command'; command = '' } }
-# Why the settings env (#320): it reaches the mod's $.env.get (2.1.346, observed), whatever env wt hands the window.
+# Why the settings env (#320; -NoColor's too, #364): it reaches the mod's $.env.get (2.1.346, observed), whatever env
+# wt hands the window.
 if ($Background) {
   if (-not $cfg.Contains('env')) { $cfg['env'] = [ordered]@{} }
   $cfg['env']['TERMINAL_BACKGROUND'] = $Background
+}
+if ($NoColor) {
+  if (-not $cfg.Contains('env')) { $cfg['env'] = [ordered]@{} }
+  $cfg['env']['NO_COLOR'] = '1'
 }
 # Why the demo's settings file (#357): a --settings file's theme wins over the user's for that session alone (2.1.348,
 # observed), so the demo draws a generated theme and the user's settings stay as they are.
