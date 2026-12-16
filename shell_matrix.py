@@ -4,11 +4,12 @@ Usage: python shell_matrix.py [--json] [--print-commands]
 
 For each of Windows PowerShell, PowerShell 7, Git Bash and cmd it starts the shell the way Windows
 Terminal does (profiles load, Git Bash as a login shell, plain `cmd /c`) and runs, inside it:
-install.cmd -Check -Json (install.sh in Git Bash), `claude --version` and the python that shell
-resolves. No status line is run since #324: the session-cards mod draws the bar inside Claude Code.
-It prints one column per shell and exits 1 when any shell is missing or differs. Run it only from
-main after install.cmd: it proves the setup that install put on this PC, and a branch's own check is
-install.ps1 -Check from its worktree.
+`pwsh -NoProfile -File "<the repo's install.ps1>" -Check -Json` (no launcher since #338, and no Windows
+PowerShell fallback: the install puts PowerShell 7 on the PC), `claude --version` and the python
+that shell resolves. No status line is run since #324: the session-cards mod draws the bar inside
+Claude Code. It prints one column per shell and exits 1 when any shell is missing or differs. Run it
+only from main after the install: it proves the setup that install put on this PC, and a branch's
+own check is install.ps1 -Check from its worktree.
 """
 import io
 import json
@@ -77,10 +78,6 @@ def _env(shell):
     return env
 
 
-def _fwd(path):
-    return str(path).replace("\\", "/")
-
-
 # -KeepScheme went with #324 (no colour scheme is set or checked): an older state file's record of it is ignored.
 KEEP_FLAGS = ("-KeepFont", "-SkipFont")
 STATE_FILE = Path.home() / ".claude" / "claude-setup-state.json"
@@ -103,16 +100,13 @@ def recorded_flags(path=None):
 def commands(shell, flags=()):
     """The command strings run inside the shell: install check, claude, python.
     `flags` (the recorded keep flags) are appended to the installer's check so it expects what the install did."""
-    repo = str(REPO)
+    script = str(REPO / "install.ps1")
     tail = "".join(" " + f for f in known_flags(list(flags)))
-    if shell == "git-bash":
-        install = f'cd "{_fwd(repo)}" && ./install.sh -Check -Json{tail}'
-    elif shell == "cmd":
-        install = f'"{repo}\\install.cmd" -Check -Json{tail}'
-    else:
-        install = f'& "{repo}\\install.cmd" -Check -Json{tail}'
+    # Every shell types the install as decided (Q122, Q123): pwsh, no profile, the script by its Windows path. Git
+    # Bash gets the same backslash path, single-quoted, so the check reads the repo the same in every shell.
+    quoted = "'" + script.replace("'", "'\\''") + "'" if shell == "git-bash" else f'"{script}"'
     return {
-        "install": install,
+        "install": f"pwsh -NoProfile -File {quoted} -Check -Json{tail}",
         "claude": "claude --version",
         "python": f'python -I -c "{PY_PROBE}"',
     }
