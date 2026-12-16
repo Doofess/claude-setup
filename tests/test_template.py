@@ -71,10 +71,11 @@ class TemplatePolicyTest(unittest.TestCase):
         # here: the install enables it at user scope (C28), so enabledPlugins stays out of the template (REMOVED_KEYS).
         self.assertIs(template()["disableClaudeAiConnectors"], True)
 
-    def test_the_main_agent_runs_opus_at_xhigh(self):
+    def test_the_main_agent_runs_opus_at_high(self):
+        # The owner's default (#371, 2026-12-17): high, not xhigh.
         t = template()
         self.assertEqual(t["model"], "opus")
-        self.assertEqual(t["effortLevel"], "xhigh")
+        self.assertEqual(t["effortLevel"], "high")
 
     def test_opus_5_5_alone_compacts_at_400k(self):
         # The user's decision (2026-12-04, #151, Anthropic's recommendation): the lead's Opus 5.5 runs a 400,000-token

@@ -873,8 +873,8 @@ decided = "#245, #285 (C33, overruling the 2026-12-09 ruling that kept connector
 name = "Template model and preferences"
 status = "shipped"
 area = "installer-dev"
-does = "The template's base: bypassPermissions with its prompt skipped, model opus at xhigh effort, the native cursor on and prompt suggestions off in env, feedbackDrafts off, autoUpdatesChannel latest, tui fullscreen, editorMode normal, switchModelsOnFlag off and agent push notifications on; written fresh by the clean slate, merged after. Since #336 its env sets no CLAUDE_CODE_PLUGIN_DIRS: the mod is installed from its marketplace, and the install takes the clone's mod folders out of a PC's list."
-decided = "#72, #75, #336"
+does = "The template's base: bypassPermissions with its prompt skipped, model opus at high effort (xhigh until #371), the native cursor on and prompt suggestions off in env, feedbackDrafts off, autoUpdatesChannel latest, tui fullscreen, editorMode normal, switchModelsOnFlag off and agent push notifications on; written fresh by the clean slate, merged after. Since #336 its env sets no CLAUDE_CODE_PLUGIN_DIRS: the mod is installed from its marketplace, and the install takes the clone's mod folders out of a PC's list."
+decided = "#72, #75, #336, #371"
 
 [feature.installer-template-gate-hook]
 name = "Template pre-merge gate hook"
