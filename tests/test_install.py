@@ -48,12 +48,9 @@ class SettingsTest(unittest.TestCase):
     def setUp(self):
         self.settings = json.loads(read("settings.json"))
 
-    def test_the_plugin_ships_the_themes_the_install_maps_to(self):
-        # #324: no theme in the template; step 7 maps a plain one to these, from the session-cards plugin's themes/
-        # (`claude plugin validate --strict` lists them as session-cards:clear and session-cards:clear-light).
+    def test_the_template_sets_no_theme(self):
+        # #324: the PC's theme is its own pick; #337: the install maps none, it only moves the retired themes.
         self.assertNotIn("theme", self.settings)
-        for name in ("clear", "clear-light"):
-            self.assertTrue(os.path.isfile(os.path.join(ROOT, "mods", "session-cards", "themes", name + ".json")), name)
 
     def test_mod_folder_is_loaded(self):
         dirs = self.settings["env"]["CLAUDE_CODE_PLUGIN_DIRS"]
@@ -6921,26 +6918,27 @@ class NewPcBase:
         self.assertTrue(r["Same"], r["New"])
 
     def test_another_apps_status_line_survives_an_install_byte_for_byte_and_is_named(self):
-        # #209: steps 4 (merge), 5 (the retired visual setup and status bar, in a scratch ~/.claude) and 6b (the
-        # no-Nerd-Font switch, with and without a Nerd Font), each reading the file the step before wrote, as the
-        # install does; then the line the install prints.
+        # #209: steps 4 (merge), 5 (the retired visual setup and status bar, in a scratch ~/.claude) and 7 (the retired
+        # mod settings, with and without one to take out, on a scratch settings.json), each reading the file the step
+        # before wrote, as the install does; then the line the install prints.
         mine = {"refreshInterval": 5, "command": 'other-app bar --wrap "python -I -S C:\\Users\\\u00e9\\.claude\\statusbar.py"',
                 "padding": 0, "type": "command"}
-        text = json.dumps({"theme": "x", "statusLine": mine})
-        for font in (True, False):
-            with self.subTest(font=font):
-                r = self.run_fn(self.SETTINGS_IO + ("Remove-VisualSettings", "Remove-RetiredStatusBar", "Set-NoNerdFontEnv",
-                                                    "Get-StatusLineNote"),
+        for settings in ({"theme": "x", "statusLine": mine},
+                         {"theme": "custom:session-cards:clear", "statusLine": mine, "env": {"SESSION_CARDS_NO_NERD_FONT": "1"}}):
+            with self.subTest(settings=settings):
+                claude = tempfile.mkdtemp(dir=self.tmp)
+                r = self.run_fn(self.SETTINGS_IO + ("Remove-VisualSettings", "Remove-RetiredStatusBar", "Write-Utf8NoBom",
+                                                    "Set-StateValue", "Clear-RetiredModSettings", "Get-StatusLineNote"),
                                 "$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
                                 "$before = ConvertTo-SettingsJson (ConvertFrom-JsonExact $in.text); "
                                 "$t = ConvertTo-SettingsJson (Merge-ClaudeSettings (ConvertFrom-JsonExact $before) $tpl 'C:\\r'); "
                                 "$s = ConvertFrom-JsonExact $t; [void](Remove-VisualSettings $s); "
-                                "[void](Remove-RetiredStatusBar $s $in.claude 'C:\\Users\\Home Office'); $t = ConvertTo-SettingsJson $s; "
-                                "$s = ConvertFrom-JsonExact $t; [void](Set-NoNerdFontEnv $s ([bool]$in.font)); "
-                                "$t = ConvertTo-SettingsJson $s; "
+                                "[void](Remove-RetiredStatusBar $s $in.claude 'C:\\Users\\Home Office'); "
+                                "$path = Join-Path $in.claude 'settings.json'; Write-Utf8NoBom $path ((ConvertTo-SettingsJson $s) + \"`n\"); "
+                                "[void](Clear-RetiredModSettings $path (Join-Path $in.claude 'state.json') $in.claude "
+                                "(Join-Path $in.claude 'backup')); $t = Read-Utf8 $path; "
                                 "[pscustomobject]@{ Before = $before; After = $t; Note = Get-StatusLineNote (ConvertFrom-JsonExact $t) }",
-                                text=text, font=font, template=os.path.join(ROOT, "settings.json"),
-                                claude=tempfile.mkdtemp(dir=self.tmp))
+                                text=json.dumps(settings), template=os.path.join(ROOT, "settings.json"), claude=claude)
 
                 def block(t):
                     at = re.search(r'"statusLine":\s*\{', t).start()   # 5.1's writer puts two spaces after the colon
@@ -7619,15 +7617,17 @@ class NewPcBase:
 per_engine(NewPcBase, globals())
 
 
-# The plugin's themes as Claude Code's `theme` setting names them: custom:<plugin>:<file name> (observed on 2.1.337,
-# agent-wiki shared/notes/claude-code/2026-12-06-mod-statusline-replacement-2.1.337.md), the files in
-# mods/session-cards/themes/ that `claude plugin validate` lists as session-cards:clear and session-cards:clear-light.
+# The retired plugin themes as Claude Code's `theme` setting named them: custom:<plugin>:<file name> (observed on
+# 2.1.337, agent-wiki shared/notes/claude-code/2026-12-06-mod-statusline-replacement-2.1.337.md). #324's install set
+# them; spec #334 drops them (the owner's Q114), and no test needs the files to exist.
 CLEAR, CLEAR_LIGHT = "custom:session-cards:clear", "custom:session-cards:clear-light"
+NO_NERD_FONT = "SESSION_CARDS_NO_NERD_FONT"   # #324's no-Nerd-Font switch, retired by spec #334 (Q109)
 
 
 class ModBarInstallBase:
-    """#324 (spec #317, user stories 29 to 42): the install leaves the session-cards mod as the only status bar, and
-    Claude Code in a theme of the plugin's. Each case lifts the named install.ps1 functions and hands them scratch files."""
+    """#324 (spec #317, user stories 37 to 42): the install leaves the session-cards mod as the only status bar; #337
+    (spec #334, user stories 17 to 19) takes out the mod settings earlier installs wrote. Each case lifts the named
+    install.ps1 functions and hands them scratch files."""
 
     setUpClass = classmethod(NewPcBase.setUpClass.__func__)
     tearDownClass = classmethod(NewPcBase.tearDownClass.__func__)
@@ -7653,54 +7653,92 @@ class ModBarInstallBase:
         with open(path, encoding="utf-8") as f:
             return json.load(f)
 
-    # ---- the theme (user stories 29 to 31) ----
-    THEME = SETTINGS_IO + ("Get-StateValue", "Set-StateValue", "Install-PluginTheme")
+    # ---- the retired mod settings (#337, spec #334 user stories 17 and 18) ----
+    RETIRED = SETTINGS_IO + ("Set-StateValue", "Clear-RetiredModSettings")
 
-    def map_theme(self, claude):
-        return self.run_fn(self.THEME, "Install-PluginTheme (Join-Path $in.claude 'settings.json') "
+    def clear_retired(self, claude):
+        return self.run_fn(self.RETIRED, "Clear-RetiredModSettings (Join-Path $in.claude 'settings.json') "
                            "(Join-Path $in.claude 'claude-setup-state.json') $in.claude (Join-Path $in.claude 'backup')",
                            claude=claude)
 
-    def test_a_plain_or_unset_theme_and_the_old_custom_clear_map_to_the_plugins(self):
-        # Q33: an unset theme counts as dark. The replaced value is kept in the state file, so it can be put back.
-        for before, after in ((None, CLEAR), ("dark", CLEAR), ("light", CLEAR_LIGHT), ("custom:clear", CLEAR)):
+    def test_the_retired_themes_become_claude_codes_dark_and_light(self):
+        # Q114: the plugin ships no themes, so nothing may point at them; nor at the older user-level custom:clear, which a
+        # PC that never ran #324's install can still have (#337). The value replaced goes to the state file, over the
+        # record #324's mapping left, so it can be put back; the state file's other keys stay.
+        for before, after in ((CLEAR, "dark"), (CLEAR_LIGHT, "light"), ("custom:clear", "dark")):
             with self.subTest(before=before):
-                settings = {"model": "opus", "env": {"A": "1"}}
-                if before is not None:
-                    settings["theme"] = before
-                claude = self.claude_dir(settings, {"claude-setup-state.json": '{"repo": "C:\\\\r"}'})
-                r = self.map_theme(claude)
-                self.assertEqual((r["Replaced"], r["Theme"]), (before, after))
+                settings = {"model": "opus", "theme": before, "env": {"A": "1"}}
+                state = '{"repo": "C:\\\\r", "replacedTheme": {"theme": null, "with": "%s"}}' % before
+                claude = self.claude_dir(settings, {"claude-setup-state.json": state})
+                r = self.clear_retired(claude)
+                self.assertEqual((r["Replaced"], r["Theme"], r["NoNerdFont"]), (before, after, False))
                 self.assertEqual(self.read_json(os.path.join(claude, "settings.json")), dict(settings, theme=after))
                 state = self.read_json(os.path.join(claude, "claude-setup-state.json"))
                 self.assertEqual(state, {"repo": "C:\\r", "replacedTheme": {"theme": before, "with": after}})
 
-    def test_any_other_theme_is_the_users_pick_and_nothing_is_written(self):
-        # Q29: auto and the other themes stay, the plugin's own included, and the state file keeps its last record.
-        for theme in ("auto", "light-daltonized", "dark-ansi", "Dark", CLEAR, CLEAR_LIGHT, "custom:mine", "custom:other:clear"):
+    def test_any_other_theme_is_left_alone_and_nothing_is_written(self):
+        # The installer maps no theme any more: unset, dark and light need no move and stay, and so do a theme of the
+        # user's own (its file too), another plugin's, and a spelling Claude Code would not read as a retired one (its
+        # theme names are case-sensitive).
+        for theme in (None, "dark", "light", "auto", "light-daltonized", "dark-ansi", "Dark", "custom:mine", "custom:Clear",
+                      "custom:other:clear", "custom:Session-cards:clear", "custom:session-cards:Clear-light"):
             with self.subTest(theme=theme):
+                settings = '{"x": 1}' if theme is None else '{"theme": "%s", "x": 1}' % theme
                 state = '{"replacedTheme": {"theme": "dark", "with": "%s"}}' % CLEAR
-                claude = self.claude_dir('{"theme": "%s", "x": 1}' % theme, {"claude-setup-state.json": state})
+                claude = self.claude_dir(settings, {"claude-setup-state.json": state, "themes/mine.json": "{}"})
                 before = snapshot(claude)
-                r = self.map_theme(claude)
-                self.assertEqual((r["Replaced"], r["Theme"]), (None, None))
+                r = self.clear_retired(claude)
+                self.assertEqual((r["Replaced"], r["Theme"], r["NoNerdFont"]), (None, None, False))
+                self.assertEqual(snapshot(claude), before)
+
+    def test_the_retired_no_nerd_font_switch_leaves_the_settings_env(self):
+        # Q109: the mod recognises a Nerd Font itself, so the switch goes whatever its value and is never written; the
+        # PC's other variables stay. env counts only in its exact case, as Claude Code reads it: a mis-cased Env is no
+        # block to it, and stays as it is.
+        env = {"CLAUDE_CODE_PLUGIN_DIRS": "C:/r/mods/session-cards", "MINE": "x"}
+        for value in ("1", "yes", ""):
+            with self.subTest(value=value):
+                claude = self.claude_dir({"theme": "auto", "env": dict(env, **{NO_NERD_FONT: value})})
+                r = self.clear_retired(claude)
+                self.assertEqual((r["Replaced"], r["Theme"], r["NoNerdFont"]), (None, None, True))
+                self.assertEqual(self.read_json(os.path.join(claude, "settings.json")), {"theme": "auto", "env": env})
+                self.assertFalse(os.path.exists(os.path.join(claude, "claude-setup-state.json")))
+        for text in ('{"Env": {"%s": "1"}, "env": {"%s": "1", "B": "2"}}' % (NO_NERD_FONT, NO_NERD_FONT),
+                     '{"env": {"%s": "1", "B": "2"}, "Env": {"%s": "1"}}' % (NO_NERD_FONT, NO_NERD_FONT)):
+            with self.subTest(text=text):
+                claude = self.claude_dir(text)
+                self.assertTrue(self.clear_retired(claude)["NoNerdFont"])
+                with open(os.path.join(claude, "settings.json"), encoding="utf-8") as f:
+                    after = json.load(f, object_pairs_hook=lambda kv: kv)
+                self.assertEqual(sorted(after), [("Env", [(NO_NERD_FONT, "1")]), ("env", [("B", "2")])])
+        for settings in ({"env": env}, {"Env": {NO_NERD_FONT: "1"}}, {"x": 1}, {"env": "not a block"}):
+            with self.subTest(settings=settings):
+                claude = self.claude_dir(settings)
+                before = snapshot(claude)
+                self.assertFalse(self.clear_retired(claude)["NoNerdFont"])
                 self.assertEqual(snapshot(claude), before)
 
     def test_the_user_level_clear_copy_is_backed_up_and_deleted_and_other_themes_stay(self):
-        # Q31: one theme source remains, the plugin's. A theme of the user's own in the same folder stays.
+        # #324's Q31, kept by #337: the retired copy custom:clear named goes, whatever the theme, after a copy into the
+        # run's backup; a theme of the user's own in the same folder stays.
         old = '{"name": "Clear", "base": "dark"}'
         for theme in ("custom:clear", "auto"):
             with self.subTest(theme=theme):
                 claude = self.claude_dir({"theme": theme}, {"themes/clear.json": old, "themes/mine.json": "{}"})
-                r = self.map_theme(claude)
-                self.assertTrue(r["Removed"])
+                self.assertTrue(self.clear_retired(claude)["Removed"])
                 self.assertEqual(sorted(os.listdir(os.path.join(claude, "themes"))), ["mine.json"])
                 with open(os.path.join(claude, "backup", "themes", "clear.json"), encoding="utf-8") as f:
                     self.assertEqual(f.read(), old)
         claude = self.claude_dir({"theme": "auto"})
         before = snapshot(claude)
-        self.assertFalse(self.map_theme(claude)["Removed"])
+        self.assertFalse(self.clear_retired(claude)["Removed"])
         self.assertEqual(snapshot(claude), before)
+
+    def test_a_theme_and_the_switch_go_in_one_write(self):
+        claude = self.claude_dir({"theme": CLEAR_LIGHT, "env": {NO_NERD_FONT: "1", "A": "1"}})
+        r = self.clear_retired(claude)
+        self.assertEqual((r["Replaced"], r["Theme"], r["NoNerdFont"]), (CLEAR_LIGHT, "light", True))
+        self.assertEqual(self.read_json(os.path.join(claude, "settings.json")), {"theme": "light", "env": {"A": "1"}})
 
     def theme_rows(self, claude, settings_list):
         return self.run_fn(("Test-IsObject", "Get-ExactProperties", "Get-ExactProperty", "Get-ThemeRow"),
@@ -7708,11 +7746,13 @@ class ModBarInstallBase:
 
     def test_the_theme_row_fails_only_a_custom_theme_that_does_not_exist(self):
         # Q34 and user story 41: any built-in, auto, unset or plugin theme passes; a custom:<name> needs its
-        # ~/.claude/themes/<name>.json, or Claude Code falls back to its default theme.
+        # ~/.claude/themes/<name>.json, or Claude Code falls back to its default theme. The session-cards plugin's two
+        # retired themes fail too (#337: it ships none), until the next install moves them to dark and light.
         claude = self.claude_dir(files={"themes/mine.json": "{}"})
         cases = [({}, "unset", True), ({"theme": "auto"}, "auto", True), ({"theme": "dark"}, "dark", True),
                  ({"theme": "light-daltonized"}, "light-daltonized", True), ({"theme": "dark-ansi"}, "dark-ansi", True),
-                 ({"theme": CLEAR}, CLEAR, True), ({"theme": CLEAR_LIGHT}, CLEAR_LIGHT, True),
+                 ({"theme": CLEAR}, CLEAR, False), ({"theme": CLEAR_LIGHT}, CLEAR_LIGHT, False),
+                 ({"theme": "custom:session-cards:other"}, "custom:session-cards:other", True),
                  ({"theme": "custom:other:x"}, "custom:other:x", True), ({"theme": "custom:mine"}, "custom:mine", True),
                  ({"theme": "custom:clear"}, "custom:clear", False), ({"theme": "custom:gone"}, "custom:gone", False),
                  ({"Theme": "custom:gone"}, "unset", True)]   # Claude Code reads only theme, in its own case
@@ -7736,10 +7776,35 @@ class ModBarInstallBase:
         if overflow:
             files.update({"statusbar-overflow/a.json": "{}", "statusbar-overflow/b.json.123.tmp": "{"})
         claude = self.claude_dir(files=files)
+        r, after = self.retire_in(claude, settings)
+        return r, after, claude
+
+    def retire_in(self, claude, settings):
+        """Remove-RetiredStatusBar on the scratch ~/.claude claude: its result and the settings it leaves."""
         r = self.run_fn(self.STATUS_LINE + ("Remove-RetiredStatusBar",),
                         "$s = $in.settings; $r = Remove-RetiredStatusBar $s $in.claude 'C:\\Users\\Home Office'; "
                         "[pscustomobject]@{ Result = $r; Settings = $s }", settings=settings, claude=claude)
-        return r["Result"], r["Settings"], claude
+        return r["Result"], r["Settings"]
+
+    def test_a_retired_file_that_cannot_be_deleted_is_reported_and_the_next_run_deletes_it(self):
+        # #333 (the owner's Q111): a session still running the old bar can hold statusbar.py, or a file in its overflow
+        # folder, open. Each delete Windows refuses is reported with its path and the step goes on (our status line still
+        # leaves settings.json); the next run deletes what is left. The test holds its own scratch files open.
+        files = {"statusbar.py": "# bar", "statusbar-overflow/a.json": "{}", "statusbar-overflow/b.json": "{}"}
+        claude = self.claude_dir(files=files)
+        bar, overflow = os.path.join(claude, "statusbar.py"), os.path.join(claude, "statusbar-overflow")
+        settings = {"statusLine": {"type": "command", "command": self.BAR}, "x": 1}
+        with open(bar, encoding="utf-8"), open(os.path.join(overflow, "a.json"), encoding="utf-8"):
+            r, after = self.retire_in(claude, settings)
+        self.assertEqual(after, {"x": 1})
+        self.assertEqual((r["StatusLine"], r["File"], r["Overflow"], r["KeptFor"]), (True, "failed", False, ""))
+        self.assertEqual([f["Path"] for f in r["Failed"]], [bar, overflow])
+        for f in r["Failed"]:
+            self.assertTrue(f["Error"], f)
+        self.assertTrue(os.path.isfile(bar))
+        r, after = self.retire_in(claude, {"x": 1})
+        self.assertEqual((r["StatusLine"], r["File"], r["Overflow"], r["Failed"]), (False, "deleted", True, []))
+        self.assertEqual(os.listdir(claude), [])
 
     def test_our_status_line_the_copy_and_the_overflow_folder_go(self):
         for command in (self.BAR, self.BAR + " --labels", "python ~/.claude/statusbar.py",
@@ -7748,6 +7813,7 @@ class ModBarInstallBase:
                 r, settings, claude = self.retire({"statusLine": {"type": "command", "command": command}, "x": 1})
                 self.assertEqual(settings, {"x": 1})
                 self.assertEqual((r["StatusLine"], r["File"], r["Overflow"], r["KeptFor"]), (True, "deleted", True, ""))
+                self.assertEqual(r["Failed"], [])
                 self.assertEqual(os.listdir(claude), [])
 
     def test_another_apps_status_line_stays_and_keeps_the_file_only_while_it_calls_it(self):
@@ -7834,74 +7900,6 @@ class ModBarInstallBase:
                           cases=[c for c, _ in self.OWNER_CASES], home=self.OWNER_HOME)
         self.assertEqual(list(zip([c for c, _ in self.OWNER_CASES], out, strict=True)), list(self.OWNER_CASES))
 
-    # ---- the no-Nerd-Font switch (user stories 33 and 34) ----
-    def no_nerd_font(self, settings, font):
-        return self.run_fn(("Test-IsObject", "Get-ExactProperties", "Get-ExactProperty", "Set-NoNerdFontEnv"), "$s = $in.settings; $r = Set-NoNerdFontEnv $s ([bool]$in.font); "
-                           "[pscustomobject]@{ Result = $r; Settings = $s }", settings=settings, font=font)
-
-    def test_the_switch_is_set_only_while_the_pc_has_no_nerd_font(self):
-        # Q42: SESSION_CARDS_NO_NERD_FONT=1 in the settings env makes the mod draw words for its glyphs; it goes once
-        # a Nerd Font is installed, whatever its value, and the PC's other variables stay.
-        env = {"CLAUDE_CODE_PLUGIN_DIRS": "C:/r/mods/session-cards", "MINE": "x"}
-        cases = [({"env": dict(env)}, False, "set", dict(env, SESSION_CARDS_NO_NERD_FONT="1")),
-                 ({"env": dict(env, SESSION_CARDS_NO_NERD_FONT="yes")}, False, "set", dict(env, SESSION_CARDS_NO_NERD_FONT="1")),
-                 ({"env": dict(env, SESSION_CARDS_NO_NERD_FONT="1")}, False, "", dict(env, SESSION_CARDS_NO_NERD_FONT="1")),
-                 ({"env": dict(env, SESSION_CARDS_NO_NERD_FONT="1")}, True, "removed", env),
-                 ({"env": dict(env, SESSION_CARDS_NO_NERD_FONT="yes")}, True, "removed", env),
-                 ({"env": dict(env)}, True, "", env),
-                 ({}, False, "set", {"SESSION_CARDS_NO_NERD_FONT": "1"})]
-        for settings, font, result, after in cases:
-            with self.subTest(settings=settings, font=font):
-                r = self.no_nerd_font(settings, font)
-                self.assertEqual(r["Result"], result)
-                self.assertEqual(r["Settings"].get("env"), after)
-        self.assertEqual(self.no_nerd_font({"x": 1}, True), {"Result": "", "Settings": {"x": 1}})
-
-    def test_the_switch_writes_env_in_its_exact_case_as_claude_code_reads_it(self):
-        # #317 review: Claude Code reads only env, so the switch goes there and a mis-cased Env is never written to,
-        # removed from or counted. A lone Env (no env) is refused, named, as the merge refuses it (Read-SettingsForMerge):
-        # one object cannot hold both spellings, so env cannot be made beside it.
-        def run(text, font):
-            return self.run_fn(self.SETTINGS_IO + ("Set-NoNerdFontEnv", "Get-NoNerdFontRow"),
-                               "$s = ConvertFrom-JsonExact $in.text; try { $r = Set-NoNerdFontEnv $s ([bool]$in.font) } "
-                               "catch { return [pscustomobject]@{ Error = $_.Exception.Message } }; "
-                               "[pscustomobject]@{ Result = $r; After = (ConvertTo-SettingsJson $s); "
-                               "Row = (Get-NoNerdFontRow $s ([bool]$in.font)).Ok }", text=text, font=font)
-
-        switch = "SESSION_CARDS_NO_NERD_FONT"
-        cases = [('{"Env": {"%s": "1"}, "env": {"B": "2"}}' % switch, False,
-                  "set", {"Env": {switch: "1"}, "env": {"B": "2", switch: "1"}}),
-                 ('{"env": {"B": "2"}, "Env": {"%s": "1"}}' % switch, False,
-                  "set", {"env": {"B": "2", switch: "1"}, "Env": {switch: "1"}}),
-                 ('{"Env": {"%s": "1"}, "env": {"%s": "1"}}' % (switch, switch), True,
-                  "removed", {"Env": {switch: "1"}, "env": {}}),
-                 ('{"Env": {"%s": "1"}}' % switch, True, "", {"Env": {switch: "1"}})]
-        for text, font, result, after in cases:
-            with self.subTest(text=text, font=font):
-                r = run(text, font)
-                self.assertEqual((r.get("Result"), json.loads(r["After"])), (result, after), r)
-                self.assertTrue(r["Row"])   # the row reads what the install wrote
-        for text in ('{"Env": {"A": "1"}}', '{"Env": {"%s": "1"}}' % switch):
-            with self.subTest(text=text):
-                r = run(text, False)
-                self.assertEqual(list(r), ["Error"])
-                self.assertIn("Env", r["Error"])
-                self.assertIn("Rename it to env", r["Error"])
-
-    def test_the_no_nerd_font_row_wants_the_switch_exactly_while_there_is_no_nerd_font(self):
-        # Q42: the row Set-NoNerdFontEnv answers. Claude Code reads env in its own case only (Env is no block to it).
-        cases = [({}, True, "unset", True), ({"env": {"A": "1"}}, True, "unset", True),
-                 ({"env": {"SESSION_CARDS_NO_NERD_FONT": "1"}}, True, "1", False),
-                 ({"env": {"SESSION_CARDS_NO_NERD_FONT": "1"}}, False, "1", True),
-                 ({"env": {"SESSION_CARDS_NO_NERD_FONT": "yes"}}, False, "yes", False),
-                 ({}, False, "unset", False), ({"Env": {"SESSION_CARDS_NO_NERD_FONT": "1"}}, False, "unset", False)]
-        out = self.run_fn(("Test-IsObject", "Get-ExactProperties", "Get-ExactProperty", "Get-NoNerdFontRow"),
-                          "@(foreach ($c in $in.cases) { Get-NoNerdFontRow $c[0] ([bool]$c[1]) })", cases=[c[:2] for c in cases])
-        for (settings, font, actual, ok), r in zip(cases, out, strict=True):
-            with self.subTest(settings=settings, font=font):
-                self.assertEqual((r["Actual"], r["Ok"]), (actual, ok))
-                self.assertEqual(r["Expected"], "unset (a Nerd Font is installed)" if font else "1 (no Nerd Font on this PC)")
-
 
 per_engine(ModBarInstallBase, globals())
 
@@ -7916,13 +7914,25 @@ def install_block():
 class ModBarInstallStaticTest(unittest.TestCase):
     """Where #324's steps run: the full install only, after the settings merge, with -Check reading."""
 
-    def test_the_theme_is_mapped_on_full_installs_only_after_the_merge(self):
-        # Q33: full installs only, so -Check writes nothing and -Project leaves the PC's theme alone.
+    def test_the_retired_mod_settings_go_on_full_installs_only_after_the_merge(self):
+        # #337: full installs only (-SkipFont and -KeepFont too), so -Check writes nothing and -Project leaves the PC's
+        # settings alone; after the merge, which keeps the PC's theme and env keys.
         block, tail = install_block()
-        call = ("$theme = Install-PluginTheme $settingsPath $stateFile $claudeDir $backup")
-        self.assertEqual(re.findall(r"(?m)^\s*(\$\w+ = Install-PluginTheme .*)$", read("install.ps1")), [call])
+        call = "$retired = Clear-RetiredModSettings $settingsPath $stateFile $claudeDir $backup"
+        self.assertEqual(re.findall(r"(?m)^\s*(\$\w+ = Clear-RetiredModSettings .*)$", read("install.ps1")), [call])
         self.assertLess(block.index("Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $current)"), block.index(call))
-        self.assertNotIn("Install-PluginTheme", tail)
+        step = block[block.index("# 7. "):block.index("# 8. ")]
+        self.assertIn(call, step)
+        self.assertNotIn("$SkipFont", step)
+        self.assertNotIn("Clear-RetiredModSettings", tail)
+
+    def test_no_theme_is_mapped_and_the_no_nerd_font_switch_is_never_written(self):
+        # #337 (Q109, Q114): the installer's theme mapping and no-Nerd-Font switch retire, the switch's row with them.
+        text = read("install.ps1")
+        for gone in ("Install-PluginTheme", "Set-NoNerdFontEnv", "Get-NoNerdFontRow", "'No-Nerd-Font switch'"):
+            self.assertNotIn(gone, text)
+        _block, tail = install_block()
+        self.assertNotIn("SESSION_CARDS_NO_NERD_FONT", tail)
 
     def test_the_theme_row_reads_the_installed_settings(self):
         _block, tail = install_block()
@@ -7942,26 +7952,12 @@ class ModBarInstallStaticTest(unittest.TestCase):
         self.assertLess(step5.index("$cur = ConvertFrom-JsonExact (Read-Utf8 $settingsPath)"), step5.index(call))
         self.assertLess(step5.index(call), step5.index("Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $cur)"))
         self.assertIn("$bar.KeptFor", step5)
+        # #333: a delete that failed is a warning naming the path, and the run goes on to the next step.
+        self.assertIn("foreach ($f in $bar.Failed) { Write-Color", step5)
         for gone in ("Join-Path $repo 'statusbar.py'", "Test-StatusBar", "Set-StatusLineLabels", "Test-BashRunnable",
                      "Write-Step 'Status bar check'", "--demo-json", "$barSettings"):
             self.assertNotIn(gone, text)
         self.assertNotIn("Remove-RetiredStatusBar", tail)
-
-    def test_the_switch_follows_the_font_step_on_every_full_install_and_has_its_row(self):
-        # After step 6 (and under -SkipFont too, which skips only the font install), so the run that installs a Nerd
-        # Font takes the switch out; -Check only reads it.
-        block, tail = install_block()
-        call = "$fontSwitch = Set-NoNerdFontEnv $switchSettings $hasNerdFont"
-        self.assertEqual(re.findall(r"(?m)^\s*(\$\w+ = Set-NoNerdFontEnv .*)$", read("install.ps1")), [call])
-        step = block[block.index("# 6b. "):block.index("# 7. ")]
-        self.assertLess(block.index("# 6. Nerd Font"), block.index("# 6b. "))
-        self.assertNotIn("if (-not $SkipFont)", step)
-        for line in ("$hasNerdFont = @(Get-NerdFontFiles).Count -gt 0", "$switchSettings = ConvertFrom-JsonExact (Read-Utf8 $settingsPath)",
-                     "Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $switchSettings) + \"`n\")"):
-            self.assertIn(line, step)
-        self.assertIn("$fontRow = Get-NoNerdFontRow $installed (@(Get-NerdFontFiles).Count -gt 0)", tail)
-        rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow 'No-Nerd-Font switch' ")]
-        self.assertEqual(rows, ["Add-SameRow 'No-Nerd-Font switch' $fontRow.Expected $fontRow.Actual $fontRow.Ok"])
 
 
 class SessionCardsDirBase:
@@ -8564,7 +8560,8 @@ class OneDriveSyncStaticTest(unittest.TestCase):
         helps = re.findall(r"(?m)^ {1,2}(\d+)\. (\w+)", text[:text.index(".PARAMETER")])
         self.assertEqual([int(n) for n, _ in helps], list(range(1, 13)))
         labels = re.findall(r"(?m)^ {0,2}# (\d+[a-z]?)\. ", text[text.index(INSTALL_BLOCK):])
-        self.assertEqual(labels, ["1", "2", "3", "3b", "3c", "3d", "4", "4b", "4c", "5", "6", "6b", "7", "8", "9", "10",
+        # 6b, the no-Nerd-Font switch, went with #337.
+        self.assertEqual(labels, ["1", "2", "3", "3b", "3c", "3d", "4", "4b", "4c", "5", "6", "7", "8", "9", "10",
                                   "10b", "10c", "10d", "11"])
         block = text[text.index(INSTALL_BLOCK):]
         for label, words in (("2", "Clean slate"), ("4", "Merge settings.json"), ("4b", "The OneDrive sync"), ("4c", "The designer"),
@@ -8614,8 +8611,7 @@ class NewPcStaticTest(unittest.TestCase):
         # theme and statusLine go through their row functions (Get-ThemeRow, Get-StatusLineRow), which read them so.
         for line in ("$envProp = Get-ExactProperty $installed 'env'",
                      "$userMemoryProp = Get-ExactProperty $userSettings 'autoMemoryDirectory'",
-                     "$themeRow = Get-ThemeRow $installed $claudeDir", "$slRow = Get-StatusLineRow $installed",
-                     "$fontRow = Get-NoNerdFontRow $installed "):
+                     "$themeRow = Get-ThemeRow $installed $claudeDir", "$slRow = Get-StatusLineRow $installed"):
             self.assertTrue(line in text, line)
 
     def test_the_install_reads_and_writes_settings_json_with_every_key(self):
@@ -8623,12 +8619,12 @@ class NewPcStaticTest(unittest.TestCase):
         text = read("install.ps1")
         self.assertEqual(re.findall(r"Read-Utf8 \$settingsPath \| ConvertFrom-Json", text), [])
         reads = re.findall(r"ConvertFrom-JsonExact \(Read-Utf8 \$settingsPath\)", text)
-        self.assertEqual(len(reads), 3)   # step 5's, step 6b's and Install-PluginTheme's (step 7)
+        self.assertEqual(len(reads), 2)   # step 5's and Clear-RetiredModSettings' (step 7)
         # PR #172 round 2: the merge's read refuses keys that differ only in case; the later reads get its output.
         self.assertIn("$current = Read-SettingsForMerge $settingsPath\n", text.replace("\r\n", "\n"))
         writes = re.findall(r"Write-Utf8NoBom \$settingsPath (.*)", text)
         self.assertEqual(writes, ['((ConvertTo-SettingsJson $settings) + "`n")', '((ConvertTo-SettingsJson $current) + "`n")',
-                                  '((ConvertTo-SettingsJson $cur) + "`n")', '((ConvertTo-SettingsJson $switchSettings) + "`n")'])
+                                  '((ConvertTo-SettingsJson $cur) + "`n")'])
 
     def test_the_checks_read_the_settings_once_and_never_unguarded(self):
         # Before the first install there is no ~/.claude/settings.json: a raw read would print .NET exceptions (#92).

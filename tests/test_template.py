@@ -7,8 +7,8 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Keys the template once held and no longer may: each is back at Claude Code's default. theme and statusLine left with
-# #324 (spec #317): the install maps a plain or unset theme to the session-cards plugin's own and pins none, and the
-# mod draws the status bar, so no status line command of ours is set.
+# #324 (spec #317): the install pins no theme (#337: it only moves the retired ones, the session-cards plugin's two and
+# the older custom:clear, to dark and light), and the mod draws the status bar, so no status line command of ours is set.
 REMOVED_KEYS = (
     "enabledPlugins", "extraKnownMarketplaces", "hooks", "deniedMcpServers",
     "enableArtifact", "disableArtifact", "enableWorkflows", "theme", "statusLine",
@@ -49,7 +49,7 @@ class TemplatePolicyTest(unittest.TestCase):
             "syncClaudeAiPlugins", "syncClaudeAiSkills", "disableClaudeAiConnectors",
         ]))
         self.assertEqual(t["permissions"], {"defaultMode": "bypassPermissions", "deny": list(ARTIFACT_DENIES)})
-        # SESSION_CARDS_NO_NERD_FONT is the install's to write, only on a PC without a Nerd Font (#324), never the template's.
+        # SESSION_CARDS_NO_NERD_FONT, #324's no-Nerd-Font switch, is retired (#337): the install takes it out, and no one writes it.
         self.assertEqual(sorted(t["env"]), ["CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION", "CLAUDE_CODE_NATIVE_CURSOR", "CLAUDE_CODE_PLUGIN_DIRS"])
 
     def test_the_kept_pieces_are_wired(self):
