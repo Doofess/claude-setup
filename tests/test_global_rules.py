@@ -423,6 +423,11 @@ class SkillCopyTest(unittest.TestCase):
         for name in ("base check", "tip merge"):
             self.assertIn(name, bullets[during[0]])
         self.assertIn("`tdd`", bullets[during[0]])
+        # #347 (the owner's Q146): its review of the integration tip is the spec PR's one review round, both reviews
+        # through `pre-merge-review`'s steps, its fixes recorded as fixes of that commit and nothing reviewed again.
+        for phrase in ("the pull request's one review round", "the `pre-merge-review` skill's steps",
+                       "the integration tip", "fixes of that reviewed commit", "no second review at the merge"):
+            self.assertIn(phrase, sentence(bullets[during[0]], "one review round"))
         # PR #121 review (SIM 0006): Matt's steps renumber, so the step is named by what it does, never by its number.
         self.assertNotRegex(text, r"(?i)\bsteps? \d", text)
         sentences = [s for line in text.splitlines() for s in re.split(r"(?<=\.)\s+", line)]
