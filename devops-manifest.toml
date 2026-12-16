@@ -21,10 +21,11 @@ decided = "#182, #190, #285"
 [feature.agent-docs-writer]
 name = "docs-writer builder"
 status = "shipped"
+spec = "#334"
 area = "skill-writer"
 does = "The roster's Sonnet medium builder for docs-led tickets (README.md, docs/, terminal/README.md, docs/images), in a worktree of its own per ticket; a code ticket's own doc lines stay with its builder."
 needs = ["feature:builder-ticket-loop", "feature:guard-git-builder"]
-decided = "#75, #78"
+decided = "#75, #78, #345"
 
 [feature.agent-engine-scout]
 name = "engine-scout"
@@ -49,7 +50,7 @@ spec = "#334"
 area = "skill-writer"
 does = "The roster's Opus high builder for installer tickets (install.ps1, the launchers, the template, terminal/, clean_slate.py, shell_matrix.py, the lint and package pins), in a worktree of its own per ticket; it preloads Matt's tdd and tests at its standing seams."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
-decided = "#75, #78, #317, #326"
+decided = "#75, #78, #317, #326, #345"
 
 [feature.agent-lead]
 name = "claude-setup's lead agent"
@@ -105,10 +106,11 @@ decided = "#75, #78"
 [feature.agent-skill-writer]
 name = "skill-writer builder"
 status = "shipped"
+spec = "#334"
 area = "skill-writer"
 does = "The roster's Opus high builder for what agents read and run (skills/ and their scripts, .claude/, the designer plugin plugins/designer/, workflows/, the suite runner, global/CLAUDE.md, CLAUDE.md), in a worktree of its own per ticket; it preloads Matt's tdd and writing-for-agents."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
-decided = "#75, #78, #103"
+decided = "#75, #78, #103, #345"
 
 [feature.agent-statusbar-dev]
 name = "statusbar-dev builder"
@@ -155,10 +157,11 @@ decided = "#334"
 [feature.builder-ticket-loop]
 name = "Builders' ticket loop"
 status = "shipped"
+spec = "#334"
 area = "skill-writer"
 does = "Each builder's file's loop: read the ticket, building only from its body and owner, member or collaborator comments; on a clean worktree on its own branch, reset to the integration tip whatever HEAD holds, before any commit of its own (a resume checks its worktree and branch and goes on from where it stopped, redoing a base step it stopped inside); red then green at its standing seams, listing under them a new test module the brief or ticket names or the lead agreed; fix the doc lines the change makes false; run the whole suite once, unpiped, a result counting only with its counts line; commit with Refs #n; merge the integration tip; report under 150 words. It changes files with Edit or Write and never pushes."
 needs = ["feature:suite-runner", "feature:guard-git-builder"]
-decided = "#75, #101, #111, #222, #256, #273, #278, #314"
+decided = "#75, #101, #111, #222, #256, #273, #278, #314, #345"
 
 [feature.claude-md-agent-skills-block]
 name = "Agent skills block"
