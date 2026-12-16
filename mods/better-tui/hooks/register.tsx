@@ -372,6 +372,8 @@ export type AgentRecord = {
   finishedAt?: number
   tokens: number
   action?: string
+  /** The id of the agent whose loop spawned it (agent.spawn's `parentAgentId`); absent when the main loop did. */
+  parent?: string
 }
 
 /** The task statuses (d.ts AgentInfo.taskStatus) of an agent that still runs: any other has ended. */
@@ -1353,6 +1355,7 @@ export const register: Register = on => {
         background: e.background,
         startedAt: now,
         tokens: 0,
+        ...(e.parentAgentId === undefined ? {} : { parent: e.parentAgentId }),
       })
 
       if (result.agentId !== undefined) {
@@ -1921,8 +1924,8 @@ export const register: Register = on => {
   // A subagent's row in the task list under the hint line (#356): its agent row, as the transcript draws it, after the
   // engine's pointer, connector and bullet, which stay the engine's as the `● main` row does (d.ts 2.1.348 AgentRow: a
   // tree "stands for everything after the row's pointer, connector and bullet"; not raised for `main`). A tree loses the
-  // engine's right column (observed, agent-wiki shared/notes/claude-code/2026-12-16-mod-colour-reach-dark-table-
-  // 2.1.348.md), so the mod draws the time and tokens there itself, at the body's right edge. The draw reads only what
+  // engine's right column (observed, agent-wiki shared/notes/claude-code/2026-12-16-light-bg-grey-text-2.1.348.md,
+  // section 3), so the mod draws the time and tokens there itself, at the body's right edge. The draw reads only what
   // the mod holds: the agent's record, the props, the colour its spawn looked up, the palette; no file.
   on('ui.render', { component: 'AgentRow' }, async ($, e, next) => {
     const props = e.props
@@ -1967,7 +1970,15 @@ export const register: Register = on => {
     const pulse = pulsing ? neon(await read($, neonTick)) : undefined
     const head = agentHead(ink, await keptColour(defs, row.type), row, pulse, none)
     const tail = record === undefined && !running ? row.tokens : `${row.elapsed} · ${row.tokens}`
-    const columns = props.columns
+    // `columns` is a top-level row's body; a nested row's connector takes two of them a level (d.ts 2.1.348, AgentRow).
+    // The levels: its parent, then each parent's own as the mod saw it spawn (a parent it never saw ends the count).
+    let depth = 0
+
+    for (let parent = props.parentId; parent !== undefined && depth < 16; parent = known(parent)?.parent) {
+      depth++
+    }
+
+    const columns = props.columns === undefined ? undefined : props.columns - 2 * depth
     const room = columns === undefined ? Number.POSITIVE_INFINITY : columns - cellsOf(head) - 2 - 3 - tail.length
     const action = `  ${cut(row.action, room)}`
     const gap = columns === undefined ? 3 : Math.max(3, columns - cellsOf(head) - [...action].length - tail.length)

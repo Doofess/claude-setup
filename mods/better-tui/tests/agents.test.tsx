@@ -1117,6 +1117,8 @@ test("a running agent's task-list row is its agent row: state, name, model, effo
 
   const verb = await ui.find({ type: 'Text', text: /^Running Agent$/ })
   expect(verb?.props).toMatchObject({ color: INK.permission, bold: true })
+  // An agent whose definition sets no colour has no chip: its name in the text colour after one space.
+  expect((await looks(ui)).slice(1, 2)).toEqual([[' worker', INK.text, undefined, false]])
   expect((await ui.find({ type: 'Text', text: /Sonnet/ }))?.props.color).toBe(INK.ide)
   expect((await ui.find({ type: 'Text', text: /^high$/ }))?.props.color).toBe(INK.error)
   expect((await ui.find({ type: 'Text', text: /48s · 72k$/ }))?.props.color).toBe(INK.text)
@@ -1146,6 +1148,17 @@ for (const background of [REFERENCE, '#f6f5f3']) {
     const { agentId } = await $.agent.spawn({ prompt: 'Do Task 1', description: 'Implement Task 1', subagentType: 'blue-agent', tool_use_id: TU, background: true } as never)
     await step($, agentId as string)
     await time.advance(48_000)
+
+    // Running, it wears its chip too.
+    const running = await $.ui.mount(TASK(agentId as string, { type: 'blue-agent' }))
+    expect(await line(running)).toMatch(/^Running Agent  blue-agent  · \u{F06A9} Sonnet \u{F0E7} high {2}Implement Task 1 +48s · 72k$/u)
+    expect((await looks(running)).slice(0, 3)).toEqual([
+      ['Running Agent', ink.permission, undefined, true],
+      [' ', ink.text, undefined, false],
+      [' blue-agent ', ink.chipText, ink.chipBlue, false],
+    ])
+    await running.unmount()
+
     await finish($, agentId as string)
     await time.advance(30_000)
 
@@ -1207,6 +1220,42 @@ test("under NO_COLOR a coloured agent's task-list row has no colour and no chip,
   expect(await line(ui)).toMatch(/^Running Agent blue-agent · \u{F06A9} Sonnet {2}Implement Task 1 +0s · 0$/u)
   expect((await looks(ui)).filter(([, color, fill]) => color !== undefined || fill !== undefined)).toEqual([])
   await ui.unmount()
+})
+
+test("a nested agent's row ends two cells short of the top-level body for each level, its connector taking them", async ($, on) => {
+  mock.clock(on)
+  mock.env(on, ICONS)
+  on('session.cwd', () => ({ value: 'C:/dev' }))
+  // Each spawn its own id, so an agent's parent can be one the mod knows.
+  on('agent.spawn', (_, e) => ({ model: 'claude-sonnet-5-5', agentId: `id-${e.tool_use_id}` }))
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>engine</Text>
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  // A spawn inside an agent's loop names it as `parentAgentId` (d.ts 2.1.348 at 196 and 667); its AgentRow as
+  // `parentId` (at 236). `columns` is a top-level row's body: "a nested row's connector takes two a level of them" (16157-16159).
+  const outer = await $.agent.spawn({ prompt: 'p', description: 'Outer', subagentType: 'worker', tool_use_id: 'o', background: true } as never)
+  const inner = await $.agent.spawn({ prompt: 'p', description: 'Inner', subagentType: 'worker', tool_use_id: 'i', background: true, parentAgentId: outer.agentId } as never)
+
+  const width = async (id: string, parentId?: string) => {
+    const ui = await $.ui.mount(TASK(id, parentId === undefined ? {} : { parentId }))
+    const text = await line(ui)
+    await ui.unmount()
+
+    return [text.endsWith(' 0s · 0'), cells(text)]
+  }
+
+  expect(await width(outer.agentId as string)).toEqual([true, 100])
+  expect(await width(inner.agentId as string, outer.agentId)).toEqual([true, 98])
+  // Its parent's own parent, as the mod saw it spawn: two levels in.
+  const deepest = await $.agent.spawn({ prompt: 'p', description: 'Deepest', subagentType: 'worker', tool_use_id: 'd', background: true, parentAgentId: inner.agentId } as never)
+  expect(await width(deepest.agentId as string, inner.agentId)).toEqual([true, 96])
+  // A parent the mod never saw: one level, as far as it knows.
+  expect(await width('never-seen', 'unknown-parent')).toEqual([true, 98])
 })
 
 test("the engine keeps a hidden row, one its person's settings draw, a teammate's, and every other surface's", async ($, on) => {
