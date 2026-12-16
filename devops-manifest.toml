@@ -208,15 +208,16 @@ name = "better-tui README"
 status = "being built"
 spec = "#334"
 area = "docs-writer"
-does = "A README in the plugin's folder for people who install it: install, turning on auto-update, updating, what the bar and cards show with pictures, Nerd Font recognition and its override, TERMINAL_BACKGROUND, the status line step-aside, and that it is built and tested on Windows; the repo README links to it."
-decided = "#334"
+does = "mods/better-tui/README.md, a README in the plugin's folder for people who install it: the install command, turning on auto-update for the marketplace, the manual update, what the bar and cards show with pictures from docs/images, Nerd Font recognition and its override (a font change needs a restart; an editor built on VS Code that sets TERM_PROGRAM=vscode needs BETTER_TUI_NERD_FONT), TERMINAL_BACKGROUND, the status line step-aside, and that it is built and tested on Windows; the repo README links to it. Built (#343)."
+needs = ["feature:better-tui-marketplace", "feature:docs-images"]
+decided = "#334, #343"
 
 [feature.docs-images]
 name = "Docs pictures"
 status = "shipped"
 spec = "#334"
 area = "docs-writer"
-does = "docs/images/: the status bar (statusbar.png and statusbar-light.png, statusbar-narrow.png, hint-overflow.png) and the session cards (session-cards.png and session-cards-light.png) the README and the manual show, on a dark and a light background where colour is the point, each a real window from the live checker and never drawn by hand."
+does = "docs/images/: the status bar (statusbar.png and statusbar-light.png, statusbar-narrow.png, hint-overflow.png) and the session cards (session-cards.png and session-cards-light.png) the README and the manual show, on a dark and a light background where colour is the point, each a real window from the live checker and never drawn by hand; the better-tui README (mods/better-tui/README.md) shows them by relative path, and an agent-row picture follows #348's chip."
 needs = ["feature:agent-live-checker", "feature:skill-live-check-capture"]
 decided = "#23, #68, #317"
 
@@ -225,7 +226,7 @@ name = "The manual"
 status = "shipped"
 spec = "#334"
 area = "docs-writer"
-does = "docs/manual.md, the full manual: what you see (the mod's bar and cards, each shown on a dark and a light background), the team lead, lead agents and the `lead` command, the roster, setting up a new Windows machine, the clean slate, the check (run through `lead` as /setup:setup-check), changing something, daily habits, a reference, and the dated history; the README stays short and points here."
+does = "docs/manual.md, the full manual: what you see (better-tui's bar and cards, each shown on a dark and a light background, with no themes and the font read from the terminal), the team lead, lead agents and the `lead` command, the roster, setting up a new Windows machine, the clean slate, the check (run through `lead` as /setup:setup-check), changing something, daily habits, a reference, and the dated history; the README stays short and points here."
 needs = ["feature:docs-readme"]
 decided = "#68, #317"
 
@@ -250,7 +251,7 @@ name = "Manual: setting up a machine"
 status = "shipped"
 spec = "#334"
 area = "docs-writer"
-does = "The manual's step-by-step setup of a new Windows PC (the plugin copies and the designer and lead launchers included), the clean slate, how to run the check (`lead` in the clone, then /setup:setup-check) and the same-screen-on-every-PC section, kept in line with what install.ps1 does."
+does = "The manual's step-by-step setup of a new Windows PC (the plugin copies and the designer and lead commands included; the install is a clone or a pull, then `install.ps1` under pwsh, with no launchers), the clean slate, how to run the check (`lead` in the clone, then /setup:setup-check) and the same-screen-on-every-PC section, kept in line with what install.ps1 does."
 needs = ["feature:docs-manual", "feature:installer-check", "feature:installer-clean-slate"]
 decided = "#68, #117"
 
@@ -259,7 +260,7 @@ name = "Manual: the reference"
 status = "shipped"
 spec = "#334"
 area = "docs-writer"
-does = "The manual's reference: what goes where (the plugin copies and both launchers included), status bar details (the mod's bar, its palette and layout), user level against project level and lead agents, the connectors switch and the artifacts switch (four tool deny rules and the artifact-* skill trims) with what each turns off, the settings merge rules and the tool policy."
+does = "The manual's reference: what goes where (the plugin copies and the designer and lead commands included, better-tui installed from the marketplace), status bar details (the mod's bar, its palette and layout), user level against project level and lead agents, the connectors switch and the artifacts switch (four tool deny rules and the artifact-* skill trims) with what each turns off, the settings merge rules and the tool policy."
 needs = ["feature:docs-manual"]
 decided = "#68, #79, #317"
 
@@ -268,9 +269,9 @@ name = "The README"
 status = "shipped"
 spec = "#334"
 area = "docs-writer"
-does = "README.md, the short front page: what the setup is, what is in it, user level (connectors and artifacts off) against a project's lead agent (the `lead` command, the lead and designer plugins, a plain session loading user level alone), the engineered parts and the status bar pictures (dark, and light beside the status bar section), written in plain language with the detail left to the manual."
-needs = ["feature:docs-images"]
-decided = "#23, #68, #317"
+does = "README.md, the short front page: what the setup is, what is in it, user level (connectors and artifacts off) against a project's lead agent (the `lead` command, the lead and designer plugins, a plain session loading user level alone), the engineered parts and the status bar pictures (dark, and light beside the status bar section), the install (clone or pull, then Claude Code runs install.ps1, or `pwsh -NoProfile -File install.ps1`; no launchers) and a link to the better-tui README, written in plain language with the detail left to the manual."
+needs = ["feature:docs-images", "feature:docs-better-tui-readme"]
+decided = "#23, #68, #317, #334, #343"
 
 [feature.docs-readme-roster]
 name = "README: the lead and the roster"
@@ -293,9 +294,9 @@ name = "Terminal profile note"
 status = "shipped"
 spec = "#334"
 area = "docs-writer"
-does = "terminal/README.md, four lines on the terminal/ files: profile.json, this PC's measured Windows Terminal font (the face and cell height), how install.ps1 writes it (-KeepFont and -SkipFont) with no colour scheme since #324, the no-Nerd-Font switch the mod's icons need, and vscode.json and vscode-retired.json (the VS Code font and contrast, and the Campbell colours an install takes back)."
-needs = ["feature:installer-terminal-font", "feature:installer-no-nerd-font", "feature:installer-vscode-terminal"]
-decided = "#17, #317, #324"
+does = "terminal/README.md, four lines on the terminal/ files: profile.json, this PC's measured Windows Terminal font (the face and cell height), how install.ps1 writes it (-KeepFont and -SkipFont) with no colour scheme since #324, that better-tui draws icons only where it recognises a Nerd Font in the font setting, and vscode.json and vscode-retired.json (the VS Code font and contrast, and the Campbell colours an install takes back)."
+needs = ["feature:installer-terminal-font", "feature:session-cards-nerd-font-detection", "feature:installer-vscode-terminal"]
+decided = "#17, #317, #324, #334"
 
 [feature.global-rule-devops-manifest]
 name = "Global rule: the DevOps manifest"

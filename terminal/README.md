@@ -1,4 +1,4 @@
 `profile.json` is this PC's measured Windows Terminal font (2026-10-23): the face and cell height.
-`install.ps1` writes it into `profiles.defaults` of Windows Terminal's `settings.json` (`-KeepFont` and `-SkipFont` keep the machine's own) and its `Same experience` step checks it. It sets no colour scheme since #324: every profile keeps its own, a light one included, and the `session-cards` mod works out its colours from the terminal background.
-The mod's icons need a Nerd Font's glyph widths; with `SESSION_CARDS_NO_NERD_FONT` set it draws words instead. The install no longer sets it, and takes out the one earlier installs set (#337).
+`install.ps1` writes it into `profiles.defaults` of Windows Terminal's `settings.json` (`-KeepFont` and `-SkipFont` keep the machine's own) and its `Same experience` step checks it. It sets no colour scheme since #324: every profile keeps its own, a light one included, and better-tui works out its colours from the terminal background.
+better-tui draws its icons only where it recognises a Nerd Font in the terminal's font setting, such as the one in `profile.json`, and words otherwise.
 `vscode.json` holds what the install sets in VS Code's terminal (the font and a contrast ratio of 1); `vscode-retired.json` holds the Campbell colours earlier installs set there, which an install takes back while each still holds that value.
