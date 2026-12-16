@@ -135,8 +135,8 @@ name = "better-tui generated themes"
 status = "being built"
 spec = "#353"
 area = "mod-dev"
-does = "Writes two Claude Code themes, better-tui-dark and better-tui-light, in the config folder's themes folder, each the reference colours after colour correction for the latest terminal background of its kind (base dark or light, so syntax and markdown use Claude Code's table for that kind); each session keeps its own kind's file current, written at session start and on a background change only when its text would differ; none under NO_COLOR, plain dark for an unknown background; the user picks one in /theme and better-tui never changes the setting."
-needs = ["feature:better-tui-reference-colours", "feature:session-cards-computed-colours", "feature:session-cards-terminal-background"]
+does = "Writes two Claude Code themes, better-tui-dark and better-tui-light (shown in /theme as \"better-tui dark\" and \"better-tui light\"), in the config folder's themes folder, each the reference colours after colour correction for the latest terminal background of its kind (base dark or light, so syntax and markdown use Claude Code's table for that kind); a running session using one redraws when its file changes; each session keeps its own kind's file current, written at session start and on a background change only when its text would differ; none under NO_COLOR, and for a background the mod falls back to (session-cards-terminal-background) the kind that fallback gives; the user picks one in /theme and better-tui never changes the setting."
+needs = ["feature:better-tui-reference-colours", "feature:session-cards-computed-colours", "feature:session-cards-terminal-background", "Claude Code's custom theme files (name, base, overrides), which a running session reloads (2.1.348)", "the mod's file writer"]
 decided = "#353"
 
 [feature.better-tui-marketplace]
@@ -153,6 +153,7 @@ status = "being built"
 spec = "#353"
 area = "mod-dev"
 does = "One table of the colours Claude Code's dark theme draws (68 keys, measured on 2.1.348 by drawing each one, as no API returns them), the start of every colour better-tui draws or writes; pinned by a test and measured again by engine-scout after each Claude Code update, a changed value becoming a patch release."
+needs = ["feature:agent-engine-scout"]
 decided = "#353"
 
 [feature.better-tui-releases]
