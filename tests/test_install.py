@@ -7128,7 +7128,8 @@ class NewPcBase:
             with self.subTest(settings=settings):
                 claude = tempfile.mkdtemp(dir=self.tmp)
                 r = self.run_fn(self.SETTINGS_IO + ("Remove-VisualSettings", "Remove-RetiredStatusBar", "Write-Utf8NoBom",
-                                                    "Set-StateValue", "Clear-RetiredModSettings", "Get-StatusLineNote"),
+                                                    "Set-StateValue", "Get-RetiredPluginThemes", "Clear-RetiredModSettings",
+                                                    "Get-StatusLineNote"),
                                 "$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
                                 "$before = ConvertTo-SettingsJson (ConvertFrom-JsonExact $in.text); "
                                 "$t = ConvertTo-SettingsJson (Merge-ClaudeSettings (ConvertFrom-JsonExact $before) $tpl 'C:\\r'); "
@@ -7825,7 +7826,7 @@ NO_NERD_FONT = "SESSION_CARDS_NO_NERD_FONT"   # #324's no-Nerd-Font switch, reti
 
 
 class ModBarInstallBase:
-    """#324 (spec #317, user stories 37 to 42): the install leaves the session-cards mod as the only status bar; #337
+    """#324 (spec #317, user stories 37 to 42): the install leaves the mod (better-tui) as the only status bar; #337
     (spec #334, user stories 17 to 19) takes out the mod settings earlier installs wrote. Each case lifts the named
     install.ps1 functions and hands them scratch files."""
 
@@ -7854,7 +7855,7 @@ class ModBarInstallBase:
             return json.load(f)
 
     # ---- the retired mod settings (#337, spec #334 user stories 17 and 18) ----
-    RETIRED = SETTINGS_IO + ("Set-StateValue", "Clear-RetiredModSettings")
+    RETIRED = SETTINGS_IO + ("Set-StateValue", "Get-RetiredPluginThemes", "Clear-RetiredModSettings")
 
     def clear_retired(self, claude):
         return self.run_fn(self.RETIRED, "Clear-RetiredModSettings (Join-Path $in.claude 'settings.json') "
@@ -7941,7 +7942,7 @@ class ModBarInstallBase:
         self.assertEqual(self.read_json(os.path.join(claude, "settings.json")), {"theme": "light", "env": {"A": "1"}})
 
     def theme_rows(self, claude, settings_list):
-        return self.run_fn(("Test-IsObject", "Get-ExactProperties", "Get-ExactProperty", "Get-ThemeRow"),
+        return self.run_fn(("Test-IsObject", "Get-ExactProperties", "Get-ExactProperty", "Get-RetiredPluginThemes", "Get-ThemeRow"),
                            "@(foreach ($s in $in.all) { Get-ThemeRow $s $in.claude })", all=settings_list, claude=claude)
 
     def test_the_theme_row_fails_only_a_custom_theme_that_does_not_exist(self):
@@ -8053,7 +8054,7 @@ class ModBarInstallBase:
         for (settings, actual, ok, kept), r in zip(cases, out, strict=True):
             with self.subTest(settings=settings):
                 self.assertEqual((r["Actual"], r["Ok"], r["Kept"]), (actual, ok, kept))
-                self.assertEqual(r["Expected"], "none of ours (the session-cards mod draws the bar)")
+                self.assertEqual(r["Expected"], "none of ours (the better-tui mod draws the bar)")
 
     # Which status line is ours (step 5 takes it out, the row fails it), the retired visual setup's, or another app's
     # (kept, #209). These cases lived in tests/test_shell_matrix.py until #324 took the matrix's copy of the rule.
@@ -8133,6 +8134,22 @@ class ModBarInstallStaticTest(unittest.TestCase):
             self.assertNotIn(gone, text)
         _block, tail = install_block()
         self.assertNotIn("SESSION_CARDS_NO_NERD_FONT", tail)
+
+    def test_the_retired_plugin_themes_are_spelled_once_for_the_move_and_the_row(self):
+        # PR #344 review: one list (Get-RetiredPluginThemes) that Clear-RetiredModSettings and Get-ThemeRow both read, so
+        # the step moves exactly the themes the row fails.
+        text = read("install.ps1")
+        for theme in (CLEAR, CLEAR_LIGHT):
+            self.assertEqual(text.count("'%s'" % theme), 1, theme)
+        for name in ("Clear-RetiredModSettings", "Get-ThemeRow"):
+            self.assertIn("Get-RetiredPluginThemes", ps_functions(name), name)
+
+    def test_the_mod_goes_by_its_name_better_tui(self):
+        # GLOSSARY.md: "session-cards mod" was its name before the first release. The retired values the installer must
+        # still match (custom:session-cards:*, SESSION_CARDS_NO_NERD_FONT, a mods/session-cards folder) keep theirs.
+        for path in ("install.ps1", "shell_matrix.py"):
+            lines = [l for l in read(path).splitlines() if re.search(r"(?i)session-cards mod", l)]
+            self.assertEqual(lines, [], path)
 
     def test_the_theme_row_reads_the_installed_settings(self):
         _block, tail = install_block()

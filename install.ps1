@@ -52,7 +52,7 @@
   6. Installs a Nerd Font through winget when the machine has none, and sets terminal/profile.json's font (face and
      cellHeight) as the Windows Terminal default font whenever it differs, and drops a font face or cellHeight set
      on any profile, so every profile looks the same. No colour scheme is set: every profile keeps its own
-  7. Clears the session-cards settings earlier installs wrote: the retired themes become Claude Code's own,
+  7. Clears the mod settings earlier installs wrote: the retired themes become Claude Code's own,
      custom:session-cards:clear and the older custom:clear dark and custom:session-cards:clear-light light, recorded
      in the state file (`replacedTheme`; any other theme stays), SESSION_CARDS_NO_NERD_FONT leaves the settings env,
      and ~/.claude/themes/clear.json is deleted (into step 1's backup's themes\). Full installs only, after the step 4
@@ -255,7 +255,7 @@ function Remove-ClonePluginDirs($settings, [string]$repoDir, [scriptblock]$git =
 #   everything else replaced wholesale by the repo's value
 # A key the template does not hold stays as the PC has it. theme and statusLine left the template with #324: step 5
 # takes our own status line out (Remove-RetiredStatusBar, another app's stays, #209). Step 7 moves only the retired
-# themes (the session-cards plugin's two and the older custom:clear) to dark and light, and takes out the retired SESSION_CARDS_NO_NERD_FONT env
+# themes (the mod's two retired plugin themes and the older custom:clear) to dark and light, and takes out the retired SESSION_CARDS_NO_NERD_FONT env
 # variable, which no template held (Clear-RetiredModSettings, #337). env.CLAUDE_CODE_PLUGIN_DIRS left it with #336:
 # step 4 takes the mod's folders out of the PC's (Remove-ClonePluginDirs), and step 10e installs the mod from its
 # marketplace.
@@ -966,11 +966,19 @@ function Remove-VisualKeybinding($kb) {
   return $done
 }
 
-# ---- The session-cards mod as the only status bar (#324, spec #317), and the mod settings it no longer needs (#337) ----
+# ---- The better-tui mod as the only status bar (#324, spec #317), and the mod settings it no longer needs (#337) ----
+# The two themes the mod shipped as the session-cards plugin, its name before better-tui (#339 dropped them), as Claude
+# Code's `theme` setting named them (custom:<plugin>:<file name>, observed on 2.1.337), each with the built-in theme
+# that replaces it. The one list Clear-RetiredModSettings moves and Get-ThemeRow fails, so the two cannot drift apart.
+function Get-RetiredPluginThemes {
+  [pscustomobject]@{ Theme = 'custom:session-cards:clear'; With = 'dark' }
+  [pscustomobject]@{ Theme = 'custom:session-cards:clear-light'; With = 'light' }
+}
+
 # The mod settings earlier installs wrote, which the mod no longer needs (#337, spec #334 user stories 17 and 18): it
-# ships no themes and recognises a Nerd Font itself. A theme of the session-cards plugin's clear, as Claude Code's
-# `theme` setting names a plugin theme (custom:<plugin>:<file name>, observed on 2.1.337), becomes Claude Code's own
-# `dark`, and its clear-light `light`; so does the older user-level custom:clear, `dark`, which a PC that never ran
+# ships no themes and recognises a Nerd Font itself. A theme of one of its retired plugin themes
+# (Get-RetiredPluginThemes) becomes the built-in theme listed with it, clear `dark` and clear-light `light`; so does the
+# older user-level custom:clear, `dark`, which a PC that never ran
 # #324's install can still have. Each name is case-sensitive, as Claude Code reads it. The value replaced goes to the
 # state file as replacedTheme ({theme: <the old value>, with: <the new one>}), so it can be put back. Any other theme
 # is the PC's own pick and stays: the installer maps no theme any more (an unset, dark or light one needs no move).
@@ -985,8 +993,8 @@ function Clear-RetiredModSettings([string]$settingsPath, [string]$statePath, [st
   $old = $null
   $new = $null
   if ($p -and $p.Value -is [string]) {
-    if ($p.Value -ceq 'custom:session-cards:clear' -or $p.Value -ceq 'custom:clear') { $new = 'dark' }
-    elseif ($p.Value -ceq 'custom:session-cards:clear-light') { $new = 'light' }
+    foreach ($t in Get-RetiredPluginThemes) { if ($p.Value -ceq $t.Theme) { $new = $t.With } }
+    if ($p.Value -ceq 'custom:clear') { $new = 'dark' }
   }
   if ($new) {
     $old = $p.Value
@@ -1013,7 +1021,7 @@ function Clear-RetiredModSettings([string]$settingsPath, [string]$statePath, [st
   [pscustomobject]@{ Replaced = $old; Theme = $new; NoNerdFont = $switch; Removed = $removed }
 }
 
-# statusbar.py retires (user stories 37 to 39): the session-cards mod draws the bar. On every full install this takes
+# statusbar.py retires (user stories 37 to 39): the better-tui mod draws the bar. On every full install this takes
 # out of $settings (changed in place) our own status line entry (Get-StatusLineOwner's 'ours', --labels or not; another
 # app's stays, #209), deletes $claudeDir\statusbar.py, and deletes the bar's overflow folder, statusbar-overflow, which a
 # session still open during an install can write again. The file stays while another app's status line command still
@@ -1055,13 +1063,14 @@ function Remove-RetiredStatusBar($settings, [string]$claudeDir, [string]$homeDir
 
 # The `Claude Code theme` row (user story 41): any built-in theme, auto, an unset one or a plugin's
 # (custom:<plugin>:<name>) is a real choice and passes; it fails on a user custom theme, custom:<name>, whose
-# $claudeDir\themes\<name>.json is not there, as Claude Code then falls back to its default, and on the session-cards
-# plugin's two retired themes (#337: it ships none), which the next full install moves (Clear-RetiredModSettings). The
-# key counts only in its exact case, as Claude Code reads it.
+# $claudeDir\themes\<name>.json is not there, as Claude Code then falls back to its default, and on the mod's two
+# retired plugin themes (Get-RetiredPluginThemes; #337: it ships none), which the next full install moves
+# (Clear-RetiredModSettings). The key counts only in its exact case, as Claude Code reads it.
 function Get-ThemeRow($settings, [string]$claudeDir) {
   $p = Get-ExactProperty $settings 'theme'
   $theme = if ($p) { [string]$p.Value } else { '' }
-  $ok = -not ($theme -ceq 'custom:session-cards:clear' -or $theme -ceq 'custom:session-cards:clear-light')
+  $ok = $true
+  foreach ($t in Get-RetiredPluginThemes) { if ($theme -ceq $t.Theme) { $ok = $false } }
   $m = [regex]::Match($theme, '^custom:([^:]+)$')
   if ($m.Success) { $ok = Test-Path -LiteralPath (Join-Path $claudeDir "themes\$($m.Groups[1].Value).json") -PathType Leaf }
   [pscustomobject]@{
@@ -4242,7 +4251,7 @@ function Get-AutoCompactRow($settings, $template, [string]$shellEnv) {
   [pscustomobject]@{ Expected = ($want -join '; '); Actual = ($have -join '; '); Ok = $ok }
 }
 
-# The `Status line command` row (#324, user story 40): the session-cards mod draws the bar, so no command of ours
+# The `Status line command` row (#324, user story 40): the better-tui mod draws the bar, so no command of ours
 # (statusbar.py, --labels or not) and none of the retired visual setup's; the next install takes either out. None, an
 # empty one or another app's passes, the last Kept: the mod's bar steps aside while it prints something, and it is
 # neither run nor judged here (#209). Its keys count only in their exact case, as Claude Code reads them.
@@ -4252,7 +4261,7 @@ function Get-StatusLineRow($settings, [string]$homeDir = $HOME) {
   $cmd = if ($c) { [string]$c.Value } else { '' }
   $owner = if ($cmd.Trim()) { Get-StatusLineOwner $cmd $homeDir } else { 'none' }
   [pscustomobject]@{
-    Expected = 'none of ours (the session-cards mod draws the bar)'
+    Expected = 'none of ours (the better-tui mod draws the bar)'
     Actual = $(if ($cmd) { $cmd } else { 'unset' })
     Ok = [bool]($owner -ne 'ours' -and $owner -ne 'retired')
     Kept = [bool](Get-ForeignStatusLine $settings $homeDir)
@@ -4842,7 +4851,7 @@ if (-not $Check) {
   foreach ($f in $cs.Failures) { Write-Color "    $f" 203; $failures += $f }
 
   # 3. Copy files
-  # No statusbar.py and no theme any more (#324): the session-cards mod draws the bar.
+  # No statusbar.py and no theme any more (#324): the better-tui mod draws the bar.
   Write-Step 'Copying skills/, workflows/, plugins/'
   # Skills: each skills/<name> with a SKILL.md, and the lead plugin's pre-merge-review, become ~/.claude/skills/<name>
   # (Get-UserSkillSources). The copy keeps a skill's local .venv.
@@ -5005,7 +5014,7 @@ if (-not $Check) {
   } catch { Write-Color "    taste notes folder: $($_.Exception.Message)" 203 }
 
   # 5. The visual setup (theme, status line, readable-session mod, Windows Terminal Readable scheme) is retired, and
-  # so is statusbar.py (#324): the session-cards mod draws the bar (Remove-RetiredStatusBar; another app's status line
+  # so is statusbar.py (#324): the better-tui mod draws the bar (Remove-RetiredStatusBar; another app's status line
   # stays, and so does the file while that app's command still runs it). The settings merge keeps machine keys the repo
   # no longer has, so an earlier install is undone here, after the merge. Step 1 backed up settings.json, statusbar.py,
   # statusline.py and keybindings.json; Windows Terminal settings are backed up below.
@@ -5019,7 +5028,7 @@ if (-not $Check) {
     Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $cur) + "`n")
     Write-Host "    removed from settings.json: $($done -join ', ')"; $removed++
   }
-  if ($bar.File -eq 'deleted') { Write-Host '    deleted ~/.claude/statusbar.py (retired: the session-cards mod draws the bar)'; $removed++ }
+  if ($bar.File -eq 'deleted') { Write-Host '    deleted ~/.claude/statusbar.py (retired: the better-tui mod draws the bar)'; $removed++ }
   if ($bar.Overflow) { Write-Host '    deleted ~/.claude/statusbar-overflow (retired with statusbar.py)'; $removed++ }
   if ($bar.KeptFor) { Write-Color "    kept ~/.claude/statusbar.py: another app's status line still runs it: $($bar.KeptFor)" 228; $removed++ }
   # A delete Windows refused (#333: a session still running the old bar holds the file) warns and the run goes on.
@@ -5098,12 +5107,12 @@ if (-not $Check) {
     }
   }
 
-  # 7. The mod settings earlier installs wrote and the mod no longer needs (#337): the session-cards plugin's retired
-  # themes become Claude Code's dark and light, and the older custom:clear dark; the retired SESSION_CARDS_NO_NERD_FONT
+  # 7. The mod settings earlier installs wrote and the mod no longer needs (#337): the mod's retired plugin themes
+  # (Get-RetiredPluginThemes) become Claude Code's dark and light, and the older custom:clear dark; the retired SESSION_CARDS_NO_NERD_FONT
   # leaves the env, and the retired user-level clear copy goes, after a backup (Clear-RetiredModSettings); on full
   # installs only, after the merge, which keeps the PC's theme and env keys. Any other theme stays. The theme replaced
   # is recorded in the state file. A failure is the theme row's.
-  Write-Step 'Retired session-cards settings'
+  Write-Step 'Retired mod settings'
   try {
     $retired = Clear-RetiredModSettings $settingsPath $stateFile $claudeDir $backup
     if ($retired.Theme) { Write-Host "    theme $($retired.Replaced) -> $($retired.Theme) (retired; the replaced value is recorded as replacedTheme in $stateFile)" }
@@ -5111,7 +5120,7 @@ if (-not $Check) {
     if ($retired.Removed) { Write-Host "    deleted ~/.claude/themes/clear.json (retired; a copy is in $backup\themes)" }
     if (-not ($retired.Theme -or $retired.NoNerdFont -or $retired.Removed)) { Write-Color '    nothing to clear' 244 }
   } catch { Write-Color "    retired settings: $($_.Exception.Message)" 203 }
-  # No colour scheme is set any more (#324): the session-cards mod works out its colours from the terminal background,
+  # No colour scheme is set any more (#324): the better-tui mod works out its colours from the terminal background,
   # so every Windows Terminal profile keeps its own scheme, a light one included.
 
   # 8. Start folder (independent of the font): Windows Terminal's default, the profile block in both the PowerShell 7
@@ -5345,7 +5354,7 @@ if (-not $Check) {
   foreach ($g in @($tuiNow.Gone)) { Write-Color "    an install at project scope from $g, which is gone: its record stays and loads nothing" 244 }
 }
 
-# 11. Verify (help step 11). No status bar check since #324: the session-cards mod draws the bar, and its own tests
+# 11. Verify (help step 11). No status bar check since #324: the better-tui mod draws the bar, and its own tests
 # (claude plugin test) prove it. Before the first install there is no settings.json: the checks then read an empty one,
 # and its row below fails. The mod is a plugin installed from its marketplace since #336: its row is beside Matt
 # Pocock's.

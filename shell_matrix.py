@@ -6,7 +6,7 @@ For each of Windows PowerShell, PowerShell 7, Git Bash and cmd it starts the she
 Terminal does (profiles load, Git Bash as a login shell, plain `cmd /c`) and runs, inside it:
 `pwsh -NoProfile -File "<the repo's install.ps1>" -Check -Json` (no launcher since #338, and no Windows
 PowerShell fallback: the install puts PowerShell 7 on the PC), `claude --version` and the python
-that shell resolves. No status line is run since #324: the session-cards mod draws the bar inside
+that shell resolves. No status line is run since #324: the better-tui mod draws the bar inside
 Claude Code. It prints one column per shell and exits 1 when any shell is missing or differs. Run it
 only from main after the install: it proves the setup that install put on this PC, and a branch's
 own check is install.ps1 -Check from its worktree.

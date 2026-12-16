@@ -60,7 +60,7 @@ class CompareTest(unittest.TestCase):
         self.assertIn("missing", lines[0])
 
     def test_no_status_bar_is_probed_or_compared(self):
-        # #324: the session-cards mod draws the bar inside Claude Code; no shell runs a status line command any more.
+        # #324: the better-tui mod draws the bar inside Claude Code; no shell runs a status line command any more.
         for shell in shell_matrix.SHELL_NAMES:
             self.assertEqual(sorted(shell_matrix.commands(shell)), ["claude", "install", "python"])
         for name in ("bar_child", "status_line_owner"):
