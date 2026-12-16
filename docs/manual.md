@@ -677,8 +677,10 @@ the old setup, its first run also does the [clean-slate reset](#clean-slate-once
   third-party designer plugins' off switches with it. Then, once a fresh `claude plugin list --json` shows it on at user
   scope with no error, it uninstalls each install of it at project scope (`claude plugin uninstall <id> --scope
   project`, run in the folder the install was made from), and puts back that clone's `.claude/settings.json`, which the
-  uninstall rewrites, so no tracked file changes; an install whose folder is gone is named in grey and left, as it loads
-  nothing. Until then, offline or after a failed install or enable, those installs stay, as the PC's only copy that
+  uninstall rewrites, so no tracked file changes. An install whose folder is gone (a removed worktree) is uninstalled
+  all the same: the CLI takes the project only from the folder it runs in, so that folder and any missing parent are
+  made again, empty, for the uninstall, and removed after it, never recursively; one whose folder cannot be made (a
+  drive since removed) is named in grey and left, as it loads nothing. Until then, offline or after a failed install or enable, those installs stay, as the PC's only copy that
   loads, and the run names them in red with the reason; with none to keep, a red line names the state, such as on with
   a load error. These `claude` calls but the uninstalls run in
   `~/.claude/plugins`, never in a clone;
