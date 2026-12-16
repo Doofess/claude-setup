@@ -126,6 +126,14 @@ async function lookUp($: EngineInterface, defs: Definitions, type: string): Prom
   return undefined
 }
 
+/**
+ * The colour already looked up for agent `type` (by `colourOf`, at its spawn or a transcript row's draw), with no file
+ * read: undefined while none is kept, so a draw that must read nothing (the task list's, #356) draws no chip then.
+ */
+export function keptColour(defs: Definitions, type: string): Promise<AgentColour | undefined> {
+  return defs.colours.get(type) ?? Promise.resolve(undefined)
+}
+
 /** The colour the definition of agent `type` sets, or undefined for none: looked up once per type, then kept. */
 export function colourOf($: EngineInterface, defs: Definitions, type: string): Promise<AgentColour | undefined> {
   return defs.colours.get(type) ?? keep(defs.colours, type, lookUp($, defs, type).catch(() => undefined))

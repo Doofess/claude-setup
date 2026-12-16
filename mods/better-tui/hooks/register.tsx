@@ -24,7 +24,7 @@ import {
 import { envBackground, fragmentFolders, isSettingsText, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from './background'
 import { nerdFont, terminalFont, vscodeFont, vscodeSettings } from './font'
 import { type AgentColour, chipOf, conversions, palette, REFERENCE, tracks, type Palette, type Role } from './colour'
-import { addPlugin, colourOf, definitions } from './definitions'
+import { addPlugin, colourOf, definitions, keptColour } from './definitions'
 import { folders } from './home'
 import { neon, NEON_MS } from './neon'
 
@@ -84,6 +84,50 @@ function agentName(ink: Ink, colour: AgentColour | undefined, type: string): { t
         { text: ' ', color: ink.text },
         { text: ` ${type} `, color: ink.chipText, backgroundColor: fill },
       ]
+}
+
+/** One run of an agent row's Text: its words, colours and boldness. */
+type Run = { text: string; color?: string; backgroundColor?: string; bold?: boolean }
+
+/** Cells a run of Text takes, by code point: a Nerd Font icon past U+FFFF (the robot) is two UTF-16 units but one cell. */
+const cellsOf = (runs: readonly Run[]): number => runs.reduce((sum, run) => sum + [...run.text].length, 0)
+
+/**
+ * The head of an agent row, drawn alike in the transcript and the task list (#356): the state word bold in the
+ * permission colour, the agent's name (`agentName`), then the robot and the model in its family's colour (a running
+ * Fable's in `pulse`'s neon frame, a finished one's bold) and the bolt and the effort level in the level's.
+ */
+function agentHead(
+  ink: Ink,
+  colour: AgentColour | undefined,
+  row: ReturnType<typeof agentRow>,
+  pulse: { bold: boolean; dim: boolean } | undefined,
+  none: boolean,
+): Run[] {
+  const modelRole = (row.model === undefined ? undefined : modelColour(row.model)) ?? 'text'
+  const effortRole = (row.effort === undefined ? undefined : effortColour(row.effort)) ?? 'text'
+  // The neon's dim frame in the palette's dim grey (what the engine's dimColor drew over any colour), its bright one
+  // bold in Fable's own; a finished Fable row stays bold.
+  const modelText = pulse?.dim === true ? ink.dim : ink[modelRole]
+  const modelBold = pulse === undefined ? familyOf(row.model ?? '') === 'fable' : pulse.bold
+  // Without the font the bolt is the bar's dot.
+  const bolt = none ? ' · ' : ' \u{F0E7} '
+
+  return [
+    { text: row.verb, color: ink.permission, bold: true },
+    ...agentName(ink, colour, row.type),
+    ...(row.model === undefined
+      ? []
+      : [
+          { text: ' · ', color: ink.text },
+          ...(none ? [] : [{ text: `${ROBOT} `, color: ink[markOf(modelRole)] }]),
+          { text: row.model, color: modelText, bold: modelBold },
+        ]),
+    // The bolt between model and effort takes the level's colour.
+    ...(row.effort === undefined
+      ? []
+      : [{ text: bolt, color: ink[markOf(effortRole)] }, ...effortLetters(row.effort).map(run => ({ text: run.text, color: ink[run.color], bold: run.bold }))]),
+  ]
 }
 
 
@@ -329,6 +373,9 @@ export type AgentRecord = {
   tokens: number
   action?: string
 }
+
+/** The task statuses (d.ts AgentInfo.taskStatus) of an agent that still runs: any other has ended. */
+const LIVE: ReadonlySet<string> = new Set(['running', 'pending', 'paused'])
 
 /** An agent row's state word (#348, the owner's): `Running Agent` while it runs, then `Ran Agent`. */
 const agentVerb = (running: boolean) => (running ? 'Running Agent' : 'Ran Agent')
@@ -1501,7 +1548,7 @@ export const register: Register = on => {
     const listed = background.length === 0 ? undefined : await $.agent.list().catch(() => undefined)
 
     if (listed !== undefined) {
-      const live = new Set(listed.filter(a => a.taskStatus === 'running' || a.taskStatus === 'pending' || a.taskStatus === 'paused').map(a => a.id))
+      const live = new Set(listed.filter(a => LIVE.has(a.taskStatus)).map(a => a.id))
 
       for (const [agentId, id] of background) {
         const record = agents.get(id)
@@ -1831,44 +1878,18 @@ export const register: Register = on => {
       }
 
       const row = agentRow(record, now)
-      // The agent's name on a chip of the colour its definition sets (#331, #348), else in the text colour.
-      const name = agentName(ink, await colourOf($, defs, row.type), row.type)
       const pulsing = record.finishedAt === undefined && familyOf(row.model ?? '') === 'fable'
-      const frame = pulsing ? await read($, neonTick) : 0
-      const modelRole = (row.model === undefined ? undefined : modelColour(row.model)) ?? 'text'
-      const effortRole = (row.effort === undefined ? undefined : effortColour(row.effort)) ?? 'text'
-      // The neon's dim frame in the palette's dim grey (what the engine's dimColor drew over any colour), its bright one
-      // bold in Fable's own; a finished Fable row stays bold.
-      const pulse = pulsing ? neon(frame) : undefined
-      const modelText = pulse?.dim === true ? ink.dim : ink[modelRole]
-      const modelBold = pulse === undefined ? familyOf(row.model ?? '') === 'fable' : pulse.bold
+      const pulse = pulsing ? neon(await read($, neonTick)) : undefined
+      // The agent's name on a chip of the colour its definition sets (#331, #348), else in the text colour.
+      const head = agentHead(ink, await colourOf($, defs, row.type), row, pulse, none)
       const mark = isInterrupted ? ' (stopped)' : isErrored ? ' ✗' : ''
       const tail = `   ${row.elapsed} · ${row.tokens}`
-      // Without the font the bolt is the bar's dot.
-      const bolt = none ? ' · ' : ' \u{F0E7} '
-      const fixed =
-        `${icon(none, '\u{F0C0}')}${row.verb}${name.map(run => run.text).join('')}`.length +
-        (row.model === undefined ? 0 : [...` · ${icon(none, ROBOT)}${row.model}`].length) +
-        (row.effort === undefined ? 0 : `${bolt}${row.effort}`.length) +
-        2 +
-        mark.length +
-        tail.length
+      const fixed = icon(none, '\u{F0C0}').length + cellsOf(head) + 2 + mark.length + tail.length
 
       return (
         <Box flexDirection="row">
           {!none && <Text color={ink.permissionMark}>{'\u{F0C0} '}</Text>}
-          <Text color={ink.permission} bold>
-            {row.verb}
-          </Text>
-          {name.map(run => <Text color={run.color} backgroundColor={run.backgroundColor}>{run.text}</Text>)}
-          {row.model !== undefined && <Text color={ink.text}>{' · '}</Text>}
-          {row.model !== undefined && !none && <Text color={ink[markOf(modelRole)]}>{`${ROBOT} `}</Text>}
-          {row.model !== undefined && <Text color={modelText} bold={modelBold}>
-              {row.model}
-            </Text>}
-          {/* The bolt between model and effort takes the level's colour. */}
-          {row.effort !== undefined && <Text color={ink[markOf(effortRole)]}>{bolt}</Text>}
-          {row.effort !== undefined && effortLetters(row.effort).map(run => <Text color={ink[run.color]} bold={run.bold}>{run.text}</Text>)}
+          {head.map(run => <Text color={run.color} backgroundColor={run.backgroundColor} bold={run.bold}>{run.text}</Text>)}
           <Text color={ink.text}>{`  ${cut(row.action, columns - fixed)}`}</Text>
           {mark === ' ✗' && <Text color={ink.errorMark}>{mark}</Text>}
           {mark === ' (stopped)' && <Text color={ink.text}>{mark}</Text>}
@@ -1893,6 +1914,69 @@ export const register: Register = on => {
         <Text color={ink.text}>{` ${cut(d.detail, room)}`}</Text>
         {state === 'failed' && <Text color={ink.errorMark}>{mark}</Text>}
         {state === 'stopped' && <Text color={ink.text}>{mark}</Text>}
+      </Box>
+    )
+  })
+
+  // A subagent's row in the task list under the hint line (#356): its agent row, as the transcript draws it, after the
+  // engine's pointer, connector and bullet, which stay the engine's as the `● main` row does (d.ts 2.1.348 AgentRow: a
+  // tree "stands for everything after the row's pointer, connector and bullet"; not raised for `main`). A tree loses the
+  // engine's right column (observed, agent-wiki shared/notes/claude-code/2026-12-16-mod-colour-reach-dark-table-
+  // 2.1.348.md), so the mod draws the time and tokens there itself, at the body's right edge. The draw reads only what
+  // the mod holds: the agent's record, the props, the colour its spawn looked up, the palette; no file.
+  on('ui.render', { component: 'AgentRow' }, async ($, e, next) => {
+    const props = e.props
+
+    // The engine's: a hidden row, one whose `body` the person's settings draw, a teammate's (running between its turns,
+    // which no agent row says), and the other surfaces' rows.
+    if (e.surface !== 'terminal' || props.isHidden || props.body !== undefined || props.kind !== 'local_agent') {
+      return next(e)
+    }
+
+    const { Box, Text } = $.ui.resolve(e)
+    const ink = await inkOf($, colouring)
+    // Whether the font has the icons, as the session's start found it; a draw reads no font setting, so before that
+    // (after a hot reload) words alone.
+    const none = glyphs.none ?? true
+    const now = await $.clock.now()
+    // The agent's record; for one the mod never saw spawn (after a hot reload), the same words from its props, whose
+    // finished agent's end is not among them.
+    const record = known(props.id)
+    const running = record === undefined ? LIVE.has(props.taskStatus) : runs(record)
+    const effort = props.effort ?? props.lastRequest?.effort
+    const seen: AgentRecord = record ?? {
+      type: props.type,
+      description: firstLine(props.label) || props.description,
+      ...(props.model === undefined ? {} : { model: props.model }),
+      ...(effort === undefined ? {} : { effort: String(effort) }),
+      background: true,
+      startedAt: props.startTime,
+      ...(running ? {} : { finishedAt: now }),
+      tokens: props.tokenCount,
+    }
+
+    // A running row redraws each second, a finished one only when its record changes (as the transcript's).
+    if (running) {
+      await read($, agentTick)
+    } else {
+      await read($, agentChange)
+    }
+
+    const row = agentRow(seen, now)
+    const pulsing = running && familyOf(row.model ?? '') === 'fable'
+    const pulse = pulsing ? neon(await read($, neonTick)) : undefined
+    const head = agentHead(ink, await keptColour(defs, row.type), row, pulse, none)
+    const tail = record === undefined && !running ? row.tokens : `${row.elapsed} · ${row.tokens}`
+    const columns = props.columns
+    const room = columns === undefined ? Number.POSITIVE_INFINITY : columns - cellsOf(head) - 2 - 3 - tail.length
+    const action = `  ${cut(row.action, room)}`
+    const gap = columns === undefined ? 3 : Math.max(3, columns - cellsOf(head) - [...action].length - tail.length)
+
+    return (
+      <Box flexDirection="row">
+        {head.map(run => <Text color={run.color} backgroundColor={run.backgroundColor} bold={run.bold}>{run.text}</Text>)}
+        <Text color={ink.text}>{action}</Text>
+        <Text color={ink.text}>{`${' '.repeat(gap)}${tail}`}</Text>
       </Box>
     )
   })

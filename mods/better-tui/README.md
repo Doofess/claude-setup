@@ -68,7 +68,7 @@ If you have a status line command that prints something, the bar steps aside: yo
 - Slash-command output gets a violet card of its own.
 - Each turn ends in a line with how long it took and when it finished.
 - Tool calls shrink to one short row each: an icon and a few words.
-- Agents get a row: `Running Agent`, then `Ran Agent`, with the agent's name as a white chip on a block of the colour its definition sets (no chip, in the text colour, for an agent with no colour), its model and effort, what it is doing now, how long it has run and how many tokens it has used.
+- Agents get a row: `Running Agent`, then `Ran Agent`, with the agent's name as a white chip on a block of the colour its definition sets (no chip, in the text colour, for an agent with no colour), its model and effort, what it is doing now, how long it has run and how many tokens it has used. The task list under the hint line shows each background agent in the same row, the time and tokens at its right edge; its bullets and the `● main` line stay Claude Code's.
 
 ![A prompt card, a finished researcher agent row with its blue chip, Claude's replies and the status bar below the prompt](../../docs/images/session-cards.png)
 
