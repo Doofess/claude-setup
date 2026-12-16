@@ -3469,25 +3469,42 @@ function Get-UserPluginState([string]$id, [string]$userSettingsFile, [scriptbloc
 # clone can rewrite its tracked .claude/settings.json (2.1.332). A project-scope uninstall runs in the folder its install
 # was made from, as the CLI takes the project from where it runs, and that folder's .claude/settings.json, which the CLI
 # rewrites, gets its bytes back: the installer changes no file of a clone. A folder since removed (a worktree) is made
-# again, empty, for its uninstall, and removed after it (#370). With -Update (better-tui, #336), a plugin
-# already installed at user scope is updated first: its marketplace refreshed, then `claude plugin update`, which moves
-# it only to a new version (2.1.347); a failed one leaves the installed copy, on. Returns Done (each change), Failures
-# (each with its reason) and Gone (each install's folder that is no longer there and was not made again: while the
-# project-scope installs stay, or when it cannot be made; its record stays and loads nothing).
+# again, empty, for its uninstall, and removed after it (#370). With -Update (better-tui, #336), a plugin already
+# installed at user scope is updated first: its marketplace refreshed, then `claude plugin update`, which moves it only
+# to a new version (2.1.347); a failed one leaves the installed copy, on. Returns Done (each change), Failures (each
+# with its reason), RunFailures (those of Failures the row cannot show, as it reads user scope alone, so the run fails
+# for them: a failed project-scope uninstall, a folder made for one and left, a failed update) and Gone (each
+# install's folder that is no longer there and was not made again: while the project-scope installs stay, or when it
+# cannot be made; its record stays and loads nothing).
 function Install-UserPlugin([string]$id, [string]$marketplace, [string]$source, [string]$knownPath, [string]$userSettingsFile, [string]$runDir, [scriptblock]$claude = { & claude @args }, [switch]$Update) {
   $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
-  $r = [pscustomobject]@{ Done = @(); Failures = @(); Gone = @() }
+  $r = [pscustomobject]@{ Done = @(); Failures = @(); RunFailures = @(); Gone = @() }
+  # Records failure $f, in RunFailures too when $failsRun.
+  $fail = {
+    param([string]$f, [bool]$failsRun)
+    $r.Failures += $f
+    if ($failsRun) { $r.RunFailures += $f }
+  }
   # Runs one CLI command in the current folder; returns whether it worked, and records it in Done or, with its last
-  # line, in Failures. $where names the folder in the record.
+  # line, as a failure ($failsRun: one the row cannot show). $where names the folder in the record.
   $run = {
-    param([string[]]$a, [string]$where = '')
+    param([string[]]$a, [string]$where = '', [bool]$failsRun = $false)
     $said = "claude $($a -join ' ')"
     if ($where) { $said = "$said in $where" }
     $global:LASTEXITCODE = 0
     $o = @(& $claude @a 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
     if ($LASTEXITCODE -eq 0) { $r.Done += $said; return $true }
-    $r.Failures += "$said failed: $(@($o)[-1])"
+    & $fail "$said failed: $(@($o)[-1])" $failsRun
     return $false
+  }
+  # Deletes folders $dirs (innermost first), made for an uninstall, each only while empty and never recursively: the
+  # first one the uninstall wrote into stays, a failure of the run's.
+  $unmake = {
+    param([string[]]$dirs)
+    foreach ($d in $dirs) {
+      try { [IO.Directory]::Delete($d, $false) }
+      catch { & $fail "left $d, made for the uninstall of $id there: $($_.Exception.GetBaseException().Message)" $true; return }
+    }
   }
   New-Item -ItemType Directory -Force $runDir | Out-Null
   Push-Location -LiteralPath $runDir
@@ -3500,7 +3517,7 @@ function Install-UserPlugin([string]$id, [string]$marketplace, [string]$source, 
       [void](& $run @('plugin', 'install', $id, '--scope', 'user'))
       $st = Get-UserPluginState $id $userSettingsFile $claude
     } elseif ($Update) {
-      if (& $run @('plugin', 'marketplace', 'update', $marketplace)) { [void](& $run @('plugin', 'update', $id, '--scope', 'user')) }
+      if (& $run @('plugin', 'marketplace', 'update', $marketplace) '' $true) { [void](& $run @('plugin', 'update', $id, '--scope', 'user') '' $true) }
     }
     if ($st.State -eq 'off') { [void](& $run @('plugin', 'enable', $id, '--scope', 'user')) }
     # The project-scope installs go only once a fresh read shows it on at user scope with no error, as the row's ok:
@@ -3537,7 +3554,7 @@ function Install-UserPlugin([string]$id, [string]$marketplace, [string]$source, 
           if (-not $up) { throw "no folder of $path is there" }
           foreach ($d in $missing) { [void][IO.Directory]::CreateDirectory($d); $made = @($d) + $made }
         } catch {
-          foreach ($d in $made) { try { [IO.Directory]::Delete($d, $false) } catch { $r.Failures += "left $d, made for the uninstall of $id there: $($_.Exception.GetBaseException().Message)"; break } }
+          & $unmake $made
           $r.Gone += $path
           continue
         }
@@ -3546,15 +3563,18 @@ function Install-UserPlugin([string]$id, [string]$marketplace, [string]$source, 
       $saved = $null
       if (Test-Path -LiteralPath $file -PathType Leaf) { $saved = [IO.File]::ReadAllBytes($file) }
       Push-Location -LiteralPath $path
-      try { [void](& $run @('plugin', 'uninstall', $id, '--scope', 'project') $path) }
+      try { [void](& $run @('plugin', 'uninstall', $id, '--scope', 'project') $path $true) }
       finally {
         Pop-Location
         $now = $null
         if (Test-Path -LiteralPath $file -PathType Leaf) { $now = [IO.File]::ReadAllBytes($file) }
         if ($null -eq $saved -and $null -ne $now) { Remove-Item -LiteralPath $file -Force }
         elseif ($null -ne $saved -and ($null -eq $now -or [Convert]::ToBase64String($now) -ne [Convert]::ToBase64String($saved))) { [IO.File]::WriteAllBytes($file, $saved) }
-        # Never a recursive delete: a folder made here that the uninstall wrote into stays, and says so.
-        foreach ($d in $made) { try { [IO.Directory]::Delete($d, $false) } catch { $r.Failures += "left $d, made for the uninstall of $id there: $($_.Exception.GetBaseException().Message)"; break } }
+        if ($made.Count) {
+          # In a folder made for it, the .claude folder the uninstall wrote the settings file into is its too.
+          $dot = Join-Path $path '.claude'
+          if (Test-Path -LiteralPath $dot -PathType Container) { & $unmake (@($dot) + $made) } else { & $unmake $made }
+        }
       }
     }
   } finally { Pop-Location }
@@ -5328,22 +5348,20 @@ if (-not $Check) {
   # 10c. Matt Pocock's plugin (spec #285), on every run: installed and turned on at user scope (C28), then, once a fresh
   # read shows it on there with no error, each install of it at project scope uninstalled in its clone, whose tracked
   # .claude/settings.json gets its bytes back (C25), or in its folder made again when that is gone (a removed worktree,
-  # #370); until then those installs stay, the PC's only copy that loads. After
-  # the clean slate (step 2), which writes settings.json fresh once per PC, and after every settings.json write above:
-  # adding the marketplace declares it in ~/.claude/settings.json. The CLI runs in ~/.claude/plugins, no clone. The row
-  # below fails while it is not on at user scope with no error, and each failure prints in red here; a failed uninstall
-  # fails the run.
+  # #370); until then those installs stay, the PC's only copy that loads. After the clean slate (step 2), which writes
+  # settings.json fresh once per PC, and after every settings.json write above: adding the marketplace declares it in
+  # ~/.claude/settings.json. The CLI runs in ~/.claude/plugins, no clone. The row below fails while it is not on at user
+  # scope with no error, and each failure prints in red here; the ones the row cannot show (RunFailures: a failed
+  # uninstall, a folder made for one and left) fail the run.
   Write-Step "Matt Pocock's plugin ($mattPlugin)"
   try {
     $mattNow = Install-UserPlugin $mattPlugin $mattMarketplace $mattMarketplaceSource $knownMarketplaces $settingsPath (Join-Path $claudeDir 'plugins')
   } catch {
-    $mattNow = [pscustomobject]@{ Done = @(); Failures = @("Matt Pocock's plugin: $($_.Exception.Message)"); Gone = @() }
+    $mattNow = [pscustomobject]@{ Done = @(); Failures = @("Matt Pocock's plugin: $($_.Exception.Message)"); RunFailures = @(); Gone = @() }
   }
   foreach ($d in @($mattNow.Done)) { Write-Host "    $d" }
-  foreach ($f in @($mattNow.Failures)) {
-    Write-Color "    $f" 203
-    if ($f -like '* --scope project *') { $failures += $f }   # the row reads user scope alone
-  }
+  foreach ($f in @($mattNow.Failures)) { Write-Color "    $f" 203 }
+  $failures += @($mattNow.RunFailures)   # the row reads user scope alone
   foreach ($g in @($mattNow.Gone)) { Write-Color "    an install at project scope from $g, which is gone: its record stays and loads nothing" 244 }
   if (-not @($mattNow.Done).Count -and -not @($mattNow.Failures).Count) { Write-Color '    installed and on at user scope' 244 }
 
@@ -5364,19 +5382,19 @@ if (-not $Check) {
   # 10e. The mod (#336, spec #334), on every run, as any user gets it: installed at user scope from this repo's
   # marketplace on GitHub when it is missing, else updated, and turned on there (Install-UserPlugin -Update). After the
   # clean slate (step 2), which uninstalls it and removes its marketplace once per PC, and after every settings.json
-  # write above. The CLI runs in ~/.claude/plugins, no clone. The row below fails while it is not on at user scope with
-  # no error; a failed update, which leaves the installed copy on, fails the run.
+  # write above. The CLI runs in ~/.claude/plugins, no clone. Its project-scope installs go as Matt Pocock's do in 10c,
+  # a gone folder's too (#370, kept for the mod by the owner's decision of 2026-12-17). The row below fails while it is
+  # not on at user scope with no error; a failed update, which leaves the installed copy on, fails the run, as do 10c's
+  # RunFailures.
   Write-Step "The mod ($tuiPlugin)"
   try {
     $tuiNow = Install-UserPlugin $tuiPlugin $tuiMarketplace $tuiMarketplaceSource $knownMarketplaces $settingsPath (Join-Path $claudeDir 'plugins') -Update
   } catch {
-    $tuiNow = [pscustomobject]@{ Done = @(); Failures = @("${tuiPlugin}: $($_.Exception.Message)"); Gone = @() }
+    $tuiNow = [pscustomobject]@{ Done = @(); Failures = @("${tuiPlugin}: $($_.Exception.Message)"); RunFailures = @(); Gone = @() }
   }
   foreach ($d in @($tuiNow.Done)) { Write-Host "    $d" }
-  foreach ($f in @($tuiNow.Failures)) {
-    Write-Color "    $f" 203
-    if ($f -like 'claude plugin *update *' -or $f -like '* --scope project *') { $failures += $f }   # the row reads user scope alone
-  }
+  foreach ($f in @($tuiNow.Failures)) { Write-Color "    $f" 203 }
+  $failures += @($tuiNow.RunFailures)   # the row reads user scope alone
   foreach ($g in @($tuiNow.Gone)) { Write-Color "    an install at project scope from $g, which is gone: its record stays and loads nothing" 244 }
 }
 
