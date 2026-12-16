@@ -70,9 +70,10 @@ While a status line command prints something (another app's, say), the mod's bar
 is, and no piece of the bar goes on the hint line. The installer sets no status line command: it takes out the
 `statusbar.py` one earlier installs set, and keeps another app's.
 
-The icons come from a Nerd Font. With `SESSION_CARDS_NO_NERD_FONT` set, the mod draws short words instead (`ctx`,
+The icons come from a Nerd Font. With `BETTER_TUI_NO_NERD_FONT` set, the mod draws short words instead (`ctx`,
 `5H`, `7D`, `session`, a `·` for the effort bolt) and leaves the icons off the cards, so it reads fine in any monospace
-font. The installer no longer sets it: a full install takes it out of the settings `env`, whatever its value, as the
+font. The installer no longer sets its older name, `SESSION_CARDS_NO_NERD_FONT`: a full install takes that out of the
+settings `env`, whatever its value, as the
 mod is to recognise a Nerd Font itself (spec #334).
 
 ### Session cards
