@@ -51,7 +51,7 @@ A check of what better-tui draws in a font that is no Nerd Font (its words in pl
 
 - `capture.ps1` adds one profile to the settings file of the Terminal `wt` starts (found as for `-Profile`): a fresh guid, `livecheck-<token>` as its name, that `font.face`. The tab opens in it, and Terminal hands its guid to the mod as `WT_PROFILE_ID`. Once the demo is stopped, however the capture ended, it takes that entry out by its guid, as text, so the file's comments and anyone's edits meanwhile stay. It prints the file, the add and the removal.
 - A settings file that already holds a `livecheck-<32 hex>` profile is refused (exit 1) before a window starts, naming it: another `-Font` check is running, or one stopped before taking its profile out.
-- A capture whose process is killed takes nothing out, so give its PowerShell tool call a timeout past the capture's longest run: 2 × (`-Wait` + `-Wait` held to 15 to 60) + 40 s, plus 2 × `-TurnWait` with `-Then`. At the defaults that is 120 s, or 480 s with `-Then`.
+- A capture whose process is killed takes nothing out, so give its PowerShell tool call a timeout past the capture's longest run: 2 × (`-Wait` + S) + 40 s, where S is `-Wait` held to 15 to 60 s, plus 2 × `-TurnWait` with `-Then`. At the defaults that is 120 s, so set the timeout to at least 150000 ms, or 510000 ms with `-Then` (480 s).
 - Report the add and removal lines it printed. Report first a refusal of a leftover profile, a removal that failed (exit 1, "stays in"), or an add line with neither "took ... out" nor "stays in" after it (the capture was cut off): the lead takes that entry out of the user's file.
 
 ## stop-demo.ps1: stop a kept demo

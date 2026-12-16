@@ -2426,6 +2426,10 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertIn("wt: " + os.path.join(env["LOCALAPPDATA"], "bin", "wt.exe"), out)  # the wt whose file was read
         cfg, line, out = self.kept_settings("-Profile", "'LiveCheck Plain'", "-Background", "f6f5f3", env=env)
         self.assertRegex(line, r' --profile "LiveCheck Plain" --colorScheme "One Half Light" claude\.exe ')
+        # The tab's profile report (profile_id.py) runs at the session's start beside -Then's own start hook.
+        cfg, line, out = self.kept_settings("-Prompt", "hello", "-Then", "x", "-Profile", "'LiveCheck Plain'", env=env)
+        starts = [hook["command"] for entry in cfg["hooks"]["SessionStart"] for hook in entry["hooks"]]
+        self.assertEqual([os.path.basename(c.split('"')[1]) for c in starts], ["turn_end.py", "profile_id.py"], out)
 
     def assert_refused_naming(self, name, *args, env):
         """Refused before the demo's settings file, so before any window, with name in the message."""
