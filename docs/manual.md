@@ -168,24 +168,24 @@ Nothing to look at here, but it shapes every session:
   its `.claude/settings.local.json`. Claude runs it itself before and after large work (an `implement-spec` run or a
   multi-ticket batch); the installer removes a user-level `advisorModel`, so the advisor is never on in every project at
   once.
-- **`pre-merge-review`**: the review a pull request gets before it is merged: the built-in `/code-review` at `high`,
-  Claude checks every finding against the code and fixes the real ones in round 1 only (after it, the head moves only
-  for a merge conflict, a red check (the project's own, run on every reviewed head, or CI), a stale manifest entry or a
-  missing release (a plugin the repository's marketplace lists, changed without raising its version, which
-  `gate.py release` names), and
-  each later round files its findings in one
-  follow-up issue, or with no tracker in the PR's description, without asking; a check red on the base branch too, or
-  one this PC cannot run, goes to the user, and one green on its rerun is noted as flaky), new commits are reviewed
-  again, then
-  it merges with `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`. Each round
-  posts its findings
-  as a PR comment (`gate.py record`), and `gate.py round` counts the rounds from those comments, so the count survives
-  a new session or the other PC. The skill also holds `gate.py`, a `PreToolUse` hook script that refuses
+- **`pre-merge-review`**: the review a pull request gets before it is merged, in one round: Claude Code's built-in
+  `/code-review high` (correctness) and Matt Pocock's `/mattpocock-skills:code-review` (the spec the PR closes or
+  refers to, and the standards: the project's rules, the global rules and the lint configs), run side by side, his on
+  a temporary worktree at the PR's head. Without his plugin, the review stops and asks you. Claude checks every finding
+  against the code, adds its own for a stale manifest entry or a missing release (a plugin the repository's
+  marketplace lists, changed without raising its version, which `gate.py release` names), and fixes the real ones; the
+  fixes are not reviewed again. What the round leaves (a fix declined or no test can show, a check flaky or red on the
+  base branch too) goes into one follow-up issue, or with no tracker into the PR's description; a check red on the
+  base branch, or one this PC cannot run, goes to you first, and so does a workflow or policy finding. Then it merges
+  with `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`. The review posts its
+  findings as a PR comment (`gate.py record`), and the fix commits a second one (`gate.py record --fixes-of
+  <reviewed head>`, refused unless the reviewed head has a record and is an ancestor of the new one), saying they were
+  not reviewed again. On a spec's pull request, `implement-spec`'s review of the integration tip is that one round.
+  The skill also holds `gate.py`, a `PreToolUse` hook script that refuses
   `gh pr merge`, and the same merge through `gh api` (the REST merge endpoint, a GraphQL merge or auto-merge
-  mutation), until the review is recorded for the PR's current head (`gate.py record` writes the record in
-  `~/.claude/pre-merge-review/`; with `--pending`, for a round whose fixes are still to be pushed, it posts the comment
-  only) and the merge names that head with `--match-head-commit` (`-f sha=` through REST, `expectedHeadOid` through
-  GraphQL), and refuses any `git push` from a branch whose open PR has auto-merge on. Its one source is the lead
+  mutation), until the PR's current head is recorded (`gate.py record` writes the record in
+  `~/.claude/pre-merge-review/`) and the merge names that head with `--match-head-commit` (`-f sha=` through REST,
+  `expectedHeadOid` through GraphQL), and refuses any `git push` from a branch whose open PR has auto-merge on. Its one source is the lead
   plugin (`plugins/lead` here, loaded by `lead` from the installer's copy as `lead:pre-merge-review`), which runs the
   hook itself, so every lead agent has it; it ends in `; exit 0`, so a PC without python is not blocked. The template
   has no hooks, so a plain session has no gate and `main`'s protection on GitHub stays the barrier there. A project not
@@ -306,7 +306,8 @@ lead, an always-on adaptation of Matt Pocock's `chief-of-staff` skill:
   is still open, it is closed instead), and one for features decided without a slice when no spec is due soon to carry
   them or that spec's is held up; until such a pull request merges, it holds its features against any other spec.
 - **Two reviews.** Inside Matt's skills, `code-review` means his `/mattpocock-skills:code-review` (the spec and the
-  standards); the `pre-merge-review` skill runs Claude Code's own `/code-review high` (correctness).
+  standards), not Claude Code's own `/code-review high` (correctness); the `pre-merge-review` skill runs both, in one
+  round.
 - **It improves the setup with you.** After friction it offers an environment fix, and it never changes its own setup
   without offering first. When a task recurs it offers a recurring job (`/loop` or `/schedule`). About one subagent
   session in five gets a retro, worst problems first.
@@ -938,7 +939,7 @@ is no longer recorded or passed on).
 
 1. Work in a worktree under `.claude/worktrees/`, on a branch of its own, and commit there.
 2. Push the branch and open a pull request.
-3. Run the `pre-merge-review` skill on it, then merge the reviewed head:
+3. Run the `pre-merge-review` skill on it, then merge the head it recorded (reviewed, or its fixes):
    `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`. Leave the worktree directory
    first, or its removal fails.
 4. Install from `main`, never from a worktree (a worktree's install puts the branch's skills and rules on the PC):

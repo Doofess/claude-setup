@@ -170,7 +170,7 @@ decided = "#79, #120, #314"
 name = "The lead's merge flow"
 status = "shipped"
 area = "skill-writer"
-does = "CLAUDE.md's `## Flow`: work in worktrees, open a PR, run the lead plugin's lead:pre-merge-review, whose own gate hook refuses an unreviewed merge, merge with --squash --delete-branch --match-head-commit on the reviewed head; each finding goes back to the builder of the ticket it touches, resumed in its worktree; before resuming a stopped builder, the lead checks `git worktree list`, and with no worktree left sends a fresh builder briefed with the answer; a pending live check runs on the builder's worktree before the merger, or after the install from main; builder worktrees and branches go once the PR merges or closes."
+does = "CLAUDE.md's `## Flow`: work in worktrees, open a PR, run the lead plugin's lead:pre-merge-review, whose own gate hook refuses an unreviewed merge, merge with --squash --delete-branch --match-head-commit on the recorded head (reviewed, or its fixes as fixes of the reviewed one); each finding goes back to the builder of the ticket it touches, resumed in its worktree; before resuming a stopped builder, the lead checks `git worktree list`, and with no worktree left sends a fresh builder briefed with the answer; a pending live check runs on the builder's worktree before the merger, or after the install from main; builder worktrees and branches go once the PR merges or closes."
 needs = ["feature:skill-pre-merge-review", "feature:plugin-lead", "feature:agent-merger"]
 decided = "#75, #124, #129, #276"
 
@@ -1418,9 +1418,9 @@ decided = "#246, #248, #252, #274"
 name = "Roster routing for Matt's plan chain"
 status = "shipped"
 area = "skill-writer"
-does = "roster-routing.md, Matt's plan chain in a project whose builders own areas: to-tickets held to the ticket routing rule, the step check for each builder's base check and tip merge before every brief, each ticket given to its area's builder under implement-spec, and review fixes resumed with that builder."
+does = "roster-routing.md, Matt's plan chain in a project whose builders own areas: to-tickets held to the ticket routing rule, the step check for each builder's base check and tip merge before every brief, each ticket given to its area's builder under implement-spec, its review of the integration tip run as the spec PR's one pre-merge review round, and review fixes resumed with that builder."
 needs = ["feature:skill-chief-of-staff", "feature:claude-md-ticket-routing"]
-decided = "#120, #131, #150, #157"
+decided = "#120, #131, #150, #157, #334 (Q146)"
 
 [feature.skill-chief-of-staff-sim-records]
 name = "SIM records"
@@ -1546,18 +1546,18 @@ name = "pre-merge-review skill"
 status = "shipped"
 spec = "#334"
 area = "skill-writer"
-does = "Before every merge or auto-merge: auto-merge off, everything pushed, Claude Code's /code-review high on the PR's exact head, each finding checked against the code (a claim about another program settled by running it, workflow and policy to the user, a manifest entry a change leaves stale and each plugin gate.py release names added as findings), fixes with a test that fails without them, the round recorded with gate.py, then a merge pinned to that head. Its one source is the lead plugin, plugins/lead/skills/pre-merge-review."
+does = "Before every merge or auto-merge: auto-merge off, everything pushed, Claude Code's /code-review high on the PR's URL and Matt Pocock's /mattpocock-skills:code-review on a temporary worktree detached at the PR's head, against the fetched base, called together (his given the tracker, the issues the PR closes or refers to and the standards; with his plugin missing, it stops), each finding checked against the code (a claim about another program settled by running it, workflow and policy, a missing requirement outside the PR's tickets and scope creep to the user, a manifest entry a change leaves stale and each plugin gate.py release names added as findings), fixes with a test that fails without them, the review recorded with gate.py, then a merge pinned to the recorded head. Its one source is the lead plugin, plugins/lead/skills/pre-merge-review."
 needs = ["feature:plugin-lead", "gh signed in"]
-decided = "#65, #126, #148, #252, #342"
+decided = "#65, #126, #148, #252, #342, #334 (the owner's decisions of 2026-12-16)"
 
 [feature.skill-pre-merge-review-gate]
 name = "Pre-merge gate"
 status = "shipped"
 spec = "#334"
 area = "skill-writer"
-does = "gate.py check, a PreToolUse hook on Bash, PowerShell and Monitor: the lead plugin's own hook (plugins/lead/hooks/hooks.json), and the user-level copy's in a project's .claude/settings.json, as this repo's still is: refuses a merge (through gh pr, the REST endpoint or a GraphQL merge, auto-merge or enqueue) until gate.py record holds a review of the PR's head and the merge pins it, and a push while the branch's PR has auto-merge on; it lets every command run where the plugin, gate.py or python is missing."
+does = "gate.py check, a PreToolUse hook on Bash, PowerShell and Monitor: the lead plugin's own hook (plugins/lead/hooks/hooks.json), and the user-level copy's in a project's .claude/settings.json, as this repo's still is: refuses a merge (through gh pr, the REST endpoint or a GraphQL merge, auto-merge or enqueue) until gate.py record holds the PR's head, reviewed or with --fixes-of as fixes of a recorded reviewed ancestor, and the merge pins it, and a push while the branch's PR has auto-merge on; it lets every command run where the plugin, gate.py or python is missing."
 needs = ["feature:plugin-lead", "feature:installer-skills", "python on PATH", "gh signed in"]
-decided = "#65, #95, #98, #99"
+decided = "#65, #95, #98, #99, #334 (Q125)"
 
 [feature.skill-pre-merge-review-one-round]
 name = "Pre-merge review in one round"
@@ -1583,7 +1583,7 @@ name = "Pre-merge review flags a missing release"
 status = "being built"
 spec = "#334"
 area = "skill-writer"
-does = "gate.py release names each plugin a repository's marketplace (.claude-plugin/marketplace.json) lists, at the base branch's tip and the PR's head, from a folder of the repository, whose files the PR changes while its version (the plugin's manifest's, else its marketplace entry's) is not above the base's; the pre-merge review adds each as a finding of its own beside its manifest finding, one every round fixes. Written for any repository with a marketplace; here it holds the better-tui plugin's releases."
+does = "gate.py release names each plugin a repository's marketplace (.claude-plugin/marketplace.json) lists, at the base branch's tip and the PR's head, from a folder of the repository, whose files the PR changes while its version (the plugin's manifest's, else its marketplace entry's) is not above the base's; the pre-merge review adds each as a finding of its own beside its manifest finding, both merge needs. Written for any repository with a marketplace; here it holds the better-tui plugin's releases."
 needs = ["feature:skill-pre-merge-review", "feature:better-tui-releases", "python on PATH"]
 decided = "#334, #342"
 
