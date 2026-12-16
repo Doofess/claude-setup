@@ -69,8 +69,9 @@ if ($Font -and $Keep) {
   Write-Output 'refused: -Font takes its temporary profile out as the capture ends, so a -Keep demo would outlive it.'
   exit 1
 }
-# Windows Terminal's settings.json is JSON with comments and trailing commas (JSONC). The index past the string or
-# comment that starts at $i, or $i where none does.
+# Windows Terminal's settings.json is JSON with comments and trailing commas (JSONC). One scanner, the functions below,
+# both reads it and edits it, so the two never disagree. The index past the string or comment that starts at $i, or $i
+# where none does.
 function Skip-WtText([string]$t, [int]$i) {
   if ($t[$i] -eq '"') {
     $i++
@@ -82,6 +83,33 @@ function Skip-WtText([string]$t, [int]$i) {
     if ($t[$i + 1] -eq '*') { $e = $t.IndexOf('*/', $i + 2); if ($e -lt 0) { return $t.Length }; return $e + 2 }
   }
   return $i
+}
+# The index past the whitespace and comments from $i on.
+function Skip-WtSpace([string]$t, [int]$i) {
+  while ($i -lt $t.Length) {
+    if ([char]::IsWhiteSpace($t[$i])) { $i++; continue }
+    if ($t[$i] -eq '"') { break }
+    $n = Skip-WtText $t $i
+    if ($n -eq $i) { break }
+    $i = $n
+  }
+  return $i
+}
+# The settings as objects: the text without its comments and trailing commas, which 5.1's ConvertFrom-Json refuses.
+function ConvertFrom-Wt([string]$t) {
+  $plain = New-Object Text.StringBuilder
+  $i = 0
+  while ($i -lt $t.Length) {
+    $n = Skip-WtText $t $i
+    if ($n -ne $i) {
+      if ($t[$i] -eq '"') { [void]$plain.Append($t, $i, [Math]::Min($n, $t.Length) - $i) }
+      $i = $n; continue
+    }
+    $c = $t[$i]; $i++
+    if ($c -eq ',') { $j = Skip-WtSpace $t $i; if ($j -lt $t.Length -and '}]'.IndexOf($t[$j]) -ge 0) { continue } }
+    [void]$plain.Append($c)
+  }
+  return $plain.ToString() | ConvertFrom-Json
 }
 # The index of the bracket that closes the one at $open, or the text's end.
 function Get-WtEnd([string]$t, [int]$open) {
@@ -135,11 +163,22 @@ function Remove-WtEntry([string]$t, [string]$guid) {
   }
   return $null
 }
+# Hands the text of Terminal's settings file ($wtFile) to $edit and writes back what it returns, keeping the file's
+# UTF-8 BOM or its lack of one; writes nothing and returns $false where $edit returns $null.
+function Update-WtFile([scriptblock]$edit) {
+  $bytes = [IO.File]::ReadAllBytes($wtFile)
+  $skip = if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { 3 } else { 0 }
+  $new = & $edit ((New-Object Text.UTF8Encoding $false).GetString($bytes, $skip, $bytes.Length - $skip))
+  if ($null -eq $new) { return $false }
+  [IO.File]::WriteAllText($wtFile, $new, (New-Object Text.UTF8Encoding ([bool]$skip)))
+  return $true
+}
 # Why the Terminal wt starts, and only its file (PR #352 review): Stable, Preview and an unpackaged build each keep a
-# settings.json, and wt opens only the one its app alias names (the reparse data's first string, its package family),
-# or the unpackaged build's own wt.exe.
+# settings.json, and wt opens only the one it belongs to: the package its app alias names (the reparse data's first
+# string, its package family) or whose install folder holds it, or the unpackaged build beside it.
 $wtExe = 'wt'
 $wtFile = ''
+$expectGuid = ''   # the Terminal profile the demo's tab must report, checked once its window is up
 if ($Profile -or $Font) {
   $asked = if ($Font) { "-Font '$Font'" } else { "-Profile '$Profile'" }
   Add-Type @"
@@ -170,21 +209,24 @@ public static class WtAlias {
   else {
     $wtExe = $found[0].Source
     $item = Get-Item -LiteralPath $wtExe -Force
+    $folder = $item.Directory
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
       $package = [WtAlias]::Package($wtExe)
       if ($package) { $wtFile = "$env:LOCALAPPDATA\Packages\$package\LocalState\settings.json" }
       else { $why = "$wtExe is a link but no app alias, so which Terminal it starts cannot be told" }
-    } elseif (Test-Path -LiteralPath (Join-Path $item.DirectoryName '.portable')) {
+    } elseif ($folder.Parent -and $folder.Parent.Name -eq 'WindowsApps' -and
+      $folder.Name -match '^([^_]+)_[^_]*_[^_]*_[^_]*_([^_]+)$') {
+      # A package's own wt.exe: its folder is the package's full name, <name>_<version>_<arch>_<resource>_<publisher>.
+      $wtFile = "$env:LOCALAPPDATA\Packages\$($Matches[1])_$($Matches[2])\LocalState\settings.json"
+    } elseif (-not (Test-Path -LiteralPath (Join-Path $folder.FullName 'WindowsTerminal.exe'))) {
+      $why = "$wtExe is no app alias, no package's and has no WindowsTerminal.exe beside it, so which Terminal it starts cannot be told"
+    } elseif (Test-Path -LiteralPath (Join-Path $folder.FullName '.portable')) {
       $why = "$wtExe is a portable build, whose settings beside it this does not read"
     } else { $wtFile = "$env:LOCALAPPDATA\Microsoft\Windows Terminal\settings.json" }
   }
   $wtDoc = $null
   if ($wtFile) {
-    $wtDoc = try {
-      # Comments and trailing commas go, strings whole, as 5.1's ConvertFrom-Json refuses both.
-      $text = [regex]::Replace([IO.File]::ReadAllText($wtFile), '("(?:[^"\\]|\\.)*")|//[^\n]*|/\*[\s\S]*?\*/', '$1')
-      [regex]::Replace($text, '("(?:[^"\\]|\\.)*")|,(?=\s*[}\]])', '$1') | ConvertFrom-Json
-    } catch { $null }
+    $wtDoc = try { ConvertFrom-Wt ([IO.File]::ReadAllText($wtFile)) } catch { $null }
     if ($wtDoc -isnot [Management.Automation.PSCustomObject]) { $why = "$wtFile, the settings of the Terminal $wtExe starts, cannot be read" }
   }
   if ($why) {
@@ -202,6 +244,14 @@ public static class WtAlias {
         'it as its guid, and wt would open the tab in its default profile.')
       exit 1
     }
+    # Why a guid (PR #352 review): the tab's profile is checked by the guid Terminal hands it as WT_PROFILE_ID, the one
+    # the mod finds the profile's font by.
+    $expectGuid = "$($known[0].guid)"
+    if (-not $expectGuid) {
+      Write-Output ("refused: '$Profile' has no guid in $wtFile, so neither this check nor the mod can tell the tab is " +
+        'in it. Give the profile a guid, or use -Font.')
+      exit 1
+    }
   }
   # Why refused (PR #352 review): another capture's profile means another plain-font check is running, or one stopped
   # before taking its profile out; a second would share the file. Named, for the lead to take out.
@@ -210,10 +260,6 @@ public static class WtAlias {
     if ($left.Count) {
       Write-Output ("refused: $wtFile already holds a capture's temporary profile, $($left[0].name) (guid " +
         "$($left[0].guid)): another -Font check is running, or one stopped before taking it out. Report it to the lead.")
-      exit 1
-    }
-    if ((Find-WtList ([IO.File]::ReadAllText($wtFile))) -lt 0) {
-      Write-Output "refused: $wtFile has no profiles list for $asked to add its temporary profile to."
       exit 1
     }
   }
@@ -398,6 +444,15 @@ if ($Tools) {
     $settings.Replace([string][char]92, '/')
   $hooks['PreToolUse'] = @([ordered]@{ matcher = 'Read'; hooks = @([ordered]@{ type = 'command'; command = $holdCommand; timeout = 330 }) })
 }
+# Why a SessionStart hook for -Profile and -Font (PR #352 review): it notes the tab's WT_PROFILE_ID, the profile the
+# mod sees, so a tab that missed its profile is told apart from what the mod draws.
+$profileMarker = [IO.Path]::ChangeExtension($marker, '.profile')
+if ($Profile -or $Font) {
+  $note = 'python -I -S "{0}" "{1}"' -f (Join-Path $PSScriptRoot 'profile_id.py').Replace([string][char]92, '/'),
+    $profileMarker.Replace([string][char]92, '/')
+  $noteEntry = [ordered]@{ matcher = 'startup'; hooks = @([ordered]@{ type = 'command'; command = $note }) }
+  if ($hooks.Contains('SessionStart')) { $hooks['SessionStart'] += $noteEntry } else { $hooks['SessionStart'] = @($noteEntry) }
+}
 if ($hooks.Count) { $cfg['hooks'] = $hooks }
 # Why the launcher's settings (PR #225 review round 2): `designer` and `lead` each pass their own file as --settings, so
 # a demo without its keys measures less than the real session. The demo's own keys win a clash.
@@ -501,29 +556,50 @@ $saved = $false
 $thenEnded = $false
 $fontAdded = $false
 $fontLeft = $false
-# Whether Terminal's settings file starts with a UTF-8 BOM, so a write keeps it as it was.
-function Test-WtBom { $b = [IO.File]::ReadAllBytes($wtFile); $b.Length -ge 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF }
+$tabMissed = $false
+$cfgJson = $cfg | ConvertTo-Json -Depth 10
+# Writes the demo's settings file, opens its tab ($wtLine), finds its window ($h) and lets the TUI draw.
+function Open-Demo {
+  [IO.File]::WriteAllText($settings, $cfgJson, (New-Object Text.UTF8Encoding $false))
+  Start-Process $wtExe -ArgumentList $wtLine
+  $script:h = [IntPtr]::Zero
+  for ($i = 0; $i -lt $Wait -and $script:h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Seconds 1; $script:h = [LiveW]::Find($title) }
+  # Let the TUI draw, and outlive the fullscreen boot canary: a launch killed within 10 s of its first frame is a
+  # strike, and two strikes turn fullscreen off on this machine until /tui fullscreen or an update (2.1.310).
+  Start-Sleep -Seconds ([Math]::Max(15, [Math]::Min($Wait, 60)))
+}
+# The Terminal profile the demo's tab reported (profile_id.py), or '' while it reported none.
+function Read-TabProfile {
+  try { if (Test-Path -LiteralPath $profileMarker) { return ([IO.File]::ReadAllText($profileMarker)).Trim() } } catch { }
+  return ''
+}
+# Why a profile of the capture's own (PR #352 review): -Font adds one entry to the list, a fresh guid with the token as
+# its name, as text, so the file's comments stay, and the finally below takes out that entry alone, so anyone's edits
+# meanwhile stay too. The guid opens the tab, and Terminal hands it to the mod as WT_PROFILE_ID. Added just before the
+# try, so nothing that can fail comes between the add and the finally that takes it out.
+$tabProfile = $Profile
+if ($Font) {
+  $fontGuid = '{' + [guid]::NewGuid().ToString() + '}'
+  $entry = '{ "guid": "' + $fontGuid + '", "name": "livecheck-' + $token + '", "font": { "face": ' + (ConvertTo-Json $Font) + ' } }'
+  $fontAdded = Update-WtFile {
+    param($t)
+    $open = Find-WtList $t
+    if ($open -lt 0) { return $null }
+    $nl = if ($t.Contains("`r`n")) { "`r`n" } else { "`n" }
+    return $t.Insert($open + 1, $nl + '            ' + $entry + ',')
+  }
+  # Why refused here (PR #352 review): the list is found in the very text the entry goes into, so a file without one,
+  # or changed since it was read above, gets nothing written rather than an entry outside any list.
+  if (-not $fontAdded) {
+    Write-Output "refused: $wtFile has no profiles list for $asked to add its temporary profile to; nothing was written."
+    exit 1
+  }
+  $tabProfile = $fontGuid
+  $expectGuid = $fontGuid
+  Write-Output "temporary profile livecheck-$token, font $Font, in $wtFile"
+}
 # Why one try from the settings file on: whatever fails after it, the demo is stopped and the file removed.
 try {
-  [IO.File]::WriteAllText($settings, ($cfg | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
-  # Why a profile of the capture's own (PR #352 review): -Font adds one entry to the list, a fresh guid with the token
-  # as its name, as text, so the file's comments stay, and the finally below takes out that entry alone, so the user's
-  # own edits meanwhile stay too. The guid opens the tab, and Terminal hands it to the mod as WT_PROFILE_ID.
-  $tabProfile = $Profile
-  if ($Font) {
-    $bom = Test-WtBom
-    $text = [IO.File]::ReadAllText($wtFile)
-    $nl = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
-    $fontGuid = '{' + [guid]::NewGuid().ToString() + '}'
-    $entry = '{ "guid": "' + $fontGuid + '", "name": "livecheck-' + $token + '", "font": { "face": ' + (ConvertTo-Json $Font) + ' } }'
-    $text = $text.Insert((Find-WtList $text) + 1, $nl + '            ' + $entry + ',')
-    [IO.File]::WriteAllText($wtFile, $text, (New-Object Text.UTF8Encoding $bom))
-    $fontAdded = $true
-    $tabProfile = $fontGuid
-    Write-Output "temporary profile livecheck-$token, font $Font, in $wtFile"
-    # Why a wait (unprobed length): a running Terminal reloads a changed settings.json after a short delay.
-    Start-Sleep -Seconds 2
-  }
   # Why --no-chrome (2026-11-30): outside bypass, startup stops on the Claude in Chrome dialog, and its answer is
   # written to the global ~/.claude.json, so a demo could turn Chrome on in the user's own sessions.
   $wtArgs = @('-w', 'new', '--size', "$Columns,$Rows", '--title', $title, '--suppressApplicationTitle', '-d', $dir)
@@ -554,15 +630,28 @@ try {
       'of plain text and end your turn. Call no tool, load no skill and ask no question.')
   }
   if ($firstPrompt) { $wtArgs += $firstPrompt }
-  Start-Process $wtExe -ArgumentList (($wtArgs | ForEach-Object { ConvertTo-WtArg $_ }) -join ' ')
-  $h = [IntPtr]::Zero
-  for ($i = 0; $i -lt $Wait -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Seconds 1; $h = [LiveW]::Find($title) }
-  # Let the TUI draw, and outlive the fullscreen boot canary: a launch killed within 10 s of its first frame is a
-  # strike, and two strikes turn fullscreen off on this machine until /tui fullscreen or an update (2.1.310).
-  Start-Sleep -Seconds ([Math]::Max(15, [Math]::Min($Wait, 60)))
-
+  $wtLine = ($wtArgs | ForEach-Object { ConvertTo-WtArg $_ }) -join ' '
+  Open-Demo
+  # Why checked (PR #352 review): a tab that missed its profile draws in profiles.defaults' font, which reads as the
+  # mod's result. One more tab after 10 s, as a running Terminal reloads a changed settings.json after a delay; with
+  # no wait at all, a -Font tab took its profile at once in 3 of 3 runs (Terminal 1.25.3131.0, 2026-12-16).
+  if ($h -ne [IntPtr]::Zero -and $expectGuid) {
+    $got = Read-TabProfile
+    if ($got -ne $expectGuid) {
+      Write-Output "the demo tab reported Terminal profile '$got', not ${expectGuid}: opening it once more in 10 s"
+      try { & $stopScript -Token "livecheck-$token" } catch { Write-Output "stop-demo.ps1 failed: $($_.Exception.Message)" }
+      Start-Sleep -Seconds 10
+      Open-Demo
+      $got = Read-TabProfile
+    }
+    if ($h -ne [IntPtr]::Zero -and $got -ne $expectGuid) {
+      $tabMissed = $true
+      Write-Output ("capture failed: the demo tab reported Terminal profile '$got', not $expectGuid ($asked), twice. " +
+        'Terminal did not open it in that profile, so no picture was taken: this is the capture failing, not the mod.')
+    } elseif ($h -ne [IntPtr]::Zero) { Write-Output "the demo tab is in Terminal profile $got, as asked" }
+  }
   if ($h -eq [IntPtr]::Zero) { Write-Output 'window not found' }
-  else {
+  elseif (-not $tabMissed) {
     if ($Then) { Send-Then; if ($thenEnded) { Start-Sleep -Seconds 2 } }   # 2 s for the TUI to draw the second turn
     [void][LiveW]::ShowWindow($h, 4)   # SW_SHOWNOACTIVATE
     $r = New-Object LiveW+RECT; [void][LiveW]::GetWindowRect($h, [ref]$r)
@@ -583,20 +672,16 @@ try {
     try { & $stopScript -Token "livecheck-$token" } catch { Write-Output "stop-demo.ps1 failed: $($_.Exception.Message)" }
   }
   # After the stop, so the demo never draws without its profile.
+  # Why its own entry only, and a miss a failure (PR #352 review): this capture wrote the entry, so where its guid is
+  # not found someone changed it, and what stays in the user's file is for the lead to look at.
   if ($fontAdded) {
-    try {
-      $bom = Test-WtBom
-      $rest = Remove-WtEntry ([IO.File]::ReadAllText($wtFile)) $fontGuid
-      if ($null -eq $rest) { Write-Output "temporary profile livecheck-$token was already gone from $wtFile" }
-      else {
-        [IO.File]::WriteAllText($wtFile, $rest, (New-Object Text.UTF8Encoding $bom))
-        Write-Output "took temporary profile livecheck-$token out of $wtFile"
-      }
-    } catch {
+    $why = ''
+    try { if (-not (Update-WtFile { param($t) Remove-WtEntry $t $fontGuid })) { $why = 'no entry there has its guid' } }
+    catch { $why = $_.Exception.Message }
+    if ($why) {
       $fontLeft = $true
-      Write-Output ("temporary profile livecheck-$token ($fontGuid) stays in ${wtFile}: $($_.Exception.Message). " +
-        'Report it to the lead.')
-    }
+      Write-Output "temporary profile livecheck-$token ($fontGuid) stays in ${wtFile}: $why. Report it to the lead."
+    } else { Write-Output "took temporary profile livecheck-$token out of $wtFile" }
   }
 }
 if (-not $saved -or ($Then -and -not $thenEnded) -or $fontLeft) { exit 1 }

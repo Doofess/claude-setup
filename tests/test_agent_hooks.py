@@ -1770,14 +1770,29 @@ public class QuietForm : System.Windows.Forms.Form {
 function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePath, $ArgumentList)
   Write-Output "started: $ArgumentList"
   Write-Output "wt: $FilePath"
-  # With FAKE_WT_SETTINGS, Terminal's settings file as the tab finds it is kept beside it (.seen), and FAKE_WT_EDIT is
-  # the user's own edit while the demo runs: it takes the place of "Windows PowerShell" there.
+  # With FAKE_WT_SETTINGS, Terminal's settings file as the tab finds it is kept beside it (.seen), and FAKE_WT_FROM and
+  # FAKE_WT_TO are an edit someone makes to it while the demo runs.
   if ($env:FAKE_WT_SETTINGS) {
     Copy-Item -LiteralPath $env:FAKE_WT_SETTINGS -Destination "$env:FAKE_WT_SETTINGS.seen"
-    if ($env:FAKE_WT_EDIT) {
+    if ($env:FAKE_WT_FROM) {
       $t = [IO.File]::ReadAllText($env:FAKE_WT_SETTINGS)
-      [IO.File]::WriteAllText($env:FAKE_WT_SETTINGS, $t.Replace('"Windows PowerShell"', $env:FAKE_WT_EDIT))
+      [IO.File]::WriteAllText($env:FAKE_WT_SETTINGS, $t.Replace($env:FAKE_WT_FROM, $env:FAKE_WT_TO))
     }
+  }
+  # With FAKE_WT_TAB, the Terminal profile each tab opens in, one per launch, comma-separated ('asked': the --profile
+  # given): the settings file's profile_id.py hook runs with it as WT_PROFILE_ID, as the engine runs SessionStart.
+  if ($env:FAKE_WT_TAB) {
+    $global:fakeTabs += 1
+    $tabs = $env:FAKE_WT_TAB -split ','
+    $tab = $tabs[[Math]::Min($global:fakeTabs, $tabs.Count) - 1]
+    if ($tab -eq 'asked') { $tab = [regex]::Match($ArgumentList, '--profile ("[^"]+"|\S+)').Groups[1].Value.Trim('"') }
+    $file = [regex]::Match($ArgumentList, '--settings ("[^"]+"|\S+)').Groups[1].Value.Trim('"')
+    $note = @((Get-Content -Raw $file | ConvertFrom-Json).hooks.SessionStart | ForEach-Object { $_.hooks } |
+      Where-Object { $_.command -like '*profile_id.py*' })[0].command
+    $paths = [regex]::Matches($note, '"([^"]+)"')
+    $env:WT_PROFILE_ID = $tab
+    & python -I -S $paths[0].Groups[1].Value $paths[1].Groups[1].Value
+    Remove-Item env:WT_PROFILE_ID
   }
   if ($env:FAKE_CLAUDE) {
     # The engine's part: a cmd.exe named claude.exe, in a console of its own with no window, carrying the settings
@@ -2372,10 +2387,12 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
             return os.path.join(local, "Microsoft", "Windows Terminal", "settings.json")
         return os.path.join(local, "Packages", install, "LocalState", "settings.json")
 
-    def terminal(self, wt=STABLE, files=None, portable=False):
+    def terminal(self, wt=STABLE, files=None, portable=False, installed="", shim=False):
         """A stand-in %LOCALAPPDATA%, its Terminal settings files {install: text} (by default Stable's and Preview's,
         each TERMINAL_SETTINGS), and a PATH whose wt starts install wt: an app alias of that package, an unpackaged
-        build's wt.exe (UNPACKAGED, with a .portable file beside it when portable), or none (''). Returns the env."""
+        build's wt.exe beside its WindowsTerminal.exe (UNPACKAGED, with a .portable file there when portable), or none
+        (''). installed, a package's full name, makes it that package's own wt.exe in WindowsApps\\<name>; shim, a
+        wt.exe alone in its folder. Returns the env."""
         local = tempfile.mkdtemp(prefix="capture local ")
         self.addCleanup(shutil.rmtree, local, True)
         for install, text in (files if files is not None else {self.STABLE: self.TERMINAL_SETTINGS,
@@ -2384,10 +2401,13 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="utf-8", newline="") as f:
                 f.write(text)
-        bin_dir = os.path.join(local, "bin")
+        bin_dir = os.path.join(local, "WindowsApps", installed) if installed else os.path.join(local, "bin")
         os.makedirs(bin_dir)
-        if wt is None:
+        if installed or shim:
             write(bin_dir, "wt.exe", "")
+        elif wt is None:
+            write(bin_dir, "wt.exe", "")
+            write(bin_dir, "WindowsTerminal.exe", "")
             if portable:
                 write(bin_dir, ".portable", "")
         elif wt:
@@ -2438,30 +2458,44 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         code, out, png, settings = self.capture("-Profile", "'{0D5AE3B4-4F0C-4B6E-9A51-3C8F2B7E1A90}'", window=False,
                                                 env=self.terminal())
         self.assertIn(" --profile {0D5AE3B4-4F0C-4B6E-9A51-3C8F2B7E1A90} claude.exe ", out)  # a guid, in any case
-        # Where the file cannot be told or read, whether Terminal knows the name cannot be told: refused the same way.
+        # PR #352 round 2 review 4: a package's own wt.exe (no alias) starts that package, named by its folder.
+        env = self.terminal(files=files, installed="Microsoft.WindowsTerminalPreview_1.26.3133.0_x64__8wekyb3d8bbwe")
+        code, out, png, settings = self.capture("-Profile", "'Preview Plain'", window=False, env=env)
+        self.assertIn(' --profile "Preview Plain" claude.exe ', out)
+        # Where the file cannot be told or read, whether Terminal knows the name cannot be told: refused the same way. A
+        # wt.exe with no WindowsTerminal.exe beside it (a shim) is no unpackaged build.
         for env in (self.terminal(files={self.STABLE: "{"}), self.terminal(files={}), self.terminal(""),
-                    self.terminal(self.UNPACKAGED, {self.UNPACKAGED: older}, portable=True)):
+                    self.terminal(self.UNPACKAGED, {self.UNPACKAGED: older}, portable=True),
+                    self.terminal(self.UNPACKAGED, {self.UNPACKAGED: older}, shim=True)):
             self.assert_refused_naming("'Plain'", "-Profile", "Plain", env=env)
+        # PR #352 round 2 review 1: the tab's profile is checked by its guid, so a profile without one is refused.
+        no_guid = '{ "profiles": { "list": [ { "name": "Plain" } ] } }'
+        self.assert_refused_naming("'Plain'", "-Profile", "Plain", env=self.terminal(files={self.STABLE: no_guid}))
 
-    def font_check(self, *args, wt=STABLE, files=None, edit="", window=True):
-        """A -Font capture: its out, the started line, and Terminal's settings file before, as the tab found it and
-        after, each as bytes. The stand-in %LOCALAPPDATA% is self.local."""
+    def font_check(self, *args, wt=STABLE, files=None, edit=("", ""), tab="asked", window=True, raw=None):
+        """A -Font capture: its exit code, out, the started line, and Terminal's settings file before, as the tab found
+        it and after, each as bytes; edit is (from, to), someone's edit while it runs, tab the profile the tab reports
+        (FAKE_WT_TAB), raw the file's bytes. The stand-in %LOCALAPPDATA% is self.local."""
         env = self.terminal(wt, files)
         self.local = env["LOCALAPPDATA"]
         path = self.settings_path(self.local, wt)
+        if raw is not None:
+            with open(path, "wb") as f:
+                f.write(raw)
         with open(path, "rb") as f:
             before = f.read()
-        env.update(FAKE_WT_SETTINGS=path, FAKE_WT_EDIT=edit)
+        env.update(FAKE_WT_SETTINGS=path, FAKE_WT_FROM=edit[0], FAKE_WT_TO=edit[1], FAKE_WT_TAB=tab)
         code, out, png, settings = self.capture("-Font", "Consolas", *args, window=window, env=env)
         with open(path + ".seen", "rb") as f:
             seen = f.read()
         with open(path, "rb") as f:
             after = f.read()
-        return out, self.started(out), before, seen, after
+        return code, out, self.started(out), before, seen, after
 
     def test_a_font_opens_the_demo_in_a_temporary_profile_of_that_face(self):
         # PR #352 review 1, 2: capture.ps1 owns the temporary profile, in the file of the Terminal wt starts.
-        out, line, before, seen, after = self.font_check("-NoStatusLine", wt=self.PREVIEW)
+        code, out, line, before, seen, after = self.font_check("-NoStatusLine", wt=self.PREVIEW)
+        self.assertEqual(code, 0, out)
         profiles = json.loads(re.sub(r",(\s*[}\]])", r"\1", re.sub(r"//[^\n]*|/\*.*?\*/", "", seen.decode(), flags=re.DOTALL)))
         added = [p for p in profiles["profiles"]["list"] if re.fullmatch(self.TEMPORARY, p["name"])]
         self.assertEqual(len(added), 1, seen)
@@ -2474,15 +2508,66 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
     def test_a_font_capture_takes_out_only_its_own_profile(self):
         # PR #352 review 3, 4: the entry goes by its guid when the capture ends, however it ends, and nothing else
         # does: never a backup copied back, so the user's edits meanwhile stay, and no agent step is left to forget.
-        crlf = self.TERMINAL_SETTINGS.replace("\n", "\r\n")
-        empty = '{\n    "profiles": { "list": [] }\n}\n'
-        for text in (self.TERMINAL_SETTINGS, crlf, empty):
+        crlf = self.TERMINAL_SETTINGS.replace("\n", "\r\n").encode()
+        empty = b'{\n    "profiles": { "list": [] }\n}\n'
+        bom = b"\xef\xbb\xbf" + self.TERMINAL_SETTINGS.encode()
+        for raw in (self.TERMINAL_SETTINGS.encode(), crlf, empty, bom):
             for window in (True, False):  # saved, or the window never found (exit 1)
-                out, line, before, seen, after = self.font_check(files={self.STABLE: text}, window=window)
-                self.assertRegex(seen.decode(), self.TEMPORARY)
-                self.assertEqual(after, before, out)  # byte for byte, comments and line ends included
-        out, line, before, seen, after = self.font_check(edit='"My PowerShell"')
+                code, out, line, before, seen, after = self.font_check(raw=raw, window=window)
+                self.assertRegex(seen.decode("utf-8-sig"), self.TEMPORARY)
+                self.assertEqual(after, before, out)  # byte for byte: comments, line ends and BOM included
+                self.assertEqual(code, 0 if window else 1, out)
+        code, out, line, before, seen, after = self.font_check(edit=('"Windows PowerShell"', '"My PowerShell"'))
         self.assertEqual(after, before.replace(b'"Windows PowerShell"', b'"My PowerShell"'), out)
+        self.assertEqual(code, 0, out)
+
+    def test_a_font_capture_whose_profile_cannot_be_found_at_its_end_fails(self):
+        # PR #352 round 2 review 3: the capture wrote the entry, so a removal that cannot find its guid is no success:
+        # what is left in the user's file is for the lead.
+        code, out, line, before, seen, after = self.font_check(edit=('"guid"', '"id"'))
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"temporary profile livecheck-[0-9a-f]{32} \(\{[0-9a-f-]{36}\}\) stays in ")
+        self.assertNotIn("took temporary profile", out)
+
+    def test_a_font_adds_nothing_to_a_file_without_a_profiles_list(self):
+        # PR #352 round 2 review 3: the list is found in the text the entry goes into; none, and nothing is written.
+        text = '{\n    "profiles": { "defaults": {} }\n}\n'
+        env = self.terminal(files={self.STABLE: text})
+        self.assert_refused_naming("no profiles list", "-Font", "Consolas", env=env)
+        with open(self.settings_path(env["LOCALAPPDATA"], self.STABLE), encoding="utf-8", newline="") as f:
+            self.assertEqual(f.read(), text)
+
+    PLAIN = "{0d5ae3b4-4f0c-4b6e-9a51-3c8f2b7e1a90}"  # TERMINAL_SETTINGS' LiveCheck Plain
+    POWERSHELL = "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}"  # its Windows PowerShell, the default profile
+
+    def test_a_tab_that_misses_its_profile_fails_the_capture_after_one_more_try(self):
+        # PR #352 round 2 review 1: the tab reports WT_PROFILE_ID (profile_id.py, a SessionStart hook), so a tab that
+        # missed its profile is the capture failing, never a picture read as the mod's result.
+        env = dict(self.terminal(), FAKE_WT_TAB=self.PLAIN)
+        code, out, png, settings = self.capture("-Profile", "'LiveCheck Plain'", env=env)
+        self.assertEqual(code, 0, out)
+        self.assertIn("in Terminal profile %s, as asked" % self.PLAIN, out)
+        self.assertEqual(out.count("started:"), 1)
+        # Missed once: one more tab, which takes it.
+        env = dict(self.terminal(), FAKE_WT_TAB="%s,%s" % (self.POWERSHELL, self.PLAIN))
+        code, out, png, settings = self.capture("-Profile", "'LiveCheck Plain'", env=env)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.count("started:"), 2, out)
+        self.assertIn("saved ", out)
+        # Missed twice, or no report at all: no picture, exit 1, said plainly.
+        for tab in (self.POWERSHELL, ""):
+            env = dict(self.terminal(), FAKE_WT_TAB=tab)
+            code, out, png, settings = self.capture("-Profile", "'LiveCheck Plain'", env=env)
+            self.assertEqual(code, 1, out)
+            self.assertIn("capture failed", out)
+            self.assertIn("not the mod", out)
+            self.assertNotIn("saved ", out)
+            self.assertFalse(os.path.exists(png))
+        # A -Font tab that misses its profile fails the same way, and its profile still goes.
+        code, out, line, before, seen, after = self.font_check(tab=self.POWERSHELL)
+        self.assertEqual(code, 1, out)
+        self.assertIn("capture failed", out)
+        self.assertEqual(after, before)
 
     def test_a_font_check_refuses_a_file_that_holds_another_captures_profile(self):
         # PR #352 review 5: a second check at once, or a stopped one's leftover; named, so the lead removes it.
