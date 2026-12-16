@@ -50,9 +50,15 @@ const contrast = (a: string, b: string) => {
 // Mid-grey, Solarized dark and light, a warm light background and white (#317's testing decisions).
 const OTHERS = ['#808080', '#002b36', '#fdf6e3', '#f6f5f3', '#ffffff'] as const
 
+/**
+ * The palette's colours drawn on the terminal background: all but a chip's (#348), whose white is read on its fill and
+ * which no background changes (the chip test below).
+ */
+const onBackground = (background: string) => Object.entries(palette(background)).filter(([role]) => !role.startsWith('chip'))
+
 test('on each other background every colour reads at 4.5:1 or more', () => {
   for (const background of OTHERS) {
-    for (const [role, hex] of Object.entries(palette(background))) {
+    for (const [role, hex] of onBackground(background)) {
       expect([background, role, contrast(hex, background) >= 4.5]).toEqual([background, role, true])
     }
   }
@@ -97,7 +103,7 @@ test('the colours flip from lighter to darker at OKLCH lightness 0.5, but where 
   const cases = [['#636363', true], ['#646464', true], ['#767676', false], ['#0C0C0C', true], ['#f6f5f3', false]] as const
 
   for (const [background, lighter] of cases) {
-    for (const [role, hex] of Object.entries(palette(background))) {
+    for (const [role, hex] of onBackground(background)) {
       expect([background, role, luminance(hex) > luminance(background)]).toEqual([background, role, lighter])
       expect([background, role, contrast(hex, background) >= 4.5]).toEqual([background, role, true])
     }
@@ -206,6 +212,31 @@ test("each colour an agent's definition may set has a shade of its own: readable
   }
 })
 
+test("each agent colour has one chip fill on every background: its shade on dark, darkened only as far as white reads on it at 4.5:1", () => {
+  // #348, the owner's Q158: the agent's name in white on a block of its colour, the same block on dark and light
+  // terminals, so blue stays a blue block and yellow becomes a darker gold.
+  const dark = palette(REFERENCE) as Record<string, string>
+
+  for (const [name, key] of AGENT_COLOURS) {
+    const chip = `chip${name[0]?.toUpperCase()}${name.slice(1)}`
+    const fill = dark[chip] as string
+    const shade = dark[key] as string
+    const c = contrast('#ffffff', fill)
+    const off = Math.abs(((hueOf(fill) - hueOf(shade) + 540) % 360) - 180)
+
+    // Readable, and no darker than that: the shade itself reads below 4.5:1 with white (4.34 at most).
+    expect([name, c >= 4.5 && c < 4.6 ? 'lowest' : c, luminance(fill) < luminance(shade), off <= 3 ? 'hue' : off]).toEqual([name, 'lowest', true, 'hue'])
+
+    for (const background of [...OTHERS, '#636363']) {
+      expect([name, background, palette(background)[chip as keyof ReturnType<typeof palette>]]).toEqual([name, background, fill])
+    }
+  }
+
+  for (const background of [REFERENCE, ...OTHERS]) {
+    expect([background, palette(background).chipText]).toEqual([background, '#ffffff'])
+  }
+})
+
 type Raise = Parameters<TestBody>[0]
 type On = Parameters<TestBody>[1]
 type Drawn = { findAll: (q: { type: 'Text' | 'Box' }) => Promise<{ props: Record<string, unknown> }[]>; unmount: () => Promise<void> }
@@ -229,7 +260,7 @@ async function everyRow($: Raise, on: On, env: Record<string, string> = {}): Pro
   mock.env(on, { HOME: 'C:/Users/me', ...ICONS, ...env })
   on('session.cwd', () => ({ value: 'C:/dev' }))
   on('session.id', () => ({ value: 's1' }))
-  // The user's agent folder holds the worker's definition, which sets its colour (#331): its rows draw its name in it.
+  // The user's agent folder holds the worker's definition, which sets its colour (#331): its rows draw its name on its chip (#348).
   // `fs.list` answers FsEntry rows (d.ts 2.1.346 at 7627), `fs.read` the text, or rejects for a file that is not there.
   const WORKER = 'C:/Users/me/.claude/agents/worker.md'
   on('fs.list', (_, e) => {
@@ -325,7 +356,8 @@ test('every colour a row draws is one of the palette', async ($, on) => {
 
   expect(drawn.length).toBeGreaterThan(100)
   expect([...new Set(drawn)].filter(c => !ink.has(c as string))).toEqual([])
-  expect(drawn).toContain(palette(REFERENCE).agentCyan)
+  expect(drawn).toContain(palette(REFERENCE).chipCyan)
+  expect(drawn).toContain(palette(REFERENCE).chipText)
 })
 
 // The counter is this file's copy of the module's: the harness loads the mod's hooks apart from the test's imports
@@ -337,7 +369,8 @@ test("on the terminal background TERMINAL_BACKGROUND gives, every colour a row d
 
   expect(drawn.length).toBeGreaterThan(100)
   expect([...new Set(drawn)].filter(c => !ink.has(c as string))).toEqual([])
-  expect(drawn).toContain(palette('#f6f5f3').agentCyan)
+  expect(drawn).toContain(palette('#f6f5f3').chipCyan)
+  expect(drawn).toContain(palette('#f6f5f3').chipText)
 })
 
 test('once the palette is built, asking for it again converts no colour; a background change builds again', () => {

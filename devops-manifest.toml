@@ -1089,9 +1089,9 @@ name = "Session cards agent colours"
 status = "shipped"
 spec = "#334"
 area = "mod-dev"
-does = "Draws an agent row's type in the colour the agent's definition sets (`color:` frontmatter: red, blue, green, yellow, purple, orange, pink or cyan), as the palette's own shade of it on the terminal background: on #0C0C0C, #f6f5f3 and white within 25 degrees of the CSS colour of its name and 0.05 in OKLab from the verb, model and effort colours beside it, on a light background at the lowest contrast of 7:1 or more that keeps it so. An agent with no colour, an unknown one, a missing or unreadable file, or a built-in type keeps the text colour. The definition is found by its frontmatter name in the project's .claude/agents, then the user's (CLAUDE_CONFIG_DIR or ~/.claude), and a plugin agent's under the root plugin.register names for a plugin loaded after the mod; each folder is listed and read once a session and each type's colour kept, for the newest thousand types. Built (#331): mods/better-tui/hooks/definitions.ts and the agent roles in hooks/colour.ts."
+does = "Draws an agent row's type, on agent and background-agent rows alike, as a chip of the colour the agent's definition sets (`color:` frontmatter: red, blue, green, yellow, purple, orange, pink or cyan): the name in white with one space each side on that colour's fill, the separator after it unchanged. Each colour has one fill, the same on every terminal background: the palette's shade of it on #0C0C0C (within 25 degrees of the CSS colour of its name), darkened by lightness alone only as far as white reads on it at 4.5:1. An agent with no colour, an unknown one, a missing or unreadable file, or a built-in type keeps its name in the text colour with no chip, as does every agent under NO_COLOR. The definition is found by its frontmatter name in the project's .claude/agents, then the user's (CLAUDE_CONFIG_DIR or ~/.claude), and a plugin agent's under the root plugin.register names for a plugin loaded after the mod; each folder is listed and read once a session and each type's colour kept, for the newest thousand types. Built (#331, #348): mods/better-tui/hooks/definitions.ts, and the agent roles and chip fills in hooks/colour.ts."
 needs = ["feature:session-cards-agent-rows", "feature:session-cards-computed-colours", "the agent's definition file, read with $.fs, as the engine gives a mod no agent colour", "plugin.register's root for a plugin agent"]
-decided = "#317, #331"
+decided = "#317, #331, #334, #348"
 
 [feature.session-cards-agent-model-effort]
 name = "Session cards agent model and effort"
@@ -1107,9 +1107,9 @@ name = "Session cards agent rows"
 status = "shipped"
 spec = "#334"
 area = "mod-dev"
-does = "Draws each Agent call as one row: Running or Ran in the permission colour, the agent type, what it does now (from its latest step's tool use), the elapsed time and the latest step's tokens; it follows ctrl+b, background and remote agents and a SendMessage resume, and a spawn the mod never saw keeps the type and description. An agent whose Agent call ends in an error, a refusal or a throw is done, and so is a background agent the session no longer runs at a turn's end. A subagent's turn.step is the row's alone; the main loop's sets the status bar's effort. Where the mod recognises no Nerd Font (feature:session-cards-nerd-font-detection) the row has no icon."
+does = "Draws each Agent call as one row: Running Agent or Ran Agent in the permission colour, the agent type, what it does now (from its latest step's tool use), the elapsed time and the latest step's tokens; it follows ctrl+b, background and remote agents and a SendMessage resume, and a spawn the mod never saw keeps the type and description. An agent whose Agent call ends in an error, a refusal or a throw is done, and so is a background agent the session no longer runs at a turn's end. A subagent's turn.step is the row's alone; the main loop's sets the status bar's effort. Where the mod recognises no Nerd Font (feature:session-cards-nerd-font-detection) the row has no icon."
 needs = ["Claude Code's agent.spawn, turn.step and turn.complete events and the Agent tool's result status", "the ToolUse render component", "the session's agent list ($.agent.list) at Claude Code's Stop event"]
-decided = "#17, #21, #231, #234, #235, #317, #322, #340"
+decided = "#17, #21, #231, #234, #235, #317, #322, #340, #348"
 
 [feature.session-cards-bar-branch]
 name = "Session cards status bar branch"
@@ -1224,7 +1224,7 @@ name = "Session cards computed colours"
 status = "shipped"
 spec = "#334"
 area = "mod-dev"
-does = "Works out every colour the mod draws, on the bar and the cards, from the terminal background by OKLCH offsets once per background change, today's dark colours on #0C0C0C; NO_COLOR draws none. Built (#321):mods/better-tui/hooks/colour.ts, each role a lightness step from the background (up below OKLCH lightness 0.5, down from it unless black cannot reach 4.5:1 there) with its hue held, its contrast held by search between 4.5:1 and the one it has on #0C0C0C; on a light background a coloured word takes the lowest contrast at or above 7:1 and a mark (icon, border) at or above 4.5:1, keeping chroma; dimmed words are the palette's own dim grey (Claude Code's inactive, rgb(153,153,153), on #0C0C0C), the engine's dimColor left off; the bar and the cards draw the palette built for the terminal background the mod found (#323), built when it is found, a draw only reading it."
+does = "Works out every colour the mod draws, on the bar and the cards, from the terminal background by OKLCH offsets once per background change, today's dark colours on #0C0C0C, but for an agent's chip (#348: white on one fill per agent colour, the same on every background); NO_COLOR draws none. Built (#321):mods/better-tui/hooks/colour.ts, each role a lightness step from the background (up below OKLCH lightness 0.5, down from it unless black cannot reach 4.5:1 there) with its hue held, its contrast held by search between 4.5:1 and the one it has on #0C0C0C; on a light background a coloured word takes the lowest contrast at or above 7:1 and a mark (icon, border) at or above 4.5:1, keeping chroma; dimmed words are the palette's own dim grey (Claude Code's inactive, rgb(153,153,153), on #0C0C0C), the engine's dimColor left off; the bar and the cards draw the palette built for the terminal background the mod found (#323), built when it is found, a draw only reading it."
 needs = ["feature:session-cards-terminal-background"]
 decided = "#235, #317, #321, #323"
 

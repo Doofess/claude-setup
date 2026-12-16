@@ -8,9 +8,11 @@
  * the role has on REFERENCE, by a search along lightness alone, so the hue stays put; where a colour falls outside
  * sRGB only its chroma gives way. On a light background a hue's word takes the lowest contrast at or above WORD and
  * its mark (`claudeMark`: an icon, a card border) the lowest at or above READABLE, the lightness nearest the
- * background, where the most chroma fits (#321, the owner's Q74); an agent's name (#331) the lowest at or above WORD at
+ * background, where the most chroma fits (#321, the owner's Q74); an agent colour's shade (#331) the lowest at or above WORD at
  * which it stands APART from every colour its row draws beside it. On REFERENCE every role is today's dark colour
- * again, a mark its word's, and `dim` the grey Claude Code's dimColor draws, which the mod draws instead (Q76).
+ * again, a mark its word's, and `dim` the grey Claude Code's dimColor draws, which the mod draws instead (Q76). An agent
+ * colour's chip (#348), the block its agent's name is drawn on in white, is no background's: its shade on REFERENCE,
+ * darkened by lightness only as far as white reads on it at READABLE, the same on every background (the owner's Q158).
  *
  * Building a palette converts colours; asking again for the one built converts nothing, and a draw reads the one
  * the hooks module built when it found the background. `conversions` counts each conversion, so a test can see it.
@@ -64,10 +66,11 @@ const ROLES = {
   fableGold4: [0.62787, 0.17215, 67.583], // rgb(255,159,0)
   fableGold5: [0.5962, 0.17911, 58.283], // rgb(255,140,0)
   pill: [0.80681, 0, 89.876], // background as the retired custom:clear set it, #F2F2F2: the background-tasks pill
-  // An agent's name in the colour its definition sets (#331): the palette's own shades, as the engine gives a mod no
-  // agent colour. Each within 25 degrees of the CSS colour of its name, apart from the colours its row draws beside it
-  // (AGENT_ROW) on the dark reference with no search; a light background searches (`palette`). Each has a mark too, as
-  // every hue does, which the row does not draw.
+  // The colour an agent's definition sets (#331): the palette's own shades, as the engine gives a mod no agent colour.
+  // Each within 25 degrees of the CSS colour of its name, apart from the colours its row draws beside it (AGENT_ROW) on
+  // the dark reference with no search; a light background searches (`palette`). The row draws the name on the chip its
+  // shade on the reference gives (#348, `chipFills`), not in the shade itself. Each has a mark too, as every hue does,
+  // which the row does not draw.
   agentRed: [0.423, 0.215, 30], // rgb(229,52,35)
   agentBlue: [0.392, 0.215, 264], // rgb(55,112,249)
   agentGreen: [0.473, 0.17, 140], // rgb(71,160,49)
@@ -86,6 +89,12 @@ export type AgentColour = (typeof AGENT_COLOURS)[number]
 
 /** The palette role an agent colour's name is drawn in. */
 export const agentRole = (colour: AgentColour): Role => `agent${colour[0]?.toUpperCase()}${colour.slice(1)}` as Role
+
+/** The fill of an agent colour's chip (#348): the block its agent's name is drawn on, in `chipText`. */
+export type Chip = `chip${Capitalize<AgentColour>}`
+
+/** The palette key of an agent colour's chip fill. */
+export const chipOf = (colour: AgentColour): Chip => `chip${colour[0]?.toUpperCase()}${colour.slice(1)}` as Chip
 
 /**
  * The colours an agent row draws beside the agent's name, each as a word and as a mark: the verb (permission), the
@@ -125,8 +134,11 @@ export type Role = keyof typeof ROLES
 /** A role with a hue: on a light background a word in it aims at WORD, a mark (an icon, a card border) at READABLE. */
 export type Hue = Exclude<Role, (typeof GREYS)[number]>
 
-/** A `#rrggbb` colour for each role's words, and for each hue's marks (`claudeMark`), one with its word on dark. */
-export type Palette = Readonly<Record<Role | `${Hue}Mark`, string>>
+/**
+ * A `#rrggbb` colour for each role's words, and for each hue's marks (`claudeMark`), one with its word on dark; and
+ * each agent colour's chip fill with the white its name takes on it (`chipText`), the same on every background.
+ */
+export type Palette = Readonly<Record<Role | `${Hue}Mark` | Chip | 'chipText', string>>
 
 type Rgb = readonly [number, number, number]
 
@@ -226,7 +238,7 @@ function colourAt(l: number, c: number, h: number): Rgb {
 /** The contrast a coloured word aims at on a light background: the lowest at or above it, keeping the most colour. */
 const WORD = 7
 
-/** The lightness step an agent's name takes past WORD on a light background, until it stands apart: about 0.1:1 of contrast. */
+/** The lightness step an agent colour's shade takes past WORD on a light background, until it stands apart: about 0.1:1 of contrast. */
 const STEP = 0.005
 
 /**
@@ -286,8 +298,41 @@ const ROLE_NAMES = Object.keys(ROLES) as Role[]
 const AGENT_NAMES: readonly Role[] = AGENT_COLOURS.map(agentRole)
 const HUES = ROLE_NAMES.filter((role): role is Hue => !(GREYS as readonly Role[]).includes(role))
 
-/** REFERENCE's room above it, and each role's contrast there, where it is today's colour: the most it takes anywhere. */
-let reference: { room: number; ceilings: Readonly<Record<Role, number>> } | undefined
+/** The text of every chip: white, on light terminals too (#348, the owner's Q158). */
+const CHIP_TEXT: Rgb = [255, 255, 255]
+
+/**
+ * Each agent colour's chip fill: its `shade` on REFERENCE (the colour its name had there), darkened by lightness
+ * alone, its chroma giving way only where sRGB has no room, to the lightest at which CHIP_TEXT reads on it at READABLE.
+ */
+function chipFills(shade: (colour: AgentColour) => Rgb): Record<Chip, Rgb> {
+  const text = luminance(CHIP_TEXT)
+
+  return Object.fromEntries(
+    AGENT_COLOURS.map(colour => {
+      const [, chroma, hue] = ROLES[agentRole(colour)]
+      const reads = (l: number) => ratio(text, luminance(colourAt(l, chroma, hue))) >= READABLE
+      let [breaks, keeps] = [lightness(shade(colour)), 0]
+
+      if (reads(breaks)) {
+        keeps = breaks
+      } else {
+        for (let i = 0; i < 20; i++) {
+          const mid = (breaks + keeps) / 2
+          ;[breaks, keeps] = reads(mid) ? [breaks, mid] : [mid, keeps]
+        }
+      }
+
+      return [chipOf(colour), colourAt(keeps, chroma, hue)]
+    }),
+  ) as Record<Chip, Rgb>
+}
+
+/**
+ * REFERENCE's room above it, each role's contrast there, where it is today's colour (the most it takes anywhere), and
+ * the chips, which no background changes.
+ */
+let reference: { room: number; ceilings: Readonly<Record<Role, number>>; chips: Record<Chip, Rgb> } | undefined
 let last: { background: string; palette: Palette; tracks: Tracks } | undefined
 
 /** A track on a background: its step, scaled by the room the background leaves, on the side its words take. */
@@ -318,11 +363,16 @@ export function palette(background: string): Palette {
   if (reference === undefined) {
     const rgb = rgbOf(REFERENCE)
     const room = 1 - lightness(rgb)
-    const contrast = (role: Role) => ratio(luminance(roleOn(rgb, role, room, Number.POSITIVE_INFINITY)), luminance(rgb))
-    reference = { room, ceilings: Object.fromEntries(ROLE_NAMES.map(role => [role, contrast(role)])) as Record<Role, number> }
+    const shade = (role: Role) => roleOn(rgb, role, room, Number.POSITIVE_INFINITY)
+    const contrast = (role: Role) => ratio(luminance(shade(role)), luminance(rgb))
+    reference = {
+      room,
+      ceilings: Object.fromEntries(ROLE_NAMES.map(role => [role, contrast(role)])) as Record<Role, number>,
+      chips: chipFills(colour => shade(agentRole(colour))),
+    }
   }
 
-  const { room, ceilings } = reference
+  const { room, ceilings, chips } = reference
   const rgb = rgbOf(key)
   const on = (role: Role, aim?: number, apart?: (c: Rgb) => boolean) => roleOn(rgb, role, room, ceilings[role], aim, apart)
   const built: Record<string, Rgb> = Object.fromEntries([
@@ -339,6 +389,8 @@ export function palette(background: string): Palette {
   for (const name of AGENT_NAMES) {
     built[name] = on(name, WORD, apart)
   }
+
+  Object.assign(built, chips, { chipText: CHIP_TEXT })
 
   const made = Object.fromEntries(Object.entries(built).map(([role, c]) => [role, hexOf(c)])) as Palette
   const levels = Object.fromEntries((Object.keys(TRACKS) as Level[]).map(level => [level, hexOf(trackOn(rgb, level, room))])) as Tracks
