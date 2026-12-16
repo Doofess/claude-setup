@@ -950,12 +950,10 @@ class RecordTest(GateCase):
         self.assertIn("#7", self.denial("gh pr merge 7"))
 
     def test_round_counting_is_gone(self):
-        # #347 (Q127): one round per PR, so nothing counts rounds and no comment is posted without a gate record.
+        # #347 (Q127): one round per PR, so nothing counts rounds.
         p = self.run_gate(["round", URL])
         self.assertEqual(p.returncode, 2)
         self.assertNotIn("round", p.stderr)
-        p = self.record(URL, SHA_A, None, "--pending")
-        self.assertEqual(p.returncode, 2)
         self.assertEqual((self.calls(), self.record_files()), ([], []))
 
     def test_gh_failing_on_the_view_records_nothing(self):
@@ -1011,6 +1009,19 @@ class FixesOfTest(GateCase):
         self.assertIn("no review record of aaaaaaa", p.stderr)
         review["viewerDidAuthor"] = True
         self.set_state([moved], ancestors=[[SHA_A, SHA_B]])
+        p = self.fixes()
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertIsNone(self.check("gh pr merge 7 --match-head-commit " + SHA_B))
+
+    def test_a_pending_review_keeps_its_head_from_merging_and_its_fixes_head_records(self):
+        # #347 (Q127's other use, the coordinator's ruling): with fixes to come, the reviewed head's comment is posted
+        # with no gate record, so a failed push or a stopped session cannot merge that head without its fixes (#170).
+        p = self.record(URL, SHA_A, None, "--pending")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertIn("no gate record", p.stdout)
+        self.assertEqual(self.record_files(), [])
+        self.assertIn("#7", self.denial("gh pr merge 7" + PIN))
+        self.move_head(SHA_B, [(SHA_A, SHA_B)])
         p = self.fixes()
         self.assertEqual((p.returncode, p.stderr), (0, ""))
         self.assertIsNone(self.check("gh pr merge 7 --match-head-commit " + SHA_B))
@@ -1372,13 +1383,16 @@ class FixStepTest(unittest.TestCase):
             self.assertIn(anchor, fixes)
         record = self.step("6. **Record.**")
         for anchor in ("before the fixes are pushed", "--fixes-of <full reviewed headrefoid>",
-                       "not reviewed again", "go on to step 7, without asking about the filed ones"):
+                       "not reviewed again", "go on to step 7, without asking about the filed ones",
+                       # the coordinator's ruling on Q127: the reviewed head with fixes to come gets no gate record
+                       "add `--pending` if step 5 committed fixes"):
             self.assertIn(anchor, record)
+        self.assertLess(record.index("--pending"), record.index("git push origin"))
         self.assertLess(record.index("record <pr url> --head <headrefoid"), record.index("git push origin"))
         self.assertLess(record.index("git push origin"), record.index("--fixes-of"))
         # Q127: nothing counts rounds any more, and no verdict file is per round.
         text = self.flat(self.text())
-        for gone in ('gate.py" round', "--pending", "-r<k>", "round 2", "round <k>"):
+        for gone in ('gate.py" round', "-r<k>", "round 2", "round <k>"):
             self.assertNotIn(gone, text)
         # Q126: commits the merge needs, and pushes after auto-merge is on, are recorded the same way.
         new = self.step("8. **New commits after the round**")

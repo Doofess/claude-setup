@@ -179,8 +179,9 @@ Nothing to look at here, but it shapes every session:
   base branch too) goes into one follow-up issue, or with no tracker into the PR's description; a check red on the
   base branch, or one this PC cannot run, goes to you first, and so does a workflow or policy finding. Then it merges
   with `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`. The review posts its
-  findings as a PR comment (`gate.py record`), and the fix commits a second one (`gate.py record --fixes-of
-  <reviewed head>`, refused unless the reviewed head has a record and is an ancestor of the new one), saying they were
+  findings as a PR comment (`gate.py record`; with fixes to come, `--pending`, so that head gets no gate record and
+  cannot merge without them), and the fix commits a second one (`gate.py record --fixes-of
+  <reviewed head>`, refused unless the reviewed head has a record comment there and is an ancestor of the new one), saying they were
   not reviewed again. On a spec's pull request, `implement-spec`'s review of the integration tip is that one round.
   The skill also holds `gate.py`, a `PreToolUse` hook script that refuses
   `gh pr merge`, and the same merge through `gh api` (the REST merge endpoint, a GraphQL merge or auto-merge

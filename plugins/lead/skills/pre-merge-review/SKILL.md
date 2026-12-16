@@ -12,7 +12,7 @@ that round, run through these steps. Auto-merge counts as merging: once it is on
 moment CI passes, whatever review is still running.
 
 `gate.py check`, the lead plugin's own hook (a project without a lead agent wires the user-level copy in its
-`.claude/settings.json`), refuses a merge, through `gh pr` or `gh api`, until the PR's current head commit is recorded,
+`.claude/settings.json`), refuses a merge (`gh pr` or `gh api`) until the PR's current head commit is recorded,
 as reviewed or as fixes of a reviewed head, and a `git push` to a PR whose auto-merge is on.
 
 ## Steps
@@ -46,7 +46,7 @@ comment on the PR holds its review, go to step 7, any later commits through step
    `<folder>` being `pre-merge-<owner>.<repo>-<n>` under the temp directory, one per PR; remove it before step 7, or
    if you stop sooner. If `git diff origin/<baseRefName>...<headRefOid>` is empty, go to step 6 with the line
    `nothing to review`. Otherwise call both reviews with the Skill tool, in the same turn:
-   - skill `code-review`, args `high <PR url>` (no `--comment`: `record` posts the summary);
+   - skill `code-review`, args `high <PR url>` (no `--comment`: step 6 posts);
    - skill `mattpocock-skills:code-review`, args naming the fixed point `origin/<baseRefName>`; the worktree, where
      every git command runs (`git -C <folder> diff origin/<baseRefName>...HEAD`) and every file is read; the tracker,
      GitHub, read with `gh issue view <n> -R <owner>/<repo> --comments`; the spec, the issues the PR body's `Closes`
@@ -97,17 +97,17 @@ comment on the PR holds its review, go to step 7, any later commits through step
    the checks run again. Step 6 pushes the fixes.
 6. **Record.** Write the verdicts to `pre-merge-<owner>.<repo>-<n>.txt` (owner and repository in lowercase; if it
    exists, read it first) in the system temp folder with the file-writing tool, not a shell heredoc or `echo`: the gate
-   refuses any shell command whose text holds a merge, even as data. One line per finding (step 4's verdict, `file:line`,
-   what changed or why not), or the line `no findings` (`nothing to review` for an empty diff), and one line per check
-   step 5 notes (flaky, red on the base, unable to run). Then, in the repository, before the fixes are pushed:
+   refuses any shell command whose text holds a merge, even as data. One line per finding (step 4's verdict,
+   `file:line`, what changed or why not), or the line `no findings` (`nothing to review` for an empty diff), and one
+   line per check step 5 notes (flaky, red on the base, unable to run). Then, before the fixes are pushed:
 
    ```bash
    python "<this skill's folder>/gate.py" record <PR url> --head <headRefOid from step 2> --summary <file>
    ```
 
-   It posts the summary as a PR comment, records that commit for the gate and prints `recorded <url> at <sha7>`, or
-   refuses when the PR's head has moved. If step 5 committed fixes, push them where it committed them, with
-   `git push origin HEAD:<headRefName>`, write the new commits and what each fixes to
+   It posts the summary as a PR comment and records that commit for the gate (`recorded <url> at <sha7>`). Add
+   `--pending` if step 5 committed fixes, so that head cannot merge without them; then push them where it committed
+   them, with `git push origin HEAD:<headRefName>`, write the new commits and what each fixes to
    `pre-merge-<owner>.<repo>-<n>-fixes.txt` the same way, and record the new head with the same command, but
    `--head <new head> --fixes-of <full reviewed headRefOid> --summary <fixes file>` (its comment says they were not
    reviewed again). Then go on to step 7, without asking about the filed ones.

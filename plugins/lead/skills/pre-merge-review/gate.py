@@ -6,10 +6,11 @@ check   PreToolUse hook (Bash, PowerShell and Monitor). Refuses a merge unless t
         `gh api` call), or a GraphQL `mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest` (the merge
         queue) with its `pullRequestId` written out in its own input (pinned by `expectedHeadOid` there). Refusal = a
         deny JSON on stdout, exit 0.
-record  `gate.py record <pr> --head <sha> --summary <file> [-R repo] [--fixes-of <sha>]`: posts the summary as a PR
-        comment and writes the record for the PR's head, provided that head is still the commit --head names. With
-        --fixes-of, the head adds fix commits to that reviewed commit: it must have a review record comment on this PR
-        and be an ancestor of the head, and the comment says the fix commits were not reviewed again.
+record  `gate.py record <pr> --head <sha> --summary <file> [-R repo] [--pending | --fixes-of <sha>]`: posts the
+        summary as a PR comment and writes the record for the PR's head, provided that head is still the commit --head
+        names. --pending (fixes to come) posts the comment only. With --fixes-of, the head adds fix commits to that
+        reviewed commit: it must have a review record comment on this PR and be an ancestor of the head, and the
+        comment says the fix commits were not reviewed again.
 release `gate.py release <base> <head>`, run in the repository: prints a `release missing:` line for each plugin its
         marketplace (`.claude-plugin/marketplace.json`) lists at both commits from a folder of the repository whose
         files the change from `base` to `head` touches while its version is not above the one `base` has.
@@ -713,7 +714,11 @@ def record(argv):
     ap.add_argument("-R", "--repo")
     ap.add_argument("--fixes-of", metavar="SHA",
                     help="the reviewed commit, in full: the head only adds commits to it, which are not reviewed again")
+    ap.add_argument("--pending", action="store_true",
+                    help="fixes are to come: post the review comment, which --fixes-of starts from, with no gate record")
     args = ap.parse_args(argv)
+    if args.pending and args.fixes_of:
+        ap.error("--pending is for the reviewed head, before its fixes; --fixes-of records them")
 
     def fail(msg):
         print("record failed: %s" % msg, file=sys.stderr)
@@ -780,6 +785,9 @@ def record(argv):
                 pass
         if code != 0:
             return fail("the PR comment was not posted, so nothing is recorded (%s)" % err)
+    if args.pending:  # Why: a failed push or a stopped session must not let the head merge without its fixes (#170)
+        print("%s at %s, fixes to come: no gate record" % (url, sha[:7]))
+        return 0
     try:
         os.makedirs(record_dir(), exist_ok=True)
         path = record_path(url, sha)
@@ -919,7 +927,8 @@ def main(argv):
         return record(argv[2:])
     if len(argv) >= 2 and argv[1] == "release":
         return release(argv[2:])
-    print("usage: gate.py check | gate.py record <pr> --head <sha> --summary <file> [-R repo] [--fixes-of <sha>] | "
+    print("usage: gate.py check | gate.py record <pr> --head <sha> --summary <file> [-R repo] "
+          "[--pending | --fixes-of <sha>] | "
           "gate.py release <base> <head>", file=sys.stderr)
     return 2
 
