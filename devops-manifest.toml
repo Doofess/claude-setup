@@ -130,6 +130,15 @@ does = "agents/worker.md, installed at user level: a Sonnet medium agent that im
 decided = "#2, #72"
 replaced_by = "the roster's builders in .claude/agents (the agent-*-dev, agent-skill-writer and agent-docs-writer entries)"
 
+[feature.better-tui-generated-themes]
+name = "better-tui generated themes"
+status = "being built"
+spec = "#353"
+area = "mod-dev"
+does = "Writes two Claude Code themes, better-tui-dark and better-tui-light, in the config folder's themes folder, each the reference colours after colour correction for the latest terminal background of its kind (base dark or light, so syntax and markdown use Claude Code's table for that kind); each session keeps its own kind's file current, written at session start and on a background change only when its text would differ; none under NO_COLOR, plain dark for an unknown background; the user picks one in /theme and better-tui never changes the setting."
+needs = ["feature:better-tui-reference-colours", "feature:session-cards-computed-colours", "feature:session-cards-terminal-background"]
+decided = "#353"
+
 [feature.better-tui-marketplace]
 name = "better-tui marketplace"
 status = "shipped"
@@ -137,6 +146,14 @@ area = "mod-dev"
 does = "A plugin marketplace at the repo root named rotemgrinhut lists the better-tui plugin (the status bar and session cards mod) and nothing else, so `claude plugin install better-tui --marketplace Doofess/claude-setup` installs it as better-tui@rotemgrinhut with no clone; `claude plugin validate --strict` on the repo root checks it. Built (#339): .claude-plugin/marketplace.json, its one entry the relative path ./mods/better-tui with no version of its own, so the plugin's manifest is the one place a release is set."
 needs = ["git on the PC", "the better-tui plugin in mods/better-tui"]
 decided = "#334"
+
+[feature.better-tui-reference-colours]
+name = "better-tui reference colours"
+status = "being built"
+spec = "#353"
+area = "mod-dev"
+does = "One table of the colours Claude Code's dark theme draws (68 keys, measured on 2.1.348 by drawing each one, as no API returns them), the start of every colour better-tui draws or writes; pinned by a test and measured again by engine-scout after each Claude Code update, a changed value becoming a patch release."
+decided = "#353"
 
 [feature.better-tui-releases]
 name = "better-tui releases"
@@ -196,6 +213,7 @@ decided = "#75, #79"
 [feature.docs-better-tui-readme]
 name = "better-tui README"
 status = "shipped"
+spec = "#353"
 area = "docs-writer"
 does = "mods/better-tui/README.md, a README in the plugin's folder for people who install it: the install command, turning on auto-update for the marketplace, the manual update, what the bar and cards show with pictures from docs/images, Nerd Font recognition and its override (a font change needs a restart; an editor built on VS Code that sets TERM_PROGRAM=vscode needs BETTER_TUI_NERD_FONT), TERMINAL_BACKGROUND, the status line step-aside, and that it is built and tested on Windows; the repo README links to it. Built (#343)."
 needs = ["feature:better-tui-marketplace", "feature:docs-images"]
@@ -1061,6 +1079,7 @@ decided = "#75, #273"
 [feature.session-cards-agent-colours]
 name = "Session cards agent colours"
 status = "shipped"
+spec = "#353"
 area = "mod-dev"
 does = "Draws an agent row's type, on agent and background-agent rows alike, as a chip of the colour the agent's definition sets (`color:` frontmatter: red, blue, green, yellow, purple, orange, pink or cyan): the name in white with one space each side on that colour's fill, the separator after it unchanged. Each colour has one fill, the same on every terminal background: the mod's own shade of it on #0C0C0C (within 25 degrees of the CSS colour of its name), darkened by lightness alone only as far as white reads on it at 4.5:1; the colour has no shade of its own on any background (#334's Q160). An agent with no colour, an unknown one, a missing or unreadable file, or a built-in type keeps its name in the text colour with no chip, as does every agent under NO_COLOR. The definition is found by its frontmatter name in the project's .claude/agents, then the user's (CLAUDE_CONFIG_DIR or ~/.claude), and a plugin agent's under the root plugin.register names for a plugin loaded after the mod; each folder is listed and read once a session and each type's colour kept, for the newest thousand types. Built (#331, #348): mods/better-tui/hooks/definitions.ts, and the agent shades and chip fills in hooks/colour.ts."
 needs = ["feature:session-cards-agent-rows", "feature:session-cards-computed-colours", "the agent's definition file, read with $.fs, as the engine gives a mod no agent colour", "plugin.register's root for a plugin agent"]
@@ -1077,6 +1096,7 @@ decided = "#17, #27, #33, #35, #37, #231, #235, #317, #321, #322, #340"
 [feature.session-cards-agent-rows]
 name = "Session cards agent rows"
 status = "shipped"
+spec = "#353"
 area = "mod-dev"
 does = "Draws each Agent call as one row: Running Agent or Ran Agent in the permission colour, the agent type, what it does now (from its latest step's tool use), the elapsed time and the latest step's tokens; it follows ctrl+b, background and remote agents and a SendMessage resume, and a spawn the mod never saw keeps the type and description. An agent whose Agent call ends in an error, a refusal or a throw is done, and so is a background agent the session no longer runs at a turn's end. A subagent's turn.step is the row's alone; the main loop's sets the status bar's effort. Where the mod recognises no Nerd Font (feature:session-cards-nerd-font-detection) the row has no icon."
 needs = ["Claude Code's agent.spawn, turn.step and turn.complete events and the Agent tool's result status", "the ToolUse render component", "the session's agent list ($.agent.list) at Claude Code's Stop event"]
@@ -1181,6 +1201,7 @@ decided = "#17, #317, #321"
 [feature.session-cards-computed-colours]
 name = "Session cards computed colours"
 status = "shipped"
+spec = "#353"
 area = "mod-dev"
 does = "Works out every colour the mod draws, on the bar and the cards, from the terminal background by OKLCH offsets once per background change, today's dark colours on #0C0C0C, but for an agent's chip (#348: white on one fill per agent colour, the same on every background); NO_COLOR draws none. Built (#321):mods/better-tui/hooks/colour.ts, each role a lightness step from the background (up below OKLCH lightness 0.5, down from it unless black cannot reach 4.5:1 there) with its hue held, its contrast held by search between 4.5:1 and the one it has on #0C0C0C; on a light background a coloured word takes the lowest contrast at or above 7:1 and a mark (icon, border) at or above 4.5:1, keeping chroma; dimmed words are the palette's own dim grey (Claude Code's inactive, rgb(153,153,153), on #0C0C0C), the engine's dimColor left off; the bar and the cards draw the palette built for the terminal background the mod found (#323), built when it is found, a draw only reading it."
 needs = ["feature:session-cards-terminal-background"]
