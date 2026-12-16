@@ -7128,7 +7128,7 @@ class NewPcBase:
             with self.subTest(settings=settings):
                 claude = tempfile.mkdtemp(dir=self.tmp)
                 r = self.run_fn(self.SETTINGS_IO + ("Remove-VisualSettings", "Remove-RetiredStatusBar", "Write-Utf8NoBom",
-                                                    "Set-StateValue", "Get-RetiredPluginThemes", "Clear-RetiredModSettings",
+                                                    "Set-StateValue", "Get-RetiredThemes", "Clear-RetiredModSettings",
                                                     "Get-StatusLineNote"),
                                 "$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
                                 "$before = ConvertTo-SettingsJson (ConvertFrom-JsonExact $in.text); "
@@ -7855,7 +7855,7 @@ class ModBarInstallBase:
             return json.load(f)
 
     # ---- the retired mod settings (#337, spec #334 user stories 17 and 18) ----
-    RETIRED = SETTINGS_IO + ("Set-StateValue", "Get-RetiredPluginThemes", "Clear-RetiredModSettings")
+    RETIRED = SETTINGS_IO + ("Set-StateValue", "Get-RetiredThemes", "Clear-RetiredModSettings")
 
     def clear_retired(self, claude):
         return self.run_fn(self.RETIRED, "Clear-RetiredModSettings (Join-Path $in.claude 'settings.json') "
@@ -7942,13 +7942,13 @@ class ModBarInstallBase:
         self.assertEqual(self.read_json(os.path.join(claude, "settings.json")), {"theme": "light", "env": {"A": "1"}})
 
     def theme_rows(self, claude, settings_list):
-        return self.run_fn(("Test-IsObject", "Get-ExactProperties", "Get-ExactProperty", "Get-RetiredPluginThemes", "Get-ThemeRow"),
+        return self.run_fn(("Test-IsObject", "Get-ExactProperties", "Get-ExactProperty", "Get-RetiredThemes", "Get-ThemeRow"),
                            "@(foreach ($s in $in.all) { Get-ThemeRow $s $in.claude })", all=settings_list, claude=claude)
 
     def test_the_theme_row_fails_only_a_custom_theme_that_does_not_exist(self):
         # Q34 and user story 41: any built-in, auto, unset or plugin theme passes; a custom:<name> needs its
-        # ~/.claude/themes/<name>.json, or Claude Code falls back to its default theme. The session-cards plugin's two
-        # retired themes fail too (#337: it ships none), until the next install moves them to dark and light.
+        # ~/.claude/themes/<name>.json, or Claude Code falls back to its default theme. The retired themes fail too
+        # (#337: the mod's old plugin ships none), until the next install moves them to dark and light.
         claude = self.claude_dir(files={"themes/mine.json": "{}"})
         cases = [({}, "unset", True), ({"theme": "auto"}, "auto", True), ({"theme": "dark"}, "dark", True),
                  ({"theme": "light-daltonized"}, "light-daltonized", True), ({"theme": "dark-ansi"}, "dark-ansi", True),
@@ -7962,6 +7962,16 @@ class ModBarInstallBase:
             with self.subTest(settings=settings):
                 self.assertEqual((r["Actual"], r["Ok"]), (actual, ok))
                 self.assertEqual(r["Expected"], "a built-in, plugin or existing custom theme, or unset")
+
+    def test_the_theme_row_fails_custom_clear_even_with_its_file_as_the_install_moves_it(self):
+        # The owner's Q162 (#334, 2026-12-16): the next full install moves custom:clear to dark and deletes its
+        # themes\clear.json, so the row fails it whether the file is there or not. Another custom theme with its file
+        # still passes, and so does a spelling the install leaves alone (theme names are case-sensitive; Windows finds
+        # the file in any case).
+        claude = self.claude_dir(files={"themes/clear.json": "{}", "themes/mine.json": "{}"})
+        out = self.theme_rows(claude, [{"theme": "custom:clear"}, {"theme": "custom:mine"}, {"theme": "custom:Clear"}])
+        self.assertEqual([(r["Actual"], r["Ok"]) for r in out],
+                         [("custom:clear", False), ("custom:mine", True), ("custom:Clear", True)])
 
     # ---- statusbar.py retires (user stories 37 to 39) ----
     BAR = "python -I -S ~/.claude/statusbar.py"
@@ -8135,14 +8145,15 @@ class ModBarInstallStaticTest(unittest.TestCase):
         _block, tail = install_block()
         self.assertNotIn("SESSION_CARDS_NO_NERD_FONT", tail)
 
-    def test_the_retired_plugin_themes_are_spelled_once_for_the_move_and_the_row(self):
-        # PR #344 review: one list (Get-RetiredPluginThemes) that Clear-RetiredModSettings and Get-ThemeRow both read, so
-        # the step moves exactly the themes the row fails.
+    def test_the_retired_themes_are_spelled_once_for_the_move_and_the_row(self):
+        # PR #344 review and the owner's Q162: one list (Get-RetiredThemes) that Clear-RetiredModSettings and
+        # Get-ThemeRow both read, so the step moves exactly the themes the row fails, custom:clear among them.
         text = read("install.ps1")
-        for theme in (CLEAR, CLEAR_LIGHT):
+        for theme in (CLEAR, CLEAR_LIGHT, "custom:clear"):
             self.assertEqual(text.count("'%s'" % theme), 1, theme)
+        self.assertIn("'custom:clear'", ps_functions("Get-RetiredThemes"))
         for name in ("Clear-RetiredModSettings", "Get-ThemeRow"):
-            self.assertIn("Get-RetiredPluginThemes", ps_functions(name), name)
+            self.assertIn("Get-RetiredThemes", ps_functions(name), name)
 
     def test_the_mod_goes_by_its_name_better_tui(self):
         # GLOSSARY.md: "session-cards mod" was its name before the first release. The retired values the installer must

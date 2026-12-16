@@ -169,7 +169,7 @@ picks no theme: a full install moves a theme an earlier install set (the mod's r
 user-level custom one) to Claude Code's `dark` or `light`, recording the value it replaced as `replacedTheme` in
 `~/.claude/claude-setup-state.json`, and any other theme (unset, `dark`, `light`, `auto`, a daltonized or ANSI theme, a
 custom theme of your own) stays. The retired `~/.claude/themes/clear.json` is deleted after a copy goes into the run's
-backup. The `Claude Code theme` row fails each retired theme until then.
+backup. The `Claude Code theme` row fails each retired theme until then, `custom:clear` even while its file is there.
 
 ![A real session on a dark background: a prompt card with its time, a finished `Ran Agent` row with the researcher agent's name on a blue chip (Opus, high effort, 2s, 15k tokens), Claude's replies, and the status bar below the prompt](images/session-cards.png)
 
@@ -839,7 +839,8 @@ JSON object; before the first install it reads `missing`, a FAIL, and the rows t
 no raw error; keys that differ only in case and a lone mis-cased block, which the install refuses (see the merge
 rules), fail it too, named, while the other rows still read the file), Claude Code's theme (any built-in, `auto`,
 unset or plugin theme passes; a `custom:<name>` whose `~/.claude/themes/<name>.json` is missing fails, and so do the
-mod's retired themes until the next install moves them), the status
+retired themes, the mod's two and the older `custom:clear` even with its file there, until the next install moves
+them), the status
 line command (none of ours, as better-tui draws the bar: our retired `statusbar.py` one or the older
 `statusline.py` one is a FAIL until the next install takes it out; another app's command shows `kept`, named, and is
 not run: see the merge rules), `Auto-compact window` (the auto-compact window `~/.claude/settings.json` gives
