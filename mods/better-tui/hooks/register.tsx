@@ -94,10 +94,14 @@ type Run = { text: string; color?: string; backgroundColor?: string; bold?: bool
 /** Cells a run of Text takes, by code point: a Nerd Font icon past U+FFFF (the robot) is two UTF-16 units but one cell. */
 const cellsOf = (runs: readonly Run[]): number => runs.reduce((sum, run) => sum + [...run.text].length, 0)
 
+/** Where an agent row is drawn: the transcript's tool row, or the task list under the hint line. */
+type AgentPlace = 'transcript' | 'taskList'
+
 /**
  * The head of an agent row, drawn alike in the transcript and the task list (#356): the state word bold in the
  * permission colour, the agent's name (`agentName`), then the robot and the model in its family's colour (a running
- * Fable's in `pulse`'s neon frame, a finished one's bold) and the bolt and the effort level in the level's.
+ * Fable's in `pulse`'s neon frame, a finished one's bold) and the bolt and the effort level in the level's. In the task
+ * list the state word is `Agent` alone, running or finished, in the text colour as the colon after it (#369, the owner's).
  */
 function agentHead(
   ink: Ink,
@@ -105,6 +109,7 @@ function agentHead(
   row: ReturnType<typeof agentRow>,
   pulse: { bold: boolean; dim: boolean } | undefined,
   none: boolean,
+  place: AgentPlace,
 ): Run[] {
   const modelRole = (row.model === undefined ? undefined : modelColour(row.model)) ?? 'text'
   const effortRole = (row.effort === undefined ? undefined : effortColour(row.effort)) ?? 'text'
@@ -116,7 +121,7 @@ function agentHead(
   const bolt = none ? ' · ' : ' \u{F0E7} '
 
   return [
-    { text: row.verb, color: ink.permission, bold: true },
+    place === 'taskList' ? { text: 'Agent', color: ink.text, bold: true } : { text: row.verb, color: ink.permission, bold: true },
     ...agentName(ink, colour, row.type),
     ...(row.model === undefined
       ? []
@@ -616,7 +621,7 @@ async function keepTicking(
 const neonTick = atom({ plugin: 'better-tui', key: 'neonTick' } as const, 0)
 
 /**
- * An agent row's head as a draw makes it, the transcript's and the task list's alike (`agentHead`): a running Fable
+ * An agent row's head as a draw makes it, the transcript's or the task list's by `place` (`agentHead`): a running Fable
  * agent's model in the neon's frame of now (the draw reads the frame, so it redraws each frame), and the agent's name
  * on the chip of the colour kept for its type (`drawnColour`, its lookups pending in `pending`).
  */
@@ -628,10 +633,11 @@ async function drawnHead(
   row: ReturnType<typeof agentRow>,
   running: boolean,
   none: boolean,
+  place: AgentPlace,
 ): Promise<Run[]> {
   const pulse = running && familyOf(row.model ?? '') === 'fable' ? neon(await read($, neonTick)) : undefined
 
-  return agentHead(ink, await drawnColour($, defs, pending, row.type), row, pulse, none)
+  return agentHead(ink, await drawnColour($, defs, pending, row.type), row, pulse, none, place)
 }
 
 /** The ids of the background shells that run now: the turn-end lines read it, so they redraw as one starts or ends. */
@@ -2008,7 +2014,7 @@ export const register: Register = on => {
 
       const row = agentRow(record, now)
       // The agent's name on a chip of the colour its definition sets (#331, #348), else in the text colour.
-      const head = await drawnHead($, ink, defs, waiting, row, record.finishedAt === undefined, none)
+      const head = await drawnHead($, ink, defs, waiting, row, record.finishedAt === undefined, none, 'transcript')
       const mark = isInterrupted ? ' (stopped)' : isErrored ? ' ✗' : ''
       const tail = `   ${row.elapsed} · ${row.tokens}`
       const fixed = icon(none, '\u{F0C0}').length + cellsOf(head) + 2 + mark.length + tail.length
@@ -2054,8 +2060,8 @@ export const register: Register = on => {
   /** The fewest spaces between a task-list row's activity and its right column, as on the transcript's row. */
   const TAIL_GAP = 3
 
-  // A subagent's row in the task list under the hint line (#356): its agent row, as the transcript draws it, after the
-  // engine's pointer, connector and bullet, which stay the engine's as the `● main` row does (d.ts 2.1.348 AgentRow: a
+  // A subagent's row in the task list under the hint line (#356): its agent row, as the transcript draws it but headed
+  // `Agent :` in the text colour, running or finished (#369), after the engine's pointer, connector and bullet, which stay the engine's as the `● main` row does (d.ts 2.1.348 AgentRow: a
   // tree "stands for everything after the row's pointer, connector and bullet"; not raised for `main`). A tree loses the
   // engine's right column (observed, agent-wiki shared/notes/claude-code/2026-12-16-light-bg-grey-text-2.1.348.md,
   // section 3), so the mod draws the time and tokens there itself, at the body's right edge. The draw reads only what
@@ -2099,7 +2105,7 @@ export const register: Register = on => {
     }
 
     const row = agentRow(seen, now)
-    const head = await drawnHead($, ink, defs, waiting, row, running, none)
+    const head = await drawnHead($, ink, defs, waiting, row, running, none, 'taskList')
     const tail = record === undefined && !running ? row.tokens : `${row.elapsed} · ${row.tokens}`
     // `columns` is a top-level row's body; a nested row's connector takes NEST_CELLS of them a level (d.ts 2.1.348,
     // AgentRow). The levels: its parent, then each parent's own as the mod saw it spawn (a parent it never saw ends the

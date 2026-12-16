@@ -129,7 +129,8 @@ The font is read when the session starts, so a font change needs a restart. In a
   starts, never while a row draws: a row of an agent the mod never saw start (after a reload) draws the name plain at
   first, and gets its chip a moment later, once the definition is read.
 - **The task list** under the hint line draws each subagent as the same agent row, without the icon (Claude Code's
-  bullet stands there), its time and tokens at the row's right edge, as a mod's row loses Claude Code's own right
+  bullet stands there) and headed `Agent :` instead of the verb, running or finished, the whole of it in the text
+  colour (`Agent : <name>` under `NO_COLOR`), its time and tokens at the row's right edge, as a mod's row loses Claude Code's own right
   column. The bullets, their connectors and the `● main` line stay Claude Code's, as do a teammate's row and a row your
   settings hide. The row reads nothing from disk as it draws: an agent's chip is the colour already looked up, as in
   the transcript, so an agent the mod never saw start (after a reload) gets its chip once its definition is read.
