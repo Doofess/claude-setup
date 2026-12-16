@@ -8,8 +8,8 @@ check   PreToolUse hook (Bash, PowerShell and Monitor). Refuses a merge unless t
         deny JSON on stdout, exit 0.
 record  `gate.py record <pr> --head <sha> --summary <file> [-R repo] [--fixes-of <sha>]`: posts the summary as a PR
         comment and writes the record for the PR's head, provided that head is still the commit --head names. With
-        --fixes-of, the head adds fix commits to that reviewed commit: it must have a record on this PR and be an
-        ancestor of the head, and the comment says the fix commits were not reviewed again.
+        --fixes-of, the head adds fix commits to that reviewed commit: it must have a review record comment on this PR
+        and be an ancestor of the head, and the comment says the fix commits were not reviewed again.
 release `gate.py release <base> <head>`, run in the repository: prints a `release missing:` line for each plugin its
         marketplace (`.claude-plugin/marketplace.json`) lists at both commits from a folder of the repository whose
         files the change from `base` to `head` touches while its version is not above the one `base` has.
@@ -100,18 +100,13 @@ def record_path(url, sha):
     return os.path.join(record_dir(), "%s-%s.json" % (hashlib.sha256(url.encode("utf-8")).hexdigest()[:16], sha))
 
 
-def read_record(url, sha):
-    """The record of the PR's commit `sha` (a dict), or None."""
+def has_record(url, sha):
     try:
         with open(record_path(url, sha), encoding="utf-8") as f:
             data = json.load(f)
-        return data if data.get("url") == url and data.get("sha") == sha else None
+        return data.get("url") == url and data.get("sha") == sha
     except (OSError, ValueError, AttributeError):
-        return None
-
-
-def has_record(url, sha):
-    return read_record(url, sha) is not None
+        return False
 
 
 def gh_command():
@@ -674,6 +669,27 @@ def body_posted(comments, body):
     return isinstance(comments, list) and any(isinstance(c, dict) and norm(c.get("body")) == want for c in comments)
 
 
+SHA = r"[0-9a-f]{40}|[0-9a-f]{64}"
+REVIEW_HEADER = "**Pre-merge review** of %s (built-in `/code-review high` and `/mattpocock-skills:code-review`)"
+FIXES_HEADER = "**Pre-merge review** of %s: fixes of the reviewed %s, not reviewed again"
+RECORD_RE = re.compile(r"\s*\*\*Pre-merge review\*\* of (%s)(?: \(|: fixes of the reviewed (%s),)" % (SHA, SHA))
+
+
+def recorded_heads(comments):
+    """(the heads reviewed, {head: the reviewed head it fixes}) from the record comments the gh user posted on the PR.
+    Why the PR's comments: the skill reads the round there, and another PC or session has no record file of it. Why
+    the user's own: anyone can comment, and a quoted record would pass for one."""
+    reviews, fixes = set(), {}
+    for c in comments if isinstance(comments, list) else []:
+        if isinstance(c, dict) and c.get("viewerDidAuthor") is True and isinstance(c.get("body"), str):
+            m = RECORD_RE.match(c["body"])
+            if m and m.group(2):
+                fixes[m.group(1)] = m.group(2)
+            elif m:
+                reviews.add(m.group(1))
+    return reviews, fixes
+
+
 def descends_from(url, reviewed, head):
     """(whether GitHub has `reviewed` among the ancestors of `head`, or as `head`, in the PR's repository, the reason).
     Why GitHub's compare: it is the history GitHub merges, and a PR's commit list stops at 250."""
@@ -715,8 +731,9 @@ def record(argv):
     if re.fullmatch(r"[0-9a-f]{7,64}", seen) is None:  # 40 for SHA-1, 64 for SHA-256 repositories
         return fail("--head must be the PR's head, 7 to 64 hex characters, got %r" % args.head)
     reviewed = (args.fixes_of or "").strip().lower()
-    if args.fixes_of is not None and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", reviewed) is None:
-        return fail("--fixes-of must be the reviewed commit's full SHA (a record is kept by it), got %r" % args.fixes_of)
+    if args.fixes_of is not None and re.fullmatch(SHA, reviewed) is None:
+        return fail("--fixes-of must be the reviewed commit's full SHA, as its record comment names it, got %r"
+                    % args.fixes_of)
     pr, err = view_pr(args.pr, args.repo, VIEW_MERGE + ",comments", timeout=RECORD_TIMEOUT)
     if pr is None:
         return fail("could not read the PR (%s)" % err)
@@ -730,23 +747,22 @@ def record(argv):
         return fail("the head moved: --head names %s, the PR is now at %s. Record %s as fixes of the reviewed head "
                     "(--fixes-of), or review it with %s." % (seen[:7], sha[:7], sha[:7], SKILL))
     if reviewed:
-        earlier = read_record(url, reviewed)
-        if earlier is None:
+        reviews, fixes = recorded_heads(pr.get("comments"))
+        # Why: the new comment would call it the reviewed head, and no review saw it
+        if reviewed in fixes and reviewed not in reviews:
+            return fail("%s is itself recorded as fixes of %s: name %s, the head the review saw."
+                        % (reviewed[:7], fixes[reviewed][:7], fixes[reviewed][:7]))
+        if reviewed not in reviews:
             return fail("PR #%s has no review record of %s. Record the reviewed head before its fixes are pushed, or "
                         "review this head with %s." % (pr.get("number"), reviewed[:7], SKILL))
-        if earlier.get("fixes_of"):  # Why: the comment calls it the reviewed head, and no review saw this one
-            return fail("%s is itself recorded as fixes of %s: name %s, the head the review saw."
-                        % (reviewed[:7], earlier["fixes_of"][:7], earlier["fixes_of"][:7]))
         descends, why = descends_from(url, reviewed, sha)
         if not descends:
             return fail("the head %s does not descend from the reviewed %s (%s), so its commits are no fixes of that "
                         "review. Review this head with %s." % (sha[:7], reviewed[:7], why, SKILL))
-        body = "**Pre-merge review** of %s: fixes of the reviewed %s, not reviewed again\n\n%s\n" % (sha, reviewed,
-                                                                                                    summary)
+        body = (FIXES_HEADER % (sha, reviewed)) + "\n\n%s\n" % summary
         done = "recorded %s at %s, fixes of %s" % (url, sha[:7], reviewed[:7])
     else:
-        body = ("**Pre-merge review** of %s (built-in `/code-review high` and `/mattpocock-skills:code-review`)\n\n%s\n"
-                % (sha, summary))
+        body = (REVIEW_HEADER % sha) + "\n\n%s\n" % summary
         done = "recorded %s at %s" % (url, sha[:7])
     if body_posted(pr.get("comments"), body):  # a retry after a timeout or a failed record write: post it once
         print("the same review comment is already on the PR; not posting it again")
@@ -769,10 +785,7 @@ def record(argv):
         path = record_path(url, sha)
         part = path + ".tmp"
         with open(part, "w", encoding="utf-8", newline="\n") as f:
-            data = {"url": url, "sha": sha, "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
-            if reviewed:
-                data["fixes_of"] = reviewed
-            json.dump(data, f)
+            json.dump({"url": url, "sha": sha, "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, f)
         os.replace(part, path)
     except OSError as e:
         return fail("the comment is posted but the record could not be written (%s)" % e)

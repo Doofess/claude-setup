@@ -970,9 +970,18 @@ class FixesOfTest(GateCase):
     """#347 (Q125, Q126): a PR gets one review round. The commits that fix its findings, and those the merge needs
     after it, are recorded as fixes of the reviewed head, whose own record comes first, and are not reviewed again."""
 
+    def move_head(self, sha, ancestors=(), **extra):
+        """The PR's head moves to `sha`; the comments gh keeps on it stay."""
+        with open(self.state_path, encoding="utf-8") as f:
+            state = json.load(f)
+        state["prs"][0]["headRefOid"] = sha
+        state.update(ancestors=[list(a) for a in ancestors], **extra)
+        with open(self.state_path, "w", encoding="utf-8") as f:
+            json.dump(state, f)
+
     def reviewed_then_fixed(self):
         self.assertEqual(self.record(URL, SHA_A).returncode, 0)
-        self.set_state([pr(sha=SHA_B)], ancestors=[[SHA_A, SHA_B]])
+        self.move_head(SHA_B, [(SHA_A, SHA_B)])
 
     def fixes(self, reviewed=SHA_A, head=SHA_B, summary=None):
         return self.record(URL, head, summary, "--fixes-of", reviewed)
@@ -987,6 +996,24 @@ class FixesOfTest(GateCase):
         self.assertIn("no review record of aaaaaaa", p.stderr)
         self.assertEqual((self.comments(), self.record_files()), ([], []))
         self.assertIn("#7", self.denial("gh pr merge 7 --match-head-commit " + SHA_B))
+
+    def test_the_review_record_is_the_prs_own_comment_so_another_pc_or_session_finds_it(self):
+        # #347 (AC1: a review record on the PR): the review's record comment, as the skill reads the round from the
+        # PR's record comments (#167: a file on one PC loses it to the other PC). Only the gh user's own comment
+        # counts, as anyone can comment.
+        review = {"body": "**Pre-merge review** of %s (built-in `/code-review high` and "
+                          "`/mattpocock-skills:code-review`)\n\nno findings\n" % SHA_A, "viewerDidAuthor": False}
+        moved = pr(sha=SHA_B)
+        moved["comments"] = [review]
+        self.set_state([moved], ancestors=[[SHA_A, SHA_B]])
+        p = self.fixes()
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("no review record of aaaaaaa", p.stderr)
+        review["viewerDidAuthor"] = True
+        self.set_state([moved], ancestors=[[SHA_A, SHA_B]])
+        p = self.fixes()
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertIsNone(self.check("gh pr merge 7 --match-head-commit " + SHA_B))
 
     def test_records_the_fixed_head_says_it_was_not_reviewed_again_and_lets_its_merge_through(self):
         self.reviewed_then_fixed()
@@ -1009,7 +1036,7 @@ class FixesOfTest(GateCase):
         self.assertIn("full", p.stderr)
         self.assertEqual(self.fixes().returncode, 0)
         sha_c = "c" * 40
-        self.set_state([pr(sha=sha_c)], ancestors=[[SHA_A, sha_c], [SHA_B, sha_c]])
+        self.move_head(sha_c, [(SHA_A, sha_c), (SHA_B, sha_c)])
         p = self.fixes(reviewed=SHA_B, head=sha_c)
         self.assertEqual(p.returncode, 1)
         self.assertIn("bbbbbbb is itself recorded as fixes of aaaaaaa: name aaaaaaa", p.stderr)
@@ -1020,7 +1047,7 @@ class FixesOfTest(GateCase):
     def test_refused_when_the_head_does_not_descend_from_the_reviewed_one(self):
         # A rebase or a force-push drops the reviewed commit from the head's history, so nothing of it was reviewed.
         self.assertEqual(self.record(URL, SHA_A).returncode, 0)
-        self.set_state([pr(sha=SHA_B)])
+        self.move_head(SHA_B)
         p = self.fixes()
         self.assertEqual(p.returncode, 1)
         self.assertIn("bbbbbbb does not descend from the reviewed aaaaaaa", p.stderr)
@@ -1028,7 +1055,7 @@ class FixesOfTest(GateCase):
         self.assertIn("repos/o/r/compare/%s...%s" % (SHA_A, SHA_B), call["args"])
         self.assertEqual(len(self.comments()), 1)  # the reviewed head's own
         self.assertIn("#7", self.denial("gh pr merge 7 --match-head-commit " + SHA_B))
-        self.set_state([pr(sha=SHA_B)], ancestors=[[SHA_A, SHA_B]], known_commits=[])  # GitHub cannot compare them
+        self.move_head(SHA_B, [(SHA_A, SHA_B)], known_commits=[])  # GitHub cannot compare them
         p = self.fixes()
         self.assertEqual(p.returncode, 1)
         self.assertIn("Not Found", p.stderr)
