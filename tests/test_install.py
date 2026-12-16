@@ -298,7 +298,9 @@ class InstallerTest(unittest.TestCase):
 
     def test_nothing_in_the_installer_or_its_tests_names_the_mods_folder(self):
         # #336: they name the mod by its plugin id alone (TUI), never by the folder it is built in, which a rename
-        # changes. Each folder in mods/ is looked for as a path in any spelling, so this test names none either.
+        # changes. Each folder in mods/ is looked for as a path in any spelling, so this test names none either. The
+        # mod's retired folder name, held bare as data for its retirement (RETIRED_MOD, Remove-ClonePluginDirs), is no
+        # path and passes.
         names = [n for n in os.listdir(os.path.join(ROOT, "mods")) if os.path.isdir(os.path.join(ROOT, "mods", n))]
         self.assertTrue(names)
         files = ["install.ps1", "clean_slate.py", "shell_matrix.py"] + [
@@ -3424,7 +3426,7 @@ class LeadLauncherShellTest(unittest.TestCase):
                 "--plugin-dir", self.as_sent(shell, os.path.join(self.top, ".claude", "plugin")),
                 "--plugin-dir", self.as_sent(shell, self.plugin), "a", "b c", "fix x & (y)", "--continue"])
             self.assertEqual(os.path.normcase(rec["CWD"]), os.path.normcase(self.top))
-            # The user-level value, which loads the session-cards mod, reaches claude as it was: lead sets none.
+            # The PC's own user-level value reaches claude as it was: lead sets none.
             self.assertEqual(rec["DIRS"], r"C:\given mods")
             self.assertEqual((code, other), (0, []))
 
@@ -5738,7 +5740,7 @@ class LeadProjectBase:
 
     def test_the_lead_settings_row_fails_a_file_that_is_not_json_or_sets_a_per_pc_key(self):
         # C15: a --settings file outranks .claude/settings.local.json, which keeps the advisor and the shared memory, and
-        # its CLAUDE_CODE_PLUGIN_DIRS replaces the user-level one that loads the session-cards mod (2.1.346).
+        # its CLAUDE_CODE_PLUGIN_DIRS replaces the PC's own user-level one (2.1.346).
         lead_file = os.path.join(self.project, ".claude", "acme-settings.json")
         for data, actual in (
                 (b"{ not json", lead_file + " is not JSON: "),
@@ -8105,11 +8107,18 @@ class ModBarInstallStaticTest(unittest.TestCase):
         self.assertEqual(rows, ["Add-SameRow 'No-Nerd-Font switch' $fontRow.Expected $fontRow.Actual $fontRow.Ok"])
 
 
+# The bare name of the folder the mod was loaded from before it became better-tui@rotemgrinhut: data for its
+# retirement (Remove-ClonePluginDirs), not the mod's folder now, so the folder-name guard
+# (test_nothing_in_the_installer_or_its_tests_names_the_mods_folder) passes it as a bare name.
+RETIRED_MOD = "session-cards"
+
+
 class ClonePluginDirsBase:
     """#336 (spec #334): better-tui loads from its marketplace install, and a folder of the same plugin name in
     env.CLAUDE_CODE_PLUGIN_DIRS would win over that copy (2.1.347), so the install takes the clone's mod folder, and each
-    worktree's, out of the variable, from the clone or a worktree alike. The PC's other entries stay. No test names the
-    mod's own folder: any folder in the clone's mods/ is one."""
+    worktree's, out of the variable, from the clone or a worktree alike, and an older clone's folder of the mod's retired
+    name (RETIRED_MOD). The PC's other entries stay. No test names the mod's own folder: any folder in the clone's mods/
+    is one."""
 
     @classmethod
     def setUpClass(cls):
@@ -8163,6 +8172,19 @@ class ClonePluginDirsBase:
                 self.assertEqual(got["Removed"], ours)
                 self.assertEqual(got["Settings"], {"env": {"CLAUDE_CODE_PLUGIN_DIRS": ";".join(others), "MINE": "x"},
                                                    "model": "opus"})
+
+    def test_an_older_clones_folder_of_the_mods_retired_name_goes_anywhere(self):
+        # The coordinator's ruling of 2026-12-16 (spec #334's intent): nothing loads the mod from a folder any more, so
+        # a folder named as the mod was before it became better-tui (RETIRED_MOD), in a mods folder of any clone or
+        # worktree, goes too. The whole segment must match, under a mods folder.
+        old = ["D:/elsewhere/claude-setup/mods/" + RETIRED_MOD,
+               "E:\\OLD\\CLAUDE-SETUP\\.claude\\worktrees\\x\\MODS\\" + RETIRED_MOD.upper() + "\\"]
+        others = ["D:/other/plugin", "D:/elsewhere/claude-setup/mods/" + RETIRED_MOD + "-extra",
+                  "D:/x/" + RETIRED_MOD, "D:/elsewhere/claude-setup/mods/any-mod"]
+        dirs = ";".join([others[0], old[0], others[1], others[2], old[1], others[3]])
+        got = self.remove(self.main, {"env": {"CLAUDE_CODE_PLUGIN_DIRS": dirs}})
+        self.assertEqual(got["Removed"], old)
+        self.assertEqual(got["Settings"], {"env": {"CLAUDE_CODE_PLUGIN_DIRS": ";".join(others)}})
 
     def test_the_variable_goes_when_only_the_clones_folders_were_in_it(self):
         dirs = self.fwd(self.main, "mods", "any-mod") + ";" + self.fwd(self.tree, "mods", "any-mod")

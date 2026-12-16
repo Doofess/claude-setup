@@ -218,9 +218,14 @@ function Format-DirKey([string]$d) { ($d.Trim() -replace '\\', '/').TrimEnd('/')
 # clone's there until the mod came from its marketplace, as better-tui@rotemgrinhut, and a folder of the same plugin name
 # in the variable would win over that installed copy (2.1.347). An entry goes when it is a folder in a mods folder inside
 # $repoDir's main checkout (Get-MainCheckout): the clone's own, or a worktree's under it, one removed since included;
-# compared ignoring slash style, trailing slash and case (Test-UnderFolder). The PC's other entries stay, in their order,
-# and the variable goes when none is left. Changes $settings; returns each entry removed, as it was written.
+# compared ignoring slash style, trailing slash and case (Test-UnderFolder). So does, anywhere (an older clone's, its
+# worktrees'), a folder in a mods folder named as the mod was before it became better-tui ($retired, the whole name in
+# any case; the coordinator's ruling of 2026-12-16: nothing loads the mod from a folder any more). It is the retired
+# name, data for this step, not the mod's folder now: a rename of that folder leaves it as it is. The PC's other entries
+# stay, in their order, and the variable goes when none is left. Changes $settings; returns each entry removed, as it was
+# written.
 function Remove-ClonePluginDirs($settings, [string]$repoDir, [scriptblock]$git = { & git @args }) {
+  $retired = 'session-cards'
   $envProp = $settings.PSObject.Properties['env']
   if (-not $envProp -or -not ($envProp.Value -is [System.Management.Automation.PSCustomObject])) { return @() }
   $pd = $envProp.Value.PSObject.Properties['CLAUDE_CODE_PLUGIN_DIRS']
@@ -231,7 +236,8 @@ function Remove-ClonePluginDirs($settings, [string]$repoDir, [scriptblock]$git =
     $e = $d.Trim()
     if (-not $e) { continue }
     $parts = @(($e -replace '/', '\').Split('\') | Where-Object { $_ })
-    if ($parts.Count -ge 2 -and $parts[-2] -ieq 'mods' -and (Test-UnderFolder $e $main)) { $gone += $e } else { $keep += $e }
+    $inMods = $parts.Count -ge 2 -and $parts[-2] -ieq 'mods'
+    if ($inMods -and ($parts[-1] -ieq $retired -or (Test-UnderFolder $e $main))) { $gone += $e } else { $keep += $e }
   }
   if (-not $gone.Count) { return @() }
   if ($keep.Count) { $envProp.Value | Add-Member -NotePropertyName $pd.Name -NotePropertyValue ($keep -join ';') -Force }
@@ -2204,8 +2210,7 @@ function Install-DesignerLauncher([string]$binDir, [string]$settingsPath, [strin
 # The `lead` command (#293, spec #285, stories 7 to 14): run anywhere in a project, it starts that project's lead agent
 # from the repo's top level. It refuses a worktree (C17), so a lead never runs another branch's settings, and a typed
 # --agent, --settings or --plugin-dir (C29): two --settings do not merge, the last wins whole (2.1.346). Plugins load by
-# --plugin-dir alone, never by CLAUDE_CODE_PLUGIN_DIRS, whose value would replace the user-level one that loads the
-# session-cards mod. It lives beside the designer command, in the folder the install puts on the user Path.
+# --plugin-dir alone, never by CLAUDE_CODE_PLUGIN_DIRS, whose value would replace the PC's own user-level one. It lives beside the designer command, in the folder the install puts on the user Path.
 
 # The two files of the `lead` command in $binDir: lead.cmd, which cmd and both PowerShells run, and lead, the bash script
 # Git Bash runs (as Get-DesignerLauncherFiles' two). Each finds the git top level, stops on a worktree, finds the one
@@ -3005,7 +3010,7 @@ function Get-LeadSettings([string]$projectDir) {
 # The `Lead settings` row for Get-LeadSettings' $lead: ok when it found one lead file and that file is a JSON object
 # setting none of advisorModel, autoMemoryDirectory and env.CLAUDE_CODE_PLUGIN_DIRS (C15). A --settings file outranks
 # .claude/settings.local.json, which keeps the advisor and the shared memory per PC, and its env value of
-# CLAUDE_CODE_PLUGIN_DIRS replaces the user-level one that loads the session-cards mod (2.1.346; agent-wiki
+# CLAUDE_CODE_PLUGIN_DIRS replaces the PC's own user-level one (2.1.346; agent-wiki
 # shared/notes/claude-code/2026-12-12-settings-flag-memory-advisor-precedence-2.1.346.md). Settings keys are read in
 # their exact case, as Claude Code reads them; an env name in any case, as Windows keeps one variable whatever its case.
 function Get-LeadSettingsRow($lead) {

@@ -1112,8 +1112,9 @@ override the record never held (your own, or one written before the record exist
 
 `env.CLAUDE_CODE_PLUGIN_DIRS` (`;`-separated) left the template when the mod became a plugin installed from its
 marketplace: after the merge, each run takes out every entry that is a folder in a `mods` folder of this clone, or of a
-worktree under it (one removed since included), compared ignoring slash style, trailing slash and case. The machine's
-other folders stay, an older clone's elsewhere among them, and the variable goes when none is left.
+worktree under it (one removed since included), and every folder in a `mods` folder anywhere that has the mod's old
+folder name (an older clone's), compared ignoring slash style, trailing slash and case: nothing loads the mod from a
+folder any more. The machine's other folders stay, and the variable goes when none is left.
 
 ### Tool policy
 

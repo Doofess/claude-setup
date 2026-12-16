@@ -121,7 +121,7 @@ class ProjectConfigTest(unittest.TestCase):
     def test_the_lead_settings_keys_are_exactly_these(self):
         # Connectors off and Matt's plugin on are user level's since #291; the lead's plugins load by --plugin-dir and
         # the gate is the lead plugin's own hook (#289). Never advisorModel, autoMemoryDirectory or env (story 23): a
-        # --settings file outranks .claude/settings.local.json, and its CLAUDE_CODE_PLUGIN_DIRS drops the mod.
+        # --settings file outranks .claude/settings.local.json, and its CLAUDE_CODE_PLUGIN_DIRS replaces the PC's own.
         self.assertEqual(sorted(load(*LEAD_SETTINGS)), sorted(["$schema", "worktree", "skillOverrides"]))
 
     def test_the_skill_overrides_are_exactly_these(self):
