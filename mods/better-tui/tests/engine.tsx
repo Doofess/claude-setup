@@ -12,6 +12,12 @@ export const CWD = 'C:/dev/claude-setup'
 export const USER_SETTINGS = `${HOME}/.claude/settings.json`
 
 /**
+ * The tests' terminal draws icons: BETTER_TUI_NERD_FONT at 1 says the font has the Nerd Font glyphs (#340), as no font
+ * setting the mod reads is there. A test of the recognition itself sets it to '', no override.
+ */
+export const ICONS = { BETTER_TUI_NERD_FONT: '1' } as const
+
+/**
  * The demo figures (an Opus session 1h33m in, its context at 11%, the plan windows at 23% and 41%, $1.23 spent),
  * as the engine hands them to a mod (2.1.346 d.ts: SessionUsage at its `$.session.usage()`,
  * SessionRateLimit's `kind`, `percentUsed` and ISO `resetsAt`; observed in turn.complete in agent-wiki
@@ -54,7 +60,7 @@ export const engine = (
   } = {},
 ) => {
   const time = mock.clock(on, { now: NOW })
-  mock.env(on, { USERPROFILE: HOME, ...options.env })
+  mock.env(on, { USERPROFILE: HOME, ...ICONS, ...options.env })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   // d.ts SessionMeasureResult: `{ changed }`, echoed by core.
   on('session.measure', (_, e) => ({ changed: e.changed }))

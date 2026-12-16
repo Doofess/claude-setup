@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { envBackground, palette, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from '../hooks/register'
-import { engine, HINT_ROW, HOME, type Raise, STATUS, start } from './engine'
+import { engine, HINT_ROW, HOME, plain, type Raise, STATUS, start } from './engine'
 
 test('TERMINAL_BACKGROUND takes #rrggbb or rrggbb in any case; anything else moves on', () => {
   expect(envBackground('#F6F5F3')).toBe('#f6f5f3')
@@ -353,6 +353,209 @@ const watchedWith = async ($: Raise, on: Parameters<typeof engine>[0], env: Reco
   engine(on, { env: { WT_PROFILE_ID: ID, LOCALAPPDATA: LOCAL, ...env }, files: { [STABLE]: settings({ colorScheme: 'Campbell' }) } })
   on('classic.SessionStart', () => ({}))
   return (await $.classic.SessionStart({ source: 'startup' })).watchPaths ?? []
+}
+
+/** Whether the status bar draws its icons (a private-use code point) rather than words. */
+const drawsIcons = async ($: Raise) => {
+  const ui = await $.ui.mount(STATUS(200))
+  const line = (await ui.findAll({ type: 'Text' }))[0]?.text ?? ''
+  await ui.unmount()
+  return line !== plain(line)
+}
+
+/**
+ * A Windows Terminal window (WT_PROFILE_ID, the d.ts `$.env.get` at 10756 answering it) whose Stable settings file
+ * holds `file`, with no BETTER_TUI_NERD_FONT override ('' is neither 1 nor 0). Each test starts the session again
+ * after changing `file.text`: the font is read at the session's start.
+ */
+const terminalWindow = (on: Parameters<typeof engine>[0], env: Record<string, string> = {}, mode?: () => string) => {
+  const files: Record<string, string> = {}
+  engine(on, { env: { BETTER_TUI_NERD_FONT: '', WT_PROFILE_ID: ID, LOCALAPPDATA: LOCAL, ...env }, files, ...(mode === undefined ? {} : { mode }) })
+  return files
+}
+
+test("a Windows Terminal profile in a plain font draws words", async ($, on) => {
+  const files = terminalWindow(on)
+  // Terminal 1.25's settings name a profile's font as `font: { face }` (this PC's settings.json, profiles.defaults).
+  files[STABLE] = settings({ font: { face: 'Cascadia Mono' } })
+  await start($)
+
+  expect(await drawsIcons($)).toBe(false)
+})
+
+/**
+ * Nerd Fonts' family names (nerdfonts.com, v3): `<Font> Nerd Font`, its Mono and Propo variants, and the short
+ * `<Font> NF`, `NFM` and `NFP` names v3 gives each in Windows' 31-character limit.
+ */
+const NERD_FONTS = ['JetBrainsMono Nerd Font', 'JetBrainsMono Nerd Font Mono', 'Hack Nerd Font Propo', 'CaskaydiaCove NF', 'CaskaydiaCove NFM', 'CaskaydiaMono NFP']
+/** Fonts without the glyphs, Terminal's default among them; a name that only ends in the letters is no Nerd Font. */
+const PLAIN_FONTS = ['Cascadia Mono', 'Consolas', 'Courier New', 'CONF', 'Nerdy Mono', 'NF Sans']
+
+test('a Windows Terminal profile in a Nerd Font draws icons; one in a plain font words', async ($, on) => {
+  const files = terminalWindow(on)
+
+  for (const [face, icons] of [...NERD_FONTS.map(f => [f, true] as const), ...PLAIN_FONTS.map(f => [f, false] as const)]) {
+    files[STABLE] = settings({ font: { face } })
+    await start($)
+    expect([face, await drawsIcons($)]).toEqual([face, icons])
+  }
+})
+
+test('the cards and the hint line follow the font the bar does', async ($, on) => {
+  const files = terminalWindow(on, {}, () => 'acceptEdits')
+  // A command's output card (d.ts CommandOutput's props, 15488) and the hint line in a mode with a label (the engine's
+  // live mode, EngineState.mode, 7312), whose shield only a Nerd Font draws.
+  const drawn = async () => {
+    const texts: string[] = []
+
+    for (const target of [
+      { plugin: 'better-tui', surface: 'terminal', component: 'CommandOutput', requestId: 'c1', props: { command: 'review', args: '', text: 'done', isErrored: false } },
+      HINT_ROW('(shift+tab to cycle)', 200),
+    ] as const) {
+      const ui = await $.ui.mount(target)
+      texts.push((await ui.findAll({ type: 'Text' })).map(t => t.text).join(''))
+      await ui.unmount()
+    }
+
+    return texts.map(t => t !== plain(t))
+  }
+
+  files[STABLE] = settings({ font: { face: 'JetBrainsMono Nerd Font' } })
+  await start($)
+  expect(await drawn()).toEqual([true, true])
+
+  files[STABLE] = settings({ font: { face: 'Consolas' } })
+  await start($)
+  expect(await drawn()).toEqual([false, false])
+})
+
+test("a profile that names no font draws in profiles.defaults' font; with none there, in Terminal's default, Cascadia Mono", async ($, on) => {
+  const files = terminalWindow(on)
+  const file = (defaults: object, profile: object = {}) => JSON.stringify({ profiles: { defaults, list: [{ guid: ID, name: 'PowerShell', ...profile }] } })
+
+  // This PC's settings.json sets the font in profiles.defaults alone (the 2026-12-14 precedence note, "This PC").
+  files[STABLE] = file({ font: { face: 'JetBrainsMono Nerd Font' } })
+  await start($)
+  expect(await drawsIcons($)).toBe(true)
+
+  // The profile's own face comes first, either way.
+  files[STABLE] = file({ font: { face: 'JetBrainsMono Nerd Font' } }, { font: { face: 'Consolas' } })
+  await start($)
+  expect(await drawsIcons($)).toBe(false)
+
+  files[STABLE] = file({ font: { face: 'Consolas' } }, { font: { face: 'CaskaydiaCove NF' } })
+  await start($)
+  expect(await drawsIcons($)).toBe(true)
+
+  // A font block that names no face, or none at all: Terminal's default face, which has no Nerd Font glyphs.
+  files[STABLE] = file({ font: { size: 12 } }, { font: {} })
+  await start($)
+  expect(await drawsIcons($)).toBe(false)
+})
+
+/** Terminal Preview's settings file (terminalSettings' second). */
+const PREVIEW = `${LOCAL}/Packages/Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe/LocalState/settings.json`
+
+test("a font the mod cannot read draws words: an unreadable or missing file, two files that differ, a fragment's profile", async ($, on) => {
+  const files = terminalWindow(on)
+  const nerd = settings({ font: { face: 'JetBrainsMono Nerd Font' } })
+
+  for (const [name, set] of [
+    ['no settings file', {}],
+    ['a file that is not settings text', { [STABLE]: '{ "profiles": ' }],
+    ['a file without the profile', { [STABLE]: JSON.stringify({ profiles: { defaults: { font: { face: 'JetBrainsMono Nerd Font' } }, list: [] } }) }],
+    // Stable and Preview give generated profiles the same GUID: which of the two draws the window is not known.
+    ['Stable and Preview in different fonts', { [STABLE]: nerd, [PREVIEW]: settings({ font: { face: 'Consolas' } }) }],
+    // A fragment's profile (Microsoft.WSL's, as on this PC) may take its font from the fragment's own file, not read.
+    ['a fragment profile naming no face', { [STABLE]: JSON.stringify({ profiles: { defaults: { font: { face: 'JetBrainsMono Nerd Font' } }, list: [{ guid: ID, source: 'Microsoft.WSL' }] } }) }],
+  ] as const) {
+    for (const path of Object.keys(files)) {
+      delete files[path]
+    }
+
+    Object.assign(files, set)
+    await start($)
+    expect([name, await drawsIcons($)]).toEqual([name, false])
+  }
+
+  // What does say: both files in the same font, one file of two, and a fragment's profile that names its face here.
+  for (const [name, set] of [
+    ['Stable and Preview in the same font', { [STABLE]: nerd, [PREVIEW]: nerd }],
+    ['a broken Stable file beside Preview', { [STABLE]: '{', [PREVIEW]: nerd }],
+    ['a fragment profile naming its face', { [STABLE]: settings({ source: 'Microsoft.WSL', font: { face: 'Hack NFM' } }) }],
+  ] as const) {
+    for (const path of Object.keys(files)) {
+      delete files[path]
+    }
+
+    Object.assign(files, set)
+    await start($)
+    expect([name, await drawsIcons($)]).toEqual([name, true])
+  }
+})
+
+test("the font is read where TERMINAL_BACKGROUND sets the colour, and not where TERM_PROGRAM names another terminal", async ($, on) => {
+  const files = terminalWindow(on, { TERMINAL_BACKGROUND: '#f6f5f3' })
+  files[STABLE] = settings({ font: { face: 'JetBrainsMono Nerd Font' } })
+  await start($)
+  expect(await drawsIcons($)).toBe(true)
+  expect(await separator($)).toBe(palette('#f6f5f3').text)
+})
+
+/** VS Code's user settings on Windows (%APPDATA%\Code\User\settings.json; this PC's, read 2026-12-16). */
+const ROAMING = `${HOME}/AppData/Roaming`
+const VSCODE = `${ROAMING}/Code/User/settings.json`
+
+test("in VS Code's terminal, its terminal font family: a Nerd Font draws icons, a plain one or none words", async ($, on) => {
+  // VS Code's terminal sets TERM_PROGRAM to vscode; one opened from a Terminal tab keeps WT_PROFILE_ID, whose profile
+  // here is in a plain font, so only VS Code's own setting gives the icons.
+  const files = terminalWindow(on, { TERM_PROGRAM: 'vscode', APPDATA: ROAMING })
+  files[STABLE] = settings({ font: { face: 'Consolas' } })
+
+  for (const [name, text, icons] of [
+    ['a Nerd Font', JSON.stringify({ 'terminal.integrated.minimumContrastRatio': 1, 'terminal.integrated.fontFamily': 'JetBrainsMono Nerd Font' }), true],
+    ['a short Nerd Font name', JSON.stringify({ 'terminal.integrated.fontFamily': 'CaskaydiaCove NFM' }), true],
+    // VS Code's settings are JSON with comments and trailing commas, as Terminal's are.
+    ['JSON with comments', '{\n  // the terminal\'s font\n  "terminal.integrated.fontFamily": "Hack Nerd Font Mono", /* mono */\n}\n', true],
+    ['a plain font', JSON.stringify({ 'terminal.integrated.fontFamily': 'Consolas' }), false],
+    ['no terminal font family', JSON.stringify({ 'editor.fontSize': 14 }), false],
+    ['a family that is not text', JSON.stringify({ 'terminal.integrated.fontFamily': 3 }), false],
+    ['a file that is not settings text', '{ "terminal.integrated.fontFamily": ', false],
+    ['no settings file', undefined, false],
+  ] as const) {
+    if (text === undefined) {
+      delete files[VSCODE]
+    } else {
+      files[VSCODE] = text
+    }
+
+    await start($)
+    expect([name, await drawsIcons($)]).toEqual([name, icons])
+  }
+})
+
+test('a terminal TERM_PROGRAM names but VS Code is not read: words', async ($, on) => {
+  // WezTerm sets TERM_PROGRAM, and a shell started in it from a Terminal tab keeps WT_PROFILE_ID.
+  const files = terminalWindow(on, { TERM_PROGRAM: 'WezTerm' })
+  files[STABLE] = settings({ font: { face: 'JetBrainsMono Nerd Font' } })
+  await start($)
+  expect(await drawsIcons($)).toBe(false)
+})
+
+// BETTER_TUI_NERD_FONT at 1 draws icons and at 0 words, whatever the font; any other value is no override.
+for (const [face, value, icons] of [
+  ['Consolas', '1', true],
+  ['JetBrainsMono Nerd Font', '0', false],
+  ['Consolas', 'yes', false],
+  ['JetBrainsMono Nerd Font', 'no', true],
+  ['JetBrainsMono Nerd Font', ' 0', true],
+] as const) {
+  test(`BETTER_TUI_NERD_FONT=${JSON.stringify(value)} in a profile in ${face} draws ${icons ? 'icons' : 'words'}`, async ($, on) => {
+    const files = terminalWindow(on, { BETTER_TUI_NERD_FONT: value })
+    files[STABLE] = settings({ font: { face } })
+    await start($)
+    expect(await drawsIcons($)).toBe(icons)
+  })
 }
 
 test("Terminal's settings are not watched where TERMINAL_BACKGROUND is set, as they are not read", async ($, on) => {

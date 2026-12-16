@@ -70,11 +70,15 @@ While a status line command prints something (another app's, say), the mod's bar
 is, and no piece of the bar goes on the hint line. The installer sets no status line command: it takes out the
 `statusbar.py` one earlier installs set, and keeps another app's.
 
-The icons come from a Nerd Font. With `BETTER_TUI_NO_NERD_FONT` set, the mod draws short words instead (`ctx`,
-`5H`, `7D`, `session`, a `·` for the effort bolt) and leaves the icons off the cards, so it reads fine in any monospace
-font. The installer no longer sets its older name, `SESSION_CARDS_NO_NERD_FONT`: a full install takes that out of the
-settings `env`, whatever its value, as the
-mod is to recognise a Nerd Font itself (spec #334).
+The icons come from a Nerd Font, and the mod draws them only where it recognises one in the terminal's font
+setting: the Windows Terminal profile's font face (else `profiles.defaults`' face) in a Terminal window, or
+`terminal.integrated.fontFamily` in VS Code's user settings in VS Code's terminal. A name with `Nerd Font` in it, or
+ending in the word `NF`, `NFM` or `NFP`, is a Nerd Font. Any other font, or one it cannot read (another terminal, a
+missing or broken settings file, Stable and Preview giving the profile different faces), gets short words instead
+(`ctx`, `5H`, `7D`, `session`, a `·` for the effort bolt) and no icons on the cards, so it reads fine in any monospace
+font. `BETTER_TUI_NERD_FONT` set to `1` forces the icons, and `0` the words; any other value leaves it to the font.
+The font is read when the session starts. The installer no longer sets the older switch,
+`SESSION_CARDS_NO_NERD_FONT`: a full install takes that out of the settings `env`, whatever its value.
 
 ### Session cards
 

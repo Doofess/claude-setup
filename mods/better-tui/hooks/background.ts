@@ -130,7 +130,7 @@ type Json = Record<string, unknown>
  * a leading UTF-8 byte order mark, which a file saved "with BOM" starts with (the d.ts does not say whether `$.fs.read`
  * drops it): `{ value }`, or undefined where the text is not that.
  */
-function jsonc(text: string): { value: unknown } | undefined {
+export function jsonc(text: string): { value: unknown } | undefined {
   // A string is kept whole; a comment, and a comma with only space or comments before a closing bracket, go. The
   // matches run left to right, so a string's `//` or `,]` is inside the string's own match and stays.
   const plain = text.replace(/^\u{FEFF}/u, '').replace(JSONC, (_, string: string | undefined) => string ?? '')
@@ -146,15 +146,14 @@ const JSONC = /("(?:[^"\\\n]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\/|,(?=(?:\s|\/\/[
 
 const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value)
 
-/** A colour Terminal's settings give, as `#rrggbb` (lower case), or undefined. */
-const hexIn = (value: unknown): string | undefined => (typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : undefined)
-
 /**
- * The background Windows Terminal draws the profile `profileId` (WT_PROFILE_ID) in, from the text of its
- * settings.json: `#rrggbb`, null where the file does not say, undefined where the text cannot be read as settings
- * text at all (JSON with comments and trailing commas).
+ * The profile `profileId` (WT_PROFILE_ID) in the text of Windows Terminal's settings.json, with the file's settings and
+ * its profiles.defaults: null where the file does not hold it, undefined where the text cannot be read as settings text
+ * at all (JSON with comments and trailing commas). `fragment`: the profile is a fragment's (its `source` an app's, not
+ * one of Terminal's own generators, `Windows.Terminal.*`), which may take what this file does not set from the
+ * fragment's own file, which is not read.
  */
-export function terminalBackground(text: string, profileId: string): string | null | undefined {
+export function terminalProfile(text: string, profileId: string): { settings: unknown; profile: Json; defaults: Json; fragment: boolean } | null | undefined {
   const read = jsonc(text)
 
   if (read === undefined) {
@@ -171,16 +170,34 @@ export function terminalBackground(text: string, profileId: string): string | nu
     return null
   }
 
+  const defaults = isObject(profiles) && isObject(profiles.defaults) ? profiles.defaults : {}
+  const fragment = typeof profile.source === 'string' && !profile.source.startsWith('Windows.Terminal.')
+
+  return { settings, profile, defaults, fragment }
+}
+
+/** A colour Terminal's settings give, as `#rrggbb` (lower case), or undefined. */
+const hexIn = (value: unknown): string | undefined => (typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : undefined)
+
+/**
+ * The background Windows Terminal draws the profile `profileId` (WT_PROFILE_ID) in, from the text of its
+ * settings.json: `#rrggbb`, null where the file does not say, undefined where the text cannot be read as settings
+ * text at all (JSON with comments and trailing commas).
+ */
+export function terminalBackground(text: string, profileId: string): string | null | undefined {
+  const found = terminalProfile(text, profileId)
+
+  if (found === undefined || found === null) {
+    return found
+  }
+
+  const { settings, profile, defaults, fragment } = found
   // A scheme by name: the file's own, else one Terminal bundles.
   const schemes = isObject(settings) && Array.isArray(settings.schemes) ? settings.schemes.filter(isObject) : []
   const scheme = (name: unknown) =>
     schemes.find(s => s.name === name)?.background ?? (typeof name === 'string' && Object.hasOwn(BUNDLED, name) ? BUNDLED[name] : undefined)
-  const defaults = isObject(profiles) && isObject(profiles.defaults) ? profiles.defaults : {}
 
-  // A fragment's profile (its `source` an app's, not one of Terminal's own generators, `Windows.Terminal.*`) that sets
-  // no colour in this file may take its colours from the fragment's file, which is not read.
-  const fragment = typeof profile.source === 'string' && !profile.source.startsWith('Windows.Terminal.')
-
+  // A fragment's profile that sets no colour in this file may take its colours from the fragment's file.
   if (fragment && profile.background === undefined && profile.colorScheme === undefined) {
     return null
   }

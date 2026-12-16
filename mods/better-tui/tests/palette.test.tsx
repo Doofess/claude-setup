@@ -1,6 +1,7 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 import { conversions, palette, REFERENCE } from '../hooks/register'
+import { ICONS } from './engine'
 
 const rgb = (hex: string) => [1, 3, 5].map(i => Number.parseInt(hex.slice(i, i + 2), 16))
 
@@ -225,7 +226,7 @@ async function everyRow($: Raise, on: On, env: Record<string, string> = {}): Pro
   const colours: unknown[] = []
   let model: string = MODELS[0]
   mock.clock(on)
-  mock.env(on, { HOME: 'C:/Users/me', ...env })
+  mock.env(on, { HOME: 'C:/Users/me', ...ICONS, ...env })
   on('session.cwd', () => ({ value: 'C:/dev' }))
   on('session.id', () => ({ value: 's1' }))
   // The user's agent folder holds the worker's definition, which sets its colour (#331): its rows draw its name in it.

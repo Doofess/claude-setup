@@ -3,6 +3,7 @@ import { expect, mock, test, type TestBody } from 'claude-code/testing'
 import type { PromptOrigin } from 'claude-code'
 
 import { clock, palette, promptText, REFERENCE } from '../hooks/register'
+import { ICONS } from './engine'
 
 /** The cards' colours: the palette on the dark reference background, which a session that finds no other draws on. */
 const INK = palette(REFERENCE)
@@ -18,6 +19,7 @@ const MESSAGE = (requestId: string, text: string, origin: PromptOrigin = { kind:
 
 // Nothing sits beneath the plugin: these hooks stand for the engine and the session's slash commands.
 const engine = (on: Parameters<TestBody>[1], commands: string[] = []) => {
+  mock.env(on, ICONS)
   on('prompt.submit', (_, e) => ({ text: e.text }))
   on('command.list', () => ({ value: commands.map(name => ({ name, description: '', source: 'builtin' as const })) }))
   on('ui.render', ($, e) => {
@@ -216,6 +218,7 @@ test("a prompt never takes the time of another of its length whose 32-bit FNV-1a
 
 test("a prompt a hook refused takes no number: the next one of its text keeps its own time", async ($, on) => {
   const time = mock.clock(on, { now: new Date(2026, 11, 14, 9, 0).getTime() })
+  mock.env(on, ICONS)
   // What `next(e)` resolves to for a refused prompt: `{ drop: reason }` (d.ts 2.1.346, `PromptSubmitResult`).
   let refuse = true
   on('prompt.submit', (_, e) => (refuse ? ({ drop: 'blocked' } as never) : { text: e.text }))
@@ -736,8 +739,8 @@ async function cardTexts($: Parameters<TestBody>[0], on: Parameters<TestBody>[1]
   return texts
 }
 
-test('with BETTER_TUI_NO_NERD_FONT set the cards draw words and no glyph: the icons go, the bolt is a dot', async ($, on) => {
-  const texts = await cardTexts($, on, { BETTER_TUI_NO_NERD_FONT: '1' })
+test('with BETTER_TUI_NERD_FONT at 0 the cards draw words and no glyph: the icons go, the bolt is a dot', async ($, on) => {
+  const texts = await cardTexts($, on, { BETTER_TUI_NERD_FONT: '0' })
 
   expect(texts.filter(t => GLYPH.test(t))).toEqual([])
   const [prompt, ran, command, tool, agent, unknown, hint] = texts
@@ -751,7 +754,7 @@ test('with BETTER_TUI_NO_NERD_FONT set the cards draw words and no glyph: the ic
 })
 
 test('with the Nerd Font, every card keeps its glyph', async ($, on) => {
-  const texts = await cardTexts($, on, {})
+  const texts = await cardTexts($, on, ICONS)
 
   expect(texts.map(t => GLYPH.test(t))).toEqual([true, true, true, true, true, true, true])
 })

@@ -1,6 +1,7 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 import { clock } from '../hooks/register'
+import { ICONS } from './engine'
 
 type On = Parameters<TestBody>[1]
 
@@ -35,6 +36,7 @@ const MESSAGE = (requestId: string, text: string) =>
   }) as const
 
 const engine = (on: On) => {
+  mock.env(on, ICONS)
   on('prompt.submit', (_, e) => ({ text: e.text }))
   on('command.list', () => ({ value: [] }))
   on('ui.render', ($, e) => {
@@ -115,6 +117,7 @@ const timerPeriods = (on: On, refuse: (ms: number) => boolean = () => false) => 
 }
 
 const agentEngine = (on: On, model: string) => {
+  mock.env(on, ICONS)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('agent.spawn', () => ({ model, agentId: 'a1' }))
   on('turn.complete', () => ({ text: '' }))
@@ -170,6 +173,7 @@ const rowText = async (ui: { findAll: (q: { type: 'Text' }) => Promise<{ text: s
 
 test('past a thousand finished agents only the newest thousand keep their records; a running one keeps its own', { timeoutMs: 60_000 }, async ($, on) => {
   const time = mock.clock(on)
+  mock.env(on, ICONS)
   on('agent.spawn', (_, e) => ({ model: 'claude-sonnet-5-5', agentId: `a-${e.tool_use_id}` }))
   on('turn.complete', () => ({ text: '' }))
   on('ui.render', ($, e) => {
@@ -212,6 +216,7 @@ test('past a thousand finished agents only the newest thousand keep their record
 
 test('an agent resumed late is pruned as one of the newest, not by its first spawn', { timeoutMs: 60_000 }, async ($, on) => {
   const time = mock.clock(on)
+  mock.env(on, ICONS)
   on('agent.spawn', (_, e) => ({ model: 'claude-sonnet-5-5', agentId: `a-${e.tool_use_id}` }))
   on('turn.complete', () => ({ text: '' }))
   on('ui.render', ($, e) => {

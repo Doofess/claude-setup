@@ -1,6 +1,7 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 import { capMap, fmtElapsed, palette, REFERENCE, turnLine } from '../hooks/register'
+import { ICONS } from './engine'
 
 type Raise = Parameters<TestBody>[0]
 type On = Parameters<TestBody>[1]
@@ -32,6 +33,7 @@ const NOTE = (requestId: string, id: string) =>
 // Nothing sits beneath the plugin: these hooks stand for the engine.
 // A call whose tool_use_id starts with `b` went to the background and answers with that id as the task id, unless `bash` says otherwise.
 const engine = (on: On, bash?: object) => {
+  mock.env(on, ICONS)
   on('turn.complete', () => ({ text: '' }))
   on('prompt.submit', (_, e) => ({ text: e.text }))
   on('tool.call', { tool: 'Bash' }, (_, e) => {
