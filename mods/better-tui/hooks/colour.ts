@@ -8,11 +8,11 @@
  * the role has on REFERENCE, by a search along lightness alone, so the hue stays put; where a colour falls outside
  * sRGB only its chroma gives way. On a light background a hue's word takes the lowest contrast at or above WORD and
  * its mark (`claudeMark`: an icon, a card border) the lowest at or above READABLE, the lightness nearest the
- * background, where the most chroma fits (#321, the owner's Q74); an agent colour's shade (#331) the lowest at or above WORD at
- * which it stands APART from every colour its row draws beside it. On REFERENCE every role is today's dark colour
+ * background, where the most chroma fits (#321, the owner's Q74). On REFERENCE every role is today's dark colour
  * again, a mark its word's, and `dim` the grey Claude Code's dimColor draws, which the mod draws instead (Q76). An agent
- * colour's chip (#348), the block its agent's name is drawn on in white, is no background's: its shade on REFERENCE,
- * darkened by lightness only as far as white reads on it at READABLE, the same on every background (the owner's Q158).
+ * colour's chip (#348), the block its agent's name is drawn on in white, is no background's: its shade on REFERENCE
+ * (AGENT_SHADES), darkened by lightness only as far as white reads on it at READABLE, the same on every background
+ * (the owner's Q158); the agent colour has no other (Q160).
  *
  * Building a palette converts colours; asking again for the one built converts nothing, and a draw reads the one
  * the hooks module built when it found the background. `conversions` counts each conversion, so a test can see it.
@@ -66,19 +66,6 @@ const ROLES = {
   fableGold4: [0.62787, 0.17215, 67.583], // rgb(255,159,0)
   fableGold5: [0.5962, 0.17911, 58.283], // rgb(255,140,0)
   pill: [0.80681, 0, 89.876], // background as the retired custom:clear set it, #F2F2F2: the background-tasks pill
-  // The colour an agent's definition sets (#331): the palette's own shades, as the engine gives a mod no agent colour.
-  // Each within 25 degrees of the CSS colour of its name, apart from the colours its row draws beside it (AGENT_ROW) on
-  // the dark reference with no search; a light background searches (`palette`). The row draws the name on the chip its
-  // shade on the reference gives (#348, `chipFills`), not in the shade itself. Each has a mark too, as every hue does,
-  // which the row does not draw.
-  agentRed: [0.423, 0.215, 30], // rgb(229,52,35)
-  agentBlue: [0.392, 0.215, 264], // rgb(55,112,249)
-  agentGreen: [0.473, 0.17, 140], // rgb(71,160,49)
-  agentYellow: [0.6, 0.16, 100], // rgb(199,176,0)
-  agentPurple: [0.403, 0.252, 305], // rgb(167,69,247)
-  agentOrange: [0.492, 0.194, 58], // rgb(210,113,0)
-  agentPink: [0.437, 0.218, 350], // rgb(217,50,148)
-  agentCyan: [0.455, 0.111, 215], // rgb(0,147,171)
 } as const satisfies Record<string, readonly [number, number, number]>
 
 /** The colours an agent's definition may set (`color:`), Claude Code's eight. */
@@ -87,26 +74,27 @@ export const AGENT_COLOURS = ['red', 'blue', 'green', 'yellow', 'purple', 'orang
 /** A colour an agent's definition may set. */
 export type AgentColour = (typeof AGENT_COLOURS)[number]
 
-/** The palette role an agent colour's name is drawn in. */
-export const agentRole = (colour: AgentColour): Role => `agent${colour[0]?.toUpperCase()}${colour.slice(1)}` as Role
+/**
+ * Each agent colour's shade on REFERENCE, as a role's offset there (#331: the mod's own, as the engine gives a mod no
+ * agent colour), each within 25 degrees of the CSS colour of its name: where its chip starts (`chipFills`). The shade
+ * itself is drawn nowhere (Q160).
+ */
+const AGENT_SHADES = {
+  red: [0.423, 0.215, 30], // rgb(229,52,35)
+  blue: [0.392, 0.215, 264], // rgb(55,112,249)
+  green: [0.473, 0.17, 140], // rgb(71,160,49)
+  yellow: [0.6, 0.16, 100], // rgb(199,176,0)
+  purple: [0.403, 0.252, 305], // rgb(167,69,247)
+  orange: [0.492, 0.194, 58], // rgb(210,113,0)
+  pink: [0.437, 0.218, 350], // rgb(217,50,148)
+  cyan: [0.455, 0.111, 215], // rgb(0,147,171)
+} as const satisfies Record<AgentColour, readonly [number, number, number]>
 
 /** The fill of an agent colour's chip (#348): the block its agent's name is drawn on, in `chipText`. */
 export type Chip = `chip${Capitalize<AgentColour>}`
 
 /** The palette key of an agent colour's chip fill. */
 export const chipOf = (colour: AgentColour): Chip => `chip${colour[0]?.toUpperCase()}${colour.slice(1)}` as Chip
-
-/**
- * The colours an agent row draws beside the agent's name, each as a word and as a mark: the verb (permission), the
- * models' (Opus, Sonnet, Haiku, Fable; Mythos's is text) and the effort levels' (low, medium, high and max's bolt, xhigh).
- */
-const AGENT_ROW = ['permission', 'claude', 'ide', 'planMode', 'fable', 'text', 'success', 'warning', 'error', 'autoAccept'] as const
-
-/**
- * How far apart in OKLab two colours a row draws side by side stand at least: about 2.5 times its just-noticeable
- * difference (0.02), as palette.test.tsx holds the model and effort colours.
- */
-const APART = 0.05
 
 /**
  * A meter's unfilled cells at each level, each its fill's hue at a third of the brightness on the reference: a step from the background, not a word, so no contrast is sought; the step scales with the room the
@@ -238,18 +226,14 @@ function colourAt(l: number, c: number, h: number): Rgb {
 /** The contrast a coloured word aims at on a light background: the lowest at or above it, keeping the most colour. */
 const WORD = 7
 
-/** The lightness step an agent colour's shade takes past WORD on a light background, until it stands apart: about 0.1:1 of contrast. */
-const STEP = 0.005
-
 /**
- * One role on a background: its offset (scaled by the room the background leaves, against REFERENCE's
- * `referenceRoom`), then its contrast held between READABLE and `ceiling` by lightness. On a light background a
- * role with an `aim` takes instead the lowest contrast at or above it (or at or above READABLE, where the aim is out
- * of reach), the lightness nearest the background, where sRGB holds the most chroma; with `apart` too, the lowest
- * from there that `apart` holds for, by steps of STEP away from the background (or the farthest, where none does).
+ * One role on a background, by its `offset` (a role's in ROLES, or an agent shade's): the step scaled by the room the
+ * background leaves, against REFERENCE's `referenceRoom`, then its contrast held between READABLE and `ceiling` by
+ * lightness. On a light background a role with an `aim` takes instead the lowest contrast at or above it (or at or
+ * above READABLE, where the aim is out of reach), the lightness nearest the background, where sRGB holds the most chroma.
  */
-function roleOn(background: Rgb, role: Role, referenceRoom: number, ceiling: number, aim?: number, apart?: (rgb: Rgb) => boolean): Rgb {
-  const [step, chroma, hue] = ROLES[role]
+function roleOn(background: Rgb, offset: readonly [number, number, number], referenceRoom: number, ceiling: number, aim?: number): Rgb {
+  const [step, chroma, hue] = offset
   const base = lightness(background)
   const bgLuminance = luminance(background)
   const contrast = (l: number) => ratio(luminance(colourAt(l, chroma, hue)), bgLuminance)
@@ -272,13 +256,7 @@ function roleOn(background: Rgb, role: Role, referenceRoom: number, ceiling: num
   if (!up && aim !== undefined) {
     const most = contrast(far)
     const target = most >= aim ? aim : READABLE
-    let at = most < target ? far : search(base, far, l => contrast(l) >= target)
-
-    while (apart !== undefined && at > far && !apart(colourAt(at, chroma, hue))) {
-      at = Math.max(far, at - STEP)
-    }
-
-    return colourAt(at, chroma, hue)
+    return colourAt(most < target ? far : search(base, far, l => contrast(l) >= target), chroma, hue)
   }
 
   const now = contrast(start)
@@ -295,7 +273,6 @@ function roleOn(background: Rgb, role: Role, referenceRoom: number, ceiling: num
 }
 
 const ROLE_NAMES = Object.keys(ROLES) as Role[]
-const AGENT_NAMES: readonly Role[] = AGENT_COLOURS.map(agentRole)
 const HUES = ROLE_NAMES.filter((role): role is Hue => !(GREYS as readonly Role[]).includes(role))
 
 /** The text of every chip: white, on light terminals too (#348, the owner's Q158). */
@@ -310,7 +287,7 @@ function chipFills(shade: (colour: AgentColour) => Rgb): Record<Chip, Rgb> {
 
   return Object.fromEntries(
     AGENT_COLOURS.map(colour => {
-      const [, chroma, hue] = ROLES[agentRole(colour)]
+      const [, chroma, hue] = AGENT_SHADES[colour]
       const reads = (l: number) => ratio(text, luminance(colourAt(l, chroma, hue))) >= READABLE
       let [breaks, keeps] = [lightness(shade(colour)), 0]
 
@@ -363,32 +340,22 @@ export function palette(background: string): Palette {
   if (reference === undefined) {
     const rgb = rgbOf(REFERENCE)
     const room = 1 - lightness(rgb)
-    const shade = (role: Role) => roleOn(rgb, role, room, Number.POSITIVE_INFINITY)
-    const contrast = (role: Role) => ratio(luminance(shade(role)), luminance(rgb))
+    const shade = (offset: readonly [number, number, number]) => roleOn(rgb, offset, room, Number.POSITIVE_INFINITY)
+    const contrast = (role: Role) => ratio(luminance(shade(ROLES[role])), luminance(rgb))
     reference = {
       room,
       ceilings: Object.fromEntries(ROLE_NAMES.map(role => [role, contrast(role)])) as Record<Role, number>,
-      chips: chipFills(colour => shade(agentRole(colour))),
+      chips: chipFills(colour => shade(AGENT_SHADES[colour])),
     }
   }
 
   const { room, ceilings, chips } = reference
   const rgb = rgbOf(key)
-  const on = (role: Role, aim?: number, apart?: (c: Rgb) => boolean) => roleOn(rgb, role, room, ceilings[role], aim, apart)
+  const on = (role: Role, aim?: number) => roleOn(rgb, ROLES[role], room, ceilings[role], aim)
   const built: Record<string, Rgb> = Object.fromEntries([
-    ...ROLE_NAMES.filter(role => !AGENT_NAMES.includes(role)).map(role => [role, on(role, (HUES as Role[]).includes(role) ? WORD : undefined)]),
+    ...ROLE_NAMES.map(role => [role, on(role, (HUES as Role[]).includes(role) ? WORD : undefined)]),
     ...HUES.map(hue => [`${hue}Mark`, on(hue, READABLE)]),
   ])
-  // An agent's name stands apart from each colour its row draws beside it, word and mark.
-  const beside = AGENT_ROW.flatMap(role => (role === 'text' ? [built.text] : [built[role], built[`${role}Mark`]])).map(c => oklab(c as Rgb))
-  const apart = (c: Rgb) => {
-    const [l, a, b] = oklab(c)
-    return beside.every(other => Math.hypot(l - other[0], a - other[1], b - other[2]) >= APART)
-  }
-
-  for (const name of AGENT_NAMES) {
-    built[name] = on(name, WORD, apart)
-  }
 
   Object.assign(built, chips, { chipText: CHIP_TEXT })
 
