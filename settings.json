@@ -4,7 +4,7 @@
     "deny": ["Artifact", "ArtifactComments", "ArtifactData", "ArtifactCheck"]
   },
   "model": "opus",
-  "effortLevel": "xhigh",
+  "effortLevel": "high",
   "env": {
     "CLAUDE_CODE_NATIVE_CURSOR": "1",
     "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false"
