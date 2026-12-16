@@ -60,7 +60,7 @@ same layout as the bar:
 - Where pieces collide, the least important one drops, in the bar's own order, but a piece too wide for all the room
   after the hint drops first, so what can fit still shows; the hint always stays.
 - While background work shows on the hint line (`1 shell`, monitors, agents) and Claude is idle, the row keeps this
-  layout and the pill is the mod's own: a white block that opens the background-tasks list when clicked. While Claude
+  layout and the pill is the mod's own: a white block that opens the task list when clicked. While Claude
   works, Claude Code's own line stays instead, since a mod's `/tasks` waits for the turn to end and Claude Code's pill
   opens at once; the pieces then follow it dim, packed left after a ` · `, a meter as its percentage alone, since dim
   blocks can't show how full it is.
@@ -125,17 +125,27 @@ The font is read when the session starts, so a font change needs a restart. In a
   mod cannot read, a built-in one among them, keeps the name in the text colour, with no chip; so does every agent
   under `NO_COLOR`. The mod
   reads each definition once a session: the project's `.claude/agents` folder, then your own `~/.claude/agents`, and
-  a plugin's agent in that plugin's folder, for a plugin Claude Code loads after the mod.
+  a plugin's agent in that plugin's folder, for a plugin Claude Code loads after the mod. It reads them when an agent
+  starts, never while a row draws: a row of an agent the mod never saw start (after a reload) draws the name plain at
+  first, and gets its chip a moment later, once the definition is read.
+- **The task list** under the hint line draws each subagent as the same agent row, without the icon (Claude Code's
+  bullet stands there), its time and tokens at the row's right edge, as a mod's row loses Claude Code's own right
+  column. The bullets, their connectors and the `● main` line stay Claude Code's, as do a teammate's row and a row your
+  settings hide. The row reads nothing from disk as it draws: an agent's chip is the colour already looked up, as in
+  the transcript, so an agent the mod never saw start (after a reload) gets its chip once its definition is read.
 
-Every colour the mod draws itself comes from one palette, worked out from the terminal background: each colour keeps
-its hue and steps away from the background in lightness, lighter on a dark background and darker on a light one (or
-lighter on a mid-grey where darker cannot read), and is held between readable (4.5:1) and the contrast it has on dark.
-On a light background a coloured word takes the lowest contrast of 7:1 or more and a mark (an icon, a card's border)
-of 4.5:1 or more, so each keeps as much of its colour as it can. An agent's chip is the one colour no background
-changes: its white name is read against its block, not against the terminal. Dimmed words (the turn-end line's `Baked for`, the
-hint, the shell count) are the palette's own grey, Claude Code's dim grey on dark, not Claude Code's dim. On
-`#0C0C0C`, the dark background the cards were drawn for, they keep the colours of Claude Code's dark theme. With
-`NO_COLOR` set the mod draws no colour at all, its status bar included.
+Every colour the mod draws itself comes from one palette, worked out from the terminal background. Each starts as a
+reference colour, one of the 68 colours Claude Code's dark theme draws (measured on Claude Code 2.1.348), or one of
+the mod's own few, and colour correction moves it to the background: it keeps its hue and steps away from the
+background in lightness, lighter on a dark background and darker on a light one (or lighter on a mid-grey where
+darker cannot read), and is held between readable (4.5:1) and the contrast it has on dark; a colour no word is drawn
+in, such as a meter's empty cells, keeps the contrast it has on dark. On a light background a coloured word takes the
+lowest contrast of 7:1 or more and a mark (an icon, a card's border) of 4.5:1 or more, so each keeps as much of its
+colour as it can. An agent's chip is the one colour no background changes: its white name is read against its block,
+not against the terminal. Dimmed words (the turn-end line's `Baked for`, the hint, the shell count) are the palette's
+own grey, Claude Code's dim grey on dark, not Claude Code's dim. On `#0C0C0C`, the reference background, every colour
+is its reference colour, exactly the dark theme's. With `NO_COLOR` set the mod draws no colour at all, its status bar
+included.
 
 The mod finds the terminal background when the session starts, in this order:
 
@@ -163,8 +173,22 @@ The mod finds the terminal background when the session starts, in this order:
 The mod watches Terminal's settings file: pick another scheme in Terminal and the mod draws in its colours at once,
 with no restart. A settings file that goes missing or is half written leaves the colours as they were.
 
-The plugin ships no theme and works with whichever Claude Code theme you use: under the plain ones its prompt card has
-no grey bar behind it. The echo of a slash command keeps Claude Code's own grey, which no mod can reach. The installer
+The plugin ships no theme file and works with whichever Claude Code theme you use: under the plain ones its prompt card
+has no grey bar behind it. It writes two generated themes, `better-tui-dark` and `better-tui-light`, in the config
+folder's `themes` (`CLAUDE_CONFIG_DIR`, else `~/.claude`): each the reference colours after colour correction for the
+latest background of its kind, `base` dark or light. A session writes only its own kind's, at its start and when the
+background changes, and only when the file's text would change; never while it draws, and none under `NO_COLOR`. A
+session that read no background (a headless `claude -p`, a terminal the mod cannot read) writes its fallback's kind
+only where that file does not exist yet, and never overwrites one. `/theme` lists them as "better-tui dark" and "better-tui light";
+the mod never sets the theme, nor does the installer: you pick one once, "better-tui dark" on a dark terminal and
+"better-tui light" on a light one (the files are written at a session's start, so they are listed from the next session
+on). A host app that runs Claude Code on the other kind of background picks the other for its sessions alone with
+`--settings '{"theme":"custom:better-tui-light"}'` (`custom:better-tui-dark` for a dark one). A running session redraws
+the moment the file its theme names changes, and a dark and a light session at once each keep their own. What a theme
+cannot reach: syntax highlighting and markdown follow Claude Code's own colours for the theme's kind (its `base`), and
+in the task list the `● main` line, the bullets and their connectors stay Claude Code's. The echo of a slash command
+keeps Claude Code's own grey, which no mod can reach. Pick another theme in `/theme` before you uninstall better-tui:
+nothing updates a generated theme afterwards, and a theme whose file is gone draws dark, with no error. The installer
 picks no theme: a full install moves a theme an earlier install set (the mod's retired dark or light one, or the older
 user-level custom one) to Claude Code's `dark` or `light`, recording the value it replaced as `replacedTheme` in
 `~/.claude/claude-setup-state.json`, and any other theme (unset, `dark`, `light`, `auto`, a daltonized or ANSI theme, a
@@ -1038,9 +1062,11 @@ plugins and skills and the connectors out of Claude Code sessions (see
 - Reset times and the session time leave out a zero hour count past a day: `5d`, not `5d0h`.
 - Every colour of the bar and the cards comes from the mod's palette
   (`mods/better-tui/hooks/colour.ts`), built once for each terminal background `hooks/background.ts` finds (at the
-  session's start and when Terminal's settings change; a draw only reads it), each role named after the dark theme key whose colour it keeps on `#0C0C0C`
+  session's start and when Terminal's settings change; a draw only reads it) by colour correction (`correct`) from the
+  reference colours (`REFERENCE_COLOURS`, the dark theme's 68 keys as measured on 2.1.348), each role named after the
+  dark theme key whose colour it keeps on `#0C0C0C`
   (Opus `claude`, Sonnet `ide`, Haiku `planMode`, Mythos `text`; effort `success`, `warning`, `error`, xhigh
-  `autoAccept`; the repo and session time `permission`), the meters' green and yellow, GitLab's orange, and the
+  `autoAccept`; the repo and session time `permission`; dimmed words `dim`, the theme's `inactive`), the meters' green and yellow, GitLab's orange, and the
   bar's still effects, from the retired `statusbar.py`'s colours (xhigh's light `autoAcceptShimmer`, max's `rainbowRed` to
   `rainbowGreen`, Fable's gold in five stops `fableGold1` to `fableGold5`), roles of its own. On the agent rows xhigh
   keeps its middle letter bold, max is `warning` and `success` in turn, and Fable is a magenta of its own,
@@ -1213,3 +1239,9 @@ the installer's no-Nerd-Font switch is retired, and it ships no themes, so the i
 retired ones to Claude Code's `dark` and `light`. The owner's PCs install it from the marketplace like any user. The
 Windows install launchers are gone: the install is a clone or a pull, then Claude Code runs `install.ps1`, or
 `pwsh -NoProfile -File install.ps1`. The mod's folder got its own README for people who install it.
+
+better-tui got one look on any terminal background on 2026-12-16 (spec #353, ADR 0004, better-tui 1.1.0). Every colour
+starts from the reference colours, the ones Claude Code's dark theme draws, and colour correction moves each to the
+terminal's background. The mod writes two generated themes, `better-tui-dark` and `better-tui-light`, for you to pick once
+in `/theme`; a host app picks the other with a `--settings` line. The task list's agent rows are drawn as the transcript's
+agent rows. The mod never changes your settings, and its README says to pick another theme before uninstalling.

@@ -68,7 +68,7 @@ If you have a status line command that prints something, the bar steps aside: yo
 - Slash-command output gets a violet card of its own.
 - Each turn ends in a line with how long it took and when it finished.
 - Tool calls shrink to one short row each: an icon and a few words.
-- Agents get a row: `Running Agent`, then `Ran Agent`, with the agent's name as a white chip on a block of the colour its definition sets (no chip, in the text colour, for an agent with no colour), its model and effort, what it is doing now, how long it has run and how many tokens it has used.
+- Agents get a row: `Running Agent`, then `Ran Agent`, with the agent's name as a white chip on a block of the colour its definition sets (no chip, in the text colour, for an agent with no colour), its model and effort, what it is doing now, how long it has run and how many tokens it has used. The task list under the hint line shows each background agent in the same row, the time and tokens at its right edge; its bullets and the `● main` line stay Claude Code's.
 
 ![A prompt card, a finished researcher agent row with its blue chip, Claude's replies and the status bar below the prompt](../../docs/images/session-cards.png)
 
@@ -76,7 +76,24 @@ On a light background (One Half Light, `#FAFAFA`):
 
 ![The same session on a light background, each colour worked out for it](../../docs/images/session-cards-light.png)
 
-It works with whatever Claude Code theme you use and ships none. Under Claude Code's plain themes its prompt card has no grey bar behind it. The echo of a slash command keeps Claude Code's own grey, which a mod cannot change.
+### Themes
+
+better-tui works with whatever Claude Code theme you use and ships no theme file. Its own colours are Claude Code's dark theme's (the reference colours), moved by colour correction to your terminal's background, each keeping its hue and at least 4.5:1 contrast. On `#0C0C0C` nothing moves.
+
+To give the rest of Claude Code (dialogs, diffs, the hint line, the input box) the same look, better-tui writes two generated themes, `better-tui-dark` and `better-tui-light`, in the config folder's `themes` (`CLAUDE_CONFIG_DIR`, else `~/.claude`). Each holds the reference colours after colour correction for the latest background of its kind a session read. A session keeps only its own kind's file current: it writes at session start and when its background changes, and only when the file's text would change. A session that could not read its background (a headless `claude -p`, a terminal better-tui cannot read) writes its kind's theme only where there is none yet, and never overwrites one. A running session that uses a theme redraws the moment its file changes, and a dark and a light session at once each keep their own.
+
+- **Pick one, once.** Open `/theme` and pick "better-tui dark" if your terminal is dark, "better-tui light" if it is light. better-tui writes them when a session starts, so they are in the list from the next session on. better-tui never picks one for you and never changes your settings.
+- **A host app on the other kind of background.** An app that runs Claude Code on a light background, while your own theme is dark (or the other way round), picks the other theme for its sessions only, by adding this to the command that starts Claude Code:
+
+  ```
+  --settings '{"theme":"custom:better-tui-light"}'
+  ```
+
+  Use `custom:better-tui-dark` for a dark one. That session draws that theme; yours stay as you picked them.
+- **Without a theme picked**, the status bar and the session cards stay corrected for your background all the same.
+- **What the themes do not reach.** Syntax highlighting and markdown follow Claude Code's own colours for the kind of background (dark or light), which no theme can change. In the task list under the hint line, the `● main` line, the bullets and their connectors stay Claude Code's. Under Claude Code's plain themes the prompt card has no grey bar behind it, and the echo of a slash command keeps Claude Code's own grey.
+- **`NO_COLOR`** draws no colour and writes no theme file.
+- **Before you uninstall**, pick another theme in `/theme`. Nothing updates a generated theme once better-tui is gone, and if its file goes missing Claude Code draws the dark theme, with no error.
 
 ## Icons or words
 
@@ -98,9 +115,9 @@ The colours come from the terminal's background, found when the session starts:
 
 1. `TERMINAL_BACKGROUND`, set to `#rrggbb` or `rrggbb`. Any terminal or app can set it, and it wins over the rest.
 2. Windows Terminal's own settings, unless `TERM_PROGRAM` names another terminal.
-3. A fallback from Claude Code's theme: a light one for `light`, `light-daltonized` and `light-ansi`, a dark one (`#0C0C0C`) for any other.
+3. A fallback from Claude Code's theme: a light one (`#f6f5f3`) for `light`, `light-daltonized` and `light-ansi`, and for a custom theme whose file has a light base (better-tui light among them), a dark one (`#0C0C0C`) for any other.
 
-On macOS or Linux, or in any terminal the mod cannot read, set `TERMINAL_BACKGROUND` to your background colour so the colours fit it, and `BETTER_TUI_NERD_FONT` as above. With `NO_COLOR` set the mod draws no colour.
+On macOS or Linux, or in any terminal the mod cannot read, set `TERMINAL_BACKGROUND` to your background colour so the colours fit it, and `BETTER_TUI_NERD_FONT` as above. With `NO_COLOR` set the mod draws no colour and writes no theme.
 
 ## More
 

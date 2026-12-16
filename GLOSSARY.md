@@ -84,14 +84,30 @@ _Avoid_: overflow row
 Claude Code's own row under the status bar, with the permission mode, hints such as `? for shortcuts`, and the pills.
 
 **Pill**:
-A clickable label on the hint line for background work, such as `1 shell`, that opens the background-tasks list.
+A clickable label on the hint line for background work, such as `1 shell`, that opens the task list.
+
+**Task list**:
+Claude Code's list under the hint line of the main session and its background agents.
+_Avoid_: background-tasks list, agent list
 
 **Theme**:
-The Claude Code theme a session draws its own text in, whichever the user picks; better-tui ships none.
+The Claude Code theme a session draws its own text in; better-tui's is the generated theme.
 _Avoid_: colour scheme (that is the terminal's), palette (that is the mod's)
 
+**Reference colours**:
+The colours Claude Code's dark theme draws, as on the reference background #0C0C0C; every colour better-tui draws or writes starts from them.
+_Avoid_: base colours (a theme's base is something else), default colours
+
+**Colour correction**:
+Moving a reference colour to the current terminal background so it keeps its hue and its contrast; on the reference background it changes nothing.
+_Avoid_: colour mapping, recolouring
+
+**Generated theme**:
+One of the two Claude Code themes better-tui writes from the reference colours, one for dark terminal backgrounds and one for light, each for the latest background of its kind; the user picks one, and a host app may pick the other per session.
+_Avoid_: better-tui theme, custom theme (any user can write one)
+
 **Palette**:
-The colours better-tui draws in, worked out from the terminal background.
+The reference colours after colour correction, which better-tui draws its own rows in.
 _Avoid_: theme, colour scheme
 
 **Colour scheme**:
@@ -99,7 +115,7 @@ The terminal's 16 colours.
 _Avoid_: theme (that is Claude Code's)
 
 **Terminal background**:
-The colour behind the terminal's text; every colour better-tui draws is worked out from it, so the mod reads on any background.
+The colour behind the terminal's text; colour correction moves every reference colour to it, so the mod reads on any background.
 _Avoid_: theme, colour scheme
 
 ### Session cards
@@ -109,7 +125,7 @@ An add-on that changes Claude Code's own interface through its mod API.
 _Avoid_: plugin (a mod is loaded as one, but most plugins change no interface)
 
 **better-tui**:
-The mod that makes a long session easier to scan: the status bar, and the session cards (prompt cards, command cards, tool rows, agent rows, turn-end lines and the second row). Anyone installs it from the marketplace.
+The mod that makes a long session easier to scan and look the same on any terminal background: the status bar, the session cards (prompt cards, command cards, tool rows, agent rows, turn-end lines and the second row), and the generated theme. Anyone installs it from the marketplace.
 _Avoid_: session-cards mod (its name before its first release), session mod, readable-session (its retired predecessor)
 
 **Marketplace**:
@@ -130,7 +146,10 @@ A slash command's output, drawn as a violet card of its own.
 A tool call shrunk to one short row: an icon and a few words.
 
 **Agent row**:
-A subagent's row: its type, model and effort, what it is doing now, how long it has run and the tokens it has used.
+A subagent's row, drawn alike in the transcript and the task list: its state, its agent chip, model and effort, what it is doing, how long it has run and the tokens it has used.
+
+**Agent chip**:
+An agent's name in white on a block of its colour.
 
 **Turn-end line**:
 The coloured line that closes each turn, with how long the turn took and when it finished.

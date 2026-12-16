@@ -1,22 +1,111 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
-import { conversions, palette, REFERENCE } from '../hooks/register'
+import { conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks } from '../hooks/register'
 import { ICONS } from './engine'
 
 const rgb = (hex: string) => [1, 3, 5].map(i => Number.parseInt(hex.slice(i, i + 2), 16))
 
 /**
- * The card colours on this PC's dark setup before the mod's themes were retired (#339): the `custom:clear` theme,
- * Claude Code's dark base with `background` set to #F2F2F2. The dark base's colours were read from the 2.1.337 binary (agents.test.tsx's
- * PALETTES); each string is still in the 2.1.346 binary (`rg -a -b -F`): rgb(255,255,255) at 117711400,
- * rgb(215,119,87) at 117461125, rgb(78,186,101) at 117831811, rgb(255,107,128) at 117600248, rgb(255,193,7) at
- * 117391632, rgb(177,185,249) at 117596737, rgb(72,150,140) at 117705299, rgb(175,135,255) at 117147758,
- * rgb(71,130,200) at 117795729. Dimmed text is the theme's `inactive`, rgb(153,153,153), whatever colour it is given:
- * measured in a demo window on 2.1.346 (agent-wiki shared/notes/claude-code/2026-12-14-dimcolor-what-reaches-terminal.md).
+ * The reference colours: Claude Code's dark theme on 2.1.348, every key drawn as `<Text color=key>` and as its
+ * `backgroundColor` in a demo window and read off the pixels (agent-wiki
+ * shared/notes/claude-code/2026-12-16-mod-colour-reach-dark-table-2.1.348.md, section 1). Each name is in the 2.1.348
+ * binary (`rg -a -b -F`): inverseText at 105862849, rainbow_red_shimmer at 106256295, bashMessageBackgroundColor at
+ * 105875069, rate_limit_fill at 105892910, cyan_FOR_SUBAGENTS_ONLY at 104943148.
+ */
+const MEASURED: Record<string, readonly [number, number, number]> = {
+  text: [255, 255, 255],
+  inverseText: [0, 0, 0],
+  inactive: [168, 168, 168],
+  inactiveShimmer: [193, 193, 193],
+  subtle: [80, 80, 80],
+  suggestion: [177, 185, 249],
+  remember: [177, 185, 249],
+  permission: [177, 185, 249],
+  permissionShimmer: [207, 215, 255],
+  claude: [215, 119, 87],
+  claudeShimmer: [235, 159, 127],
+  success: [78, 186, 101],
+  error: [255, 107, 128],
+  warning: [255, 193, 7],
+  warningShimmer: [255, 223, 57],
+  merged: [175, 135, 255],
+  promptBorder: [136, 136, 136],
+  promptBorderShimmer: [166, 166, 166],
+  planMode: [72, 150, 140],
+  autoAccept: [175, 135, 255],
+  bashBorder: [253, 93, 177],
+  ide: [76, 138, 209],
+  fastMode: [255, 120, 20],
+  fastModeShimmer: [255, 165, 70],
+  effortUltra: [175, 135, 255],
+  rainbow_red: [235, 95, 87],
+  rainbow_red_shimmer: [250, 155, 147],
+  rainbow_orange: [245, 139, 87],
+  rainbow_orange_shimmer: [255, 185, 137],
+  rainbow_yellow: [250, 195, 95],
+  rainbow_yellow_shimmer: [255, 225, 155],
+  rainbow_green: [145, 200, 130],
+  rainbow_green_shimmer: [185, 230, 180],
+  rainbow_blue: [130, 170, 220],
+  rainbow_blue_shimmer: [180, 205, 240],
+  rainbow_indigo: [155, 130, 200],
+  rainbow_indigo_shimmer: [195, 180, 230],
+  rainbow_violet: [200, 130, 180],
+  rainbow_violet_shimmer: [230, 180, 210],
+  diffAdded: [34, 92, 43],
+  diffRemoved: [122, 41, 54],
+  diffAddedDimmed: [71, 88, 74],
+  diffRemovedDimmed: [105, 72, 77],
+  diffAddedWord: [56, 166, 96],
+  diffRemovedWord: [179, 89, 107],
+  userMessageBackground: [50, 50, 50],
+  userMessageBackgroundHover: [61, 61, 61],
+  bashMessageBackgroundColor: [65, 60, 65],
+  memoryBackgroundColor: [55, 65, 70],
+  selectionBg: [38, 79, 120],
+  composerSidebarBackground: [38, 38, 38],
+  rate_limit_fill: [177, 185, 249],
+  rate_limit_empty: [80, 83, 112],
+  briefLabelYou: [122, 180, 232],
+  briefLabelClaude: [215, 119, 87],
+  autoAcceptShimmer: [208, 180, 255],
+  clawd_body: [215, 119, 87],
+  clawd_background: [0, 0, 0],
+  professionalBlue: [106, 155, 204],
+  chromeYellow: [251, 188, 4],
+  red_FOR_SUBAGENTS_ONLY: [240, 71, 71],
+  blue_FOR_SUBAGENTS_ONLY: [106, 155, 204],
+  green_FOR_SUBAGENTS_ONLY: [22, 163, 74],
+  yellow_FOR_SUBAGENTS_ONLY: [202, 138, 4],
+  purple_FOR_SUBAGENTS_ONLY: [133, 127, 189],
+  orange_FOR_SUBAGENTS_ONLY: [217, 119, 87],
+  pink_FOR_SUBAGENTS_ONLY: [199, 102, 138],
+  cyan_FOR_SUBAGENTS_ONLY: [8, 145, 178],
+}
+
+test("the reference colours are the dark theme's 68 keys as measured on 2.1.348", () => {
+  expect(Object.keys(MEASURED).length).toBe(68)
+  expect(Object.fromEntries(Object.entries(REFERENCE_COLOURS).map(([key, hex]) => [key, rgb(hex)]))).toEqual(
+    Object.fromEntries(Object.entries(MEASURED).map(([key, value]) => [key, [...value]])),
+  )
+})
+
+test('colour correction changes no reference colour on #0C0C0C, the reference background, in any spelling', () => {
+  for (const background of ['#0C0C0C', '#0c0c0c', '#0c0C0c']) {
+    for (const [key, hex] of Object.entries(REFERENCE_COLOURS)) {
+      expect([background, key, correct(hex, background)]).toEqual([background, key, hex])
+    }
+  }
+})
+
+/**
+ * The mod's colours on #0C0C0C: the dark theme's keys they stand for, as measured on 2.1.348 (MEASURED below), and the
+ * mod's own. Dimmed text is the theme's `inactive`, whatever colour it is given (measured on 2.1.346 and again on
+ * 2.1.348: agent-wiki shared/notes/claude-code/2026-12-16-light-bg-grey-text-2.1.348.md), so `dim` is that grey.
  */
 const TODAY = {
   text: '#ffffff', // text
-  dim: '#999999', // dimColor, drawn as inactive: the turn-end line's verb, the hint, the shell count, neon's dim frame
+  dim: '#a8a8a8', // dimColor, drawn as inactive: the turn-end line's verb, the hint, the shell count, neon's dim frame
   claude: '#d77757', // claude: Opus, the prompt card, the turn-end star
   success: '#4eba65', // success: low effort, `done` on the turn-end line
   error: '#ff6b80', // error: high effort, max's bolt, a failed row
@@ -24,7 +113,7 @@ const TODAY = {
   permission: '#b1b9f9', // permission: tool and agent verbs, the command cards
   planMode: '#48968c', // planMode: Haiku
   autoAccept: '#af87ff', // autoAccept: xhigh
-  ide: '#4782c8', // ide: Sonnet
+  ide: '#4c8ad1', // ide: Sonnet
   pill: '#f2f2f2', // background, as the retired custom:clear set it: the background-tasks pill
   // statusbar.py's 24-bit effect colours (#322, Q82): xhigh's shimmer light, max's rainbow, Fable's gold gradient.
   autoAcceptShimmer: '#d0b4ff',
@@ -56,8 +145,22 @@ const OTHERS = ['#808080', '#002b36', '#fdf6e3', '#f6f5f3', '#ffffff'] as const
  */
 const onBackground = (background: string) => Object.entries(palette(background)).filter(([role]) => !role.startsWith('chip'))
 
+test("a meter track, a step from the background and no word, keeps the contrast it has on #0C0C0C on every background", () => {
+  // bar.test.tsx's tracks on the dark reference (statusbar.py's LEVELS), each its fill's hue at a third of the brightness.
+  const atReference = { low: '#194325', mid: '#4e4314', high: '#48281d', max: '#55242b' } as const
+  expect(tracks(REFERENCE)).toEqual(atReference)
+
+  for (const background of [...OTHERS, '#fafafa', '#2d2d2d']) {
+    for (const [level, hex] of Object.entries(atReference)) {
+      const held = Math.abs(contrast(tracks(background)[level as keyof typeof atReference], background) - contrast(hex, REFERENCE))
+      expect([background, level, held < 0.03 ? 'held' : held]).toEqual([background, level, 'held'])
+    }
+  }
+})
+
 test('on each other background every colour reads at 4.5:1 or more', () => {
-  for (const background of OTHERS) {
+  // #355: One Half Light's #FAFAFA, and a mid-dark grey, beside the others.
+  for (const background of [...OTHERS, '#fafafa', '#3a3a3a']) {
     for (const [role, hex] of onBackground(background)) {
       expect([background, role, contrast(hex, background) >= 4.5]).toEqual([background, role, true])
     }
@@ -96,13 +199,16 @@ test('a mark (an icon, a card border) reads at the lowest contrast of 4.5:1 or m
   expect(HUES.filter(role => dark[`${role}Mark`] !== dark[role])).toEqual([])
 })
 
-test('the colours flip from lighter to darker at OKLCH lightness 0.5, but where darker cannot read', () => {
+test('the colours flip from lighter to darker at OKLCH lightness 0.5, but where darker cannot read: the kind of background', () => {
   // OKLab lightness (Ottosson's matrices, worked in Python): #636363 0.4997, #646464 0.5032, #767676 0.5658. On
   // #646464 black reads at 3.55:1 and white at 5.92:1, so the colours stay lighter (#321, the owner's Q75); on
   // #767676 black reads at 4.62:1, and from 0.5 the darker side is the one taken.
-  const cases = [['#636363', true], ['#646464', true], ['#767676', false], ['#0C0C0C', true], ['#f6f5f3', false]] as const
+  const cases = [['#636363', true], ['#646464', true], ['#767676', false], ['#0C0C0C', true], ['#f6f5f3', false], ['#FAFAFA', false]] as const
 
   for (const [background, lighter] of cases) {
+    // The kind of background, which the generated themes go by (#353), is this rule: dark where the colours go lighter.
+    expect([background, kindOf(background)]).toEqual([background, lighter ? 'dark' : 'light'])
+
     for (const [role, hex] of onBackground(background)) {
       expect([background, role, luminance(hex) > luminance(background)]).toEqual([background, role, lighter])
       expect([background, role, contrast(hex, background) >= 4.5]).toEqual([background, role, true])
@@ -223,6 +329,8 @@ test("each agent colour has one chip fill on every background: its shade on dark
   }
 })
 
+const FS_EVENTS = ['fs.read', 'fs.write', 'fs.remove', 'fs.rename', 'fs.copy', 'fs.list', 'fs.exists', 'fs.stat', 'fs.ancestors'] as const
+
 type Raise = Parameters<TestBody>[0]
 type On = Parameters<TestBody>[1]
 type Drawn = { findAll: (q: { type: 'Text' | 'Box' }) => Promise<{ props: Record<string, unknown> }[]>; unmount: () => Promise<void> }
@@ -239,9 +347,22 @@ const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
  * render props of `UserMessage` (15170), `ToolUse` (15315), `CommandOutput` (15488), `TurnDuration` (15596) and
  * `PromptHint` (15743).
  */
-async function everyRow($: Raise, on: On, env: Record<string, string> = {}): Promise<unknown[]> {
+async function everyRow($: Raise, on: On, env: Record<string, string> = {}, files: string[] = []): Promise<unknown[]> {
   const colours: unknown[] = []
   let model: string = MODELS[0]
+  let drawing = false
+  // Each file call goes to `files`, as it passes to the fixtures beneath (overflow.test.tsx counts so), marked `draw` or
+  // `start` (any other time): the d.ts's file events (2.1.348, 10543 to 10629), every write, remove, rename and copy
+  // raising `fs.write` beneath it.
+  on('*', (_, e, next) => {
+    for (const name of FS_EVENTS) {
+      if (next.is(name, e)) {
+        files.push(`${drawing ? 'draw' : 'start'} ${name}`)
+      }
+    }
+
+    return next(e as never)
+  })
   mock.clock(on)
   mock.env(on, { HOME: 'C:/Users/me', ...ICONS, ...env })
   on('session.cwd', () => ({ value: 'C:/dev' }))
@@ -281,7 +402,9 @@ async function everyRow($: Raise, on: On, env: Record<string, string> = {}): Pro
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
   const draw = async (mount: Parameters<Raise['ui']['mount']>[0]) => {
+    drawing = true
     const ui = (await $.ui.mount(mount)) as unknown as Drawn
+    drawing = false
 
     for (const node of [...(await ui.findAll({ type: 'Text' })), ...(await ui.findAll({ type: 'Box' }))]) {
       colours.push(node.props.color, node.props.borderColor, node.props.backgroundColor)
@@ -359,6 +482,18 @@ test("on the terminal background TERMINAL_BACKGROUND gives, every colour a row d
   expect(drawn).toContain(palette('#f6f5f3').chipText)
 })
 
+for (const [name, env] of [['the reference background', {}], ['a light one', { TERMINAL_BACKGROUND: '#F6F5F3' }]] as const) {
+  test(`no row reads or writes a file while it draws, on ${name}`, async ($, on) => {
+    const files: string[] = []
+    const drawn = await everyRow($, on, env, files)
+
+    expect(drawn.length).toBeGreaterThan(100)
+    // The session's start and the agent's spawn read the agent definitions; no draw does.
+    expect(files.filter(call => call.startsWith('start ')).length).toBeGreaterThan(0)
+    expect(files.filter(call => !call.startsWith('start '))).toEqual([])
+  })
+}
+
 test('once the palette is built, asking for it again converts no colour; a background change builds again', () => {
   palette(REFERENCE)
   const before = conversions()
@@ -378,12 +513,10 @@ test('with NO_COLOR set, no row draws a colour', async ($, on) => {
   expect((await everyRow($, on, { NO_COLOR: '1' })).filter(c => c !== undefined)).toEqual([])
 })
 
-test("on #0C0C0C the palette gives today's dark colours, each channel within 1", () => {
+test("on #0C0C0C the palette gives the dark theme's colours exactly, and the mod's own", () => {
   const p = palette('#0C0C0C')
 
   for (const [role, hex] of Object.entries(TODAY)) {
-    const got = rgb(p[role as keyof typeof TODAY])
-    const want = rgb(hex)
-    expect([role, got.every((c, i) => Math.abs(c - (want[i] as number)) <= 1)]).toEqual([role, true])
+    expect([role, p[role as keyof typeof TODAY]]).toEqual([role, hex])
   }
 })

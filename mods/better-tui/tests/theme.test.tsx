@@ -1,0 +1,354 @@
+// The generated themes (#358, spec #353): the two Claude Code themes the mod writes in the config folder's `themes`,
+// read back from the shared fixture's files (engine.tsx), with its file calls counted.
+import { expect, test } from 'claude-code/testing'
+
+import { palette, REFERENCE_COLOURS } from '../hooks/register'
+import { engine, HINT_ROW, HOME, ID, LOCAL, STABLE, STATUS, settings, start } from './engine'
+
+/** The config folder with no CLAUDE_CONFIG_DIR: `.claude` in the home folder, as Claude Code finds it. */
+const THEMES = `${HOME}/.claude/themes`
+const DARK = `${THEMES}/better-tui-dark.json`
+const LIGHT = `${THEMES}/better-tui-light.json`
+
+/** A theme file as Claude Code reads it (code.claude.com terminal-config, "Create a custom theme"): name, base, overrides. */
+type Theme = { name: string; base: string; overrides: Record<string, string> }
+
+const theme = (text: object | string | undefined): Theme | undefined => (typeof text === 'string' ? (JSON.parse(text) as Theme) : undefined)
+
+test('a session on #0C0C0C writes better-tui-dark: base dark, and every reference key at its reference colour', async ($, on) => {
+  const files: Record<string, object | string> = {}
+  engine(on, { files, env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  await start($)
+
+  const written = theme(files[DARK])
+  expect(written?.name).toBe('better-tui dark')
+  expect(written?.base).toBe('dark')
+  expect(written?.overrides).toEqual({ ...REFERENCE_COLOURS })
+  expect(files[LIGHT]).toBeUndefined()
+})
+
+/**
+ * Each palette colour the mod's own rows draw a word in, and the theme keys whose reference colour is that colour's
+ * (palette.test.tsx's TODAY quotes each one's key; the hex values are the reference table's, palette.test.tsx's
+ * MEASURED): the theme draws those keys as the rows draw the word.
+ */
+const SHARED = {
+  text: ['text'],
+  dim: ['inactive'],
+  claude: ['claude', 'briefLabelClaude', 'clawd_body'], // #d77757
+  success: ['success'],
+  error: ['error'],
+  warning: ['warning'],
+  permission: ['permission', 'suggestion', 'remember', 'rate_limit_fill'], // #b1b9f9
+  planMode: ['planMode'],
+  autoAccept: ['autoAccept', 'merged', 'effortUltra'], // #af87ff
+  ide: ['ide'],
+  autoAcceptShimmer: ['autoAcceptShimmer'],
+  rainbowRed: ['rainbow_red'],
+  rainbowOrange: ['rainbow_orange'],
+  rainbowYellow: ['rainbow_yellow'],
+  rainbowGreen: ['rainbow_green'],
+} as const
+
+for (const background of ['#0C0C0C', '#f6f5f3', '#FAFAFA', '#002b36']) {
+  test(`on ${background} a theme key draws the colour the mod's own rows draw for the same reference colour`, async ($, on) => {
+    const files: Record<string, object | string> = {}
+    engine(on, { files, env: { TERMINAL_BACKGROUND: background } })
+    await start($)
+
+    const overrides = theme(files[DARK] ?? files[LIGHT])?.overrides ?? {}
+    const ink = palette(background)
+
+    for (const [role, keys] of Object.entries(SHARED)) {
+      for (const key of keys) {
+        expect([role, key, overrides[key]]).toEqual([role, key, ink[role as keyof typeof SHARED]])
+      }
+    }
+  })
+}
+
+test("a session's start writes its theme only where the file's text would change", async ($, on) => {
+  const files: Record<string, object | string> = {}
+  const calls: string[] = []
+  engine(on, { files, calls, env: { TERMINAL_BACKGROUND: '#1e1e1e' } })
+  const writes = () => calls.filter(call => call.startsWith('fs.write'))
+
+  await start($)
+  expect(writes()).toEqual([`fs.write ${DARK}`])
+  const first = files[DARK]
+
+  // A second session on the same background: the file already says it.
+  await start($)
+  expect(writes()).toHaveLength(1)
+  expect(files[DARK]).toBe(first)
+
+  // Another dark session wrote its own background's colours since: the file is the latest background's again.
+  files[DARK] = (first as string).replace(/"text": "#[0-9a-f]{6}"/, '"text": "#123456"')
+  await start($)
+  expect(writes()).toHaveLength(2)
+  expect(files[DARK]).toBe(first)
+})
+
+/** A Windows Terminal window: its profile (WT_PROFILE_ID), whose settings are in Terminal's Stable settings file. */
+const WINDOW = { WT_PROFILE_ID: ID, LOCALAPPDATA: LOCAL }
+
+test("a background change writes the theme of the new background's kind; a change that keeps the background touches no theme", async ($, on) => {
+  const files: Record<string, object | string> = { [STABLE]: settings({ colorScheme: 'Campbell' }) }
+  const calls: string[] = []
+  engine(on, { files, calls, env: WINDOW })
+  // No settings hook answers the classic event: it settles with nothing of its own (d.ts ClassicResultOf).
+  on('classic.FileChanged', () => ({}))
+  await start($)
+  const dark = files[DARK]
+  expect(theme(dark)?.overrides.text).toBe('#ffffff')
+  const themeCalls = () => calls.filter(call => call.includes('/themes/'))
+  const before = themeCalls().length
+
+  // The profile's font changed, its scheme did not: the background stays, and no theme file is read or written.
+  files[STABLE] = settings({ colorScheme: 'Campbell', font: { face: 'Consolas' } })
+  await $.classic.FileChanged({ file_path: STABLE, event: 'change' })
+  expect(themeCalls()).toHaveLength(before)
+
+  // One Half Light (#fafafa): the light theme, for it; the dark one as it was.
+  files[STABLE] = settings({ colorScheme: 'One Half Light' })
+  await $.classic.FileChanged({ file_path: STABLE, event: 'change' })
+  expect(theme(files[LIGHT])?.overrides.text).toBe(palette('#fafafa').text)
+  expect(files[DARK]).toBe(dark)
+
+  // Half written: the background stays, and so do the themes.
+  const settled = themeCalls().length
+  files[STABLE] = '{ "profiles": '
+  await $.classic.FileChanged({ file_path: STABLE, event: 'change' })
+  expect(themeCalls()).toHaveLength(settled)
+
+  // Back to Campbell: the dark theme says Campbell's colours still, so it is read and left alone.
+  files[STABLE] = settings({ colorScheme: 'Campbell' })
+  await $.classic.FileChanged({ file_path: STABLE, event: 'change' })
+  expect(themeCalls().slice(settled)).toEqual([`fs.read ${DARK}`])
+})
+
+test('a session that fell back keeps its theme current once it reads its background, the same colour as the fallback too', async ($, on) => {
+  // Terminal's settings half written at the start: no background read, so the fallback (#0C0C0C, for no theme setting)
+  // leaves the dark file there as it is (the owner's Q243).
+  const stale = '{\n  "name": "better-tui dark",\n  "base": "dark",\n  "overrides": {\n    "text": "#eeeeee"\n  }\n}\n'
+  const files: Record<string, object | string> = { [STABLE]: '{ "profiles": ', [DARK]: stale }
+  const calls: string[] = []
+  engine(on, { files, calls, env: WINDOW })
+  on('classic.FileChanged', () => ({}))
+  await start($)
+  expect(files[DARK]).toBe(stale)
+
+  // Then Campbell, read: #0C0C0C as the fallback was, but read now, so the dark file is made current.
+  files[STABLE] = settings({ colorScheme: 'Campbell' })
+  await $.classic.FileChanged({ file_path: STABLE, event: 'change' })
+  expect(calls.filter(call => call.startsWith('fs.write'))).toEqual([`fs.write ${DARK}`])
+  expect(theme(files[DARK])?.overrides).toEqual({ ...REFERENCE_COLOURS })
+})
+
+test('under NO_COLOR no theme file is read or written, at the start or on a background change', async ($, on) => {
+  // NO_COLOR in the session's own environment, where Claude Code draws no colour and no theme applies (2.1.348: agent-wiki
+  // shared/notes/claude-code/2026-12-16-theme-per-session-config-dir-theme-list-no-color-2.1.348.md, section 4).
+  const files: Record<string, object | string> = { [STABLE]: settings({ colorScheme: 'Campbell' }) }
+  const calls: string[] = []
+  engine(on, { files, calls, env: { ...WINDOW, NO_COLOR: '1' } })
+  on('classic.FileChanged', () => ({}))
+  await start($)
+
+  files[STABLE] = settings({ colorScheme: 'One Half Light' })
+  await $.classic.FileChanged({ file_path: STABLE, event: 'change' })
+  expect(calls.filter(call => call.includes('/themes/'))).toEqual([])
+  expect([files[DARK], files[LIGHT]]).toEqual([undefined, undefined])
+})
+
+/**
+ * The `/config` menu's theme row, as `$.config.list()` gives it (d.ts 2.1.348 ConfigRow; observed: `kind: "choice"`, its
+ * value the setting as written, `custom:<slug>` for a custom theme, and only the built-in names in `options`: the
+ * 2026-12-16 per-session theme note above, section 3).
+ */
+const themeRow = (value: string) => ({
+  key: 'theme',
+  label: 'Theme',
+  kind: 'choice' as const,
+  value,
+  options: ['auto', 'dark', 'light', 'light-daltonized', 'dark-daltonized', 'light-ansi', 'dark-ansi'],
+  provider: { plugin: 'engine' },
+  isLocked: false,
+})
+
+test("a background the mod cannot read writes the theme of its fallback's kind: plain dark, or light for a light theme", async ($, on) => {
+  // #353's clarification of 2026-12-16: the fallback is #0C0C0C, plain dark, unless the picked theme says light (a
+  // light built-in, or a custom theme whose file has a light base, better-tui-light included): #f6f5f3, and the light
+  // theme for it. A Terminal window whose settings file is not there reads no background.
+  let picked = 'dark'
+  on('config.list', () => ({ value: [themeRow(picked)] as never }))
+  const files: Record<string, object | string> = {}
+  engine(on, { files, env: WINDOW })
+
+  for (const [setting, kind, background] of [
+    ['dark', 'dark', '#0c0c0c'],
+    ['auto', 'dark', '#0c0c0c'],
+    ['light', 'light', '#f6f5f3'],
+    ['light-daltonized', 'light', '#f6f5f3'],
+    // The light theme's own file, which the case before wrote with base light, says the theme is light.
+    ['custom:better-tui-light', 'light', '#f6f5f3'],
+    ['custom:better-tui-dark', 'dark', '#0c0c0c'],
+  ] as const) {
+    // Each session finds only what it writes; the light theme's file stays for the case that picks it.
+    delete files[DARK]
+
+    if (setting !== 'custom:better-tui-light') {
+      delete files[LIGHT]
+    }
+
+    picked = setting
+    await start($)
+    const written = theme(files[kind === 'dark' ? DARK : LIGHT])
+    expect([setting, written?.base, files[kind === 'dark' ? LIGHT : DARK]]).toEqual([setting, kind, undefined])
+    expect([setting, written?.overrides.text]).toEqual([setting, palette(background).text])
+  }
+
+  // Plain dark is the reference colours themselves.
+  picked = 'dark'
+  await start($)
+  expect(theme(files[DARK])?.overrides).toEqual({ ...REFERENCE_COLOURS })
+})
+
+test('a dark and a light session each write only their own theme; two light ones leave it to the latest background', async ($, on) => {
+  // The kit runs one session a test: the sessions here start one after another in one config folder, each in its own
+  // Terminal window's colours, as sessions in two windows do (the per-session theme note above, section 1: one file,
+  // several sessions).
+  const files: Record<string, object | string> = { [STABLE]: settings({ colorScheme: 'Campbell' }) }
+  const calls: string[] = []
+  engine(on, { files, calls, env: WINDOW })
+  const writes = () => calls.filter(call => call.startsWith('fs.write'))
+
+  await start($)
+  expect(writes()).toEqual([`fs.write ${DARK}`])
+  const dark = files[DARK]
+
+  files[STABLE] = settings({ colorScheme: 'One Half Light' })
+  await start($)
+  expect(writes()).toEqual([`fs.write ${DARK}`, `fs.write ${LIGHT}`])
+  expect(files[DARK]).toBe(dark)
+  expect(theme(files[LIGHT])?.overrides.text).toBe(palette('#fafafa').text)
+
+  // A second light session on Solarized Light (#fdf6e3): the light theme follows it; the dark one stays.
+  files[STABLE] = settings({ colorScheme: 'Solarized Light' })
+  await start($)
+  expect(writes()).toEqual([`fs.write ${DARK}`, `fs.write ${LIGHT}`, `fs.write ${LIGHT}`])
+  expect(theme(files[LIGHT])?.overrides.text).toBe(palette('#fdf6e3').text)
+  expect(files[DARK]).toBe(dark)
+})
+
+test("the mod never sets the user's theme, and writes no file but its own two themes", async ($, on) => {
+  // `config.set` is raised for every `/config` row a plugin's `$.config.set` changes (d.ts 2.1.348 at 6406); a theme
+  // pick in `/theme` raises it too (the per-session theme note above, section 3).
+  const sets: unknown[] = []
+  on('config.set', (_, e) => {
+    sets.push(e)
+    return { value: e.value } as never
+  })
+  on('config.list', () => ({ value: [themeRow('custom:better-tui-dark')] as never }))
+  const files: Record<string, object | string> = { [STABLE]: settings({ colorScheme: 'Campbell' }) }
+  const calls: string[] = []
+  engine(on, { files, calls, env: WINDOW })
+  on('classic.FileChanged', () => ({}))
+  await start($)
+  files[STABLE] = settings({ colorScheme: 'One Half Light' })
+  await $.classic.FileChanged({ file_path: STABLE, event: 'change' })
+
+  expect(sets).toEqual([])
+  expect(calls.filter(call => call.startsWith('fs.write'))).toEqual([`fs.write ${DARK}`, `fs.write ${LIGHT}`])
+})
+
+test('no theme file is read or written while a row draws', async ($, on) => {
+  const files: Record<string, object | string> = { [STABLE]: settings({ colorScheme: 'One Half Light' }) }
+  const calls: string[] = []
+  engine(on, { files, calls, env: WINDOW })
+  on('classic.FileChanged', () => ({}))
+  await start($)
+  const started = calls.length
+
+  // The status bar, the hint line and a command's output card (d.ts 2.1.348 StatusLine, PromptHint, CommandOutput props).
+  for (const target of [
+    STATUS(200),
+    HINT_ROW('? for shortcuts', 124),
+    { plugin: 'better-tui', surface: 'terminal', component: 'CommandOutput', requestId: 'c1', props: { command: 'review', args: '', text: 'done', isErrored: false } },
+  ] as const) {
+    const ui = await $.ui.mount(target)
+    await ui.unmount()
+  }
+
+  expect(calls.slice(started)).toEqual([])
+})
+
+test('a session that read no background writes its fallback kind only where the file is missing, and never overwrites one', async ($, on) => {
+  // The owner's Q243 (2026-12-16, revising #353's Q184): only a session that read its terminal background keeps a theme
+  // current. One that fell back (a headless `claude -p`, an SDK run, a window outside Terminal: no TERMINAL_BACKGROUND,
+  // no WT_PROFILE_ID) writes its kind's file only so `/theme` lists it.
+  let picked = 'dark'
+  on('config.list', () => ({ value: [themeRow(picked)] as never }))
+  const files: Record<string, object | string> = {}
+  const calls: string[] = []
+  engine(on, { files, calls })
+  const writes = () => calls.filter(call => call.startsWith('fs.write'))
+
+  // No file yet: written, plain dark.
+  await start($)
+  expect(writes()).toEqual([`fs.write ${DARK}`])
+  expect(theme(files[DARK])?.overrides).toEqual({ ...REFERENCE_COLOURS })
+
+  // A file a session that read its background wrote (its colours another background's): left byte for byte.
+  const dark = '{\n  "name": "better-tui dark",\n  "base": "dark",\n  "overrides": {\n    "text": "#eeeeee"\n  }\n}\n'
+  files[DARK] = dark
+  await start($)
+  expect(writes()).toHaveLength(1)
+  expect(files[DARK]).toBe(dark)
+
+  // The light fallback alike: missing, written; there, left.
+  picked = 'light'
+  await start($)
+  expect(writes()).toEqual([`fs.write ${DARK}`, `fs.write ${LIGHT}`])
+  const light = '{\n  "name": "better-tui light",\n  "base": "light",\n  "overrides": {\n    "text": "#1a1a1a"\n  }\n}\n'
+  files[LIGHT] = light
+  await start($)
+  expect(writes()).toHaveLength(2)
+  expect(files[LIGHT]).toBe(light)
+})
+
+/** WCAG 2's contrast ratio of two `#rrggbb` colours, from the spec's formulas. */
+const contrast = (a: string, b: string) => {
+  const luminance = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map(i => Number.parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)) as [number, number, number]
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const [low, high] = [luminance(a), luminance(b)].sort((p, q) => p - q) as [number, number]
+  return (high + 0.05) / (low + 0.05)
+}
+
+for (const background of ['#f6f5f3', '#FAFAFA', '#ffffff']) {
+  test(`a session on ${background} writes better-tui-light: base light, every reference key, each word colour at 4.5:1 or more`, async ($, on) => {
+    const files: Record<string, object | string> = {}
+    engine(on, { files, env: { TERMINAL_BACKGROUND: background } })
+    await start($)
+
+    const written = theme(files[LIGHT])
+    expect(written?.name).toBe('better-tui light')
+    expect(written?.base).toBe('light')
+    expect(Object.keys(written?.overrides ?? {}).sort()).toEqual(Object.keys(REFERENCE_COLOURS).sort())
+    expect(files[DARK]).toBeUndefined()
+
+    // A colour that reads at 4.5:1 or more on #0C0C0C (a word's) reads so on this background too; one below it there
+    // (a fill, a border: `subtle`, the diff backgrounds) keeps the contrast it has there (#355's colour correction).
+    for (const [key, hex] of Object.entries(REFERENCE_COLOURS)) {
+      const own = written?.overrides[key] ?? ''
+      const there = contrast(hex, '#0c0c0c')
+      const here = contrast(own, background.toLowerCase())
+      const kept = there >= 4.5 ? here >= 4.5 : Math.abs(here - there) < 0.05
+      expect([key, /^#[0-9a-f]{6}$/.test(own), kept]).toEqual([key, true, true])
+    }
+
+    // The theme's text and dim text are the mod's own rows' (the palette's `text` and `dim`): one look.
+    expect([written?.overrides.text, written?.overrides.inactive]).toEqual([palette(background).text, palette(background).dim])
+  })
+}

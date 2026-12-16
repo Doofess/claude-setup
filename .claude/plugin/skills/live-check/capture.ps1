@@ -1,7 +1,8 @@
 param([Parameter(Mandatory)][string]$Out, [int]$Columns = 120, [int]$Rows = 30, [string]$Prompt = '',
       [string]$Worktree = '', [string]$Mode = '', [int]$Wait = 20, [string]$PluginDir = '', [string]$Agent = '',
       [string]$Then = '', [int]$TurnWait = 180, [string]$Project = '', [ValidateSet('lead', 'designer')][string]$Launcher = '',
-      [string]$Background = '', [string]$Profile = '', [string]$Font = '', [switch]$NoStatusLine, [switch]$Tools, [switch]$Keep)
+      [string]$Background = '', [string]$Profile = '', [string]$Font = '', [string]$Theme = '', [switch]$NoStatusLine,
+      [switch]$Tools, [switch]$Keep)
 # Starts a demo claude.exe in its own Windows Terminal window, captures it with PrintWindow, then stops only that
 # claude.exe through stop-demo.ps1 (with -Keep, prints the stop command instead).
 $ErrorActionPreference = 'Stop'
@@ -57,6 +58,12 @@ if ($Project -and $Project -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_-]*$') {
 # Why a hex colour only (#320): the mod reads TERMINAL_BACKGROUND as #rrggbb or rrggbb, and the scheme is picked from it.
 if ($Background -and $Background -notmatch '^#?[0-9A-Fa-f]{6}\z') {
   Write-Output "refused: -Background takes a colour as #rrggbb or rrggbb, not '$Background'."
+  exit 1
+}
+# Why a plain name (#357): the setting takes a built-in theme's name or custom:<slug>, the slug a theme file's name
+# in the config folder's themes, so anything else is a typo no demo could draw.
+if ($Theme -and $Theme -cnotmatch '^(custom:)?[A-Za-z0-9][A-Za-z0-9_-]*\z') {
+  Write-Output "refused: -Theme takes a built-in theme's name (dark, light) or custom:<slug>, not '$Theme'."
   exit 1
 }
 # Why one of the two (#351): -Font opens the tab in a profile of its own.
@@ -418,6 +425,9 @@ if ($Background) {
   if (-not $cfg.Contains('env')) { $cfg['env'] = [ordered]@{} }
   $cfg['env']['TERMINAL_BACKGROUND'] = $Background
 }
+# Why the demo's settings file (#357): a --settings file's theme wins over the user's for that session alone (2.1.348,
+# observed), so the demo draws a generated theme and the user's settings stay as they are.
+if ($Theme) { $cfg['theme'] = $Theme }
 # Why a Stop hook for -Then (#223): the engine runs it at each turn's end, with the transcript's path (2.1.337, probed
 # from a --settings file in a dontAsk print session), so -Then is typed once the first turn has ended, not after a guess.
 # Why a SessionStart hook too (PR #225 review round 2): a first prompt that is a built-in command runs no turn, so its
@@ -577,6 +587,49 @@ function Read-TabProfile {
 # its name, as text, so the file's comments stay, and the finally below takes out that entry alone, so anyone's edits
 # meanwhile stay too. The guid opens the tab, and Terminal hands it to the mod as WT_PROFILE_ID. Added just before the
 # try, so nothing that can fail comes between the add and the finally that takes it out.
+# Why the generated themes are saved and put back (PR #360 review): the demo's better-tui, installed or a worktree's,
+# writes themes\better-tui-*.json in the user's own config folder for the demo's background, and every user session on
+# that theme redraws in it. Each file's bytes, or its absence, are saved here, before the demo, and the finally below
+# puts each back as it was, however the capture ends. The folder is the one the demo's engine and mod read.
+$configDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
+$themeDir = Join-Path $configDir 'themes'
+# The generated theme files in $themeDir now.
+function Get-GeneratedThemes {
+  @(Get-ChildItem -LiteralPath $themeDir -File -Force -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -like 'better-tui-*.json' })
+}
+$themesBefore = @{}
+try { foreach ($file in Get-GeneratedThemes) { $themesBefore[$file.Name] = [IO.File]::ReadAllBytes($file.FullName) } }
+catch {
+  Write-Output "refused: the generated themes in $themeDir cannot be saved to put back after the demo: $($_.Exception.Message)"
+  exit 1
+}
+# Puts each generated theme back as it was before the demo, setting $themesLeft when one could not be.
+function Restore-GeneratedThemes {
+  $now = @(Get-GeneratedThemes)
+  $names = @(@($now | ForEach-Object { $_.Name }) + @($themesBefore.Keys) | Sort-Object -Unique)
+  foreach ($themeName in $names) {
+    $path = Join-Path $themeDir $themeName
+    try {
+      if (-not $themesBefore.ContainsKey($themeName)) {
+        Remove-Item -LiteralPath $path -Force
+        Write-Output "took out $themeName, which the demo wrote, from $themeDir"
+        continue
+      }
+      $was = $themesBefore[$themeName]
+      $is = if (Test-Path -LiteralPath $path -PathType Leaf) { [IO.File]::ReadAllBytes($path) } else { $null }
+      if ($null -eq $is -or [Convert]::ToBase64String($is) -cne [Convert]::ToBase64String($was)) {
+        if (-not (Test-Path -LiteralPath $themeDir -PathType Container)) { [void](New-Item -ItemType Directory -Path $themeDir) }
+        [IO.File]::WriteAllBytes($path, $was)
+        Write-Output "put back $themeName in $themeDir as it was before the demo"
+      }
+    } catch {
+      $script:themesLeft = $true
+      Write-Output "could not put back $themeName in ${themeDir}: $($_.Exception.Message). Report it to the lead."
+    }
+  }
+}
+$themesLeft = $false
 $tabProfile = $Profile
 if ($Font) {
   $fontGuid = '{' + [guid]::NewGuid().ToString() + '}'
@@ -683,6 +736,9 @@ try {
       Write-Output "temporary profile livecheck-$token ($fontGuid) stays in ${wtFile}: $why. Report it to the lead."
     } else { Write-Output "took temporary profile livecheck-$token out of $wtFile" }
   }
+  # After the stop, so the demo writes no theme after its files are put back; a kept demo runs on, and draws in them.
+  Restore-GeneratedThemes
+  if ($Keep) { Write-Output 'the kept demo now draws in the generated themes as they were before it, dark where there was none' }
 }
-if (-not $saved -or ($Then -and -not $thenEnded) -or $fontLeft) { exit 1 }
+if (-not $saved -or ($Then -and -not $thenEnded) -or $fontLeft -or $themesLeft) { exit 1 }
 exit 0

@@ -35,8 +35,9 @@ You build the better-tui mod: `mods/better-tui` (`hooks/register.tsx` and its he
 - The pure helpers `register.tsx` exports (`clock`, `promptText` and their kind).
 - The status bar (`tests/bar.test.tsx`, #322): the bar's rows through the harness, from the engine's usage, model, working copy, settings and effort events (the shared fixture `tests/engine.tsx`), and the pure helpers `register.tsx` exports from `hooks/bar.ts` (`compactWindow`, `fmtReset`, `fmtSession`, `fmtTokens`, `remoteRepo`, `settingsFiles`, `shortRepo`, and `layout` with `barInk` for the overflow record a layout gives the hint line).
 - The hint line from the bar's shared layout (`tests/overflow.test.tsx`): the pieces a width drops, placed by `placeRow` under their bars.
-- The palette from a background (`tests/palette.test.tsx`, #321): `palette`, `REFERENCE` and the `conversions` counter `register.tsx` exports from `hooks/colour.ts`, and every row's colours through the harness.
+- The palette from a background (`tests/palette.test.tsx`, #321, spec #353): what `register.tsx` exports from `hooks/colour.ts`, `palette`, `REFERENCE`, `REFERENCE_COLOURS`, `correct`, `kindOf`, `tracks` and the `conversions` counter, and every row's colours through the harness.
 - The terminal background (`tests/background.test.tsx`, #323): the pure helpers `register.tsx` exports from `hooks/background.ts` (`envBackground`, `resolveBackground`, `terminalBackground`, `terminalSettings`, `themeBackground`, `themeFile`), and through the harness the rows drawn on the background found, the watch on Terminal's settings and the redraw on their change.
+- The generated themes (`tests/theme.test.tsx`, #358): through the harness, the theme files the mod writes in the config folder's `themes`, read back from the shared fixture's files (`tests/engine.tsx`, its fake file write), with their reads and writes counted.
 - The mod's source spelling: no literal private-use glyph in its hooks or tests (`tests/test_mod_glyphs.py`, a Python test, as the mod harness cannot read source text; #238).
 
 ## Commands
