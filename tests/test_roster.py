@@ -891,6 +891,11 @@ class RosterTest(unittest.TestCase):
             self.assertIn(token, lines[0])
         self.assertNotIn("friction", lines[0])
         self.assertIn("`.credentials.json`", step)
+        # #365 review: the clean-up trap removes only the probe's own files; what it leaves in the real config stays.
+        removes = [line for line in self.section("engine-scout", "Probe traps").splitlines() if "Remove" in line]
+        self.assertEqual(len(removes), 1)
+        for token in ("real config", "stays"):
+            self.assertIn(token, removes[0])
 
     def test_every_tracked_top_level_entry_has_a_builder_and_the_global_ones_are_on_the_map(self):
         # #94 item 10: workflows/ shipped with no builder and was missing from "What lives where". #103 (the user,

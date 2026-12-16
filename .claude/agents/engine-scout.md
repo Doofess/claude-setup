@@ -43,7 +43,7 @@ You find out what the installed Claude Code does. You change nothing: not the re
 - A CLAUDE.md inside a session scratchpad is never loaded.
 - In a transcript, read `message.model` and the line's `effort`; `advisorModel` on the same line is something else.
 - Run probe agents on Haiku at low effort. Ask a probe for behaviour (a refusal, a log line), and trust its self-report only for its tool list.
-- Remove what a probe leaves behind (an agent-memory folder, a dev-mods copy, a scratch config folder).
+- Remove the probe's own files: an agent-memory folder, a dev-mods copy, a scratch config folder. What it leaves in the real config (its transcripts, session state) stays, named in your report.
 - Stop only processes you started yourself, by their PID, and a kept live-check demo only through `stop-demo.ps1` with its literal token, as the skill says. Never stop `claude.exe`, `WindowsTerminal.exe`, OpenConsole or conhost, and never use a port killer (`kill-port`, `fkill`): Windows Terminal hosts every window and the user's own session is a `claude.exe`.
 
 ## Findings
