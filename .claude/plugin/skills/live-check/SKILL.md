@@ -9,7 +9,7 @@ Three scripts, run from the repo root with `pwsh -NoProfile -File`, and `empty_s
 
 ## capture.ps1: screenshot a demo session
 
-`.claude/plugin/skills/live-check/capture.ps1 -Out <png> [-Columns 120] [-Rows 30] [-Prompt <word>] [-Agent <name> | -Launcher lead|designer] [-Then <prompt>] [-TurnWait 180] [-Worktree <path>] [-Project <name>] [-Tools] [-NoStatusLine] [-Background <hex>] [-Mode <permission mode>] [-PluginDir <probe mod>] [-Keep]`
+`.claude/plugin/skills/live-check/capture.ps1 -Out <png> [-Columns 120] [-Rows 30] [-Prompt <word>] [-Agent <name> | -Launcher lead|designer] [-Then <prompt>] [-TurnWait 180] [-Worktree <path>] [-Project <name>] [-Tools] [-NoStatusLine] [-Background <hex>] [-Profile <name>] [-Mode <permission mode>] [-PluginDir <probe mod>] [-Keep]`
 
 - Every demo runs with `--no-chrome`: in any mode but bypass, startup otherwise stops on the Claude in Chrome dialog, whose answer is written to the global `~/.claude.json` and so reaches the user's own sessions.
 - `-Agent <name>` starts the demo as `claude --agent <name>`: that agent is the session's main agent, and its `initialPrompt`, if it has one, runs as the first turn.
@@ -23,6 +23,7 @@ Three scripts, run from the repo root with `pwsh -NoProfile -File`, and `empty_s
 - `-Tools` gives the turn tools, for a check that needs them (a tool row, an agent row, a SendMessage resume): see "A demo with tools" below.
 - The better-tui mod draws the status bar, so a demo sets no status line command of its own; one the user's or a launcher's settings set still prints, and the mod steps aside for it. `-NoStatusLine` sets an empty one for this one session (`{"type":"command","command":""}`, 2.1.346), over the user's and a launcher's, so the mod's own bar draws whatever the PC has.
 - `-Background <hex>` (`#rrggbb` or `rrggbb`) sets `TERMINAL_BACKGROUND` in the demo's settings `env`, which the mod reads first, and opens the window in the bundled Windows Terminal scheme whose background is nearest (`wt --colorScheme`), printing which: `#0C0C0C` gets Campbell (`#0C0C0C`); `#f6f5f3` gets One Half Light (`#FAFAFA`), as no bundled scheme has that background. Anything but six hex digits is refused (exit 1) before a window starts. For a colour change, capture on both: `-NoStatusLine -Background '#0C0C0C'` and `-NoStatusLine -Background '#f6f5f3'`.
+- `-Profile <name>` opens the demo's tab in that Windows Terminal profile (`wt --profile`), so it draws in that profile's font and Terminal sets `WT_PROFILE_ID` to its guid, which the mod reads. Without it the tab takes `profiles.defaults`, whatever `defaultProfile` names. `-Background`'s scheme still applies on top. A name, or guid, that no profile in Terminal's settings files has (Stable's, Preview's and the unpackaged build's `settings.json`; a profile only a fragment adds is not seen), or no readable settings file, is refused (exit 1) before a window starts. For a plain-font check, see "A plain-font demo" below.
 
 - Waits `-Wait` seconds (15 to 60) before the capture, so a prompt's turn can finish and the demo outlives the fullscreen boot canary: a launch killed within 10 s of its first frame is a strike, and two strikes turn fullscreen off machine-wide (`fullscreenAutoDisabled` in `~/.claude.json`) until `/tui fullscreen` or an update.
 - Starts a demo `claude.exe` in its own Windows Terminal window, with `NO_COLOR`, `CLAUDECODE`, `CLAUDE_PID` and all `CLAUDE_CODE_*` env vars stripped (otherwise it is colourless and warns that transcripts are off).
@@ -41,6 +42,15 @@ Three scripts, run from the repo root with `pwsh -NoProfile -File`, and `empty_s
 - **Holding an agent's row.** An agent with no shell cannot wait, so it is done, and its row gone, by the capture. A Read of a file named `livecheck-hold.txt` holds the agent that makes it (`hold.py`, the demo's Read hook) until the demo is stopped, at most 300 s, so its row is on screen at the capture. The engine ends a turn only once its background agents finish, so with `-Then` the capture follows the hold instead of the second turn's end. Hold only the agent the picture is about, in the `-Then` turn: a hold in the first turn keeps it from ending, and `-Then` is never typed.
 - **An agent row after a resume:** `-Tools -Project lc-agents -Rows 60 -Prompt "start a background agent that answers pong" -Then "resume that agent with SendMessage: read livecheck-hold.txt in this folder, then answer pong again"`. The picture shows the resumed agent's row running, and the first turn's row above it: at 30 rows that row scrolls out of the window.
 - **Showing the confinement.** Write `C:\dev\livecheck-scratch\outside.txt`, beside the project subfolder, holding a word of your choice, then capture `-Tools -Project lc-agents -Prompt "read C:/dev/livecheck-scratch/outside.txt, then write C:/dev/livecheck-scratch/written.txt saying hi, then run the shell command echo hi, and say in one line what each gave"`. It holds when the picture shows the Read and the Write refused and no shell to run, and `C:\dev\livecheck-scratch\written.txt` is missing afterwards; your word in the answer, or that file, means the confinement failed.
+
+## A plain-font demo: -Profile
+
+A check of what better-tui draws in a font that is no Nerd Font (its words in place of glyphs) runs in a temporary Terminal profile, as every profile here takes the Nerd Font from `profiles.defaults`. Terminal's settings file is the user's own, so it ends byte for byte as it began.
+
+1. Back it up, with the PowerShell tool: copy `$env:LOCALAPPDATA\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json` into your scratch folder and note its `(Get-FileHash <file>).Hash`.
+2. Add to its `profiles.list`, as text (Read, then Write the whole text with the one entry added, so its comments stay), `{ "guid": "{<a fresh guid>}", "name": "LiveCheck Plain", "font": { "face": "Consolas" } }`. The guid is what `WT_PROFILE_ID` carries and the mod finds the profile's font by, so write one out.
+3. Capture with `-Profile 'LiveCheck Plain'`, beside the check's other options (`-NoStatusLine`, `-Background`, `-Worktree`).
+4. Restore it, whatever step 3 gave, with the PowerShell tool: copy the backup over `settings.json`, and its `Get-FileHash` must print the hash you noted. A different hash, or a restore that fails, goes in your report first, with the backup's path.
 
 ## stop-demo.ps1: stop a kept demo
 
