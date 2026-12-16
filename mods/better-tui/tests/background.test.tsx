@@ -575,6 +575,28 @@ test("a fragment's profile: profiles.defaults before the fragment, the fragment'
   }
 })
 
+test("a session's start reads each of Terminal's settings and fragment files once, for the font and the background alike", async ($, on) => {
+  const reads: string[] = []
+  // Each read as it passes to the fixture beneath (d.ts `fs.read`), counted, as agents.test.tsx counts state reads.
+  on('*', (_, e, next) => {
+    if (next.is('fs.read', e)) {
+      reads.push(e.path.replace(/\\/g, '/'))
+    }
+
+    return next(e as never)
+  })
+  const files = terminalWindow(on, { WT_PROFILE_ID: UBUNTU })
+  files[STABLE] = ubuntuSettings(PC_DEFAULTS)
+  files[WSL_FRAGMENT] = ubuntuFragment()
+  await start($)
+
+  expect([STABLE, WSL_FRAGMENT].map(path => [path, reads.filter(read => read === path).length])).toEqual([
+    [STABLE, 1],
+    [WSL_FRAGMENT, 1],
+  ])
+  expect(await drawsIcons($)).toBe(true)
+})
+
 test("a fragment file in %ProgramData%'s fragment folder is read as one in %LOCALAPPDATA%'s", async ($, on) => {
   // Learn's "JSON fragment extensions": fragments for all users in %ProgramData%\Microsoft\Windows Terminal\Fragments.
   const files = terminalWindow(on, { WT_PROFILE_ID: UBUNTU, ProgramData: 'C:/ProgramData' })
@@ -717,29 +739,49 @@ test("in VS Code's terminal with no terminal font family set, the editor's font 
   }
 })
 
-test("in VS Code's terminal, a font list is judged by its first family, its quotes taken off", async ($, on) => {
-  // A VS Code font family is a CSS font-family list, a family quoted where its name has spaces; the terminal draws in
-  // the first one it finds, the list's first.
-  const files = terminalWindow(on, { TERM_PROGRAM: 'vscode', APPDATA: ROAMING })
+/**
+ * Font lists: a glyph the first family lacks is drawn from the next that has it, in order, so a Nerd Font anywhere in
+ * the list draws the icons. Windows Terminal's `font.face` takes a comma-separated list since 1.21 (release
+ * v1.21.1272.0, PR #16821; its parser, `til::iterate_font_families`: commas split, `"` or `'` quote a name and are
+ * dropped, a backslash escapes the next character, spaces outside quotes are trimmed, an unclosed quote drops the last
+ * name; agent-wiki shared/notes/windows/2026-12-16-wt-font-face-fallback-list.md). VS Code's is a CSS font-family list,
+ * whose fallback is the same.
+ */
+const FONT_LISTS = [
+  ['JetBrainsMono NF, Segoe UI Emoji', true],
+  ["Consolas, 'Symbols Nerd Font Mono'", true],
+  ['"JetBrainsMono Nerd Font", Consolas, monospace', true],
+  ["  'Hack NFM'  ", true],
+  ['Consolas,CaskaydiaCove NFP', true],
+  ['Consolas, Hack\\ NFM', true],
+  // A quoted name keeps its comma: one name, "Hack NF, Bold", which is no Nerd Font's.
+  ["'Hack NF, Bold', Consolas", false],
+  // An unclosed quote drops the last name.
+  ["Consolas, 'Hack NFM", false],
+  ["Consolas, 'Courier New', monospace", false],
+  [', ,', false],
+] as const
 
-  for (const [family, icons] of [
-    ["'CaskaydiaCove NF', monospace", true],
-    ['"JetBrainsMono Nerd Font", Consolas, monospace', true],
-    ["  'Hack NFM'  ", true],
-    ['CaskaydiaCove NFP,Consolas', true],
-    ["Consolas, 'JetBrainsMono Nerd Font'", false],
-    ["'Cascadia Mono', 'CaskaydiaCove NF'", false],
-  ] as const) {
-    files[VSCODE] = JSON.stringify({ 'terminal.integrated.fontFamily': family })
+for (const [list, icons] of FONT_LISTS) {
+  test(`the font list ${JSON.stringify(list)} draws ${icons ? 'icons' : 'words'} in a Windows Terminal profile`, async ($, on) => {
+    const terminal = terminalWindow(on)
+    terminal[STABLE] = settings({ font: { face: list } })
     await start($)
-    expect([family, await drawsIcons($)]).toEqual([family, icons])
-  }
+    expect(['Terminal', await drawsIcons($)]).toEqual(['Terminal', icons])
+  })
 
-  // The editor's family, where the terminal's is unset, the same way.
-  files[VSCODE] = JSON.stringify({ 'editor.fontFamily': "'CaskaydiaCove NF', Consolas, 'Courier New', monospace" })
-  await start($)
-  expect(await drawsIcons($)).toBe(true)
-})
+  test(`the font list ${JSON.stringify(list)} draws ${icons ? 'icons' : 'words'} in VS Code's terminal`, async ($, on) => {
+    const files = terminalWindow(on, { TERM_PROGRAM: 'vscode', APPDATA: ROAMING })
+    files[VSCODE] = JSON.stringify({ 'terminal.integrated.fontFamily': list })
+    await start($)
+    expect(['terminal family', await drawsIcons($)]).toEqual(['terminal family', icons])
+
+    // The editor's family, where the terminal's is unset, the same way.
+    files[VSCODE] = JSON.stringify({ 'editor.fontFamily': list })
+    await start($)
+    expect(['editor family', await drawsIcons($)]).toEqual(['editor family', icons])
+  })
+}
 
 test('a terminal TERM_PROGRAM names but VS Code is not read: words', async ($, on) => {
   // WezTerm sets TERM_PROGRAM, and a shell started in it from a Terminal tab keeps WT_PROFILE_ID.

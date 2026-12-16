@@ -21,7 +21,7 @@ import {
   settingsFiles,
   type Span,
 } from './bar'
-import { envBackground, fragmentFolders, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from './background'
+import { envBackground, fragmentFolders, isSettingsText, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from './background'
 import { nerdFont, terminalFont, vscodeFont, vscodeSettings } from './font'
 import { type AgentColour, chipOf, conversions, palette, REFERENCE, tracks, type Palette, type Role } from './colour'
 import { addPlugin, colourOf, definitions } from './definitions'
@@ -797,38 +797,31 @@ async function noColourIn($: EngineInterface): Promise<boolean> {
  * Whether the font lacks the Nerd Font glyphs (font.ts): BETTER_TUI_NERD_FONT at 1 or 0 says so either way; else the
  * terminal's font setting, where it names a Nerd Font, has them, and any other font, or one the mod cannot read, not.
  */
-async function noGlyphsIn($: EngineInterface): Promise<boolean> {
+async function noGlyphsIn($: EngineInterface, terminal?: TerminalFiles): Promise<boolean> {
   const set = await envOf($.env.get('BETTER_TUI_NERD_FONT'))
 
   if (set === '1' || set === '0') {
     return set === '0'
   }
 
-  const font = await fontIn($)
+  const font = await fontIn($, terminal)
   return font === undefined || !nerdFont(font)
 }
 
 /**
  * The terminal's font setting: in VS Code's terminal (TERM_PROGRAM vscode), its terminal font family; in a Windows
- * Terminal window, the face its settings files give WT_PROFILE_ID's profile (font.ts's terminalFont). Undefined where
- * it cannot be read.
+ * Terminal window, the face its files (`terminal`, as read already, else read now) give WT_PROFILE_ID's profile
+ * (font.ts's terminalFont). Undefined where it cannot be read.
  */
-async function fontIn($: EngineInterface): Promise<string | undefined> {
-  const { termProgram, profileId, files, fragments } = await terminalWindow($)
-
-  if (termProgram === 'vscode') {
+async function fontIn($: EngineInterface, terminal?: TerminalFiles): Promise<string | undefined> {
+  if ((await envOf($.env.get('TERM_PROGRAM'))) === 'vscode') {
     const appData = (await envOf($.env.get('APPDATA'))) ?? ''
     const text = appData === '' ? undefined : await $.fs.read(vscodeSettings(appData)).catch(() => undefined)
     return text === undefined ? undefined : vscodeFont(text)
   }
 
-  const texts: (string | undefined)[] = []
-
-  for (const path of files) {
-    texts.push(await $.fs.read(path).catch(() => undefined))
-  }
-
-  return terminalFont(texts, profileId, await fragmentTexts($, fragments))
+  const { profileId, settings, fragments } = terminal ?? (await readTerminal($))
+  return terminalFont(settings.map(file => file.text), profileId, fragments)
 }
 
 /** Whether NO_COLOR is set, as last read: at the session's start, or at the first draw after a hot reload (which raises none). */
@@ -906,32 +899,44 @@ async function fragmentTexts($: EngineInterface, roots: readonly string[]): Prom
   return texts
 }
 
-/** The env values the resolution reads, and Windows Terminal's settings files it reads (none where it would not). */
-async function terminalEnv($: EngineInterface) {
-  const env = await envOf($.env.get('TERMINAL_BACKGROUND'))
-  const { termProgram, profileId, files, fragments } = await terminalWindow($)
-  const own = envBackground(env) !== undefined
+/**
+ * What Windows Terminal's files say of the window, read once for the font and the background alike: its profile
+ * (WT_PROFILE_ID), each settings file's text by path, and each fragment file's text; no file where Terminal does not
+ * draw the window (terminalWindow).
+ */
+type TerminalFiles = { profileId: string; settings: { path: string; text: string | undefined }[]; fragments: (string | undefined)[] }
 
-  return { env, termProgram, profileId, files: own ? [] : files, fragments: own ? [] : fragments }
+async function readTerminal($: EngineInterface): Promise<TerminalFiles> {
+  const { profileId, files, fragments } = await terminalWindow($)
+  const settings: TerminalFiles['settings'] = []
+
+  for (const path of files) {
+    settings.push({ path, text: await $.fs.read(path).catch(() => undefined) })
+  }
+
+  return { profileId, settings, fragments: await fragmentTexts($, fragments) }
+}
+
+/** Windows Terminal's settings files the background comes from: none where TERMINAL_BACKGROUND sets it. */
+async function backgroundFiles($: EngineInterface): Promise<string[]> {
+  const own = envBackground(await envOf($.env.get('TERMINAL_BACKGROUND'))) !== undefined
+  return own ? [] : (await terminalWindow($)).files
 }
 
 /**
- * The terminal background (background.ts): TERMINAL_BACKGROUND, Windows Terminal's settings, then the fallback from
- * Claude Code's theme. Undefined where `changed`, one of Terminal's settings files, cannot be read now (gone, or no
- * longer JSON): the last background stays.
+ * The terminal background (background.ts): TERMINAL_BACKGROUND, Windows Terminal's settings (`terminal`, as read
+ * already, else read now), then the fallback from Claude Code's theme. Undefined where `changed`, one of Terminal's
+ * settings files, cannot be read now (gone, or no longer settings text): the last background stays.
  */
-async function findBackground($: EngineInterface, changed?: string): Promise<string | undefined> {
-  const { env, termProgram, profileId, files, fragments } = await terminalEnv($)
-  const terminal: (string | undefined)[] = []
+async function findBackground($: EngineInterface, changed?: string, terminal?: TerminalFiles): Promise<string | undefined> {
+  const env = await envOf($.env.get('TERMINAL_BACKGROUND'))
+  const termProgram = await envOf($.env.get('TERM_PROGRAM'))
+  const { profileId, settings, fragments } = envBackground(env) !== undefined ? { profileId: '', settings: [], fragments: [] } : (terminal ?? (await readTerminal($)))
 
-  for (const path of files) {
-    const text = await $.fs.read(path).catch(() => undefined)
-
-    if (changed !== undefined && samePath(path, changed) && (text === undefined || terminalBackground(text, '') === undefined)) {
+  for (const { path, text } of settings) {
+    if (changed !== undefined && samePath(path, changed) && (text === undefined || !isSettingsText(text))) {
       return undefined
     }
-
-    terminal.push(text)
   }
 
   const theme = (await $.config.list().catch(() => [])).find(row => row.key === 'theme')?.value
@@ -940,7 +945,7 @@ async function findBackground($: EngineInterface, changed?: string): Promise<str
   const file = config === '' ? undefined : themeFile(setting, config)
   const fallback = themeBackground(setting, file === undefined ? undefined : await $.fs.read(file).catch(() => undefined))
 
-  return resolveBackground({ env, termProgram, profileId, terminal, fragments: await fragmentTexts($, fragments), fallback })
+  return resolveBackground({ env, termProgram, profileId, terminal: settings.map(s => s.text), fragments, fallback })
 }
 
 /** Draws the mod on `background`: its colours built first, so the draws the change sets off only read them. */
@@ -1109,11 +1114,11 @@ export const register: Register = on => {
     commandsFresh = false
     const result = await next(e)
 
-    // Whether the terminal's font has the Nerd Font glyphs, read with its settings files as the background's are.
-    glyphs.none = await noGlyphsIn($)
-
-    // The terminal background, and from it every colour the mod draws.
-    await useBackground($, await findBackground($))
+    // Windows Terminal's files, read once: whether the font has the Nerd Font glyphs, and the terminal background,
+    // from which every colour the mod draws comes.
+    const terminal = await readTerminal($)
+    glyphs.none = await noGlyphsIn($, terminal)
+    await useBackground($, await findBackground($, undefined, terminal))
 
     // The bar's figures, and from now on each minute: its session time and reset times move with the clock.
     sources.interactive = interactive
@@ -1130,7 +1135,7 @@ export const register: Register = on => {
     const result = await next(e)
     const watched: string[] = []
 
-    for (const path of (await terminalEnv($)).files) {
+    for (const path of await backgroundFiles($)) {
       if (await $.fs.exists(path).catch(() => false)) {
         watched.push(path)
       }
@@ -1144,7 +1149,7 @@ export const register: Register = on => {
   on('classic.FileChanged', async ($, e, next) => {
     const result = await next(e)
 
-    if ((await terminalEnv($)).files.some(path => samePath(path, e.file_path))) {
+    if ((await backgroundFiles($)).some(path => samePath(path, e.file_path))) {
       await useBackground($, await findBackground($, e.file_path))
     }
 
