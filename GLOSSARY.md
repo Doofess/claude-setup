@@ -87,11 +87,11 @@ Claude Code's own row under the status bar, with the permission mode, hints such
 A clickable label on the hint line for background work, such as `1 shell`, that opens the background-tasks list.
 
 **Theme**:
-The Claude Code theme a session draws its own text in: `clear` (dark) or `clear-light` (light), Claude Code's own themes with the prompt's grey bar cleared, or any other theme the user picks.
+The Claude Code theme a session draws its own text in, whichever the user picks; better-tui ships none.
 _Avoid_: colour scheme (that is the terminal's), palette (that is the mod's)
 
 **Palette**:
-The colours the session-cards mod draws in, worked out from the terminal background.
+The colours better-tui draws in, worked out from the terminal background.
 _Avoid_: theme, colour scheme
 
 **Colour scheme**:
@@ -99,7 +99,7 @@ The terminal's 16 colours.
 _Avoid_: theme (that is Claude Code's)
 
 **Terminal background**:
-The colour behind the terminal's text; every colour the session-cards mod draws is worked out from it, so the mod reads on any background.
+The colour behind the terminal's text; every colour better-tui draws is worked out from it, so the mod reads on any background.
 _Avoid_: theme, colour scheme
 
 ### Session cards
@@ -108,9 +108,17 @@ _Avoid_: theme, colour scheme
 An add-on that changes Claude Code's own interface through its mod API.
 _Avoid_: plugin (a mod is loaded as one, but most plugins change no interface)
 
-**Session-cards mod**:
-The mod that makes a long session easier to scan: prompt cards, command cards, tool rows, agent rows, turn-end lines and the second row.
-_Avoid_: session mod, readable-session (its retired predecessor)
+**better-tui**:
+The mod that makes a long session easier to scan: the status bar, and the session cards (prompt cards, command cards, tool rows, agent rows, turn-end lines and the second row). Anyone installs it from the marketplace.
+_Avoid_: session-cards mod (its name before its first release), session mod, readable-session (its retired predecessor)
+
+**Marketplace**:
+This repo's plugin catalogue, `rotemgrinhut`, from which anyone installs better-tui with Claude Code's own plugin commands, with no clone or installer. It lists better-tui alone.
+_Avoid_: store, registry
+
+**Release**:
+A numbered version of better-tui, set in its plugin manifest. Users get a change only through a release, so every change to its shipped files bumps the version.
+_Avoid_: build, deploy
 
 **Prompt card**:
 One of the user's prompts, drawn as a coloured card headed with the time it was sent.
