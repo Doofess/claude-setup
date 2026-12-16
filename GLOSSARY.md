@@ -146,7 +146,7 @@ A slash command's output, drawn as a violet card of its own.
 A tool call shrunk to one short row: an icon and a few words.
 
 **Agent row**:
-A subagent's row, drawn in the transcript and the task list: its state (in the task list only the word `Agent`), its agent chip, model and effort, what it is doing, how long it has run and the tokens it has used.
+A subagent's row, drawn in the transcript and the task list: its head (its state in the transcript, the word `Agent` in the task list), its agent chip, model and effort, what it is doing, how long it has run and the tokens it has used.
 
 **Agent chip**:
 An agent's name in white on a block of its colour.
