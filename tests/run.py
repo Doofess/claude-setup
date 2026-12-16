@@ -3,19 +3,23 @@ class shared out to a pool of worker processes, a progress line on stderr at mos
 and exit code at the end.
 
     python tests/run.py            the suite, from the repo root
-    python tests/run.py -j 8       with 8 workers (default: the CPU count)
+    python tests/run.py -j 8       with 8 workers (default: the CPU count less 6, at least 1)
     python tests/run.py -s <dir>   another folder's tests
     python tests/run.py -p test_install.py   one file's tests (a glob, as discover's -p)
     python tests/run.py --list     the test ids, one per line, without running them
+    python tests/run.py --mod      the mod suite: `claude plugin test` on each mod in mods/, its own report last
 
-A run without -p or --list is a whole run: before it finds the tests it takes this PC's whole-run lock, a file in the
-temp folder (RUN_PY_LOCK names another), and while another whole run holds it, it waits, saying so each minute.
+A run without -p or --list is a whole run, and so is a --mod run: before it finds the tests it takes this PC's
+whole-run lock, a file in the temp folder (RUN_PY_LOCK names another), and while another whole run holds it, it waits,
+saying so each minute.
 """
 import argparse
 import contextlib
 import errno
 import multiprocessing
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -29,11 +33,16 @@ else:
     import fcntl
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# Each folder here with a plugin manifest is a mod, so a renamed or added mod needs no change here.
+MODS = os.path.join(os.path.dirname(HERE), "mods")
 # Why: ProcessPoolExecutor refuses more than 61 workers on Windows (a WaitForMultipleObjects limit).
 WINDOWS_MAX_WORKERS = 61 if sys.platform == "win32" else 1 << 16
 # Why: one class of a few slow tests (the installer's, each a PowerShell run) set the floor of a whole run, so a class
 # is shared out in slices of this many tests, each slice with its own class fixture.
 SLICE = 4
+# Why: one worker per CPU held this 32-CPU PC at 100% through a whole run, leaving the user's own work and the other
+# agents none (the owner's Q149 on #334); a default run leaves this many CPUs free, and -j still sets any count.
+FREE_CPUS = 6
 # Why: a pool that breaks before any worker starts a unit (a worker that dies on loading the tests) makes no progress,
 # and a fresh one would break the same way forever, so the run gives up after this many in a row.
 RETRIES = 3
@@ -41,7 +50,8 @@ RETRIES = 3
 # one every 15 s still shows a backgrounded run's output file moving (#281).
 PROGRESS = 15
 # Why one whole run at a time on a PC: four or five agents' whole runs at once failed timing tests that passed alone
-# (#282, wiki SIM 0031). An OS file lock, so a holder that crashes or is ended frees it; the file itself stays.
+# (#282, wiki SIM 0031), and the mod suite timed out beside them (#345), so its run takes the same lock. An OS file
+# lock, so a holder that crashes or is ended frees it; the file itself stays.
 LOCK = os.path.join(tempfile.gettempdir(), "claude-setup-run-py.lock")
 # The holder's pid and folder sit before the locked byte, where a waiting run can read them.
 HOLDER = 1024
@@ -204,16 +214,41 @@ def whole_run(folder, clock):
 
 def main(argv=None, clock=time.monotonic):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("-s", "--start", default=HERE, help="the folder to discover tests in (default: tests)")
-    parser.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1, help="worker processes")
+    parser.add_argument("-s", "--start", help="the folder to discover tests in (default: tests)")
+    parser.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 1) - FREE_CPUS),
+                        help="worker processes (default: the CPU count less %d, at least 1)" % FREE_CPUS)
     parser.add_argument("-p", "--pattern", help="the files to run, as discover's -p (default: test*.py, a whole run)")
     parser.add_argument("--list", action="store_true", help="print the test ids and run nothing")
+    parser.add_argument("--mod", action="store_true",
+                        help="the mod suite instead: `claude plugin test` on each mod in mods/, under the whole-run lock")
     args = parser.parse_args(argv)
+    if args.mod:
+        if args.start or args.pattern or args.list:
+            parser.error("--mod runs the mod suite alone: it takes no -s, -p or --list")
+        return mod_suite(clock)
+    args.start = args.start or HERE
     # Why the lock comes before discovery: the workers find the tests again once the wait ends, so tests found before
     # a long wait could differ from theirs, and each unit's index would name another unit (PR #283 review).
     whole = args.pattern is None and not args.list
     with whole_run(os.path.abspath(args.start), clock) if whole else contextlib.nullcontext():
         return suite(args, clock)
+
+
+def mod_suite(clock):
+    """`claude plugin test` on each mod under the whole-run lock, its output straight through, so its own counts line
+    ends the run; the first failing exit code, else 0."""
+    # Why shutil.which: it reads PATH in order with PATHEXT, as a shell does; CreateProcess alone finds only an .exe.
+    claude = shutil.which("claude")
+    if claude is None:
+        print("run.py: no claude on PATH, so the mod suite did not run", file=sys.stderr)
+        return 1
+    code = 0
+    with whole_run("the mod suite in " + MODS, clock):
+        for mod in sorted(os.listdir(MODS)):
+            if os.path.isfile(os.path.join(MODS, mod, ".claude-plugin", "plugin.json")):
+                ended = subprocess.run([claude, "plugin", "test", os.path.join(MODS, mod)]).returncode
+                code = code or ended
+    return code
 
 
 def suite(args, clock):

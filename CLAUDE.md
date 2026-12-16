@@ -41,9 +41,9 @@ Each ticket stays inside one builder's area, as the roster table under `## Agent
 - Research is no ticket: the lead does it or has it done (a scout for a Claude Code or Windows fact, an Explore agent for the codebase, WebSearch or the `web-fetch` agent for the web), and files what lasts in the wiki.
 
 ## Tests
-- `python tests/run.py`: the tests `python -m unittest discover -s tests` finds, shared out to one worker process per CPU. One module: `python -m unittest tests.<module> -q`.
+- `python tests/run.py`: the tests `python -m unittest discover -s tests` finds, shared out to worker processes, by default the CPU count less six (at least one), so a run leaves six CPUs free; `-j` sets the count. One module: `python -m unittest tests.<module> -q`.
 - The suite needs Python 3.11 or later (`tests/test_devops_manifest.py` reads TOML with `tomllib`), the floor `-Check`'s `Python version` row holds and `ruff.toml`'s target follows.
-- `claude plugin test mods/session-cards` and `claude plugin validate --strict mods/session-cards` (it type-checks the mod; a type error or a manifest warning exits 1; its one plugin-directory warning, no icon, does not fail it).
+- `python tests/run.py --mod`: the mod suite's whole run, `claude plugin test` on each mod in `mods/` under the machine-wide lock a whole Python run takes, so the two never overlap (#345); each cycle, mod-dev runs `claude plugin test mods/session-cards` unlocked. Then `claude plugin validate --strict mods/session-cards` (it type-checks the mod; a type error or a manifest warning exits 1; its one plugin-directory warning, no icon, does not fail it).
 - Each plugin and the project plugin, by the same warning rule, with Bash: `for p in plugins/*/ .claude/plugin/; do claude plugin validate --strict "$p" || exit 1; done`.
 
 ## Install
