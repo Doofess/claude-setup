@@ -126,9 +126,10 @@ def fill(rows, glyph):
     return colour, top, bottom + 1, list(range(left, right + 1))
 
 
-def measure(rows, top, end, xs, base):
-    """{(core colour, the colour it is drawn on): glyph count} of one text row."""
-    found = []  # (core, base, size)
+def measure(rows, top, end, xs, base, against):
+    """{(core colour, the colour it is rated against): glyph count} of one text row, whose glyphs on base are rated
+    against `against`, and the core colours of the small glyphs read as edges."""
+    found = []  # (core, the colour it is drawn on, size)
     for glyph in glyphs(rows, top, end, xs, base):
         # Why a fill's text is measured against the fill (#357): a chip's text is read on the chip, and the fill
         # itself is no text.
@@ -137,19 +138,22 @@ def measure(rows, top, end, xs, base):
         for part, on in parts:
             found.append((max((rows[y][x] for y, x in part), key=lambda c: ratio(c, on)), on, len(part)))
     if not found:
-        return {}
+        return {}, []
     sizes = sorted(size for _, _, size in found)
     median = sizes[len(sizes) // 2]
     # Why a small glyph may be left out (#357): a "·" may cover no pixel whole, so its core is a blend lighter than its
     # colour. One under a quarter of the row's median glyph, whose core could be a blend of what it is drawn on and a
-    # larger glyph's core there, is taken as drawn in that colour, which the larger glyph already measures.
+    # larger glyph's core there, is taken as drawn in that colour, which the larger glyph already measures; its core
+    # is named, so a dim one beside darker text can be looked at.
     large = [(core, on) for core, on, size in found if size * 4 >= median]
-    cores = {}
+    cores, edges = {}, []
     for core, on, size in found:
         if size * 4 < median and any(o == on and between(core, on, other) for other, o in large):
+            edges.append(core)
             continue
-        cores[(core, on)] = cores.get((core, on), 0) + 1
-    return cores
+        key = (core, against if on == base else on)
+        cores[key] = cores.get(key, 0) + 1
+    return cores, edges
 
 
 def most_common(colours):
@@ -159,7 +163,7 @@ def most_common(colours):
     return max(counts, key=counts.get)
 
 
-def report(rows, width, height, background):
+def report(rows, width, height, background, against):
     """The report's lines, and how many rows are under the floor."""
     # Why the terminal alone (#357): a capture is the whole window, whose tab strip and border would join every text
     # row into one. A pixel row whose most common colour is not the background is left out, and said, as it may be a
@@ -185,7 +189,7 @@ def report(rows, width, height, background):
         while y < height and inside[y] and any(rows[y][x] != background for x in xs):
             y += 1
         for top, end in text_rows(rows, start, y, xs, background):
-            line, faint = row_line(rows, top, end, xs, background)
+            line, faint = row_line(rows, top, end, xs, background, against)
             lines.append(line)
             counted += faint is not None
             under += bool(faint)
@@ -220,28 +224,45 @@ def text_rows(rows, top, end, xs, background):
     return found if len(found) > 1 else [(top, end)]
 
 
-def row_line(rows, top, end, xs, background):
+def row_line(rows, top, end, xs, background, against):
     """A text row's line in the report, and whether it is under the floor (None for a row of fills alone)."""
-    cores = sorted(measure(rows, top, end, xs, background).items(), key=lambda kv: ratio(*kv[0]))
+    found, edges = measure(rows, top, end, xs, background, against)
+    cores = sorted(found.items(), key=lambda kv: ratio(*kv[0]))
     if not cores:
         return "y %d-%d: fills with no text on them, not measured" % (top, end - 1), None
     lowest = ratio(*cores[0][0])
-    parts = ", ".join("%s%s %s:1 (%d glyph%s)" % (name(c), "" if on == background else " on " + name(on),
+    parts = ", ".join("%s%s %s:1 (%d glyph%s)" % (name(c), "" if on == against else " on " + name(on),
                                                  shown(ratio(c, on)), n, "" if n == 1 else "s")
                       for (c, on), n in cores)
+    # A small glyph whose core is a colour the row already measures says nothing new.
+    edges = [c for c in edges if c not in {core for core, _ in found}]
+    if edges:
+        parts += "; %d small glyph%s read as an edge (%s)" % (len(edges), "" if len(edges) == 1 else "s",
+                                                             ", ".join(name(c) for c in sorted(set(edges))))
     flag = ", under %g:1" % FLOOR if lowest < FLOOR else ""
     return "y %d-%d: %s:1%s: %s" % (top, end - 1, shown(lowest), flag, parts), lowest < FLOOR
 
 
-def main(argv):
-    if len(argv) != 3:
-        print("usage: contrast.py <capture.png> <background, #rrggbb or rrggbb>", file=sys.stderr)
-        return 2
-    text = argv[2].lstrip("#")
+def colour(text):
+    """(r, g, b) of #rrggbb or rrggbb, else None."""
+    text = text.removeprefix("#")
     if len(text) != 6 or any(ch not in "0123456789abcdefABCDEF" for ch in text):
-        print("the background is a colour as #rrggbb or rrggbb, not %r" % argv[2], file=sys.stderr)
+        return None
+    return tuple(int(text[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def main(argv):
+    if len(argv) not in (3, 4):
+        print("usage: contrast.py <capture.png> <background, #rrggbb or rrggbb> [<colour to rate against>]",
+              file=sys.stderr)
         return 2
-    background = tuple(int(text[i:i + 2], 16) for i in (0, 2, 4))
+    colours = [colour(text) for text in argv[2:]]
+    if None in colours:
+        print("the colours are each #rrggbb or rrggbb, not %s" % " ".join(repr(t) for t in argv[2:]), file=sys.stderr)
+        return 2
+    # Why a colour to rate against (#357): -Background f6f5f3 draws on One Half Light's #fafafa while the mod works its
+    # colours out for #f6f5f3, so the capture is read on the one and its text rated against the other.
+    background, against = colours[0], colours[-1]
     try:
         width, height, rows = read_png(argv[1])
     except (OSError, ValueError) as e:
@@ -256,10 +277,12 @@ def main(argv):
     most = max(counts, key=counts.get)
     if most != background:
         print("refused: the capture's background, its most common colour, is %s, not %s: pass %s, the background of "
-              "the scheme capture.ps1 printed" % (name(most), name(background), name(most)), file=sys.stderr)
+              "the scheme capture.ps1 printed, and %s after it to rate the text against it"
+              % (name(most), name(background), name(most), name(background)), file=sys.stderr)
         return 2
-    lines, under = report(rows, width, height, background)
-    print("background %s: each text row's lowest contrast, from its glyphs' core colours" % name(background))
+    lines, under = report(rows, width, height, background, against)
+    print("background %s%s: each text row's lowest contrast, from its glyphs' core colours"
+          % (name(background), "" if against == background else ", rated against " + name(against)))
     print("\n".join(lines))
     return 1 if under else 0
 

@@ -2763,12 +2763,12 @@ class ContrastScriptTest(unittest.TestCase):
 
     ROW = re.compile(r"^y (\d+)-(\d+): (\d+\.\d\d):1(, under 4\.5:1)?:", re.MULTILINE)
 
-    def measure(self, canvas, background, **saved):
+    def measure(self, canvas, background, against=None, **saved):
         folder = tempfile.mkdtemp(prefix="contrast test ")
         self.addCleanup(shutil.rmtree, folder, True)
         path = canvas.save(folder, **saved)
-        p = subprocess.run([sys.executable, "-I", "-S", CONTRAST, path, background], capture_output=True, text=True,
-                           timeout=60)
+        p = subprocess.run([sys.executable, "-I", "-S", CONTRAST, path, background, *([against] if against else [])],
+                           capture_output=True, text=True, timeout=60)
         return p.returncode, p.stdout + p.stderr
 
     def rows(self, out):
@@ -2795,6 +2795,18 @@ class ContrastScriptTest(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertIn("#fafafa", out)
         self.assertEqual(self.rows(out), [])
+
+    def test_a_third_colour_is_the_one_glyphs_on_the_background_are_rated_against(self):
+        # -Background f6f5f3 draws on One Half Light's #fafafa, while the mod works its colours out for #f6f5f3: the
+        # capture is read on the one, and its text rated against the other.
+        canvas = Canvas(60, 30, "#fafafa").text(4, 4, "#767676", 5)
+        code, out = self.measure(canvas, "#fafafa", against="#ffffff")
+        self.assertEqual(self.rows(out), [(4, 11, "4.54", False)], out)
+        self.assertEqual(code, 0, out)
+        canvas = Canvas(60, 30, "#ffffff").text(4, 4, "#767676", 5)
+        code, out = self.measure(canvas, "#ffffff", against="#fafafa")
+        self.assertEqual([r[3] for r in self.rows(out)], [True], out)  # under 4.5:1 on #fafafa, though 4.54 on white
+        self.assertIn("rated against #fafafa", out)
 
     def test_the_windows_tab_strip_and_border_are_left_out_and_said(self):
         # A capture is the whole window (PrintWindow): a tab strip across the top and a border down each side, which
@@ -2825,6 +2837,7 @@ class ContrastScriptTest(unittest.TestCase):
         code, out = self.measure(canvas, "#ffffff")
         self.assertEqual(self.rows(out), [(4, 11, "4.54", False)], out)
         self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"#767676 4\.54:1 \(6 glyphs\); 1 small glyph read as an edge \(#[0-9a-f]{6}\)\n")
         # With no glyph of a colour it could be the edge of, it is measured as it is drawn.
         canvas = Canvas(60, 16, "#ffffff")
         for x, y in ((24, 7), (25, 7), (24, 8), (25, 8)):
@@ -2893,10 +2906,10 @@ class ContrastScriptTest(unittest.TestCase):
                                capture_output=True, text=True, timeout=60)
             self.assertEqual(p.returncode, 2, file + "\n" + p.stdout + p.stderr)
             self.assertIn("cannot be measured", p.stderr, file)
-        for given in ("#00000", "black", "#0000000"):
-            p = subprocess.run([sys.executable, "-I", "-S", CONTRAST, os.path.join(folder, "deep.png"), given],
+        for given in (["#00000"], ["black"], ["#0000000"], ["#000000", "black"], ["#000000", "#000000", "#000000"]):
+            p = subprocess.run([sys.executable, "-I", "-S", CONTRAST, os.path.join(folder, "deep.png"), *given],
                                capture_output=True, text=True, timeout=60)
-            self.assertEqual(p.returncode, 2, given + "\n" + p.stdout + p.stderr)
+            self.assertEqual(p.returncode, 2, " ".join(given) + "\n" + p.stdout + p.stderr)
 
 
 

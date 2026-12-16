@@ -1468,7 +1468,7 @@ decided = "#45, #52, #113, #223, #226, #285, #317, #320, #326, #341, #351, #357"
 name = "Live-check contrast measure"
 status = "shipped"
 area = "skill-writer"
-does = "contrast.py measures a capture's PNG against the background it is drawn on (one that is not its most common colour refused, naming that colour): each text row's lowest contrast, from its glyphs' core colours (a glyph's pixel of the highest contrast, text on a fill measured against the fill, a box's sides not joining its rows), every row under 4.5:1 flagged and exit 1, rows mostly not the background (the window's tab strip, a message's background) said and not measured, so spec #353's every text row at 4.5:1 or more is measured the same way each time."
+does = "contrast.py measures a capture's PNG on the background it is drawn on (one that is not its most common colour refused, naming that colour), its text rated against that colour or a third one given (the -Background the mod worked its colours out for, as #f6f5f3 draws on One Half Light's #fafafa): each text row's lowest contrast, from its glyphs' core colours (a glyph's pixel of the highest contrast, text on a fill measured against the fill, a box's sides not joining its rows), every row under 4.5:1 flagged and exit 1, rows mostly not the background (the window's tab strip, a message's background) said and not measured, so spec #353's every text row at 4.5:1 or more is measured the same way each time."
 needs = ["feature:skill-live-check-capture"]
 decided = "#353, #357"
 
