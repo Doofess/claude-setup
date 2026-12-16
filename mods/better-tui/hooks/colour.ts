@@ -345,7 +345,7 @@ type Offset = readonly [number, number, number]
  * colour with an `aim` takes instead the lowest contrast at or above it (or at or above READABLE, where the aim is out of
  * reach), the lightness nearest the background, where sRGB holds the most chroma.
  */
-function roleOn(background: Rgb, offset: Offset, referenceRoom: number, ceiling: number, aim?: number): Rgb {
+function colourOn(background: Rgb, offset: Offset, referenceRoom: number, ceiling: number, aim?: number): Rgb {
   const [step, chroma, hue] = offset
   const floor = Math.min(READABLE, ceiling)
   const base = lightness(background)
@@ -468,7 +468,7 @@ export function correct(colour: string, background: string, aim?: number): strin
 
   const { offset, ceiling } = offsetOf(rgb)
 
-  return hexOf(roleOn(on, offset, onReference().room, ceiling, aim))
+  return hexOf(colourOn(on, offset, onReference().room, ceiling, aim))
 }
 
 /**
@@ -504,7 +504,7 @@ export function palette(background: string): Palette {
   const { room } = onReference()
 
   if (chips === undefined) {
-    chips = chipFills(colour => roleOn(REFERENCE_RGB, AGENT_SHADES[colour], room, Number.POSITIVE_INFINITY))
+    chips = chipFills(colour => colourOn(REFERENCE_RGB, AGENT_SHADES[colour], room, Number.POSITIVE_INFINITY))
   }
 
   const on = (role: Role, aim?: number) => correct(ROLES[role], key, aim)
