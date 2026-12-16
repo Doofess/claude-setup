@@ -109,13 +109,17 @@ The font is read when the session starts, so a font change needs a restart. In a
   summary ("Searched for 1 pattern, read 1 file…", "Ran 1 shell command"); the mod leaves
   those lines as they are.
 - **Agents** get a row showing the agent type, its model and effort, what it's doing right now, how long it has been
-  running and how many tokens it has used. Its icon and verb are in the permission colour too. The model and effort
+  running and how many tokens it has used. Its icon and verb (`Running Agent`, then `Ran Agent`) are in the
+  permission colour too. The model and effort
   are drawn in the mod's own colours, as on its status bar but held still and with Fable in magenta: Opus, Sonnet, Haiku and Fable each in a
   colour of its own (Fable in magenta, apart from the verb's lavender and from every level's colour), Mythos in the
   text colour; each level in its own colour, the bolt before it too, with xhigh violet and its middle letter bold,
-  and max a red bolt and letters in yellow and green by turns. The agent type is in the colour the agent's definition
-  sets (`color:` in its frontmatter: red, blue, green, yellow, purple, orange, pink or cyan), as the mod's own shade
-  of it; an agent with none, or one the mod cannot read, a built-in one among them, keeps the text colour. The mod
+  and max a red bolt and letters in yellow and green by turns. The agent type is a chip of the colour the agent's
+  definition sets (`color:` in its frontmatter: red, blue, green, yellow, purple, orange, pink or cyan): the name in
+  white, a space each side, on a block of that colour, the same block on a dark or a light terminal, only as dark as
+  white needs to read on it at 4.5:1 (so blue stays blue and yellow is a darker gold). An agent with none, or one the
+  mod cannot read, a built-in one among them, keeps the name in the text colour, with no chip; so does every agent
+  under `NO_COLOR`. The mod
   reads each definition once a session: the project's `.claude/agents` folder, then your own `~/.claude/agents`, and
   a plugin's agent in that plugin's folder, for a plugin Claude Code loads after the mod.
 
@@ -123,9 +127,8 @@ Every colour the mod draws itself comes from one palette, worked out from the te
 its hue and steps away from the background in lightness, lighter on a dark background and darker on a light one (or
 lighter on a mid-grey where darker cannot read), and is held between readable (4.5:1) and the contrast it has on dark.
 On a light background a coloured word takes the lowest contrast of 7:1 or more and a mark (an icon, a card's border)
-of 4.5:1 or more, so each keeps as much of its colour as it can; an agent's name takes the lowest at which it also
-stands apart from the verb, model and effort colours beside it, so on a light background some are a little darker.
-Dimmed words (the turn-end line's `Baked for`, the
+of 4.5:1 or more, so each keeps as much of its colour as it can. An agent's chip is the one colour no background
+changes: its white name is read against its block, not against the terminal. Dimmed words (the turn-end line's `Baked for`, the
 hint, the shell count) are the palette's own grey, Claude Code's dim grey on dark, not Claude Code's dim. On
 `#0C0C0C`, the dark background the cards were drawn for, they keep the colours of Claude Code's dark theme. With
 `NO_COLOR` set the mod draws no colour at all, its status bar included.

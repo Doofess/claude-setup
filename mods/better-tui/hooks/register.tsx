@@ -23,7 +23,7 @@ import {
 } from './bar'
 import { envBackground, fragmentFolders, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from './background'
 import { nerdFont, terminalFont, vscodeFont, vscodeSettings } from './font'
-import { agentRole, conversions, palette, REFERENCE, tracks, type Palette, type Role } from './colour'
+import { type AgentColour, chipOf, conversions, palette, REFERENCE, tracks, type Palette, type Role } from './colour'
 import { addPlugin, colourOf, definitions } from './definitions'
 import { folders } from './home'
 import { neon, NEON_MS } from './neon'
@@ -69,6 +69,22 @@ const NO_BAR_INK: BarInk = { ...NO_INK, tracks: { low: undefined, mid: undefined
  * background reads at 4.5:1 where its word reads at 7:1, and on dark is its word's colour; a grey's is the grey.
  */
 const markOf = (role: Role): keyof Palette => (role === 'text' || role === 'dim' || role === 'pill' ? role : `${role}Mark`)
+
+/**
+ * An agent's name on its row, after the verb, as runs of Text (#348): where its definition sets a colour and colour is
+ * drawn, a chip (the name in white on its colour's fill, a space each side), else the name in the text colour; one
+ * space before it either way, outside the chip.
+ */
+function agentName(ink: Ink, colour: AgentColour | undefined, type: string): { text: string; color?: string; backgroundColor?: string }[] {
+  const fill = colour === undefined ? undefined : ink[chipOf(colour)]
+
+  return fill === undefined
+    ? [{ text: ` ${type}`, color: ink.text }]
+    : [
+        { text: ' ', color: ink.text },
+        { text: ` ${type} `, color: ink.chipText, backgroundColor: fill },
+      ]
+}
 
 
 /** Claude Code's own wrapper lines around a pasted block: `<pasted_content …>` and `</pasted_content …>`. */
@@ -314,12 +330,15 @@ export type AgentRecord = {
   action?: string
 }
 
+/** An agent row's state word (#348, the owner's): `Running Agent` while it runs, then `Ran Agent`. */
+const agentVerb = (running: boolean) => (running ? 'Running Agent' : 'Ran Agent')
+
 /** The words of an agent row: `finishedAt` set means finished. */
 export function agentRow(a: AgentRecord, now: number) {
   const finished = a.finishedAt !== undefined
 
   return {
-    verb: finished ? 'Ran' : 'Running',
+    verb: agentVerb(!finished),
     type: a.type,
     model: a.model === undefined ? undefined : modelName(a.model),
     effort: a.effort,
@@ -1782,16 +1801,17 @@ export const register: Register = on => {
       // A spawn the mod never saw: the call's description and nothing else, the name in its definition's colour.
       if (record === undefined) {
         const type = asString(field(input, 'subagent_type')) || 'general-purpose'
-        const head = `${icon(none, '\u{F0C0}')}${running ? 'Running' : 'Ran'} ${type}  `
-        const colour = await colourOf($, defs, type)
+        const verb = agentVerb(running)
+        const name = agentName(ink, await colourOf($, defs, type), type)
+        const head = `${icon(none, '\u{F0C0}')}${verb}${name.map(run => run.text).join('')}  `
 
         return (
           <Box flexDirection="row">
             {!none && <Text color={ink.permissionMark}>{'\u{F0C0} '}</Text>}
             <Text color={ink.permission} bold>
-              {running ? 'Running' : 'Ran'}
+              {verb}
             </Text>
-            <Text color={colour === undefined ? ink.text : ink[agentRole(colour)]}>{` ${type}`}</Text>
+            {name.map(run => <Text color={run.color} backgroundColor={run.backgroundColor}>{run.text}</Text>)}
             <Text color={ink.text}>{`  ${cut(asString(field(input, 'description')), columns - head.length)}`}</Text>
           </Box>
         )
@@ -1806,10 +1826,9 @@ export const register: Register = on => {
       }
 
       const row = agentRow(record, now)
-      // The agent's name in the palette's shade of the colour its definition sets (#331), else in the text colour.
-      const colour = await colourOf($, defs, row.type)
-      const nameInk = colour === undefined ? ink.text : ink[agentRole(colour)]
-      const pulsing = row.verb === 'Running' && familyOf(row.model ?? '') === 'fable'
+      // The agent's name on a chip of the colour its definition sets (#331, #348), else in the text colour.
+      const name = agentName(ink, await colourOf($, defs, row.type), row.type)
+      const pulsing = record.finishedAt === undefined && familyOf(row.model ?? '') === 'fable'
       const frame = pulsing ? await read($, neonTick) : 0
       const modelRole = (row.model === undefined ? undefined : modelColour(row.model)) ?? 'text'
       const effortRole = (row.effort === undefined ? undefined : effortColour(row.effort)) ?? 'text'
@@ -1823,7 +1842,7 @@ export const register: Register = on => {
       // Without the font the bolt is the bar's dot.
       const bolt = none ? ' · ' : ' \u{F0E7} '
       const fixed =
-        `${icon(none, '\u{F0C0}')}${row.verb} ${row.type}`.length +
+        `${icon(none, '\u{F0C0}')}${row.verb}${name.map(run => run.text).join('')}`.length +
         (row.model === undefined ? 0 : [...` · ${icon(none, ROBOT)}${row.model}`].length) +
         (row.effort === undefined ? 0 : `${bolt}${row.effort}`.length) +
         2 +
@@ -1836,7 +1855,7 @@ export const register: Register = on => {
           <Text color={ink.permission} bold>
             {row.verb}
           </Text>
-          <Text color={nameInk}>{` ${row.type}`}</Text>
+          {name.map(run => <Text color={run.color} backgroundColor={run.backgroundColor}>{run.text}</Text>)}
           {row.model !== undefined && <Text color={ink.text}>{' · '}</Text>}
           {row.model !== undefined && !none && <Text color={ink[markOf(modelRole)]}>{`${ROBOT} `}</Text>}
           {row.model !== undefined && <Text color={modelText} bold={modelBold}>
