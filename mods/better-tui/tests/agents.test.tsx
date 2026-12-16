@@ -1142,8 +1142,8 @@ test("a running agent's task-list row: Agent, name, model, effort, activity, and
   expect(cells(text)).toBe(100)
 
   // `Agent` in the text colour, as the colon after it (#369), not the transcript's permission colour.
-  const verb = await ui.find({ type: 'Text', text: /^Agent$/ })
-  expect(verb?.props).toMatchObject({ color: INK.text, bold: true })
+  const head = await ui.find({ type: 'Text', text: /^Agent$/ })
+  expect(head?.props).toMatchObject({ color: INK.text, bold: true })
   // An agent whose definition sets no colour has no chip: its name in the text colour after the colon.
   expect((await looks(ui)).slice(1, 2)).toEqual([[' : worker', INK.text, undefined, false]])
   expect((await ui.find({ type: 'Text', text: /Sonnet/ }))?.props.color).toBe(INK.ide)
