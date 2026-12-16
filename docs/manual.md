@@ -168,7 +168,9 @@ Nothing to look at here, but it shapes every session:
   once.
 - **`pre-merge-review`**: the review a pull request gets before it is merged: the built-in `/code-review` at `high`,
   Claude checks every finding against the code and fixes the real ones in round 1 only (after it, the head moves only
-  for a merge conflict, a red check (the project's own, run on every reviewed head, or CI) or a stale manifest entry, and
+  for a merge conflict, a red check (the project's own, run on every reviewed head, or CI), a stale manifest entry or a
+  missing release (a plugin the repository's marketplace lists, changed without raising its version, which
+  `gate.py release` names), and
   each later round files its findings in one
   follow-up issue, or with no tracker in the PR's description, without asking; a check red on the base branch too, or
   one this PC cannot run, goes to the user, and one green on its rerun is noted as flaky), new commits are reviewed

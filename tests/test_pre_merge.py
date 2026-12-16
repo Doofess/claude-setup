@@ -1139,6 +1139,162 @@ class RoundTest(GateCase):
         self.assertIn("posted round 3 at aaaaaaa", p.stdout)
 
 
+MISSING = "release missing: "  # the start of each finding `gate.py release` prints
+
+
+class ReleaseTest(unittest.TestCase):
+    """#342: `gate.py release <base> <head>` names each plugin the repository's marketplace lists whose files the pull
+    request changes without raising its version, in a fixture repository: the base branch `main`, the PR's `pr`."""
+
+    def setUp(self):
+        self.repo = tempfile.mkdtemp(prefix="release ")
+        self.addCleanup(shutil.rmtree, self.repo, True)
+        self.git("init", "-q", "-b", "main")
+        self.write(".claude-plugin/marketplace.json", {"name": "m", "owner": {"name": "o"},
+                                                       "plugins": [{"name": "tui", "source": "./mods/tui"}]})
+        self.write("mods/tui/.claude-plugin/plugin.json", {"name": "tui", "version": "1.0.0"})
+        self.write("mods/tui/hooks/a.ts", "a")
+        self.write("README.md", "r")
+        self.commit()
+        self.root = self.git("rev-parse", "HEAD").strip()
+        self.git("switch", "-q", "-c", "pr")
+
+    def git(self, *args):
+        p = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args],
+                           cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout
+
+    def write(self, path, content):
+        full = os.path.join(self.repo, *path.split("/"))
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(content) if isinstance(content, dict) else content)
+
+    def commit(self):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "x")
+
+    def release(self, base="main", head="pr", cwd=None):
+        return subprocess.run([sys.executable, "-I", "-S", GATE, "release", base, head], cwd=cwd or self.repo,
+                              capture_output=True, text=True, encoding="utf-8")
+
+    def missing(self, base="main", head="pr", cwd=None):
+        """The plugins `gate.py release` names, each line's first word after MISSING."""
+        p = self.release(base, head, cwd)
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        lines = p.stdout.splitlines()
+        self.assertTrue(lines, "gate.py release printed nothing")
+        return [ln[len(MISSING):].split()[0] for ln in lines if ln.startswith(MISSING)]
+
+    def test_a_change_to_a_listed_plugins_files_without_a_version_raise_is_a_finding(self):
+        self.write("mods/tui/hooks/a.ts", "b")
+        self.commit()
+        self.assertEqual(self.missing(), ["tui"])
+
+    def test_a_change_with_its_version_raised_or_outside_every_listed_plugin_is_no_finding(self):
+        self.write("mods/tui/hooks/a.ts", "b")
+        self.write("mods/tui/.claude-plugin/plugin.json", {"name": "tui", "version": "1.0.1"})
+        self.write("README.md", "s")
+        self.write("mods/other/x.ts", "x")  # a folder the marketplace does not list
+        self.commit()
+        self.assertEqual(self.missing(), [])
+
+    def test_a_plugin_the_base_does_not_list_has_no_release_to_raise(self):
+        # Its first release reaches users as whatever version it has.
+        self.write(".claude-plugin/marketplace.json", {"name": "m", "owner": {"name": "o"}, "plugins": [
+            {"name": "tui", "source": "./mods/tui"}, {"name": "new", "source": "./mods/new"}]})
+        self.write("mods/new/.claude-plugin/plugin.json", {"name": "new", "version": "1.0.0"})
+        self.commit()
+        self.assertEqual(self.missing(), [])
+
+    def test_the_version_is_raised_above_the_base_branchs_tip(self):
+        # Another PR's release on the base since this one branched: users already have that version.
+        for pr_version, finding in (("1.0.0", ["tui"]), ("1.0.1", ["tui"]), ("1.1.0", []), ("1.0.10", [])):
+            with self.subTest(pr_version=pr_version):
+                self.git("switch", "-q", "-C", "main", self.root)
+                self.write("mods/tui/.claude-plugin/plugin.json", {"name": "tui", "version": "1.0.1"})
+                self.commit()
+                self.git("switch", "-q", "-C", "pr", self.root)
+                self.write("mods/tui/hooks/a.ts", "b")
+                self.write("mods/tui/.claude-plugin/plugin.json", {"name": "tui", "version": pr_version})
+                self.commit()
+                self.assertEqual(self.missing(), finding)
+
+    def test_the_version_is_the_manifests_else_the_marketplace_entrys_else_the_commit(self):
+        # Claude Code's order (wiki, 2026-12-15-marketplace-distribution-of-mods): with neither set, each commit is a
+        # version of its own, so every change reaches users.
+        for base_entry, pr_entry, finding in (
+                ({"version": "2.0.0"}, {"version": "2.0.0"}, ["tui"]),
+                ({"version": "2.0.0"}, {"version": "2.0.1"}, []),
+                ({"version": "1.0.0-beta.1"}, {"version": "1.0.0-beta.1"}, ["tui"]),
+                ({"version": "1.0.0-beta.1"}, {"version": "1.0.0-beta.2"}, []),
+                ({}, {}, [])):
+            with self.subTest(base_entry=base_entry, pr_entry=pr_entry):
+                for branch, entry in (("main", base_entry), ("pr", pr_entry)):
+                    self.git("switch", "-q", "-C", branch, self.root if branch == "main" else "main")
+                    self.write(".claude-plugin/marketplace.json", {"name": "m", "owner": {"name": "o"}, "plugins": [
+                        dict(name="tui", source="./mods/tui", **entry)]})
+                    self.write("mods/tui/.claude-plugin/plugin.json", {"name": "tui"})
+                    self.write("mods/tui/hooks/a.ts", branch)
+                    self.commit()
+                self.assertEqual(self.missing(), finding)
+                if finding:
+                    self.assertIn(".claude-plugin/marketplace.json", self.release().stdout)
+
+    def test_a_plugin_is_listed_by_a_relative_path_or_a_bare_name_under_the_plugin_root(self):
+        # Claude Code 2.1.348 resolves a bare source name under `metadata.pluginRoot`, and `./` from the marketplace's
+        # root, the repository's; a source object (github, url, npm) has no files here.
+        github = {"name": "ext", "source": {"source": "github", "repo": "o/ext"}}
+        for market, change, finding in (
+                ({"metadata": {"pluginRoot": "./mods"}, "plugins": [{"name": "tui", "source": "tui"}, github]},
+                 "mods/tui/hooks/a.ts", ["tui"]),
+                ({"plugins": [{"name": "tui", "source": "tui"}]}, "mods/tui/hooks/a.ts", []),
+                ({"plugins": [{"name": "tui", "source": "./", "version": "1.0.0"}]}, "README.md", ["tui"])):
+            with self.subTest(market=market):
+                for branch in ("main", "pr"):
+                    self.git("switch", "-q", "-C", branch, self.root if branch == "main" else "main")
+                    self.write(".claude-plugin/marketplace.json", dict(name="m", owner={"name": "o"}, **market))
+                    self.write(change, branch)
+                    self.commit()
+                self.assertEqual(self.missing(), finding)
+
+    def test_it_reads_the_repository_from_any_folder_in_it(self):
+        self.write(".claude-plugin/marketplace.json", {"name": "m", "owner": {"name": "o"},
+                                                       "plugins": [{"name": "tui", "source": "./"}]})
+        self.write(".claude-plugin/plugin.json", {"name": "tui", "version": "1.0.0"})
+        self.git("switch", "-q", "-C", "main")
+        self.commit()
+        self.git("switch", "-q", "-C", "pr")
+        self.write("mods/tui/hooks/a.ts", "b")
+        self.commit()
+        self.assertEqual(self.missing(cwd=os.path.join(self.repo, "mods", "tui")), ["tui"])
+
+    def test_a_repository_without_a_marketplace_has_no_finding(self):
+        self.git("rm", "-q", ".claude-plugin/marketplace.json")
+        self.git("switch", "-q", "-C", "main")
+        self.commit()
+        self.git("switch", "-q", "-C", "pr")
+        self.write("mods/tui/hooks/a.ts", "b")
+        self.commit()
+        self.assertEqual(self.missing(), [])
+
+    def test_a_commit_or_marketplace_it_cannot_read_fails_with_the_reason(self):
+        self.write(".claude-plugin/marketplace.json", "{ not json")
+        self.commit()
+        for base, head, reason in (("nosuch", "pr", "nosuch"), ("main", "pr", "marketplace.json")):
+            with self.subTest(base=base):
+                p = self.release(base, head)
+                self.assertEqual((p.returncode, p.stdout), (1, ""))
+                self.assertIn("release failed", p.stderr)
+                self.assertIn(reason, p.stderr)
+
+    def test_a_file_moved_out_of_a_listed_plugin_changes_its_files(self):
+        self.git("mv", "mods/tui/hooks/a.ts", "docs-a.ts")
+        self.commit()
+        self.assertEqual(self.missing(), ["tui"])
+
+
 class PatternTimeTest(unittest.TestCase):
     """A failed search must stay fast: a hook killed at its timeout lets the command run. 24 repeats took the old,
     ambiguous patterns about 5 s (doubling with each one), so a regression fails here instead of hanging."""
@@ -1242,6 +1398,18 @@ class FixStepTest(unittest.TestCase):
         # Round 2, the owner's decision: only a change to what an entry records needs its update.
         for anchor in ("`## devops manifest`", "what an entry records"):
             self.assertIn(anchor, check[:check.index("a finding is a claim to check")])
+
+    def test_a_listed_plugins_change_without_a_release_is_a_finding_every_round_fixes(self):
+        # #342 (spec #334, the owner's Q103): the built-in review knows nothing of a marketplace's releases, so the
+        # session adds each finding `gate.py release` prints (ReleaseTest) as its own, beside the manifest one, before
+        # step 4 checks every finding. A later round still fixes it, as the manifest finding: a change merged without
+        # its release never reaches users.
+        check = self.step("4. **Check the findings.**")
+        before = check[:check.index("a finding is a claim to check")]
+        for anchor in ('gate.py" release origin/<baserefname> <headrefoid>', "`" + MISSING.strip() + "`"):
+            self.assertIn(anchor, before)
+        fixes = self.step("5. **Fixes.**")
+        self.assertIn("release finding", fixes[fixes.index("round 2"):])
 
     def test_a_claim_about_another_program_is_settled_by_running_it(self):
         # SIM 0024 (#148): a finding's claim about how bash reads a quote was "verified" by reading the guard, never
