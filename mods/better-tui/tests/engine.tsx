@@ -1,5 +1,6 @@
-// The world beneath the plugin for the status bar's tests (bar.test.tsx, overflow.test.tsx): what the engine answers
-// the mod's reads with, and the events it raises, each in the shape the engine sends.
+// The world beneath the plugin for the status bar's, the background's and the generated themes' tests (bar.test.tsx,
+// overflow.test.tsx, background.test.tsx, theme.test.tsx): what the engine answers the mod's reads and writes with, and
+// the events it raises, each in the shape the engine sends.
 import { mock, type TestBody } from 'claude-code/testing'
 
 export type On = Parameters<TestBody>[1]
@@ -53,10 +54,15 @@ export const engine = (
     model?: () => string
     label?: () => string | undefined
     vcs?: () => object | null
-    /** Each file's JSON, or its text as a string; read again at every call, so a test may change or drop one. */
+    /**
+     * Each file's JSON, or its text as a string; read again at every call, so a test may change or drop one. A write
+     * lands here as its text, so a test reads back what the mod wrote.
+     */
     files?: Record<string, object | string>
     env?: Record<string, string>
     mode?: () => string | undefined
+    /** Each file call as it reaches the files, `<event> <path>` (forward slashes): a test counts reads and writes. */
+    calls?: string[]
   } = {},
 ) => {
   const time = mock.clock(on, { now: NOW })
@@ -82,8 +88,13 @@ export const engine = (
     return at.plugin === 'engine' && at.key === 'mode' && options.mode !== undefined ? { value: { value: options.mode(), version: 1 } as never } : next(e)
   })
   const files: Record<string, object | string> = options.files ?? { [USER_SETTINGS]: { autoCompactWindow: 300_000, effortLevel: 'high' } }
+  const at = (event: string, path: string) => {
+    const slashed = path.replace(/\\/g, '/')
+    options.calls?.push(`${event} ${slashed}`)
+    return slashed
+  }
   on('fs.read', (_, e) => {
-    const file = files[e.path.replace(/\\/g, '/')]
+    const file = files[at('fs.read', e.path)]
 
     if (file === undefined) {
       throw new Error('ENOENT')
@@ -91,11 +102,17 @@ export const engine = (
 
     return { value: typeof file === 'string' ? file : JSON.stringify(file) }
   })
-  on('fs.exists', (_, e) => ({ value: files[e.path.replace(/\\/g, '/')] !== undefined }))
+  // A write (d.ts 2.1.348 `fs.write` at 10561: `{ path, text }`, `text` always) lands as the file's text, its folders
+  // made as needed; with no `ifVersion` it answers nothing (the result `void | StoreSetResult` at 10918).
+  on('fs.write', (_, e) => {
+    files[at('fs.write', e.path)] = e.text
+    return { value: undefined }
+  })
+  on('fs.exists', (_, e) => ({ value: files[at('fs.exists', e.path)] !== undefined }))
   // A folder's entries (2.1.348 d.ts `fs.list` at 10922, FsEntry at 7641), from the files under it;
   // rejects where no file is under it, as for a folder that is not there.
   on('fs.list', (_, e) => {
-    const dir = `${e.path.replace(/\\/g, '/').replace(/\/$/, '')}/`
+    const dir = `${at('fs.list', e.path).replace(/\/$/, '')}/`
     const names = Object.keys(files).filter(path => path.startsWith(dir)).map(path => path.slice(dir.length))
 
     if (names.length === 0) {

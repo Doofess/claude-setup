@@ -24,9 +24,10 @@ import {
 import { envBackground, fragmentFolders, isSettingsText, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from './background'
 import { nerdFont, terminalFont, vscodeFont, vscodeSettings } from './font'
 import { type AgentColour, chipOf, conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks, type Palette, type Role } from './colour'
-import { addPlugin, colourOf, definitions, keptColour } from './definitions'
+import { addPlugin, colourOf, type Definitions, definitions, keptColour } from './definitions'
 import { folders } from './home'
 import { neon, NEON_MS } from './neon'
+import { generatedTheme } from './theme'
 
 export type { BarData, Overflow, Palette, Role, TurnRecord }
 export { compactWindow, conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks }
@@ -414,6 +415,36 @@ const agentTick = atom({ plugin: 'better-tui', key: 'agentTick' } as const, 0)
  * at the finish itself. Finished rows read this one, not the tick, so they redraw then and not every second.
  */
 const agentChange = atom({ plugin: 'better-tui', key: 'agentChange' } as const, 0)
+
+/**
+ * The colour a draw gives agent `type`: the one kept, read with no file (#353: no file is read in a draw). A type not
+ * looked up yet (a row the mod never saw spawn, as after a hot reload) is looked up once the draw is over (`pending`
+ * holds it until then), and every agent row, running or finished, is drawn again with it.
+ */
+function drawnColour($: EngineInterface, defs: Definitions, pending: Set<string>, type: string): Promise<AgentColour | undefined> {
+  if (!defs.colours.has(type) && !pending.has(type)) {
+    pending.add(type)
+
+    try {
+      $.clock.after(0, () => void lookUpLater($, defs, pending, type).catch(() => undefined))
+    } catch {
+      // A clock that refuses the wait: the row keeps its plain name.
+    }
+  }
+
+  return keptColour(defs, type)
+}
+
+async function lookUpLater($: EngineInterface, defs: Definitions, pending: Set<string>, type: string): Promise<void> {
+  // Kept from here on, so no draw asks for it again.
+  const found = colourOf($, defs, type)
+  pending.delete(type)
+
+  if ((await found) !== undefined) {
+    await update($, agentTick, n => n + 1)
+    await update($, agentChange, n => n + 1)
+  }
+}
 
 /** A record changed: running rows redraw on the tick; a finished record's change reaches its row through agentChange. */
 async function bump($: Parameters<typeof update>[0], record: AgentRecord): Promise<void> {
@@ -847,14 +878,64 @@ async function noColourIn($: EngineInterface): Promise<boolean> {
  * terminal's font setting, where it names a Nerd Font, has them, and any other font, or one the mod cannot read, not.
  */
 async function noGlyphsIn($: EngineInterface, terminal?: TerminalFiles): Promise<boolean> {
-  const set = await envOf($.env.get('BETTER_TUI_NERD_FONT'))
+  const set = await glyphsSet($)
 
-  if (set === '1' || set === '0') {
-    return set === '0'
+  if (set !== undefined) {
+    return set
   }
 
   const font = await fontIn($, terminal)
   return font === undefined || !nerdFont(font)
+}
+
+/** Whether the font lacks the glyphs as BETTER_TUI_NERD_FONT says it (1 or 0), with no file read; else undefined. */
+async function glyphsSet($: EngineInterface): Promise<boolean | undefined> {
+  const set = await envOf($.env.get('BETTER_TUI_NERD_FONT'))
+
+  return set === '1' || set === '0' ? set === '0' : undefined
+}
+
+/** Whether the font lacks the Nerd Font glyphs, as last found (`none`), and whether a lookup after a draw is asked for. */
+type Glyphs = { none?: boolean; finding?: boolean }
+
+/** Bumped when the font is found after a draw that drew words for want of it (after a hot reload): those rows redraw. */
+const fontFound = atom({ plugin: 'better-tui', key: 'fontFound' } as const, 0)
+
+/**
+ * Whether a draw goes without the glyphs: as the session's start found it, or BETTER_TUI_NERD_FONT says. Where neither
+ * has (after a hot reload, which raises no session.start), words, as a draw reads no file (#353): the font is found
+ * once the draw is over, and the rows that drew words are drawn again with it.
+ */
+async function drawnGlyphs($: EngineInterface, glyphs: Glyphs): Promise<boolean> {
+  glyphs.none ??= await glyphsSet($)
+
+  if (glyphs.none !== undefined) {
+    return glyphs.none
+  }
+
+  await read($, fontFound)
+
+  if (glyphs.finding !== true) {
+    glyphs.finding = true
+
+    try {
+      $.clock.after(0, () => void findGlyphs($, glyphs).catch(() => undefined))
+    } catch {
+      glyphs.finding = false
+    }
+  }
+
+  return true
+}
+
+async function findGlyphs($: EngineInterface, glyphs: Glyphs): Promise<void> {
+  try {
+    glyphs.none ??= await noGlyphsIn($)
+  } finally {
+    glyphs.finding = false
+  }
+
+  await update($, fontFound, n => n + 1)
 }
 
 /**
@@ -1012,6 +1093,44 @@ async function useBackground($: EngineInterface, background: string | undefined)
 }
 
 /**
+ * Keeps the generated theme of `background`'s kind (theme.ts) current in the config folder's `themes`: written there
+ * only where the file's text would change, as another session of that kind may have written it already (a missing or
+ * unreadable file is written). A file it cannot write stays as it was. None under NO_COLOR, where no theme applies
+ * (2.1.348, observed), nor where no config folder is known.
+ */
+async function keepTheme($: EngineInterface, background: string): Promise<void> {
+  const { config } = await folders($)
+
+  if (config === '' || (await noColourIn($))) {
+    return
+  }
+
+  const { file, text } = generatedTheme(background)
+  const path = `${config}/themes/${file}`
+
+  if ((await $.fs.read(path).catch(() => undefined)) !== text) {
+    await $.fs.write(path, text).catch(() => undefined)
+  }
+}
+
+/** The background a session last kept its generated theme current for, lower case; none before its start. */
+type Themed = { background?: string }
+
+/**
+ * Keeps the generated theme current for the background found (#358): at a session's start (which empties `themed`
+ * first) for the background found, and on a change of Terminal's settings only where the background changed with it.
+ * None where no background was found (a settings file that cannot be read now keeps the last).
+ */
+async function themeFor($: EngineInterface, themed: Themed, background: string | undefined): Promise<void> {
+  if (background === undefined || background.toLowerCase() === themed.background) {
+    return
+  }
+
+  themed.background = background.toLowerCase()
+  await keepTheme($, background)
+}
+
+/**
  * Gathers the bar's figures and writes them to `barAtom` when they changed: usage, the model and its display name,
  * the working copy, the auto-compact window, and the effort (`effort` given: a request or `/effort` said it, null for
  * none; not given, the last one, or before any said it the settings'). A plan window keeps its last report. While the
@@ -1109,8 +1228,11 @@ export const register: Register = on => {
   const any = (test: (a: AgentRecord) => boolean) => [...agents.values()].some(test)
 
   // The colour each agent type's definition sets (definitions.ts), read once per type, and the plugin roots its
-  // plugin agents' definitions are under. A hot reload empties both: the next spawn or draw of a type reads it again.
+  // plugin agents' definitions are under. A hot reload empties both: the next spawn of a type, or the lookup after a
+  // draw of one (`drawnColour`), reads it again.
   const defs = definitions()
+  // The types a draw found no colour kept for, until their lookup after the draw starts (`drawnColour`).
+  const lookingUp = new Set<string>()
 
   // The newest AGENTS_KEPT finished records stay, and every running one; an older finished row is then drawn as the
   // kind the mod never saw, on a redraw that reaches it (a resize redraws the whole transcript). A record is a few
@@ -1149,13 +1271,16 @@ export const register: Register = on => {
 
   // The status bar's sources (Sources), and whether the font has the Nerd Font glyphs.
   const sources: Sources = { minute: { at: 0 } }
-  const glyphs: { none?: boolean } = {}
+  const glyphs: Glyphs = {}
 
   // The session's slash command names, asked for at most once a turn: the first row that needs them asks, and they
   // go stale at the main loop's turn end (or a session start), as commands come and go between turns (a skill
   // written, a plugin turned off; /clear, /resume and /branch raise no session.start).
   let commandNames = new Set<string>()
   let commandsFresh = false
+
+  // The background the session last kept its generated theme current for (`themeFor`).
+  const themed: Themed = {}
 
   on('session.start', async ($, e, next) => {
     interactive = e.isInteractive
@@ -1167,7 +1292,10 @@ export const register: Register = on => {
     // from which every colour the mod draws comes.
     const terminal = await readTerminal($)
     glyphs.none = await noGlyphsIn($, terminal)
-    await useBackground($, await findBackground($, undefined, terminal))
+    const background = await findBackground($, undefined, terminal)
+    await useBackground($, background)
+    themed.background = undefined
+    await themeFor($, themed, background)
 
     // The bar's figures, and from now on each minute: its session time and reset times move with the clock.
     sources.interactive = interactive
@@ -1199,7 +1327,9 @@ export const register: Register = on => {
     const result = await next(e)
 
     if ((await backgroundFiles($)).some(path => samePath(path, e.file_path))) {
-      await useBackground($, await findBackground($, e.file_path))
+      const background = await findBackground($, e.file_path)
+      await useBackground($, background)
+      await themeFor($, themed, background)
     }
 
     return result
@@ -1769,13 +1899,13 @@ export const register: Register = on => {
       commandsFresh = true
     }
 
-    glyphs.none ??= await noGlyphsIn($)
+    const none = await drawnGlyphs($, glyphs)
 
     if (name !== undefined && commandNames.has(name)) {
       return (
         <Box borderStyle="round" borderColor={ink.permissionMark} paddingX={1}>
           <Text color={ink.permission} bold>
-            {`${icon(glyphs.none, '\u{F120}', '  ')}You ran ${text}`}
+            {`${icon(none, '\u{F120}', '  ')}You ran ${text}`}
           </Text>
         </Box>
       )
@@ -1784,7 +1914,7 @@ export const register: Register = on => {
     // Read at every draw, so a row the screen showed before its `session.append` draws its time once bound.
     const { value } = await $.state.get({ plugin: 'better-tui', key: 'promptTimes' })
     const at = rowTime(Array.isArray(value) ? value : [], e.requestId, promptKey(text))
-    const header = `${icon(glyphs.none, '\u{F007}', '  ')}You prompted${at === null ? '' : ` · ${clock(at)}`}`
+    const header = `${icon(none, '\u{F007}', '  ')}You prompted${at === null ? '' : ` · ${clock(at)}`}`
 
     return (
       <Box flexDirection="column" borderStyle="round" borderColor={ink.claudeMark} paddingX={1}>
@@ -1813,12 +1943,12 @@ export const register: Register = on => {
     const { command, args, isErrored } = e.props
     const role: Role = isErrored ? 'error' : 'permission'
     const colour = ink[role]
-    glyphs.none ??= await noGlyphsIn($)
+    const none = await drawnGlyphs($, glyphs)
 
     return (
       <Box flexDirection="column" borderStyle="round" borderColor={ink[markOf(role)]} paddingX={1}>
         <Text color={colour} bold>
-          {`${icon(glyphs.none, '\u{F120}', '  ')}/${command}${args === '' ? '' : ` ${args}`}`}
+          {`${icon(none, '\u{F120}', '  ')}/${command}${args === '' ? '' : ` ${args}`}`}
         </Text>
         {inner}
       </Box>
@@ -1835,8 +1965,7 @@ export const register: Register = on => {
 
     const { Box, Text } = $.ui.resolve(e)
     const ink = await inkOf($, colouring)
-    glyphs.none ??= await noGlyphsIn($)
-    const none = glyphs.none
+    const none = await drawnGlyphs($, glyphs)
 
     // Every row the mod draws here puts its icon and verb in the permission colour, an Agent row's too. Reads, searches
     // and (in fullscreen) shell commands fold into the engine's ToolGroup count line, which the mod leaves as it is.
@@ -1847,9 +1976,10 @@ export const register: Register = on => {
 
       // Only a running row reads the tick, so a finished one is not drawn again each second. A finished row with a
       // record reads agentChange: its end, and any change after it (a SendMessage resume), draw it again.
+      // A finished row the mod never saw spawn reads agentChange too: its type's colour, looked up after its draw.
       if (record === undefined ? running : runs(record)) {
         await read($, agentTick)
-      } else if (record !== undefined) {
+      } else {
         await read($, agentChange)
       }
 
@@ -1857,7 +1987,7 @@ export const register: Register = on => {
       if (record === undefined) {
         const type = asString(field(input, 'subagent_type')) || 'general-purpose'
         const verb = agentVerb(running)
-        const name = agentName(ink, await colourOf($, defs, type), type)
+        const name = agentName(ink, await drawnColour($, defs, lookingUp, type), type)
         const head = `${icon(none, '\u{F0C0}')}${verb}${name.map(run => run.text).join('')}  `
 
         return (
@@ -1884,7 +2014,7 @@ export const register: Register = on => {
       const pulsing = record.finishedAt === undefined && familyOf(row.model ?? '') === 'fable'
       const pulse = pulsing ? neon(await read($, neonTick)) : undefined
       // The agent's name on a chip of the colour its definition sets (#331, #348), else in the text colour.
-      const head = agentHead(ink, await colourOf($, defs, row.type), row, pulse, none)
+      const head = agentHead(ink, await drawnColour($, defs, lookingUp, row.type), row, pulse, none)
       const mark = isInterrupted ? ' (stopped)' : isErrored ? ' ✗' : ''
       const tail = `   ${row.elapsed} · ${row.tokens}`
       const fixed = icon(none, '\u{F0C0}').length + cellsOf(head) + 2 + mark.length + tail.length
@@ -1926,7 +2056,7 @@ export const register: Register = on => {
   // tree "stands for everything after the row's pointer, connector and bullet"; not raised for `main`). A tree loses the
   // engine's right column (observed, agent-wiki shared/notes/claude-code/2026-12-16-light-bg-grey-text-2.1.348.md,
   // section 3), so the mod draws the time and tokens there itself, at the body's right edge. The draw reads only what
-  // the mod holds: the agent's record, the props, the colour its spawn looked up, the palette; no file.
+  // the mod holds: the agent's record, the props, the colour its type's lookup kept (`drawnColour`), the palette; no file.
   on('ui.render', { component: 'AgentRow' }, async ($, e, next) => {
     const props = e.props
 
@@ -1939,8 +2069,8 @@ export const register: Register = on => {
     const { Box, Text } = $.ui.resolve(e)
     const ink = await inkOf($, colouring)
     // Whether the font has the icons, as the session's start found it; a draw reads no font setting, so before that
-    // (after a hot reload) words alone.
-    const none = glyphs.none ?? true
+    // (after a hot reload) words, until the font is found after the draw.
+    const none = await drawnGlyphs($, glyphs)
     const now = await $.clock.now()
     // The agent's record; for one the mod never saw spawn (after a hot reload), the same words from its props, whose
     // finished agent's end is not among them.
@@ -1968,7 +2098,7 @@ export const register: Register = on => {
     const row = agentRow(seen, now)
     const pulsing = running && familyOf(row.model ?? '') === 'fable'
     const pulse = pulsing ? neon(await read($, neonTick)) : undefined
-    const head = agentHead(ink, await keptColour(defs, row.type), row, pulse, none)
+    const head = agentHead(ink, await drawnColour($, defs, lookingUp, row.type), row, pulse, none)
     const tail = record === undefined && !running ? row.tokens : `${row.elapsed} · ${row.tokens}`
     // `columns` is a top-level row's body; a nested row's connector takes two of them a level (d.ts 2.1.348, AgentRow).
     // The levels: its parent, then each parent's own as the mod saw it spawn (a parent it never saw ends the count).
@@ -2015,8 +2145,7 @@ export const register: Register = on => {
     }
 
     colouring.none ??= await noColourIn($)
-    glyphs.none ??= await noGlyphsIn($)
-    const { line } = at(e.props.columns, colouring.none, !glyphs.none)
+    const { line } = at(e.props.columns, colouring.none, !(await drawnGlyphs($, glyphs)))
     const { Text } = $.ui.resolve(e)
 
     // One Text, so a row narrower than the layout cuts its end instead of wrapping onto a second line.
@@ -2040,12 +2169,12 @@ export const register: Register = on => {
     const footer = await read($, footerAtom)
     // The live permission mode: a get while drawing redraws the line on Shift+Tab (2.1.346, observed within 4 ms).
     const { value: mode } = await $.state.get({ plugin: 'engine', key: 'mode' })
-    glyphs.none ??= await noGlyphsIn($)
+    const none = await drawnGlyphs($, glyphs)
 
     const { hint } = e.props
     const defaultHint = hint.startsWith('? for shortcuts')
     const plain = isPlainHint(hint)
-    const withShield = (label: number) => (label === 0 || !plain || glyphs.none ? hint : `${SHIELD} ${hint}`)
+    const withShield = (label: number) => (label === 0 || !plain || none ? hint : `${SHIELD} ${hint}`)
     const pass = (shown: string) => next(shown === hint ? e : { ...e, props: { ...e.props, hint: shown } })
     // The default mode's own hint never has a label in front; where no mode is served, the widest one is reserved.
     const label = defaultHint ? 0 : typeof mode === 'string' ? (LABEL_CELLS[mode] ?? MODE_LABEL) : MODE_LABEL
@@ -2058,7 +2187,7 @@ export const register: Register = on => {
     const columns = e.viewport?.columns ?? 80
     colouring.none ??= await noColourIn($)
     // The status line's own width, as its last draw found it; before that draw, the footer's as the engine keeps it.
-    const record: Overflow = { ...laidAt(footer?.columns ?? columns - MARGIN, colouring.none, !glyphs.none).overflow, label }
+    const record: Overflow = { ...laidAt(footer?.columns ?? columns - MARGIN, colouring.none, !none).overflow, label }
     const cells = [...shown].length
 
     const overflow: Overflow = record // for the closures below

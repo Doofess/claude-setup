@@ -927,15 +927,33 @@ test("an agent's definition is found by the name it gives, in the project's fold
   }
 })
 
-test("a row the mod never saw spawn (as after a hot reload) draws its agent's name on its chip too", async ($, on) => {
+test("a row the mod never saw spawn (as after a hot reload) reads no file while it draws, and takes its chip once the definition is read after", async ($, on) => {
+  // #353: no file is read in a draw. The type's colour is looked up after the draw, and the row drawn again with it.
+  const time = mock.clock(on)
   engine(on)
-  files(on, { [`${PROJECT_AGENTS}/worker.md`]: definition('worker', 'cyan') })
+  const reads = files(on, { [`${PROJECT_AGENTS}/worker.md`]: definition('worker', 'cyan') })
 
-  const ui = await $.ui.mount(ROW('never-seen'))
-  expect(await line(ui)).toBe('\uf0c0 Running Agent  worker   Implement Task 1')
-  expect((await ui.find({ type: 'Text', text: /^ worker $/ }))?.props).toMatchObject({ color: INK.chipText, backgroundColor: INK.chipCyan })
-  expect((await ui.find({ type: 'Text', text: /Implement Task 1/ }))?.props.color).toBe(INK.text)
-  await ui.unmount()
+  const running = await $.ui.mount(ROW('never-seen'))
+  const stopped = await $.ui.mount(ROW('never-stopped', { isRunning: false }))
+  expect(reads).toEqual([])
+  expect(await line(running)).toBe('\uf0c0 Running Agent worker  Implement Task 1')
+  expect(await line(stopped)).toBe('\uf0c0 Ran Agent worker  Implement Task 1')
+
+  await time.advance(1)
+  expect(reads).toEqual([`${PROJECT_AGENTS}/`, `${PROJECT_AGENTS}/worker.md`])
+
+  for (const [ui, verb] of [[running, 'Running'], [stopped, 'Ran']] as const) {
+    expect(await line(ui)).toBe(`\uf0c0 ${verb} Agent  worker   Implement Task 1`)
+    expect((await ui.find({ type: 'Text', text: /^ worker $/ }))?.props).toMatchObject({ color: INK.chipText, backgroundColor: INK.chipCyan })
+    expect((await ui.find({ type: 'Text', text: /Implement Task 1/ }))?.props.color).toBe(INK.text)
+    await ui.unmount()
+  }
+
+  // Looked up once: a later draw of the type reads nothing more.
+  const again = await $.ui.mount(ROW('never-again'))
+  await time.advance(1)
+  expect(reads).toHaveLength(2)
+  await again.unmount()
 })
 
 /** The Texts of a row from its verb to its separator: each one's words, colour, fill and boldness. */
@@ -1194,13 +1212,14 @@ test('an agent the mod never saw spawn (as after a hot reload) is drawn from its
   const running = await $.ui.mount(
     TASK('never-seen', { type: 'blue-agent', model: 'claude-opus-5-5', effort: 'xhigh', label: 'Reading the spec\nthen the tests', tokenCount: 13_800, startTime: 5_000 }),
   )
-  expect(await line(running)).toMatch(/^Running Agent blue-agent · Opus · xhigh {2}Reading the spec +1m 0s · 14k$/)
+  // BETTER_TUI_NERD_FONT says the font has the icons (an env read, no file): the robot and the bolt.
+  expect(await line(running)).toMatch(/^Running Agent blue-agent · \u{F06A9} Opus \u{F0E7} xhigh {2}Reading the spec +1m 0s · 14k$/u)
   expect(cells(await line(running))).toBe(100)
   await running.unmount()
 
   // Finished, its end is not in the props: the right column holds the tokens alone. An effort may be a number.
   const done = await $.ui.mount(TASK('never-seen', { taskStatus: 'completed', status: 'completed', model: 'claude-opus-5-5', effort: 7, tokenCount: 950 }))
-  expect(await line(done)).toMatch(/^Ran Agent worker · Opus · 7 {2}done +950$/)
+  expect(await line(done)).toMatch(/^Ran Agent worker · \u{F06A9} Opus \u{F0E7} 7 {2}done +950$/u)
   expect(cells(await line(done))).toBe(100)
   await done.unmount()
 
@@ -1299,7 +1318,7 @@ test("the row is the body alone: no bullet, connector or pointer of the engine's
 })
 
 test('past a thousand agent types only the newest thousand keep their colour: an older one is read again',{ plugins: [{ name: 'many', register: () => {} }], timeoutMs: 60_000 }, async ($, on) => {
-  mock.clock(on)
+  const time = mock.clock(on)
   engine(on)
   const tree: Record<string, string> = {}
   const reads = files(on, tree)
@@ -1327,8 +1346,12 @@ test('past a thousand agent types only the newest thousand keep their colour: an
 
   expect([read(0), read(1000)]).toEqual([1, 1])
 
-  // a1000 is among the newest thousand: kept. a0 dropped out as a1000 came: read again, and drawn in its colour.
+  // a1000 is among the newest thousand: kept. a0 dropped out as a1000 came: its row's draw reads no file (#353), so it
+  // draws the name plain; a0 is read again after the draw, and drawn in its colour from then on.
   await spawnAs($, type(1000), 'tu-again-1000')
+  expect(await nameLook($, type(0), 'tu-0')).toEqual(PLAIN)
+  expect([read(0), read(1000)]).toEqual([1, 1])
+  await time.advance(1)
   expect(await nameLook($, type(0), 'tu-0')).toEqual(chip('chipGreen'))
   expect([read(0), read(1000)]).toEqual([2, 1])
 })
