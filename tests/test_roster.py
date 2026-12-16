@@ -878,6 +878,25 @@ class RosterTest(unittest.TestCase):
         for token in (LEAD_LAUNCH, designer, "a second `--settings`"):
             self.assertIn(token, step)
 
+    def test_a_probe_that_falls_back_to_the_real_config_says_so_in_the_report(self):
+        # #365 (SIM 0061 attempt 2): a brief asked for a scratch config, the probe had no login there and ran on the
+        # real config, said only in a friction line. The `claude -p` probe step (not a capture.ps1 demo, which runs on
+        # the real config by design) names both causes and puts the fallback, with what it may leave behind, in the
+        # report; no credential is copied to make the scratch folder work.
+        step = self.section("engine-scout", "Sources, strongest first")
+        step = step[step.index("3. **A live probe**"):step.index("\n4. ")]
+        lines = [line for line in step.splitlines() if "scratch config" in line and "real config" in line]
+        self.assertEqual(len(lines), 1, step)
+        for token in ("no login", "trust", "report", "`~/.claude/projects/`", "session state"):
+            self.assertIn(token, lines[0])
+        self.assertNotIn("friction", lines[0])
+        self.assertIn("`.credentials.json`", step)
+        # #365 review: the clean-up trap removes only the probe's own files; what it leaves in the real config stays.
+        removes = [line for line in self.section("engine-scout", "Probe traps").splitlines() if "Remove" in line]
+        self.assertEqual(len(removes), 1)
+        for token in ("real config", "stays"):
+            self.assertIn(token, removes[0])
+
     def test_every_tracked_top_level_entry_has_a_builder_and_the_global_ones_are_on_the_map(self):
         # #94 item 10: workflows/ shipped with no builder and was missing from "What lives where". #103 (the user,
         # 2026-11-30): tests/run.py and the lint and package pins had none either. Each tracked top-level file and folder
