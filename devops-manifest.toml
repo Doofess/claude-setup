@@ -45,6 +45,7 @@ replaced_by = "Claude Code's built-in Explore agent"
 [feature.agent-installer-dev]
 name = "installer-dev builder"
 status = "shipped"
+spec = "#334"
 area = "skill-writer"
 does = "The roster's Opus high builder for installer tickets (install.ps1, the launchers, the template, terminal/, clean_slate.py, shell_matrix.py, the lint and package pins), in a worktree of its own per ticket; it preloads Matt's tdd and tests at its standing seams."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
@@ -285,6 +286,7 @@ replaced_by = "the wiki's dated pages (decisions, plans, findings) and the specs
 [feature.docs-terminal-readme]
 name = "Terminal profile note"
 status = "shipped"
+spec = "#334"
 area = "docs-writer"
 does = "terminal/README.md, four lines on the terminal/ files: profile.json, this PC's measured Windows Terminal font (the face and cell height), how install.ps1 writes it (-KeepFont and -SkipFont) with no colour scheme since #324, the no-Nerd-Font switch the mod's icons need, and vscode.json and vscode-retired.json (the VS Code font and contrast, and the Campbell colours an install takes back)."
 needs = ["feature:installer-terminal-font", "feature:installer-no-nerd-font", "feature:installer-vscode-terminal"]
@@ -465,6 +467,7 @@ replaced_by = "nothing"
 [feature.installer-check]
 name = "Installer -Check and the Same experience table"
 status = "shipped"
+spec = "#334"
 area = "installer-dev"
 does = "Ends every run with the `Same experience` table (name, expected, actual, then ok, FAIL or kept) of what decides the screen and the setup, and fails the run on any FAIL row; `-Check` runs only the mod check and the table, and writes, backs up, fetches and installs nothing. Since #324 there is no status bar check, no colour scheme row, a `Claude Code theme` row that fails only a missing custom theme, a `Status line command` row that expects none of ours, and a `No-Nerd-Font switch` row. `-Check -Project <clone>` prints that clone's rows alone: its plugins, its shared memory, and for a project with a lead agent the `Lead settings` row first."
 decided = "#17, #47, #92, #285 (#294, #293), #317, #324"
@@ -1349,6 +1352,7 @@ decided = "#24, #26, #317, #321"
 [feature.shell-matrix]
 name = "Shell matrix"
 status = "shipped"
+spec = "#334"
 area = "installer-dev"
 does = "shell_matrix.py starts Windows PowerShell, PowerShell 7, Git Bash and cmd as Windows Terminal does and runs the installer's -Check -Json, claude --version and python in each, printing a column per shell and exiting 1 when a shell is missing or differs. No status bar column or probe since #324 (the mod draws the bar), and -KeepScheme is no longer passed on."
 needs = ["feature:installer-check-json", "feature:installer-launchers"]
@@ -1500,6 +1504,7 @@ decided = "#45, #75"
 [feature.skill-live-check-frozen-copy]
 name = "Live checks on a frozen copy"
 status = "planned"
+spec = "#334"
 area = "skill-writer"
 does = "A live check loads a frozen copy of the commit the builder reported (a detached worktree at that commit, or a copy of the mod in a scratch folder), through capture.ps1 and a --settings file for the owner's own window, so the builder's later edits never reload the mod under check."
 needs = ["feature:skill-live-check-capture"]
