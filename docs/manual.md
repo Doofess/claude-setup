@@ -114,7 +114,7 @@ The font is read when the session starts, so a font change needs a restart. In a
   those lines as they are.
 - **Agents** get a row showing the agent type, its model and effort, what it's doing right now, how long it has been
   running and how many tokens it has used. Its icon and verb (`Running Agent`, then `Ran Agent`) are in the
-  permission colour too. The model and effort
+  permission colour too, and a colon in the text colour follows the verb before the agent's name. The model and effort
   are drawn in the mod's own colours, as on its status bar but held still and with Fable in magenta: Opus, Sonnet, Haiku and Fable each in a
   colour of its own (Fable in magenta, apart from the verb's lavender and from every level's colour), Mythos in the
   text colour; each level in its own colour, the bolt before it too, with xhigh violet and its middle letter bold,
@@ -195,12 +195,12 @@ user-level custom one) to Claude Code's `dark` or `light`, recording the value i
 custom theme of your own) stays. The retired `~/.claude/themes/clear.json` is deleted after a copy goes into the run's
 backup. The `Claude Code theme` row fails each retired theme until then, `custom:clear` even while its file is there.
 
-![A real session on a dark background: a prompt card with its time, a finished `Ran Agent` row with the researcher agent's name on a blue chip (Opus, high effort, 2s, 15k tokens), Claude's replies, and the status bar below the prompt](images/session-cards.png)
+![A real session on a dark background: a prompt card with its time, a finished `Ran Agent :` row with the researcher agent's name on a blue chip after the colon (Opus, high effort, 3s, 5k tokens), Claude's replies, and the status bar below the prompt](images/session-cards.png)
 
 The same session on a light terminal, a One Half Light window (`#FAFAFA`), the mod drawing
 for `#f6f5f3`:
 
-![The same session in a One Half Light window, #FAFAFA, the mod drawing for #f6f5f3: the prompt card, the researcher agent row with its blue chip (Opus, high effort, 2s, 15k tokens), the replies and the status bar, each in colours worked out for the light background](images/session-cards-light.png)
+![The same session in a One Half Light window, #FAFAFA, the mod drawing for #f6f5f3: the prompt card, the researcher agent row with its blue chip after the colon (Opus, high effort, 4s, 5k tokens), the replies and the status bar, each in colours worked out for the light background](images/session-cards-light.png)
 
 The status bar in these two has no repo or branch, because the demo's folder is not a git repo.
 
