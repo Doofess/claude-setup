@@ -21,13 +21,13 @@ import {
   settingsFiles,
   type Span,
 } from './bar'
-import { envBackground, fragmentFolders, isSettingsText, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from './background'
+import { envBackground, fragmentFolders, isSettingsText, readBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from './background'
 import { nerdFont, terminalFont, vscodeFont, vscodeSettings } from './font'
 import { type AgentColour, chipOf, conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks, type Palette, type Role } from './colour'
-import { addPlugin, colourOf, type Definitions, definitions, keptColour } from './definitions'
-import { folders } from './home'
+import { addPlugin, colourOf, type Definitions, definitions, keptColour, lookedUpBefore } from './definitions'
+import { folders, noColourIn } from './home'
 import { neon, NEON_MS } from './neon'
-import { generatedTheme } from './theme'
+import { type Found, themeFor, type Themed } from './theme'
 
 export type { BarData, Overflow, Palette, Role, TurnRecord }
 export { compactWindow, conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks }
@@ -131,7 +131,6 @@ function agentHead(
   ]
 }
 
-
 /** Claude Code's own wrapper lines around a pasted block: `<pasted_content …>` and `</pasted_content …>`. */
 const WRAPPER = /^[ \t]*<\/?pasted_content\b[^>\n]*>[ \t]*(?:\r?\n|$)/gm
 
@@ -139,7 +138,6 @@ const WRAPPER = /^[ \t]*<\/?pasted_content\b[^>\n]*>[ \t]*(?:\r?\n|$)/gm
 export function promptText(text: string): string {
   return text.replace(WRAPPER, '')
 }
-
 
 /**
  * A prompt's key in the store: its length and the 64-bit FNV-1a hash of its text (one UTF-16 unit a step), so the store
@@ -165,7 +163,6 @@ function promptKey(text: string): string {
 
   return `${text.length}:${hex}`
 }
-
 
 /** `HH:MM`, 24-hour, in the machine's local time. */
 export function clock(ms: number): string {
@@ -417,30 +414,56 @@ const agentTick = atom({ plugin: 'better-tui', key: 'agentTick' } as const, 0)
 const agentChange = atom({ plugin: 'better-tui', key: 'agentChange' } as const, 0)
 
 /**
- * The colour a draw gives agent `type`: the one kept, read with no file (#353: no file is read in a draw). A type not
- * looked up yet (a row the mod never saw spawn, as after a hot reload) is looked up once the draw is over (`pending`
- * holds it until then), and every agent row, running or finished, is drawn again with it.
+ * Runs `work` once the draw that asks for it is over, as a draw reads no file (#353): what a draw lacks (a type's
+ * colour, the font) is read then, and `work` draws the rows again with it. `pending` holds `key` from the ask to the
+ * end of the work, so the draws between ask once. A clock that refuses the wait leaves the rows as drawn.
  */
-function drawnColour($: EngineInterface, defs: Definitions, pending: Set<string>, type: string): Promise<AgentColour | undefined> {
-  if (!defs.colours.has(type) && !pending.has(type)) {
-    pending.add(type)
+function afterDraw($: EngineInterface, pending: Set<string>, key: string, work: () => Promise<void>): void {
+  if (pending.has(key)) {
+    return
+  }
 
+  pending.add(key)
+  const run = async () => {
     try {
-      $.clock.after(0, () => void lookUpLater($, defs, pending, type).catch(() => undefined))
-    } catch {
-      // A clock that refuses the wait: the row keeps its plain name.
+      await work()
+    } finally {
+      pending.delete(key)
     }
   }
 
-  return keptColour(defs, type)
+  try {
+    $.clock.after(0, () => void run().catch(() => undefined))
+  } catch {
+    pending.delete(key)
+  }
 }
 
-async function lookUpLater($: EngineInterface, defs: Definitions, pending: Set<string>, type: string): Promise<void> {
-  // Kept from here on, so no draw asks for it again.
-  const found = colourOf($, defs, type)
-  pending.delete(type)
+/**
+ * The colour a draw gives agent `type`: the one kept, read with no file. A type with none kept (a row the mod never
+ * saw spawn, as after a hot reload, or one dropped past the thousand kept) is looked up after the draw (`afterDraw`).
+ */
+function drawnColour($: EngineInterface, defs: Definitions, pending: Set<string>, type: string): Promise<AgentColour | undefined> {
+  const kept = keptColour(defs, type)
 
-  if ((await found) !== undefined) {
+  if (kept !== undefined) {
+    return kept
+  }
+
+  afterDraw($, pending, `colour:${type}`, () => lookUpLater($, defs, type))
+  return Promise.resolve(undefined)
+}
+
+/**
+ * Looks agent `type` up after a draw, and draws every agent row, running or finished, again where it has a colour.
+ * Not a refill of a type looked up before and since dropped past the thousand kept: that would drop another, whose
+ * row's draw would look it up and draw every row again, without end where more than a thousand types are on screen.
+ * The refilled type's chip waits for the next redraw.
+ */
+async function lookUpLater($: EngineInterface, defs: Definitions, type: string): Promise<void> {
+  const refill = lookedUpBefore(defs, type)
+
+  if ((await colourOf($, defs, type)) !== undefined && !refill) {
     await update($, agentTick, n => n + 1)
     await update($, agentChange, n => n + 1)
   }
@@ -868,35 +891,33 @@ export function fitPieces(pieces: Span[][], hintWidth: number, room: number): Sp
   return fits
 }
 
-/** NO_COLOR (no-color.org): set and not empty, the mod draws no colour. A refused read counts as unset. */
-async function noColourIn($: EngineInterface): Promise<boolean> {
-  return ((await $.env.get('NO_COLOR').catch(() => undefined)) ?? '') !== ''
-}
-
 /**
  * Whether the font lacks the Nerd Font glyphs (font.ts): BETTER_TUI_NERD_FONT at 1 or 0 says so either way; else the
  * terminal's font setting, where it names a Nerd Font, has them, and any other font, or one the mod cannot read, not.
  */
 async function noGlyphsIn($: EngineInterface, terminal?: TerminalFiles): Promise<boolean> {
-  const set = await glyphsSet($)
+  const none = await noGlyphsBySetting($)
 
-  if (set !== undefined) {
-    return set
+  if (none !== undefined) {
+    return none
   }
 
   const font = await fontIn($, terminal)
   return font === undefined || !nerdFont(font)
 }
 
-/** Whether the font lacks the glyphs as BETTER_TUI_NERD_FONT says it (1 or 0), with no file read; else undefined. */
-async function glyphsSet($: EngineInterface): Promise<boolean | undefined> {
+/**
+ * Whether the font lacks the glyphs as BETTER_TUI_NERD_FONT says it, with no file read: true at 0, false at 1, else
+ * undefined (the font decides).
+ */
+async function noGlyphsBySetting($: EngineInterface): Promise<boolean | undefined> {
   const set = await envOf($.env.get('BETTER_TUI_NERD_FONT'))
 
   return set === '1' || set === '0' ? set === '0' : undefined
 }
 
-/** Whether the font lacks the Nerd Font glyphs, as last found (`none`), and whether a lookup after a draw is asked for. */
-type Glyphs = { none?: boolean; finding?: boolean }
+/** Whether the font lacks the Nerd Font glyphs, as last found; undefined until found. */
+type Glyphs = { none?: boolean }
 
 /** Bumped when the font is found after a draw that drew words for want of it (after a hot reload): those rows redraw. */
 const fontFound = atom({ plugin: 'better-tui', key: 'fontFound' } as const, 0)
@@ -904,37 +925,23 @@ const fontFound = atom({ plugin: 'better-tui', key: 'fontFound' } as const, 0)
 /**
  * Whether a draw goes without the glyphs: as the session's start found it, or BETTER_TUI_NERD_FONT says. Where neither
  * has (after a hot reload, which raises no session.start), words, as a draw reads no file (#353): the font is found
- * once the draw is over, and the rows that drew words are drawn again with it.
+ * after the draw (`afterDraw`), and the rows that drew words are drawn again with it.
  */
-async function drawnGlyphs($: EngineInterface, glyphs: Glyphs): Promise<boolean> {
-  glyphs.none ??= await glyphsSet($)
+async function drawnGlyphs($: EngineInterface, glyphs: Glyphs, pending: Set<string>): Promise<boolean> {
+  glyphs.none ??= await noGlyphsBySetting($)
 
   if (glyphs.none !== undefined) {
     return glyphs.none
   }
 
   await read($, fontFound)
-
-  if (glyphs.finding !== true) {
-    glyphs.finding = true
-
-    try {
-      $.clock.after(0, () => void findGlyphs($, glyphs).catch(() => undefined))
-    } catch {
-      glyphs.finding = false
-    }
-  }
+  afterDraw($, pending, 'font', () => findGlyphs($, glyphs))
 
   return true
 }
 
 async function findGlyphs($: EngineInterface, glyphs: Glyphs): Promise<void> {
-  try {
-    glyphs.none ??= await noGlyphsIn($)
-  } finally {
-    glyphs.finding = false
-  }
-
+  glyphs.none ??= await noGlyphsIn($)
   await update($, fontFound, n => n + 1)
 }
 
@@ -1055,10 +1062,11 @@ async function backgroundFiles($: EngineInterface): Promise<string[]> {
 
 /**
  * The terminal background (background.ts): TERMINAL_BACKGROUND, Windows Terminal's settings (`terminal`, as read
- * already, else read now), then the fallback from Claude Code's theme. Undefined where `changed`, one of Terminal's
- * settings files, cannot be read now (gone, or no longer settings text): the last background stays.
+ * already, else read now), then the fallback from Claude Code's theme, with whether it was read (not the fallback).
+ * Undefined where `changed`, one of Terminal's settings files, cannot be read now (gone, or no longer settings text):
+ * the last background stays.
  */
-async function findBackground($: EngineInterface, changed?: string, terminal?: TerminalFiles): Promise<string | undefined> {
+async function findBackground($: EngineInterface, changed?: string, terminal?: TerminalFiles): Promise<Found | undefined> {
   const env = await envOf($.env.get('TERMINAL_BACKGROUND'))
   const termProgram = await envOf($.env.get('TERM_PROGRAM'))
   const { profileId, settings, fragments } = envBackground(env) !== undefined ? { profileId: '', settings: [], fragments: [] } : (terminal ?? (await readTerminal($)))
@@ -1069,13 +1077,18 @@ async function findBackground($: EngineInterface, changed?: string, terminal?: T
     }
   }
 
+  const read = readBackground({ env, termProgram, profileId, terminal: settings.map(s => s.text), fragments })
+
+  if (read !== undefined) {
+    return { background: read, read: true }
+  }
+
   const theme = (await $.config.list().catch(() => [])).find(row => row.key === 'theme')?.value
   const setting = typeof theme === 'string' ? theme : undefined
   const { config } = await folders($)
   const file = config === '' ? undefined : themeFile(setting, config)
-  const fallback = themeBackground(setting, file === undefined ? undefined : await $.fs.read(file).catch(() => undefined))
 
-  return resolveBackground({ env, termProgram, profileId, terminal: settings.map(s => s.text), fragments, fallback })
+  return { background: themeBackground(setting, file === undefined ? undefined : await $.fs.read(file).catch(() => undefined)), read: false }
 }
 
 /** Draws the mod on `background`: its colours built first, so the draws the change sets off only read them. */
@@ -1090,44 +1103,6 @@ async function useBackground($: EngineInterface, background: string | undefined)
   if (value !== background) {
     await update($, backgroundAtom, () => background)
   }
-}
-
-/**
- * Keeps the generated theme of `background`'s kind (theme.ts) current in the config folder's `themes`: written there
- * only where the file's text would change, as another session of that kind may have written it already (a missing or
- * unreadable file is written). A file it cannot write stays as it was. None under NO_COLOR, where no theme applies
- * (2.1.348, observed), nor where no config folder is known.
- */
-async function keepTheme($: EngineInterface, background: string): Promise<void> {
-  const { config } = await folders($)
-
-  if (config === '' || (await noColourIn($))) {
-    return
-  }
-
-  const { file, text } = generatedTheme(background)
-  const path = `${config}/themes/${file}`
-
-  if ((await $.fs.read(path).catch(() => undefined)) !== text) {
-    await $.fs.write(path, text).catch(() => undefined)
-  }
-}
-
-/** The background a session last kept its generated theme current for, lower case; none before its start. */
-type Themed = { background?: string }
-
-/**
- * Keeps the generated theme current for the background found (#358): at a session's start (which empties `themed`
- * first) for the background found, and on a change of Terminal's settings only where the background changed with it.
- * None where no background was found (a settings file that cannot be read now keeps the last).
- */
-async function themeFor($: EngineInterface, themed: Themed, background: string | undefined): Promise<void> {
-  if (background === undefined || background.toLowerCase() === themed.background) {
-    return
-  }
-
-  themed.background = background.toLowerCase()
-  await keepTheme($, background)
 }
 
 /**
@@ -1231,8 +1206,8 @@ export const register: Register = on => {
   // plugin agents' definitions are under. A hot reload empties both: the next spawn of a type, or the lookup after a
   // draw of one (`drawnColour`), reads it again.
   const defs = definitions()
-  // The types a draw found no colour kept for, until their lookup after the draw starts (`drawnColour`).
-  const lookingUp = new Set<string>()
+  // What draws have asked to be read once they are over (`afterDraw`: a type's colour, the font), until it is read.
+  const waiting = new Set<string>()
 
   // The newest AGENTS_KEPT finished records stay, and every running one; an older finished row is then drawn as the
   // kind the mod never saw, on a redraw that reaches it (a resize redraws the whole transcript). A record is a few
@@ -1292,10 +1267,10 @@ export const register: Register = on => {
     // from which every colour the mod draws comes.
     const terminal = await readTerminal($)
     glyphs.none = await noGlyphsIn($, terminal)
-    const background = await findBackground($, undefined, terminal)
-    await useBackground($, background)
+    const found = await findBackground($, undefined, terminal)
+    await useBackground($, found?.background)
     themed.background = undefined
-    await themeFor($, themed, background)
+    await themeFor($, themed, found)
 
     // The bar's figures, and from now on each minute: its session time and reset times move with the clock.
     sources.interactive = interactive
@@ -1327,9 +1302,9 @@ export const register: Register = on => {
     const result = await next(e)
 
     if ((await backgroundFiles($)).some(path => samePath(path, e.file_path))) {
-      const background = await findBackground($, e.file_path)
-      await useBackground($, background)
-      await themeFor($, themed, background)
+      const found = await findBackground($, e.file_path)
+      await useBackground($, found?.background)
+      await themeFor($, themed, found)
     }
 
     return result
@@ -1899,7 +1874,7 @@ export const register: Register = on => {
       commandsFresh = true
     }
 
-    const none = await drawnGlyphs($, glyphs)
+    const none = await drawnGlyphs($, glyphs, waiting)
 
     if (name !== undefined && commandNames.has(name)) {
       return (
@@ -1943,7 +1918,7 @@ export const register: Register = on => {
     const { command, args, isErrored } = e.props
     const role: Role = isErrored ? 'error' : 'permission'
     const colour = ink[role]
-    const none = await drawnGlyphs($, glyphs)
+    const none = await drawnGlyphs($, glyphs, waiting)
 
     return (
       <Box flexDirection="column" borderStyle="round" borderColor={ink[markOf(role)]} paddingX={1}>
@@ -1965,7 +1940,7 @@ export const register: Register = on => {
 
     const { Box, Text } = $.ui.resolve(e)
     const ink = await inkOf($, colouring)
-    const none = await drawnGlyphs($, glyphs)
+    const none = await drawnGlyphs($, glyphs, waiting)
 
     // Every row the mod draws here puts its icon and verb in the permission colour, an Agent row's too. Reads, searches
     // and (in fullscreen) shell commands fold into the engine's ToolGroup count line, which the mod leaves as it is.
@@ -1987,7 +1962,7 @@ export const register: Register = on => {
       if (record === undefined) {
         const type = asString(field(input, 'subagent_type')) || 'general-purpose'
         const verb = agentVerb(running)
-        const name = agentName(ink, await drawnColour($, defs, lookingUp, type), type)
+        const name = agentName(ink, await drawnColour($, defs, waiting,type), type)
         const head = `${icon(none, '\u{F0C0}')}${verb}${name.map(run => run.text).join('')}  `
 
         return (
@@ -2014,7 +1989,7 @@ export const register: Register = on => {
       const pulsing = record.finishedAt === undefined && familyOf(row.model ?? '') === 'fable'
       const pulse = pulsing ? neon(await read($, neonTick)) : undefined
       // The agent's name on a chip of the colour its definition sets (#331, #348), else in the text colour.
-      const head = agentHead(ink, await drawnColour($, defs, lookingUp, row.type), row, pulse, none)
+      const head = agentHead(ink, await drawnColour($, defs, waiting,row.type), row, pulse, none)
       const mark = isInterrupted ? ' (stopped)' : isErrored ? ' ✗' : ''
       const tail = `   ${row.elapsed} · ${row.tokens}`
       const fixed = icon(none, '\u{F0C0}').length + cellsOf(head) + 2 + mark.length + tail.length
@@ -2070,7 +2045,7 @@ export const register: Register = on => {
     const ink = await inkOf($, colouring)
     // Whether the font has the icons, as the session's start found it; a draw reads no font setting, so before that
     // (after a hot reload) words, until the font is found after the draw.
-    const none = await drawnGlyphs($, glyphs)
+    const none = await drawnGlyphs($, glyphs, waiting)
     const now = await $.clock.now()
     // The agent's record; for one the mod never saw spawn (after a hot reload), the same words from its props, whose
     // finished agent's end is not among them.
@@ -2098,7 +2073,7 @@ export const register: Register = on => {
     const row = agentRow(seen, now)
     const pulsing = running && familyOf(row.model ?? '') === 'fable'
     const pulse = pulsing ? neon(await read($, neonTick)) : undefined
-    const head = agentHead(ink, await drawnColour($, defs, lookingUp, row.type), row, pulse, none)
+    const head = agentHead(ink, await drawnColour($, defs, waiting,row.type), row, pulse, none)
     const tail = record === undefined && !running ? row.tokens : `${row.elapsed} · ${row.tokens}`
     // `columns` is a top-level row's body; a nested row's connector takes two of them a level (d.ts 2.1.348, AgentRow).
     // The levels: its parent, then each parent's own as the mod saw it spawn (a parent it never saw ends the count).
@@ -2145,7 +2120,7 @@ export const register: Register = on => {
     }
 
     colouring.none ??= await noColourIn($)
-    const { line } = at(e.props.columns, colouring.none, !(await drawnGlyphs($, glyphs)))
+    const { line } = at(e.props.columns, colouring.none, !(await drawnGlyphs($, glyphs, waiting)))
     const { Text } = $.ui.resolve(e)
 
     // One Text, so a row narrower than the layout cuts its end instead of wrapping onto a second line.
@@ -2169,7 +2144,7 @@ export const register: Register = on => {
     const footer = await read($, footerAtom)
     // The live permission mode: a get while drawing redraws the line on Shift+Tab (2.1.346, observed within 4 ms).
     const { value: mode } = await $.state.get({ plugin: 'engine', key: 'mode' })
-    const none = await drawnGlyphs($, glyphs)
+    const none = await drawnGlyphs($, glyphs, waiting)
 
     const { hint } = e.props
     const defaultHint = hint.startsWith('? for shortcuts')

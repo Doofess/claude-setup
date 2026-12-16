@@ -46,6 +46,19 @@ export const copy = (remote: string | null = 'https://github.com/Doofess/claude-
   remote,
 })
 
+/**
+ * WT_PROFILE_ID as Windows Terminal sets it, a profile's guid in braces (observed in a Terminal window on 2.1.346:
+ * agent-wiki shared/notes/claude-code/2026-12-13-mod-bg-colour-sources-2.1.346.md, section 1).
+ */
+export const ID = '{3ad42e7b-e073-5f3e-ac57-1c259ffa86a8}'
+export const LOCAL = `${HOME}/AppData/Local`
+/** Terminal's Stable settings file (its path observed on this PC: the 2026-12-13 note above, section 2). */
+export const STABLE = `${LOCAL}/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json`
+
+/** Terminal's settings.json, its profiles in the `list` and `defaults` form this PC's Terminal 1.25 writes. */
+export const settings = (profile: object, more: object = {}) =>
+  JSON.stringify({ profiles: { defaults: {}, list: [{ guid: '{0caa0dad-35be-5f56-a8ff-afceeeaa6101}', name: 'Command Prompt', background: '#123456' }, { guid: ID, name: 'PowerShell', ...profile }] }, ...more })
+
 /** The world beneath the plugin, each answer read again at every call, so a test can change it as it goes. */
 export const engine = (
   on: On,

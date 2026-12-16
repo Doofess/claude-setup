@@ -76,7 +76,7 @@ On a light background (One Half Light, `#FAFAFA`):
 
 ![The same session on a light background, each colour worked out for it](../../docs/images/session-cards-light.png)
 
-It works with whatever Claude Code theme you use and ships no theme file. It writes two themes of its own instead, `better-tui-dark` and `better-tui-light` in the config folder's `themes` (`CLAUDE_CONFIG_DIR`, else `~/.claude`): Claude Code's dark colours worked out for the latest dark and the latest light terminal background a session found. Each is listed in `/theme` as "better-tui dark" or "better-tui light" for you to pick; better-tui never picks one for you. Under Claude Code's plain themes its prompt card has no grey bar behind it. The echo of a slash command keeps Claude Code's own grey, which a mod cannot change.
+It works with whatever Claude Code theme you use and ships no theme file. It writes two themes of its own instead, `better-tui-dark` and `better-tui-light` in the config folder's `themes` (`CLAUDE_CONFIG_DIR`, else `~/.claude`): Claude Code's dark colours worked out for the latest dark and the latest light terminal background a session read. A session that could not read its background (a headless `claude -p`, a terminal it cannot read) writes its kind's theme only where there is none yet, and never overwrites one. Each is listed in `/theme` as "better-tui dark" or "better-tui light" for you to pick; better-tui never picks one for you. Under Claude Code's plain themes its prompt card has no grey bar behind it. The echo of a slash command keeps Claude Code's own grey, which a mod cannot change.
 
 ## Icons or words
 

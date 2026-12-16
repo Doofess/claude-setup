@@ -27,6 +27,14 @@ export type BackgroundSources = {
  * Terminal's settings files give WT_PROFILE_ID's profile (profileValue); then the fallback.
  */
 export function resolveBackground(sources: BackgroundSources): string {
+  return readBackground(sources) ?? sources.fallback
+}
+
+/**
+ * The terminal background as read, before any fallback: TERMINAL_BACKGROUND, then, unless TERM_PROGRAM is set, the
+ * colour Terminal's settings files give WT_PROFILE_ID's profile; undefined where neither says (the session falls back).
+ */
+export function readBackground(sources: Omit<BackgroundSources, 'fallback'>): string | undefined {
   const own = envBackground(sources.env)
 
   if (own !== undefined) {
@@ -36,7 +44,7 @@ export function resolveBackground(sources: BackgroundSources): string {
   const { profileId } = sources
   const read = (sources.termProgram ?? '') === '' && profileId !== undefined && profileId !== ''
 
-  return (read ? profileValue(sources.terminal, profileId, backgroundOf, sources.fragments) : undefined) ?? sources.fallback
+  return read ? profileValue(sources.terminal, profileId, backgroundOf, sources.fragments) : undefined
 }
 
 /**

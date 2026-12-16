@@ -12,3 +12,11 @@ export async function folders($: EngineInterface): Promise<{ home: string; confi
 
   return { home, config }
 }
+
+/**
+ * NO_COLOR (no-color.org): set and not empty, the mod draws no colour and writes no theme. A refused read counts as
+ * unset.
+ */
+export async function noColourIn($: EngineInterface): Promise<boolean> {
+  return ((await $.env.get('NO_COLOR').catch(() => undefined)) ?? '') !== ''
+}

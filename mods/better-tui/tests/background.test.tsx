@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { envBackground, palette, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from '../hooks/register'
-import { engine, HINT_ROW, HOME, plain, type Raise, STATUS, start } from './engine'
+import { engine, HINT_ROW, HOME, ID, LOCAL, plain, type Raise, STABLE, STATUS, settings, start } from './engine'
 
 test('TERMINAL_BACKGROUND takes #rrggbb or rrggbb in any case; anything else moves on', () => {
   expect(envBackground('#F6F5F3')).toBe('#f6f5f3')
@@ -11,16 +11,6 @@ test('TERMINAL_BACKGROUND takes #rrggbb or rrggbb in any case; anything else mov
     expect([invalid, envBackground(invalid)]).toEqual([invalid, undefined])
   }
 })
-
-/**
- * WT_PROFILE_ID as Windows Terminal sets it, a profile's guid in braces (observed in a Terminal window on 2.1.346:
- * agent-wiki shared/notes/claude-code/2026-12-13-mod-bg-colour-sources-2.1.346.md, section 1).
- */
-const ID = '{3ad42e7b-e073-5f3e-ac57-1c259ffa86a8}'
-
-/** Terminal's settings.json, its profiles in the `list` and `defaults` form this PC's Terminal 1.25 writes. */
-const settings = (profile: object, more: object = {}) =>
-  JSON.stringify({ profiles: { defaults: {}, list: [{ guid: '{0caa0dad-35be-5f56-a8ff-afceeeaa6101}', name: 'Command Prompt', background: '#123456' }, { guid: ID, name: 'PowerShell', ...profile }] }, ...more })
 
 test("Terminal's settings: the profile's own background", () => {
   expect(terminalBackground(settings({ background: '#FDF6E3', colorScheme: 'Campbell' }), ID)).toBe('#fdf6e3')
@@ -242,10 +232,6 @@ test("where two of Terminal's settings files hold the profile in different colou
   expect(resolveBackground({ ...sources, terminal: [JSON.stringify({ profiles: { list: [] } }), preview] })).toBe('#282c34')
 })
 
-const LOCAL = `${HOME}/AppData/Local`
-/** Terminal's Stable settings file (its path observed on this PC: the 2026-12-13 note above, section 2). */
-const STABLE = `${LOCAL}/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json`
-
 /** The colour the status bar draws its separators in: the palette's text colour on the background it draws on. */
 const separator = async ($: Raise) => {
   const ui = await $.ui.mount(STATUS(200))
@@ -263,7 +249,8 @@ test("in a Windows Terminal window, the mod draws in its profile's scheme", asyn
 
 /**
  * The `/config` menu's theme row, as `$.config.list()` gives it (d.ts ConfigRow, 2751; the row observed on 2.1.346 in
- * the 2026-12-13 note above, section 4: its value is the setting as written).
+ * agent-wiki shared/notes/claude-code/2026-12-13-mod-bg-colour-sources-2.1.346.md, section 4: its value is the setting
+ * as written).
  */
 const themeRow = (value: string) => ({
   key: 'theme',
@@ -301,7 +288,7 @@ test("a Terminal scheme change redraws the mod in the new colours with no restar
   on('classic.SessionStart', () => ({}))
   on('classic.FileChanged', () => ({}))
   // The session asks to hear of changes to Terminal's settings: SessionStart's `watchPaths` (d.ts ClassicResult, 1962;
-  // a file outside the folder raised FileChanged on 2.1.346, the 2026-12-13 note above, section 2).
+  // a file outside the folder raised FileChanged on 2.1.346, the 2026-12-13 mod-bg-colour-sources note, section 2).
   const started = await $.classic.SessionStart({ source: 'startup' })
   expect((started.watchPaths ?? []).map(path => path.replace(/\\/g, '/'))).toEqual([STABLE])
   await start($)
