@@ -552,6 +552,32 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(summary(out + err), ("1", "OK"), said + err)
         self.assertEqual(holder.wait(timeout=120), 0)
 
+    def test_the_default_worker_count_leaves_six_cpus_free_and_j_overrides_it(self):
+        # #345, the owner's Q149: a whole run with one worker per CPU drove this 32-CPU PC to 100%. Each worker loads
+        # the tests once, so the fixture module names the processes that load it, the run's own process among them.
+        loads = os.path.join(self.folder, "loads")
+        os.mkdir(loads)
+        source = "import os, unittest\n\nopen(os.path.join(%r, str(os.getpid())), 'w').close()\n" % loads
+        source += "".join("\n\nclass Unit%dTest(unittest.TestCase):\n    def test_one(self):\n        pass\n" % i
+                          for i in range(8))
+        with open(os.path.join(self.folder, "test_loads.py"), "w", encoding="utf-8") as f:
+            f.write(source)
+        faked = textwrap.dedent("""
+            import os, sys
+            os.cpu_count = lambda: None if sys.argv[2] == "None" else int(sys.argv[2])
+            sys.path.insert(0, sys.argv[1])
+            import run
+            sys.exit(run.main(sys.argv[3:]))
+        """)
+        for cpus, args, workers in (("9", [], 3), ("4", [], 1), ("7", [], 1), ("None", [], 1), ("32", ["-j", "2"], 2)):
+            with self.subTest(cpus=cpus, args=args):
+                for name in os.listdir(loads):
+                    os.remove(os.path.join(loads, name))
+                p = subprocess.run([sys.executable, "-c", faked, TESTS, cpus, "-s", self.folder, *args], cwd=ROOT,
+                                   env=self.env, capture_output=True, text=True, encoding="utf-8", timeout=120)
+                self.assertEqual(summary(p.stderr), ("8", "OK"), p.stderr)
+                self.assertEqual(len(os.listdir(loads)) - 1, workers, p.stderr)
+
     def compare_with_discover(self, names, *args):
         write_fixture(self.folder, names)
         ours = run(RUNNER, "-s", self.folder, *args, env=self.env)
