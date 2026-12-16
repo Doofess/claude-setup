@@ -126,6 +126,11 @@ The font is read when the session starts, so a font change needs a restart. In a
   under `NO_COLOR`. The mod
   reads each definition once a session: the project's `.claude/agents` folder, then your own `~/.claude/agents`, and
   a plugin's agent in that plugin's folder, for a plugin Claude Code loads after the mod.
+- **The task list** under the hint line draws each subagent as the same agent row, without the icon (Claude Code's
+  bullet stands there), its time and tokens at the row's right edge, as a mod's row loses Claude Code's own right
+  column. The bullets, their connectors and the `● main` line stay Claude Code's, as do a teammate's row and a row your
+  settings hide. The row reads nothing from disk as it draws: an agent's chip is the colour its spawn looked up, so an
+  agent the mod never saw start (after a reload) has none there.
 
 Every colour the mod draws itself comes from one palette, worked out from the terminal background. Each starts as a
 reference colour, one of the 68 colours Claude Code's dark theme draws (measured on Claude Code 2.1.348), or one of
