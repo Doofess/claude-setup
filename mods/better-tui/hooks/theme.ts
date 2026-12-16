@@ -66,19 +66,30 @@ async function keepTheme($: EngineInterface, { background, read }: Found): Promi
   }
 }
 
-/** The background a session last kept its generated theme current for, lower case; none before its start. */
-export type Themed = { background?: string }
+/**
+ * The background a session last kept its generated theme for, lower case, and whether it read it; none before its
+ * start.
+ */
+export type Themed = { background?: string; read?: boolean }
 
 /**
  * Keeps the generated theme for the background found (#358): at a session's start (which empties `themed` first) for
- * the background found, and on a change of Terminal's settings only where the background changed with it. None where
- * no background was found (a settings file that cannot be read now keeps the last).
+ * the background found, and on a change of Terminal's settings where the background changed with it, or was read where
+ * it fell back before (the same colour, but now the file is kept current). None where no background was found (a
+ * settings file that cannot be read now keeps the last).
  */
 export async function themeFor($: EngineInterface, themed: Themed, found: Found | undefined): Promise<void> {
-  if (found === undefined || found.background.toLowerCase() === themed.background) {
+  if (found === undefined) {
     return
   }
 
-  themed.background = found.background.toLowerCase()
+  const background = found.background.toLowerCase()
+
+  if (background === themed.background && (themed.read === true || !found.read)) {
+    return
+  }
+
+  themed.background = background
+  themed.read = found.read
   await keepTheme($, found)
 }

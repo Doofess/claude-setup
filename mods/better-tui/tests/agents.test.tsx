@@ -1349,13 +1349,12 @@ test('past a thousand agent types, the lookups after the draws end: a refill of 
     await spawnAs($, type(i), `tu-${i}`)
   }
 
-  // The three oldest types dropped out of the thousand kept, so their rows' draws look them up after; each refill drops
-  // the next oldest kept, a3 to a5, whose rows are on screen too. With more than a thousand types on screen a refill
-  // that redrew every row would drop one more on screen each time, for ever; mounting a thousand rows outlasts the
-  // test's time, so six rows show what ends it: a refill redraws no row, so no draw asks again.
+  // Every type's row on screen. The three oldest types dropped out of the thousand kept, so their rows' draws look them
+  // up after; each refill drops the next oldest kept, a3 to a5, whose rows are on screen too. A refill that redrew every
+  // row would drop one more on screen each time, for ever (the test ran out of time so).
   const rows = []
 
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < TYPES; i++) {
     rows.push(await $.ui.mount(ROW_AS(`tu-${i}`, type(i))))
   }
 
@@ -1366,7 +1365,7 @@ test('past a thousand agent types, the lookups after the draws end: a refill of 
   }
 
   // The lookups refill the three dropped types, dropping a3 to a5, and redraw no row, so no row asks again: three reads,
-  // no redraw, then nothing more. (A refill that redrew every row read a3 to a5 again, with twelve bumps.)
+  // no redraw, then nothing more.
   expect(await settled()).toEqual([3, 0])
   expect(await settled()).toEqual([0, 0])
   expect(await settled()).toEqual([0, 0])

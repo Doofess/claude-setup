@@ -1289,6 +1289,7 @@ export const register: Register = on => {
     const found = await findBackground($, undefined, terminal)
     await useBackground($, found?.background)
     themed.background = undefined
+    themed.read = undefined
     await themeFor($, themed, found)
 
     // The bar's figures, and from now on each minute: its session time and reset times move with the clock.

@@ -127,6 +127,24 @@ test("a background change writes the theme of the new background's kind; a chang
   expect(themeCalls().slice(settled)).toEqual([`fs.read ${DARK}`])
 })
 
+test('a session that fell back keeps its theme current once it reads its background, the same colour as the fallback too', async ($, on) => {
+  // Terminal's settings half written at the start: no background read, so the fallback (#0C0C0C, for no theme setting)
+  // leaves the dark file there as it is (the owner's Q243).
+  const stale = '{\n  "name": "better-tui dark",\n  "base": "dark",\n  "overrides": {\n    "text": "#eeeeee"\n  }\n}\n'
+  const files: Record<string, object | string> = { [STABLE]: '{ "profiles": ', [DARK]: stale }
+  const calls: string[] = []
+  engine(on, { files, calls, env: WINDOW })
+  on('classic.FileChanged', () => ({}))
+  await start($)
+  expect(files[DARK]).toBe(stale)
+
+  // Then Campbell, read: #0C0C0C as the fallback was, but read now, so the dark file is made current.
+  files[STABLE] = settings({ colorScheme: 'Campbell' })
+  await $.classic.FileChanged({ file_path: STABLE, event: 'change' })
+  expect(calls.filter(call => call.startsWith('fs.write'))).toEqual([`fs.write ${DARK}`])
+  expect(theme(files[DARK])?.overrides).toEqual({ ...REFERENCE_COLOURS })
+})
+
 test('under NO_COLOR no theme file is read or written, at the start or on a background change', async ($, on) => {
   // NO_COLOR in the session's own environment, where Claude Code draws no colour and no theme applies (2.1.348: agent-wiki
   // shared/notes/claude-code/2026-12-16-theme-per-session-config-dir-theme-list-no-color-2.1.348.md, section 4).
