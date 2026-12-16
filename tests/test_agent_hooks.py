@@ -8,12 +8,14 @@ import os
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 import uuid
+import zlib
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -2361,6 +2363,24 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         cfg, line, out = self.kept_settings()
         self.assertNotIn("--colorScheme", line)  # without it, the profile's own scheme
 
+    def test_a_theme_goes_in_the_demos_own_settings_file(self):
+        # #357 (spec #353): a --settings file's theme wins over the user's for that session alone (2.1.348, wiki note of
+        # 2026-12-16, per-session theme, section 1), so a demo draws a generated theme without touching the user's.
+        for given in ("custom:better-tui-light", "light"):
+            cfg, line, out = self.kept_settings("-Theme", given)
+            self.assertEqual(cfg["theme"], given, out)
+        cfg, line, out = self.kept_settings()
+        self.assertNotIn("theme", cfg, out)  # without it, the user's own theme
+
+    def test_a_demos_theme_wins_over_a_launchers(self):
+        home = self.plugin_home()
+        write(os.path.join(home, ".claude"), "designer-settings.json", json.dumps({"theme": "dark"}))
+        env = {"USERPROFILE": home}
+        cfg, line, out = self.kept_settings("-Launcher", "designer", "-Theme", "custom:better-tui-light", env=env)
+        self.assertEqual(cfg["theme"], "custom:better-tui-light", out)
+        cfg, line, out = self.kept_settings("-Launcher", "designer", env=env)
+        self.assertEqual(cfg["theme"], "dark", out)  # without it, the launcher's, as its command starts it
+
     # Windows Terminal's settings.json as it keeps it: JSON with comments and trailing commas (1.25, this PC's file).
     TERMINAL_SETTINGS = """{
     // a comment Terminal keeps
@@ -2663,6 +2683,221 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
     def test_a_background_that_is_no_hex_colour_is_refused_before_a_window_starts(self):
         for given in ("'#0C0C0'", "red", "'#0C0C0CFF'", "'#GGGGGG'", "'0x0C0C0C'", "'# 0C0C0C'", "'#0C0C0C;x'"):
             self.assert_refused_before_a_window("-Background", given)
+
+    def test_a_theme_that_is_no_theme_name_is_refused_before_a_window_starts(self):
+        for given in ("'custom:'", "'custom:../x'", "'my theme'", "'custom:a b'", "'-dark'", "'Custom:x'", "'dark;x'"):
+            self.assert_refused_before_a_window("-Theme", given)
+
+
+CONTRAST = os.path.join(LIVE_CHECK, "contrast.py")
+
+
+def png_file(path, pixels, colour=2, filters=(0,)):
+    """Write pixels, rows of (r, g, b), as an 8-bit PNG of colour type 2 (RGB) or 6 (RGBA, opaque), each scanline
+    filtered by the next of filters (0 none, 1 sub, 2 up, 3 average, 4 Paeth), as a capture's PNG may be."""
+    bpp = 3 if colour == 2 else 4
+    raw, prev = bytearray(), bytes(len(pixels[0]) * bpp)
+    for y, row in enumerate(pixels):
+        line = bytes(v for p in row for v in (p if colour == 2 else (*p, 255)))
+        kind = filters[y % len(filters)]
+        out = bytearray([kind])
+        for i, v in enumerate(line):
+            a, b, c = line[i - bpp] if i >= bpp else 0, prev[i], prev[i - bpp] if i >= bpp else 0
+            if kind == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                a = a if pa <= pb and pa <= pc else b if pb <= pc else c
+            out.append((v - (0, a, b, (a + b) // 2, a)[kind]) & 255)
+        raw += out
+        prev = line
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    header = struct.pack(">IIBBBBB", len(pixels[0]), len(pixels), 8, colour, 0, 0, 0)
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(bytes(raw)))
+                + chunk(b"IEND", b""))
+
+
+def hex_rgb(text):
+    return tuple(int(text.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+
+
+class Canvas:
+    """A capture to measure: a background, and glyphs drawn on it as a terminal draws text, each a core of its colour
+    with lighter anti-aliased edges, blends of the core and what is under it."""
+
+    def __init__(self, width, height, background):
+        self.pixels = [[hex_rgb(background)] * width for _ in range(height)]
+
+    def blend(self, x, y, colour, part):
+        under = self.pixels[y][x]
+        self.pixels[y][x] = tuple(round(u + part * (c - u)) for u, c in zip(under, hex_rgb(colour)))
+
+    def glyph(self, x, y, colour):
+        """A glyph 4 px wide, 8 tall, from its top left (x, y): a 2 by 7 stem with a fringe on three sides."""
+        for dy in range(1, 8):
+            for dx in (1, 2):
+                self.blend(x + dx, y + dy, colour, 1)
+            self.blend(x, y + dy, colour, 0.4)
+            self.blend(x + 3, y + dy, colour, 0.25)
+        for dx in (1, 2):
+            self.blend(x + dx, y, colour, 0.5)
+
+    def text(self, x, y, colour, count):
+        """count glyphs in a row, 6 px apart."""
+        for i in range(count):
+            self.glyph(x + 6 * i, y, colour)
+        return self
+
+    def save(self, folder, colour=2, filters=(0,)):
+        path = os.path.join(folder, "capture.png")
+        png_file(path, self.pixels, colour, filters)
+        return path
+
+
+class ContrastScriptTest(unittest.TestCase):
+    """contrast.py measures a capture: each text row's lowest contrast, its glyphs' core colours against what they are
+    drawn on, with any under 4.5:1 flagged (#357, spec #353 Q197). Expected ratios are WCAG's for well-known pairs:
+    #767676 on white 4.54:1 and #777777 on white 4.48:1 (WebAIM's contrast checker)."""
+
+    ROW = re.compile(r"^y (\d+)-(\d+): (\d+\.\d\d):1(, under 4\.5:1)?:", re.MULTILINE)
+
+    def measure(self, canvas, background, **saved):
+        folder = tempfile.mkdtemp(prefix="contrast test ")
+        self.addCleanup(shutil.rmtree, folder, True)
+        path = canvas.save(folder, **saved)
+        p = subprocess.run([sys.executable, "-I", "-S", CONTRAST, path, background], capture_output=True, text=True,
+                           timeout=60)
+        return p.returncode, p.stdout + p.stderr
+
+    def rows(self, out):
+        """(first y, last y, ratio, under the floor) of each text row the report lists."""
+        return [(int(a), int(b), r, bool(u)) for a, b, r, u in self.ROW.findall(out)]
+
+    def test_a_faint_row_is_flagged_and_a_readable_one_is_not(self):
+        canvas = Canvas(60, 30, "#ffffff").text(4, 4, "#777777", 5).text(4, 18, "#767676", 5)
+        code, out = self.measure(canvas, "#ffffff")
+        self.assertEqual(self.rows(out), [(4, 11, "4.48", True), (18, 25, "4.54", False)], out)
+        self.assertEqual(code, 1, out)
+        code, out = self.measure(Canvas(60, 30, "#ffffff").text(4, 18, "#767676", 5), "ffffff")
+        self.assertEqual(self.rows(out), [(18, 25, "4.54", False)], out)
+        self.assertEqual(code, 0, out)
+        # #76767f on white is 4.498:1 by WCAG's formula: under the floor, so never shown as 4.50.
+        code, out = self.measure(Canvas(60, 30, "#ffffff").text(4, 4, "#76767f", 5), "#ffffff")
+        self.assertEqual(self.rows(out), [(4, 11, "4.49", True)], out)
+
+    def test_a_background_the_capture_is_not_drawn_on_is_refused_naming_the_one_it_is(self):
+        # -Background f6f5f3 opens One Half Light, whose background is #FAFAFA: measured against f6f5f3, every pixel
+        # of the capture would count as text.
+        canvas = Canvas(60, 30, "#fafafa").text(4, 4, "#a8a8a8", 5)
+        code, out = self.measure(canvas, "#f6f5f3")
+        self.assertEqual(code, 2, out)
+        self.assertIn("#fafafa", out)
+        self.assertEqual(self.rows(out), [])
+
+    def test_the_windows_tab_strip_and_border_are_left_out_and_said(self):
+        # A capture is the whole window (PrintWindow): a tab strip across the top and a border down each side, which
+        # would join every text row into one.
+        canvas = Canvas(60, 40, "#ffffff").text(4, 14, "#777777", 5).text(4, 28, "#767676", 5)
+        for y in range(40):
+            canvas.pixels[y][0] = canvas.pixels[y][59] = hex_rgb("#3c3c3c")
+        for y in range(8):
+            canvas.pixels[y] = [hex_rgb("#202020")] * 60
+        canvas.text(10, 0, "#ffffff", 3)  # the tab's title
+        code, out = self.measure(canvas, "#ffffff")
+        self.assertEqual(self.rows(out), [(14, 21, "4.48", True), (28, 35, "4.54", False)], out)
+        self.assertIn("y 0-7: not on the background (mostly #202020), not measured", out)
+
+    def test_a_row_in_two_colours_reads_as_its_fainter_one(self):
+        # A readable row with a faint tail ("finished · 2s") is a faint row, however many glyphs read well.
+        canvas = Canvas(90, 16, "#ffffff").text(4, 4, "#767676", 9).text(64, 4, "#777777", 2)
+        code, out = self.measure(canvas, "#ffffff")
+        self.assertEqual(self.rows(out), [(4, 11, "4.48", True)], out)
+        self.assertIn("#777777 4.48:1 (2 glyphs), #767676 4.54:1 (9 glyphs)", out)
+
+    def test_a_dot_drawn_in_edges_alone_reads_as_the_glyphs_beside_it(self):
+        # A small glyph (a "·") may cover no pixel whole, so its every pixel is a blend lighter than its colour.
+        canvas = Canvas(60, 16, "#ffffff").text(4, 4, "#767676", 3)
+        for x, y in ((24, 7), (25, 7), (24, 8), (25, 8)):
+            canvas.blend(x, y, "#767676", 0.7)
+        canvas.text(30, 4, "#767676", 3)
+        code, out = self.measure(canvas, "#ffffff")
+        self.assertEqual(self.rows(out), [(4, 11, "4.54", False)], out)
+        self.assertEqual(code, 0, out)
+        # With no glyph of a colour it could be the edge of, it is measured as it is drawn.
+        canvas = Canvas(60, 16, "#ffffff")
+        for x, y in ((24, 7), (25, 7), (24, 8), (25, 8)):
+            canvas.blend(x, y, "#767676", 0.7)
+        code, out = self.measure(canvas, "#ffffff")
+        self.assertEqual([r[3] for r in self.rows(out)], [True], out)
+
+    def test_text_on_a_fill_is_measured_against_the_fill(self):
+        # An agent chip: white text on a fill of its own (#767676, 4.54:1 under white), on a light background the fill
+        # is not text on.
+        canvas = Canvas(80, 40, "#fafafa")  # as tall as a few rows, as a chip is one row of a capture's thirty
+        for y in range(4, 16):
+            for x in range(30, 60):
+                canvas.pixels[y][x] = hex_rgb("#767676")
+        canvas.text(34, 6, "#ffffff", 4)
+        code, out = self.measure(canvas, "#fafafa")
+        self.assertEqual(self.rows(out), [(4, 15, "4.54", False)], out)  # neither the fill nor white on #fafafa
+        self.assertIn(": #ffffff on #767676 4.54:1 (4 glyphs)", out)
+        self.assertEqual(code, 0, out)
+
+    def test_a_boxs_sides_do_not_join_the_rows_inside_it(self):
+        # better-tui's prompt card: a box whose sides run down past every row in it.
+        canvas = Canvas(60, 60, "#ffffff").text(8, 10, "#777777", 5).text(8, 24, "#767676", 5)
+        for y in range(6, 36):
+            for x in (3, 56):
+                canvas.blend(x, y, "#767676", 1)
+                canvas.blend(x + 1, y, "#767676", 0.3)
+        code, out = self.measure(canvas, "#ffffff")
+        self.assertEqual(self.rows(out), [(10, 17, "4.48", True), (24, 31, "4.54", False)], out)
+        self.assertIn("y 10-17: 4.48:1, under 4.5:1: #777777 4.48:1 (5 glyphs), #767676 4.54:1 (2 glyphs)", out)
+
+    def test_a_real_captures_dim_row_reads_as_spec_353_measured_it(self):
+        # Three rows of docs/images/session-cards-light.png, the dark theme on One Half Light (2.1.348): "Read 1 file",
+        # which spec #353 measured at 2.28:1, an agent row with its chip (white on the chip's fill, 4.5:1 or more by
+        # the chip's rule), and "Backgrounded agent" with its dim hint.
+        p = subprocess.run([sys.executable, "-I", "-S", CONTRAST,
+                            os.path.join(ROOT, "tests", "fixtures", "contrast", "session-cards-light.png"), "#fafafa"],
+                           capture_output=True, text=True, timeout=60)
+        out = p.stdout + p.stderr
+        rows = self.rows(out)
+        self.assertEqual([r[3] for r in rows], [True, False, True], out)
+        self.assertEqual([rows[0][2], rows[2][2]], ["2.28", "2.28"], out)
+        self.assertEqual(p.returncode, 1, out)
+
+    def test_a_capture_reads_in_rgb_or_rgba_whatever_its_scanlines_filters(self):
+        # capture.ps1's PNGs came as colour type 6 (session cards) and 2 (the status bar), 8-bit, filters 0 to 4.
+        canvas = Canvas(60, 30, "#ffffff").text(4, 4, "#777777", 5).text(4, 18, "#767676", 5)
+        for colour in (2, 6):
+            for filters in ((0,), (1,), (2,), (3,), (4,), (0, 1, 2, 3, 4)):
+                code, out = self.measure(canvas, "#ffffff", colour=colour, filters=filters)
+                self.assertEqual(self.rows(out), [(4, 11, "4.48", True), (18, 25, "4.54", False)],
+                                 "%s %s\n%s" % (colour, filters, out))
+
+    def test_a_capture_it_cannot_read_exits_2(self):
+        folder = tempfile.mkdtemp(prefix="contrast test ")
+        self.addCleanup(shutil.rmtree, folder, True)
+        cases = {"text.png": b"not a picture", "deep.png": None, "missing.png": None}
+        with open(os.path.join(folder, "text.png"), "wb") as f:
+            f.write(cases["text.png"])
+        png_file(os.path.join(folder, "deep.png"), [[(0, 0, 0)]])
+        with open(os.path.join(folder, "deep.png"), "r+b") as f:  # its IHDR says 16 bits a channel
+            f.seek(24)
+            f.write(b"\x10")
+        for file in cases:
+            p = subprocess.run([sys.executable, "-I", "-S", CONTRAST, os.path.join(folder, file), "#000000"],
+                               capture_output=True, text=True, timeout=60)
+            self.assertEqual(p.returncode, 2, file + "\n" + p.stdout + p.stderr)
+            self.assertIn("cannot be measured", p.stderr, file)
+        for given in ("#00000", "black", "#0000000"):
+            p = subprocess.run([sys.executable, "-I", "-S", CONTRAST, os.path.join(folder, "deep.png"), given],
+                               capture_output=True, text=True, timeout=60)
+            self.assertEqual(p.returncode, 2, given + "\n" + p.stdout + p.stderr)
+
 
 
 TURN_END = os.path.join(LIVE_CHECK, "turn_end.py")
