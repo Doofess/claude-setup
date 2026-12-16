@@ -2309,6 +2309,71 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         cfg, line, out = self.kept_settings()
         self.assertNotIn("--colorScheme", line)  # without it, the profile's own scheme
 
+    # Windows Terminal's settings.json as it keeps it: JSON with comments and trailing commas (1.25, this PC's file).
+    TERMINAL_SETTINGS = """{
+    // a comment Terminal keeps
+    "defaultProfile": "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}",
+    "profiles": {
+        "defaults": { "font": { "face": "JetBrainsMono Nerd Font" } },
+        "list": [
+            { "guid": "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}", "name": "Windows PowerShell", },
+            /* the check's own */
+            { "guid": "{0d5ae3b4-4f0c-4b6e-9a51-3c8f2b7e1a90}", "name": "LiveCheck Plain", "font": { "face": "Consolas" } },
+        ],
+    },
+}
+"""
+    STABLE = ("Packages", "Microsoft.WindowsTerminal_8wekyb3d8bbwe", "LocalState")
+
+    def terminal_home(self, text=TERMINAL_SETTINGS, where=STABLE):
+        """A stand-in %LOCALAPPDATA% whose Windows Terminal settings file (Stable's by default) holds text."""
+        home = tempfile.mkdtemp(prefix="capture local ")
+        self.addCleanup(shutil.rmtree, home, True)
+        os.makedirs(os.path.join(home, *where))
+        write(os.path.join(home, *where), "settings.json", text)
+        return home
+
+    def test_a_profile_opens_the_demo_tab_in_that_terminal_profile(self):
+        # #351 (spec #334, Q157): a bare wt tab takes profiles.defaults (wiki note 2026-12-16, wt profile layering), so a
+        # plain-font check opens its tab in a profile of its own: wt's new-tab --profile, before the command line.
+        env = {"LOCALAPPDATA": self.terminal_home()}
+        cfg, line, out = self.kept_settings("-Profile", "'LiveCheck Plain'", env=env)
+        self.assertRegex(line, r' --profile "LiveCheck Plain" claude\.exe ')
+        cfg, line, out = self.kept_settings("-Profile", "'LiveCheck Plain'", "-Background", "f6f5f3", env=env)
+        self.assertRegex(line, r' --profile "LiveCheck Plain" --colorScheme "One Half Light" claude\.exe ')
+
+    def test_a_profile_terminal_does_not_know_is_refused_before_a_window_starts(self):
+        # #351: wt opens a tab for a --profile it does not know (in the default profile), so the check would run in the
+        # wrong font unseen. A name is known when a profile in one of Terminal's settings files has it, or that guid.
+        env = {"LOCALAPPDATA": self.terminal_home()}
+        # An unreadable file, and no file at all, cannot tell whether Terminal knows the name: refused the same way.
+        for name, local in (("LiveCheck Mono", env), ("Defaults", env), ("Plain", {"LOCALAPPDATA": self.terminal_home("{")}),
+                            ("Plain", {"LOCALAPPDATA": os.path.join(self.terminal_home(), "none")})):
+            p, png = self.run_capture("-Profile", "'%s'" % name, window=False, env=local)
+            out = p.stdout + p.stderr
+            self.assertEqual(p.returncode, 1, out)
+            self.assertIn("refused", out)
+            self.assertIn("'%s'" % name, out)  # named
+            self.assertNotRegex(out, r"livecheck-[0-9a-f]{32}")  # before the settings file, so before any window
+        code, out, png, settings = self.capture("-Profile", "'{0D5AE3B4-4F0C-4B6E-9A51-3C8F2B7E1A90}'", window=False,
+                                                env=env)
+        self.assertIn(" --profile {0D5AE3B4-4F0C-4B6E-9A51-3C8F2B7E1A90} claude.exe ", out)  # a guid, in any case
+        # Preview's file and the unpackaged build's count too, and the older layout with profiles as the list itself.
+        older = '{ "profiles": [ { "guid": "{1b4e28ba-2fa1-11d2-883f-0016d3cca427}", "name": "Plain" } ] }'
+        for where in (("Packages", "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe", "LocalState"),
+                      ("Microsoft", "Windows Terminal")):
+            code, out, png, settings = self.capture("-Profile", "Plain", window=False,
+                                                    env={"LOCALAPPDATA": self.terminal_home(older, where)})
+            self.assertIn(" --profile Plain claude.exe ", out, where)
+
+    def test_without_a_profile_the_tab_takes_what_it_took_before(self):
+        # #351: without -Profile nothing changes, and Terminal's settings files are not read.
+        folder = tempfile.mkdtemp(prefix="capture cwd ")
+        self.addCleanup(shutil.rmtree, folder, True)
+        cfg, line, out = self.kept_settings(cwd=folder, env={"LOCALAPPDATA": os.path.join(folder, "none")})
+        self.assertRegex(line, r"^-w new --size 120,30 --title LIVECHK[0-9a-f]{8} --suppressApplicationTitle -d %s "
+                               r"claude\.exe --no-chrome " % re.escape(self.as_wt(folder)))
+
     @staticmethod
     def tool_list(line, option):
         """The words wt hands claude.exe after option, up to the next option."""

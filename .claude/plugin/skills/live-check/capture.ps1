@@ -1,7 +1,7 @@
 param([Parameter(Mandatory)][string]$Out, [int]$Columns = 120, [int]$Rows = 30, [string]$Prompt = '',
       [string]$Worktree = '', [string]$Mode = '', [int]$Wait = 20, [string]$PluginDir = '', [string]$Agent = '',
       [string]$Then = '', [int]$TurnWait = 180, [string]$Project = '', [ValidateSet('lead', 'designer')][string]$Launcher = '',
-      [string]$Background = '', [switch]$NoStatusLine, [switch]$Tools, [switch]$Keep)
+      [string]$Background = '', [string]$Profile = '', [switch]$NoStatusLine, [switch]$Tools, [switch]$Keep)
 # Starts a demo claude.exe in its own Windows Terminal window, captures it with PrintWindow, then stops only that
 # claude.exe through stop-demo.ps1 (with -Keep, prints the stop command instead).
 $ErrorActionPreference = 'Stop'
@@ -58,6 +58,39 @@ if ($Project -and $Project -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_-]*$') {
 if ($Background -and $Background -notmatch '^#?[0-9A-Fa-f]{6}\z') {
   Write-Output "refused: -Background takes a colour as #rrggbb or rrggbb, not '$Background'."
   exit 1
+}
+# Why checked first (#351): wt opens a tab whose --profile it does not know in its default profile, so a plain-font
+# check would draw in the wrong font unseen. A name is known when a profile listed in one of Terminal's settings files
+# (Stable's, Preview's, the unpackaged build's) has it, or has it as its guid in any case, as wt -p takes either.
+if ($Profile) {
+  $read = 0
+  $known = $false
+  foreach ($where in 'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState',
+    'Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState', 'Microsoft\Windows Terminal') {
+    $doc = try {
+      # The file is JSON with comments and trailing commas, which 5.1's ConvertFrom-Json refuses: both go, strings whole.
+      $text = [IO.File]::ReadAllText("$env:LOCALAPPDATA\$where\settings.json")
+      $text = [regex]::Replace($text, '("(?:[^"\\]|\\.)*")|//[^\n]*|/\*[\s\S]*?\*/', '$1')
+      [regex]::Replace($text, '("(?:[^"\\]|\\.)*")|,(?=\s*[}\]])', '$1') | ConvertFrom-Json
+    } catch { $null }
+    if ($doc -isnot [Management.Automation.PSCustomObject]) { continue }
+    $read++
+    # profiles is an object holding list, or in the older layout the list itself.
+    $list = if ($doc.profiles -is [array]) { $doc.profiles } else { $doc.profiles.list }
+    foreach ($entry in @($list)) {
+      if ("$($entry.name)" -ceq $Profile -or ("$($entry.guid)" -and "$($entry.guid)" -eq $Profile)) { $known = $true }
+    }
+  }
+  if (-not $read) {
+    Write-Output ("refused: no Windows Terminal settings file could be read under $env:LOCALAPPDATA, so whether " +
+      "Terminal knows -Profile '$Profile' cannot be told, and wt opens a profile it does not know as its default one.")
+    exit 1
+  }
+  if (-not $known) {
+    Write-Output ("refused: no profile in Windows Terminal's settings files is named '$Profile' or has it as its guid, " +
+      'and wt would open the tab in its default profile. Add the profile first: the live-check skill says how.')
+    exit 1
+  }
 }
 $scheme = ''
 if ($Background) {
@@ -346,7 +379,9 @@ try {
   # Why --no-chrome (2026-11-30): outside bypass, startup stops on the Claude in Chrome dialog, and its answer is
   # written to the global ~/.claude.json, so a demo could turn Chrome on in the user's own sessions.
   $wtArgs = @('-w', 'new', '--size', "$Columns,$Rows", '--title', $title, '--suppressApplicationTitle', '-d', $dir)
-  if ($scheme) { $wtArgs += '--colorScheme', $scheme }   # a new-tab option, so before the command line
+  # Why --profile (#351): a bare tab takes profiles.defaults, its font among it, whatever defaultProfile names.
+  if ($Profile) { $wtArgs += '--profile', $Profile }   # new-tab options, so before the command line
+  if ($scheme) { $wtArgs += '--colorScheme', $scheme }
   $wtArgs += 'claude.exe', '--no-chrome', '--permission-mode', $Mode, '--settings', $settings
   if ($PluginDir) { $wtArgs += '--plugin-dir', (Resolve-Path $PluginDir).Path }   # a probe mod, beside the installed ones
   if ($Agent) { $wtArgs += '--agent', $Agent }
