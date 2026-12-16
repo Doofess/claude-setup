@@ -1,0 +1,107 @@
+# better-tui
+
+A status bar and cards for Claude Code's terminal window, to make a long session easier to scan.
+
+![The status bar on a dark background at 160 columns: repo, branch, model and effort, context meter, 7-day plan meter with its reset time, session cost and session time](../../docs/images/statusbar.png)
+
+Built and tested on Windows (Windows Terminal and VS Code's terminal). It should draw elsewhere, but nobody has tried macOS or Linux yet; see [other terminals](#other-terminals).
+
+## Install
+
+You need Claude Code and git (Claude Code on Windows already needs git). In a plain shell:
+
+```
+claude plugin install better-tui --marketplace Doofess/claude-setup
+```
+
+That adds the marketplace `rotemgrinhut` from this repo and installs `better-tui@rotemgrinhut` at user scope. No clone, no installer, no Node. Start a new Claude Code session to see it.
+
+## Update
+
+You get a change only when a numbered release ships: the version in the plugin's manifest goes up with every change. Claude Code does not update a third-party marketplace by itself until you turn that on.
+
+Turn on auto-update for the marketplace: in Claude Code, `/plugin`, the Marketplaces tab, `rotemgrinhut`, then the auto-update toggle. Or in `~/.claude/settings.json`:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "rotemgrinhut": {
+      "source": { "source": "github", "repo": "Doofess/claude-setup" },
+      "autoUpdate": true
+    }
+  }
+}
+```
+
+Claude Code then refreshes the marketplace and updates the plugin shortly after a session starts, and says `Run /reload-plugins` when it has.
+
+To update by hand:
+
+```
+claude plugin marketplace update rotemgrinhut
+claude plugin update better-tui@rotemgrinhut
+```
+
+Restart Claude Code afterwards.
+
+## What it draws
+
+### The status bar
+
+The line along the bottom, read left to right: the repo and branch, the model and effort level, how full the context is (the meter reaches 100% at the auto-compact point, so a full meter means it is time to `/clear`), how much of the 5-hour and 7-day plan is left with the time until each resets, what the session has cost and how long it has run. Meters turn yellow from 50%, orange from 70% and red from 90%.
+
+It works out its colours from the terminal's background, so it reads on a light window too (a One Half Light window, `#FAFAFA`):
+
+![The same bar in a One Half Light window: the same pieces in darker colours](../../docs/images/statusbar-light.png)
+
+On a narrow window the least important pieces drop first (session time, cost, reset times, plan meters) while branch, model with effort and context stay. Dropped pieces move onto Claude Code's hint line, beside the permissions text, so nothing is lost while it fits:
+
+![At 104 columns the 7-day meter moves onto the hint line with its reset time](../../docs/images/hint-overflow.png)
+
+#### Your own status line
+
+If you have a status line command that prints something, the bar steps aside: your line shows as it is, and no piece of the bar goes on the hint line.
+
+### Session cards
+
+- Your prompts become a coloured card headed with the time you sent them.
+- Slash-command output gets a violet card of its own.
+- Each turn ends in a line with how long it took and when it finished.
+- Tool calls shrink to one short row each: an icon and a few words.
+- Agents get a row with the agent type, its model and effort, what it is doing now, how long it has run and how many tokens it has used.
+
+![A prompt card, a finished Explore agent row, Claude's replies and the status bar below the prompt](../../docs/images/session-cards.png)
+
+On a light background (One Half Light, `#FAFAFA`):
+
+![The same session on a light background, each colour worked out for it](../../docs/images/session-cards-light.png)
+
+It works with whatever Claude Code theme you use and ships none. Under Claude Code's plain themes its prompt card has no grey bar behind it. The echo of a slash command keeps Claude Code's own grey, which a mod cannot change.
+
+## Icons or words
+
+The icons come from a [Nerd Font](https://www.nerdfonts.com). With another font they show as boxes, so better-tui draws them only where it recognises a Nerd Font in the terminal's own font setting, and short words otherwise (`ctx`, `5H`, `7D`, `session`) that read in any monospace font.
+
+- **Windows Terminal:** the font of the profile the session runs in (its font face, else the one in `profiles.defaults`, as Terminal itself decides).
+- **VS Code's terminal:** the first family of `terminal.integrated.fontFamily` in VS Code's user settings, else of `editor.fontFamily`.
+- A name with `Nerd Font` in it, or ending in `NF`, `NFM` or `NFP`, is a Nerd Font. Any other font, or one it cannot read, gets words.
+
+The font is read once, when a session starts: after you change it, restart Claude Code.
+
+`BETTER_TUI_NERD_FONT` overrides the guess: `1` always draws icons, `0` always words, any other value leaves it to the font.
+
+An editor built on VS Code that sets `TERM_PROGRAM=vscode` (Cursor and Windsurf, say) is read as VS Code, from VS Code's own settings file, which that editor may not use. There, set `BETTER_TUI_NERD_FONT=1` or `=0`.
+
+## Other terminals
+
+The colours come from the terminal's background, found when the session starts:
+
+1. `TERMINAL_BACKGROUND`, set to `#rrggbb` or `rrggbb`. Any terminal or app can set it, and it wins over the rest.
+2. Windows Terminal's own settings, unless `TERM_PROGRAM` names another terminal.
+3. A fallback from Claude Code's theme: a light one for `light`, `light-daltonized` and `light-ansi`, a dark one (`#0C0C0C`) for any other.
+
+On macOS or Linux, or in any terminal the mod cannot read, set `TERMINAL_BACKGROUND` to your background colour so the colours fit it, and `BETTER_TUI_NERD_FONT` as above. With `NO_COLOR` set the mod draws no colour.
+
+## More
+
+The repo's [manual](../../docs/manual.md#what-you-see) describes each piece in full.

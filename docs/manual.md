@@ -1,7 +1,8 @@
 # claude-setup
 
 My Claude Code setup, kept in git so every PC I use looks and behaves the same. One script, `install.ps1`, sets up a fresh
-Windows machine: a mod that draws a custom status bar, tidies the conversation view and brings its own themes, skills,
+Windows machine: better-tui (a mod that draws a custom status bar and tidies the conversation view; anyone can install it alone, from this
+repo's marketplace: [its README](../mods/better-tui/README.md)), skills,
 the global rules that make a project's main agent a team lead, the wiki that lead keeps, and the terminal's font. At user
 level there are no hooks, MCP servers, language servers or agents, and no plugins on but Matt Pocock's, which is on in
 every session (the two third-party designer plugins are installed but off). A plain `claude` loads user level and nothing
@@ -14,7 +15,7 @@ load their own toolset, so a session loads only what its job uses.
 
 ### The status bar
 
-The line along the bottom of Claude Code, drawn by the session-cards mod (below) from the figures Claude Code hands it,
+The line along the bottom of Claude Code, drawn by better-tui (below) from the figures Claude Code hands it,
 read left to right:
 
 - **Where you are**: the repo (GitHub in violet, GitLab in its orange with its own icon, read from the origin remote) and the branch (Claude Code shows the PR badge itself; on the hint line the mod draws its `#` in its own yellow and the number in its text colour, underlined, still a link to the PR).
@@ -79,12 +80,14 @@ missing or broken settings file, Stable and Preview giving the profile different
 face only its unread fragment could name), gets short words instead
 (`ctx`, `5H`, `7D`, `session`, a `·` for the effort bolt) and no icons on the cards, so it reads fine in any monospace
 font. `BETTER_TUI_NERD_FONT` set to `1` forces the icons, and `0` the words; any other value leaves it to the font.
-The font is read when the session starts. The installer no longer sets the older switch,
-`SESSION_CARDS_NO_NERD_FONT`: a full install takes that out of the settings `env`, whatever its value.
+The font is read when the session starts, so a font change needs a restart. In an editor built on VS Code that sets
+`TERM_PROGRAM=vscode` (Cursor, Windsurf) the mod reads VS Code's own settings, which that editor may not use: set
+`BETTER_TUI_NERD_FONT` there.
 
 ### Session cards
 
-`mods/better-tui` is a Claude Code mod that makes a long session easier to scan:
+`mods/better-tui` is better-tui, a Claude Code mod that makes a long session easier to scan (the plugin's own
+[README](../mods/better-tui/README.md) tells a user who installs it alone the same, with its install and update lines):
 
 - **Your prompts** become a coloured card headed with the time you sent them, so you can find your own messages again.
 - **Slash-command output** gets a violet card of its own. A command row the engine hands to the mod (one queued while
@@ -147,25 +150,23 @@ The mod finds the terminal background when the session starts, in this order:
    in different colours the mod cannot tell which Terminal draws the window and trusts neither: the fallback. The font
    (above) is found the same way.
 3. The fallback, from Claude Code's theme: `#f6f5f3` for a `light` theme (`light`, `light-daltonized`,
-   `light-ansi`), `clear-light`, or a custom theme whose file says `"base": "light"`; `#0C0C0C` for any other, `auto`
+   `light-ansi`), or a custom theme whose file says `"base": "light"`; `#0C0C0C` for any other, `auto`
    included. `/theme` tells the mod nothing, so a theme changed mid-session counts from the next session.
 
 The mod watches Terminal's settings file: pick another scheme in Terminal and the mod draws in its colours at once,
 with no restart. A settings file that goes missing or is half written leaves the colours as they were.
 
-The plugin ships two Claude Code themes in `mods/better-tui/themes/`, `clear` (Claude Code's dark theme, which
-replaced the retired user-level `custom:clear`) and `clear-light` (its light theme), each with the grey bar behind the
-prompt cleared: the theme settings `custom:session-cards:clear` and `custom:session-cards:clear-light`. They are
-retiring (spec #334), so the installer picks no theme any more: a full install moves `custom:session-cards:clear` and
-the older user-level `custom:clear` to Claude Code's `dark` and `custom:session-cards:clear-light` to `light`,
-recording the value it replaced as `replacedTheme` in `~/.claude/claude-setup-state.json`; any other theme (unset,
-`dark`, `light`, `auto`, a daltonized or ANSI theme, a custom theme of your own) stays. The retired
-`~/.claude/themes/clear.json` is deleted after a copy goes into the run's backup. The `Claude Code theme` row fails
-each retired theme until then.
+The plugin ships no theme and works with whichever Claude Code theme you use: under the plain ones its prompt card has
+no grey bar behind it. The echo of a slash command keeps Claude Code's own grey, which no mod can reach. The installer
+picks no theme: a full install moves a theme an earlier install set (the mod's retired dark or light one, or the older
+user-level custom one) to Claude Code's `dark` or `light`, recording the value it replaced as `replacedTheme` in
+`~/.claude/claude-setup-state.json`, and any other theme (unset, `dark`, `light`, `auto`, a daltonized or ANSI theme, a
+custom theme of your own) stays. The retired `~/.claude/themes/clear.json` is deleted after a copy goes into the run's
+backup. The `Claude Code theme` row fails each retired theme until then.
 
 ![A real session on a dark background: a prompt card with its time, a finished Explore agent row (Opus, high effort, 3s, 10k tokens), Claude's replies, and the status bar below the prompt](images/session-cards.png)
 
-The same session on a light terminal, a One Half Light window (`#FAFAFA`) with the `clear-light` theme, the mod drawing
+The same session on a light terminal, a One Half Light window (`#FAFAFA`), the mod drawing
 for `#f6f5f3`:
 
 ![The same session in a One Half Light window, #FAFAFA, the mod drawing for #f6f5f3: the prompt card, the Explore agent row (Opus, high effort, 2s, 10k tokens), the replies and the status bar, each in colours worked out for the light background](images/session-cards-light.png)
@@ -514,7 +515,7 @@ not the ones Claude Code loads itself (`@skills-dir`, from the clone's `.claude/
    [Claude Code](https://code.claude.com) with its native installer:
 
    ```powershell
-   winget install Git.Git GitHub.cli OpenJS.NodeJS Python.Python.3.14
+   winget install Git.Git GitHub.cli OpenJS.NodeJS Python.Python.3.14 Microsoft.PowerShell
    irm https://claude.ai/install.ps1 | iex
    ```
 
@@ -533,12 +534,14 @@ not the ones Claude Code loads itself (`@skills-dir`, from the clone's `.claude/
    ```powershell
    git clone https://github.com/Doofess/claude-setup C:\dev\claude-setup
    cd C:\dev\claude-setup
-   .\install.cmd -Check
-   .\install.cmd
+   pwsh -NoProfile -File .\install.ps1 -Check
+   pwsh -NoProfile -File .\install.ps1
    ```
 
-   `install.cmd` runs `install.ps1` under PowerShell 7 when it is installed, else Windows PowerShell, past 5.1's
-   blocked-scripts policy. From Git Bash, run `./install.sh`, which picks the engine the same way. Run it from a normal
+   There is nothing to run but `install.ps1` itself, under PowerShell 7 (the `Microsoft.PowerShell` in step 1; it
+   parses under Windows PowerShell 5.1 too, which a fresh PC's blocked-scripts policy refuses to run). On a PC that
+   already has the clone, pull it (`git pull`) and ask Claude Code to run `pwsh -NoProfile -File install.ps1`, or run
+   that line yourself. Run it from a normal
    terminal, not one opened as administrator: winget installs ruff, resvg and pastel only for your user and refuses
    each that is missing from an elevated one; the run names each and ends DONE WITH FAILURES. `-Check` before
    the first install changes nothing and shows what the install will fix: with no `~/.claude/settings.json` yet, its
@@ -555,9 +558,10 @@ the old setup, its first run also does the [clean-slate reset](#clean-slate-once
   stays and is named; while its command still runs `~/.claude/statusbar.py`, that file stays too, and the output says so.
   A delete Windows refuses (a file in use, such as a session still running the old bar) is a warning naming the path;
   the install goes on, and the next run deletes what is left;
-- takes out the session-cards settings earlier installs wrote: `SESSION_CARDS_NO_NERD_FONT` leaves the settings `env`,
-  a theme of the plugin's retiring `clear` or `clear-light`, or the older `custom:clear`, becomes Claude Code's `dark`
-  or `light`, and the retired `~/.claude/themes/clear.json` goes (see
+- installs better-tui as `better-tui@rotemgrinhut` at user scope from this repo's marketplace on GitHub, as any user
+  gets it, and updates it on each run; the clone's mod folder is no longer in `CLAUDE_CODE_PLUGIN_DIRS`;
+- takes out what earlier installs wrote for the mod: the retired no-Nerd-Font variable leaves the settings `env`, a
+  theme they set becomes Claude Code's `dark` or `light`, and the retired `~/.claude/themes/clear.json` goes (see
   [Session cards](#session-cards));
 
 - writes `global/CLAUDE.md` as `~/.claude/CLAUDE.md` when that file is missing or differs (after the clean slate, so a
@@ -575,7 +579,7 @@ the old setup, its first run also does the [clean-slate reset](#clean-slate-once
   copying each into its `agents\`. Every other skill folder and agent file stays;
 - copies the lead plugin and the designer plugin, `plugins/lead` and `plugins/designer` as the clone's `main` branch
   holds them (read from `git archive` into memory, with `main`'s own line endings as a checkout writes them, never from
-  the working tree, so a run from another branch or a worktree still copies `main`'s), into `~/.claude/claude-setup-plugins\lead` and `\designer`, the copies the launchers load by
+  the working tree, so a run from another branch or a worktree still copies `main`'s), into `~/.claude/claude-setup-plugins\lead` and `\designer`, the copies the `lead` and `designer` commands load by
   `--plugin-dir`, when one is missing or differs: the old copy is replaced whole, so a file the plugin dropped goes too,
   and no `__pycache__` is copied. Without git, a `main` branch or the plugin on `main`, the copy is left as it is and its
   row fails;
@@ -589,7 +593,7 @@ the old setup, its first run also does the [clean-slate reset](#clean-slate-once
   the clone has no value for, in any git config, is set in its own `.git/config` from the GitHub account `gh` is
   signed in to: the account's name (its login when the name is empty) and its noreply address,
   `<id>+<login>@users.noreply.github.com`. Nothing is written to the global config and nothing is asked. With `gh`
-  signed out the `Repo commit identity` row fails and names what to type: `gh auth login`, then `install.cmd` again;
+  signed out the `Repo commit identity` row fails and names what to type: `gh auth login`, then `pwsh -NoProfile -File install.ps1` again;
 - gives the wiki clone a commit identity: each of `user.name` and `user.email` it has no value for, in any git config,
   is copied from the claude-setup clone's effective config into the wiki's own `.git/config`, so the lead's wiki
   commits work too. A value either clone already has is never overwritten;
@@ -810,7 +814,7 @@ After installing, or on a new PC, run `lead` in the claude-setup clone (its main
 `/setup:setup-check` in the session it starts. The skill is in claude-setup's project plugin, so a plain `claude` does
 not list it, and a worktree cannot run `lead`. It finds the clone through
 `~/.claude/claude-setup-state.json`, checks the clone is up to date, runs `shell_matrix.py` to compare every shell,
-repairs any difference with `install.cmd`, and runs the matrix again. It is done when the matrix exits 0. It also
+repairs any difference with `install.ps1`, and runs the matrix again. It is done when the matrix exits 0. It also
 checks the global layer: `~/.claude/CLAUDE.md` matches `global/CLAUDE.md`, the wiki clone is there and has no local
 work waiting, and the installed pre-merge gate script exists (the gate hook ends in `; exit 0`, so without the script
 every merge would go through unchecked), and Matt Pocock's plugin is on at user scope. It also reads the clone's own `Lead settings` row. It asks before pulling, and it never edits the repo. What the installer can't
@@ -828,9 +832,8 @@ JSON object; before the first install it reads `missing`, a FAIL, and the rows t
 no raw error; keys that differ only in case and a lone mis-cased block, which the install refuses (see the merge
 rules), fail it too, named, while the other rows still read the file), Claude Code's theme (any built-in, `auto`,
 unset or plugin theme passes; a `custom:<name>` whose `~/.claude/themes/<name>.json` is missing fails, and so do the
-session-cards plugin's retiring `custom:session-cards:clear` and `custom:session-cards:clear-light` until the next
-install moves them), the status
-line command (none of ours, as the session-cards mod draws the bar: our retired `statusbar.py` one or the older
+mod's retired themes until the next install moves them), the status
+line command (none of ours, as better-tui draws the bar: our retired `statusbar.py` one or the older
 `statusline.py` one is a FAIL until the next install takes it out; another app's command shows `kept`, named, and is
 not run: see the merge rules), `Auto-compact window` (the auto-compact window `~/.claude/settings.json` gives
 Opus 5.5, in Claude Code's order, probed on 2.1.332: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in its `env` or the shell's (one
@@ -908,7 +911,7 @@ same as `global/CLAUDE.md`; `missing` or `differs` is a FAIL, and so is a clone 
 under `-Check`, with a note that the next full run fast-forwards it, and is a FAIL after a full run, whose
 fast-forward then failed; `-Check` reads the remote with `git ls-remote` and never fetches), `Repo commit identity`
 (the `user.name <user.email>` the claude-setup clone commits as; an unset one is a FAIL that names what to type,
-`gh auth login`, then the clone's `install.cmd`, whose next full run sets it from gh), `Wiki commit identity`
+`gh auth login`, then `pwsh -NoProfile -File install.ps1` in the clone, whose next full run sets it from gh), `Wiki commit identity`
 (the same for the wiki clone; an unset one, or no clone, is a FAIL until the next full run
 copies the claude-setup clone's), `Pre-merge gate` (`~/.claude/skills/pre-merge-review/gate.py` present),
 `Retired skills` (no `~/.claude/skills/app-icon`, `setup-check` or any of the five `designer-*` folders: a folder left behind would
@@ -984,12 +987,12 @@ git -C C:/dev/claude-setup pull && powershell -ExecutionPolicy Bypass -File C:/d
 | none (`Doofess/agent-wiki`, a private repo of its own) | cloned to `C:\dev\agent-wiki`, whatever folder the claude-setup clone is in, through `gh`'s credentials, fast-forwarded on every run when clean; local changes and unpushed commits are left alone |
 | none (the retired `statusbar.py`, deleted from the repo) | an install deletes `~/.claude/statusbar.py` and `~/.claude/statusbar-overflow` and takes our `statusLine` out of `settings.json` (another app's stays, and so does the file while that app's command runs it); a delete Windows refuses is a warning, and the next install deletes it; the mod draws the bar |
 | `skills/<name>/` | `~/.claude/skills/<name>/`, each folder that holds a `SKILL.md` |
-| `plugins/lead/`, `plugins/designer/` | `~/.claude/claude-setup-plugins\lead` and `\designer`, exact copies of the clone's `main` branch that the launchers load by `--plugin-dir`; `plugins/lead/skills/pre-merge-review/` also goes to `~/.claude/skills/pre-merge-review/` until it retires at user level |
+| `plugins/lead/`, `plugins/designer/` | `~/.claude/claude-setup-plugins\lead` and `\designer`, exact copies of the clone's `main` branch that the `lead` and `designer` commands load by `--plugin-dir`; `plugins/lead/skills/pre-merge-review/` also goes to `~/.claude/skills/pre-merge-review/` until it retires at user level |
 | `workflows/*.js` | `~/.claude/workflows/`, each file written when missing or different (`setup-review.js` is `/setup-review`); a workflow you add there yourself is never changed or deleted |
 | none (the designer launcher) | `~/.claude/designer-settings.json`, and `designer.cmd` and `designer` in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path), each written when missing or different; the folder `<OneDrive>\Claude\designer` for the taste notes, made when missing |
 | none (the lead launcher) | `lead.cmd` and `lead` beside the designer launcher, in `%LOCALAPPDATA%\designer-tools\bin`, each written when missing or different |
 | `.claude/agents/claude-setup.md`, `.claude/claude-setup-settings.json`, `.claude/plugin/` | not copied; claude-setup's own lead agent, which `lead` starts in the clone from these files (the roster in `.claude/agents/` and its hooks in `.claude/hooks/` stay in the repo too) |
-| `mods/better-tui/` | stays in the repo; `install.ps1` installs the mod as any user gets it, the plugin `better-tui@rotemgrinhut` from this repo's marketplace on GitHub, updates it on every run, and takes the clone's folder, each worktree's and an older clone's out of `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json`, where a folder of the same plugin name would win over the installed copy. Its `themes/` are the retiring Claude Code themes `custom:session-cards:clear` and `custom:session-cards:clear-light`, which the install moves to Claude Code's `dark` and `light` (see [Session cards](#session-cards)); the retired `~/.claude/themes/clear.json` an older install copied is deleted |
+| `mods/better-tui/` | stays in the repo; `install.ps1` installs the mod as any user gets it, the plugin `better-tui@rotemgrinhut` from this repo's marketplace on GitHub, updates it on every run, and takes the clone's folder, each worktree's and an older clone's out of `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json`, where a folder of the same plugin name would win over the installed copy. It ships no theme: the install moves a theme an earlier install set to Claude Code's `dark` or `light` (see [Session cards](#session-cards)), and deletes the retired `~/.claude/themes/clear.json` an older install copied |
 | `terminal/profile.json` | not copied; its font is written into Windows Terminal's `profiles.defaults`, and a font face or `cellHeight` on any profile is removed; no colour scheme is set (see [`terminal/README.md`](../terminal/README.md)) |
 | `terminal/vscode.json`, `terminal/vscode-retired.json` | not copied; the first's font and contrast ratio are written into VS Code's user `settings.json`, and each of the second's Campbell terminal colours that an older install set is taken back while it still holds that value |
 | `clean_slate.py` | not copied; the one-time reset runs it to edit `~/.claude.json` and the state file |
@@ -1050,7 +1053,7 @@ plugins and skills and the connectors out of Claude Code sessions (see
 The user level (written into `~/.claude/` on every PC) holds only:
 
 - the template (`settings.json` here, written into `~/.claude/settings.json`): no status line and no theme (the PC's
-  own theme stays), and nothing that loads the session-cards mod (the install puts it in as the plugin
+  own theme stays), and nothing that loads better-tui (the install puts it in as the plugin
   `better-tui@rotemgrinhut`), permissions (`bypassPermissions`), the model (`opus`) at `xhigh` effort, the 13 skills
   no project uses turned off, and a few preferences (`autoCompactWindow` at 300k, with Opus 5.5's own 400k auto-compact window in
   `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run), and `syncClaudeAiSkills: false` and `syncClaudeAiPlugins: false`: no Claude Code session on the PC (the CLI, the desktop app's Code tab, Remote Control) loads claude.ai's synced skills or synced plugins; only claude.ai chat (web and desktop) keeps them. By Claude Code 2.1.340, the setting's description, only `false` is honoured and a project's `.claude/settings.json` is not read for them; in user settings the synced skills and plugins are hidden and moved to `~/.claude/skills/.trash` and `~/.claude/plugins/.trash` at the next launch (turning sync back on downloads them again, it does not restore them), and in `.claude/settings.local.json` or `--settings` they are hidden for that workspace or run only. It also sets `disableClaudeAiConnectors: true`, so no CLI session or subagent loads a claude.ai connector set up for the desktop app's chats; by the owner's choice of 2026-12-13, which overruled the 2026-12-09 one that kept it out, this also turns off Claude in Chrome's tab reading and `/schedule`'s connector setup in CLI sessions. It also turns Claude artifacts off in every CLI session and subagent (the owner's choice of 2026-12-13): `Artifact` and its three sibling tools `ArtifactComments`, `ArtifactData` and `ArtifactCheck` in `permissions.deny`, which removes the built-in claude-artifacts server, its tools and its instructions, and `skillOverrides` turning off every `artifact-*` skill an interactive session lists (so far `artifact-design`, `artifact-diagramming` and `artifact-capabilities`), which the deny rule leaves listed. The session scratchpad line stays. It deliberately does not use `enableArtifact: false`, the simpler switch, because that also drops the session scratchpad line from the system prompt, which the lead's briefs and the scouts' rules lean on. The installer writes the switches back on every run too. The template turns no plugin on: Matt Pocock's is turned on at user scope by `claude plugin enable` (see the installer's run), since a template `enabledPlugins` would replace the PC's whole object, the third-party designer plugins' off switches with it;
@@ -1193,3 +1196,11 @@ installer sets no status line command, takes out the one earlier installs set, m
 sets no Windows Terminal colour scheme and sets `SESSION_CARDS_NO_NERD_FONT` on a PC with no Nerd Font. `statusbar.py`,
 its tests and the `statusbar-dev` agent are deleted, and the roster stands at 10. The docs' pictures are retaken from
 real demo windows on a dark and a light background. A light-terminal hand check by the owner follows the install.
+
+The mod became better-tui, a plugin of its own, on 2026-12-16 (spec #334, ADR 0003). Anyone installs it with
+`claude plugin install better-tui --marketplace Doofess/claude-setup`, from this repo's marketplace `rotemgrinhut`, and
+updates arrive as numbered releases (first 1.0.0). It recognises a Nerd Font from the terminal's own font setting, so
+the installer's no-Nerd-Font switch is retired, and it ships no themes, so the installer picks no theme and moves the
+retired ones to Claude Code's `dark` and `light`. The owner's PCs install it from the marketplace like any user. The
+Windows install launchers are gone: the install is a clone or a pull, then Claude Code runs `install.ps1`, or
+`pwsh -NoProfile -File install.ps1`. The mod's folder got its own README for people who install it.
