@@ -401,6 +401,17 @@ class RosterTest(unittest.TestCase):
             demo = name in DEMO_RUNNERS or name == "live-check skill"
             self.assertEqual("`stop-demo.ps1` with its literal token" in lines[0], demo, name)
 
+    def test_a_live_check_works_in_its_own_leads_scratch_folder(self):
+        # #375 (spec #361): several leads run at once, so each lead's checks get C:\dev\livecheck-scratch\<lead name>,
+        # which empty_scratch.py empties whole, and one lead's check never wipes another's. The live-checker learns its
+        # lead from its brief, and passes it to the capture as -Lead.
+        docs = {"live-check skill": read_skill(LIVE_CHECK), "live-checker": self.agents["live-checker"][1]}
+        for name, text in docs.items():
+            for token in ("`C:\\dev\\livecheck-scratch\\<lead name>`",
+                          "empty_scratch.py C:/dev/livecheck-scratch/<lead name>", "-Lead <lead name>"):
+                self.assertIn(token, text, name)
+            self.assertTrue([line for line in lines_with_text(text, "brief names") if "lead" in line], name)
+
     def test_only_the_live_checker_has_the_browser_and_only_the_platform_scout_has_the_docs(self):
         for name in ROSTER:
             keys = self.agents[name][0]
