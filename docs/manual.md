@@ -579,6 +579,13 @@ not the ones Claude Code loads itself (`@skills-dir`, from the clone's `.claude/
    the first install changes nothing and shows what the install will fix: with no `~/.claude/settings.json` yet, its
    `Claude Code settings` row and the rows that read that file fail.
 
+   An install (a `-Project` one too) runs whole under the machine-wide lock of the clone's lead plugin
+   (`plugins/lead/scripts/machine_lock.py`, see [User level vs project level](#user-level-vs-project-level)): it runs
+   itself again under the lock, in the same PowerShell with the same parameters, and ends with that run's exit code.
+   So an install started while another runs, or while a lead merges to `main`, waits its turn, and says on stderr which
+   command holds the lock. An install a lead already runs under the lock goes straight on, and `-Check`, which changes
+   nothing, never takes it.
+
 5. Restart Claude Code and open a new terminal tab.
 
 The installer installs JetBrainsMono Nerd Font through winget if the machine has no Nerd Font and sets Windows

@@ -4,6 +4,9 @@
   Applies this repo's Claude Code config to the current machine. Safe to re-run.
 
 .DESCRIPTION
+  Every run but -Check runs whole under the lead plugin's machine-wide lock (plugins/lead/scripts/machine_lock.py): it
+  runs itself again under the lock, in the same engine with the same parameters, and exits with that run's code, so a
+  second install, or a lead's merge to main, waits its turn. A run already under the lock goes straight on.
   1. Backs up ~/.claude/{CLAUDE.md,settings.json,statusbar.py,statusline.py,keybindings.json,claude-setup-state.json,agents/}
      and ~/.claude.json to ~/.claude/backups/claude-setup-<stamp>/
   2. Once per PC (the `cleanSlate` key in ~/.claude/claude-setup-state.json), resets the PC to a clean slate: uninstalls
@@ -106,7 +109,7 @@
 
 .PARAMETER Check
   Run only the checks (`Same experience`): nothing is backed up, copied, merged,
-  cloned, fetched or installed, and no file changes. Exits 1 when a check fails. A wiki that is only behind its remote
+  cloned, fetched or installed, and no file changes; it takes no machine-wide lock. Exits 1 when a check fails. A wiki that is only behind its remote
   reads `kept`, since the next full run fast-forwards it.
 
 .PARAMETER Json
@@ -4760,11 +4763,59 @@ function Complete-Check([object[]]$rows, [string[]]$failures, [string]$label) {
   return 1
 }
 
+# ---- The machine-wide lock (#374, spec #361) ----
+# Why: an install writes the global layer, so two at once (a lead's and a repair's) would each write over the other.
+# Every run but -Check, which changes nothing, runs under the lead plugin's machine-wide lock (machine_lock.py), which a
+# lead's merge to main and a live check's Terminal settings edit take too: a second run waits its turn, and the lock
+# process says on stderr who holds it. The OS frees the lock when its holder ends, a crash included.
+
+# One argument as Windows' command-line parsers read it back (CommandLineToArgvW's rules): quoted when it holds a space,
+# a tab or a quote, or is empty, a quote and the backslashes before it or before the closing quote escaped.
+function ConvertTo-ProcessArgument([string]$a) {
+  if ($a -and $a -notmatch '[\s"]') { return $a }
+  $out = '"'
+  $slashes = 0
+  foreach ($c in $a.ToCharArray()) {
+    if ($c -eq [char]'\') { $slashes++; continue }
+    if ($c -eq [char]'"') { $out += ('\' * (2 * $slashes + 1)) + '"' } else { $out += ('\' * $slashes) + $c }
+    $slashes = 0
+  }
+  $out + ('\' * (2 * $slashes)) + '"'
+}
+
+# Runs this script again, with the parameters it was given ($bound: its $PSBoundParameters), in the engine running it,
+# under the lock: python -I -S <lockScript> <engine> -NoProfile -ExecutionPolicy Bypass -File <script> ..., and returns
+# that run's exit code. $null, for the caller to go on in this process: under -Check, or when the run already holds the
+# lock ($held: LEAD_MACHINE_LOCK_HELD, which machine_lock.py sets for its command, so the run under it and an install a
+# lead runs under the lock alike). Why a process of its own, not `& python`: its output then reaches the console as the
+# install writes it, never through this pipeline, and Windows PowerShell 5.1 never turns its stderr into errors.
+function Invoke-InstallUnderLock([bool]$check, [string]$held, [string]$python, [string]$lockScript, [string]$script, $bound,
+  [string]$engine = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName) {
+  if ($check -or $held) { return $null }
+  $argv = @('-I', '-S', $lockScript, $engine, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script)
+  foreach ($name in @($bound.Keys)) {
+    $v = $bound[$name]
+    if ($v -is [System.Management.Automation.SwitchParameter]) {
+      if ($v.IsPresent) { $argv += "-$name" }
+    } else { $argv += "-$name"; $argv += [string]$v }
+  }
+  $start = New-Object Diagnostics.ProcessStartInfo $python
+  $start.UseShellExecute = $false
+  $start.Arguments = @($argv | ForEach-Object { ConvertTo-ProcessArgument $_ }) -join ' '
+  $run = [Diagnostics.Process]::Start($start)
+  $run.WaitForExit()
+  $run.ExitCode
+}
+
 foreach ($tool in 'claude', 'git', 'python') {
   if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
     throw "'$tool' not found on PATH. See docs/manual.md, 'Set up a new machine', for the desktop bootstrap list."
   }
 }
+$pythonExe = [string](Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+$machineLock = Join-Path $repo 'plugins\lead\scripts\machine_lock.py'
+$locked = Invoke-InstallUnderLock ([bool]$Check) $env:LEAD_MACHINE_LOCK_HELD $pythonExe $machineLock $PSCommandPath $PSBoundParameters
+if ($null -ne $locked) { exit $locked }
 $wikiUrl = 'https://github.com/Doofess/agent-wiki.git'
 $wikiGit = { Invoke-GhGit @args }
 $ghCli = { & gh @args }   # GitHub CLI, for the account behind this clone's commit identity (Set-RepoIdentity)
