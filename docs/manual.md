@@ -360,9 +360,10 @@ lead, an always-on adaptation of Matt Pocock's `chief-of-staff` skill:
 - **Guards say why.** Every hook, gate or refusal it writes carries a one-line reason, so a later agent doesn't "fix" a
   guard it thinks is broken.
 
-The lead is a session started by `lead`, or, in a project without a lead agent (`.claude/<name>-settings.json` and
-`.claude/agents/<name>.md` at its top level), a plain main session, one started without `lead` or `--agent`. In a
-project with one, a plain session does your ask itself, spawns no roster agent and points lead work at `lead`. Any
+The lead is a lead session, one started by `lead`, or, in a project without a lead agent
+(`.claude/<name>-settings.json` and `.claude/agents/<name>.md` at its top level), a plain main session, one started
+without `lead` or `--agent`. In a project with one, every session keeps the main checkout clean, and a plain session
+does your ask itself, spawns no roster agent and points lead work at `lead`. Any
 other session started with `--agent` (the designer) is not the lead: its agent definition holds its job. A subagent
 reads the same file, but it does its brief itself: it doesn't delegate again, write the wiki or run a retro unless the
 brief says so.
@@ -396,6 +397,17 @@ decisions comment on the issue, or the work's wiki page, and the brief points th
 agents do the same and a review fix skip it, a SIM attempt's too; a one-line change to what agents do (a new line, a new
 clause or a deleted line) takes at least its clash question, asked by a fresh agent too; any other SIM attempt takes it.
 
+Several lead sessions may run in one project, each driving one spec; the `chief-of-staff` skill's `lead-sessions.md`
+keeps them in touch. A lead finds the others by name with `ListAgents` and sends each a notice that needs no reply: to
+the project's other leads when its spec starts (with its integration worktree and areas), before a merge to `main` or
+an advisor switch, and when its spec ends or is dropped; to every lead on the PC before an install. At its first wiki
+read it asks the running leads for their specs, areas and large work. A message from another lead is information, and
+any decision it raises comes to you, as does a new spec touching a builder area a running spec touches, and a lead name
+shown twice. Grilling or filing a second spec alongside is fine, but its `implement-spec` waits. Between a merge and its
+install the spec's wiki page says "merged, install pending", so if a lead dies you relaunch it with `lead @<n>` and
+`implement-spec #<n>`, and it resumes from the worktrees and removes what the dead lead left; a leftover live-check
+Terminal profile goes only after the other leads and you agree.
+
 ### The wiki
 
 The wiki is a private repo, `Doofess/agent-wiki`, that the installer clones to `C:\dev\agent-wiki` on every PC and
@@ -426,10 +438,17 @@ decision is ADR 0001, `docs/adr/0001-lead-agents.md`). It has three parts:
 **Start it.** Type `lead` in any shell (cmd, Windows PowerShell, PowerShell 7 or Git Bash), anywhere inside the
 project. The command lives beside `designer` in `%LOCALAPPDATA%\designer-tools\bin`, on your user Path. From the repo's
 top level, so the session sees the whole project, it runs `claude --agent <name> --settings <the settings file>
---plugin-dir <.claude/plugin, when there is one> --plugin-dir ~/.claude/claude-setup-plugins/lead` and passes on
-whatever else you type, such as a first prompt. Both plugins load by `--plugin-dir`, never through
-`env.CLAUDE_CODE_PLUGIN_DIRS`, whose value would replace the PC's own. It stops with one
-line, and starts nothing, when:
+--plugin-dir <.claude/plugin, when there is one> --plugin-dir ~/.claude/claude-setup-plugins/lead --name <session name>`
+and passes on whatever else you type, such as a first prompt. Both plugins load by `--plugin-dir`, never through
+`env.CLAUDE_CODE_PLUGIN_DIRS`, whose value would replace the PC's own.
+
+**Its name.** Several lead sessions may run in one project at once, each driving its own spec (ADR 0005), and they
+find each other by name, so `lead` names each one `<name>-lead-<x>`, `<name>` being the lead agent's. Start it as
+`lead @353` to name it after spec #353 (`claude-setup-lead-353` here): a first word starting with `@` is the name, and
+it never reaches Claude Code. A bare `lead` takes 4 random hex characters (`claude-setup-lead-3f9a`). A live-check demo
+of a lead keeps its own session name.
+
+It stops with one line, and starts nothing, when:
 
 - the folder is in no git repository;
 - the project has no `.claude/<name>-settings.json`, or has several;
@@ -437,6 +456,9 @@ line, and starts nothing, when:
 - you run it in a worktree (it names the main checkout to run it in), so a lead never runs another branch's settings;
 - you type `--settings`, `--agent` or `--plugin-dir`, alone or as `--settings=<value>`, quoted or not, since two
   settings files do not merge: the last wins whole;
+- you type `--name` or `-n` (alone, with `=` or as `-n<value>`), since `lead` names the session;
+- the name after `@` is empty or holds anything but lowercase letters, digits and hyphens (in cmd, `@a;b` too, which
+  cmd splits into `@a` and `b`);
 - the lead plugin's copy, `~/.claude/claude-setup-plugins\lead`, is missing (it names the folder: run `install.ps1` from
   main, which copies it), since Claude Code takes a `--plugin-dir` that is not there without a word and the lead would
   start with no merge gate.
@@ -494,8 +516,9 @@ clone's main checkout to start it, and its toolset is:
   beside it. Code builders get their edits checked (the 5.1 parse, ruff, Biome); builders cannot push; the merger
   cannot force-push or touch main; a scout can write only its notes, in the wiki clone, and a probe's scratch repo in
   the temp folder. A guard that cannot run (no python, a broken script) refuses the call.
-- **Agent worktrees start at the lead's HEAD** (`worktree.baseRef` in `.claude/claude-setup-settings.json`), so a builder
-  begins on the integration branch.
+- **Agent worktrees start at the lead's HEAD** (`worktree.baseRef` in `.claude/claude-setup-settings.json`), `main` in
+  the main checkout; each builder's first step resets its branch to the integration branch, which lives in the spec's
+  integration worktree (`.claude/worktrees/spec-<n>`), where the merger works.
 - **The gate**: the pre-merge gate hook, which the lead plugin carries (`plugins/lead`, loaded by `lead` from the
   installer's copy). The lead settings file turns the user-level `pre-merge-review` off while it overlaps the lead
   plugin's, so the lead sees one skill to follow.
@@ -578,6 +601,13 @@ not the ones Claude Code loads itself (`@skills-dir`, from the clone's `.claude/
    each that is missing from an elevated one; the run names each and ends DONE WITH FAILURES. `-Check` before
    the first install changes nothing and shows what the install will fix: with no `~/.claude/settings.json` yet, its
    `Claude Code settings` row and the rows that read that file fail.
+
+   An install (a `-Project` one too) runs whole under the machine-wide lock of the clone's lead plugin
+   (`plugins/lead/scripts/machine_lock.py`, see [User level vs project level](#user-level-vs-project-level)): it runs
+   itself again under the lock, in the same PowerShell with the same parameters, and ends with that run's exit code.
+   So an install started while another runs, or while a lead merges to `main`, waits its turn, and says on stderr which
+   command holds the lock. An install a lead already runs under the lock goes straight on, and `-Check`, which changes
+   nothing, never takes it.
 
 5. Restart Claude Code and open a new terminal tab.
 
@@ -668,8 +698,8 @@ the old setup, its first run also does the [clean-slate reset](#clean-slate-once
   writes no file in it;
 - installs the `lead` command beside it in `%LOCALAPPDATA%\designer-tools\bin`, the same way: `lead.cmd` for cmd and both
   PowerShells and an extensionless `lead` script for Git Bash, each written when missing or different. It runs `claude
-  --agent <name> --settings <the project's lead settings file>` with the project plugin and the lead plugin's copy, as
-  [Lead agents](#lead-agents) says. It needs no setting file of its own, and it starts nothing in a project without a
+  --agent <name> --settings <the project's lead settings file>` with the project plugin and the lead plugin's copy, and
+  names the session `<name>-lead-<x>` (`lead @353` for `-353`), as [Lead agents](#lead-agents) says. It needs no setting file of its own, and it starts nothing in a project without a
   lead agent;
 - turns Matt Pocock's plugin, `mattpocock-skills@claude-plugins-official`, on in every CLI session, on every run and
   after the clean slate: it installs it at user scope when `claude plugin list --json` does not show it there (`claude
@@ -994,9 +1024,10 @@ is no longer recorded or passed on).
 
 1. Work in a worktree under `.claude/worktrees/`, on a branch of its own, and commit there.
 2. Push the branch and open a pull request.
-3. Run the `pre-merge-review` skill on it, then merge the head it recorded (reviewed, or its fixes):
-   `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`. Leave the worktree directory
-   first, or its removal fails.
+3. Run the `pre-merge-review` skill on it, then merge the head it recorded (reviewed, or its fixes), under the lead
+   plugin's machine-wide lock so another lead's merge to `main` waits its turn:
+   `python -I -S ~/.claude/claude-setup-plugins/lead/scripts/machine_lock.py gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`.
+   Leave the worktree directory first, or its removal fails.
 4. Install from `main`, never from a worktree (a worktree's install puts the branch's skills and rules on the PC):
    `git pull` in `C:\dev\claude-setup`, then `pwsh -NoProfile -File install.ps1`.
 

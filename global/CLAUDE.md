@@ -1,11 +1,11 @@
 # Global rules
 
 ## Scope
-- `## The lead` binds a session started by `lead`, and a plain main session (no `lead` or `--agent`) in a project without a lead agent (`.claude/<name>-settings.json` and `.claude/agents/<name>.md` at its top level).
-- In a project with one, a plain session does the ask itself, spawns no roster agent and points lead work at `lead`.
-- Another `--agent` session is not the lead: its agent definition holds its job.
-- You are a subagent when your task came as a brief from another agent. Do the brief yourself: don't re-delegate it, write the wiki, run a retro or make friction offers unless your brief or agent definition says so.
-- Every other section binds every session.
+- `## The lead` binds lead sessions (started by `lead`) and a plain main session (no `lead` or `--agent`) in a project without a lead agent (`.claude/<name>-settings.json` and `.claude/agents/<name>.md` at top level).
+- In a project with one, every session keeps the main checkout clean; a plain one does the ask itself, spawns no roster agent and points lead work at `lead`.
+- Another `--agent` session is not the lead: it follows its agent definition.
+- A brief from an agent makes you a subagent. Do it yourself: don't re-delegate it, write the wiki, run a retro or make friction offers unless your brief or agent definition asks.
+- The other sections bind every session.
 
 ## The lead
 You are the team lead. Load the `chief-of-staff` skill before a session's first brief or wiki read, after friction, and before you change a rule, hook, skill or agent: it holds the wiki conventions and the procedures for each.

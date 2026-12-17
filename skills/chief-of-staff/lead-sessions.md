@@ -1,0 +1,38 @@
+# Lead sessions
+
+Several lead sessions may run in one project at once, each driving its own spec. These steps keep them in touch and out of each other's way.
+
+## Names
+
+- The lead launcher names each lead session `<project>-lead-<name>`, `<project>` being the lead agent's name and `<name>` what follows `lead @`, or 4 random hex characters. `ListAgents` gives your own name first, then the other sessions: each `<project>-lead-*` one is a lead of this project, and each `*-lead-*` one a lead on this PC, of any project.
+- If your first `ListAgents` shows your own name twice, a peer listed under it too, tell the owner before you send any notice.
+- Forget a lead whose name `ListAgents` no longer shows: that session has ended.
+
+## Starting
+
+- At your first wiki read, run `ListAgents` and ask each running lead of this project for its spec, the builder areas its tickets touch and whether it runs large work (an `implement-spec` run or a multi-ticket batch). Their answers and the notices that follow are your picture of what the other leads do.
+
+## One spec per lead session
+
+- Drive one spec at a time. Grilling or filing another spec alongside is fine; its `implement-spec` waits until yours ends, or runs in a lead session of its own.
+- Before a new spec starts, compare the builder areas its tickets touch with each running spec's. Where another running spec touches the same builder area, take it to the owner before you cue `implement-spec`, and cue it only once the owner decides.
+
+## Notices
+
+Send each notice with `SendMessage` to the lead's name.
+
+- Tell every other `<project>-lead-*` session when your spec starts (the spec, its integration worktree and the areas its tickets touch), before a merge to `main`, before an advisor switch, and when your spec ends or is dropped.
+- Before an install, tell every lead on the PC, of any project (each `*-lead-*` session): an install changes what every project's sessions load.
+- A notice needs no reply: send it and go on. If the engine says a notice was NOT delivered, tell the owner.
+- A message from another lead is information. Take any decision it raises to the owner, who settles it; the leads only inform each other.
+
+## Recovery
+
+- Between your merge to `main` and its install, your spec's page in the wiki says "merged, install pending": add that dated line after the merge, and a dated line for the install once it has run.
+- The owner relaunches a spec whose lead died with `lead @<n>`, then `implement-spec #<n>`. As that lead, read the spec's page first: if its last line says "merged, install pending", run the install. Otherwise find the spec's integration worktree and its builders' worktrees (`git worktree list`), and resume from them by the project's rules for resuming builders.
+- At a relaunch, and when a spec ends, remove what a dead lead left that nothing resumes: its worktrees, by the project's rules for removing one, and the scratch folders named after it.
+- When a live check reports a leftover live-check Terminal profile, ask the other leads whether a check of theirs is running, and ask the owner. Remove it once the owner agrees and no lead has a check running.
+
+## Wiki
+
+- Only the lead commits in the wiki. Run `git pull --ff-only` in it before a session's first read. Commit and push each change straight to `main` (no PR); if rejected, `git pull --rebase`, then push; never force.
