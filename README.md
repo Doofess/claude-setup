@@ -129,6 +129,8 @@ pwsh -NoProfile -File .\install.ps1
 
 On a PC that has the clone, pull it (`git pull`) and ask Claude Code to run `pwsh -NoProfile -File install.ps1`, or run that line yourself.
 
+An install runs whole under the lead plugin's machine-wide lock, so a second install started meanwhile, or one started while a lead merges to `main`, waits its turn and says which command holds the lock; `-Check` never takes it.
+
 To check a PC afterwards and repair drift, run `lead` in the claude-setup clone and then `/setup:setup-check`: the skill is in claude-setup's project plugin, so only that lead session has it.
 
 ## Status
