@@ -360,9 +360,10 @@ lead, an always-on adaptation of Matt Pocock's `chief-of-staff` skill:
 - **Guards say why.** Every hook, gate or refusal it writes carries a one-line reason, so a later agent doesn't "fix" a
   guard it thinks is broken.
 
-The lead is a session started by `lead`, or, in a project without a lead agent (`.claude/<name>-settings.json` and
-`.claude/agents/<name>.md` at its top level), a plain main session, one started without `lead` or `--agent`. In a
-project with one, a plain session does your ask itself, spawns no roster agent and points lead work at `lead`. Any
+The lead is a lead session, one started by `lead`, or, in a project without a lead agent
+(`.claude/<name>-settings.json` and `.claude/agents/<name>.md` at its top level), a plain main session, one started
+without `lead` or `--agent`. In a project with one, every session keeps the main checkout clean, and a plain session
+does your ask itself, spawns no roster agent and points lead work at `lead`. Any
 other session started with `--agent` (the designer) is not the lead: its agent definition holds its job. A subagent
 reads the same file, but it does its brief itself: it doesn't delegate again, write the wiki or run a retro unless the
 brief says so.
@@ -395,6 +396,17 @@ work it runs after the grilling and before `to-spec`, so the spec carries the an
 decisions comment on the issue, or the work's wiki page, and the brief points there. A wording change that leaves what
 agents do the same and a review fix skip it, a SIM attempt's too; a one-line change to what agents do (a new line, a new
 clause or a deleted line) takes at least its clash question, asked by a fresh agent too; any other SIM attempt takes it.
+
+Several lead sessions may run in one project, each driving one spec; the `chief-of-staff` skill's `lead-sessions.md`
+keeps them in touch. A lead finds the others by name with `ListAgents` and sends each a notice that needs no reply: to
+the project's other leads when its spec starts (with its integration worktree and areas), before a merge to `main` or
+an advisor switch, and when its spec ends or is dropped; to every lead on the PC before an install. At its first wiki
+read it asks the running leads for their specs, areas and large work. A message from another lead is information, and
+any decision it raises comes to you, as does a new spec touching a builder area a running spec touches, and a lead name
+shown twice. Grilling or filing a second spec alongside is fine, but its `implement-spec` waits. Between a merge and its
+install the spec's wiki page says "merged, install pending", so if a lead dies you relaunch it with `lead @<n>` and
+`implement-spec #<n>`, and it resumes from the worktrees and removes what the dead lead left; a leftover live-check
+Terminal profile goes only after the other leads and you agree.
 
 ### The wiki
 

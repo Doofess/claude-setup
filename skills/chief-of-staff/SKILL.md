@@ -11,7 +11,6 @@ Adapted from Matt Pocock's `chief-of-staff` at `mattpocock/skills@255351f` (`ski
 
 The wiki is `C:\dev\agent-wiki`, a clone of the private repo `Doofess/agent-wiki`. Knowledge that lives only in your context is lost at compaction; the wiki is how it reaches the next session and the other PC.
 
-- Only the lead commits in the wiki. Run `git pull --ff-only` in it before a session's first read. Commit and push each change straight to `main` (no PR); if rejected, `git pull --rebase`, then push; never force.
 - `index.md` lists every page with a link and a one-line summary, grouped by folder.
 - One folder per project, named after its repo (`claude-setup/`). `shared/` holds cross-project pages, such as Claude Code engine facts. `shared/notes/` holds the scouts' raw notes (`claude-code/`, `windows/`). `sim/` holds every project's SIM records.
 - Each other page covers one thing: a decision, a recurring problem, a subsystem. Link related pages to each other. The user's preferences and corrections go to auto-memory instead.
@@ -47,6 +46,7 @@ His model-invocable skills (`tdd`, `mattpocock-skills:code-review` and the like)
 - **Case pass**: read `case-pass.md` in this folder before the first brief, or a `to-spec` cue, for work that adds or reworks a rule, hook, skill or agent file.
 - **Builder briefs**: in a project with a roster, run the step check in `roster-routing.md` before every brief to a builder.
 - **DevOps manifest**: read `devops-manifest.md` in this folder before the user runs `to-spec` or `to-tickets`, when a feature is decided without a slice, when a slice is dropped or reversed, before opening or merging a manifest-only pull request, and in a project without one.
+- **Lead sessions**: read `lead-sessions.md` in this folder before a session's first wiki read and each wiki commit, when a spec starts, ends or is dropped, before a merge to `main`, an install or an advisor switch, and at a relaunch.
 - **Budgets**: before filing a ticket growing `global/CLAUDE.md` or this file, measure its branch's copy as `BudgetTest` does (UTF-8, LF) plus open tickets' growth; name in it what moves out (bytes or estimate) and any `RULE_ANCHORS` change. Budgets never rise.
 
 ## After friction
