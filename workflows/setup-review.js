@@ -102,6 +102,7 @@ const SNAPSHOT_SCHEMA = {
     root: { type: 'string' },
     head: { type: 'string' },
     branch: { type: 'string' },
+    fast_forward: { type: 'boolean' },
     fingerprints: {
       type: 'object',
       properties: { worktree: { type: 'string' }, untracked: { type: 'string' }, ignored: { type: 'string' } },
@@ -113,7 +114,7 @@ const SNAPSHOT_SCHEMA = {
     truncated: { type: 'boolean' },
     error: { type: 'string' },
   },
-  required: ['is_repo', 'root', 'head', 'branch', 'fingerprints', 'entries', 'untracked', 'ignored', 'truncated', 'error'],
+  required: ['is_repo', 'root', 'head', 'branch', 'fast_forward', 'fingerprints', 'entries', 'untracked', 'ignored', 'truncated', 'error'],
 }
 
 // ---- args: {project, spec, round}. A slash command hands the text after it over as one string, so a string is
@@ -270,7 +271,7 @@ const LAYERS = [
 
 const READ_ONLY = [
   'READ-ONLY RULES, binding for this whole task:',
-  '- Never create, edit, move or delete a file in the target project, in ~/.claude, or in any other repo or wiki. No git commit, push, checkout, switch, stash, reset, merge or branch change anywhere. No gh write (create, edit, comment, review, merge, close).',
+  '- Never create, edit, move or delete a file in the target project, in ~/.claude, or in any other repo or wiki. No git commit, push, pull, checkout, switch, stash, reset, merge or branch change anywhere. No gh write (create, edit, comment, review, merge, close).',
   '- Scratch work (clones, copies, fake hook inputs, probe output) goes only in a new folder you create under the OS temp folder ($env:TEMP).',
   "- Run every Python command with bytecode writing off, so no __pycache__ lands beside the target's scripts: start each such shell call with PYTHONDONTWRITEBYTECODE=1 (`PYTHONDONTWRITEBYTECODE=1 python ...` in Bash, `$env:PYTHONDONTWRITEBYTECODE = '1'; python ...` in PowerShell), since shell state does not carry between calls and the variable also reaches the Python processes a test suite starts.",
   '- Never run an installer or setup script except in its documented check-only mode. Never install, uninstall, enable or disable a plugin, MCP server, skill or setting.',
@@ -476,13 +477,20 @@ function verifyPrompt(f, findings) {
 
 // What the snapshots cover, stated in every report so "No change" is never read as more than it is.
 const INTEGRITY_COVERAGE = [
-  'Covered: HEAD and the branch; tracked files (staged and unstaged changes, through git status and a binary diff against HEAD); untracked files, names and contents; ignored files, names and contents; and each ignored folder git lists whole (node_modules/, .claude/worktrees/ and the like) as one entry, its recursive file count and newest modification time.',
+  "Covered: HEAD and the branch (a HEAD that only moved forward on its branch to a commit the branch's upstream holds, as another session's pull moves it, is reported as information, not a change); tracked files (staged and unstaged changes, through git status and a binary diff against HEAD); untracked files, names and contents; ignored files, names and contents; and each ignored folder git lists whole (node_modules/, .claude/worktrees/ and the like) as one entry, its recursive file count and newest modification time.",
   "Not covered: an edit inside an ignored folder that keeps its file count and its newest modification time; git's own folder (refs other than HEAD, the stash, config, hooks); empty folders; anything outside the target (~/.claude, the wiki, other repos).",
 ].join('\n')
 
 // One Bash call, so both snapshots run the same commands. Scratch files go to a fresh temp folder only.
-function snapshotScript() {
+// The after snapshot is given the before HEAD and adds one line: fast_forward=true when HEAD only moved forward from
+// it to a commit the branch's upstream holds (fastForwardOf). A before HEAD that is no commit id is never written in.
+function snapshotScript(beforeHead) {
   const root = project ? `git -C "${project.replace(/\\/g, '/')}" rev-parse --show-toplevel` : 'git rev-parse --show-toplevel'
+  const ff = beforeHead === undefined
+    ? []
+    : /^[0-9a-f]{7,64}$/i.test(beforeHead)
+      ? [`if git merge-base --is-ancestor ${beforeHead} HEAD 2>/dev/null && git merge-base --is-ancestor HEAD '@{upstream}' 2>/dev/null; then echo "fast_forward=true"; else echo "fast_forward=false"; fi`]
+      : ['echo "fast_forward=false"']
   return [
     '(',
     `R=$(${root} 2>&1) || { echo "error=$R"; exit 0; }`,
@@ -492,6 +500,7 @@ function snapshotScript() {
     'echo "root=$R"',
     'echo "head=$(git rev-parse HEAD 2>&1)"',
     'echo "branch=$(git rev-parse --abbrev-ref HEAD 2>&1)"',
+    ...ff,
     'git --no-optional-locks status --porcelain=v1 --untracked-files=all > "$T/entries"',
     '{ cat "$T/entries"; git --no-optional-locks diff HEAD --binary; } | git hash-object --stdin | sed "s/^/worktree=/"',
     "git ls-files -o --exclude-standard -z | tr '\\0' '\\n' > \"$T/paths\"",
@@ -507,7 +516,7 @@ function snapshotScript() {
   ].join('\n')
 }
 
-function snapshotPrompt(when) {
+function snapshotPrompt(when, beforeHead) {
   return [
     `You take the "${when}" git snapshot of the target project of a read-only review, so the workflow can tell whether the review changed it. Do only this.`,
     '',
@@ -518,10 +527,10 @@ function snapshotPrompt(when) {
     '',
     '1. Run this script exactly as written, in one Bash tool call with a timeout of 600000 ms (a big ignored folder takes a while to count):',
     '',
-    fence(snapshotScript()),
+    fence(snapshotScript(beforeHead)),
     '',
     '2. Return from its output, copied verbatim: root, head and branch; the worktree, untracked and ignored fingerprints; and the lines under each `---` header as entries, untracked and ignored (none when the header says 0 lines).',
-    `3. truncated: true when a header counts more than ${MAX_ENTRIES} lines. is_repo: false when it printed an error= line. error: that line's message, or any other command error, else empty.`,
+    `3. truncated: true when a header counts more than ${MAX_ENTRIES} lines. fast_forward: true only when it printed fast_forward=true, else false. is_repo: false when it printed an error= line. error: that line's message, or any other command error, else empty.`,
   ].join('\n')
 }
 
@@ -574,17 +583,30 @@ function snapshotProblem(when, s) {
   return ''
 }
 
+// Why: several lead sessions share one main checkout (spec #361), so another lead's pull can move the target's main
+// forward during a run. A HEAD that moved on the same branch to a commit its upstream already holds came from there,
+// not from this run, so it is information; a commit made here, or any other move, still counts as a change.
+function fastForwardOf(before, after) {
+  if (before.head === after.head || before.branch !== after.branch || after.fast_forward !== true) return null
+  return { branch: after.branch, from: before.head, to: after.head }
+}
+
+function fastForwardLine(ff) {
+  return `${ff.branch} moved forward from ${ff.from} to ${ff.to} while the review ran, a fast-forward to a commit its upstream already holds (another session's pull): information, not a change by the review; a finding may quote a file as it stood before the move`
+}
+
 function compareSnapshots(before, after) {
-  const base = { checked: false, reason: '', dirtyAtStart: false, changed: false, startEntries: [], paths: [], findings: [] }
+  const base = { checked: false, reason: '', dirtyAtStart: false, changed: false, fastForward: null, startEntries: [], paths: [], findings: [] }
   for (const [when, s] of [['before', before], ['after', after]]) {
     const reason = snapshotProblem(when, s)
     if (reason) return { ...base, reason }
   }
-  const headMoved = before.head !== after.head
+  const fastForward = fastForwardOf(before, after)
+  const headMoved = before.head !== after.head && !fastForward
   const branchMoved = before.branch !== after.branch
   const moved = Object.fromEntries(FINGERPRINTS.map(k => [k, before.fingerprints[k] !== after.fingerprints[k]]))
   const dirtyAtStart = before.entries.length > 0
-  const out = { ...base, checked: true, dirtyAtStart, startEntries: before.entries }
+  const out = { ...base, checked: true, dirtyAtStart, fastForward, startEntries: before.entries }
   out.changed = headMoved || branchMoved || FINGERPRINTS.some(k => moved[k])
   if (!out.changed) return out
 
@@ -618,6 +640,7 @@ function compareSnapshots(before, after) {
     side('before', before),
     side('after ', after),
     ...(dirtyAtStart ? ['dirty at the start, so only changes against that state count'] : []),
+    ...(fastForward ? [fastForwardLine(fastForward)] : []),
     ...(truncated ? [`a listing was cut at ${MAX_ENTRIES} lines, so the lists below are partial; the fingerprints cover everything`] : []),
     ...[['status', status], ['untracked contents', untracked], ['ignored', ignored]].flatMap(([name, d]) => (d.lines.length ? [`${name}:`, ...d.lines] : [])),
   ].join('\n')
@@ -721,7 +744,10 @@ function reportMarkdown(results, totals, check, integrity) {
     if (check.dirtyAtStart) {
       lines.push('The tree was already dirty when the review started:', '', fence(check.startEntries.join('\n')), '')
     }
-    if (!check.changed) lines.push('No change: HEAD, the branch and every covered file matched before and after the review.', '')
+    if (check.fastForward) lines.push(`${fastForwardLine(check.fastForward)}.`, '')
+    if (!check.changed) {
+      lines.push(`No change: ${check.fastForward ? 'the branch' : 'HEAD, the branch'} and every covered file matched before and after the review.`, '')
+    }
     for (const x of integrity.confirmed) lines.push(findingMarkdown(x))
   }
   lines.push(...INTEGRITY_COVERAGE.split('\n').map(l => `- ${l}`), '')
@@ -846,8 +872,8 @@ async function verify(r, f) {
 
 // ---- run
 
-function snapshot(when, phase) {
-  return agent(snapshotPrompt(when), {
+function snapshot(when, phase, beforeHead) {
+  return agent(snapshotPrompt(when, beforeHead), {
     label: `integrity: ${when}`,
     phase,
     schema: SNAPSHOT_SCHEMA,
@@ -869,11 +895,12 @@ if (before.entries.length) {
 
 const settled = await pipeline(FACTORS, review, verify)
 
-const after = await snapshot('after', 'Verify')
+const after = await snapshot('after', 'Verify', before.head)
 const check = compareSnapshots(before, after)
 const integrity = integrityResult(check)
 if (!check.checked) log(`${INTEGRITY}: not checked, ${check.reason}`)
 else log(`${INTEGRITY}: ${check.changed ? 'the target CHANGED during the review' : 'no change to the target'}`)
+if (check.fastForward) log(`${INTEGRITY}: ${fastForwardLine(check.fastForward)}`)
 
 const results = settled.map((s, i) => s || {
   factor: FACTORS[i].title,
@@ -924,6 +951,7 @@ return {
     reason: check.reason || undefined,
     dirtyAtStart: check.dirtyAtStart,
     changed: check.changed,
+    fastForward: check.fastForward,
     startEntries: check.startEntries,
     paths: check.paths,
     coverage: INTEGRITY_COVERAGE,
