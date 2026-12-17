@@ -1004,7 +1004,7 @@ name = "Lead machine-wide lock"
 status = "being built"
 spec = "#361"
 area = "skill-writer"
-does = "One machine-wide lock, held by the running process (as the test runner's suite lock) and so freed when it ends, crash included; shipped with the lead plugin as a command that runs another command under it. A merge to main, an install (the installer takes it itself, a repair included) and a live-check capture's Terminal settings edit each run under it, so a second waits its turn."
+does = "One machine-wide lock, an OS lock on a file in the temp folder held by the running process (as the test runner's suite lock) and so freed when it ends, crash included. The lead plugin's command plugins/lead/scripts/machine_lock.py (python -I -S, then the command and its arguments) runs another command under it, input and output straight through, and exits with that command's exit code (127 when it cannot start); a second caller waits its turn, naming the holder on stderr and again each minute, and a command run under the lock that takes it again goes straight on. A merge to main, an install (the installer takes it itself, a repair included) and a live-check capture's Terminal settings edit each run under it."
 needs = ["feature:plugin-lead"]
 decided = "#361"
 
@@ -1037,7 +1037,7 @@ name = "Lead plugin"
 status = "shipped"
 spec = "#361"
 area = "skill-writer"
-does = "claude-setup's plugin every lead agent loads, plugins/lead: pre-merge-review (its one source, as lead:pre-merge-review) and the pre-merge gate as a plugin hook (fail-open where python or the plugin is missing), checked by claude plugin validate --strict."
+does = "claude-setup's plugin every lead agent loads, plugins/lead: pre-merge-review (its one source, as lead:pre-merge-review) and the pre-merge gate as a plugin hook (fail-open where python or the plugin is missing), and the machine-wide lock command scripts/machine_lock.py (feature:lead-machine-lock), checked by claude plugin validate --strict."
 needs = ["python on PATH", "gh signed in"]
 decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13)"
 
