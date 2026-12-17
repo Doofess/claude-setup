@@ -119,8 +119,9 @@ function agentHead(
   // bold in Fable's own; a finished Fable row stays bold.
   const modelText = pulse?.dim === true ? ink.dim : ink[modelRole]
   const modelBold = pulse === undefined ? familyOf(row.model ?? '') === 'fable' : pulse.bold
-  // Without the font the bolt is the bar's dot.
-  const bolt = none ? ' · ' : ' \u{F0E7} '
+  // The bolt between model and effort takes the level's colour; without the font it is the bar's dot, in the text
+  // colour as the bar's (#389, the owner's).
+  const bolt: Run = none ? { text: ' · ', color: ink.text } : { text: ' \u{F0E7} ', color: ink[markOf(effortRole)] }
 
   return [
     place === 'taskList' ? { text: 'Agent', color: ink.text, bold: true } : { text: row.verb, color: ink.permission, bold: true },
@@ -132,11 +133,9 @@ function agentHead(
           ...(none ? [] : [{ text: `${ROBOT} `, color: ink[markOf(modelRole)] }]),
           { text: row.model, color: modelText, bold: modelBold },
         ]),
-    // The bolt between model and effort takes the level's colour; without the font its dot is the text colour, as the
-    // bar's (#389, the owner's).
     ...(row.effort === undefined
       ? []
-      : [{ text: bolt, color: none ? ink.text : ink[markOf(effortRole)] }, ...effortLetters(row.effort).map(run => ({ text: run.text, color: ink[run.color], bold: run.bold }))]),
+      : [bolt, ...effortLetters(row.effort).map(run => ({ text: run.text, color: ink[run.color], bold: run.bold }))]),
   ]
 }
 
@@ -305,8 +304,9 @@ export function rowText(d: Described, state: RowState, width: number): string {
  * the cards each icon stands before words that say the same, so the words alone are the row (#317, user story 33).
  */
 const icon = (none: boolean | undefined, glyph: string, gap = ' ') => (none ? '' : `${glyph}${gap}`)
-// An agent row's max: yellow and green after the bolt's red, in turn. The row draws every effort colour apart from
-// every model's (palette.test.tsx), so its rainbow leaves out the bar's orange (Opus's) and magenta (Fable's).
+// An agent row's max: yellow and green in turn, after the bolt's red, or in words after the dot in the text colour
+// (#389). The row draws every effort colour apart from every model's (palette.test.tsx), so its rainbow leaves out the
+// bar's orange (Opus's) and magenta (Fable's).
 const RAINBOW: Role[] = ['warning', 'success']
 
 /** The palette role for a model name or id, undefined when unknown. */

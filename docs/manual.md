@@ -120,12 +120,12 @@ The font is read when the session starts, so a font change needs a restart. In a
   colour of its own (Fable in magenta, apart from the verb's lavender and from every level's colour), Mythos in the
   text colour; each level in its own colour, the bolt before it too, with xhigh violet and its middle letter bold,
   and max a red bolt and letters in yellow and green by turns. Where words replace the icons, the `·` that stands for
-  the bolt is in the text colour, as on the bar, in the transcript and the task list alike. The agent type is a chip of the colour the agent's
-  definition sets (`color:` in its frontmatter: red, blue, green, yellow, purple, orange, pink or cyan): the name in
-  white, a space each side, on a block of that colour, the same block on a dark or a light terminal, only as dark as
-  white needs to read on it at 4.5:1 (so blue stays blue and yellow is a darker gold). An agent with none, or one the
-  mod cannot read, a built-in one among them, keeps the name in the text colour, with no chip; so does every agent
-  under `NO_COLOR`. The mod
+  the bolt is in the text colour, as on the bar, in the transcript and the task list alike. The agent type is a chip
+  of the colour the agent's definition sets (`color:` in its frontmatter: red, blue, green, yellow, purple, orange,
+  pink or cyan): the name in white, a space each side, on a block of that colour, the same block on a dark or a light
+  terminal, only as dark as white needs to read on it at 4.5:1 (so blue stays blue and yellow is a darker gold). An
+  agent with none, or one the mod cannot read, a built-in one among them, keeps the name in the text colour, with no
+  chip; so does every agent under `NO_COLOR`. The mod
   reads each definition once a session: the project's `.claude/agents` folder, then your own `~/.claude/agents`, and
   a plugin's agent in that plugin's folder, for a plugin Claude Code loads after the mod. It reads them when an agent
   starts, never while a row draws: a row of an agent the mod never saw start (after a reload) draws the name plain at
@@ -1116,8 +1116,9 @@ plugins and skills and the connectors out of Claude Code sessions (see
   session's start and when Terminal's settings change; a draw only reads it) by colour correction (`correct`) from the
   reference colours (`REFERENCE_COLOURS`, the dark theme's 68 keys as measured on 2.1.348), each role named after the
   dark theme key whose colour it keeps on `#0C0C0C` (Opus `claude`, Sonnet `ide`, Haiku `planMode`, Mythos `text`;
-  effort `success`, `warning`, `error`, xhigh `autoAccept`; the repo and session time `permission`, but for the colon and the time after `Time` in words, `text`; dimmed words
-  `dim`, the theme's `inactive`), the meters' green and yellow, GitLab's orange, and the bar's still effects, from the
+  effort `success`, `warning`, `error`, xhigh `autoAccept`; the repo and session time `permission`, but for the colon
+  and the time after `Time` in words, `text`; dimmed words `dim`, the theme's `inactive`), the meters' green and
+  yellow, GitLab's orange, and the bar's still effects, from the
   retired `statusbar.py`'s colours (xhigh's light `autoAcceptShimmer`, max's `rainbowRed` to `rainbowGreen`, Fable's
   gold in five stops `fableGold1` to `fableGold5`), roles of its own. On the agent rows xhigh keeps its middle letter
   bold, max is `warning` and `success` in turn, and Fable is a magenta of its own, chalk-animation's neon, its running
