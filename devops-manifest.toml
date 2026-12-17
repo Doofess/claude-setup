@@ -80,9 +80,9 @@ name = "merger"
 status = "shipped"
 spec = "#361"
 area = "skill-writer"
-does = "The roster's Sonnet medium flow agent, working in the lead's checkout: merges a builder's branch into the integration branch, runs both suites (the mod's as `python tests/run.py --mod`, under the whole-run lock), and pushes the integration branch only when told; no CLAUDE.md, at most 40 turns."
+does = "The roster's Sonnet medium flow agent, working in the spec's integration worktree its brief names (every shell call there, as its shell starts in the main checkout on main; one merger per spec at a time): merges a builder's branch into the integration branch, runs both suites (the mod's as `python tests/run.py --mod`, under the whole-run lock), and pushes the integration branch only when told; no CLAUDE.md, at most 40 turns."
 needs = ["feature:guard-git-merger", "feature:guard-check-edit", "feature:suite-runner"]
-decided = "#75, #78, #114, #345"
+decided = "#75, #78, #114, #345, #361"
 
 [feature.agent-mod-dev]
 name = "mod-dev builder"
@@ -184,9 +184,9 @@ name = "The lead's merge flow"
 status = "shipped"
 spec = "#361"
 area = "skill-writer"
-does = "CLAUDE.md's `## Flow`: work in worktrees, open a PR, run the lead plugin's lead:pre-merge-review, whose own gate hook refuses an unreviewed merge, merge with --squash --delete-branch --match-head-commit on the recorded head (reviewed, or its fixes as fixes of the reviewed one); each finding goes back to the builder of the ticket it touches, resumed in its worktree; before resuming a stopped builder, the lead checks `git worktree list`, and with no worktree left sends a fresh builder briefed with the answer; a pending live check runs on the builder's worktree before the merger, or after the install from main; builder worktrees and branches go once the PR merges or closes."
-needs = ["feature:skill-pre-merge-review", "feature:plugin-lead", "feature:agent-merger"]
-decided = "#75, #124, #129, #276"
+does = "CLAUDE.md's `## The main checkout` and `## Flow`: every session keeps the main checkout on main and clean, the lead's only git writes there being a pull of main and adding or removing worktrees (one that fails on git's index lock retried after 2 seconds, up to 3 times); at implement-spec's step 3 the lead adds the spec's integration worktree, .claude/worktrees/spec-<n> on branch spec-<n>, removing both once the PR merges or closes, or at once for a spec dropped before it has one; work in worktrees, open a PR, run the lead plugin's lead:pre-merge-review, whose own gate hook refuses an unreviewed merge, merge with --squash --delete-branch --match-head-commit on the recorded head (reviewed, or its fixes as fixes of the reviewed one) under the lead plugin's machine-wide lock; each finding goes back to the builder of the ticket it touches, resumed in its worktree; before resuming a stopped builder, the lead checks `git worktree list`, and with no worktree left sends a fresh builder briefed with the answer; a pending live check runs on the builder's worktree before the merger, or after the install from main, a failure then going to spec-<n>-fix under the same lead; builder worktrees and branches go once the PR merges or closes."
+needs = ["feature:skill-pre-merge-review", "feature:plugin-lead", "feature:agent-merger", "feature:lead-machine-lock"]
+decided = "#75, #124, #129, #276, #361"
 
 [feature.claude-md-ticket-routing]
 name = "Ticket routing"
@@ -610,9 +610,9 @@ name = "Installer lead command"
 status = "shipped"
 spec = "#361"
 area = "installer-dev"
-does = "Writes the `lead` command beside `designer` in %LOCALAPPDATA%\\designer-tools\\bin on the user Path: lead.cmd for cmd and both PowerShells and a bash script for Git Bash. From the repo top level (never a worktree) it finds the one .claude/<name>-settings.json with .claude/agents/<name>.md, by the same rule and in the same words as -Project's `Lead settings` row, and runs claude --agent <name> --settings <file> with .claude/plugin (when present) and the installed lead plugin copy by --plugin-dir, never CLAUDE_CODE_PLUGIN_DIRS, passing other arguments on; a folder in no git repository, none, several, a missing agent file, a worktree (naming the main checkout), a typed --settings, --agent or --plugin-dir, or a missing lead plugin copy (naming it, to run install.ps1 from main) stops it with one line and starts nothing. The `Lead launcher` and per-shell `lead in <shell>` rows check what each shell runs, with the PATH a new shell gets."
+does = "Writes the `lead` command beside `designer` in %LOCALAPPDATA%\\designer-tools\\bin on the user Path: lead.cmd for cmd and both PowerShells and a bash script for Git Bash. From the repo top level (never a worktree) it finds the one .claude/<name>-settings.json with .claude/agents/<name>.md, by the same rule and in the same words as -Project's `Lead settings` row, and runs claude --agent <name> --settings <file> with .claude/plugin (when present) and the installed lead plugin copy by --plugin-dir, never CLAUDE_CODE_PLUGIN_DIRS, and --name <name>-lead-<x>, so a project's lead sessions find each other: x is a first argument @x's (lead @353 gives claude-setup-lead-353), which never reaches claude, else 4 random hex characters; it passes other arguments on; a folder in no git repository, none, several, a missing agent file, a worktree (naming the main checkout), a typed --settings, --agent, --plugin-dir, --name or -n, an @ name of anything but lowercase letters, digits and hyphens, or a missing lead plugin copy (naming it, to run install.ps1 from main) stops it with one line and starts nothing. The `Lead launcher` and per-shell `lead in <shell>` rows check what each shell runs, with the PATH a new shell gets."
 needs = ["feature:installer-plugin-copies", "feature:plugin-lead", "git"]
-decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13), #293"
+decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13), #293, #361 (Q222, Q223), #373"
 
 [feature.installer-lead-settings-row]
 name = "Installer lead settings row"

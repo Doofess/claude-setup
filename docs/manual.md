@@ -426,10 +426,17 @@ decision is ADR 0001, `docs/adr/0001-lead-agents.md`). It has three parts:
 **Start it.** Type `lead` in any shell (cmd, Windows PowerShell, PowerShell 7 or Git Bash), anywhere inside the
 project. The command lives beside `designer` in `%LOCALAPPDATA%\designer-tools\bin`, on your user Path. From the repo's
 top level, so the session sees the whole project, it runs `claude --agent <name> --settings <the settings file>
---plugin-dir <.claude/plugin, when there is one> --plugin-dir ~/.claude/claude-setup-plugins/lead` and passes on
-whatever else you type, such as a first prompt. Both plugins load by `--plugin-dir`, never through
-`env.CLAUDE_CODE_PLUGIN_DIRS`, whose value would replace the PC's own. It stops with one
-line, and starts nothing, when:
+--plugin-dir <.claude/plugin, when there is one> --plugin-dir ~/.claude/claude-setup-plugins/lead --name <session name>`
+and passes on whatever else you type, such as a first prompt. Both plugins load by `--plugin-dir`, never through
+`env.CLAUDE_CODE_PLUGIN_DIRS`, whose value would replace the PC's own.
+
+**Its name.** Several lead sessions may run in one project at once, each driving its own spec (ADR 0005), and they
+find each other by name, so `lead` names each one `<name>-lead-<x>`, `<name>` being the lead agent's. Start it as
+`lead @353` to name it after spec #353 (`claude-setup-lead-353` here): a first word starting with `@` is the name, and
+it never reaches Claude Code. A bare `lead` takes 4 random hex characters (`claude-setup-lead-3f9a`). A live-check demo
+of a lead keeps its own session name.
+
+It stops with one line, and starts nothing, when:
 
 - the folder is in no git repository;
 - the project has no `.claude/<name>-settings.json`, or has several;
@@ -437,6 +444,9 @@ line, and starts nothing, when:
 - you run it in a worktree (it names the main checkout to run it in), so a lead never runs another branch's settings;
 - you type `--settings`, `--agent` or `--plugin-dir`, alone or as `--settings=<value>`, quoted or not, since two
   settings files do not merge: the last wins whole;
+- you type `--name` or `-n` (alone, with `=` or as `-n<value>`), since `lead` names the session;
+- the name after `@` is empty or holds anything but lowercase letters, digits and hyphens (in cmd, `@a;b` too, which
+  cmd splits into `@a` and `b`);
 - the lead plugin's copy, `~/.claude/claude-setup-plugins\lead`, is missing (it names the folder: run `install.ps1` from
   main, which copies it), since Claude Code takes a `--plugin-dir` that is not there without a word and the lead would
   start with no merge gate.
@@ -494,8 +504,9 @@ clone's main checkout to start it, and its toolset is:
   beside it. Code builders get their edits checked (the 5.1 parse, ruff, Biome); builders cannot push; the merger
   cannot force-push or touch main; a scout can write only its notes, in the wiki clone, and a probe's scratch repo in
   the temp folder. A guard that cannot run (no python, a broken script) refuses the call.
-- **Agent worktrees start at the lead's HEAD** (`worktree.baseRef` in `.claude/claude-setup-settings.json`), so a builder
-  begins on the integration branch.
+- **Agent worktrees start at the lead's HEAD** (`worktree.baseRef` in `.claude/claude-setup-settings.json`), `main` in
+  the main checkout; each builder's first step resets its branch to the integration branch, which lives in the spec's
+  integration worktree (`.claude/worktrees/spec-<n>`), where the merger works.
 - **The gate**: the pre-merge gate hook, which the lead plugin carries (`plugins/lead`, loaded by `lead` from the
   installer's copy). The lead settings file turns the user-level `pre-merge-review` off while it overlaps the lead
   plugin's, so the lead sees one skill to follow.
@@ -675,8 +686,8 @@ the old setup, its first run also does the [clean-slate reset](#clean-slate-once
   writes no file in it;
 - installs the `lead` command beside it in `%LOCALAPPDATA%\designer-tools\bin`, the same way: `lead.cmd` for cmd and both
   PowerShells and an extensionless `lead` script for Git Bash, each written when missing or different. It runs `claude
-  --agent <name> --settings <the project's lead settings file>` with the project plugin and the lead plugin's copy, as
-  [Lead agents](#lead-agents) says. It needs no setting file of its own, and it starts nothing in a project without a
+  --agent <name> --settings <the project's lead settings file>` with the project plugin and the lead plugin's copy, and
+  names the session `<name>-lead-<x>` (`lead @353` for `-353`), as [Lead agents](#lead-agents) says. It needs no setting file of its own, and it starts nothing in a project without a
   lead agent;
 - turns Matt Pocock's plugin, `mattpocock-skills@claude-plugins-official`, on in every CLI session, on every run and
   after the clean slate: it installs it at user scope when `claude plugin list --json` does not show it there (`claude
@@ -1001,9 +1012,10 @@ is no longer recorded or passed on).
 
 1. Work in a worktree under `.claude/worktrees/`, on a branch of its own, and commit there.
 2. Push the branch and open a pull request.
-3. Run the `pre-merge-review` skill on it, then merge the head it recorded (reviewed, or its fixes):
-   `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`. Leave the worktree directory
-   first, or its removal fails.
+3. Run the `pre-merge-review` skill on it, then merge the head it recorded (reviewed, or its fixes), under the lead
+   plugin's machine-wide lock so another lead's merge to `main` waits its turn:
+   `python -I -S ~/.claude/claude-setup-plugins/lead/scripts/machine_lock.py gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`.
+   Leave the worktree directory first, or its removal fails.
 4. Install from `main`, never from a worktree (a worktree's install puts the branch's skills and rules on the PC):
    `git pull` in `C:\dev\claude-setup`, then `pwsh -NoProfile -File install.ps1`.
 

@@ -3420,6 +3420,12 @@ class LeadLauncherShellTest(unittest.TestCase):
         """A path as the launcher hands it to claude: Git Bash's script writes C:/..., which claude.exe reads as it is."""
         return path.replace("\\", "/") if shell == "git-bash" else path
 
+    def unnamed(self, argv, agent="acme"):
+        """argv without the `--name <agent>-lead-<4 hex>` a bare lead passes before the words typed (#373)."""
+        i = argv.index("--name")
+        self.assertRegex(argv[i + 1], r"\A%s-lead-[0-9a-f]{4}\Z" % re.escape(agent))
+        return argv[:i] + argv[i + 2:]
+
     def each_shell(self):
         for shell, exe in SHELLS:
             with self.subTest(shell=shell):
@@ -3437,7 +3443,7 @@ class LeadLauncherShellTest(unittest.TestCase):
         for shell in self.each_shell():
             code, other, rec = self.lead(shell, ["a", "b c", "fix x & (y)", "--continue"], cwd=sub)
             self.assertIsNotNone(rec, other)
-            self.assertEqual(rec["ARGV"], [
+            self.assertEqual(self.unnamed(rec["ARGV"]), [
                 "--agent", "acme", "--settings", self.as_sent(shell, os.path.join(self.top, ".claude", "acme-settings.json")),
                 "--plugin-dir", self.as_sent(shell, os.path.join(self.top, ".claude", "plugin")),
                 "--plugin-dir", self.as_sent(shell, self.plugin), "a", "b c", "fix x & (y)", "--continue"])
@@ -3446,6 +3452,48 @@ class LeadLauncherShellTest(unittest.TestCase):
             self.assertEqual(rec["DIRS"], r"C:\given mods")
             self.assertEqual((code, other), (0, []))
 
+    def test_lead_at_a_name_names_the_session_and_drops_the_at_word(self):
+        # Spec #361, "Naming" (#373): `lead @353` names the session <project>-lead-353, <project> being the lead agent's
+        # name, and the @ word never reaches claude; the words after it reach claude as a bare lead passes them on.
+        self.lead_files()
+        for shell in self.each_shell():
+            code, other, bare = self.lead(shell, PROMPT + SPACELESS + ["@x"])
+            self.assertIsNotNone(bare, other)
+            code, other, rec = self.lead(shell, ["@353"] + PROMPT + SPACELESS + ["@x"])
+            self.assertIsNotNone(rec, other)
+            self.assertEqual((code, other), (0, []))
+            self.assertEqual(rec["ARGV"][:8], [
+                "--agent", "acme", "--settings", self.as_sent(shell, os.path.join(self.top, ".claude", "acme-settings.json")),
+                "--plugin-dir", self.as_sent(shell, self.plugin), "--name", "acme-lead-353"])
+            self.assertEqual(rec["ARGV"][8:], bare["ARGV"][8:])
+            self.assertEqual(rec["ARGV"][-len(SPACELESS) - 1:], SPACELESS + ["@x"])
+
+    def test_a_bare_lead_names_the_session_with_four_random_hex_characters(self):
+        # Spec #361, "Naming" (#373): every lead session has a name the other leads can find it by.
+        self.lead_files()
+        for shell in self.each_shell():
+            code, other, rec = self.lead(shell, ["hi"])
+            self.assertIsNotNone(rec, other)
+            self.assertEqual((code, other), (0, []))
+            self.assertEqual(rec["ARGV"][4:6], ["--plugin-dir", self.as_sent(shell, self.plugin)])
+            self.assertEqual(rec["ARGV"][6], "--name")
+            self.assertRegex(rec["ARGV"][7], r"\Aacme-lead-[0-9a-f]{4}\Z")
+            self.assertEqual(rec["ARGV"][8:], ["hi"])
+
+    def test_a_name_outside_lowercase_letters_digits_and_hyphens_stops_lead(self):
+        # Spec #361, "Naming" (#373): a lead's name is <project>-lead-<name>, and the live-check scratch folder takes the
+        # lead's name as a path part. cmd splits a word at , ; and =, so @a;b reaches lead.cmd as @a and b: stopped too.
+        self.lead_files()
+        want = "lead takes a session name after @ of lowercase letters, digits and hyphens only, so lead starts none"
+        for shell in self.each_shell():
+            for words in (["@"], ["@Abc"], ["@a_b"], ["@a.b"], ["@a b"], ["@a!b", "hi"], ["@a;b"], ["@a,b"], ["@a=b"],
+                          ["@a)b"], ['@a"b'], ["@\u05e9"]):
+                with self.subTest(words=words):
+                    self.assertEqual(self.refused(shell, words), want)
+            code, other, rec = self.lead(shell, ["@0-a9", "hi"])   # each character the name takes
+            self.assertIsNotNone(rec, other)
+            self.assertEqual(rec["ARGV"][6:], ["--name", "acme-lead-0-a9", "hi"])
+
     def test_a_project_without_a_project_plugin_gets_only_the_lead_plugin(self):
         # Story 11: a project with no skills of its own still gets a lead. A file named plugin is no plugin folder.
         self.lead_files("acme-lead")
@@ -3453,7 +3501,7 @@ class LeadLauncherShellTest(unittest.TestCase):
         for shell in self.each_shell():
             code, other, rec = self.lead(shell, [])
             self.assertIsNotNone(rec, other)
-            self.assertEqual(rec["ARGV"], [
+            self.assertEqual(self.unnamed(rec["ARGV"], "acme-lead"), [
                 "--agent", "acme-lead", "--settings",
                 self.as_sent(shell, os.path.join(self.top, ".claude", "acme-lead-settings.json")),
                 "--plugin-dir", self.as_sent(shell, self.plugin)])
@@ -3545,7 +3593,7 @@ class LeadLauncherShellTest(unittest.TestCase):
                 with self.subTest(code_page=cp):
                     code, other, rec = self.lead(shell, ["hi"], cwd=sub, code_page=cp)
                     self.assertIsNotNone(rec, other)
-                    self.assertEqual(rec["ARGV"], [
+                    self.assertEqual(self.unnamed(rec["ARGV"]), [
                         "--agent", "acme", "--settings", self.as_sent(shell, os.path.join(self.top, ".claude", "acme-settings.json")),
                         "--plugin-dir", self.as_sent(shell, self.plugin), "hi"])
                     self.assertEqual(os.path.normcase(rec["CWD"]), os.path.normcase(self.top))
@@ -3608,22 +3656,25 @@ class LeadLauncherShellTest(unittest.TestCase):
                 self.assertIsNone(rec, other)
                 self.assertIn("PAGES %d,%d" % (given, out), other)
 
-    def test_a_typed_agent_settings_or_plugin_dir_stops_lead_and_other_words_pass_on(self):
+    def test_a_typed_agent_settings_plugin_dir_or_name_stops_lead_and_other_words_pass_on(self):
         # Story 13 (C29): a second --settings would replace the lead's file whole (2.1.346). A word that only holds one,
         # and --agents (another flag), pass on as typed. A value with a space is a quoted word in cmd and from both
-        # PowerShells, which lead.cmd once let through (PR #300 review).
+        # PowerShells, which lead.cmd once let through (PR #300 review). Spec #361 (#373): lead names the session, so a
+        # typed --name or -n (-nx too, which claude reads as -n x) would take another name.
         self.lead_files()
         for shell in self.each_shell():
             for words, flag in ((["--settings", "x.json"], "--settings"), (["hi", "--agent=other"], "--agent"),
                                 (["--plugin-dir", "C:\\p"], "--plugin-dir"), (["--plugin-dir=C:\\p"], "--plugin-dir"),
                                 (["--settings=C:\\my dir\\x.json"], "--settings"), (["hi", "--agent=a b"], "--agent"),
-                                (["--plugin-dir=C:\\p q", "hi"], "--plugin-dir"), (['make the "x y" logo', "--agent"], "--agent")):
+                                (["--plugin-dir=C:\\p q", "hi"], "--plugin-dir"), (['make the "x y" logo', "--agent"], "--agent"),
+                                (["--name", "x"], "--name"), (["@353", "--name=x y"], "--name"), (["hi", "-n", "x"], "-n"),
+                                (["-n=x"], "-n"), (["-nx"], "-n")):
                 with self.subTest(words=words):
-                    self.assertEqual(self.refused(shell, words), "lead passes its own --agent, --settings and "
-                                     "--plugin-dir, so lead starts none with %s typed" % flag)
-            code, other, rec = self.lead(shell, ["use --settings=x here", "--agents", "{}"])
+                    self.assertEqual(self.refused(shell, words), "lead passes its own --agent, --settings, "
+                                     "--plugin-dir and --name, so lead starts none with %s typed" % flag)
+            code, other, rec = self.lead(shell, ["use --settings=x here", "--agents", "{}", "use -n here", "--names"])
             self.assertIsNotNone(rec, other)
-            self.assertEqual(rec["ARGV"][-3:], ["use --settings=x here", "--agents", "{}"])
+            self.assertEqual(rec["ARGV"][-5:], ["use --settings=x here", "--agents", "{}", "use -n here", "--names"])
 
     def test_a_prompt_with_a_quoted_phrase_and_cmds_syntax_characters_reaches_claude_as_the_shell_sent_it(self):
         # PR #300 review: lead.cmd compared each word in an `if`, so a quoted phrase typed from PowerShell stopped it
@@ -3642,7 +3693,7 @@ class LeadLauncherShellTest(unittest.TestCase):
                                  "claude " + shell_words(shell, want)],
                                 dict(engine_env("powershell"), PATH=os.pathsep.join([self.fake, os.environ["PATH"]])))
                 want = json.loads(next(line[5:] for line in direct.stdout.splitlines() if line.startswith("ARGV ")))
-            self.assertEqual(rec["ARGV"][6:], want)
+            self.assertEqual(rec["ARGV"][8:], want)
 
 
 class LeadLauncherBase:
@@ -3760,8 +3811,9 @@ class LeadLauncherStaticTest(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             texts.append(json.loads(r.stdout))
         self.assertEqual(texts[0], texts[1])
-        self.assertIn('--plugin-dir "C:\\p 100%%" %*\r\n', texts[0][0])   # a batch file reads % as a variable
-        self.assertIn("--plugin-dir 'C:/p 100%' \"$@\"\n", texts[0][1])
+        self.assertIn('--plugin-dir "C:\\p 100%%" --name "%lead_name%-lead-%lead_id%" %lead_rest:~1%\r\n',
+                      texts[0][0])   # a batch file reads % as a variable
+        self.assertIn("--plugin-dir 'C:/p 100%' --name \"$name-lead-$id\" \"$@\"\n", texts[0][1])
 
 
 # The plugin copies (#292, spec #285, C16): the lead plugin and the designer plugin copied from the clone's main branch
