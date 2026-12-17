@@ -749,7 +749,7 @@ class RosterTest(unittest.TestCase):
             flow = f.read().split("\n## Flow\n", 1)[1].split("\n## ", 1)[0]
         bullet = lines_with_text(flow, "cannot be resumed")
         self.assertEqual(len(bullet), 1, flow)
-        for token in ("`git -C <old worktree> add -N .`", "`git -C <old worktree> diff --binary HEAD > <patch>`",
+        for token in ("`git -C <old worktree> add -N .`", "`git -C <old worktree> diff --binary HEAD --output=<patch>`",
                       "scratchpad", "past the integration tip", "`git apply -R --check <patch>`"):
             self.assertIn(token, bullet[0])
 
