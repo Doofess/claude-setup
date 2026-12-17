@@ -729,8 +729,36 @@ class RosterTest(unittest.TestCase):
                           "`git log --oneline <integration branch>..HEAD`"):
                 self.assertIn(token, done, name)
             steps[name] = re.sub(r"\bstep \d+", "step N", base)
-        # Decision 5: one base step in five files, but for each file's own step numbers.
+        # Decision 5: one base step in four files, but for each file's own step numbers.
         self.assertEqual(len(set(steps.values())), 1, steps)
+
+    def test_a_replacement_builder_takes_over_uncommitted_work_as_a_patch(self):
+        # Why (#390, SIM 0063): worktree isolation refuses a subagent's git calls outside its own worktree, so a stopped
+        # builder's uncommitted fix reaches its replacement only as a patch the lead saves; the Base step applies it after
+        # the branch it builds on, and a resume undoes a half-applied one. PR #391 review: the lead saves no patch from a
+        # worktree mid-merge, and writes it at a full path, as git resolves a relative --output under -C.
+        for name in BUILDERS:
+            loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
+            base = loop[loop.index("2. **Base.**"):loop.index("3. **")]
+            apply_at = base.index("`git apply --3way <patch>`")
+            self.assertLess(base.index("`git merge <branch>`"), apply_at, name)
+            apply_clause = base[apply_at:].split(". ", 1)[0]
+            self.assertIn("stop and report", apply_clause, name)
+            done = base.split("Done when", 1)[1]
+            for token in ("named patch", "`git apply`"):
+                self.assertIn(token, done, name)
+            resume_clause = base[len("2. **Base.** "):].split(". ", 1)[0]
+            for token in ("`git merge --abort`", "`git reset --hard`", "`git apply`"):
+                self.assertIn(token, resume_clause, name)
+            self.assertLess(resume_clause.index("`git reset --hard`"), resume_clause.index("`git apply`"), name)
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            flow = f.read().split("\n## Flow\n", 1)[1].split("\n## ", 1)[0]
+        bullet = lines_with_text(flow, "cannot be resumed")
+        self.assertEqual(len(bullet), 1, flow)
+        for token in ("past the integration tip", "`git -C <old worktree> rev-parse -q --verify MERGE_HEAD`",
+                      "ask the user", "full path in your scratchpad", "`git -C <old worktree> add -N .`",
+                      "`git -C <old worktree> diff --binary HEAD --output=<full path>`"):
+            self.assertIn(token, bullet[0])
 
     def test_every_builders_loop_merges_the_integration_tip(self):
         for name in BUILDERS:
