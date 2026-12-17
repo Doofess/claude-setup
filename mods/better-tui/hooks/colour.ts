@@ -4,16 +4,18 @@
  * Every colour starts as a reference colour (REFERENCE_COLOURS, Claude Code's dark theme, or one of the mod's own as
  * it is on REFERENCE) and is moved to the background by colour correction (`correct`, #355). The colour becomes an
  * OKLCH offset from REFERENCE (Björn Ottosson's OKLab, in polar form): a lightness step away from it and a chroma and
- * hue held. On the background, a dark one (`kindOf`: below lightness 0.5, or where even black cannot read at READABLE)
- * takes the step upwards, a light one downwards, each scaled to the room between the background and white or black.
- * Then the colour's contrast with the background (WCAG 2's ratio) is held between READABLE and the contrast it has on
- * REFERENCE (a colour below READABLE there, which no word is drawn in, keeps that contrast), by a search along
- * lightness alone, so the hue stays put; where a colour falls outside sRGB only its chroma gives way. On a light
- * background a hue's word takes the lowest contrast at or above WORD and its mark (`claudeMark`: an icon, a card
- * border) the lowest at or above READABLE, the lightness nearest the background, where the most chroma fits (#321, the
- * owner's Q74); the orange family (ORANGE) takes READABLE for both, at the gamut's edge (#385). On REFERENCE every
- * colour is its reference colour, a mark its word's, and `dim` the grey Claude Code's dimColor draws, the dark theme's
- * `inactive`, which the mod draws instead (Q76). An agent
+ * hue held, but for the orange family on a light background (below). On the background, a dark one (`kindOf`: below
+ * lightness 0.5, or where even black cannot read at READABLE) takes the step upwards, a light one downwards, each
+ * scaled to the room between the background and white or black. Then the colour's contrast with the background (WCAG
+ * 2's ratio) is held between READABLE and the contrast it has on REFERENCE (a colour below READABLE there, which no
+ * word is drawn in, keeps that contrast), by a search along lightness alone, so the hue stays put; where a colour falls
+ * outside sRGB only its chroma gives way. On a light background a hue's word takes the lowest contrast at or above
+ * WORD and its mark (`claudeMark`: an icon, a card border) the lowest at or above READABLE, the lightness nearest the
+ * background, where the most chroma fits (#321, the owner's Q74). The orange family (ORANGE_FAMILY, #385: Claude
+ * orange's words and marks, and the theme keys drawn from `claude`) is the one whose chroma changes: on a light
+ * background it is raised to the most sRGB holds at that lightness and its hue (`vivid`), the hue held, Claude orange
+ * at READABLE and its shimmer at WORD. On REFERENCE every colour is its reference colour, a mark its word's, and `dim`
+ * the grey Claude Code's dimColor draws, the dark theme's `inactive`, which the mod draws instead (Q76). An agent
  * colour's chip (#348), the block its agent's name is drawn on in white, is no background's: its shade on REFERENCE
  * (AGENT_SHADES), darkened by lightness only as far as white reads on it at READABLE, the same on every background
  * (the owner's Q158); the agent colour has no other (Q160).
@@ -325,12 +327,19 @@ function colourAt(l: number, c: number, h: number): Rgb {
 const WORD = 7
 
 /**
- * The orange family (#385): Claude orange and its shimmer, every colour the mod and the generated themes draw from
- * `claude`. On a light background its words and marks alike take the lowest contrast at or above READABLE, not WORD,
- * at the most chroma sRGB holds at that lightness and their hue (the gamut's edge, the hue held): Claude orange, where
- * their own chroma at that lightness is a brown (the owner's pick of 2026-12-17, about #c8430b on #f6f5f3).
+ * The orange family (#385): the reference keys drawn from `claude` (the palette's `claude` role, its words and marks
+ * alike, and these keys of the generated themes), each with the contrast it aims at on a light background, where it
+ * takes the lowest contrast at or above that aim at the most chroma sRGB holds at that lightness and its hue (`vivid`):
+ * Claude orange, where its own chroma at that lightness is a brown (the owner's pick of 2026-12-17, about #c8430b on
+ * #f6f5f3). Claude orange aims at READABLE, not WORD; its shimmer at WORD, a darker step, so the shimmer between the
+ * two shows (the owner's decision, same day).
  */
-const ORANGE: ReadonlySet<string> = new Set([REFERENCE_COLOURS.claude, REFERENCE_COLOURS.claudeShimmer])
+const ORANGE_FAMILY = {
+  claude: READABLE,
+  briefLabelClaude: READABLE,
+  clawd_body: READABLE,
+  claudeShimmer: WORD,
+} as const satisfies Partial<Record<ReferenceKey, number>>
 
 /** A chroma beyond any sRGB holds (about 0.32 at most): from it, `colourAt` gives way to the gamut's edge. */
 const VIVID = 0.4
@@ -468,8 +477,7 @@ function offsetOf(rgb: Rgb): { offset: Offset; ceiling: number } {
  * REFERENCE it is unchanged; on any other background it keeps its hue, and its contrast is held between READABLE
  * (or its contrast on REFERENCE, where that is lower) and its contrast on REFERENCE. With an `aim`, on a light
  * background it takes the lowest contrast at or above the aim instead, keeping the most chroma (the palette's words
- * aim at WORD, its marks at READABLE). The orange family (ORANGE) on a light background aims at READABLE whatever the
- * aim, at the gamut's edge.
+ * aim at WORD, its marks at READABLE).
  */
 export function correct(colour: string, background: string, aim?: number): string {
   const rgb = rgbOf(colour)
@@ -481,21 +489,40 @@ export function correct(colour: string, background: string, aim?: number): strin
 
   const { offset, ceiling } = offsetOf(rgb)
 
-  if (ORANGE.has(hexOf(rgb)) && !isDark(on)) {
-    const [step, , hue] = offset
-    return hexOf(colourOn(on, [step, VIVID, hue], onReference().room, ceiling, READABLE))
-  }
-
   return hexOf(colourOn(on, offset, onReference().room, ceiling, aim))
 }
 
 /**
- * A reference colour moved to `background` as the palette moves a word drawn in it: where a hue's word (`claude`,
- * `permission`, a rainbow step) is that colour, at that word's aim (WORD on a light background), else by `correct`
- * alone. The generated themes take every key so, and so agree with the mod's own rows wherever the two share a colour.
+ * An orange family colour (ORANGE_FAMILY) moved to `background`: on a dark one as `correct` moves it; on a light one at
+ * the lowest contrast at or above `aim`, its chroma raised to the most sRGB holds at that lightness and its hue.
  */
-export function correctAsWord(colour: string, background: string): string {
-  const hex = colour.toLowerCase()
+function vivid(colour: string, background: string, aim: number): string {
+  const on = rgbOf(background)
+
+  if (isDark(on)) {
+    return correct(colour, background)
+  }
+
+  const {
+    offset: [step, , hue],
+    ceiling,
+  } = offsetOf(rgbOf(colour))
+
+  return hexOf(colourOn(on, [step, VIVID, hue], onReference().room, ceiling, aim))
+}
+
+/**
+ * A reference key's colour on `background`, as the generated themes draw it: an orange family key (ORANGE_FAMILY) as
+ * `vivid` moves it at its aim; any other as the palette moves a word drawn in its colour, where a hue's word
+ * (`permission`, a rainbow step) is that colour, at that word's aim (WORD on a light background), else by `correct`
+ * alone. So the themes agree with the mod's own rows wherever the two share a colour.
+ */
+export function correctKey(key: ReferenceKey, background: string): string {
+  const hex = REFERENCE_COLOURS[key]
+
+  if (key in ORANGE_FAMILY) {
+    return vivid(hex, background, ORANGE_FAMILY[key as keyof typeof ORANGE_FAMILY])
+  }
 
   return correct(hex, background, HUES.some(hue => ROLES[hue] === hex) ? WORD : undefined)
 }
@@ -525,7 +552,8 @@ export function palette(background: string): Palette {
     chips = chipFills(colour => colourOn(REFERENCE_RGB, AGENT_SHADES[colour], room, Number.POSITIVE_INFINITY))
   }
 
-  const on = (role: Role, aim?: number) => correct(ROLES[role], key, aim)
+  // The `claude` role is the reference key `claude`, of the orange family: its words and marks alike at its aim.
+  const on = (role: Role, aim?: number) => (role === 'claude' ? vivid(ROLES.claude, key, ORANGE_FAMILY.claude) : correct(ROLES[role], key, aim))
   const made = Object.fromEntries([
     ...ROLE_NAMES.map(role => [role, on(role, (HUES as Role[]).includes(role) ? WORD : undefined)]),
     ...HUES.map(hue => [`${hue}Mark`, on(hue, READABLE)]),
