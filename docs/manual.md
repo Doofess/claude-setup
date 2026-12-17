@@ -426,10 +426,17 @@ decision is ADR 0001, `docs/adr/0001-lead-agents.md`). It has three parts:
 **Start it.** Type `lead` in any shell (cmd, Windows PowerShell, PowerShell 7 or Git Bash), anywhere inside the
 project. The command lives beside `designer` in `%LOCALAPPDATA%\designer-tools\bin`, on your user Path. From the repo's
 top level, so the session sees the whole project, it runs `claude --agent <name> --settings <the settings file>
---plugin-dir <.claude/plugin, when there is one> --plugin-dir ~/.claude/claude-setup-plugins/lead` and passes on
-whatever else you type, such as a first prompt. Both plugins load by `--plugin-dir`, never through
-`env.CLAUDE_CODE_PLUGIN_DIRS`, whose value would replace the PC's own. It stops with one
-line, and starts nothing, when:
+--plugin-dir <.claude/plugin, when there is one> --plugin-dir ~/.claude/claude-setup-plugins/lead --name <session name>`
+and passes on whatever else you type, such as a first prompt. Both plugins load by `--plugin-dir`, never through
+`env.CLAUDE_CODE_PLUGIN_DIRS`, whose value would replace the PC's own.
+
+**Its name.** Several lead sessions may run in one project at once, each driving its own spec (ADR 0005), and they
+find each other by name, so `lead` names each one `<name>-lead-<x>`, `<name>` being the lead agent's. Start it as
+`lead @353` to name it after spec #353 (`claude-setup-lead-353` here): a first word starting with `@` is the name, and
+it never reaches Claude Code. A bare `lead` takes 4 random hex characters (`claude-setup-lead-3f9a`). A live-check demo
+of a lead keeps its own session name.
+
+It stops with one line, and starts nothing, when:
 
 - the folder is in no git repository;
 - the project has no `.claude/<name>-settings.json`, or has several;
@@ -437,6 +444,9 @@ line, and starts nothing, when:
 - you run it in a worktree (it names the main checkout to run it in), so a lead never runs another branch's settings;
 - you type `--settings`, `--agent` or `--plugin-dir`, alone or as `--settings=<value>`, quoted or not, since two
   settings files do not merge: the last wins whole;
+- you type `--name` or `-n` (alone, with `=` or as `-n<value>`), since `lead` names the session;
+- the name after `@` is empty or holds anything but lowercase letters, digits and hyphens (in cmd, `@a;b` too, which
+  cmd splits into `@a` and `b`);
 - the lead plugin's copy, `~/.claude/claude-setup-plugins\lead`, is missing (it names the folder: run `install.ps1` from
   main, which copies it), since Claude Code takes a `--plugin-dir` that is not there without a word and the lead would
   start with no merge gate.
@@ -668,8 +678,8 @@ the old setup, its first run also does the [clean-slate reset](#clean-slate-once
   writes no file in it;
 - installs the `lead` command beside it in `%LOCALAPPDATA%\designer-tools\bin`, the same way: `lead.cmd` for cmd and both
   PowerShells and an extensionless `lead` script for Git Bash, each written when missing or different. It runs `claude
-  --agent <name> --settings <the project's lead settings file>` with the project plugin and the lead plugin's copy, as
-  [Lead agents](#lead-agents) says. It needs no setting file of its own, and it starts nothing in a project without a
+  --agent <name> --settings <the project's lead settings file>` with the project plugin and the lead plugin's copy, and
+  names the session `<name>-lead-<x>` (`lead @353` for `-353`), as [Lead agents](#lead-agents) says. It needs no setting file of its own, and it starts nothing in a project without a
   lead agent;
 - turns Matt Pocock's plugin, `mattpocock-skills@claude-plugins-official`, on in every CLI session, on every run and
   after the clean slate: it installs it at user scope when `claude plugin list --json` does not show it there (`claude
