@@ -63,6 +63,7 @@ if (($Project -or $Lead) -and $Lead -cnotmatch '^[a-z0-9-]+\z') {
     "hyphens), whose folder C:\dev\livecheck-scratch\<lead name> holds the project; not '$Lead'.")
   exit 1
 }
+# Why -Lead needs -Project: -Lead only places the -Project folder, so alone it would change nothing the picture shows.
 if ($Lead -and -not $Project) {
   Write-Output 'refused: -Lead names the lead whose scratch folder holds the demo''s -Project: pass -Project <name> too.'
   exit 1

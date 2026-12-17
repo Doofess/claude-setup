@@ -1524,7 +1524,7 @@ name = "Live-check scratch folder"
 status = "shipped"
 spec = "#361"
 area = "skill-writer"
-does = "A demo that needs a project folder runs in a subfolder of its lead's own folder, C:/dev/livecheck-scratch/<lead name> (since #375: every live-checker brief names its lead, and capture.ps1 takes it as -Lead beside -Project), inside the one folder the owner trusts once; empty_scratch.py empties that lead's folder before each check, taking only a path of that shape, the lead name lowercase letters, digits and hyphens, and refusing every other, the bare C:/dev/livecheck-scratch included, so one lead's checks run one at a time and never wipe another lead's. The -Tools confinement check's outside file sits in the lead's folder."
+does = "A demo that needs a project folder runs in a subfolder of its lead's own folder, C:/dev/livecheck-scratch/<lead name> (since #375: every live-checker brief names its lead, and capture.ps1 takes it as -Lead beside -Project), inside the one folder the owner trusts once; empty_scratch.py empties that lead's folder before each check, taking only a path of that shape, the lead name lowercase letters, digits and hyphens, and refusing every other, the bare C:/dev/livecheck-scratch included, so one lead's checks run one at a time and never wipe another lead's. With --remove before the path it removes that lead's folder and makes nothing, under the same refusals (the lead's step for a dead lead's folder). The -Tools confinement check's outside file sits in the lead's folder."
 needs = ["feature:skill-live-check-capture"]
 decided = "#224, #226, #361, #375"
 
@@ -1539,10 +1539,11 @@ decided = "#75, #113, #227, #229, #286"
 [feature.skill-live-check-tool-demos]
 name = "Live-check demos with tools"
 status = "shipped"
+spec = "#361"
 area = "skill-writer"
 does = "capture.ps1 -Tools runs a demo whose turn can use Agent, SendMessage, and Read and Edit of its -Project folder under its lead's C:/dev/livecheck-scratch/<lead name> alone (allow rules under dontAsk), with shells and the web denied in any mode; a Read of livecheck-hold.txt holds the agent that makes it until the demo stops, so its row is on screen at the capture, and a live check of a tool or agent row needs no step by the owner."
 needs = ["feature:skill-live-check-capture", "feature:skill-live-check-scratch-folder"]
-decided = "#236, #317, #320"
+decided = "#236, #317, #320, #361, #375"
 
 [feature.skill-pre-merge-review]
 name = "pre-merge-review skill"

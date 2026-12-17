@@ -412,6 +412,13 @@ class RosterTest(unittest.TestCase):
                 self.assertIn(token, text, name)
             self.assertTrue([line for line in lines_with_text(text, "brief names") if "lead" in line], name)
 
+    def test_every_bullet_starts_its_own_line(self):
+        # PR #386 review: an edit ran two of the live-checker's bullets into one line, so the second read as part of the
+        # first. A sentence's end straight before "- " is such a run-together.
+        docs = {"live-check skill": read_skill(LIVE_CHECK), **{name: self.agents[name][1] for name in ROSTER}}
+        for name, text in docs.items():
+            self.assertEqual(re.findall(r"[.:;)`]- \S.{0,40}", text), [], name)
+
     def test_only_the_live_checker_has_the_browser_and_only_the_platform_scout_has_the_docs(self):
         for name in ROSTER:
             keys = self.agents[name][0]

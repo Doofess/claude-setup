@@ -3202,6 +3202,47 @@ class EmptyScratchScriptTest(unittest.TestCase):
                      ("D:\\dev\\livecheck-scratch\\" + LEAD_NAME,), ("livecheck-scratch\\" + LEAD_NAME,), (LEAD_NAME,),
                      (".",), ("~",), (os.path.expanduser("~"),), ("$SCRATCH",), (self.fixture,), (lead, lead)):
             self.assert_refused(*args)
+            # PR #386 review item 4: --remove takes the same one path, and refuses every other the same way.
+            self.assert_refused("--remove", *args)
+        for args in (("--remove",), (lead, "--remove"), ("--rm", lead), ("-remove", lead), ("--remove", "--remove", lead)):
+            self.assert_refused(*args)
+
+    def test_a_refusal_names_the_root_the_script_works_on(self):
+        # PR #386 review item 3: the usage and the refusal come from ROOT, so they never disagree with the delete.
+        for args in ([self.root], ["--remove", self.root]):
+            code, out = self.empty_redirected(self.root, args=args)
+            self.assertEqual(code, 1, out)
+            self.assertIn(self.root + "\\<lead name>", out)
+            self.assertIn(self.root.replace("\\", "/") + "/<lead name>", out)  # the usage's own spelling
+            self.assertNotIn(SCRATCH, out)
+
+    def test_remove_takes_a_leads_folder_away_and_keeps_every_other(self):
+        # PR #386 review item 4 (spec #361, Recovery): a dead lead's scratch folder goes, not just its contents.
+        for given in (self.fixture, self.fixture.replace("\\", "/")):
+            write(self.fixture, "lc-plain/b.txt", "y")
+            code, out = self.empty_redirected(given, args=["--remove", given])
+            self.assertEqual(code, 0, out)
+            self.assertFalse(os.path.exists(self.fixture), given)
+            self.assertTrue(all(os.path.isfile(f) for f in self.others), given)
+            self.assertIn("removed " + self.fixture, out)
+        code, out = self.empty_redirected(self.fixture, args=["--remove", self.fixture])  # already gone: nothing to do
+        self.assertEqual(code, 0, out)
+        self.assertIn(self.fixture, out)
+        self.assertTrue(os.path.isdir(self.root))
+
+    @unittest.skipUnless(os.name == "nt", "junctions are Windows'")
+    def test_remove_refuses_a_junction_in_the_folders_or_the_roots_place(self):
+        junction = os.path.join(self.root, "junction-lead")
+        self.junction(junction, self.fixture)
+        code, out = self.empty_redirected(junction, args=["--remove", junction])
+        self.assertEqual(code, 2, out)
+        self.assertTrue(os.path.exists(junction))
+        root = os.path.join(self.tmp, "junction-root")
+        self.junction(root, self.root)
+        code, out = self.empty_redirected(os.path.join(root, LEAD_NAME), root=root,
+                                          args=["--remove", os.path.join(root, LEAD_NAME)])
+        self.assertEqual(code, 2, out)
+        self.assertTrue(all(os.path.isfile(f) for f in self.files + self.others))
 
     def test_a_leads_folder_is_emptied_and_every_other_folder_kept(self):
         # #375: one lead's check never wipes another's, nor what sits beside the lead folders.
@@ -3265,6 +3306,7 @@ class EmptyScratchScriptTest(unittest.TestCase):
         code, out = self.empty_redirected(os.path.join(root, LEAD_NAME), root=root)
         self.assertEqual(code, 2, out)
         self.assertIn(root, out)
+        self.assertIn("could not empty ", out)  # PR #386 fix round: --remove's verb had turned it into "emptie"
         self.assertTrue(all(os.path.isfile(f) for f in self.files + self.others))
 
     def test_a_folder_still_pending_delete_is_made_on_a_retry(self):
@@ -3291,9 +3333,9 @@ class EmptyScratchScriptTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(os.listdir(self.fixture), [])
 
-    def empty_redirected(self, given, root=None, mkdir=os.mkdir, rmtree=shutil.rmtree):
-        """Run main() on given with the script's ROOT set to root (the fixture's by default); every rmtree must be of
-        the lead folder given names."""
+    def empty_redirected(self, given, root=None, mkdir=os.mkdir, rmtree=shutil.rmtree, args=None):
+        """Run main() on args ([given] by default) with the script's ROOT set to root (the fixture's by default); every
+        rmtree must be of the lead folder given names."""
         module = load(EMPTY_SCRATCH, "empty_scratch")
         root = root or self.root
         folder = os.path.join(root, os.path.basename(given.replace("/", "\\")))
@@ -3304,7 +3346,7 @@ class EmptyScratchScriptTest(unittest.TestCase):
 
         with mock.patch.object(module, "ROOT", root), mock.patch.object(module.shutil, "rmtree", checked), \
                 mock.patch.object(module.os, "mkdir", mkdir), mock.patch.object(sys, "stdout", io.StringIO()) as out:
-            code = module.main([given])
+            code = module.main([given] if args is None else args)
         return code, out.getvalue()
 
     def test_its_only_other_delete_is_rmtrees_own_retry(self):
