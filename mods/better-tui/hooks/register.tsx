@@ -98,7 +98,7 @@ const cellsOf = (runs: readonly Run[]): number => runs.reduce((sum, run) => sum 
 type AgentPlace = 'transcript' | 'taskList'
 
 /**
- * The head of an agent row, drawn alike in the transcript and the task list (#356): the state word bold in the
+ * The head of an agent row, the transcript's or the task list's by `place` (#356): the state word bold in the
  * permission colour, the agent's name (`agentName`), then the robot and the model in its family's colour (a running
  * Fable's in `pulse`'s neon frame, a finished one's bold) and the bolt and the effort level in the level's. In the task
  * list the state word is `Agent` alone, running or finished, in the text colour as the colon after it (#369, the owner's).
