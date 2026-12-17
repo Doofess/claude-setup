@@ -95,9 +95,17 @@ class AdvisorSwitchTest(unittest.TestCase):
         subprocess.run(["git", "worktree", "add", "-q", "-b", "side", tree], cwd=self.project, check=True)
         return tree
 
+    def lead_agent(self, top):
+        # The global rules' Scope: a project has a lead agent when its top level holds both of these files.
+        os.makedirs(os.path.join(top, ".claude", "agents"))
+        for name in ("lead-settings.json", os.path.join("agents", "lead.md")):
+            with open(os.path.join(top, ".claude", name), "w", encoding="utf-8") as f:
+                f.write("{}\n")
+
     def test_a_linked_worktree_is_refused_with_its_reason(self):
         # Spec #361, "Advisor": every lead session runs in the main checkout and shares its one advisor setting, so the
         # switch writes there alone; a worktree's own settings file would change no lead.
+        self.lead_agent(self.project)
         tree = self.worktree()
         for choice in ("opus", "off", "status"):
             r = self.run_switch(choice, cwd=tree)
@@ -108,6 +116,31 @@ class AdvisorSwitchTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self.local))
         self.assertEqual(self.run_switch("opus").returncode, 0)
         self.assertEqual(self.settings(), {"advisorModel": "opus"})
+
+    def test_a_worktree_of_a_project_without_a_lead_agent_switches_its_own_advisor(self):
+        # PR #386 review: the skill is user-level, and a plain session started in a worktree reads that worktree's own
+        # settings file, so without a lead agent the switch writes there, as before.
+        tree = self.worktree()
+        r = self.run_switch("opus", cwd=tree)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(tree, ".claude", "settings.local.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"advisorModel": "opus"})
+        self.assertFalse(os.path.exists(self.local))
+
+    def test_a_checkout_of_a_bare_repository_switches_its_own_advisor(self):
+        # PR #386 review: a bare repository's first `worktree list` entry is the bare folder, not a checkout, so it has
+        # no main checkout to send the agent to; each checkout switches its own advisor, as before.
+        self.worktree()
+        scratch = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, scratch, ignore_errors=True)
+        bare, tree = os.path.join(scratch, "bare.git"), os.path.join(scratch, "tree")
+        subprocess.run(["git", "clone", "-q", "--bare", self.project, bare], check=True)
+        subprocess.run(["git", "worktree", "add", "-q", tree], cwd=bare, check=True)
+        self.lead_agent(tree)
+        r = self.run_switch("opus", cwd=tree)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(tree, ".claude", "settings.local.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"advisorModel": "opus"})
 
 
 class TriggerTest(unittest.TestCase):
@@ -142,9 +175,11 @@ class TriggerTest(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(ROOT, "skills", "chief-of-staff", "lead-sessions.md")))
 
     def test_it_runs_from_the_main_checkout(self):
-        # #379: the script refuses a worktree, so the skill sends the agent to the main checkout instead.
-        how = self.text().partition("## How")[2]
-        self.assertIn("main checkout", how)
+        # #379, PR #386 review: the script refuses a worktree only where the project has a lead agent, so the skill sends
+        # the agent to the main checkout there and lets any other session switch its own top level.
+        how = " ".join(self.text().partition("## How")[2].split())
+        for token in ("main checkout", "lead agent", "worktree", "own top level"):
+            self.assertIn(token, how)
 
 
 if __name__ == "__main__":
