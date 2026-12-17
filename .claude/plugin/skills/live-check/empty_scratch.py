@@ -61,14 +61,14 @@ def main(args):
     # mistyped or other path, or option, is refused, never emptied or removed.
     remove = args[:1] == [REMOVE]
     folder = lead_folder(args[1:] if remove else args)
-    verb = "removes" if remove else "empties"
+    verb, act = ("removes", "remove") if remove else ("empties", "empty")
     if folder is None:
         print("refused: this script %s only %s\\<lead name>, the lead name in lowercase letters, digits and hyphens, "
               "given as its one path: %s" % (verb, ROOT, usage()))
         return 1
     # Why: rmtree refuses a junction in the folder's own place, but one in ROOT's would lead it outside.
     if is_link(ROOT):
-        print("could not %s %s: %s is a link or junction, not the standing folder itself" % (verb[:-1], folder, ROOT))
+        print("could not %s %s: %s is a link or junction, not the standing folder itself" % (act, folder, ROOT))
         return 2
     handler = {"onexc": retry_writable} if sys.version_info >= (3, 12) else {"onerror": retry_writable}
     # Why retried (#226, PR #230 review): what was just deleted can stay pending-delete while an indexer or antivirus
@@ -83,7 +83,7 @@ def main(args):
         except OSError as e:
             if wait is None or not (isinstance(e, PermissionError) or getattr(e, "winerror", None) == 145):
                 held = " (a demo still running there holds it; the rest may be gone)" if isinstance(e, PermissionError) else ""
-                print("could not %s %s%s: %s" % (verb[:-1], folder, held, e))
+                print("could not %s %s%s: %s" % (act, folder, held, e))
                 return 2
             time.sleep(wait)
     if remove:

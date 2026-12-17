@@ -3306,6 +3306,7 @@ class EmptyScratchScriptTest(unittest.TestCase):
         code, out = self.empty_redirected(os.path.join(root, LEAD_NAME), root=root)
         self.assertEqual(code, 2, out)
         self.assertIn(root, out)
+        self.assertIn("could not empty ", out)  # PR #386 fix round: --remove's verb had turned it into "emptie"
         self.assertTrue(all(os.path.isfile(f) for f in self.files + self.others))
 
     def test_a_folder_still_pending_delete_is_made_on_a_retry(self):
