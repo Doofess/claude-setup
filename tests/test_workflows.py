@@ -199,8 +199,8 @@ GIT_BASH = git_bash()
 
 def snap(fp=None, **changes):
     """A git snapshot of the target as the integrity agents return it: a clean tree at h1 on main by default, with
-    no untracked or ignored files. fp overrides some of the three fingerprints."""
-    s = {"is_repo": True, "root": "ROOT", "head": "h1", "branch": "main",
+    no untracked or ignored files and no fast-forward. fp overrides some of the three fingerprints."""
+    s = {"is_repo": True, "root": "ROOT", "head": "h1", "branch": "main", "fast_forward": False,
          "fingerprints": {"worktree": "w1", "untracked": "u1", "ignored": "i1"},
          "entries": [], "untracked": [], "ignored": [], "truncated": False, "error": ""}
     s["fingerprints"].update(fp or {})
@@ -361,6 +361,49 @@ class SetupReviewRunTest(unittest.TestCase):
                 self.assertIn(name, stdout)
             self.assertEqual(os.listdir(tmp), [])
 
+    @unittest.skipUnless(GIT_BASH and shutil.which("git"), "needs git and Git Bash")
+    def test_the_after_snapshot_tells_a_pull_from_upstream_apart_from_a_commit_made_in_the_target(self):
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+                   GIT_COMMITTER_EMAIL="t@t")
+
+        def git(*a, cwd):
+            return subprocess.run(["git", "-c", "commit.gpgsign=false", *a], cwd=cwd, env=env, check=True,
+                                  capture_output=True, text=True).stdout.strip()
+
+        def commit(repo, name):
+            with open(os.path.join(repo, name), "w", encoding="utf-8") as f:
+                f.write(name + "\n")
+            git("add", name, cwd=repo)
+            git("commit", "-q", "-m", name, cwd=repo)
+            return git("rev-parse", "HEAD", cwd=repo)
+
+        def after_snapshot(target, before_head, tmp):
+            out = self.ok(args={"project": target}, snapshots={"before": snap(head=before_head)})
+            [after] = [c for c in out["calls"] if c["label"] == "integrity: after"]
+            script = re.search(r"^```\n(.*?)\n```$", after["prompt"], re.MULTILINE | re.DOTALL).group(1)
+            run_env = dict(os.environ, TMPDIR=tmp, GIT_CEILING_DIRECTORIES=os.path.dirname(target))
+            p = subprocess.run([GIT_BASH, "-c", script], capture_output=True, text=True, encoding="utf-8",
+                               env=run_env, timeout=120)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            return re.findall(r"^fast_forward=(\w+)$", p.stdout, re.MULTILINE)
+
+        with tempfile.TemporaryDirectory() as scratch:
+            tmp, upstream, target = (os.path.join(scratch, n) for n in ("tmp", "upstream", "the target"))
+            os.makedirs(tmp)
+            git("init", "-q", "-b", "main", upstream, cwd=scratch)
+            start = commit(upstream, "one.txt")
+            git("clone", "-q", upstream, target, cwd=scratch)
+            # Another session pulls main: HEAD moves to a commit the upstream holds.
+            commit(upstream, "two.txt")
+            git("pull", "-q", "--ff-only", cwd=target)
+            self.assertEqual(after_snapshot(target, start, tmp), ["true"])
+            # A commit made in the target is on no upstream, whatever moved before it.
+            commit(target, "three.txt")
+            self.assertEqual(after_snapshot(target, start, tmp), ["false"])
+            # A before HEAD that is no commit id is never written into the script.
+            self.assertEqual(after_snapshot(target, "h1; touch x", tmp), ["false"])
+            self.assertEqual(os.listdir(tmp), [])
+
     def test_each_role_runs_at_its_model_and_effort(self):
         # Decided by the user on 2026-11-30 (#102): judging gets Opus at the session's effort; checking a stated
         # finding gets Sonnet at the session's effort; the mechanical copy jobs (the git snapshots and the report
@@ -428,6 +471,37 @@ class SetupReviewRunTest(unittest.TestCase):
         self.assertIn("h2", x["claim"])
         _, [x] = self.integrity_findings(snap(), snap(branch="other"))
         self.assertIn("other", x["claim"])
+
+    def test_a_fast_forward_of_main_from_its_upstream_is_information_not_a_change(self):
+        # Spec #361 (#380): another lead session pulls main in the main checkout while the review runs.
+        out, found = self.integrity_findings(snap(), snap(head="h2", fast_forward=True))
+        self.assertEqual(found, [])
+        integrity = out["result"]["integrity"]
+        self.assertFalse(integrity["changed"])
+        self.assertEqual(integrity["fastForward"], {"branch": "main", "from": "h1", "to": "h2"})
+        self.assertEqual(out["result"]["counts"][INTEGRITY]["raised"], 0)
+        section = self.by_role(out, "report")[0]["prompt"].split("## %s" % INTEGRITY, 1)[1].split("## 1.", 1)[0]
+        for token in ("fast-forward", "information", "h1", "h2", "No change:"):
+            self.assertIn(token, section)
+        self.assertTrue(any(INTEGRITY in line and "fast-forward" in line for line in out["logs"]))
+        # Without a fast-forward the snapshots report none.
+        self.assertIsNone(self.ok()["result"]["integrity"]["fastForward"])
+
+    def test_any_other_change_beside_a_fast_forward_is_still_an_integrity_finding(self):
+        after = snap(head="h2", fast_forward=True, entries=["?? notes.txt"], fp={"worktree": "w2"})
+        out, [x] = self.integrity_findings(snap(), after)
+        self.assertEqual((x["severity"], x["file"]), ("important", "notes.txt"))
+        self.assertNotIn("HEAD moved", x["claim"])
+        self.assertIn("fast-forward", x["evidence"])
+        self.assertTrue(out["result"]["integrity"]["changed"])
+        # A fast-forward with the working tree's content changed under it.
+        _, [x] = self.integrity_findings(snap(), snap(head="h2", fast_forward=True, fp={"worktree": "w2"}))
+        self.assertIn("working tree content differs", x["claim"])
+        # HEAD on another branch, or moved to a commit its upstream does not hold, is a change as before.
+        _, [x] = self.integrity_findings(snap(), snap(head="h2", branch="other", fast_forward=True))
+        self.assertIn("h2", x["claim"])
+        _, [x] = self.integrity_findings(snap(), snap(head="h2", fast_forward=False))
+        self.assertIn("HEAD moved", x["claim"])
 
     def test_a_tree_dirty_at_the_start_is_reported_and_only_the_difference_counts(self):
         dirty = snap(entries=[" M kept.txt"], fp={"worktree": "w9"})

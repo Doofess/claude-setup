@@ -1,6 +1,7 @@
 param([Parameter(Mandatory)][string]$Out, [int]$Columns = 120, [int]$Rows = 30, [string]$Prompt = '',
       [string]$Worktree = '', [string]$Mode = '', [int]$Wait = 20, [string]$PluginDir = '', [string]$Agent = '',
-      [string]$Then = '', [int]$TurnWait = 180, [string]$Project = '', [ValidateSet('lead', 'designer')][string]$Launcher = '',
+      [string]$Then = '', [int]$TurnWait = 180, [string]$Project = '', [string]$Lead = '',
+      [ValidateSet('lead', 'designer')][string]$Launcher = '',
       [string]$Background = '', [string]$Profile = '', [string]$Font = '', [string]$Theme = '', [switch]$NoStatusLine,
       [switch]$NoColor, [switch]$Tools, [switch]$Keep)
 # Starts a demo claude.exe in its own Windows Terminal window, captures it with PrintWindow, then stops only that
@@ -52,7 +53,19 @@ if ($word -and $word -notmatch '\s') {
 # Why a plain name (#224): a demo's project folder is a subfolder of the one standing scratch folder the owner trusted,
 # so a check never starts in, or makes, a folder anywhere else under C:\dev.
 if ($Project -and $Project -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_-]*$') {
-  Write-Output "refused: -Project takes a subfolder name of C:\dev\livecheck-scratch (letters, digits, - and _), not '$Project'."
+  Write-Output "refused: -Project takes a subfolder name of C:\dev\livecheck-scratch\<lead name> (letters, digits, - and _), not '$Project'."
+  exit 1
+}
+# Why the lead's own folder (#375, spec #361): each lead's checks work in C:\dev\livecheck-scratch\<lead name>, which
+# empty_scratch.py empties whole, so one lead's check never wipes another's. A lead name is a plain folder name.
+if (($Project -or $Lead) -and $Lead -cnotmatch '^[a-z0-9-]+\z') {
+  Write-Output ("refused: -Project needs -Lead, the name of the lead your brief names (lowercase letters, digits and " +
+    "hyphens), whose folder C:\dev\livecheck-scratch\<lead name> holds the project; not '$Lead'.")
+  exit 1
+}
+# Why -Lead needs -Project: -Lead only places the -Project folder, so alone it would change nothing the picture shows.
+if ($Lead -and -not $Project) {
+  Write-Output 'refused: -Lead names the lead whose scratch folder holds the demo''s -Project: pass -Project <name> too.'
   exit 1
 }
 # Why a hex colour only (#320): the mod reads TERMINAL_BACKGROUND as #rrggbb or rrggbb, and the scheme is picked from it.
@@ -265,16 +278,6 @@ public static class WtAlias {
       exit 1
     }
   }
-  # Why refused (PR #352 review): another capture's profile means another plain-font check is running, or one stopped
-  # before taking its profile out; a second would share the file. Named, for the lead to take out.
-  if ($Font) {
-    $left = @($wtList | Where-Object { "$($_.name)" -cmatch '^livecheck-[0-9a-f]{32}$' })
-    if ($left.Count) {
-      Write-Output ("refused: $wtFile already holds a capture's temporary profile, $($left[0].name) (guid " +
-        "$($left[0].guid)): another -Font check is running, or one stopped before taking it out. Report it to the lead.")
-      exit 1
-    }
-  }
 }
 $scheme = ''
 if ($Background) {
@@ -294,7 +297,7 @@ if ($Background) {
   }
   Write-Output "background ${Background}: Windows Terminal scheme $scheme (#$($schemes[$scheme]))"
 }
-$projectDir = if ($Project) { 'C:\dev\livecheck-scratch\' + $Project } else { '' }
+$projectDir = if ($Project) { 'C:\dev\livecheck-scratch\' + $Lead + '\' + $Project } else { '' }
 # Why a project folder (#236): the tools' file rules reach that fresh scratch folder alone, never a checkout's files.
 if ($Tools -and -not $Project) {
   Write-Output 'refused: -Tools confines the demo''s tools to its project folder: pass -Project <name>.'
@@ -302,8 +305,8 @@ if ($Tools -and -not $Project) {
 }
 # Why refused when missing: Windows Terminal would open the window on an error, and the capture would show that.
 if ($projectDir -and -not (Test-Path -LiteralPath $projectDir -PathType Container)) {
-  Write-Output ("refused: $projectDir is missing. Empty the scratch folder with empty_scratch.py, then make the " +
-    'subfolder: the skill says how.')
+  Write-Output ("refused: $projectDir is missing. Empty your lead's scratch folder with empty_scratch.py, then make " +
+    'the subfolder: the skill says how.')
   exit 1
 }
 $dir = if ($projectDir) { $projectDir } elseif ($Worktree) { (Resolve-Path $Worktree).Path } else { (Get-Location).Path }
@@ -642,8 +645,53 @@ function Restore-GeneratedThemes {
   }
 }
 $themesLeft = $false
+# Why under the machine-wide lock (#375, spec #361): an install and another capture edit Terminal's settings too, so a
+# -Font capture holds the lead plugin's lock from its look for another capture's profile until its own is out, and a
+# second one waits its turn. lock_hold.py, run under machine_lock.py, holds it until its input closes: here, once the
+# profile is out, or as this process ends, a crash included.
+$lockProcess = $null
+# Takes the lock, waiting while another command holds it (machine_lock.py says so on stderr); '' once it is held, else
+# why not.
+function Lock-Terminal {
+  $python = @(Get-Command python -CommandType Application -ErrorAction SilentlyContinue)
+  if (-not $python.Count) { return 'no python is on PATH' }
+  $lock = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..\plugins\lead\scripts\machine_lock.py'))
+  $psi = New-Object Diagnostics.ProcessStartInfo $python[0].Source
+  $psi.Arguments = '-I -S "{0}" "{1}" -I -S "{2}" livecheck-{3}' -f $lock, $python[0].Source,
+    (Join-Path $PSScriptRoot 'lock_hold.py'), $token
+  $psi.UseShellExecute = $false; $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true
+  try { $script:lockProcess = [Diagnostics.Process]::Start($psi) } catch { return "python did not start: $($_.Exception.Message)" }
+  $said = $script:lockProcess.StandardOutput.ReadLine()
+  if ($said -cne 'held') { Unlock-Terminal; return "$lock did not take it (its error is above)" }
+  return ''
+}
+function Unlock-Terminal {
+  if (-not $script:lockProcess) { return }
+  try { $script:lockProcess.StandardInput.Close(); [void]$script:lockProcess.WaitForExit(10000) } catch { }
+  $script:lockProcess = $null
+}
 $tabProfile = $Profile
 if ($Font) {
+  Write-Output "-Font edits ${wtFile}: taking this PC's machine-wide lock first"
+  $why = Lock-Terminal
+  if ($why) {
+    Write-Output "refused: -Font edits Terminal's settings only under this PC's machine-wide lock, and $why."
+    exit 1
+  }
+  # Why refused (PR #352 review): another capture's profile, now that this one holds the lock, is one that stopped
+  # before taking it out, or a capture that runs without the lock; a second would share the file. Named, and left for
+  # the lead to take out.
+  $left = @(try {
+    $wtDoc = ConvertFrom-Wt ([IO.File]::ReadAllText($wtFile))
+    @(if ($wtDoc.profiles -is [array]) { $wtDoc.profiles } else { $wtDoc.profiles.list }) |
+      Where-Object { "$($_.name)" -cmatch '^livecheck-[0-9a-f]{32}$' }
+  } catch { })   # a file that cannot be read now fails the add below, which reads it again
+  if ($left.Count) {
+    Unlock-Terminal
+    Write-Output ("refused: $wtFile already holds a capture's temporary profile, $($left[0].name) (guid " +
+      "$($left[0].guid)): a capture stopped before taking it out, or one runs without the lock. Report it to the lead.")
+    exit 1
+  }
   $fontGuid = '{' + [guid]::NewGuid().ToString() + '}'
   $entry = '{ "guid": "' + $fontGuid + '", "name": "livecheck-' + $token + '", "font": { "face": ' + (ConvertTo-Json $Font) + ' } }'
   $fontAdded = Update-WtFile {
@@ -656,6 +704,7 @@ if ($Font) {
   # Why refused here (PR #352 review): the list is found in the very text the entry goes into, so a file without one,
   # or changed since it was read above, gets nothing written rather than an entry outside any list.
   if (-not $fontAdded) {
+    Unlock-Terminal
     Write-Output "refused: $wtFile has no profiles list for $asked to add its temporary profile to; nothing was written."
     exit 1
   }
@@ -683,7 +732,7 @@ try {
   # reach the project folder alone, and a subagent inherits the session's rules; Agent and SendMessage are what an
   # agent row's check needs. Deny rules hold in any permission mode: no shell, so no push, and no web.
   if ($turns -and $Tools) {
-    $folder = "//c/dev/livecheck-scratch/$Project/**"
+    $folder = "//c/dev/livecheck-scratch/$Lead/$Project/**"
     $wtArgs += '--allowedTools', 'Agent', 'SendMessage', "Read($folder)", "Edit($folder)"
     $wtArgs += '--disallowedTools', 'Bash', 'PowerShell', 'Monitor', 'WebFetch', 'WebSearch'
     $wtArgs += '--append-system-prompt', ('This session is a screenshot demo in a scratch folder. Do what the ' +
@@ -748,6 +797,7 @@ try {
       Write-Output "temporary profile livecheck-$token ($fontGuid) stays in ${wtFile}: $why. Report it to the lead."
     } else { Write-Output "took temporary profile livecheck-$token out of $wtFile" }
   }
+  Unlock-Terminal   # after the removal, so the profile never outlives the lock
   # After the stop, so the demo writes no theme after its files are put back; a kept demo runs on, and draws in them.
   Restore-GeneratedThemes
   if ($Keep) { Write-Output 'the kept demo now draws in the generated themes as they were before it, dark where there was none' }

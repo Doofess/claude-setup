@@ -81,7 +81,9 @@ RULE_ANCHORS = {
 
 SKILL_ANCHORS = {
     "Remember": [
-        "Doofess/agent-wiki", "C:\\dev\\agent-wiki", "index.md", "named after its repo", "shared/", "push", "no PR",
+        # #377: the wiki's commit steps ("no PR" among them) moved to lead-sessions.md, pinned in LeadSessionsTest;
+        # #378: so did the notes' push with the pages.
+        "Doofess/agent-wiki", "C:\\dev\\agent-wiki", "index.md", "named after its repo", "shared/",
         "one thing", "cite", "auto-memory", "Ingest", "Query", "Lint",
         "Write history, not the present", "Date every claim", "commit", "superseded",
     ],
@@ -231,6 +233,14 @@ class RulesAnchorTest(unittest.TestCase):
                         scope)
         self.assertTrue(lines_with(scope, "plain", "no roster", "`lead`"), scope)
 
+    def test_the_lead_rules_bind_lead_sessions_and_every_session_there_keeps_the_main_checkout_clean(self):
+        # #377 (spec #361, "Scope"; ADR 0005): several lead sessions run in one project's main checkout at once, so the
+        # lead rules name them by the glossary's term, and every session of a lead agent's project, a plain one or a
+        # subagent too, leaves that checkout on its branch and clean for the others' pulls and installs.
+        scope = sections(read(RULES))["Scope"]
+        self.assertTrue(lines_with(scope, "`## The lead`", "lead sessions", "started by `lead`"), scope)
+        self.assertTrue(lines_with(scope, "project with one", "every session", "main checkout clean"), scope)
+
 
 def frontmatter(text):
     """The `key: value` lines between the opening and closing `---`. Skill frontmatter here is flat, one line per key."""
@@ -243,6 +253,11 @@ def frontmatter(text):
         if sep:
             out[key.strip()] = value.strip()
     return out
+
+
+def lead_sessions():
+    """lead-sessions.md beside the skill, by section: one per topic, so later tickets add to their own."""
+    return sections(read(os.path.join(SKILL_DIR, "lead-sessions.md")))
 
 
 def skill_texts():
@@ -713,6 +728,19 @@ class SkillCopyTest(unittest.TestCase):
         self.assertTrue(issubclass(BudgetTest, unittest.TestCase))
         self.assertIsInstance(RULE_ANCHORS, dict)
 
+    def test_the_lead_reaches_lead_sessions_md_at_each_moment_it_tells_the_other_leads(self):
+        # #377 (spec #361, "Notices", "Recovery"): several lead sessions run in one project, so the steps that keep them
+        # in touch sit in a file beside the skill, behind one pointer naming each moment that needs it: the first wiki
+        # read (where it asks the running leads) and every wiki commit, a spec's start and end, a merge to main, an
+        # install, an advisor switch and a relaunch.
+        procedures = sections(read(SKILL))["Procedures"]
+        pointer = lines_with(procedures, "`lead-sessions.md`")
+        self.assertEqual(len(pointer), 1, procedures)
+        for token in ("**Lead sessions**", "first wiki read", "wiki commit", "spec starts", "ends or is dropped",
+                      "merge to `main`", "install", "advisor switch", "relaunch"):
+            self.assertIn(token, pointer[0])
+        self.assertTrue(os.path.isfile(os.path.join(SKILL_DIR, "lead-sessions.md")))
+
     def manual_paragraph(self, phrase):
         # PR #169 review round 1: the manual retells the rules for the user; pinning its key phrases keeps it from
         # drifting from the skill. #165 item 8: its lines stay within 120 columns.
@@ -801,10 +829,13 @@ class SkillCopyTest(unittest.TestCase):
     def test_scout_notes_are_a_cited_source_folder_and_only_the_lead_commits(self):
         # The scouts write raw notes into shared/notes/ (a guard hook keeps them there) and never run git in the wiki.
         remember = sections(read(SKILL))["Remember"]
-        self.assertTrue(lines_with(remember, "only the lead commits"))
+        # #377: the commit steps moved beside the skill with the other lead sessions' wiki steps.
+        self.assertTrue(lines_with(lead_sessions()["Wiki"], "only the lead commits"))
         self.assertTrue(lines_with(remember, "shared/notes/", "scouts"))
         self.assertTrue(lines_with(remember, "notes", "cite", "never copy"))
-        self.assertTrue(lines_with(remember, "notes", "push", "pages"))
+        # #378: filing the notes moved to lead-sessions.md, where a lead files its own scouts' notes.
+        self.assertTrue(lines_with(lead_sessions()["Wiki"], "notes", "push", "pages"))
+        self.assertFalse(lines_with(remember, "notes", "push", "pages"), remember)
 
     def test_the_copy_never_has_the_lead_follow_a_user_only_skill_from_its_file(self):
         # The Skill tool refuses Matt's phase skills and says not to recreate them; reading the SKILL.md went around it.
@@ -815,7 +846,8 @@ class SkillCopyTest(unittest.TestCase):
 
     def test_a_rejected_wiki_push_is_rebased_and_never_forced(self):
         # #103: both PCs push to the wiki's main, which refuses a forced push since 2026-11-30 (a ruleset, no bypass).
-        self.assertTrue(lines_with(sections(read(SKILL))["Remember"], "rejected", "`git pull --rebase`", "never force"))
+        # #377: in lead-sessions.md since the commit steps moved there.
+        self.assertTrue(lines_with(lead_sessions()["Wiki"], "rejected", "`git pull --rebase`", "never force"))
         for path, text in skill_texts():
             self.assertNotRegex(text, r"--force\b|\bpush -f\b", path)
 
@@ -830,6 +862,131 @@ class SkillCopyTest(unittest.TestCase):
             named |= set(re.findall(r"/mattpocock-skills:([a-z0-9-]+)", text))
         self.assertTrue(named)
         self.assertLessEqual(named, MATT_SKILLS)
+
+
+class LeadSessionsTest(unittest.TestCase):
+    """#377 (spec #361): the steps by which a project's lead sessions find and tell each other, in lead-sessions.md."""
+
+    def test_the_steps_serve_every_project_with_a_lead_agent(self):
+        # Spec #361, "Scope": the skill is global, so the file names no repo, Windows path or issue of this one. The
+        # live-check scratch folder (PR #386 review) is named only where the project has that skill, in forward slashes.
+        text = read(os.path.join(SKILL_DIR, "lead-sessions.md"))
+        self.assertNotRegex(text, r"Doofess|claude-setup|[A-Z]:\\|#\d")
+
+    def test_the_wiki_commit_steps_moved_whole_from_the_skill(self):
+        # #377 (the owner's budget rule of 2026-12-17): the bullet left SKILL.md to make room for the pointer.
+        wiki = lead_sessions()["Wiki"]
+        for token in ("`git pull --ff-only`", "before a session's first read", "straight to `main`", "(no PR)"):
+            self.assertIn(token, wiki)
+        self.assertNotIn("`git pull --ff-only`", read(SKILL))
+
+    def test_leads_find_each_other_by_name_and_a_name_shown_twice_goes_to_the_owner(self):
+        # Spec #361, "Naming" and "Recovery": the launcher names each lead session `<project>-lead-<name>`, so
+        # `ListAgents` finds this project's leads and every lead on the PC; two sessions under one name would mix up
+        # their messages, and a name that drops out of the listing is a lead that ended.
+        names = lead_sessions()["Names"]
+        for token in ("`<project>-lead-<name>`", "`ListAgents`", "`<project>-lead-*`", "`*-lead-*`"):
+            self.assertIn(token, names)
+        self.assertTrue(lines_with(names, "first `ListAgents`", "your own name", "twice", "owner"), names)
+        self.assertTrue(lines_with(names, "forget", "no longer shows"), names)
+
+    def test_a_lead_sends_its_notices_at_the_fixed_moments_and_waits_on_no_reply(self):
+        # Spec #361, "Notices" (ADR 0005: "hold" and "done" messages with a timeout were rejected): a notice goes to this
+        # project's other leads at four moments, and before an install to every lead on the PC, as an install writes
+        # the global layer every project runs. No lead waits on a reply, and leads never decide for the owner.
+        notices = lead_sessions()["Notices"]
+        project = lines_with(notices, "every other `<project>-lead-*` session")
+        self.assertEqual(len(project), 1, notices)
+        for token in ("spec starts", "its integration worktree", "areas", "before a merge to `main`",
+                      "before an advisor switch", "ends or is dropped"):
+            self.assertIn(token, project[0])
+        self.assertTrue(lines_with(notices, "before an install", "every lead on the PC", "any project"), notices)
+        self.assertTrue(lines_with(notices, "no reply"), notices)
+        self.assertTrue(lines_with(notices, "information", "decision", "owner"), notices)
+
+    def test_a_lead_asks_the_running_leads_at_its_first_wiki_read(self):
+        # Spec #361, "Notices" (story 8): a lead starting later learns what the running ones know, large work included,
+        # which the advisor switch checks before it changes the one setting every lead of the project shares.
+        start = lead_sessions()["Starting"]
+        self.assertTrue(lines_with(start, "first wiki read", "each running lead", "its spec", "areas", "large work"),
+                        start)
+
+    def test_one_spec_per_lead_session_and_a_shared_builder_area_goes_to_the_owner_first(self):
+        # Spec #361, "One spec per lead session" (story 35) and "Notices" (story 9): grilling or filing a second spec
+        # keeps one lead's context on one piece of work; a second spec in an area a running spec touches could have two
+        # builders change one area at once, so the owner decides before it starts.
+        spec = lead_sessions()["One spec per lead session"]
+        self.assertTrue(lines_with(spec, "grilling", "filing", "`implement-spec`", "waits"), spec)
+        self.assertTrue(lines_with(spec, "builder area", "another running spec", "owner", "before"), spec)
+
+    def test_a_crashed_lead_costs_no_work_and_leaves_nothing_behind(self):
+        # Spec #361, "Recovery" (stories 29 to 32): the spec's page says when a merge waits on its install; a relaunch
+        # by the spec's number resumes from the worktrees; a dead lead's leftovers go at relaunch or spec end; a
+        # leftover Terminal profile may belong to another lead's running check, so it goes only once all agree.
+        recovery = lead_sessions()["Recovery"]
+        self.assertTrue(lines_with(recovery, '"merged, install pending"', "spec's page", "merge", "install"), recovery)
+        self.assertTrue(lines_with(recovery, "`lead @<n>`", "`implement-spec #<n>`", "worktrees", "resume"), recovery)
+        self.assertTrue(lines_with(recovery, "dead lead", "worktree", "scratch", "relaunch", "spec ends"), recovery)
+        self.assertTrue(lines_with(recovery, "Terminal profile", "other leads", "owner"), recovery)
+
+    def test_a_dead_leads_builder_worktrees_are_told_from_a_running_leads_before_any_goes(self):
+        # PR #386 review: every lead's builders sit in the one worktrees folder under the same kind of name, and the
+        # removal ends in `git branch -D`, so a guess could delete a running lead's commits. A builder branch is cut
+        # from its spec's integration branch, so their merge base past `main` attributes it; it goes only with every
+        # commit on that branch, and anything else goes to the owner.
+        recovery = lead_sessions()["Recovery"]
+        attribute = lines_with(recovery, "`git merge-base <branch> <integration branch>`", "beyond `main`")
+        self.assertEqual(len(attribute), 1, recovery)
+        for token in ("dead spec's", "`git merge-base --is-ancestor", "`git log --oneline <integration branch>..<branch>`",
+                      "prints nothing"):
+            self.assertIn(token, attribute[0])
+        owner = lines_with(recovery, "cannot attribute", "running lead", "no integration branch", "owner")
+        self.assertEqual(len(owner), 1, recovery)
+        # #375's script removes a lead's own scratch folder, so the lead names it, never a delete of its own.
+        scratch = lines_with(recovery, "dead lead", "`C:/dev/livecheck-scratch/<lead name>`", "`empty_scratch.py --remove`")
+        self.assertEqual(len(scratch), 1, recovery)
+        self.assertIn("live-check skill", scratch[0])
+
+    def test_the_implement_spec_steps_send_the_spec_start_notice(self):
+        # #377: the spec starts when `implement-spec` creates its integration worktree, so the roster's run steps send
+        # the notice there, naming what the other leads need.
+        text = read(os.path.join(SKILL_DIR, "roster-routing.md"))
+        during = [l for l in text.splitlines() if l.startswith("- **When the user runs `implement-spec`**")]
+        self.assertEqual(len(during), 1, text)
+        notice = [s for s in re.split(r"(?<=\.)\s+", during[0]) if "spec-start notice" in s]
+        self.assertEqual(len(notice), 1, during[0])
+        for token in ("integration worktree", "`lead-sessions.md`"):
+            self.assertIn(token, notice[0])
+
+    def test_every_session_that_writes_the_wiki_takes_its_steps(self):
+        # #378 (spec #361, "Wiki"; the owner's Q224): every wiki writer follows the wiki steps, not only lead sessions.
+        self.assertTrue(lines_with(lead_sessions()["Wiki"], "every session that writes the wiki"))
+
+    def test_each_lead_writes_from_its_own_wiki_worktree_and_stages_by_name(self):
+        # #378 (spec #361, "Wiki", Q230) and #214 (SIM 0011): on 2026-12-04 a `git add -A` in the one wiki clone swept
+        # another session's note into a lead's commit. Each lead works in its own worktree beside the clone, on a branch
+        # of its own name (git checks a branch out in one worktree only), so its push names `main`.
+        wiki = lead_sessions()["Wiki"]
+        self.assertTrue(lines_with(wiki, "your own wiki worktree", "`agent-wiki-<lead name>`", "beside the clone"), wiki)
+        self.assertTrue(lines_with(wiki, "`git worktree add -b <lead name>", "origin/main`"), wiki)
+        self.assertTrue(lines_with(wiki, "launcher did not name", "the clone itself"), wiki)
+        # Spec #361, "Recovery" (story 31): a dead lead's leftovers go; its wiki worktree may hold work never pushed.
+        self.assertTrue(lines_with(wiki, "dead lead's wiki worktree", "`git worktree remove", "otherwise", "owner"), wiki)
+        self.assertTrue(lines_with(wiki, "stage", "by name", "`git add <path>"), wiki)
+        self.assertTrue(lines_with(wiki, "straight to `main`", "`git push origin HEAD:main`"), wiki)
+
+    def test_each_spec_has_its_own_history_page(self):
+        # #378 (spec #361, "Wiki", Q217, story 39): two leads appending to one page's end at once would clash.
+        wiki = lead_sessions()["Wiki"]
+        self.assertTrue(lines_with(wiki, "each spec", "its own history page"), wiki)
+        self.assertTrue(lines_with(wiki, "your own spec's page", "shared pages", "by name"), wiki)
+
+    def test_a_lead_files_its_own_scouts_notes_and_a_retro_or_lint_files_the_ones_left(self):
+        # #378 (spec #361, "Wiki", Q227, stories 25 and 26): two leads filing the same notes would file them twice; the
+        # scouts write into the clone, so a lead moves its own into its worktree, and a dead lead's are filed later.
+        wiki = lead_sessions()["Wiki"]
+        self.assertTrue(lines_with(wiki, "notes your own scouts' reports name", "move", "your worktree"), wiki)
+        self.assertTrue(lines_with(wiki, "a day", "retro or lint", "the clone's `shared/notes/`"), wiki)
 
 
 # Self-improvement memory, adapted from arXiv 2611.18856: one file per root-cause problem, one block per attempt.
@@ -897,6 +1054,18 @@ class SimRecordTest(unittest.TestCase):
     def test_only_the_lead_writes_sim_records(self):
         self.assertTrue(lines_with(sim_file(), "only the lead writes"))
         self.assertTrue(lines_with(sections(read(RULES))["Memory"], "only the lead", "SIM"))
+
+    def test_a_new_record_claims_its_number_by_its_push_and_a_shared_number_is_renumbered_first(self):
+        # #378 (spec #361, "Wiki", Q208 and Q230): two leads in their own wiki worktrees can each take the next free
+        # number; the two files differ, so the rebase merges them silently and only a look after it shows the clash.
+        sim = sim_file()
+        self.assertTrue(lines_with(sim, "number", "claimed", "push", "at once"), sim)
+        self.assertTrue(lines_with(sim, "after every `git pull --rebase`", "another record", "renumber",
+                                   "before the push"), sim)
+        # The wiki's commit steps send a rejected push here between the rebase and the push.
+        rejected = lines_with(lead_sessions()["Wiki"], "rejected", "`git pull --rebase`")
+        self.assertEqual(len(rejected), 1)
+        self.assertRegex(rejected[0], r"`git pull --rebase`, renumber.*`sim-records\.md`.*, then push")
 
     def test_the_prediction_is_written_before_the_change(self):
         self.assertIn("before", template_field("predicted").lower())

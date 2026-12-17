@@ -273,6 +273,18 @@ Everything a lead agent loads that other sessions don't: its settings, its proje
 A project's own team lead: its agent file, its settings file and its project plugin, started by the lead launcher.
 _Avoid_: project lead, main agent
 
+**Lead session**:
+A running session of the lead agent; several may run at once in one project, each driving its own spec.
+_Avoid_: lead instance, second lead
+
+**Lead name**:
+The name a lead session gets when it starts, `<project>-lead-<name>` in lowercase letters, digits and hyphens, which also names its live-check scratch folder and its wiki worktree.
+_Avoid_: session name, tab name
+
+**Machine-wide lock**:
+The one lock on a PC that a merge to main, an install and a live-check capture each run under, so that no two of them, from any lead session, overlap.
+_Avoid_: merge lock, install lock, global lock
+
 **Lead launcher**:
 The `lead` command every shell gets, which starts the current project's lead agent.
 _Avoid_: alias, shortcut
@@ -298,8 +310,12 @@ An issue under a spec, small enough for one agent to build; tickets with no open
 _Avoid_: task, story
 
 **Integration branch**:
-The branch a spec's tickets merge into, so that work built in parallel comes together before one pull request takes it to main.
+The branch a spec's tickets merge into, so that work built in parallel comes together before one pull request takes it to main; it is checked out in its integration worktree.
 _Avoid_: feature branch
+
+**Integration worktree**:
+The worktree where a spec's integration branch is checked out, and where its merger works.
+_Avoid_: spec checkout
 
 **Roster**:
 The subagents made for one project, each defined for a job that recurs in its history.
@@ -315,4 +331,4 @@ A read-only roster agent that finds facts about the engine or the platform and k
 A roster agent that checks work rather than writing it: live checks, the shell matrix and test runs.
 
 **Merger**:
-The roster agent that brings finished tickets into the integration branch.
+The roster agent that brings finished tickets into the integration branch, working in its integration worktree.

@@ -757,6 +757,32 @@ class MonitorTest(GateCase):
         self.assertEqual(self.calls(), [])
 
 
+class LockedMergeTest(GateCase):
+    """#376 (spec #361): the merge the project's Flow gives runs under the lead plugin's machine-wide lock, so two leads'
+    merges to main take turns, and the gate still finds, checks and pins the merge the lock command wraps."""
+
+    def flow_merge(self):
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            flow = f.read().split("\n## Flow\n", 1)[1].split("\n## ", 1)[0]
+        (command,) = [c for c in re.findall(r"`([^`]+)`", flow) if "gh pr merge <PR url>" in c]
+        return command
+
+    def test_the_flows_merge_runs_under_the_lock_of_the_lead_plugin_copy(self):
+        m = re.match(r"python -I -S (\S+)/scripts/machine_lock\.py gh pr merge <PR url> ", self.flow_merge())
+        self.assertIsNotNone(m, self.flow_merge())
+        # The copy `lead` loads (install.ps1 copies plugins/lead there), so the path resolves on every PC.
+        self.assertEqual(m.group(1), "~/.claude/claude-setup-plugins/lead")
+        self.assertTrue(os.path.isfile(os.path.join(PLUGIN, "scripts", "machine_lock.py")))
+
+    def test_the_gate_checks_and_pins_the_merge_inside_the_lock_command(self):
+        command = self.flow_merge().replace("<PR url>", URL).replace("<full headRefOid>", SHA_A)
+        self.assertIn("#7", self.denial(command))
+        self.record()
+        self.assertIsNone(self.check(command))
+        self.set_state([pr(sha=SHA_B)])  # a commit pushed after the record
+        self.assertIn("bbbbbbb", self.denial(command))
+
+
 class PassThroughTest(GateCase):
     def test_non_shell_tools_pass_with_no_output(self):
         for tool in ("Read", "Edit", "Task", ""):
