@@ -142,7 +142,9 @@ background in lightness, lighter on a dark background and darker on a light one 
 darker cannot read), and is held between readable (4.5:1) and the contrast it has on dark; a colour no word is drawn
 in, such as a meter's empty cells, keeps the contrast it has on dark. On a light background a coloured word takes the
 lowest contrast of 7:1 or more and a mark (an icon, a card's border) of 4.5:1 or more, so each keeps as much of its
-colour as it can. An agent's chip is the one colour no background changes: its white name is read against its block,
+colour as it can. Claude orange is the one exception (the prompt card, Opus, the turn-end star, the bar's orange meter,
+and in the light theme the logo and its shimmer): its words and marks both take the lowest contrast of 4.5:1 or more,
+at the most colour the screen can show at that lightness, so it stays a vivid orange, not brown. An agent's chip is the one colour no background changes: its white name is read against its block,
 not against the terminal. Dimmed words (the turn-end line's `Baked for`, the hint, the shell count) are the palette's
 own grey, Claude Code's dim grey on dark, not Claude Code's dim. On `#0C0C0C`, the reference background, every colour
 is its reference colour, exactly the dark theme's. With `NO_COLOR` set the mod draws no colour at all, its status bar
@@ -1084,7 +1086,8 @@ plugins and skills and the connectors out of Claude Code sessions (see
   lightness only as far as white reads on it at 4.5:1, the same on every background. On every
   background the palette's
   tests try (`#0C0C0C`, mid-grey, Solarized dark and light, `#f6f5f3`, white) each colour but a chip's reads at 4.5:1 or more (a
-  coloured word on the light ones at 7:1), and no model's colour sits within 0.05 in OKLab of an effort level's or
+  coloured word on the light ones at 7:1, but the orange family's, `claude` and the theme's `claudeShimmer`, at 4.5:1 at
+  the edge of sRGB's chroma, its hue held: about `#c94200` on `#f6f5f3`), and no model's colour sits within 0.05 in OKLab of an effort level's or
   another model's (on mid-grey, where readable leaves little colour, within 0.02). The icons depend
   on the Nerd Font's glyph widths, so a different scheme or font gives a different screen.
 

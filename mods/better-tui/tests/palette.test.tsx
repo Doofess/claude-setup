@@ -172,12 +172,13 @@ const LIGHT = ['#fdf6e3', '#f6f5f3', '#ffffff'] as const
 /** The roles with a hue, which words and marks are drawn in; text, dim and the pill are greys. */
 const HUES = ['claude', 'success', 'error', 'warning', 'permission', 'planMode', 'autoAccept', 'ide', 'fable'] as const
 
-test('on a light background a coloured word reads at the lowest contrast of 7:1 or more, to keep its colour', () => {
+test('on a light background a coloured word but orange reads at the lowest contrast of 7:1 or more, to keep its colour', () => {
   // #321, the owner's Q74: readable but colourful, not the dark side's contrast (warning's 12:1 made a near-black brown).
+  // The orange family reads at 4.5:1 instead (#385, the test of it below).
   for (const background of LIGHT) {
     const p = palette(background)
 
-    for (const role of HUES) {
+    for (const role of HUES.filter(hue => hue !== 'claude')) {
       const c = contrast(p[role], background)
       expect([background, role, c >= 7 && c < 7.5 ? 'lowest' : c]).toEqual([background, role, 'lowest'])
     }
@@ -326,6 +327,84 @@ test("each agent colour has one chip fill on every background: its shade on dark
     expect([background, palette(background).chipText]).toEqual([background, '#ffffff'])
     // The chip is an agent colour's only colour (Q160): no shade of it on the background, word or mark.
     expect([background, Object.keys(palette(background)).filter(role => role.startsWith('agent'))]).toEqual([background, []])
+  }
+})
+
+test('on a light background the orange family, words and marks, reads at the lowest contrast of 4.5:1 or more, as vivid as sRGB holds there', () => {
+  // #385, the owner's pick of 2026-12-17 (option C of the lead's swatch): Claude orange, not brown, about #c8430b on
+  // #f6f5f3 at 4.52:1; it relaxes Q74's 7:1 words for orange alone. The reference orange is #d77757.
+  for (const background of [...LIGHT, '#fafafa']) {
+    const p = palette(background)
+
+    for (const role of ['claude', 'claudeMark'] as const) {
+      const hex = p[role]
+      const c = contrast(hex, background)
+      const off = hueGap(hueOf(hex), hueOf('#d77757'))
+      // At the edge of sRGB a channel is spent: no more chroma fits at that lightness and hue.
+      const edge = rgb(hex).some(v => v === 0 || v === 255)
+      expect([background, role, c >= 4.5 && c < 4.6 ? 'lowest' : c, edge, off <= 1.5 ? 'hue' : off]).toEqual([background, role, 'lowest', true, 'hue'])
+    }
+  }
+
+  // The owner's pick, within a third of OKLab's just-noticeable difference (0.02).
+  const d = distance(palette('#f6f5f3').claude, '#c8430b')
+  expect(d < 0.007 ? 'the pick' : d).toBe('the pick')
+})
+
+/**
+ * 1.1.2's palette on two dark backgrounds and two light ones, as its colour module worked it out in this test kit
+ * (2026-12-17, the release's colour.ts), all but the chips, which the chip test above holds.
+ */
+const RELEASED: Record<string, Record<string, string>> = {
+  '#002b36': {
+    text: '#ffffff', dim: '#b3b3b3', claude: '#e68564', success: '#5cc771', error: '#ff8492', warning: '#ffca50', permission: '#bac2ff',
+    planMode: '#58a69b', autoAccept: '#b998ff', ide: '#5b9ae2', fable: '#e35bff', meterLow: '#59d379', meterMid: '#f2cf45', gitlab: '#ff834e',
+    autoAcceptShimmer: '#d6beff', rainbowRed: '#fb6e64', rainbowOrange: '#ff9765', rainbowYellow: '#ffca6c', rainbowGreen: '#9ad28b', fableGold1: '#ffdd50', fableGold2: '#ffcd4f',
+    fableGold3: '#ffbd4e', fableGold4: '#ffad4c', fableGold5: '#ff9e4b', pill: '#f4f4f4', claudeMark: '#e68564', successMark: '#5cc771', errorMark: '#ff8492',
+    warningMark: '#ffca50', permissionMark: '#bac2ff', planModeMark: '#58a69b', autoAcceptMark: '#b998ff', ideMark: '#5b9ae2', fableMark: '#e35bff', meterLowMark: '#59d379',
+    meterMidMark: '#f2cf45', gitlabMark: '#ff834e', autoAcceptShimmerMark: '#d6beff', rainbowRedMark: '#fb6e64', rainbowOrangeMark: '#ff9765', rainbowYellowMark: '#ffca6c', rainbowGreenMark: '#9ad28b',
+    fableGold1Mark: '#ffdd50', fableGold2Mark: '#ffcd4f', fableGold3Mark: '#ffbd4e', fableGold4Mark: '#ffad4c', fableGold5Mark: '#ff9e4b',
+  },
+  '#636363': {
+    text: '#ffffff', dim: '#dfdfde', claude: '#ffd7c9', success: '#8bf69d', error: '#ffd5d7', warning: '#ffdc93', permission: '#d8deff',
+    planMode: '#9feee2', autoAccept: '#e3daff', ide: '#c9e2ff', fable: '#f7d4ff', meterLow: '#7ef89a', meterMid: '#ffde62', gitlab: '#ffd7c6',
+    autoAcceptShimmer: '#e6d9ff', rainbowRed: '#ffd6d0', rainbowOrange: '#ffd7c4', rainbowYellow: '#ffdca1', rainbowGreen: '#b5eea6', fableGold1: '#ffe993', fableGold2: '#ffde93',
+    fableGold3: '#ffdaa1', fableGold4: '#ffd9b1', fableGold5: '#ffd8ba', pill: '#f7f7f7', claudeMark: '#ffd7c9', successMark: '#8bf69d', errorMark: '#ffd5d7',
+    warningMark: '#ffdc93', permissionMark: '#d8deff', planModeMark: '#9feee2', autoAcceptMark: '#e3daff', ideMark: '#c9e2ff', fableMark: '#f7d4ff', meterLowMark: '#7ef89a',
+    meterMidMark: '#ffde62', gitlabMark: '#ffd7c6', autoAcceptShimmerMark: '#e6d9ff', rainbowRedMark: '#ffd6d0', rainbowOrangeMark: '#ffd7c4', rainbowYellowMark: '#ffdca1', rainbowGreenMark: '#b5eea6',
+    fableGold1Mark: '#ffe993', fableGold2Mark: '#ffde93', fableGold3Mark: '#ffdaa1', fableGold4Mark: '#ffd9b1', fableGold5Mark: '#ffd8ba',
+  },
+  '#f6f5f3': {
+    text: '#000000', dim: '#4a4a4a', claude: '#903717', success: '#006124', error: '#a60c39', warning: '#6b4f00', permission: '#4a4e86',
+    planMode: '#005e56', autoAccept: '#6639ab', ide: '#135497', fable: '#9000a8', meterLow: '#006128', meterMid: '#645200', gitlab: '#923600',
+    autoAcceptShimmer: '#624688', rainbowRed: '#a5181d', rainbowOrange: '#8e3900', rainbowYellow: '#6f4d00', rainbowGreen: '#2c5e1c', fableGold1: '#635200', fableGold2: '#6a4f00',
+    fableGold3: '#714c00', fableGold4: '#794800', fableGold5: '#804400', pill: '#101010', claudeMark: '#b25637', successMark: '#008232', errorMark: '#cb3a56',
+    warningMark: '#8f6b00', permissionMark: '#676ca7', planModeMark: '#2c7c73', autoAcceptMark: '#8359cd', ideMark: '#3572b8', fableMark: '#ba21d6', meterLowMark: '#008238',
+    meterMidMark: '#866e00', gitlabMark: '#c24a00', autoAcceptShimmerMark: '#7f63a8', rainbowRedMark: '#c9403b', rainbowOrangeMark: '#b7531a', rainbowYellowMark: '#946900', rainbowGreenMark: '#497d3b',
+    fableGold1Mark: '#856f00', fableGold2Mark: '#8e6b00', fableGold3Mark: '#976700', fableGold4Mark: '#a16200', fableGold5Mark: '#ab5c00',
+  },
+  '#fafafa': {
+    text: '#050505', dim: '#4d4d4d', claude: '#933a1a', success: '#006425', error: '#aa133c', warning: '#6e5200', permission: '#4d518a',
+    planMode: '#006159', autoAccept: '#693cae', ide: '#17579a', fable: '#9400ad', meterLow: '#006429', meterMid: '#675400', gitlab: '#963800',
+    autoAcceptShimmer: '#64498c', rainbowRed: '#a91c20', rainbowOrange: '#933b00', rainbowYellow: '#725000', rainbowGreen: '#2f611f', fableGold1: '#665500', fableGold2: '#6e5200',
+    fableGold3: '#744f00', fableGold4: '#7c4b00', fableGold5: '#854600', pill: '#161616', claudeMark: '#b5593a', successMark: '#008634', errorMark: '#ce3e59',
+    warningMark: '#936e00', permissionMark: '#6a6faa', planModeMark: '#2f8076', autoAcceptMark: '#865cd0', ideMark: '#3875bb', fableMark: '#bd27da', meterLowMark: '#008639',
+    meterMidMark: '#897200', gitlabMark: '#c74c00', autoAcceptShimmerMark: '#8266ab', rainbowRedMark: '#cd433f', rainbowOrangeMark: '#bb561e', rainbowYellowMark: '#986b00', rainbowGreenMark: '#4c803e',
+    fableGold1Mark: '#897200', fableGold2Mark: '#926e00', fableGold3Mark: '#9b6a00', fableGold4Mark: '#a56500', fableGold5Mark: '#b05e00',
+  },
+}
+
+test("1.1.2's colours stay: every one on a dark background, every one but the orange family's on a light one", () => {
+  // #385: only the orange family on a light background changes (TODAY holds #0C0C0C's).
+  for (const [background, colours] of Object.entries(RELEASED)) {
+    const p = palette(background) as Record<string, string>
+    const orange = kindOf(background) === 'light' ? ['claude', 'claudeMark'] : []
+
+    for (const [role, hex] of Object.entries(colours)) {
+      if (!orange.includes(role)) {
+        expect([background, role, p[role]]).toEqual([background, role, hex])
+      }
+    }
   }
 })
 
