@@ -101,8 +101,9 @@ type AgentPlace = 'transcript' | 'taskList'
 /**
  * The head of an agent row, the transcript's or the task list's by `place` (#356): the state word bold in the
  * permission colour, the agent's name (`agentName`), then the robot and the model in its family's colour (a running
- * Fable's in `pulse`'s neon frame, a finished one's bold) and the bolt and the effort level in the level's. In the task
- * list the state word is `Agent` alone, running or finished, in the text colour as the colon after it (#369, the owner's).
+ * Fable's in `pulse`'s neon frame, a finished one's bold) and the bolt and the effort level in the level's (without the
+ * font the bolt is a dot in the text colour, #389). In the task list the state word is `Agent` alone, running or
+ * finished, in the text colour as the colon after it (#369, the owner's).
  */
 function agentHead(
   ink: Ink,
@@ -131,10 +132,11 @@ function agentHead(
           ...(none ? [] : [{ text: `${ROBOT} `, color: ink[markOf(modelRole)] }]),
           { text: row.model, color: modelText, bold: modelBold },
         ]),
-    // The bolt between model and effort takes the level's colour.
+    // The bolt between model and effort takes the level's colour; without the font its dot is the text colour, as the
+    // bar's (#389, the owner's).
     ...(row.effort === undefined
       ? []
-      : [{ text: bolt, color: ink[markOf(effortRole)] }, ...effortLetters(row.effort).map(run => ({ text: run.text, color: ink[run.color], bold: run.bold }))]),
+      : [{ text: bolt, color: none ? ink.text : ink[markOf(effortRole)] }, ...effortLetters(row.effort).map(run => ({ text: run.text, color: ink[run.color], bold: run.bold }))]),
   ]
 }
 

@@ -7,7 +7,7 @@
  * The line reads left to right: repo (owner/name), git branch │ model, a bolt, effort │ a context meter with tokens
  * used out of the auto-compact point │ the 5-hour and 7-day plan meters with the time until each resets │ cost │
  * how long the session has run. Each piece has a Nerd Font icon in front, or where the mod recognises no Nerd Font
- * (font.ts) a short word (ctx, 5H, 7D, session); the repo, branch and model then carry none.
+ * (font.ts) a short word (ctx, 5H, 7D, and `Time :` before the session time); the repo, branch and model then carry none.
  */
 
 import type { BarData } from '../types'
@@ -57,7 +57,7 @@ const ICONS = {
   '7d': '\u{F073}',
   time: '\u{F0150}', // md-clock-outline, since fa-clock-o is the 5-hour window's
 } as const
-const LABELS = { effort: '·', ctx: 'ctx', '5h': '5H', '7d': '7D', time: 'session' } as const
+const LABELS = { effort: '·', ctx: 'ctx', '5h': '5H', '7d': '7D', time: 'Time' } as const
 
 /** The status bar's model icon (md-robot): the agent rows draw it before an agent's model too. */
 export const ROBOT = ICONS.model
@@ -284,8 +284,13 @@ function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number): S
   }
 
   if (typeof data.startedAt === 'number' && Number.isFinite(data.startedAt) && data.now >= data.startedAt) {
+    const time = fmtSession(data.now - data.startedAt)
+    // In icons the clock and the time are the repo's violet; in words `Time` keeps that colour and ` : ` and the time
+    // are the text colour, as an agent row's `Agent :` (#389, the owner's).
     out.push({
-      spans: [...mark(icons ? ICONS.time : LABELS.time, ink.permission), span(fmtSession(data.now - data.startedAt), ink.permission)],
+      spans: icons
+        ? [...mark(ICONS.time, ink.permission), span(time, ink.permission)]
+        : [span(LABELS.time, ink.permission), span(' : ', ink.text), span(time, ink.text)],
       priority: P_TIME,
       group: G_TIME,
       role: '',

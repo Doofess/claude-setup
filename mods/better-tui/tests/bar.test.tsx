@@ -65,7 +65,7 @@ test('with BETTER_TUI_NERD_FONT at 0, short words replace the icons and the rest
   await start($)
 
   const { line } = await drawn($, 200)
-  expect(line).toBe('Doofess/claude-setup  main │ Opus · high │ ctx ████████ 42%  112k/267k │ 5H ████████ 23%  → 2h10m │ 7D ████████ 41%  → 3d4h │ $ 1.23 │ session 1h33m')
+  expect(line).toBe('Doofess/claude-setup  main │ Opus · high │ ctx ████████ 42%  112k/267k │ 5H ████████ 23%  → 2h10m │ 7D ████████ 41%  → 3d4h │ $ 1.23 │ Time : 1h33m')
   // No private-use (Nerd Font) code point: it reads the same in Consolas or Cascadia Mono.
   expect([...line].filter(c => (c.codePointAt(0) ?? 0) > 0x2fff)).toEqual([])
 })
@@ -191,6 +191,33 @@ test('the repo and its icon are the permission violet, the session time and its 
     expect([text, spanOf(spans, text)?.color]).toEqual([text, INK.permission])
   }
   expect(ICON.clock).not.toBe(ICON.fiveHour)
+})
+
+for (const background of [REFERENCE, '#f6f5f3']) {
+  test(`on ${background} in words the session time reads \`Time : \`, Time in the repo's violet, the colon and the time in the text colour`, async ($, on) => {
+    // #389 (the owner's): as an agent row's `Agent :` heads it (#369), where no Nerd Font is recognised.
+    engine(on, { env: { BETTER_TUI_NERD_FONT: '0', TERMINAL_BACKGROUND: background } })
+    await start($)
+    const ink = palette(background)
+
+    const { line, spans } = await drawn($, 200)
+    expect(line).toEndWith('│ $ 1.23 │ Time : 1h33m')
+    const at = spans.findIndex(s => s.text === 'Time')
+    expect(spans.slice(at, at + 3)).toEqual([
+      { text: 'Time', color: ink.permission, bold: false },
+      { text: ' : ', color: ink.text, bold: false },
+      { text: '1h33m', color: ink.text, bold: false },
+    ])
+  })
+}
+
+test('in words under NO_COLOR the session time reads `Time : ` with no colour', async ($, on) => {
+  engine(on, { env: { BETTER_TUI_NERD_FONT: '0', NO_COLOR: '1' } })
+  await start($)
+
+  const { line, spans } = await drawn($, 200)
+  expect(line).toEndWith('│ $ 1.23 │ Time : 1h33m')
+  expect(spans.filter(s => s.color !== undefined)).toEqual([])
 })
 
 test('a GitLab repo takes GitLab\'s icon and orange, and the words keep the bare name', async ($, on) => {
