@@ -7,7 +7,7 @@
  */
 import type { EngineInterface } from 'claude-code'
 
-import { correctAsWord, type Kind, kindOf, REFERENCE_COLOURS } from './colour'
+import { correctKey, type Kind, kindOf, REFERENCE_COLOURS, type ReferenceKey } from './colour'
 import { folders, noColourIn } from './home'
 
 /** A generated theme for one background: its kind, its file's name in the config folder's `themes`, and its text. */
@@ -17,9 +17,9 @@ export type GeneratedTheme = { kind: Kind; file: string; text: string }
 let last: { background: string; theme: GeneratedTheme } | undefined
 
 /**
- * The generated theme of `background`'s kind (`kindOf`, the palette's rule), every reference key corrected for it as
- * the palette corrects a word in that colour (`correctAsWord`): on REFERENCE the reference colours themselves. Worked
- * out once per background.
+ * The generated theme of `background`'s kind (`kindOf`, the palette's rule), every reference key corrected for it
+ * (`correctKey`: the orange family vivid, any other as the palette corrects a word in that colour): on REFERENCE the
+ * reference colours themselves. Worked out once per background.
  */
 export function generatedTheme(background: string): GeneratedTheme {
   const key = background.toLowerCase()
@@ -29,7 +29,7 @@ export function generatedTheme(background: string): GeneratedTheme {
   }
 
   const kind = kindOf(key)
-  const overrides = Object.fromEntries(Object.entries(REFERENCE_COLOURS).map(([name, hex]) => [name, correctAsWord(hex, key)]))
+  const overrides = Object.fromEntries((Object.keys(REFERENCE_COLOURS) as ReferenceKey[]).map(name => [name, correctKey(name, key)]))
   const text = `${JSON.stringify({ name: `better-tui ${kind}`, base: kind, overrides }, null, 2)}\n`
   last = { background: key, theme: { kind, file: `better-tui-${kind}.json`, text } }
 

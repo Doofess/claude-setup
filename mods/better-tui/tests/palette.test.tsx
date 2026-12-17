@@ -1,9 +1,8 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 import { conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks } from '../hooks/register'
+import { atGamutEdge, contrast, distance, hueGap, hueOf, luminance, oklab, rgb } from './colours'
 import { ICONS } from './engine'
-
-const rgb = (hex: string) => [1, 3, 5].map(i => Number.parseInt(hex.slice(i, i + 2), 16))
 
 /**
  * The reference colours: Claude Code's dark theme on 2.1.348, every key drawn as `<Text color=key>` and as its
@@ -126,16 +125,6 @@ const TODAY = {
   fableGold5: '#ff8c00',
 } as const
 
-/** WCAG 2's relative luminance and contrast ratio, from the spec's formulas. */
-const luminance = (hex: string) => {
-  const [r, g, b] = rgb(hex).map(c => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4))
-  return 0.2126 * (r as number) + 0.7152 * (g as number) + 0.0722 * (b as number)
-}
-const contrast = (a: string, b: string) => {
-  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => p - q)
-  return ((y as number) + 0.05) / ((x as number) + 0.05)
-}
-
 // Mid-grey, Solarized dark and light, a warm light background and white (#317's testing decisions).
 const OTHERS = ['#808080', '#002b36', '#fdf6e3', '#f6f5f3', '#ffffff'] as const
 
@@ -172,12 +161,13 @@ const LIGHT = ['#fdf6e3', '#f6f5f3', '#ffffff'] as const
 /** The roles with a hue, which words and marks are drawn in; text, dim and the pill are greys. */
 const HUES = ['claude', 'success', 'error', 'warning', 'permission', 'planMode', 'autoAccept', 'ide', 'fable'] as const
 
-test('on a light background a coloured word reads at the lowest contrast of 7:1 or more, to keep its colour', () => {
+test('on a light background a coloured word but orange reads at the lowest contrast of 7:1 or more, to keep its colour', () => {
   // #321, the owner's Q74: readable but colourful, not the dark side's contrast (warning's 12:1 made a near-black brown).
+  // The orange family reads at 4.5:1 instead (#385, the test of it below).
   for (const background of LIGHT) {
     const p = palette(background)
 
-    for (const role of HUES) {
+    for (const role of HUES.filter(hue => hue !== 'claude')) {
       const c = contrast(p[role], background)
       expect([background, role, c >= 7 && c < 7.5 ? 'lowest' : c]).toEqual([background, role, 'lowest'])
     }
@@ -215,16 +205,6 @@ test('the colours flip from lighter to darker at OKLCH lightness 0.5, but where 
     }
   }
 })
-
-/** OKLab from sRGB by Ottosson's published matrices (https://bottosson.github.io/posts/oklab/). */
-const oklab = (hex: string) => {
-  const [r, g, b] = rgb(hex).map(c => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4)) as [number, number, number]
-  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
-  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
-  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
-  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s]
-}
-const distance = (a: string, b: string) => Math.hypot(...oklab(a).map((v, i) => v - (oklab(b)[i] as number)))
 
 test('the distance is OKLab distance', () => {
   // Ottosson's worked value for sRGB red: L 0.62796, a 0.22486, b 0.12585.
@@ -289,14 +269,6 @@ const AGENT_COLOURS = [
   ['cyan', '#0093ab', 194.77], // #00ffff
 ] as const
 
-const hueOf = (hex: string) => {
-  const [, a, b] = oklab(hex) as [number, number, number]
-  return ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360
-}
-
-/** Degrees between two hues, either way round. */
-const hueGap = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180)
-
 test("each agent colour has one chip fill on every background: its shade on dark, darkened only as far as white reads on it at 4.5:1", () => {
   // #348, the owner's Q158: the agent's name in white on a block of its colour, the same block on dark and light
   // terminals, so blue stays a blue block and yellow becomes a darker gold (Q159: #867700, olive, stays).
@@ -326,6 +298,90 @@ test("each agent colour has one chip fill on every background: its shade on dark
     expect([background, palette(background).chipText]).toEqual([background, '#ffffff'])
     // The chip is an agent colour's only colour (Q160): no shade of it on the background, word or mark.
     expect([background, Object.keys(palette(background)).filter(role => role.startsWith('agent'))]).toEqual([background, []])
+  }
+})
+
+test('on a light background the orange family, words and marks, reads at the lowest contrast of 4.5:1 or more, as vivid as sRGB holds there', () => {
+  // #385, the owner's pick of 2026-12-17 (option C of the lead's swatch): Claude orange, not brown, about #c8430b on
+  // #f6f5f3 at 4.52:1; it relaxes Q74's 7:1 words for orange alone. The reference orange is #d77757.
+  for (const background of [...LIGHT, '#fafafa']) {
+    const p = palette(background)
+
+    for (const role of ['claude', 'claudeMark'] as const) {
+      const hex = p[role]
+      const c = contrast(hex, background)
+      const off = hueGap(hueOf(hex), hueOf('#d77757'))
+      expect([background, role, c >= 4.5 && c < 4.6 ? 'lowest' : c, atGamutEdge(hex), off <= 1.5 ? 'hue' : off]).toEqual([background, role, 'lowest', true, 'hue'])
+    }
+  }
+
+  // The owner's pick, within a third of OKLab's just-noticeable difference (0.02).
+  const d = distance(palette('#f6f5f3').claude, '#c8430b')
+  expect(d < 0.007 ? 'the pick' : d).toBe('the pick')
+})
+
+test('the orange family is chosen by role, not by colour: the reference orange corrected on its own moves by lightness alone', () => {
+  // #385's review: what is vivid is the `claude` role (and the theme keys drawn from it), not any colour equal to
+  // #d77757. On its own, at a mark's aim, it is 1.1.2's mark on #f6f5f3 (RELEASED below), its chroma kept.
+  expect(correct(REFERENCE_COLOURS.claude, '#f6f5f3', 4.5)).toBe('#b25637')
+  expect(correct(REFERENCE_COLOURS.claude, '#fafafa', 4.5)).toBe('#b5593a')
+  expect(palette('#f6f5f3').claudeMark).not.toBe('#b25637')
+})
+
+/**
+ * 1.1.2's palette on two dark backgrounds and two light ones, as its colour module worked it out in this test kit
+ * (2026-12-17, the release's colour.ts), all but the chips, which the chip test above holds.
+ */
+const RELEASED: Record<string, Record<string, string>> = {
+  '#002b36': {
+    text: '#ffffff', dim: '#b3b3b3', claude: '#e68564', success: '#5cc771', error: '#ff8492', warning: '#ffca50', permission: '#bac2ff',
+    planMode: '#58a69b', autoAccept: '#b998ff', ide: '#5b9ae2', fable: '#e35bff', meterLow: '#59d379', meterMid: '#f2cf45', gitlab: '#ff834e',
+    autoAcceptShimmer: '#d6beff', rainbowRed: '#fb6e64', rainbowOrange: '#ff9765', rainbowYellow: '#ffca6c', rainbowGreen: '#9ad28b', fableGold1: '#ffdd50', fableGold2: '#ffcd4f',
+    fableGold3: '#ffbd4e', fableGold4: '#ffad4c', fableGold5: '#ff9e4b', pill: '#f4f4f4', claudeMark: '#e68564', successMark: '#5cc771', errorMark: '#ff8492',
+    warningMark: '#ffca50', permissionMark: '#bac2ff', planModeMark: '#58a69b', autoAcceptMark: '#b998ff', ideMark: '#5b9ae2', fableMark: '#e35bff', meterLowMark: '#59d379',
+    meterMidMark: '#f2cf45', gitlabMark: '#ff834e', autoAcceptShimmerMark: '#d6beff', rainbowRedMark: '#fb6e64', rainbowOrangeMark: '#ff9765', rainbowYellowMark: '#ffca6c', rainbowGreenMark: '#9ad28b',
+    fableGold1Mark: '#ffdd50', fableGold2Mark: '#ffcd4f', fableGold3Mark: '#ffbd4e', fableGold4Mark: '#ffad4c', fableGold5Mark: '#ff9e4b',
+  },
+  '#636363': {
+    text: '#ffffff', dim: '#dfdfde', claude: '#ffd7c9', success: '#8bf69d', error: '#ffd5d7', warning: '#ffdc93', permission: '#d8deff',
+    planMode: '#9feee2', autoAccept: '#e3daff', ide: '#c9e2ff', fable: '#f7d4ff', meterLow: '#7ef89a', meterMid: '#ffde62', gitlab: '#ffd7c6',
+    autoAcceptShimmer: '#e6d9ff', rainbowRed: '#ffd6d0', rainbowOrange: '#ffd7c4', rainbowYellow: '#ffdca1', rainbowGreen: '#b5eea6', fableGold1: '#ffe993', fableGold2: '#ffde93',
+    fableGold3: '#ffdaa1', fableGold4: '#ffd9b1', fableGold5: '#ffd8ba', pill: '#f7f7f7', claudeMark: '#ffd7c9', successMark: '#8bf69d', errorMark: '#ffd5d7',
+    warningMark: '#ffdc93', permissionMark: '#d8deff', planModeMark: '#9feee2', autoAcceptMark: '#e3daff', ideMark: '#c9e2ff', fableMark: '#f7d4ff', meterLowMark: '#7ef89a',
+    meterMidMark: '#ffde62', gitlabMark: '#ffd7c6', autoAcceptShimmerMark: '#e6d9ff', rainbowRedMark: '#ffd6d0', rainbowOrangeMark: '#ffd7c4', rainbowYellowMark: '#ffdca1', rainbowGreenMark: '#b5eea6',
+    fableGold1Mark: '#ffe993', fableGold2Mark: '#ffde93', fableGold3Mark: '#ffdaa1', fableGold4Mark: '#ffd9b1', fableGold5Mark: '#ffd8ba',
+  },
+  '#f6f5f3': {
+    text: '#000000', dim: '#4a4a4a', claude: '#903717', success: '#006124', error: '#a60c39', warning: '#6b4f00', permission: '#4a4e86',
+    planMode: '#005e56', autoAccept: '#6639ab', ide: '#135497', fable: '#9000a8', meterLow: '#006128', meterMid: '#645200', gitlab: '#923600',
+    autoAcceptShimmer: '#624688', rainbowRed: '#a5181d', rainbowOrange: '#8e3900', rainbowYellow: '#6f4d00', rainbowGreen: '#2c5e1c', fableGold1: '#635200', fableGold2: '#6a4f00',
+    fableGold3: '#714c00', fableGold4: '#794800', fableGold5: '#804400', pill: '#101010', claudeMark: '#b25637', successMark: '#008232', errorMark: '#cb3a56',
+    warningMark: '#8f6b00', permissionMark: '#676ca7', planModeMark: '#2c7c73', autoAcceptMark: '#8359cd', ideMark: '#3572b8', fableMark: '#ba21d6', meterLowMark: '#008238',
+    meterMidMark: '#866e00', gitlabMark: '#c24a00', autoAcceptShimmerMark: '#7f63a8', rainbowRedMark: '#c9403b', rainbowOrangeMark: '#b7531a', rainbowYellowMark: '#946900', rainbowGreenMark: '#497d3b',
+    fableGold1Mark: '#856f00', fableGold2Mark: '#8e6b00', fableGold3Mark: '#976700', fableGold4Mark: '#a16200', fableGold5Mark: '#ab5c00',
+  },
+  '#fafafa': {
+    text: '#050505', dim: '#4d4d4d', claude: '#933a1a', success: '#006425', error: '#aa133c', warning: '#6e5200', permission: '#4d518a',
+    planMode: '#006159', autoAccept: '#693cae', ide: '#17579a', fable: '#9400ad', meterLow: '#006429', meterMid: '#675400', gitlab: '#963800',
+    autoAcceptShimmer: '#64498c', rainbowRed: '#a91c20', rainbowOrange: '#933b00', rainbowYellow: '#725000', rainbowGreen: '#2f611f', fableGold1: '#665500', fableGold2: '#6e5200',
+    fableGold3: '#744f00', fableGold4: '#7c4b00', fableGold5: '#854600', pill: '#161616', claudeMark: '#b5593a', successMark: '#008634', errorMark: '#ce3e59',
+    warningMark: '#936e00', permissionMark: '#6a6faa', planModeMark: '#2f8076', autoAcceptMark: '#865cd0', ideMark: '#3875bb', fableMark: '#bd27da', meterLowMark: '#008639',
+    meterMidMark: '#897200', gitlabMark: '#c74c00', autoAcceptShimmerMark: '#8266ab', rainbowRedMark: '#cd433f', rainbowOrangeMark: '#bb561e', rainbowYellowMark: '#986b00', rainbowGreenMark: '#4c803e',
+    fableGold1Mark: '#897200', fableGold2Mark: '#926e00', fableGold3Mark: '#9b6a00', fableGold4Mark: '#a56500', fableGold5Mark: '#b05e00',
+  },
+}
+
+test("1.1.2's colours stay: every one on a dark background, every one but the orange family's on a light one", () => {
+  // #385: only the orange family on a light background changes (TODAY holds #0C0C0C's).
+  for (const [background, colours] of Object.entries(RELEASED)) {
+    const p = palette(background) as Record<string, string>
+    const orange = kindOf(background) === 'light' ? ['claude', 'claudeMark'] : []
+
+    for (const [role, hex] of Object.entries(colours)) {
+      if (!orange.includes(role)) {
+        expect([background, role, p[role]]).toEqual([background, role, hex])
+      }
+    }
   }
 })
 

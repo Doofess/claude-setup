@@ -4837,15 +4837,28 @@ function ConvertTo-ProcessArgument([string]$a) {
   $out + ('\' * (2 * $slashes)) + '"'
 }
 
+# The lock file machine_lock.py takes, as its main() names it: LEAD_MACHINE_LOCK, else its LOCK, made absolute. Read
+# from the script itself, so the temp folder is Python's choice, not PowerShell's. JSON, so a non-ASCII path survives
+# Python's and PowerShell's differing console code pages.
+function Get-MachineLockPath([string]$python, [string]$lockScript) {
+  $code = "import importlib.util, json, os, sys; s = importlib.util.spec_from_file_location('machine_lock', sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print(json.dumps(os.path.abspath(os.environ.get('LEAD_MACHINE_LOCK') or m.LOCK)))"
+  $out = & $python -I -S -c $code $lockScript
+  if ($LASTEXITCODE -ne 0) { throw "could not read the machine-wide lock's path from $lockScript" }
+  [string]((@($out) -join '') | ConvertFrom-Json)
+}
+
 # Runs this script again, with the parameters it was given ($bound: its $PSBoundParameters), in the engine running it,
 # under the lock: python -I -S <lockScript> <engine> -NoProfile -ExecutionPolicy Bypass -File <script> ..., and returns
 # that run's exit code. $null, for the caller to go on in this process: under -Check, or when the run already holds the
 # lock ($held: LEAD_MACHINE_LOCK_HELD, which machine_lock.py sets for its command, so the run under it and an install a
-# lead runs under the lock alike). Why a process of its own, not `& python`: its output then reaches the console as the
-# install writes it, never through this pipeline, and Windows PowerShell 5.1 never turns its stderr into errors.
+# lead runs under the lock alike). Why only when $held names the lock machine_lock.py would take: that is the one test
+# it goes straight on by, so a caller holding another lock (a test's own) does not let the install skip this PC's.
+# Why a process of its own, not `& python`: its output then reaches the console as the install writes it, never through
+# this pipeline, and Windows PowerShell 5.1 never turns its stderr into errors.
 function Invoke-InstallUnderLock([bool]$check, [string]$held, [string]$python, [string]$lockScript, [string]$script, $bound,
   [string]$engine = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName) {
-  if ($check -or $held) { return $null }
+  if ($check) { return $null }
+  if ($held -and $held -ceq (Get-MachineLockPath $python $lockScript)) { return $null }
   $argv = @('-I', '-S', $lockScript, $engine, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script)
   foreach ($name in @($bound.Keys)) {
     $v = $bound[$name]

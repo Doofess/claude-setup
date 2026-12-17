@@ -6662,7 +6662,8 @@ class LockedRunBase:
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.script = os.path.join(self.tmp, "install.ps1")
         with open(self.script, "w", encoding="utf-8") as f:
-            f.write(LOCKED_RUN_DRIVER.replace("{HELPERS}", ps_functions("ConvertTo-ProcessArgument", "Invoke-InstallUnderLock"))
+            f.write(LOCKED_RUN_DRIVER.replace("{HELPERS}", ps_functions("ConvertTo-ProcessArgument", "Get-MachineLockPath",
+                                                                                "Invoke-InstallUnderLock"))
                     .replace("{GLUE}", lock_glue()))
         self.log = os.path.join(self.tmp, "log.txt")
         # A lock of this test's own, so a test never waits on a real merge or install on this PC.
@@ -6738,6 +6739,25 @@ class LockedRunBase:
         r = self.run_install("D", "-SkipFont", "-Project", project, code=3)
         self.assertEqual((r.returncode, r.stdout.strip()), (3, "ran D"), r.stdout + r.stderr)
         self.assertEqual(self.log_lines(), ["start D held=True skip=True project=" + project, "end D"])
+
+    def test_an_install_under_another_lock_than_this_pcs_still_waits_for_this_one(self):
+        # machine_lock.py goes straight on only when the lock its caller holds is the one it would take (PR #386).
+        self.hold()
+        env = dict(self.env, LEAD_MACHINE_LOCK_HELD=os.path.join(self.tmp, "other.lock"))
+        p = subprocess.Popen(self.argv("F"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             encoding="utf-8", errors="backslashreplace", env=env, creationflags=OWN_CONSOLE)
+        try:
+            said = p.stderr.readline()
+            waited = p.poll() is None and self.log_lines() == []
+            open(os.path.join(self.tmp, "go"), "w").close()
+            out, err = p.communicate(timeout=120)
+        finally:
+            if p.poll() is None:
+                p.kill()
+        self.assertTrue(waited, said + str(self.log_lines()))
+        self.assertIn("machine_lock: waiting", said)
+        self.assertEqual((p.returncode, out.strip()), (0, "ran F"), out + said + err)
+        self.assertEqual(self.log_lines(), ["start F held=True skip=False project=", "end F"])
 
     def test_an_install_a_lead_runs_under_the_lock_goes_straight_on(self):
         # A lead may run the install under the lock itself; the install must not wait on its own caller.

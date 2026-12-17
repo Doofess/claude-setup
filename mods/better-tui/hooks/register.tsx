@@ -67,7 +67,8 @@ const NO_BAR_INK: BarInk = { ...NO_INK, tracks: { low: undefined, mid: undefined
 
 /**
  * The palette key a mark (an icon, a card border) of a role's colour is drawn in: its hue's mark, which on a light
- * background reads at 4.5:1 where its word reads at 7:1, and on dark is its word's colour; a grey's is the grey.
+ * background reads at 4.5:1 where its word reads at 7:1 (orange's word at 4.5:1 too, #385), and on dark is its word's
+ * colour; a grey's is the grey.
  */
 const markOf = (role: Role): keyof Palette => (role === 'text' || role === 'dim' || role === 'pill' ? role : `${role}Mark`)
 

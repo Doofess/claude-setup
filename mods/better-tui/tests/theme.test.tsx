@@ -3,6 +3,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { palette, REFERENCE_COLOURS } from '../hooks/register'
+import { atGamutEdge, contrast, distance, hueGap, hueOf } from './colours'
 import { engine, HINT_ROW, HOME, ID, LOCAL, STABLE, STATUS, settings, start } from './engine'
 
 /** The config folder with no CLAUDE_CONFIG_DIR: `.claude` in the home folder, as Claude Code finds it. */
@@ -316,14 +317,86 @@ test('a session that read no background writes its fallback kind only where the 
   expect(files[LIGHT]).toBe(light)
 })
 
-/** WCAG 2's contrast ratio of two `#rrggbb` colours, from the spec's formulas. */
-const contrast = (a: string, b: string) => {
-  const luminance = (hex: string) => {
-    const [r, g, b] = [1, 3, 5].map(i => Number.parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)) as [number, number, number]
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b
-  }
-  const [low, high] = [luminance(a), luminance(b)].sort((p, q) => p - q) as [number, number]
-  return (high + 0.05) / (low + 0.05)
+/**
+ * The orange family's theme keys (#385), the ones drawn from `claude`, each with the contrast band it takes on a light
+ * background, the lowest at or above its floor: the words and marks 4.5:1; the shimmer 7:1, a darker step, so the
+ * shimmer between it and `claude` shows (the owner's decision of 2026-12-17).
+ */
+const ORANGE_KEYS = {
+  claude: [4.5, 4.6],
+  briefLabelClaude: [4.5, 4.6],
+  clawd_body: [4.5, 4.6],
+  claudeShimmer: [7, 7.5],
+} as const
+
+for (const background of ['#f6f5f3', '#FAFAFA']) {
+  test(`on ${background} better-tui-light draws the orange family at the lowest contrast of its floor or more, as vivid as sRGB holds there, its shimmer apart`, async ($, on) => {
+    // #385, the owner's pick of 2026-12-17: Claude orange, not brown, about #c8430b on #f6f5f3 (palette.test.tsx).
+    const files: Record<string, object | string> = {}
+    engine(on, { files, env: { TERMINAL_BACKGROUND: background } })
+    await start($)
+    const overrides = theme(files[LIGHT])?.overrides ?? {}
+
+    for (const [key, [floor, below]] of Object.entries(ORANGE_KEYS)) {
+      const own = overrides[key] ?? ''
+      const c = contrast(own, background.toLowerCase())
+      const off = hueGap(hueOf(own), hueOf(REFERENCE_COLOURS[key as keyof typeof ORANGE_KEYS]))
+      expect([key, c >= floor && c < below ? 'lowest' : c, atGamutEdge(own), off <= 1.5 ? 'hue' : off]).toEqual([key, 'lowest', true, 'hue'])
+    }
+
+    // The logo's and the spinner's shimmer moves between the two: 1.1.2's pair on #f6f5f3 (#903717 and #703010) sat
+    // 0.071 apart in OKLab; the vivid pair keeps at least that.
+    const d = distance(overrides.claude ?? '', overrides.claudeShimmer ?? '')
+    expect(d >= 0.07 ? 'apart' : d).toBe('apart')
+  })
+}
+
+/**
+ * 1.1.2's generated themes on a dark background and a light one, as its colour module worked them out in this test
+ * kit (2026-12-17, the release's colour.ts and theme.ts).
+ */
+const RELEASED: Record<string, Record<string, string>> = {
+  '#1e1e1e': {
+    text: '#ffffff', inverseText: '#181818', inactive: '#b0b0b0', inactiveShimmer: '#c7c7c7', subtle: '#5a5a5a', suggestion: '#b7bfff', remember: '#b7bfff',
+    permission: '#b7bfff', permissionShimmer: '#d4dbff', claude: '#e28160', claudeShimmer: '#f2a686', success: '#58c36e', error: '#ff7d8d', warning: '#ffc843',
+    warningShimmer: '#ffe358', merged: '#b694ff', promptBorder: '#939393', promptBorderShimmer: '#aeaeae', planMode: '#54a197', autoAccept: '#b694ff', bashBorder: '#ff70b8',
+    ide: '#5795dd', fastMode: '#ff8841', fastModeShimmer: '#ffaf5f', effortUltra: '#b694ff', rainbow_red: '#f76961', rainbow_red_shimmer: '#ffa39b', rainbow_orange: '#fe935f',
+    rainbow_orange_shimmer: '#ffc095', rainbow_yellow: '#ffc864', rainbow_yellow_shimmer: '#ffe4a5', rainbow_green: '#98cf89', rainbow_green_shimmer: '#bdeab8', rainbow_blue: '#8ab2e5', rainbow_blue_shimmer: '#b9d2f5',
+    rainbow_indigo: '#a58cd3', rainbow_indigo_shimmer: '#c9baec', rainbow_violet: '#d28bbd', rainbow_violet_shimmer: '#ecb9d7', diffAdded: '#2d6635', diffRemoved: '#863440', diffAddedDimmed: '#516254',
+    diffRemovedDimmed: '#745258', diffAddedWord: '#45b16a', diffRemovedWord: '#c06476', userMessageBackground: '#3c3c3c', userMessageBackgroundHover: '#474747', bashMessageBackgroundColor: '#4c464b', memoryBackgroundColor: '#414b51',
+    selectionBg: '#305983', composerSidebarBackground: '#313131', rate_limit_fill: '#b7bfff', rate_limit_empty: '#5a5d7b', briefLabelYou: '#81bcf0', briefLabelClaude: '#e28160', autoAcceptShimmer: '#d4bbff',
+    clawd_body: '#e28160', clawd_background: '#181818', professionalBlue: '#73a5d6', chromeYellow: '#ffc229', red_FOR_SUBAGENTS_ONLY: '#fd5351', blue_FOR_SUBAGENTS_ONLY: '#73a5d6', green_FOR_SUBAGENTS_ONLY: '#2bae55',
+    yellow_FOR_SUBAGENTS_ONLY: '#d4931d', purple_FOR_SUBAGENTS_ONLY: '#908ac9', orange_FOR_SUBAGENTS_ONLY: '#e48160', pink_FOR_SUBAGENTS_ONLY: '#d37195', cyan_FOR_SUBAGENTS_ONLY: '#239dbe',
+  },
+  '#f6f5f3': {
+    text: '#000000', inverseText: '#fdfdfd', inactive: '#4a4a4a', inactiveShimmer: '#383838', subtle: '#a0a0a0', suggestion: '#4a4e86', remember: '#4a4e86',
+    permission: '#4a4e86', permissionShimmer: '#202543', claude: '#903717', claudeShimmer: '#703010', success: '#006124', error: '#a60c39', warning: '#6b4f00',
+    warningShimmer: '#282100', merged: '#6639ab', promptBorder: '#636363', promptBorderShimmer: '#4b4b4b', planMode: '#005e56', autoAccept: '#6639ab', bashBorder: '#a60069',
+    ide: '#135497', fastMode: '#863a00', fastModeShimmer: '#5d3300', effortUltra: '#6639ab', rainbow_red: '#a5181d', rainbow_red_shimmer: '#762422', rainbow_orange: '#8e3900',
+    rainbow_orange_shimmer: '#522700', rainbow_yellow: '#6f4d00', rainbow_yellow_shimmer: '#281c00', rainbow_green: '#2c5e1c', rainbow_green_shimmer: '#042d02', rainbow_blue: '#274c77', rainbow_blue_shimmer: '#1e314d',
+    rainbow_indigo: '#6a5293', rainbow_indigo_shimmer: '#42345e', rainbow_violet: '#7f3f6e', rainbow_violet_shimmer: '#512a43', diffAdded: '#71ac76', diffRemoved: '#f1949c', diffAddedDimmed: '#8d9f90',
+    diffRemovedDimmed: '#ba959a', diffAddedWord: '#006932', diffRemovedWord: '#b3596b', userMessageBackground: '#c9c9c9', userMessageBackgroundHover: '#b9b9b9', bashMessageBackgroundColor: '#bdb7bd', memoryBackgroundColor: '#acb8be',
+    selectionBg: '#7ca8d6', composerSidebarBackground: '#dadada', rate_limit_fill: '#4a4e86', rate_limit_empty: '#9397b8', briefLabelYou: '#074875', briefLabelClaude: '#903717', autoAcceptShimmer: '#624688',
+    clawd_body: '#903717', clawd_background: '#fdfdfd', professionalBlue: '#2a5a86', chromeYellow: '#443100', red_FOR_SUBAGENTS_ONLY: '#c91726', blue_FOR_SUBAGENTS_ONLY: '#2a5a86', green_FOR_SUBAGENTS_ONLY: '#006e2d',
+    yellow_FOR_SUBAGENTS_ONLY: '#774f00', purple_FOR_SUBAGENTS_ONLY: '#645e99', orange_FOR_SUBAGENTS_ONLY: '#9a3e1e', pink_FOR_SUBAGENTS_ONLY: '#a3466a', cyan_FOR_SUBAGENTS_ONLY: '#006f89',
+  },
+}
+
+for (const [background, colours] of Object.entries(RELEASED)) {
+  test(`on ${background} the generated theme keeps 1.1.2's colours, but on light the orange family's`, async ($, on) => {
+    // #385: only the orange family on a light background changes.
+    const files: Record<string, object | string> = {}
+    engine(on, { files, env: { TERMINAL_BACKGROUND: background } })
+    await start($)
+    const written = theme(files[DARK] ?? files[LIGHT])
+    const kept = (key: string) => written?.base === 'dark' || !(key in ORANGE_KEYS)
+
+    expect(Object.keys(written?.overrides ?? {}).sort()).toEqual(Object.keys(colours).sort())
+
+    for (const [key, hex] of Object.entries(colours).filter(([key]) => kept(key))) {
+      expect([key, written?.overrides[key]]).toEqual([key, hex])
+    }
+  })
 }
 
 for (const background of ['#f6f5f3', '#FAFAFA', '#ffffff']) {
