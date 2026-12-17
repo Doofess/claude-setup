@@ -4,6 +4,9 @@
   Applies this repo's Claude Code config to the current machine. Safe to re-run.
 
 .DESCRIPTION
+  Every run but -Check runs whole under the lead plugin's machine-wide lock (plugins/lead/scripts/machine_lock.py): it
+  runs itself again under the lock, in the same engine with the same parameters, and exits with that run's code, so a
+  second install, or a lead's merge to main, waits its turn. A run already under the lock goes straight on.
   1. Backs up ~/.claude/{CLAUDE.md,settings.json,statusbar.py,statusline.py,keybindings.json,claude-setup-state.json,agents/}
      and ~/.claude.json to ~/.claude/backups/claude-setup-<stamp>/
   2. Once per PC (the `cleanSlate` key in ~/.claude/claude-setup-state.json), resets the PC to a clean slate: uninstalls
@@ -42,8 +45,9 @@
      <OneDrive>\Claude\designer. Beside designer goes the `lead` command (lead.cmd, and lead for Git Bash): from the
      repo's top level, never a worktree, it finds the one .claude/<name>-settings.json with .claude/agents/<name>.md
      and runs claude --agent <name> --settings <that file> [--plugin-dir .claude\plugin when there] --plugin-dir
-     <step 3's lead plugin copy> with the arguments typed after it; none, several, a missing agent file, a worktree or a
-     typed --agent, --settings or --plugin-dir stops it with one line
+     <step 3's lead plugin copy> --name <name>-lead-<a first word @x's x, else 4 random hex> with the other arguments
+     typed after it; none, several, a missing agent file, a worktree, a typed --agent, --settings, --plugin-dir, --name
+     or -n, or an @ name of anything but lowercase letters, digits and hyphens stops it with one line
   5. Removes the retired visual setup (custom theme, status line, readable-session mod, keybinding, Windows Terminal
      Readable scheme) from the machine, then the retired status bar: our statusLine (statusbar.py, --labels or not),
      ~/.claude/statusbar.py and ~/.claude/statusbar-overflow (both in step 1's backup). Another app's status line stays
@@ -106,7 +110,7 @@
 
 .PARAMETER Check
   Run only the checks (`Same experience`): nothing is backed up, copied, merged,
-  cloned, fetched or installed, and no file changes. Exits 1 when a check fails. A wiki that is only behind its remote
+  cloned, fetched or installed, and no file changes; it takes no machine-wide lock. Exits 1 when a check fails. A wiki that is only behind its remote
   reads `kept`, since the next full run fast-forwards it.
 
 .PARAMETER Json
@@ -2202,14 +2206,18 @@ function Install-DesignerLauncher([string]$binDir, [string]$settingsPath, [strin
 # from the repo's top level. It refuses a worktree (C17), so a lead never runs another branch's settings, and a typed
 # --agent, --settings or --plugin-dir (C29): two --settings do not merge, the last wins whole (2.1.346). Plugins load by
 # --plugin-dir alone, never by CLAUDE_CODE_PLUGIN_DIRS, whose value would replace the PC's own user-level one. It lives beside the designer command, in the folder the install puts on the user Path.
+# It names the session <agent>-lead-<name> (spec #361, "Naming", #373), <agent> being the lead agent's name, so the
+# lead sessions of a project find each other: <name> is a first word @<name>, which never reaches claude, else 4 random
+# hex characters. It refuses a typed --name or -n (-nx too, which claude reads as -n x), and a name of anything but
+# lowercase letters, digits and hyphens (the live-check scratch folder takes the lead's name as a path part).
 
 # The two files of the `lead` command in $binDir: lead.cmd, which cmd and both PowerShells run, and lead, the bash script
 # Git Bash runs (as Get-DesignerLauncherFiles' two). Each finds the git top level, stops on a worktree, finds the one
 # lead settings file and its agent file by Get-LeadRule (as Get-LeadSettings does), stops when the lead plugin copy
 # $pluginDir is no folder (claude takes a --plugin-dir that is not there without a word, 2.1.346, so the lead would
 # start with no merge gate; Install-PluginCopy leaves it missing without git or main's plugins/lead), and runs, from the top level,
-# `claude --agent <name> --settings <file> [--plugin-dir <.claude\plugin>] --plugin-dir <$pluginDir>` with the typed
-# arguments; any stop is one line on stderr, exit 1, nothing started. The .cmd keeps its variables to itself (setlocal,
+# `claude --agent <name> --settings <file> [--plugin-dir <.claude\plugin>] --plugin-dir <$pluginDir> --name <session>`
+# with the typed arguments, the @<name> word left out; any stop is one line on stderr, exit 1, nothing started. The .cmd keeps its variables to itself (setlocal,
 # which also puts the folder back), jumps rather than using blocks (a `)` in a path would end one) and prints a stop
 # with delayed expansion, so a path's & or ) is printed, not run.
 # A typed word is never compared as it was typed (PR #300 review): one with its own " (which both PowerShells hand a
@@ -2217,6 +2225,11 @@ function Install-DesignerLauncher([string]$binDir, [string]$settingsPath, [strin
 # with delayed expansion, which reads a value after the line is parsed, drops its quotes, adds an = and compares its
 # start: --agent and --agent=<value> alike, quoted or not (cmd splits an unquoted word at =). It turns delayed
 # expansion off again before the next word and the claude line, so a typed ! reaches claude.
+# The words typed after @<name> (#373): %* ignores shift, and %2 on would lose the , ; and = cmd splits a word at, so
+# the .cmd keeps %* whole, behind a dot (a value never empty), and cuts it up to the end of %1 as typed. It takes @name
+# or "@name" only, followed by a space or nothing (cmd's %1 of @a;b is @a), and brings the rest out of the delayed
+# expansion through a for /f, which passes an !, a quote or an & on as they are. The claude line then expands it as it
+# expanded %* before.
 # A non-ASCII path (PR #300): cmd's for /f reads git's UTF-8 output in the console's output code page, so under any
 # but 65001 git's top level comes out mangled. The .cmd keeps it only when its .git exists; else it takes %CD% (always
 # right) up git's --show-cdup, which is only ../ steps. The worktree test compares git dir and common dir, both mangled
@@ -2232,7 +2245,9 @@ function Get-LeadLauncherFiles([string]$binDir, [string]$pluginDir) {
   $cmdText = @'
 @rem <NOTE>
 @setlocal EnableExtensions DisableDelayedExpansion
-@set "lead_top=" & set "lead_gd=" & set "lead_common=" & set "lead_cdup=" & set "lead_cp=" & set "lead_list=" & set "lead_file=" & set "lead_n=0"
+@set "lead_top=" & set "lead_gd=" & set "lead_common=" & set "lead_cdup=" & set "lead_cp=" & set "lead_list=" & set "lead_file=" & set "lead_n=0" & set "lead_id="
+@set lead_raw=%1
+@set lead_rest=.%*
 :lead_arg
 @set lead_a=%1
 @if not defined lead_a goto lead_args_done
@@ -2241,6 +2256,8 @@ function Get-LeadLauncherFiles([string]$binDir, [string]$pluginDir) {
 @set "lead_f=--agent" & if "!lead_a:~0,8!"=="--agent=" goto lead_typed
 @set "lead_f=--settings" & if "!lead_a:~0,11!"=="--settings=" goto lead_typed
 @set "lead_f=--plugin-dir" & if "!lead_a:~0,13!"=="--plugin-dir=" goto lead_typed
+@set "lead_f=--name" & if "!lead_a:~0,7!"=="--name=" goto lead_typed
+@set "lead_f=-n" & if "!lead_a:~0,2!"=="-n" goto lead_typed
 @endlocal
 @shift
 @goto lead_arg
@@ -2248,6 +2265,31 @@ function Get-LeadLauncherFiles([string]$binDir, [string]$pluginDir) {
 @set "lead_msg=<TYPED>"
 @goto lead_stop
 :lead_args_done
+@if not defined lead_raw goto lead_random
+@setlocal EnableDelayedExpansion
+@set "lead_u=!lead_raw:"=!"
+@if not "!lead_u:~0,1!"=="@" goto lead_unnamed
+@set lead_qu="!lead_u!"
+@set "lead_ok="
+@if "!lead_raw!"=="!lead_u!" set "lead_ok=1"
+@if "!lead_raw!"=="!lead_qu!" set "lead_ok=1"
+@if not defined lead_ok goto lead_badname
+@set "lead_id=!lead_u:~1!"
+@if not defined lead_id goto lead_badname
+@for /f "eol=- delims=abcdefghijklmnopqrstuvwxyz0123456789-" %%x in ("a!lead_id!") do @goto lead_badname
+@for /f "delims=" %%q in ("!lead_raw!") do @set "lead_rest=.!lead_rest:*%%q=!"
+@if not "!lead_rest:~1,1!"=="" if not "!lead_rest:~1,1!"==" " goto lead_badname
+@for /f "delims=" %%r in ("!lead_rest!") do @endlocal & set "lead_rest=%%r" & set "lead_id=%lead_id%"
+@goto lead_named
+:lead_badname
+@set "lead_msg=<NAME>"
+@goto lead_stop
+:lead_unnamed
+@endlocal
+:lead_random
+@set "lead_hex=0123456789abcdef"
+@for /l %%i in (1,1,4) do @call :lead_digit
+:lead_named
 @for /f "eol=/ delims=" %%g in ('git rev-parse "--path-format=absolute" --show-toplevel --git-dir --git-common-dir --show-cdup 2^>nul') do @if not defined lead_top (set "lead_top=%%~fg") else if not defined lead_gd (set "lead_gd=%%~fg") else if not defined lead_common (set "lead_common=%%~fg") else set "lead_cdup=%%g"
 @if defined lead_common goto lead_repo
 @set "lead_msg=<NOREPO>"
@@ -2282,10 +2324,14 @@ function Get-LeadLauncherFiles([string]$binDir, [string]$pluginDir) {
 @if not exist "%lead_plugin%\" goto lead_noplugin
 @cd /d "%lead_top%"
 @if exist "%lead_top%\.claude\plugin\" goto lead_with_plugin
-@claude --agent "%lead_name%" --settings "%lead_top%\.claude\%lead_file%" --plugin-dir "<LEAD>" %*
+@claude --agent "%lead_name%" --settings "%lead_top%\.claude\%lead_file%" --plugin-dir "<LEAD>" --name "%lead_name%-lead-%lead_id%" %lead_rest:~1%
 @goto :eof
 :lead_with_plugin
-@claude --agent "%lead_name%" --settings "%lead_top%\.claude\%lead_file%" --plugin-dir "%lead_top%\.claude\plugin" --plugin-dir "<LEAD>" %*
+@claude --agent "%lead_name%" --settings "%lead_top%\.claude\%lead_file%" --plugin-dir "%lead_top%\.claude\plugin" --plugin-dir "<LEAD>" --name "%lead_name%-lead-%lead_id%" %lead_rest:~1%
+@goto :eof
+:lead_digit
+@set /a lead_d=%random% %% 16
+@call set "lead_id=%%lead_id%%%%lead_hex:~%lead_d%,1%%"
 @goto :eof
 :lead_none
 @set "lead_msg=<NONE>"
@@ -2314,16 +2360,26 @@ function Get-LeadLauncherFiles([string]$binDir, [string]$pluginDir) {
   $cmdText = $cmdText.Replace('<TYPED>', ($rule.Typed -f '%lead_f%')).Replace('<NOREPO>', ($rule.NoRepo -f '%CD%'))
   $cmdText = $cmdText.Replace('<WORKTREE>', ($rule.Worktree -f '%lead_top%', '%lead_main%')).Replace('<NONE>', ($rule.None -f '%lead_top%'))
   $cmdText = $cmdText.Replace('<SEVERAL>', ($rule.Several -f '%lead_list%')).Replace('<NOAGENT>', ($rule.NoAgent -f "%lead_top%\.claude\%lead_file%", '%lead_agent%'))
-  $cmdText = $cmdText.Replace('<NOPLUGIN>', ($rule.NoPlugin -f '%lead_plugin%'))
+  $cmdText = $cmdText.Replace('<NOPLUGIN>', ($rule.NoPlugin -f '%lead_plugin%')).Replace('<NAME>', $rule.Name)
   $cmdText = $cmdText.Replace('<LEAD>', $pluginDir.Replace('%', '%%'))   # a batch file reads % as a variable
   $shText = @'
 #!/bin/bash
 # <NOTE>
 for a in "$@"; do
   case $a in
-    --agent|--agent=*|--settings|--settings=*|--plugin-dir|--plugin-dir=*) echo "<TYPED>" >&2; exit 1;;
+    --agent|--agent=*|--settings|--settings=*|--plugin-dir|--plugin-dir=*|--name|--name=*) f=${a%%=*};;
+    -n*) f=-n;;
+    *) continue;;
   esac
+  echo "<TYPED>" >&2; exit 1
 done
+if [ "${1:0:1}" = @ ]; then
+  id=${1:1}
+  case $id in ''|*[!abcdefghijklmnopqrstuvwxyz0123456789-]*) echo "<NAME>" >&2; exit 1;; esac
+  shift
+else
+  id=$(printf '%04x' $((RANDOM * 2 + RANDOM % 2)))
+fi
 w() { cygpath -w "$1"; }
 mapfile -t p < <(git rev-parse --path-format=absolute --show-toplevel --git-dir --git-common-dir 2>/dev/null)
 if [ ${#p[@]} -ne 3 ]; then echo "<NOREPO>" >&2; exit 1; fi
@@ -2345,13 +2401,13 @@ plugin=<LEAD>
 if [ ! -d "$plugin" ]; then echo "<NOPLUGIN>" >&2; exit 1; fi
 cd "$top" || exit 1
 if [ -d .claude/plugin ]; then
-  exec claude --agent "$name" --settings "$top/.claude/$file" --plugin-dir "$top/.claude/plugin" --plugin-dir <LEAD> "$@"
+  exec claude --agent "$name" --settings "$top/.claude/$file" --plugin-dir "$top/.claude/plugin" --plugin-dir <LEAD> --name "$name-lead-$id" "$@"
 fi
-exec claude --agent "$name" --settings "$top/.claude/$file" --plugin-dir <LEAD> "$@"
+exec claude --agent "$name" --settings "$top/.claude/$file" --plugin-dir <LEAD> --name "$name-lead-$id" "$@"
 '@
   $shText = ($shText -replace "`r?`n", "`n") + "`n"
   $shText = $shText.Replace('<NOTE>', $note).Replace('<SUFFIX>', $rule.Suffix).Replace('<CUT>', "$cut")
-  $shText = $shText.Replace('<TYPED>', ($rule.Typed -f '${a%%=*}')).Replace('<NOREPO>', ($rule.NoRepo -f '$(w "$PWD")'))
+  $shText = $shText.Replace('<TYPED>', ($rule.Typed -f '$f')).Replace('<NAME>', $rule.Name).Replace('<NOREPO>', ($rule.NoRepo -f '$(w "$PWD")'))
   $shText = $shText.Replace('<WORKTREE>', ($rule.Worktree -f '$(w "$top")', '$(w "${p[2]%/*}")')).Replace('<NONE>', ($rule.None -f '$(w "$top")'))
   $shText = $shText.Replace('<SEVERAL>', ($rule.Several -f '${list:2}')).Replace('<NOAGENT>', ($rule.NoAgent -f '$(w "$top/.claude/$file")', '$(w "$agent")'))
   $shText = $shText.Replace('<NOPLUGIN>', ($rule.NoPlugin -f '$(w "$plugin")'))
@@ -2965,7 +3021,8 @@ function Get-MarketplaceGap([string]$knownPath, [string]$marketplace, $declared,
 function Get-LeadRule {
   [pscustomobject]@{
     Suffix = '-settings.json'
-    Typed = 'lead passes its own --agent, --settings and --plugin-dir, so lead starts none with {0} typed'
+    Typed = 'lead passes its own --agent, --settings, --plugin-dir and --name, so lead starts none with {0} typed'
+    Name = 'lead takes a session name after @ of lowercase letters, digits and hyphens only, so lead starts none'
     NoRepo = '{0} is in no git repository, so lead starts none'
     Worktree = '{0} is a worktree, so lead starts none: run lead in the main checkout, {1}'
     None = '{0} has no .claude\<name>-settings.json, so lead starts none'
@@ -4760,11 +4817,59 @@ function Complete-Check([object[]]$rows, [string[]]$failures, [string]$label) {
   return 1
 }
 
+# ---- The machine-wide lock (#374, spec #361) ----
+# Why: an install writes the global layer, so two at once (a lead's and a repair's) would each write over the other.
+# Every run but -Check, which changes nothing, runs under the lead plugin's machine-wide lock (machine_lock.py), which a
+# lead's merge to main and a live check's Terminal settings edit take too: a second run waits its turn, and the lock
+# process says on stderr who holds it. The OS frees the lock when its holder ends, a crash included.
+
+# One argument as Windows' command-line parsers read it back (CommandLineToArgvW's rules): quoted when it holds a space,
+# a tab or a quote, or is empty, a quote and the backslashes before it or before the closing quote escaped.
+function ConvertTo-ProcessArgument([string]$a) {
+  if ($a -and $a -notmatch '[\s"]') { return $a }
+  $out = '"'
+  $slashes = 0
+  foreach ($c in $a.ToCharArray()) {
+    if ($c -eq [char]'\') { $slashes++; continue }
+    if ($c -eq [char]'"') { $out += ('\' * (2 * $slashes + 1)) + '"' } else { $out += ('\' * $slashes) + $c }
+    $slashes = 0
+  }
+  $out + ('\' * (2 * $slashes)) + '"'
+}
+
+# Runs this script again, with the parameters it was given ($bound: its $PSBoundParameters), in the engine running it,
+# under the lock: python -I -S <lockScript> <engine> -NoProfile -ExecutionPolicy Bypass -File <script> ..., and returns
+# that run's exit code. $null, for the caller to go on in this process: under -Check, or when the run already holds the
+# lock ($held: LEAD_MACHINE_LOCK_HELD, which machine_lock.py sets for its command, so the run under it and an install a
+# lead runs under the lock alike). Why a process of its own, not `& python`: its output then reaches the console as the
+# install writes it, never through this pipeline, and Windows PowerShell 5.1 never turns its stderr into errors.
+function Invoke-InstallUnderLock([bool]$check, [string]$held, [string]$python, [string]$lockScript, [string]$script, $bound,
+  [string]$engine = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName) {
+  if ($check -or $held) { return $null }
+  $argv = @('-I', '-S', $lockScript, $engine, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script)
+  foreach ($name in @($bound.Keys)) {
+    $v = $bound[$name]
+    if ($v -is [System.Management.Automation.SwitchParameter]) {
+      if ($v.IsPresent) { $argv += "-$name" }
+    } else { $argv += "-$name"; $argv += [string]$v }
+  }
+  $start = New-Object Diagnostics.ProcessStartInfo $python
+  $start.UseShellExecute = $false
+  $start.Arguments = @($argv | ForEach-Object { ConvertTo-ProcessArgument $_ }) -join ' '
+  $run = [Diagnostics.Process]::Start($start)
+  $run.WaitForExit()
+  $run.ExitCode
+}
+
 foreach ($tool in 'claude', 'git', 'python') {
   if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
     throw "'$tool' not found on PATH. See docs/manual.md, 'Set up a new machine', for the desktop bootstrap list."
   }
 }
+$pythonExe = [string](Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+$machineLock = Join-Path $repo 'plugins\lead\scripts\machine_lock.py'
+$locked = Invoke-InstallUnderLock ([bool]$Check) $env:LEAD_MACHINE_LOCK_HELD $pythonExe $machineLock $PSCommandPath $PSBoundParameters
+if ($null -ne $locked) { exit $locked }
 $wikiUrl = 'https://github.com/Doofess/agent-wiki.git'
 $wikiGit = { Invoke-GhGit @args }
 $ghCli = { & gh @args }   # GitHub CLI, for the account behind this clone's commit identity (Set-RepoIdentity)
