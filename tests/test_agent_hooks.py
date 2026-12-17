@@ -2726,7 +2726,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         def text(name, size=-1):
             with open(name, "rb", buffering=0) as f:  # unbuffered: a buffer would read on into the locked byte
                 return f.readall().decode("utf-8", "replace") if size < 0 else f.read(size).decode("utf-8", "replace")
-        # The holder's text sits before the locked byte (machine_lock.HOLDER), so only it is read.
+        # The holder's text sits before the locked byte (machine_lock.HOLDER_BYTES), so only it is read.
         self.wait_for(lambda: os.path.exists(lock) and "pid " in text(lock, 1024), 30, lambda: "the holder took no lock")
         window = shell == "powershell.exe"  # the stand-in window's form loads only there; without it, exit 1
         command, env, png = self.capture_command(("-Font", "Consolas"), window, env, shell)
