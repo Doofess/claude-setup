@@ -277,6 +277,14 @@ _Avoid_: project lead, main agent
 A running session of the lead agent; several may run at once in one project, each driving its own spec.
 _Avoid_: lead instance, second lead
 
+**Lead name**:
+The name a lead session gets when it starts, `<project>-lead-<name>` in lowercase letters, digits and hyphens, which also names its live-check scratch folder and its wiki worktree.
+_Avoid_: session name, tab name
+
+**Machine-wide lock**:
+The one lock on a PC that a merge to main, an install and a live-check capture each run under, so that no two of them, from any lead session, overlap.
+_Avoid_: merge lock, install lock, global lock
+
 **Lead launcher**:
 The `lead` command every shell gets, which starts the current project's lead agent.
 _Avoid_: alias, shortcut
