@@ -1319,9 +1319,10 @@ class IntegrationWorktreeTest(unittest.TestCase):
         flow = self.section("Flow")
         writes = [line for line in flow.splitlines() if line.startswith("- ") and "index lock" in line]
         self.assertEqual(len(writes), 1, flow)
-        # The only two: a pull of main and adding or removing worktrees; a lock collision is retried, then reported.
+        # The only ones: a pull of main, adding or removing worktrees and deleting their branches (the Flow's
+        # `git branch -D` of builder branches and spec-<n>, PR #386 review); a lock collision is retried.
         for token in ("only git writes", "main checkout", "pull of `main`", "adding or removing worktrees",
-                      "2 seconds", "3 times"):
+                      "deleting their branches", "2 seconds", "3 times"):
             self.assertIn(token, writes[0])
 
     def test_the_lead_adds_each_specs_integration_worktree_at_implement_spec_step_3_and_removes_it_at_its_end(self):
