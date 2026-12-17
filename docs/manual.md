@@ -414,8 +414,12 @@ The wiki is a private repo, `Doofess/agent-wiki`, that the installer clones to `
 fast-forwards when it is clean; it never discards local changes or unpushed commits. `index.md` leads to a folder per
 project, named after its repo, and `shared/` holds what holds across projects (Claude Code engine facts, say). The lead
 writes dated decisions, findings and lessons there, citing commits, and commits and pushes them itself: notes have no
-pull request. A session started after `/clear`, or on the other PC, reads it to pick up the thread. It records history,
-not how things are now, so it never quietly goes stale. Problems with the setup itself go in SIM records, in one `sim/`
+pull request. Each lead session writes from its own wiki worktree, `C:\dev\agent-wiki-<lead name>`, and stages files by
+name, so two leads never commit each other's edits: each spec's history has a page of its own, a new SIM record takes
+its number by being pushed at once (and is renumbered before the push if another lead took the number meanwhile), and
+each lead files the notes its own scouts wrote, any left over for a day being filed at the next retro or lint. A
+session started after `/clear`, or on the other PC, reads it to pick up the thread. It records history, not how things
+are now, so it never quietly goes stale. Problems with the setup itself go in SIM records, in one `sim/`
 folder for every project: one page per root-cause problem, holding every attempt at it that you accepted, with its
 prediction (written before the change) and what was observed when the predicted event came. The lead reads every
 record before it changes or offers a change to a rule, hook, agent or skill, and at every retro. Claude Code's

@@ -81,8 +81,9 @@ RULE_ANCHORS = {
 
 SKILL_ANCHORS = {
     "Remember": [
-        # #377: the wiki's commit steps ("no PR" among them) moved to lead-sessions.md, pinned in LeadSessionsTest.
-        "Doofess/agent-wiki", "C:\\dev\\agent-wiki", "index.md", "named after its repo", "shared/", "push",
+        # #377: the wiki's commit steps ("no PR" among them) moved to lead-sessions.md, pinned in LeadSessionsTest;
+        # #378: so did the notes' push with the pages.
+        "Doofess/agent-wiki", "C:\\dev\\agent-wiki", "index.md", "named after its repo", "shared/",
         "one thing", "cite", "auto-memory", "Ingest", "Query", "Lint",
         "Write history, not the present", "Date every claim", "commit", "superseded",
     ],
@@ -832,7 +833,9 @@ class SkillCopyTest(unittest.TestCase):
         self.assertTrue(lines_with(lead_sessions()["Wiki"], "only the lead commits"))
         self.assertTrue(lines_with(remember, "shared/notes/", "scouts"))
         self.assertTrue(lines_with(remember, "notes", "cite", "never copy"))
-        self.assertTrue(lines_with(remember, "notes", "push", "pages"))
+        # #378: filing the notes moved to lead-sessions.md, where a lead files its own scouts' notes.
+        self.assertTrue(lines_with(lead_sessions()["Wiki"], "notes", "push", "pages"))
+        self.assertFalse(lines_with(remember, "notes", "push", "pages"), remember)
 
     def test_the_copy_never_has_the_lead_follow_a_user_only_skill_from_its_file(self):
         # The Skill tool refuses Matt's phase skills and says not to recreate them; reading the SKILL.md went around it.
@@ -936,6 +939,36 @@ class LeadSessionsTest(unittest.TestCase):
         for token in ("integration worktree", "`lead-sessions.md`"):
             self.assertIn(token, notice[0])
 
+    def test_every_session_that_writes_the_wiki_takes_its_steps(self):
+        # #378 (spec #361, "Wiki"; the owner's Q224): every wiki writer follows the wiki steps, not only lead sessions.
+        self.assertTrue(lines_with(lead_sessions()["Wiki"], "every session that writes the wiki"))
+
+    def test_each_lead_writes_from_its_own_wiki_worktree_and_stages_by_name(self):
+        # #378 (spec #361, "Wiki", Q230) and #214 (SIM 0011): on 2026-12-04 a `git add -A` in the one wiki clone swept
+        # another session's note into a lead's commit. Each lead works in its own worktree beside the clone, on a branch
+        # of its own name (git checks a branch out in one worktree only), so its push names `main`.
+        wiki = lead_sessions()["Wiki"]
+        self.assertTrue(lines_with(wiki, "your own wiki worktree", "`agent-wiki-<lead name>`", "beside the clone"), wiki)
+        self.assertTrue(lines_with(wiki, "`git worktree add -b <lead name>", "origin/main`"), wiki)
+        self.assertTrue(lines_with(wiki, "launcher did not name", "the clone itself"), wiki)
+        # Spec #361, "Recovery" (story 31): a dead lead's leftovers go; its wiki worktree may hold work never pushed.
+        self.assertTrue(lines_with(wiki, "dead lead's wiki worktree", "`git worktree remove", "otherwise", "owner"), wiki)
+        self.assertTrue(lines_with(wiki, "stage", "by name", "`git add <path>"), wiki)
+        self.assertTrue(lines_with(wiki, "straight to `main`", "`git push origin HEAD:main`"), wiki)
+
+    def test_each_spec_has_its_own_history_page(self):
+        # #378 (spec #361, "Wiki", Q217, story 39): two leads appending to one page's end at once would clash.
+        wiki = lead_sessions()["Wiki"]
+        self.assertTrue(lines_with(wiki, "each spec", "its own history page"), wiki)
+        self.assertTrue(lines_with(wiki, "your own spec's page", "shared pages", "by name"), wiki)
+
+    def test_a_lead_files_its_own_scouts_notes_and_a_retro_or_lint_files_the_ones_left(self):
+        # #378 (spec #361, "Wiki", Q227, stories 25 and 26): two leads filing the same notes would file them twice; the
+        # scouts write into the clone, so a lead moves its own into its worktree, and a dead lead's are filed later.
+        wiki = lead_sessions()["Wiki"]
+        self.assertTrue(lines_with(wiki, "notes your own scouts' reports name", "move", "your worktree"), wiki)
+        self.assertTrue(lines_with(wiki, "a day", "retro or lint", "the clone's `shared/notes/`"), wiki)
+
 
 # Self-improvement memory, adapted from arXiv 2611.18856: one file per root-cause problem, one block per attempt.
 SIM_FRONTMATTER = ("id", "name", "opened")
@@ -1002,6 +1035,18 @@ class SimRecordTest(unittest.TestCase):
     def test_only_the_lead_writes_sim_records(self):
         self.assertTrue(lines_with(sim_file(), "only the lead writes"))
         self.assertTrue(lines_with(sections(read(RULES))["Memory"], "only the lead", "SIM"))
+
+    def test_a_new_record_claims_its_number_by_its_push_and_a_shared_number_is_renumbered_first(self):
+        # #378 (spec #361, "Wiki", Q208 and Q230): two leads in their own wiki worktrees can each take the next free
+        # number; the two files differ, so the rebase merges them silently and only a look after it shows the clash.
+        sim = sim_file()
+        self.assertTrue(lines_with(sim, "number", "claimed", "push", "at once"), sim)
+        self.assertTrue(lines_with(sim, "after every `git pull --rebase`", "another record", "renumber",
+                                   "before the push"), sim)
+        # The wiki's commit steps send a rejected push here between the rebase and the push.
+        rejected = lines_with(lead_sessions()["Wiki"], "rejected", "`git pull --rebase`")
+        self.assertEqual(len(rejected), 1)
+        self.assertRegex(rejected[0], r"`git pull --rebase`, renumber.*`sim-records\.md`.*, then push")
 
     def test_the_prediction_is_written_before_the_change(self):
         self.assertIn("before", template_field("predicted").lower())

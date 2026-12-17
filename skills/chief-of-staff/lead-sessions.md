@@ -35,4 +35,11 @@ Send each notice with `SendMessage` to the lead's name.
 
 ## Wiki
 
-- Only the lead commits in the wiki. Run `git pull --ff-only` in it before a session's first read. Commit and push each change straight to `main` (no PR); if rejected, `git pull --rebase`, then push; never force.
+Every session that writes the wiki takes these steps, so no session stages another's edit.
+
+- Only the lead commits in the wiki. Work in your own wiki worktree, `agent-wiki-<lead name>` beside the clone, `<lead name>` being your session's name. If it is missing, run `git fetch` in the clone, then `git worktree add -b <lead name> <its path> origin/main` there (git checks `main` out in the clone alone); a relaunch under the same name reuses it. A session the lead launcher did not name works in the clone itself.
+- Run `git pull --ff-only` in your worktree before a session's first read. Stage the files you changed by name (`git add <path> ...`), then commit and push each change straight to `main` (no PR) with `git push origin HEAD:main`; if rejected, `git pull --rebase`, renumber a new SIM record whose number another record took, as `sim-records.md` says, then push; never force. After each push, run `git pull --ff-only` in the clone too: subagents read the wiki there.
+- Each spec gets its own history page in the project's folder. Write your own spec's page and the shared pages you change (`index.md` among them), each staged by name.
+- Your scouts write their notes in the clone's `shared/notes/`. File the notes your own scouts' reports name: move each into the same path in your worktree, file its durable parts into pages, and commit and push the note with the pages.
+- At each retro or lint you run, file the same way every untracked note in the clone's `shared/notes/` whose name dates it a day or more ago: a lead that ended left it.
+- A dead lead's wiki worktree that no relaunch reuses goes with its other leftovers (Recovery): once `git status --porcelain` and `git log @{u}..` in it print nothing, run `git worktree remove <its path>` and `git branch -D <its lead name>` in the clone; otherwise ask the owner.

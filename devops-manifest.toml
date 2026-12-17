@@ -1378,9 +1378,9 @@ name = "chief-of-staff skill"
 status = "shipped"
 spec = "#361"
 area = "skill-writer"
-does = "The lead's skill, adapted from Matt Pocock's chief-of-staff: the agent-wiki conventions (index.md, dated history citing commits, ingest, query and lint; pull before the first read and commit straight to main in lead-sessions.md), a pointer to lead-sessions.md at each moment a lead session tells the others, the phase commands it tells the user to type (grill-with-docs, to-spec, to-tickets, implement-spec) only in a project that ran Matt's per-repo setup (docs/agents/), offering that setup elsewhere, a retro proposed on about one in five subagent sessions, environment fixes offered after friction, and, before a ticket that grows the global rules or the skill is filed, the budget measured and what moves out named in it."
+does = "The lead's skill, adapted from Matt Pocock's chief-of-staff: the agent-wiki conventions (index.md, dated history citing commits, ingest, query and lint; in lead-sessions.md, binding every session that writes the wiki: each lead writes from its own wiki worktree beside the clone (agent-wiki-<lead name>, on a branch of that name), pulls before the first read, stages by name and pushes straight to main, keeps each spec's history on its own page, files the notes its own scouts' reports name (moved from the clone), and files notes left a day at the next retro or lint), a pointer to lead-sessions.md at each moment a lead session tells the others, the phase commands it tells the user to type (grill-with-docs, to-spec, to-tickets, implement-spec) only in a project that ran Matt's per-repo setup (docs/agents/), offering that setup elsewhere, a retro proposed on about one in five subagent sessions, environment fixes offered after friction, and, before a ticket that grows the global rules or the skill is filed, the budget measured and what moves out named in it."
 needs = ["feature:installer-skills", "feature:installer-agent-wiki", "feature:installer-matt-plugin"]
-decided = "#75, #76, #90, #150, #165, #174, #277, #285, #361"
+decided = "#75, #76, #90, #150, #165, #174, #214, #277, #285, #361"
 
 [feature.skill-chief-of-staff-case-pass]
 name = "Case pass"
@@ -1420,9 +1420,9 @@ name = "SIM records"
 status = "shipped"
 spec = "#361"
 area = "skill-writer"
-does = "sim-records.md: one wiki record per root-cause problem in one flat sim/ store, read whole before a rule, hook, agent or skill changes and at every retro; each attempt the user accepts is written with its prediction and its outcome observed at the event, and a declined offer is linked from the dated page of the work."
+does = "sim-records.md: one wiki record per root-cause problem in one flat sim/ store, read whole before a rule, hook, agent or skill changes and at every retro; each attempt the user accepts is written with its prediction and its outcome observed at the event, and a declined offer is linked from the dated page of the work. A new record claims its number by its push, made at once; after every git pull --rebase, a new record whose number another record took is renumbered before the push."
 needs = ["feature:skill-chief-of-staff", "feature:installer-agent-wiki"]
-decided = "#135, #138, #140"
+decided = "#135, #138, #140, #361"
 
 [feature.skill-codex]
 name = "codex skill"
