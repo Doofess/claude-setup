@@ -868,7 +868,8 @@ class LeadSessionsTest(unittest.TestCase):
     """#377 (spec #361): the steps by which a project's lead sessions find and tell each other, in lead-sessions.md."""
 
     def test_the_steps_serve_every_project_with_a_lead_agent(self):
-        # Spec #361, "Scope": the skill is global, so the file names no repo, drive or issue of this one.
+        # Spec #361, "Scope": the skill is global, so the file names no repo, Windows path or issue of this one. The
+        # live-check scratch folder (PR #386 review) is named only where the project has that skill, in forward slashes.
         text = read(os.path.join(SKILL_DIR, "lead-sessions.md"))
         self.assertNotRegex(text, r"Doofess|claude-setup|[A-Z]:\\|#\d")
 
@@ -927,6 +928,24 @@ class LeadSessionsTest(unittest.TestCase):
         self.assertTrue(lines_with(recovery, "`lead @<n>`", "`implement-spec #<n>`", "worktrees", "resume"), recovery)
         self.assertTrue(lines_with(recovery, "dead lead", "worktree", "scratch", "relaunch", "spec ends"), recovery)
         self.assertTrue(lines_with(recovery, "Terminal profile", "other leads", "owner"), recovery)
+
+    def test_a_dead_leads_builder_worktrees_are_told_from_a_running_leads_before_any_goes(self):
+        # PR #386 review: every lead's builders sit in the one worktrees folder under the same kind of name, and the
+        # removal ends in `git branch -D`, so a guess could delete a running lead's commits. A builder branch is cut
+        # from its spec's integration branch, so their merge base past `main` attributes it; it goes only with every
+        # commit on that branch, and anything else goes to the owner.
+        recovery = lead_sessions()["Recovery"]
+        attribute = lines_with(recovery, "`git merge-base <branch> <integration branch>`", "beyond `main`")
+        self.assertEqual(len(attribute), 1, recovery)
+        for token in ("dead spec's", "`git merge-base --is-ancestor", "`git log --oneline <integration branch>..<branch>`",
+                      "prints nothing"):
+            self.assertIn(token, attribute[0])
+        owner = lines_with(recovery, "cannot attribute", "running lead", "no integration branch", "owner")
+        self.assertEqual(len(owner), 1, recovery)
+        # #375's script removes a lead's own scratch folder, so the lead names it, never a delete of its own.
+        scratch = lines_with(recovery, "dead lead", "`C:/dev/livecheck-scratch/<lead name>`", "`empty_scratch.py --remove`")
+        self.assertEqual(len(scratch), 1, recovery)
+        self.assertIn("live-check skill", scratch[0])
 
     def test_the_implement_spec_steps_send_the_spec_start_notice(self):
         # #377: the spec starts when `implement-spec` creates its integration worktree, so the roster's run steps send

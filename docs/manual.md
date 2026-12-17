@@ -406,8 +406,11 @@ read it asks the running leads for their specs, areas and large work. A message 
 any decision it raises comes to you, as does a new spec touching a builder area a running spec touches, and a lead name
 shown twice. Grilling or filing a second spec alongside is fine, but its `implement-spec` waits. Between a merge and its
 install the spec's wiki page says "merged, install pending", so if a lead dies you relaunch it with `lead @<n>` and
-`implement-spec #<n>`, and it resumes from the worktrees and removes what the dead lead left; a leftover live-check
-Terminal profile goes only after the other leads and you agree.
+`implement-spec #<n>`, and it resumes from the worktrees and removes what the dead lead left: a builder worktree only
+when its branch's merge base with the dead spec's integration branch lies past `main` and all its commits are on that
+branch (a worktree it cannot attribute so, or one holding commits on no integration branch, it names to you), and the
+dead lead's live-check scratch folder by `empty_scratch.py --remove`. A leftover live-check Terminal profile goes only
+after the other leads and you agree.
 
 ### The wiki
 
