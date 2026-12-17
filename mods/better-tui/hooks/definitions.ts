@@ -47,12 +47,12 @@ function frontmatter(text: string): { name?: string; colour?: AgentColour } {
   return { ...(name ? { name } : {}), ...(colour === undefined ? {} : { colour }) }
 }
 
-/** Adds `key` to `map`, dropping the oldest entry past KEPT. */
-function keep<V>(map: Map<string, V>, key: string, value: V): V {
+/** Adds `key` to `map`, dropping the oldest entry past `cap`. */
+function keep<V>(map: Map<string, V>, key: string, value: V, cap = KEPT): V {
   map.set(key, value)
 
   for (const old of map.keys()) {
-    if (map.size <= KEPT) {
+    if (map.size <= cap) {
       break
     }
 
@@ -70,9 +70,17 @@ export type Definitions = {
   roots: Map<string, string>
   folders: Map<string, Promise<Map<string, AgentColour | undefined>>>
   colours: Map<string, Promise<AgentColour | undefined>>
+  /** The types ever looked up this session, the newest LOOKED: one dropped from `colours` is still here. */
+  looked: Map<string, true>
 }
 
-export const definitions = (): Definitions => ({ roots: new Map(), folders: new Map(), colours: new Map() })
+/**
+ * How many looked-up types the mod remembers having looked up: ten times those whose colour it keeps, so a refill of a
+ * dropped type is known for one (`lookedUpBefore`) far past what a screen holds.
+ */
+const LOOKED = 10 * KEPT
+
+export const definitions = (): Definitions => ({ roots: new Map(), folders: new Map(), colours: new Map(), looked: new Map() })
 
 /** A plugin the engine loads: its agents' definitions are under `root`. */
 export function addPlugin(defs: Definitions, name: string, root: string): void {
@@ -126,7 +134,25 @@ async function lookUp($: EngineInterface, defs: Definitions, type: string): Prom
   return undefined
 }
 
+/**
+ * The lookup kept for agent `type` (by `colourOf`, at its spawn or after a row's draw), with no file read: undefined
+ * where none is kept (never looked up, or dropped past KEPT), so a draw, which reads no file (#353), draws no chip then.
+ */
+export function keptColour(defs: Definitions, type: string): Promise<AgentColour | undefined> | undefined {
+  return defs.colours.get(type)
+}
+
+/** Whether agent `type` was looked up before this session (its colour since dropped, perhaps), with no file read. */
+export const lookedUpBefore = (defs: Definitions, type: string): boolean => defs.looked.has(type)
+
 /** The colour the definition of agent `type` sets, or undefined for none: looked up once per type, then kept. */
 export function colourOf($: EngineInterface, defs: Definitions, type: string): Promise<AgentColour | undefined> {
-  return defs.colours.get(type) ?? keep(defs.colours, type, lookUp($, defs, type).catch(() => undefined))
+  const kept = defs.colours.get(type)
+
+  if (kept !== undefined) {
+    return kept
+  }
+
+  keep(defs.looked, type, true, LOOKED)
+  return keep(defs.colours, type, lookUp($, defs, type).catch(() => undefined))
 }

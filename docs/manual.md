@@ -60,7 +60,7 @@ same layout as the bar:
 - Where pieces collide, the least important one drops, in the bar's own order, but a piece too wide for all the room
   after the hint drops first, so what can fit still shows; the hint always stays.
 - While background work shows on the hint line (`1 shell`, monitors, agents) and Claude is idle, the row keeps this
-  layout and the pill is the mod's own: a white block that opens the background-tasks list when clicked. While Claude
+  layout and the pill is the mod's own: a white block that opens the task list when clicked. While Claude
   works, Claude Code's own line stays instead, since a mod's `/tasks` waits for the turn to end and Claude Code's pill
   opens at once; the pieces then follow it dim, packed left after a ` · `, a meter as its percentage alone, since dim
   blocks can't show how full it is.
@@ -114,7 +114,7 @@ The font is read when the session starts, so a font change needs a restart. In a
   those lines as they are.
 - **Agents** get a row showing the agent type, its model and effort, what it's doing right now, how long it has been
   running and how many tokens it has used. Its icon and verb (`Running Agent`, then `Ran Agent`) are in the
-  permission colour too. The model and effort
+  permission colour too, and a colon in the text colour follows the verb before the agent's name. The model and effort
   are drawn in the mod's own colours, as on its status bar but held still and with Fable in magenta: Opus, Sonnet, Haiku and Fable each in a
   colour of its own (Fable in magenta, apart from the verb's lavender and from every level's colour), Mythos in the
   text colour; each level in its own colour, the bolt before it too, with xhigh violet and its middle letter bold,
@@ -125,17 +125,28 @@ The font is read when the session starts, so a font change needs a restart. In a
   mod cannot read, a built-in one among them, keeps the name in the text colour, with no chip; so does every agent
   under `NO_COLOR`. The mod
   reads each definition once a session: the project's `.claude/agents` folder, then your own `~/.claude/agents`, and
-  a plugin's agent in that plugin's folder, for a plugin Claude Code loads after the mod.
+  a plugin's agent in that plugin's folder, for a plugin Claude Code loads after the mod. It reads them when an agent
+  starts, never while a row draws: a row of an agent the mod never saw start (after a reload) draws the name plain at
+  first, and gets its chip a moment later, once the definition is read.
+- **The task list** under the hint line draws each subagent as the same agent row, without the icon (Claude Code's
+  bullet stands there) and headed `Agent :` instead of the verb, running or finished, the whole of it in the text
+  colour (`Agent : <name>` under `NO_COLOR`), its time and tokens at the row's right edge, as a mod's row loses Claude Code's own right
+  column. The bullets, their connectors and the `● main` line stay Claude Code's, as do a teammate's row and a row your
+  settings hide. The row reads nothing from disk as it draws: an agent's chip is the colour already looked up, as in
+  the transcript, so an agent the mod never saw start (after a reload) gets its chip once its definition is read.
 
-Every colour the mod draws itself comes from one palette, worked out from the terminal background: each colour keeps
-its hue and steps away from the background in lightness, lighter on a dark background and darker on a light one (or
-lighter on a mid-grey where darker cannot read), and is held between readable (4.5:1) and the contrast it has on dark.
-On a light background a coloured word takes the lowest contrast of 7:1 or more and a mark (an icon, a card's border)
-of 4.5:1 or more, so each keeps as much of its colour as it can. An agent's chip is the one colour no background
-changes: its white name is read against its block, not against the terminal. Dimmed words (the turn-end line's `Baked for`, the
-hint, the shell count) are the palette's own grey, Claude Code's dim grey on dark, not Claude Code's dim. On
-`#0C0C0C`, the dark background the cards were drawn for, they keep the colours of Claude Code's dark theme. With
-`NO_COLOR` set the mod draws no colour at all, its status bar included.
+Every colour the mod draws itself comes from one palette, worked out from the terminal background. Each starts as a
+reference colour, one of the 68 colours Claude Code's dark theme draws (measured on Claude Code 2.1.348), or one of
+the mod's own few, and colour correction moves it to the background: it keeps its hue and steps away from the
+background in lightness, lighter on a dark background and darker on a light one (or lighter on a mid-grey where
+darker cannot read), and is held between readable (4.5:1) and the contrast it has on dark; a colour no word is drawn
+in, such as a meter's empty cells, keeps the contrast it has on dark. On a light background a coloured word takes the
+lowest contrast of 7:1 or more and a mark (an icon, a card's border) of 4.5:1 or more, so each keeps as much of its
+colour as it can. An agent's chip is the one colour no background changes: its white name is read against its block,
+not against the terminal. Dimmed words (the turn-end line's `Baked for`, the hint, the shell count) are the palette's
+own grey, Claude Code's dim grey on dark, not Claude Code's dim. On `#0C0C0C`, the reference background, every colour
+is its reference colour, exactly the dark theme's. With `NO_COLOR` set the mod draws no colour at all, its status bar
+included.
 
 The mod finds the terminal background when the session starts, in this order:
 
@@ -163,20 +174,34 @@ The mod finds the terminal background when the session starts, in this order:
 The mod watches Terminal's settings file: pick another scheme in Terminal and the mod draws in its colours at once,
 with no restart. A settings file that goes missing or is half written leaves the colours as they were.
 
-The plugin ships no theme and works with whichever Claude Code theme you use: under the plain ones its prompt card has
-no grey bar behind it. The echo of a slash command keeps Claude Code's own grey, which no mod can reach. The installer
+The plugin ships no theme file and works with whichever Claude Code theme you use: under the plain ones its prompt card
+has no grey bar behind it. It writes two generated themes, `better-tui-dark` and `better-tui-light`, in the config
+folder's `themes` (`CLAUDE_CONFIG_DIR`, else `~/.claude`): each the reference colours after colour correction for the
+latest background of its kind, `base` dark or light. A session writes only its own kind's, at its start and when the
+background changes, and only when the file's text would change; never while it draws, and none under `NO_COLOR`. A
+session that read no background (a headless `claude -p`, a terminal the mod cannot read) writes its fallback's kind
+only where that file does not exist yet, and never overwrites one. `/theme` lists them as "better-tui dark" and "better-tui light";
+the mod never sets the theme, nor does the installer: you pick one once, "better-tui dark" on a dark terminal and
+"better-tui light" on a light one (the files are written at a session's start, so they are listed from the next session
+on). A host app that runs Claude Code on the other kind of background picks the other for its sessions alone with
+`--settings '{"theme":"custom:better-tui-light"}'` (`custom:better-tui-dark` for a dark one). A running session redraws
+the moment the file its theme names changes, and a dark and a light session at once each keep their own. What a theme
+cannot reach: syntax highlighting and markdown follow Claude Code's own colours for the theme's kind (its `base`), and
+in the task list the `● main` line, the bullets and their connectors stay Claude Code's. The echo of a slash command
+keeps Claude Code's own grey, which no mod can reach. Pick another theme in `/theme` before you uninstall better-tui:
+nothing updates a generated theme afterwards, and a theme whose file is gone draws dark, with no error. The installer
 picks no theme: a full install moves a theme an earlier install set (the mod's retired dark or light one, or the older
 user-level custom one) to Claude Code's `dark` or `light`, recording the value it replaced as `replacedTheme` in
 `~/.claude/claude-setup-state.json`, and any other theme (unset, `dark`, `light`, `auto`, a daltonized or ANSI theme, a
 custom theme of your own) stays. The retired `~/.claude/themes/clear.json` is deleted after a copy goes into the run's
 backup. The `Claude Code theme` row fails each retired theme until then, `custom:clear` even while its file is there.
 
-![A real session on a dark background: a prompt card with its time, a finished `Ran Agent` row with the researcher agent's name on a blue chip (Opus, high effort, 2s, 15k tokens), Claude's replies, and the status bar below the prompt](images/session-cards.png)
+![A real session on a dark background: a prompt card with its time, a finished `Ran Agent :` row with the researcher agent's name on a blue chip after the colon (Opus, high effort, 3s, 5k tokens), Claude's replies, and the status bar below the prompt](images/session-cards.png)
 
 The same session on a light terminal, a One Half Light window (`#FAFAFA`), the mod drawing
 for `#f6f5f3`:
 
-![The same session in a One Half Light window, #FAFAFA, the mod drawing for #f6f5f3: the prompt card, the researcher agent row with its blue chip (Opus, high effort, 2s, 15k tokens), the replies and the status bar, each in colours worked out for the light background](images/session-cards-light.png)
+![The same session in a One Half Light window, #FAFAFA, the mod drawing for #f6f5f3: the prompt card, the researcher agent row with its blue chip after the colon (Opus, high effort, 4s, 5k tokens), the replies and the status bar, each in colours worked out for the light background](images/session-cards-light.png)
 
 The status bar in these two has no repo or branch, because the demo's folder is not a git repo.
 
@@ -566,7 +591,9 @@ the old setup, its first run also does the [clean-slate reset](#clean-slate-once
   A delete Windows refuses (a file in use, such as a session still running the old bar) is a warning naming the path;
   the install goes on, and the next run deletes what is left;
 - installs better-tui as `better-tui@rotemgrinhut` at user scope from this repo's marketplace on GitHub, as any user
-  gets it, and updates it on each run; the clone's mod folder is no longer in `CLAUDE_CODE_PLUGIN_DIRS`;
+  gets it, and updates it on each run; the clone's mod folder is no longer in `CLAUDE_CODE_PLUGIN_DIRS`. Once it is on
+  at user scope with no error, each install of it at project scope is uninstalled as Matt Pocock's are (below), one
+  from a removed worktree's folder included;
 - takes out what earlier installs wrote for the mod: the retired no-Nerd-Font variable leaves the settings `env`, a
   theme they set becomes Claude Code's `dark` or `light`, and the retired `~/.claude/themes/clear.json` goes (see
   [Session cards](#session-cards));
@@ -653,11 +680,15 @@ the old setup, its first run also does the [clean-slate reset](#clean-slate-once
   third-party designer plugins' off switches with it. Then, once a fresh `claude plugin list --json` shows it on at user
   scope with no error, it uninstalls each install of it at project scope (`claude plugin uninstall <id> --scope
   project`, run in the folder the install was made from), and puts back that clone's `.claude/settings.json`, which the
-  uninstall rewrites, so no tracked file changes; an install whose folder is gone is named in grey and left, as it loads
-  nothing. Until then, offline or after a failed install or enable, those installs stay, as the PC's only copy that
-  loads, and the run names them in red with the reason; with none to keep, a red line names the state, such as on with
-  a load error. These `claude` calls but the uninstalls run in
-  `~/.claude/plugins`, never in a clone;
+  uninstall rewrites, so no tracked file changes. An install whose folder is gone (a removed worktree) is uninstalled
+  all the same: the CLI takes the project only from the folder it runs in, so that folder and any missing parent are
+  made again, empty, for the uninstall, and removed after it, with a `.claude` folder the uninstall wrote there, each
+  only while empty, never recursively. A folder made for it that it wrote anything else into stays, and the run ends
+  with failures, as it does for a failed uninstall; one whose folder cannot be made (a drive since removed) is named in
+  grey and left, as it loads nothing. Until then, offline or after a failed install or enable, those installs stay, as
+  the PC's only copy that loads, and the run names them in red with the reason; with none to keep, a red line names the
+  state, such as on with a load error. These `claude` calls but the uninstalls run in `~/.claude/plugins`, never in a
+  clone;
 - installs the third-party designer plugins, on every run and after the clean slate (whose reset would remove them): first the
   checkout of `kaankiziltug/logo-design-skill` at `e9eaddc`, the commit read, in
   `%LOCALAPPDATA%\designer-tools\logo-design-skill` (cloned with no checkout, then switched to that commit, so no
@@ -1038,9 +1069,11 @@ plugins and skills and the connectors out of Claude Code sessions (see
 - Reset times and the session time leave out a zero hour count past a day: `5d`, not `5d0h`.
 - Every colour of the bar and the cards comes from the mod's palette
   (`mods/better-tui/hooks/colour.ts`), built once for each terminal background `hooks/background.ts` finds (at the
-  session's start and when Terminal's settings change; a draw only reads it), each role named after the dark theme key whose colour it keeps on `#0C0C0C`
+  session's start and when Terminal's settings change; a draw only reads it) by colour correction (`correct`) from the
+  reference colours (`REFERENCE_COLOURS`, the dark theme's 68 keys as measured on 2.1.348), each role named after the
+  dark theme key whose colour it keeps on `#0C0C0C`
   (Opus `claude`, Sonnet `ide`, Haiku `planMode`, Mythos `text`; effort `success`, `warning`, `error`, xhigh
-  `autoAccept`; the repo and session time `permission`), the meters' green and yellow, GitLab's orange, and the
+  `autoAccept`; the repo and session time `permission`; dimmed words `dim`, the theme's `inactive`), the meters' green and yellow, GitLab's orange, and the
   bar's still effects, from the retired `statusbar.py`'s colours (xhigh's light `autoAcceptShimmer`, max's `rainbowRed` to
   `rainbowGreen`, Fable's gold in five stops `fableGold1` to `fableGold5`), roles of its own. On the agent rows xhigh
   keeps its middle letter bold, max is `warning` and `success` in turn, and Fable is a magenta of its own,
@@ -1061,7 +1094,7 @@ The user level (written into `~/.claude/` on every PC) holds only:
 
 - the template (`settings.json` here, written into `~/.claude/settings.json`): no status line and no theme (the PC's
   own theme stays), and nothing that loads better-tui (the install puts it in as the plugin
-  `better-tui@rotemgrinhut`), permissions (`bypassPermissions`), the model (`opus`) at `xhigh` effort, the 13 skills
+  `better-tui@rotemgrinhut`), permissions (`bypassPermissions`), the model (`opus`) at `high` effort, the 13 skills
   no project uses turned off, and a few preferences (`autoCompactWindow` at 300k, with Opus 5.5's own 400k auto-compact window in
   `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run), and `syncClaudeAiSkills: false` and `syncClaudeAiPlugins: false`: no Claude Code session on the PC (the CLI, the desktop app's Code tab, Remote Control) loads claude.ai's synced skills or synced plugins; only claude.ai chat (web and desktop) keeps them. By Claude Code 2.1.340, the setting's description, only `false` is honoured and a project's `.claude/settings.json` is not read for them; in user settings the synced skills and plugins are hidden and moved to `~/.claude/skills/.trash` and `~/.claude/plugins/.trash` at the next launch (turning sync back on downloads them again, it does not restore them), and in `.claude/settings.local.json` or `--settings` they are hidden for that workspace or run only. It also sets `disableClaudeAiConnectors: true`, so no CLI session or subagent loads a claude.ai connector set up for the desktop app's chats; by the owner's choice of 2026-12-13, which overruled the 2026-12-09 one that kept it out, this also turns off Claude in Chrome's tab reading and `/schedule`'s connector setup in CLI sessions. It also turns Claude artifacts off in every CLI session and subagent (the owner's choice of 2026-12-13): `Artifact` and its three sibling tools `ArtifactComments`, `ArtifactData` and `ArtifactCheck` in `permissions.deny`, which removes the built-in claude-artifacts server, its tools and its instructions, and `skillOverrides` turning off every `artifact-*` skill an interactive session lists (so far `artifact-design`, `artifact-diagramming` and `artifact-capabilities`), which the deny rule leaves listed. The session scratchpad line stays. It deliberately does not use `enableArtifact: false`, the simpler switch, because that also drops the session scratchpad line from the system prompt, which the lead's briefs and the scouts' rules lean on. The installer writes the switches back on every run too. The template turns no plugin on: Matt Pocock's is turned on at user scope by `claude plugin enable` (see the installer's run), since a template `enabledPlugins` would replace the PC's whole object, the third-party designer plugins' off switches with it;
 - the global rules (`global/CLAUDE.md` here, written as `~/.claude/CLAUDE.md`; see [The team lead](#the-team-lead));
@@ -1088,7 +1121,7 @@ Outside `~/.claude`, every PC also has the wiki clone in `C:\dev\agent-wiki`.
 It sets no plugin, hook or MCP rule: all of those are Claude Code's defaults (the installer turns Matt Pocock's plugin
 on with the CLI, above). It has no agents; the designer and its design critic are in the designer plugin, whose
 `.mcp.json` holds the one MCP server, Recraft, so none of them loads in a session that does not load the plugin. Its
-model settings are the ones above: `model` at `xhigh` effort, and Opus 5.5's window in `modelSettings`. The installer's
+model settings are the ones above: `model` at `high` effort, and Opus 5.5's window in `modelSettings`. The installer's
 own plugin steps add to the machine's file what the template leaves out: Claude Code writes `extraKnownMarketplaces`
 entries for `claude-plugins-official` (on a PC whose marketplaces lacked it) and `logo-design-skill` when the installer
 adds them, and `enabledPlugins` holds the two third-party designer plugins, each `false`, and Matt Pocock's, `true`. The merge keeps
@@ -1213,3 +1246,9 @@ the installer's no-Nerd-Font switch is retired, and it ships no themes, so the i
 retired ones to Claude Code's `dark` and `light`. The owner's PCs install it from the marketplace like any user. The
 Windows install launchers are gone: the install is a clone or a pull, then Claude Code runs `install.ps1`, or
 `pwsh -NoProfile -File install.ps1`. The mod's folder got its own README for people who install it.
+
+better-tui got one look on any terminal background on 2026-12-16 (spec #353, ADR 0004, better-tui 1.1.0). Every colour
+starts from the reference colours, the ones Claude Code's dark theme draws, and colour correction moves each to the
+terminal's background. The mod writes two generated themes, `better-tui-dark` and `better-tui-light`, for you to pick once
+in `/theme`; a host app picks the other with a `--settings` line. The task list's agent rows are drawn as the transcript's
+agent rows. The mod never changes your settings, and its README says to pick another theme before uninstalling.

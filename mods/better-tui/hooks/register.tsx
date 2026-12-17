@@ -21,15 +21,16 @@ import {
   settingsFiles,
   type Span,
 } from './bar'
-import { envBackground, fragmentFolders, isSettingsText, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from './background'
+import { envBackground, fragmentFolders, isSettingsText, readBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from './background'
 import { nerdFont, terminalFont, vscodeFont, vscodeSettings } from './font'
-import { type AgentColour, chipOf, conversions, palette, REFERENCE, tracks, type Palette, type Role } from './colour'
-import { addPlugin, colourOf, definitions } from './definitions'
-import { folders } from './home'
+import { type AgentColour, chipOf, conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks, type Palette, type Role } from './colour'
+import { addPlugin, colourOf, type Definitions, definitions, keptColour, lookedUpBefore } from './definitions'
+import { folders, noColourIn } from './home'
 import { neon, NEON_MS } from './neon'
+import { type Found, themeFor, type Themed } from './theme'
 
 export type { BarData, Overflow, Palette, Role, TurnRecord }
-export { compactWindow, conversions, palette, REFERENCE, tracks }
+export { compactWindow, conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks }
 export { barInk, fmtReset, fmtSession, HEADROOM, layout, remoteRepo, settingsFiles, shortRepo } from './bar'
 export { envBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile }
 export { LIGHT_REFERENCE } from './background'
@@ -72,20 +73,69 @@ const markOf = (role: Role): keyof Palette => (role === 'text' || role === 'dim'
 
 /**
  * An agent's name on its row, after the verb, as runs of Text (#348): where its definition sets a colour and colour is
- * drawn, a chip (the name in white on its colour's fill, a space each side), else the name in the text colour; one
- * space before it either way, outside the chip.
+ * drawn, a chip (the name in white on its colour's fill, a space each side), else the name in the text colour; before
+ * it either way, outside the chip, a colon with a space each side in the text colour (#363, the owner's:
+ * `Running Agent : <chip>`).
  */
 function agentName(ink: Ink, colour: AgentColour | undefined, type: string): { text: string; color?: string; backgroundColor?: string }[] {
   const fill = colour === undefined ? undefined : ink[chipOf(colour)]
 
   return fill === undefined
-    ? [{ text: ` ${type}`, color: ink.text }]
+    ? [{ text: ` : ${type}`, color: ink.text }]
     : [
-        { text: ' ', color: ink.text },
+        { text: ' : ', color: ink.text },
         { text: ` ${type} `, color: ink.chipText, backgroundColor: fill },
       ]
 }
 
+/** One run of an agent row's Text: its words, colours and boldness. */
+type Run = { text: string; color?: string; backgroundColor?: string; bold?: boolean }
+
+/** Cells a run of Text takes, by code point: a Nerd Font icon past U+FFFF (the robot) is two UTF-16 units but one cell. */
+const cellsOf = (runs: readonly Run[]): number => runs.reduce((sum, run) => sum + [...run.text].length, 0)
+
+/** Where an agent row is drawn: the transcript's tool row, or the task list under the hint line. */
+type AgentPlace = 'transcript' | 'taskList'
+
+/**
+ * The head of an agent row, the transcript's or the task list's by `place` (#356): the state word bold in the
+ * permission colour, the agent's name (`agentName`), then the robot and the model in its family's colour (a running
+ * Fable's in `pulse`'s neon frame, a finished one's bold) and the bolt and the effort level in the level's. In the task
+ * list the state word is `Agent` alone, running or finished, in the text colour as the colon after it (#369, the owner's).
+ */
+function agentHead(
+  ink: Ink,
+  colour: AgentColour | undefined,
+  row: ReturnType<typeof agentRow>,
+  pulse: { bold: boolean; dim: boolean } | undefined,
+  none: boolean,
+  place: AgentPlace,
+): Run[] {
+  const modelRole = (row.model === undefined ? undefined : modelColour(row.model)) ?? 'text'
+  const effortRole = (row.effort === undefined ? undefined : effortColour(row.effort)) ?? 'text'
+  // The neon's dim frame in the palette's dim grey (what the engine's dimColor drew over any colour), its bright one
+  // bold in Fable's own; a finished Fable row stays bold.
+  const modelText = pulse?.dim === true ? ink.dim : ink[modelRole]
+  const modelBold = pulse === undefined ? familyOf(row.model ?? '') === 'fable' : pulse.bold
+  // Without the font the bolt is the bar's dot.
+  const bolt = none ? ' · ' : ' \u{F0E7} '
+
+  return [
+    place === 'taskList' ? { text: 'Agent', color: ink.text, bold: true } : { text: row.verb, color: ink.permission, bold: true },
+    ...agentName(ink, colour, row.type),
+    ...(row.model === undefined
+      ? []
+      : [
+          { text: ' · ', color: ink.text },
+          ...(none ? [] : [{ text: `${ROBOT} `, color: ink[markOf(modelRole)] }]),
+          { text: row.model, color: modelText, bold: modelBold },
+        ]),
+    // The bolt between model and effort takes the level's colour.
+    ...(row.effort === undefined
+      ? []
+      : [{ text: bolt, color: ink[markOf(effortRole)] }, ...effortLetters(row.effort).map(run => ({ text: run.text, color: ink[run.color], bold: run.bold }))]),
+  ]
+}
 
 /** Claude Code's own wrapper lines around a pasted block: `<pasted_content …>` and `</pasted_content …>`. */
 const WRAPPER = /^[ \t]*<\/?pasted_content\b[^>\n]*>[ \t]*(?:\r?\n|$)/gm
@@ -94,7 +144,6 @@ const WRAPPER = /^[ \t]*<\/?pasted_content\b[^>\n]*>[ \t]*(?:\r?\n|$)/gm
 export function promptText(text: string): string {
   return text.replace(WRAPPER, '')
 }
-
 
 /**
  * A prompt's key in the store: its length and the 64-bit FNV-1a hash of its text (one UTF-16 unit a step), so the store
@@ -120,7 +169,6 @@ function promptKey(text: string): string {
 
   return `${text.length}:${hex}`
 }
-
 
 /** `HH:MM`, 24-hour, in the machine's local time. */
 export function clock(ms: number): string {
@@ -328,7 +376,12 @@ export type AgentRecord = {
   finishedAt?: number
   tokens: number
   action?: string
+  /** The id of the agent whose loop spawned it (agent.spawn's `parentAgentId`); absent when the main loop did. */
+  parent?: string
 }
+
+/** The task statuses (d.ts AgentInfo.taskStatus) of an agent that still runs: any other has ended. */
+const LIVE: ReadonlySet<string> = new Set(['running', 'pending', 'paused'])
 
 /** An agent row's state word (#348, the owner's): `Running Agent` while it runs, then `Ran Agent`. */
 const agentVerb = (running: boolean) => (running ? 'Running Agent' : 'Ran Agent')
@@ -365,6 +418,62 @@ const agentTick = atom({ plugin: 'better-tui', key: 'agentTick' } as const, 0)
  * at the finish itself. Finished rows read this one, not the tick, so they redraw then and not every second.
  */
 const agentChange = atom({ plugin: 'better-tui', key: 'agentChange' } as const, 0)
+
+/**
+ * Runs `work` once the draw that asks for it is over, as a draw reads no file (#353): what a draw lacks (a type's
+ * colour, the font) is read then, and `work` draws the rows again with it. `pending` holds `key` from the ask to the
+ * end of the work, so the draws between ask once. A clock that refuses the wait leaves the rows as drawn.
+ */
+function afterDraw($: EngineInterface, pending: Set<string>, key: string, work: () => Promise<void>): void {
+  if (pending.has(key)) {
+    return
+  }
+
+  pending.add(key)
+  const run = async () => {
+    try {
+      await work()
+    } finally {
+      pending.delete(key)
+    }
+  }
+
+  try {
+    $.clock.after(0, () => void run().catch(() => undefined))
+  } catch {
+    pending.delete(key)
+  }
+}
+
+/**
+ * The colour a draw gives agent `type`: the one kept, read with no file. A type with none kept (a row the mod never
+ * saw spawn, as after a hot reload, or one dropped past the thousand kept) is looked up after the draw (`afterDraw`).
+ */
+function drawnColour($: EngineInterface, defs: Definitions, pending: Set<string>, type: string): Promise<AgentColour | undefined> {
+  const kept = keptColour(defs, type)
+
+  if (kept !== undefined) {
+    return kept
+  }
+
+  afterDraw($, pending, `colour:${type}`, () => lookUpLater($, defs, type))
+  return Promise.resolve(undefined)
+}
+
+/**
+ * Looks agent `type` up after a draw, and draws every agent row, running or finished, again where it has a colour.
+ * Not a refill of a type looked up before and since dropped past the thousand kept: that would drop another, whose
+ * row's draw would look it up and draw every row again, without end where more than a thousand types are on screen.
+ * The refilled type's chip waits for the next redraw.
+ */
+async function lookUpLater($: EngineInterface, defs: Definitions, type: string): Promise<void> {
+  const refill = lookedUpBefore(defs, type)
+
+  if ((await colourOf($, defs, type)) !== undefined && !refill) {
+    await update($, agentTick, n => n + 1)
+    await update($, agentChange, n => n + 1)
+  }
+}
 
 /** A record changed: running rows redraw on the tick; a finished record's change reaches its row through agentChange. */
 async function bump($: Parameters<typeof update>[0], record: AgentRecord): Promise<void> {
@@ -510,6 +619,26 @@ async function keepTicking(
 
 /** Bumped every NEON_MS while a Fable subagent runs: the frame of chalk-animation's neon on its row. */
 const neonTick = atom({ plugin: 'better-tui', key: 'neonTick' } as const, 0)
+
+/**
+ * An agent row's head as a draw makes it, the transcript's or the task list's by `place` (`agentHead`): a running Fable
+ * agent's model in the neon's frame of now (the draw reads the frame, so it redraws each frame), and the agent's name
+ * on the chip of the colour kept for its type (`drawnColour`, its lookups pending in `pending`).
+ */
+async function drawnHead(
+  $: EngineInterface,
+  ink: Ink,
+  defs: Definitions,
+  pending: Set<string>,
+  row: ReturnType<typeof agentRow>,
+  running: boolean,
+  none: boolean,
+  place: AgentPlace,
+): Promise<Run[]> {
+  const pulse = running && familyOf(row.model ?? '') === 'fable' ? neon(await read($, neonTick)) : undefined
+
+  return agentHead(ink, await drawnColour($, defs, pending, row.type), row, pulse, none, place)
+}
 
 /** The ids of the background shells that run now: the turn-end lines read it, so they redraw as one starts or ends. */
 const runningShells = atom({ plugin: 'better-tui', key: 'runningShells' } as const, [] as string[])
@@ -788,24 +917,58 @@ export function fitPieces(pieces: Span[][], hintWidth: number, room: number): Sp
   return fits
 }
 
-/** NO_COLOR (no-color.org): set and not empty, the mod draws no colour. A refused read counts as unset. */
-async function noColourIn($: EngineInterface): Promise<boolean> {
-  return ((await $.env.get('NO_COLOR').catch(() => undefined)) ?? '') !== ''
-}
-
 /**
  * Whether the font lacks the Nerd Font glyphs (font.ts): BETTER_TUI_NERD_FONT at 1 or 0 says so either way; else the
  * terminal's font setting, where it names a Nerd Font, has them, and any other font, or one the mod cannot read, not.
  */
 async function noGlyphsIn($: EngineInterface, terminal?: TerminalFiles): Promise<boolean> {
-  const set = await envOf($.env.get('BETTER_TUI_NERD_FONT'))
+  const none = await noGlyphsBySetting($)
 
-  if (set === '1' || set === '0') {
-    return set === '0'
+  if (none !== undefined) {
+    return none
   }
 
   const font = await fontIn($, terminal)
   return font === undefined || !nerdFont(font)
+}
+
+/**
+ * Whether the font lacks the glyphs as BETTER_TUI_NERD_FONT says it, with no file read: true at 0, false at 1, else
+ * undefined (the font decides).
+ */
+async function noGlyphsBySetting($: EngineInterface): Promise<boolean | undefined> {
+  const set = await envOf($.env.get('BETTER_TUI_NERD_FONT'))
+
+  return set === '1' || set === '0' ? set === '0' : undefined
+}
+
+/** Whether the font lacks the Nerd Font glyphs, as last found; undefined until found. */
+type Glyphs = { none?: boolean }
+
+/** Bumped when the font is found after a draw that drew words for want of it (after a hot reload): those rows redraw. */
+const fontFound = atom({ plugin: 'better-tui', key: 'fontFound' } as const, 0)
+
+/**
+ * Whether a draw goes without the glyphs: as the session's start found it, or BETTER_TUI_NERD_FONT says. Where neither
+ * has (after a hot reload, which raises no session.start), words, as a draw reads no file (#353): the font is found
+ * after the draw (`afterDraw`), and the rows that drew words are drawn again with it.
+ */
+async function drawnGlyphs($: EngineInterface, glyphs: Glyphs, pending: Set<string>): Promise<boolean> {
+  glyphs.none ??= await noGlyphsBySetting($)
+
+  if (glyphs.none !== undefined) {
+    return glyphs.none
+  }
+
+  await read($, fontFound)
+  afterDraw($, pending, 'font', () => findGlyphs($, glyphs))
+
+  return true
+}
+
+async function findGlyphs($: EngineInterface, glyphs: Glyphs): Promise<void> {
+  glyphs.none ??= await noGlyphsIn($)
+  await update($, fontFound, n => n + 1)
 }
 
 /**
@@ -925,10 +1088,11 @@ async function backgroundFiles($: EngineInterface): Promise<string[]> {
 
 /**
  * The terminal background (background.ts): TERMINAL_BACKGROUND, Windows Terminal's settings (`terminal`, as read
- * already, else read now), then the fallback from Claude Code's theme. Undefined where `changed`, one of Terminal's
- * settings files, cannot be read now (gone, or no longer settings text): the last background stays.
+ * already, else read now), then the fallback from Claude Code's theme, with whether it was read (not the fallback).
+ * Undefined where `changed`, one of Terminal's settings files, cannot be read now (gone, or no longer settings text):
+ * the last background stays.
  */
-async function findBackground($: EngineInterface, changed?: string, terminal?: TerminalFiles): Promise<string | undefined> {
+async function findBackground($: EngineInterface, changed?: string, terminal?: TerminalFiles): Promise<Found | undefined> {
   const env = await envOf($.env.get('TERMINAL_BACKGROUND'))
   const termProgram = await envOf($.env.get('TERM_PROGRAM'))
   const { profileId, settings, fragments } = envBackground(env) !== undefined ? { profileId: '', settings: [], fragments: [] } : (terminal ?? (await readTerminal($)))
@@ -939,13 +1103,18 @@ async function findBackground($: EngineInterface, changed?: string, terminal?: T
     }
   }
 
+  const read = readBackground({ env, termProgram, profileId, terminal: settings.map(s => s.text), fragments })
+
+  if (read !== undefined) {
+    return { background: read, read: true }
+  }
+
   const theme = (await $.config.list().catch(() => [])).find(row => row.key === 'theme')?.value
   const setting = typeof theme === 'string' ? theme : undefined
   const { config } = await folders($)
   const file = config === '' ? undefined : themeFile(setting, config)
-  const fallback = themeBackground(setting, file === undefined ? undefined : await $.fs.read(file).catch(() => undefined))
 
-  return resolveBackground({ env, termProgram, profileId, terminal: settings.map(s => s.text), fragments, fallback })
+  return { background: themeBackground(setting, file === undefined ? undefined : await $.fs.read(file).catch(() => undefined)), read: false }
 }
 
 /** Draws the mod on `background`: its colours built first, so the draws the change sets off only read them. */
@@ -1060,8 +1229,11 @@ export const register: Register = on => {
   const any = (test: (a: AgentRecord) => boolean) => [...agents.values()].some(test)
 
   // The colour each agent type's definition sets (definitions.ts), read once per type, and the plugin roots its
-  // plugin agents' definitions are under. A hot reload empties both: the next spawn or draw of a type reads it again.
+  // plugin agents' definitions are under. A hot reload empties both: the next spawn of a type, or the lookup after a
+  // draw of one (`drawnColour`), reads it again.
   const defs = definitions()
+  // What draws have asked to be read once they are over (`afterDraw`: a type's colour, the font), until it is read.
+  const waiting = new Set<string>()
 
   // The newest AGENTS_KEPT finished records stay, and every running one; an older finished row is then drawn as the
   // kind the mod never saw, on a redraw that reaches it (a resize redraws the whole transcript). A record is a few
@@ -1100,13 +1272,16 @@ export const register: Register = on => {
 
   // The status bar's sources (Sources), and whether the font has the Nerd Font glyphs.
   const sources: Sources = { minute: { at: 0 } }
-  const glyphs: { none?: boolean } = {}
+  const glyphs: Glyphs = {}
 
   // The session's slash command names, asked for at most once a turn: the first row that needs them asks, and they
   // go stale at the main loop's turn end (or a session start), as commands come and go between turns (a skill
   // written, a plugin turned off; /clear, /resume and /branch raise no session.start).
   let commandNames = new Set<string>()
   let commandsFresh = false
+
+  // The background the session last kept its generated theme current for (`themeFor`).
+  const themed: Themed = {}
 
   on('session.start', async ($, e, next) => {
     interactive = e.isInteractive
@@ -1118,7 +1293,11 @@ export const register: Register = on => {
     // from which every colour the mod draws comes.
     const terminal = await readTerminal($)
     glyphs.none = await noGlyphsIn($, terminal)
-    await useBackground($, await findBackground($, undefined, terminal))
+    const found = await findBackground($, undefined, terminal)
+    await useBackground($, found?.background)
+    themed.background = undefined
+    themed.read = undefined
+    await themeFor($, themed, found)
 
     // The bar's figures, and from now on each minute: its session time and reset times move with the clock.
     sources.interactive = interactive
@@ -1150,7 +1329,9 @@ export const register: Register = on => {
     const result = await next(e)
 
     if ((await backgroundFiles($)).some(path => samePath(path, e.file_path))) {
-      await useBackground($, await findBackground($, e.file_path))
+      const found = await findBackground($, e.file_path)
+      await useBackground($, found?.background)
+      await themeFor($, themed, found)
     }
 
     return result
@@ -1306,6 +1487,7 @@ export const register: Register = on => {
         background: e.background,
         startedAt: now,
         tokens: 0,
+        ...(e.parentAgentId === undefined ? {} : { parent: e.parentAgentId }),
       })
 
       if (result.agentId !== undefined) {
@@ -1501,7 +1683,7 @@ export const register: Register = on => {
     const listed = background.length === 0 ? undefined : await $.agent.list().catch(() => undefined)
 
     if (listed !== undefined) {
-      const live = new Set(listed.filter(a => a.taskStatus === 'running' || a.taskStatus === 'pending' || a.taskStatus === 'paused').map(a => a.id))
+      const live = new Set(listed.filter(a => LIVE.has(a.taskStatus)).map(a => a.id))
 
       for (const [agentId, id] of background) {
         const record = agents.get(id)
@@ -1719,13 +1901,13 @@ export const register: Register = on => {
       commandsFresh = true
     }
 
-    glyphs.none ??= await noGlyphsIn($)
+    const none = await drawnGlyphs($, glyphs, waiting)
 
     if (name !== undefined && commandNames.has(name)) {
       return (
         <Box borderStyle="round" borderColor={ink.permissionMark} paddingX={1}>
           <Text color={ink.permission} bold>
-            {`${icon(glyphs.none, '\u{F120}', '  ')}You ran ${text}`}
+            {`${icon(none, '\u{F120}', '  ')}You ran ${text}`}
           </Text>
         </Box>
       )
@@ -1734,7 +1916,7 @@ export const register: Register = on => {
     // Read at every draw, so a row the screen showed before its `session.append` draws its time once bound.
     const { value } = await $.state.get({ plugin: 'better-tui', key: 'promptTimes' })
     const at = rowTime(Array.isArray(value) ? value : [], e.requestId, promptKey(text))
-    const header = `${icon(glyphs.none, '\u{F007}', '  ')}You prompted${at === null ? '' : ` · ${clock(at)}`}`
+    const header = `${icon(none, '\u{F007}', '  ')}You prompted${at === null ? '' : ` · ${clock(at)}`}`
 
     return (
       <Box flexDirection="column" borderStyle="round" borderColor={ink.claudeMark} paddingX={1}>
@@ -1763,12 +1945,12 @@ export const register: Register = on => {
     const { command, args, isErrored } = e.props
     const role: Role = isErrored ? 'error' : 'permission'
     const colour = ink[role]
-    glyphs.none ??= await noGlyphsIn($)
+    const none = await drawnGlyphs($, glyphs, waiting)
 
     return (
       <Box flexDirection="column" borderStyle="round" borderColor={ink[markOf(role)]} paddingX={1}>
         <Text color={colour} bold>
-          {`${icon(glyphs.none, '\u{F120}', '  ')}/${command}${args === '' ? '' : ` ${args}`}`}
+          {`${icon(none, '\u{F120}', '  ')}/${command}${args === '' ? '' : ` ${args}`}`}
         </Text>
         {inner}
       </Box>
@@ -1785,8 +1967,7 @@ export const register: Register = on => {
 
     const { Box, Text } = $.ui.resolve(e)
     const ink = await inkOf($, colouring)
-    glyphs.none ??= await noGlyphsIn($)
-    const none = glyphs.none
+    const none = await drawnGlyphs($, glyphs, waiting)
 
     // Every row the mod draws here puts its icon and verb in the permission colour, an Agent row's too. Reads, searches
     // and (in fullscreen) shell commands fold into the engine's ToolGroup count line, which the mod leaves as it is.
@@ -1797,9 +1978,10 @@ export const register: Register = on => {
 
       // Only a running row reads the tick, so a finished one is not drawn again each second. A finished row with a
       // record reads agentChange: its end, and any change after it (a SendMessage resume), draw it again.
+      // A finished row the mod never saw spawn reads agentChange too: its type's colour, looked up after its draw.
       if (record === undefined ? running : runs(record)) {
         await read($, agentTick)
-      } else if (record !== undefined) {
+      } else {
         await read($, agentChange)
       }
 
@@ -1807,7 +1989,7 @@ export const register: Register = on => {
       if (record === undefined) {
         const type = asString(field(input, 'subagent_type')) || 'general-purpose'
         const verb = agentVerb(running)
-        const name = agentName(ink, await colourOf($, defs, type), type)
+        const name = agentName(ink, await drawnColour($, defs, waiting,type), type)
         const head = `${icon(none, '\u{F0C0}')}${verb}${name.map(run => run.text).join('')}  `
 
         return (
@@ -1832,43 +2014,15 @@ export const register: Register = on => {
 
       const row = agentRow(record, now)
       // The agent's name on a chip of the colour its definition sets (#331, #348), else in the text colour.
-      const name = agentName(ink, await colourOf($, defs, row.type), row.type)
-      const pulsing = record.finishedAt === undefined && familyOf(row.model ?? '') === 'fable'
-      const frame = pulsing ? await read($, neonTick) : 0
-      const modelRole = (row.model === undefined ? undefined : modelColour(row.model)) ?? 'text'
-      const effortRole = (row.effort === undefined ? undefined : effortColour(row.effort)) ?? 'text'
-      // The neon's dim frame in the palette's dim grey (what the engine's dimColor drew over any colour), its bright one
-      // bold in Fable's own; a finished Fable row stays bold.
-      const pulse = pulsing ? neon(frame) : undefined
-      const modelText = pulse?.dim === true ? ink.dim : ink[modelRole]
-      const modelBold = pulse === undefined ? familyOf(row.model ?? '') === 'fable' : pulse.bold
+      const head = await drawnHead($, ink, defs, waiting, row, record.finishedAt === undefined, none, 'transcript')
       const mark = isInterrupted ? ' (stopped)' : isErrored ? ' ✗' : ''
       const tail = `   ${row.elapsed} · ${row.tokens}`
-      // Without the font the bolt is the bar's dot.
-      const bolt = none ? ' · ' : ' \u{F0E7} '
-      const fixed =
-        `${icon(none, '\u{F0C0}')}${row.verb}${name.map(run => run.text).join('')}`.length +
-        (row.model === undefined ? 0 : [...` · ${icon(none, ROBOT)}${row.model}`].length) +
-        (row.effort === undefined ? 0 : `${bolt}${row.effort}`.length) +
-        2 +
-        mark.length +
-        tail.length
+      const fixed = icon(none, '\u{F0C0}').length + cellsOf(head) + 2 + mark.length + tail.length
 
       return (
         <Box flexDirection="row">
           {!none && <Text color={ink.permissionMark}>{'\u{F0C0} '}</Text>}
-          <Text color={ink.permission} bold>
-            {row.verb}
-          </Text>
-          {name.map(run => <Text color={run.color} backgroundColor={run.backgroundColor}>{run.text}</Text>)}
-          {row.model !== undefined && <Text color={ink.text}>{' · '}</Text>}
-          {row.model !== undefined && !none && <Text color={ink[markOf(modelRole)]}>{`${ROBOT} `}</Text>}
-          {row.model !== undefined && <Text color={modelText} bold={modelBold}>
-              {row.model}
-            </Text>}
-          {/* The bolt between model and effort takes the level's colour. */}
-          {row.effort !== undefined && <Text color={ink[markOf(effortRole)]}>{bolt}</Text>}
-          {row.effort !== undefined && effortLetters(row.effort).map(run => <Text color={ink[run.color]} bold={run.bold}>{run.text}</Text>)}
+          {head.map(run => <Text color={run.color} backgroundColor={run.backgroundColor} bold={run.bold}>{run.text}</Text>)}
           <Text color={ink.text}>{`  ${cut(row.action, columns - fixed)}`}</Text>
           {mark === ' ✗' && <Text color={ink.errorMark}>{mark}</Text>}
           {mark === ' (stopped)' && <Text color={ink.text}>{mark}</Text>}
@@ -1897,6 +2051,85 @@ export const register: Register = on => {
     )
   })
 
+  /** The cells a nested task-list row's connector takes for each level it is nested (d.ts 2.1.348, AgentRow `columns`). */
+  const NEST_CELLS = 2
+  /** The most levels of nesting a task-list row counts: a bound on the walk up its parents, should their ids loop. */
+  const MAX_DEPTH = 16
+  /** The spaces between an agent row's head and its activity, as on the transcript's row. */
+  const ACTION_GAP = 2
+  /** The fewest spaces between a task-list row's activity and its right column, as on the transcript's row. */
+  const TAIL_GAP = 3
+
+  // A subagent's row in the task list under the hint line (#356): its agent row, as the transcript draws it but headed
+  // `Agent :` in the text colour, running or finished (#369), after the engine's pointer, connector and bullet, which stay the engine's as the `● main` row does (d.ts 2.1.348 AgentRow: a
+  // tree "stands for everything after the row's pointer, connector and bullet"; not raised for `main`). A tree loses the
+  // engine's right column (observed, agent-wiki shared/notes/claude-code/2026-12-16-light-bg-grey-text-2.1.348.md,
+  // section 3), so the mod draws the time and tokens there itself, at the body's right edge. The draw reads only what
+  // the mod holds: the agent's record, the props, the colour its type's lookup kept (`drawnColour`), the palette; no file.
+  on('ui.render', { component: 'AgentRow' }, async ($, e, next) => {
+    const props = e.props
+
+    // The engine's: a hidden row, one whose `body` the person's settings draw, a teammate's (running between its turns,
+    // which no agent row says), and the other surfaces' rows.
+    if (e.surface !== 'terminal' || props.isHidden || props.body !== undefined || props.kind !== 'local_agent') {
+      return next(e)
+    }
+
+    const { Box, Text } = $.ui.resolve(e)
+    const ink = await inkOf($, colouring)
+    // Whether the font has the icons, as the session's start found it; a draw reads no font setting, so before that
+    // (after a hot reload) words, until the font is found after the draw.
+    const none = await drawnGlyphs($, glyphs, waiting)
+    const now = await $.clock.now()
+    // The agent's record; for one the mod never saw spawn (after a hot reload), the same words from its props, whose
+    // finished agent's end is not among them.
+    const record = known(props.id)
+    const running = record === undefined ? LIVE.has(props.taskStatus) : runs(record)
+    const effort = props.effort ?? props.lastRequest?.effort
+    const seen: AgentRecord = record ?? {
+      type: props.type,
+      description: firstLine(props.label) || props.description,
+      ...(props.model === undefined ? {} : { model: props.model }),
+      ...(effort === undefined ? {} : { effort: String(effort) }),
+      background: true,
+      startedAt: props.startTime,
+      ...(running ? {} : { finishedAt: now }),
+      tokens: props.tokenCount,
+    }
+
+    // A running row redraws each second, a finished one only when its record changes (as the transcript's).
+    if (running) {
+      await read($, agentTick)
+    } else {
+      await read($, agentChange)
+    }
+
+    const row = agentRow(seen, now)
+    const head = await drawnHead($, ink, defs, waiting, row, running, none, 'taskList')
+    const tail = record === undefined && !running ? row.tokens : `${row.elapsed} · ${row.tokens}`
+    // `columns` is a top-level row's body; a nested row's connector takes NEST_CELLS of them a level (d.ts 2.1.348,
+    // AgentRow). The levels: its parent, then each parent's own as the mod saw it spawn (a parent it never saw ends the
+    // count).
+    let depth = 0
+
+    for (let parent = props.parentId; parent !== undefined && depth < MAX_DEPTH; parent = known(parent)?.parent) {
+      depth++
+    }
+
+    const columns = props.columns === undefined ? undefined : props.columns - NEST_CELLS * depth
+    const room = columns === undefined ? Number.POSITIVE_INFINITY : columns - cellsOf(head) - ACTION_GAP - TAIL_GAP - tail.length
+    const action = `${' '.repeat(ACTION_GAP)}${cut(row.action, room)}`
+    const gap = columns === undefined ? TAIL_GAP : Math.max(TAIL_GAP, columns - cellsOf(head) - [...action].length - tail.length)
+
+    return (
+      <Box flexDirection="row">
+        {head.map(run => <Text color={run.color} backgroundColor={run.backgroundColor} bold={run.bold}>{run.text}</Text>)}
+        <Text color={ink.text}>{action}</Text>
+        <Text color={ink.text}>{`${' '.repeat(gap)}${tail}`}</Text>
+      </Box>
+    )
+  })
+
   // The status bar: the bar's figures laid out at the footer's width, or, where the person's status line command
   // printed something (`text` non-null; null with no command, an empty or failing one, and before its first output,
   // 2.1.346 observed), that output untouched, and none of the bar's pieces on the hint line.
@@ -1920,8 +2153,7 @@ export const register: Register = on => {
     }
 
     colouring.none ??= await noColourIn($)
-    glyphs.none ??= await noGlyphsIn($)
-    const { line } = at(e.props.columns, colouring.none, !glyphs.none)
+    const { line } = at(e.props.columns, colouring.none, !(await drawnGlyphs($, glyphs, waiting)))
     const { Text } = $.ui.resolve(e)
 
     // One Text, so a row narrower than the layout cuts its end instead of wrapping onto a second line.
@@ -1945,12 +2177,12 @@ export const register: Register = on => {
     const footer = await read($, footerAtom)
     // The live permission mode: a get while drawing redraws the line on Shift+Tab (2.1.346, observed within 4 ms).
     const { value: mode } = await $.state.get({ plugin: 'engine', key: 'mode' })
-    glyphs.none ??= await noGlyphsIn($)
+    const none = await drawnGlyphs($, glyphs, waiting)
 
     const { hint } = e.props
     const defaultHint = hint.startsWith('? for shortcuts')
     const plain = isPlainHint(hint)
-    const withShield = (label: number) => (label === 0 || !plain || glyphs.none ? hint : `${SHIELD} ${hint}`)
+    const withShield = (label: number) => (label === 0 || !plain || none ? hint : `${SHIELD} ${hint}`)
     const pass = (shown: string) => next(shown === hint ? e : { ...e, props: { ...e.props, hint: shown } })
     // The default mode's own hint never has a label in front; where no mode is served, the widest one is reserved.
     const label = defaultHint ? 0 : typeof mode === 'string' ? (LABEL_CELLS[mode] ?? MODE_LABEL) : MODE_LABEL
@@ -1963,7 +2195,7 @@ export const register: Register = on => {
     const columns = e.viewport?.columns ?? 80
     colouring.none ??= await noColourIn($)
     // The status line's own width, as its last draw found it; before that draw, the footer's as the engine keeps it.
-    const record: Overflow = { ...laidAt(footer?.columns ?? columns - MARGIN, colouring.none, !glyphs.none).overflow, label }
+    const record: Overflow = { ...laidAt(footer?.columns ?? columns - MARGIN, colouring.none, !none).overflow, label }
     const cells = [...shown].length
 
     const overflow: Overflow = record // for the closures below

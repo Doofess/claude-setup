@@ -26,7 +26,7 @@ updates the plugin itself. The owner's PCs install it the same way, so the owner
   version (patch for a fix, minor for a feature), and the pre-merge review flags one that does not. The first release
   is 1.0.0.
 - The mod stands on its own: it recognises a Nerd Font from the terminal's font setting instead of an installer switch,
-  and ships no themes.
+  and ships no themes. (Its theme part is superseded by ADR 0004: better-tui generates one.)
 - Live checks keep loading a worktree's copy of the mod by folder, which replaces an installed copy of the same name in
   that demo only.
 - Anthropic can turn installed mods off remotely; that is outside this repo's control.

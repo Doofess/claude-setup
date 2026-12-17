@@ -1,15 +1,18 @@
 /**
  * The colour module: every colour the better-tui mod draws, worked out from the terminal background.
  *
- * Each role is an OKLCH offset from the background (Björn Ottosson's OKLab, in polar form): a lightness step away
- * from it and a chroma and hue held. A background below lightness 0.5 takes the step upwards, any other downwards
- * (but upwards where even black cannot read at READABLE), each scaled to the room between the background and white
- * or black. Then the role's contrast with the background (WCAG 2's ratio) is held between READABLE and the contrast
- * the role has on REFERENCE, by a search along lightness alone, so the hue stays put; where a colour falls outside
- * sRGB only its chroma gives way. On a light background a hue's word takes the lowest contrast at or above WORD and
- * its mark (`claudeMark`: an icon, a card border) the lowest at or above READABLE, the lightness nearest the
- * background, where the most chroma fits (#321, the owner's Q74). On REFERENCE every role is today's dark colour
- * again, a mark its word's, and `dim` the grey Claude Code's dimColor draws, which the mod draws instead (Q76). An agent
+ * Every colour starts as a reference colour (REFERENCE_COLOURS, Claude Code's dark theme, or one of the mod's own as
+ * it is on REFERENCE) and is moved to the background by colour correction (`correct`, #355). The colour becomes an
+ * OKLCH offset from REFERENCE (Björn Ottosson's OKLab, in polar form): a lightness step away from it and a chroma and
+ * hue held. On the background, a dark one (`kindOf`: below lightness 0.5, or where even black cannot read at READABLE)
+ * takes the step upwards, a light one downwards, each scaled to the room between the background and white or black.
+ * Then the colour's contrast with the background (WCAG 2's ratio) is held between READABLE and the contrast it has on
+ * REFERENCE (a colour below READABLE there, which no word is drawn in, keeps that contrast), by a search along
+ * lightness alone, so the hue stays put; where a colour falls outside sRGB only its chroma gives way. On a light
+ * background a hue's word takes the lowest contrast at or above WORD and its mark (`claudeMark`: an icon, a card
+ * border) the lowest at or above READABLE, the lightness nearest the background, where the most chroma fits (#321, the
+ * owner's Q74). On REFERENCE every colour is its reference colour, a mark its word's, and `dim` the grey Claude Code's
+ * dimColor draws, the dark theme's `inactive`, which the mod draws instead (Q76). An agent
  * colour's chip (#348), the block its agent's name is drawn on in white, is no background's: its shade on REFERENCE
  * (AGENT_SHADES), darkened by lightness only as far as white reads on it at READABLE, the same on every background
  * (the owner's Q158); the agent colour has no other (Q160).
@@ -24,49 +27,143 @@
  */
 export const REFERENCE = '#0C0C0C'
 
+/**
+ * The reference colours: every key of Claude Code's dark theme as it draws on 2.1.348, on REFERENCE, measured by
+ * drawing each one (no API returns a theme's colours; agent-wiki
+ * shared/notes/claude-code/2026-12-16-mod-colour-reach-dark-table-2.1.348.md). Every colour the mod draws starts here
+ * but the few that are the mod's own (MOD_OWN, TRACKS) and the agent chips' shades (AGENT_SHADES). Measured again after each
+ * Claude Code update.
+ */
+export const REFERENCE_COLOURS = {
+  text: '#ffffff',
+  inverseText: '#000000',
+  inactive: '#a8a8a8',
+  inactiveShimmer: '#c1c1c1',
+  subtle: '#505050',
+  suggestion: '#b1b9f9',
+  remember: '#b1b9f9',
+  permission: '#b1b9f9',
+  permissionShimmer: '#cfd7ff',
+  claude: '#d77757',
+  claudeShimmer: '#eb9f7f',
+  success: '#4eba65',
+  error: '#ff6b80',
+  warning: '#ffc107',
+  warningShimmer: '#ffdf39',
+  merged: '#af87ff',
+  promptBorder: '#888888',
+  promptBorderShimmer: '#a6a6a6',
+  planMode: '#48968c',
+  autoAccept: '#af87ff',
+  bashBorder: '#fd5db1',
+  ide: '#4c8ad1',
+  fastMode: '#ff7814',
+  fastModeShimmer: '#ffa546',
+  effortUltra: '#af87ff',
+  rainbow_red: '#eb5f57',
+  rainbow_red_shimmer: '#fa9b93',
+  rainbow_orange: '#f58b57',
+  rainbow_orange_shimmer: '#ffb989',
+  rainbow_yellow: '#fac35f',
+  rainbow_yellow_shimmer: '#ffe19b',
+  rainbow_green: '#91c882',
+  rainbow_green_shimmer: '#b9e6b4',
+  rainbow_blue: '#82aadc',
+  rainbow_blue_shimmer: '#b4cdf0',
+  rainbow_indigo: '#9b82c8',
+  rainbow_indigo_shimmer: '#c3b4e6',
+  rainbow_violet: '#c882b4',
+  rainbow_violet_shimmer: '#e6b4d2',
+  diffAdded: '#225c2b',
+  diffRemoved: '#7a2936',
+  diffAddedDimmed: '#47584a',
+  diffRemovedDimmed: '#69484d',
+  diffAddedWord: '#38a660',
+  diffRemovedWord: '#b3596b',
+  userMessageBackground: '#323232',
+  userMessageBackgroundHover: '#3d3d3d',
+  bashMessageBackgroundColor: '#413c41',
+  memoryBackgroundColor: '#374146',
+  selectionBg: '#264f78',
+  composerSidebarBackground: '#262626',
+  rate_limit_fill: '#b1b9f9',
+  rate_limit_empty: '#505370',
+  briefLabelYou: '#7ab4e8',
+  briefLabelClaude: '#d77757',
+  autoAcceptShimmer: '#d0b4ff',
+  clawd_body: '#d77757',
+  clawd_background: '#000000',
+  professionalBlue: '#6a9bcc',
+  chromeYellow: '#fbbc04',
+  red_FOR_SUBAGENTS_ONLY: '#f04747',
+  blue_FOR_SUBAGENTS_ONLY: '#6a9bcc',
+  green_FOR_SUBAGENTS_ONLY: '#16a34a',
+  yellow_FOR_SUBAGENTS_ONLY: '#ca8a04',
+  purple_FOR_SUBAGENTS_ONLY: '#857fbd',
+  orange_FOR_SUBAGENTS_ONLY: '#d97757',
+  pink_FOR_SUBAGENTS_ONLY: '#c7668a',
+  cyan_FOR_SUBAGENTS_ONLY: '#0891b2',
+} as const satisfies Record<string, string>
+
+/** A key of the dark theme: a reference colour's name, as a Claude Code theme names it. */
+export type ReferenceKey = keyof typeof REFERENCE_COLOURS
+
 /** The contrast every role reaches at least, where the background leaves room for it: WCAG 2's AA for text. */
 const READABLE = 4.5
 
 /**
- * Each role as its lightness step from REFERENCE, its chroma and its hue (degrees), worked out from the colour it
- * has there today: the dark theme's key it stood for, or for Fable a colour of its own.
+ * The colours the mod draws that are no key of the dark theme, each as it is on REFERENCE: they are corrected as the
+ * reference colours are.
  */
+const MOD_OWN = {
+  // Fable's own: chalk-animation's neon magenta, whose effect its running row pulses with. The dark theme's `remember`
+  // it had was `permission`'s lavender, the verb's beside it (#235, item 2); magenta is the widest hue gap between
+  // xhigh's violet and high's red.
+  fable: '#d546f2',
+  // The status bar's own (#322): a meter's green and yellow fills (its orange and red are `claude` and `error`), the
+  // yellow its branch icon shares, and GitLab's orange for a GitLab repo.
+  meterLow: '#4cc86e',
+  meterMid: '#ebc83c',
+  gitlab: '#fc6d26',
+  // Fable's name on the bar: a gold gradient (#FFD700 to #FF8C00, linear in RGB) in five stops.
+  fableGold1: '#ffd700',
+  fableGold2: '#ffc400',
+  fableGold3: '#ffb200',
+  fableGold4: '#ff9f00',
+  fableGold5: '#ff8c00',
+  pill: '#f2f2f2', // background as the retired custom:clear set it: the background-tasks pill
+} as const satisfies Record<string, string>
+
+/** Each role's colour on REFERENCE: the dark theme's key it stands for, or one of the mod's own. */
 const ROLES = {
-  text: [0.84566, 0, 89.876], // the dark theme's text, rgb(255,255,255)
-  // the dark theme's inactive, rgb(153,153,153), which dimColor draws: dimmed words, drawn as this hex instead
-  dim: [0.52861, 0, 89.876],
-  claude: [0.51543, 0.12858, 39.083], // claude, rgb(215,119,87): Opus, the prompt card, the turn-end star
-  success: [0.55112, 0.15721, 148.081], // success, rgb(78,186,101): low effort, a turn's `done`
-  error: [0.56159, 0.18048, 14.254], // error, rgb(255,107,128): high effort, max's bolt, a failure
-  warning: [0.68983, 0.17216, 84.934], // warning, rgb(255,193,7): medium effort, max's letters, the PR mark
-  permission: [0.64814, 0.09101, 278.615], // permission, rgb(177,185,249): tool and agent verbs, command cards
-  planMode: [0.46653, 0.07872, 184.384], // planMode, rgb(72,150,140): Haiku
-  autoAccept: [0.55764, 0.17236, 297.202], // autoAccept, rgb(175,135,255): xhigh
-  ide: [0.44475, 0.12405, 253.975], // ide, rgb(71,130,200): Sonnet
-  // Fable's own: chalk-animation's neon magenta, rgb(213,70,242), whose effect its running row pulses with. The
-  // dark theme's `remember` it had was `permission`'s lavender, the verb's beside it (#235, item 2); magenta is the
-  // widest hue gap between xhigh's violet and high's red.
-  fable: [0.50886, 0.25987, 320.298],
-  // The status bar's own (#322), each kept as its colour on the reference: a meter's green and yellow fills (its orange
-  // and red are `claude` and `error`), the yellow its branch icon shares, and GitLab's orange for a GitLab repo.
-  meterLow: [0.58779, 0.16873, 149.397], // rgb(76,200,110)
-  meterMid: [0.68535, 0.15437, 94.354], // rgb(235,200,60)
-  gitlab: [0.54734, 0.1913, 42.955], // rgb(252,109,38), #FC6D26
+  text: REFERENCE_COLOURS.text,
+  dim: REFERENCE_COLOURS.inactive, // which dimColor draws: dimmed words, drawn as this hex instead
+  claude: REFERENCE_COLOURS.claude, // Opus, the prompt card, the turn-end star
+  success: REFERENCE_COLOURS.success, // low effort, a turn's `done`
+  error: REFERENCE_COLOURS.error, // high effort, max's bolt, a failure
+  warning: REFERENCE_COLOURS.warning, // medium effort, max's letters, the PR mark
+  permission: REFERENCE_COLOURS.permission, // tool and agent verbs, command cards
+  planMode: REFERENCE_COLOURS.planMode, // Haiku
+  autoAccept: REFERENCE_COLOURS.autoAccept, // xhigh
+  ide: REFERENCE_COLOURS.ide, // Sonnet
+  fable: MOD_OWN.fable,
+  meterLow: MOD_OWN.meterLow,
+  meterMid: MOD_OWN.meterMid,
+  gitlab: MOD_OWN.gitlab,
   // The bar's still effects (#322, Q83), still frames of the /effort picker's animations: xhigh's shimmer light on its
   // autoAccept violet, and max's rainbow (red, orange, yellow, green).
-  autoAcceptShimmer: [0.66585, 0.10735, 301.198], // rgb(208,180,255)
-  rainbowRed: [0.50883, 0.17512, 26.221], // rgb(235,95,87)
-  rainbowOrange: [0.587, 0.14545, 45.806], // rgb(245,139,87)
-  rainbowYellow: [0.69335, 0.13255, 80.247], // rgb(250,195,95)
-  rainbowGreen: [0.62282, 0.11213, 139.081], // rgb(145,200,130)
-  // Fable's name on the bar: a gold gradient (#FFD700 to #FF8C00, linear in RGB) in five stops.
-  fableGold1: [0.73243, 0.18219, 95.33], // rgb(255,215,0)
-  fableGold2: [0.69545, 0.17387, 86.552], // rgb(255,196,0)
-  fableGold3: [0.66173, 0.17046, 77.43], // rgb(255,178,0)
-  fableGold4: [0.62787, 0.17215, 67.583], // rgb(255,159,0)
-  fableGold5: [0.5962, 0.17911, 58.283], // rgb(255,140,0)
-  pill: [0.80681, 0, 89.876], // background as the retired custom:clear set it, #F2F2F2: the background-tasks pill
-} as const satisfies Record<string, readonly [number, number, number]>
+  autoAcceptShimmer: REFERENCE_COLOURS.autoAcceptShimmer,
+  rainbowRed: REFERENCE_COLOURS.rainbow_red,
+  rainbowOrange: REFERENCE_COLOURS.rainbow_orange,
+  rainbowYellow: REFERENCE_COLOURS.rainbow_yellow,
+  rainbowGreen: REFERENCE_COLOURS.rainbow_green,
+  fableGold1: MOD_OWN.fableGold1,
+  fableGold2: MOD_OWN.fableGold2,
+  fableGold3: MOD_OWN.fableGold3,
+  fableGold4: MOD_OWN.fableGold4,
+  fableGold5: MOD_OWN.fableGold5,
+  pill: MOD_OWN.pill,
+} as const satisfies Record<string, string>
 
 /** The colours an agent's definition may set (`color:`), Claude Code's eight. */
 export const AGENT_COLOURS = ['red', 'blue', 'green', 'yellow', 'purple', 'orange', 'pink', 'cyan'] as const
@@ -97,15 +194,15 @@ export type Chip = `chip${Capitalize<AgentColour>}`
 export const chipOf = (colour: AgentColour): Chip => `chip${colour[0]?.toUpperCase()}${colour.slice(1)}` as Chip
 
 /**
- * A meter's unfilled cells at each level, each its fill's hue at a third of the brightness on the reference: a step from the background, not a word, so no contrast is sought; the step scales with the room the
- * background leaves, as a role's does.
+ * A meter's unfilled cells at each level on REFERENCE (the mod's own), each its fill's hue at a third of the
+ * brightness: a step from the background, not a word, so below READABLE there; corrected, it keeps that contrast.
  */
 const TRACKS = {
-  low: [0.18972, 0.07024, 150.481], // rgb(25,67,37)
-  mid: [0.22967, 0.06602, 95.865], // rgb(78,67,20)
-  high: [0.16097, 0.05197, 39.673], // rgb(72,40,29)
-  max: [0.17772, 0.07302, 13.035], // rgb(85,36,43)
-} as const satisfies Record<string, readonly [number, number, number]>
+  low: '#194325',
+  mid: '#4e4314',
+  high: '#48281d',
+  max: '#55242b',
+} as const satisfies Record<string, string>
 
 /** A meter level: below 50%, from 50, from 70, from 90. */
 export type Level = keyof typeof TRACKS
@@ -227,19 +324,34 @@ function colourAt(l: number, c: number, h: number): Rgb {
 const WORD = 7
 
 /**
- * One role on a background, by its `offset` (a role's in ROLES, or an agent shade's): the step scaled by the room the
- * background leaves, against REFERENCE's `referenceRoom`, then its contrast held between READABLE and `ceiling` by
- * lightness. On a light background a role with an `aim` takes instead the lowest contrast at or above it (or at or
- * above READABLE, where the aim is out of reach), the lightness nearest the background, where sRGB holds the most chroma.
+ * Whether colours on a background go lighter than it: below OKLab lightness 0.5, and from it where even black cannot
+ * read at READABLE (a background from 0.50 to about 0.56), as white reads there.
  */
-function roleOn(background: Rgb, offset: readonly [number, number, number], referenceRoom: number, ceiling: number, aim?: number): Rgb {
+const isDark = (background: Rgb): boolean => lightness(background) < 0.5 || ratio(luminance([0, 0, 0]), luminance(background)) < READABLE
+
+/** A kind of background: dark or light, as `kindOf` decides, and the base of the generated theme for it. */
+export type Kind = 'dark' | 'light'
+
+/** The kind of a background (`#rrggbb` or `#rgb`): dark where colour correction moves colours lighter than it, else light. */
+export const kindOf = (background: string): Kind => (isDark(rgbOf(background)) ? 'dark' : 'light')
+
+/** A colour as an offset from REFERENCE: its lightness step from it, its chroma and its hue (degrees). */
+type Offset = readonly [number, number, number]
+
+/**
+ * One colour on a background, by its `offset` (a reference colour's, or an agent shade's): the step scaled by the room
+ * the background leaves, against REFERENCE's `referenceRoom`, then its contrast held by lightness between READABLE (or
+ * `ceiling`, where that is lower: a colour no word is drawn in keeps its contrast) and `ceiling`. On a light background a
+ * colour with an `aim` takes instead the lowest contrast at or above it (or at or above READABLE, where the aim is out of
+ * reach), the lightness nearest the background, where sRGB holds the most chroma.
+ */
+function colourOn(background: Rgb, offset: Offset, referenceRoom: number, ceiling: number, aim?: number): Rgb {
   const [step, chroma, hue] = offset
+  const floor = Math.min(READABLE, ceiling)
   const base = lightness(background)
   const bgLuminance = luminance(background)
   const contrast = (l: number) => ratio(luminance(colourAt(l, chroma, hue)), bgLuminance)
-  // Lighter below lightness 0.5, darker from it, unless the darker side cannot read at READABLE even at black (a
-  // background from 0.50 to about 0.56): then lighter, as white reads there.
-  const up = base < 0.5 || contrast(0) < READABLE
+  const up = isDark(background)
   const room = (up ? 1 - base : base) / referenceRoom
   const start = up ? base + step * room : base - step * room
   // Bisects lightness between a value that breaks the bound and one that keeps it, ending on the one that keeps it.
@@ -261,8 +373,8 @@ function roleOn(background: Rgb, offset: readonly [number, number, number], refe
 
   const now = contrast(start)
 
-  if (now < READABLE) {
-    return colourAt(contrast(far) < READABLE ? far : search(start, far, l => contrast(l) >= READABLE), chroma, hue)
+  if (now < floor) {
+    return colourAt(contrast(far) < floor ? far : search(start, far, l => contrast(l) >= floor), chroma, hue)
   }
 
   if (now > ceiling) {
@@ -305,22 +417,74 @@ function chipFills(shade: (colour: AgentColour) => Rgb): Record<Chip, Rgb> {
   ) as Record<Chip, Rgb>
 }
 
-/**
- * REFERENCE's room above it, each role's contrast there, where it is today's colour (the most it takes anywhere), and
- * the chips, which no background changes.
- */
-let reference: { room: number; ceilings: Readonly<Record<Role, number>>; chips: Record<Chip, Rgb> } | undefined
-let last: { background: string; palette: Palette; tracks: Tracks } | undefined
+const REFERENCE_RGB = rgbOf(REFERENCE)
 
-/** A track on a background: its step, scaled by the room the background leaves, on the side its words take. */
-function trackOn(background: Rgb, level: Level, referenceRoom: number): Rgb {
-  const [step, chroma, hue] = TRACKS[level]
-  const base = lightness(background)
-  const bgLuminance = luminance(background)
-  const up = base < 0.5 || ratio(luminance(colourAt(0, 0, 0)), bgLuminance) < READABLE
+/** REFERENCE's lightness and room above it, worked out once. */
+let reference: { base: number; room: number } | undefined
 
-  return colourAt(up ? base + step * ((1 - base) / referenceRoom) : base - step * (base / referenceRoom), chroma, hue)
+const onReference = () => {
+  if (reference === undefined) {
+    const base = lightness(REFERENCE_RGB)
+    reference = { base, room: 1 - base }
+  }
+
+  return reference
 }
+
+/**
+ * Each colour asked for, as its offset from REFERENCE and its contrast there, where it is the reference colour (the
+ * most contrast it takes anywhere): worked out once a colour.
+ */
+const offsets = new Map<string, { offset: Offset; ceiling: number }>()
+
+function offsetOf(rgb: Rgb): { offset: Offset; ceiling: number } {
+  const key = hexOf(rgb)
+  let found = offsets.get(key)
+
+  if (found === undefined) {
+    const [l, a, b] = oklab(rgb)
+    const hue = ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360
+    found = { offset: [l - onReference().base, Math.hypot(a, b), hue], ceiling: ratio(luminance(rgb), luminance(REFERENCE_RGB)) }
+    offsets.set(key, found)
+  }
+
+  return found
+}
+
+/**
+ * Colour correction: a reference colour (`#rrggbb` or `#rgb`, as it is on REFERENCE) moved to `background`. On
+ * REFERENCE it is unchanged; on any other background it keeps its hue, and its contrast is held between READABLE
+ * (or its contrast on REFERENCE, where that is lower) and its contrast on REFERENCE. With an `aim`, on a light
+ * background it takes the lowest contrast at or above the aim instead, keeping the most chroma (the palette's words
+ * aim at WORD, its marks at READABLE).
+ */
+export function correct(colour: string, background: string, aim?: number): string {
+  const rgb = rgbOf(colour)
+  const on = rgbOf(background)
+
+  if (on.every((c, i) => c === REFERENCE_RGB[i])) {
+    return hexOf(rgb)
+  }
+
+  const { offset, ceiling } = offsetOf(rgb)
+
+  return hexOf(colourOn(on, offset, onReference().room, ceiling, aim))
+}
+
+/**
+ * A reference colour moved to `background` as the palette moves a word drawn in it: where a hue's word (`claude`,
+ * `permission`, a rainbow step) is that colour, at that word's aim (WORD on a light background), else by `correct`
+ * alone. The generated themes take every key so, and so agree with the mod's own rows wherever the two share a colour.
+ */
+export function correctAsWord(colour: string, background: string): string {
+  const hex = colour.toLowerCase()
+
+  return correct(hex, background, HUES.some(hue => ROLES[hue] === hex) ? WORD : undefined)
+}
+
+/** The chips, which no background changes, built once. */
+let chips: Record<Chip, Rgb> | undefined
+let last: { background: string; palette: Palette; tracks: Tracks } | undefined
 
 /** Each meter level's unfilled cells on `background`, built with its palette (`palette`), kept as it is. */
 export function tracks(background: string): Tracks {
@@ -337,30 +501,20 @@ export function palette(background: string): Palette {
     return last.palette
   }
 
-  if (reference === undefined) {
-    const rgb = rgbOf(REFERENCE)
-    const room = 1 - lightness(rgb)
-    const shade = (offset: readonly [number, number, number]) => roleOn(rgb, offset, room, Number.POSITIVE_INFINITY)
-    const contrast = (role: Role) => ratio(luminance(shade(ROLES[role])), luminance(rgb))
-    reference = {
-      room,
-      ceilings: Object.fromEntries(ROLE_NAMES.map(role => [role, contrast(role)])) as Record<Role, number>,
-      chips: chipFills(colour => shade(AGENT_SHADES[colour])),
-    }
+  const { room } = onReference()
+
+  if (chips === undefined) {
+    chips = chipFills(colour => colourOn(REFERENCE_RGB, AGENT_SHADES[colour], room, Number.POSITIVE_INFINITY))
   }
 
-  const { room, ceilings, chips } = reference
-  const rgb = rgbOf(key)
-  const on = (role: Role, aim?: number) => roleOn(rgb, ROLES[role], room, ceilings[role], aim)
-  const built: Record<string, Rgb> = Object.fromEntries([
+  const on = (role: Role, aim?: number) => correct(ROLES[role], key, aim)
+  const made = Object.fromEntries([
     ...ROLE_NAMES.map(role => [role, on(role, (HUES as Role[]).includes(role) ? WORD : undefined)]),
     ...HUES.map(hue => [`${hue}Mark`, on(hue, READABLE)]),
-  ])
-
-  Object.assign(built, chips, { chipText: CHIP_TEXT })
-
-  const made = Object.fromEntries(Object.entries(built).map(([role, c]) => [role, hexOf(c)])) as Palette
-  const levels = Object.fromEntries((Object.keys(TRACKS) as Level[]).map(level => [level, hexOf(trackOn(rgb, level, room))])) as Tracks
+    ...Object.entries(chips).map(([chip, c]) => [chip, hexOf(c)]),
+    ['chipText', hexOf(CHIP_TEXT)],
+  ]) as Palette
+  const levels = Object.fromEntries((Object.keys(TRACKS) as Level[]).map(level => [level, correct(TRACKS[level], key)])) as Tracks
   last = { background: key, palette: made, tracks: levels }
 
   return made
