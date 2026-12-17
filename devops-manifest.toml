@@ -345,9 +345,9 @@ name = "Global rule: the team lead"
 status = "shipped"
 spec = "#361"
 area = "skill-writer"
-does = "The session the scope rule names is the team lead: it loads chief-of-staff, delegates all building to fresh subagents but a manifest-only pull request, keeps three to four agents in the background when work splits, briefs with context pointers, relays outcomes first, and offers a recurring job for a recurring task."
+does = "Each session the scope rule names, a lead session among several in one project or a plain one without a lead agent, is the team lead: it loads chief-of-staff, delegates all building to fresh subagents but a manifest-only pull request, keeps three to four agents in the background when work splits, briefs with context pointers, relays outcomes first, and offers a recurring job for a recurring task."
 needs = ["feature:installer-global-rules", "feature:skill-chief-of-staff", "feature:global-rule-scope"]
-decided = "#75, #76, #248, #285"
+decided = "#75, #76, #248, #285, #361"
 
 [feature.global-rule-matt-code-review]
 name = "Global rule: Matt's code-review by its full name"
@@ -384,10 +384,11 @@ decided = "#76, #120"
 [feature.global-rule-scope]
 name = "Global rule: scope"
 status = "shipped"
+spec = "#361"
 area = "skill-writer"
-does = "The lead section binds a session started by `lead`, and a plain main session (no `lead` or --agent) in a project without a lead agent (.claude/<name>-settings.json and .claude/agents/<name>.md at its top level); in a project with one, a plain session does the ask itself, spawns no roster agent and points lead work at `lead`; any other --agent session (the designer) follows its agent definition; a subagent does its brief itself, without re-delegating, writing the wiki, running a retro or offering friction fixes unless told to."
+does = "The lead section binds lead sessions (started by `lead`) and a plain main session (no `lead` or --agent) in a project without a lead agent (.claude/<name>-settings.json and .claude/agents/<name>.md at top level); in a project with one, every session keeps the main checkout clean, and a plain session does the ask itself, spawns no roster agent and points lead work at `lead`; any other --agent session (the designer) follows its agent definition; a subagent does its brief itself, without re-delegating, writing the wiki, running a retro or offering friction fixes unless told to."
 needs = ["feature:installer-global-rules"]
-decided = "#75, #90, #203, #285"
+decided = "#75, #90, #203, #285, #361"
 
 [feature.global-rules-superpowers]
 name = "Superpowers-era global rules"
@@ -1013,8 +1014,8 @@ name = "Lead session notices"
 status = "being built"
 spec = "#361"
 area = "skill-writer"
-does = "Lead sessions find each other by name (<project>-lead-<name>) and send notices that need no reply, to the project's other leads at a spec's start (spec, integration worktree, areas), before a merge to main or an advisor switch, and at a spec's end or drop; and to every lead on the PC before an install. A lead starting later asks the running ones for their specs, areas and large work. A new spec touching a builder area another running spec touches, and a lead name shown twice, go to the owner. A message is information; a decision it raises goes to the owner."
-needs = ["feature:installer-lead-launcher", "Claude Code's session messaging (ListAgents, SendMessage to another local session), bypass to bypass delivered (2.1.348)"]
+does = "chief-of-staff's lead-sessions.md: lead sessions find each other by name (<project>-lead-<name>) and send notices that need no reply, to the project's other leads at a spec's start (spec, integration worktree, areas; sent from roster-routing.md's implement-spec steps), before a merge to main or an advisor switch, and at a spec's end or drop; and to every lead on the PC before an install. A lead asks the running ones at its first wiki read for their specs, areas and large work. A new spec touching a builder area another running spec touches, and a lead name shown twice, go to the owner. A message is information; a decision it raises goes to the owner. One spec per lead session (grilling or filing alongside; implement-spec waits). Recovery: \"merged, install pending\" on the spec's page between merge and install, a relaunch with lead @<n> and implement-spec #<n> resuming from the worktrees, a dead lead's worktrees and scratch removed at relaunch or spec end, a leftover live-check Terminal profile removed after asking the other leads and the owner, and a name ListAgents no longer shows forgotten. The wiki's commit steps sit there too."
+needs = ["feature:installer-lead-launcher", "feature:skill-chief-of-staff", "Claude Code's session messaging (ListAgents, SendMessage to another local session), bypass to bypass delivered (2.1.348)"]
 decided = "#361"
 
 [feature.lint-pins]
@@ -1377,9 +1378,9 @@ name = "chief-of-staff skill"
 status = "shipped"
 spec = "#361"
 area = "skill-writer"
-does = "The lead's skill, adapted from Matt Pocock's chief-of-staff: the agent-wiki conventions (pull before the first read, commit straight to main, index.md, dated history citing commits, ingest, query and lint), the phase commands it tells the user to type (grill-with-docs, to-spec, to-tickets, implement-spec) only in a project that ran Matt's per-repo setup (docs/agents/), offering that setup elsewhere, a retro proposed on about one in five subagent sessions, environment fixes offered after friction, and, before a ticket that grows the global rules or the skill is filed, the budget measured and what moves out named in it."
+does = "The lead's skill, adapted from Matt Pocock's chief-of-staff: the agent-wiki conventions (index.md, dated history citing commits, ingest, query and lint; pull before the first read and commit straight to main in lead-sessions.md), a pointer to lead-sessions.md at each moment a lead session tells the others, the phase commands it tells the user to type (grill-with-docs, to-spec, to-tickets, implement-spec) only in a project that ran Matt's per-repo setup (docs/agents/), offering that setup elsewhere, a retro proposed on about one in five subagent sessions, environment fixes offered after friction, and, before a ticket that grows the global rules or the skill is filed, the budget measured and what moves out named in it."
 needs = ["feature:installer-skills", "feature:installer-agent-wiki", "feature:installer-matt-plugin"]
-decided = "#75, #76, #90, #150, #165, #174, #277, #285"
+decided = "#75, #76, #90, #150, #165, #174, #277, #285, #361"
 
 [feature.skill-chief-of-staff-case-pass]
 name = "Case pass"
@@ -1410,9 +1411,9 @@ name = "Roster routing for Matt's plan chain"
 status = "shipped"
 spec = "#361"
 area = "skill-writer"
-does = "roster-routing.md, Matt's plan chain in a project whose builders own areas: to-tickets held to the ticket routing rule, the step check for each builder's base check and tip merge before every brief, each ticket given to its area's builder under implement-spec, its review of the integration tip run as the spec PR's one pre-merge review round, and review fixes resumed with that builder."
+does = "roster-routing.md, Matt's plan chain in a project whose builders own areas: to-tickets held to the ticket routing rule, the step check for each builder's base check and tip merge before every brief, the spec-start notice to the other lead sessions once implement-spec's integration worktree exists, each ticket given to its area's builder under implement-spec, its review of the integration tip run as the spec PR's one pre-merge review round, and review fixes resumed with that builder."
 needs = ["feature:skill-chief-of-staff", "feature:claude-md-ticket-routing"]
-decided = "#120, #131, #150, #157, #334 (Q146)"
+decided = "#120, #131, #150, #157, #334 (Q146), #361"
 
 [feature.skill-chief-of-staff-sim-records]
 name = "SIM records"
