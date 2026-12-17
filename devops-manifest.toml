@@ -1353,9 +1353,9 @@ name = "advisor-switch skill"
 status = "shipped"
 spec = "#361"
 area = "skill-writer"
-does = "Switches Claude Code's advisor for the current project only: advisor.py opus, fable, off or status writes advisorModel to the project's .claude/settings.local.json; Opus before large work or a multi-ticket batch, Fable when Opus at xhigh is stuck, off when it is done."
-needs = ["feature:installer-skills", "feature:installer-user-advisor-removal"]
-decided = "#22, #41, #90"
+does = "Switches Claude Code's advisor for the current project only: advisor.py opus, fable, off or status writes advisorModel to the project's .claude/settings.local.json, run only from the main checkout (a worktree is refused, naming the main checkout); Opus before large work or a multi-ticket batch, Fable when Opus at xhigh is stuck, off when it is done; with other lead sessions running, switched only when none runs large work, or after asking each by the notice in the chief-of-staff skill's lead-sessions.md."
+needs = ["feature:installer-skills", "feature:installer-user-advisor-removal", "feature:lead-session-notices"]
+decided = "#22, #41, #90, #379"
 
 [feature.skill-app-icon]
 name = "app-icon skill"

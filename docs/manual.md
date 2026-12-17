@@ -211,8 +211,9 @@ Nothing to look at here, but it shapes every session:
 
 - **`advisor-switch`**: turns Claude Code's advisor on (Opus, or Fable when Opus is stuck) and off for one project, in
   its `.claude/settings.local.json`. Claude runs it itself before and after large work (an `implement-spec` run or a
-  multi-ticket batch); the installer removes a user-level `advisorModel`, so the advisor is never on in every project at
-  once.
+  multi-ticket batch), from the main checkout only (a worktree is refused), and with other lead sessions running only
+  when none runs large work, or after asking each; the installer removes a user-level `advisorModel`, so the advisor is
+  never on in every project at once.
 - **`pre-merge-review`**: the review a pull request gets before it is merged, in one round: Claude Code's built-in
   `/code-review high` (correctness) and Matt Pocock's `/mattpocock-skills:code-review` (the spec the PR closes or
   refers to, and the standards: the project's rules, the global rules and the lint configs), run side by side, his on
