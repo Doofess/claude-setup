@@ -1213,6 +1213,59 @@ for (const background of [REFERENCE, '#f6f5f3']) {
   })
 }
 
+for (const background of [REFERENCE, '#f6f5f3']) {
+  test(`on ${background} in words the dot between the model and its effort is the text colour, on the transcript's row and the task list's`, async ($, on) => {
+    // #389 (the owner's): where no Nerd Font is recognised the bolt is a dot, drawn as the bar draws it, in the text
+    // colour (white on dark, near-black on light), not the level's.
+    const time = mock.clock(on)
+    engine(on, {}, { status: 'completed' }, 'claude-sonnet-5-5', { BETTER_TUI_NERD_FONT: '0', TERMINAL_BACKGROUND: background })
+    on('session.start', (_, e) => ({ cwd: e.cwd }))
+    await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+    const ink = palette(background)
+
+    const { agentId } = await spawn($, true)
+    await step($, agentId as string)
+    await time.advance(48_000)
+
+    for (const [target, head] of [[ROW(TU), 'Running Agent : worker'], [TASK(agentId as string), 'Agent : worker']] as const) {
+      const ui = await $.ui.mount(target)
+      expect(await line(ui)).toStartWith(`${head} · Sonnet · high  `)
+      const runs = await looks(ui)
+      const at = runs.findIndex(([text]) => text === 'high')
+      expect([head, runs.slice(at - 1, at + 1)]).toEqual([
+        head,
+        [
+          [' · ', ink.text, undefined, false],
+          ['high', ink.error, undefined, false],
+        ],
+      ])
+      await ui.unmount()
+    }
+  })
+}
+
+test("in words under NO_COLOR the dot between the model and its effort has no colour, on the transcript's row and the task list's", async ($, on) => {
+  // #389: the dot as the `Time :` words on the bar under NO_COLOR, drawn with no colour.
+  const time = mock.clock(on)
+  engine(on, {}, { status: 'completed' }, 'claude-sonnet-5-5', { BETTER_TUI_NERD_FONT: '0', NO_COLOR: '1' })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const { agentId } = await spawn($, true)
+  await step($, agentId as string)
+  await time.advance(48_000)
+
+  for (const [target, head] of [[ROW(TU), 'Running Agent : worker'], [TASK(agentId as string), 'Agent : worker']] as const) {
+    const ui = await $.ui.mount(target)
+    expect(await line(ui)).toStartWith(`${head} · Sonnet · high  `)
+    const runs = await looks(ui)
+    const at = runs.findIndex(([text]) => text === 'high')
+    expect([head, runs[at - 1]]).toEqual([head, [' · ', undefined, undefined, false]])
+    expect([head, runs.filter(([, color, fill]) => color !== undefined || fill !== undefined)]).toEqual([head, []])
+    await ui.unmount()
+  }
+})
+
 test('an agent the mod never saw spawn (as after a hot reload) is drawn from its props, and the draw reads no file', async ($, on) => {
   const time = mock.clock(on)
   engine(on)

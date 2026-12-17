@@ -97,7 +97,7 @@ To give the rest of Claude Code (dialogs, diffs, the hint line, the input box) t
 
 ## Icons or words
 
-The icons come from a [Nerd Font](https://www.nerdfonts.com). With another font they show as boxes, so better-tui draws them only where it recognises a Nerd Font in the terminal's own font setting, and short words otherwise (`ctx`, `5H`, `7D`, `session`) that read in any monospace font.
+The icons come from a [Nerd Font](https://www.nerdfonts.com). With another font they show as boxes, so better-tui draws them only where it recognises a Nerd Font in the terminal's own font setting, and short words otherwise (`ctx`, `5H`, `7D`, `Time :` before the session time, a `·` in the text colour for the effort bolt, on the bar and the agent rows alike) that read in any monospace font.
 
 - **Windows Terminal:** the font of the profile the session runs in (its font face, else the one in `profiles.defaults`, as Terminal itself decides).
 - **VS Code's terminal:** `terminal.integrated.fontFamily` in VS Code's user settings, else `editor.fontFamily`.
