@@ -1306,6 +1306,60 @@ class LeadInClaudeMdTest(unittest.TestCase):
             self.assertIn(token, lead[0])
 
 
+class IntegrationWorktreeTest(unittest.TestCase):
+    """#376 (spec #361, ADR 0005): several lead sessions start in the main checkout at once, so it stays on main and
+    clean, and each spec's integration branch lives in its own integration worktree, where its merger works."""
+
+    setUp, section = LeadInClaudeMdTest.setUp, LeadInClaudeMdTest.section
+
+    def test_every_session_keeps_the_main_checkout_clean_and_the_lead_writes_there_only_pulls_and_worktrees(self):
+        checkout = self.section("The main checkout")
+        for token in ("Every session", "main checkout", "`main`", "clean", "ADR 0005"):
+            self.assertIn(token, checkout)
+        flow = self.section("Flow")
+        writes = [line for line in flow.splitlines() if line.startswith("- ") and "index lock" in line]
+        self.assertEqual(len(writes), 1, flow)
+        # The only two: a pull of main and adding or removing worktrees; a lock collision is retried, then reported.
+        for token in ("only git writes", "main checkout", "pull of `main`", "adding or removing worktrees",
+                      "2 seconds", "3 times"):
+            self.assertIn(token, writes[0])
+
+    def test_the_lead_adds_each_specs_integration_worktree_at_implement_spec_step_3_and_removes_it_at_its_end(self):
+        flow = self.section("Flow")
+        rule = [line for line in flow.splitlines() if line.startswith("- ") and "`implement-spec`'s step 3" in line]
+        self.assertEqual(len(rule), 1, flow)
+        add, _, end = rule[0].partition("Once")
+        # Named after the spec, folder and branch alike, under the folder git ignores for worktrees, cut from main.
+        for token in ("integration worktree", "`git worktree add -b spec-<n> .claude/worktrees/spec-<n> main`"):
+            self.assertIn(token, add)
+        # Both go when the PR merges or closes, and at once for a spec dropped before it has a PR.
+        for token in ("merges or closes", "`git worktree remove .claude/worktrees/spec-<n>`", "`git branch -D spec-<n>`",
+                      "dropped", "at once"):
+            self.assertIn(token, end)
+        # A check that fails after the install is fixed on spec-<n>-fix, under the same lead, not as a new spec.
+        check = lines_with_text(flow, '"needs a live check"')
+        self.assertEqual(len(check), 1, flow)
+        for token in ("`spec-<n>-fix`", "same lead"):
+            self.assertIn(token, check[0].split("after the install", 1)[1])
+
+    def test_the_merger_runs_every_shell_call_in_the_integration_worktree_its_brief_names(self):
+        front, body = read("merger")
+        # The lead picks it and briefs it by its description, which asks for the worktree.
+        self.assertIn("integration worktree", top(front)["description"])
+        # Its shell starts in the lead's main checkout, on main, so each call moves there first (`cd` before git or
+        # a suite; the guard follows it), and a conflicted file is edited by its path there.
+        intro = body.split("\n1. ", 1)[0]
+        for token in ("integration worktree", "every shell call", '`cd "<integration worktree>" && `', "main checkout"):
+            self.assertIn(token, intro)
+        self.assertNotIn("lead's checkout", body)
+        # One merger per spec at a time: mergers of different specs work in different worktrees.
+        merger = [line for line in self.section("Agents").splitlines() if line.startswith("- **The merger**")]
+        self.assertEqual(len(merger), 1)
+        for token in ("integration worktree", "brief", "one merger per spec"):
+            self.assertIn(token, merger[0])
+        self.assertNotIn("your checkout", merger[0])
+
+
 def setup_check_steps():
     """setup-check's step titles, in order: the bold lead of each numbered step, its final full stop dropped."""
     return [re.sub(r"\.$", "", t) for t in re.findall(r"^\d+\. \*\*(.+?)\*\*", read_skill(SETUP_CHECK), re.MULTILINE)]
