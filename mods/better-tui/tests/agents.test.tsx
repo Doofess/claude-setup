@@ -1124,7 +1124,7 @@ const TASK = (id: string, info: object = {}, columns = 100) => ({
 /** The cells a row's words take, by code point: a Nerd Font icon is one cell. */
 const cells = (text: string) => [...text].length
 
-test("a running agent's task-list row is its agent row: state, name, model, effort, activity, and time and tokens at the right edge", async ($, on) => {
+test("a running agent's task-list row: Agent, name, model, effort, activity, and time and tokens at the right edge", async ($, on) => {
   const time = mock.clock(on)
   engine(on, { toolUses: [{ name: 'Grep', input: { pattern: 'cwd', path: 'reference.md' } }] })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -1137,11 +1137,13 @@ test("a running agent's task-list row is its agent row: state, name, model, effo
   const ui = await $.ui.mount(TASK(agentId as string))
   const text = await line(ui)
   // The engine's bullet stands before the body, so the row has no icon of its own; the right column ends at the edge.
-  expect(text).toMatch(/^Running Agent : worker · \u{F06A9} Sonnet \u{F0E7} high {2}Searching cwd in reference\.md +48s · 72k$/u)
+  // The head is `Agent :` alone, running or finished (#369, the owner's), where the transcript's says `Running Agent :`.
+  expect(text).toMatch(/^Agent : worker · \u{F06A9} Sonnet \u{F0E7} high {2}Searching cwd in reference\.md +48s · 72k$/u)
   expect(cells(text)).toBe(100)
 
-  const verb = await ui.find({ type: 'Text', text: /^Running Agent$/ })
-  expect(verb?.props).toMatchObject({ color: INK.permission, bold: true })
+  // `Agent` in the text colour, as the colon after it (#369), not the transcript's permission colour.
+  const head = await ui.find({ type: 'Text', text: /^Agent$/ })
+  expect(head?.props).toMatchObject({ color: INK.text, bold: true })
   // An agent whose definition sets no colour has no chip: its name in the text colour after the colon.
   expect((await looks(ui)).slice(1, 2)).toEqual([[' : worker', INK.text, undefined, false]])
   expect((await ui.find({ type: 'Text', text: /Sonnet/ }))?.props.color).toBe(INK.ide)
@@ -1154,16 +1156,16 @@ test("a running agent's task-list row is its agent row: state, name, model, effo
   expect(cells(await line(ui))).toBe(100)
   await ui.unmount()
 
-  // A narrow body cuts the activity, never the right column: 60 less the head's 40 cells (the colon's two among them),
-  // the gaps' 2 and 3 and the column's 11 leaves the activity 4.
+  // A narrow body cuts the activity, never the right column: 60 less the head's 32 cells (the colon's two among them),
+  // the gaps' 2 and 3 and the column's 11 leaves the activity 12.
   const narrow = await $.ui.mount(TASK(agentId as string, {}, 60))
-  expect(await line(narrow)).toMatch(/^Running Agent : worker · \u{F06A9} Sonnet \u{F0E7} high {2}Sea… {3}1m 0s · 72k$/u)
+  expect(await line(narrow)).toMatch(/^Agent : worker · \u{F06A9} Sonnet \u{F0E7} high {2}Searching c… {3}1m 0s · 72k$/u)
   expect(cells(await line(narrow))).toBe(60)
   await narrow.unmount()
 })
 
 for (const background of [REFERENCE, '#f6f5f3']) {
-  test(`on ${background} a finished coloured agent's task-list row: Ran Agent, its chip, done, its time fixed`, async ($, on) => {
+  test(`on ${background} a coloured agent's task-list row: Agent in the text colour, its chip, then done, its time fixed`, async ($, on) => {
     const time = mock.clock(on)
     engine(on, {}, { status: 'completed' }, 'claude-sonnet-5-5', { TERMINAL_BACKGROUND: background })
     const reads = files(on, { [`${PROJECT_AGENTS}/blue.md`]: definition('blue-agent', 'blue') })
@@ -1177,9 +1179,10 @@ for (const background of [REFERENCE, '#f6f5f3']) {
 
     // Running, it wears its chip too.
     const running = await $.ui.mount(TASK(agentId as string, { type: 'blue-agent' }))
-    expect(await line(running)).toMatch(/^Running Agent :  blue-agent  · \u{F06A9} Sonnet \u{F0E7} high {2}Implement Task 1 +48s · 72k$/u)
+    // `Agent :` in the text colour, white on dark and dark on light (#369), running and finished alike.
+    expect(await line(running)).toMatch(/^Agent :  blue-agent  · \u{F06A9} Sonnet \u{F0E7} high {2}Implement Task 1 +48s · 72k$/u)
     expect((await looks(running)).slice(0, 3)).toEqual([
-      ['Running Agent', ink.permission, undefined, true],
+      ['Agent', ink.text, undefined, true],
       [' : ', ink.text, undefined, false],
       [' blue-agent ', ink.chipText, ink.chipBlue, false],
     ])
@@ -1194,10 +1197,10 @@ for (const background of [REFERENCE, '#f6f5f3']) {
     const ui = await $.ui.mount(TASK(agentId as string, { type: 'blue-agent', status: 'completed', taskStatus: 'completed' }))
     expect(reads).toEqual([])
     const text = await line(ui)
-    expect(text).toMatch(/^Ran Agent :  blue-agent  · \u{F06A9} Sonnet \u{F0E7} high {2}done +48s · 72k$/u)
+    expect(text).toMatch(/^Agent :  blue-agent  · \u{F06A9} Sonnet \u{F0E7} high {2}done +48s · 72k$/u)
     expect(cells(text)).toBe(100)
     expect((await looks(ui)).slice(0, 4)).toEqual([
-      ['Ran Agent', ink.permission, undefined, true],
+      ['Agent', ink.text, undefined, true],
       [' : ', ink.text, undefined, false],
       [' blue-agent ', ink.chipText, ink.chipBlue, false],
       [' · ', ink.text, undefined, false],
@@ -1221,13 +1224,13 @@ test('an agent the mod never saw spawn (as after a hot reload) is drawn from its
     TASK('never-seen', { type: 'blue-agent', model: 'claude-opus-5-5', effort: 'xhigh', label: 'Reading the spec\nthen the tests', tokenCount: 13_800, startTime: 5_000 }),
   )
   // BETTER_TUI_NERD_FONT says the font has the icons (an env read, no file): the robot and the bolt.
-  expect(await line(running)).toMatch(/^Running Agent : blue-agent · \u{F06A9} Opus \u{F0E7} xhigh {2}Reading the spec +1m 0s · 14k$/u)
+  expect(await line(running)).toMatch(/^Agent : blue-agent · \u{F06A9} Opus \u{F0E7} xhigh {2}Reading the spec +1m 0s · 14k$/u)
   expect(cells(await line(running))).toBe(100)
   await running.unmount()
 
   // Finished, its end is not in the props: the right column holds the tokens alone. An effort may be a number.
   const done = await $.ui.mount(TASK('never-seen', { taskStatus: 'completed', status: 'completed', model: 'claude-opus-5-5', effort: 7, tokenCount: 950 }))
-  expect(await line(done)).toMatch(/^Ran Agent : worker · \u{F06A9} Opus \u{F0E7} 7 {2}done +950$/u)
+  expect(await line(done)).toMatch(/^Agent : worker · \u{F06A9} Opus \u{F0E7} 7 {2}done +950$/u)
   expect(cells(await line(done))).toBe(100)
   await done.unmount()
 
@@ -1235,7 +1238,7 @@ test('an agent the mod never saw spawn (as after a hot reload) is drawn from its
   expect(reads).toEqual([])
 })
 
-test("under NO_COLOR a coloured agent's task-list row has no colour and no chip, as its transcript row", async ($, on) => {
+test("under NO_COLOR a coloured agent's task-list row reads `Agent : <name>`, no colour and no chip, as its transcript row", async ($, on) => {
   mock.clock(on)
   engine(on, {}, { status: 'completed' }, 'claude-sonnet-5-5', { NO_COLOR: '1' })
   files(on, { [`${PROJECT_AGENTS}/blue.md`]: definition('blue-agent', 'blue') })
@@ -1244,7 +1247,7 @@ test("under NO_COLOR a coloured agent's task-list row has no colour and no chip,
 
   const { agentId } = await $.agent.spawn({ prompt: 'Do Task 1', description: 'Implement Task 1', subagentType: 'blue-agent', tool_use_id: TU, background: true } as never)
   const ui = await $.ui.mount(TASK(agentId as string, { type: 'blue-agent' }))
-  expect(await line(ui)).toMatch(/^Running Agent : blue-agent · \u{F06A9} Sonnet {2}Implement Task 1 +0s · 0$/u)
+  expect(await line(ui)).toMatch(/^Agent : blue-agent · \u{F06A9} Sonnet {2}Implement Task 1 +0s · 0$/u)
   expect((await looks(ui)).filter(([, color, fill]) => color !== undefined || fill !== undefined)).toEqual([])
   await ui.unmount()
 })
@@ -1300,7 +1303,7 @@ test("the engine keeps a hidden row, one its person's settings draw, a teammate'
     return text
   }
 
-  expect(await drawn(TASK(agentId as string))).toMatch(/^Running Agent : worker /)
+  expect(await drawn(TASK(agentId as string))).toMatch(/^Agent : worker /)
   // d.ts AgentRow: `isHidden` leaves the row out; `body` "arrives set where the person's settings already draw the
   // row"; a teammate (`kind`) is `running` between its turns; the desktop draws one line of its own.
   expect(await drawn(TASK(agentId as string, { isHidden: true }))).toBe('engine')
@@ -1317,10 +1320,10 @@ test("the row is the body alone: no bullet, connector or pointer of the engine's
   const { agentId } = await spawn($, true)
 
   // The engine draws `○`/`●`, the connector and the pointer before the body, and raises no AgentRow for `main` (d.ts
-  // 2.1.348 at 16121-16126): the mod's tree starts at the state word.
+  // 2.1.348 at 16121-16126): the mod's tree starts at its head, `Agent`.
   const ui = await $.ui.mount(TASK(agentId as string, { rowIds: ['main', agentId] }))
   const text = await line(ui)
-  expect(text).toMatch(/^Running Agent /)
+  expect(text).toMatch(/^Agent /)
   expect(text).not.toMatch(/[○●◯⎿├└│❯›]|\bmain\b/u)
   await ui.unmount()
 })
