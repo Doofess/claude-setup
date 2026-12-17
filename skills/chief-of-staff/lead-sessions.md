@@ -30,7 +30,10 @@ Send each notice with `SendMessage` to the lead's name.
 
 - Between your merge to `main` and its install, your spec's page in the wiki says "merged, install pending": add that dated line after the merge, and a dated line for the install once it has run.
 - The owner relaunches a spec whose lead died with `lead @<n>`, then `implement-spec #<n>`. As that lead, read the spec's page first: if its last line says "merged, install pending", run the install. Otherwise find the spec's integration worktree and its builders' worktrees (`git worktree list`), and resume from them by the project's rules for resuming builders.
-- At a relaunch, and when a spec ends, remove what a dead lead left that nothing resumes: its worktrees, by the project's rules for removing one, and the scratch folders named after it.
+- At a relaunch, and when a spec ends, remove what a dead lead left that nothing resumes, its builder worktrees and its scratch folder:
+  - A builder branch is cut from its spec's integration branch, so it is the dead spec's when `git merge-base <branch> <integration branch>`, run with the dead spec's integration branch, prints a commit beyond `main` (`git merge-base --is-ancestor <that commit> main` fails). Remove such a worktree and its branch, by the project's rules for removing one, only when `git log --oneline <integration branch>..<branch>` prints nothing: every commit of it is on that integration branch.
+  - Leave the rest in place and name each to the owner, who decides: a worktree you cannot attribute, by the same check, to the dead spec or to a running lead's integration branch, and a dead spec's branch holding commits on no integration branch.
+  - Where the project has the live-check skill, remove the dead lead's scratch folder, `C:/dev/livecheck-scratch/<lead name>` with its name written out, by that skill's `empty_scratch.py --remove`.
 - When a live check reports a leftover live-check Terminal profile, ask the other leads whether a check of theirs is running, and ask the owner. Remove it once the owner agrees and no lead has a check running.
 
 ## Wiki

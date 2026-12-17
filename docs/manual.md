@@ -211,9 +211,9 @@ Nothing to look at here, but it shapes every session:
 
 - **`advisor-switch`**: turns Claude Code's advisor on (Opus, or Fable when Opus is stuck) and off for one project, in
   its `.claude/settings.local.json`. Claude runs it itself before and after large work (an `implement-spec` run or a
-  multi-ticket batch), from the main checkout only (a worktree is refused), and with other lead sessions running only
-  when none runs large work, or after asking each; the installer removes a user-level `advisorModel`, so the advisor is
-  never on in every project at once.
+  multi-ticket batch), in a project with a lead agent from the main checkout only (a worktree is refused), and with
+  other lead sessions running only when none runs large work, or after asking each; the installer removes a user-level
+  `advisorModel`, so the advisor is never on in every project at once.
 - **`pre-merge-review`**: the review a pull request gets before it is merged, in one round: Claude Code's built-in
   `/code-review high` (correctness) and Matt Pocock's `/mattpocock-skills:code-review` (the spec the PR closes or
   refers to, and the standards: the project's rules, the global rules and the lint configs), run side by side, his on
@@ -406,8 +406,11 @@ read it asks the running leads for their specs, areas and large work. A message 
 any decision it raises comes to you, as does a new spec touching a builder area a running spec touches, and a lead name
 shown twice. Grilling or filing a second spec alongside is fine, but its `implement-spec` waits. Between a merge and its
 install the spec's wiki page says "merged, install pending", so if a lead dies you relaunch it with `lead @<n>` and
-`implement-spec #<n>`, and it resumes from the worktrees and removes what the dead lead left; a leftover live-check
-Terminal profile goes only after the other leads and you agree.
+`implement-spec #<n>`, and it resumes from the worktrees and removes what the dead lead left: a builder worktree only
+when its branch's merge base with the dead spec's integration branch lies past `main` and all its commits are on that
+branch (a worktree it cannot attribute so, or one holding commits on no integration branch, it names to you), and the
+dead lead's live-check scratch folder by `empty_scratch.py --remove`. A leftover live-check Terminal profile goes only
+after the other leads and you agree.
 
 ### The wiki
 
@@ -1140,8 +1143,9 @@ The user level (written into `~/.claude/` on every PC) holds only:
   merge gate as its own hook, loaded by every lead agent through `lead` and by nothing else, and the machine-wide lock
   command `scripts/machine_lock.py`: `python -I -S <the copy>\scripts\machine_lock.py <command> [<argument>...]` runs
   the command under one lock for the PC and exits with its exit code, so a second caller waits its turn (it says so on
-  stderr, naming the holder, then again each minute); the lock is an OS lock its process holds, freed when that
-  process ends, a crash included;
+  stderr, naming the holder, then again each minute, and gives up, running nothing, once the process that started it is
+  gone); the lock is an OS lock its process holds, freed when that process ends, a crash included, and on Windows a
+  crash there ends the command too, so it never runs on unlocked;
 - the `lead` and `designer` commands (`%LOCALAPPDATA%\designer-tools\bin`), each loading the plugin copies above by
   `--plugin-dir`, so no session runs whatever branch the clone has checked out;
 - the designer plugin (`plugins/designer/` here, copied to `~/.claude/claude-setup-plugins\designer`): the designer and its design critic, the skills `designer:loop`,

@@ -33,6 +33,27 @@ for _ in range(1200):
 sys.exit("nothing released this command")
 """
 
+# A process that waits for `go`, then says so in the second file.
+WAIT_FOR_GO = """
+import os, sys, time
+for _ in range(600):
+    if os.path.exists(%r):
+        open(%r, "w").close()
+        sys.exit(0)
+    time.sleep(0.1)
+"""
+# A command that ends the lock process holding the lock for it, then waits for `go` and says it outlived it.
+OUTLIVE = "import os, signal\nos.kill(os.getppid(), signal.SIGTERM)\n" + WAIT_FOR_GO
+
+# A caller that starts the lock command (argv), its stderr in a file, and stays until it is ended, as install.ps1 does.
+STARTER = """
+import subprocess, time
+argv, err = %r, %r
+with open(err, "w") as f:
+    subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=f)
+time.sleep(600)
+"""
+
 # The lock command with its clock injected: each reading is argv[2] seconds after the last.
 CLOCKED = """
 import importlib.util, itertools, sys
@@ -139,6 +160,65 @@ class MachineLockTest(unittest.TestCase):
         except subprocess.TimeoutExpired:
             self.fail("the dead holder's lock was never freed")
         self.assertEqual((p.returncode, p.stdout), (0, "next\n"), p.stderr)
+
+    @unittest.skipUnless(sys.platform == "win32", "a Job object is Windows' own")
+    def test_a_holder_that_dies_ends_its_command_too(self):
+        # PR #386 review: the next caller took the lock while the dead holder's command ran on, unlocked. The command
+        # ends the lock process, then waits for `go` and says it outlived it.
+        go, outlived = os.path.join(self.folder, "go"), os.path.join(self.folder, "outlived")
+        self.addCleanup(lambda: open(go, "w").close())  # a command that outlived it ends at once
+        holder = subprocess.Popen(locked(*python(OUTLIVE % (go, outlived))), env=self.env,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.assertNotEqual(holder.wait(timeout=30), 3)
+        open(go, "w").close()
+        time.sleep(3)
+        self.assertFalse(os.path.exists(outlived), "the dead holder's command ran on")
+
+    def test_a_process_a_command_that_ended_left_running_stays(self):
+        # Only a crash ends the command's processes: one an ended command left behind (a helper an install started)
+        # stays as it would without the lock. It waits for `go`, then says it stayed.
+        go, stayed = os.path.join(self.folder, "go"), os.path.join(self.folder, "stayed")
+        self.addCleanup(lambda: open(go, "w").close())
+        left = python(WAIT_FOR_GO % (go, stayed))
+        p = self.run_locked(*python("import subprocess; subprocess.Popen(%r, stdin=subprocess.DEVNULL, "
+                                    "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)" % left))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        time.sleep(1)
+        open(go, "w").close()
+        for _ in range(50):
+            if os.path.exists(stayed):
+                return
+            time.sleep(0.1)
+        self.fail("the lock process ended what its command left running")
+
+    def test_a_waiter_whose_starter_is_gone_gives_up_and_runs_nothing(self):
+        # PR #386 review: install.ps1 starts the lock process and waits on it; an install killed meanwhile left it
+        # waiting, to take the lock later and run its command with no one watching.
+        holder, go = self.hold()
+        ran, err = os.path.join(self.folder, "ran"), os.path.join(self.folder, "waiter.err")
+        waiter = locked(*python("open(%r, 'w').close()" % ran))
+        starter = subprocess.Popen(python(STARTER % (waiter, err)), env=self.env)
+        self.addCleanup(lambda: starter.poll() is None and starter.kill())
+
+        def said():
+            with open(err, encoding="utf-8", errors="replace") as f:
+                return f.read()
+
+        def within(seconds, done):
+            for _ in range(seconds * 10):
+                if os.path.exists(err) and done():
+                    return True
+                time.sleep(0.1)
+            return False
+
+        self.assertTrue(within(30, lambda: "waiting" in said()), "the waiter never said it waits")
+        starter.kill()
+        starter.wait(timeout=30)
+        self.assertTrue(within(15, lambda: "gone" in said()), "the waiter went on waiting:\n" + said())
+        open(go, "w").close()
+        self.assertEqual(holder.wait(timeout=60), 0)
+        time.sleep(2)
+        self.assertFalse(os.path.exists(ran), "the waiter ran its command once the lock was free:\n" + said())
 
     def test_a_command_run_under_the_lock_that_takes_it_again_goes_on(self):
         # Spec #361: the installer takes the lock itself, so an install a caller already runs under it would otherwise
