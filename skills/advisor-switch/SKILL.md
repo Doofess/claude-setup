@@ -22,13 +22,18 @@ in this project: the setting lives in the project's `.claude/settings.local.json
 A single ticket, a question or a plan the lead runs itself does without it. Don't ask the user to type `/advisor`: it writes
 the user-level file.
 
+With other lead sessions running in the project, which share the setting, switch it when no other lead runs large
+work; otherwise ask each one first, by the notice before an advisor switch in the `chief-of-staff` skill's
+`lead-sessions.md`.
+
 ## How
 
 ```bash
 python "<this skill's folder>/advisor.py" opus     # or fable, off, status
 ```
 
-Run it from anywhere inside the project; it finds the git top level. It prints one line, for example
+Run it from the project's main checkout (any folder in it), where every lead session runs; in a worktree it changes
+nothing and names the main checkout. It prints one line, for example
 `advisor: opus for C:\dev\my-project, from the next prompt`.
 
 - The change is live from the next prompt, not the turn that makes it. On first use, confirm the advisor tool appeared.

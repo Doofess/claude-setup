@@ -922,6 +922,8 @@ class ScoutGitGuardTest(GuardCase):
 LIVE_CHECK = os.path.join(ROOT, ".claude", "plugin", "skills", "live-check")  # setup:live-check (#296)
 STOP_DEMO = os.path.join(LIVE_CHECK, "stop-demo.ps1")
 CAPTURE = os.path.join(LIVE_CHECK, "capture.ps1")
+MACHINE_LOCK = os.path.join(ROOT, "plugins", "lead", "scripts", "machine_lock.py")  # the lead plugin's lock (#372)
+LEAD_NAME = "claude-setup-lead-353"  # a lead session's name, <project>-lead-<name> (#373): its live-check scratch folder's
 HEX = "0123456789abcdef0123456789abcdef"
 
 
@@ -1883,20 +1885,27 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         write(folder, "claude.cmd", "@echo off\r\n" + script)
         return folder + os.pathsep + os.environ["PATH"]
 
-    def run_capture(self, *args, window=True, env=None, shell="powershell.exe", cwd=None):
+    def capture_command(self, args, window, env, shell):
+        """The command line, environment and PNG path of a capture with args."""
         folder = tempfile.mkdtemp(prefix="capture test ")
         self.addCleanup(shutil.rmtree, folder, True)
         png = os.path.join(folder, "a.png")
         command = self.QUIET_WINDOW + "& '%s' -Out '%s' -Wait 2 %s; exit $LASTEXITCODE" % (CAPTURE, png, " ".join(args))
         # Why a scratch config folder by default: capture.ps1 puts back the generated themes there, never the user's.
+        # Why a lock file of the test's own (#375): a -Font capture takes the machine-wide lock, never this PC's.
         config = tempfile.mkdtemp(prefix="capture config ")
         self.addCleanup(shutil.rmtree, config, True)
-        env = dict(os.environ, QUIET_WINDOW="1" if window else "", **{"CLAUDE_CONFIG_DIR": config, **(env or {})})
+        env = dict(os.environ, QUIET_WINDOW="1" if window else "", **{
+            "CLAUDE_CONFIG_DIR": config, "LEAD_MACHINE_LOCK": os.path.join(config, "machine.lock"), **(env or {})})
         # Why a stub claude by default: a one-word -Prompt is checked with claude --help, never the installed engine's.
         if env["PATH"] == os.environ["PATH"]:
             env["PATH"] = self.fake_claude("echo %s\r\n" % self.TOP_USAGE)
-        p = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", command], env=env, cwd=cwd,
-                           capture_output=True, text=True, timeout=180, creationflags=OWN_CONSOLE)
+        return [shell, "-NoProfile", "-NonInteractive", "-Command", command], env, png
+
+    def run_capture(self, *args, window=True, env=None, shell="powershell.exe", cwd=None):
+        command, env, png = self.capture_command(args, window, env, shell)
+        p = subprocess.run(command, env=env, cwd=cwd, capture_output=True, text=True, timeout=180,
+                           creationflags=OWN_CONSOLE)
         return p, png
 
     def capture(self, *args, window=True, env=None, shell="powershell.exe", cwd=None):
@@ -2123,29 +2132,33 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         os.rmdir(os.path.join(home, ".claude", "claude-setup-plugins", "lead"))
         self.assert_refused_before_a_window("-Launcher", "lead", env=env, cwd=self.lead_project("acme"))
 
+    LEAD = ("-Lead", LEAD_NAME)  # the lead whose scratch folder a -Project is in (#375)
+
     def test_a_project_is_a_plain_subfolder_name_or_refused_before_a_window_starts(self):
         # #224 (SIM 0035): a demo's project folder is a subfolder of the standing scratch folder, never a path.
         for name in ("..", ".", "a/b", "a\\b", "C:\\dev\\x", "..\\claude-setup", "-x", "a b", "lc.plain"):
-            p, png = self.run_capture("-Project", "'%s'" % name, window=False)
-            out = p.stdout + p.stderr
-            self.assertEqual(p.returncode, 1, name + "\n" + out)
-            self.assertIn("refused", out, name)
-            self.assertNotIn("started:", out, name)
-            self.assertNotRegex(out, r"livecheck-[0-9a-f]{32}", name)
+            self.assert_refused_before_a_window(*self.LEAD, "-Project", "'%s'" % name)
 
-    def test_a_project_demo_starts_in_that_subfolder_of_the_scratch_folder(self):
+    def test_a_project_needs_its_leads_name_in_lowercase_letters_digits_and_hyphens(self):
+        # #375 (spec #361): each lead's checks work in C:\dev\livecheck-scratch\<lead name>, so one never wipes another's.
+        self.assert_refused_before_a_window("-Project", "lc-plain", env={"FAKE_SCRATCH": "1"})
+        self.assert_refused_before_a_window(*self.LEAD, env={"FAKE_SCRATCH": "1"})
+        for name in ("..", ".", "Claude-Setup-Lead-1", "lead_one", "lead.one", "a\\b", "a/b", "'lead one'", "''"):
+            self.assert_refused_before_a_window("-Lead", name, "-Project", "lc-plain", env={"FAKE_SCRATCH": "1"})
+
+    def test_a_project_demo_starts_in_that_subfolder_of_its_leads_folder(self):
         for args in (("-Project", "lc-plain"), ("-Project", "lc-plain", "-Worktree", "'%s'" % ROOT)):
-            code, out, png, settings = self.capture(*args, window=False, env={"FAKE_SCRATCH": "1"})
+            code, out, png, settings = self.capture(*self.LEAD, *args, window=False, env={"FAKE_SCRATCH": "1"})
             line = re.search(r"started: (.*)", out).group(1)
-            self.assertIn(" -d C:\\dev\\livecheck-scratch\\lc-plain ", line, args)
+            self.assertIn(" -d C:\\dev\\livecheck-scratch\\%s\\lc-plain " % LEAD_NAME, line, args)
 
     def test_a_missing_project_subfolder_is_refused_before_a_window_starts(self):
         name = "lc-" + uuid.uuid4().hex  # no such subfolder, whether the real folder exists or not
-        p, png = self.run_capture("-Project", name, window=False)
+        p, png = self.run_capture(*self.LEAD, "-Project", name, window=False)
         out = p.stdout + p.stderr
         self.assertEqual(p.returncode, 1, out)
         self.assertIn("refused", out)
-        self.assertIn("C:\\dev\\livecheck-scratch\\" + name, out)
+        self.assertIn("C:\\dev\\livecheck-scratch\\%s\\%s" % (LEAD_NAME, name), out)
         self.assertIn("empty_scratch.py", out)
         self.assertNotIn("started:", out)
 
@@ -2682,6 +2695,63 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         with open(self.settings_path(env["LOCALAPPDATA"], self.STABLE), encoding="utf-8") as f:
             self.assertEqual(f.read(), text)
 
+    @staticmethod
+    def wait_for(done, seconds, what):
+        deadline = time.monotonic() + seconds
+        while not done():
+            if time.monotonic() > deadline:
+                raise AssertionError("not within %d s: %s" % (seconds, what()))
+            time.sleep(0.2)
+
+    def test_a_font_captures_terminal_edit_waits_for_the_machine_lock(self):
+        # #375 (spec #361): an install or another capture edits Terminal's settings too, so a -Font capture adds and
+        # takes out its profile under the machine-wide lock, and while another command holds it, waits its turn.
+        for shell in ("powershell.exe", "pwsh"):
+            with self.subTest(shell=shell):
+                self.font_waits_for_the_lock(shell)
+
+    def font_waits_for_the_lock(self, shell):
+        env = self.terminal()
+        path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
+        with open(path, "rb") as f:
+            before = f.read()
+        lock = os.path.join(env["LOCALAPPDATA"], "machine.lock")
+        env.update(LEAD_MACHINE_LOCK=lock, FAKE_WT_SETTINGS=path, FAKE_WT_TAB="asked")
+        holder = subprocess.Popen([sys.executable, "-I", "-S", MACHINE_LOCK, sys.executable, "-I", "-S", "-c",
+                                   "import sys; sys.stdin.read()"], stdin=subprocess.PIPE, env=dict(os.environ, **env),
+                                  creationflags=OWN_CONSOLE)
+        self.addCleanup(holder.wait, 30)
+        self.addCleanup(holder.stdin.close)
+
+        def text(name, size=-1):
+            with open(name, "rb", buffering=0) as f:  # unbuffered: a buffer would read on into the locked byte
+                return f.readall().decode("utf-8", "replace") if size < 0 else f.read(size).decode("utf-8", "replace")
+        # The holder's text sits before the locked byte (machine_lock.HOLDER), so only it is read.
+        self.wait_for(lambda: os.path.exists(lock) and "pid " in text(lock, 1024), 30, lambda: "the holder took no lock")
+        window = shell == "powershell.exe"  # the stand-in window's form loads only there; without it, exit 1
+        command, env, png = self.capture_command(("-Font", "Consolas"), window, env, shell)
+        folder = os.path.dirname(png)
+        with open(os.path.join(folder, "out.txt"), "wb") as out, open(os.path.join(folder, "err.txt"), "wb") as err:
+            capture = subprocess.Popen(command, env=env, stdout=out, stderr=err, creationflags=OWN_CONSOLE)
+        self.addCleanup(lambda: capture.poll() is None and capture.kill())
+        def said():
+            return text(os.path.join(folder, "out.txt")) + text(os.path.join(folder, "err.txt"))
+        self.wait_for(lambda: "machine_lock: waiting" in said() or capture.poll() is not None, 120, said)
+        self.assertIsNone(capture.poll(), said())  # still waiting
+        self.assertNotIn("started:", said())
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), before)  # no profile added while another command holds the lock
+        holder.stdin.close()
+        holder.wait(30)
+        capture.wait(180)
+        self.assertEqual(capture.returncode, 0 if window else 1, said())
+        self.assertRegex(text(path + ".seen"), self.TEMPORARY)  # added once the lock was its own
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), before, said())
+        free = subprocess.run([sys.executable, "-I", "-S", MACHINE_LOCK, sys.executable, "-c", "pass"],
+                              env=env, capture_output=True, text=True, timeout=30, creationflags=OWN_CONSOLE)
+        self.assertEqual((free.returncode, free.stderr), (0, ""))  # and freed as the capture ended
+
     def test_a_font_needs_its_own_profile_and_the_capture_to_end(self):
         # -Font makes the profile, so a -Profile beside it is refused; -Keep would leave the demo running on a profile
         # the capture takes out as it ends.
@@ -2707,9 +2777,9 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         # #236 (SIM 0034 attempt 2): a check of an agent row needs Agent and SendMessage. The turn still runs in dontAsk,
         # which refuses an unlisted Read or Edit (2.1.332), so the file tools reach the project folder alone; deny rules,
         # honoured in any mode, take the shells and the web out.
-        folder = "//c/dev/livecheck-scratch/lc-tools/**"
+        folder = "//c/dev/livecheck-scratch/%s/lc-tools/**" % LEAD_NAME  # its lead's folder's subfolder (#375)
         for args in (("-Prompt", "hello"), ("-Agent", "designer"), ("-Launcher", "designer")):
-            code, out, png, settings = self.capture("-Tools", "-Project", "lc-tools", *args, window=False,
+            code, out, png, settings = self.capture("-Tools", *self.LEAD, "-Project", "lc-tools", *args, window=False,
                                                     env={"FAKE_SCRATCH": "1", "USERPROFILE": self.plugin_home()})
             line = self.started(out)
             self.assertIn(" --permission-mode dontAsk ", line, args)
@@ -2727,7 +2797,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
     def test_a_tool_demo_holds_an_agent_that_reads_the_hold_file(self):
         # #236 live check on cdf068f: the resumed agent had finished by the capture, so no agent row showed. A -Tools
         # demo's Read hook holds an agent that reads livecheck-hold.txt until the demo is stopped.
-        cfg, line, out = self.kept_settings("-Tools", "-Project", "lc-tools", "-Prompt", "hello",
+        cfg, line, out = self.kept_settings("-Tools", *self.LEAD, "-Project", "lc-tools", "-Prompt", "hello",
                                             env={"FAKE_SCRATCH": "1"})
         (entry,) = cfg["hooks"]["PreToolUse"]
         self.assertEqual(entry["matcher"], "Read")
@@ -2744,7 +2814,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         env.update(FAKE_SCRATCH="1", FAKE_HOLD_INPUT=write(folder, "hold.json", json.dumps(
             {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": "livecheck-hold.txt"}})))
         then = 'call "%s"' % os.path.join(folder, "hold.cmd")
-        code, out, png, settings = self.capture("-Tools", "-Project", "lc-tools", "-Prompt", "hello", "-Then",
+        code, out, png, settings = self.capture("-Tools", *self.LEAD, "-Project", "lc-tools", "-Prompt", "hello", "-Then",
                                                 "'%s'" % then, *self.GIVE_UP, env=env)
         self.assertEqual(code, 0, out)
         self.assertRegex(out, r"(?s)first turn ended.*second turn's agent is held.*saved ")
@@ -2756,8 +2826,8 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         # with no turn there is nothing to give them to.
         self.assert_refused_before_a_window("-Tools", "-Prompt", "hello")
         self.assert_refused_before_a_window("-Tools", "-Prompt", "hello", "-Worktree", "'%s'" % ROOT)
-        self.assert_refused_before_a_window("-Tools", "-Project", "lc-tools", env={"FAKE_SCRATCH": "1"})
-        self.assert_refused_before_a_window("-Tools", "-Project", "lc-tools", "-Prompt", "hello", "-Mode",
+        self.assert_refused_before_a_window("-Tools", *self.LEAD, "-Project", "lc-tools", env={"FAKE_SCRATCH": "1"})
+        self.assert_refused_before_a_window("-Tools", *self.LEAD, "-Project", "lc-tools", "-Prompt", "hello", "-Mode",
                                             "bypassPermissions", env={"FAKE_SCRATCH": "1"})
 
     def test_a_background_that_is_no_hex_colour_is_refused_before_a_window_starts(self):
@@ -3090,19 +3160,22 @@ class HoldScriptTest(unittest.TestCase):
 
 
 EMPTY_SCRATCH = os.path.join(LIVE_CHECK, "empty_scratch.py")
-SCRATCH = "C:\\dev\\livecheck-scratch"  # the standing folder the script empties; no test runs the script on it
+SCRATCH = "C:\\dev\\livecheck-scratch"  # the standing folder whose lead folders the script empties; no test runs on it
 
 
 class EmptyScratchScriptTest(unittest.TestCase):
-    """#224 (SIM 0035): empty_scratch.py empties the one standing scratch folder, by its literal path, and refuses any
-    other. Every case runs against a fixture in a fresh temp folder, never the real folder: the refusals at the command
-    line, the emptying with the script's own two calls on its literal path (rmtree, mkdir) redirected to the fixture."""
+    """#224 (SIM 0035), #375 (spec #361): empty_scratch.py empties one lead's folder in the standing scratch folder,
+    C:\\dev\\livecheck-scratch\\<lead name>, and refuses any other path. Every case runs against a fixture in a fresh temp
+    folder, never the real folder: the refusals at the command line, the emptying with the script's root, ROOT, set to
+    the fixture's."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="scratch test ")
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.fixture = os.path.join(self.tmp, "livecheck-scratch")  # named as the real one, somewhere else
-        self.files = [write(self.fixture, "a.txt", "x"), write(self.fixture, "lc-plain/b.txt", "y")]
+        self.root = os.path.join(self.tmp, "livecheck-scratch")  # named as the real one, somewhere else
+        self.fixture = os.path.join(self.root, LEAD_NAME)
+        self.files = [write(self.fixture, "outside.txt", "x"), write(self.fixture, "lc-plain/b.txt", "y")]
+        self.others = [write(self.root, "other-lead/lc-plain/c.txt", "z"), write(self.root, "loose.txt", "w")]
 
     def empty(self, *args):
         p = subprocess.run([sys.executable, "-I", "-S", EMPTY_SCRATCH, *args], capture_output=True, text=True,
@@ -3113,18 +3186,38 @@ class EmptyScratchScriptTest(unittest.TestCase):
         code, out = self.empty(*args)
         self.assertEqual(code, 1, "%r\n%s" % (args, out))
         self.assertIn("refused", out, args)
-        self.assertIn(SCRATCH, out, args)  # it names the one path it takes
-        self.assertTrue(all(os.path.isfile(f) for f in self.files), args)
+        self.assertIn(SCRATCH + "\\<lead name>", out, args)  # it names the one shape it takes
+        self.assertTrue(all(os.path.isfile(f) for f in self.files + self.others), args)
 
     def test_a_fixture_path_is_refused_and_left_as_it_was(self):
         self.assert_refused(self.fixture)
 
-    def test_every_path_but_the_literal_one_is_refused(self):
-        for args in ((), ("C:\\dev",), ("C:\\dev\\livecheck-scratch\\lc-plain",), ("C:\\dev\\livecheck-scratch2",),
-                     ("C:\\dev\\livecheck-scratch\\..\\claude-setup",), ("C:\\dev\\livecheck-scratch\\",),
-                     ("C:\\dev\\livecheck-scratch\\.",), ("D:\\dev\\livecheck-scratch",), ("livecheck-scratch",),
-                     (".",), ("~",), (os.path.expanduser("~"),), ("$SCRATCH",), (self.fixture, self.fixture)):
+    def test_every_path_but_a_leads_folder_is_refused_the_bare_root_included(self):
+        lead = SCRATCH + "\\" + LEAD_NAME
+        for args in ((), (SCRATCH,), ("C:/dev/livecheck-scratch",), (SCRATCH + "\\",), ("C:\\dev",),
+                     (lead + "\\lc-plain",), (lead + "\\",), (lead + "\\.",), (lead + "\\..",),
+                     (SCRATCH + "\\Claude-Setup-Lead-353",), (SCRATCH + "\\lead_one",), (SCRATCH + "\\lead.one",),
+                     (SCRATCH + "\\lead one",), (SCRATCH + "\\..",), (SCRATCH + "\\.",), (SCRATCH + "\\\\" + LEAD_NAME,),
+                     (SCRATCH + "\\..\\claude-setup",), ("C:\\dev\\livecheck-scratch2\\" + LEAD_NAME,),
+                     ("D:\\dev\\livecheck-scratch\\" + LEAD_NAME,), ("livecheck-scratch\\" + LEAD_NAME,), (LEAD_NAME,),
+                     (".",), ("~",), (os.path.expanduser("~"),), ("$SCRATCH",), (self.fixture,), (lead, lead)):
             self.assert_refused(*args)
+
+    def test_a_leads_folder_is_emptied_and_every_other_folder_kept(self):
+        # #375: one lead's check never wipes another's, nor what sits beside the lead folders.
+        for given in (self.fixture, self.fixture.replace("\\", "/"), self.root.upper() + "\\" + LEAD_NAME):
+            write(self.fixture, "lc-plain/b.txt", "y")
+            code, out = self.empty_redirected(given)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(os.listdir(self.fixture), [], given)
+            self.assertTrue(all(os.path.isfile(f) for f in self.others), given)
+            self.assertIn(self.fixture, out)
+
+    def test_a_leads_first_check_makes_its_folder_and_the_root(self):
+        shutil.rmtree(self.root)
+        code, out = self.empty_redirected(self.fixture)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(os.listdir(self.fixture), [])
 
     def test_a_read_only_file_is_emptied_too(self):
         # PR #225 review round 1 item 1: rmtree stopped at a read-only file (a copied clone's .git objects, WinError 5),
@@ -3148,18 +3241,31 @@ class EmptyScratchScriptTest(unittest.TestCase):
         self.assertEqual(code, 2, out)  # the retry failed and was reported
         self.assertFalse(os.access(link, os.W_OK))  # never made writable
 
+    def junction(self, path, target):
+        p = subprocess.run(["cmd", "/d", "/c", "mklink", "/J", path, target], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
     @unittest.skipUnless(os.name == "nt", "junctions are Windows'")
     def test_a_junction_in_the_folders_place_is_reported_and_its_target_kept(self):
         # PR #225 review round 3 item 1: the read-only retry swallowed rmtree's own refusal of a junction, so the
         # script reported "could not make it again" instead.
-        junction = os.path.join(self.tmp, "junction")
-        p = subprocess.run(["cmd", "/d", "/c", "mklink", "/J", junction, self.fixture], capture_output=True, text=True)
-        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        junction = os.path.join(self.root, "junction-lead")
+        self.junction(junction, self.fixture)
         code, out = self.empty_redirected(junction)
         self.assertEqual(code, 2, out)
         self.assertIn("symbolic link", out)  # rmtree's own refusal
         self.assertTrue(all(os.path.isfile(f) for f in self.files))
         self.assertTrue(os.path.exists(junction))
+
+    @unittest.skipUnless(os.name == "nt", "junctions are Windows'")
+    def test_a_junction_in_the_roots_place_is_reported_and_its_target_kept(self):
+        # #375: the delete now names a folder inside the root, so a junction there would lead it elsewhere.
+        root = os.path.join(self.tmp, "junction-root")
+        self.junction(root, self.root)
+        code, out = self.empty_redirected(os.path.join(root, LEAD_NAME), root=root)
+        self.assertEqual(code, 2, out)
+        self.assertIn(root, out)
+        self.assertTrue(all(os.path.isfile(f) for f in self.files + self.others))
 
     def test_a_folder_still_pending_delete_is_made_on_a_retry(self):
         # #226 item 6: a folder just deleted can stay pending-delete while an indexer holds a handle (access denied).
@@ -3185,32 +3291,27 @@ class EmptyScratchScriptTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(os.listdir(self.fixture), [])
 
-    def empty_redirected(self, target, mkdir=os.mkdir, rmtree=shutil.rmtree):
-        """Run main() on the literal path, with the script's own two calls on it (rmtree, mkdir) sent to target."""
+    def empty_redirected(self, given, root=None, mkdir=os.mkdir, rmtree=shutil.rmtree):
+        """Run main() on given with the script's ROOT set to root (the fixture's by default); every rmtree must be of
+        the lead folder given names."""
         module = load(EMPTY_SCRATCH, "empty_scratch")
+        root = root or self.root
+        folder = os.path.join(root, os.path.basename(given.replace("/", "\\")))
 
-        def to_target(real):
-            def call(path, *args, **kwargs):
-                self.assertEqual(path, SCRATCH)  # the script's own literal path, and only that, comes here
-                return real(target, *args, **kwargs)
-            return call
+        def checked(path, *args, **kwargs):
+            self.assertEqual(os.path.normcase(path), os.path.normcase(folder))  # the one folder the input names
+            return rmtree(path, *args, **kwargs)
 
-        with mock.patch.object(module.shutil, "rmtree", to_target(rmtree)), \
-                mock.patch.object(module.os, "mkdir", to_target(mkdir)), \
-                mock.patch.object(sys, "stdout", io.StringIO()) as out:
-            code = module.main([SCRATCH])
+        with mock.patch.object(module, "ROOT", root), mock.patch.object(module.shutil, "rmtree", checked), \
+                mock.patch.object(module.os, "mkdir", mkdir), mock.patch.object(sys, "stdout", io.StringIO()) as out:
+            code = module.main([given])
         return code, out.getvalue()
 
-    def test_its_only_deletes_name_the_standing_folder_literally(self):
-        # The issue: no path built from a variable is passed to a delete, so input can never steer one.
-        with open(EMPTY_SCRATCH, encoding="utf-8") as f:
-            source = f.read()
-        deletes = re.findall(r"\b(?:rmtree|remove|unlink|rmdir|removedirs)\((.*?)\)", source)
-        self.assertTrue(deletes, "it empties the folder")
-        for argument in deletes:
-            self.assertEqual(argument.split(",")[0].strip(), 'r"%s"' % SCRATCH)
+    def test_its_only_other_delete_is_rmtrees_own_retry(self):
         # PR #225 review round 2: the one other delete is the read-only retry, `func(path)`, inside the error handler
         # rmtree is given, so it runs rmtree's own delete on a path rmtree's walk of that folder reached.
+        with open(EMPTY_SCRATCH, encoding="utf-8") as f:
+            source = f.read()
         handler = re.search(r'\{"onexc": (\w+)\} if .+ else \{"onerror": (\w+)\}', source)
         self.assertIsNotNone(handler, "rmtree is given an error handler")
         self.assertEqual(handler.group(1), handler.group(2))
