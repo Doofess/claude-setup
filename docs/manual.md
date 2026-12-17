@@ -1140,8 +1140,9 @@ The user level (written into `~/.claude/` on every PC) holds only:
   merge gate as its own hook, loaded by every lead agent through `lead` and by nothing else, and the machine-wide lock
   command `scripts/machine_lock.py`: `python -I -S <the copy>\scripts\machine_lock.py <command> [<argument>...]` runs
   the command under one lock for the PC and exits with its exit code, so a second caller waits its turn (it says so on
-  stderr, naming the holder, then again each minute); the lock is an OS lock its process holds, freed when that
-  process ends, a crash included;
+  stderr, naming the holder, then again each minute, and gives up, running nothing, once the process that started it is
+  gone); the lock is an OS lock its process holds, freed when that process ends, a crash included, and on Windows a
+  crash there ends the command too, so it never runs on unlocked;
 - the `lead` and `designer` commands (`%LOCALAPPDATA%\designer-tools\bin`), each loading the plugin copies above by
   `--plugin-dir`, so no session runs whatever branch the clone has checked out;
 - the designer plugin (`plugins/designer/` here, copied to `~/.claude/claude-setup-plugins\designer`): the designer and its design critic, the skills `designer:loop`,
