@@ -3,6 +3,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { palette, REFERENCE_COLOURS } from '../hooks/register'
+import { atGamutEdge, contrast, distance, hueGap, hueOf } from './colours'
 import { engine, HINT_ROW, HOME, ID, LOCAL, STABLE, STATUS, settings, start } from './engine'
 
 /** The config folder with no CLAUDE_CONFIG_DIR: `.claude` in the home folder, as Claude Code finds it. */
@@ -316,47 +317,37 @@ test('a session that read no background writes its fallback kind only where the 
   expect(files[LIGHT]).toBe(light)
 })
 
-/** WCAG 2's contrast ratio of two `#rrggbb` colours, from the spec's formulas. */
-const contrast = (a: string, b: string) => {
-  const luminance = (hex: string) => {
-    const [r, g, b] = [1, 3, 5].map(i => Number.parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)) as [number, number, number]
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b
-  }
-  const [low, high] = [luminance(a), luminance(b)].sort((p, q) => p - q) as [number, number]
-  return (high + 0.05) / (low + 0.05)
-}
-
-/** OKLCH hue (degrees) of a `#rrggbb` colour, by Ottosson's published OKLab matrices (https://bottosson.github.io/posts/oklab/). */
-const hueOf = (hex: string) => {
-  const [r, g, b] = [1, 3, 5].map(i => Number.parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)) as [number, number, number]
-  const [l, m, s] = [
-    0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b,
-    0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b,
-    0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b,
-  ].map(Math.cbrt) as [number, number, number]
-  const [a, bb] = [1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s]
-  return ((Math.atan2(bb, a) * 180) / Math.PI + 360) % 360
-}
-
-/** The orange family's theme keys (#385): the ones drawn from `claude`, #d77757, and its shimmer, #eb9f7f. */
-const ORANGE = ['claude', 'briefLabelClaude', 'clawd_body', 'claudeShimmer'] as const
+/**
+ * The orange family's theme keys (#385), the ones drawn from `claude`, each with the contrast band it takes on a light
+ * background, the lowest at or above its floor: the words and marks 4.5:1; the shimmer 7:1, a darker step, so the
+ * shimmer between it and `claude` shows (the owner's decision of 2026-12-17).
+ */
+const ORANGE_KEYS = {
+  claude: [4.5, 4.6],
+  briefLabelClaude: [4.5, 4.6],
+  clawd_body: [4.5, 4.6],
+  claudeShimmer: [7, 7.5],
+} as const
 
 for (const background of ['#f6f5f3', '#FAFAFA']) {
-  test(`on ${background} better-tui-light draws the orange family at the lowest contrast of 4.5:1 or more, as vivid as sRGB holds there`, async ($, on) => {
+  test(`on ${background} better-tui-light draws the orange family at the lowest contrast of its floor or more, as vivid as sRGB holds there, its shimmer apart`, async ($, on) => {
     // #385, the owner's pick of 2026-12-17: Claude orange, not brown, about #c8430b on #f6f5f3 (palette.test.tsx).
     const files: Record<string, object | string> = {}
     engine(on, { files, env: { TERMINAL_BACKGROUND: background } })
     await start($)
     const overrides = theme(files[LIGHT])?.overrides ?? {}
 
-    for (const key of ORANGE) {
+    for (const [key, [floor, below]] of Object.entries(ORANGE_KEYS)) {
       const own = overrides[key] ?? ''
       const c = contrast(own, background.toLowerCase())
-      const off = Math.abs(((hueOf(own) - hueOf(REFERENCE_COLOURS[key]) + 540) % 360) - 180)
-      // At the edge of sRGB a channel is spent: no more chroma fits at that lightness and hue.
-      const edge = [1, 3, 5].some(i => ['00', 'ff'].includes(own.slice(i, i + 2)))
-      expect([key, c >= 4.5 && c < 4.6 ? 'lowest' : c, edge, off <= 1.5 ? 'hue' : off]).toEqual([key, 'lowest', true, 'hue'])
+      const off = hueGap(hueOf(own), hueOf(REFERENCE_COLOURS[key as keyof typeof ORANGE_KEYS]))
+      expect([key, c >= floor && c < below ? 'lowest' : c, atGamutEdge(own), off <= 1.5 ? 'hue' : off]).toEqual([key, 'lowest', true, 'hue'])
     }
+
+    // The logo's and the spinner's shimmer moves between the two: 1.1.2's pair on #f6f5f3 (#903717 and #703010) sat
+    // 0.071 apart in OKLab; the vivid pair keeps at least that.
+    const d = distance(overrides.claude ?? '', overrides.claudeShimmer ?? '')
+    expect(d >= 0.07 ? 'apart' : d).toBe('apart')
   })
 }
 
@@ -398,7 +389,7 @@ for (const [background, colours] of Object.entries(RELEASED)) {
     engine(on, { files, env: { TERMINAL_BACKGROUND: background } })
     await start($)
     const written = theme(files[DARK] ?? files[LIGHT])
-    const kept = (key: string) => written?.base === 'dark' || !(ORANGE as readonly string[]).includes(key)
+    const kept = (key: string) => written?.base === 'dark' || !(key in ORANGE_KEYS)
 
     expect(Object.keys(written?.overrides ?? {}).sort()).toEqual(Object.keys(colours).sort())
 

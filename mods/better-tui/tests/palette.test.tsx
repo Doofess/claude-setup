@@ -1,9 +1,8 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 import { conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks } from '../hooks/register'
+import { atGamutEdge, contrast, distance, hueGap, hueOf, luminance, oklab, rgb } from './colours'
 import { ICONS } from './engine'
-
-const rgb = (hex: string) => [1, 3, 5].map(i => Number.parseInt(hex.slice(i, i + 2), 16))
 
 /**
  * The reference colours: Claude Code's dark theme on 2.1.348, every key drawn as `<Text color=key>` and as its
@@ -126,16 +125,6 @@ const TODAY = {
   fableGold5: '#ff8c00',
 } as const
 
-/** WCAG 2's relative luminance and contrast ratio, from the spec's formulas. */
-const luminance = (hex: string) => {
-  const [r, g, b] = rgb(hex).map(c => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4))
-  return 0.2126 * (r as number) + 0.7152 * (g as number) + 0.0722 * (b as number)
-}
-const contrast = (a: string, b: string) => {
-  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => p - q)
-  return ((y as number) + 0.05) / ((x as number) + 0.05)
-}
-
 // Mid-grey, Solarized dark and light, a warm light background and white (#317's testing decisions).
 const OTHERS = ['#808080', '#002b36', '#fdf6e3', '#f6f5f3', '#ffffff'] as const
 
@@ -217,16 +206,6 @@ test('the colours flip from lighter to darker at OKLCH lightness 0.5, but where 
   }
 })
 
-/** OKLab from sRGB by Ottosson's published matrices (https://bottosson.github.io/posts/oklab/). */
-const oklab = (hex: string) => {
-  const [r, g, b] = rgb(hex).map(c => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4)) as [number, number, number]
-  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
-  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
-  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
-  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s]
-}
-const distance = (a: string, b: string) => Math.hypot(...oklab(a).map((v, i) => v - (oklab(b)[i] as number)))
-
 test('the distance is OKLab distance', () => {
   // Ottosson's worked value for sRGB red: L 0.62796, a 0.22486, b 0.12585.
   expect(oklab('#ff0000').map(v => Math.round(v * 1e4) / 1e4)).toEqual([0.628, 0.2249, 0.1258])
@@ -290,14 +269,6 @@ const AGENT_COLOURS = [
   ['cyan', '#0093ab', 194.77], // #00ffff
 ] as const
 
-const hueOf = (hex: string) => {
-  const [, a, b] = oklab(hex) as [number, number, number]
-  return ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360
-}
-
-/** Degrees between two hues, either way round. */
-const hueGap = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180)
-
 test("each agent colour has one chip fill on every background: its shade on dark, darkened only as far as white reads on it at 4.5:1", () => {
   // #348, the owner's Q158: the agent's name in white on a block of its colour, the same block on dark and light
   // terminals, so blue stays a blue block and yellow becomes a darker gold (Q159: #867700, olive, stays).
@@ -340,15 +311,21 @@ test('on a light background the orange family, words and marks, reads at the low
       const hex = p[role]
       const c = contrast(hex, background)
       const off = hueGap(hueOf(hex), hueOf('#d77757'))
-      // At the edge of sRGB a channel is spent: no more chroma fits at that lightness and hue.
-      const edge = rgb(hex).some(v => v === 0 || v === 255)
-      expect([background, role, c >= 4.5 && c < 4.6 ? 'lowest' : c, edge, off <= 1.5 ? 'hue' : off]).toEqual([background, role, 'lowest', true, 'hue'])
+      expect([background, role, c >= 4.5 && c < 4.6 ? 'lowest' : c, atGamutEdge(hex), off <= 1.5 ? 'hue' : off]).toEqual([background, role, 'lowest', true, 'hue'])
     }
   }
 
   // The owner's pick, within a third of OKLab's just-noticeable difference (0.02).
   const d = distance(palette('#f6f5f3').claude, '#c8430b')
   expect(d < 0.007 ? 'the pick' : d).toBe('the pick')
+})
+
+test('the orange family is chosen by role, not by colour: the reference orange corrected on its own moves by lightness alone', () => {
+  // #385's review: what is vivid is the `claude` role (and the theme keys drawn from it), not any colour equal to
+  // #d77757. On its own, at a mark's aim, it is 1.1.2's mark on #f6f5f3 (RELEASED below), its chroma kept.
+  expect(correct(REFERENCE_COLOURS.claude, '#f6f5f3', 4.5)).toBe('#b25637')
+  expect(correct(REFERENCE_COLOURS.claude, '#fafafa', 4.5)).toBe('#b5593a')
+  expect(palette('#f6f5f3').claudeMark).not.toBe('#b25637')
 })
 
 /**
