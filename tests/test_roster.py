@@ -732,6 +732,27 @@ class RosterTest(unittest.TestCase):
         # Decision 5: one base step in five files, but for each file's own step numbers.
         self.assertEqual(len(set(steps.values())), 1, steps)
 
+    def test_a_replacement_builder_takes_over_uncommitted_work_as_a_patch(self):
+        # Why (#390, SIM 0063): worktree isolation refuses a subagent's git calls outside its own worktree, so a stopped
+        # builder's uncommitted fix reaches its replacement only as a patch the lead saves; the Base step applies it after
+        # the branch it builds on, a resume undoes a half-applied one, and the old worktree goes once main holds it.
+        for name in BUILDERS:
+            loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
+            base = loop[loop.index("2. **Base.**"):loop.index("3. **")]
+            apply = base.index("`git apply --3way <patch>`")
+            self.assertLess(base.index("`git merge <branch>`"), apply, name)
+            self.assertIn("stop and report", base[apply:], name)
+            self.assertIn("patch", base.split("Done when", 1)[1], name)
+            first = base[len("2. **Base.** "):].split(". ", 1)[0]
+            self.assertIn("patch", first, name)
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            flow = f.read().split("\n## Flow\n", 1)[1].split("\n## ", 1)[0]
+        bullet = lines_with_text(flow, "cannot be resumed")
+        self.assertEqual(len(bullet), 1, flow)
+        for token in ("`git -C <old worktree> add -N .`", "`git -C <old worktree> diff --binary HEAD --output=<patch>`",
+                      "scratchpad", "past the integration tip", "`git apply -R --check <patch>`"):
+            self.assertIn(token, bullet[0])
+
     def test_every_builders_loop_merges_the_integration_tip(self):
         for name in BUILDERS:
             loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
