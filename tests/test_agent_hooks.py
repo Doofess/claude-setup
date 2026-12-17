@@ -499,6 +499,38 @@ class MergerGitGuardFolderTest(GuardCase):
             self.allowed(command, tool="PowerShell", cwd=self.lead)
 
 
+class MergerIntegrationWorktreeTest(GuardCase):
+    """#376 (spec #361): the merger's shell starts in the main checkout, on main, and it runs each call in the integration
+    worktree its brief names. Every git command its steps give passes there, by `cd` or `-C`; the ones that change
+    history are refused where they would act on main."""
+    script, args = GIT_GUARD, ("merger",)
+
+    @classmethod
+    def setUpClass(cls):
+        MergerGitGuardFolderTest.setUpClass.__func__(cls)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, True)
+
+    def step_commands(self):
+        with open(os.path.join(ROOT, ".claude", "agents", "merger.md"), encoding="utf-8") as f:
+            steps = f.read().split("\n1. ", 1)[1].split("\n## ", 1)[0]
+        commands = re.findall(r"`(git [^`]+)`", steps)
+        self.assertGreaterEqual(len(commands), 6, steps)  # status, merge, abort, rev-parse, diff, reset, push
+        return [c.replace("<builder branch>", "worktree-agent-1").replace("<integration branch>", "worktree-matt-bootstrap")
+                for c in commands]
+
+    def test_the_mergers_steps_pass_in_its_integration_worktree_from_the_main_checkout(self):
+        wt = self.lead.replace("\\", "/")
+        for command in self.step_commands():
+            self.allowed('cd "%s" && %s' % (wt, command), cwd=self.main)
+            self.allowed(command.replace("git ", 'git -C "%s" ' % wt, 1), cwd=self.main)
+        for command in ("git merge --no-ff worktree-agent-1", "git reset --hard HEAD~1"):
+            self.assertIn(command, self.step_commands())
+            self.assertIn("on main", self.refused(command, cwd=self.main))
+
+
 class MergerGitGuardMainRefTest(GuardCase):
     """Main's ref moves without main being checked out: git branch, git update-ref, a fetch into main, a glob push."""
     script, args = GIT_GUARD, ("merger",)

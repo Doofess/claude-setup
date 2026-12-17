@@ -504,8 +504,9 @@ clone's main checkout to start it, and its toolset is:
   beside it. Code builders get their edits checked (the 5.1 parse, ruff, Biome); builders cannot push; the merger
   cannot force-push or touch main; a scout can write only its notes, in the wiki clone, and a probe's scratch repo in
   the temp folder. A guard that cannot run (no python, a broken script) refuses the call.
-- **Agent worktrees start at the lead's HEAD** (`worktree.baseRef` in `.claude/claude-setup-settings.json`), so a builder
-  begins on the integration branch.
+- **Agent worktrees start at the lead's HEAD** (`worktree.baseRef` in `.claude/claude-setup-settings.json`), `main` in
+  the main checkout; each builder's first step resets its branch to the integration branch, which lives in the spec's
+  integration worktree (`.claude/worktrees/spec-<n>`), where the merger works.
 - **The gate**: the pre-merge gate hook, which the lead plugin carries (`plugins/lead`, loaded by `lead` from the
   installer's copy). The lead settings file turns the user-level `pre-merge-review` off while it overlaps the lead
   plugin's, so the lead sees one skill to follow.
@@ -1004,9 +1005,10 @@ is no longer recorded or passed on).
 
 1. Work in a worktree under `.claude/worktrees/`, on a branch of its own, and commit there.
 2. Push the branch and open a pull request.
-3. Run the `pre-merge-review` skill on it, then merge the head it recorded (reviewed, or its fixes):
-   `gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`. Leave the worktree directory
-   first, or its removal fails.
+3. Run the `pre-merge-review` skill on it, then merge the head it recorded (reviewed, or its fixes), under the lead
+   plugin's machine-wide lock so another lead's merge to `main` waits its turn:
+   `python -I -S ~/.claude/claude-setup-plugins/lead/scripts/machine_lock.py gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`.
+   Leave the worktree directory first, or its removal fails.
 4. Install from `main`, never from a worktree (a worktree's install puts the branch's skills and rules on the PC):
    `git pull` in `C:\dev\claude-setup`, then `pwsh -NoProfile -File install.ps1`.
 
