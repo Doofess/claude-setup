@@ -2267,14 +2267,14 @@ function Get-LeadLauncherFiles([string]$binDir, [string]$pluginDir) {
 :lead_args_done
 @if not defined lead_raw goto lead_random
 @setlocal EnableDelayedExpansion
-@set "lead_u=!lead_raw:"=!"
-@if not "!lead_u:~0,1!"=="@" goto lead_unnamed
-@set lead_qu="!lead_u!"
+@set "lead_unquoted=!lead_raw:"=!"
+@if not "!lead_unquoted:~0,1!"=="@" goto lead_unnamed
+@set lead_requoted="!lead_unquoted!"
 @set "lead_ok="
-@if "!lead_raw!"=="!lead_u!" set "lead_ok=1"
-@if "!lead_raw!"=="!lead_qu!" set "lead_ok=1"
+@if "!lead_raw!"=="!lead_unquoted!" set "lead_ok=1"
+@if "!lead_raw!"=="!lead_requoted!" set "lead_ok=1"
 @if not defined lead_ok goto lead_badname
-@set "lead_id=!lead_u:~1!"
+@set "lead_id=!lead_unquoted:~1!"
 @if not defined lead_id goto lead_badname
 @for /f "eol=- delims=abcdefghijklmnopqrstuvwxyz0123456789-" %%x in ("a!lead_id!") do @goto lead_badname
 @for /f "delims=" %%q in ("!lead_raw!") do @set "lead_rest=.!lead_rest:*%%q=!"
