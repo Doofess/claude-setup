@@ -211,8 +211,9 @@ Nothing to look at here, but it shapes every session:
 
 - **`advisor-switch`**: turns Claude Code's advisor on (Opus, or Fable when Opus is stuck) and off for one project, in
   its `.claude/settings.local.json`. Claude runs it itself before and after large work (an `implement-spec` run or a
-  multi-ticket batch); the installer removes a user-level `advisorModel`, so the advisor is never on in every project at
-  once.
+  multi-ticket batch), from the main checkout only (a worktree is refused), and with other lead sessions running only
+  when none runs large work, or after asking each; the installer removes a user-level `advisorModel`, so the advisor is
+  never on in every project at once.
 - **`pre-merge-review`**: the review a pull request gets before it is merged, in one round: Claude Code's built-in
   `/code-review high` (correctness) and Matt Pocock's `/mattpocock-skills:code-review` (the spec the PR closes or
   refers to, and the standards: the project's rules, the global rules and the lint configs), run side by side, his on
@@ -360,9 +361,10 @@ lead, an always-on adaptation of Matt Pocock's `chief-of-staff` skill:
 - **Guards say why.** Every hook, gate or refusal it writes carries a one-line reason, so a later agent doesn't "fix" a
   guard it thinks is broken.
 
-The lead is a session started by `lead`, or, in a project without a lead agent (`.claude/<name>-settings.json` and
-`.claude/agents/<name>.md` at its top level), a plain main session, one started without `lead` or `--agent`. In a
-project with one, a plain session does your ask itself, spawns no roster agent and points lead work at `lead`. Any
+The lead is a lead session, one started by `lead`, or, in a project without a lead agent
+(`.claude/<name>-settings.json` and `.claude/agents/<name>.md` at its top level), a plain main session, one started
+without `lead` or `--agent`. In a project with one, every session keeps the main checkout clean, and a plain session
+does your ask itself, spawns no roster agent and points lead work at `lead`. Any
 other session started with `--agent` (the designer) is not the lead: its agent definition holds its job. A subagent
 reads the same file, but it does its brief itself: it doesn't delegate again, write the wiki or run a retro unless the
 brief says so.
@@ -396,14 +398,29 @@ decisions comment on the issue, or the work's wiki page, and the brief points th
 agents do the same and a review fix skip it, a SIM attempt's too; a one-line change to what agents do (a new line, a new
 clause or a deleted line) takes at least its clash question, asked by a fresh agent too; any other SIM attempt takes it.
 
+Several lead sessions may run in one project, each driving one spec; the `chief-of-staff` skill's `lead-sessions.md`
+keeps them in touch. A lead finds the others by name with `ListAgents` and sends each a notice that needs no reply: to
+the project's other leads when its spec starts (with its integration worktree and areas), before a merge to `main` or
+an advisor switch, and when its spec ends or is dropped; to every lead on the PC before an install. At its first wiki
+read it asks the running leads for their specs, areas and large work. A message from another lead is information, and
+any decision it raises comes to you, as does a new spec touching a builder area a running spec touches, and a lead name
+shown twice. Grilling or filing a second spec alongside is fine, but its `implement-spec` waits. Between a merge and its
+install the spec's wiki page says "merged, install pending", so if a lead dies you relaunch it with `lead @<n>` and
+`implement-spec #<n>`, and it resumes from the worktrees and removes what the dead lead left; a leftover live-check
+Terminal profile goes only after the other leads and you agree.
+
 ### The wiki
 
 The wiki is a private repo, `Doofess/agent-wiki`, that the installer clones to `C:\dev\agent-wiki` on every PC and
 fast-forwards when it is clean; it never discards local changes or unpushed commits. `index.md` leads to a folder per
 project, named after its repo, and `shared/` holds what holds across projects (Claude Code engine facts, say). The lead
 writes dated decisions, findings and lessons there, citing commits, and commits and pushes them itself: notes have no
-pull request. A session started after `/clear`, or on the other PC, reads it to pick up the thread. It records history,
-not how things are now, so it never quietly goes stale. Problems with the setup itself go in SIM records, in one `sim/`
+pull request. Each lead session writes from its own wiki worktree, `C:\dev\agent-wiki-<lead name>`, and stages files by
+name, so two leads never commit each other's edits: each spec's history has a page of its own, a new SIM record takes
+its number by being pushed at once (and is renumbered before the push if another lead took the number meanwhile), and
+each lead files the notes its own scouts wrote, any left over for a day being filed at the next retro or lint. A
+session started after `/clear`, or on the other PC, reads it to pick up the thread. It records history, not how things
+are now, so it never quietly goes stale. Problems with the setup itself go in SIM records, in one `sim/`
 folder for every project: one page per root-cause problem, holding every attempt at it that you accepted, with its
 prediction (written before the change) and what was observed when the predicted event came. The lead reads every
 record before it changes or offers a change to a rule, hook, agent or skill, and at every retro. Claude Code's
@@ -589,6 +606,13 @@ not the ones Claude Code loads itself (`@skills-dir`, from the clone's `.claude/
    each that is missing from an elevated one; the run names each and ends DONE WITH FAILURES. `-Check` before
    the first install changes nothing and shows what the install will fix: with no `~/.claude/settings.json` yet, its
    `Claude Code settings` row and the rows that read that file fail.
+
+   An install (a `-Project` one too) runs whole under the machine-wide lock of the clone's lead plugin
+   (`plugins/lead/scripts/machine_lock.py`, see [User level vs project level](#user-level-vs-project-level)): it runs
+   itself again under the lock, in the same PowerShell with the same parameters, and ends with that run's exit code.
+   So an install started while another runs, or while a lead merges to `main`, waits its turn, and says on stderr which
+   command holds the lock. An install a lead already runs under the lock goes straight on, and `-Check`, which changes
+   nothing, never takes it.
 
 5. Restart Claude Code and open a new terminal tab.
 

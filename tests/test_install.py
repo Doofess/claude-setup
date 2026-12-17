@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import uuid
 import winreg
@@ -231,8 +232,11 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(re.findall(r"Join-Path \$repo 'global[^']*'", text), ["Join-Path $repo 'global\\CLAUDE.md'"])
         self.assertEqual(re.findall(r"Join-Path \$repo 'agents[^']*'", text), [])
         # From plugins/ in the working tree, only the lead plugin's pre-merge-review, copied to user level until its
-        # retirement ticket (UserSkillsBase): the two plugins the launchers load come from main (PluginCopiesBase).
+        # retirement ticket (UserSkillsBase): the two plugins the launchers load come from main (PluginCopiesBase). The
+        # lead plugin's lock script is run, never copied: the run takes the machine-wide lock with it (LockedRunBase),
+        # which a first run's PC has no plugin copy of yet.
         self.assertEqual(sorted(re.findall(r"Join-Path \$repo 'plugins[^']*'", text)), [
+            "Join-Path $repo 'plugins\\lead\\scripts\\machine_lock.py'",
             "Join-Path $repo 'plugins\\lead\\skills\\pre-merge-review'"])
         for flag in ("SkipPlugins", "SkipLsp", "SkipKotlinLsp"):
             self.assertNotIn(flag, text)
@@ -6621,6 +6625,144 @@ class CheckJsonBase:
 
 
 per_engine(CheckJsonBase, globals())
+
+
+# The machine-wide lock (#374, spec #361): an install shaped like install.ps1's start, its own two lines of it
+# (lock_glue()) after its helpers, then a log line that says whether it runs under the lock, a pause and its exit code.
+MACHINE_LOCK = os.path.join(ROOT, "plugins", "lead", "scripts", "machine_lock.py")
+LOCKED_RUN_DRIVER = """param([switch]$Check, [switch]$SkipFont, [string]$Project, [string]$Log, [string]$Id, [int]$Code,
+  [int]$Pause, [string]$Python, [string]$LockScript)
+$ErrorActionPreference = 'Stop'
+{HELPERS}
+$pythonExe = $Python
+$machineLock = $LockScript
+{GLUE}
+$held = [bool]$env:LEAD_MACHINE_LOCK_HELD -and $env:LEAD_MACHINE_LOCK_HELD -eq $env:LEAD_MACHINE_LOCK
+Add-Content -LiteralPath $Log "start $Id held=$held skip=$SkipFont project=$Project"
+[Console]::Out.WriteLine("ran $Id")
+Start-Sleep -Seconds $Pause
+Add-Content -LiteralPath $Log "end $Id"
+exit $Code
+"""
+
+
+def lock_glue():
+    """install.ps1's own lines that take the lock: the call and the exit after it."""
+    text = read("install.ps1")
+    m = re.search(r"^\$locked = Invoke-InstallUnderLock .*\n.*\n", text, re.MULTILINE)
+    assert m is not None, "install.ps1 does not call Invoke-InstallUnderLock"
+    return m.group(0)
+
+
+class LockedRunBase:
+    """install.ps1 runs itself again under the lead plugin's machine-wide lock, so a second install waits its turn."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="_locked_run_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.script = os.path.join(self.tmp, "install.ps1")
+        with open(self.script, "w", encoding="utf-8") as f:
+            f.write(LOCKED_RUN_DRIVER.replace("{HELPERS}", ps_functions("ConvertTo-ProcessArgument", "Invoke-InstallUnderLock"))
+                    .replace("{GLUE}", lock_glue()))
+        self.log = os.path.join(self.tmp, "log.txt")
+        # A lock of this test's own, so a test never waits on a real merge or install on this PC.
+        self.env = engine_env(self.engine[0])
+        self.env["LEAD_MACHINE_LOCK"] = os.path.join(self.tmp, "machine.lock")
+        self.env.pop("LEAD_MACHINE_LOCK_HELD", None)
+
+    def argv(self, run_id, *more, pause=0, code=0):
+        return self.engine[1] + [self.script, "-Log", self.log, "-Id", run_id, "-Code", str(code), "-Pause", str(pause),
+                                 "-Python", sys.executable, "-LockScript", MACHINE_LOCK, *more]
+
+    def run_install(self, run_id, *more, pause=0, code=0, timeout=120):
+        return subprocess.run(self.argv(run_id, *more, pause=pause, code=code), capture_output=True, text=True,
+                              encoding="utf-8", errors="backslashreplace", env=self.env, creationflags=OWN_CONSOLE,
+                              timeout=timeout)
+
+    def log_lines(self):
+        if not os.path.exists(self.log):
+            return []
+        with open(self.log, encoding="utf-8-sig") as f:
+            return f.read().splitlines()
+
+    def test_a_second_install_waits_for_the_first_which_holds_the_lock_from_start_to_end(self):
+        first = subprocess.Popen(self.argv("A", pause=4), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                 encoding="utf-8", errors="backslashreplace", env=self.env, creationflags=OWN_CONSOLE)
+        self.addCleanup(lambda: first.poll() is None and first.kill())
+        for _ in range(600):
+            if self.log_lines() or first.poll() is not None:
+                break
+            time.sleep(0.1)
+        second = self.run_install("B")
+        out, err = first.communicate(timeout=120)
+        self.assertEqual((first.returncode, out.strip()), (0, "ran A"), out + err)
+        self.assertEqual((second.returncode, second.stdout.strip()), (0, "ran B"), second.stdout + second.stderr)
+        self.assertIn("machine_lock: waiting", second.stderr)
+        self.assertEqual(self.log_lines(), ["start A held=True skip=False project=", "end A",
+                                            "start B held=True skip=False project=", "end B"])
+
+    def hold(self):
+        """Another command under the test's lock, as a lead's merge would be, holding it until the test ends."""
+        started, go = os.path.join(self.tmp, "started"), os.path.join(self.tmp, "go")
+        source = ("import os, sys, time\nopen(%r, 'w').close()\nfor _ in range(1200):\n    if os.path.exists(%r):\n"
+                  "        sys.exit(0)\n    time.sleep(0.1)\n") % (started, go)
+        holder = subprocess.Popen([sys.executable, "-I", "-S", MACHINE_LOCK, sys.executable, "-I", "-S", "-c", source],
+                                  env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def release():
+            open(go, "w").close()
+            try:
+                holder.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                holder.kill()
+
+        self.addCleanup(release)
+        for _ in range(600):
+            if os.path.exists(started):
+                return holder
+            time.sleep(0.1)
+        self.fail("the holding command never started")
+
+    def test_check_runs_without_the_lock_while_another_command_holds_it(self):
+        holder = self.hold()
+        try:
+            r = self.run_install("C", "-Check", code=5, timeout=60)
+        except subprocess.TimeoutExpired:
+            self.fail("-Check waited on the lock")
+        self.assertIsNone(holder.poll())
+        self.assertEqual((r.returncode, r.stdout.strip(), r.stderr), (5, "ran C", ""), r.stdout + r.stderr)
+        self.assertEqual(self.log_lines(), ["start C held=False skip=False project=", "end C"])
+
+    def test_the_run_under_the_lock_gets_the_parameters_given_and_its_exit_code_is_the_installs(self):
+        project = os.path.join(self.tmp, 'a "b" c\\')
+        r = self.run_install("D", "-SkipFont", "-Project", project, code=3)
+        self.assertEqual((r.returncode, r.stdout.strip()), (3, "ran D"), r.stdout + r.stderr)
+        self.assertEqual(self.log_lines(), ["start D held=True skip=True project=" + project, "end D"])
+
+    def test_an_install_a_lead_runs_under_the_lock_goes_straight_on(self):
+        # A lead may run the install under the lock itself; the install must not wait on its own caller.
+        argv = [sys.executable, "-I", "-S", MACHINE_LOCK] + self.argv("E", code=4)
+        try:
+            r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="backslashreplace",
+                               env=self.env, creationflags=OWN_CONSOLE, timeout=60)
+        except subprocess.TimeoutExpired:
+            self.fail("the install waited on the lock its caller holds")
+        self.assertEqual((r.returncode, r.stdout.strip()), (4, "ran E"), r.stdout + r.stderr)
+        self.assertEqual(self.log_lines(), ["start E held=True skip=False project=", "end E"])
+
+
+per_engine(LockedRunBase, globals())
+
+
+class LockedRunStaticTest(unittest.TestCase):
+    def test_the_lock_is_taken_before_the_first_step_that_writes_from_the_repos_own_lock_script(self):
+        text = read("install.ps1")
+        glue = text.index(lock_glue())
+        self.assertLess(glue, text.index("if ($Project) {"))
+        self.assertLess(glue, text.index(INSTALL_BLOCK))
+        self.assertEqual(len(re.findall(r"(?m)^\s*Backup-ClaudeConfig ", text[:glue])), 0)
+        self.assertIn("$machineLock = Join-Path $repo 'plugins\\lead\\scripts\\machine_lock.py'", text)
+        self.assertTrue(os.path.exists(MACHINE_LOCK))
 
 
 # The setup-check skill lives in this repo's project plugin since #296, no longer in the global layer's skills/.

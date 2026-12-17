@@ -345,9 +345,9 @@ name = "Global rule: the team lead"
 status = "shipped"
 spec = "#361"
 area = "skill-writer"
-does = "The session the scope rule names is the team lead: it loads chief-of-staff, delegates all building to fresh subagents but a manifest-only pull request, keeps three to four agents in the background when work splits, briefs with context pointers, relays outcomes first, and offers a recurring job for a recurring task."
+does = "Each session the scope rule names, a lead session among several in one project or a plain one without a lead agent, is the team lead: it loads chief-of-staff, delegates all building to fresh subagents but a manifest-only pull request, keeps three to four agents in the background when work splits, briefs with context pointers, relays outcomes first, and offers a recurring job for a recurring task."
 needs = ["feature:installer-global-rules", "feature:skill-chief-of-staff", "feature:global-rule-scope"]
-decided = "#75, #76, #248, #285"
+decided = "#75, #76, #248, #285, #361"
 
 [feature.global-rule-matt-code-review]
 name = "Global rule: Matt's code-review by its full name"
@@ -384,10 +384,11 @@ decided = "#76, #120"
 [feature.global-rule-scope]
 name = "Global rule: scope"
 status = "shipped"
+spec = "#361"
 area = "skill-writer"
-does = "The lead section binds a session started by `lead`, and a plain main session (no `lead` or --agent) in a project without a lead agent (.claude/<name>-settings.json and .claude/agents/<name>.md at its top level); in a project with one, a plain session does the ask itself, spawns no roster agent and points lead work at `lead`; any other --agent session (the designer) follows its agent definition; a subagent does its brief itself, without re-delegating, writing the wiki, running a retro or offering friction fixes unless told to."
+does = "The lead section binds lead sessions (started by `lead`) and a plain main session (no `lead` or --agent) in a project without a lead agent (.claude/<name>-settings.json and .claude/agents/<name>.md at top level); in a project with one, every session keeps the main checkout clean, and a plain session does the ask itself, spawns no roster agent and points lead work at `lead`; any other --agent session (the designer) follows its agent definition; a subagent does its brief itself, without re-delegating, writing the wiki, running a retro or offering friction fixes unless told to."
 needs = ["feature:installer-global-rules"]
-decided = "#75, #90, #203, #285"
+decided = "#75, #90, #203, #285, #361"
 
 [feature.global-rules-superpowers]
 name = "Superpowers-era global rules"
@@ -477,8 +478,8 @@ replaced_by = "nothing"
 name = "Installer -Check and the Same experience table"
 status = "shipped"
 area = "installer-dev"
-does = "Ends every run with the `Same experience` table (name, expected, actual, then ok, FAIL or kept) of what decides the screen and the setup, and fails the run on any FAIL row; `-Check` runs only the table, and writes, backs up, fetches and installs nothing. Since #324 there is no status bar check, no colour scheme row, a `Claude Code theme` row that fails only a missing custom theme and (since #337) a retired theme (Get-RetiredThemes: the session-cards plugin's two and custom:clear, even with its themes\\clear.json there, the owner's Q162), and a `Status line command` row that expects none of ours; #337 took out the `No-Nerd-Font switch` row. Since #336 a `better-tui plugin` row, which fails while better-tui@rotemgrinhut is not installed and on at user scope with no error, replaces the `Session cards mod` row and the `claude plugin validate --strict` of the clone's mod folder before the table. `-Check -Project <clone>` prints that clone's rows alone: its plugins, its shared memory, and for a project with a lead agent the `Lead settings` row first."
-decided = "#17, #47, #92, #285 (#294, #293), #317, #324, #336, #337"
+does = "Ends every run with the `Same experience` table (name, expected, actual, then ok, FAIL or kept) of what decides the screen and the setup, and fails the run on any FAIL row; `-Check` runs only the table, and writes, backs up, fetches and installs nothing, and takes no lock; every other run, -Project's included, runs itself again whole under the lead plugin's machine-wide lock (feature:lead-machine-lock), in the same engine with the same parameters and ending with that run's exit code, so a second install waits its turn, and a run already under the lock goes straight on (#374). Since #324 there is no status bar check, no colour scheme row, a `Claude Code theme` row that fails only a missing custom theme and (since #337) a retired theme (Get-RetiredThemes: the session-cards plugin's two and custom:clear, even with its themes\\clear.json there, the owner's Q162), and a `Status line command` row that expects none of ours; #337 took out the `No-Nerd-Font switch` row. Since #336 a `better-tui plugin` row, which fails while better-tui@rotemgrinhut is not installed and on at user scope with no error, replaces the `Session cards mod` row and the `claude plugin validate --strict` of the clone's mod folder before the table. `-Check -Project <clone>` prints that clone's rows alone: its plugins, its shared memory, and for a project with a lead agent the `Lead settings` row first."
+decided = "#17, #47, #92, #285 (#294, #293), #317, #324, #336, #337, #374"
 
 [feature.installer-check-json]
 name = "Installer -Check -Json"
@@ -1013,8 +1014,8 @@ name = "Lead session notices"
 status = "being built"
 spec = "#361"
 area = "skill-writer"
-does = "Lead sessions find each other by name (<project>-lead-<name>) and send notices that need no reply, to the project's other leads at a spec's start (spec, integration worktree, areas), before a merge to main or an advisor switch, and at a spec's end or drop; and to every lead on the PC before an install. A lead starting later asks the running ones for their specs, areas and large work. A new spec touching a builder area another running spec touches, and a lead name shown twice, go to the owner. A message is information; a decision it raises goes to the owner."
-needs = ["feature:installer-lead-launcher", "Claude Code's session messaging (ListAgents, SendMessage to another local session), bypass to bypass delivered (2.1.348)"]
+does = "chief-of-staff's lead-sessions.md: lead sessions find each other by name (<project>-lead-<name>) and send notices that need no reply, to the project's other leads at a spec's start (spec, integration worktree, areas; sent from roster-routing.md's implement-spec steps), before a merge to main or an advisor switch, and at a spec's end or drop; and to every lead on the PC before an install. A lead asks the running ones at its first wiki read for their specs, areas and large work. A new spec touching a builder area another running spec touches, and a lead name shown twice, go to the owner. A message is information; a decision it raises goes to the owner. One spec per lead session (grilling or filing alongside; implement-spec waits). Recovery: \"merged, install pending\" on the spec's page between merge and install, a relaunch with lead @<n> and implement-spec #<n> resuming from the worktrees, a dead lead's worktrees and scratch removed at relaunch or spec end, a leftover live-check Terminal profile removed after asking the other leads and the owner, and a name ListAgents no longer shows forgotten. The wiki's commit steps sit there too."
+needs = ["feature:installer-lead-launcher", "feature:skill-chief-of-staff", "Claude Code's session messaging (ListAgents, SendMessage to another local session), bypass to bypass delivered (2.1.348)"]
 decided = "#361"
 
 [feature.lint-pins]
@@ -1352,9 +1353,9 @@ name = "advisor-switch skill"
 status = "shipped"
 spec = "#361"
 area = "skill-writer"
-does = "Switches Claude Code's advisor for the current project only: advisor.py opus, fable, off or status writes advisorModel to the project's .claude/settings.local.json; Opus before large work or a multi-ticket batch, Fable when Opus at xhigh is stuck, off when it is done."
-needs = ["feature:installer-skills", "feature:installer-user-advisor-removal"]
-decided = "#22, #41, #90"
+does = "Switches Claude Code's advisor for the current project only: advisor.py opus, fable, off or status writes advisorModel to the project's .claude/settings.local.json, run only from the main checkout (a worktree is refused, naming the main checkout); Opus before large work or a multi-ticket batch, Fable when Opus at xhigh is stuck, off when it is done; with other lead sessions running, switched only when none runs large work, or after asking each by the notice in the chief-of-staff skill's lead-sessions.md."
+needs = ["feature:installer-skills", "feature:installer-user-advisor-removal", "feature:lead-session-notices"]
+decided = "#22, #41, #90, #379"
 
 [feature.skill-app-icon]
 name = "app-icon skill"
@@ -1377,9 +1378,9 @@ name = "chief-of-staff skill"
 status = "shipped"
 spec = "#361"
 area = "skill-writer"
-does = "The lead's skill, adapted from Matt Pocock's chief-of-staff: the agent-wiki conventions (pull before the first read, commit straight to main, index.md, dated history citing commits, ingest, query and lint), the phase commands it tells the user to type (grill-with-docs, to-spec, to-tickets, implement-spec) only in a project that ran Matt's per-repo setup (docs/agents/), offering that setup elsewhere, a retro proposed on about one in five subagent sessions, environment fixes offered after friction, and, before a ticket that grows the global rules or the skill is filed, the budget measured and what moves out named in it."
+does = "The lead's skill, adapted from Matt Pocock's chief-of-staff: the agent-wiki conventions (index.md, dated history citing commits, ingest, query and lint; in lead-sessions.md, binding every session that writes the wiki: each lead writes from its own wiki worktree beside the clone (agent-wiki-<lead name>, on a branch of that name), pulls before the first read, stages by name and pushes straight to main, keeps each spec's history on its own page, files the notes its own scouts' reports name (moved from the clone), and files notes left a day at the next retro or lint), a pointer to lead-sessions.md at each moment a lead session tells the others, the phase commands it tells the user to type (grill-with-docs, to-spec, to-tickets, implement-spec) only in a project that ran Matt's per-repo setup (docs/agents/), offering that setup elsewhere, a retro proposed on about one in five subagent sessions, environment fixes offered after friction, and, before a ticket that grows the global rules or the skill is filed, the budget measured and what moves out named in it."
 needs = ["feature:installer-skills", "feature:installer-agent-wiki", "feature:installer-matt-plugin"]
-decided = "#75, #76, #90, #150, #165, #174, #277, #285"
+decided = "#75, #76, #90, #150, #165, #174, #214, #277, #285, #361"
 
 [feature.skill-chief-of-staff-case-pass]
 name = "Case pass"
@@ -1410,18 +1411,18 @@ name = "Roster routing for Matt's plan chain"
 status = "shipped"
 spec = "#361"
 area = "skill-writer"
-does = "roster-routing.md, Matt's plan chain in a project whose builders own areas: to-tickets held to the ticket routing rule, the step check for each builder's base check and tip merge before every brief, each ticket given to its area's builder under implement-spec, its review of the integration tip run as the spec PR's one pre-merge review round, and review fixes resumed with that builder."
+does = "roster-routing.md, Matt's plan chain in a project whose builders own areas: to-tickets held to the ticket routing rule, the step check for each builder's base check and tip merge before every brief, the spec-start notice to the other lead sessions once implement-spec's integration worktree exists, each ticket given to its area's builder under implement-spec, its review of the integration tip run as the spec PR's one pre-merge review round, and review fixes resumed with that builder."
 needs = ["feature:skill-chief-of-staff", "feature:claude-md-ticket-routing"]
-decided = "#120, #131, #150, #157, #334 (Q146)"
+decided = "#120, #131, #150, #157, #334 (Q146), #361"
 
 [feature.skill-chief-of-staff-sim-records]
 name = "SIM records"
 status = "shipped"
 spec = "#361"
 area = "skill-writer"
-does = "sim-records.md: one wiki record per root-cause problem in one flat sim/ store, read whole before a rule, hook, agent or skill changes and at every retro; each attempt the user accepts is written with its prediction and its outcome observed at the event, and a declined offer is linked from the dated page of the work."
+does = "sim-records.md: one wiki record per root-cause problem in one flat sim/ store, read whole before a rule, hook, agent or skill changes and at every retro; each attempt the user accepts is written with its prediction and its outcome observed at the event, and a declined offer is linked from the dated page of the work. A new record claims its number by its push, made at once; after every git pull --rebase, a new record whose number another record took is renumbered before the push."
 needs = ["feature:skill-chief-of-staff", "feature:installer-agent-wiki"]
-decided = "#135, #138, #140"
+decided = "#135, #138, #140, #361"
 
 [feature.skill-codex]
 name = "codex skill"
@@ -1484,8 +1485,9 @@ name = "Live-check demo capture"
 status = "shipped"
 spec = "#361"
 area = "skill-writer"
-does = "capture.ps1 starts a demo Claude Code session in a window of its own, with Chrome off, optionally as an agent or as the session `lead` or `designer` starts (-Launcher: the same agent, plugins and settings keys, the install's plugin copy or a worktree's, /designer:loop first when no prompt is given), with a prompt and a second prompt, a worktree's (its mods/better-tui, loaded by folder, which replaces the installed better-tui in that demo alone since #341) or a probe's mod, a project folder or a permission mode, setting no status line of its own since #326 (the mod draws the bar), with an empty status line command over the user's or a launcher's (-NoStatusLine, so the better-tui mod's own bar draws) and on a chosen terminal background (-Background: TERMINAL_BACKGROUND in the demo's settings env and the nearest bundled Windows Terminal scheme) and in a named Windows Terminal profile or a chosen font (since #351: -Profile is wt --profile, so the tab draws in that profile's font, a name the settings file of the Terminal wt starts does not list refused before a window starts; -Font adds a temporary profile of that face, named by the capture's token, to that file and takes out that entry alone as the capture ends, refusing a file that already holds another capture's; the tab reports its WT_PROFILE_ID through a SessionStart hook, and a tab that missed its profile twice fails the capture), and in a chosen Claude Code theme (since #357: -Theme writes theme, a built-in name or custom:<slug> such as a generated better-tui theme, into the demo's own settings file, which wins over the user's for that session alone, anything else refused before a window starts; since PR #360's review it saves the generated themes, themes/better-tui-*.json in the config folder, before every demo and puts each back as it was once the demo stops, however the capture ends, as the demo's better-tui rewrites them for its background), and under NO_COLOR (since #364: -NoColor, the one exception to the strip of the tool shell's session env, sets NO_COLOR=1 in the demo's environment and its settings env, keeps -Background's scheme and refuses -Theme before a window starts, as no theme applies under NO_COLOR; such a capture is judged by eye, never measured with contrast.py), and screenshots it to a PNG; a demo whose first turn runs is in dontAsk, and -Keep leaves it running and prints its stop token."
-decided = "#45, #52, #113, #223, #226, #285, #317, #320, #326, #341, #351, #357, #364"
+does = "capture.ps1 starts a demo Claude Code session in a window of its own, with Chrome off, optionally as an agent or as the session `lead` or `designer` starts (-Launcher: the same agent, plugins and settings keys, the install's plugin copy or a worktree's, /designer:loop first when no prompt is given), with a prompt and a second prompt, a worktree's (its mods/better-tui, loaded by folder, which replaces the installed better-tui in that demo alone since #341) or a probe's mod, a project folder or a permission mode, setting no status line of its own since #326 (the mod draws the bar), with an empty status line command over the user's or a launcher's (-NoStatusLine, so the better-tui mod's own bar draws) and on a chosen terminal background (-Background: TERMINAL_BACKGROUND in the demo's settings env and the nearest bundled Windows Terminal scheme) and in a named Windows Terminal profile or a chosen font (since #351: -Profile is wt --profile, so the tab draws in that profile's font, a name the settings file of the Terminal wt starts does not list refused before a window starts; -Font adds a temporary profile of that face, named by the capture's token, to that file and takes out that entry alone as the capture ends, refusing a file that already holds another capture's; since #375 it does so under the lead plugin's machine-wide lock (feature:lead-machine-lock), held through lock_hold.py from its look for another capture's profile until its own is out, so a merge, an install or a second -Font capture waits its turn, and a leftover profile is reported for the lead to take out, never removed by the checker; the tab reports its WT_PROFILE_ID through a SessionStart hook, and a tab that missed its profile twice fails the capture), and in a chosen Claude Code theme (since #357: -Theme writes theme, a built-in name or custom:<slug> such as a generated better-tui theme, into the demo's own settings file, which wins over the user's for that session alone, anything else refused before a window starts; since PR #360's review it saves the generated themes, themes/better-tui-*.json in the config folder, before every demo and puts each back as it was once the demo stops, however the capture ends, as the demo's better-tui rewrites them for its background), and under NO_COLOR (since #364: -NoColor, the one exception to the strip of the tool shell's session env, sets NO_COLOR=1 in the demo's environment and its settings env, keeps -Background's scheme and refuses -Theme before a window starts, as no theme applies under NO_COLOR; such a capture is judged by eye, never measured with contrast.py), and screenshots it to a PNG; a demo whose first turn runs is in dontAsk, and -Keep leaves it running and prints its stop token."
+needs = ["feature:lead-machine-lock", "python on PATH"]
+decided = "#45, #52, #113, #223, #226, #285, #317, #320, #326, #341, #351, #357, #364, #361, #375"
 
 [feature.skill-live-check-contrast]
 name = "Live-check contrast measure"
@@ -1522,9 +1524,9 @@ name = "Live-check scratch folder"
 status = "shipped"
 spec = "#361"
 area = "skill-writer"
-does = "A demo that needs a project folder runs in a subfolder of C:/dev/livecheck-scratch, the one folder the owner trusts once, which empty_scratch.py (taking only that path) empties before each check, one check at a time."
+does = "A demo that needs a project folder runs in a subfolder of its lead's own folder, C:/dev/livecheck-scratch/<lead name> (since #375: every live-checker brief names its lead, and capture.ps1 takes it as -Lead beside -Project), inside the one folder the owner trusts once; empty_scratch.py empties that lead's folder before each check, taking only a path of that shape, the lead name lowercase letters, digits and hyphens, and refusing every other, the bare C:/dev/livecheck-scratch included, so one lead's checks run one at a time and never wipe another lead's. The -Tools confinement check's outside file sits in the lead's folder."
 needs = ["feature:skill-live-check-capture"]
-decided = "#224, #226"
+decided = "#224, #226, #361, #375"
 
 [feature.skill-live-check-stop-demo]
 name = "Live-check demo stop"
@@ -1538,7 +1540,7 @@ decided = "#75, #113, #227, #229, #286"
 name = "Live-check demos with tools"
 status = "shipped"
 area = "skill-writer"
-does = "capture.ps1 -Tools runs a demo whose turn can use Agent, SendMessage, and Read and Edit of its -Project folder under C:/dev/livecheck-scratch alone (allow rules under dontAsk), with shells and the web denied in any mode; a Read of livecheck-hold.txt holds the agent that makes it until the demo stops, so its row is on screen at the capture, and a live check of a tool or agent row needs no step by the owner."
+does = "capture.ps1 -Tools runs a demo whose turn can use Agent, SendMessage, and Read and Edit of its -Project folder under its lead's C:/dev/livecheck-scratch/<lead name> alone (allow rules under dontAsk), with shells and the web denied in any mode; a Read of livecheck-hold.txt holds the agent that makes it until the demo stops, so its row is on screen at the capture, and a live check of a tool or agent row needs no step by the owner."
 needs = ["feature:skill-live-check-capture", "feature:skill-live-check-scratch-folder"]
 decided = "#236, #317, #320"
 
