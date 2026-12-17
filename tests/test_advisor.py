@@ -86,6 +86,29 @@ class AdvisorSwitchTest(unittest.TestCase):
         status = subprocess.run(["git", "status", "--porcelain"], cwd=self.project, capture_output=True, text=True).stdout
         self.assertEqual(status, "")
 
+    def worktree(self):
+        # A scratch repo's own linked worktree, beside the project, so no test ever reaches this repo's settings.
+        identity = ["-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(["git", *identity, "commit", "-q", "--allow-empty", "-m", "base"], cwd=self.project, check=True)
+        tree = os.path.join(tempfile.mkdtemp(), "wt")
+        self.addCleanup(shutil.rmtree, os.path.dirname(tree), ignore_errors=True)
+        subprocess.run(["git", "worktree", "add", "-q", "-b", "side", tree], cwd=self.project, check=True)
+        return tree
+
+    def test_a_linked_worktree_is_refused_with_its_reason(self):
+        # Spec #361, "Advisor": every lead session runs in the main checkout and shares its one advisor setting, so the
+        # switch writes there alone; a worktree's own settings file would change no lead.
+        tree = self.worktree()
+        for choice in ("opus", "off", "status"):
+            r = self.run_switch(choice, cwd=tree)
+            self.assertNotEqual(r.returncode, 0, choice)
+            self.assertIn("main checkout", r.stderr)
+            self.assertIn(os.path.normcase(os.path.realpath(self.project)), os.path.normcase(r.stderr))
+        self.assertFalse(os.path.exists(os.path.join(tree, ".claude", "settings.local.json")))
+        self.assertFalse(os.path.exists(self.local))
+        self.assertEqual(self.run_switch("opus").returncode, 0)
+        self.assertEqual(self.settings(), {"advisorModel": "opus"})
+
 
 class TriggerTest(unittest.TestCase):
     """The advisor costs an uncached read per call, so its trigger is large work or a stuck Opus, not any plan."""
@@ -108,6 +131,20 @@ class TriggerTest(unittest.TestCase):
         roster = {name[:-3] for name in os.listdir(AGENTS) if name.endswith(".md")}
         named = set(re.findall(r"`([A-Za-z-]+)` (?:sub)?agents?\b", self.text()))
         self.assertLessEqual(named, roster)
+
+    def test_it_asks_the_other_leads_first_by_the_lead_sessions_steps(self):
+        # #379 (spec #361, "Advisor"): every lead session of a project shares the one advisor, so a lead switches it
+        # only when no other lead runs large work, or after asking each; the notice itself lives in lead-sessions.md.
+        paragraphs = [" ".join(p.split()) for p in self.text().split("\n\n") if "`lead-sessions.md`" in p]
+        self.assertEqual(len(paragraphs), 1, self.text())
+        for token in ("`chief-of-staff`", "other lead", "large work", "ask"):
+            self.assertIn(token, paragraphs[0])
+        self.assertTrue(os.path.isfile(os.path.join(ROOT, "skills", "chief-of-staff", "lead-sessions.md")))
+
+    def test_it_runs_from_the_main_checkout(self):
+        # #379: the script refuses a worktree, so the skill sends the agent to the main checkout instead.
+        how = self.text().partition("## How")[2]
+        self.assertIn("main checkout", how)
 
 
 if __name__ == "__main__":

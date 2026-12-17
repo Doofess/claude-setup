@@ -3,7 +3,8 @@
 Usage: python advisor.py opus|fable|off|status
 
 Writes `advisorModel` to <project>/.claude/settings.local.json, where <project> is the git top level of the current
-directory (the directory itself outside git). Claude Code reloads the file and uses the advisor from the next prompt;
+directory (the directory itself outside git); in a linked worktree it changes nothing and names the main checkout,
+whose settings every lead session of the project reads. Claude Code reloads the file and uses the advisor from the next prompt;
 a project value beats the user one in ~/.claude/settings.json. Other keys in the file stay as they are, a file that is
 not valid JSON is left alone, and the file is kept out of git through .git/info/exclude when no ignore rule covers it.
 Standard library only.
@@ -23,6 +24,17 @@ def git(cwd: str, *args: str) -> str | None:
     except OSError:
         return None
     return r.stdout.strip() if r.returncode == 0 else None
+
+
+def main_checkout(cwd: str) -> str | None:
+    """The repository's main checkout (the first entry `git worktree list` gives), None outside git."""
+    listing = git(cwd, "worktree", "list", "--porcelain")
+    first = listing.splitlines()[0] if listing else ""
+    return first.removeprefix("worktree ") if first.startswith("worktree ") else None
+
+
+def same_path(a: str, b: str) -> bool:
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
 
 
 def read(path: str) -> dict:
@@ -67,6 +79,12 @@ def main(argv: list[str]) -> int:
     choice = argv[0]
     cwd = os.getcwd()
     root = git(cwd, "rev-parse", "--show-toplevel") or cwd
+    checkout = main_checkout(cwd)
+    # Why: every lead session runs in the main checkout and shares its one advisor; a worktree's file changes no lead.
+    if checkout and not same_path(checkout, root):
+        print(f"advisor: {root} is a worktree; run this from the main checkout, {os.path.realpath(checkout)}, whose "
+              "settings every lead session of the project reads; nothing changed", file=sys.stderr)
+        return 1
     path = os.path.join(root, LOCAL)
     try:
         data = read(path)
