@@ -16,9 +16,10 @@
  * background it is raised to the most sRGB holds at that lightness and its hue (`vivid`), the hue held, Claude orange
  * at READABLE and its shimmer at WORD. On REFERENCE every colour is its reference colour, a mark its word's, and `dim`
  * the grey Claude Code's dimColor draws, the dark theme's `inactive`, which the mod draws instead (Q76). An agent
- * colour's chip (#348), the block its agent's name is drawn on in white, is no background's: its shade on REFERENCE
- * (AGENT_SHADES), darkened by lightness only as far as white reads on it at READABLE, the same on every background
- * (the owner's Q158); the agent colour has no other (Q160).
+ * colour's chip (#348), the block its agent's name is drawn on in black, is no background's: the conversation's chip
+ * for that colour, the dark theme's `<colour>_FOR_SUBAGENTS_ONLY`, lightened by lightness only where black would read
+ * on it below READABLE (none does), the same on every background (#395, the owner's, revising Q158); the agent colour
+ * has no other (Q160).
  *
  * Building a palette converts colours; asking again for the one built converts nothing, and a draw reads the one
  * the hooks module built when it found the background. `conversions` counts each conversion, so a test can see it.
@@ -34,7 +35,7 @@ export const REFERENCE = '#0C0C0C'
  * The reference colours: every key of Claude Code's dark theme as it draws on 2.1.348, on REFERENCE, measured by
  * drawing each one (no API returns a theme's colours; agent-wiki
  * shared/notes/claude-code/2026-12-16-mod-colour-reach-dark-table-2.1.348.md). Every colour the mod draws starts here
- * but the few that are the mod's own (MOD_OWN, TRACKS) and the agent chips' shades (AGENT_SHADES). Measured again after each
+ * but the few that are the mod's own (MOD_OWN, TRACKS). Measured again after each
  * Claude Code update.
  */
 export const REFERENCE_COLOURS = {
@@ -174,22 +175,6 @@ export const AGENT_COLOURS = ['red', 'blue', 'green', 'yellow', 'purple', 'orang
 /** A colour an agent's definition may set. */
 export type AgentColour = (typeof AGENT_COLOURS)[number]
 
-/**
- * Each agent colour's shade on REFERENCE, as a role's offset there (#331: the mod's own, as the engine gives a mod no
- * agent colour), each within 25 degrees of the CSS colour of its name: where its chip starts (`chipFills`). The shade
- * itself is drawn nowhere (Q160).
- */
-const AGENT_SHADES = {
-  red: [0.423, 0.215, 30], // rgb(229,52,35)
-  blue: [0.392, 0.215, 264], // rgb(55,112,249)
-  green: [0.473, 0.17, 140], // rgb(71,160,49)
-  yellow: [0.6, 0.16, 100], // rgb(199,176,0)
-  purple: [0.403, 0.252, 305], // rgb(167,69,247)
-  orange: [0.492, 0.194, 58], // rgb(210,113,0)
-  pink: [0.437, 0.218, 350], // rgb(217,50,148)
-  cyan: [0.455, 0.111, 215], // rgb(0,147,171)
-} as const satisfies Record<AgentColour, readonly [number, number, number]>
-
 /** The fill of an agent colour's chip (#348): the block its agent's name is drawn on, in `chipText`. */
 export type Chip = `chip${Capitalize<AgentColour>}`
 
@@ -224,7 +209,7 @@ export type Hue = Exclude<Role, (typeof GREYS)[number]>
 
 /**
  * A `#rrggbb` colour for each role's words, and for each hue's marks (`claudeMark`), one with its word on dark; and
- * each agent colour's chip fill with the white its name takes on it (`chipText`), the same on every background.
+ * each agent colour's chip fill with the black its name takes on it (`chipText`), the same on every background.
  */
 export type Palette = Readonly<Record<Role | `${Hue}Mark` | Chip | 'chipText', string>>
 
@@ -360,7 +345,7 @@ export const kindOf = (background: string): Kind => (isDark(rgbOf(background)) ?
 type Offset = readonly [number, number, number]
 
 /**
- * One colour on a background, by its `offset` (a reference colour's, or an agent shade's): the step scaled by the room
+ * One colour on a background, by its `offset` (a reference colour's): the step scaled by the room
  * the background leaves, against REFERENCE's `referenceRoom`, then its contrast held by lightness between READABLE (or
  * `ceiling`, where that is lower: a colour no word is drawn in keeps its contrast) and `ceiling`. On a light background a
  * colour with an `aim` takes instead the lowest contrast at or above it (or at or above READABLE, where the aim is out of
@@ -408,29 +393,33 @@ function colourOn(background: Rgb, offset: Offset, referenceRoom: number, ceilin
 const ROLE_NAMES = Object.keys(ROLES) as Role[]
 const HUES = ROLE_NAMES.filter((role): role is Hue => !(GREYS as readonly Role[]).includes(role))
 
-/** The text of every chip: white, on light terminals too (#348, the owner's Q158). */
-const CHIP_TEXT: Rgb = [255, 255, 255]
+/** The text of every chip: black, on dark and light terminals alike, as the conversation's chips (#395, revising Q158). */
+const CHIP_TEXT: Rgb = [0, 0, 0]
 
 /**
- * Each agent colour's chip fill: its `shade` on REFERENCE (the colour its name had there), darkened by lightness
- * alone, its chroma giving way only where sRGB has no room, to the lightest at which CHIP_TEXT reads on it at READABLE.
+ * Each agent colour's chip fill: the conversation's chip for that colour, the dark theme's `<colour>_FOR_SUBAGENTS_ONLY`
+ * (#395), as it is where CHIP_TEXT reads on it at READABLE (all eight do), else lightened by lightness alone, its chroma
+ * giving way only where sRGB has no room, to the darkest at which CHIP_TEXT reads on it at READABLE.
  */
-function chipFills(shade: (colour: AgentColour) => Rgb): Record<Chip, Rgb> {
+function chipFills(): Record<Chip, Rgb> {
   const text = luminance(CHIP_TEXT)
 
   return Object.fromEntries(
     AGENT_COLOURS.map(colour => {
-      const [, chroma, hue] = AGENT_SHADES[colour]
-      const reads = (l: number) => ratio(text, luminance(colourAt(l, chroma, hue))) >= READABLE
-      let [breaks, keeps] = [lightness(shade(colour)), 0]
+      const conversation = rgbOf(REFERENCE_COLOURS[`${colour}_FOR_SUBAGENTS_ONLY`])
+      const reads = (fill: Rgb) => ratio(text, luminance(fill)) >= READABLE
 
-      if (reads(breaks)) {
-        keeps = breaks
-      } else {
-        for (let i = 0; i < 20; i++) {
-          const mid = (breaks + keeps) / 2
-          ;[breaks, keeps] = reads(mid) ? [breaks, mid] : [mid, keeps]
-        }
+      if (reads(conversation)) {
+        return [chipOf(colour), conversation]
+      }
+
+      const [l, a, b] = oklab(conversation)
+      const [chroma, hue] = [Math.hypot(a, b), (Math.atan2(b, a) * 180) / Math.PI]
+      let [breaks, keeps] = [l, 1]
+
+      for (let i = 0; i < 20; i++) {
+        const mid = (breaks + keeps) / 2
+        ;[breaks, keeps] = reads(colourAt(mid, chroma, hue)) ? [breaks, mid] : [mid, keeps]
       }
 
       return [chipOf(colour), colourAt(keeps, chroma, hue)]
@@ -546,10 +535,8 @@ export function palette(background: string): Palette {
     return last.palette
   }
 
-  const { room } = onReference()
-
   if (chips === undefined) {
-    chips = chipFills(colour => colourOn(REFERENCE_RGB, AGENT_SHADES[colour], room, Number.POSITIVE_INFINITY))
+    chips = chipFills()
   }
 
   // The `claude` role is the reference key `claude`, of the orange family: its words and marks alike at its aim.

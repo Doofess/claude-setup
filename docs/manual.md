@@ -122,8 +122,9 @@ The font is read when the session starts, so a font change needs a restart. In a
   and max a red bolt and letters in yellow and green by turns. Where words replace the icons, the `·` that stands for
   the bolt is in the text colour, as on the bar, in the transcript and the task list alike. The agent type is a chip
   of the colour the agent's definition sets (`color:` in its frontmatter: red, blue, green, yellow, purple, orange,
-  pink or cyan): the name in white, a space each side, on a block of that colour, the same block on a dark or a light
-  terminal, only as dark as white needs to read on it at 4.5:1 (so blue stays blue and yellow is a darker gold). An
+  pink or cyan): the name in black, a space each side, on a block of that colour, the same block on a dark or a light
+  terminal, the colour Claude Code's own chip for that agent takes in the conversation (its dark theme's), so the
+  agent rows match the agents the conversation names. An
   agent with none, or one the mod cannot read, a built-in one among them, keeps the name in the text colour, with no
   chip; so does every agent under `NO_COLOR`. The mod
   reads each definition once a session: the project's `.claude/agents` folder, then your own `~/.claude/agents`, and
@@ -148,7 +149,7 @@ colour as it can. Claude orange is the one exception (the prompt card, Opus, the
 and in the light theme the logo): its words and marks both take the lowest contrast of 4.5:1 or more, at the most
 colour the screen can show at that lightness, so it stays a vivid orange, not brown; the light theme's shimmer on it
 is as vivid at 7:1, a darker step, so the shimmer shows. An agent's chip is the one colour no background changes: its
-white name is read against its block, not against the terminal. Dimmed words (the turn-end line's `Baked for`, the
+black name is read against its block, not against the terminal. Dimmed words (the turn-end line's `Baked for`, the
 hint, the shell count) are the palette's own grey, Claude Code's dim grey on dark, not Claude Code's dim. On
 `#0C0C0C`, the reference background, every colour is its reference colour, exactly the dark theme's. With `NO_COLOR`
 set the mod draws no colour at all, its status bar included.
@@ -1124,9 +1125,10 @@ plugins and skills and the connectors out of Claude Code sessions (see
   bold, max is `warning` and `success` in turn, and Fable is a magenta of its own, chalk-animation's neon, its running
   row pulsing in it between its magenta and the palette's dim grey. Each colour a definition's `color:` may set (read
   by `hooks/definitions.ts` once per agent type and kept for the newest thousand types) has a chip, `chipRed` to
-  `chipCyan`, on which the agent's name is drawn in `chipText` (white): a shade of the mod's own on `#0C0C0C` (Claude
-  Code gives a mod none), within 25 degrees of the CSS colour of its name, darkened by lightness only as far as white
-  reads on it at 4.5:1, the same on every background. On every background the palette's tests try (`#0C0C0C`,
+  `chipCyan`, on which the agent's name is drawn in `chipText` (black): the conversation chip's colour, the dark
+  theme's `<colour>_FOR_SUBAGENTS_ONLY` (Claude Code gives a mod no agent colour, so the mod quotes the measured
+  table), lightened by lightness only where black would read on it below 4.5:1, which none does, the same on every
+  background. On every background the palette's tests try (`#0C0C0C`,
   mid-grey, Solarized dark and light, `#f6f5f3`, white) each colour but a chip's reads at 4.5:1 or more (a coloured
   word on the light ones at 7:1; the orange family, `ORANGE_FAMILY`, chosen by its keys, on a light background at the
   edge of sRGB's chroma, its hue held: `claude` at 4.5:1, about `#c94200` on `#f6f5f3`, and the theme's
