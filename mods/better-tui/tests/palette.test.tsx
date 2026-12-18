@@ -1,7 +1,7 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 import { conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks } from '../hooks/register'
-import { atGamutEdge, contrast, distance, hueGap, hueOf, luminance, oklab, rgb } from './colours'
+import { atGamutEdge, chromaOf, contrast, distance, hueGap, hueOf, luminance, oklab, rgb } from './colours'
 import { ICONS } from './engine'
 
 /**
@@ -284,31 +284,48 @@ test("each agent colour has one chip fill on every background, the conversation'
   }
 })
 
-test('on a light background the orange family, words and marks, reads at the lowest contrast of 4.5:1 or more, as vivid as sRGB holds there', () => {
-  // #385, the owner's pick of 2026-12-17 (option C of the lead's swatch): Claude orange, not brown, about #c8430b on
-  // #f6f5f3 at 4.52:1; it relaxes Q74's 7:1 words for orange alone. The reference orange is #d77757.
+/**
+ * Anthropic's orange, the primary accent of its brand guidelines (anthropics/skills, skills/brand-guidelines/SKILL.md:
+ * "Orange: `#d97757`"): OKLCH chroma 0.1308, hue 38.76.
+ */
+const ANTHROPIC_ORANGE = '#d97757'
+
+test("on a light background the orange family, words and marks, takes Anthropic's orange's hue and chroma at the lowest contrast of 4.5:1 or more", () => {
+  // #397, the owner's decisions of 2026-12-18, revising #385's vivid orange (about #c8430b on #f6f5f3, at the gamut's
+  // edge): Anthropic's #d97757, its lightness lowered only until it reads at 4.5:1, its chroma giving way only to sRGB.
+  // It still relaxes Q74's 7:1 words for orange alone.
   for (const background of [...LIGHT, '#fafafa']) {
     const p = palette(background)
 
     for (const role of ['claude', 'claudeMark'] as const) {
       const hex = p[role]
       const c = contrast(hex, background)
-      const off = hueGap(hueOf(hex), hueOf('#d77757'))
-      expect([background, role, c >= 4.5 && c < 4.6 ? 'lowest' : c, atGamutEdge(hex), off <= 1.5 ? 'hue' : off]).toEqual([background, role, 'lowest', true, 'hue'])
+      const off = hueGap(hueOf(hex), hueOf(ANTHROPIC_ORANGE))
+      // Its chroma within rounding, or less where sRGB cuts it at the gamut's edge; never more.
+      const gap = chromaOf(ANTHROPIC_ORANGE) - chromaOf(hex)
+      const chroma = gap > -0.003 && (gap < 0.003 || atGamutEdge(hex))
+      expect([background, role, c >= 4.5 && c < 4.6 ? 'lowest' : c, chroma ? 'chroma' : chromaOf(hex), off <= 1 ? 'hue' : off]).toEqual([
+        background,
+        role,
+        'lowest',
+        'chroma',
+        'hue',
+      ])
     }
   }
 
-  // The owner's pick, within a third of OKLab's just-noticeable difference (0.02).
-  const d = distance(palette('#f6f5f3').claude, '#c8430b')
-  expect(d < 0.007 ? 'the pick' : d).toBe('the pick')
+  // Worked out in Python from the published formulas (WCAG 2, Ottosson's OKLab), apart from the mod: #b35536 on
+  // #f6f5f3 at 4.51:1 and #b75839 on #FAFAFA at 4.50:1, each OKLCH chroma 0.131, hue 38.6.
+  expect([palette('#f6f5f3').claude, palette('#fafafa').claude]).toEqual(['#b35536', '#b75839'])
 })
 
-test('the orange family is chosen by role, not by colour: the reference orange corrected on its own moves by lightness alone', () => {
-  // #385's review: what is vivid is the `claude` role (and the theme keys drawn from it), not any colour equal to
-  // #d77757. On its own, at a mark's aim, it is 1.1.2's mark on #f6f5f3 (RELEASED below), its chroma kept.
+test('the orange family is chosen by role, not by colour: the reference orange corrected on its own keeps its own hue and chroma', () => {
+  // #385's review, held by #397: what takes Anthropic's orange is the `claude` role (and the theme keys drawn from it),
+  // not any colour equal to #d77757. On its own, at a mark's aim, #d77757 is 1.1.2's mark (RELEASED below), its own
+  // chroma 0.129 and hue 39.1 kept; the role's mark is Anthropic's orange there (worked in Python, the test above).
   expect(correct(REFERENCE_COLOURS.claude, '#f6f5f3', 4.5)).toBe('#b25637')
   expect(correct(REFERENCE_COLOURS.claude, '#fafafa', 4.5)).toBe('#b5593a')
-  expect(palette('#f6f5f3').claudeMark).not.toBe('#b25637')
+  expect([palette('#f6f5f3').claudeMark, palette('#fafafa').claudeMark]).toEqual(['#b35536', '#b75839'])
 })
 
 /**

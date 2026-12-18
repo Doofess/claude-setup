@@ -43,6 +43,12 @@ export const hueOf = (hex: string): number => {
   return ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360
 }
 
+/** OKLCH chroma. */
+export const chromaOf = (hex: string): number => {
+  const [, a, b] = oklab(hex)
+  return Math.hypot(a, b)
+}
+
 /** Degrees between two hues, either way round. */
 export const hueGap = (a: number, b: number): number => Math.abs(((a - b + 540) % 360) - 180)
 
