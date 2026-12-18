@@ -1,7 +1,7 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 import { chipFill, conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks } from '../hooks/register'
-import { atGamutEdge, chromaOf, contrast, distance, hueGap, hueOf, luminance, oklab, rgb } from './colours'
+import { ANTHROPIC_ORANGE, chromaOf, contrast, distance, hasAnthropicChroma, hueGap, hueOf, luminance, oklab, rgb } from './colours'
 import { ICONS } from './engine'
 
 /**
@@ -288,12 +288,6 @@ test("each agent colour has one chip fill on every background, the conversation'
   }
 })
 
-/**
- * Anthropic's orange, the primary accent of its brand guidelines (anthropics/skills, skills/brand-guidelines/SKILL.md:
- * "Orange: `#d97757`"): OKLCH chroma 0.1308, hue 38.76.
- */
-const ANTHROPIC_ORANGE = '#d97757'
-
 test("a chip fill black reads below 4.5:1 on is lightened by lightness alone to the darkest at which it reads, its hue held", () => {
   // #395's review: no agent colour of the dark theme needs it today, so the rule is tried on fills that do. Navy
   // (#1e3a8a) reads at 2.03:1 with black, Campbell's red (#c50f1f) at 3.46:1, a dark teal (#0e4a52) at 2.12:1.
@@ -321,10 +315,7 @@ test("on a light background the orange family, words and marks, takes Anthropic'
       const hex = p[role]
       const c = contrast(hex, background)
       const off = hueGap(hueOf(hex), hueOf(ANTHROPIC_ORANGE))
-      // Its chroma within rounding, or less where sRGB cuts it at the gamut's edge; never more.
-      const gap = chromaOf(ANTHROPIC_ORANGE) - chromaOf(hex)
-      const chroma = gap > -0.003 && (gap < 0.003 || atGamutEdge(hex))
-      expect([background, role, c >= 4.5 && c < 4.6 ? 'lowest' : c, chroma ? 'chroma' : chromaOf(hex), off <= 1 ? 'hue' : off]).toEqual([
+      expect([background, role, c >= 4.5 && c < 4.6 ? 'lowest' : c, hasAnthropicChroma(hex) ? 'chroma' : chromaOf(hex), off <= 1 ? 'hue' : off]).toEqual([
         background,
         role,
         'lowest',

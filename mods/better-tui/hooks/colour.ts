@@ -13,8 +13,8 @@
  * WORD and its mark (`claudeMark`: an icon, a card border) the lowest at or above READABLE, the lightness nearest the
  * background, where the most chroma fits (#321, the owner's Q74). The orange family (ORANGE_FAMILY, #385: Claude
  * orange's words and marks, and the theme keys drawn from `claude`) is the one whose hue and chroma change: on a light
- * background it takes those of Anthropic's orange, #d97757 (`orange`, #397), Claude orange at READABLE and its shimmer
- * at WORD. On REFERENCE every colour is its reference colour, a mark its word's, and `dim`
+ * background it takes those of Anthropic's orange, #d97757 (`orangeFamilyOn`, #397), Claude orange at READABLE and
+ * its shimmer at WORD. On REFERENCE every colour is its reference colour, a mark its word's, and `dim`
  * the grey Claude Code's dimColor draws, the dark theme's `inactive`, which the mod draws instead (Q76). An agent
  * colour's chip (#348), the block its agent's name is drawn on in black, is no background's: the conversation's chip
  * for that colour, the dark theme's `<colour>_FOR_SUBAGENTS_ONLY`, lightened by lightness only where black would read
@@ -315,9 +315,10 @@ const WORD = 7
 /**
  * The orange family (#385): the reference keys drawn from `claude` (the palette's `claude` role, its words and marks
  * alike, and these keys of the generated themes), each with the contrast it aims at on a light background, where it
- * takes ANTHROPIC_ORANGE's hue and chroma at the lowest contrast at or above that aim (`orange`). Claude orange aims at
- * READABLE, not WORD; its shimmer at WORD, a darker step, so the shimmer between the two shows (the owner's decisions
- * of 2026-12-17, #385; the hue and chroma of 2026-12-18, #397, revising #385's vivid orange at the gamut's edge).
+ * takes ANTHROPIC_ORANGE's hue and chroma at the lowest contrast at or above that aim (`orangeFamilyOn`). Claude
+ * orange aims at READABLE, not WORD; its shimmer at WORD, a darker step, so the shimmer between the two shows (the
+ * owner's decisions of 2026-12-17, #385; the hue and chroma of 2026-12-18, #397, revising #385's vivid orange at the
+ * gamut's edge).
  */
 const ORANGE_FAMILY = {
   claude: READABLE,
@@ -498,21 +499,22 @@ export function correct(colour: string, background: string, aim?: number): strin
 }
 
 /**
- * An orange family colour (ORANGE_FAMILY) moved to `background`: on a dark one as `correct` moves it; on a light one
- * ANTHROPIC_ORANGE's hue and chroma at the lowest contrast at or above `aim`, the chroma giving way only where sRGB
- * cannot hold it at that lightness.
+ * An orange family colour (ORANGE_FAMILY, its reference colour `colour`) on `background`: on a dark one `colour` as
+ * `correct` moves it; on a light one not `colour` but ANTHROPIC_ORANGE, whose hue and chroma (`oklch`, through
+ * `correct`'s offset) it takes at the lowest contrast at or above `aim`, the chroma giving way only where sRGB cannot
+ * hold it at that lightness.
  */
-function orange(colour: string, background: string, aim: number): string {
+function orangeFamilyOn(colour: string, background: string, aim: number): string {
   return isDark(rgbOf(background)) ? correct(colour, background) : correct(ANTHROPIC_ORANGE, background, aim)
 }
 
 /**
  * A reference key's colour on `background`, as the generated themes draw it: an agent colour's key
  * (`<colour>_FOR_SUBAGENTS_ONLY`, the conversation's chip) as the mod's own chip of that colour, the same on every
- * background (#395); an orange family key (ORANGE_FAMILY) as `orange` moves it at its aim; any other as the palette
- * moves a word drawn in its colour, where a hue's word (`permission`, a rainbow step) is that colour, at that word's aim
- * (WORD on a light background), else by `correct` alone. So the themes agree with the mod's own rows wherever the two
- * share a colour.
+ * background (#395); an orange family key (ORANGE_FAMILY) as `orangeFamilyOn` moves it at its aim; any other as the
+ * palette moves a word drawn in its colour, where a hue's word (`permission`, a rainbow step) is that colour, at that
+ * word's aim (WORD on a light background), else by `correct` alone. So the themes agree with the mod's own rows
+ * wherever the two share a colour.
  */
 export function correctKey(key: ReferenceKey, background: string): string {
   const hex = REFERENCE_COLOURS[key]
@@ -523,7 +525,7 @@ export function correctKey(key: ReferenceKey, background: string): string {
   }
 
   if (key in ORANGE_FAMILY) {
-    return orange(hex, background, ORANGE_FAMILY[key as keyof typeof ORANGE_FAMILY])
+    return orangeFamilyOn(hex, background, ORANGE_FAMILY[key as keyof typeof ORANGE_FAMILY])
   }
 
   return correct(hex, background, HUES.some(hue => ROLES[hue] === hex) ? WORD : undefined)
@@ -555,7 +557,7 @@ export function palette(background: string): Palette {
   }
 
   // The `claude` role is the reference key `claude`, of the orange family: its words and marks alike at its aim.
-  const on = (role: Role, aim?: number) => (role === 'claude' ? orange(ROLES.claude, key, ORANGE_FAMILY.claude) : correct(ROLES[role], key, aim))
+  const on = (role: Role, aim?: number) => (role === 'claude' ? orangeFamilyOn(ROLES.claude, key, ORANGE_FAMILY.claude) : correct(ROLES[role], key, aim))
   const made = Object.fromEntries([
     ...ROLE_NAMES.map(role => [role, on(role, (HUES as Role[]).includes(role) ? WORD : undefined)]),
     ...HUES.map(hue => [`${hue}Mark`, on(hue, READABLE)]),
