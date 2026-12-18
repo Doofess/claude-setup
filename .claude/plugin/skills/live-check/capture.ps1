@@ -525,6 +525,16 @@ function Read-Turns {
   try { if (Test-Path -LiteralPath $marker) { return , @([IO.File]::ReadAllLines($marker)) } } catch { }
   return , @()
 }
+# How many turns have ended, or -1 when the marker is there but cannot be read, three tries 50 ms apart. Why unknown
+# (PR #399 review round 2): Read-Turns reads a failed read as none, so a frame taken as the Stop hook wrote its line
+# would count as one where the turn still ran.
+function Read-TurnCount {
+  for ($try = 0; $try -lt 3; $try++) {
+    if (-not (Test-Path -LiteralPath $marker)) { return 0 }
+    try { return @([IO.File]::ReadAllLines($marker)).Count } catch { Start-Sleep -Milliseconds 50 }
+  }
+  return -1
+}
 # How many Reads of livecheck-hold.txt hold.py has held.
 function Read-Held {
   try { if (Test-Path -LiteralPath $holdMarker) { return @([IO.File]::ReadAllLines($holdMarker)).Count } } catch { }
@@ -537,20 +547,32 @@ function Read-Started {
 }
 # Whether a command's output row (`<local-command-stdout>`, or `-stderr` for one that fails, 2.1.337) reached the
 # transcript past byte $from: a built-in command such as /context runs no turn, so no Stop hook marks its end.
-function Test-CommandOutput([string]$path, [long]$from) { Test-Transcript $path $from '<local-command-std(out|err)>' }
-# Whether a user row, the one the engine writes as a typed prompt is sent, reached the transcript past byte $from.
-function Test-UserRow([string]$path, [long]$from) { Test-Transcript $path $from '"type"\s*:\s*"user"' }
-# Whether the transcript at $path holds $pattern past byte $from.
-function Test-Transcript([string]$path, [long]$from, [string]$pattern) {
-  if (-not $path -or -not (Test-Path -LiteralPath $path)) { return $false }
+function Test-CommandOutput([string]$path, [long]$from) { (Read-TranscriptPast $path $from) -cmatch '<local-command-std(out|err)>' }
+# Whether the user row the engine writes as -Then is sent, its message's content -Then's text, reached the transcript
+# past byte $from. Why that row alone (PR #399 review round 2): the engine writes other user rows a turn did not start
+# from (a task notification, a hook's or meta row, a tool result), so any user row would pass a -Then the demo dropped.
+function Test-ThenRow([string]$path, [long]$from) {
+  foreach ($line in ((Read-TranscriptPast $path $from) -split "`n")) {
+    if ($line -notmatch '"type"\s*:\s*"user"') { continue }
+    $row = try { $line | ConvertFrom-Json } catch { $null }   # a row still being written reads as none
+    if (-not $row -or $row.type -cne 'user' -or $row.isMeta) { continue }
+    $content = $row.message.content
+    $texts = if ($content -is [string]) { @($content) } else { @($content | Where-Object { $_.type -eq 'text' } | ForEach-Object { $_.text }) }
+    if (@($texts | Where-Object { "$_".Trim() -ceq $Then.Trim() }).Count) { return $true }
+  }
+  return $false
+}
+# The transcript at $path past byte $from, or '' where there is none or it cannot be read.
+function Read-TranscriptPast([string]$path, [long]$from) {
+  if (-not $path -or -not (Test-Path -LiteralPath $path)) { return '' }
   try {
     $fs = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
     try {
-      if ($fs.Length -le $from) { return $false }
+      if ($fs.Length -le $from) { return '' }
       [void]$fs.Seek($from, 'Begin')
-      return (New-Object IO.StreamReader $fs, ([Text.Encoding]::UTF8)).ReadToEnd() -cmatch $pattern
+      return (New-Object IO.StreamReader $fs, ([Text.Encoding]::UTF8)).ReadToEnd()
     } finally { $fs.Dispose() }
-  } catch { return $false }
+  } catch { return '' }
 }
 # Types -Then into the demo once its first turn has ended, then waits for the second turn's end ($thenEnded).
 function Send-Then {
@@ -578,6 +600,12 @@ function Send-Then {
   # Why the fallback (#226): a Stop hook given an empty transcript_path notes '', where no output row is ever found.
   $transcript = if ($ended.Count -and $ended[-1]) { $ended[-1] } else { $started }
   $from = if ($transcript -and (Test-Path -LiteralPath $transcript)) { (Get-Item -LiteralPath $transcript).Length } else { 0 }
+  # Why not typed (PR #399 review round 2): -BurstAfter tells the second turn running by its row past the transcript's
+  # length now, so with no path ('' as in #226) no frame could count, and a file not there yet would be read from 0.
+  if ($burstEarly -and -not ($transcript -and (Test-Path -LiteralPath $transcript -PathType Leaf))) {
+    Write-Output ("-Then was not typed: -BurstAfter tells the second turn running from the transcript, and the first " +
+      "turn's hooks named none there ('$transcript')"); return
+  }
   Write-Output "first turn ended: typing -Then into claude.exe $($demo[0].ProcessId)"
   $heldBefore = Read-Held
   $text = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Then))
@@ -818,12 +846,13 @@ try {
     # its prompt's user row reached the transcript before the frame was taken (no Stop marker alone proves a turn ran:
     # a swallowed -Then leaves an idle demo) and its Stop hook had not run once the frame was taken.
     $seenStart = $false
+    $endUnread = $false   # whether the frame $endedBy names is where the turn marker could not be read
     $endedBy = 0   # the frame by whose capture the second turn's Stop hook had run; 0 while it runs
     $firstRunning = 0; $lastRunning = 0
     for ($k = 0; $k -lt $Frames; $k++) {
       $due = $k * $Interval - $clock.ElapsedMilliseconds
       if ($due -gt 0) { Start-Sleep -Milliseconds $due }
-      if ($turnsBefore -ge 0 -and -not $seenStart) { $seenStart = Test-UserRow $thenTranscript $thenFrom }
+      if ($turnsBefore -ge 0 -and -not $seenStart) { $seenStart = Test-ThenRow $thenTranscript $thenFrom }
       $at = $clock.Elapsed.TotalSeconds
       $path = if ($Frames -gt 1) {
         [IO.Path]::Combine([IO.Path]::GetDirectoryName($Out), ('{0}-{1:D2}{2}' -f
@@ -835,7 +864,9 @@ try {
       [void][LiveW]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose()
       $bmp.Save($path); $bmp.Dispose()
       if ($turnsBefore -ge 0 -and -not $endedBy) {
-        if ((Read-Turns).Count -gt $turnsBefore) { $endedBy = $k + 1 }
+        $turnsNow = Read-TurnCount
+        if ($turnsNow -lt 0) { $endedBy = $k + 1; $endUnread = $true }   # unknown: no frame from here on counts
+        elseif ($turnsNow -gt $turnsBefore) { $endedBy = $k + 1 }
         elseif ($seenStart) { if (-not $firstRunning) { $firstRunning = $k + 1 }; $lastRunning = $k + 1 }
       }
       $line = "saved $path $($r.R - $r.L)x$($r.B - $r.T)"
@@ -844,14 +875,17 @@ try {
     }
     if ($turnsBefore -ge 0) {
       $turnShown = [bool]$firstRunning
+      if ($endUnread) {
+        Write-Output "its turn marker could not be read at frame ${endedBy}: no frame from there on counts as running"
+      }
       if ($firstRunning -eq 1 -and $lastRunning -eq $Frames) { Write-Output "the second turn ran through all $Frames frames" }
       elseif ($firstRunning) {
-        $tail = if ($endedBy) { "; it had ended by frame $endedBy" } else { '' }
+        $tail = if ($endedBy -and -not $endUnread) { "; it had ended by frame $endedBy" } else { '' }
         Write-Output "the second turn ran through frames $firstRunning to $lastRunning of $Frames$tail"
-      } elseif ($endedBy) { Write-Output 'the second turn ended before the burst: no frame shows it running' }
+      } elseif ($endedBy -and -not $endUnread) { Write-Output 'the second turn ended before the burst: no frame shows it running' }
       else {
-        Write-Output ("the second turn was not seen running: no user row of its prompt reached the transcript " +
-          "($thenTranscript), so no frame shows it")
+        Write-Output ("the second turn was not seen running: no user row holding -Then's text reached the transcript " +
+          "($thenTranscript) while its turn could be told running, so no frame shows it")
       }
     }
     $saved = $true

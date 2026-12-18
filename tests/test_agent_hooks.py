@@ -2427,7 +2427,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         # -BurstAfter starts it that long after -Then is typed, without waiting for the turn's Stop hook. The typed line
         # here is a turn of about 5 s: a wait, then the Stop hook.
         env, folder = self.fake_engine()
-        then = '%s & ping -n 6 127.0.0.1 >nul & call "%s" & exit' % (self.user_row(folder), os.path.join(folder, "stop.cmd"))
+        then = self.typed_turn(folder, 'ping -n 6 127.0.0.1 >nul & call "%s" & exit' % os.path.join(folder, "stop.cmd"))
         code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, "-Frames", "3", "-Interval",
                                                 "100", "-BurstAfter", "1", *self.GIVE_UP, env=dict(env, REAL_MS_SLEEP="1"))
         self.assertEqual(code, 0, out)
@@ -2437,28 +2437,71 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertFalse(os.path.exists(settings))
         self.assertEqual(glob.glob(settings[:-len(".json")] + ".*"), [])  # its markers go with it
 
-    def user_row(self, folder):
-        """A command for a typed line that appends the user row the engine writes when a prompt is sent."""
-        row = write(folder, "user.jsonl", '{"type":"user","message":{"role":"user","content":"go"}}\n')
-        return 'type "%s" >> "%s"' % (row, os.path.join(folder, "transcript.jsonl"))
+    def typed_turn(self, folder, rest, content=None, transcript=None):
+        """A typed line that first appends to the transcript the user row the engine writes as a prompt is sent, its
+        content the line itself (or content: a user row the line did not cause), then runs rest."""
+        row = os.path.join(folder, "user.jsonl")
+        then = 'type "%s" >> "%s" & %s' % (row, transcript or os.path.join(folder, "transcript.jsonl"), rest)
+        write(folder, "user.jsonl", json.dumps({"type": "user", "message": {"role": "user", "content":
+                                                then if content is None else content}}) + "\n")
+        return then
 
     def test_a_burst_whose_second_turn_was_never_seen_running_fails(self):
-        # PR #399 review 1: no Stop marker is no proof the turn ran. A -Then the TUI swallowed writes no user row, so
-        # its frames show an idle demo: the capture says so and fails.
+        # PR #399 review 1: no Stop marker is no proof the turn ran. A -Then the TUI swallowed writes no user row of
+        # its own, so its frames show an idle demo: the capture says so and fails. Round 2, finding 1: a user row the
+        # -Then did not cause (a task notification, a tool result) is no proof either.
         env, folder = self.fake_engine()
-        then = 'ping -n 6 127.0.0.1 >nul & call "%s" & exit' % os.path.join(folder, "stop.cmd")
-        code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, "-Frames", "3", "-Interval",
-                                                "100", "-BurstAfter", "1", *self.GIVE_UP, env=env)
-        self.assertEqual(code, 1, out)
-        self.assertIn("the second turn was not seen running", out)
-        self.assertNotIn("ran through", out)
-        self.assertRegex(out, r"(?s)-03\.png .*closed its window")
+        rest = 'ping -n 6 127.0.0.1 >nul & call "%s" & exit' % os.path.join(folder, "stop.cmd")
+        notification = [{"type": "text", "text": "<task-notification>done</task-notification>"}]
+        for then in (rest, self.typed_turn(folder, rest, content=notification)):
+            code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, "-Frames", "3",
+                                                    "-Interval", "100", "-BurstAfter", "1", *self.GIVE_UP,
+                                                    env=dict(env, REAL_MS_SLEEP="1"))
+            self.assertEqual(code, 1, out)
+            self.assertIn("the second turn was not seen running", out)
+            self.assertNotIn("ran through", out)
+            self.assertRegex(out, r"(?s)-03\.png .*closed its window")
+
+    def test_a_burst_whose_turn_marker_cannot_be_read_counts_no_frame_running_after_it(self):
+        # PR #399 review round 2, finding 1 (built-in): a read of the turn marker that fails as the Stop hook writes it
+        # read as no turn ended, so a frame taken after the turn's end counted as running. Here the Stop hook's line
+        # goes in under a lock held 6 s, past the burst's end.
+        env, folder = self.fake_engine()
+        lock = write(folder, "lock.ps1", (
+            "$m = [regex]::Matches([IO.File]::ReadAllText('%s'), '\"([^\"]+)\"')[1].Groups[1].Value\n"
+            "$fs = [IO.File]::Open($m, 'Append', 'Write', 'None')\n"
+            "$b = [Text.Encoding]::UTF8.GetBytes(\"ended`n\"); $fs.Write($b, 0, $b.Length); $fs.Flush()\n"
+            "Start-Sleep -Seconds 6; $fs.Dispose()\n") % os.path.join(folder, "stop.cmd"))
+        then = self.typed_turn(folder, 'ping -n 2 127.0.0.1 >nul & powershell -NoProfile -File "%s" & exit' % lock)
+        code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, "-Frames", "10", "-Interval",
+                                                "300", "-BurstAfter", "0", *self.GIVE_UP, env=dict(env, REAL_MS_SLEEP="1"))
+        self.addCleanup(lambda: time.sleep(7) or [os.remove(p) for p in glob.glob(settings[:-len(".json")] + ".*")])
+        self.assertNotIn("ran through all 10 frames", out)
+        self.assertRegex(out, r"its turn marker could not be read at frame \d+")
+
+    def test_a_burst_whose_transcript_is_unknown_at_the_typing_types_no_second_prompt(self):
+        # PR #399 review round 2, finding 3: the turn is measured in the transcript past its length at the typing, so a
+        # path the hooks gave as '' (#226) or a file not there yet would count no frame, or the first prompt's row.
+        env, folder = self.fake_engine()
+        missing = os.path.join(folder, "later.jsonl")
+        rest = 'ping -n 4 127.0.0.1 >nul & call "%s" & exit' % os.path.join(folder, "stop.cmd")
+        for path in ("", missing):
+            env["FAKE_STOP_INPUT"] = write(folder, "stop-%d.json" % len(path), json.dumps(
+                {"hook_event_name": "Stop", "transcript_path": path}))
+            then = self.typed_turn(folder, rest, transcript=missing)
+            code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, "-Frames", "2",
+                                                    "-BurstAfter", "1", *self.GIVE_UP, env=env)
+            self.assertEqual(code, 1, out)
+            self.assertIn("-Then was not typed", out)
+            self.assertIn("transcript", out)
+            self.assertNotIn("ran through", out)
+            self.assertFalse(os.path.exists(missing), out)  # never typed
 
     def test_a_burst_whose_second_turn_ends_during_it_names_the_frames_that_show_it_running(self):
         # PR #399 review 3, 4: a turn of about 2 s against a burst of 3.6 s. Its end is read after each frame is
         # taken, so the frames named as running are the ones taken before the Stop marker was seen.
         env, folder = self.fake_engine()
-        then = '%s & ping -n 3 127.0.0.1 >nul & call "%s" & exit' % (self.user_row(folder), os.path.join(folder, "stop.cmd"))
+        then = self.typed_turn(folder, 'ping -n 3 127.0.0.1 >nul & call "%s" & exit' % os.path.join(folder, "stop.cmd"))
         code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, "-Frames", "10", "-Interval",
                                                 "400", "-BurstAfter", "0", *self.GIVE_UP, env=dict(env, REAL_MS_SLEEP="1"))
         self.assertEqual(code, 0, out)
