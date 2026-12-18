@@ -18,8 +18,9 @@ let last: { background: string; theme: GeneratedTheme } | undefined
 
 /**
  * The generated theme of `background`'s kind (`kindOf`, the palette's rule), every reference key corrected for it
- * (`correctKey`: the orange family in Anthropic's orange on light, any other as the palette corrects a word in that
- * colour): on REFERENCE the reference colours themselves. Worked out once per background.
+ * (`correctKey`: the orange family in Anthropic's orange on light, the agent chips as the rows' own, the changed-word
+ * diff fills on light lightened under the diff's text, any other as the palette corrects a word in that colour): on
+ * REFERENCE the reference colours themselves. Worked out once per background.
  */
 export function generatedTheme(background: string): GeneratedTheme {
   const key = background.toLowerCase()
