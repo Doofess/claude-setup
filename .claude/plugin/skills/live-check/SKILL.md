@@ -42,9 +42,9 @@ Three scripts, run from the repo root with `pwsh -NoProfile -File`, and two run 
 
 One frame catches an animation only by luck, so a check of an animated colour or element (the logo's or spinner's shimmer, a spinner word) captures a burst with `-Frames <n>`, as the next bullets say.
 
-- `-Frames <n>` (2 to 30) takes `n` frames `-Interval` ms apart (50 to 2000, default 200), the first where one capture is taken, and stops the demo after the last. They are saved beside `-Out` in order, `<name>-01.png`, `<name>-02.png` and on (no `<name>.png`), each with its own `saved` line and its time from the first; where saving one runs past `-Interval`, the next is taken at once, and its time says so. Anything else, or an `-Interval` without `-Frames`, is refused (exit 1) before a window starts.
+- `-Frames <n>` (2 to 30) takes `n` frames `-Interval` ms apart (50 to 2000, default 200), the first where one capture is taken, and stops the demo after the last. They are saved beside `-Out` in order, `<name>-01.png`, `<name>-02.png` and on (no `<name>.png`), each with its own `saved` line and its time from the first; where saving one runs past `-Interval`, the next is taken at once, and its time says so. `-Frames 1`, the default, is one capture to `-Out`. A count outside 1 to 30, an interval outside its bounds, or an `-Interval` without a burst is refused (exit 1) before a window starts.
 - An animation runs only during a turn, so hold one through the burst: `-Tools -Lead <lead name> -Project <name> -Prompt "say hi" -Then "start an agent that reads livecheck-hold.txt in this folder" -Frames 10` (a project folder, below; "A demo with tools" says how the hold works). The capture follows the hold, so every frame is taken while the turn runs.
-- The burst's time, (`n` − 1) × `-Interval` ms, adds to the capture's: add it to the tool call's timeout.
+- The burst's time, (`n` − 1) × `-Interval` ms, adds to the capture's: give the tool call that much past the capture's longest run ("A plain-font demo" gives the sum), so with this recipe's `-Then` at least 510000 ms plus the burst's time.
 - Measure each frame with `contrast.py` as one capture, and report which frames show the animated colour.
 
 ## A demo with tools: -Tools
