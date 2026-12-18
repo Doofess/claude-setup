@@ -421,8 +421,10 @@ class RosterTest(unittest.TestCase):
             self.assertTrue([line for line in lines_with_text(text, "`-Frames") if "animat" in line], name)
             self.assertTrue([line for line in lines_with_text(text, "-Frames ")
                              if "-BurstAfter " in line and "-Then" in line], name)
-            # PR #399 live check: the first prompt's reply drew a colour emoji, a row under 4.5:1 that is no mod's.
-            self.assertIn('-Prompt "say hi in plain words, no emoji"', text, name)
+            # PR #399 live check: the first prompt's reply drew a colour emoji, a row under 4.5:1 that is no mod's, so
+            # the recipe's first prompt asks for none.
+            self.assertTrue([line for line in lines_with_text(text, "-BurstAfter")
+                             if re.search(r'-Prompt "[^"]*\bno emoji', line)], name)
 
     def test_every_bullet_starts_its_own_line(self):
         # PR #386 review: an edit ran two of the live-checker's bullets into one line, so the second read as part of the
