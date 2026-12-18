@@ -74,7 +74,7 @@ const markOf = (role: Role): keyof Palette => (role === 'text' || role === 'dim'
 
 /**
  * An agent's name on its row, after the verb, as runs of Text (#348): where its definition sets a colour and colour is
- * drawn, a chip (the name in white on its colour's fill, a space each side), else the name in the text colour; before
+ * drawn, a chip (the name in black on its colour's fill, a space each side), else the name in the text colour; before
  * it either way, outside the chip, a colon with a space each side in the text colour (#363, the owner's:
  * `Running Agent : <chip>`).
  */
