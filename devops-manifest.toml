@@ -152,9 +152,9 @@ decided = "#334"
 name = "better-tui reference colours"
 status = "shipped"
 area = "mod-dev"
-does = "One table of the colours Claude Code's dark theme draws (68 keys, measured on 2.1.348 by drawing each one, as no API returns them), the start of every colour better-tui draws or writes; pinned by a test and measured again by engine-scout after each Claude Code update, a changed value becoming a patch release. Built (#355): REFERENCE_COLOURS in mods/better-tui/hooks/colour.ts, pinned against the measured values in tests/palette.test.tsx, replacing the palette's quotes of 2.1.346 (dark inactive 168, not 153; ide rgb(76,138,209), not rgb(71,130,200)); beside it only the mod's own few colours (Fable's magenta, the meters' fills and tracks, GitLab's orange, Fable's gold, the pill), each as it is on #0C0C0C; the agent chips are the table's own <colour>_FOR_SUBAGENTS_ONLY keys (#395)."
+does = "One table of the colours Claude Code's dark theme draws (68 keys, measured on 2.1.352 by drawing each one, as no API returns them: 2.1.348's table with five changed, diffAdded, diffAddedWord, diffRemovedWord, bashMessageBackgroundColor and selectionBg, #398), the start of every colour better-tui draws or writes; pinned by a test and measured again by engine-scout after each Claude Code update, a changed value becoming a patch release. Built (#355): REFERENCE_COLOURS in mods/better-tui/hooks/colour.ts, pinned against the measured values in tests/palette.test.tsx, replacing the palette's quotes of 2.1.346 (dark inactive 168, not 153; ide rgb(76,138,209), not rgb(71,130,200)); beside it only the mod's own few colours (Fable's magenta, the meters' fills and tracks, GitLab's orange, Fable's gold, the pill), each as it is on #0C0C0C; the agent chips are the table's own <colour>_FOR_SUBAGENTS_ONLY keys (#395)."
 needs = ["feature:agent-engine-scout"]
-decided = "#353, #395"
+decided = "#353, #395, #398"
 
 [feature.better-tui-releases]
 name = "better-tui releases"
