@@ -149,7 +149,7 @@ A tool call shrunk to one short row: an icon and a few words.
 A subagent's row, drawn in the transcript and the task list: its head (its state in the transcript, the word `Agent` in the task list), its agent chip, model and effort, what it is doing, how long it has run and the tokens it has used.
 
 **Agent chip**:
-An agent's name in white on a block of its colour.
+An agent's name in black on a block of its colour, the colour the conversation's own chip for that agent takes.
 
 **Turn-end line**:
 The coloured line that closes each turn, with how long the turn took and when it finished.

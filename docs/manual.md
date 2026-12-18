@@ -122,8 +122,9 @@ The font is read when the session starts, so a font change needs a restart. In a
   and max a red bolt and letters in yellow and green by turns. Where words replace the icons, the `·` that stands for
   the bolt is in the text colour, as on the bar, in the transcript and the task list alike. The agent type is a chip
   of the colour the agent's definition sets (`color:` in its frontmatter: red, blue, green, yellow, purple, orange,
-  pink or cyan): the name in white, a space each side, on a block of that colour, the same block on a dark or a light
-  terminal, only as dark as white needs to read on it at 4.5:1 (so blue stays blue and yellow is a darker gold). An
+  pink or cyan): the name in black, a space each side, on a block of that colour, the same block on a dark or a light
+  terminal, the colour Claude Code's own chip for that agent takes in the conversation (its dark theme's), so the
+  agent rows match the agents the conversation names. An
   agent with none, or one the mod cannot read, a built-in one among them, keeps the name in the text colour, with no
   chip; so does every agent under `NO_COLOR`. The mod
   reads each definition once a session: the project's `.claude/agents` folder, then your own `~/.claude/agents`, and
@@ -138,17 +139,17 @@ The font is read when the session starts, so a font change needs a restart. In a
   the transcript, so an agent the mod never saw start (after a reload) gets its chip once its definition is read.
 
 Every colour the mod draws itself comes from one palette, worked out from the terminal background. Each starts as a
-reference colour, one of the 68 colours Claude Code's dark theme draws (measured on Claude Code 2.1.348), or one of
+reference colour, one of the 68 colours Claude Code's dark theme draws (measured on Claude Code 2.1.352), or one of
 the mod's own few, and colour correction moves it to the background: it keeps its hue and steps away from the
 background in lightness, lighter on a dark background and darker on a light one (or lighter on a mid-grey where
 darker cannot read), and is held between readable (4.5:1) and the contrast it has on dark; a colour no word is drawn
 in, such as a meter's empty cells, keeps the contrast it has on dark. On a light background a coloured word takes the
 lowest contrast of 7:1 or more and a mark (an icon, a card's border) of 4.5:1 or more, so each keeps as much of its
 colour as it can. Claude orange is the one exception (the prompt card, Opus, the turn-end star, the bar's orange meter,
-and in the light theme the logo): its words and marks both take the lowest contrast of 4.5:1 or more, at the most
-colour the screen can show at that lightness, so it stays a vivid orange, not brown; the light theme's shimmer on it
-is as vivid at 7:1, a darker step, so the shimmer shows. An agent's chip is the one colour no background changes: its
-white name is read against its block, not against the terminal. Dimmed words (the turn-end line's `Baked for`, the
+and in the light theme the logo): its words and marks both take Anthropic's orange, `#d97757`, its hue and colour
+held and its lightness lowered only to the lowest contrast of 4.5:1 or more, a darker terracotta; the light theme's
+shimmer on it is the same orange at 7:1, a darker step, so the shimmer shows. An agent's chip is the one colour no background changes: its
+black name is read against its block, not against the terminal. Dimmed words (the turn-end line's `Baked for`, the
 hint, the shell count) are the palette's own grey, Claude Code's dim grey on dark, not Claude Code's dim. On
 `#0C0C0C`, the reference background, every colour is its reference colour, exactly the dark theme's. With `NO_COLOR`
 set the mod draws no colour at all, its status bar included.
@@ -182,7 +183,8 @@ with no restart. A settings file that goes missing or is half written leaves the
 The plugin ships no theme file and works with whichever Claude Code theme you use: under the plain ones its prompt card
 has no grey bar behind it. It writes two generated themes, `better-tui-dark` and `better-tui-light`, in the config
 folder's `themes` (`CLAUDE_CONFIG_DIR`, else `~/.claude`): each the reference colours after colour correction for the
-latest background of its kind, `base` dark or light. A session writes only its own kind's, at its start and when the
+latest background of its kind, `base` dark or light, but for the conversation's agent chips, which keep the dark
+theme's fills, the agent rows' own, on every background. A session writes only its own kind's, at its start and when the
 background changes, and only when the file's text would change; never while it draws, and none under `NO_COLOR`. A
 session that read no background (a headless `claude -p`, a terminal the mod cannot read) writes its fallback's kind
 only where that file does not exist yet, and never overwrites one. `/theme` lists them as "better-tui dark" and "better-tui light";
@@ -1114,7 +1116,7 @@ plugins and skills and the connectors out of Claude Code sessions (see
 - Every colour of the bar and the cards comes from the mod's palette
   (`mods/better-tui/hooks/colour.ts`), built once for each terminal background `hooks/background.ts` finds (at the
   session's start and when Terminal's settings change; a draw only reads it) by colour correction (`correct`) from the
-  reference colours (`REFERENCE_COLOURS`, the dark theme's 68 keys as measured on 2.1.348), each role named after the
+  reference colours (`REFERENCE_COLOURS`, the dark theme's 68 keys as measured on 2.1.352), each role named after the
   dark theme key whose colour it keeps on `#0C0C0C` (Opus `claude`, Sonnet `ide`, Haiku `planMode`, Mythos `text`;
   effort `success`, `warning`, `error`, xhigh `autoAccept`; the repo and session time `permission`, but for the colon
   and the time after `Time` in words, `text`; dimmed words `dim`, the theme's `inactive`), the meters' green and
@@ -1124,13 +1126,14 @@ plugins and skills and the connectors out of Claude Code sessions (see
   bold, max is `warning` and `success` in turn, and Fable is a magenta of its own, chalk-animation's neon, its running
   row pulsing in it between its magenta and the palette's dim grey. Each colour a definition's `color:` may set (read
   by `hooks/definitions.ts` once per agent type and kept for the newest thousand types) has a chip, `chipRed` to
-  `chipCyan`, on which the agent's name is drawn in `chipText` (white): a shade of the mod's own on `#0C0C0C` (Claude
-  Code gives a mod none), within 25 degrees of the CSS colour of its name, darkened by lightness only as far as white
-  reads on it at 4.5:1, the same on every background. On every background the palette's tests try (`#0C0C0C`,
+  `chipCyan`, on which the agent's name is drawn in `chipText` (black): the conversation chip's colour, the dark
+  theme's `<colour>_FOR_SUBAGENTS_ONLY` (Claude Code gives a mod no agent colour, so the mod quotes the measured
+  table), lightened by lightness only where black would read on it below 4.5:1, which none does, the same on every
+  background. On every background the palette's tests try (`#0C0C0C`,
   mid-grey, Solarized dark and light, `#f6f5f3`, white) each colour but a chip's reads at 4.5:1 or more (a coloured
-  word on the light ones at 7:1; the orange family, `ORANGE_FAMILY`, chosen by its keys, on a light background at the
-  edge of sRGB's chroma, its hue held: `claude` at 4.5:1, about `#c94200` on `#f6f5f3`, and the theme's
-  `claudeShimmer` at 7:1, about `#913700`), and no model's colour sits within 0.05 in OKLab of an effort level's or
+  word on the light ones at 7:1; the orange family, `ORANGE_FAMILY`, chosen by its keys, on a light background in
+  Anthropic's orange's OKLCH hue and chroma, `#d97757`'s, its chroma giving way only where sRGB cannot hold it:
+  `claude` at 4.5:1, `#b35536` on `#f6f5f3`, and the theme's `claudeShimmer` at 7:1, `#913616`), and no model's colour sits within 0.05 in OKLab of an effort level's or
   another model's (on mid-grey, where readable leaves little colour, within 0.02). The icons depend on the Nerd Font's
   glyph widths, so a different scheme or font gives a different screen.
 

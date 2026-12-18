@@ -12,13 +12,14 @@
  * outside sRGB only its chroma gives way. On a light background a hue's word takes the lowest contrast at or above
  * WORD and its mark (`claudeMark`: an icon, a card border) the lowest at or above READABLE, the lightness nearest the
  * background, where the most chroma fits (#321, the owner's Q74). The orange family (ORANGE_FAMILY, #385: Claude
- * orange's words and marks, and the theme keys drawn from `claude`) is the one whose chroma changes: on a light
- * background it is raised to the most sRGB holds at that lightness and its hue (`vivid`), the hue held, Claude orange
- * at READABLE and its shimmer at WORD. On REFERENCE every colour is its reference colour, a mark its word's, and `dim`
+ * orange's words and marks, and the theme keys drawn from `claude`) is the one whose hue and chroma change: on a light
+ * background it takes those of Anthropic's orange, #d97757 (`orangeFamilyOn`, #397), Claude orange at READABLE and
+ * its shimmer at WORD. On REFERENCE every colour is its reference colour, a mark its word's, and `dim`
  * the grey Claude Code's dimColor draws, the dark theme's `inactive`, which the mod draws instead (Q76). An agent
- * colour's chip (#348), the block its agent's name is drawn on in white, is no background's: its shade on REFERENCE
- * (AGENT_SHADES), darkened by lightness only as far as white reads on it at READABLE, the same on every background
- * (the owner's Q158); the agent colour has no other (Q160).
+ * colour's chip (#348), the block its agent's name is drawn on in black, is no background's: the conversation's chip
+ * for that colour, the dark theme's `<colour>_FOR_SUBAGENTS_ONLY`, lightened by lightness only where black would read
+ * on it below READABLE (none does), the same on every background (#395, the owner's, revising Q158); the agent colour
+ * has no other (Q160).
  *
  * Building a palette converts colours; asking again for the one built converts nothing, and a draw reads the one
  * the hooks module built when it found the background. `conversions` counts each conversion, so a test can see it.
@@ -31,10 +32,11 @@
 export const REFERENCE = '#0C0C0C'
 
 /**
- * The reference colours: every key of Claude Code's dark theme as it draws on 2.1.348, on REFERENCE, measured by
+ * The reference colours: every key of Claude Code's dark theme as it draws on 2.1.352, on REFERENCE, measured by
  * drawing each one (no API returns a theme's colours; agent-wiki
- * shared/notes/claude-code/2026-12-16-mod-colour-reach-dark-table-2.1.348.md). Every colour the mod draws starts here
- * but the few that are the mod's own (MOD_OWN, TRACKS) and the agent chips' shades (AGENT_SHADES). Measured again after each
+ * shared/notes/claude-code/2026-12-16-mod-colour-reach-dark-table-2.1.348.md, and for the five 2.1.352 changed,
+ * shared/notes/claude-code/2026-12-18-dark-table-2.1.352.md). Every colour the mod draws starts here
+ * but the few that are the mod's own (MOD_OWN, TRACKS). Measured again after each
  * Claude Code update.
  */
 export const REFERENCE_COLOURS = {
@@ -77,17 +79,17 @@ export const REFERENCE_COLOURS = {
   rainbow_indigo_shimmer: '#c3b4e6',
   rainbow_violet: '#c882b4',
   rainbow_violet_shimmer: '#e6b4d2',
-  diffAdded: '#225c2b',
+  diffAdded: '#184c19',
   diffRemoved: '#7a2936',
   diffAddedDimmed: '#47584a',
   diffRemovedDimmed: '#69484d',
-  diffAddedWord: '#38a660',
-  diffRemovedWord: '#b3596b',
+  diffAddedWord: '#147d19',
+  diffRemovedWord: '#a53c4b',
   userMessageBackground: '#323232',
   userMessageBackgroundHover: '#3d3d3d',
-  bashMessageBackgroundColor: '#413c41',
+  bashMessageBackgroundColor: '#323232',
   memoryBackgroundColor: '#374146',
-  selectionBg: '#264f78',
+  selectionBg: '#194c7f',
   composerSidebarBackground: '#262626',
   rate_limit_fill: '#b1b9f9',
   rate_limit_empty: '#505370',
@@ -174,22 +176,6 @@ export const AGENT_COLOURS = ['red', 'blue', 'green', 'yellow', 'purple', 'orang
 /** A colour an agent's definition may set. */
 export type AgentColour = (typeof AGENT_COLOURS)[number]
 
-/**
- * Each agent colour's shade on REFERENCE, as a role's offset there (#331: the mod's own, as the engine gives a mod no
- * agent colour), each within 25 degrees of the CSS colour of its name: where its chip starts (`chipFills`). The shade
- * itself is drawn nowhere (Q160).
- */
-const AGENT_SHADES = {
-  red: [0.423, 0.215, 30], // rgb(229,52,35)
-  blue: [0.392, 0.215, 264], // rgb(55,112,249)
-  green: [0.473, 0.17, 140], // rgb(71,160,49)
-  yellow: [0.6, 0.16, 100], // rgb(199,176,0)
-  purple: [0.403, 0.252, 305], // rgb(167,69,247)
-  orange: [0.492, 0.194, 58], // rgb(210,113,0)
-  pink: [0.437, 0.218, 350], // rgb(217,50,148)
-  cyan: [0.455, 0.111, 215], // rgb(0,147,171)
-} as const satisfies Record<AgentColour, readonly [number, number, number]>
-
 /** The fill of an agent colour's chip (#348): the block its agent's name is drawn on, in `chipText`. */
 export type Chip = `chip${Capitalize<AgentColour>}`
 
@@ -224,7 +210,7 @@ export type Hue = Exclude<Role, (typeof GREYS)[number]>
 
 /**
  * A `#rrggbb` colour for each role's words, and for each hue's marks (`claudeMark`), one with its word on dark; and
- * each agent colour's chip fill with the white its name takes on it (`chipText`), the same on every background.
+ * each agent colour's chip fill with the black its name takes on it (`chipText`), the same on every background.
  */
 export type Palette = Readonly<Record<Role | `${Hue}Mark` | Chip | 'chipText', string>>
 
@@ -329,10 +315,10 @@ const WORD = 7
 /**
  * The orange family (#385): the reference keys drawn from `claude` (the palette's `claude` role, its words and marks
  * alike, and these keys of the generated themes), each with the contrast it aims at on a light background, where it
- * takes the lowest contrast at or above that aim at the most chroma sRGB holds at that lightness and its hue (`vivid`):
- * Claude orange, where its own chroma at that lightness is a brown (the owner's pick of 2026-12-17, about #c8430b on
- * #f6f5f3). Claude orange aims at READABLE, not WORD; its shimmer at WORD, a darker step, so the shimmer between the
- * two shows (the owner's decision, same day).
+ * takes ANTHROPIC_ORANGE's hue and chroma at the lowest contrast at or above that aim (`orangeFamilyOn`). Claude
+ * orange aims at READABLE, not WORD; its shimmer at WORD, a darker step, so the shimmer between the two shows (the
+ * owner's decisions of 2026-12-17, #385; the hue and chroma of 2026-12-18, #397, revising #385's vivid orange at the
+ * gamut's edge).
  */
 const ORANGE_FAMILY = {
   claude: READABLE,
@@ -341,8 +327,12 @@ const ORANGE_FAMILY = {
   claudeShimmer: WORD,
 } as const satisfies Partial<Record<ReferenceKey, number>>
 
-/** A chroma beyond any sRGB holds (about 0.32 at most): from it, `colourAt` gives way to the gamut's edge. */
-const VIVID = 0.4
+/**
+ * Anthropic's orange, the primary accent of its brand guidelines (anthropics/skills, skills/brand-guidelines/SKILL.md),
+ * whose hue and chroma the orange family takes on a light background (#397). The dark theme's `claude`, #d77757, is
+ * essentially the same colour.
+ */
+const ANTHROPIC_ORANGE = '#d97757'
 
 /**
  * Whether colours on a background go lighter than it: below OKLab lightness 0.5, and from it where even black cannot
@@ -360,7 +350,7 @@ export const kindOf = (background: string): Kind => (isDark(rgbOf(background)) ?
 type Offset = readonly [number, number, number]
 
 /**
- * One colour on a background, by its `offset` (a reference colour's, or an agent shade's): the step scaled by the room
+ * One colour on a background, by its `offset` (a reference colour's): the step scaled by the room
  * the background leaves, against REFERENCE's `referenceRoom`, then its contrast held by lightness between READABLE (or
  * `ceiling`, where that is lower: a colour no word is drawn in keeps its contrast) and `ceiling`. On a light background a
  * colour with an `aim` takes instead the lowest contrast at or above it (or at or above READABLE, where the aim is out of
@@ -408,33 +398,50 @@ function colourOn(background: Rgb, offset: Offset, referenceRoom: number, ceilin
 const ROLE_NAMES = Object.keys(ROLES) as Role[]
 const HUES = ROLE_NAMES.filter((role): role is Hue => !(GREYS as readonly Role[]).includes(role))
 
-/** The text of every chip: white, on light terminals too (#348, the owner's Q158). */
-const CHIP_TEXT: Rgb = [255, 255, 255]
+/** The text of every chip: black, on dark and light terminals alike, as the conversation's chips (#395, revising Q158). */
+const CHIP_TEXT: Rgb = [0, 0, 0]
+
+/** OKLCH of an sRGB colour: OKLab's lightness, its chroma, and its hue in degrees from 0 to 360. */
+function oklch(rgb: Rgb): Rgb {
+  const [l, a, b] = oklab(rgb)
+
+  return [l, Math.hypot(a, b), ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360]
+}
 
 /**
- * Each agent colour's chip fill: its `shade` on REFERENCE (the colour its name had there), darkened by lightness
- * alone, its chroma giving way only where sRGB has no room, to the lightest at which CHIP_TEXT reads on it at READABLE.
+ * A chip's fill from the colour it starts at: the colour as it is where CHIP_TEXT reads on it at READABLE, else
+ * lightened by lightness alone, its chroma giving way only where sRGB has no room, to the darkest at which CHIP_TEXT
+ * reads on it at READABLE.
  */
-function chipFills(shade: (colour: AgentColour) => Rgb): Record<Chip, Rgb> {
+function fillFrom(start: Rgb): Rgb {
   const text = luminance(CHIP_TEXT)
+  const reads = (fill: Rgb) => ratio(text, luminance(fill)) >= READABLE
 
+  if (reads(start)) {
+    return start
+  }
+
+  const [l, chroma, hue] = oklch(start)
+  let [breaks, keeps] = [l, 1]
+
+  for (let i = 0; i < 20; i++) {
+    const mid = (breaks + keeps) / 2
+    ;[breaks, keeps] = reads(colourAt(mid, chroma, hue)) ? [breaks, mid] : [mid, keeps]
+  }
+
+  return colourAt(keeps, chroma, hue)
+}
+
+/** The fill a chip starting at `colour` (`#rrggbb` or `#rgb`) takes (`fillFrom`): each agent colour's starts at its conversation chip's. */
+export const chipFill = (colour: string): string => hexOf(fillFrom(rgbOf(colour)))
+
+/**
+ * Each agent colour's chip fill: the conversation's chip for that colour, the dark theme's `<colour>_FOR_SUBAGENTS_ONLY`
+ * (#395), as `fillFrom` takes it (all eight read as they are).
+ */
+function chipFills(): Record<Chip, Rgb> {
   return Object.fromEntries(
-    AGENT_COLOURS.map(colour => {
-      const [, chroma, hue] = AGENT_SHADES[colour]
-      const reads = (l: number) => ratio(text, luminance(colourAt(l, chroma, hue))) >= READABLE
-      let [breaks, keeps] = [lightness(shade(colour)), 0]
-
-      if (reads(breaks)) {
-        keeps = breaks
-      } else {
-        for (let i = 0; i < 20; i++) {
-          const mid = (breaks + keeps) / 2
-          ;[breaks, keeps] = reads(mid) ? [breaks, mid] : [mid, keeps]
-        }
-      }
-
-      return [chipOf(colour), colourAt(keeps, chroma, hue)]
-    }),
+    AGENT_COLOURS.map(colour => [chipOf(colour), fillFrom(rgbOf(REFERENCE_COLOURS[`${colour}_FOR_SUBAGENTS_ONLY`]))]),
   ) as Record<Chip, Rgb>
 }
 
@@ -463,9 +470,8 @@ function offsetOf(rgb: Rgb): { offset: Offset; ceiling: number } {
   let found = offsets.get(key)
 
   if (found === undefined) {
-    const [l, a, b] = oklab(rgb)
-    const hue = ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360
-    found = { offset: [l - onReference().base, Math.hypot(a, b), hue], ceiling: ratio(luminance(rgb), luminance(REFERENCE_RGB)) }
+    const [l, chroma, hue] = oklch(rgb)
+    found = { offset: [l - onReference().base, chroma, hue], ceiling: ratio(luminance(rgb), luminance(REFERENCE_RGB)) }
     offsets.set(key, found)
   }
 
@@ -493,35 +499,33 @@ export function correct(colour: string, background: string, aim?: number): strin
 }
 
 /**
- * An orange family colour (ORANGE_FAMILY) moved to `background`: on a dark one as `correct` moves it; on a light one at
- * the lowest contrast at or above `aim`, its chroma raised to the most sRGB holds at that lightness and its hue.
+ * An orange family colour (ORANGE_FAMILY, its reference colour `colour`) on `background`: on a dark one `colour` as
+ * `correct` moves it; on a light one not `colour` but ANTHROPIC_ORANGE, whose hue and chroma (`oklch`, through
+ * `correct`'s offset) it takes at the lowest contrast at or above `aim`, the chroma giving way only where sRGB cannot
+ * hold it at that lightness.
  */
-function vivid(colour: string, background: string, aim: number): string {
-  const on = rgbOf(background)
-
-  if (isDark(on)) {
-    return correct(colour, background)
-  }
-
-  const {
-    offset: [step, , hue],
-    ceiling,
-  } = offsetOf(rgbOf(colour))
-
-  return hexOf(colourOn(on, [step, VIVID, hue], onReference().room, ceiling, aim))
+function orangeFamilyOn(colour: string, background: string, aim: number): string {
+  return isDark(rgbOf(background)) ? correct(colour, background) : correct(ANTHROPIC_ORANGE, background, aim)
 }
 
 /**
- * A reference key's colour on `background`, as the generated themes draw it: an orange family key (ORANGE_FAMILY) as
- * `vivid` moves it at its aim; any other as the palette moves a word drawn in its colour, where a hue's word
- * (`permission`, a rainbow step) is that colour, at that word's aim (WORD on a light background), else by `correct`
- * alone. So the themes agree with the mod's own rows wherever the two share a colour.
+ * A reference key's colour on `background`, as the generated themes draw it: an agent colour's key
+ * (`<colour>_FOR_SUBAGENTS_ONLY`, the conversation's chip) as the mod's own chip of that colour, the same on every
+ * background (#395); an orange family key (ORANGE_FAMILY) as `orangeFamilyOn` moves it at its aim; any other as the
+ * palette moves a word drawn in its colour, where a hue's word (`permission`, a rainbow step) is that colour, at that
+ * word's aim (WORD on a light background), else by `correct` alone. So the themes agree with the mod's own rows
+ * wherever the two share a colour.
  */
 export function correctKey(key: ReferenceKey, background: string): string {
   const hex = REFERENCE_COLOURS[key]
+  const agent = AGENT_COLOURS.find(colour => key === `${colour}_FOR_SUBAGENTS_ONLY`)
+
+  if (agent !== undefined) {
+    return hexOf(builtChips()[chipOf(agent)])
+  }
 
   if (key in ORANGE_FAMILY) {
-    return vivid(hex, background, ORANGE_FAMILY[key as keyof typeof ORANGE_FAMILY])
+    return orangeFamilyOn(hex, background, ORANGE_FAMILY[key as keyof typeof ORANGE_FAMILY])
   }
 
   return correct(hex, background, HUES.some(hue => ROLES[hue] === hex) ? WORD : undefined)
@@ -529,6 +533,12 @@ export function correctKey(key: ReferenceKey, background: string): string {
 
 /** The chips, which no background changes, built once. */
 let chips: Record<Chip, Rgb> | undefined
+
+const builtChips = (): Record<Chip, Rgb> => {
+  chips ??= chipFills()
+  return chips
+}
+
 let last: { background: string; palette: Palette; tracks: Tracks } | undefined
 
 /** Each meter level's unfilled cells on `background`, built with its palette (`palette`), kept as it is. */
@@ -546,18 +556,12 @@ export function palette(background: string): Palette {
     return last.palette
   }
 
-  const { room } = onReference()
-
-  if (chips === undefined) {
-    chips = chipFills(colour => colourOn(REFERENCE_RGB, AGENT_SHADES[colour], room, Number.POSITIVE_INFINITY))
-  }
-
   // The `claude` role is the reference key `claude`, of the orange family: its words and marks alike at its aim.
-  const on = (role: Role, aim?: number) => (role === 'claude' ? vivid(ROLES.claude, key, ORANGE_FAMILY.claude) : correct(ROLES[role], key, aim))
+  const on = (role: Role, aim?: number) => (role === 'claude' ? orangeFamilyOn(ROLES.claude, key, ORANGE_FAMILY.claude) : correct(ROLES[role], key, aim))
   const made = Object.fromEntries([
     ...ROLE_NAMES.map(role => [role, on(role, (HUES as Role[]).includes(role) ? WORD : undefined)]),
     ...HUES.map(hue => [`${hue}Mark`, on(hue, READABLE)]),
-    ...Object.entries(chips).map(([chip, c]) => [chip, hexOf(c)]),
+    ...Object.entries(builtChips()).map(([chip, c]) => [chip, hexOf(c)]),
     ['chipText', hexOf(CHIP_TEXT)],
   ]) as Palette
   const levels = Object.fromEntries((Object.keys(TRACKS) as Level[]).map(level => [level, correct(TRACKS[level], key)])) as Tracks

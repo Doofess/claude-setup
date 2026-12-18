@@ -857,7 +857,7 @@ const nameLook = async ($: Raise, type: string, toolUseId: string) => {
   return [name?.props.color, name?.props.backgroundColor]
 }
 
-/** A chip's look: white on its agent colour's fill (#348). */
+/** A chip's look: black on its agent colour's fill (#348, #395). */
 const chip = (fill: keyof typeof INK) => [INK.chipText, INK[fill]]
 
 /** A name with no chip: the text colour, no fill. */
@@ -961,8 +961,9 @@ const looks = async (ui: { findAll: (q: { type: 'Text' }) => Promise<{ text: str
   (await ui.findAll({ type: 'Text' })).map(t => [t.text, t.props.color, t.props.backgroundColor, t.props.bold === true])
 
 for (const background of [REFERENCE, '#f6f5f3']) {
-  test(`on ${background} an agent's name is a chip, white on its colour's fill with a space each side, for a dark colour and a light one`, async ($, on) => {
-    // #348 (the owner's Q152 to Q154, Q158): the same chip on a dark and a light terminal; the separator after it as before.
+  test(`on ${background} an agent's name is a chip, black on its colour's fill with a space each side, for a dark colour and a light one`, async ($, on) => {
+    // #348 (the owner's Q152 to Q154): the same chip on a dark and a light terminal; the separator after it as before.
+    // #395 (the owner's, revising Q158): the name black, as on the conversation's chips, the fill the conversation's.
     mock.clock(on)
     engine(on, {}, { status: 'completed' }, 'claude-sonnet-5-5', { TERMINAL_BACKGROUND: background })
     files(on, { [`${PROJECT_AGENTS}/blue.md`]: definition('blue-agent', 'blue'), [`${PROJECT_AGENTS}/yellow.md`]: definition('yellow-agent', 'yellow') })
@@ -979,7 +980,7 @@ for (const background of [REFERENCE, '#f6f5f3']) {
       expect((await looks(running)).slice(1, 5)).toEqual([
         ['Running Agent', ink.permission, undefined, true],
         [' : ', ink.text, undefined, false],
-        [` ${type} `, '#ffffff', fill, false],
+        [` ${type} `, '#000000', fill, false],
         [' · ', ink.text, undefined, false],
       ])
       await running.unmount()
@@ -990,7 +991,7 @@ for (const background of [REFERENCE, '#f6f5f3']) {
       expect((await looks(unseen)).slice(1)).toEqual([
         ['Ran Agent', ink.permission, undefined, true],
         [' : ', ink.text, undefined, false],
-        [` ${type} `, '#ffffff', fill, false],
+        [` ${type} `, '#000000', fill, false],
         ['  Implement Task 1', ink.text, undefined, false],
       ])
       await unseen.unmount()

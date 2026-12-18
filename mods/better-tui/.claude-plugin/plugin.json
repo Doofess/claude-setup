@@ -1,7 +1,8 @@
 {
   "name": "better-tui",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "description": "Draws a status bar and prompt and agent cards that make a long Claude Code session easier to scan.",
   "author": { "name": "Doofess" },
+  "license": "MIT",
   "types": "./types/index.d.ts"
 }

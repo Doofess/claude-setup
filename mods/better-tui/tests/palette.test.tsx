@@ -1,15 +1,19 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
-import { conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks } from '../hooks/register'
-import { atGamutEdge, contrast, distance, hueGap, hueOf, luminance, oklab, rgb } from './colours'
+import { chipFill, conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks } from '../hooks/register'
+import { ANTHROPIC_ORANGE, chromaOf, contrast, distance, hasAnthropicChroma, hueGap, hueOf, luminance, oklab, rgb } from './colours'
 import { ICONS } from './engine'
 
 /**
- * The reference colours: Claude Code's dark theme on 2.1.348, every key drawn as `<Text color=key>` and as its
+ * The reference colours: Claude Code's dark theme on 2.1.352, every key drawn as `<Text color=key>` and as its
  * `backgroundColor` in a demo window and read off the pixels (agent-wiki
- * shared/notes/claude-code/2026-12-16-mod-colour-reach-dark-table-2.1.348.md, section 1). Each name is in the 2.1.348
- * binary (`rg -a -b -F`): inverseText at 105862849, rainbow_red_shimmer at 106256295, bashMessageBackgroundColor at
- * 105875069, rate_limit_fill at 105892910, cyan_FOR_SUBAGENTS_ONLY at 104943148.
+ * shared/notes/claude-code/2026-12-16-mod-colour-reach-dark-table-2.1.348.md, section 1, all 68 on 2.1.348; then
+ * shared/notes/claude-code/2026-12-18-dark-table-2.1.352.md, section 1, five of them changed on 2.1.352: diffAdded,
+ * diffAddedWord, diffRemovedWord, bashMessageBackgroundColor, selectionBg). Each name is in the 2.1.348 binary
+ * (`rg -a -b -F`): inverseText at 105862849, rainbow_red_shimmer at 106256295, bashMessageBackgroundColor at 105875069,
+ * rate_limit_fill at 105892910, cyan_FOR_SUBAGENTS_ONLY at 104943148. Each of the five new values is a literal in the
+ * 2.1.352 binary, once (`rg -a -b -o -F`): rgb(165,60,75) at 108671557, rgb(20,125,25) at 108672056, rgb(25,76,127) at
+ * 108672251, rgb(24,76,25) at 108672315, rgb(50, 50, 50) at 108672455.
  */
 const MEASURED: Record<string, readonly [number, number, number]> = {
   text: [255, 255, 255],
@@ -51,17 +55,17 @@ const MEASURED: Record<string, readonly [number, number, number]> = {
   rainbow_indigo_shimmer: [195, 180, 230],
   rainbow_violet: [200, 130, 180],
   rainbow_violet_shimmer: [230, 180, 210],
-  diffAdded: [34, 92, 43],
+  diffAdded: [24, 76, 25],
   diffRemoved: [122, 41, 54],
   diffAddedDimmed: [71, 88, 74],
   diffRemovedDimmed: [105, 72, 77],
-  diffAddedWord: [56, 166, 96],
-  diffRemovedWord: [179, 89, 107],
+  diffAddedWord: [20, 125, 25],
+  diffRemovedWord: [165, 60, 75],
   userMessageBackground: [50, 50, 50],
   userMessageBackgroundHover: [61, 61, 61],
-  bashMessageBackgroundColor: [65, 60, 65],
+  bashMessageBackgroundColor: [50, 50, 50],
   memoryBackgroundColor: [55, 65, 70],
-  selectionBg: [38, 79, 120],
+  selectionBg: [25, 76, 127],
   composerSidebarBackground: [38, 38, 38],
   rate_limit_fill: [177, 185, 249],
   rate_limit_empty: [80, 83, 112],
@@ -82,7 +86,7 @@ const MEASURED: Record<string, readonly [number, number, number]> = {
   cyan_FOR_SUBAGENTS_ONLY: [8, 145, 178],
 }
 
-test("the reference colours are the dark theme's 68 keys as measured on 2.1.348", () => {
+test("the reference colours are the dark theme's 68 keys as measured on 2.1.352", () => {
   expect(Object.keys(MEASURED).length).toBe(68)
   expect(Object.fromEntries(Object.entries(REFERENCE_COLOURS).map(([key, hex]) => [key, rgb(hex)]))).toEqual(
     Object.fromEntries(Object.entries(MEASURED).map(([key, value]) => [key, [...value]])),
@@ -98,7 +102,7 @@ test('colour correction changes no reference colour on #0C0C0C, the reference ba
 })
 
 /**
- * The mod's colours on #0C0C0C: the dark theme's keys they stand for, as measured on 2.1.348 (MEASURED below), and the
+ * The mod's colours on #0C0C0C: the dark theme's keys they stand for, as measured on 2.1.352 (MEASURED above), and the
  * mod's own. Dimmed text is the theme's `inactive`, whatever colour it is given (measured on 2.1.346 and again on
  * 2.1.348: agent-wiki shared/notes/claude-code/2026-12-16-light-bg-grey-text-2.1.348.md), so `dim` is that grey.
  */
@@ -129,7 +133,7 @@ const TODAY = {
 const OTHERS = ['#808080', '#002b36', '#fdf6e3', '#f6f5f3', '#ffffff'] as const
 
 /**
- * The palette's colours drawn on the terminal background: all but a chip's (#348), whose white is read on its fill and
+ * The palette's colours drawn on the terminal background: all but a chip's (#348), whose black is read on its fill and
  * which no background changes (the chip test below).
  */
 const onBackground = (background: string) => Object.entries(palette(background)).filter(([role]) => !role.startsWith('chip'))
@@ -252,80 +256,87 @@ test('no model is drawn near an effort colour or another model, and Fable is apa
 })
 
 /**
- * The colours an agent's definition may set (`color:`, Claude Code's docs on subagents and the eight
- * `<colour>_FOR_SUBAGENTS_ONLY` theme keys in the 2.1.346 binary, rg -a -b at 106525376: agent-wiki
- * shared/notes/claude-code/2026-12-14-agent-color-frontmatter.md), each with the shade its name was drawn in on
- * #0C0C0C before its chip (#331, live-checked; 4.34:1 at most with white) and the hue (OKLCH, degrees) of the CSS
- * colour of that name, worked from sRGB by Ottosson's matrices as `oklab` here does.
+ * The colours an agent's definition may set (`color:`, Claude Code's docs on subagents: agent-wiki
+ * shared/notes/claude-code/2026-12-14-agent-color-frontmatter.md), each with the fill of its chip in the conversation,
+ * which Claude Code draws in the dark theme's `<colour>_FOR_SUBAGENTS_ONLY` key with the name in black (MEASURED above,
+ * drawn on 2.1.348 and again on 2.1.349). Each value is in the 2.1.352 binary's colour strings (`rg -a -b`): red's
+ * rgb(240,71,71) at 108671856, blue's rgb(106,155,204) at 108671870, green's rgb(22,163,74) at 108672164, yellow's
+ * rgb(202,138,4) at 108671707, purple's rgb(133,127,189) at 108671779, orange's rgb(217,119,87) at 108671977, pink's
+ * rgb(199,102,138) at 108671736, cyan's rgb(8,145,178) at 108671587; the key each belongs to is compiled, not text.
  */
-const AGENT_COLOURS = [
-  ['red', '#e53423', 29.23], // #ff0000
-  ['blue', '#3770f9', 264.05], // #0000ff
-  ['green', '#47a031', 142.5], // #008000
-  ['yellow', '#c7b000', 109.77], // #ffff00
-  ['purple', '#a745f7', 328.36], // #800080
-  ['orange', '#d27100', 70.67], // #ffa500
-  ['pink', '#d93294', 7.09], // #ffc0cb
-  ['cyan', '#0093ab', 194.77], // #00ffff
-] as const
+const AGENT_COLOURS = ['red', 'blue', 'green', 'yellow', 'purple', 'orange', 'pink', 'cyan'] as const
 
-test("each agent colour has one chip fill on every background: its shade on dark, darkened only as far as white reads on it at 4.5:1", () => {
-  // #348, the owner's Q158: the agent's name in white on a block of its colour, the same block on dark and light
-  // terminals, so blue stays a blue block and yellow becomes a darker gold (Q159: #867700, olive, stays).
-  const dark = palette(REFERENCE) as Record<string, string>
-
-  for (const [name, shade, css] of AGENT_COLOURS) {
-    const chip = `chip${name[0]?.toUpperCase()}${name.slice(1)}`
-    const fill = dark[chip] as string
-    const c = contrast('#ffffff', fill)
-    const off = hueGap(hueOf(fill), hueOf(shade))
-
-    // Readable, and no darker than that; its shade's hue held, within 25 degrees of the CSS colour of its name.
-    expect([name, c >= 4.5 && c < 4.6 ? 'lowest' : c, luminance(fill) < luminance(shade), off <= 3 ? 'hue' : off, hueGap(hueOf(fill), css) <= 25]).toEqual([
-      name,
-      'lowest',
-      true,
-      'hue',
-      true,
-    ])
+test("each agent colour has one chip fill on every background, the conversation's, its name black on it at 4.5:1 or more", () => {
+  // #395, the owner's decisions of 2026-12-18, revising #348's Q158: the agent rows match the conversation's chips,
+  // black names on the fill Claude Code draws, lightened by lightness alone only where black would read below 4.5:1.
+  // Black reads on each of the eight from 5.7:1 (red, pink, cyan) to 7.2:1 (blue, yellow), so none is lightened.
+  for (const name of AGENT_COLOURS) {
+    const chip = `chip${name[0]?.toUpperCase()}${name.slice(1)}` as `chip${Capitalize<typeof name>}`
+    const conversation = rgb(palette(REFERENCE)[chip])
+    expect([name, conversation]).toEqual([name, [...(MEASURED[`${name}_FOR_SUBAGENTS_ONLY`] ?? [])]])
+    expect([name, contrast('#000000', palette(REFERENCE)[chip]) >= 4.5]).toEqual([name, true])
 
     for (const background of [...OTHERS, '#636363']) {
-      expect([name, background, palette(background)[chip as keyof ReturnType<typeof palette>]]).toEqual([name, background, fill])
+      expect([name, background, palette(background)[chip]]).toEqual([name, background, palette(REFERENCE)[chip]])
     }
   }
 
   for (const background of [REFERENCE, ...OTHERS]) {
-    expect([background, palette(background).chipText]).toEqual([background, '#ffffff'])
+    expect([background, palette(background).chipText]).toEqual([background, '#000000'])
     // The chip is an agent colour's only colour (Q160): no shade of it on the background, word or mark.
     expect([background, Object.keys(palette(background)).filter(role => role.startsWith('agent'))]).toEqual([background, []])
   }
 })
 
-test('on a light background the orange family, words and marks, reads at the lowest contrast of 4.5:1 or more, as vivid as sRGB holds there', () => {
-  // #385, the owner's pick of 2026-12-17 (option C of the lead's swatch): Claude orange, not brown, about #c8430b on
-  // #f6f5f3 at 4.52:1; it relaxes Q74's 7:1 words for orange alone. The reference orange is #d77757.
+test("a chip fill black reads below 4.5:1 on is lightened by lightness alone to the darkest at which it reads, its hue held", () => {
+  // #395's review: no agent colour of the dark theme needs it today, so the rule is tried on fills that do. Navy
+  // (#1e3a8a) reads at 2.03:1 with black, Campbell's red (#c50f1f) at 3.46:1, a dark teal (#0e4a52) at 2.12:1.
+  for (const fill of ['#1e3a8a', '#c50f1f', '#0e4a52']) {
+    const lightened = chipFill(fill)
+    const c = contrast('#000000', lightened)
+    const off = hueGap(hueOf(lightened), hueOf(fill))
+    expect([fill, c >= 4.5 && c < 4.6 ? 'darkest' : c, off <= 2 ? 'hue' : off]).toEqual([fill, 'darkest', 'hue'])
+  }
+
+  // A fill black already reads on is the fill itself, as each of the conversation's eight.
+  for (const fill of ['#f04747', '#0891b2', '#ffffff']) {
+    expect(chipFill(fill)).toBe(fill)
+  }
+})
+
+test("on a light background the orange family, words and marks, takes Anthropic's orange's hue and chroma at the lowest contrast of 4.5:1 or more", () => {
+  // #397, the owner's decisions of 2026-12-18, revising #385's vivid orange (about #c8430b on #f6f5f3, at the gamut's
+  // edge): Anthropic's #d97757, its lightness lowered only until it reads at 4.5:1, its chroma giving way only to sRGB.
+  // It still relaxes Q74's 7:1 words for orange alone.
   for (const background of [...LIGHT, '#fafafa']) {
     const p = palette(background)
 
     for (const role of ['claude', 'claudeMark'] as const) {
       const hex = p[role]
       const c = contrast(hex, background)
-      const off = hueGap(hueOf(hex), hueOf('#d77757'))
-      expect([background, role, c >= 4.5 && c < 4.6 ? 'lowest' : c, atGamutEdge(hex), off <= 1.5 ? 'hue' : off]).toEqual([background, role, 'lowest', true, 'hue'])
+      const off = hueGap(hueOf(hex), hueOf(ANTHROPIC_ORANGE))
+      expect([background, role, c >= 4.5 && c < 4.6 ? 'lowest' : c, hasAnthropicChroma(hex) ? 'chroma' : chromaOf(hex), off <= 1 ? 'hue' : off]).toEqual([
+        background,
+        role,
+        'lowest',
+        'chroma',
+        'hue',
+      ])
     }
   }
 
-  // The owner's pick, within a third of OKLab's just-noticeable difference (0.02).
-  const d = distance(palette('#f6f5f3').claude, '#c8430b')
-  expect(d < 0.007 ? 'the pick' : d).toBe('the pick')
+  // Worked out in Python from the published formulas (WCAG 2, Ottosson's OKLab), apart from the mod: #b35536 on
+  // #f6f5f3 at 4.51:1 and #b75839 on #FAFAFA at 4.50:1, each OKLCH chroma 0.131, hue 38.6.
+  expect([palette('#f6f5f3').claude, palette('#fafafa').claude]).toEqual(['#b35536', '#b75839'])
 })
 
-test('the orange family is chosen by role, not by colour: the reference orange corrected on its own moves by lightness alone', () => {
-  // #385's review: what is vivid is the `claude` role (and the theme keys drawn from it), not any colour equal to
-  // #d77757. On its own, at a mark's aim, it is 1.1.2's mark on #f6f5f3 (RELEASED below), its chroma kept.
+test('the orange family is chosen by role, not by colour: the reference orange corrected on its own keeps its own hue and chroma', () => {
+  // #385's review, held by #397: what takes Anthropic's orange is the `claude` role (and the theme keys drawn from it),
+  // not any colour equal to #d77757. On its own, at a mark's aim, #d77757 is 1.1.2's mark (RELEASED below), its own
+  // chroma 0.129 and hue 39.1 kept; the role's mark is Anthropic's orange there (worked in Python, the test above).
   expect(correct(REFERENCE_COLOURS.claude, '#f6f5f3', 4.5)).toBe('#b25637')
   expect(correct(REFERENCE_COLOURS.claude, '#fafafa', 4.5)).toBe('#b5593a')
-  expect(palette('#f6f5f3').claudeMark).not.toBe('#b25637')
+  expect([palette('#f6f5f3').claudeMark, palette('#fafafa').claudeMark]).toEqual(['#b35536', '#b75839'])
 })
 
 /**

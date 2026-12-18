@@ -3,7 +3,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { palette, REFERENCE_COLOURS } from '../hooks/register'
-import { atGamutEdge, contrast, distance, hueGap, hueOf } from './colours'
+import { ANTHROPIC_ORANGE, chromaOf, contrast, distance, hasAnthropicChroma, hueGap, hueOf, luminance } from './colours'
 import { engine, HINT_ROW, HOME, ID, LOCAL, STABLE, STATUS, settings, start } from './engine'
 
 /** The config folder with no CLAUDE_CONFIG_DIR: `.claude` in the home folder, as Claude Code finds it. */
@@ -64,6 +64,37 @@ for (const background of ['#0C0C0C', '#f6f5f3', '#FAFAFA', '#002b36']) {
       for (const key of keys) {
         expect([role, key, overrides[key]]).toEqual([role, key, ink[role as keyof typeof SHARED]])
       }
+    }
+  })
+}
+
+/**
+ * The conversation's agent chips, which Claude Code fills with the theme's `<colour>_FOR_SUBAGENTS_ONLY` keys, and the
+ * mod's own chips under the bar: one fill each on every background (#395), the dark theme's as measured on 2.1.348
+ * (palette.test.tsx's MEASURED), black reading on each at 5.7:1 or more.
+ */
+const CHIP_KEYS = {
+  red_FOR_SUBAGENTS_ONLY: ['chipRed', '#f04747'],
+  blue_FOR_SUBAGENTS_ONLY: ['chipBlue', '#6a9bcc'],
+  green_FOR_SUBAGENTS_ONLY: ['chipGreen', '#16a34a'],
+  yellow_FOR_SUBAGENTS_ONLY: ['chipYellow', '#ca8a04'],
+  purple_FOR_SUBAGENTS_ONLY: ['chipPurple', '#857fbd'],
+  orange_FOR_SUBAGENTS_ONLY: ['chipOrange', '#d97757'],
+  pink_FOR_SUBAGENTS_ONLY: ['chipPink', '#c7668a'],
+  cyan_FOR_SUBAGENTS_ONLY: ['chipCyan', '#0891b2'],
+} as const
+
+for (const background of ['#0C0C0C', '#1e1e1e', '#002b36', '#f6f5f3', '#FAFAFA', '#ffffff']) {
+  test(`on ${background} the theme fills the conversation's agent chips as the mod's rows fill theirs, unchanged from the dark theme`, async ($, on) => {
+    // #395's review: correcting the eight keys as words moved the conversation's chips off the rows' (blue #2a5a86 on
+    // #f6f5f3, where black reads at 2.9:1).
+    const files: Record<string, object | string> = {}
+    engine(on, { files, env: { TERMINAL_BACKGROUND: background } })
+    await start($)
+    const overrides = theme(files[DARK] ?? files[LIGHT])?.overrides ?? {}
+
+    for (const [key, [chip, hex]] of Object.entries(CHIP_KEYS)) {
+      expect([key, overrides[key], palette(background)[chip]]).toEqual([key, hex, hex])
     }
   })
 }
@@ -329,9 +360,19 @@ const ORANGE_KEYS = {
   claudeShimmer: [7, 7.5],
 } as const
 
-for (const background of ['#f6f5f3', '#FAFAFA']) {
-  test(`on ${background} better-tui-light draws the orange family at the lowest contrast of its floor or more, as vivid as sRGB holds there, its shimmer apart`, async ($, on) => {
-    // #385, the owner's pick of 2026-12-17: Claude orange, not brown, about #c8430b on #f6f5f3 (palette.test.tsx).
+/**
+ * Each light background's orange family, worked out in Python from the published formulas (WCAG 2, Ottosson's OKLab),
+ * apart from the mod: `claude` (and the keys drawn with it) at 4.51:1 and 4.50:1, the shimmer at 7.03:1 and 7.04:1.
+ */
+const ORANGE_ON = {
+  '#f6f5f3': { claude: '#b35536', claudeShimmer: '#913616' },
+  '#FAFAFA': { claude: '#b75839', claudeShimmer: '#943919' },
+} as const
+
+for (const [background, expected] of Object.entries(ORANGE_ON)) {
+  test(`on ${background} better-tui-light draws the orange family in Anthropic's orange's hue and chroma at the lowest contrast of its floor or more, its shimmer apart and darker`, async ($, on) => {
+    // #397, the owner's decisions of 2026-12-18, revising #385's vivid orange (about #c8430b on #f6f5f3, at the gamut's
+    // edge): Anthropic's #d97757, its lightness lowered only until it reads at its floor, its chroma giving way only to sRGB.
     const files: Record<string, object | string> = {}
     engine(on, { files, env: { TERMINAL_BACKGROUND: background } })
     await start($)
@@ -340,14 +381,22 @@ for (const background of ['#f6f5f3', '#FAFAFA']) {
     for (const [key, [floor, below]] of Object.entries(ORANGE_KEYS)) {
       const own = overrides[key] ?? ''
       const c = contrast(own, background.toLowerCase())
-      const off = hueGap(hueOf(own), hueOf(REFERENCE_COLOURS[key as keyof typeof ORANGE_KEYS]))
-      expect([key, c >= floor && c < below ? 'lowest' : c, atGamutEdge(own), off <= 1.5 ? 'hue' : off]).toEqual([key, 'lowest', true, 'hue'])
+      const off = hueGap(hueOf(own), hueOf(ANTHROPIC_ORANGE))
+      expect([key, c >= floor && c < below ? 'lowest' : c, hasAnthropicChroma(own) ? 'chroma' : chromaOf(own), off <= 1 ? 'hue' : off]).toEqual([key, 'lowest', 'chroma', 'hue'])
     }
 
+    expect([overrides.claude, overrides.briefLabelClaude, overrides.clawd_body, overrides.claudeShimmer]).toEqual([
+      expected.claude,
+      expected.claude,
+      expected.claude,
+      expected.claudeShimmer,
+    ])
+
     // The logo's and the spinner's shimmer moves between the two: 1.1.2's pair on #f6f5f3 (#903717 and #703010) sat
-    // 0.071 apart in OKLab; the vivid pair keeps at least that.
+    // 0.071 apart in OKLab; the pair keeps at least that, the shimmer the darker.
     const d = distance(overrides.claude ?? '', overrides.claudeShimmer ?? '')
-    expect(d >= 0.07 ? 'apart' : d).toBe('apart')
+    const darker = luminance(overrides.claudeShimmer ?? '') < luminance(overrides.claude ?? '')
+    expect([d >= 0.07 ? 'apart' : d, darker]).toEqual(['apart', true])
   })
 }
 
@@ -382,20 +431,53 @@ const RELEASED: Record<string, Record<string, string>> = {
   },
 }
 
+/**
+ * The five keys Claude Code 2.1.352 draws in new colours (#398; agent-wiki
+ * shared/notes/claude-code/2026-12-18-dark-table-2.1.352.md, section 1), on each background of RELEASED: each the new
+ * reference colour moved by colour correction, worked out in Python from the published formulas (WCAG 2, Ottosson's
+ * OKLab: the step from #0C0C0C scaled to the room the background leaves, the contrast held between the lower of 4.5:1
+ * and the colour's own on #0C0C0C, and that, by a 20-step search of lightness), apart from the mod. The same script
+ * gives RELEASED's 1.1.2 values from the 2.1.348 colours. No word is drawn in any of the five now: each is below 4.5:1 on
+ * #0C0C0C (diffAddedWord's #147d19 at 3.70:1, its #38a660 was at 6.33:1), so each keeps its own contrast.
+ */
+const CHANGED_352: Record<keyof typeof RELEASED, Record<string, string>> = {
+  '#1e1e1e': { diffAdded: '#235623', diffAddedWord: '#258827', diffRemovedWord: '#b24755', bashMessageBackgroundColor: '#3c3c3c', selectionBg: '#24568a' },
+  '#f6f5f3': { diffAdded: '#89c087', diffAddedWord: '#2f9130', diffRemovedWord: '#d86975', bashMessageBackgroundColor: '#c9c9c9', selectionBg: '#76abe4' },
+}
+
 for (const [background, colours] of Object.entries(RELEASED)) {
-  test(`on ${background} the generated theme keeps 1.1.2's colours, but on light the orange family's`, async ($, on) => {
-    // #385: only the orange family on a light background changes.
+  test(`on ${background} the generated theme keeps 1.1.2's colours, but on light the orange family's, 2.1.352's five and the agent chips`, async ($, on) => {
+    // #385: the orange family on a light background changes; #398: so do the five keys 2.1.352 changed; #395: the eight
+    // agent chips are the dark theme's on every background (CHIP_KEYS' test). Every colour drawn from the other 55 keys
+    // stays.
     const files: Record<string, object | string> = {}
     engine(on, { files, env: { TERMINAL_BACKGROUND: background } })
     await start($)
     const written = theme(files[DARK] ?? files[LIGHT])
-    const kept = (key: string) => written?.base === 'dark' || !(key in ORANGE_KEYS)
+    const kept = (key: string) =>
+      !(key in (CHANGED_352[background] ?? {})) && !(key in CHIP_KEYS) && (written?.base === 'dark' || !(key in ORANGE_KEYS))
 
     expect(Object.keys(written?.overrides ?? {}).sort()).toEqual(Object.keys(colours).sort())
 
     for (const [key, hex] of Object.entries(colours).filter(([key]) => kept(key))) {
       expect([key, written?.overrides[key]]).toEqual([key, hex])
     }
+  })
+}
+
+for (const [background, colours] of Object.entries(CHANGED_352)) {
+  test(`on ${background} the generated theme draws 2.1.352's five changed keys from their new reference colours`, async ($, on) => {
+    const files: Record<string, object | string> = {}
+    engine(on, { files, env: { TERMINAL_BACKGROUND: background } })
+    await start($)
+    const overrides = theme(files[DARK] ?? files[LIGHT])?.overrides ?? {}
+
+    for (const [key, hex] of Object.entries(colours)) {
+      expect([key, overrides[key], overrides[key] === RELEASED[background]?.[key]]).toEqual([key, hex, false])
+    }
+
+    // 2.1.352's bash background is its user message background, #323232 (the note above): the theme draws the two alike.
+    expect(overrides.bashMessageBackgroundColor).toBe(overrides.userMessageBackground)
   })
 }
 
@@ -413,7 +495,8 @@ for (const background of ['#f6f5f3', '#FAFAFA', '#ffffff']) {
 
     // A colour that reads at 4.5:1 or more on #0C0C0C (a word's) reads so on this background too; one below it there
     // (a fill, a border: `subtle`, the diff backgrounds) keeps the contrast it has there (#355's colour correction).
-    for (const [key, hex] of Object.entries(REFERENCE_COLOURS)) {
+    // An agent chip's fill is read against its black name, not the background (#395; CHIP_KEYS' test).
+    for (const [key, hex] of Object.entries(REFERENCE_COLOURS).filter(([key]) => !(key in CHIP_KEYS))) {
       const own = written?.overrides[key] ?? ''
       const there = contrast(hex, '#0c0c0c')
       const here = contrast(own, background.toLowerCase())
