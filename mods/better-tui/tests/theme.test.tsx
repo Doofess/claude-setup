@@ -3,7 +3,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { palette, REFERENCE_COLOURS } from '../hooks/register'
-import { atGamutEdge, contrast, distance, hueGap, hueOf } from './colours'
+import { atGamutEdge, chromaOf, contrast, distance, hueGap, hueOf, luminance } from './colours'
 import { engine, HINT_ROW, HOME, ID, LOCAL, STABLE, STATUS, settings, start } from './engine'
 
 /** The config folder with no CLAUDE_CONFIG_DIR: `.claude` in the home folder, as Claude Code finds it. */
@@ -329,9 +329,25 @@ const ORANGE_KEYS = {
   claudeShimmer: [7, 7.5],
 } as const
 
-for (const background of ['#f6f5f3', '#FAFAFA']) {
-  test(`on ${background} better-tui-light draws the orange family at the lowest contrast of its floor or more, as vivid as sRGB holds there, its shimmer apart`, async ($, on) => {
-    // #385, the owner's pick of 2026-12-17: Claude orange, not brown, about #c8430b on #f6f5f3 (palette.test.tsx).
+/**
+ * Anthropic's orange, the primary accent of its brand guidelines (anthropics/skills, skills/brand-guidelines/SKILL.md:
+ * "Orange: `#d97757`"): OKLCH chroma 0.1308, hue 38.76.
+ */
+const ANTHROPIC_ORANGE = '#d97757'
+
+/**
+ * Each light background's orange family, worked out in Python from the published formulas (WCAG 2, Ottosson's OKLab),
+ * apart from the mod: `claude` (and the keys drawn with it) at 4.51:1 and 4.50:1, the shimmer at 7.03:1 and 7.04:1.
+ */
+const ORANGE_ON = {
+  '#f6f5f3': { claude: '#b35536', claudeShimmer: '#913616' },
+  '#FAFAFA': { claude: '#b75839', claudeShimmer: '#943919' },
+} as const
+
+for (const [background, expected] of Object.entries(ORANGE_ON)) {
+  test(`on ${background} better-tui-light draws the orange family in Anthropic's orange's hue and chroma at the lowest contrast of its floor or more, its shimmer apart and darker`, async ($, on) => {
+    // #397, the owner's decisions of 2026-12-18, revising #385's vivid orange (about #c8430b on #f6f5f3, at the gamut's
+    // edge): Anthropic's #d97757, its lightness lowered only until it reads at its floor, its chroma giving way only to sRGB.
     const files: Record<string, object | string> = {}
     engine(on, { files, env: { TERMINAL_BACKGROUND: background } })
     await start($)
@@ -340,14 +356,25 @@ for (const background of ['#f6f5f3', '#FAFAFA']) {
     for (const [key, [floor, below]] of Object.entries(ORANGE_KEYS)) {
       const own = overrides[key] ?? ''
       const c = contrast(own, background.toLowerCase())
-      const off = hueGap(hueOf(own), hueOf(REFERENCE_COLOURS[key as keyof typeof ORANGE_KEYS]))
-      expect([key, c >= floor && c < below ? 'lowest' : c, atGamutEdge(own), off <= 1.5 ? 'hue' : off]).toEqual([key, 'lowest', true, 'hue'])
+      const off = hueGap(hueOf(own), hueOf(ANTHROPIC_ORANGE))
+      // Its chroma within rounding, or less where sRGB cuts it at the gamut's edge; never more.
+      const gap = chromaOf(ANTHROPIC_ORANGE) - chromaOf(own)
+      const chroma = gap > -0.003 && (gap < 0.003 || atGamutEdge(own))
+      expect([key, c >= floor && c < below ? 'lowest' : c, chroma ? 'chroma' : chromaOf(own), off <= 1 ? 'hue' : off]).toEqual([key, 'lowest', 'chroma', 'hue'])
     }
 
+    expect([overrides.claude, overrides.briefLabelClaude, overrides.clawd_body, overrides.claudeShimmer]).toEqual([
+      expected.claude,
+      expected.claude,
+      expected.claude,
+      expected.claudeShimmer,
+    ])
+
     // The logo's and the spinner's shimmer moves between the two: 1.1.2's pair on #f6f5f3 (#903717 and #703010) sat
-    // 0.071 apart in OKLab; the vivid pair keeps at least that.
+    // 0.071 apart in OKLab; the pair keeps at least that, the shimmer the darker.
     const d = distance(overrides.claude ?? '', overrides.claudeShimmer ?? '')
-    expect(d >= 0.07 ? 'apart' : d).toBe('apart')
+    const darker = luminance(overrides.claudeShimmer ?? '') < luminance(overrides.claude ?? '')
+    expect([d >= 0.07 ? 'apart' : d, darker]).toEqual(['apart', true])
   })
 }
 

@@ -146,9 +146,9 @@ darker cannot read), and is held between readable (4.5:1) and the contrast it ha
 in, such as a meter's empty cells, keeps the contrast it has on dark. On a light background a coloured word takes the
 lowest contrast of 7:1 or more and a mark (an icon, a card's border) of 4.5:1 or more, so each keeps as much of its
 colour as it can. Claude orange is the one exception (the prompt card, Opus, the turn-end star, the bar's orange meter,
-and in the light theme the logo): its words and marks both take the lowest contrast of 4.5:1 or more, at the most
-colour the screen can show at that lightness, so it stays a vivid orange, not brown; the light theme's shimmer on it
-is as vivid at 7:1, a darker step, so the shimmer shows. An agent's chip is the one colour no background changes: its
+and in the light theme the logo): its words and marks both take Anthropic's orange, `#d97757`, its hue and colour
+held and its lightness lowered only to the lowest contrast of 4.5:1 or more, a darker terracotta; the light theme's
+shimmer on it is the same orange at 7:1, a darker step, so the shimmer shows. An agent's chip is the one colour no background changes: its
 black name is read against its block, not against the terminal. Dimmed words (the turn-end line's `Baked for`, the
 hint, the shell count) are the palette's own grey, Claude Code's dim grey on dark, not Claude Code's dim. On
 `#0C0C0C`, the reference background, every colour is its reference colour, exactly the dark theme's. With `NO_COLOR`
@@ -1130,9 +1130,9 @@ plugins and skills and the connectors out of Claude Code sessions (see
   table), lightened by lightness only where black would read on it below 4.5:1, which none does, the same on every
   background. On every background the palette's tests try (`#0C0C0C`,
   mid-grey, Solarized dark and light, `#f6f5f3`, white) each colour but a chip's reads at 4.5:1 or more (a coloured
-  word on the light ones at 7:1; the orange family, `ORANGE_FAMILY`, chosen by its keys, on a light background at the
-  edge of sRGB's chroma, its hue held: `claude` at 4.5:1, about `#c94200` on `#f6f5f3`, and the theme's
-  `claudeShimmer` at 7:1, about `#913700`), and no model's colour sits within 0.05 in OKLab of an effort level's or
+  word on the light ones at 7:1; the orange family, `ORANGE_FAMILY`, chosen by its keys, on a light background in
+  Anthropic's orange's OKLCH hue and chroma, `#d97757`'s, its chroma giving way only where sRGB cannot hold it:
+  `claude` at 4.5:1, `#b35536` on `#f6f5f3`, and the theme's `claudeShimmer` at 7:1, `#913616`), and no model's colour sits within 0.05 in OKLab of an effort level's or
   another model's (on mid-grey, where readable leaves little colour, within 0.02). The icons depend on the Nerd Font's
   glyph widths, so a different scheme or font gives a different screen.
 
