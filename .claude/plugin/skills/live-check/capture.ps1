@@ -3,7 +3,8 @@ param([Parameter(Mandatory)][string]$Out, [int]$Columns = 120, [int]$Rows = 30, 
       [string]$Then = '', [int]$TurnWait = 180, [string]$Project = '', [string]$Lead = '',
       [ValidateSet('lead', 'designer')][string]$Launcher = '',
       [string]$Background = '', [string]$Profile = '', [string]$Font = '', [string]$Theme = '', [switch]$NoStatusLine,
-      [switch]$NoColor, [switch]$Tools, [switch]$Keep)
+      [switch]$NoColor, [switch]$Tools, [switch]$Keep, [int]$Frames = 1, [int]$Interval = 200,
+      [int]$BurstAfter = 0)
 # Starts a demo claude.exe in its own Windows Terminal window, captures it with PrintWindow, then stops only that
 # claude.exe through stop-demo.ps1 (with -Keep, prints the stop command instead).
 $ErrorActionPreference = 'Stop'
@@ -92,6 +93,31 @@ if ($Font -and $Profile) {
 # Why not with -Keep (PR #352 review): the temporary profile goes as the capture ends, and a kept demo would outlive it.
 if ($Font -and $Keep) {
   Write-Output 'refused: -Font takes its temporary profile out as the capture ends, so a -Keep demo would outlive it.'
+  exit 1
+}
+# Why bounded (#388): a burst of an animation runs inside a held turn (hold.py ends a hold after 300 s) and inside the
+# capture's tool timeout, so it lasts at most 29 x 2 s; frames closer than 50 ms are closer than saving one takes.
+if ($Frames -lt 1 -or $Frames -gt 30) {
+  Write-Output "refused: -Frames takes 1 to 30 frames, not $Frames."
+  exit 1
+}
+if ($Interval -lt 50 -or $Interval -gt 2000) {
+  Write-Output "refused: -Interval takes 50 to 2000 ms between a burst's frames, not $Interval."
+  exit 1
+}
+# Why -Interval needs a burst: it spaces frames, so with one frame it would change nothing the capture shows.
+if ($PSBoundParameters.ContainsKey('Interval') -and $Frames -lt 2) {
+  Write-Output 'refused: -Interval spaces a burst''s frames: pass -Frames 2 or more with it.'
+  exit 1
+}
+# Why -BurstAfter (#388 live check on c3a6cdf): a burst that follows the second turn's end shows no frame of it running,
+# so -BurstAfter starts the burst that many seconds after -Then is typed, while the turn runs. It times a burst from a
+# typed turn, so it needs both, and a -Then that runs a turn (/context runs none); bounded as -TurnWait's share of it.
+$burstEarly = $PSBoundParameters.ContainsKey('BurstAfter')
+if ($burstEarly -and ($Frames -lt 2 -or -not $Then -or $Then.Trim() -ceq '/context' -or $BurstAfter -lt 0 -or
+    $BurstAfter -gt 60)) {
+  Write-Output ('refused: -BurstAfter starts a burst 0 to 60 s after -Then is typed, during the turn it runs: pass ' +
+    "-Frames 2 or more and a -Then that runs a turn (not /context) with it, and 0 to 60, not $BurstAfter.")
   exit 1
 }
 # Windows Terminal's settings.json is JSON with comments and trailing commas (JSONC). One scanner, the functions below,
@@ -499,6 +525,16 @@ function Read-Turns {
   try { if (Test-Path -LiteralPath $marker) { return , @([IO.File]::ReadAllLines($marker)) } } catch { }
   return , @()
 }
+# How many turns have ended, or -1 when the marker is there but cannot be read, three tries 50 ms apart. Why unknown
+# (PR #399 review round 2): Read-Turns reads a failed read as none, so a frame taken as the Stop hook wrote its line
+# would count as one where the turn still ran.
+function Read-TurnCount {
+  for ($try = 0; $try -lt 3; $try++) {
+    if (-not (Test-Path -LiteralPath $marker)) { return 0 }
+    try { return @([IO.File]::ReadAllLines($marker)).Count } catch { Start-Sleep -Milliseconds 50 }
+  }
+  return -1
+}
 # How many Reads of livecheck-hold.txt hold.py has held.
 function Read-Held {
   try { if (Test-Path -LiteralPath $holdMarker) { return @([IO.File]::ReadAllLines($holdMarker)).Count } } catch { }
@@ -511,16 +547,32 @@ function Read-Started {
 }
 # Whether a command's output row (`<local-command-stdout>`, or `-stderr` for one that fails, 2.1.337) reached the
 # transcript past byte $from: a built-in command such as /context runs no turn, so no Stop hook marks its end.
-function Test-CommandOutput([string]$path, [long]$from) {
-  if (-not $path -or -not (Test-Path -LiteralPath $path)) { return $false }
+function Test-CommandOutput([string]$path, [long]$from) { (Read-TranscriptPast $path $from) -cmatch '<local-command-std(out|err)>' }
+# Whether the user row the engine writes as -Then is sent, its message's content -Then's text, reached the transcript
+# past byte $from. Why that row alone (PR #399 review round 2): the engine writes other user rows a turn did not start
+# from (a task notification, a hook's or meta row, a tool result), so any user row would pass a -Then the demo dropped.
+function Test-ThenRow([string]$path, [long]$from) {
+  foreach ($line in ((Read-TranscriptPast $path $from) -split "`n")) {
+    if ($line -notmatch '"type"\s*:\s*"user"') { continue }
+    $row = try { $line | ConvertFrom-Json } catch { $null }   # a row still being written reads as none
+    if (-not $row -or $row.type -cne 'user' -or $row.isMeta) { continue }
+    $content = $row.message.content
+    $texts = if ($content -is [string]) { @($content) } else { @($content | Where-Object { $_.type -eq 'text' } | ForEach-Object { $_.text }) }
+    if (@($texts | Where-Object { "$_".Trim() -ceq $Then.Trim() }).Count) { return $true }
+  }
+  return $false
+}
+# The transcript at $path past byte $from, or '' where there is none or it cannot be read.
+function Read-TranscriptPast([string]$path, [long]$from) {
+  if (-not $path -or -not (Test-Path -LiteralPath $path)) { return '' }
   try {
     $fs = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
     try {
-      if ($fs.Length -le $from) { return $false }
+      if ($fs.Length -le $from) { return '' }
       [void]$fs.Seek($from, 'Begin')
-      return (New-Object IO.StreamReader $fs, ([Text.Encoding]::UTF8)).ReadToEnd() -cmatch '<local-command-std(out|err)>'
+      return (New-Object IO.StreamReader $fs, ([Text.Encoding]::UTF8)).ReadToEnd()
     } finally { $fs.Dispose() }
-  } catch { return $false }
+  } catch { return '' }
 }
 # Types -Then into the demo once its first turn has ended, then waits for the second turn's end ($thenEnded).
 function Send-Then {
@@ -548,11 +600,25 @@ function Send-Then {
   # Why the fallback (#226): a Stop hook given an empty transcript_path notes '', where no output row is ever found.
   $transcript = if ($ended.Count -and $ended[-1]) { $ended[-1] } else { $started }
   $from = if ($transcript -and (Test-Path -LiteralPath $transcript)) { (Get-Item -LiteralPath $transcript).Length } else { 0 }
+  # Why not typed (PR #399 review round 2): -BurstAfter tells the second turn running by its row past the transcript's
+  # length now, so with no path ('' as in #226) no frame could count, and a file not there yet would be read from 0.
+  if ($burstEarly -and -not ($transcript -and (Test-Path -LiteralPath $transcript -PathType Leaf))) {
+    Write-Output ("-Then was not typed: -BurstAfter tells the second turn running from the transcript, and the first " +
+      "turn's hooks named none there ('$transcript')"); return
+  }
   Write-Output "first turn ended: typing -Then into claude.exe $($demo[0].ProcessId)"
   $heldBefore = Read-Held
   $text = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Then))
   & python -I -S (Join-Path $PSScriptRoot 'type_prompt.py') $demo[0].ProcessId $text
   if ($LASTEXITCODE -ne 0) { Write-Output "-Then was not typed: type_prompt.py exited $LASTEXITCODE"; return }
+  # With -BurstAfter the burst follows the typing, not the turn's end; the frames note whether the turn still runs.
+  if ($burstEarly) {
+    Write-Output "-Then typed: the burst starts in $BurstAfter s, while the second turn runs"
+    $script:turnsBefore = $ended.Count
+    $script:thenTranscript = $transcript; $script:thenFrom = $from
+    Start-Sleep -Milliseconds ($BurstAfter * 1000)
+    return
+  }
   $deadline = (Get-Date).AddSeconds($TurnWait)
   while ((Get-Date) -lt $deadline) {
     if ((Read-Turns).Count -gt $ended.Count) { Write-Output 'second turn ended: its Stop hook ran'; $script:thenEnded = $true; return }
@@ -579,6 +645,9 @@ function ConvertTo-WtArg([string]$a) {
 $stopScript = Join-Path $PSScriptRoot 'stop-demo.ps1'
 $saved = $false
 $thenEnded = $false
+$turnsBefore = -1   # with -BurstAfter, the turns ended when -Then was typed; -1 until it is
+$thenTranscript = ''; $thenFrom = 0   # with -BurstAfter, the transcript -Then went to and its length before the typing
+$turnShown = $false   # with -BurstAfter, whether a frame was taken while the second turn ran
 $fontAdded = $false
 $fontLeft = $false
 $tabMissed = $false
@@ -768,13 +837,58 @@ try {
   elseif (-not $tabMissed) {
     if ($Then) { Send-Then; if ($thenEnded) { Start-Sleep -Seconds 2 } }   # 2 s for the TUI to draw the second turn
     [void][LiveW]::ShowWindow($h, 4)   # SW_SHOWNOACTIVATE
-    $r = New-Object LiveW+RECT; [void][LiveW]::GetWindowRect($h, [ref]$r)
-    $bmp = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
-    $g = [System.Drawing.Graphics]::FromImage($bmp); $dc = $g.GetHdc()
-    [void][LiveW]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose()
-    $bmp.Save($Out); $bmp.Dispose()
+    # Why a burst (#388): an animation (the shimmer, a spinner word) shows in one frame only by luck, so -Frames takes
+    # that many, frame k at k x -Interval ms from the first, whatever saving one takes, each beside -Out as
+    # <name>-01.png, <name>-02.png and on, in order. One frame is -Out itself, as before.
+    if ($Frames -gt 1) { Write-Output "burst: $Frames frames, $Interval ms apart" }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    # Why both ends are read (#388, PR #399 review): with -BurstAfter a frame shows the second turn running only when
+    # its prompt's user row reached the transcript before the frame was taken (no Stop marker alone proves a turn ran:
+    # a swallowed -Then leaves an idle demo) and its Stop hook had not run once the frame was taken.
+    $seenStart = $false
+    $endUnread = $false   # whether the frame $endedBy names is where the turn marker could not be read
+    $endedBy = 0   # the frame by whose capture the second turn's Stop hook had run; 0 while it runs
+    $firstRunning = 0; $lastRunning = 0
+    for ($k = 0; $k -lt $Frames; $k++) {
+      $due = $k * $Interval - $clock.ElapsedMilliseconds
+      if ($due -gt 0) { Start-Sleep -Milliseconds $due }
+      if ($turnsBefore -ge 0 -and -not $seenStart) { $seenStart = Test-ThenRow $thenTranscript $thenFrom }
+      $at = $clock.Elapsed.TotalSeconds
+      $path = if ($Frames -gt 1) {
+        [IO.Path]::Combine([IO.Path]::GetDirectoryName($Out), ('{0}-{1:D2}{2}' -f
+          [IO.Path]::GetFileNameWithoutExtension($Out), ($k + 1), [IO.Path]::GetExtension($Out)))
+      } else { $Out }
+      $r = New-Object LiveW+RECT; [void][LiveW]::GetWindowRect($h, [ref]$r)
+      $bmp = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
+      $g = [System.Drawing.Graphics]::FromImage($bmp); $dc = $g.GetHdc()
+      [void][LiveW]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose()
+      $bmp.Save($path); $bmp.Dispose()
+      if ($turnsBefore -ge 0 -and -not $endedBy) {
+        $turnsNow = Read-TurnCount
+        if ($turnsNow -lt 0) { $endedBy = $k + 1; $endUnread = $true }   # unknown: no frame from here on counts
+        elseif ($turnsNow -gt $turnsBefore) { $endedBy = $k + 1 }
+        elseif ($seenStart) { if (-not $firstRunning) { $firstRunning = $k + 1 }; $lastRunning = $k + 1 }
+      }
+      $line = "saved $path $($r.R - $r.L)x$($r.B - $r.T)"
+      if ($Frames -gt 1) { $line += [string]::Format([Globalization.CultureInfo]::InvariantCulture, ' at +{0:F2} s', $at) }
+      Write-Output $line
+    }
+    if ($turnsBefore -ge 0) {
+      $turnShown = [bool]$firstRunning
+      if ($endUnread) {
+        Write-Output "its turn marker could not be read at frame ${endedBy}: no frame from there on counts as running"
+      }
+      if ($firstRunning -eq 1 -and $lastRunning -eq $Frames) { Write-Output "the second turn ran through all $Frames frames" }
+      elseif ($firstRunning) {
+        $tail = if ($endedBy -and -not $endUnread) { "; it had ended by frame $endedBy" } else { '' }
+        Write-Output "the second turn ran through frames $firstRunning to $lastRunning of $Frames$tail"
+      } elseif ($endedBy -and -not $endUnread) { Write-Output 'the second turn ended before the burst: no frame shows it running' }
+      else {
+        Write-Output ("the second turn was not seen running: no user row holding -Then's text reached the transcript " +
+          "($thenTranscript) while its turn could be told running, so no frame shows it")
+      }
+    }
     $saved = $true
-    Write-Output "saved $Out $($r.R - $r.L)x$($r.B - $r.T)"
   }
 } finally {
   Remove-Item -LiteralPath $startMarker -ErrorAction SilentlyContinue   # read only by Send-Then, kept demo or not
@@ -802,5 +916,5 @@ try {
   Restore-GeneratedThemes
   if ($Keep) { Write-Output 'the kept demo now draws in the generated themes as they were before it, dark where there was none' }
 }
-if (-not $saved -or ($Then -and -not $thenEnded) -or $fontLeft -or $themesLeft) { exit 1 }
+if (-not $saved -or ($Then -and -not ($thenEnded -or $turnShown)) -or $fontLeft -or $themesLeft) { exit 1 }
 exit 0

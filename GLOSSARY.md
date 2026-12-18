@@ -174,6 +174,10 @@ _Avoid_: smoke test, manual test
 **Demo window**:
 The separate Claude Code window a live check of Claude Code starts, captures and closes; never the user's own session.
 
+**Burst**:
+Several frames of the demo window taken a set time apart, during a running turn, so a live check can see an animation (a shimmer, a spinner word).
+_Avoid_: sequence, video
+
 **Engine**:
 Claude Code itself, as the program this setup builds on and probes.
 _Avoid_: harness, client
