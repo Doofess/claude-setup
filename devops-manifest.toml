@@ -160,8 +160,8 @@ decided = "#353, #395, #398"
 name = "better-tui releases"
 status = "shipped"
 area = "mod-dev"
-does = "The plugin's version in its manifest starts at 1.0.0 and goes up in every pull request that changes its shipped files (patch for a fix, minor for a feature), as a user receives a change only through a version bump. Built (#339): mods/better-tui/.claude-plugin/plugin.json at 1.0.0, the plugin named better-tui."
-decided = "#334"
+does = "The plugin's version in its manifest starts at 1.0.0 and goes up in every pull request that changes its shipped files (patch for a fix, minor for a feature), as a user receives a change only through a version bump. Built (#339): mods/better-tui/.claude-plugin/plugin.json at 1.0.0, the plugin named better-tui. The manifest sets `license` to MIT, the repo's own licence, as Anthropic's plugin directory refuses a plugin with no licence in its own folder (#400, from 1.1.5)."
+decided = "#334, #400"
 
 [feature.builder-ticket-loop]
 name = "Builders' ticket loop"

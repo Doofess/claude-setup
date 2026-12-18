@@ -868,7 +868,11 @@ class RosterTest(unittest.TestCase):
         for token in ("`version`", "patch for a fix", "minor for a feature", "`mods/better-tui/`", "ADR 0003"):
             self.assertIn(token, rule[0])
         with open(os.path.join(ROOT, manifest), encoding="utf-8") as f:
-            self.assertRegex(json.load(f)["version"], r"^\d+\.\d+\.\d+$")
+            plugin = json.load(f)
+        self.assertRegex(plugin["version"], r"^\d+\.\d+\.\d+$")
+        # #400: Anthropic's plugin directory refuses a plugin with no licence in its own folder, so the manifest
+        # carries the repo's own, MIT.
+        self.assertEqual(plugin.get("license"), "MIT")
         adr = [n for n in os.listdir(os.path.join(ROOT, "docs", "adr")) if n.startswith("0003-")]
         self.assertEqual(len(adr), 1)
 
