@@ -2366,12 +2366,11 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertIn("saved " + png, out)  # the picture still shows where the demo stood
         self.assertFalse(os.path.exists(settings))
 
-    @staticmethod
-    def png_shape(path):
+    def png_shape(self, path):
         """A PNG's width, height, bit depth and colour type, from its IHDR."""
         with open(path, "rb") as f:
             head = f.read(26)
-        assert head[:8] == b"\x89PNG\r\n\x1a\n", path
+        self.assertEqual(head[:8], b"\x89PNG\r\n\x1a\n", path)
         return struct.unpack(">IIBB", head[16:26])
 
     def test_a_burst_saves_its_frames_in_order_the_interval_apart_then_stops_the_demo(self):
@@ -2383,12 +2382,13 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         stem = png[:-len(".png")]
         frames = ["%s-%02d.png" % (stem, k) for k in (1, 2, 3)]
         self.assertEqual(sorted(glob.glob(glob.escape(stem) + "*.png")), frames, out)  # no bare a.png
-        # Frame k is taken no sooner than k x -Interval after the first (the time each saved line gives), so the
-        # files are written in order and the burst spans its intervals, less what saving the first one took.
+        # Frame k is taken no sooner than k x -Interval after the first (the time each saved line gives, less a timer
+        # tick a wait can end early by), so the files are written in order and the burst spans its intervals, less
+        # what saving the first one took. Without the interval's waits every frame comes at about +0.00 s.
         taken = [float(t) for t in re.findall(r"-0\d\.png \d+x\d+ at \+(\d+\.\d+) s", out)]
         self.assertEqual(len(taken), 3, out)
         for k, at in enumerate(taken):
-            self.assertGreaterEqual(at, k * 0.3 - 0.005, out)
+            self.assertGreaterEqual(at, k * 0.3 - 0.03, out)
         times = [os.path.getmtime(f) for f in frames]
         self.assertEqual(times, sorted(times), out)
         self.assertGreaterEqual(times[-1] - times[0], 0.3, out)
@@ -2427,15 +2427,55 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         # -BurstAfter starts it that long after -Then is typed, without waiting for the turn's Stop hook. The typed line
         # here is a turn of about 5 s: a wait, then the Stop hook.
         env, folder = self.fake_engine()
-        then = 'ping -n 6 127.0.0.1 >nul & call "%s" & exit' % os.path.join(folder, "stop.cmd")
+        then = '%s & ping -n 6 127.0.0.1 >nul & call "%s" & exit' % (self.user_row(folder), os.path.join(folder, "stop.cmd"))
         code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, "-Frames", "3", "-Interval",
-                                                "100", "-BurstAfter", "1", *self.GIVE_UP, env=env)
+                                                "100", "-BurstAfter", "1", *self.GIVE_UP, env=dict(env, REAL_MS_SLEEP="1"))
         self.assertEqual(code, 0, out)
         self.assertRegex(out, r"(?s)first turn ended.*-03\.png \d+x\d+ at .*second turn ran through all 3 frames"
                               r".*closed its window")
         self.assertNotIn("second turn ended", out)
         self.assertFalse(os.path.exists(settings))
         self.assertEqual(glob.glob(settings[:-len(".json")] + ".*"), [])  # its markers go with it
+
+    def user_row(self, folder):
+        """A command for a typed line that appends the user row the engine writes when a prompt is sent."""
+        row = write(folder, "user.jsonl", '{"type":"user","message":{"role":"user","content":"go"}}\n')
+        return 'type "%s" >> "%s"' % (row, os.path.join(folder, "transcript.jsonl"))
+
+    def test_a_burst_whose_second_turn_was_never_seen_running_fails(self):
+        # PR #399 review 1: no Stop marker is no proof the turn ran. A -Then the TUI swallowed writes no user row, so
+        # its frames show an idle demo: the capture says so and fails.
+        env, folder = self.fake_engine()
+        then = 'ping -n 6 127.0.0.1 >nul & call "%s" & exit' % os.path.join(folder, "stop.cmd")
+        code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, "-Frames", "3", "-Interval",
+                                                "100", "-BurstAfter", "1", *self.GIVE_UP, env=env)
+        self.assertEqual(code, 1, out)
+        self.assertIn("the second turn was not seen running", out)
+        self.assertNotIn("ran through", out)
+        self.assertRegex(out, r"(?s)-03\.png .*closed its window")
+
+    def test_a_burst_whose_second_turn_ends_during_it_names_the_frames_that_show_it_running(self):
+        # PR #399 review 3, 4: a turn of about 2 s against a burst of 3.6 s. Its end is read after each frame is
+        # taken, so the frames named as running are the ones taken before the Stop marker was seen.
+        env, folder = self.fake_engine()
+        then = '%s & ping -n 3 127.0.0.1 >nul & call "%s" & exit' % (self.user_row(folder), os.path.join(folder, "stop.cmd"))
+        code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, "-Frames", "10", "-Interval",
+                                                "400", "-BurstAfter", "0", *self.GIVE_UP, env=dict(env, REAL_MS_SLEEP="1"))
+        self.assertEqual(code, 0, out)
+        line = re.search(r"the second turn ran through frames (\d+) to (\d+) of 10; it had ended by frame (\d+)", out)
+        self.assertIsNotNone(line, out)
+        first, last, ended = (int(n) for n in line.groups())
+        self.assertEqual(ended, last + 1, out)
+        self.assertTrue(1 <= first <= last < 10, out)
+
+    def test_a_burst_whose_second_prompt_was_never_typed_fails(self):
+        # PR #399 review 3: -BurstAfter counts from -Then's typing; a first turn that never ends leaves it untyped.
+        code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "x", "-Frames", "2", "-BurstAfter", "1",
+                                                "-TurnWait", "1")
+        self.assertEqual(code, 1, out)
+        self.assertIn("-Then was not typed", out)
+        self.assertNotIn("second turn", out)
+        self.assertRegex(out, r"(?s)-02\.png .*closed its window")
 
     def test_a_burst_whose_second_turn_ended_before_it_fails(self):
         # The delay is no guess the capture trusts: a turn that ended before the first frame shows no frame running.
