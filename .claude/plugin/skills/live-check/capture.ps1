@@ -537,14 +537,18 @@ function Read-Started {
 }
 # Whether a command's output row (`<local-command-stdout>`, or `-stderr` for one that fails, 2.1.337) reached the
 # transcript past byte $from: a built-in command such as /context runs no turn, so no Stop hook marks its end.
-function Test-CommandOutput([string]$path, [long]$from) {
+function Test-CommandOutput([string]$path, [long]$from) { Test-Transcript $path $from '<local-command-std(out|err)>' }
+# Whether a user row, the one the engine writes as a typed prompt is sent, reached the transcript past byte $from.
+function Test-UserRow([string]$path, [long]$from) { Test-Transcript $path $from '"type"\s*:\s*"user"' }
+# Whether the transcript at $path holds $pattern past byte $from.
+function Test-Transcript([string]$path, [long]$from, [string]$pattern) {
   if (-not $path -or -not (Test-Path -LiteralPath $path)) { return $false }
   try {
     $fs = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
     try {
       if ($fs.Length -le $from) { return $false }
       [void]$fs.Seek($from, 'Begin')
-      return (New-Object IO.StreamReader $fs, ([Text.Encoding]::UTF8)).ReadToEnd() -cmatch '<local-command-std(out|err)>'
+      return (New-Object IO.StreamReader $fs, ([Text.Encoding]::UTF8)).ReadToEnd() -cmatch $pattern
     } finally { $fs.Dispose() }
   } catch { return $false }
 }
@@ -583,6 +587,7 @@ function Send-Then {
   if ($burstEarly) {
     Write-Output "-Then typed: the burst starts in $BurstAfter s, while the second turn runs"
     $script:turnsBefore = $ended.Count
+    $script:thenTranscript = $transcript; $script:thenFrom = $from
     Start-Sleep -Milliseconds ($BurstAfter * 1000)
     return
   }
@@ -613,6 +618,7 @@ $stopScript = Join-Path $PSScriptRoot 'stop-demo.ps1'
 $saved = $false
 $thenEnded = $false
 $turnsBefore = -1   # with -BurstAfter, the turns ended when -Then was typed; -1 until it is
+$thenTranscript = ''; $thenFrom = 0   # with -BurstAfter, the transcript -Then went to and its length before the typing
 $turnShown = $false   # with -BurstAfter, whether a frame was taken while the second turn ran
 $fontAdded = $false
 $fontLeft = $false
@@ -808,11 +814,16 @@ try {
     # <name>-01.png, <name>-02.png and on, in order. One frame is -Out itself, as before.
     if ($Frames -gt 1) { Write-Output "burst: $Frames frames, $Interval ms apart" }
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    $endedBefore = 0   # the frame the second turn had ended by, with -BurstAfter; 0 while it runs
+    # Why both ends are read (#388, PR #399 review): with -BurstAfter a frame shows the second turn running only when
+    # its prompt's user row reached the transcript before the frame was taken (no Stop marker alone proves a turn ran:
+    # a swallowed -Then leaves an idle demo) and its Stop hook had not run once the frame was taken.
+    $seenStart = $false
+    $endedBy = 0   # the frame by whose capture the second turn's Stop hook had run; 0 while it runs
+    $firstRunning = 0; $lastRunning = 0
     for ($k = 0; $k -lt $Frames; $k++) {
       $due = $k * $Interval - $clock.ElapsedMilliseconds
       if ($due -gt 0) { Start-Sleep -Milliseconds $due }
-      if ($turnsBefore -ge 0 -and -not $endedBefore -and (Read-Turns).Count -gt $turnsBefore) { $endedBefore = $k + 1 }
+      if ($turnsBefore -ge 0 -and -not $seenStart) { $seenStart = Test-UserRow $thenTranscript $thenFrom }
       $at = $clock.Elapsed.TotalSeconds
       $path = if ($Frames -gt 1) {
         [IO.Path]::Combine([IO.Path]::GetDirectoryName($Out), ('{0}-{1:D2}{2}' -f
@@ -823,16 +834,24 @@ try {
       $g = [System.Drawing.Graphics]::FromImage($bmp); $dc = $g.GetHdc()
       [void][LiveW]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose()
       $bmp.Save($path); $bmp.Dispose()
+      if ($turnsBefore -ge 0 -and -not $endedBy) {
+        if ((Read-Turns).Count -gt $turnsBefore) { $endedBy = $k + 1 }
+        elseif ($seenStart) { if (-not $firstRunning) { $firstRunning = $k + 1 }; $lastRunning = $k + 1 }
+      }
       $line = "saved $path $($r.R - $r.L)x$($r.B - $r.T)"
       if ($Frames -gt 1) { $line += [string]::Format([Globalization.CultureInfo]::InvariantCulture, ' at +{0:F2} s', $at) }
       Write-Output $line
     }
     if ($turnsBefore -ge 0) {
-      if (-not $endedBefore) { Write-Output "the second turn ran through all $Frames frames"; $turnShown = $true }
-      elseif ($endedBefore -eq 1) { Write-Output 'the second turn ended before the burst: no frame shows it running' }
+      $turnShown = [bool]$firstRunning
+      if ($firstRunning -eq 1 -and $lastRunning -eq $Frames) { Write-Output "the second turn ran through all $Frames frames" }
+      elseif ($firstRunning) {
+        $tail = if ($endedBy) { "; it had ended by frame $endedBy" } else { '' }
+        Write-Output "the second turn ran through frames $firstRunning to $lastRunning of $Frames$tail"
+      } elseif ($endedBy) { Write-Output 'the second turn ended before the burst: no frame shows it running' }
       else {
-        Write-Output "the second turn ended before frame ${endedBefore}: frames 1 to $($endedBefore - 1) show it running"
-        $turnShown = $true
+        Write-Output ("the second turn was not seen running: no user row of its prompt reached the transcript " +
+          "($thenTranscript), so no frame shows it")
       }
     }
     $saved = $true
