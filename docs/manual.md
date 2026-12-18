@@ -139,7 +139,7 @@ The font is read when the session starts, so a font change needs a restart. In a
   the transcript, so an agent the mod never saw start (after a reload) gets its chip once its definition is read.
 
 Every colour the mod draws itself comes from one palette, worked out from the terminal background. Each starts as a
-reference colour, one of the 68 colours Claude Code's dark theme draws (measured on Claude Code 2.1.348), or one of
+reference colour, one of the 68 colours Claude Code's dark theme draws (measured on Claude Code 2.1.352), or one of
 the mod's own few, and colour correction moves it to the background: it keeps its hue and steps away from the
 background in lightness, lighter on a dark background and darker on a light one (or lighter on a mid-grey where
 darker cannot read), and is held between readable (4.5:1) and the contrast it has on dark; a colour no word is drawn
@@ -1115,7 +1115,7 @@ plugins and skills and the connectors out of Claude Code sessions (see
 - Every colour of the bar and the cards comes from the mod's palette
   (`mods/better-tui/hooks/colour.ts`), built once for each terminal background `hooks/background.ts` finds (at the
   session's start and when Terminal's settings change; a draw only reads it) by colour correction (`correct`) from the
-  reference colours (`REFERENCE_COLOURS`, the dark theme's 68 keys as measured on 2.1.348), each role named after the
+  reference colours (`REFERENCE_COLOURS`, the dark theme's 68 keys as measured on 2.1.352), each role named after the
   dark theme key whose colour it keeps on `#0C0C0C` (Opus `claude`, Sonnet `ide`, Haiku `planMode`, Mythos `text`;
   effort `success`, `warning`, `error`, xhigh `autoAccept`; the repo and session time `permission`, but for the colon
   and the time after `Time` in words, `text`; dimmed words `dim`, the theme's `inactive`), the meters' green and

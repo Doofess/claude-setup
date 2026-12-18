@@ -409,20 +409,51 @@ const RELEASED: Record<string, Record<string, string>> = {
   },
 }
 
+/**
+ * The five keys Claude Code 2.1.352 draws in new colours (#398; agent-wiki
+ * shared/notes/claude-code/2026-12-18-dark-table-2.1.352.md, section 1), on each background of RELEASED: each the new
+ * reference colour moved by colour correction, worked out in Python from the published formulas (WCAG 2, Ottosson's
+ * OKLab: the step from #0C0C0C scaled to the room the background leaves, the contrast held between the lower of 4.5:1
+ * and the colour's own on #0C0C0C, and that, by a 20-step search of lightness), apart from the mod. The same script
+ * gives RELEASED's 1.1.2 values from the 2.1.348 colours. No word is drawn in any of the five now: each is below 4.5:1 on
+ * #0C0C0C (diffAddedWord's #147d19 at 3.70:1, its #38a660 was at 6.33:1), so each keeps its own contrast.
+ */
+const CHANGED_352: Record<keyof typeof RELEASED, Record<string, string>> = {
+  '#1e1e1e': { diffAdded: '#235623', diffAddedWord: '#258827', diffRemovedWord: '#b24755', bashMessageBackgroundColor: '#3c3c3c', selectionBg: '#24568a' },
+  '#f6f5f3': { diffAdded: '#89c087', diffAddedWord: '#2f9130', diffRemovedWord: '#d86975', bashMessageBackgroundColor: '#c9c9c9', selectionBg: '#76abe4' },
+}
+
 for (const [background, colours] of Object.entries(RELEASED)) {
-  test(`on ${background} the generated theme keeps 1.1.2's colours, but on light the orange family's`, async ($, on) => {
-    // #385: only the orange family on a light background changes.
+  test(`on ${background} the generated theme keeps 1.1.2's colours, but on light the orange family's, and 2.1.352's five`, async ($, on) => {
+    // #385: the orange family on a light background changes; #398: so do the five keys 2.1.352 changed. Every colour
+    // drawn from the other 63 keys stays.
     const files: Record<string, object | string> = {}
     engine(on, { files, env: { TERMINAL_BACKGROUND: background } })
     await start($)
     const written = theme(files[DARK] ?? files[LIGHT])
-    const kept = (key: string) => written?.base === 'dark' || !(key in ORANGE_KEYS)
+    const kept = (key: string) => !(key in (CHANGED_352[background] ?? {})) && (written?.base === 'dark' || !(key in ORANGE_KEYS))
 
     expect(Object.keys(written?.overrides ?? {}).sort()).toEqual(Object.keys(colours).sort())
 
     for (const [key, hex] of Object.entries(colours).filter(([key]) => kept(key))) {
       expect([key, written?.overrides[key]]).toEqual([key, hex])
     }
+  })
+}
+
+for (const [background, colours] of Object.entries(CHANGED_352)) {
+  test(`on ${background} the generated theme draws 2.1.352's five changed keys from their new reference colours`, async ($, on) => {
+    const files: Record<string, object | string> = {}
+    engine(on, { files, env: { TERMINAL_BACKGROUND: background } })
+    await start($)
+    const overrides = theme(files[DARK] ?? files[LIGHT])?.overrides ?? {}
+
+    for (const [key, hex] of Object.entries(colours)) {
+      expect([key, overrides[key], overrides[key] === RELEASED[background]?.[key]]).toEqual([key, hex, false])
+    }
+
+    // 2.1.352's bash background is its user message background, #323232 (the note above): the theme draws the two alike.
+    expect(overrides.bashMessageBackgroundColor).toBe(overrides.userMessageBackground)
   })
 }
 

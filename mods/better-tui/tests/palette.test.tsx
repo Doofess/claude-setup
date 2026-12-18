@@ -5,11 +5,15 @@ import { atGamutEdge, chromaOf, contrast, distance, hueGap, hueOf, luminance, ok
 import { ICONS } from './engine'
 
 /**
- * The reference colours: Claude Code's dark theme on 2.1.348, every key drawn as `<Text color=key>` and as its
+ * The reference colours: Claude Code's dark theme on 2.1.352, every key drawn as `<Text color=key>` and as its
  * `backgroundColor` in a demo window and read off the pixels (agent-wiki
- * shared/notes/claude-code/2026-12-16-mod-colour-reach-dark-table-2.1.348.md, section 1). Each name is in the 2.1.348
- * binary (`rg -a -b -F`): inverseText at 105862849, rainbow_red_shimmer at 106256295, bashMessageBackgroundColor at
- * 105875069, rate_limit_fill at 105892910, cyan_FOR_SUBAGENTS_ONLY at 104943148.
+ * shared/notes/claude-code/2026-12-16-mod-colour-reach-dark-table-2.1.348.md, section 1, all 68 on 2.1.348; then
+ * shared/notes/claude-code/2026-12-18-dark-table-2.1.352.md, section 1, five of them changed on 2.1.352: diffAdded,
+ * diffAddedWord, diffRemovedWord, bashMessageBackgroundColor, selectionBg). Each name is in the 2.1.348 binary
+ * (`rg -a -b -F`): inverseText at 105862849, rainbow_red_shimmer at 106256295, bashMessageBackgroundColor at 105875069,
+ * rate_limit_fill at 105892910, cyan_FOR_SUBAGENTS_ONLY at 104943148. Each of the five new values is a literal in the
+ * 2.1.352 binary, once (`rg -a -b -o -F`): rgb(165,60,75) at 108671557, rgb(20,125,25) at 108672056, rgb(25,76,127) at
+ * 108672251, rgb(24,76,25) at 108672315, rgb(50, 50, 50) at 108672455.
  */
 const MEASURED: Record<string, readonly [number, number, number]> = {
   text: [255, 255, 255],
@@ -51,17 +55,17 @@ const MEASURED: Record<string, readonly [number, number, number]> = {
   rainbow_indigo_shimmer: [195, 180, 230],
   rainbow_violet: [200, 130, 180],
   rainbow_violet_shimmer: [230, 180, 210],
-  diffAdded: [34, 92, 43],
+  diffAdded: [24, 76, 25],
   diffRemoved: [122, 41, 54],
   diffAddedDimmed: [71, 88, 74],
   diffRemovedDimmed: [105, 72, 77],
-  diffAddedWord: [56, 166, 96],
-  diffRemovedWord: [179, 89, 107],
+  diffAddedWord: [20, 125, 25],
+  diffRemovedWord: [165, 60, 75],
   userMessageBackground: [50, 50, 50],
   userMessageBackgroundHover: [61, 61, 61],
-  bashMessageBackgroundColor: [65, 60, 65],
+  bashMessageBackgroundColor: [50, 50, 50],
   memoryBackgroundColor: [55, 65, 70],
-  selectionBg: [38, 79, 120],
+  selectionBg: [25, 76, 127],
   composerSidebarBackground: [38, 38, 38],
   rate_limit_fill: [177, 185, 249],
   rate_limit_empty: [80, 83, 112],
@@ -82,7 +86,7 @@ const MEASURED: Record<string, readonly [number, number, number]> = {
   cyan_FOR_SUBAGENTS_ONLY: [8, 145, 178],
 }
 
-test("the reference colours are the dark theme's 68 keys as measured on 2.1.348", () => {
+test("the reference colours are the dark theme's 68 keys as measured on 2.1.352", () => {
   expect(Object.keys(MEASURED).length).toBe(68)
   expect(Object.fromEntries(Object.entries(REFERENCE_COLOURS).map(([key, hex]) => [key, rgb(hex)]))).toEqual(
     Object.fromEntries(Object.entries(MEASURED).map(([key, value]) => [key, [...value]])),
@@ -98,7 +102,7 @@ test('colour correction changes no reference colour on #0C0C0C, the reference ba
 })
 
 /**
- * The mod's colours on #0C0C0C: the dark theme's keys they stand for, as measured on 2.1.348 (MEASURED below), and the
+ * The mod's colours on #0C0C0C: the dark theme's keys they stand for, as measured on 2.1.352 (MEASURED above), and the
  * mod's own. Dimmed text is the theme's `inactive`, whatever colour it is given (measured on 2.1.346 and again on
  * 2.1.348: agent-wiki shared/notes/claude-code/2026-12-16-light-bg-grey-text-2.1.348.md), so `dim` is that grey.
  */

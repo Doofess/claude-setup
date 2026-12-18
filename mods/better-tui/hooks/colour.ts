@@ -32,9 +32,10 @@
 export const REFERENCE = '#0C0C0C'
 
 /**
- * The reference colours: every key of Claude Code's dark theme as it draws on 2.1.348, on REFERENCE, measured by
+ * The reference colours: every key of Claude Code's dark theme as it draws on 2.1.352, on REFERENCE, measured by
  * drawing each one (no API returns a theme's colours; agent-wiki
- * shared/notes/claude-code/2026-12-16-mod-colour-reach-dark-table-2.1.348.md). Every colour the mod draws starts here
+ * shared/notes/claude-code/2026-12-16-mod-colour-reach-dark-table-2.1.348.md, and for the five 2.1.352 changed,
+ * shared/notes/claude-code/2026-12-18-dark-table-2.1.352.md). Every colour the mod draws starts here
  * but the few that are the mod's own (MOD_OWN, TRACKS). Measured again after each
  * Claude Code update.
  */
@@ -78,17 +79,17 @@ export const REFERENCE_COLOURS = {
   rainbow_indigo_shimmer: '#c3b4e6',
   rainbow_violet: '#c882b4',
   rainbow_violet_shimmer: '#e6b4d2',
-  diffAdded: '#225c2b',
+  diffAdded: '#184c19',
   diffRemoved: '#7a2936',
   diffAddedDimmed: '#47584a',
   diffRemovedDimmed: '#69484d',
-  diffAddedWord: '#38a660',
-  diffRemovedWord: '#b3596b',
+  diffAddedWord: '#147d19',
+  diffRemovedWord: '#a53c4b',
   userMessageBackground: '#323232',
   userMessageBackgroundHover: '#3d3d3d',
-  bashMessageBackgroundColor: '#413c41',
+  bashMessageBackgroundColor: '#323232',
   memoryBackgroundColor: '#374146',
-  selectionBg: '#264f78',
+  selectionBg: '#194c7f',
   composerSidebarBackground: '#262626',
   rate_limit_fill: '#b1b9f9',
   rate_limit_empty: '#505370',
