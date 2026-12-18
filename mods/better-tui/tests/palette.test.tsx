@@ -1,6 +1,6 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
-import { conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks } from '../hooks/register'
+import { chipFill, conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks } from '../hooks/register'
 import { atGamutEdge, chromaOf, contrast, distance, hueGap, hueOf, luminance, oklab, rgb } from './colours'
 import { ICONS } from './engine'
 
@@ -293,6 +293,22 @@ test("each agent colour has one chip fill on every background, the conversation'
  * "Orange: `#d97757`"): OKLCH chroma 0.1308, hue 38.76.
  */
 const ANTHROPIC_ORANGE = '#d97757'
+
+test("a chip fill black reads below 4.5:1 on is lightened by lightness alone to the darkest at which it reads, its hue held", () => {
+  // #395's review: no agent colour of the dark theme needs it today, so the rule is tried on fills that do. Navy
+  // (#1e3a8a) reads at 2.03:1 with black, Campbell's red (#c50f1f) at 3.46:1, a dark teal (#0e4a52) at 2.12:1.
+  for (const fill of ['#1e3a8a', '#c50f1f', '#0e4a52']) {
+    const lightened = chipFill(fill)
+    const c = contrast('#000000', lightened)
+    const off = hueGap(hueOf(lightened), hueOf(fill))
+    expect([fill, c >= 4.5 && c < 4.6 ? 'darkest' : c, off <= 2 ? 'hue' : off]).toEqual([fill, 'darkest', 'hue'])
+  }
+
+  // A fill black already reads on is the fill itself, as each of the conversation's eight.
+  for (const fill of ['#f04747', '#0891b2', '#ffffff']) {
+    expect(chipFill(fill)).toBe(fill)
+  }
+})
 
 test("on a light background the orange family, words and marks, takes Anthropic's orange's hue and chroma at the lowest contrast of 4.5:1 or more", () => {
   // #397, the owner's decisions of 2026-12-18, revising #385's vivid orange (about #c8430b on #f6f5f3, at the gamut's
