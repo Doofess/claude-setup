@@ -64,7 +64,7 @@ status = "shipped"
 area = "skill-writer"
 does = "The roster's Sonnet medium verifier that looks at the real thing: it screenshots demo Claude Code windows through setup:live-check, which it preloads, docs pictures of the mod's bar among them (a demo window with -NoStatusLine and -Background since #326) and a worktree's better-tui (it replaces the installed one in that demo alone, #341), and measures a capture's contrast with contrast.py (#357); it renders web pages in its own Playwright browser (@playwright/mcp 0.0.86 through npx, headless Edge, profile in memory, no click or type tools), which starts and stops with it; no CLAUDE.md, at most 60 turns."
 needs = ["feature:skill-live-check-capture", "feature:skill-live-check-stop-demo", "feature:skill-live-check-contrast", "feature:guard-git-scout", "Node, for npx", "Microsoft Edge"]
-decided = "#74, #75, #78, #317, #326, #341, #357"
+decided = "#74, #75, #78, #317, #326, #341, #357, #361 (#375)"
 
 [feature.agent-machine-checker]
 name = "machine-checker"
@@ -474,7 +474,7 @@ name = "Installer -Check and the Same experience table"
 status = "shipped"
 area = "installer-dev"
 does = "Ends every run with the `Same experience` table (name, expected, actual, then ok, FAIL or kept) of what decides the screen and the setup, and fails the run on any FAIL row; `-Check` runs only the table, and writes, backs up, fetches and installs nothing, and takes no lock; every other run, -Project's included, runs itself again whole under the lead plugin's machine-wide lock (feature:lead-machine-lock), in the same engine with the same parameters and ending with that run's exit code, so a second install waits its turn, and a run already under the lock goes straight on (#374). Since #324 there is no status bar check, no colour scheme row, a `Claude Code theme` row that fails only a missing custom theme and (since #337) a retired theme (Get-RetiredThemes: the session-cards plugin's two and custom:clear, even with its themes\\clear.json there, the owner's Q162), and a `Status line command` row that expects none of ours; #337 took out the `No-Nerd-Font switch` row. Since #336 a `better-tui plugin` row, which fails while better-tui@rotemgrinhut is not installed and on at user scope with no error, replaces the `Session cards mod` row and the `claude plugin validate --strict` of the clone's mod folder before the table. `-Check -Project <clone>` prints that clone's rows alone: its plugins, its shared memory, and for a project with a lead agent the `Lead settings` row first."
-decided = "#17, #47, #92, #285 (#294, #293), #317, #324, #336, #337, #374"
+decided = "#17, #47, #92, #285 (#294, #293), #317, #324, #336, #337, #374, #361"
 
 [feature.installer-check-json]
 name = "Installer -Check -Json"
@@ -1007,7 +1007,7 @@ name = "Lead session notices"
 status = "shipped"
 area = "skill-writer"
 does = "chief-of-staff's lead-sessions.md: lead sessions find each other by name (<project>-lead-<name>) and send notices that need no reply, to the project's other leads at a spec's start (spec, integration worktree, areas; sent from roster-routing.md's implement-spec steps), before a merge to main or an advisor switch, and at a spec's end or drop; and to every lead on the PC before an install. A lead asks the running ones at its first wiki read for their specs, areas and large work. A new spec touching a builder area another running spec touches, and a lead name shown twice, go to the owner. A message is information; a decision it raises goes to the owner. One spec per lead session (grilling or filing alongside; implement-spec waits). Recovery: \"merged, install pending\" on the spec's page between merge and install, a relaunch with lead @<n> and implement-spec #<n> resuming from the worktrees, a dead lead's builder worktrees (told apart by their merge base with its integration branch past main, and removed only with every commit on it; any other to the owner) and its live-check scratch folder (empty_scratch.py --remove) removed at relaunch or spec end, a leftover live-check Terminal profile removed after asking the other leads and the owner, and a name ListAgents no longer shows forgotten. The wiki's commit steps sit there too."
-needs = ["feature:installer-lead-launcher", "feature:skill-chief-of-staff", "Claude Code's session messaging (ListAgents, SendMessage to another local session), bypass to bypass delivered (read on 2.1.348; proven both ways by #381's two-lead check on 2.1.352, 2026-12-18)"]
+needs = ["feature:installer-lead-launcher", "feature:skill-chief-of-staff", "Claude Code's session messaging (ListAgents, SendMessage to another local session), bypass to bypass delivered (2.1.348)"]
 decided = "#361"
 
 [feature.lint-pins]
@@ -1031,7 +1031,7 @@ status = "shipped"
 area = "skill-writer"
 does = "claude-setup's plugin every lead agent loads, plugins/lead: pre-merge-review (its one source, as lead:pre-merge-review) and the pre-merge gate as a plugin hook (fail-open where python or the plugin is missing), and the machine-wide lock command scripts/machine_lock.py (feature:lead-machine-lock), checked by claude plugin validate --strict."
 needs = ["python on PATH", "gh signed in"]
-decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13)"
+decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13), #361 (#372)"
 
 [feature.project-claude-ai-connectors-off]
 name = "Project claude.ai connectors off"
@@ -1345,7 +1345,7 @@ status = "shipped"
 area = "skill-writer"
 does = "Switches Claude Code's advisor for the current project only: advisor.py opus, fable, off or status writes advisorModel to the .claude/settings.local.json of the session's git top level (the folder outside git); in a project with a lead agent (.claude/<name>-settings.json and .claude/agents/<name>.md in its main checkout) it runs only from the main checkout, refusing a worktree and naming the main checkout, while any other worktree, a bare repository's checkouts included, switches its own; Opus before large work or a multi-ticket batch, Fable when Opus at xhigh is stuck, off when it is done; with other lead sessions running, switched only when none runs large work, or after asking each by the notice in the chief-of-staff skill's lead-sessions.md."
 needs = ["feature:installer-skills", "feature:installer-user-advisor-removal", "feature:lead-session-notices"]
-decided = "#22, #41, #90, #379"
+decided = "#22, #41, #90, #379, #361"
 
 [feature.skill-app-icon]
 name = "app-icon skill"
