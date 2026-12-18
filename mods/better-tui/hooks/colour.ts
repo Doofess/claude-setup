@@ -400,34 +400,47 @@ const HUES = ROLE_NAMES.filter((role): role is Hue => !(GREYS as readonly Role[]
 /** The text of every chip: black, on dark and light terminals alike, as the conversation's chips (#395, revising Q158). */
 const CHIP_TEXT: Rgb = [0, 0, 0]
 
+/** OKLCH of an sRGB colour: OKLab's lightness, its chroma, and its hue in degrees from 0 to 360. */
+function oklch(rgb: Rgb): Rgb {
+  const [l, a, b] = oklab(rgb)
+
+  return [l, Math.hypot(a, b), ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360]
+}
+
+/**
+ * A chip's fill from the colour it starts at: the colour as it is where CHIP_TEXT reads on it at READABLE, else
+ * lightened by lightness alone, its chroma giving way only where sRGB has no room, to the darkest at which CHIP_TEXT
+ * reads on it at READABLE.
+ */
+function fillFrom(start: Rgb): Rgb {
+  const text = luminance(CHIP_TEXT)
+  const reads = (fill: Rgb) => ratio(text, luminance(fill)) >= READABLE
+
+  if (reads(start)) {
+    return start
+  }
+
+  const [l, chroma, hue] = oklch(start)
+  let [breaks, keeps] = [l, 1]
+
+  for (let i = 0; i < 20; i++) {
+    const mid = (breaks + keeps) / 2
+    ;[breaks, keeps] = reads(colourAt(mid, chroma, hue)) ? [breaks, mid] : [mid, keeps]
+  }
+
+  return colourAt(keeps, chroma, hue)
+}
+
+/** The fill a chip starting at `colour` (`#rrggbb` or `#rgb`) takes (`fillFrom`): each agent colour's starts at its conversation chip's. */
+export const chipFill = (colour: string): string => hexOf(fillFrom(rgbOf(colour)))
+
 /**
  * Each agent colour's chip fill: the conversation's chip for that colour, the dark theme's `<colour>_FOR_SUBAGENTS_ONLY`
- * (#395), as it is where CHIP_TEXT reads on it at READABLE (all eight do), else lightened by lightness alone, its chroma
- * giving way only where sRGB has no room, to the darkest at which CHIP_TEXT reads on it at READABLE.
+ * (#395), as `fillFrom` takes it (all eight read as they are).
  */
 function chipFills(): Record<Chip, Rgb> {
-  const text = luminance(CHIP_TEXT)
-
   return Object.fromEntries(
-    AGENT_COLOURS.map(colour => {
-      const conversation = rgbOf(REFERENCE_COLOURS[`${colour}_FOR_SUBAGENTS_ONLY`])
-      const reads = (fill: Rgb) => ratio(text, luminance(fill)) >= READABLE
-
-      if (reads(conversation)) {
-        return [chipOf(colour), conversation]
-      }
-
-      const [l, a, b] = oklab(conversation)
-      const [chroma, hue] = [Math.hypot(a, b), (Math.atan2(b, a) * 180) / Math.PI]
-      let [breaks, keeps] = [l, 1]
-
-      for (let i = 0; i < 20; i++) {
-        const mid = (breaks + keeps) / 2
-        ;[breaks, keeps] = reads(colourAt(mid, chroma, hue)) ? [breaks, mid] : [mid, keeps]
-      }
-
-      return [chipOf(colour), colourAt(keeps, chroma, hue)]
-    }),
+    AGENT_COLOURS.map(colour => [chipOf(colour), fillFrom(rgbOf(REFERENCE_COLOURS[`${colour}_FOR_SUBAGENTS_ONLY`]))]),
   ) as Record<Chip, Rgb>
 }
 
@@ -456,9 +469,8 @@ function offsetOf(rgb: Rgb): { offset: Offset; ceiling: number } {
   let found = offsets.get(key)
 
   if (found === undefined) {
-    const [l, a, b] = oklab(rgb)
-    const hue = ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360
-    found = { offset: [l - onReference().base, Math.hypot(a, b), hue], ceiling: ratio(luminance(rgb), luminance(REFERENCE_RGB)) }
+    const [l, chroma, hue] = oklch(rgb)
+    found = { offset: [l - onReference().base, chroma, hue], ceiling: ratio(luminance(rgb), luminance(REFERENCE_RGB)) }
     offsets.set(key, found)
   }
 
@@ -495,13 +507,20 @@ function orange(colour: string, background: string, aim: number): string {
 }
 
 /**
- * A reference key's colour on `background`, as the generated themes draw it: an orange family key (ORANGE_FAMILY) as
- * `orange` moves it at its aim; any other as the palette moves a word drawn in its colour, where a hue's word
- * (`permission`, a rainbow step) is that colour, at that word's aim (WORD on a light background), else by `correct`
- * alone. So the themes agree with the mod's own rows wherever the two share a colour.
+ * A reference key's colour on `background`, as the generated themes draw it: an agent colour's key
+ * (`<colour>_FOR_SUBAGENTS_ONLY`, the conversation's chip) as the mod's own chip of that colour, the same on every
+ * background (#395); an orange family key (ORANGE_FAMILY) as `orange` moves it at its aim; any other as the palette
+ * moves a word drawn in its colour, where a hue's word (`permission`, a rainbow step) is that colour, at that word's aim
+ * (WORD on a light background), else by `correct` alone. So the themes agree with the mod's own rows wherever the two
+ * share a colour.
  */
 export function correctKey(key: ReferenceKey, background: string): string {
   const hex = REFERENCE_COLOURS[key]
+  const agent = AGENT_COLOURS.find(colour => key === `${colour}_FOR_SUBAGENTS_ONLY`)
+
+  if (agent !== undefined) {
+    return hexOf(builtChips()[chipOf(agent)])
+  }
 
   if (key in ORANGE_FAMILY) {
     return orange(hex, background, ORANGE_FAMILY[key as keyof typeof ORANGE_FAMILY])
@@ -512,6 +531,12 @@ export function correctKey(key: ReferenceKey, background: string): string {
 
 /** The chips, which no background changes, built once. */
 let chips: Record<Chip, Rgb> | undefined
+
+const builtChips = (): Record<Chip, Rgb> => {
+  chips ??= chipFills()
+  return chips
+}
+
 let last: { background: string; palette: Palette; tracks: Tracks } | undefined
 
 /** Each meter level's unfilled cells on `background`, built with its palette (`palette`), kept as it is. */
@@ -529,16 +554,12 @@ export function palette(background: string): Palette {
     return last.palette
   }
 
-  if (chips === undefined) {
-    chips = chipFills()
-  }
-
   // The `claude` role is the reference key `claude`, of the orange family: its words and marks alike at its aim.
   const on = (role: Role, aim?: number) => (role === 'claude' ? orange(ROLES.claude, key, ORANGE_FAMILY.claude) : correct(ROLES[role], key, aim))
   const made = Object.fromEntries([
     ...ROLE_NAMES.map(role => [role, on(role, (HUES as Role[]).includes(role) ? WORD : undefined)]),
     ...HUES.map(hue => [`${hue}Mark`, on(hue, READABLE)]),
-    ...Object.entries(chips).map(([chip, c]) => [chip, hexOf(c)]),
+    ...Object.entries(builtChips()).map(([chip, c]) => [chip, hexOf(c)]),
     ['chipText', hexOf(CHIP_TEXT)],
   ]) as Palette
   const levels = Object.fromEntries((Object.keys(TRACKS) as Level[]).map(level => [level, correct(TRACKS[level], key)])) as Tracks

@@ -68,6 +68,37 @@ for (const background of ['#0C0C0C', '#f6f5f3', '#FAFAFA', '#002b36']) {
   })
 }
 
+/**
+ * The conversation's agent chips, which Claude Code fills with the theme's `<colour>_FOR_SUBAGENTS_ONLY` keys, and the
+ * mod's own chips under the bar: one fill each on every background (#395), the dark theme's as measured on 2.1.348
+ * (palette.test.tsx's MEASURED), black reading on each at 5.7:1 or more.
+ */
+const CHIP_KEYS = {
+  red_FOR_SUBAGENTS_ONLY: ['chipRed', '#f04747'],
+  blue_FOR_SUBAGENTS_ONLY: ['chipBlue', '#6a9bcc'],
+  green_FOR_SUBAGENTS_ONLY: ['chipGreen', '#16a34a'],
+  yellow_FOR_SUBAGENTS_ONLY: ['chipYellow', '#ca8a04'],
+  purple_FOR_SUBAGENTS_ONLY: ['chipPurple', '#857fbd'],
+  orange_FOR_SUBAGENTS_ONLY: ['chipOrange', '#d97757'],
+  pink_FOR_SUBAGENTS_ONLY: ['chipPink', '#c7668a'],
+  cyan_FOR_SUBAGENTS_ONLY: ['chipCyan', '#0891b2'],
+} as const
+
+for (const background of ['#0C0C0C', '#1e1e1e', '#002b36', '#f6f5f3', '#FAFAFA', '#ffffff']) {
+  test(`on ${background} the theme fills the conversation's agent chips as the mod's rows fill theirs, unchanged from the dark theme`, async ($, on) => {
+    // #395's review: correcting the eight keys as words moved the conversation's chips off the rows' (blue #2a5a86 on
+    // #f6f5f3, where black reads at 2.9:1).
+    const files: Record<string, object | string> = {}
+    engine(on, { files, env: { TERMINAL_BACKGROUND: background } })
+    await start($)
+    const overrides = theme(files[DARK] ?? files[LIGHT])?.overrides ?? {}
+
+    for (const [key, [chip, hex]] of Object.entries(CHIP_KEYS)) {
+      expect([key, overrides[key], palette(background)[chip]]).toEqual([key, hex, hex])
+    }
+  })
+}
+
 test("a session's start writes its theme only where the file's text would change", async ($, on) => {
   const files: Record<string, object | string> = {}
   const calls: string[] = []
@@ -424,14 +455,16 @@ const CHANGED_352: Record<keyof typeof RELEASED, Record<string, string>> = {
 }
 
 for (const [background, colours] of Object.entries(RELEASED)) {
-  test(`on ${background} the generated theme keeps 1.1.2's colours, but on light the orange family's, and 2.1.352's five`, async ($, on) => {
-    // #385: the orange family on a light background changes; #398: so do the five keys 2.1.352 changed. Every colour
-    // drawn from the other 63 keys stays.
+  test(`on ${background} the generated theme keeps 1.1.2's colours, but on light the orange family's, 2.1.352's five and the agent chips`, async ($, on) => {
+    // #385: the orange family on a light background changes; #398: so do the five keys 2.1.352 changed; #395: the eight
+    // agent chips are the dark theme's on every background (CHIP_KEYS' test). Every colour drawn from the other 55 keys
+    // stays.
     const files: Record<string, object | string> = {}
     engine(on, { files, env: { TERMINAL_BACKGROUND: background } })
     await start($)
     const written = theme(files[DARK] ?? files[LIGHT])
-    const kept = (key: string) => !(key in (CHANGED_352[background] ?? {})) && (written?.base === 'dark' || !(key in ORANGE_KEYS))
+    const kept = (key: string) =>
+      !(key in (CHANGED_352[background] ?? {})) && !(key in CHIP_KEYS) && (written?.base === 'dark' || !(key in ORANGE_KEYS))
 
     expect(Object.keys(written?.overrides ?? {}).sort()).toEqual(Object.keys(colours).sort())
 
@@ -471,7 +504,8 @@ for (const background of ['#f6f5f3', '#FAFAFA', '#ffffff']) {
 
     // A colour that reads at 4.5:1 or more on #0C0C0C (a word's) reads so on this background too; one below it there
     // (a fill, a border: `subtle`, the diff backgrounds) keeps the contrast it has there (#355's colour correction).
-    for (const [key, hex] of Object.entries(REFERENCE_COLOURS)) {
+    // An agent chip's fill is read against its black name, not the background (#395; CHIP_KEYS' test).
+    for (const [key, hex] of Object.entries(REFERENCE_COLOURS).filter(([key]) => !(key in CHIP_KEYS))) {
       const own = written?.overrides[key] ?? ''
       const there = contrast(hex, '#0c0c0c')
       const here = contrast(own, background.toLowerCase())

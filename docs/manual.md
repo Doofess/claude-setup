@@ -183,7 +183,8 @@ with no restart. A settings file that goes missing or is half written leaves the
 The plugin ships no theme file and works with whichever Claude Code theme you use: under the plain ones its prompt card
 has no grey bar behind it. It writes two generated themes, `better-tui-dark` and `better-tui-light`, in the config
 folder's `themes` (`CLAUDE_CONFIG_DIR`, else `~/.claude`): each the reference colours after colour correction for the
-latest background of its kind, `base` dark or light. A session writes only its own kind's, at its start and when the
+latest background of its kind, `base` dark or light, but for the conversation's agent chips, which keep the dark
+theme's fills, the agent rows' own, on every background. A session writes only its own kind's, at its start and when the
 background changes, and only when the file's text would change; never while it draws, and none under `NO_COLOR`. A
 session that read no background (a headless `claude -p`, a terminal the mod cannot read) writes its fallback's kind
 only where that file does not exist yet, and never overwrites one. `/theme` lists them as "better-tui dark" and "better-tui light";
