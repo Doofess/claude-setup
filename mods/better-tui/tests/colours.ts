@@ -54,3 +54,18 @@ export const hueGap = (a: number, b: number): number => Math.abs(((a - b + 540) 
 
 /** Whether a colour is at the edge of sRGB: a channel spent, so no more chroma fits at its lightness and hue. */
 export const atGamutEdge = (hex: string): boolean => rgb(hex).some(v => v === 0 || v === 255)
+
+/**
+ * Anthropic's orange, the primary accent of its brand guidelines (anthropics/skills, skills/brand-guidelines/SKILL.md:
+ * "Orange: `#d97757`"): OKLCH chroma 0.1308, hue 38.76.
+ */
+export const ANTHROPIC_ORANGE = '#d97757'
+
+/**
+ * Whether a colour has ANTHROPIC_ORANGE's chroma: within rounding, or less where sRGB cuts it at the gamut's edge;
+ * never more.
+ */
+export const hasAnthropicChroma = (hex: string): boolean => {
+  const gap = chromaOf(ANTHROPIC_ORANGE) - chromaOf(hex)
+  return gap > -0.003 && (gap < 0.003 || atGamutEdge(hex))
+}

@@ -3,7 +3,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { palette, REFERENCE_COLOURS } from '../hooks/register'
-import { atGamutEdge, chromaOf, contrast, distance, hueGap, hueOf, luminance } from './colours'
+import { ANTHROPIC_ORANGE, chromaOf, contrast, distance, hasAnthropicChroma, hueGap, hueOf, luminance } from './colours'
 import { engine, HINT_ROW, HOME, ID, LOCAL, STABLE, STATUS, settings, start } from './engine'
 
 /** The config folder with no CLAUDE_CONFIG_DIR: `.claude` in the home folder, as Claude Code finds it. */
@@ -361,12 +361,6 @@ const ORANGE_KEYS = {
 } as const
 
 /**
- * Anthropic's orange, the primary accent of its brand guidelines (anthropics/skills, skills/brand-guidelines/SKILL.md:
- * "Orange: `#d97757`"): OKLCH chroma 0.1308, hue 38.76.
- */
-const ANTHROPIC_ORANGE = '#d97757'
-
-/**
  * Each light background's orange family, worked out in Python from the published formulas (WCAG 2, Ottosson's OKLab),
  * apart from the mod: `claude` (and the keys drawn with it) at 4.51:1 and 4.50:1, the shimmer at 7.03:1 and 7.04:1.
  */
@@ -388,10 +382,7 @@ for (const [background, expected] of Object.entries(ORANGE_ON)) {
       const own = overrides[key] ?? ''
       const c = contrast(own, background.toLowerCase())
       const off = hueGap(hueOf(own), hueOf(ANTHROPIC_ORANGE))
-      // Its chroma within rounding, or less where sRGB cuts it at the gamut's edge; never more.
-      const gap = chromaOf(ANTHROPIC_ORANGE) - chromaOf(own)
-      const chroma = gap > -0.003 && (gap < 0.003 || atGamutEdge(own))
-      expect([key, c >= floor && c < below ? 'lowest' : c, chroma ? 'chroma' : chromaOf(own), off <= 1 ? 'hue' : off]).toEqual([key, 'lowest', 'chroma', 'hue'])
+      expect([key, c >= floor && c < below ? 'lowest' : c, hasAnthropicChroma(own) ? 'chroma' : chromaOf(own), off <= 1 ? 'hue' : off]).toEqual([key, 'lowest', 'chroma', 'hue'])
     }
 
     expect([overrides.claude, overrides.briefLabelClaude, overrides.clawd_body, overrides.claudeShimmer]).toEqual([
