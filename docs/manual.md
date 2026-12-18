@@ -38,7 +38,7 @@ colour as they fill: green below 50%, yellow from 50%, orange from 70% and red f
 The bar works out its colours from the terminal's background (see [Session cards](#session-cards) below), so it reads on
 a light terminal too. The same bar in a One Half Light window (`#FAFAFA`), the mod drawing for `#f6f5f3`:
 
-![The same bar in a One Half Light window, #FAFAFA, at 160 columns, the mod drawing for #f6f5f3: the same pieces in darker colours](images/statusbar-light.png)
+![The same bar in a One Half Light window, #FAFAFA, at 160 columns, the mod drawing for #f6f5f3: repo, branch main with no PR badge, the model name in orange, effort, context meter, 7-day plan meter with its reset time, session cost and session time, and the bypass permissions on label on the hint line](images/statusbar-light.png)
 
 When the window is narrow, the least important pieces drop first: session time, cost, then reset times and
 the plan meters. Branch, model with its effort, and context always stay; on a very narrow window the repo loses its
@@ -204,12 +204,12 @@ user-level custom one) to Claude Code's `dark` or `light`, recording the value i
 custom theme of your own) stays. The retired `~/.claude/themes/clear.json` is deleted after a copy goes into the run's
 backup. The `Claude Code theme` row fails each retired theme until then, `custom:clear` even while its file is there.
 
-![A real session on a dark background: a prompt card with its time, a finished `Ran Agent :` row with the researcher agent's name on a blue chip after the colon (Opus, high effort, 3s, 5k tokens), Claude's replies, and the status bar below the prompt](images/session-cards.png)
+![A real session on a dark background: a prompt card timed 20:01, a finished `Ran Agent :` row with the researcher agent's name in black on a blue chip after the colon (Opus, high effort, 3s, 5k tokens), Claude's replies, and the status bar below the prompt](images/session-cards.png)
 
 The same session on a light terminal, a One Half Light window (`#FAFAFA`), the mod drawing
 for `#f6f5f3`:
 
-![The same session in a One Half Light window, #FAFAFA, the mod drawing for #f6f5f3: the prompt card, the researcher agent row with its blue chip after the colon (Opus, high effort, 4s, 5k tokens), the replies and the status bar, each in colours worked out for the light background](images/session-cards-light.png)
+![The same session in a One Half Light window, #FAFAFA, the mod drawing for #f6f5f3: the prompt card, the researcher agent row with its name in black on a blue chip after the colon (Opus, high effort, 2s, 5k tokens), the replies and the status bar, each in colours worked out for the light background](images/session-cards-light.png)
 
 The status bar in these two has no repo or branch, because the demo's folder is not a git repo.
 

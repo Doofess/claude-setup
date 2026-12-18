@@ -52,7 +52,7 @@ The line along the bottom, read left to right: the repo and branch, the model an
 
 It works out its colours from the terminal's background, so it reads on a light window too (a One Half Light window, `#FAFAFA`):
 
-![The same bar in a One Half Light window: the same pieces in darker colours](../../docs/images/statusbar-light.png)
+![The same bar in a One Half Light window: the same pieces in darker colours, the model name in orange, branch main with no PR badge and the bypass permissions on label](../../docs/images/statusbar-light.png)
 
 On a narrow window the least important pieces drop first (session time, cost, reset times, plan meters) while branch, model with effort and context stay. Dropped pieces move onto Claude Code's hint line, beside the permissions text, so nothing is lost while it fits:
 
@@ -70,11 +70,11 @@ If you have a status line command that prints something, the bar steps aside: yo
 - Tool calls shrink to one short row each: an icon and a few words.
 - Agents get a row: `Running Agent :`, then `Ran Agent :`, with the agent's name after the colon in black on a chip of the colour its definition sets, as Claude Code's own chips in the conversation draw it (no chip, in the text colour, for an agent with no colour), its model and effort, what it is doing now, how long it has run and how many tokens it has used. The task list under the hint line shows each background agent in the same row, headed `Agent :` in the text colour whether it runs or has finished, the time and tokens at its right edge; its bullets and the `● main` line stay Claude Code's.
 
-![A prompt card, a finished researcher agent row with its blue chip, Claude's replies and the status bar below the prompt](../../docs/images/session-cards.png)
+![A prompt card, a finished researcher agent row with its name in black on a blue chip, Claude's replies and the status bar below the prompt](../../docs/images/session-cards.png)
 
 On a light background (One Half Light, `#FAFAFA`):
 
-![The same session on a light background, each colour worked out for it](../../docs/images/session-cards-light.png)
+![The same session on a light background, the researcher's name in black on its blue chip, each colour worked out for it](../../docs/images/session-cards-light.png)
 
 ### Themes
 
