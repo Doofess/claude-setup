@@ -526,8 +526,9 @@ const DIFF_WORDS: readonly ReferenceKey[] = ['diffAddedWord', 'diffRemovedWord']
  * word's aim (WORD on a light background), else by `correct` alone. So the themes agree with the mod's own rows
  * wherever the two share a colour. On a light background a changed-word fill (DIFF_WORDS) is then lightened, as a
  * chip's fill is, to the darkest at which the diff's text (DIFF_TEXT_LIGHT) reads on it at READABLE (#403): the
- * contrast it keeps with the terminal would leave that text below it, and the line fill it sits in stays a step
- * lighter still.
+ * contrast it keeps with the terminal would leave that text below it. The line fill it sits in keeps its contrast with
+ * the terminal, so it stays a step lighter on a near-white background (#f6f5f3, #FAFAFA, #fdf6e3); on a greyer one
+ * (about #e0e0e0 and below) the two draw close together, and from about #d5ccba the word fill is the lighter (#403).
  */
 export function correctKey(key: ReferenceKey, background: string): string {
   const hex = REFERENCE_COLOURS[key]
