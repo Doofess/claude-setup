@@ -3,7 +3,7 @@ param([Parameter(Mandatory)][string]$Out, [int]$Columns = 120, [int]$Rows = 30, 
       [string]$Then = '', [int]$TurnWait = 180, [string]$Project = '', [string]$Lead = '',
       [ValidateSet('lead', 'designer')][string]$Launcher = '',
       [string]$Background = '', [string]$Profile = '', [string]$Font = '', [string]$Theme = '', [switch]$NoStatusLine,
-      [switch]$NoColor, [switch]$Tools, [switch]$Keep)
+      [switch]$NoColor, [switch]$Tools, [switch]$Keep, [int]$Frames = 1, [int]$Interval = 200)
 # Starts a demo claude.exe in its own Windows Terminal window, captures it with PrintWindow, then stops only that
 # claude.exe through stop-demo.ps1 (with -Keep, prints the stop command instead).
 $ErrorActionPreference = 'Stop'
@@ -92,6 +92,21 @@ if ($Font -and $Profile) {
 # Why not with -Keep (PR #352 review): the temporary profile goes as the capture ends, and a kept demo would outlive it.
 if ($Font -and $Keep) {
   Write-Output 'refused: -Font takes its temporary profile out as the capture ends, so a -Keep demo would outlive it.'
+  exit 1
+}
+# Why bounded (#388): a burst of an animation runs inside a held turn (hold.py ends a hold after 300 s) and inside the
+# capture's tool timeout, so it lasts at most 29 x 2 s; frames closer than 50 ms are closer than saving one takes.
+if ($Frames -lt 1 -or $Frames -gt 30) {
+  Write-Output "refused: -Frames takes 1 to 30 frames, not $Frames."
+  exit 1
+}
+if ($Interval -lt 50 -or $Interval -gt 2000) {
+  Write-Output "refused: -Interval takes 50 to 2000 ms between a burst's frames, not $Interval."
+  exit 1
+}
+# Why -Interval needs a burst: it spaces frames, so with one frame it would change nothing the capture shows.
+if ($PSBoundParameters.ContainsKey('Interval') -and $Frames -lt 2) {
+  Write-Output 'refused: -Interval spaces a burst''s frames: pass -Frames 2 or more with it.'
   exit 1
 }
 # Windows Terminal's settings.json is JSON with comments and trailing commas (JSONC). One scanner, the functions below,
@@ -768,13 +783,29 @@ try {
   elseif (-not $tabMissed) {
     if ($Then) { Send-Then; if ($thenEnded) { Start-Sleep -Seconds 2 } }   # 2 s for the TUI to draw the second turn
     [void][LiveW]::ShowWindow($h, 4)   # SW_SHOWNOACTIVATE
-    $r = New-Object LiveW+RECT; [void][LiveW]::GetWindowRect($h, [ref]$r)
-    $bmp = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
-    $g = [System.Drawing.Graphics]::FromImage($bmp); $dc = $g.GetHdc()
-    [void][LiveW]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose()
-    $bmp.Save($Out); $bmp.Dispose()
+    # Why a burst (#388): an animation (the shimmer, a spinner word) shows in one frame only by luck, so -Frames takes
+    # that many, frame k at k x -Interval ms from the first, whatever saving one takes, each beside -Out as
+    # <name>-01.png, <name>-02.png and on, in order. One frame is -Out itself, as before.
+    if ($Frames -gt 1) { Write-Output "burst: $Frames frames, $Interval ms apart" }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    for ($k = 0; $k -lt $Frames; $k++) {
+      $due = $k * $Interval - $clock.ElapsedMilliseconds
+      if ($due -gt 0) { Start-Sleep -Milliseconds $due }
+      $at = $clock.Elapsed.TotalSeconds
+      $path = if ($Frames -gt 1) {
+        [IO.Path]::Combine([IO.Path]::GetDirectoryName($Out), ('{0}-{1:D2}{2}' -f
+          [IO.Path]::GetFileNameWithoutExtension($Out), ($k + 1), [IO.Path]::GetExtension($Out)))
+      } else { $Out }
+      $r = New-Object LiveW+RECT; [void][LiveW]::GetWindowRect($h, [ref]$r)
+      $bmp = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
+      $g = [System.Drawing.Graphics]::FromImage($bmp); $dc = $g.GetHdc()
+      [void][LiveW]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose()
+      $bmp.Save($path); $bmp.Dispose()
+      $line = "saved $path $($r.R - $r.L)x$($r.B - $r.T)"
+      if ($Frames -gt 1) { $line += [string]::Format([Globalization.CultureInfo]::InvariantCulture, ' at +{0:F2} s', $at) }
+      Write-Output $line
+    }
     $saved = $true
-    Write-Output "saved $Out $($r.R - $r.L)x$($r.B - $r.T)"
   }
 } finally {
   Remove-Item -LiteralPath $startMarker -ErrorAction SilentlyContinue   # read only by Send-Then, kept demo or not

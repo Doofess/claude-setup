@@ -9,7 +9,7 @@ Three scripts, run from the repo root with `pwsh -NoProfile -File`, and two run 
 
 ## capture.ps1: screenshot a demo session
 
-`.claude/plugin/skills/live-check/capture.ps1 -Out <png> [-Columns 120] [-Rows 30] [-Prompt <word>] [-Agent <name> | -Launcher lead|designer] [-Then <prompt>] [-TurnWait 180] [-Worktree <path>] [-Lead <lead name> -Project <name>] [-Tools] [-NoStatusLine] [-Background <hex>] [-Theme <name> | -NoColor] [-Profile <name> | -Font <face>] [-Mode <permission mode>] [-PluginDir <probe mod>] [-Keep]`
+`.claude/plugin/skills/live-check/capture.ps1 -Out <png> [-Columns 120] [-Rows 30] [-Prompt <word>] [-Agent <name> | -Launcher lead|designer] [-Then <prompt>] [-TurnWait 180] [-Worktree <path>] [-Lead <lead name> -Project <name>] [-Tools] [-NoStatusLine] [-Background <hex>] [-Theme <name> | -NoColor] [-Profile <name> | -Font <face>] [-Mode <permission mode>] [-PluginDir <probe mod>] [-Frames <n> [-Interval <ms>]] [-Keep]`
 
 - Every demo runs with `--no-chrome`: in any mode but bypass, startup otherwise stops on the Claude in Chrome dialog, whose answer is written to the global `~/.claude.json` and so reaches the user's own sessions.
 - `-Agent <name>` starts the demo as `claude --agent <name>`: that agent is the session's main agent, and its `initialPrompt`, if it has one, runs as the first turn.
@@ -35,8 +35,17 @@ Three scripts, run from the repo root with `pwsh -NoProfile -File`, and two run 
 - `-Worktree` writes a temp `--settings` file whose `env.CLAUDE_CODE_PLUGIN_DIRS` loads the worktree's `mods/better-tui`, its bar among it. A copy loaded by folder replaces an installed plugin of the same name (read in the docs, 2.1.347), so the worktree's copy wins over the installed `better-tui@rotemgrinhut` in that demo alone; every other session keeps the installed one. Use it to check a branch without merging or running its `install.ps1`.
 - `-Lead <lead name> -Project <name>` starts the demo in `C:\dev\livecheck-scratch\<lead name>\<name>`, your lead's folder's subfolder (see "A project folder" below), with `-Worktree` too. Without them, the demo starts in the current folder or the `-Worktree`. One without the other, a lead name with anything but lowercase letters, digits and `-`, a project name with anything but letters, digits, `-` and `_`, or a subfolder that is missing, is refused (exit 1) before a window starts.
 - `-PluginDir` adds `--plugin-dir`: a probe mod beside the installed ones (say, a `session.start` hook that tries an API after a delay).
-- Finds the window with EnumWindows, captures with `PrintWindow` (never a screen grab: the user may be in a fullscreen game), then stops the demo through `stop-demo.ps1`. Exits 0 when the PNG was saved (and, with `-Then`, the second turn ended), even if the demo had already exited, and cleans up whatever failed.
+- Finds the window with EnumWindows, captures with `PrintWindow` (never a screen grab: the user may be in a fullscreen game), then stops the demo through `stop-demo.ps1`. Exits 0 when the PNG was saved, a burst's every frame (and, with `-Then`, the second turn ended), even if the demo had already exited, and cleans up whatever failed.
 - `-Keep` leaves the demo running for further probing and prints its stop command, by the script's absolute path, so it works from any folder. Run that command as printed.
+
+## A burst: -Frames
+
+One frame catches an animation only by luck, so a check of an animated colour or element (the logo's or spinner's shimmer, a spinner word) captures a burst with `-Frames <n>`, as the next bullets say.
+
+- `-Frames <n>` (2 to 30) takes `n` frames `-Interval` ms apart (50 to 2000, default 200), the first where one capture is taken, and stops the demo after the last. They are saved beside `-Out` in order, `<name>-01.png`, `<name>-02.png` and on (no `<name>.png`), each with its own `saved` line and its time from the first; where saving one runs past `-Interval`, the next is taken at once, and its time says so. Anything else, or an `-Interval` without `-Frames`, is refused (exit 1) before a window starts.
+- An animation runs only during a turn, so hold one through the burst: `-Tools -Lead <lead name> -Project <name> -Prompt "say hi" -Then "start an agent that reads livecheck-hold.txt in this folder" -Frames 10` (a project folder, below; "A demo with tools" says how the hold works). The capture follows the hold, so every frame is taken while the turn runs.
+- The burst's time, (`n` − 1) × `-Interval` ms, adds to the capture's: add it to the tool call's timeout.
+- Measure each frame with `contrast.py` as one capture, and report which frames show the animated colour.
 
 ## A demo with tools: -Tools
 
@@ -55,7 +64,7 @@ A check of what better-tui draws in a font that is no Nerd Font (its words in pl
 - `capture.ps1` adds one profile to the settings file of the Terminal `wt` starts (found as for `-Profile`): a fresh guid, `livecheck-<token>` as its name, that `font.face`. The tab opens in it, and Terminal hands its guid to the mod as `WT_PROFILE_ID`. Once the demo is stopped, however the capture ended, it takes that entry out by its guid, as text, so the file's comments and anyone's edits meanwhile stay. It prints the file, the add and the removal.
 - The edit runs under this PC's machine-wide lock (the lead plugin's `machine_lock.py`), which a merge to `main`, an install and every other `-Font` capture take too: `capture.ps1` takes it before it looks for another capture's profile and frees it once its own is out, or as its process ends. While another command holds it, the capture waits its turn, and `machine_lock.py` names that command on stderr, again each minute; a capture cut off while it waits has added nothing.
 - A settings file that still holds a `livecheck-<32 hex>` profile once the capture holds the lock is refused (exit 1) before a window starts, naming it: a capture stopped before taking its profile out.
-- A capture whose process is killed takes nothing out, so give its PowerShell tool call a timeout past the capture's longest run: 2 × (`-Wait` + S) + 40 s, where S is `-Wait` held to 15 to 60 s, plus 2 × `-TurnWait` with `-Then`, plus the lock's wait. At the defaults that is 120 s, so set the timeout to at least 150000 ms, or 510000 ms with `-Then` (480 s).
+- A capture whose process is killed takes nothing out, so give its PowerShell tool call a timeout past the capture's longest run: 2 × (`-Wait` + S) + 40 s, where S is `-Wait` held to 15 to 60 s, plus 2 × `-TurnWait` with `-Then`, plus a burst's time, plus the lock's wait. At the defaults that is 120 s, so set the timeout to at least 150000 ms, or 510000 ms with `-Then` (480 s).
 - Report the add and removal lines it printed. Report first a refusal of a leftover profile, a removal that failed (exit 1, "stays in"), or an add line with neither "took ... out" nor "stays in" after it (the capture was cut off), and leave that entry in the user's file: your lead takes it out, after asking the other leads and the owner, as another lead's check may be using it.
 
 ## contrast.py: measure a capture's contrast

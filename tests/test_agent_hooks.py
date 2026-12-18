@@ -1868,8 +1868,16 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
   $f = New-Object QuietForm
   $f.Text = [regex]::Match($ArgumentList, 'LIVECHK[0-9a-f]{8}').Value
   $f.StartPosition = 'Manual'; $f.Location = New-Object Drawing.Point(-3000, -3000); $f.Size = New-Object Drawing.Size(240, 120)
+  # With FAKE_WINDOW_TEXT, the window shows that text in black, a row contrast.py measures.
+  if ($env:FAKE_WINDOW_TEXT) {
+    $l = New-Object Windows.Forms.Label
+    $l.Text = $env:FAKE_WINDOW_TEXT; $l.ForeColor = [Drawing.Color]::Black; $l.AutoSize = $true
+    $l.Location = New-Object Drawing.Point(10, 20); $f.Controls.Add($l)
+  }
   $f.Show() }
-function Start-Sleep { }
+# With REAL_MS_SLEEP, a wait in milliseconds is real (a burst's frames keep their spacing); every other returns at once.
+function Start-Sleep { param($Seconds, $Milliseconds)
+  if ($env:REAL_MS_SLEEP -and $Milliseconds) { Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds $Milliseconds } }
 # With FAKE_SCRATCH, the standing scratch folder's subfolders exist, so no test makes or reads the real one.
 function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $LiteralPath, $PathType)
   if ($env:FAKE_SCRATCH -and "$LiteralPath" -like 'C:\dev\livecheck-scratch\*') { return $true }
@@ -2357,6 +2365,71 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertNotIn("second turn", out)
         self.assertIn("saved " + png, out)  # the picture still shows where the demo stood
         self.assertFalse(os.path.exists(settings))
+
+    @staticmethod
+    def png_shape(path):
+        """A PNG's width, height, bit depth and colour type, from its IHDR."""
+        with open(path, "rb") as f:
+            head = f.read(26)
+        assert head[:8] == b"\x89PNG\r\n\x1a\n", path
+        return struct.unpack(">IIBB", head[16:26])
+
+    def test_a_burst_saves_its_frames_in_order_the_interval_apart_then_stops_the_demo(self):
+        # #388: one frame caught the light shimmer only by luck (PR #387, #385), so a burst takes several, a set time
+        # apart, each saved beside the others and named in order, each a capture as one frame is.
+        text = {"FAKE_WINDOW_TEXT": "Thinking"}
+        code, out, png, settings = self.capture("-Frames", "3", "-Interval", "300", env={"REAL_MS_SLEEP": "1", **text})
+        self.assertEqual(code, 0, out)
+        stem = png[:-len(".png")]
+        frames = ["%s-%02d.png" % (stem, k) for k in (1, 2, 3)]
+        self.assertEqual(sorted(glob.glob(glob.escape(stem) + "*.png")), frames, out)  # no bare a.png
+        # Frame k is taken no sooner than k x -Interval after the first (the time each saved line gives), so the
+        # files are written in order and the burst spans its intervals, less what saving the first one took.
+        taken = [float(t) for t in re.findall(r"-0\d\.png \d+x\d+ at \+(\d+\.\d+) s", out)]
+        self.assertEqual(len(taken), 3, out)
+        for k, at in enumerate(taken):
+            self.assertGreaterEqual(at, k * 0.3 - 0.005, out)
+        times = [os.path.getmtime(f) for f in frames]
+        self.assertEqual(times, sorted(times), out)
+        self.assertGreaterEqual(times[-1] - times[0], 0.3, out)
+        p, single = self.run_capture(env=text)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual({self.png_shape(f) for f in frames}, {self.png_shape(single)}, out)
+        # contrast.py measures each frame as it measures one capture: the same text row, the same result.
+        runs = [subprocess.run([sys.executable, "-I", "-S", CONTRAST, f, "f0f0f0"], capture_output=True, text=True,
+                               timeout=60) for f in [single, *frames]]
+        measured = {(m.returncode, m.stdout) for m in runs}
+        self.assertEqual(len(measured), 1, measured)
+        self.assertEqual(runs[0].returncode, 0, runs[0].stdout + runs[0].stderr)
+        self.assertIn("1 text rows", runs[0].stdout)
+        self.assertRegex(out, r"(?s)saved %s .*closed its window, LIVECHK" % re.escape(frames[-1]))  # the stop follows
+        self.assertFalse(os.path.exists(settings))
+
+    def test_a_burst_puts_back_what_one_capture_puts_back_after_its_last_frame(self):
+        # #388: a burst keeps every promise one frame keeps: the temporary profile out of Terminal's settings and the
+        # machine-wide lock freed (#375), the generated themes put back, all once its last frame is saved.
+        config = tempfile.mkdtemp(prefix="capture themes ")
+        self.addCleanup(shutil.rmtree, config, True)
+        themes = os.path.join(config, "themes")
+        os.makedirs(themes)
+        env = {"FAKE_THEME_DIR": themes, "CLAUDE_CONFIG_DIR": config}
+        code, out, png, settings = self.capture("-Frames", "3", env=env)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"(?s)-03\.png \d+x\d+ at .*closed its window.*took out better-tui-dark\.json")
+        self.assertEqual(os.listdir(themes), [], out)
+        code, out, line, before, seen, after = self.font_check("-Frames", "3")
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"(?s)-03\.png \d+x\d+ at .*closed its window.*took temporary profile")
+        self.assertEqual(after, before, out)
+
+    def test_a_burst_out_of_its_bounds_is_refused_before_a_window_starts(self):
+        # #388: a burst runs inside a held turn (hold.py ends a hold after 300 s) and inside the capture's timeout, so
+        # it is bounded; frames closer than a save takes cannot keep their spacing; -Interval spaces two frames or more.
+        for args in (("-Frames", "0"), ("-Frames", "-2"), ("-Frames", "31"), ("-Frames", "3", "-Interval", "49"),
+                     ("-Frames", "3", "-Interval", "2001"), ("-Interval", "300"), ("-Frames", "1", "-Interval", "300")):
+            self.assert_refused_before_a_window(*args)
+        code, out, png, settings = self.capture("-Frames", "30", "-Interval", "50", window=False)
+        self.assertIn("started:", out)  # the bounds themselves pass
 
     def test_no_window_exits_1_and_still_cleans_up(self):
         code, out, png, settings = self.capture(window=False)
