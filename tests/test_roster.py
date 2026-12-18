@@ -412,6 +412,16 @@ class RosterTest(unittest.TestCase):
                 self.assertIn(token, text, name)
             self.assertTrue([line for line in lines_with_text(text, "brief names") if "lead" in line], name)
 
+    def test_a_live_check_of_an_animation_takes_a_burst(self):
+        # #388: one frame caught better-tui's light shimmer only by luck (PR #387), so the skill and the live-checker
+        # send an animated colour or element to a burst of frames. Its live check on c3a6cdf: a burst after the turn's end
+        # shows no frame of it running, so both start it -BurstAfter the -Then is typed, during that turn.
+        docs = {"live-check skill": read_skill(LIVE_CHECK), "live-checker": self.agents["live-checker"][1]}
+        for name, text in docs.items():
+            self.assertTrue([line for line in lines_with_text(text, "`-Frames") if "animat" in line], name)
+            self.assertTrue([line for line in lines_with_text(text, "-Frames ")
+                             if "-BurstAfter " in line and "-Then" in line], name)
+
     def test_every_bullet_starts_its_own_line(self):
         # PR #386 review: an edit ran two of the live-checker's bullets into one line, so the second read as part of the
         # first. A sentence's end straight before "- " is such a run-together.
