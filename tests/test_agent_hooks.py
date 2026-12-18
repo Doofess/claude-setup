@@ -2422,11 +2422,42 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertRegex(out, r"(?s)-03\.png \d+x\d+ at .*closed its window.*took temporary profile")
         self.assertEqual(after, before, out)
 
+    def test_a_burst_after_a_delay_is_taken_while_the_second_turn_runs(self):
+        # #388 live check on c3a6cdf: the burst followed the second turn's end, so no frame showed its busy spinner.
+        # -BurstAfter starts it that long after -Then is typed, without waiting for the turn's Stop hook. The typed line
+        # here is a turn of about 5 s: a wait, then the Stop hook.
+        env, folder = self.fake_engine()
+        then = 'ping -n 6 127.0.0.1 >nul & call "%s" & exit' % os.path.join(folder, "stop.cmd")
+        code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, "-Frames", "3", "-Interval",
+                                                "100", "-BurstAfter", "1", *self.GIVE_UP, env=env)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"(?s)first turn ended.*-03\.png \d+x\d+ at .*second turn ran through all 3 frames"
+                              r".*closed its window")
+        self.assertNotIn("second turn ended", out)
+        self.assertFalse(os.path.exists(settings))
+        self.assertEqual(glob.glob(settings[:-len(".json")] + ".*"), [])  # its markers go with it
+
+    def test_a_burst_whose_second_turn_ended_before_it_fails(self):
+        # The delay is no guess the capture trusts: a turn that ended before the first frame shows no frame running.
+        env, folder = self.fake_engine()
+        then = 'call "%s" & exit' % os.path.join(folder, "stop.cmd")
+        code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, "-Frames", "2",
+                                                "-BurstAfter", "3", *self.GIVE_UP, env=dict(env, REAL_MS_SLEEP="1"))
+        self.assertEqual(code, 1, out)
+        self.assertIn("the second turn ended before the burst", out)
+        self.assertRegex(out, r"(?s)-02\.png .*closed its window")  # the frames still saved, the demo still stopped
+
     def test_a_burst_out_of_its_bounds_is_refused_before_a_window_starts(self):
         # #388: a burst runs inside a held turn (hold.py ends a hold after 300 s) and inside the capture's timeout, so
         # it is bounded; frames closer than a save takes cannot keep their spacing; -Interval spaces two frames or more.
         for args in (("-Frames", "0"), ("-Frames", "-2"), ("-Frames", "31"), ("-Frames", "3", "-Interval", "49"),
-                     ("-Frames", "3", "-Interval", "2001"), ("-Interval", "300"), ("-Frames", "1", "-Interval", "300")):
+                     ("-Frames", "3", "-Interval", "2001"), ("-Interval", "300"), ("-Frames", "1", "-Interval", "300"),
+                     # -BurstAfter times a burst from -Then's typing: it needs both, a turn to run, and 0 to 60 s.
+                     ("-Prompt", "hi", "-Then", "go", "-BurstAfter", "5"),
+                     ("-Prompt", "hi", "-Frames", "3", "-BurstAfter", "5"),
+                     ("-Prompt", "hi", "-Then", "/context", "-Frames", "3", "-BurstAfter", "5"),
+                     ("-Prompt", "hi", "-Then", "go", "-Frames", "3", "-BurstAfter", "-1"),
+                     ("-Prompt", "hi", "-Then", "go", "-Frames", "3", "-BurstAfter", "61")):
             self.assert_refused_before_a_window(*args)
         code, out, png, settings = self.capture("-Frames", "30", "-Interval", "50", window=False)
         self.assertIn("started:", out)  # the bounds themselves pass

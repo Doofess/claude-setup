@@ -3,7 +3,8 @@ param([Parameter(Mandatory)][string]$Out, [int]$Columns = 120, [int]$Rows = 30, 
       [string]$Then = '', [int]$TurnWait = 180, [string]$Project = '', [string]$Lead = '',
       [ValidateSet('lead', 'designer')][string]$Launcher = '',
       [string]$Background = '', [string]$Profile = '', [string]$Font = '', [string]$Theme = '', [switch]$NoStatusLine,
-      [switch]$NoColor, [switch]$Tools, [switch]$Keep, [int]$Frames = 1, [int]$Interval = 200)
+      [switch]$NoColor, [switch]$Tools, [switch]$Keep, [int]$Frames = 1, [int]$Interval = 200,
+      [int]$BurstAfter = 0)
 # Starts a demo claude.exe in its own Windows Terminal window, captures it with PrintWindow, then stops only that
 # claude.exe through stop-demo.ps1 (with -Keep, prints the stop command instead).
 $ErrorActionPreference = 'Stop'
@@ -107,6 +108,16 @@ if ($Interval -lt 50 -or $Interval -gt 2000) {
 # Why -Interval needs a burst: it spaces frames, so with one frame it would change nothing the capture shows.
 if ($PSBoundParameters.ContainsKey('Interval') -and $Frames -lt 2) {
   Write-Output 'refused: -Interval spaces a burst''s frames: pass -Frames 2 or more with it.'
+  exit 1
+}
+# Why -BurstAfter (#388 live check on c3a6cdf): a burst that follows the second turn's end shows no frame of it running,
+# so -BurstAfter starts the burst that many seconds after -Then is typed, while the turn runs. It times a burst from a
+# typed turn, so it needs both, and a -Then that runs a turn (/context runs none); bounded as -TurnWait's share of it.
+$burstEarly = $PSBoundParameters.ContainsKey('BurstAfter')
+if ($burstEarly -and ($Frames -lt 2 -or -not $Then -or $Then.Trim() -ceq '/context' -or $BurstAfter -lt 0 -or
+    $BurstAfter -gt 60)) {
+  Write-Output ('refused: -BurstAfter starts a burst 0 to 60 s after -Then is typed, during the turn it runs: pass ' +
+    "-Frames 2 or more and a -Then that runs a turn (not /context) with it, and 0 to 60, not $BurstAfter.")
   exit 1
 }
 # Windows Terminal's settings.json is JSON with comments and trailing commas (JSONC). One scanner, the functions below,
@@ -568,6 +579,13 @@ function Send-Then {
   $text = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Then))
   & python -I -S (Join-Path $PSScriptRoot 'type_prompt.py') $demo[0].ProcessId $text
   if ($LASTEXITCODE -ne 0) { Write-Output "-Then was not typed: type_prompt.py exited $LASTEXITCODE"; return }
+  # With -BurstAfter the burst follows the typing, not the turn's end; the frames note whether the turn still runs.
+  if ($burstEarly) {
+    Write-Output "-Then typed: the burst starts in $BurstAfter s, while the second turn runs"
+    $script:turnsBefore = $ended.Count
+    Start-Sleep -Milliseconds ($BurstAfter * 1000)
+    return
+  }
   $deadline = (Get-Date).AddSeconds($TurnWait)
   while ((Get-Date) -lt $deadline) {
     if ((Read-Turns).Count -gt $ended.Count) { Write-Output 'second turn ended: its Stop hook ran'; $script:thenEnded = $true; return }
@@ -594,6 +612,8 @@ function ConvertTo-WtArg([string]$a) {
 $stopScript = Join-Path $PSScriptRoot 'stop-demo.ps1'
 $saved = $false
 $thenEnded = $false
+$turnsBefore = -1   # with -BurstAfter, the turns ended when -Then was typed; -1 until it is
+$turnShown = $false   # with -BurstAfter, whether a frame was taken while the second turn ran
 $fontAdded = $false
 $fontLeft = $false
 $tabMissed = $false
@@ -788,9 +808,11 @@ try {
     # <name>-01.png, <name>-02.png and on, in order. One frame is -Out itself, as before.
     if ($Frames -gt 1) { Write-Output "burst: $Frames frames, $Interval ms apart" }
     $clock = [Diagnostics.Stopwatch]::StartNew()
+    $endedBefore = 0   # the frame the second turn had ended by, with -BurstAfter; 0 while it runs
     for ($k = 0; $k -lt $Frames; $k++) {
       $due = $k * $Interval - $clock.ElapsedMilliseconds
       if ($due -gt 0) { Start-Sleep -Milliseconds $due }
+      if ($turnsBefore -ge 0 -and -not $endedBefore -and (Read-Turns).Count -gt $turnsBefore) { $endedBefore = $k + 1 }
       $at = $clock.Elapsed.TotalSeconds
       $path = if ($Frames -gt 1) {
         [IO.Path]::Combine([IO.Path]::GetDirectoryName($Out), ('{0}-{1:D2}{2}' -f
@@ -804,6 +826,14 @@ try {
       $line = "saved $path $($r.R - $r.L)x$($r.B - $r.T)"
       if ($Frames -gt 1) { $line += [string]::Format([Globalization.CultureInfo]::InvariantCulture, ' at +{0:F2} s', $at) }
       Write-Output $line
+    }
+    if ($turnsBefore -ge 0) {
+      if (-not $endedBefore) { Write-Output "the second turn ran through all $Frames frames"; $turnShown = $true }
+      elseif ($endedBefore -eq 1) { Write-Output 'the second turn ended before the burst: no frame shows it running' }
+      else {
+        Write-Output "the second turn ended before frame ${endedBefore}: frames 1 to $($endedBefore - 1) show it running"
+        $turnShown = $true
+      }
     }
     $saved = $true
   }
@@ -833,5 +863,5 @@ try {
   Restore-GeneratedThemes
   if ($Keep) { Write-Output 'the kept demo now draws in the generated themes as they were before it, dark where there was none' }
 }
-if (-not $saved -or ($Then -and -not $thenEnded) -or $fontLeft -or $themesLeft) { exit 1 }
+if (-not $saved -or ($Then -and -not ($thenEnded -or $turnShown)) -or $fontLeft -or $themesLeft) { exit 1 }
 exit 0
