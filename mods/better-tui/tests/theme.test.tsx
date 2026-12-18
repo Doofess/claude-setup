@@ -438,11 +438,13 @@ const RELEASED: Record<string, Record<string, string>> = {
  * OKLab: the step from #0C0C0C scaled to the room the background leaves, the contrast held between the lower of 4.5:1
  * and the colour's own on #0C0C0C, and that, by a 20-step search of lightness), apart from the mod. The same script
  * gives RELEASED's 1.1.2 values from the 2.1.348 colours. No word is drawn in any of the five now: each is below 4.5:1 on
- * #0C0C0C (diffAddedWord's #147d19 at 3.70:1, its #38a660 was at 6.33:1), so each keeps its own contrast.
+ * #0C0C0C (diffAddedWord's #147d19 at 3.70:1, its #38a660 was at 6.33:1), so each keeps its own contrast. But on
+ * light the two changed-word fills, which colour correction alone made #2f9130 and #d86975 there (1.1.5), are then
+ * lightened under the diff's text (#403, DIFF_WORDS_ON).
  */
 const CHANGED_352: Record<keyof typeof RELEASED, Record<string, string>> = {
   '#1e1e1e': { diffAdded: '#235623', diffAddedWord: '#258827', diffRemovedWord: '#b24755', bashMessageBackgroundColor: '#3c3c3c', selectionBg: '#24568a' },
-  '#f6f5f3': { diffAdded: '#89c087', diffAddedWord: '#2f9130', diffRemovedWord: '#d86975', bashMessageBackgroundColor: '#c9c9c9', selectionBg: '#76abe4' },
+  '#f6f5f3': { diffAdded: '#89c087', diffAddedWord: '#4eae4d', diffRemovedWord: '#e97884', bashMessageBackgroundColor: '#c9c9c9', selectionBg: '#76abe4' },
 }
 
 for (const [background, colours] of Object.entries(RELEASED)) {
@@ -481,6 +483,56 @@ for (const [background, colours] of Object.entries(CHANGED_352)) {
   })
 }
 
+/**
+ * The diff's text on a light terminal: #333333, measured live on 2.1.352 under better-tui-light on #f6f5f3 (#403). It
+ * is the light base's syntax colour, which no key of the generated theme sets (the theme's `text` is the mod's own,
+ * near black), so the changed-word fills are made to read under it.
+ */
+const DIFF_TEXT = '#333333'
+
+/** Each changed-word fill and the line fill it is drawn inside. */
+const WORD_LINE = { diffAddedWord: 'diffAdded', diffRemovedWord: 'diffRemoved' } as const
+
+/**
+ * better-tui-light's changed-word fills (#403): 1.1.5's (#2f9130 and #d86975 on #f6f5f3, where DIFF_TEXT read at 3.14
+ * and 3.73:1) lightened by OKLab lightness alone to the darkest at which DIFF_TEXT reads at 4.5:1, worked out in Python
+ * from the published formulas (WCAG 2, Ottosson's OKLab), apart from the mod: 4.50 to 4.53:1 on each.
+ */
+const DIFF_WORDS_ON = {
+  '#f6f5f3': { diffAddedWord: '#4eae4d', diffRemovedWord: '#e97884' },
+  '#FAFAFA': { diffAddedWord: '#4fae4e', diffRemovedWord: '#e87983' },
+  '#ffffff': { diffAddedWord: '#4eae4d', diffRemovedWord: '#e97983' },
+} as const
+
+/**
+ * The least OKLab distance a word fill keeps from its line fill: three times the just noticeable difference CSS Color 4
+ * takes for OKLab (0.02, its gamut mapping's JND). The removed pair on #f6f5f3 is the closest, 0.066 apart (dark's
+ * removed pair, 0.105).
+ */
+const WORD_STEP = 0.06
+
+for (const [background, expected] of Object.entries(DIFF_WORDS_ON)) {
+  test(`on ${background} better-tui-light's changed-word fills read under the diff text at the lowest of 4.5:1 or more, in their hue, a step from the line fills`, async ($, on) => {
+    const files: Record<string, object | string> = {}
+    engine(on, { files, env: { TERMINAL_BACKGROUND: background } })
+    await start($)
+    const overrides = theme(files[LIGHT])?.overrides ?? {}
+
+    for (const [key, line] of Object.entries(WORD_LINE)) {
+      const own = overrides[key] ?? ''
+      const fill = overrides[line] ?? ''
+      const c = contrast(own, DIFF_TEXT)
+      const off = hueGap(hueOf(own), hueOf(REFERENCE_COLOURS[key as keyof typeof WORD_LINE]))
+      const d = distance(own, fill)
+      // Further from the background than its line fill, as on dark: the darker of the two here.
+      const step = d >= WORD_STEP && luminance(own) < luminance(fill)
+      expect([key, c >= 4.5 && c < 4.6 ? 'lowest' : c, off <= 1 ? 'hue' : off, step ? 'step' : d]).toEqual([key, 'lowest', 'hue', 'step'])
+    }
+
+    expect({ diffAddedWord: overrides.diffAddedWord, diffRemovedWord: overrides.diffRemovedWord }).toEqual(expected)
+  })
+}
+
 for (const background of ['#f6f5f3', '#FAFAFA', '#ffffff']) {
   test(`a session on ${background} writes better-tui-light: base light, every reference key, each word colour at 4.5:1 or more`, async ($, on) => {
     const files: Record<string, object | string> = {}
@@ -495,8 +547,9 @@ for (const background of ['#f6f5f3', '#FAFAFA', '#ffffff']) {
 
     // A colour that reads at 4.5:1 or more on #0C0C0C (a word's) reads so on this background too; one below it there
     // (a fill, a border: `subtle`, the diff backgrounds) keeps the contrast it has there (#355's colour correction).
-    // An agent chip's fill is read against its black name, not the background (#395; CHIP_KEYS' test).
-    for (const [key, hex] of Object.entries(REFERENCE_COLOURS).filter(([key]) => !(key in CHIP_KEYS))) {
+    // An agent chip's fill is read against its black name, not the background (#395; CHIP_KEYS' test), and a
+    // changed-word fill against the diff's text (#403; DIFF_WORDS_ON's test).
+    for (const [key, hex] of Object.entries(REFERENCE_COLOURS).filter(([key]) => !(key in CHIP_KEYS) && !(key in WORD_LINE))) {
       const own = written?.overrides[key] ?? ''
       const there = contrast(hex, '#0c0c0c')
       const here = contrast(own, background.toLowerCase())

@@ -409,12 +409,12 @@ function oklch(rgb: Rgb): Rgb {
 }
 
 /**
- * A chip's fill from the colour it starts at: the colour as it is where CHIP_TEXT reads on it at READABLE, else
- * lightened by lightness alone, its chroma giving way only where sRGB has no room, to the darkest at which CHIP_TEXT
- * reads on it at READABLE.
+ * A fill from the colour it starts at, for words in `ink` (a chip's CHIP_TEXT by default): the colour as it is where
+ * `ink` reads on it at READABLE, else lightened by lightness alone, its chroma giving way only where sRGB has no room,
+ * to the darkest at which `ink` reads on it at READABLE.
  */
-function fillFrom(start: Rgb): Rgb {
-  const text = luminance(CHIP_TEXT)
+function fillFrom(start: Rgb, ink: Rgb = CHIP_TEXT): Rgb {
+  const text = luminance(ink)
   const reads = (fill: Rgb) => ratio(text, luminance(fill)) >= READABLE
 
   if (reads(start)) {
@@ -509,12 +509,25 @@ function orangeFamilyOn(colour: string, background: string, aim: number): string
 }
 
 /**
+ * The diff's text on a light background: #333333, measured live on 2.1.352 under the light generated theme on
+ * #f6f5f3 (#403). It is the light base's syntax colour, which no theme key sets (the theme's `text` is the palette's),
+ * so it is the text the changed-word fills (DIFF_WORDS) are made to read under.
+ */
+const DIFF_TEXT_LIGHT: Rgb = [0x33, 0x33, 0x33]
+
+/** The diff's changed-word fills, each drawn inside its line's fill (`diffAdded`, `diffRemoved`) under the diff text. */
+const DIFF_WORDS: readonly ReferenceKey[] = ['diffAddedWord', 'diffRemovedWord']
+
+/**
  * A reference key's colour on `background`, as the generated themes draw it: an agent colour's key
  * (`<colour>_FOR_SUBAGENTS_ONLY`, the conversation's chip) as the mod's own chip of that colour, the same on every
  * background (#395); an orange family key (ORANGE_FAMILY) as `orangeFamilyOn` moves it at its aim; any other as the
  * palette moves a word drawn in its colour, where a hue's word (`permission`, a rainbow step) is that colour, at that
  * word's aim (WORD on a light background), else by `correct` alone. So the themes agree with the mod's own rows
- * wherever the two share a colour.
+ * wherever the two share a colour. On a light background a changed-word fill (DIFF_WORDS) is then lightened, as a
+ * chip's fill is, to the darkest at which the diff's text (DIFF_TEXT_LIGHT) reads on it at READABLE (#403): the
+ * contrast it keeps with the terminal would leave that text below it, and the line fill it sits in stays a step
+ * lighter still.
  */
 export function correctKey(key: ReferenceKey, background: string): string {
   const hex = REFERENCE_COLOURS[key]
@@ -528,7 +541,9 @@ export function correctKey(key: ReferenceKey, background: string): string {
     return orangeFamilyOn(hex, background, ORANGE_FAMILY[key as keyof typeof ORANGE_FAMILY])
   }
 
-  return correct(hex, background, HUES.some(hue => ROLES[hue] === hex) ? WORD : undefined)
+  const corrected = correct(hex, background, HUES.some(hue => ROLES[hue] === hex) ? WORD : undefined)
+
+  return DIFF_WORDS.includes(key) && !isDark(rgbOf(background)) ? hexOf(fillFrom(rgbOf(corrected), DIFF_TEXT_LIGHT)) : corrected
 }
 
 /** The chips, which no background changes, built once. */
