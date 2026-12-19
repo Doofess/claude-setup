@@ -200,7 +200,22 @@ The mod watches Terminal's settings file: pick another scheme in Terminal and th
 with no restart. A settings file that goes missing or is half written leaves the colours as they were.
 
 The plugin ships no theme file and works with whichever Claude Code theme you use: under the plain ones its prompt card
-has no grey bar behind it. It writes two generated themes, `better-tui-dark` and `better-tui-light`, in the config
+has no grey bar behind it. The theme to use is built-in `auto` (pick Auto in `/theme`): it follows each window's
+background, so what the mod does not draw (dialogs, the input box, markdown, syntax colours) reads on it too. When a
+session starts, the mod compares the kind of the theme Claude Code draws with the kind of the terminal background it
+read (dark or light, the palette's rule): `dark`, `dark-daltonized` and `dark-ansi` are dark (and so is no theme
+setting, which Claude Code draws dark), the `light` ones light, and a custom theme goes by its file's `base`, light for a
+light base and dark for any other or none (Claude Code draws a base it does not know, `auto` among them, as dark). On a
+mismatch the status bar shows one line once in the session, a row of its own above the bar for 15 seconds, in the
+palette's text colour: `better-tui: This terminal is light but your theme is dark: pick Auto in /theme` (or `dark` and
+`light` the other way round). It is the bar's own row, not one of Claude Code's toasts, as Claude Code draws a toast
+in the theme's grey, which a mismatched theme leaves unreadable. Where Claude Code spares the status line one row only,
+or a status line command of yours prints, the bar draws no hint. It changes no setting and writes no file. `auto` never gets it, and nor does a session whose background came from the fallback (step 3 above), a plugin's
+theme or a custom theme whose file the mod cannot read, a session under `NO_COLOR`, or one no one sees (`claude -p`,
+the SDK). Claude Code fixes the theme it draws at a session's start, so the mod checks then alone, not when Terminal's
+scheme changes mid-session.
+
+As an optional extra, the mod writes two generated themes, `better-tui-dark` and `better-tui-light`, in the config
 folder's `themes` (`CLAUDE_CONFIG_DIR`, else `~/.claude`): each the reference colours after colour correction for the
 latest background of its kind, `base` dark or light, but for the conversation's agent chips, which keep the dark
 theme's fills, the agent rows' own, on every background, and for the light one's changed-word fills in diffs, lightened
@@ -209,14 +224,15 @@ lighter than them and a visible step apart, on a grey light background too. A se
 background changes, and only when the file's text would change; never while it draws, and none under `NO_COLOR`. A
 session that read no background (a headless `claude -p`, a terminal the mod cannot read) writes its fallback's kind
 only where that file does not exist yet, and never overwrites one. `/theme` lists them as "better-tui dark" and "better-tui light";
-the mod never sets the theme, nor does the installer: you pick one once, "better-tui dark" on a dark terminal and
+the mod never sets the theme, nor does the installer. To use one, pick "better-tui dark" on a dark terminal or
 "better-tui light" on a light one (the files are written at a session's start, so they are listed from the next session
-on). A host app that runs Claude Code on the other kind of background picks the other for its sessions alone with
+on); unlike `auto` it does not follow the window, so a session on the other kind of background gets the hint. A host app that runs Claude Code on the other kind of background picks the other for its sessions alone with
 `--settings '{"theme":"custom:better-tui-light"}'` (`custom:better-tui-dark` for a dark one). A running session redraws
 the moment the file its theme names changes, and a dark and a light session at once each keep their own. What a theme
 cannot reach: syntax highlighting and markdown follow Claude Code's own colours for the theme's kind (its `base`), and
 in the task list the `● main` line, the bullets and their connectors stay Claude Code's. The echo of a slash command
-keeps Claude Code's own grey, which no mod can reach. Pick another theme in `/theme` before you uninstall better-tui:
+keeps Claude Code's own grey, which no mod can reach. If you use a generated theme, pick another (Auto) in `/theme`
+before you uninstall better-tui:
 nothing updates a generated theme afterwards, and a theme whose file is gone draws dark, with no error. The installer
 picks no theme and, since #418, moves none: every theme stays as the PC has it, one an earlier install set included,
 and `-Check` has no theme row. The retired `~/.claude/themes/clear.json` is deleted after a copy goes into the run's

@@ -21,7 +21,7 @@ import {
   settingsFiles,
   type Span,
 } from './bar'
-import { envBackground, fragmentFolders, isSettingsText, readBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from './background'
+import { envBackground, fragmentFolders, isSettingsText, readBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile, themeKind } from './background'
 import { nerdFont, terminalFont, vscodeFont, vscodeSettings } from './font'
 import { type AgentColour, chipFill, chipOf, conversions, correct, diffInk, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks, type Palette, type Role } from './colour'
 import { addPlugin, colourOf, type Definitions, definitions, keptColour, lookedUpBefore } from './definitions'
@@ -729,6 +729,12 @@ const barAtom = atom({ plugin: 'better-tui', key: 'bar' } as const, null as BarD
  */
 const footerAtom = atom({ plugin: 'better-tui', key: 'footer' } as const, null as { columns: number; aside: boolean } | null)
 
+/** The theme mismatch hint (#415) the status line draws above the bar until `until`; null for none. */
+const themeHintAtom = atom({ plugin: 'better-tui', key: 'themeHint' } as const, null as { text: string; until: number } | null)
+
+/** How long the theme mismatch hint shows: it shows as the session starts, maybe before anyone looks. */
+const HINT_MS = 15_000
+
 /** The bar's layout at a footer width, drawn in colour or not and with icons or words. */
 type LayoutAt = (columns: number, colourless: boolean, icons: boolean) => Layout
 
@@ -1183,12 +1189,62 @@ async function findBackground($: EngineInterface, changed?: string, terminal?: T
     return { background: read, read: true }
   }
 
+  const { setting, file } = await readTheme($)
+  return { background: themeBackground(setting, file), read: false }
+}
+
+/** Claude Code's theme setting (`/config`'s row) and, for a custom theme of the user's, its file's text where it reads. */
+async function readTheme($: EngineInterface): Promise<{ setting?: string; file?: string }> {
   const theme = (await $.config.list().catch(() => [])).find(row => row.key === 'theme')?.value
   const setting = typeof theme === 'string' ? theme : undefined
   const { config } = await folders($)
-  const file = config === '' ? undefined : themeFile(setting, config)
+  const path = config === '' ? undefined : themeFile(setting, config)
+  const file = path === undefined ? undefined : await $.fs.read(path).catch(() => undefined)
 
-  return { background: themeBackground(setting, file === undefined ? undefined : await $.fs.read(file).catch(() => undefined)), read: false }
+  return { ...(setting === undefined ? {} : { setting }), ...(file === undefined ? {} : { file }) }
+}
+
+/**
+ * The hint where the drawn theme's kind is not the terminal's (#415, the owner's Q15): one line at the session's start
+ * naming the fix, for HINT_MS, which changes no setting. The status line draws it, above the bar, in the palette's text
+ * colour: an engine toast is drawn in the theme's grey, which the mismatched theme leaves unreadable (#415's live checks
+ * on 2.1.353: 2.18:1 on light, 3.06:1 on dark), and takes no colour. None where the background was not read, as the
+ * fallback comes from the theme itself, where the theme's kind is not known (`auto` among them), under NO_COLOR, where
+ * no theme draws, nor in a session no one sees (`claude -p`, the SDK).
+ */
+async function hintTheme($: EngineInterface, found: Found | undefined, seen: boolean, colourless: boolean): Promise<void> {
+  const { setting, file } = found?.read !== true || !seen || colourless ? {} : await readTheme($)
+  const theme = themeKind(setting, file)
+  const terminal = found === undefined ? undefined : kindOf(found.background)
+  const now = await $.clock.now()
+  const hint =
+    theme === undefined || theme === terminal
+      ? null
+      : { text: `better-tui: This terminal is ${terminal} but your theme is ${theme}: pick Auto in /theme`, until: now + HINT_MS }
+
+  if (hint !== null || (await read($, themeHintAtom)) !== null) {
+    await update($, themeHintAtom, () => hint)
+  }
+
+  if (hint !== null) {
+    $.clock.after(HINT_MS, () => void endHint($, hint.until))
+  }
+}
+
+/**
+ * Takes the theme hint off once its time is up, unless a later session's start set another. Tried again while a draw
+ * runs, which refuses a write (2.1.346 observed: `drawing is pure`), as `tell` is.
+ */
+async function endHint($: EngineInterface, until: number, tries = 1): Promise<void> {
+  try {
+    if ((await read($, themeHintAtom))?.until === until) {
+      await update($, themeHintAtom, () => null)
+    }
+  } catch {
+    if (tries < TELL_TRIES) {
+      $.clock.after(TELL_RETRY_MS, () => void endHint($, until, tries + 1))
+    }
+  }
 }
 
 /** Draws the mod on `background`: its colours built first, so the draws the change sets off only read them. */
@@ -1369,6 +1425,7 @@ export const register: Register = on => {
     themed.background = undefined
     themed.read = undefined
     await themeFor($, themed, found)
+    await hintTheme($, found, e.isInteractive, colouring.none === true)
 
     // The bar's figures, and from now on each minute: its session time and reset times move with the clock.
     sources.interactive = interactive
@@ -2257,10 +2314,10 @@ export const register: Register = on => {
 
     colouring.none ??= await noColourIn($)
     const { line } = at(e.props.columns, colouring.none, !(await drawnGlyphs($, glyphs, waiting)))
-    const { Text } = $.ui.resolve(e)
+    const { Box, Text } = $.ui.resolve(e)
 
     // One Text, so a row narrower than the layout cuts its end instead of wrapping onto a second line.
-    return (
+    const row = (
       <Text wrap="truncate-end">
         {line.map(span => (
           <Text color={span.colour ?? undefined} bold={span.bold}>
@@ -2268,6 +2325,25 @@ export const register: Register = on => {
           </Text>
         ))}
       </Text>
+    )
+    // The theme mismatch hint, a row above the bar, so the bar stays next to the hint line its pieces line up on;
+    // only where a second row is to spare (`maxRows`, d.ts 2.1.352 StatusLine: fewer where more would push the hint
+    // line off the screen). Its time is also held against the bar's last gather, so a hot reload, which drops the
+    // timer that ends it, ends it by the next minute's.
+    const hint = await read($, themeHintAtom)
+    const gathered = (await read($, barAtom))?.now ?? 0
+
+    if (hint === null || gathered >= hint.until || e.props.maxRows < 2) {
+      return row
+    }
+
+    return (
+      <Box flexDirection="column">
+        <Text wrap="truncate-end" color={(await inkOf($, colouring)).text}>
+          {hint.text}
+        </Text>
+        {row}
+      </Box>
     )
   })
 

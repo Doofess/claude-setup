@@ -63,6 +63,11 @@ declare module 'claude-code' {
       turns: TurnRecord[]
       /** The ids of the background shells that run now, so the turn-end lines redraw as one starts or ends. */
       runningShells: string[]
+      /**
+       * The theme mismatch hint the status line draws above the bar (#415): its text and until when (ms since the
+       * epoch); null where the session's start found no mismatch, and once that time is past.
+       */
+      themeHint: { text: string; until: number } | null
     }
   }
 }

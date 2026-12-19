@@ -4,7 +4,7 @@
  * Claude Code's theme. Each step is a pure helper here; the hooks module reads the env and the files.
  */
 
-import { REFERENCE } from './colour'
+import { type Kind, REFERENCE } from './colour'
 
 /** What the resolution reads: the env's values, the text of each of Terminal's settings files, and the fallback. */
 export type BackgroundSources = {
@@ -149,6 +149,22 @@ export function themeBackground(theme: string | undefined, file?: string): strin
   const light = custom ? typeof base === 'string' && base.startsWith('light') : (theme ?? '').startsWith('light')
 
   return light ? LIGHT_REFERENCE : REFERENCE
+}
+
+/**
+ * The kind of the theme Claude Code draws, from the setting `theme` at the session's start (#415): dark for a
+ * `dark`-prefixed one (`$.config.list` gives `dark` where no setting is written: 2.1.346, agent-wiki
+ * shared/notes/claude-code/2026-12-13-mod-bg-colour-sources-2.1.346.md, section 4), light for a `light`-prefixed one,
+ * and for a custom theme its file's `base` (`file`, its text). Undefined where it cannot say: `auto`, which follows the
+ * terminal, a custom theme whose file is not read, a plugin's theme (themeFile), any other value.
+ */
+export function themeKind(theme: string | undefined, file?: string): Kind | undefined {
+  if (theme?.startsWith('custom:') !== true) {
+    return theme?.startsWith('dark') ? 'dark' : theme?.startsWith('light') ? 'light' : undefined
+  }
+
+  const read = file === undefined ? undefined : jsonc(file)
+  return read === undefined ? undefined : themeBackground(theme, file) === LIGHT_REFERENCE ? 'light' : 'dark'
 }
 
 /** TERMINAL_BACKGROUND as `#rrggbb` (lower case), from `#rrggbb` or `rrggbb` in any case; anything else is no value. */
