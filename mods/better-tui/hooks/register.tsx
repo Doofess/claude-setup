@@ -1961,8 +1961,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'Welcome' }, async ($, e, next) => {
     const { version, model, plan, cwd, agent } = e.props
 
-    // Where the logo writes the session's agent no picture shows yet: the engine's logo, whole.
-    if (e.surface !== 'terminal' || agent !== null) {
+    if (e.surface !== 'terminal') {
       return next(e)
     }
 
@@ -1970,7 +1969,9 @@ export const register: Register = on => {
     const { Box, Text } = $.ui.resolve(e)
 
     // As the engine's logo lays it out (Fable's probe on 2.1.353, the lead's scratchpad fable/redraw-01.png): the
-    // mascot, two cells, then the name and version, the model and plan, and the folder, each cut to the width.
+    // mascot, two cells, then the name and version, the model and plan, and the folder, each cut to the width. In a
+    // session run as an agent the folder line starts `@<agent> · ` (2.1.353, live check of 2026-12-19, #417's Q43); the
+    // name in the prompt's border is the engine's.
     return (
       <Box flexDirection="row">
         <Box flexDirection="column" width={MASCOT_CELLS} marginRight={2} flexShrink={0}>
@@ -1989,7 +1990,7 @@ export const register: Register = on => {
             {[model, plan].filter(part => part !== '').join(' · ')}
           </Text>
           <Text color={ink.dim} wrap="truncate-end">
-            {cwd}
+            {[agent === null ? '' : `@${agent}`, cwd].filter(part => part !== '').join(' · ')}
           </Text>
         </Box>
       </Box>
