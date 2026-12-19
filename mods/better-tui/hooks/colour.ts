@@ -122,8 +122,8 @@ const READABLE = 4.5
  */
 const MOD_OWN = {
   // Fable's own on its agent rows: a red more saturated than high effort's `error` (#407, the owner's, revising #235's
-  // neon magenta), sRGB's red at the most chroma that stays 0.07 OKLab from `error` on every background the tests
-  // draw on but the mid-greys, on the orange side of `error`'s hue (#3a3a3a binds: #ff0a00 and #ff0000 come within
+  // neon magenta), sRGB's red at the most chroma that stays 0.07 OKLab from `error` on every terminal background the
+  // tests name (palette.test.tsx's FABLE_ON) but the mid-greys, on the orange side of `error`'s hue (#3a3a3a binds: #ff0a00 and #ff0000 come within
   // 0.0696 there; past `error`'s hue the reds that clear it are pinks, #ff008c on). Its word aims at READABLE on a
   // light background, as its mark (FABLE_WORD).
   fable: '#ff0b00',
