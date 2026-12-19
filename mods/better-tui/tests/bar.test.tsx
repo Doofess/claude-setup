@@ -195,7 +195,7 @@ test('the repo and its icon are the permission violet, the session time and its 
 
 for (const background of [REFERENCE, '#f6f5f3']) {
   test(`on ${background} in words the session time reads \`Time : <n>\`, Time in the repo's violet, the colon and the time in the text colour`, async ($, on) => {
-    // #389 (the owner's): as an agent row's `Subagent :` heads it (#369), where no Nerd Font is recognised.
+    // #389 (the owner's): as an agent row's `Subagent →` heads it (#369), where no Nerd Font is recognised.
     engine(on, { env: { BETTER_TUI_NERD_FONT: '0', TERMINAL_BACKGROUND: background } })
     await start($)
     const ink = palette(background)
