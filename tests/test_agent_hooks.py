@@ -2963,7 +2963,8 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
     def test_a_tool_demo_gets_agents_and_file_tools_in_its_project_folder_only(self):
         # #236 (SIM 0034 attempt 2): a check of an agent row needs Agent and SendMessage. The turn still runs in dontAsk,
         # which refuses an unlisted Read or Edit (2.1.332), so the file tools reach the project folder alone; deny rules,
-        # honoured in any mode, take the shells and the web out.
+        # honoured in any mode, take the shells and the web out. #411: TaskStop, so a turn can stop an agent it started
+        # and the picture shows its "(stopped)" row.
         folder = "//c/dev/livecheck-scratch/%s/lc-tools/**" % LEAD_NAME  # its lead's folder's subfolder (#375)
         for args in (("-Prompt", "hello"), ("-Agent", "designer"), ("-Launcher", "designer")):
             code, out, png, settings = self.capture("-Tools", *self.LEAD, "-Project", "lc-tools", *args, window=False,
@@ -2971,9 +2972,11 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
             line = self.started(out)
             self.assertIn(" --permission-mode dontAsk ", line, args)
             self.assertEqual(sorted(self.tool_list(line, "--allowedTools")),
-                             sorted(["Agent", "SendMessage", "Read(%s)" % folder, "Edit(%s)" % folder]), line)
+                             sorted(["Agent", "SendMessage", "TaskStop", "Read(%s)" % folder, "Edit(%s)" % folder]),
+                             line)
             denied = self.tool_list(line, "--disallowedTools")
             self.assertNotIn("Agent", denied, line)
+            self.assertNotIn("TaskStop", denied, line)
             for tool in ("Bash", "PowerShell", "Monitor", "WebFetch", "WebSearch"):
                 self.assertIn(tool, denied, line)
             self.assertIn("--append-system-prompt", line)
@@ -3007,6 +3010,22 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertRegex(out, r"(?s)first turn ended.*second turn's agent is held.*saved ")
         self.assertFalse(os.path.exists(settings))
         self.assertEqual(glob.glob(settings[:-len(".json")] + ".*"), [])  # the hold marker goes with it
+
+    def test_a_tool_demo_that_waits_to_stop_its_held_agent_is_captured_after_its_stop_hook(self):
+        # #411 (Q34): a -Then that names a wait file holds an agent, waits, and stops it with TaskStop, so the picture
+        # is the "(stopped)" row once the turn ends, not the running row the hold marker would capture. The typed line
+        # starts the hold beside it, then runs the Stop hook seconds later, as the engine does once the agent is stopped.
+        env, folder = self.fake_engine()
+        env.update(FAKE_SCRATCH="1", FAKE_HOLD_INPUT=write(folder, "hold.json", json.dumps(
+            {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": "livecheck-hold.txt"}})))
+        then = 'echo livecheck-wait-60.txt >nul & start "" /b cmd /d /c call "%s" & ping -n 4 127.0.0.1 >nul & ' \
+               'call "%s" & exit' % (os.path.join(folder, "hold.cmd"), os.path.join(folder, "stop.cmd"))
+        code, out, png, settings = self.capture("-Tools", *self.LEAD, "-Project", "lc-tools", "-Prompt", "hello", "-Then",
+                                                "'%s'" % then, *self.GIVE_UP, env=env)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"(?s)first turn ended.*second turn ended: its Stop hook ran.*saved ")
+        self.assertNotIn("agent is held", out)
+        self.assertEqual(glob.glob(settings[:-len(".json")] + ".*"), [])
 
     def test_a_tool_demo_needs_a_project_folder_and_a_turn(self):
         # #236: the tools are confined to a fresh scratch folder, so a demo in the checkout or a worktree gets none; and
@@ -3342,6 +3361,26 @@ class HoldScriptTest(unittest.TestCase):
     def test_the_hold_ends_after_its_longest_wait(self):
         # Why a bound: a kept demo nobody stops would otherwise hold its agent, and the hook's python, for good.
         p = self.start(self.read("livecheck-hold.txt"), "1")
+        self.assertEqual(p.wait(30), 0)
+        self.assertTrue(os.path.exists(self.settings))
+
+    def test_a_read_of_a_wait_file_waits_its_seconds_and_notes_nothing(self):
+        # #411 (Q34): a demo's main turn waits a set time before it stops its held agent with TaskStop. No marker, as
+        # the hold marker would end capture.ps1's wait for the turn.
+        p = self.start(self.read("C:\\dev\\livecheck-scratch\\lc\\LiveCheck-Wait-1.txt"))
+        self.assertEqual(p.wait(30), 0)  # its second is up, the demo's settings file still there
+        self.assertTrue(os.path.exists(self.settings))
+        p = self.start(self.read("livecheck-wait-200.txt"))
+        time.sleep(1.5)
+        self.assertIsNone(p.poll())  # still waiting
+        os.remove(self.settings)  # a stopped demo ends the wait, as it ends a hold
+        self.assertEqual(p.wait(30), 0)
+        self.assertEqual(p.stdout.read(), b"")
+        self.assertFalse(os.path.exists(self.marker))
+
+    def test_a_wait_is_capped_at_the_holds_longest(self):
+        # Why the cap: the hook's timeout outlives the longest hold, so the engine never cuts a wait short.
+        p = self.start(self.read("livecheck-wait-9999.txt"), "1")
         self.assertEqual(p.wait(30), 0)
         self.assertTrue(os.path.exists(self.settings))
 
