@@ -2853,6 +2853,15 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
             self.assertIn("Windows Terminal scheme %s (#D0D0D0)" % name, out)  # the pick, printed
             self.assertEqual(after, before, out)  # byte for byte: the user's scheme and comments stay
 
+    def test_a_d0d0d0_capture_whose_scheme_cannot_be_found_at_its_end_fails(self):
+        # #431: the capture wrote the scheme, so a removal that cannot find its name is no success: what is left in the
+        # user's file is for the lead, as for a -Font profile.
+        code, out, line, before, seen, after = self.edit_check(
+            "-Background", "d0d0d0", edit=('"name":"livecheck-', '"name":"was-livecheck-'))
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"temporary scheme livecheck-[0-9a-f]{32} stays in ")
+        self.assertNotIn("took temporary scheme", out)
+
     def test_a_d0d0d0_capture_refuses_keep_a_leftover_scheme_and_a_file_without_schemes(self):
         # #431 (C16, C17): a kept demo would outlive the scheme; another capture's scheme is one still running or one
         # that stopped before taking it out, named for the lead; a file with no schemes list gets nothing written, so
