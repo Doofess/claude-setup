@@ -113,6 +113,16 @@ The font is read when the session starts, so a font change needs a restart. In a
   and searches, and in the fullscreen view every shell command, even a lone one, keep Claude Code's own one-line
   summary ("Searched for 1 pattern, read 1 file…", "Ran 1 shell command"); the mod leaves
   those lines as they are.
+- **Edit and Write diffs** are drawn by the mod from the patch the result carries, under any Claude Code theme: the
+  line saying what changed (`Added 1 line, removed 1 line`), then each line with its number (a removed line's in the
+  old file, the others' in the new) in the palette's dim grey, its text in the text colour on its line's fill, and the
+  words that changed against the line it replaced on a word fill a step further from the background (none where the
+  two lines are mostly different), with no syntax colour. A line wider than the window wraps inside its row, which
+  starts 5 cells in and stops 7 short of the edge, as Claude Code's own diff. A diff of more than 20 rows shows its
+  first 20 and a `… +N lines (ctrl+o to expand)` line; ctrl+o's full view draws it whole. Hunks are parted by `...`,
+  and `\ No newline at end of file` is drawn in the dim grey, not faint. A Write that made a file (Claude Code lists
+  its lines), a result held for review, an empty patch, an error and any result of a shape the mod does not know stay
+  Claude Code's, as does every diff under `NO_COLOR`.
 - **Agents** get a row showing the agent type, its model and effort, what it's doing right now, how long it has been
   running and how many tokens it has used. On a narrow window the row stays one line: what it's doing is cut first,
   then left out, then the gap before the time narrows to one space, then the agent's name shortens with `…`, and
@@ -153,7 +163,12 @@ and in the light theme the logo): its words and marks both take Anthropic's oran
 held and its lightness lowered only to the lowest contrast of 4.5:1 or more, a darker terracotta; the light theme's
 shimmer on it is the same orange at 7:1, a darker step, so the shimmer shows. An agent's chip is the one colour no background changes: its
 black name is read against its block, not against the terminal. Dimmed words (the turn-end line's `Baked for`, the
-hint, the shell count) are the palette's own grey, Claude Code's dim grey on dark, not Claude Code's dim. On
+hint, the shell count) are the palette's own grey, Claude Code's dim grey on dark, not Claude Code's dim. A diff's four
+fills start as the dark theme's line and changed-word fills and take a rule of their own: the text reads on each at
+4.5:1 or more, and each word fill stands further from the background than its line fill and at least 0.07 from it in
+OKLab. On a light background they are the light generated theme's (below); on a dark one each is first moved by colour
+correction, then the word fill darkened until the text reads on it and the line fill darkened until it is the darker
+of the two and that step apart. On
 `#0C0C0C`, the reference background, every colour is its reference colour, exactly the dark theme's. With `NO_COLOR`
 set the mod draws no colour at all, its status bar included.
 

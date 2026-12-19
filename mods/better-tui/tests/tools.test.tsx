@@ -1,7 +1,8 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 import { describeTool, palette, REFERENCE, rowText } from '../hooks/register'
-import { ICONS } from './engine'
+import { contrast, distance } from './colours'
+import { ICONS, engine as world, start } from './engine'
 
 /** The cards' colours: the palette on the dark reference background, which a session that finds no other draws on. */
 const INK = palette(REFERENCE)
@@ -163,3 +164,301 @@ test("expanded rows, tasks and other surfaces are the engine's", async ($, on) =
   expect(await same({ ...TOOL('Bash', BASH), surface: 'desktop' })).toBe(true)
   expect(await same(TOOL('Bash', BASH, { isExpanded: false }))).toBe(false)
 })
+
+// The diff redrawn (#416, spec #409): an Edit or Write result's patch drawn by the mod in its own colours, under any
+// theme, from the ToolResult render's `output`.
+
+/**
+ * An Edit result as the engine hands it to a ToolResult hook: the record d.ts 2.1.352 types as BuiltinToolResults.Edit
+ * (31076), whose keys a probe mod read off a live render on 2.1.353 (filePath, oldString, newString, originalFile,
+ * structuredPatch, userModified, replaceAll: agent-wiki claude-setup/2026-12-18-better-tui-bundled-font.md, the Fable
+ * agent's probe, picture redraw-02.png). Its one hunk is the probe's own edit: `river` to `mountain` on line 2.
+ */
+const EDIT = {
+  filePath: 'C:/dev/a.txt',
+  oldString: 'near the river',
+  newString: 'near the mountain',
+  originalFile: 'line one stays the same\nthe quick brown fox jumps over the lazy dog near the river\nline three stays the same\n',
+  structuredPatch: [
+    {
+      oldStart: 1,
+      oldLines: 3,
+      newStart: 1,
+      newLines: 3,
+      lines: [' line one stays the same', '-the quick brown fox jumps over the lazy dog near the river', '+the quick brown fox jumps over the lazy dog near the mountain', ' line three stays the same'],
+    },
+  ],
+  userModified: false,
+  replaceAll: false,
+}
+
+/** The ToolResult render (d.ts 2.1.352, 15404 to 15446): the call's id, its tool, its `output`, `isErrored`, `isExpanded`. */
+const RESULT = (tool: string, output: unknown, props: object = {}, extra: object = {}) =>
+  ({
+    plugin: 'better-tui',
+    surface: 'terminal',
+    component: 'ToolResult',
+    requestId: 'r1',
+    props: { tool_use_id: 'r1', tool, output, isErrored: false, isExpanded: false, ...props },
+    viewport: { columns: 120, rows: 40 },
+    ...extra,
+  }) as const
+
+/** The dark theme's diff fills as Claude Code draws them on #0C0C0C (2.1.352, palette.test.tsx's MEASURED). */
+const DARK_FILLS = { added: '#184c19', removed: '#7a2936', addedWord: '#147d19', removedWord: '#a53c4b' }
+
+test('on #0C0C0C an Edit diff draws its changed line on the dark theme fills, the changed word on its word fill', async ($, on) => {
+  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  await start($)
+
+  const ui = await $.ui.mount(RESULT('Edit', EDIT))
+  // The words both lines share, the removed line's first.
+  const [removed, added] = await ui.findAll({ type: 'Text', text: /^the quick brown fox jumps over the lazy dog near the $/ })
+  const word = await ui.find({ type: 'Text', text: /^river$/ })
+  const newWord = await ui.find({ type: 'Text', text: /^mountain$/ })
+  expect([removed?.props.backgroundColor, word?.props.backgroundColor]).toEqual([DARK_FILLS.removed, DARK_FILLS.removedWord])
+  expect([added?.props.backgroundColor, newWord?.props.backgroundColor]).toEqual([DARK_FILLS.added, DARK_FILLS.addedWord])
+
+  for (const text of [removed, word, added, newWord]) {
+    expect(contrast(text?.props.color as string, text?.props.backgroundColor as string)).toBeGreaterThanOrEqual(4.5)
+  }
+
+  await ui.unmount()
+})
+
+/**
+ * A Write result that updated a file, in the record d.ts 2.1.352 types as BuiltinToolResults.Write (32358): `type`
+ * `update`, the path, the content written, its patch against `originalFile`. Its hunk drops the old second line and adds
+ * two in its place.
+ */
+const WRITE = {
+  type: 'update',
+  filePath: 'C:/dev/n.md',
+  content: '# Notes\nfirst new line\nsecond new line\n',
+  originalFile: '# Notes\nold line\n',
+  structuredPatch: [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 3, lines: [' # Notes', '-old line', '+first new line', '+second new line'] }],
+}
+
+test('a Write that updated a file draws its diff too, each line numbered as Claude Code numbers it', async ($, on) => {
+  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  await start($)
+
+  const ui = await $.ui.mount(RESULT('Write', WRITE))
+  // The removed line by its number in the old file, the others by theirs in the new.
+  const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+  expect(texts).toContain('1 ')
+  expect((await ui.find({ type: 'Text', text: /^first new line$/ }))?.props.backgroundColor).toBe(DARK_FILLS.added)
+  expect((await ui.find({ type: 'Text', text: /^second new line$/ }))?.props.backgroundColor).toBe(DARK_FILLS.added)
+  expect((await ui.find({ type: 'Text', text: /^old line$/ }))?.props.backgroundColor).toBe(DARK_FILLS.removed)
+  const rows = (await ui.findAll({ type: 'Box' })).map(box => box.text.replace(/\s+$/, ''))
+  expect(rows.filter(row => /^\d/.test(row))).toEqual(['1  # Notes', '2 -old line', '2 +first new line', '3 +second new line'])
+  await ui.unmount()
+})
+
+for (const background of ['#0C0C0C', '#f6f5f3']) {
+  test(`on ${background} the gutter, the line above the diff and the note under a file's last line read at 4.5:1, never faint`, async ($, on) => {
+    // Claude Code draws its gutter and "\ No newline at end of file" in the terminal's foreground, faint: #666666 on
+    // Campbell, 3.41:1 (agent-wiki shared/notes/claude-code/2026-12-19-colours-without-custom-theme.md, B).
+    world(on, { env: { TERMINAL_BACKGROUND: background } })
+    await start($)
+    const hunk = EDIT.structuredPatch[0] as (typeof EDIT.structuredPatch)[number]
+    const ui = await $.ui.mount(RESULT('Edit', { ...EDIT, structuredPatch: [{ ...hunk, lines: [...hunk.lines, '\\ No newline at end of file'] }] }))
+
+    const drawn = [
+      await ui.find({ type: 'Text', text: /^1 $/ }),
+      await ui.find({ type: 'Text', text: /^3 $/ }),
+      await ui.find({ type: 'Text', text: /^Added 1 line, removed 1 line$/ }),
+      await ui.find({ type: 'Text', text: /^\\ No newline at end of file$/ }),
+    ]
+
+    for (const text of drawn) {
+      const colour = text?.props.color as string
+      expect([text?.text, contrast(colour, background.toLowerCase()) >= 4.5 ? 'reads' : colour, text?.props.dimColor]).toEqual([text?.text, 'reads', undefined])
+    }
+
+    await ui.unmount()
+  })
+}
+
+/** An Edit that rewrote 60 lines: a long diff, 120 rows. */
+const LONG = {
+  ...EDIT,
+  structuredPatch: [
+    {
+      oldStart: 1,
+      oldLines: 60,
+      newStart: 1,
+      newLines: 60,
+      lines: [...Array.from({ length: 60 }, (_, i) => `-old line ${i + 1}`), ...Array.from({ length: 60 }, (_, i) => `+new line ${i + 1}`)],
+    },
+  ],
+}
+
+test('a long diff folds under its first rows with the count of the rest, and ctrl+o (isExpanded) draws it whole', async ($, on) => {
+  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  await start($)
+  const numbered = async (ui: { findAll: (q: { type: string }) => Promise<{ text: string }[]> }) =>
+    (await ui.findAll({ type: 'Box' })).map(box => box.text).filter(text => /^\s*\d+ [-+ ]/.test(text))
+
+  const folded = await $.ui.mount(RESULT('Edit', LONG))
+  const shown = (await numbered(folded)).length
+  const fold = await folded.find({ type: 'Text', text: /lines \(ctrl\+o to expand\)$/ })
+  expect(shown).toBeGreaterThan(0)
+  expect(shown).toBeLessThan(120)
+  expect(fold?.text).toBe(`… +${120 - shown} lines (ctrl+o to expand)`)
+  // What the line above the diff says is the whole diff's.
+  expect((await folded.find({ type: 'Text', text: /^Added/ }))?.text).toBe('Added 60 lines, removed 60 lines')
+  await folded.unmount()
+
+  const whole = await $.ui.mount(RESULT('Edit', LONG, { isExpanded: true }))
+  expect((await numbered(whole)).length).toBe(120)
+  expect(await whole.find({ type: 'Text', text: /ctrl\+o to expand/ })).toBeUndefined()
+  await whole.unmount()
+
+  // A short diff never folds.
+  const short = await $.ui.mount(RESULT('Edit', EDIT))
+  expect((await numbered(short)).length).toBe(4)
+  expect(await short.find({ type: 'Text', text: /ctrl\+o to expand/ })).toBeUndefined()
+  await short.unmount()
+})
+
+test('two hunks have a gap between them; a line rewritten, not edited, has no changed words, only its line fill', async ($, on) => {
+  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  await start($)
+  const output = {
+    ...EDIT,
+    structuredPatch: [
+      { oldStart: 2, oldLines: 1, newStart: 2, newLines: 1, lines: ['-alpha beta gamma', '+alpha BETA gamma'] },
+      { oldStart: 40, oldLines: 1, newStart: 40, newLines: 1, lines: ['-completely different words here', '+nothing at all alike'] },
+    ],
+  }
+  const ui = await $.ui.mount(RESULT('Edit', output))
+  const rows = (await ui.findAll({ type: 'Box' })).map(box => box.text).filter(text => /^(\s*\d+ [-+]|\.\.\.)/.test(text))
+  expect(rows).toEqual([' 2 -alpha beta gamma', ' 2 +alpha BETA gamma', '...', '40 -completely different words here', '40 +nothing at all alike'])
+  expect((await ui.find({ type: 'Text', text: /^BETA$/ }))?.props.backgroundColor).toBe(DARK_FILLS.addedWord)
+  expect((await ui.find({ type: 'Text', text: /^nothing at all alike$/ }))?.props.backgroundColor).toBe(DARK_FILLS.added)
+  expect((await ui.find({ type: 'Text', text: /^completely different words here$/ }))?.props.backgroundColor).toBe(DARK_FILLS.removed)
+  await ui.unmount()
+})
+
+test('a line wider than the viewport is drawn whole, wrapping inside a row as wide as the viewport less the margins', async ($, on) => {
+  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  await start($)
+  const wide = `${'word '.repeat(40)}end`
+  const hunk = EDIT.structuredPatch[0] as (typeof EDIT.structuredPatch)[number]
+  const output = { ...EDIT, structuredPatch: [{ ...hunk, lines: [` ${wide}`] }] }
+
+  for (const columns of [60, 120]) {
+    const ui = await $.ui.mount(RESULT('Edit', output, {}, { viewport: { columns, rows: 40 } }))
+    const text = await ui.find({ type: 'Text', text: new RegExp(`^${wide}$`) })
+    expect([columns, text?.text, text?.props.wrap ?? 'wrap', text?.props.maxLines]).toEqual([columns, wide, 'wrap', undefined])
+    // The row: Claude Code's diff starts 5 cells in and stops 7 short of the edge (2.1.353, Q13's compare-dark.png).
+    const row = (await ui.findAll({ type: 'Box' })).find(box => box.text === `1  ${wide}`)
+    expect([columns, row?.props.paddingLeft, row?.props.width]).toEqual([columns, 5, columns - 7])
+    await ui.unmount()
+  }
+})
+
+test("a result with no patch, or one whose shape the mod does not know, is Claude Code's", async ($, on) => {
+  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  await start($)
+
+  const engine = async (mount: Parameters<typeof $.ui.mount>[0]) => {
+    const ui = await $.ui.mount(mount)
+    const own = await ui.find({ type: 'Text', text: /^engine$/ })
+    await ui.unmount()
+
+    return own !== undefined
+  }
+  const hunk = EDIT.structuredPatch[0] as (typeof EDIT.structuredPatch)[number]
+
+  expect(await engine(RESULT('Edit', EDIT))).toBe(false)
+  // A Write that made a file (Claude Code lists its lines), and one that changed nothing (d.ts: an empty patch).
+  expect(await engine(RESULT('Write', { ...WRITE, type: 'create', originalFile: null, structuredPatch: [] }))).toBe(true)
+  expect(await engine(RESULT('Write', { ...WRITE, structuredPatch: [] }))).toBe(true)
+  // Held for review (d.ts `staged`): the file is unchanged.
+  expect(await engine(RESULT('Edit', { ...EDIT, staged: true }))).toBe(true)
+  // Shapes the mod does not know.
+  expect(await engine(RESULT('Edit', null))).toBe(true)
+  expect(await engine(RESULT('Edit', 'Edited the file'))).toBe(true)
+  expect(await engine(RESULT('Edit', { ...EDIT, structuredPatch: 'patch' }))).toBe(true)
+  expect(await engine(RESULT('Edit', { ...EDIT, structuredPatch: [{ ...hunk, lines: ['?what'] }] }))).toBe(true)
+  expect(await engine(RESULT('Edit', { ...EDIT, structuredPatch: [{ ...hunk, newStart: '1' }] }))).toBe(true)
+  expect(await engine(RESULT('Edit', { ...EDIT, filePath: undefined }))).toBe(true)
+  // An error's text, another tool's result, another surface.
+  expect(await engine(RESULT('Edit', EDIT, { isErrored: true }))).toBe(true)
+  expect(await engine(RESULT('Bash', { stdout: '', stderr: '', interrupted: false, structuredPatch: EDIT.structuredPatch }))).toBe(true)
+  expect(await engine({ ...RESULT('Edit', EDIT), surface: 'desktop' })).toBe(true)
+})
+
+test("under NO_COLOR a diff is Claude Code's: its fills are how it reads", async ($, on) => {
+  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C', NO_COLOR: '1' } })
+  await start($)
+
+  const ui = await $.ui.mount(RESULT('Edit', EDIT))
+  expect((await ui.find({ type: 'Text', text: /^engine$/ }))?.text).toBe('engine')
+  await ui.unmount()
+})
+
+/**
+ * The least OKLab distance a changed-word fill keeps from its line fill (the owner's ruling of 2026-12-19, #403: the
+ * repo's "apart" step; theme.test.tsx's WORD_STEP).
+ */
+const WORD_STEP = 0.07
+
+/** The four fills an Edit diff draws on a background, each read off the drawn Text, with the text drawn on each. */
+async function drawnFills($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], background: string) {
+  world(on, { env: { TERMINAL_BACKGROUND: background } })
+  await start($)
+  const ui = await $.ui.mount(RESULT('Edit', EDIT))
+  const [removed, added] = await ui.findAll({ type: 'Text', text: /^the quick brown fox jumps over the lazy dog near the $/ })
+  const fill = async (text: RegExp) => {
+    const found = await ui.find({ type: 'Text', text })
+    return { fill: found?.props.backgroundColor as string, text: found?.props.color as string }
+  }
+  const drawn = {
+    removed: { fill: removed?.props.backgroundColor as string, text: removed?.props.color as string },
+    added: { fill: added?.props.backgroundColor as string, text: added?.props.color as string },
+    removedWord: await fill(/^river$/),
+    addedWord: await fill(/^mountain$/),
+  }
+  await ui.unmount()
+
+  return drawn
+}
+
+/**
+ * better-tui-light's four diff fills, which 1.1.6 worked out in Python from the published formulas, apart from the mod
+ * (theme.test.tsx's DIFF_WORDS_ON and LINES_ON, the line fills as drawn): the redraw draws the same on light.
+ */
+const LIGHT_FILLS = {
+  '#f6f5f3': { added: '#89c087', removed: '#f3969d', addedWord: '#4eae4d', removedWord: '#e97884' },
+  '#FAFAFA': { added: '#8dc48b', removed: '#f598a0', addedWord: '#4fae4e', removedWord: '#e87983' },
+  '#d0d0d0': { added: '#79af77', removed: '#f3969e', addedWord: '#4fae4d', removedWord: '#e97884' },
+  '#d5ccba': { added: '#79ad76', removed: '#f3969e', addedWord: '#4fae4d', removedWord: '#e97983' },
+} as const
+
+for (const [background, fills] of Object.entries(LIGHT_FILLS)) {
+  test(`on ${background} the diff's fills are 1.1.6's, the generated light theme's`, async ($, on) => {
+    const drawn = await drawnFills($, on, background)
+
+    expect(Object.fromEntries(Object.entries(drawn).map(([name, { fill }]) => [name, fill]))).toEqual(fills)
+  })
+}
+
+for (const background of ['#0C0C0C', '#1e1e1e', '#002b36', '#3a3a3a', '#f6f5f3', '#FAFAFA', '#ffffff', '#e0e0e0', '#d0d0d0', '#c8c8c8', '#d5ccba']) {
+  test(`on ${background} the diff text reads at 4.5:1 on all four fills, each word fill further from the background than its line, ${WORD_STEP} or more from it`, async ($, on) => {
+    const drawn = await drawnFills($, on, background)
+    const bg = background.toLowerCase()
+
+    for (const [name, { fill, text }] of Object.entries(drawn)) {
+      expect([name, /^#[0-9a-f]{6}$/.test(fill), contrast(text, fill) >= 4.5 ? 'reads' : contrast(text, fill)]).toEqual([name, true, 'reads'])
+    }
+
+    for (const [line, word] of [['added', 'addedWord'], ['removed', 'removedWord']] as const) {
+      const [l, w] = [drawn[line].fill, drawn[word].fill]
+      const further = contrast(w, bg) > contrast(l, bg)
+      expect([word, further, distance(l, w) >= WORD_STEP ? 'apart' : distance(l, w)]).toEqual([word, true, 'apart'])
+    }
+  })
+}
