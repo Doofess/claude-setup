@@ -23,14 +23,14 @@ import {
 } from './bar'
 import { envBackground, fragmentFolders, isSettingsText, readBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile, themeKind } from './background'
 import { nerdFont, terminalFont, vscodeFont, vscodeSettings } from './font'
-import { type AgentColour, chipFill, chipOf, conversions, correct, diffInk, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks, type Palette, type Role } from './colour'
+import { type AgentColour, chipFill, chipOf, conversions, correct, diffInk, kindOf, PILL_COLOUR, palette, REFERENCE, REFERENCE_COLOURS, tracks, type Palette, type Role } from './colour'
 import { addPlugin, colourOf, type Definitions, definitions, keptColour, lookedUpBefore } from './definitions'
 import { diffTree, patchOf } from './diff'
 import { folders, noColourIn } from './home'
 import { type Found, themeFor, type Themed } from './theme'
 
 export type { BarData, Overflow, Palette, Role, TurnRecord }
-export { chipFill, compactWindow, conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks }
+export { chipFill, compactWindow, conversions, correct, kindOf, PILL_COLOUR, palette, REFERENCE, REFERENCE_COLOURS, tracks }
 export { barInk, fmtReset, fmtSession, HEADROOM, layout, remoteRepo, settingsFiles, shortRepo } from './bar'
 export { envBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile }
 export { LIGHT_REFERENCE } from './background'
@@ -72,7 +72,7 @@ const NO_BAR_INK: BarInk = { ...NO_INK, tracks: { low: undefined, mid: undefined
  * background reads at 4.5:1 where its word reads at 7:1 (orange's word at 4.5:1 too, #385), and on dark is its word's
  * colour; a grey's is the grey.
  */
-const markOf = (role: Role): keyof Palette => (role === 'text' || role === 'dim' || role === 'pill' ? role : `${role}Mark`)
+const markOf = (role: Role): keyof Palette => (role === 'text' || role === 'dim' ? role : `${role}Mark`)
 
 /**
  * An agent's name on its row, after the verb, as runs of Text (#348): where its definition sets a colour and colour is
@@ -2550,16 +2550,14 @@ export const register: Register = on => {
       )
     }
 
-    // The pill inverted at rest, as the engine's is under the pointer; a press opens the background tasks list. Its
-    // colour is the palette's pill, which keeps the #F2F2F2 the retired custom:clear gave the theme's `background` on REFERENCE.
+    // The pill as the engine draws it at rest (#420): its words in the palette's pill, the engine's cyan (PILL_COLOUR)
+    // corrected to the background, with no inverse and no fill; a press opens the background tasks list.
     return (
       <Box flexDirection="row">
         {parts.map(part =>
           part.kind === 'pill' ? (
             <Button key="tasks" plain onPress={() => void $.command.run({ command: 'tasks' })}>
-              <Text color={ink.pill} inverse>
-                {part.text}
-              </Text>
+              <Text color={ink.pill}>{part.text}</Text>
             </Button>
           ) : (
             <Text>{run(part)}</Text>
