@@ -36,9 +36,9 @@ The 5-hour meter shows only when the account reports one (the account in the pic
 colour as they fill: green below 50%, yellow from 50%, orange from 70% and red from 90%.
 
 The bar works out its colours from the terminal's background (see [Session cards](#session-cards) below), so it reads on
-a light terminal too. The same bar in a One Half Light window (`#FAFAFA`), the mod drawing for `#f6f5f3`:
+a light terminal too. The bar in a One Half Light window (`#FAFAFA`), the mod drawing for `#f6f5f3`, with its colours worked out for the light background:
 
-![The same bar in a One Half Light window, #FAFAFA, at 160 columns, the mod drawing for #f6f5f3: repo, branch main with no PR badge, the model name in orange, effort, context meter, 7-day plan meter with its reset time, session cost and session time, and the bypass permissions on label on the hint line](images/statusbar-light.png)
+![The bar in a One Half Light window, #FAFAFA, at 160 columns, the mod drawing for #f6f5f3, in colours worked out for the light background: repo, branch main with no PR badge, the model name in orange, effort, context meter, 7-day plan meter with its reset time, session cost and session time, and the bypass permissions on label on the hint line](images/statusbar-light.png)
 
 When the window is narrow, the least important pieces drop first: session time, cost, then reset times and
 the plan meters. Branch, model with its effort, and context always stay; on a very narrow window the repo loses its
