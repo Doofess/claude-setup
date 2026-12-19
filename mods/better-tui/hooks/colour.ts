@@ -354,6 +354,19 @@ export type Kind = 'dark' | 'light'
 /** The kind of a background (`#rrggbb` or `#rgb`): dark where colour correction moves colours lighter than it, else light. */
 export const kindOf = (background: string): Kind => (isDark(rgbOf(background)) ? 'dark' : 'light')
 
+/**
+ * Bisects lightness, 20 steps, between a value that breaks a bound (`breaks`) and one that keeps it (`keeps`), ending on
+ * the one nearest `breaks` that keeps it.
+ */
+function searchLightness(breaks: number, keeps: number, ok: (l: number) => boolean): number {
+  for (let i = 0; i < 20; i++) {
+    const mid = (breaks + keeps) / 2
+    ;[breaks, keeps] = ok(mid) ? [breaks, mid] : [mid, keeps]
+  }
+
+  return keeps
+}
+
 /** A colour as an offset from REFERENCE: its lightness step from it, its chroma and its hue (degrees). */
 type Offset = readonly [number, number, number]
 
@@ -373,31 +386,22 @@ function colourOn(background: Rgb, offset: Offset, referenceRoom: number, ceilin
   const up = isDark(background)
   const room = (up ? 1 - base : base) / referenceRoom
   const start = up ? base + step * room : base - step * room
-  // Bisects lightness between a value that breaks the bound and one that keeps it, ending on the one that keeps it.
-  const search = (breaks: number, keeps: number, ok: (l: number) => boolean) => {
-    for (let i = 0; i < 20; i++) {
-      const mid = (breaks + keeps) / 2
-      ;[breaks, keeps] = ok(mid) ? [breaks, mid] : [mid, keeps]
-    }
-
-    return keeps
-  }
   const far = up ? 1 : 0
 
   if (!up && aim !== undefined) {
     const most = contrast(far)
     const target = most >= aim ? aim : READABLE
-    return colourAt(most < target ? far : search(base, far, l => contrast(l) >= target), chroma, hue)
+    return colourAt(most < target ? far : searchLightness(base, far, l => contrast(l) >= target), chroma, hue)
   }
 
   const now = contrast(start)
 
   if (now < floor) {
-    return colourAt(contrast(far) < floor ? far : search(start, far, l => contrast(l) >= floor), chroma, hue)
+    return colourAt(contrast(far) < floor ? far : searchLightness(start, far, l => contrast(l) >= floor), chroma, hue)
   }
 
   if (now > ceiling) {
-    return colourAt(search(start, base, l => contrast(l) <= ceiling), chroma, hue)
+    return colourAt(searchLightness(start, base, l => contrast(l) <= ceiling), chroma, hue)
   }
 
   return colourAt(start, chroma, hue)
@@ -417,12 +421,12 @@ function oklch(rgb: Rgb): Rgb {
 }
 
 /**
- * A chip's fill from the colour it starts at: the colour as it is where CHIP_TEXT reads on it at READABLE, else
- * lightened by lightness alone, its chroma giving way only where sRGB has no room, to the darkest at which CHIP_TEXT
- * reads on it at READABLE.
+ * A fill from the colour it starts at, for words in `ink` (a chip's CHIP_TEXT by default): the colour as it is where
+ * `ink` reads on it at READABLE, else lightened by lightness alone, its chroma giving way only where sRGB has no room,
+ * to the darkest at which `ink` reads on it at READABLE.
  */
-function fillFrom(start: Rgb): Rgb {
-  const text = luminance(CHIP_TEXT)
+function fillFrom(start: Rgb, ink: Rgb = CHIP_TEXT): Rgb {
+  const text = luminance(ink)
   const reads = (fill: Rgb) => ratio(text, luminance(fill)) >= READABLE
 
   if (reads(start)) {
@@ -430,14 +434,12 @@ function fillFrom(start: Rgb): Rgb {
   }
 
   const [l, chroma, hue] = oklch(start)
-  let [breaks, keeps] = [l, 1]
 
-  for (let i = 0; i < 20; i++) {
-    const mid = (breaks + keeps) / 2
-    ;[breaks, keeps] = reads(colourAt(mid, chroma, hue)) ? [breaks, mid] : [mid, keeps]
-  }
-
-  return colourAt(keeps, chroma, hue)
+  return colourAt(
+    searchLightness(l, 1, mid => reads(colourAt(mid, chroma, hue))),
+    chroma,
+    hue,
+  )
 }
 
 /** The fill a chip starting at `colour` (`#rrggbb` or `#rgb`) takes (`fillFrom`): each agent colour's starts at its conversation chip's. */
@@ -513,7 +515,72 @@ export function correct(colour: string, background: string, aim?: number): strin
  * hold it at that lightness.
  */
 function orangeFamilyOn(colour: string, background: string, aim: number): string {
-  return isDark(rgbOf(background)) ? correct(colour, background) : correct(ANTHROPIC_ORANGE, background, aim)
+  return isDark(rgbOf(background)) ? correct(colour, background) : orangeOnLight(background, aim)
+}
+
+/** An orange family colour on a light `background`, at `aim`: ANTHROPIC_ORANGE's hue and chroma (`orangeFamilyOn`). */
+const orangeOnLight = (background: string, aim: number): string => correct(ANTHROPIC_ORANGE, background, aim)
+
+/**
+ * The diff's text on a light background: #333333, measured live on 2.1.352 under the light generated theme on
+ * #f6f5f3 (#403). It is the light base's syntax colour, which no theme key sets (the theme's `text` is the palette's),
+ * so it is the text the changed-word fills (DIFF_WORDS) are made to read under.
+ */
+const DIFF_TEXT_LIGHT: Rgb = [0x33, 0x33, 0x33]
+
+/** The diff's line fills, each with the changed-word fill drawn inside it, under the diff text: the one pairing. */
+const DIFF_LINES = { diffAdded: 'diffAddedWord', diffRemoved: 'diffRemovedWord' } as const satisfies Partial<Record<ReferenceKey, ReferenceKey>>
+
+/** A diff line fill's key. */
+type DiffLine = keyof typeof DIFF_LINES
+
+/** A diff changed-word fill's key. */
+type DiffWord = (typeof DIFF_LINES)[DiffLine]
+
+/** The diff's changed-word fills (DIFF_LINES' words). */
+const DIFF_WORDS: readonly ReferenceKey[] = Object.values(DIFF_LINES)
+
+/**
+ * A changed-word fill (DIFF_WORDS) on a light `background`: as colour correction gives it, then lightened as a chip's
+ * fill is (`fillFrom`) to the darkest at which DIFF_TEXT_LIGHT reads on it at READABLE (#403).
+ */
+const wordFillOn = (key: DiffWord, background: string): Rgb => fillFrom(rgbOf(correct(REFERENCE_COLOURS[key], background)), DIFF_TEXT_LIGHT)
+
+/**
+ * The least OKLab distance a light theme's line fill keeps from the changed-word fill inside it (the owner's ruling of
+ * 2026-12-19, #403): the repo's "apart" step, as the orange family's shimmer keeps from `claude`.
+ */
+const WORD_STEP = 0.07
+
+/** The OKLab distance between two colours. */
+function distanceOf(a: Rgb, b: Rgb): number {
+  const [p, q] = [oklab(a), oklab(b)]
+
+  return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])
+}
+
+/**
+ * A light theme's line fill from the one colour correction gives, with `wordFill` the changed-word fill drawn inside
+ * it: as it is where it is the lighter of the two and stands WORD_STEP or more from `wordFill`; else lightened by
+ * lightness alone, its chroma giving way only where sRGB has no room, only as far as it takes to be so (#405: on a
+ * greyer background, past a word fill it starts lighter than). So DIFF_TEXT_LIGHT reads on it as on the word fill, or
+ * better.
+ */
+function lineFrom(start: Rgb, wordFill: Rgb): Rgb {
+  const word = luminance(wordFill)
+  const apart = (fill: Rgb) => luminance(fill) > word && distanceOf(fill, wordFill) >= WORD_STEP
+
+  if (apart(start)) {
+    return start
+  }
+
+  const [l, chroma, hue] = oklch(start)
+
+  return colourAt(
+    searchLightness(l, 1, mid => apart(colourAt(mid, chroma, hue))),
+    chroma,
+    hue,
+  )
 }
 
 /**
@@ -522,7 +589,13 @@ function orangeFamilyOn(colour: string, background: string, aim: number): string
  * background (#395); an orange family key (ORANGE_FAMILY) as `orangeFamilyOn` moves it at its aim; any other as the
  * palette moves a word drawn in its colour, where a hue's word (`permission`, a rainbow step) is that colour, at that
  * word's aim (WORD on a light background), else by `correct` alone. So the themes agree with the mod's own rows
- * wherever the two share a colour.
+ * wherever the two share a colour. On a light background a changed-word fill (DIFF_WORDS) is then lightened, as a
+ * chip's fill is, to the darkest at which the diff's text (DIFF_TEXT_LIGHT) reads on it at READABLE (#403): the
+ * contrast it keeps with the terminal would leave that text below it. The line fill it sits in (DIFF_LINES) is then
+ * lightened only as far as it takes to be the lighter of the two and stand WORD_STEP from the word fill (`lineFrom`;
+ * the owner's ruling of 2026-12-19, #403, and #405): of the pairs on #f6f5f3 and #FAFAFA only the removed line on
+ * #f6f5f3 moves (to #f3969d), the others standing that far apart already. On a greyer light background (#e0e0e0 and
+ * below, #d5ccba) colour correction leaves the line fills close to or darker than the word fills, and they move further.
  */
 export function correctKey(key: ReferenceKey, background: string): string {
   const hex = REFERENCE_COLOURS[key]
@@ -532,11 +605,27 @@ export function correctKey(key: ReferenceKey, background: string): string {
     return hexOf(builtChips()[chipOf(agent)])
   }
 
-  if (key in ORANGE_FAMILY) {
-    return orangeFamilyOn(hex, background, ORANGE_FAMILY[key as keyof typeof ORANGE_FAMILY])
+  const aim = HUES.some(hue => ROLES[hue] === hex) ? WORD : undefined
+
+  // On a dark background every other key is `correct` alone: an orange family key too (`orangeFamilyOn`), and an aim
+  // moves no colour there.
+  if (isDark(rgbOf(background))) {
+    return correct(hex, background, aim)
   }
 
-  return correct(hex, background, HUES.some(hue => ROLES[hue] === hex) ? WORD : undefined)
+  if (key in ORANGE_FAMILY) {
+    return orangeOnLight(background, ORANGE_FAMILY[key as keyof typeof ORANGE_FAMILY])
+  }
+
+  if (DIFF_WORDS.includes(key)) {
+    return hexOf(wordFillOn(key as DiffWord, background))
+  }
+
+  if (key in DIFF_LINES) {
+    return hexOf(lineFrom(rgbOf(correct(hex, background)), wordFillOn(DIFF_LINES[key as DiffLine], background)))
+  }
+
+  return correct(hex, background, aim)
 }
 
 /** The chips, which no background changes, built once. */
