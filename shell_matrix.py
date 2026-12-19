@@ -78,35 +78,16 @@ def _env(shell):
     return env
 
 
-# -KeepScheme went with #324 (no colour scheme is set or checked): an older state file's record of it is ignored.
-KEEP_FLAGS = ("-KeepFont", "-SkipFont")
-STATE_FILE = Path.home() / ".claude" / "claude-setup-state.json"
-
-
-def known_flags(flags):
-    """Only the installer flags that decide what a check expects; anything else in the state file is ignored."""
-    return [f for f in KEEP_FLAGS if isinstance(flags, (list, tuple)) and f in flags]
-
-
-def recorded_flags(path=None):
-    """The flags the last install ran with, from the state file's `flags` key ([] when absent or unreadable)."""
-    try:
-        doc = json.loads(Path(path or STATE_FILE).read_text(encoding="utf-8-sig"))
-        return known_flags(doc.get("flags", []))
-    except (OSError, ValueError, AttributeError):
-        return []
-
-
-def commands(shell, flags=()):
+def commands(shell):
     """The command strings run inside the shell: install check, claude, python.
-    `flags` (the recorded keep flags) are appended to the installer's check so it expects what the install did."""
+    The check takes no flag: -KeepScheme went with #324, -KeepFont and -SkipFont with #418 (spec #409), each a no-op
+    since, so no flag decides what a check expects and the state file's record of one is not read."""
     script = str(REPO / "install.ps1")
-    tail = "".join(" " + f for f in known_flags(list(flags)))
     # Every shell types the install as decided (Q122, Q123): pwsh, no profile, the script by its Windows path. Git
     # Bash gets the same backslash path, single-quoted, so the check reads the repo the same in every shell.
     quoted = "'" + script.replace("'", "'\\''") + "'" if shell == "git-bash" else f'"{script}"'
     return {
-        "install": f"pwsh -NoProfile -File {quoted} -Check -Json{tail}",
+        "install": f"pwsh -NoProfile -File {quoted} -Check -Json",
         "claude": "claude --version",
         "python": f'python -I -c "{PY_PROBE}"',
     }
@@ -171,12 +152,11 @@ def _reason(stdout, stderr):
     return ""
 
 
-def probe(shell, flags=None):
-    """Runs the checks inside one shell and returns its result dict ({'missing': True} if not installed).
-    `flags`: the install flags to check with; the state file's recorded ones by default."""
+def probe(shell):
+    """Runs the checks inside one shell and returns its result dict ({'missing': True} if not installed)."""
     if not SHELLS.get(shell):
         return {"missing": True}
-    cmds = commands(shell, recorded_flags() if flags is None else flags)
+    cmds = commands(shell)
     res = {"missing": False, "exit": -1, "rows": [], "failures": [], "claude": "", "python": "", "errors": []}
 
     def attempt(label, command):
