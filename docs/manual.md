@@ -1124,7 +1124,8 @@ plugins and skills and the connectors out of Claude Code sessions (see
   retired `statusbar.py`'s colours (xhigh's light `autoAcceptShimmer`, max's `rainbowRed` to `rainbowGreen`, Fable's
   gold in five stops `fableGold1` to `fableGold5`), roles of its own. On the agent rows xhigh keeps its middle letter
   bold, max is `warning` and `success` in turn, and Fable is a red of its own, `fable` (`#ff0b00` on `#0C0C0C`, sRGB's
-  red at the most chroma that stays 0.07 in OKLab from `error`), the same running and finished. Each colour a definition's `color:` may set (read
+  red at the most chroma that stays 0.07 in OKLab from `error`, on the orange side of its hue), the same running and
+  finished. Each colour a definition's `color:` may set (read
   by `hooks/definitions.ts` once per agent type and kept for the newest thousand types) has a chip, `chipRed` to
   `chipCyan`, on which the agent's name is drawn in `chipText` (black): the conversation chip's colour, the dark
   theme's `<colour>_FOR_SUBAGENTS_ONLY` (Claude Code gives a mod no agent colour, so the mod quotes the measured

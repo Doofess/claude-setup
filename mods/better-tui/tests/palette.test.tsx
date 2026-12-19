@@ -376,7 +376,7 @@ test("Fable's red reads at 4.5:1 or more, more saturated than high effort's red 
   }
 })
 
-test("Fable's red is one red, its name and its robot, on every background: sRGB's red at the most chroma that stays apart", () => {
+test("Fable's red is one red, its name and its robot, on every background: sRGB's red at the most chroma that stays apart, on the orange side of high's", () => {
   // On a light background the word aims at 4.5:1, as its mark: at 7:1 it would sit 0.047 OKLab from high's word on
   // #eeeeee whatever its red hue (worked in Python), and only an orange (hue 38, Opus's) would clear 0.07.
   for (const background of [...FABLE_ON, ...FABLE_MID_GREYS]) {
@@ -387,7 +387,8 @@ test("Fable's red is one red, its name and its robot, on every background: sRGB'
   // chroma 0.256 at hue 29.6, sRGB's red but for 11 of green, 4.94:1 on #0C0C0C.
   expect(['#0C0C0C', '#1e1e1e', '#f6f5f3', '#FAFAFA'].map(background => palette(background).fable)).toEqual(['#ff0b00', '#ff4736', '#e20800', '#e80800'])
 
-  // The more saturated reds, sRGB's own red (#ff0000) and #ff0a00, come within 0.0696 of high's red on #3a3a3a.
+  // The more saturated reds on that side, sRGB's own red (#ff0000) and #ff0a00, come within 0.0696 of high's red on
+  // #3a3a3a; on the other side of high's hue (14) those that clear 0.07 are pinks, from #ff008c (worked in Python).
   for (const red of ['#ff0000', '#ff0a00']) {
     const d = distance(correct(red, '#3a3a3a', 4.5), palette('#3a3a3a').error)
     expect([red, d < 0.07 ? 'near' : d]).toEqual([red, 'near'])
