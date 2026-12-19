@@ -1733,6 +1733,18 @@ class StopDemoScriptTest(unittest.TestCase):
         self.assertFalse(os.path.exists(settings))
         self.assertFalse(os.path.exists(marker))
 
+    def test_a_kept_shell_demos_list_file_goes_with_its_settings_file(self):
+        # #430: a -Shell demo's gate reads livecheck-<token>.shell, so once the demo is stopped it refuses every call.
+        token = uuid.uuid4().hex
+        settings = self.settings_file(token)
+        listed = settings[:-len(".json")] + ".shell"
+        with open(listed, "w") as f:
+            f.write("{}")
+        self.addCleanup(lambda: os.path.exists(listed) and os.remove(listed))
+        code, out = self.stop_demo("livecheck-" + token)
+        self.assertEqual(code, 0, out)
+        self.assertFalse(os.path.exists(listed))
+
     def test_a_late_start_marker_goes_with_its_settings_file(self):
         # PR #225 review round 3 finding 1: a SessionStart hook that runs after capture.ps1 removed livecheck-<token>.start
         # (a slow start-up, a trust prompt, a kept demo still booting) writes it again.
@@ -3185,33 +3197,85 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
 
     @staticmethod
     def tool_list(line, option):
-        """The words wt hands claude.exe after option, up to the next option."""
-        words = re.search(r" %s ((?:(?!--)\S+ )+)" % option, line)
-        return words.group(1).split() if words else []
+        """The arguments wt hands claude.exe after option, up to the next option: each quoted one whole, unquoted."""
+        words = [quoted.replace('\\"', '"') if quoted or bare == '""' else bare
+                 for quoted, bare in re.findall(r'"((?:\\.|[^"\\])*)"|(\S+)', line)]
+        if option not in words:
+            return []
+        rest = words[words.index(option) + 1:]
+        return rest[:next((i for i, w in enumerate(rest) if w.startswith("--")), len(rest))]
 
     def test_a_tool_demo_gets_agents_and_file_tools_in_its_project_folder_only(self):
         # #236 (SIM 0034 attempt 2): a check of an agent row needs Agent and SendMessage. The turn still runs in dontAsk,
         # which refuses an unlisted Read or Edit (2.1.332), so the file tools reach the project folder alone; deny rules,
         # honoured in any mode, take the shells and the web out. #411: TaskStop, so a turn can stop an agent it started
-        # and the picture shows a subagent ended by TaskStop.
+        # and the picture shows a subagent ended by TaskStop. #430 (C4): -Shell gives the shells and one fetch on top, so
+        # only Monitor and WebSearch stay denied there (C6).
         folder = "//c/dev/livecheck-scratch/%s/lc-tools/**" % LEAD_NAME  # its lead's folder's subfolder (#375)
-        for args in (("-Prompt", "hello"), ("-Agent", "designer"), ("-Launcher", "designer")):
-            code, out, png, settings = self.capture("-Tools", *self.LEAD, "-Project", "lc-tools", *args, window=False,
-                                                    env={"FAKE_SCRATCH": "1", "USERPROFILE": self.plugin_home()})
-            line = self.started(out)
-            self.assertIn(" --permission-mode dontAsk ", line, args)
-            self.assertEqual(sorted(self.tool_list(line, "--allowedTools")),
-                             sorted(["Agent", "SendMessage", "TaskStop", "Read(%s)" % folder, "Edit(%s)" % folder]),
-                             line)
-            denied = self.tool_list(line, "--disallowedTools")
-            self.assertNotIn("Agent", denied, line)
-            self.assertNotIn("TaskStop", denied, line)
-            for tool in ("Bash", "PowerShell", "Monitor", "WebFetch", "WebSearch"):
-                self.assertIn(tool, denied, line)
-            self.assertIn("--append-system-prompt", line)
+        for shell_args in ((), ("-Shell",)):
+            for args in (("-Prompt", "hello"), ("-Agent", "designer"), ("-Launcher", "designer")):
+                code, out, png, settings = self.capture("-Tools", *shell_args, *self.LEAD, "-Project", "lc-tools", *args,
+                                                        window=False,
+                                                        env={"FAKE_SCRATCH": "1", "USERPROFILE": self.plugin_home()})
+                line = self.started(out)
+                self.assertIn(" --permission-mode dontAsk ", line, args)
+                allowed = self.tool_list(line, "--allowedTools")
+                self.assertEqual(sorted(rule for rule in allowed if "(" not in rule or rule.startswith(("Read", "Edit"))),
+                                 sorted(["Agent", "SendMessage", "TaskStop", "Read(%s)" % folder, "Edit(%s)" % folder]),
+                                 line)
+                denied = self.tool_list(line, "--disallowedTools")
+                self.assertNotIn("Agent", denied, line)
+                self.assertNotIn("TaskStop", denied, line)
+                shut = ("Monitor", "WebSearch") if shell_args else ("Bash", "PowerShell", "Monitor", "WebFetch", "WebSearch")
+                self.assertEqual(sorted(denied), sorted(shut), line)
+                if not shell_args:
+                    self.assertEqual(len(allowed), 5, line)  # no shell or web rule
+                self.assertIn("--append-system-prompt", line)
         code, out, png, settings = self.capture("-Prompt", "hello", window=False)
         self.assertNotIn("--allowedTools", self.started(out))  # without it, no tool at all
         self.assertEqual(self.tool_list(self.started(out), "--disallowedTools"), ["Agent"])
+
+    def test_a_shell_demo_runs_its_listed_commands_and_one_fetch_alone(self):
+        # #430 (C1, C2, C3, C12): exact allow rules for dontAsk, and the gate hook, passing the same strings alone, which
+        # holds in every mode and in subagents (2.1.353, observed). One command per shape in each shell, none with a
+        # variable, a redirect, a chain or a quote; WebFetch of example.com's page alone.
+        cfg, line, out = self.kept_settings("-Tools", "-Shell", *self.LEAD, "-Project", "lc-tools", "-Prompt", "hello",
+                                            env={"FAKE_SCRATCH": "1"})
+        allowed = self.tool_list(line, "--allowedTools")
+        rules = {tool: [rule[len(tool) + 1:-1] for rule in allowed if rule.startswith(tool + "(")]
+                 for tool in ("Bash", "PowerShell", "WebFetch")}
+        self.assertEqual(rules["WebFetch"], ["domain:example.com"], line)
+        self.assertEqual(len(rules["Bash"]), 4, line)  # a short result, a folded one, stderr with exit 0, a failure
+        self.assertEqual(rules["Bash"], rules["PowerShell"], line)
+        for command in rules["Bash"]:
+            self.assertNotRegex(command, r"""[$;&|<>`"'\\*?]|:\*""", command)
+        (gate,) = [entry for entry in cfg["hooks"]["PreToolUse"] if entry["matcher"] != "Read"]
+        self.assertEqual(set(gate["matcher"].split("|")), {"Bash", "PowerShell", "WebFetch"})
+        (hook,) = gate["hooks"]
+        self.assertEqual(hook["onFailure"], "block")  # a gate that cannot run refuses the call
+        # The gate as the demo runs it, on the list file beside the demo's settings (stop-demo.ps1 removes it), passes
+        # each listed command and no chain of them.
+        script, *args = self.hook_args(hook["command"])
+        self.assertEqual(os.path.basename(script), "shell_gate.py")
+        listed = re.search(r"livecheck-[0-9a-f]{32}", line).group(0) + ".shell"
+        self.assertEqual([os.path.normcase(a) for a in args],
+                         [os.path.normcase(os.path.join(StopDemoScriptTest.temp_path(), listed))])
+        self.addCleanup(lambda: os.path.exists(args[0]) and os.remove(args[0]))
+        for tool in ("Bash", "PowerShell"):
+            for command in rules["Bash"]:
+                self.assertEqual(run_hook(script, shell(command, tool), *args), (0, ""), command)
+                self.assertEqual(run_hook(script, shell(command + "; " + command, tool), *args)[0], 2, command)
+        self.assertEqual(run_hook(script, {"tool_name": "WebFetch", "tool_input": {"url": "https://example.com/"}},
+                                  *args), (0, ""))
+        self.assertEqual(run_hook(script, {"tool_name": "WebFetch", "tool_input": {"url": "https://iana.org/"}},
+                                  *args)[0], 2)
+        self.assertIn("each command exactly as", line)  # the demo is told to run them as written
+
+    @staticmethod
+    def hook_args(command):
+        """A hook command's script and arguments: python -I -S "<script>" <args>."""
+        words = [quoted or bare for quoted, bare in re.findall(r'"([^"]*)"|(\S+)', command)]
+        return words[words.index("-S") + 1:]
 
     def test_a_tool_demo_holds_an_agent_that_reads_the_hold_file(self):
         # #236 live check on cdf068f: the resumed agent had finished by the capture, so no agent row showed. A -Tools
@@ -3297,6 +3361,15 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assert_refused_before_a_window("-Tools", *self.LEAD, "-Project", "lc-tools", env={"FAKE_SCRATCH": "1"})
         self.assert_refused_before_a_window("-Tools", *self.LEAD, "-Project", "lc-tools", "-Prompt", "hello", "-Mode",
                                             "bypassPermissions", env={"FAKE_SCRATCH": "1"})
+
+    def test_a_shell_demo_is_a_tool_demo(self):
+        # #430 (C4, C11): -Shell adds the shells and the fetch to -Tools' rules, whose Read rule covers Glob and Grep in
+        # the project folder, so alone it is refused, as are -Tools' own refusals.
+        self.assert_refused_naming("-Tools", "-Shell", *self.LEAD, "-Project", "lc-tools", "-Prompt", "hello",
+                                   env={"FAKE_SCRATCH": "1"})
+        self.assert_refused_before_a_window("-Tools", "-Shell", "-Prompt", "hello")
+        self.assert_refused_before_a_window("-Tools", "-Shell", *self.LEAD, "-Project", "lc-tools",
+                                            env={"FAKE_SCRATCH": "1"})
 
     def test_a_background_that_is_no_hex_colour_is_refused_before_a_window_starts(self):
         for given in ("'#0C0C0'", "red", "'#0C0C0CFF'", "'#GGGGGG'", "'0x0C0C0C'", "'# 0C0C0C'", "'#0C0C0C;x'"):
@@ -3647,8 +3720,79 @@ class HoldScriptTest(unittest.TestCase):
         self.assertTrue(os.path.exists(self.settings))
 
 
+SHELL_GATE = os.path.join(LIVE_CHECK, "shell_gate.py")
+
+
+class ShellGateScriptTest(unittest.TestCase):
+    """shell_gate.py, a -Shell demo's PreToolUse hook on Bash, PowerShell and WebFetch (#430, C1, C2, C12): a call passes
+    only when its command, or WebFetch's url, is one listed for that tool in its list file, written exactly; every other
+    call is refused with exit 2, as is any input or list it cannot read, since a hook's error would let the call through."""
+
+    LISTS = {"Bash": ["python --version", "python -I -m this"], "PowerShell": ["python --version"],
+             "WebFetch": ["https://example.com/"]}
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp(prefix="shell gate ")
+        self.addCleanup(shutil.rmtree, self.folder, True)
+
+    def gate_list(self, text):
+        """A list file holding text, or the lists as JSON."""
+        return write(self.folder, "livecheck-%s.shell" % uuid.uuid4().hex, text if isinstance(text, str) else json.dumps(text))
+
+    def gate(self, payload, *args):
+        return run_hook(SHELL_GATE, payload, *(args or (self.gate_list(self.LISTS),)),
+                        raw=payload if isinstance(payload, str) else None)
+
+    @staticmethod
+    def fetch(url):
+        return {"tool_name": "WebFetch", "tool_input": {"url": url, "prompt": "the title"}}
+
+    def test_a_listed_command_passes_with_no_word(self):
+        # No output: a decision of allow would override the demo's exact allow rules, the second layer (C1).
+        for payload in (shell("python --version"), shell("python -I -m this"), shell("python --version", "PowerShell"),
+                        dict(shell("python --version"), agent_id="a1", agent_type="general-purpose"),
+                        self.fetch("https://example.com/")):
+            self.assertEqual(self.gate(payload), (0, ""), payload)
+
+    def test_anything_but_a_listed_string_is_refused(self):
+        # C2: exact strings only. The exact allow rules let a chain of allowed parts and a read-only part through
+        # (2.1.353, observed), so the gate refuses them.
+        for command in ("python --version; python --version", "python --version && python --version",
+                        "python --version 2>&1", "python --version > x.txt", "python --version | cat",
+                        "python --version --foo", "python -V", "python  --version", " python --version",
+                        "python --version\n", "PYTHON --VERSION", "echo hi", "$(python --version)", ""):
+            code, err = self.gate(shell(command))
+            self.assertEqual(code, 2, command)
+            self.assertIn("refused", err, command)
+        # Each tool its own list: a Bash string does not pass under PowerShell.
+        self.assertEqual(self.gate(shell("python -I -m this", "PowerShell"))[0], 2)
+
+    def test_a_fetch_of_anything_but_the_listed_url_is_refused(self):
+        # C12: example.com's page alone; a redirect to another host comes back as a fetch of that host's url.
+        for url in ("https://example.com", "http://example.com/", "https://example.com/x", "https://www.example.com/",
+                    "https://example.com.evil.com/", "https://evil.com/?https://example.com/", "HTTPS://EXAMPLE.COM/"):
+            code, err = self.gate(self.fetch(url))
+            self.assertEqual(code, 2, url)
+            self.assertIn("refused", err, url)
+
+    def test_a_call_or_list_it_cannot_read_is_refused(self):
+        # Why: a guard that cannot read its input refuses (fails closed), as a hook's crash would let the call through.
+        for payload in ("{", "[]", "null", json.dumps({"tool_name": "Bash", "tool_input": {"command": ["python"]}}),
+                        json.dumps({"tool_name": "Bash", "tool_input": "python --version"}),
+                        json.dumps({"tool_name": "Monitor", "tool_input": {"command": "python --version"}}),
+                        json.dumps({"tool_name": "WebSearch", "tool_input": {"query": "x"}})):
+            self.assertEqual(self.gate(payload)[0], 2, payload)
+        # A list file that is gone (stop-demo.ps1 removed it) or holds no lists refuses every call.
+        for args in ((), (os.path.join(self.folder, "missing.shell"),), (self.gate_list("{"),),
+                     (self.gate_list(["python --version"]),), (self.gate_list({"Bash": "python --version"}),),
+                     (self.gate_list(self.LISTS), "extra")):
+            code, err = run_hook(SHELL_GATE, shell("python --version"), *args)
+            self.assertEqual(code, 2, args)
+            self.assertIn("refused", err, args)
+
+
 EMPTY_SCRATCH = os.path.join(LIVE_CHECK, "empty_scratch.py")
-SCRATCH = "C:\\dev\\livecheck-scratch"  # the standing folder whose lead folders the script empties; no test runs on it
+SCRATCH ="C:\\dev\\livecheck-scratch"  # the standing folder whose lead folders the script empties; no test runs on it
 
 
 class EmptyScratchScriptTest(unittest.TestCase):

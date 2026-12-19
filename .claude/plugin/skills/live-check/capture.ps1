@@ -3,7 +3,7 @@ param([Parameter(Mandatory)][string]$Out, [int]$Columns = 120, [int]$Rows = 30, 
       [string]$Then = '', [int]$TurnWait = 180, [string]$Project = '', [string]$Lead = '',
       [ValidateSet('lead', 'designer')][string]$Launcher = '',
       [string]$Background = '', [string]$Profile = '', [string]$Font = '', [string]$Theme = '', [switch]$NoStatusLine,
-      [switch]$NoColor, [switch]$Tools, [switch]$Keep, [int]$Frames = 1, [int]$Interval = 200,
+      [switch]$NoColor, [switch]$Tools, [switch]$Shell, [switch]$Keep, [int]$Frames = 1, [int]$Interval = 200,
       [int]$BurstAfter = 0)
 # Starts a demo claude.exe in its own Windows Terminal window, captures it with PrintWindow, then stops only that
 # claude.exe through stop-demo.ps1 (with -Keep, prints the stop command instead).
@@ -360,6 +360,12 @@ public static class WtAlias {
     }
   }
 }
+# Why -Shell needs -Tools (#430, C4, C11): it adds the shells and one fetch to -Tools' rules, whose Read rule is what
+# lets Glob and Grep reach the project folder, and whose refusals (no project folder, no turn) hold for it too.
+if ($Shell -and -not $Tools) {
+  Write-Output 'refused: -Shell adds a narrow shell and one fetch to a -Tools demo: pass -Tools with it.'
+  exit 1
+}
 $projectDir = if ($Project) { 'C:\dev\livecheck-scratch\' + $Lead + '\' + $Project } else { '' }
 # Why a project folder (#236): the tools' file rules reach that fresh scratch folder alone, never a checkout's files.
 if ($Tools -and -not $Project) {
@@ -536,6 +542,25 @@ if ($Tools) {
     $settings.Replace([string][char]92, '/')
   $hooks['PreToolUse'] = @([ordered]@{ matcher = 'Read'; hooks = @([ordered]@{ type = 'command'; command = $holdCommand; timeout = 330 }) })
 }
+# Why these commands (#430, C3): one per shape a check pictures, the same in Bash and PowerShell: a short result, one
+# folded past three lines, stderr with exit 0, and a failure. Each runs python, which no rule takes for read-only, so its
+# run proves the rule (a read-only echo runs anyway, 2.1.353), and none holds a variable, a redirect, a chain or a quote.
+$shellCommands = @('python --version', 'python -I -m this', 'python -I -W bogus -c pass', 'python -I -c raise')
+# Why a gate beside the exact allow rules (#430, C1, C2, C12): the rules let a chain of allowed parts or a read-only
+# command through (2.1.353, observed), and a hook's refusal holds in every mode and in subagents. It passes the same
+# strings alone, and example.com's page; onFailure block, as a gate that cannot run would let the call through (it
+# blocks from a --settings file too, 2.1.353, observed). Its list is a file beside the settings, which Open-Demo writes
+# and stop-demo.ps1 removes, so a refusal the demo shows names a short hook command.
+$shellList = [IO.Path]::ChangeExtension($marker, '.shell')
+$shellListJson = ''
+if ($Shell) {
+  $lists = [ordered]@{ Bash = $shellCommands; PowerShell = $shellCommands; WebFetch = @('https://example.com/') }
+  $shellListJson = $lists | ConvertTo-Json
+  $gate = 'python -I -S "{0}" "{1}"' -f (Join-Path $PSScriptRoot 'shell_gate.py').Replace([string][char]92, '/'),
+    $shellList.Replace([string][char]92, '/')
+  $hooks['PreToolUse'] += [ordered]@{ matcher = 'Bash|PowerShell|WebFetch'
+    hooks = @([ordered]@{ type = 'command'; command = $gate; timeout = 30; onFailure = 'block' }) }
+}
 # Why a SessionStart hook for -Profile and -Font (PR #352 review): it notes the tab's WT_PROFILE_ID, the profile the
 # mod sees, so a tab that missed its profile is told apart from what the mod draws.
 $profileMarker = [IO.Path]::ChangeExtension($marker, '.profile')
@@ -702,6 +727,7 @@ $cfgJson = $cfg | ConvertTo-Json -Depth 10
 # Writes the demo's settings file, opens its tab ($wtLine), finds its window ($h) and lets the TUI draw.
 function Open-Demo {
   [IO.File]::WriteAllText($settings, $cfgJson, (New-Object Text.UTF8Encoding $false))
+  if ($shellListJson) { [IO.File]::WriteAllText($shellList, $shellListJson, (New-Object Text.UTF8Encoding $false)) }
   Start-Process $wtExe -ArgumentList $wtLine
   $script:h = [IntPtr]::Zero
   for ($i = 0; $i -lt $Wait -and $script:h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Seconds 1; $script:h = [LiveW]::Find($title) }
@@ -919,16 +945,24 @@ try {
   # list takes every word up to the next option, so it stays before --append-system-prompt.
   # Why these rules for -Tools (#236): dontAsk refuses a Read or Edit no allow rule lists (2.1.332), so the file tools
   # reach the project folder alone, and a subagent inherits the session's rules; Agent and SendMessage are what an
-  # agent row's check needs. Deny rules hold in any permission mode: no shell, so no push, and no web.
+  # agent row's check needs. Deny rules hold in any permission mode: without -Shell, no shell, so no push, and no web.
   # Why TaskStop (#411): a turn ends an agent it started, so the picture shows a subagent ended by it; it is no shell,
   # web or file tool, so the demo still reads and writes its project folder alone.
+  # Why -Shell's rules (#430): an exact rule for each listed command in each shell and example.com's domain, the gate
+  # above beside them; Monitor and WebSearch stay denied (C6), and a deny would beat these allows.
   if ($turns -and $Tools) {
     $folder = "//c/dev/livecheck-scratch/$Lead/$Project/**"
     $wtArgs += '--allowedTools', 'Agent', 'SendMessage', 'TaskStop', "Read($folder)", "Edit($folder)"
-    $wtArgs += '--disallowedTools', 'Bash', 'PowerShell', 'Monitor', 'WebFetch', 'WebSearch'
+    $steer = ''
+    if ($Shell) {
+      foreach ($tool in 'Bash', 'PowerShell') { $wtArgs += @($shellCommands | ForEach-Object { "$tool($_)" }) }
+      $wtArgs += 'WebFetch(domain:example.com)'
+      $wtArgs += '--disallowedTools', 'Monitor', 'WebSearch'
+      $steer = 'Run each command exactly as the prompt writes it, alone in its own call, with nothing added. '
+    } else { $wtArgs += '--disallowedTools', 'Bash', 'PowerShell', 'Monitor', 'WebFetch', 'WebSearch' }
     $wtArgs += '--append-system-prompt', ('This session is a screenshot demo in a scratch folder. Do what the ' +
-      'user''s prompt asks with the tools it names, then end your turn with one line of plain text. Load no skill ' +
-      'and ask no question.')
+      'user''s prompt asks with the tools it names, then end your turn with one line of plain text. ' + $steer +
+      'Load no skill and ask no question.')
   } elseif ($turns) {
     $wtArgs += '--disallowedTools', 'Agent'
     $wtArgs += '--append-system-prompt', ('This session is a screenshot demo. Answer the user''s prompt in one line ' +
