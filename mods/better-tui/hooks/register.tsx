@@ -69,7 +69,7 @@ const NO_BAR_INK: BarInk = { ...NO_INK, tracks: { low: undefined, mid: undefined
  * background reads at 4.5:1 where its word reads at 7:1 (orange's word at 4.5:1 too, #385), and on dark is its word's
  * colour; a grey's is the grey.
  */
-const markOf = (role: Role): keyof Palette => (role === 'text' || role === 'dim' || role === 'pill' ? role : `${role}Mark`)
+const markOf = (role: Role): keyof Palette => (role === 'text' || role === 'dim' ? role : `${role}Mark`)
 
 /**
  * An agent's name on its row, after the verb, as runs of Text (#348): where its definition sets a colour and colour is
@@ -826,6 +826,14 @@ const PILL = new RegExp(
     ')$',
   'u',
 )
+
+/**
+ * The engine's pill colour at rest: the theme's `background` key, the dark theme's cyan (the live-check skill's
+ * "Engine surfaces a mod cannot change", read on 2.1.310; the dark theme's rgb(0,204,204) is in 2.1.353's colour strings
+ * at offset 108951245). A key the theme holds resolves as a colour (2.1.337, the renderer's palette lookup at offset
+ * 307802146), so the words follow the person's theme, dark or light.
+ */
+const PILL_COLOUR = 'background'
 
 /** The PR badge as the hint line reads it: `PR #12`, or GitLab's `MR !12`. */
 const PR_BADGE = /^([PM]R) ([#!])(\d+)$/
@@ -2365,16 +2373,15 @@ export const register: Register = on => {
       )
     }
 
-    // The pill inverted at rest, as the engine's is under the pointer; a press opens the background tasks list. Its
-    // colour is the palette's pill, which keeps the #F2F2F2 the retired custom:clear gave the theme's `background` on REFERENCE.
+    // The pill as the engine draws it at rest (#420): its words in the theme's `background` key, the dark theme's cyan,
+    // with no inverse (the engine's is inverted only while hovered or selected) and no fill; a press opens the background
+    // tasks list. The key follows the person's Claude Code theme, so it is no colour of the palette.
     return (
       <Box flexDirection="row">
         {parts.map(part =>
           part.kind === 'pill' ? (
             <Button key="tasks" plain onPress={() => void $.command.run({ command: 'tasks' })}>
-              <Text color={ink.pill} inverse>
-                {part.text}
-              </Text>
+              <Text color={colourless ? undefined : PILL_COLOUR}>{part.text}</Text>
             </Button>
           ) : (
             <Text>{run(part)}</Text>

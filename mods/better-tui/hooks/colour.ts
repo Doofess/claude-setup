@@ -1,5 +1,6 @@
 /**
- * The colour module: every colour the better-tui mod draws, worked out from the terminal background.
+ * The colour module: every colour the better-tui mod draws, worked out from the terminal background, but the idle
+ * background-tasks pill's, the theme's own `background` key as Claude Code draws it (#420).
  *
  * Every colour starts as a reference colour (REFERENCE_COLOURS, Claude Code's dark theme, or one of the mod's own as
  * it is on REFERENCE) and is moved to the background by colour correction (`correct`, #355). The colour becomes an
@@ -138,7 +139,6 @@ const MOD_OWN = {
   fableGold3: '#ffb200',
   fableGold4: '#ff9f00',
   fableGold5: '#ff8c00',
-  pill: '#f2f2f2', // background as the retired custom:clear set it: the background-tasks pill
 } as const satisfies Record<string, string>
 
 /** Each role's colour on REFERENCE: the dark theme's key it stands for, or one of the mod's own. */
@@ -169,7 +169,6 @@ const ROLES = {
   fableGold3: MOD_OWN.fableGold3,
   fableGold4: MOD_OWN.fableGold4,
   fableGold5: MOD_OWN.fableGold5,
-  pill: MOD_OWN.pill,
 } as const satisfies Record<string, string>
 
 /** The colours an agent's definition may set (`color:`), Claude Code's eight. */
@@ -201,8 +200,8 @@ export type Level = keyof typeof TRACKS
 /** A `#rrggbb` colour for each level's unfilled meter cells. */
 export type Tracks = Readonly<Record<Level, string>>
 
-/** The greys: text, dimmed text and the pill keep the contrast they have on REFERENCE on every background. */
-const GREYS = ['text', 'dim', 'pill'] as const
+/** The greys: text and dimmed text keep the contrast they have on REFERENCE on every background. */
+const GREYS = ['text', 'dim'] as const
 
 /** A role a word is drawn in. */
 export type Role = keyof typeof ROLES
