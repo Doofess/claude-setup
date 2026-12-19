@@ -303,48 +303,46 @@ for (const [ending, answer] of endings) {
 }
 
 // The agent rows' one timer, the second's (the neon's 500 ms one went with #407).
-for (const ms of [1000]) {
-  test(`a ${ms} ms timer that another hook ended by refusing a period starts again at the next spawn or step`, async ($, on) => {
-    // d.ts 2.1.346, `$.clock.every`: "One `clock.every` dispatch per period ... a refused period ends the interval."
-    let refusing = false
-    const periods = timerPeriods(on, period => refusing && period === ms)
-    const time = mock.clock(on)
-    on('session.start', (_, e) => ({ cwd: e.cwd }))
-    on('agent.spawn', (_, e) => ({ model: 'claude-fable-5-1', agentId: `a-${e.tool_use_id}` }))
-    on('turn.step', async function* () {
-      return { turnId: 'u1', index: 0, answer: '', toolUses: [], stopReason: 'end_turn', usage: null } as never
-    })
-    on('session.cwd', () => ({ value: 'C:/dev' }))
-    await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-
-    await spawnAgent($)
-    refusing = true
-    await time.advance(5000)
-    refusing = false
-
-    // The interval has ended: nothing ticks while the agent runs on.
-    periods.clear()
-    await time.advance(5000)
-    expect(periods.by[ms] ?? 0).toBe(0)
-
-    // The agent's next step starts it again.
-    for await (const _ of $.turn.step({ turnId: 'u1', index: 0, model: 'claude-fable-5-1', messageCount: 1, agentId: 'a-tu1' })) {
-      // the chunks are the engine's
-    }
-    periods.clear()
-    await time.advance(3000)
-    expect(periods.by[ms]).toBe(3000 / ms)
-
-    // Ended again: a second agent's spawn starts it again too.
-    refusing = true
-    await time.advance(5000)
-    refusing = false
-    await $.agent.spawn({ prompt: 'p', description: 'd', subagentType: 'worker', tool_use_id: 'tu2', background: false } as never)
-    periods.clear()
-    await time.advance(3000)
-    expect(periods.by[ms]).toBe(3000 / ms)
+test('the 1000 ms timer that another hook ended by refusing a period starts again at the next spawn or step', async ($, on) => {
+  // d.ts 2.1.346, `$.clock.every`: "One `clock.every` dispatch per period ... a refused period ends the interval."
+  let refusing = false
+  const periods = timerPeriods(on, period => refusing && period === 1000)
+  const time = mock.clock(on)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('agent.spawn', (_, e) => ({ model: 'claude-fable-5-1', agentId: `a-${e.tool_use_id}` }))
+  on('turn.step', async function* () {
+    return { turnId: 'u1', index: 0, answer: '', toolUses: [], stopReason: 'end_turn', usage: null } as never
   })
-}
+  on('session.cwd', () => ({ value: 'C:/dev' }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  await spawnAgent($)
+  refusing = true
+  await time.advance(5000)
+  refusing = false
+
+  // The interval has ended: nothing ticks while the agent runs on.
+  periods.clear()
+  await time.advance(5000)
+  expect(periods.by[1000] ?? 0).toBe(0)
+
+  // The agent's next step starts it again.
+  for await (const _ of $.turn.step({ turnId: 'u1', index: 0, model: 'claude-fable-5-1', messageCount: 1, agentId: 'a-tu1' })) {
+    // the chunks are the engine's
+  }
+  periods.clear()
+  await time.advance(3000)
+  expect(periods.by[1000]).toBe(3)
+
+  // Ended again: a second agent's spawn starts it again too.
+  refusing = true
+  await time.advance(5000)
+  refusing = false
+  await $.agent.spawn({ prompt: 'p', description: 'd', subagentType: 'worker', tool_use_id: 'tu2', background: false } as never)
+  periods.clear()
+  await time.advance(3000)
+  expect(periods.by[1000]).toBe(3)
+})
 
 // A hot reload runs `register` again with no session.start, so the mod asks the session where it draws: "Empty in a
 // plain -p run" (d.ts 2.1.346, `$.session.surfaces`), `terminal` first under the REPL.

@@ -341,12 +341,16 @@ test('the orange family is chosen by role, not by colour: the reference orange c
 })
 
 /**
- * The backgrounds the mod's tests draw on, dark and light (here, background.test.tsx's and theme.test.tsx's), but the
- * mid-greys, on which no two colours at 4.5:1 can be far apart (FABLE_MID_GREYS).
+ * Every terminal background the mod's tests name, dark and light, but the mid-greys, on which no two colours at 4.5:1
+ * can be far apart (FABLE_MID_GREYS): this file's (#0C0C0C, OTHERS, #fafafa, #3a3a3a, #2d2d2d), every scheme of
+ * Windows Terminal's that background.test.tsx's BUNDLED holds (Dimidium #141414, Campbell Powershell #012456, One Half
+ * Dark #282c34, Dark+ #1e1e1e, VSCode Dark Modern #1f1f1f and the rest), the backgrounds its settings files set
+ * (#eeeeee, #f8f8f8, #101010, #300a24, #123456) and theme.test.tsx's. Its #abcdef is left out: a background parsed from
+ * a settings file there, on which no row is drawn.
  */
 const FABLE_ON = [
-  REFERENCE, '#000000', '#101010', '#1e1e1e', '#2d2d2d', '#3a3a3a', '#002b36', '#282c34', '#300a24', '#123456',
-  '#eeeeee', '#f6f5f3', '#f8f8f8', '#fafafa', '#fdf6e3', '#ffffff',
+  REFERENCE, '#000000', '#101010', '#141414', '#1e1e1e', '#1f1f1f', '#2d2d2d', '#3a3a3a', '#002b36', '#012456', '#282c34',
+  '#300a24', '#123456', '#eeeeee', '#f6f5f3', '#f8f8f8', '#fafafa', '#fdf6e3', '#ffffff',
 ] as const
 
 /**
