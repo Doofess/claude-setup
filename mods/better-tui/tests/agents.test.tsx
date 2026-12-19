@@ -1,6 +1,5 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
-import { neon, NEON_MS } from '../hooks/neon'
 import { effortColour, effortLetters, fmtElapsed, fmtTokens, modelColour, palette, REFERENCE } from '../hooks/register'
 import { ICONS } from './engine'
 
@@ -29,7 +28,7 @@ test('effortColour names the level colour', () => {
 
 test('xhigh and max are the effort picker\'s still frames, letter by letter', () => {
   // The row's own frames: xhigh's middle letter bold, max's rainbow going on from the bolt's red (yellow and green in
-  // turn: the row keeps each effort colour apart from each model's, and orange is Opus's and magenta Fable's).
+  // turn: the row keeps each effort colour apart from each model's, and orange is Opus's).
   expect(effortLetters('xhigh')).toEqual([
     { text: 'x', color: 'autoAccept' },
     { text: 'h', color: 'autoAccept' },
@@ -730,16 +729,10 @@ test('each model and effort level has a colour of its own beside its neighbours'
 
 // How far apart each model's colour is from every effort level's, in each palette: palette.test.tsx.
 
-test('neon is the chalk-animation neon effect: dim, then bold', () => {
-  expect(NEON_MS).toBe(500)
-  expect(neon(0)).toEqual({ bold: false, dim: true })
-  expect(neon(1)).toEqual({ bold: true, dim: false })
-  expect(neon(2)).toEqual(neon(0))
-})
-
 const modelText = async (ui: { find: (q: { type: 'Text'; text: RegExp }) => Promise<{ props: Record<string, unknown> } | undefined> }, name: RegExp) => (await ui.find({ type: 'Text', text: name }))?.props
 
-test('a running Fable row pulses dim and bold, a finished one is plain bold, Opus is unaffected', async ($, on) => {
+test('a Fable row draws its name and robot in one constant red, bold, running and finished alike', async ($, on) => {
+  // #407, the owner's of 2026-12-19, revising #235's neon pulse: no dim frame, no timer, the same red each draw.
   const time = mock.clock(on)
   engine(on, {}, { status: 'completed' }, 'claude-fable-5-1')
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -748,30 +741,30 @@ test('a running Fable row pulses dim and bold, a finished one is plain bold, Opu
   const { agentId } = await spawn($)
   await step($, agentId as string)
 
-  const at0 = await $.ui.mount(ROW(TU))
-  // The dim frame in the palette's dim grey, the one the engine's dimColor drew over Fable's colour until #321.
-  expect(await modelText(at0, /Fable/)).toMatchObject({ color: INK.dim, bold: false })
-  expect((await modelText(at0, /Fable/))?.dimColor).toBeFalsy()
-  await at0.unmount()
+  const drawn = async (isRunning: boolean) => {
+    const ui = await $.ui.mount(ROW(TU, { isRunning }))
+    const [model, robot] = [await modelText(ui, /Fable/), await modelText(ui, /\u{F06A9}/u)]
+    await ui.unmount()
+    return [model?.color, model?.bold === true, model?.dimColor === true, robot?.color]
+  }
 
-  await time.advance(NEON_MS)
-  const at1 = await $.ui.mount(ROW(TU))
-  expect(await modelText(at1, /Fable/)).toMatchObject({ color: INK.fable, bold: true })
-  expect((await modelText(at1, /Fable/))?.dimColor).toBeFalsy()
-  await at1.unmount()
+  // A 500 ms step between draws was 1.1.5's neon frame: each draw, running or finished, is the same.
+  const red = [INK.fable, true, false, INK.fableMark]
+  expect(red).toEqual(['#ff0b00', true, false, '#ff0b00'])
 
-  await finish($, agentId as string)
-  for (let i = 0; i < 2; i++) {
-    await time.advance(NEON_MS)
-    const done = await $.ui.mount(ROW(TU, { isRunning: false }))
-    const props = await modelText(done, /Fable/)
-    expect(props).toMatchObject({ color: INK.fable, bold: true })
-    expect(props?.dimColor).toBeFalsy()
-    await done.unmount()
+  for (const isRunning of [true, false]) {
+    if (!isRunning) {
+      await finish($, agentId as string)
+    }
+
+    for (const frame of [0, 1]) {
+      expect([isRunning, frame, ...(await drawn(isRunning))]).toEqual([isRunning, frame, ...red])
+      await time.advance(500)
+    }
   }
 })
 
-test('an Opus row does not pulse', async ($, on) => {
+test('an Opus row is not bold', async ($, on) => {
   const time = mock.clock(on)
   engine(on, {}, { status: 'completed' }, 'claude-opus-5-5')
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -780,7 +773,7 @@ test('an Opus row does not pulse', async ($, on) => {
   const { agentId } = await spawn($)
   await step($, agentId as string)
   for (const n of [0, 1]) {
-    if (n) await time.advance(NEON_MS)
+    if (n) await time.advance(500)
     const ui = await $.ui.mount(ROW(TU))
     const props = await modelText(ui, /Opus/)
     expect(props?.color).toBe(INK.claude)
