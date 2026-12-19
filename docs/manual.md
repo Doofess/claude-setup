@@ -132,14 +132,13 @@ The font is read when the session starts, so a font change needs a restart. In a
   unfolded view, stay Claude Code's.
 - **Tool results and notices** are drawn by the mod in its own colours under any Claude Code theme, their text and
   layout as Claude Code's, from pictures of Claude Code's own: in the full view (ctrl+o, in the fullscreen layout)
-  each call's row (`● Bash(python --version)`, `● Search(pattern: "beta")`, its bullet in the palette's green, or red
-  for a call that failed) and the result under it after `⎿` (a shell command's whole output, `Read 3 lines`,
-  `Found 2 lines` and `Found 3 files` with what was found under them); in the folded view a fetch's
-  `⎿  Received 577 bytes (200 OK)`; and the dim notices under the logo
-  (`Using Opus 5.5 (from .claude\settings.json) · /model`). Only the `⎿`, the bullet, the notices and the folded lines
-  take the palette's colours; the words Claude Code draws in the terminal's own colour stay in it. A Read's or a
-  fetch's row in the full view, a shell result with standard error or no output, a line wider than the window, one
-  thing found, an error's text, the main screen's views and any result the mod does not know, and every one under
+  the result under a call's row after `⎿` (a shell command's whole output, `Read 3 lines`, `Found 2 lines` and
+  `Found 3 files` with what was found under them); in the folded view a fetch's `⎿  Received 577 bytes (200 OK)`; and
+  the dim notices under the logo (`Using Opus 5.5 (from .claude\settings.json) · /model`). Only the `⎿`, the notices
+  and the folded lines take the palette's colours; the words Claude Code draws in the terminal's own colour stay in
+  it. The call's row above a result in the full view (`● Bash(python --version)`; a row there may draw its result
+  inline, which a mod cannot tell), a shell result with standard error or no output, a line wider than the window,
+  one thing found, an error's text, the main screen's views and any result the mod does not know, and every one under
   `NO_COLOR`, stay Claude Code's, as do Claude's own replies, their markdown and code blocks, and the parts no mod can
   reach (the input box, dialogs, thinking, system and error rows, toasts and syntax colours).
 - **Edit and Write diffs** are drawn by the mod from the patch the result carries, under any Claude Code theme: the

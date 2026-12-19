@@ -26,7 +26,7 @@ import { nerdFont, terminalFont, vscodeFont, vscodeSettings } from './font'
 import { type AgentColour, chipFill, chipOf, conversions, correct, diffInk, kindOf, PILL_COLOUR, palette, REFERENCE, REFERENCE_COLOURS, tracks, type Palette, type Role } from './colour'
 import { addPlugin, colourOf, type Definitions, definitions, keptColour, lookedUpBefore } from './definitions'
 import { diffTree, patchOf } from './diff'
-import { callRow, fetchTree, groupTree, noticeTree, readTree, searchTree, shellTree } from './results'
+import { fetchTree, groupTree, noticeTree, readTree, searchTree, shellTree } from './results'
 import { folders, noColourIn } from './home'
 import { type Found, themeFor, type Themed } from './theme'
 
@@ -2178,20 +2178,9 @@ export const register: Register = on => {
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
     const { tool, input, isRunning, isErrored, isInterrupted, isExpanded } = e.props
 
-    // The full view (ctrl+o) in the fullscreen layout, where each call is a row of its own and its result its own
-    // ToolResult (d.ts 2.1.353 ToolGroup, 15518, and ToolUse `output`): the rows Claude Code's pictures show, in its words
-    // and the palette's colours (`callRow`, #419); every other expanded row (--verbose, the main screen's ctrl+o, an
-    // unfolded group, which draw a result inline), NO_COLOR's and the tasks' are the engine's.
-    if (e.surface === 'terminal' && isExpanded === true && e.viewport?.isFullscreen === true) {
-      const { successMark, errorMark } = await inkOf($, colouring)
-      const row =
-        successMark === undefined || errorMark === undefined
-          ? undefined
-          : callRow($.ui.resolve(e), tool, input, { isRunning, isErrored, isInterrupted }, e.viewport.columns, { success: successMark, error: errorMark })
-
-      return row ?? next(e)
-    }
-
+    // Expanded rows (ctrl+o, --verbose, an unfolded group) and tasks are the engine's. An expanded row may draw its
+    // result inline (d.ts 2.1.353 ToolUse `output`: an expanded group's rows, as under --verbose in either layout), and
+    // no prop says which do, so a row of the mod's there could drop its result (#419).
     if (e.surface !== 'terminal' || isExpanded === true || tool === 'Task') {
       return next(e)
     }
