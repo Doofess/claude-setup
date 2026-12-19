@@ -456,13 +456,21 @@ test("on a light terminal the mascot takes Anthropic's orange, darkened only as 
   await ui.unmount()
 })
 
-test("a logo that names the session's agent, or is drawn off the terminal, is the engine's", async ($, on) => {
-  // No picture shows where the engine's logo writes the agent's name (d.ts `Welcome.agent`), so the logo stays whole.
+test("in a session run as an agent, the logo's folder line starts with the agent's name", async ($, on) => {
+  // d.ts 2.1.352 `Welcome.agent` (15726): "The name of the agent the session runs as, or null when it has none". The
+  // engine's logo writes it before the folder, `@<agent> · <path>` (2.1.353, live check of 2026-12-19, the owner's Q43
+  // on #417); the name in the prompt's border stays the engine's, no Welcome prop.
   engine(on)
 
-  const named = await $.ui.mount(WELCOME({ agent: 'claude-setup' }))
-  expect(await line(named)).toBe('engine')
-  await named.unmount()
+  const ui = await $.ui.mount(WELCOME({ agent: 'claude-setup' }))
+  const drawn = await welcomeRuns(ui)
+  expect(drawn.find(r => r.text === '@claude-setup · C:\\dev\\p1')?.color).toBe(INK.dim)
+  expect(drawn.find(r => r.text === MASCOT[0])?.color).toBe('#d77757')
+  await ui.unmount()
+})
+
+test("a logo drawn off the terminal is the engine's", async ($, on) => {
+  engine(on)
 
   const desktop = await $.ui.mount(WELCOME({}, { surface: 'desktop' }))
   expect(await line(desktop)).toBe('engine')
