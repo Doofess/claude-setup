@@ -19,7 +19,7 @@ load their own toolset, so a session loads only what its job uses.
 The line along the bottom of Claude Code, drawn by better-tui (below) from the figures Claude Code hands it,
 read left to right:
 
-- **Where you are**: the repo (GitHub in violet, GitLab in its orange with its own icon, read from the origin remote) and the branch (Claude Code shows the PR badge itself; on the hint line the mod draws its `#` in its own yellow and the number in its text colour, underlined, still a link to the PR).
+- **Where you are**: the repo (GitHub in violet, GitLab in its orange with its own icon, read from the origin remote) and the branch, after the word label `Branch →` (`Branch` in the meters' yellow; Claude Code shows the PR badge itself; on the hint line the mod draws its `#` in its own yellow and the number in its text colour, underlined, still a link to the PR).
 - **Who is working**: the model and the effort level. Each model and each effort level has its own colour, so you can
   tell at a glance whether you're on Opus (Claude orange) or Sonnet, at high or medium. Fable's name is a gold gradient, xhigh has a lighter middle letter and max is a rainbow, all held still,
   and a Fable subagent's row draws its model in a constant red of its own.
@@ -30,8 +30,7 @@ read left to right:
   last reading until its reset time, then shows 0% with no reset time; in a new session it is blank until a reply
   reports it.
 - **What the session has cost**, after a green `$`.
-- **How long the session has run**, beside a clock, both in the repo name's violet; where words replace the icons
-  (below), after `Time :`, the word `Time` in that violet and the colon and the time in the text colour.
+- **How long the session has run**, beside a clock, both in the repo name's violet.
 
 The 5-hour meter shows only when the account reports one (the account in the pictures reports none). The meters change
 colour as they fill: green below 50%, yellow from 50%, orange from 70% and red from 90%.
@@ -42,12 +41,13 @@ a light terminal too. The bar in a One Half Light window (`#FAFAFA`), the mod dr
 ![The bar in a One Half Light window, #FAFAFA, at 160 columns, the mod drawing for #f6f5f3, in colours worked out for the light background: repo, branch main with no PR badge, the model name in orange, effort, context meter, 7-day plan meter with its reset time, session cost and session time, and the bypass permissions on label on the hint line](images/statusbar-light.png)
 
 When the window is narrow, the least important pieces drop first: session time, cost, then reset times and
-the plan meters. Branch, model with its effort, and context always stay; on a very narrow window the repo loses its
-owner, then letters of its name, and past that a long branch name loses letters from its end. Where even one letter of
-each is too wide, the repo goes and the branch takes back its room (the repo doesn't change in a session; the branch
-tells worktrees and pull requests apart), so the model, its effort and the context stay whole; only on a narrower window
-still does Claude Code cut the line at the edge. Once the line fits, any dropped piece that still fits comes back, so no
-room is wasted:
+the plan meters. On a very narrow window the repo loses its owner, then letters of its name, and past that a long
+branch name loses letters from its end. Where even one letter of each is too wide, the repo goes and the branch takes
+back its room (the repo doesn't change in a session; the branch tells worktrees and pull requests apart). Narrower
+still, the effort, then the model, then the branch move whole to the hint line, the branch taking back the room each
+leaves, so Claude Code never cuts a figure at the edge; the context always stays, and only where even it alone is too
+wide (a window under 28 columns) does Claude Code cut it. Once the line fits, any dropped piece that still fits comes
+back, so no room is wasted. The picture below is from before better-tui 1.2.0, when the context meter was cut:
 
 <img src="images/statusbar-narrow.png" width="380" alt="The bar at 40 columns, with no repo: the branch cut to w…, then Opus 5.5 with high effort, then the context meter cut at the window's edge partway through its blocks, so its figure does not show; the bypass permissions on mode line below">
 
@@ -73,8 +73,8 @@ While a status line command prints something (another app's, say), the mod's bar
 is, and no piece of the bar goes on the hint line. The installer sets no status line command: it takes out the
 `statusbar.py` one earlier installs set, and keeps another app's.
 
-The icons come from a Nerd Font, and the mod draws them only where it recognises one in the terminal's font
-setting: the Windows Terminal profile's font face in a Terminal window (`font.face`, or the older `fontFace`), layered
+The bar has two sets of icons. The Nerd Font icons come from a Nerd Font, and the mod draws them only where it
+recognises one in the terminal's font setting: the Windows Terminal profile's font face in a Terminal window (`font.face`, or the older `fontFace`), layered
 as the background is below (the profile's entry, `profiles.defaults`, a fragment's), or in VS Code's terminal
 `terminal.integrated.fontFamily` in VS Code's user settings (else `editor.fontFamily`, which that terminal then
 uses). A name with `Nerd Font` in it, or ending in the word `NF`, `NFM` or `NFP`, is a Nerd Font. Both settings take a
@@ -83,9 +83,12 @@ the terminal draws a glyph the first font lacks from the next that has it, a lis
 Nerd Font (`JetBrainsMono NF, Segoe UI Emoji`, `Consolas, 'Symbols Nerd Font Mono'`). Any other font, or one it
 cannot read (another terminal, a
 missing or broken settings file, Stable and Preview giving the profile different faces, a fragment's profile whose
-face only its unread fragment could name), gets short words instead
-(`ctx`, `5H`, `7D`, `Time :`, a `·` for the effort bolt) and no icons on the cards, so it reads fine in any monospace
-font. `BETTER_TUI_NERD_FONT` set to `1` forces the icons, and `0` the words; any other value leaves it to the font.
+face only its unread fragment could name), gets the Symbol icons on the bar instead: plain Unicode symbols any font
+shows, one cell each, in the same colours, the repo's `⚷` in the text colour, then `✻` for the model, `↯` for the
+effort, `≡` for the context, `◷` and `▦` for the 5-hour and 7-day meters and `◴` for the session time. On Linux, whose
+standard font has no `⚷`, the repo reads `Repo →` instead. The cards then draw no icons, so they read fine in any
+monospace font. `BETTER_TUI_NERD_FONT` set to `1` forces the Nerd Font icons, and `0` the Symbol icons on the bar and
+no icons on the cards; any other value leaves it to the font.
 The font is read when the session starts, so a font change needs a restart. In an editor built on VS Code that sets
 `TERM_PROGRAM=vscode` (Cursor, Windsurf) the mod reads VS Code's own settings, which that editor may not use: set
 `BETTER_TUI_NERD_FONT` there.
@@ -139,7 +142,7 @@ The font is read when the session starts, so a font change needs a restart. In a
   colour of its own (Fable's name and robot bold in one constant red, running or finished, more saturated than high
   effort's red and set apart from it), Mythos in the text colour; each level in its own colour, the bolt before it too, with xhigh violet and its middle letter bold,
   and max a red bolt and letters in yellow and green by turns. Where words replace the icons, the `·` that stands for
-  the bolt is in the text colour, as on the bar, in the transcript and the task list alike. The agent type is a chip
+  the bolt is in the text colour, in the transcript and the task list alike. The agent type is a chip
   of the colour the agent's definition sets (`color:` in its frontmatter: red, blue, green, yellow, purple, orange,
   pink or cyan): the name in black, a space each side, on a block of that colour, the same block on a dark or a light
   terminal, the colour Claude Code's own chip for that agent takes in the conversation (its dark theme's), so the
@@ -1126,8 +1129,8 @@ plugins and skills and the connectors out of Claude Code sessions (see
 - The context meter's end is the auto-compact window minus 33k: 13k that Claude Code keeps free plus 20k reserved for the reply.
 - Each meter has 8 cells: the filled part in the bright level colour, the rest in a dark shade of the same colour (the
   palette's tracks); its icon and numbers take that colour too.
-- Separators, the other icons, the branch name and reset times are in the palette's text colour, so nothing on the line
-  is grey. The branch icon is the meters' yellow.
+- Separators, the other icons, the branch name and its arrow, and reset times are in the palette's text colour, so
+  nothing on the line is grey. The word `Branch` is the meters' yellow.
 - Effort runs green, yellow, the bypass red, then xhigh and max as the `/effort` picker draws them, held still: xhigh in
   the violet of `accept edits` with its middle letter in a lighter violet, max a red bolt and letters in orange,
   yellow and green. Fable's name is a gold gradient, gold to amber from first letter to last, in five steps. No timer
@@ -1150,8 +1153,8 @@ plugins and skills and the connectors out of Claude Code sessions (see
   session's start and when Terminal's settings change; a draw only reads it) by colour correction (`correct`) from the
   reference colours (`REFERENCE_COLOURS`, the dark theme's 68 keys as measured on 2.1.352), each role named after the
   dark theme key whose colour it keeps on `#0C0C0C` (Opus `claude`, Sonnet `ide`, Haiku `planMode`, Mythos `text`;
-  effort `success`, `warning`, `error`, xhigh `autoAccept`; the repo and session time `permission`, but for the colon
-  and the time after `Time` in words, `text`; dimmed words `dim`, the theme's `inactive`), the meters' green and
+  effort `success`, `warning`, `error`, xhigh `autoAccept`; the repo and session time `permission`, but for the Symbol
+  icon `⚷` and `Repo →`, `text`; dimmed words `dim`, the theme's `inactive`), the meters' green and
   yellow, GitLab's orange, and the bar's still effects, from the
   retired `statusbar.py`'s colours (xhigh's light `autoAcceptShimmer`, max's `rainbowRed` to `rainbowGreen`, Fable's
   gold in five stops `fableGold1` to `fableGold5`), roles of its own. On the agent rows xhigh keeps its middle letter
@@ -1168,8 +1171,9 @@ plugins and skills and the connectors out of Claude Code sessions (see
   `error` and at least 0.07 from it in OKLab on all but the mid-greys; the orange family, `ORANGE_FAMILY`, chosen by its keys, on a light background in
   Anthropic's orange's OKLCH hue and chroma, `#d97757`'s, its chroma giving way only where sRGB cannot hold it:
   `claude` at 4.5:1, `#b35536` on `#f6f5f3`, and the theme's `claudeShimmer` at 7:1, `#913616`), and no model's colour sits within 0.05 in OKLab of an effort level's or
-  another model's (on mid-grey, where readable leaves little colour, within 0.02). The icons depend on the Nerd Font's
-  glyph widths, so a different scheme or font gives a different screen.
+  another model's (on mid-grey, where readable leaves little colour, within 0.02). The Nerd Font icons depend on the
+  Nerd Font's glyph widths, and the Symbol icons on the fonts the terminal falls back to (in Windows Terminal, Segoe UI
+  Symbol for the ones Cascadia Mono or Consolas lack), so a different scheme or font gives a different screen.
 
 ### User level vs project level
 

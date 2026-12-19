@@ -346,7 +346,10 @@ const watchedWith = async ($: Raise, on: Parameters<typeof engine>[0], env: Reco
   return (await $.classic.SessionStart({ source: 'startup' })).watchPaths ?? []
 }
 
-/** Whether the status bar draws its icons (a private-use code point) rather than words. */
+/**
+ * Whether the status bar draws its Nerd Font icons (a private-use code point). The tests here say "words" for the other
+ * set: the bar's Symbol icons since #414, the cards' words.
+ */
 const drawsIcons = async ($: Raise) => {
   const ui = await $.ui.mount(STATUS(200))
   const line = (await ui.findAll({ type: 'Text' }))[0]?.text ?? ''

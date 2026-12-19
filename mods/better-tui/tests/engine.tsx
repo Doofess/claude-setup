@@ -77,6 +77,8 @@ export const engine = (
     mode?: () => string | undefined
     /** Each file call as it reaches the files, `<event> <path>` (forward slashes): a test counts reads and writes. */
     calls?: string[]
+    /** The operating system `$.session.info()` names (d.ts SessionInfo.platform); unset, the harness's own answer. */
+    platform?: () => string
   } = {},
 ) => {
   const time = mock.clock(on, { now: NOW })
@@ -94,6 +96,12 @@ export const engine = (
     const label = options.label === undefined ? 'Opus' : options.label()
     return { value: (e.breakdown === undefined ? figures : { ...figures, context: { ...figures.context, breakdown: { modelLabel: label } } }) as never }
   })
+  // Where the engine runs (2.1.352 d.ts SessionInfo at 17516, `platform?: 'macos' | 'windows' | 'wsl' | 'linux' |
+  // 'unknown'` at 17549, "the engine always gives it"; `transcriptPath` the one field it always has; engine 2.1.353).
+  const platform = options.platform
+  if (platform !== undefined) {
+    on('session.info', () => ({ value: { transcriptPath: '', platform: platform() } }) as never)
+  }
   // The event's own result (d.ts VcsDetectResult: a VcsWorkingCopy, or null outside one).
   on('vcs.detect', () => (options.vcs === undefined ? copy() : options.vcs()) as never)
   // The live permission mode (d.ts EngineState.mode, as settings spell it); unset, the host serves none.
