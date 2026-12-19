@@ -136,6 +136,7 @@ status = "being built"
 spec = "#409"
 area = "mod-dev"
 does = "Redraws an Edit or Write result's diff from its patch (structuredPatch) in the corrected palette, under any theme: line and word fills by 1.1.6's rules (word fill the darker, at least 0.07 OKLab from its line, the diff text at 4.5:1 on all four), a readable gutter, wrapping and fold/expand as Claude Code does, no syntax colour; a result of an unknown shape is left to Claude Code."
+needs = ["the ToolResult render's structuredPatch", "feature:session-cards-computed-colours"]
 decided = "#409 (the owner's Q1–Q31 of 2026-12-18 and 2026-12-19, wiki claude-setup/2026-12-18-better-tui-bundled-font.md)"
 
 [feature.better-tui-generated-themes]
@@ -161,6 +162,7 @@ status = "being built"
 spec = "#409"
 area = "mod-dev"
 does = "Redraws the Spinner and the Welcome block in Anthropic's orange corrected per background, the shimmer on the mod's own clock; where the Spinner's props lack anything the engine's spinner shows (word, elapsed time, tokens, effort), the spinner stays Claude Code's."
+needs = ["the Spinner and Welcome renders", "feature:session-cards-computed-colours"]
 decided = "#409 (the owner's Q1–Q31 of 2026-12-18 and 2026-12-19, wiki claude-setup/2026-12-18-better-tui-bundled-font.md)"
 
 [feature.better-tui-recolours]
@@ -169,6 +171,7 @@ status = "being built"
 spec = "#409"
 area = "mod-dev"
 does = "Redraws the other tool results, notices and the folded tool line in corrected colours, keeping their content and layout."
+needs = ["feature:session-cards-computed-colours"]
 decided = "#409 (the owner's Q1–Q31 of 2026-12-18 and 2026-12-19, wiki claude-setup/2026-12-18-better-tui-bundled-font.md)"
 
 [feature.better-tui-reference-colours]
@@ -192,6 +195,7 @@ status = "being built"
 spec = "#409"
 area = "mod-dev"
 does = "Where no Nerd Font is recognised (or BETTER_TUI_NERD_FONT=0), the status bar draws Symbol icons, ordinary Unicode symbols any font shows, each one cell with a space after it: repo ⚷ (U+26B7) in the text colour, model ✻, effort ↯, context ≡, 5-hour ◷, 7-day ▦, session time ◴, in their Nerd Font icons' colours; the branch is the word label `Branch → <name>`, and the repo falls back to `Repo →` where ⚷ cannot be drawn (Linux). Word labels use → in place of the colon. Nerd Font icons stay where a Nerd Font is recognised."
+needs = ["feature:session-cards-nerd-font-detection", "feature:session-cards-computed-colours"]
 decided = "#409 (the owner's Q1–Q31 of 2026-12-18 and 2026-12-19, wiki claude-setup/2026-12-18-better-tui-bundled-font.md)"
 
 [feature.better-tui-theme-mismatch-hint]
@@ -200,6 +204,7 @@ status = "being built"
 spec = "#409"
 area = "mod-dev"
 does = "At session start, when the drawn theme's kind (dark or light; a custom theme by its base) does not match the terminal background's kind, shows one line once per session suggesting Auto in /theme; auto never triggers it; it changes no setting."
+needs = ["feature:session-cards-terminal-background"]
 decided = "#409 (the owner's Q1–Q31 of 2026-12-18 and 2026-12-19, wiki claude-setup/2026-12-18-better-tui-bundled-font.md)"
 
 [feature.builder-ticket-loop]
@@ -295,6 +300,7 @@ decided = "#68, #80"
 [feature.docs-manual-install-guide]
 name = "Manual: setting up a machine"
 status = "shipped"
+spec = "#409"
 area = "docs-writer"
 does = "The manual's step-by-step setup of a new Windows PC (the plugin copies and the designer and lead commands included; the install is a clone or a pull, then `install.ps1` under pwsh, with no launchers), the clean slate, how to run the check (`lead` in the clone, then /setup:setup-check) and the same-screen-on-every-PC section, kept in line with what install.ps1 does."
 needs = ["feature:docs-manual", "feature:installer-check", "feature:installer-clean-slate"]
@@ -303,6 +309,7 @@ decided = "#68, #117"
 [feature.docs-manual-reference]
 name = "Manual: the reference"
 status = "shipped"
+spec = "#409"
 area = "docs-writer"
 does = "The manual's reference: what goes where (the plugin copies and the designer and lead commands included, better-tui installed from the marketplace), status bar details (the mod's bar, its palette and layout), user level against project level and lead agents, the connectors switch and the artifacts switch (four tool deny rules and the artifact-* skill trims) with what each turns off, the settings merge rules and the tool policy."
 needs = ["feature:docs-manual"]
@@ -335,6 +342,7 @@ replaced_by = "the wiki's dated pages (decisions, plans, findings) and the specs
 [feature.docs-terminal-readme]
 name = "Terminal profile note"
 status = "shipped"
+spec = "#409"
 area = "docs-writer"
 does = "terminal/README.md, four lines on the terminal/ files: profile.json, this PC's measured Windows Terminal font (the face and cell height), how install.ps1 writes it (-KeepFont and -SkipFont) with no colour scheme since #324, that better-tui draws icons only where it recognises a Nerd Font in the font setting, and vscode.json and vscode-retired.json (the VS Code font and contrast, and the Campbell colours an install takes back)."
 needs = ["feature:installer-terminal-font", "feature:session-cards-nerd-font-detection", "feature:installer-vscode-terminal"]
@@ -531,6 +539,7 @@ decided = "#47, #144"
 [feature.installer-clean-slate]
 name = "Installer clean slate"
 status = "shipped"
+spec = "#409"
 area = "installer-dev"
 does = "Once per PC (cleanSlate 2026-11-28 in ~/.claude/claude-setup-state.json; after a failure only the failed steps repeat) uninstalls every user-scope plugin but Matt Pocock's, removes every marketplace but claude-plugins-official, deletes ~/.claude/agents/*, the old ~/.claude/CLAUDE.md, the underwater-photoshop, find-skills and codex skill folders and ~/.claude/photo-edit, removes the Kotlin language server and its user Path entry, drops claudeInChromeDefaultEnabled and every disabledMcpServers from ~/.claude.json under Claude Code's lock, and writes settings.json fresh from the template."
 needs = ["clean_slate.py", "the claude CLI's plugin list --json and plugin marketplace list --json"]
@@ -543,6 +552,14 @@ area = "installer-dev"
 does = "Copies themes/clear.json to ~/.claude/themes/ and the template selects custom:clear: Claude Code's dark theme with userMessageBackground at Campbell's #0c0c0c, so the sticky prompt line has no grey bar, and background at Campbell's bright white, so the background-tasks pill and dialog are white, not cyan. The `Claude Code theme` row checks it."
 decided = "#36, #317"
 replaced_by = "feature:installer-theme-mapping"
+
+[feature.installer-clone-plugin-dirs-cleanup]
+name = "Installer clone plugin dirs cleanup"
+status = "shipped"
+spec = "#409"
+area = "installer-dev"
+does = "Step 4's Remove-ClonePluginDirs drops each env.CLAUDE_CODE_PLUGIN_DIRS entry that is a folder in a mods folder of the clone's main checkout or a worktree under it, and each folder in a mods folder anywhere with the mod's retired folder name (an older clone's), keeping the PC's other entries and dropping the variable when none is left, so no stale folder copy wins over the better-tui the user installed."
+decided = "#336, #370; split out by #409 (the owner's Q32, 2026-12-19: the installer keeps its cleanups of what older installs left, which change nothing a user chose)"
 
 [feature.installer-designer-agents]
 name = "Installer designer agent files"
@@ -796,6 +813,14 @@ does = "Sets each of user.name and user.email the claude-setup clone has in no g
 needs = ["gh signed in"]
 decided = "#98, #105"
 
+[feature.installer-retired-mod-settings-cleanup]
+name = "Installer retired mod settings cleanup"
+status = "shipped"
+spec = "#409"
+area = "installer-dev"
+does = "Removes the retired SESSION_CARDS_NO_NERD_FONT from the settings env in its exact case, whatever its value (a mis-cased Env left as it is), and backs up ~/.claude/themes/clear.json to the run's themes\\ and deletes it, on full installs only; settings.json written once, only on a change. It moves no theme."
+decided = "#337; split out by #409 (the owner's Q32, 2026-12-19: the installer keeps its cleanups of what older installs left, which change nothing a user chose)"
+
 [feature.installer-retired-skills]
 name = "Installer retired skill folders"
 status = "shipped"
@@ -1021,6 +1046,14 @@ does = "Removes the user-level pre-merge-review skill and its gate.py after a ba
 needs = ["feature:plugin-lead"]
 decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13)"
 
+[feature.installer-vscode-retired-colours]
+name = "Installer VS Code retired colours cleanup"
+status = "shipped"
+spec = "#409"
+area = "installer-dev"
+does = "Takes back each Campbell terminal colour earlier installs set in VS Code's (and VS Code Insiders') user settings.json (terminal/vscode-retired.json) while it still holds that value, and drops workbench.colorCustomizations when that empties it, so a light VS Code theme's terminal stays light; every other key kept."
+decided = "#324; split out by #409 (the owner's Q32, 2026-12-19: the installer keeps its cleanups of what older installs left, which change nothing a user chose)"
+
 [feature.installer-vscode-terminal]
 name = "Installer VS Code terminal"
 status = "being removed"
@@ -1184,6 +1217,7 @@ decided = "#317, #322"
 [feature.session-cards-bar-context-meter]
 name = "Session cards status bar context meter"
 status = "shipped"
+spec = "#409"
 area = "mod-dev"
 does = "Draws the context meter with tokens used out of the auto-compact point (the window less 33k), 8 cells in the level's colour over its dark track, green through red by level; 100% means compaction is due. Built (#322): the fills and tracks are palette roles (meterLow, meterMid, claude, error; tracks())."
 needs = ["feature:session-cards-bar-compact-window", "feature:session-cards-computed-colours", "the session's usage (context tokens and window)"]
@@ -1218,6 +1252,7 @@ decided = "#317, #322"
 [feature.session-cards-bar-plan-meters]
 name = "Session cards status bar plan meters"
 status = "shipped"
+spec = "#409"
 area = "mod-dev"
 does = "Draws the 5-hour and 7-day plan meters with the time until each resets, keeping each window's last reported value until its reset time; past it with no report a meter shows 0% with no reset time, and after a restart it is blank until reported. Built (#322)."
 needs = ["feature:session-cards-computed-colours", "usage rate limits"]
@@ -1316,9 +1351,8 @@ decided = "#334, #340, #353, #358"
 
 [feature.session-cards-no-nerd-font]
 name = "Session cards words without a Nerd Font"
-status = "being removed"
+status = "shipped"
 spec = "#409"
-replaced_by = "feature:better-tui-symbol-icons"
 area = "mod-dev"
 does = "Where it recognises no Nerd Font (feature:session-cards-nerd-font-detection; the switch SESSION_CARDS_NO_NERD_FONT before #339, BETTER_TUI_NO_NERD_FONT until #340), or with BETTER_TUI_NERD_FONT set to 0, draws short words instead of Nerd Font glyphs. Built (#322): on the bar, ctx, 5H and 7D for the meters' icons, Time : for the clock's (session until #389) and a dot for the effort bolt, the repo, branch and model icons left out; on the cards the icons are left out before their words (tool, prompt, command and agent rows, the robot), the bolt a dot, and the hint line has no shield."
 needs = ["feature:session-cards-nerd-font-detection"]
