@@ -300,7 +300,8 @@ for (const [platform, place] of [
 }
 
 test('with no icon at all a detached head in a repo keeps `Branch →` before its short sha', async ($, on) => {
-  // engine.tsx's `copy` (d.ts VcsWorkingCopy), its branch null where HEAD is detached.
+  // engine.tsx's `copy`, its branch null where HEAD is detached: d.ts 2.1.353 VcsWorkingCopy.branch (24133), "null
+  // where it is on none", with `revision` what is checked out.
   engine(on, { env: { BETTER_TUI_NERD_FONT: '0' }, platform: () => 'linux', vcs: () => copy(undefined, null) })
   await start($)
 
