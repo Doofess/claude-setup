@@ -2197,6 +2197,15 @@ export const register: Register = on => {
     // The agent's record; for one the mod never saw spawn (after a hot reload), the same words from its props, whose
     // finished agent's end is not among them.
     const record = known(props.id)
+
+    // A task the engine holds as killed is over, though no word of its stop reached the mod yet (no TaskStop result,
+    // its aborted run's end still to come): its record ends here, as stopped, its time fixed now (#424). A draw may
+    // write the module, not $.state: its transcript row, running, redraws on the next tick.
+    if (record !== undefined && runs(record) && props.taskStatus === KILLED) {
+      record.finishedAt = now
+      record.stopped = true
+    }
+
     const running = record === undefined ? LIVE.has(props.taskStatus) : runs(record)
     const effort = props.effort ?? props.lastRequest?.effort
     const seen: AgentRecord = record ?? {

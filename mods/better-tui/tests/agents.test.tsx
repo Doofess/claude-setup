@@ -1640,6 +1640,27 @@ test('a known agent whose stop the mod missed reads (stopped) from its taskStatu
   await ui.unmount()
 })
 
+test('a running agent the task list asks for as killed is over there, its time fixed at that ask', async ($, on) => {
+  // Stopped before any word of it reached the mod (no TaskStop result, its aborted run's end still to come): the engine
+  // asks for its row with taskStatus `killed` (d.ts 2.1.353 at 264, AgentInfo.taskStatus; at 16197, AgentRow: "with a
+  // new `status` or `taskStatus`"). It reads done and (stopped), its time no longer running, on both its rows.
+  const time = mock.clock(on)
+  engine(on)
+
+  const { agentId } = await spawn($, true)
+  await step($, agentId as string)
+  await time.advance(5000)
+
+  const ui = await $.ui.mount(TASK(agentId as string, { status: 'killed', taskStatus: 'killed' }))
+  await time.advance(10_000)
+  expect(await line(ui)).toMatch(/^Subagent → worker · \u{F06A9} Sonnet \u{F0E7} high {2}done \(stopped\) +5s · 72k$/u)
+  await ui.unmount()
+
+  const row = await $.ui.mount(ROW(TU, { isRunning: false }))
+  expect(await line(row)).toMatch(/^\u{F0C0} Ran Subagent → worker .* done \(stopped\) {3}5s · /u)
+  await row.unmount()
+})
+
 test('a task-list row with no room for its activity drops it and its gap, its right column still at the edge', async ($, on) => {
   // #408: as the transcript's row. A 55-cell body less the head's 41, the right column's 11 and its gap's 3 leaves
   // nothing for the activity: drawn with its two-space gap the row was 57 cells, wider than its body.
