@@ -1,5 +1,6 @@
-// The world beneath the plugin for the status bar's, the background's and the generated themes' tests (bar.test.tsx,
-// overflow.test.tsx, background.test.tsx, theme.test.tsx): what the engine answers the mod's reads and writes with, and
+// The world beneath the plugin for the status bar's, the background's, the palette's and the generated themes' tests
+// (bar.test.tsx, overflow.test.tsx, background.test.tsx, palette.test.tsx, theme.test.tsx): what the engine answers the
+// mod's reads and writes with, and
 // the events it raises, each in the shape the engine sends.
 import { mock, type TestBody } from 'claude-code/testing'
 
@@ -186,6 +187,40 @@ export const HINT_ROW = (hint: string, columns: number, extra: object = {}) =>
     viewport: { columns, rows: 30 },
     ...extra,
   }) as const
+
+/**
+ * Claude Code's theme setting `value`, as `$.config.list()` gives its `/config` row (d.ts 2.1.352 ConfigRow at 2760; the
+ * row observed on 2.1.346, its value the setting as written: agent-wiki
+ * shared/notes/claude-code/2026-12-13-mod-bg-colour-sources-2.1.346.md, section 4). `value` is read again at every call.
+ */
+export const themeSetting = (on: On, value: () => string) =>
+  on('config.list', () => ({
+    value: [
+      {
+        key: 'theme',
+        label: 'Theme',
+        kind: 'choice' as const,
+        value: value(),
+        options: ['auto', 'dark', 'light', 'light-daltonized', 'dark-daltonized', 'light-ansi', 'dark-ansi'],
+        provider: { plugin: 'engine' },
+        isLocked: false,
+      },
+    ] as never,
+  }))
+
+/** How the theme mismatch hint starts (#415): it names the mod. */
+export const HINT_START = 'better-tui: This terminal is '
+
+/**
+ * The theme mismatch hint as the status line draws it, a row of its own (#415): its text and colour, or undefined
+ * where it draws none. The status line as the engine asks for it (`STATUS`), with `maxRows` as given.
+ */
+export const themeHint = async ($: Raise, maxRows = 5) => {
+  const ui = await $.ui.mount({ ...STATUS(200), props: { ...STATUS(200).props, maxRows } })
+  const row = (await ui.findAll({ type: 'Text' })).find(t => t.text.startsWith(HINT_START))
+  await ui.unmount()
+  return row === undefined ? undefined : { text: row.text, color: row.props.color }
+}
 
 /** Each Nerd Font icon (a private-use code point) as one space, to read a line without the font. */
 export const plain = (text: string | undefined) => (text ?? '').replace(/[\u{E000}-\u{F8FF}\u{F0000}-\u{FFFFD}]/gu, ' ')

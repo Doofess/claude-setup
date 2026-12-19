@@ -16,7 +16,7 @@ import {
   shortRepo,
   tracks,
 } from '../hooks/register'
-import { CWD, copy, engine, measure, NOW, plain, type Raise, STATUS, start, USER_SETTINGS, usage } from './engine'
+import { CWD, copy, engine, measure, NOW, plain, type Raise, STATUS, start, themeHint, themeSetting, USER_SETTINGS, usage } from './engine'
 
 /** The palette on the dark reference background, which a session that finds no other draws on. */
 const INK = palette(REFERENCE)
@@ -1140,6 +1140,69 @@ test('an effort level the bar does not know is drawn in the text colour, its bol
   await steps($, 'odd')
   const { spans } = await drawn($, 200)
   expect([spanOf(spans, ICON.bolt)?.color, spanOf(spans, 'odd')?.color]).toEqual([INK.text, INK.text])
+})
+
+// The theme mismatch hint (#415) is a row of the status line's own, in the palette's text colour: an engine toast is
+// drawn in the theme's grey, which the mismatched theme leaves unreadable (#415's live checks on 2.1.353: the toast's
+// title and the bar line's text #a8a8a8 on #f6f5f3 at 2.18:1, #5f5f5f on #0c0c0c at 3.06:1).
+for (const [theme, background, terminal] of [
+  ['dark', '#f6f5f3', 'light'],
+  ['light', '#0c0c0c', 'dark'],
+] as const) {
+  test(`a ${theme} theme on ${background}: the hint is the status line's first row for 15 s, in the text colour, the bar under it`, async ($, on) => {
+    const toasts: unknown[] = []
+    // d.ts 2.1.352 'ui.toast' at 10432, its result void at 10873.
+    on('ui.toast', (_, e) => {
+      toasts.push(e)
+      return { value: undefined }
+    })
+    themeSetting(on, () => theme)
+    const time = engine(on, { env: { TERMINAL_BACKGROUND: background } })
+    await start($)
+
+    const text = `better-tui: This terminal is ${terminal} but your theme is ${theme}: pick Auto in /theme`
+    expect(await themeHint($)).toEqual({ text, color: palette(background).text })
+    const ui = await $.ui.mount(STATUS(200))
+    const rows = (await ui.findAll({ type: 'Text' })).filter(t => t.text === text || plain(t.text) === DEMO_ROW)
+    expect(rows.map(t => t.text === text)).toEqual([true, false])
+    await ui.unmount()
+    expect(toasts).toEqual([])
+
+    await time.advance(14_000)
+    expect((await themeHint($))?.text).toBe(text)
+    await time.advance(1_000)
+    expect(await themeHint($)).toBeUndefined()
+    const after = await $.ui.mount(STATUS(200))
+    expect(plain(await bar(after))).toBe(DEMO_ROW)
+    await after.unmount()
+  })
+}
+
+test("after a hot reload, which drops the hint's timer, the hint ends by the bar's first gather past its time", async ($, on) => {
+  // A reload keeps `$.state` and raises no session.start (the plugin-authoring skill, 2.1.352): the hint the session's
+  // start stored stays, with nothing to end it. Its stored value, as `state.get` answers it (d.ts StateGetResult).
+  const text = 'better-tui: This terminal is light but your theme is dark: pick Auto in /theme'
+  on('*', (_, e, next) => {
+    const stored = next.is('state.get', e) && e.plugin === 'better-tui' && e.key === 'themeHint'
+    return stored ? ({ value: { value: { text, until: NOW + 15_000 }, version: 1 } } as never) : next(e as never)
+  })
+  const time = engine(on)
+  await measure($)
+  expect((await themeHint($))?.text).toBe(text)
+
+  await time.advance(15_000)
+  await measure($)
+  expect(await themeHint($)).toBeUndefined()
+})
+
+test('a status line with one row to spare draws the bar alone, and no hint', async ($, on) => {
+  themeSetting(on, () => 'dark')
+  engine(on, { env: { TERMINAL_BACKGROUND: '#f6f5f3' } })
+  await start($)
+
+  // d.ts 2.1.352 StatusLine.maxRows (15834): five at most, fewer where more would push the hint line off the screen.
+  expect(await themeHint($, 1)).toBeUndefined()
+  expect(await themeHint($, 2)).toBeDefined()
 })
 
 test('a session start that is not a time draws no session time, and the rest of the bar stays', async ($, on) => {
