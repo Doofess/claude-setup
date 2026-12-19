@@ -829,6 +829,25 @@ class RosterTest(unittest.TestCase):
         self.assertIn("`git diff --quiet <builder branch> HEAD`", step)
         self.assertIn("`git rev-parse <builder branch>`", step)  # the head the builder reported green, not a later one
 
+    def test_the_merger_pushes_a_pull_requests_branch_only_on_the_leads_review_phrases(self):
+        # #432 (wiki SIM 0064; the owner's cases 1-6): PR #399's merger pushed review fixes before the lead recorded the
+        # reviewed head, so the gate refused the record and a second round ran. The merger checks for an open PR itself
+        # and pushes onto one only on either phrase; the lead's two files say the same phrases, so a brief names its case.
+        phrases = ('"no review round yet"', '"the reviewed head `<sha>` is recorded')
+        body = self.agents["merger"][1]
+        push = body[body.index("**Push**"):body.index("\n## Guards\n")]
+        for token in phrases + ("`gh pr list --head <integration branch> --state open --json url`", "draft",
+                                "`git push origin <integration branch>`"):
+            self.assertIn(token, push)
+        self.assertIn("what you pushed, or why not", body.split("\n## Report\n", 1)[1])
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            flow = f.read().split("\n## Flow\n", 1)[1].split("\n## ", 1)[0]
+        with open(os.path.join(ROOT, "skills", "chief-of-staff", "roster-routing.md"), encoding="utf-8") as f:
+            routing = f.read()
+        for where, text in (("Flow", lines_with_text(flow, "cannot be resumed")[0]), ("roster-routing.md", routing)):
+            for phrase in phrases:
+                self.assertIn(phrase, text, where)
+
     def test_each_area_names_its_commands(self):
         suite = SUITE
         validate = "claude plugin validate --strict mods/better-tui"  # #107: --strict fails on a type error
@@ -1210,7 +1229,9 @@ class RosterTest(unittest.TestCase):
         # scratch files needs a forced remove, which only a clean status allows (it drops tracked changes too).
         for token in ("closes unmerged", "dropped", "`git worktree remove --force", "`git status --porcelain`"):
             self.assertIn(token, rule[0])
-        self.assertNotIn("merger", rule[0])
+        # The lead removes them, never the merger (#130); #432 names the merger in the bullet for its push alone.
+        keep = rule[0][rule[0].index("Keep each builder worktree"):]
+        self.assertNotIn("merger", keep)
         # A builder that cannot be resumed gives way to a fresh one, said there and only there (round 2, findings 4, 5).
         resumed, _, fallback = rule[0].partition("cannot be resumed")
         self.assertTrue(fallback, rule[0])

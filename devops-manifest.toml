@@ -78,9 +78,9 @@ decided = "#75, #78, #84"
 name = "merger"
 status = "shipped"
 area = "skill-writer"
-does = "The roster's Sonnet medium flow agent, working in the spec's integration worktree its brief names (every shell call there, as its shell starts in the main checkout on main; one merger per spec at a time): merges a builder's branch into the integration branch, runs both suites (the mod's as `python tests/run.py --mod`, under the whole-run lock), and pushes the integration branch only when told; no CLAUDE.md, at most 40 turns."
+does = "The roster's Sonnet medium flow agent, working in the spec's integration worktree its brief names (every shell call there, as its shell starts in the main checkout on main; one merger per spec at a time): merges a builder's branch into the integration branch, runs both suites (the mod's as `python tests/run.py --mod`, under the whole-run lock), and pushes the integration branch only when told, and, with a pull request open on it (gh pr list, a draft counting; a gh failure leaves it unpushed), only once the lead says no review round yet or the reviewed head is recorded; no CLAUDE.md, at most 40 turns."
 needs = ["feature:guard-git-merger", "feature:guard-check-edit", "feature:suite-runner"]
-decided = "#75, #78, #114, #345, #361"
+decided = "#75, #78, #114, #345, #361, #432"
 
 [feature.agent-mod-dev]
 name = "mod-dev builder"
@@ -227,9 +227,9 @@ decided = "#79, #120, #314"
 name = "The lead's merge flow"
 status = "shipped"
 area = "skill-writer"
-does = "CLAUDE.md's `## The main checkout` and `## Flow`: every session keeps the main checkout on main and clean, the lead's only git writes there being a pull of main, adding or removing worktrees and deleting their branches (one that fails on git's index lock retried after 2 seconds, up to 3 times); at implement-spec's step 3 the lead adds the spec's integration worktree, .claude/worktrees/spec-<n> on branch spec-<n>, removing both once the PR merges or closes, or at once for a spec dropped before it has one; work in worktrees, open a PR, run the lead plugin's lead:pre-merge-review, whose own gate hook refuses an unreviewed merge, merge with --squash --delete-branch --match-head-commit on the recorded head (reviewed, or its fixes as fixes of the reviewed one) under the lead plugin's machine-wide lock; each finding goes back to the builder of the ticket it touches, resumed in its worktree, or else to a fresh builder briefed with its branch and a patch of its uncommitted changes the lead saves at a full path in its scratchpad (git diff --binary HEAD --output after git add -N), never its worktree, asking the user instead when that worktree is mid-merge; before resuming a stopped builder, the lead checks `git worktree list`, and with no worktree left sends a fresh builder briefed with the answer; a pending live check runs on the builder's worktree before the merger, or after the install from main, a failure then going to spec-<n>-fix under the same lead; builder worktrees and branches go once the PR merges or closes, a replaced builder's worktree once its replacement has reported the patch applied and committed."
+does = "CLAUDE.md's `## The main checkout` and `## Flow`: every session keeps the main checkout on main and clean, the lead's only git writes there being a pull of main, adding or removing worktrees and deleting their branches (one that fails on git's index lock retried after 2 seconds, up to 3 times); at implement-spec's step 3 the lead adds the spec's integration worktree, .claude/worktrees/spec-<n> on branch spec-<n>, removing both once the PR merges or closes, or at once for a spec dropped before it has one; work in worktrees, open a PR, run the lead plugin's lead:pre-merge-review, whose own gate hook refuses an unreviewed merge, merge with --squash --delete-branch --match-head-commit on the recorded head (reviewed, or its fixes as fixes of the reviewed one) under the lead plugin's machine-wide lock; each finding goes back to the builder of the ticket it touches, resumed in its worktree, or else to a fresh builder briefed with its branch and a patch of its uncommitted changes the lead saves at a full path in its scratchpad (git diff --binary HEAD --output after git add -N), never its worktree, asking the user instead when that worktree is mid-merge; the merger merges each fix unpushed until the lead, once pre-merge-review has recorded the reviewed head, resumes it with that head recorded (before a round, its push brief says no review round yet); before resuming a stopped builder, the lead checks `git worktree list`, and with no worktree left sends a fresh builder briefed with the answer; a pending live check runs on the builder's worktree before the merger, or after the install from main, a failure then going to spec-<n>-fix under the same lead; builder worktrees and branches go once the PR merges or closes, a replaced builder's worktree once its replacement has reported the patch applied and committed."
 needs = ["feature:skill-pre-merge-review", "feature:plugin-lead", "feature:agent-merger", "feature:lead-machine-lock"]
-decided = "#75, #124, #129, #276, #361, #390"
+decided = "#75, #124, #129, #276, #361, #390, #432"
 
 [feature.claude-md-ticket-routing]
 name = "Ticket routing"
@@ -1492,9 +1492,9 @@ decided = "#246, #248, #252, #274"
 name = "Roster routing for Matt's plan chain"
 status = "shipped"
 area = "skill-writer"
-does = "roster-routing.md, Matt's plan chain in a project whose builders own areas: to-tickets held to the ticket routing rule, the step check for each builder's base check and tip merge before every brief, the spec-start notice to the other lead sessions once implement-spec's integration worktree exists, each ticket given to its area's builder under implement-spec, its review of the integration tip run as the spec PR's one pre-merge review round, and review fixes resumed with that builder."
+does = "roster-routing.md, Matt's plan chain in a project whose builders own areas: to-tickets held to the ticket routing rule, the step check for each builder's base check and tip merge before every brief, the spec-start notice to the other lead sessions once implement-spec's integration worktree exists, each ticket given to its area's builder under implement-spec, its review of the integration tip run as the spec PR's one pre-merge review round, and review fixes resumed with that builder, a project's merger briefed to push onto the pull request only before the round or once its reviewed head is recorded."
 needs = ["feature:skill-chief-of-staff", "feature:claude-md-ticket-routing"]
-decided = "#120, #131, #150, #157, #334 (Q146), #361"
+decided = "#120, #131, #150, #157, #334 (Q146), #361, #432"
 
 [feature.skill-chief-of-staff-sim-records]
 name = "SIM records"
