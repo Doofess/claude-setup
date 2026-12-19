@@ -427,6 +427,24 @@ class CleanSlateBase:
             self.assertIn("none: plugin %s is the setup's own, at project scope in %s; the setup uninstalls it there and "
                           "keeps it at user scope" % (matt, path), out["Lines"])
 
+    def test_a_better_tui_the_user_installed_and_its_marketplace_are_kept(self):
+        # #418 (spec #409, the owner's Q27): the installer no longer installs better-tui, so one on the PC is the user's
+        # own, at any scope, and the reset leaves it and its marketplace, saying so; every other plugin and marketplace
+        # still goes or is reported as before.
+        paths = self.machine()
+        sub = self.scratch_key()
+        self.set_path(sub, r"C:\a")
+        tui = "better-tui@rotemgrinhut"
+        listing = plugin_list((tui, "user"), (tui, "project", "C:\\dev\\x"), ("a@m", "user"))
+        markets = json.dumps([{"name": "claude-plugins-official"}, {"name": "rotemgrinhut"}, {"name": "good-css"}])
+        out, calls = self.run_driver(mode="clean", list=listing, markets=markets, subKey=sub, **paths)
+        self.assertEqual(out["Failures"], [])
+        self.assertEqual([c for c in calls if "uninstall" in c], ["claude plugin uninstall a@m --scope user"])
+        self.assertEqual([c for c in calls if "marketplace remove" in c], ["claude plugin marketplace remove good-css"])
+        self.assertIn("none: plugin %s is the user's own, at user scope; kept" % tui, out["Lines"])
+        self.assertIn("none: plugin %s is the user's own, at project scope in C:\\dev\\x; kept" % tui, out["Lines"])
+        self.assertEqual([l for l in out["Lines"] if l.startswith("warn: ")], [])
+
     def test_a_second_run_does_nothing(self):
         paths = self.machine()
         sub = self.scratch_key()
