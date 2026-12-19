@@ -159,6 +159,27 @@ def clocked(step):
     return [sys.executable, "-c", CLOCKED, TESTS, str(step)]
 
 
+# The runner's command line with each task handed to its pool only once the one before it has ended: the order a loaded
+# PC can give, where a worker dies before the run has handed out all its tasks (#426).
+LATE_SUBMITS = [sys.executable, "-c", textwrap.dedent("""
+    import concurrent.futures, sys
+    sys.path.insert(0, sys.argv[1])
+    import run
+
+    class Late(run.ProcessPoolExecutor):
+        last = None
+
+        def submit(self, *args, **kwargs):
+            if self.last is not None:
+                concurrent.futures.wait([self.last], timeout=60)
+            self.last = super().submit(*args, **kwargs)
+            return self.last
+
+    run.ProcessPoolExecutor = Late
+    sys.exit(run.main(sys.argv[2:]))
+"""), TESTS]
+
+
 def progress_lines(err):
     """The progress lines in a run's stderr, without the injected clock's stamp."""
     return [m.group(1) for m in map(PROGRESS_LINE.match, err.splitlines()) if m]
@@ -655,6 +676,19 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(summary(out), ("15", "FAILED (errors=1)"), out)
         self.assertIn("ERROR: test_worker_dies (test_dies.DiesTest.test_worker_dies)", out)
 
+    def test_a_worker_that_dies_before_the_run_has_handed_out_its_tests_loses_only_its_unit(self):
+        # #426: the units the run had not yet handed to the broken pool never started, so they run in the next one.
+        p, out = self.run_with_a_dying_worker("""
+            import os, unittest
+
+            class DiesTest(unittest.TestCase):
+                def test_worker_dies(self):
+                    os._exit(3)
+        """, "-j", "1", command=LATE_SUBMITS)
+        self.assertEqual(p.returncode, 1, out)
+        self.assertEqual(summary(out), ("15", "FAILED (errors=1)"), out)
+        self.assertIn("ERROR: test_worker_dies (test_dies.DiesTest.test_worker_dies)", out)
+
     def test_workers_that_die_before_any_test_end_the_run_with_the_tests_not_run_and_a_failure(self):
         # A worker that dies on loading the tests starts no unit, so every new pool breaks the same way: the retries
         # stop, and the tests are reported as not run, not each as a failure.
@@ -668,6 +702,23 @@ class RunnerTest(unittest.TestCase):
                 def test_never_runs(self):
                     pass
         """, "-j", "2")
+        self.assertEqual(p.returncode, 1, out)
+        self.assertEqual(summary(out), ("15", "FAILED (errors=1, skipped=15)"), out)
+        self.assertIn("15 tests not run", out)
+
+    def test_workers_that_die_before_the_run_has_handed_out_its_tests_end_it_the_same_way(self):
+        # #426: under load a worker died on loading the tests before the run had handed its pool every unit, and the
+        # pool's refusal of the next one ended the run with a traceback and no counts.
+        p, out = self.run_with_a_dying_worker("""
+            import multiprocessing, os, unittest
+
+            if multiprocessing.parent_process() is not None:
+                os._exit(3)
+
+            class DiesTest(unittest.TestCase):
+                def test_never_runs(self):
+                    pass
+        """, "-j", "2", command=LATE_SUBMITS)
         self.assertEqual(p.returncode, 1, out)
         self.assertEqual(summary(out), ("15", "FAILED (errors=1, skipped=15)"), out)
         self.assertIn("15 tests not run", out)
