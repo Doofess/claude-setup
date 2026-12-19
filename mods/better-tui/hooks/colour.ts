@@ -553,19 +553,23 @@ function distanceOf(a: Rgb, b: Rgb): number {
 
 /**
  * A light theme's line fill from the one colour correction gives, with `wordFill` the changed-word fill drawn inside
- * it: as it is where it stands WORD_STEP or more from `wordFill`, or where `wordFill` is not the darker of the two; else
- * lightened by lightness alone, its chroma giving way only where sRGB has no room, only as far as it takes to stand
- * WORD_STEP from it.
+ * it: as it is where it is the lighter of the two and stands WORD_STEP or more from `wordFill`; else lightened by
+ * lightness alone, its chroma giving way only where sRGB has no room, only as far as it takes to be so (#405: on a
+ * greyer background, past a word fill it starts lighter than). So DIFF_TEXT_LIGHT reads on it as on the word fill, or
+ * better.
  */
 function lineFrom(start: Rgb, wordFill: Rgb): Rgb {
-  if (luminance(wordFill) >= luminance(start) || distanceOf(start, wordFill) >= WORD_STEP) {
+  const word = luminance(wordFill)
+  const apart = (fill: Rgb) => luminance(fill) > word && distanceOf(fill, wordFill) >= WORD_STEP
+
+  if (apart(start)) {
     return start
   }
 
   const [l, chroma, hue] = oklch(start)
 
   return colourAt(
-    searchLightness(l, 1, mid => distanceOf(colourAt(mid, chroma, hue), wordFill) >= WORD_STEP),
+    searchLightness(l, 1, mid => apart(colourAt(mid, chroma, hue))),
     chroma,
     hue,
   )
@@ -580,11 +584,10 @@ function lineFrom(start: Rgb, wordFill: Rgb): Rgb {
  * wherever the two share a colour. On a light background a changed-word fill (DIFF_WORDS) is then lightened, as a
  * chip's fill is, to the darkest at which the diff's text (DIFF_TEXT_LIGHT) reads on it at READABLE (#403): the
  * contrast it keeps with the terminal would leave that text below it. The line fill it sits in (DIFF_LINES) is then
- * lightened, where the word fill is the darker of the two, only as far as it takes to stand WORD_STEP from it
- * (`lineFrom`; the owner's ruling of 2026-12-19): of the pairs on #f6f5f3 and #FAFAFA only the removed line on #f6f5f3
- * moves (to #f3969d), the others standing that far apart already. On a greyer light background (#e0e0e0, #eeeeee) the
- * removed line moves further; from about #d5ccba, where the word fill is the lighter, it stays as colour correction
- * gives it (#405).
+ * lightened only as far as it takes to be the lighter of the two and stand WORD_STEP from the word fill (`lineFrom`;
+ * the owner's ruling of 2026-12-19, #403, and #405): of the pairs on #f6f5f3 and #FAFAFA only the removed line on
+ * #f6f5f3 moves (to #f3969d), the others standing that far apart already. On a greyer light background (#e0e0e0 and
+ * below, #d5ccba) colour correction leaves the line fills close to or darker than the word fills, and they move further.
  */
 export function correctKey(key: ReferenceKey, background: string): string {
   const hex = REFERENCE_COLOURS[key]
