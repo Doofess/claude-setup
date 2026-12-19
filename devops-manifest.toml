@@ -344,9 +344,9 @@ name = "Terminal profile note"
 status = "shipped"
 spec = "#409"
 area = "docs-writer"
-does = "terminal/README.md, four lines on the terminal/ files: profile.json, this PC's measured Windows Terminal font (the face and cell height), how install.ps1 writes it (-KeepFont and -SkipFont) with no colour scheme since #324, that better-tui draws icons only where it recognises a Nerd Font in the font setting, and vscode.json and vscode-retired.json (the VS Code font and contrast, and the Campbell colours an install takes back)."
-needs = ["feature:installer-terminal-font", "feature:session-cards-nerd-font-detection", "feature:installer-vscode-terminal"]
-decided = "#17, #317, #324, #334"
+does = "terminal/README.md, two lines on the terminal/ folder: vscode-retired.json, the Campbell colours earlier installs set in VS Code's terminal, which an install takes back; that no install sets a font, cell height, colour scheme or contrast ratio in Windows Terminal or VS Code since #418, one an earlier install set staying; and that better-tui, the user's own install, draws icons only where it recognises a Nerd Font in the font setting."
+needs = ["feature:session-cards-nerd-font-detection", "feature:installer-vscode-retired-colours"]
+decided = "#17, #317, #324, #334, #418"
 
 [feature.global-rule-devops-manifest]
 name = "Global rule: the DevOps manifest"
@@ -525,8 +525,8 @@ name = "Installer -Check and the Same experience table"
 status = "shipped"
 spec = "#409"
 area = "installer-dev"
-does = "Ends every run with the `Same experience` table (name, expected, actual, then ok, FAIL or kept) of what decides the screen and the setup, and fails the run on any FAIL row; `-Check` runs only the table, and writes, backs up, fetches and installs nothing, and takes no lock; every other run, -Project's included, runs itself again whole under the lead plugin's machine-wide lock (feature:lead-machine-lock), in the same engine with the same parameters and ending with that run's exit code, so a second install waits its turn, and a run already under the lock goes straight on (#374). Since #324 there is no status bar check, no colour scheme row, a `Claude Code theme` row that fails only a missing custom theme and (since #337) a retired theme (Get-RetiredThemes: the session-cards plugin's two and custom:clear, even with its themes\\clear.json there, the owner's Q162), and a `Status line command` row that expects none of ours; #337 took out the `No-Nerd-Font switch` row. Since #336 a `better-tui plugin` row, which fails while better-tui@rotemgrinhut is not installed and on at user scope with no error, replaces the `Session cards mod` row and the `claude plugin validate --strict` of the clone's mod folder before the table. `-Check -Project <clone>` prints that clone's rows alone: its plugins, its shared memory, and for a project with a lead agent the `Lead settings` row first."
-decided = "#17, #47, #92, #285 (#294, #293), #317, #324, #336, #337, #374, #361"
+does = "Ends every run with the `Same experience` table (name, expected, actual, then ok, FAIL or kept) of what decides the screen and the setup, and fails the run on any FAIL row; `-Check` runs only the table, and writes, backs up, fetches and installs nothing, and takes no lock; every other run, -Project's included, runs itself again whole under the lead plugin's machine-wide lock (feature:lead-machine-lock), in the same engine with the same parameters and ending with that run's exit code, so a second install waits its turn, and a run already under the lock goes straight on (#374). Since #324 there is no status bar check, no colour scheme row, and a `Status line command` row that expects none of ours; #337 took out the `No-Nerd-Font switch` row, and #336 the `Session cards mod` row and the `claude plugin validate --strict` of the clone's mod folder before the table. Since #418 (spec #409) no row reads the font, the theme or better-tui: the `Nerd Font file`, `Terminal font face`, `Terminal cellHeight`, `Terminal profile overrides`, `VS Code terminal`, `Claude Code theme` and `better-tui plugin` rows are gone, so a PC whose only FAILs were those passes. `-Check -Project <clone>` prints that clone's rows alone: its plugins, its shared memory, and for a project with a lead agent the `Lead settings` row first."
+decided = "#17, #47, #92, #285 (#294, #293), #317, #324, #336, #337, #374, #361, #418"
 
 [feature.installer-check-json]
 name = "Installer -Check -Json"
@@ -541,9 +541,9 @@ name = "Installer clean slate"
 status = "shipped"
 spec = "#409"
 area = "installer-dev"
-does = "Once per PC (cleanSlate 2026-11-28 in ~/.claude/claude-setup-state.json; after a failure only the failed steps repeat) uninstalls every user-scope plugin but Matt Pocock's, removes every marketplace but claude-plugins-official, deletes ~/.claude/agents/*, the old ~/.claude/CLAUDE.md, the underwater-photoshop, find-skills and codex skill folders and ~/.claude/photo-edit, removes the Kotlin language server and its user Path entry, drops claudeInChromeDefaultEnabled and every disabledMcpServers from ~/.claude.json under Claude Code's lock, and writes settings.json fresh from the template."
+does = "Once per PC (cleanSlate 2026-11-28 in ~/.claude/claude-setup-state.json; after a failure only the failed steps repeat) uninstalls every user-scope plugin but Matt Pocock's and the user's own better-tui@rotemgrinhut (kept at every scope since #418), removes every marketplace but claude-plugins-official and better-tui's rotemgrinhut, deletes ~/.claude/agents/*, the old ~/.claude/CLAUDE.md, the underwater-photoshop, find-skills and codex skill folders and ~/.claude/photo-edit, removes the Kotlin language server and its user Path entry, drops claudeInChromeDefaultEnabled and every disabledMcpServers from ~/.claude.json under Claude Code's lock, and writes settings.json fresh from the template."
 needs = ["clean_slate.py", "the claude CLI's plugin list --json and plugin marketplace list --json"]
-decided = "#72, #73, #285 (C28)"
+decided = "#72, #73, #285 (C28), #418"
 
 [feature.installer-clear-theme]
 name = "Installer custom:clear theme"
@@ -558,8 +558,8 @@ name = "Installer clone plugin dirs cleanup"
 status = "shipped"
 spec = "#409"
 area = "installer-dev"
-does = "Step 4's Remove-ClonePluginDirs drops each env.CLAUDE_CODE_PLUGIN_DIRS entry that is a folder in a mods folder of the clone's main checkout or a worktree under it, and each folder in a mods folder anywhere with the mod's retired folder name (an older clone's), keeping the PC's other entries and dropping the variable when none is left, so no stale folder copy wins over the better-tui the user installed."
-decided = "#336, #370; split out by #409 (the owner's Q32, 2026-12-19: the installer keeps its cleanups of what older installs left, which change nothing a user chose)"
+does = "Step 4's Remove-ClonePluginDirs drops each env.CLAUDE_CODE_PLUGIN_DIRS entry that is a folder in a mods folder of the clone's main checkout or a worktree under it, and each folder in a mods folder anywhere with the mod's retired folder name (an older clone's), keeping the PC's other entries and dropping the variable when none is left, so no stale folder copy wins over the better-tui the user installed; since #418 the installer's only step on better-tui, which it neither installs nor updates."
+decided = "#336, #370, #418; split out by #409 (the owner's Q32, 2026-12-19: the installer keeps its cleanups of what older installs left, which change nothing a user chose)"
 
 [feature.installer-designer-agents]
 name = "Installer designer agent files"
@@ -636,8 +636,8 @@ name = "Installer keep flags"
 status = "shipped"
 spec = "#409"
 area = "installer-dev"
-does = "-KeepFont keeps the PC's own terminal font and -SkipFont skips the font install and change; their rows read kept, and the run records the flags and the clone's path in ~/.claude/claude-setup-state.json, so /setup:setup-check and shell_matrix.py pass them on. -KeepScheme is retired since #324 (no scheme is set): still taken, so an older command line runs, but it does nothing and is not recorded."
-decided = "#17, #47, #317, #324"
+does = "Every keep flag is retired: -KeepScheme since #324 (no scheme is set), -KeepFont and -SkipFont since #418 (no font is installed or set). Each is still taken, so an older command line or /setup:setup-check repair runs, but does nothing and is not recorded: the run records the clone's path in ~/.claude/claude-setup-state.json with `flags` empty, so an older run's record goes, and shell_matrix.py passes no flag to its check."
+decided = "#17, #47, #317, #324, #418"
 
 [feature.installer-keybindings-sync]
 name = "Installer keybindings sync"
@@ -818,8 +818,8 @@ name = "Installer retired mod settings cleanup"
 status = "shipped"
 spec = "#409"
 area = "installer-dev"
-does = "Removes the retired SESSION_CARDS_NO_NERD_FONT from the settings env in its exact case, whatever its value (a mis-cased Env left as it is), and backs up ~/.claude/themes/clear.json to the run's themes\\ and deletes it, on full installs only; settings.json written once, only on a change. It moves no theme."
-decided = "#337; split out by #409 (the owner's Q32, 2026-12-19: the installer keeps its cleanups of what older installs left, which change nothing a user chose)"
+does = "Removes the retired SESSION_CARDS_NO_NERD_FONT from the settings env in its exact case, whatever its value (a mis-cased Env left as it is), and backs up ~/.claude/themes/clear.json to the run's themes\\ and deletes it, on full installs only; settings.json written once, only on a change. It moves no theme, and since #418 no other step does (Clear-RetiredModSettings writes no state file), and a failure fails the run."
+decided = "#337, #418; split out by #409 (the owner's Q32, 2026-12-19: the installer keeps its cleanups of what older installs left, which change nothing a user chose)"
 
 [feature.installer-retired-skills]
 name = "Installer retired skill folders"
@@ -1051,8 +1051,8 @@ name = "Installer VS Code retired colours cleanup"
 status = "shipped"
 spec = "#409"
 area = "installer-dev"
-does = "Takes back each Campbell terminal colour earlier installs set in VS Code's (and VS Code Insiders') user settings.json (terminal/vscode-retired.json) while it still holds that value, and drops workbench.colorCustomizations when that empties it, so a light VS Code theme's terminal stays light; every other key kept."
-decided = "#324; split out by #409 (the owner's Q32, 2026-12-19: the installer keeps its cleanups of what older installs left, which change nothing a user chose)"
+does = "Takes back each Campbell terminal colour earlier installs set in VS Code's (and VS Code Insiders') user settings.json (terminal/vscode-retired.json) while it still holds that value, and drops workbench.colorCustomizations when that empties it, so a light VS Code theme's terminal stays light; every other key kept, the font and contrast an earlier install set included. Since #418 a step of its own (Remove-VsCodeRetiredColours, step 10, full installs only, no row), which writes the file only on a change and fails the run on a failure."
+decided = "#324, #418; split out by #409 (the owner's Q32, 2026-12-19: the installer keeps its cleanups of what older installs left, which change nothing a user chose)"
 
 [feature.installer-vscode-terminal]
 name = "Installer VS Code terminal"
