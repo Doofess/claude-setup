@@ -1114,6 +1114,37 @@ test('at 60 columns the live check\'s row stays one line as its time grows: the 
   await task.unmount()
 })
 
+const STOPPED = [
+  [60_000, '\u{F0C0} Ran Subagent →  chipp…  · \u{F06A9} Haiku \u{F0E7} medium (stopped) 1m 0s'],
+  [600_000, '\u{F0C0} Ran Subagent →  chip…  · \u{F06A9} Haiku \u{F0E7} medium (stopped) 10m 0s'],
+] as const
+
+for (const [after, drawn] of STOPPED) {
+  test(`at 60 columns a stopped row ${after / 1000}s in drops its tokens last, and its name takes the freed cells back`, async ($, on) => {
+    // #408, Q31 (the owner's, 2026-12-19): ` (stopped)` takes ten cells, so with the activity gone, the gap at one
+    // space and the name down to `…` the row is still 61 cells and more. Only then the token count drops with its
+    // separator, and the name takes back the cells that frees, in the order it gave them up. The words, the chip, the
+    // model, the effort and the time stay.
+    const time = mock.clock(on)
+    engine(on, { usage: { input_tokens: 10_000, output_tokens: 3_000 } }, { status: 'completed' }, 'claude-haiku-4-5')
+    files(on, { [`${PROJECT_AGENTS}/chipper.md`]: definition('chipper', 'purple') })
+    on('session.start', (_, e) => ({ cwd: e.cwd }))
+    await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+    const { agentId } = await spawnAs($, 'chipper', 'tu-chipper')
+    for await (const _ of $.turn.step({ turnId: 'u1', index: 0, model: 'claude-haiku-4-5', effort: 'medium', messageCount: 1, agentId: agentId as string })) {
+      // the chunks are the engine's; the hook reads the result
+    }
+    await time.advance(after)
+
+    // A foreground row that stopped running is over, its time fixed where it stopped.
+    const ui = await $.ui.mount({ ...ROW_AS('tu-chipper', 'chipper', { isRunning: false, isInterrupted: true }), viewport: { columns: 60, rows: 30 } })
+    expect([await line(ui), cells(await line(ui))]).toEqual([drawn, 60])
+    expect((await ui.find({ type: 'Text', text: /^ chipp?… $/ }))?.props).toMatchObject({ color: INK.chipText, backgroundColor: INK.chipPurple })
+    await ui.unmount()
+  })
+}
+
 // A plugin loaded beside the mod: the kit raises `plugin.register` for it as the engine does for a plugin loaded after
 // the mod (d.ts PluginRegisterInput, 2.1.346 at 11670: `name`, and its `root` folder, absolute, which the kit makes).
 test("a plugin's agent is found under the plugin's root, which plugin.register names", { plugins: [{ name: 'designer', register: () => {} }] }, async ($, on) => {
@@ -1454,6 +1485,45 @@ test("a nested agent's row ends two cells short of the top-level body for each l
   expect(await width(deepest.agentId as string, inner.agentId)).toEqual([true, 96])
   // A parent the mod never saw: one level, as far as it knows.
   expect(await width('never-seen', 'unknown-parent')).toEqual([true, 98])
+})
+
+test('a task-list row nested ten levels in at 60 columns drops its tokens last, and its name takes the freed cells back', async ($, on) => {
+  // #408, Q31 (the owner's, 2026-12-19), as on the transcript's row: ten levels of connector leave a 60-column body 40
+  // cells, too few for a 51-cell head and its time and tokens once the activity is gone, the gap at one space and the
+  // name down to `…`. The token count drops with its separator; the name takes back what that frees.
+  const time = mock.clock(on)
+  mock.env(on, ICONS)
+  on('session.cwd', () => ({ value: 'C:/dev' }))
+  // Each spawn its own id, so each agent's parent is one the mod knows (d.ts 2.1.348, `parentAgentId` at 196 and 667).
+  on('agent.spawn', (_, e) => ({ model: 'claude-sonnet-5-5', agentId: `id-${e.tool_use_id}` }))
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>engine</Text>
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  let parent: string | undefined
+
+  for (let level = 0; level < 10; level++) {
+    const spawned = await $.agent.spawn({ prompt: 'p', description: 'd', subagentType: 'worker', tool_use_id: `o${level}`, background: true, ...(parent === undefined ? {} : { parentAgentId: parent }) } as never)
+    parent = spawned.agentId as string
+  }
+
+  await time.advance(65_000)
+  const info = { parentId: parent, type: 'implementation-reviewer', model: 'claude-opus-5-5', effort: 'xhigh', label: 'Reading the spec', tokenCount: 13_800, startTime: 5_000 }
+  const drawn = async () => {
+    const ui = await $.ui.mount(TASK('never-seen', info, 60))
+    const text = await line(ui)
+    await ui.unmount()
+
+    return [text, cells(text)]
+  }
+
+  expect(await drawn()).toEqual(['Subagent → imple… · \u{F06A9} Opus \u{F0E7} xhigh 1m 0s', 40])
+  await time.advance(540_000)
+  expect(await drawn()).toEqual(['Subagent → impl… · \u{F06A9} Opus \u{F0E7} xhigh 10m 0s', 40])
 })
 
 test("the engine keeps a hidden row, one its person's settings draw, a teammate's, and every other surface's", async ($, on) => {

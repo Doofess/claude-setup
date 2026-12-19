@@ -95,12 +95,25 @@ const NARROW_GAP = 1
 
 /**
  * How a row with no room for its activity fits `spare` cells (its columns less its head and tail, no gap): the gap
- * before the tail, at most `widest` and at least NARROW_GAP, and the cells the name must give up after it.
+ * before the tail, at most `widest` and at least NARROW_GAP, then the cells the name gives up, at most `name` (it
+ * keeps its `…`). Where that is not enough, last of all the token count drops with its separator, `tokens` cells, and
+ * the name takes back what that frees, before the gap does (#408, the owner's Q30 and Q31).
  */
-const narrowFit = (spare: number, widest: number): { gap: number; over: number } => {
-  const gap = Math.max(NARROW_GAP, Math.min(widest, spare))
+const narrowFit = (spare: number, widest: number, name: number, tokens: number): { gap: number; over: number; tokens: boolean } => {
+  const fit = (cells: number) => {
+    const gap = Math.max(NARROW_GAP, Math.min(widest, cells))
 
-  return { gap, over: Math.max(0, gap - spare) }
+    return { gap, over: Math.max(0, gap - cells) }
+  }
+  const kept = fit(spare)
+
+  if (kept.over <= name || tokens === 0) {
+    return { gap: kept.gap, over: Math.min(name, kept.over), tokens: true }
+  }
+
+  const dropped = fit(spare + tokens)
+
+  return { gap: dropped.gap, over: Math.min(name, dropped.over), tokens: false }
 }
 
 /** One run of an agent row's Text: its words, colours and boldness. */
@@ -2017,16 +2030,18 @@ export const register: Register = on => {
       // The agent's name on a chip of the colour its definition sets (#331, #348), else in the text colour.
       const full = await drawnHead($, ink, defs, waiting, row, none, 'transcript')
       const mark = isInterrupted ? ' (stopped)' : isErrored ? ' ✗' : ''
-      const figures = `${row.elapsed} · ${row.tokens}`
+      const tokens = ` · ${row.tokens}`
       // The row's cells but for the activity, its gap and the gap before the time.
-      const spare = columns - (icon(none, '\u{F0C0}').length + cellsOf(full) + mark.length + figures.length)
+      const spare = columns - (icon(none, '\u{F0C0}').length + cellsOf(full) + mark.length + row.elapsed.length + tokens.length)
       const room = spare - ACTION_GAP - TAIL_GAP
 
       // The activity is cut first; with no cell left for it, it drops whole with its gap, then the gap before the time
-      // narrows to one space, then the name shortens, so the row stays one line (#408, Q30, the owner's: the engine
-      // wraps a row wider than its columns, and puts nothing before a ToolUse tree, 2.1.353).
-      const fit = room >= 1 ? { gap: TAIL_GAP, over: 0 } : narrowFit(spare, TAIL_GAP)
+      // narrows to one space, then the name shortens, then last of all the tokens drop, so the row stays one line
+      // (#408, the owner's Q30 and Q31: the engine wraps a row wider than its columns, and puts nothing before a ToolUse
+      // tree, 2.1.353).
+      const fit = room >= 1 ? { gap: TAIL_GAP, over: 0, tokens: true } : narrowFit(spare, TAIL_GAP, row.type.length - 1, tokens.length)
       const head = fit.over > 0 ? await drawnHead($, ink, defs, waiting, row, none, 'transcript', fit.over) : full
+      const figures = fit.tokens ? `${row.elapsed}${tokens}` : row.elapsed
 
       return (
         <Box flexDirection="row">
@@ -2115,7 +2130,10 @@ export const register: Register = on => {
 
     const row = agentRow(seen, now)
     const full = await drawnHead($, ink, defs, waiting, row, none, 'taskList')
-    const tail = record === undefined && !running ? row.tokens : `${row.elapsed} · ${row.tokens}`
+    // A finished agent the mod never saw has no time to keep: its tokens alone, which then never drop.
+    const time = record === undefined && !running ? undefined : row.elapsed
+    const tokens = time === undefined ? row.tokens : ` · ${row.tokens}`
+    const whole = `${time ?? ''}${tokens}`
     // `columns` is a top-level row's body; a nested row's connector takes NEST_CELLS of them a level (d.ts 2.1.348,
     // AgentRow). The levels: its parent, then each parent's own as the mod saw it spawn (a parent it never saw ends the
     // count).
@@ -2127,14 +2145,19 @@ export const register: Register = on => {
 
     const columns = props.columns === undefined ? undefined : props.columns - NEST_CELLS * depth
     // The row's cells but for the activity, its gap and the gap before the right column.
-    const spare = columns === undefined ? Number.POSITIVE_INFINITY : columns - cellsOf(full) - tail.length
+    const spare = columns === undefined ? Number.POSITIVE_INFINITY : columns - cellsOf(full) - whole.length
     const room = spare - ACTION_GAP - TAIL_GAP
     // The activity is cut first; with no cell left for it, it drops whole with its gap, then the gap before the right
-    // column narrows to one space, then the name shortens (#408, Q30, the owner's), as on the transcript's.
+    // column narrows to one space, then the name shortens, then last of all the tokens drop (#408, the owner's Q30 and
+    // Q31), as on the transcript's; the gap still reaches the body's right edge.
     const action = room >= 1 ? `${' '.repeat(ACTION_GAP)}${cut(row.action, room)}` : ''
-    const fit = room >= 1 ? { gap: Math.max(TAIL_GAP, spare - [...action].length), over: 0 } : narrowFit(spare, spare)
+    const fit =
+      room >= 1
+        ? { gap: Math.max(TAIL_GAP, spare - [...action].length), over: 0, tokens: true }
+        : narrowFit(spare, Number.POSITIVE_INFINITY, row.type.length - 1, time === undefined ? 0 : tokens.length)
     const head = fit.over > 0 ? await drawnHead($, ink, defs, waiting, row, none, 'taskList', fit.over) : full
     const gap = columns === undefined ? TAIL_GAP : fit.gap
+    const tail = fit.tokens ? whole : (time ?? '')
 
     return (
       <Box flexDirection="row">

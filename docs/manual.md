@@ -115,7 +115,8 @@ The font is read when the session starts, so a font change needs a restart. In a
   those lines as they are.
 - **Agents** get a row showing the agent type, its model and effort, what it's doing right now, how long it has been
   running and how many tokens it has used. On a narrow window the row stays one line: what it's doing is cut first,
-  then left out, then the gap before the time narrows to one space, then the agent's name shortens with `…`, in the
+  then left out, then the gap before the time narrows to one space, then the agent's name shortens with `…`, and
+  only where even that is not enough does the token count drop, the name taking back the room that frees, in the
   transcript and the task list alike. Its icon and verb (`Running Subagent`, then `Ran Subagent`) are in the
   permission colour too, and an arrow (`→`) in the text colour follows the verb before the agent's name. The model and effort
   are drawn in the mod's own colours, as on its status bar but held still and with Fable in red: Opus, Sonnet, Haiku and Fable each in a
