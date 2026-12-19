@@ -16,7 +16,7 @@ import {
   shortRepo,
   tracks,
 } from '../hooks/register'
-import { CWD, copy, engine, measure, NOW, plain, type Raise, STATUS, start, USER_SETTINGS, usage } from './engine'
+import { CWD, copy, engine, HINT_ROW, measure, NOW, plain, type Raise, STATUS, start, themeHint, themeSetting, USER_SETTINGS, usage } from './engine'
 
 /** The palette on the dark reference background, which a session that finds no other draws on. */
 const INK = palette(REFERENCE)
@@ -36,7 +36,7 @@ test('the bar draws the demo figures in the status line', async ($, on) => {
 })
 
 const DEMO_ROW =
-  '  Doofess/claude-setup    main │   Opus   high │   ████████ 42%  112k/267k │   5H ████████ 23%  → 2h10m │   7D ████████ 41%  → 3d4h │ $ 1.23 │   1h33m'
+  '  Doofess/claude-setup  Branch → main │   Opus   high │   ████████ 42%  112k/267k │   5H ████████ 23%  → 2h10m │   7D ████████ 41%  → 3d4h │ $ 1.23 │   1h33m'
 
 /** The bar at `columns`, its whole text and its spans (each Text but the one that holds them). */
 const drawn = async ($: Raise, columns: number, text: string | null = null) => {
@@ -52,7 +52,6 @@ const spanOf = (spans: { text: string; color: unknown; bold: unknown }[], text: 
 const ICON = {
   github: '\u{F09B} ',
   gitlab: '\u{F296} ',
-  branch: '\u{E0A0} ',
   robot: '\u{F06A9} ',
   bolt: '\u{F0E7} ',
   ctx: '\u{F1C0} ',
@@ -60,14 +59,15 @@ const ICON = {
   fiveHour: '\u{F017} ',
 }
 
-test('with BETTER_TUI_NERD_FONT at 0, short words replace the icons and the rest of the line is the same', async ($, on) => {
+test('with BETTER_TUI_NERD_FONT at 0, Symbol icons replace the Nerd Font icons and the rest of the line is the same', async ($, on) => {
+  // #414 (spec #409): repo ⚷, model ✻, effort ↯, context ≡, 5-hour ◷, 7-day ▦, session time ◴, each and a space.
   engine(on, { env: { BETTER_TUI_NERD_FONT: '0' } })
   await start($)
 
   const { line } = await drawn($, 200)
-  expect(line).toBe('Doofess/claude-setup  main │ Opus · high │ ctx ████████ 42%  112k/267k │ 5H ████████ 23%  → 2h10m │ 7D ████████ 41%  → 3d4h │ $ 1.23 │ Time : 1h33m')
+  expect(line).toBe('⚷ Doofess/claude-setup  Branch → main │ ✻ Opus ↯ high │ ≡ ████████ 42%  112k/267k │ ◷ 5H ████████ 23%  → 2h10m │ ▦ 7D ████████ 41%  → 3d4h │ $ 1.23 │ ◴ 1h33m')
   // No private-use (Nerd Font) code point: it reads the same in Consolas or Cascadia Mono.
-  expect([...line].filter(c => (c.codePointAt(0) ?? 0) > 0x2fff)).toEqual([])
+  expect(line).toBe(plain(line))
 })
 
 test('the window meters name their window once, in the meter\'s colour', async ($, on) => {
@@ -81,13 +81,13 @@ test('the window meters name their window once, in the meter\'s colour', async (
 })
 
 test('leftover room is filled again with smaller pieces', async ($, on) => {
-  // At 122 cells the 7-day reset drops before the 5-hour one, but once the 5-hour reset (one cell wider) has gone
-  // too, the 7-day reset fits again and comes back.
+  // At 129 cells the 7-day reset drops before the 5-hour one, but once the 5-hour reset (one cell wider) has gone
+  // too, the 7-day reset fits again and comes back (122 before #414's `Branch →`, 7 cells wider than the icon).
   engine(on)
   await start($)
 
-  const { line } = await drawn($, 122)
-  expect([...line].length).toBe(122)
+  const { line } = await drawn($, 129)
+  expect([...line].length).toBe(129)
   expect(line).not.toContain('$ 1.23')
   expect(line).not.toContain('→ 2h10m')
   for (const piece of ['Doofess/claude-setup', 'high', '→ 3d4h']) {
@@ -104,56 +104,78 @@ test('the model and its effort stay together', async ($, on) => {
   expect(line).toContain('high')
 })
 
-test('the pieces drop by importance, and the branch, model and context always stay, the repo giving up its cells first', async ($, on) => {
-  engine(on)
-  await start($)
-  const markers = { 'session time': '1h33m', cost: '$ 1.23', '7d reset': '→ 3d4h', '5h reset': '→ 2h10m', '7d meter': '41%', '5h meter': '23%' }
-  const goneAt: Record<string, number> = {}
-  let repoGone: number | undefined
+// With the Nerd Font icons and the Symbol icons alike (BETTER_TUI_NERD_FONT at 1, then 0), each icon one cell.
+for (const font of ['1', '0']) {
+  test(`the pieces drop by importance, the repo giving up its cells first, and the context always stays whole (BETTER_TUI_NERD_FONT=${font})`, async ($, on) => {
+    engine(on, { env: { BETTER_TUI_NERD_FONT: font } })
+    await start($)
+    // In the order they go: the session time first, the branch last (the owner's Q40, #414: the effort, the model and
+    // the branch move whole to the hint line once all else has, so the engine cuts no figure).
+    const markers = {
+      'session time': '1h33m',
+      cost: '$ 1.23',
+      '7d reset': '→ 3d4h',
+      '5h reset': '→ 2h10m',
+      '7d meter': '41%',
+      '5h meter': '23%',
+      effort: 'high',
+      model: 'Opus',
+      branch: 'Branch',
+    }
+    const goneAt: Record<string, number> = {}
+    let repoGone: number | undefined
+    // The context meter alone, its icon and the space after it, a cell each.
+    const context = [...'  ████████ 42%  112k/267k'].length
 
-  for (let columns = 200; columns > 10; columns--) {
-    const line = plain((await drawn($, columns)).line)
+    for (let columns = 200; columns > 10; columns--) {
+      const line = plain((await drawn($, columns)).line)
 
-    for (const [name, marker] of Object.entries(markers)) {
-      if (!line.includes(marker) && goneAt[name] === undefined) {
-        goneAt[name] = columns
+      for (const [name, marker] of Object.entries(markers)) {
+        if (!line.includes(marker) && goneAt[name] === undefined) {
+          goneAt[name] = columns
+        }
       }
+
+      // The repo gives up its cells first and the branch, past it, keeps its first letter at least; once the line is
+      // too wide even so, the repo goes, for good (the owner's Q89, #317).
+      const repo = /^⚷? *(?:Doofess\/)?c/.test(line)
+      repoGone ??= repo ? undefined : columns
+      expect([columns, repo]).toEqual([columns, repoGone === undefined])
+
+      // The context stays, and wherever it fits alone the line fits the row, so the engine cuts no figure.
+      expect([columns, line.includes('42%  112k/267k') || columns < context]).toEqual([columns, true])
+      expect([columns, [...line].length <= columns || columns < context]).toEqual([columns, true])
+
+      // While the branch is drawn it keeps its first letter at least.
+      expect([columns, !line.includes('Branch') || / m(?:ain|a?i?…) │/.test(line)]).toEqual([columns, true])
     }
 
-    for (const stays of ['Opus', '42%', '112k/267k']) {
-      expect([columns, line.includes(stays)]).toEqual([columns, true])
-    }
+    expect(Object.keys(goneAt)).toEqual(Object.keys(markers))
+    // The effort, the model and the branch go one at a time, after the repo, in that order.
+    expect([goneAt.effort, goneAt.model, goneAt.branch].every((at, i, all) => (repoGone ?? 0) > (at ?? 0) && (i === 0 || (all[i - 1] ?? 0) > (at ?? 0)))).toBe(true)
+    // At a 60-cell footer the repo and the branch at one letter each still leave the line a cell too wide (53 before
+    // #414's `Branch →`, 7 cells wider than the branch icon).
+    expect(repoGone).toBe(60)
+  })
+}
 
-    // The repo gives up its cells first and the branch, past it, keeps its first letter at least; once the line is too
-    // wide even so, the repo goes, for good (the owner's Q89, #317), and the branch stays.
-    const repo = /^ *(?:Doofess\/)?c/.test(line)
-    repoGone ??= repo ? undefined : columns
-    expect([columns, repo]).toEqual([columns, repoGone === undefined])
-    expect([columns, / m(?:ain|a?i?…) │/.test(line), !line.includes('main') && /claude-setup/.test(line)]).toEqual([columns, true, false])
-  }
-
-  expect(Object.keys(goneAt)).toEqual(Object.keys(markers))
-  expect(new Set(Object.values(goneAt)).size).toBeGreaterThan(1)
-  // At a 53-cell footer the repo and the branch at one letter each still leave the line a cell too wide.
-  expect(repoGone).toBe(53)
-})
-
-test('a 116-cell footer keeps the repo whole', async ($, on) => {
+test('a 123-cell footer keeps the repo whole', async ($, on) => {
+  // 116 before #414's `Branch →`.
   engine(on)
   await start($)
 
-  const { line } = await drawn($, 116)
-  expect([...line].length).toBeLessThanOrEqual(116)
+  const { line } = await drawn($, 123)
+  expect([...line].length).toBeLessThanOrEqual(123)
   expect(line).toContain('Doofess/claude-setup')
 })
 
-test('a 56-cell footer keeps the context and the model, and the repo gives up its owner, then most letters', async ($, on) => {
-  // statusbar.py at COLUMNS=60, less its margin of 4.
+test('a 63-cell footer keeps the context and the model, and the repo gives up its owner, then most letters', async ($, on) => {
+  // statusbar.py at COLUMNS=60, less its margin of 4, and the 7 cells #414's `Branch →` adds.
   engine(on)
   await start($)
 
-  const line = plain((await drawn($, 56)).line)
-  expect([...line].length).toBeLessThanOrEqual(56)
+  const line = plain((await drawn($, 63)).line)
+  expect([...line].length).toBeLessThanOrEqual(63)
   for (const stays of ['Opus', 'main', '42%', 'high']) {
     expect(line).toContain(stays)
   }
@@ -167,7 +189,7 @@ test('absent figures leave their pieces out', async ($, on) => {
   })
   await start($)
 
-  expect(plain((await drawn($, 200)).line)).toBe('  Doofess/claude-setup    main │   Opus │   ████████ 0%  0/267k')
+  expect(plain((await drawn($, 200)).line)).toBe('  Doofess/claude-setup  Branch → main │   Opus │   ████████ 0%  0/267k')
 })
 
 test('the cost, the model and the effort are coloured', async ($, on) => {
@@ -193,34 +215,52 @@ test('the repo and its icon are the permission violet, the session time and its 
   expect(ICON.clock).not.toBe(ICON.fiveHour)
 })
 
+/** The Symbol icons (#414, spec #409), each with the palette role its Nerd Font icon is drawn in (the repo's: text). */
+const SYMBOLS = [
+  ['⚷', 'text'], // repo, U+26B7
+  ['✻', 'claude'], // model (Opus), U+273B
+  ['↯', 'error'], // effort (high), U+21AF
+  ['≡', 'meterLow'], // context, U+2261
+  ['◷', 'meterLow'], // 5-hour, U+25F7
+  ['▦', 'meterLow'], // 7-day, U+25A6
+  ['◴', 'permission'], // session time, U+25F4
+] as const
+
 for (const background of [REFERENCE, '#f6f5f3']) {
-  test(`on ${background} in words the session time reads \`Time : <n>\`, Time in the repo's violet, the colon and the time in the text colour`, async ($, on) => {
-    // #389 (the owner's): as an agent row's `Subagent →` heads it (#369), where no Nerd Font is recognised.
+  test(`on ${background} with no Nerd Font each Symbol icon is drawn in its colour, followed by one space`, async ($, on) => {
     engine(on, { env: { BETTER_TUI_NERD_FONT: '0', TERMINAL_BACKGROUND: background } })
     await start($)
     const ink = palette(background)
 
-    const { line, spans } = await drawn($, 200)
-    expect(line).toEndWith('│ $ 1.23 │ Time : 1h33m')
-    const at = spans.findIndex(s => s.text === 'Time')
-    expect(spans.slice(at, at + 3)).toEqual([
-      { text: 'Time', color: ink.permission, bold: false },
-      { text: ' : ', color: ink.text, bold: false },
-      { text: '1h33m', color: ink.text, bold: false },
-    ])
+    const { spans } = await drawn($, 200)
+    for (const [icon, role] of SYMBOLS) {
+      expect([icon, spanOf(spans, `${icon} `)?.color]).toEqual([icon, ink[role]])
+    }
+    // The session time keeps its clock's violet, as with a Nerd Font.
+    expect(spanOf(spans, '1h33m')?.color).toBe(ink.permission)
   })
 }
 
-test('in words under NO_COLOR the session time reads `Time : <n>` with no colour', async ($, on) => {
+test('each Symbol icon is one code point with no Emoji property', () => {
+  // The mod counts a code point as one cell (cellsOf). The Unicode data gives none of these East Asian Wide width:
+  // ⚷ ✻ ↯ ◷ ◴ are Neutral, ≡ and ▦ Ambiguous, as is the → (U+2192) the bar's reset times have drawn since #322,
+  // whose hint-line placements count it as one cell and lined up under their meters in #322's live checks. That
+  // Claude Code counts the seven alike is the live check's (#414).
+  for (const [icon] of SYMBOLS) {
+    expect([icon, [...icon].length, /\p{Emoji}/u.test(icon)]).toEqual([icon, 1, false])
+  }
+})
+
+test('with no Nerd Font under NO_COLOR the Symbol icons are drawn with no colour', async ($, on) => {
   engine(on, { env: { BETTER_TUI_NERD_FONT: '0', NO_COLOR: '1' } })
   await start($)
 
   const { line, spans } = await drawn($, 200)
-  expect(line).toEndWith('│ $ 1.23 │ Time : 1h33m')
+  expect(line).toEndWith('│ $ 1.23 │ ◴ 1h33m')
   expect(spans.filter(s => s.color !== undefined)).toEqual([])
 })
 
-test('a GitLab repo takes GitLab\'s icon and orange, and the words keep the bare name', async ($, on) => {
+test('a GitLab repo takes GitLab\'s icon and orange', async ($, on) => {
   const gitlab = () => ({ vcs: 'git', root: CWD, mainRoot: CWD, revision: 'abc', branch: 'main', defaultBranch: null, remote: 'https://gitlab.com/grp/proj.git' })
   engine(on, { vcs: gitlab })
   await start($)
@@ -231,13 +271,60 @@ test('a GitLab repo takes GitLab\'s icon and orange, and the words keep the bare
   expect(line.startsWith(`${ICON.gitlab}grp/proj  `)).toBe(true)
 })
 
-test('in words, a GitLab repo is its bare name in GitLab\'s orange, with no icon', async ($, on) => {
+test('with no Nerd Font a GitLab repo takes the one repo icon, ⚷ in the text colour, its name in GitLab\'s orange', async ($, on) => {
+  // The owner's Q2: the three repo logos become one plain repo symbol.
   engine(on, { vcs: () => copy('https://gitlab.com/grp/proj.git'), env: { BETTER_TUI_NERD_FONT: '0' } })
   await start($)
 
   const { line, spans } = await drawn($, 200)
-  expect(line.startsWith('grp/proj  main │ ')).toBe(true)
+  expect(line.startsWith('⚷ grp/proj  Branch → main │ ')).toBe(true)
+  expect(spanOf(spans, '⚷ ')?.color).toBe(INK.text)
   expect(spanOf(spans, 'grp/proj')?.color).toBe(INK.gitlab)
+})
+
+// Linux's standard font (DejaVu Sans Mono) has no ⚷ (U+26B7); Windows Terminal draws it from Segoe UI Symbol, under WSL
+// too (the Fable agent's DirectWrite probe of 2026-12-19, Cascadia Mono and Consolas alike).
+for (const [platform, marker] of [
+  ['linux', 'Repo → '],
+  ['wsl', '⚷ '],
+  ['windows', '⚷ '],
+  ['macos', '⚷ '],
+] as const) {
+  test(`with no Nerd Font on ${platform} the repo reads \`${marker}<owner/name>\``, async ($, on) => {
+    engine(on, { env: { BETTER_TUI_NERD_FONT: '0' }, platform: () => platform })
+    await start($)
+
+    expect((await drawn($, 200)).line).toStartWith(`${marker}Doofess/claude-setup  Branch → main │ ✻ Opus`)
+  })
+}
+
+test('`Repo →` is in the text colour and the repo keeps its own', async ($, on) => {
+  engine(on, { env: { BETTER_TUI_NERD_FONT: '0' }, platform: () => 'linux' })
+  await start($)
+
+  expect((await drawn($, 200)).spans.slice(0, 3)).toEqual([
+    { text: 'Repo', color: INK.text, bold: false },
+    { text: ' → ', color: INK.text, bold: false },
+    { text: 'Doofess/claude-setup', color: INK.permission, bold: false },
+  ])
+})
+
+test('after a hot reload (no session.start) the bar draws `Repo →` until the platform is read after the draw, then ⚷', async ($, on) => {
+  const time = engine(on, { env: { BETTER_TUI_NERD_FONT: '0' }, platform: () => 'windows' })
+  await measure($)
+
+  const ui = await $.ui.mount(STATUS(200))
+  expect(await bar(ui)).toStartWith('Repo → Doofess/claude-setup')
+  await time.advance(1)
+  expect(await bar(ui)).toStartWith('⚷ Doofess/claude-setup')
+  await ui.unmount()
+})
+
+test('with a Nerd Font on Linux the repo keeps its Nerd Font icon', async ($, on) => {
+  engine(on, { platform: () => 'linux' })
+  await start($)
+
+  expect((await drawn($, 200)).line).toStartWith(`${ICON.github}Doofess/claude-setup  Branch → main`)
 })
 
 test('a self-hosted GitLab remote, over ssh with a port, takes the GitLab look too', async ($, on) => {
@@ -259,7 +346,7 @@ test('outside a repo there is no repo or branch; a detached head shows its short
 
   copy = { vcs: 'git', root: CWD, mainRoot: CWD, revision: '0123456789abcdef', branch: null, defaultBranch: null, remote: null }
   await measure($)
-  expect(plain((await drawn($, 200)).line).startsWith('  0123456 │   Opus')).toBe(true)
+  expect(plain((await drawn($, 200)).line).startsWith('Branch → 0123456 │   Opus')).toBe(true)
 })
 
 test('the model icon is the robot, in the model\'s colour, or the text colour for a model with no family', async ($, on) => {
@@ -409,14 +496,23 @@ const steps = async ($: Raise, effort?: string) => {
   }
 }
 
-test('the branch icon is the meters\' yellow and the name the text colour', async ($, on) => {
-  engine(on)
-  await start($)
+// #414 (the owner's Q11, Q17): the branch is a word label with any font, as the `Time` label was.
+for (const font of ['1', '0']) {
+  test(`the branch reads \`Branch → <name>\`, Branch in the meters' yellow, the arrow and the name the text colour (BETTER_TUI_NERD_FONT=${font})`, async ($, on) => {
+    engine(on, { env: { BETTER_TUI_NERD_FONT: font } })
+    await start($)
 
-  const { spans } = await drawn($, 200)
-  expect(spanOf(spans, ICON.branch)?.color).toBe(INK.meterMid)
-  expect(spanOf(spans, 'main')?.color).toBe(INK.text)
-})
+    const { line, spans } = await drawn($, 200)
+    const at = spans.findIndex(s => s.text === 'Branch')
+    expect(spans.slice(at, at + 3)).toEqual([
+      { text: 'Branch', color: INK.meterMid, bold: false },
+      { text: ' → ', color: INK.text, bold: false },
+      { text: 'main', color: INK.text, bold: false },
+    ])
+    // No branch icon in either set.
+    expect(line).not.toContain('\u{E0A0}')
+  })
+}
 
 test('a meter\'s icon and figures take its level\'s colour, its blocks the level\'s fill and track', async ($, on) => {
   let used = 42
@@ -453,14 +549,7 @@ test('a meter\'s icon and figures take its level\'s colour, its blocks the level
 /** Today's meter tracks on the dark reference (statusbar.py's LEVELS), each its fill's hue at a third of the brightness. */
 const trackColours = () => ({ low: '#194325', mid: '#4e4314', high: '#48281d', max: '#55242b' })
 
-test('in words the context meter\'s word takes its colour', async ($, on) => {
-  engine(on, { env: { BETTER_TUI_NERD_FONT: '0' } })
-  await start($)
-
-  expect(spanOf((await drawn($, 200)).spans, 'ctx ')?.color).toBe(INK.meterLow)
-})
-
-// In icons and in words (BETTER_TUI_NERD_FONT at 1, then 0).
+// In Nerd Font icons and in Symbol icons (BETTER_TUI_NERD_FONT at 1, then 0).
 for (const font of ['1', '0']) {
   test(`everything visible has a colour, the separators and reset times the text colour, nothing dim (BETTER_TUI_NERD_FONT=${font})`, async ($, on) => {
     engine(on, { env: { BETTER_TUI_NERD_FONT: font } })
@@ -504,20 +593,22 @@ test('with NO_COLOR set, the bar draws no colour', async ($, on) => {
  * 2026-12-13-mod-statusbar-port-refresh-2.1.346.md, "Width").
  */
 const AT_80 = 80 - 4
-const narrow = (on: Parameters<typeof engine>[0], branch: string) =>
+const narrow = (on: Parameters<typeof engine>[0], branch: string, env: Record<string, string> = {}) =>
   engine(on, {
     usage: () => usage({ context: { tokens: 37_000, window: 1_000_000 }, rateLimits: [], cost: undefined }),
     label: () => 'Opus 5.5',
     vcs: () => copy('https://github.com/Doofess/claude-setup.git', branch),
     files: { [USER_SETTINGS]: { autoCompactWindow: 400_000, effortLevel: 'high' } },
+    env,
   })
 
-test('at an 80-column window the bar keeps its pieces, the repo cut to fit', async ($, on) => {
+test('at an 80-column window the bar keeps its pieces, the repo cut to fit, then the branch', async ($, on) => {
   narrow(on, 'mod-statusbar-317')
   await start($)
 
-  // statusbar.py's row in the live check's B80.png, on the integration tip.
-  expect(plain((await drawn($, AT_80)).line)).toBe('  claud…    mod-statusbar-317 │   Opus 5.5   high │   ████████ 10%  37k/367k')
+  // statusbar.py's row in the live check's B80.png, on the integration tip, was `  claud…    mod-statusbar-317 │ …`:
+  // #414's `Branch →` takes 7 cells more, 4 of them the repo's, down to one letter, and 3 off the branch's end.
+  expect(plain((await drawn($, AT_80)).line)).toBe('  c…  Branch → mod-statusbar… │   Opus 5.5   high │   ████████ 10%  37k/367k')
 })
 
 test('a branch too long for the window is cut with an ellipsis once the repo is at its shortest, so no piece is cut by the engine', async ($, on) => {
@@ -527,7 +618,7 @@ test('a branch too long for the window is cut with an ellipsis once the repo is 
   await start($)
 
   const line = plain((await drawn($, AT_80)).line)
-  expect(line).toBe('  c…    worktree-agent-ae669… │   Opus 5.5   high │   ████████ 10%  37k/367k')
+  expect(line).toBe('  c…  Branch → worktree-agen… │   Opus 5.5   high │   ████████ 10%  37k/367k')
   expect([...line].length).toBe(AT_80)
 
   // The fit is the footer row's `columns`, not the window's: `viewport.columns` is the whole surface (d.ts
@@ -541,22 +632,53 @@ test('where the repo and branch at their shortest still leave the line too wide,
   // Live at 60 columns on a worktree branch (c60.png, the live check of f3c5690): `c… │ w… │ … 37k/36…`, the pieces
   // that always stay a cell over the 56-cell footer even with the repo and the branch at one letter each, and the
   // engine cut the context's figure. The repo goes then, not the branch (the owner's Q89, #317: the repo does not
-  // change in a session, and the branch tells worktrees and pull requests apart).
+  // change in a session, and the branch tells worktrees and pull requests apart). Since #414's `Branch →`, 7 cells
+  // wider than the branch icon, that is a 64-column window, at which the branch takes back the repo's room.
   narrow(on, 'worktree-agent-ae6698831d44487a6')
+  await start($)
+
+  const line = plain((await drawn($, 64 - 4)).line)
+  expect(line).toBe('Branch → wor… │   Opus 5.5   high │   ████████ 10%  37k/367k')
+  expect([...line].length).toBe(60)
+})
+
+// The owner's Q40 (2026-12-19): `Branch →` stays, and no figure is ever cut by the engine at the row's edge; a piece
+// that does not fit moves whole to the hint line. Names the bar shortens itself with `…` are fine.
+for (const font of ['1', '0']) {
+  for (const branch of ['mod-statusbar-317', 'worktree-agent-ae6698831d44487a6']) {
+    test(`at 60 and 80 columns no figure is cut, the context whole on the bar (BETTER_TUI_NERD_FONT=${font}, branch ${branch})`, async ($, on) => {
+      narrow(on, branch, { BETTER_TUI_NERD_FONT: font })
+      await start($)
+
+      for (const columns of [60, 80]) {
+        const line = plain((await drawn($, columns - 4)).line)
+        // The line fits the footer row, so the engine cuts nothing, and it ends with the context's whole figure.
+        expect([columns, [...line].length <= columns - 4, /│ [ ≡] ████████ 10% {2}37k\/367k$/.test(line)]).toEqual([columns, true, true])
+      }
+    })
+  }
+}
+
+test('at 60 columns the effort moves whole to the hint line, the branch takes back the room it leaves and the context stays whole', async ($, on) => {
+  // c60.png's world (the live check of f3c5690): the repo, the branch at one letter, the model, the effort and the
+  // context are 58 cells with #414's `Branch →`, 2 over the 56-cell footer.
+  const time = narrow(on, 'worktree-agent-ae6698831d44487a6')
   await start($)
 
   const line = plain((await drawn($, 60 - 4)).line)
-  expect(line).toBe('  worktr… │   Opus 5.5   high │   ████████ 10%  37k/367k')
-  expect([...line].length).toBe(56)
+  expect(line).toBe('Branch → worktr… │   Opus 5.5 │   ████████ 10%  37k/367k')
+  await time.advance(100)
+  const ui = await $.ui.mount(HINT_ROW('? for shortcuts', 60))
+  expect(plain((await ui.findAll({ type: 'Text' }))[0]?.text)).toContain(' high')
+  await ui.unmount()
 })
 
-test('where even without the repo the line cannot fit, the repo stays gone and the engine cuts the line at the row\'s edge', async ($, on) => {
-  // The manual's 40-column picture (statusbar-narrow.png): the branch cut to w…, then the model with its effort and
-  // the context meter, itself cut by the engine.
+test('at 40 columns the model and the branch move too, and the context alone stays whole on the bar', async ($, on) => {
+  // The manual's 40-column picture (statusbar-narrow.png) showed the context meter cut by the engine.
   narrow(on, 'worktree-agent-ae6698831d44487a6')
   await start($)
 
-  expect(plain((await drawn($, 40 - 4)).line)).toStartWith('  w… │   Opus 5.5   high │ ')
+  expect(plain((await drawn($, 40 - 4)).line)).toBe('  ████████ 10%  37k/367k')
 })
 
 const FIVE = (percentUsed: number, inMs?: number) => ({
@@ -1140,6 +1262,69 @@ test('an effort level the bar does not know is drawn in the text colour, its bol
   await steps($, 'odd')
   const { spans } = await drawn($, 200)
   expect([spanOf(spans, ICON.bolt)?.color, spanOf(spans, 'odd')?.color]).toEqual([INK.text, INK.text])
+})
+
+// The theme mismatch hint (#415) is a row of the status line's own, in the palette's text colour: an engine toast is
+// drawn in the theme's grey, which the mismatched theme leaves unreadable (#415's live checks on 2.1.353: the toast's
+// title and the bar line's text #a8a8a8 on #f6f5f3 at 2.18:1, #5f5f5f on #0c0c0c at 3.06:1).
+for (const [theme, background, terminal] of [
+  ['dark', '#f6f5f3', 'light'],
+  ['light', '#0c0c0c', 'dark'],
+] as const) {
+  test(`a ${theme} theme on ${background}: the hint is the status line's first row for 15 s, in the text colour, the bar under it`, async ($, on) => {
+    const toasts: unknown[] = []
+    // d.ts 2.1.352 'ui.toast' at 10432, its result void at 10873.
+    on('ui.toast', (_, e) => {
+      toasts.push(e)
+      return { value: undefined }
+    })
+    themeSetting(on, () => theme)
+    const time = engine(on, { env: { TERMINAL_BACKGROUND: background } })
+    await start($)
+
+    const text = `better-tui: This terminal is ${terminal} but your theme is ${theme}: pick Auto in /theme`
+    expect(await themeHint($)).toEqual({ text, color: palette(background).text })
+    const ui = await $.ui.mount(STATUS(200))
+    const rows = (await ui.findAll({ type: 'Text' })).filter(t => t.text === text || plain(t.text) === DEMO_ROW)
+    expect(rows.map(t => t.text === text)).toEqual([true, false])
+    await ui.unmount()
+    expect(toasts).toEqual([])
+
+    await time.advance(14_000)
+    expect((await themeHint($))?.text).toBe(text)
+    await time.advance(1_000)
+    expect(await themeHint($)).toBeUndefined()
+    const after = await $.ui.mount(STATUS(200))
+    expect(plain(await bar(after))).toBe(DEMO_ROW)
+    await after.unmount()
+  })
+}
+
+test("after a hot reload, which drops the hint's timer, the hint ends by the bar's first gather past its time", async ($, on) => {
+  // A reload keeps `$.state` and raises no session.start (the plugin-authoring skill, 2.1.352): the hint the session's
+  // start stored stays, with nothing to end it. Its stored value, as `state.get` answers it (d.ts StateGetResult).
+  const text = 'better-tui: This terminal is light but your theme is dark: pick Auto in /theme'
+  on('*', (_, e, next) => {
+    const stored = next.is('state.get', e) && e.plugin === 'better-tui' && e.key === 'themeHint'
+    return stored ? ({ value: { value: { text, until: NOW + 15_000 }, version: 1 } } as never) : next(e as never)
+  })
+  const time = engine(on)
+  await measure($)
+  expect((await themeHint($))?.text).toBe(text)
+
+  await time.advance(15_000)
+  await measure($)
+  expect(await themeHint($)).toBeUndefined()
+})
+
+test('a status line with one row to spare draws the bar alone, and no hint', async ($, on) => {
+  themeSetting(on, () => 'dark')
+  engine(on, { env: { TERMINAL_BACKGROUND: '#f6f5f3' } })
+  await start($)
+
+  // d.ts 2.1.352 StatusLine.maxRows (15834): five at most, fewer where more would push the hint line off the screen.
+  expect(await themeHint($, 1)).toBeUndefined()
+  expect(await themeHint($, 2)).toBeDefined()
 })
 
 test('a session start that is not a time draws no session time, and the rest of the bar stays', async ($, on) => {

@@ -566,9 +566,11 @@ function distanceOf(a: Rgb, b: Rgb): number {
  * greyer background, past a word fill it starts lighter than). So DIFF_TEXT_LIGHT reads on it as on the word fill, or
  * better.
  */
-function lineFrom(start: Rgb, wordFill: Rgb): Rgb {
+function lineFrom(start: Rgb, wordFill: Rgb, kind: Kind = 'light'): Rgb {
   const word = luminance(wordFill)
-  const apart = (fill: Rgb) => luminance(fill) > word && distanceOf(fill, wordFill) >= WORD_STEP
+  // On a dark background the line fill is the darker of the two, nearer the background, and darkens (#416).
+  const nearer = (fill: Rgb) => (kind === 'light' ? luminance(fill) > word : luminance(fill) < word)
+  const apart = (fill: Rgb) => nearer(fill) && distanceOf(fill, wordFill) >= WORD_STEP
 
   if (apart(start)) {
     return start
@@ -577,10 +579,74 @@ function lineFrom(start: Rgb, wordFill: Rgb): Rgb {
   const [l, chroma, hue] = oklch(start)
 
   return colourAt(
-    searchLightness(l, 1, mid => apart(colourAt(mid, chroma, hue))),
+    searchLightness(l, kind === 'light' ? 1 : 0, mid => apart(colourAt(mid, chroma, hue))),
     chroma,
     hue,
   )
+}
+
+/**
+ * A fill under words in `ink` on a dark background: `start` where `ink` reads on it at READABLE, else darkened by
+ * lightness alone, its chroma giving way only where sRGB has no room, to the lightest at which it does (#416; on a light
+ * background a changed-word fill is lightened instead, `wordFillOn`).
+ */
+function darkFillFrom(start: Rgb, ink: Rgb): Rgb {
+  const text = luminance(ink)
+  const reads = (fill: Rgb) => ratio(text, luminance(fill)) >= READABLE
+
+  if (reads(start)) {
+    return start
+  }
+
+  const [l, chroma, hue] = oklch(start)
+
+  return colourAt(
+    searchLightness(l, 0, mid => reads(colourAt(mid, chroma, hue))),
+    chroma,
+    hue,
+  )
+}
+
+/**
+ * The colours of a diff the mod draws itself (#416): its text, each line fill (`added`, `removed`) and the changed-word
+ * fill drawn inside it (`addedWord`, `removedWord`), each `#rrggbb`.
+ */
+export type DiffInk = Readonly<{ text: string; added: string; removed: string; addedWord: string; removedWord: string }>
+
+let lastDiff: { background: string; ink: DiffInk } | undefined
+
+/**
+ * A diff's colours on `background` (#416), from the dark theme's four diff fills: the text the palette's, and each
+ * changed-word fill further from the background than its line fill, at least WORD_STEP from it, with the text reading
+ * at READABLE on all four. On a light background they are 1.1.6's (#403, #405): the word fill lightened until the diff's
+ * text there (DIFF_TEXT_LIGHT, which the palette's near-black only betters) reads on it, the line fill lighter still
+ * (`lineFrom`), as the generated light theme holds them. On a dark one each fill is first as colour correction moves
+ * it, then the word fill darkened until the text reads on it, and the line fill darkened until it is the darker of the
+ * two and WORD_STEP from the word fill (on REFERENCE neither moves: the dark theme's own). Built once per background.
+ */
+export function diffInk(background: string): DiffInk {
+  const key = background.toLowerCase()
+
+  if (lastDiff?.background === key) {
+    return lastDiff.ink
+  }
+
+  const text = palette(key).text
+  const kind = kindOf(key)
+  const fills = Object.fromEntries(
+    (Object.entries(DIFF_LINES) as [DiffLine, DiffWord][]).flatMap(([line, word]) => {
+      const wordFill = kind === 'light' ? wordFillOn(word, key) : darkFillFrom(rgbOf(correct(REFERENCE_COLOURS[word], key)), rgbOf(text))
+
+      return [
+        [line, hexOf(lineFrom(rgbOf(correct(REFERENCE_COLOURS[line], key)), wordFill, kind))],
+        [word, hexOf(wordFill)],
+      ]
+    }),
+  ) as Record<DiffLine | DiffWord, string>
+  const ink: DiffInk = { text, added: fills.diffAdded, removed: fills.diffRemoved, addedWord: fills.diffAddedWord, removedWord: fills.diffRemovedWord }
+  lastDiff = { background: key, ink }
+
+  return ink
 }
 
 /**

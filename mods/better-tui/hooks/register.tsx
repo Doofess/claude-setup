@@ -21,10 +21,11 @@ import {
   settingsFiles,
   type Span,
 } from './bar'
-import { envBackground, fragmentFolders, isSettingsText, readBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from './background'
+import { envBackground, fragmentFolders, isSettingsText, readBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile, themeKind } from './background'
 import { nerdFont, terminalFont, vscodeFont, vscodeSettings } from './font'
-import { type AgentColour, chipFill, chipOf, conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks, type Palette, type Role } from './colour'
+import { type AgentColour, chipFill, chipOf, conversions, correct, diffInk, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks, type Palette, type Role } from './colour'
 import { addPlugin, colourOf, type Definitions, definitions, keptColour, lookedUpBefore } from './definitions'
+import { diffTree, patchOf } from './diff'
 import { folders, noColourIn } from './home'
 import { type Found, themeFor, type Themed } from './theme'
 
@@ -41,8 +42,8 @@ export { LIGHT_REFERENCE } from './background'
 const backgroundAtom = atom({ plugin: 'better-tui', key: 'background' } as const, REFERENCE)
 
 /**
- * The colours of the last background asked for: the palette and the status bar's (the palette and the meter tracks).
- * Built when the background is found, before the draws that read it, so a draw only reads them (after a hot reload,
+ * The colours of the last background asked for: the palette and the status bar's (the palette and the meter tracks),
+ * and a diff's (colour.ts `diffInk`, which keeps its own). Built when the background is found, before the draws that read it, so a draw only reads them (after a hot reload,
  * which empties the module, the first draw builds them again).
  */
 let inks: { background: string; ink: Palette; bar: BarInk } | undefined
@@ -51,6 +52,8 @@ function inkFor(background: string): { ink: Palette; bar: BarInk } {
   if (inks?.background !== background) {
     const ink = palette(background)
     inks = { background, ink, bar: barInk(ink, tracks(background)) }
+    // A diff's colours (#416), built with the palette, so a diff's draw only reads them.
+    diffInk(background)
   }
 
   return inks
@@ -726,8 +729,17 @@ const barAtom = atom({ plugin: 'better-tui', key: 'bar' } as const, null as BarD
  */
 const footerAtom = atom({ plugin: 'better-tui', key: 'footer' } as const, null as { columns: number; aside: boolean } | null)
 
-/** The bar's layout at a footer width, drawn in colour or not and with icons or words. */
-type LayoutAt = (columns: number, colourless: boolean, icons: boolean) => Layout
+/** The theme mismatch hint (#415) the status line draws above the bar until `until`; null for none. */
+const themeHintAtom = atom({ plugin: 'better-tui', key: 'themeHint' } as const, null as { text: string; until: number } | null)
+
+/** How long the theme mismatch hint shows: it shows as the session starts, maybe before anyone looks. */
+const HINT_MS = 15_000
+
+/**
+ * The bar's layout at a footer width, drawn in colour or not, with the Nerd Font icons or the Symbol icons, and with
+ * the repo's ⚷ or `Repo →`.
+ */
+type LayoutAt = (columns: number, colourless: boolean, icons: boolean, repoGlyph: boolean) => Layout
 
 /**
  * The bar laid out from the figures and the background, the one layout the status line and the hint line both draw:
@@ -742,8 +754,8 @@ const barLayout = derive([barAtom, backgroundAtom], (data, background): LayoutAt
 
   const made = new Map<string, Layout>()
 
-  return (columns, colourless, icons) => {
-    const key = `${columns} ${colourless} ${icons}`
+  return (columns, colourless, icons, repoGlyph) => {
+    const key = `${columns} ${colourless} ${icons} ${repoGlyph}`
     let out = made.get(key)
 
     if (out === undefined) {
@@ -752,7 +764,7 @@ const barLayout = derive([barAtom, backgroundAtom], (data, background): LayoutAt
         made.clear()
       }
 
-      out = layout(data, colourless ? NO_BAR_INK : inkFor(background).bar, icons, columns)
+      out = layout(data, colourless ? NO_BAR_INK : inkFor(background).bar, icons, columns, repoGlyph)
       made.set(key, out)
     }
 
@@ -1013,8 +1025,40 @@ async function noGlyphsBySetting($: EngineInterface): Promise<boolean | undefine
   return set === '1' || set === '0' ? set === '0' : undefined
 }
 
-/** Whether the font lacks the Nerd Font glyphs, as last found; undefined until found. */
-type Glyphs = { none?: boolean }
+/**
+ * Whether the font lacks the Nerd Font glyphs, and whether it draws the repo's Symbol icon ⚷ (`repo`), as last found;
+ * each undefined until found.
+ */
+type Glyphs = { none?: boolean; repo?: boolean }
+
+/**
+ * Whether the terminal's fonts draw ⚷ (U+26B7), the repo's Symbol icon (#414): not on Linux, whose standard font
+ * (DejaVu Sans Mono) has none, the bar drawing `Repo →` there; Windows Terminal draws it from Segoe UI Symbol, under
+ * WSL too (the Fable agent's DirectWrite probe of 2026-12-19). The platform is the engine's (d.ts SessionInfo.platform,
+ * 2.1.352); where it cannot be read, ⚷.
+ */
+async function repoGlyphIn($: EngineInterface): Promise<boolean> {
+  const info = await $.session.info().catch(() => undefined)
+  return info?.platform !== 'linux'
+}
+
+/**
+ * Whether a bar draw has ⚷: as the session's start found it. After a hot reload, until found, `Repo →`, which any font
+ * draws; it is found after the draw, as the font is (drawnGlyphs), and the bar drawn again.
+ */
+async function drawnRepoGlyph($: EngineInterface, glyphs: Glyphs, pending: Set<string>): Promise<boolean> {
+  if (glyphs.repo !== undefined) {
+    return glyphs.repo
+  }
+
+  await read($, fontFound)
+  afterDraw($, pending, 'repoGlyph', async () => {
+    glyphs.repo ??= await repoGlyphIn($)
+    await update($, fontFound, n => n + 1)
+  })
+
+  return false
+}
 
 /** Bumped when the font is found after a draw that drew words for want of it (after a hot reload): those rows redraw. */
 const fontFound = atom({ plugin: 'better-tui', key: 'fontFound' } as const, 0)
@@ -1180,12 +1224,62 @@ async function findBackground($: EngineInterface, changed?: string, terminal?: T
     return { background: read, read: true }
   }
 
+  const { setting, file } = await readTheme($)
+  return { background: themeBackground(setting, file), read: false }
+}
+
+/** Claude Code's theme setting (`/config`'s row) and, for a custom theme of the user's, its file's text where it reads. */
+async function readTheme($: EngineInterface): Promise<{ setting?: string; file?: string }> {
   const theme = (await $.config.list().catch(() => [])).find(row => row.key === 'theme')?.value
   const setting = typeof theme === 'string' ? theme : undefined
   const { config } = await folders($)
-  const file = config === '' ? undefined : themeFile(setting, config)
+  const path = config === '' ? undefined : themeFile(setting, config)
+  const file = path === undefined ? undefined : await $.fs.read(path).catch(() => undefined)
 
-  return { background: themeBackground(setting, file === undefined ? undefined : await $.fs.read(file).catch(() => undefined)), read: false }
+  return { ...(setting === undefined ? {} : { setting }), ...(file === undefined ? {} : { file }) }
+}
+
+/**
+ * The hint where the drawn theme's kind is not the terminal's (#415, the owner's Q15): one line at the session's start
+ * naming the fix, for HINT_MS, which changes no setting. The status line draws it, above the bar, in the palette's text
+ * colour: an engine toast is drawn in the theme's grey, which the mismatched theme leaves unreadable (#415's live checks
+ * on 2.1.353: 2.18:1 on light, 3.06:1 on dark), and takes no colour. None where the background was not read, as the
+ * fallback comes from the theme itself, where the theme's kind is not known (`auto` among them), under NO_COLOR, where
+ * no theme draws, nor in a session no one sees (`claude -p`, the SDK).
+ */
+async function hintTheme($: EngineInterface, found: Found | undefined, seen: boolean, colourless: boolean): Promise<void> {
+  const { setting, file } = found?.read !== true || !seen || colourless ? {} : await readTheme($)
+  const theme = themeKind(setting, file)
+  const terminal = found === undefined ? undefined : kindOf(found.background)
+  const now = await $.clock.now()
+  const hint =
+    theme === undefined || theme === terminal
+      ? null
+      : { text: `better-tui: This terminal is ${terminal} but your theme is ${theme}: pick Auto in /theme`, until: now + HINT_MS }
+
+  if (hint !== null || (await read($, themeHintAtom)) !== null) {
+    await update($, themeHintAtom, () => hint)
+  }
+
+  if (hint !== null) {
+    $.clock.after(HINT_MS, () => void endHint($, hint.until))
+  }
+}
+
+/**
+ * Takes the theme hint off once its time is up, unless a later session's start set another. Tried again while a draw
+ * runs, which refuses a write (2.1.346 observed: `drawing is pure`), as `tell` is.
+ */
+async function endHint($: EngineInterface, until: number, tries = 1): Promise<void> {
+  try {
+    if ((await read($, themeHintAtom))?.until === until) {
+      await update($, themeHintAtom, () => null)
+    }
+  } catch {
+    if (tries < TELL_TRIES) {
+      $.clock.after(TELL_RETRY_MS, () => void endHint($, until, tries + 1))
+    }
+  }
 }
 
 /** Draws the mod on `background`: its colours built first, so the draws the change sets off only read them. */
@@ -1371,11 +1465,13 @@ export const register: Register = on => {
     // from which every colour the mod draws comes.
     const terminal = await readTerminal($)
     glyphs.none = await noGlyphsIn($, terminal)
+    glyphs.repo = await repoGlyphIn($)
     const found = await findBackground($, undefined, terminal)
     await useBackground($, found?.background)
     themed.background = undefined
     themed.read = undefined
     await themeFor($, themed, found)
+    await hintTheme($, found, e.isInteractive, colouring.none === true)
 
     // The bar's figures, and from now on each minute: its session time and reset times move with the clock.
     sources.interactive = interactive
@@ -2184,6 +2280,23 @@ export const register: Register = on => {
     )
   })
 
+  // A tool's result block under its row (d.ts 2.1.352 ToolResult, 15404): an Edit or Write diff the mod draws itself in
+  // its own colours, under any theme (#416, `diffTree`); every other result, and one whose shape the mod does not know
+  // (`patchOf`), stays the engine's, as do the other surfaces and NO_COLOR, under which a diff's fills are its reading.
+  on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
+    const hunks = e.surface === 'terminal' && !e.props.isErrored ? patchOf(e.props.tool, e.props.output) : undefined
+    // The palette's dim grey, which NO_COLOR leaves undefined, as it does every colour.
+    const dim = hunks === undefined ? undefined : (await inkOf($, colouring)).dim
+
+    if (hunks === undefined || dim === undefined) {
+      return next(e)
+    }
+
+    const diff = diffInk(await read($, backgroundAtom))
+
+    return diffTree($.ui.resolve(e), hunks, { ...diff, gutter: dim, connector: dim }, e.viewport?.columns ?? 120)
+  })
+
   /** The cells a nested task-list row's connector takes for each level it is nested (d.ts 2.1.348, AgentRow `columns`). */
   const NEST_CELLS = 2
   /** The most levels of nesting a task-list row counts: a bound on the walk up its parents, should their ids loop. */
@@ -2289,11 +2402,11 @@ export const register: Register = on => {
     }
 
     colouring.none ??= await noColourIn($)
-    const { line } = at(e.props.columns, colouring.none, !(await drawnGlyphs($, glyphs, waiting)))
-    const { Text } = $.ui.resolve(e)
+    const { line } = at(e.props.columns, colouring.none, !(await drawnGlyphs($, glyphs, waiting)), await drawnRepoGlyph($, glyphs, waiting))
+    const { Box, Text } = $.ui.resolve(e)
 
     // One Text, so a row narrower than the layout cuts its end instead of wrapping onto a second line.
-    return (
+    const row = (
       <Text wrap="truncate-end">
         {line.map(span => (
           <Text color={span.colour ?? undefined} bold={span.bold}>
@@ -2301,6 +2414,25 @@ export const register: Register = on => {
           </Text>
         ))}
       </Text>
+    )
+    // The theme mismatch hint, a row above the bar, so the bar stays next to the hint line its pieces line up on;
+    // only where a second row is to spare (`maxRows`, d.ts 2.1.352 StatusLine: fewer where more would push the hint
+    // line off the screen). Its time is also held against the bar's last gather, so a hot reload, which drops the
+    // timer that ends it, ends it by the next minute's.
+    const hint = await read($, themeHintAtom)
+    const gathered = (await read($, barAtom))?.now ?? 0
+
+    if (hint === null || gathered >= hint.until || e.props.maxRows < 2) {
+      return row
+    }
+
+    return (
+      <Box flexDirection="column">
+        <Text wrap="truncate-end" color={(await inkOf($, colouring)).text}>
+          {hint.text}
+        </Text>
+        {row}
+      </Box>
     )
   })
 
@@ -2331,7 +2463,8 @@ export const register: Register = on => {
     const columns = e.viewport?.columns ?? 80
     colouring.none ??= await noColourIn($)
     // The status line's own width, as its last draw found it; before that draw, the footer's as the engine keeps it.
-    const record: Overflow = { ...laidAt(footer?.columns ?? columns - MARGIN, colouring.none, !none).overflow, label }
+    const repoGlyph = await drawnRepoGlyph($, glyphs, waiting)
+    const record: Overflow = { ...laidAt(footer?.columns ?? columns - MARGIN, colouring.none, !none, repoGlyph).overflow, label }
     const cells = [...shown].length
 
     const overflow: Overflow = record // for the closures below

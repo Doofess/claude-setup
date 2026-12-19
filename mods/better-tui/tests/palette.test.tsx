@@ -2,7 +2,7 @@ import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 import { chipFill, conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks } from '../hooks/register'
 import { ANTHROPIC_ORANGE, chromaOf, contrast, distance, hasAnthropicChroma, hueGap, hueOf, luminance, oklab, rgb } from './colours'
-import { ICONS } from './engine'
+import { engine, ICONS, start, themeHint, themeSetting } from './engine'
 
 /**
  * The reference colours: Claude Code's dark theme on 2.1.352, every key drawn as `<Text color=key>` and as its
@@ -210,6 +210,23 @@ test('the colours flip from lighter to darker at OKLCH lightness 0.5, but where 
     }
   }
 })
+
+// The theme mismatch hint (#415) goes by this kind too: on the mid-greys either side of the flip, the kind of theme
+// that does not fit is told so, in the palette's text colour for that background, which reads at 4.5:1 or more.
+for (const [background, theme, terminal] of [
+  ['#646464', 'light', 'dark'],
+  ['#767676', 'dark', 'light'],
+] as const) {
+  test(`on ${background}, a ${terminal} background by the palette's rule, a ${theme} theme is hinted at in its text colour`, async ($, on) => {
+    themeSetting(on, () => theme)
+    engine(on, { env: { TERMINAL_BACKGROUND: background } })
+    await start($)
+
+    const hint = await themeHint($)
+    expect(hint).toEqual({ text: `better-tui: This terminal is ${terminal} but your theme is ${theme}: pick Auto in /theme`, color: palette(background).text })
+    expect(contrast(hint?.color as string, background)).toBeGreaterThanOrEqual(4.5)
+  })
+}
 
 test('the distance is OKLab distance', () => {
   // Ottosson's worked value for sRGB red: L 0.62796, a 0.22486, b 0.12585.
