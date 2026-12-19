@@ -297,7 +297,16 @@ def suite(args, clock):
                 # run would keep the lock (PR #283 review). Windows spawns already.
                 with ProcessPoolExecutor(jobs, mp_context=multiprocessing.get_context("spawn"), initializer=start,
                                          initargs=(folder, pattern, marks)) as pool:
-                    futures = {pool.submit(work, index): index for index in pending}
+                    futures = {}
+                    for at, index in enumerate(pending):
+                        # Why caught here too: a worker that dies before the run has handed out every unit (on a
+                        # loaded PC, #426) breaks the pool, which then refuses the next unit; those never started.
+                        try:
+                            futures[pool.submit(work, index)] = index
+                        except BrokenProcessPool as e:
+                            broken.extend(pending[at:])
+                            error = e
+                            break
                     for future in as_completed(futures):
                         try:
                             add(future.result())
