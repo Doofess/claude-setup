@@ -145,6 +145,10 @@ const step = async ($: Raise, agentId: string) => {
 const finish = ($: Raise, agentId: string) =>
   $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 'u1', reason: 'answer', agentId })
 
+/** A run's end by interruption (d.ts 2.1.353 at 22000, TurnCompleteFields.isAborted: "True when the turn ended by interruption (`reason === 'aborted'`)"). */
+const abort = ($: Raise, agentId: string) =>
+  $.turn.complete({ answer: '', durationMs: 1, isAborted: true, turnId: 'u1', reason: 'aborted', agentId })
+
 const line = async (ui: { findAll: (q: { type: 'Text' }) => Promise<{ text: string }[]> }) =>
   (await ui.findAll({ type: 'Text' })).map(t => t.text).join('')
 
@@ -494,6 +498,25 @@ test('a background agent a TaskStop result names is stopped there, its time fixe
   await ui.unmount()
 })
 
+test("a stopped agent's aborted run that ends after the TaskStop result keeps the stop's time", async ($, on) => {
+  // The aborted run hears its end after the stop (d.ts 2.1.353 at 22010, TurnCompleteFields.turnId: "an aborted run's
+  // too"), here 10 s on, as a run held in a long tool call may: the row's time stays at the stop.
+  const time = mock.clock(on)
+  engine(on)
+  taskStop(on)
+
+  const { agentId } = await spawn($, true)
+  await time.advance(5000)
+  await stopTask($, agentId as string)
+  await time.advance(10_000)
+  await abort($, agentId as string)
+  await time.advance(1000)
+
+  const ui = await $.ui.mount(ROW(TU, { isRunning: false }))
+  expect(await line(ui)).toMatch(/^\u{F0C0} Ran Subagent → worker .* done \(stopped\) {3}5s · /u)
+  await ui.unmount()
+})
+
 test('a background agent whose run ended before the TaskStop result came is stopped all the same', async ($, on) => {
   // An aborted run hears its end too (d.ts 2.1.352, TurnCompleteFields.turnId: "an aborted run's too"), which may
   // come before the stop's result: the agent is over from then, and the result says it was stopped.
@@ -503,7 +526,7 @@ test('a background agent whose run ended before the TaskStop result came is stop
 
   const { agentId } = await spawn($, true)
   await time.advance(5000)
-  await $.turn.complete({ answer: '', durationMs: 1, isAborted: true, turnId: 'u1', reason: 'aborted', agentId: agentId as string })
+  await abort($, agentId as string)
   const ui = await $.ui.mount(ROW(TU, { isRunning: false }))
   await time.advance(1000)
   await stopTask($, agentId as string)
@@ -513,13 +536,12 @@ test('a background agent whose run ended before the TaskStop result came is stop
 })
 
 test('a background agent whose run ends by interruption, with no TaskStop call (the task list stops it), is stopped', async ($, on) => {
-  // d.ts 2.1.352, TurnCompleteFields.isAborted: "True when the turn ended by interruption (`reason === 'aborted'`)".
   const time = mock.clock(on)
   engine(on)
 
   const { agentId } = await spawn($, true)
   await time.advance(5000)
-  await $.turn.complete({ answer: '', durationMs: 1, isAborted: true, turnId: 'u1', reason: 'aborted', agentId: agentId as string })
+  await abort($, agentId as string)
   await time.advance(10_000)
 
   const ui = await $.ui.mount(ROW(TU, { isRunning: false }))
@@ -1230,9 +1252,20 @@ test('at 60 columns the live check\'s row stays one line as its time grows: the 
   await task.unmount()
 })
 
+// A stopped `chipper` at 60 columns: how long it ran, its transcript row, and its task-list row. The task list's head
+// (`Subagent →  chipper  · `, the robot, `Haiku`, the bolt, `medium`) is 39 cells, ` (stopped)` 10 and its tail 11
+// (`1m 0s · 13k`) or 12, so at 60 the gap is one and the name gives up one cell, then two: its tokens stay.
 const STOPPED = [
-  [60_000, '\u{F0C0} Ran Subagent →  chipp…  · \u{F06A9} Haiku \u{F0E7} medium (stopped) 1m 0s'],
-  [600_000, '\u{F0C0} Ran Subagent →  chip…  · \u{F06A9} Haiku \u{F0E7} medium (stopped) 10m 0s'],
+  [
+    60_000,
+    '\u{F0C0} Ran Subagent →  chipp…  · \u{F06A9} Haiku \u{F0E7} medium (stopped) 1m 0s',
+    'Subagent →  chipp…  · \u{F06A9} Haiku \u{F0E7} medium (stopped) 1m 0s · 13k',
+  ],
+  [
+    600_000,
+    '\u{F0C0} Ran Subagent →  chip…  · \u{F06A9} Haiku \u{F0E7} medium (stopped) 10m 0s',
+    'Subagent →  chip…  · \u{F06A9} Haiku \u{F0E7} medium (stopped) 10m 0s · 13k',
+  ],
 ] as const
 
 for (const [after, drawn] of STOPPED) {
@@ -1261,16 +1294,7 @@ for (const [after, drawn] of STOPPED) {
   })
 }
 
-// The task list's row of the same stopped agent: its head (`Subagent →  chipper  · `, the robot, `Haiku`, the bolt,
-// `medium`) is 39 cells,
-// ` (stopped)` 10 and the tail 11 (`1m 0s · 13k`) or 12, so at 60 the gap is one and the name gives up one cell, then
-// two: its tokens stay.
-const STOPPED_TASK = [
-  [60_000, 'Subagent →  chipp…  · \u{F06A9} Haiku \u{F0E7} medium (stopped) 1m 0s · 13k'],
-  [600_000, 'Subagent →  chip…  · \u{F06A9} Haiku \u{F0E7} medium (stopped) 10m 0s · 13k'],
-] as const
-
-for (const [i, [after, drawn]] of STOPPED.entries()) {
+for (const [after, drawn, taskRow] of STOPPED) {
   test(`at 60 columns a background agent stopped by TaskStop ${after / 1000}s in fits one line on its transcript row and in the task list`, async ($, on) => {
     // #424, by #408's order: the activity goes, the gap narrows to one, the name shortens, and on the transcript's row,
     // its head four cells longer, the tokens drop last.
@@ -1295,7 +1319,7 @@ for (const [i, [after, drawn]] of STOPPED.entries()) {
     await row.unmount()
 
     const task = await $.ui.mount(TASK(agentId as string, { type: 'chipper', status: 'killed', taskStatus: 'killed' }, 60))
-    expect([await line(task), cells(await line(task))]).toEqual([STOPPED_TASK[i]?.[1], 60])
+    expect([await line(task), cells(await line(task))]).toEqual([taskRow, 60])
     expect((await task.find({ type: 'Text', text: /^ chipp?… $/ }))?.props).toMatchObject({ color: INK.chipText, backgroundColor: INK.chipPurple })
     await task.unmount()
   })
@@ -1594,6 +1618,47 @@ test('a stopped agent the mod never saw spawn (as after a hot reload) reads (sto
   expect(await line(ui)).toMatch(/^Subagent → worker · \u{F06A9} Opus \u{F0E7} xhigh {2}done \(stopped\) +950$/u)
   expect(cells(await line(ui))).toBe(100)
   await ui.unmount()
+})
+
+test('a known agent whose stop the mod missed reads (stopped) from its taskStatus', async ($, on) => {
+  // The turn's end found it gone from the list (d.ts 2.1.353, `'agent.list': AgentInfo[]`), so the mod ended it as
+  // done; the engine then asks for its task-list row with taskStatus `killed` (d.ts 2.1.353 at 264, AgentInfo.taskStatus;
+  // at 16197, AgentRow: "with a new `status` or `taskStatus`"): the task's own word says it was stopped.
+  const time = mock.clock(on)
+  engine(on)
+  on('agent.list', () => ({ value: [] }) as never)
+  on('classic.Stop', () => ({}))
+
+  const { agentId } = await spawn($, true)
+  await time.advance(2000)
+  await $.classic.Stop({ stop_hook_active: false } as never)
+  await time.advance(10_000)
+
+  const ui = await $.ui.mount(TASK(agentId as string, { status: 'killed', taskStatus: 'killed' }))
+  expect(await line(ui)).toMatch(/^Subagent → worker · \u{F06A9} Sonnet {2}done \(stopped\) +2s · 0$/u)
+  expect(cells(await line(ui))).toBe(100)
+  await ui.unmount()
+})
+
+test('a running agent the task list asks for as killed is over there, its time fixed at that ask', async ($, on) => {
+  // Stopped before any word of it reached the mod (no TaskStop result, its aborted run's end still to come): the engine
+  // asks for its row with taskStatus `killed` (d.ts 2.1.353 at 264, AgentInfo.taskStatus; at 16197, AgentRow: "with a
+  // new `status` or `taskStatus`"). It reads done and (stopped), its time no longer running, on both its rows.
+  const time = mock.clock(on)
+  engine(on)
+
+  const { agentId } = await spawn($, true)
+  await step($, agentId as string)
+  await time.advance(5000)
+
+  const ui = await $.ui.mount(TASK(agentId as string, { status: 'killed', taskStatus: 'killed' }))
+  await time.advance(10_000)
+  expect(await line(ui)).toMatch(/^Subagent → worker · \u{F06A9} Sonnet \u{F0E7} high {2}done \(stopped\) +5s · 72k$/u)
+  await ui.unmount()
+
+  const row = await $.ui.mount(ROW(TU, { isRunning: false }))
+  expect(await line(row)).toMatch(/^\u{F0C0} Ran Subagent → worker .* done \(stopped\) {3}5s · /u)
+  await row.unmount()
 })
 
 test('a task-list row with no room for its activity drops it and its gap, its right column still at the edge', async ($, on) => {

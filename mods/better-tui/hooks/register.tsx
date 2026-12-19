@@ -461,6 +461,9 @@ export type AgentRecord = {
 /** The task statuses (d.ts AgentInfo.taskStatus) of an agent that still runs: any other has ended. */
 const LIVE: ReadonlySet<string> = new Set(['running', 'pending', 'paused'])
 
+/** The task status (d.ts AgentInfo.taskStatus) of an agent that was stopped (TaskStop, a kill): its rows read `(stopped)`. */
+const KILLED = 'killed'
+
 /** An agent row's state word (#348, #408, the owner's): `Running Subagent` while it runs, then `Ran Subagent`. */
 const agentVerb = (running: boolean) => (running ? 'Running Subagent' : 'Ran Subagent')
 
@@ -1675,7 +1678,10 @@ export const register: Register = on => {
     const record = known(e.agentId)
 
     if (record !== undefined) {
-      record.finishedAt = await $.clock.now()
+      // A record already ended keeps its time: a TaskStop result may end it before its aborted run's end comes (#424).
+      if (runs(record)) {
+        record.finishedAt = await $.clock.now()
+      }
 
       // A run that ended by interruption was stopped (TaskStop, the task list's stop): its rows say so (#424).
       if (e.isAborted) {
@@ -1775,7 +1781,7 @@ export const register: Register = on => {
 
     if (listed !== undefined) {
       const live = new Set(listed.filter(a => LIVE.has(a.taskStatus)).map(a => a.id))
-      const killed = new Set(listed.filter(a => a.taskStatus === 'killed').map(a => a.id))
+      const killed = new Set(listed.filter(a => a.taskStatus === KILLED).map(a => a.id))
 
       for (const [agentId, id] of background) {
         const record = agents.get(id)
@@ -2191,6 +2197,15 @@ export const register: Register = on => {
     // The agent's record; for one the mod never saw spawn (after a hot reload), the same words from its props, whose
     // finished agent's end is not among them.
     const record = known(props.id)
+
+    // A task the engine holds as killed is over, though no word of its stop reached the mod yet (no TaskStop result,
+    // its aborted run's end still to come): its record ends here, as stopped, its time fixed now (#424). A draw may
+    // write the module, not $.state: its transcript row, running, redraws on the next tick.
+    if (record !== undefined && runs(record) && props.taskStatus === KILLED) {
+      record.finishedAt = now
+      record.stopped = true
+    }
+
     const running = record === undefined ? LIVE.has(props.taskStatus) : runs(record)
     const effort = props.effort ?? props.lastRequest?.effort
     const seen: AgentRecord = record ?? {
@@ -2221,9 +2236,9 @@ export const register: Register = on => {
       depth++
     }
 
-    // A stopped agent reads `(stopped)` after its activity, as on its transcript row (#424): its record's stop, or, for
-    // one the mod never saw, the task's own status, `killed` (d.ts 2.1.352, AgentInfo.taskStatus).
-    const mark = (record === undefined ? props.taskStatus === 'killed' : record.stopped === true) ? ' (stopped)' : ''
+    // A stopped agent reads `(stopped)` after its activity, as on its transcript row (#424): its record's stop, or the
+    // task's own status, `killed` (d.ts 2.1.352, AgentInfo.taskStatus), for one the mod never saw or whose stop it missed.
+    const mark = record?.stopped === true || props.taskStatus === KILLED ? ' (stopped)' : ''
     // Laid out as the transcript's row (`fitAgentRow`), but that the gap before the time and tokens reaches the body's
     // right edge. A finished agent the mod never saw has no time to keep: its tokens alone, which then never drop.
     const fit = await fitAgentRow({
