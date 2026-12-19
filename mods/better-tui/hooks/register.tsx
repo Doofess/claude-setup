@@ -75,12 +75,12 @@ const markOf = (role: Role): keyof Palette => (role === 'text' || role === 'dim'
  * An agent's name on its row, after the verb, as runs of Text (#348): where its definition sets a colour and colour is
  * drawn, a chip (the name in black on its colour's fill, a space each side), else the name in the text colour; before
  * it either way, outside the chip, an arrow with a space each side in the text colour (#363; the arrow for the colon,
- * U+2192, one cell, #408, the owner's: `Running Subagent → <chip>`). A row too narrow for it whole takes `over` cells
- * off the name, which ends in `…` and keeps at least that (#408, Q30, the owner's).
+ * U+2192, one cell, #408, the owner's: `Running Subagent → <chip>`). A row too narrow for it whole takes `nameCut`
+ * cells off the name, which ends in `…` and keeps at least that (#408, Q30, the owner's).
  */
-function agentName(ink: Ink, colour: AgentColour | undefined, type: string, over = 0): { text: string; color?: string; backgroundColor?: string }[] {
+function agentName(ink: Ink, colour: AgentColour | undefined, type: string, nameCut = 0): { text: string; color?: string; backgroundColor?: string }[] {
   const fill = colour === undefined ? undefined : ink[chipOf(colour)]
-  const name = over > 0 ? cut(type, Math.max(1, type.length - over)) : type
+  const name = nameCut > 0 ? cut(type, Math.max(1, type.length - nameCut)) : type
 
   return fill === undefined
     ? [{ text: ` → ${name}`, color: ink.text }]
@@ -90,30 +90,35 @@ function agentName(ink: Ink, colour: AgentColour | undefined, type: string, over
       ]
 }
 
+/** The spaces between an agent row's head and its activity, the transcript's and the task list's. */
+const ACTION_GAP = 2
+/** The spaces before an agent row's time and tokens after its activity; in the task list the fewest. */
+const TAIL_GAP = 3
 /** The fewest spaces before a narrow agent row's time and tokens, its activity gone (#408, Q30, the owner's). */
 const NARROW_GAP = 1
 
 /**
  * How a row with no room for its activity fits `spare` cells (its columns less its head and tail, no gap): the gap
- * before the tail, at most `widest` and at least NARROW_GAP, then the cells the name gives up, at most `name` (it
- * keeps its `…`). Where that is not enough, last of all the token count drops with its separator, `tokens` cells, and
- * the name takes back what that frees, before the gap does (#408, the owner's Q30 and Q31).
+ * before the tail, at most `widest` and at least NARROW_GAP, then `nameCut`, the cells the name gives up, at most
+ * `nameMax` (it keeps its `…`). Where that is not enough, last of all the token count drops with its separator,
+ * `tokenCells` cells (`keepTokens` false), and the name takes back what that frees, before the gap does (#408, the
+ * owner's Q30 and Q31). A row whose `tokenCells` is 0 keeps its tokens.
  */
-const narrowFit = (spare: number, widest: number, name: number, tokens: number): { gap: number; over: number; tokens: boolean } => {
+const narrowFit = (spare: number, widest: number, nameMax: number, tokenCells: number): { gap: number; nameCut: number; keepTokens: boolean } => {
   const fit = (cells: number) => {
     const gap = Math.max(NARROW_GAP, Math.min(widest, cells))
 
-    return { gap, over: Math.max(0, gap - cells) }
+    return { gap, nameCut: Math.max(0, gap - cells) }
   }
   const kept = fit(spare)
 
-  if (kept.over <= name || tokens === 0) {
-    return { gap: kept.gap, over: Math.min(name, kept.over), tokens: true }
+  if (kept.nameCut <= nameMax || tokenCells === 0) {
+    return { gap: kept.gap, nameCut: Math.min(nameMax, kept.nameCut), keepTokens: true }
   }
 
-  const dropped = fit(spare + tokens)
+  const dropped = fit(spare + tokenCells)
 
-  return { gap: dropped.gap, over: Math.min(name, dropped.over), tokens: false }
+  return { gap: dropped.gap, nameCut: Math.min(nameMax, dropped.nameCut), keepTokens: false }
 }
 
 /** One run of an agent row's Text: its words, colours and boldness. */
@@ -121,6 +126,57 @@ type Run = { text: string; color?: string; backgroundColor?: string; bold?: bool
 
 /** Cells a run of Text takes, by code point: a Nerd Font icon past U+FFFF (the robot) is two UTF-16 units but one cell. */
 const cellsOf = (runs: readonly Run[]): number => runs.reduce((sum, run) => sum + [...run.text].length, 0)
+
+/** What an agent row is laid out from (`fitAgentRow`). */
+type AgentRowParts = {
+  /** The cells the row has, the task list's after its nesting; infinite where the engine gives none. */
+  columns: number
+  /** The cells the row draws whatever its width besides its head and figures: the transcript's icon and mark. */
+  fixed: number
+  /** The head with its name whole, and the same head with `nameCut` cells off the name. */
+  head: Run[]
+  cutHead: (nameCut: number) => Promise<Run[]>
+  /** The agent's type, the name the head shows. */
+  type: string
+  /** What the agent does now. */
+  activity: string
+  /** Its elapsed time; undefined where it has none to keep (a finished agent the mod never saw), its tokens alone. */
+  time: string | undefined
+  /** Its token figure (`72k`). */
+  tokens: string
+  /** Whether the gap before the figures reaches the right edge (the task list's) rather than being TAIL_GAP. */
+  toEdge: boolean
+}
+
+/**
+ * An agent row laid out to its columns, the transcript's and the task list's (#408, the owner's Q30 and Q31): the
+ * activity cut first, then, with no cell left for it, dropped with its gap, then the gap before the figures narrowed,
+ * then the name cut, then last of all the tokens dropped (`narrowFit`), so the row stays one line. `activity` comes
+ * with its gap, empty when dropped; `gap` is the spaces before `figures`.
+ */
+async function fitAgentRow(parts: AgentRowParts): Promise<{ head: Run[]; activity: string; gap: number; figures: string }> {
+  const tokenText = parts.time === undefined ? parts.tokens : ` · ${parts.tokens}`
+  const whole = `${parts.time ?? ''}${tokenText}`
+  // The row's cells but for the activity, its gap and the gap before the figures.
+  const spare = parts.columns - parts.fixed - cellsOf(parts.head) - whole.length
+  const room = spare - ACTION_GAP - TAIL_GAP
+
+  if (room >= 1) {
+    const activity = `${' '.repeat(ACTION_GAP)}${cut(parts.activity, room)}`
+    const gap = parts.toEdge && Number.isFinite(spare) ? Math.max(TAIL_GAP, spare - [...activity].length) : TAIL_GAP
+
+    return { head: parts.head, activity, gap, figures: whole }
+  }
+
+  const fit = narrowFit(spare, parts.toEdge ? Number.POSITIVE_INFINITY : TAIL_GAP, parts.type.length - 1, parts.time === undefined ? 0 : tokenText.length)
+
+  return {
+    head: fit.nameCut > 0 ? await parts.cutHead(fit.nameCut) : parts.head,
+    activity: '',
+    gap: fit.gap,
+    figures: fit.keepTokens ? whole : (parts.time ?? ''),
+  }
+}
 
 /** Where an agent row is drawn: the transcript's tool row, or the task list under the hint line. */
 type AgentPlace = 'transcript' | 'taskList'
@@ -132,7 +188,7 @@ type AgentPlace = 'transcript' | 'taskList'
  * font the bolt is a dot in the text colour, #389). In the task list the state word is `Subagent` alone, running or
  * finished, in the text colour as the arrow after it (#369, #408, the owner's).
  */
-function agentHead(ink: Ink, colour: AgentColour | undefined, row: ReturnType<typeof agentRow>, none: boolean, place: AgentPlace, over = 0): Run[] {
+function agentHead(ink: Ink, colour: AgentColour | undefined, row: ReturnType<typeof agentRow>, none: boolean, place: AgentPlace, nameCut = 0): Run[] {
   const modelRole = (row.model === undefined ? undefined : modelColour(row.model)) ?? 'text'
   const effortRole = (row.effort === undefined ? undefined : effortColour(row.effort)) ?? 'text'
   const modelBold = familyOf(row.model ?? '') === 'fable'
@@ -142,7 +198,7 @@ function agentHead(ink: Ink, colour: AgentColour | undefined, row: ReturnType<ty
 
   return [
     place === 'taskList' ? { text: 'Subagent', color: ink.text, bold: true } : { text: row.verb, color: ink.permission, bold: true },
-    ...agentName(ink, colour, row.type, over),
+    ...agentName(ink, colour, row.type, nameCut),
     ...(row.model === undefined
       ? []
       : [
@@ -639,8 +695,8 @@ async function keepTicking(
 
 /**
  * An agent row's head as a draw makes it, the transcript's or the task list's by `place` (`agentHead`): the agent's
- * name on the chip of the colour kept for its type (`drawnColour`, its lookups pending in `pending`), `over` cells
- * taken off the name.
+ * name on the chip of the colour kept for its type (`drawnColour`, its lookups pending in `pending`), `nameCut`
+ * cells taken off the name.
  */
 async function drawnHead(
   $: EngineInterface,
@@ -650,9 +706,9 @@ async function drawnHead(
   row: ReturnType<typeof agentRow>,
   none: boolean,
   place: AgentPlace,
-  over = 0,
+  nameCut = 0,
 ): Promise<Run[]> {
-  return agentHead(ink, await drawnColour($, defs, pending, row.type), row, none, place, over)
+  return agentHead(ink, await drawnColour($, defs, pending, row.type), row, none, place, nameCut)
 }
 
 /** The ids of the background shells that run now: the turn-end lines read it, so they redraw as one starts or ends. */
@@ -2028,29 +2084,29 @@ export const register: Register = on => {
 
       const row = agentRow(record, now)
       // The agent's name on a chip of the colour its definition sets (#331, #348), else in the text colour.
-      const full = await drawnHead($, ink, defs, waiting, row, none, 'transcript')
       const mark = isInterrupted ? ' (stopped)' : isErrored ? ' ✗' : ''
-      const tokens = ` · ${row.tokens}`
-      // The row's cells but for the activity, its gap and the gap before the time.
-      const spare = columns - (icon(none, '\u{F0C0}').length + cellsOf(full) + mark.length + row.elapsed.length + tokens.length)
-      const room = spare - ACTION_GAP - TAIL_GAP
-
-      // The activity is cut first; with no cell left for it, it drops whole with its gap, then the gap before the time
-      // narrows to one space, then the name shortens, then last of all the tokens drop, so the row stays one line
-      // (#408, the owner's Q30 and Q31: the engine wraps a row wider than its columns, and puts nothing before a ToolUse
-      // tree, 2.1.353).
-      const fit = room >= 1 ? { gap: TAIL_GAP, over: 0, tokens: true } : narrowFit(spare, TAIL_GAP, row.type.length - 1, tokens.length)
-      const head = fit.over > 0 ? await drawnHead($, ink, defs, waiting, row, none, 'transcript', fit.over) : full
-      const figures = fit.tokens ? `${row.elapsed}${tokens}` : row.elapsed
+      // Laid out to the row's columns, so it stays one line (`fitAgentRow`: the engine wraps a row wider than its
+      // columns, and puts nothing before a ToolUse tree, 2.1.353).
+      const fit = await fitAgentRow({
+        columns,
+        fixed: icon(none, '\u{F0C0}').length + mark.length,
+        head: await drawnHead($, ink, defs, waiting, row, none, 'transcript'),
+        cutHead: nameCut => drawnHead($, ink, defs, waiting, row, none, 'transcript', nameCut),
+        type: row.type,
+        activity: row.action,
+        time: row.elapsed,
+        tokens: row.tokens,
+        toEdge: false,
+      })
 
       return (
         <Box flexDirection="row">
           {!none && <Text color={ink.permissionMark}>{'\u{F0C0} '}</Text>}
-          {head.map(run => <Text color={run.color} backgroundColor={run.backgroundColor} bold={run.bold}>{run.text}</Text>)}
-          {room >= 1 && <Text color={ink.text}>{`${' '.repeat(ACTION_GAP)}${cut(row.action, room)}`}</Text>}
+          {fit.head.map(run => <Text color={run.color} backgroundColor={run.backgroundColor} bold={run.bold}>{run.text}</Text>)}
+          {fit.activity !== '' && <Text color={ink.text}>{fit.activity}</Text>}
           {mark === ' ✗' && <Text color={ink.errorMark}>{mark}</Text>}
           {mark === ' (stopped)' && <Text color={ink.text}>{mark}</Text>}
-          <Text color={ink.text}>{`${' '.repeat(fit.gap)}${figures}`}</Text>
+          <Text color={ink.text}>{`${' '.repeat(fit.gap)}${fit.figures}`}</Text>
         </Box>
       )
     }
@@ -2079,10 +2135,6 @@ export const register: Register = on => {
   const NEST_CELLS = 2
   /** The most levels of nesting a task-list row counts: a bound on the walk up its parents, should their ids loop. */
   const MAX_DEPTH = 16
-  /** The spaces between an agent row's head and its activity, as on the transcript's row. */
-  const ACTION_GAP = 2
-  /** The fewest spaces between a task-list row's activity and its right column, as on the transcript's row. */
-  const TAIL_GAP = 3
 
   // A subagent's row in the task list under the hint line (#356): its agent row, as the transcript draws it but headed
   // `Subagent →` in the text colour, running or finished (#369, #408), after the engine's pointer, connector and bullet, which stay the engine's as the `● main` row does (d.ts 2.1.348 AgentRow: a
@@ -2129,11 +2181,6 @@ export const register: Register = on => {
     }
 
     const row = agentRow(seen, now)
-    const full = await drawnHead($, ink, defs, waiting, row, none, 'taskList')
-    // A finished agent the mod never saw has no time to keep: its tokens alone, which then never drop.
-    const time = record === undefined && !running ? undefined : row.elapsed
-    const tokens = time === undefined ? row.tokens : ` · ${row.tokens}`
-    const whole = `${time ?? ''}${tokens}`
     // `columns` is a top-level row's body; a nested row's connector takes NEST_CELLS of them a level (d.ts 2.1.348,
     // AgentRow). The levels: its parent, then each parent's own as the mod saw it spawn (a parent it never saw ends the
     // count).
@@ -2143,27 +2190,25 @@ export const register: Register = on => {
       depth++
     }
 
-    const columns = props.columns === undefined ? undefined : props.columns - NEST_CELLS * depth
-    // The row's cells but for the activity, its gap and the gap before the right column.
-    const spare = columns === undefined ? Number.POSITIVE_INFINITY : columns - cellsOf(full) - whole.length
-    const room = spare - ACTION_GAP - TAIL_GAP
-    // The activity is cut first; with no cell left for it, it drops whole with its gap, then the gap before the right
-    // column narrows to one space, then the name shortens, then last of all the tokens drop (#408, the owner's Q30 and
-    // Q31), as on the transcript's; the gap still reaches the body's right edge.
-    const action = room >= 1 ? `${' '.repeat(ACTION_GAP)}${cut(row.action, room)}` : ''
-    const fit =
-      room >= 1
-        ? { gap: Math.max(TAIL_GAP, spare - [...action].length), over: 0, tokens: true }
-        : narrowFit(spare, Number.POSITIVE_INFINITY, row.type.length - 1, time === undefined ? 0 : tokens.length)
-    const head = fit.over > 0 ? await drawnHead($, ink, defs, waiting, row, none, 'taskList', fit.over) : full
-    const gap = columns === undefined ? TAIL_GAP : fit.gap
-    const tail = fit.tokens ? whole : (time ?? '')
+    // Laid out as the transcript's row (`fitAgentRow`), but that the gap before the time and tokens reaches the body's
+    // right edge. A finished agent the mod never saw has no time to keep: its tokens alone, which then never drop.
+    const fit = await fitAgentRow({
+      columns: props.columns === undefined ? Number.POSITIVE_INFINITY : props.columns - NEST_CELLS * depth,
+      fixed: 0,
+      head: await drawnHead($, ink, defs, waiting, row, none, 'taskList'),
+      cutHead: nameCut => drawnHead($, ink, defs, waiting, row, none, 'taskList', nameCut),
+      type: row.type,
+      activity: row.action,
+      time: record === undefined && !running ? undefined : row.elapsed,
+      tokens: row.tokens,
+      toEdge: true,
+    })
 
     return (
       <Box flexDirection="row">
-        {head.map(run => <Text color={run.color} backgroundColor={run.backgroundColor} bold={run.bold}>{run.text}</Text>)}
-        {action !== '' && <Text color={ink.text}>{action}</Text>}
-        <Text color={ink.text}>{`${' '.repeat(gap)}${tail}`}</Text>
+        {fit.head.map(run => <Text color={run.color} backgroundColor={run.backgroundColor} bold={run.bold}>{run.text}</Text>)}
+        {fit.activity !== '' && <Text color={ink.text}>{fit.activity}</Text>}
+        <Text color={ink.text}>{`${' '.repeat(fit.gap)}${fit.figures}`}</Text>
       </Box>
     )
   })

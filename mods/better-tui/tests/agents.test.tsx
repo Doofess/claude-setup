@@ -188,9 +188,9 @@ test('test_agent_row_shows_type_model_effort_and_action', async ($, on) => {
 })
 
 test("a narrow transcript row cuts the activity first, never the head's longer state word or the time and tokens", async ($, on) => {
-  // #408: `Running Subagent` is three cells longer than `Running Agent`. At 60 columns, the narrowest an agent-row test
-  // uses (the task list's too), the icon's 2, the head's 43 (the arrow's two spaces among them), the gap's 2 and the tail's 12
-  // leave the activity 1. The row starts at the transcript's left edge, where Claude Code's bullet would stand: the
+  // #408: `Running Subagent` is three cells longer than `Running Agent`. At 60 columns, the width the live check drew
+  // its rows at (narrower bodies are below), the icon's 2, the head's 43 (the arrow and a space each side among them),
+  // the gap's 2 and the tail's 12 leave the activity 1. The row starts at the transcript's left edge, where Claude Code's bullet would stand: the
   // engine puts nothing before a ToolUse tree (2.1.353, the live check of 2026-12-19: 1.1.6's row of exactly 60 cells
   // held one line at 60 columns).
   const time = mock.clock(on)
