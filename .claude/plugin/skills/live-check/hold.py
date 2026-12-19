@@ -3,10 +3,11 @@ python -I -S hold.py <hold marker> <settings file> [longest wait in seconds, 300
 
 A Read of a file named livecheck-hold.txt (any folder, any case) appends a line to the hold marker, then waits while the
 demo's settings file is there, so the agent that made the Read is still running, its row on screen, when capture.ps1
-takes the picture; stop-demo.ps1 removes the settings file, which ends the wait. A Read of livecheck-wait-<s>.txt waits
-s seconds, at most the longest wait, and notes nothing: a turn's timer, so it can stop its held agent later. Every other
-call passes at once. It prints nothing and always exits 0, so the demo's allow rules alone decide the Read and the demo
-shows no hook error.
+takes the picture; stop-demo.ps1 removes the settings file, which ends the wait. A TaskStop of the held agent does
+not, here: unless the engine ends this python, it waits on until the demo is stopped or the longest wait is up.
+A Read of livecheck-wait-<s>.txt waits s seconds, at most the longest wait, and notes nothing: a turn's timer, so it can
+stop its held agent later. Every other call passes at once. It prints nothing and always exits 0, so the demo's allow
+rules alone decide the Read and the demo shows no hook error.
 """
 
 import json
@@ -34,18 +35,19 @@ def main(argv):
         marker, settings = argv[1], argv[2]
         longest = float(argv[3]) if len(argv) > 3 else 300.0
         name = read_name(sys.stdin.buffer.read())
-        wait = WAIT_FILE.fullmatch(name)
-        if wait:
+        wait_file = WAIT_FILE.fullmatch(name)
+        # Why a longest wait: a kept demo nobody stops would otherwise hold its agent, and this python, for good.
+        seconds = longest
+        if wait_file:
             # Why at most the longest wait (#411): the hook's timeout outlives it, so the engine never cuts a wait short.
             # Why no marker: the hold marker ends capture.ps1's wait for the turn, and this turn is still running.
-            longest = min(float(wait.group(1)), longest)
+            seconds = min(float(wait_file.group(1)), longest)
         elif name == HOLD_FILE:
             with open(marker, "a", encoding="utf-8") as f:
                 f.write("held\n")
         else:
             return 0
-        # Why a longest wait: a kept demo nobody stops would otherwise hold its agent, and this python, for good.
-        deadline = time.monotonic() + longest
+        deadline = time.monotonic() + seconds
         while os.path.exists(settings) and time.monotonic() < deadline:
             time.sleep(0.5)
     except (OSError, IndexError, ValueError):

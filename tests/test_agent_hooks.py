@@ -3027,6 +3027,39 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertNotIn("agent is held", out)
         self.assertEqual(glob.glob(settings[:-len(".json")] + ".*"), [])
 
+    def wait_verdicts(self, name):
+        """Whether hold.py waits on a Read of name, and whether a capture whose -Then names it follows the turn's Stop
+        past its agent's hold: the same wait file, told apart in two languages (PR #422 review)."""
+        folder = tempfile.mkdtemp(prefix="wait name ")
+        self.addCleanup(shutil.rmtree, folder, True)
+        demo = write(folder, "livecheck-x.json", "{}")
+        p = subprocess.Popen([sys.executable, "-I", "-S", HOLD, os.path.join(folder, "livecheck-x.hold"), demo],
+                             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: p.poll() is None and (p.kill(), p.wait(30)))
+        p.stdin.write(json.dumps({"tool_name": "Read", "tool_input": {"file_path": name}}).encode())
+        p.stdin.close()
+        time.sleep(1.5)
+        waits = p.poll() is None
+        os.remove(demo)
+        p.wait(30)
+        env, folder = self.fake_engine()
+        env.update(FAKE_SCRATCH="1", FAKE_HOLD_INPUT=write(folder, "hold.json", json.dumps(
+            {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": "livecheck-hold.txt"}})))
+        then = 'echo read %s now >nul & start "" /b cmd /d /c call "%s" & ping -n 4 127.0.0.1 >nul & call "%s" & ' \
+               'exit' % (name, os.path.join(folder, "hold.cmd"), os.path.join(folder, "stop.cmd"))
+        code, out, png, settings = self.capture("-Tools", *self.LEAD, "-Project", "lc-tools", "-Prompt", "hello", "-Then",
+                                                "'%s'" % then, *self.GIVE_UP, env=env)
+        self.assertEqual(code, 0, out)
+        return waits, "second turn ended: its Stop hook ran" in out
+
+    def test_a_wait_file_with_a_path_or_capitals_is_one_in_both_languages(self):
+        for name in ("C:/dev/livecheck-scratch/lc/LiveCheck-Wait-60.TXT", "livecheck-wait-60.txt"):
+            self.assertEqual(self.wait_verdicts(name), (True, True), name)
+
+    def test_a_name_that_only_holds_a_wait_files_name_is_none_in_both_languages(self):
+        for name in ("xlivecheck-wait-60.txt", "livecheck-wait-60.txt.bak", "livecheck-wait-1234567.txt"):
+            self.assertEqual(self.wait_verdicts(name), (False, False), name)
+
     def test_a_tool_demo_needs_a_project_folder_and_a_turn(self):
         # #236: the tools are confined to a fresh scratch folder, so a demo in the checkout or a worktree gets none; and
         # with no turn there is nothing to give them to.
