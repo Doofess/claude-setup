@@ -621,7 +621,7 @@ function Send-Then {
   }
   # Why a wait file keeps the hold from ending it (#411, Q34): that turn waits, then stops its held agent with
   # TaskStop, so its Stop comes once the agent's row reads "(stopped)", the picture it is for.
-  $stopsItsAgent = $Then -match 'livecheck-wait-\d+\.txt'
+  $stopsItsAgent = $Then -match 'livecheck-wait-\d{1,6}\.txt'   # hold.py's pattern
   $deadline = (Get-Date).AddSeconds($TurnWait)
   while ((Get-Date) -lt $deadline) {
     if ((Read-Turns).Count -gt $ended.Count) { Write-Output 'second turn ended: its Stop hook ran'; $script:thenEnded = $true; return }
