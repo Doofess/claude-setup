@@ -450,14 +450,16 @@ const CHANGED_352: Record<keyof typeof RELEASED, Record<string, string>> = {
 for (const [background, colours] of Object.entries(RELEASED)) {
   test(`on ${background} the generated theme keeps 1.1.2's colours, but on light the orange family's, 2.1.352's five and the agent chips`, async ($, on) => {
     // #385: the orange family on a light background changes; #398: so do the five keys 2.1.352 changed; #395: the eight
-    // agent chips are the dark theme's on every background (CHIP_KEYS' test). Every colour drawn from the other 55 keys
-    // stays.
+    // agent chips are the dark theme's on every background (CHIP_KEYS' test); #403: on light the removed line fill
+    // stands a step from its word fill (REMOVED_LINE_ON's test). Every colour drawn from the other keys stays.
     const files: Record<string, object | string> = {}
     engine(on, { files, env: { TERMINAL_BACKGROUND: background } })
     await start($)
     const written = theme(files[DARK] ?? files[LIGHT])
     const kept = (key: string) =>
-      !(key in (CHANGED_352[background] ?? {})) && !(key in CHIP_KEYS) && (written?.base === 'dark' || !(key in ORANGE_KEYS))
+      !(key in (CHANGED_352[background] ?? {})) &&
+      !(key in CHIP_KEYS) &&
+      (written?.base === 'dark' || !(key in ORANGE_KEYS || key === 'diffRemoved'))
 
     expect(Object.keys(written?.overrides ?? {}).sort()).toEqual(Object.keys(colours).sort())
 
@@ -501,15 +503,25 @@ const WORD_LINE = { diffAddedWord: 'diffAdded', diffRemovedWord: 'diffRemoved' }
 const DIFF_WORDS_ON = {
   '#f6f5f3': { diffAddedWord: '#4eae4d', diffRemovedWord: '#e97884' },
   '#FAFAFA': { diffAddedWord: '#4fae4e', diffRemovedWord: '#e87983' },
-  '#ffffff': { diffAddedWord: '#4eae4d', diffRemovedWord: '#e97983' },
 } as const
 
 /**
- * The least OKLab distance a word fill keeps from its line fill: three times the just noticeable difference CSS Color 4
- * takes for OKLab (0.02, its gamut mapping's JND). The removed pair on #f6f5f3 is the closest, 0.066 apart (dark's
- * removed pair, 0.105).
+ * The least OKLab distance a word fill keeps from its line fill (the owner's ruling of 2026-12-19, #403): the repo's
+ * own "apart" step, the orange family's shimmer pair's (0.07). The removed pair on #f6f5f3 fell short of it, 0.066
+ * apart (dark's removed pair, 0.105).
  */
-const WORD_STEP = 0.06
+const WORD_STEP = 0.07
+
+/**
+ * better-tui-light's removed line fill (#403, the owner's ruling of 2026-12-19): as colour correction gives it (#f1949c
+ * on #f6f5f3, #f598a0 on #FAFAFA), but lightened by OKLab lightness alone, its hue held, only as far as it takes to
+ * stand WORD_STEP from the removed word fill: on #f6f5f3 to #f3969d, 0.0715 apart, worked out in Python as above; on
+ * #FAFAFA it is 0.077 apart already, so it stays.
+ */
+const REMOVED_LINE_ON = {
+  '#f6f5f3': { corrected: '#f1949c', drawn: '#f3969d' },
+  '#FAFAFA': { corrected: '#f598a0', drawn: '#f598a0' },
+} as const
 
 for (const [background, expected] of Object.entries(DIFF_WORDS_ON)) {
   test(`on ${background} better-tui-light's changed-word fills read under the diff text at the lowest of 4.5:1 or more, in their hue, a step from the line fills`, async ($, on) => {
@@ -530,6 +542,14 @@ for (const [background, expected] of Object.entries(DIFF_WORDS_ON)) {
     }
 
     expect({ diffAddedWord: overrides.diffAddedWord, diffRemovedWord: overrides.diffRemovedWord }).toEqual(expected)
+
+    // The removed line fill: in its corrected hue, and where it moved, no further than the step needs.
+    const { corrected, drawn } = REMOVED_LINE_ON[background as keyof typeof REMOVED_LINE_ON]
+    const line = overrides.diffRemoved ?? ''
+    const off = hueGap(hueOf(line), hueOf(corrected))
+    const d = distance(line, overrides.diffRemovedWord ?? '')
+    const least = line === corrected || d < WORD_STEP + 0.005
+    expect([line, off <= 1 ? 'hue' : off, least ? 'least' : d]).toEqual([drawn, 'hue', 'least'])
   })
 }
 
@@ -548,8 +568,10 @@ for (const background of ['#f6f5f3', '#FAFAFA', '#ffffff']) {
     // A colour that reads at 4.5:1 or more on #0C0C0C (a word's) reads so on this background too; one below it there
     // (a fill, a border: `subtle`, the diff backgrounds) keeps the contrast it has there (#355's colour correction).
     // An agent chip's fill is read against its black name, not the background (#395; CHIP_KEYS' test), and a
-    // changed-word fill against the diff's text (#403; DIFF_WORDS_ON's test).
-    for (const [key, hex] of Object.entries(REFERENCE_COLOURS).filter(([key]) => !(key in CHIP_KEYS) && !(key in WORD_LINE))) {
+    // changed-word fill against the diff's text, and the removed line fill against its word fill (#403; DIFF_WORDS_ON's
+    // test).
+    const ownRule = (key: string) => key in CHIP_KEYS || key in WORD_LINE || key === 'diffRemoved'
+    for (const [key, hex] of Object.entries(REFERENCE_COLOURS).filter(([key]) => !ownRule(key))) {
       const own = written?.overrides[key] ?? ''
       const there = contrast(hex, '#0c0c0c')
       const here = contrast(own, background.toLowerCase())
