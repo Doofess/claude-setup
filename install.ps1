@@ -10,9 +10,9 @@
   1. Backs up ~/.claude/{CLAUDE.md,settings.json,statusbar.py,statusline.py,keybindings.json,claude-setup-state.json,agents/}
      and ~/.claude.json to ~/.claude/backups/claude-setup-<stamp>/
   2. Once per PC (the `cleanSlate` key in ~/.claude/claude-setup-state.json), resets the PC to a clean slate: uninstalls
-     every user-scope plugin but Matt Pocock's (project and local scope ones are listed with the command to run in
-     their project, but Matt Pocock's, which step 10 uninstalls), removes
-     every plugin marketplace but claude-plugins-official, deletes ~/.claude/agents/*, ~/.claude/CLAUDE.md, the
+     every user-scope plugin but Matt Pocock's and better-tui@rotemgrinhut, the user's own at any scope (project and
+     local scope ones are listed with the command to run in their project, but Matt Pocock's, which step 10
+     uninstalls), removes every plugin marketplace but claude-plugins-official and better-tui's rotemgrinhut, deletes ~/.claude/agents/*, ~/.claude/CLAUDE.md, the
      underwater-photoshop, find-skills and codex skill folders and ~/.claude/photo-edit, removes the Kotlin language
      server (%LOCALAPPDATA%\Programs\kotlin-lsp and its user Path entry), drops claudeInChromeDefaultEnabled and every
      project's disabledMcpServers from ~/.claude.json (clean_slate.py), and writes ~/.claude/settings.json fresh from
@@ -53,23 +53,19 @@
      ~/.claude/statusbar.py and ~/.claude/statusbar-overflow (both in step 1's backup). Another app's status line stays
      and is named; while its command calls ~/.claude/statusbar.py, that file stays too, and the output says so. A delete
      Windows refuses (a file in use) is a warning naming the path, the install goes on and the next run deletes it
-  6. Installs a Nerd Font through winget when the machine has none, and sets terminal/profile.json's font (face and
-     cellHeight) as the Windows Terminal default font whenever it differs, and drops a font face or cellHeight set
-     on any profile, so every profile looks the same. No colour scheme is set: every profile keeps its own
-  7. Clears the mod settings earlier installs wrote: the retired themes become Claude Code's own,
-     custom:session-cards:clear and the older custom:clear dark and custom:session-cards:clear-light light, recorded
-     in the state file (`replacedTheme`; any other theme stays), SESSION_CARDS_NO_NERD_FONT leaves the settings env,
-     and ~/.claude/themes/clear.json is deleted (into step 1's backup's themes\). Full installs only, after the step 4
-     merge
+  6. No font step since #418: no Nerd Font is installed and no Windows Terminal or VS Code font, cell height or
+     contrast is set, and what an earlier install set stays. No colour scheme is set: every profile keeps its own
+  7. Clears the mod settings older installs wrote: SESSION_CARDS_NO_NERD_FONT leaves the settings env, and
+     ~/.claude/themes/clear.json is deleted (into step 1's backup's themes\). No theme is moved, a retired one included.
+     Full installs only, after the step 4 merge
   8. Sets the Windows Terminal start folder, adds a profile block that leaves System32 for C:\dev to both the PowerShell 7
      and the Windows PowerShell 5.1 profile, and sets the 5.1 execution policy to RemoteSigned for this user when it is
      stricter and no group policy pins it
   9. Installs PowerShell 7 through winget when `pwsh` is missing, makes it the Windows Terminal default profile (when
      its profile is there or PowerShell 7 is installed) and adds a Git Bash profile unless one, or Git for Windows'
      own Windows Terminal fragment, already exists
- 10. Sets VS Code's integrated terminal (and VS Code Insiders' when installed) from terminal/vscode.json in the user
-     settings.json: the Nerd Font and a minimum contrast ratio of 1, and takes back Campbell's terminal colours earlier
-     installs set (terminal/vscode-retired.json), each only while it still holds that value; every other key stays, then
+ 10. Takes back, in VS Code's (and VS Code Insiders') user settings.json, Campbell's terminal colours earlier installs
+     set (terminal/vscode-retired.json), each only while it still holds that value; every other key stays, then
      installs the linters the builders' check hooks run when missing: ruff (winget) and package.json's Biome (npm ci,
      in the main checkout when this clone is a worktree), then each of the designer's tools that is missing: Python
      3.13 (winget, off PATH), rembg under it (pip), Playwright with Chromium in %LOCALAPPDATA%\designer-tools (npm),
@@ -82,28 +78,25 @@
      .claude/settings.json the uninstall rewrites. Then, on every run and after step 2, the designer plugins: a
      checkout of logo-design-skill's repo at the commit read (e9eaddc) in %LOCALAPPDATA%\designer-tools, added as the
      logo-design-skill marketplace (one known from anywhere else is removed first), then logo-design and
-     frontend-design installed at user scope and turned off there. Then the mod, better-tui@rotemgrinhut, as any user
-     gets it: installed at user scope from this repo's marketplace on GitHub (Doofess/claude-setup, added first when
-     Claude Code lacks the rotemgrinhut marketplace) when it is missing, else that marketplace refreshed and the plugin
-     updated (`claude plugin update`, which moves it only to a new version), and turned on there when it is off. Step 4
-     takes the clone's mod folder, each worktree's and an older clone's out of env.CLAUDE_CODE_PLUGIN_DIRS, where a
-     folder of the same plugin name would win over the installed copy; the PC's other entries stay
- 11. Prints the `Same experience` table (font, the settings file, Claude Code theme (any but a missing custom one or
-     a retired one, custom:clear included), status line (none of ours; another app's reads kept), Opus
+     frontend-design installed at user scope and turned off there. The mod, better-tui, is the user's own since #418:
+     the installer neither installs nor updates it. Step 4 still takes the clone's mod folder, each worktree's and an
+     older clone's out of env.CLAUDE_CODE_PLUGIN_DIRS, where a folder of the same plugin name would win over the copy
+     the user installed; the PC's other entries stay
+ 11. Prints the `Same experience` table (the settings file, status line (none of ours; another app's reads kept), Opus
      5.5's auto-compact window, tool versions and the native Claude Code install, the global rules file,
      the saved workflows, the agent-wiki clone, this clone's and the wiki's commit identities, the pre-merge gate
-     script, no retired skill folder or agent file, the two plugin copies, ruff, Biome, Matt Pocock's plugin and
-     better-tui each installed and on at user scope, the designer's tools and the newest Photoshop ProgID, the designer's
+     script, no retired skill folder or agent file, the two plugin copies, ruff, Biome, Matt Pocock's plugin
+     installed and on at user scope, the designer's tools and the newest Photoshop ProgID, the designer's
      settings file, launcher, the file each shell (Windows PowerShell, PowerShell 7, Git Bash, cmd) runs for
      `designer`, the lead launcher and the file each shell runs for `lead`, the taste-notes folder and the designer
      plugins, and the OneDrive sync's folder, shared memory, keybindings and memory
      conflicts) and fails when a row is FAIL
 
 .PARAMETER SkipFont
-  Do not install a Nerd Font or touch the Windows Terminal font (the font rows of the check read `kept`).
+  Retired with #418: no font is installed or set any more, so it does nothing. Still taken, so an older command line runs.
 
 .PARAMETER KeepFont
-  Keep the machine's own Windows Terminal and VS Code terminal font instead of terminal/profile.json's (its check rows read `kept`).
+  Retired with #418: no font is installed or set any more, so it does nothing. Still taken, so an older command line runs.
 
 .PARAMETER KeepScheme
   Retired with #324: no colour scheme is set any more, so it does nothing. Still taken, so an older command line runs.
@@ -173,9 +166,9 @@ function Write-Utf8NoBom($path, $text) {
 }
 
 function Set-StateRepo([string]$statePath, [string]$repoDir, [string[]]$flags = @()) {
-  # Records the clone and the keep flags this install ran with (-KeepFont, -SkipFont; /setup:setup-check and
-  # shell_matrix.py read them so a check or repair respects them) in the state file. Keeps every other key; writes
-  # only on change. `flags` is always written as a JSON array, [] when empty.
+  # Records the clone and the flags this install ran with in the state file (/setup:setup-check reads them, so a
+  # repair runs with them). Keeps every other key; writes only on change. `flags` is always written as a JSON array,
+  # [] when empty: since #418 no flag is recorded (the keep flags are retired), so an earlier run's record goes.
   $state = $null
   if (Test-Path $statePath) { $state = Read-Utf8 $statePath | ConvertFrom-Json }
   if ($null -eq $state) { $state = [pscustomobject]@{} }
@@ -258,11 +251,10 @@ function Remove-ClonePluginDirs($settings, [string]$repoDir, [scriptblock]$git =
 #                   a key it sets (claude-opus-5-5's autoCompactWindow) is put back on every install
 #   everything else replaced wholesale by the repo's value
 # A key the template does not hold stays as the PC has it. theme and statusLine left the template with #324: step 5
-# takes our own status line out (Remove-RetiredStatusBar, another app's stays, #209). Step 7 moves only the retired
-# themes (the mod's two retired plugin themes and the older custom:clear) to dark and light, and takes out the retired SESSION_CARDS_NO_NERD_FONT env
-# variable, which no template held (Clear-RetiredModSettings, #337). env.CLAUDE_CODE_PLUGIN_DIRS left it with #336:
-# step 4 takes the mod's folders out of the PC's (Remove-ClonePluginDirs), and step 10e installs the mod from its
-# marketplace.
+# takes our own status line out (Remove-RetiredStatusBar, another app's stays, #209), and no step moves a theme since
+# #418. Step 7 takes out the retired SESSION_CARDS_NO_NERD_FONT env variable, which no template held
+# (Clear-RetiredModSettings, #337). env.CLAUDE_CODE_PLUGIN_DIRS left it with #336: step 4 takes the mod's folders out of
+# the PC's (Remove-ClonePluginDirs), so none wins over the better-tui the user installed.
 # "<repo>" in a template string value stands for this clone's path (forward slashes).
 function Merge-ClaudeSettings($current, $template, [string]$repoDir) {
   $repoFwd = $repoDir -replace '\\', '/'
@@ -335,23 +327,9 @@ function Save-SkillOverrides([string]$statePath, $template) {
   Set-StateValue $statePath 'skillOverrides' $ours
 }
 
-# ---- Nerd Font (kept for a later visual rebuild) ----
-$nerdFontId = 'DEVCOM.JetBrainsMonoNerdFont'
-$terminalLook = Read-Utf8 (Join-Path $repo 'terminal\profile.json') | ConvertFrom-Json   # this PC's measured look
-$nerdFontFace = $terminalLook.font.face
+# No font step since #418 (spec #409, the owner's Q29): the installer installs no Nerd Font and sets no Windows Terminal
+# or VS Code font, cell height or contrast, and leaves what an earlier install set as it is.
 $template = Read-Utf8 (Join-Path $repo 'settings.json') | ConvertFrom-Json
-function Get-NerdFontFiles {
-  foreach ($d in "$env:LOCALAPPDATA\Microsoft\Windows\Fonts", "$env:WINDIR\Fonts") {
-    Get-ChildItem $d -Filter '*Nerd*Font*' -ErrorAction SilentlyContinue
-  }
-}
-# The font face may be a comma list (the later faces are Windows Terminal's glyph fallbacks); only the first is a font
-# to look for or install. Windows Terminal's setting is compared with and written from the whole string.
-function Get-PrimaryFace([string]$face) { ($face -split ',')[0].Trim() }
-function Get-FaceFiles([string]$face) {
-  $stem = (Get-PrimaryFace $face) -replace '\s*Nerd Font.*$', '' -replace '\s+', ''
-  Get-NerdFontFiles | Where-Object { $_.Name -like "$stem*" }
-}
 
 # ---- Windows Terminal settings.json ----
 # It is JSON with comments, so it is read and edited as text: these helpers scan past strings and comments, find a
@@ -441,11 +419,6 @@ function Set-JsoncString([string]$t, [int]$obj, [string]$key, [string]$value) {
   if ($kv) { return $t.Substring(0, $kv.ValueStart) + $lit + $t.Substring($kv.ValueEnd) }
   return Add-JsoncRaw $t $obj $key $lit
 }
-function Set-JsoncRaw([string]$t, [int]$obj, [string]$key, [string]$raw) {   # $raw is JSON text: a number, true, an object ...
-  $kv = Find-JsoncKey $t $obj $key
-  if ($kv) { return $t.Substring(0, $kv.ValueStart) + $raw + $t.Substring($kv.ValueEnd) }
-  return Add-JsoncRaw $t $obj $key $raw
-}
 function Test-JsoncEmpty([string]$t, [int]$obj) {   # true when the object at $obj has no key left (comments aside)
   $end = Get-JsoncEnd $t $obj
   $i = $obj + 1
@@ -514,107 +487,18 @@ function Get-WtProfileName([string]$t, [int]$obj, [int]$n) {
   return "profile $($n + 1)"
 }
 
-# What the file says today (DefaultGuid / DefaultName: the defaultProfile guid and the name of the list profile that has it, $null when none does): profiles.defaults font face and cellHeight, the font face and
-# cellHeight set on the default profile itself (each $null when not set), and Overrides: one "<profile name>: <key>
-# <value>" for every profile in the list (the default one included) that sets a face or cellHeight. No colour scheme:
-# since #324 every profile's is the PC's own, so a light profile stays light.
+# The default profile, for its row: DefaultGuid (defaultProfile) and DefaultName (the name of the list profile that has
+# that guid), each $null when there is none. No font (#418: the installer sets and checks none) and no colour scheme
+# (#324: every profile's is the PC's own, so a light profile stays light).
 function Read-TerminalLook([string]$path) {
   $t = [IO.File]::ReadAllText($path)
   $l = Get-WtLayout $t
-  $r = [pscustomobject]@{ HasDefaults = ($l.Defaults -ge 0); Face = $null; CellHeight = $null; ProfileFace = $null; ProfileCellHeight = $null; Overrides = [string[]]@(); DefaultGuid = $null; DefaultName = $null }
-  $over = @()
-  for ($n = 0; $n -lt $l.Profiles.Count; $n++) {
-    $o = $l.Profiles[$n]
-    $name = Get-WtProfileName $t $o $n
-    $f = Find-JsoncKey $t $o 'font'
-    if ($f -and $t[$f.ValueStart] -eq '{') {
-      foreach ($k in 'face', 'cellHeight') { $x = Find-JsoncKey $t $f.ValueStart $k; if ($x) { $over += "${name}: $k $(Get-JsoncString $t $x)" } }
-    }
-  }
-  $r.Overrides = [string[]]@($over)
+  $r = [pscustomobject]@{ DefaultGuid = $null; DefaultName = $null }
   $dpRoot = Get-JsoncRoot $t
   $dpKey = if ($dpRoot -ge 0) { Find-JsoncKey $t $dpRoot 'defaultProfile' } else { $null }
   if ($dpKey) { $r.DefaultGuid = Get-JsoncString $t $dpKey }
   if ($l.Profile -ge 0) { $r.DefaultName = Get-WtProfileName $t $l.Profile 0 }
-  if ($l.Defaults -ge 0) {
-    $f = Find-JsoncKey $t $l.Defaults 'font'
-    if ($f -and $t[$f.ValueStart] -eq '{') {
-      $x = Find-JsoncKey $t $f.ValueStart 'face'; if ($x) { $r.Face = Get-JsoncString $t $x }
-      $x = Find-JsoncKey $t $f.ValueStart 'cellHeight'; if ($x) { $r.CellHeight = Get-JsoncString $t $x }
-    }
-  }
-  if ($l.Profile -ge 0) {
-    $f = Find-JsoncKey $t $l.Profile 'font'
-    if ($f -and $t[$f.ValueStart] -eq '{') {
-      $x = Find-JsoncKey $t $f.ValueStart 'face'; if ($x) { $r.ProfileFace = Get-JsoncString $t $x }
-      $x = Find-JsoncKey $t $f.ValueStart 'cellHeight'; if ($x) { $r.ProfileCellHeight = Get-JsoncString $t $x }
-    }
-  }
   return $r
-}
-
-# The `Terminal profile overrides` row, from Read-TerminalLook's Overrides ("<profile name>: <key> <value>"). A font
-# override (face, cellHeight) is the machine's own choice under -KeepFont / -SkipFont ($fontKept), so it is set aside;
-# otherwise it must be gone. Ok: nothing left and nothing set aside. Kept: nothing left but something set aside.
-# Neither: Actual names what is left. The key is the last ": <key> " in the string, since a profile name may itself
-# contain ': '.
-function Get-OverridesRow([string[]]$overrides, [bool]$fontKept) {
-  $left = @()
-  $aside = @()
-  foreach ($o in @($overrides)) {
-    if (-not $o) { continue }
-    $m = [regex]::Match([string]$o, '(?s)^.*: (face|cellHeight) ')
-    $key = if ($m.Success) { $m.Groups[1].Value } else { '' }
-    if (($key -eq 'face' -or $key -eq 'cellHeight') -and $fontKept) { $aside += $o } else { $left += $o }
-  }
-  $actual = if ($left.Count) { $left -join '; ' } elseif ($aside.Count) { 'kept: ' + ($aside -join '; ') } else { 'none' }
-  return [pscustomobject]@{ Actual = $actual; Ok = (($left.Count -eq 0) -and ($aside.Count -eq 0)); Kept = (($left.Count -eq 0) -and ($aside.Count -gt 0)) }
-}
-
-# Sets profiles.defaults.font to the repo's face and cellHeight (other font keys, such as size, stay) and drops face and
-# cellHeight from the font of every profile in the list (each would outrank the default, so that profile would look
-# different; the whole font goes when nothing else is left in it). Returns the result ('set', 'already set' or 'none':
-# no defaults block) and what changed.
-function Set-TerminalFont([string]$path, [string]$face, [string]$cellHeight) {
-  $t = [IO.File]::ReadAllText($path)
-  $l = Get-WtLayout $t
-  if ($l.Defaults -lt 0) { return [pscustomobject]@{ Result = 'none'; Changed = @() } }
-  $changed = @()
-  $f = Find-JsoncKey $t $l.Defaults 'font'
-  if (-not $f -or $t[$f.ValueStart] -ne '{') {
-    $raw = '{ "face": "' + $face + '", "cellHeight": "' + $cellHeight + '" }'
-    if ($f) { $t = $t.Substring(0, $f.ValueStart) + $raw + $t.Substring($f.ValueEnd) } else { $t = Add-JsoncRaw $t $l.Defaults 'font' $raw }
-    $changed = @("face -> $face", "cellHeight -> $cellHeight")
-  } else {
-    foreach ($pair in @(@('face', $face), @('cellHeight', $cellHeight))) {
-      $kv = Find-JsoncKey $t $f.ValueStart $pair[0]
-      $old = if ($kv) { Get-JsoncString $t $kv } else { 'unset' }
-      if ($old -ne $pair[1]) {
-        $t = Set-JsoncString $t $f.ValueStart $pair[0] $pair[1]
-        $changed += "$($pair[0]) $old -> $($pair[1])"
-      }
-    }
-  }
-  $count = (Get-WtLayout $t).Profiles.Count
-  for ($n = 0; $n -lt $count; $n++) {
-    $l = Get-WtLayout $t   # every edit moved what follows it, so the positions are read again; the count stays
-    $o = $l.Profiles[$n]
-    $pf = Find-JsoncKey $t $o 'font'
-    if (-not $pf -or $t[$pf.ValueStart] -ne '{') { continue }
-    $label = (Get-WtProfileName $t $o $n) + $(if ($o -eq $l.Profile) { ' (default profile)' } else { '' })
-    $removed = $false
-    foreach ($k in 'face', 'cellHeight') {
-      $kv = Find-JsoncKey $t $pf.ValueStart $k
-      if ($kv) {
-        $changed += "removed font $k $(Get-JsoncString $t $kv) from $label"
-        $t = Remove-JsoncKey $t $pf.ValueStart $k   # only text after the font's opening brace moves
-        $removed = $true
-      }
-    }
-    if ($removed -and (Test-JsoncEmpty $t $pf.ValueStart)) { $t = Remove-JsoncKey $t $o 'font' }
-  }
-  if ($changed.Count -gt 0) { Write-Utf8NoBom $path $t }
-  return [pscustomobject]@{ Result = $(if ($changed.Count -gt 0) { 'set' } else { 'already set' }); Changed = $changed }
 }
 
 # Windows Terminal's guid for PowerShell 7 (its generated profile always has this one) and Git for Windows' own fragment
@@ -697,13 +581,6 @@ function Add-GitBashProfile([string]$path, [string]$bashExe, [string]$gitRoot,
   return 'added'
 }
 
-# $v as JSON text: strings quoted, numbers in invariant culture (1, not "1"; 1.25 with a point on every PC).
-function ConvertTo-JsonValue($v) {
-  if ($v -is [bool]) { return $(if ($v) { 'true' } else { 'false' }) }
-  if ($v -is [string]) { return (ConvertTo-JsonText $v) }
-  return ([IFormattable]$v).ToString($null, [Globalization.CultureInfo]::InvariantCulture)
-}
-
 # True when the value at $kv in $t means the same as $want: a string equal (a hex colour in any case), a number equal
 # whatever its spelling (1 and 1.0), or a boolean.
 function Test-JsoncValueIs([string]$t, $kv, $want) {
@@ -720,35 +597,19 @@ function Test-JsoncValueIs([string]$t, $kv, $want) {
   return $false
 }
 
-# Sets the keys of terminal/vscode.json ($want, parsed) in VS Code's user settings.json, which is JSON with comments, so
-# it is edited as text: the font family and the contrast ratio (every other key stays). A value already there counts
-# as set when it means the same. $keepFont skips the font family. Then it takes back the colours installs before #324
-# set (terminal/vscode-retired.json, $retired, parsed): each one inside workbench.colorCustomizations goes only while it
-# still holds that value (a hex colour in any case), so a colour the user changed since stays, and the object goes
-# when that leaves it empty; a light theme's terminal then stays light (spec #317, story 32). A missing file is
-# created as {} (folder included) when VS Code is $installed, else nothing is written ('no VS Code'). Returns the
-# result ('set', 'already set' or 'no VS Code') and what changed. With -DryRun the same result comes back and nothing
-# is written; 'set' then means "would change".
-function Set-VsCodeTerminal([string]$path, $want, $retired, [bool]$installed, [bool]$keepFont, [switch]$DryRun) {
-  if (Test-Path -LiteralPath $path) {
-    $t = [IO.File]::ReadAllText($path, [Text.Encoding]::UTF8)
-    if (-not $t.Trim()) { $t = '{}' }
-  } elseif ($installed) {
-    $t = '{}'
-  } else {
-    return [pscustomobject]@{ Result = 'no VS Code'; Changed = [string[]]@() }
-  }
+# Takes back, in VS Code's user settings.json ($path; JSON with comments, so it is edited as text), the colours installs
+# before #324 set (terminal/vscode-retired.json, $retired, parsed): each one inside workbench.colorCustomizations goes
+# only while it still holds that value (a hex colour in any case), so a colour the user changed since stays, and the
+# object goes when that leaves it empty; a light theme's terminal then stays light (spec #317, story 32). Nothing else
+# is set or taken back: the font and contrast ratio earlier installs set stay as they are (#418, spec #409, the owner's
+# Q32). A missing or empty file is left as it is. Returns what changed, and writes only when something did.
+function Remove-VsCodeRetiredColours([string]$path, $retired) {
+  if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return [string[]]@() }
+  $t = [IO.File]::ReadAllText($path, [Text.Encoding]::UTF8)
+  if (-not $t.Trim()) { return [string[]]@() }
   $root = Get-JsoncRoot $t
   if ($root -lt 0) { throw "$path is not a JSON object" }
   $changed = @()
-  foreach ($prop in $want.PSObject.Properties) {
-    $key = $prop.Name
-    if ($keepFont -and $key -eq 'terminal.integrated.fontFamily') { continue }
-    $kv = Find-JsoncKey $t $root $key
-    if ($kv -and (Test-JsoncValueIs $t $kv $prop.Value)) { continue }
-    $t = Set-JsoncRaw $t $root $key (ConvertTo-JsonValue $prop.Value)
-    $changed += $key
-  }
   $ck = 'workbench.colorCustomizations'
   $old = if ($retired) { $retired.PSObject.Properties[$ck] } else { $null }
   $cc = Find-JsoncKey $t $root $ck
@@ -766,12 +627,8 @@ function Set-VsCodeTerminal([string]$path, $want, $retired, [bool]$installed, [b
       $changed += "removed $ck (left empty)"
     }
   }
-  if ($changed.Count -eq 0) { return [pscustomobject]@{ Result = 'already set'; Changed = [string[]]@() } }
-  if (-not $DryRun) {
-    New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
-    Write-Utf8NoBom $path $t
-  }
-  return [pscustomobject]@{ Result = 'set'; Changed = [string[]]$changed }
+  if ($changed.Count -gt 0) { Write-Utf8NoBom $path $t }
+  return [string[]]$changed
 }
 
 # Windows Terminal opens in System32 unless the defaults profile names a folder, and sessions started there load
@@ -970,50 +827,24 @@ function Remove-VisualKeybinding($kb) {
   return $done
 }
 
-# ---- The better-tui mod as the only status bar (#324, spec #317), and the mod settings it no longer needs (#337) ----
-# The retired themes, as Claude Code's `theme` setting names them, each with the built-in theme that replaces it: the
-# two the mod shipped as the session-cards plugin, its name before better-tui (#339 dropped them; custom:<plugin>:<file
-# name>, observed on 2.1.337), and the older user-level custom:clear, which a PC that never ran #324's install can still
-# have (its themes\clear.json is retired too). The one list Clear-RetiredModSettings moves and Get-ThemeRow fails, so
-# the two cannot drift apart (the owner's Q162).
-function Get-RetiredThemes {
-  [pscustomobject]@{ Theme = 'custom:session-cards:clear'; With = 'dark' }
-  [pscustomobject]@{ Theme = 'custom:session-cards:clear-light'; With = 'light' }
-  [pscustomobject]@{ Theme = 'custom:clear'; With = 'dark' }
-}
-
-# The mod settings earlier installs wrote, which the mod no longer needs (#337, spec #334 user stories 17 and 18): it
-# ships no themes and recognises a Nerd Font itself. A retired theme (Get-RetiredThemes) becomes the built-in theme
-# listed with it: the old plugin's clear and the older custom:clear `dark`, its clear-light `light`. Each name is
-# case-sensitive, as Claude Code reads it. The value replaced goes to the
-# state file as replacedTheme ({theme: <the old value>, with: <the new one>}), so it can be put back. Any other theme
-# is the PC's own pick and stays: the installer maps no theme any more (an unset, dark or light one needs no move).
-# SESSION_CARDS_NO_NERD_FONT, #324's no-Nerd-Font switch, leaves the settings env whatever its value; env counts only in
-# its exact case, as Claude Code reads it, so a mis-cased Env stays as it is. settings.json is written once, and only
-# when something changed. Then the retired copy $claudeDir\themes\clear.json, which custom:clear named, is copied into
-# $backup\themes and deleted, whatever the theme; the user's other themes stay. Returns Replaced and Theme (both $null
-# when the theme stayed), NoNerdFont (the switch was removed) and Removed (the clear copy was deleted).
-function Clear-RetiredModSettings([string]$settingsPath, [string]$statePath, [string]$claudeDir, [string]$backup) {
+# ---- The mod settings older installs wrote (#337), which the installer still takes back (#418, the owner's Q32) ----
+# The mod (better-tui) is the user's own since #418 (spec #409): the installer does nothing for it, but it still takes
+# out what older installs left that changes nothing a user chose. SESSION_CARDS_NO_NERD_FONT, #324's no-Nerd-Font
+# switch, leaves the settings env whatever its value; env counts only in its exact case, as Claude Code reads it, so a
+# mis-cased Env stays as it is. settings.json is written only when the switch was there. Then the retired copy
+# $claudeDir\themes\clear.json, which custom:clear named, is copied into $backup\themes and deleted; the user's other
+# themes stay. No theme is moved, a retired one included (#337's move to dark and light went with #418), and the state
+# file is not touched. Returns NoNerdFont (the switch was removed) and Removed (the clear copy was deleted).
+function Clear-RetiredModSettings([string]$settingsPath, [string]$claudeDir, [string]$backup) {
   $settings = ConvertFrom-JsonExact (Read-Utf8 $settingsPath)
-  $p = Get-ExactProperty $settings 'theme'
-  $old = $null
-  $new = $null
-  if ($p -and $p.Value -is [string]) {
-    foreach ($t in Get-RetiredThemes) { if ($p.Value -ceq $t.Theme) { $new = $t.With } }
-  }
-  if ($new) {
-    $old = $p.Value
-    $settings | Add-Member -NotePropertyName theme -NotePropertyValue $new -Force
-  }
   $name = 'SESSION_CARDS_NO_NERD_FONT'
   $envProp = Get-ExactProperty $settings 'env'
   $envObj = if ($envProp -and (Test-IsObject $envProp.Value)) { $envProp.Value } else { $null }
   $switch = [bool]($envObj -and $envObj.PSObject.Properties[$name])
-  if ($switch) { $envObj.PSObject.Properties.Remove($name) }
-  if ($new -or $switch) {
+  if ($switch) {
+    $envObj.PSObject.Properties.Remove($name)
     Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $settings) + "`n")
   }
-  if ($new) { Set-StateValue $statePath 'replacedTheme' ([pscustomobject]@{ theme = $old; with = $new }) }
   $copy = Join-Path $claudeDir 'themes\clear.json'
   $removed = $false
   if (Test-Path -LiteralPath $copy -PathType Leaf) {
@@ -1023,7 +854,7 @@ function Clear-RetiredModSettings([string]$settingsPath, [string]$statePath, [st
     Remove-Item -LiteralPath $copy -Force
     $removed = $true
   }
-  [pscustomobject]@{ Replaced = $old; Theme = $new; NoNerdFont = $switch; Removed = $removed }
+  [pscustomobject]@{ NoNerdFont = $switch; Removed = $removed }
 }
 
 # statusbar.py retires (user stories 37 to 39): the better-tui mod draws the bar. On every full install this takes
@@ -1066,26 +897,6 @@ function Remove-RetiredStatusBar($settings, [string]$claudeDir, [string]$homeDir
   [pscustomobject]@{ StatusLine = $line; File = $file; Overflow = $gone; KeptFor = $keptFor; Failed = @($failed) }
 }
 
-# The `Claude Code theme` row (user story 41): any built-in theme, auto, an unset one or a plugin's
-# (custom:<plugin>:<name>) is a real choice and passes; it fails on a user custom theme, custom:<name>, whose
-# $claudeDir\themes\<name>.json is not there, as Claude Code then falls back to its default, and on each retired theme
-# (Get-RetiredThemes: the mod's two old plugin themes, #337, and custom:clear, even with its themes\clear.json there,
-# the owner's Q162), which the next full install moves (Clear-RetiredModSettings). The key counts only in its exact
-# case, as Claude Code reads it.
-function Get-ThemeRow($settings, [string]$claudeDir) {
-  $p = Get-ExactProperty $settings 'theme'
-  $theme = if ($p) { [string]$p.Value } else { '' }
-  $ok = $true
-  $m = [regex]::Match($theme, '^custom:([^:]+)$')
-  if ($m.Success) { $ok = Test-Path -LiteralPath (Join-Path $claudeDir "themes\$($m.Groups[1].Value).json") -PathType Leaf }
-  foreach ($t in Get-RetiredThemes) { if ($theme -ceq $t.Theme) { $ok = $false } }
-  [pscustomobject]@{
-    Expected = 'a built-in, plugin or existing custom theme, or unset'
-    Actual = $(if ($p) { $theme } else { 'unset' })
-    Ok = [bool]$ok
-  }
-}
-
 # Git Bash, the shell Claude Code runs status lines in: CLAUDE_CODE_GIT_BASH_PATH when set, else bin\bash.exe next to the
 # git on PATH. A plain `bash` on PATH is often the WSL launcher in WindowsApps, which has no Windows python.
 function Get-GitBash {
@@ -1112,12 +923,6 @@ function Get-GitRoot([string]$bashExe) {
 # very run are not in this process's PATH yet).
 function Test-Pwsh {
   return [bool]((Get-Command pwsh -ErrorAction SilentlyContinue) -or (Test-Path "$env:ProgramFiles\PowerShell\7\pwsh.exe"))
-}
-
-# A VS Code edition is installed when its exe sits in the per-user folder (the user installer's default) or its command
-# (`code`, `code-insiders`) is on PATH.
-function Test-VsCode([string]$folder, [string]$exe, [string]$command) {
-  return [bool]((Test-Path (Join-Path $env:LOCALAPPDATA "Programs\$folder\$exe")) -or (Get-Command $command -ErrorAction SilentlyContinue))
 }
 
 # ---- Backup ----
@@ -1173,9 +978,9 @@ function Set-StateValue([string]$statePath, [string]$name, $value) {
 # the session (@inline) and claude.ai (@synced) ones are not the setup's, so they stay. A plugin at project or local scope
 # is not touched: it comes back as Elsewhere (Id, Scope, Path, Errors: the entry's errors, such as "enabled in project
 # settings but isn't installed") for the caller to print. $claude runs the CLI: a scriptblock that gets the arguments,
-# so a test can pass a fake. A failed uninstall, or a list that cannot be read, is added to $failed. Plugin $keep at user
-# scope is not uninstalled: it comes back in Kept.
-function Remove-AllUserPlugins([scriptblock]$claude = { & claude @args }, $failed = $null, [string]$keep = '') {
+# so a test can pass a fake. A failed uninstall, or a list that cannot be read, is added to $failed. A plugin in $keep at
+# user scope is not uninstalled: it comes back in Kept.
+function Remove-AllUserPlugins([scriptblock]$claude = { & claude @args }, $failed = $null, [string[]]$keep = @()) {
   $r = [pscustomobject]@{ Removed = @(); Elsewhere = @(); Kept = @() }
   try {
     # An empty string goes through ConvertFrom-Json without an error, so a CLI that failed and printed nothing would read
@@ -1192,7 +997,7 @@ function Remove-AllUserPlugins([scriptblock]$claude = { & claude @args }, $faile
   foreach ($p in $listed) {
     $id = [string]$p.id
     if ($id -match '@(builtin|inline|synced)$') { continue }
-    if ($p.scope -eq 'user' -and $keep -and $id -eq $keep) { $r.Kept += $id }
+    if ($p.scope -eq 'user' -and @($keep | Where-Object { $_ }) -contains $id) { $r.Kept += $id }
     elseif ($p.scope -eq 'user') {
       $global:LASTEXITCODE = 0
       & $claude plugin uninstall $id --scope user 2>&1 | Out-Null
@@ -1226,9 +1031,9 @@ function Get-MarketplaceNames([scriptblock]$claude = { & claude @args }, [string
   return ,$names   # the comma keeps an empty list from reaching the caller as $null
 }
 
-# Removes every known plugin marketplace but $keep, the names from Get-MarketplaceNames. Returns the names it removed; a
-# failed removal is added to $failed.
-function Remove-Marketplaces([scriptblock]$claude = { & claude @args }, [string]$knownPath = '', [string]$keep = 'claude-plugins-official', $failed = $null) {
+# Removes every known plugin marketplace but those in $keep, the names from Get-MarketplaceNames. Returns the names it
+# removed; a failed removal is added to $failed.
+function Remove-Marketplaces([scriptblock]$claude = { & claude @args }, [string]$knownPath = '', [string[]]$keep = @('claude-plugins-official'), $failed = $null) {
   $names = Get-MarketplaceNames $claude $knownPath
   $removed = @()
   if ($null -eq $names) {
@@ -1237,7 +1042,7 @@ function Remove-Marketplaces([scriptblock]$claude = { & claude @args }, [string]
     return $removed
   }
   foreach ($n in @($names)) {
-    if (-not $n -or $n -eq $keep) { continue }
+    if (-not $n -or @($keep) -contains $n) { continue }
     $global:LASTEXITCODE = 0
     & $claude plugin marketplace remove $n 2>&1 | Out-Null
     if ($LASTEXITCODE -eq 0) { $removed += $n } elseif ($null -ne $failed) { $failed.Add("marketplace remove $n") }
@@ -1509,7 +1314,11 @@ function Invoke-CleanSlate([string]$id, [string]$claudeDir, [string]$claudeJson,
   $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
   $cleanSlateSkills = @('underwater-photoshop', 'find-skills', 'codex')   # folders under ~/.claude/skills; photo-edit is a folder of ~/.claude itself
   $keepMarketplace = 'claude-plugins-official'
-  $r = [pscustomobject]@{ Skipped = $false; Lines = (New-Object 'System.Collections.Generic.List[object]'); Failures = (New-Object 'System.Collections.Generic.List[string]') }
+  # better-tui, which the installer no longer installs (#418, spec #409, the owner's Q27): one on the PC is the user's
+  # own, at any scope, so it and its marketplace stay.
+  $userPlugin = 'better-tui@rotemgrinhut'
+  $userMarketplace = 'rotemgrinhut'
+  $r =[pscustomobject]@{ Skipped = $false; Lines = (New-Object 'System.Collections.Generic.List[object]'); Failures = (New-Object 'System.Collections.Generic.List[string]') }
   if ((Get-StateValue $statePath 'cleanSlate') -eq $id) { $r.Skipped = $true; return $r }
   $line = { param([string]$text, [string]$kind = 'info') $r.Lines.Add([pscustomobject]@{ Text = $text; Kind = $kind }) }
   # Runs one step's body unless an earlier run finished it, and records it as done when the body adds no failure.
@@ -1523,16 +1332,24 @@ function Invoke-CleanSlate([string]$id, [string]$claudeDir, [string]$claudeJson,
     }
   }
 
-  # 1. Plugins at user scope, but $setupPlugin, which the setup keeps on there (Install-UserPlugin); the others are
-  # listed with the command to run in their project, but $setupPlugin at project scope, which the setup uninstalls itself.
+  # 1. Plugins at user scope, but $setupPlugin, which the setup keeps on there (Install-UserPlugin), and $userPlugin, the
+  # user's own; the others are listed with the command to run in their project, but $setupPlugin at project scope, which
+  # the setup uninstalls itself, and $userPlugin, which stays at every scope.
   & $step 'plugins' 'plugins' {
     $failed = New-Object 'System.Collections.Generic.List[string]'
-    $pl = Remove-AllUserPlugins $claude $failed $setupPlugin
+    $pl = Remove-AllUserPlugins $claude $failed @($setupPlugin, $userPlugin)
     foreach ($p in $pl.Removed) { & $line "uninstalled plugin $p" }
-    foreach ($p in $pl.Kept) { & $line "plugin $p is the setup's own, at user scope; kept" 'none' }
+    foreach ($p in $pl.Kept) {
+      if ($p -eq $userPlugin) { & $line "plugin $p is the user's own, at user scope; kept" 'none' }
+      else { & $line "plugin $p is the setup's own, at user scope; kept" 'none' }
+    }
     foreach ($e in $pl.Elsewhere) {
       if ($setupPlugin -and $e.Id -eq $setupPlugin -and $e.Scope -eq 'project') {
         & $line "plugin $($e.Id) is the setup's own, at project scope in $($e.Path); the setup uninstalls it there and keeps it at user scope" 'none'
+        continue
+      }
+      if ($e.Id -eq $userPlugin) {
+        & $line "plugin $($e.Id) is the user's own, at $($e.Scope) scope in $($e.Path); kept" 'none'
         continue
       }
       & $line "plugin $($e.Id) is installed at $($e.Scope) scope in $($e.Path); not touched, though step 2 removes its marketplace. To remove it: cd `"$($e.Path)`"; claude plugin uninstall $($e.Id) --scope $($e.Scope)" 'warn'
@@ -1544,10 +1361,10 @@ function Invoke-CleanSlate([string]$id, [string]$claudeDir, [string]$claudeJson,
   # 2. Marketplaces
   & $step 'marketplaces' 'marketplaces' {
     $failed = New-Object 'System.Collections.Generic.List[string]'
-    $gone = @(Remove-Marketplaces $claude (Join-Path $claudeDir 'plugins\known_marketplaces.json') $keepMarketplace $failed)
+    $gone = @(Remove-Marketplaces $claude (Join-Path $claudeDir 'plugins\known_marketplaces.json') @($keepMarketplace, $userMarketplace) $failed)
     foreach ($n in $gone) { & $line "removed marketplace $n" }
     foreach ($f in $failed) { $r.Failures.Add("clean slate: $f"); & $line "failed: $f" 'warn' }
-    if ($gone.Count -eq 0 -and $failed.Count -eq 0) { & $line "no marketplace besides $keepMarketplace" 'none' }
+    if ($gone.Count -eq 0 -and $failed.Count -eq 0) { & $line "no marketplace besides $keepMarketplace and $userMarketplace" 'none' }
   }
 
   # 3. Custom agents and the global CLAUDE.md
@@ -3526,14 +3343,12 @@ function Get-UserPluginState([string]$id, [string]$userSettingsFile, [scriptbloc
 # clone can rewrite its tracked .claude/settings.json (2.1.332). A project-scope uninstall runs in the folder its install
 # was made from, as the CLI takes the project from where it runs, and that folder's .claude/settings.json, which the CLI
 # rewrites, gets its bytes back: the installer changes no file of a clone. A folder since removed (a worktree) is made
-# again, empty, for its uninstall, and removed after it (#370). With -Update (better-tui, #336), a plugin already
-# installed at user scope is updated first: its marketplace refreshed, then `claude plugin update`, which moves it only
-# to a new version (2.1.347); a failed one leaves the installed copy, on. Returns Done (each change), Failures (each
-# with its reason), RunFailures (those of Failures the row cannot show, as it reads user scope alone, so the run fails
-# for them: a failed project-scope uninstall, a folder made for one and left, a failed update) and Gone (each
-# install's folder that is no longer there and was not made again: while the project-scope installs stay, or when it
-# cannot be made; its record stays and loads nothing).
-function Install-UserPlugin([string]$id, [string]$marketplace, [string]$source, [string]$knownPath, [string]$userSettingsFile, [string]$runDir, [scriptblock]$claude = { & claude @args }, [switch]$Update) {
+# again, empty, for its uninstall, and removed after it (#370). Returns Done (each change), Failures (each with its
+# reason), RunFailures (those of Failures the row cannot show, as it reads user scope alone, so the run fails for them:
+# a failed project-scope uninstall, a folder made for one and left) and Gone (each install's folder that is no longer
+# there and was not made again: while the project-scope installs stay, or when it cannot be made; its record stays and
+# loads nothing).
+function Install-UserPlugin([string]$id, [string]$marketplace, [string]$source, [string]$knownPath, [string]$userSettingsFile, [string]$runDir, [scriptblock]$claude = { & claude @args }) {
   $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
   $r = [pscustomobject]@{ Done = @(); Failures = @(); RunFailures = @(); Gone = @() }
   # Records failure $f, in RunFailures too when $failsRun.
@@ -3573,8 +3388,6 @@ function Install-UserPlugin([string]$id, [string]$marketplace, [string]$source, 
       if ($null -eq $names -or @($names) -notcontains $marketplace) { [void](& $run @('plugin', 'marketplace', 'add', $source, '--scope', 'user')) }
       [void](& $run @('plugin', 'install', $id, '--scope', 'user'))
       $st = Get-UserPluginState $id $userSettingsFile $claude
-    } elseif ($Update) {
-      if (& $run @('plugin', 'marketplace', 'update', $marketplace) '' $true) { [void](& $run @('plugin', 'update', $id, '--scope', 'user') '' $true) }
     }
     if ($st.State -eq 'off') { [void](& $run @('plugin', 'enable', $id, '--scope', 'user')) }
     # The project-scope installs go only once a fresh read shows it on at user scope with no error, as the row's ok:
@@ -3638,7 +3451,7 @@ function Install-UserPlugin([string]$id, [string]$marketplace, [string]$source, 
   return $r
 }
 
-# The row $name (`Matt Pocock plugin`, `better-tui plugin`) from Get-UserPluginState's $s: ok when $id is installed and on
+# The row $name (`Matt Pocock plugin`) from Get-UserPluginState's $s: ok when $id is installed and on
 # at user scope with no error. Reads only.
 function Get-UserPluginRow($s, [string]$id, [string]$name) {
   $actual = 'claude plugin list --json printed no readable JSON'
@@ -4934,11 +4747,6 @@ $knownMarketplaces = Join-Path $claudeDir 'plugins\known_marketplaces.json'
 $mattPlugin = 'mattpocock-skills@claude-plugins-official'
 $mattMarketplace = 'claude-plugins-official'
 $mattMarketplaceSource = 'anthropics/claude-plugins-official'
-# The mod (#336, spec #334): the status bar and session cards, which every run installs at user scope from this repo's
-# marketplace on GitHub, as any user gets it, and updates.
-$tuiPlugin = 'better-tui@rotemgrinhut'
-$tuiMarketplace = 'rotemgrinhut'
-$tuiMarketplaceSource = 'Doofess/claude-setup'
 # The OneDrive sync (#143): <OneDrive>\Claude from the machine's own OneDrive variable ('' when there is none), its
 # memory folder and keybindings.json, and this clone's main checkout, the setup clone whose memory is shared.
 $syncDir = Get-SyncFolder $env:OneDrive
@@ -5118,9 +4926,9 @@ if (-not $Check) {
   $current = Merge-ClaudeSettings $current $template $repo
   foreach ($n in @(Remove-DroppedSkillOverrides $current $template $writtenOverrides)) { Write-Host "    removed from settings.json: skillOverrides.$n (the template no longer sets it)" }
   foreach ($d in @(Remove-UserAdvisor $current)) { Write-Host "    removed from settings.json: $d (the advisor is per project: advisor-switch skill)" }
-  # The clone's mod folders, which the template once put in CLAUDE_CODE_PLUGIN_DIRS, would win over the marketplace
-  # install of step 10e (#336); the PC's other entries stay.
-  foreach ($d in @(Remove-ClonePluginDirs $current $repo)) { Write-Host "    removed from settings.json: $d from env.CLAUDE_CODE_PLUGIN_DIRS (the mod is $tuiPlugin, from its marketplace)" }
+  # The clone's mod folders, which the template once put in CLAUDE_CODE_PLUGIN_DIRS, would win over a better-tui the user
+  # installed from its marketplace (#336); the PC's other entries stay.
+  foreach ($d in @(Remove-ClonePluginDirs $current $repo)) { Write-Host "    removed from settings.json: $d from env.CLAUDE_CODE_PLUGIN_DIRS (better-tui loads from its marketplace)" }
   Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $current) + "`n")
   Save-SkillOverrides $stateFile $template   # only once settings.json holds them
 
@@ -5232,57 +5040,27 @@ if (-not $Check) {
   }
   if ($removed -eq 0) { Write-Color '    nothing to remove' 244 }
 
-  $ranWith = @()
-  if ($KeepFont) { $ranWith += '-KeepFont' }
-  # -KeepScheme is no longer recorded (#324: no scheme is set); a record of it from an earlier run goes on this one.
-  if ($SkipFont) { $ranWith += '-SkipFont' }
-  Set-StateRepo (Join-Path $claudeDir 'claude-setup-state.json') $repo $ranWith
+  # No flag is recorded any more: -KeepScheme (#324), -KeepFont and -SkipFont (#418) are retired and do nothing, so
+  # `flags` is written empty and a record of one from an earlier run goes on this one.
+  Set-StateRepo (Join-Path $claudeDir 'claude-setup-state.json') $repo
 
-  # 6. Nerd Font. Best effort: a failure here warns and never fails the install.
-  if (-not $SkipFont) {
-    Write-Step 'Nerd Font'
-    $weInstalled = $false
-    if (@(Get-NerdFontFiles).Count -gt 0) {
-      Write-Color '    a Nerd Font is already installed' 244
-    } elseif (Get-Command winget -ErrorAction SilentlyContinue) {
-      $savedEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-      & winget install --id $nerdFontId -e --silent --accept-package-agreements --accept-source-agreements 2>&1 | Out-Null
-      $ErrorActionPreference = $savedEap
-      $weInstalled = @(Get-NerdFontFiles).Count -gt 0
-      if ($weInstalled) { Write-Host "    installed $(Get-PrimaryFace $nerdFontFace)" } else { Write-Color "    winget could not install $nerdFontId; install a Nerd Font by hand (https://www.nerdfonts.com)" 228 }
-    } else {
-      Write-Color '    winget not found; install a Nerd Font by hand (https://www.nerdfonts.com)' 228
-    }
-    # Point Windows Terminal's default font at terminal/profile.json's (face and cellHeight) whenever it differs, but only
-    # when this run installed the face or the machine has JetBrainsMono; -KeepFont keeps the machine's own.
-    $haveFace = $weInstalled -or (@(Get-FaceFiles $nerdFontFace).Count -gt 0)
-    if ($KeepFont) {
-      Write-Color '    -KeepFont: the Windows Terminal font stays as it is' 244
-    } elseif ($haveFace) {
-      foreach ($wt in $wtSettings) {
-        Backup-TerminalSettings $wt
-        $r = Set-TerminalFont $wt $nerdFontFace ([string]$terminalLook.font.cellHeight)
-        $msg = switch ($r.Result) { 'set' { "font set in $wt ($($r.Changed -join ', '))" } 'already set' { "font already set in $wt" } default { "no defaults block in $wt; set the font by hand" } }
-        Write-Host "    $msg"
-      }
-      if (@($wtSettings).Count -eq 0) { Write-Color '    Windows Terminal not found; set the terminal font to a Nerd Font by hand' 228 }
-    }
-  }
+  # 6. No font step since #418 (spec #409, the owner's Q29): no Nerd Font is installed and Windows Terminal's font and
+  # cell height are not set; what an earlier install set stays.
 
-  # 7. The mod settings earlier installs wrote and the mod no longer needs (#337): the retired themes
-  # (Get-RetiredThemes: the mod's old plugin themes and the older custom:clear) become Claude Code's dark and light; the
-  # retired SESSION_CARDS_NO_NERD_FONT
-  # leaves the env, and the retired user-level clear copy goes, after a backup (Clear-RetiredModSettings); on full
-  # installs only, after the merge, which keeps the PC's theme and env keys. Any other theme stays. The theme replaced
-  # is recorded in the state file. A failure is the theme row's.
+  # 7. The mod settings older installs wrote (#337), still taken back (#418, the owner's Q32): the retired
+  # SESSION_CARDS_NO_NERD_FONT leaves the env, and the retired user-level clear copy goes, after a backup
+  # (Clear-RetiredModSettings); on full installs only, after the merge, which keeps the PC's env keys. No theme is moved
+  # (#418). No row checks it, so a failure fails the run.
   Write-Step 'Retired mod settings'
   try {
-    $retired = Clear-RetiredModSettings $settingsPath $stateFile $claudeDir $backup
-    if ($retired.Theme) { Write-Host "    theme $($retired.Replaced) -> $($retired.Theme) (retired; the replaced value is recorded as replacedTheme in $stateFile)" }
+    $retired = Clear-RetiredModSettings $settingsPath $claudeDir $backup
     if ($retired.NoNerdFont) { Write-Host '    removed SESSION_CARDS_NO_NERD_FONT from the settings env (retired: the mod recognises a Nerd Font itself)' }
     if ($retired.Removed) { Write-Host "    deleted ~/.claude/themes/clear.json (retired; a copy is in $backup\themes)" }
-    if (-not ($retired.Theme -or $retired.NoNerdFont -or $retired.Removed)) { Write-Color '    nothing to clear' 244 }
-  } catch { Write-Color "    retired settings: $($_.Exception.Message)" 203 }
+    if (-not ($retired.NoNerdFont -or $retired.Removed)) { Write-Color '    nothing to clear' 244 }
+  } catch {
+    Write-Color "    retired settings: $($_.Exception.Message)" 203
+    $failures += "retired mod settings: $($_.Exception.Message)"
+  }
   # No colour scheme is set any more (#324): the better-tui mod works out its colours from the terminal background,
   # so every Windows Terminal profile keeps its own scheme, a light one included.
 
@@ -5362,30 +5140,27 @@ if (-not $Check) {
   if (@($wtSettings).Count -eq 0) { Write-Color '    Windows Terminal not found; set PowerShell 7 as the default profile and add Git Bash by hand' 228 }
   elseif (-not $haveGitBash) { Write-Color '    Git Bash not found; no Git Bash profile added' 228 }
 
-  # 10. VS Code's integrated terminal (stable, and Insiders when it is installed): the Nerd Font and a contrast ratio of 1
-  # from terminal/vscode.json (the mod's colours shown as it draws them); -KeepFont / -SkipFont keep the font. No colours
-  # since #324: the ones earlier installs set (terminal/vscode-retired.json) are taken back while they still hold them,
-  # so the terminal follows VS Code's own theme, a light one included.
-  Write-Step 'VS Code terminal'
-  $vsWant = Read-Utf8 (Join-Path $repo 'terminal\vscode.json') | ConvertFrom-Json
+  # 10. VS Code's terminal colours (stable and Insiders, each whose user settings.json is there): the Campbell colours
+  # earlier installs set (terminal/vscode-retired.json) are taken back while they still hold them, so the terminal
+  # follows VS Code's own theme, a light one included (#324). The font and contrast ratio are no longer set (#418, spec
+  # #409), and what an earlier install set of them stays. No row checks it, so a failure fails the run.
+  Write-Step 'VS Code terminal colours'
   $vsRetired = Read-Utf8 (Join-Path $repo 'terminal\vscode-retired.json') | ConvertFrom-Json
-  foreach ($vs in @(@('Code', 'Microsoft VS Code', 'Code.exe', 'code'), @('Code - Insiders', 'Microsoft VS Code Insiders', 'Code - Insiders.exe', 'code-insiders'))) {
-    $vsInstalled = Test-VsCode $vs[1] $vs[2] $vs[3]
-    if ($vs[0] -ne 'Code' -and -not $vsInstalled) { continue }
-    $vsPath = Join-Path $env:APPDATA "$($vs[0])\User\settings.json"
+  $vsTaken = 0
+  foreach ($vs in @('Code', 'Code - Insiders')) {
+    $vsPath = Join-Path $env:APPDATA "$vs\User\settings.json"
+    if (-not (Test-Path -LiteralPath $vsPath -PathType Leaf)) { continue }
     try {
-      if (Test-Path $vsPath) { Copy-Item $vsPath (Join-Path $backup ('vscode-' + ($vs[0] -replace ' ', '') + '-settings.json')) -Force }
-      $r = Set-VsCodeTerminal $vsPath $vsWant $vsRetired $vsInstalled ([bool]($KeepFont -or $SkipFont))
-      $msg = switch ($r.Result) {
-        'set' { "terminal settings changed in $vsPath ($($r.Changed -join ', '))" }
-        'already set' { "terminal settings already set in $vsPath" }
-        default { "$($vs[0]) is not installed and has no $vsPath; nothing written" }
-      }
-      Write-Host "    $msg"
+      Copy-Item -LiteralPath $vsPath (Join-Path $backup ('vscode-' + ($vs -replace ' ', '') + '-settings.json')) -Force
+      $changed = @(Remove-VsCodeRetiredColours $vsPath $vsRetired)
+      if ($changed.Count) { Write-Host "    took back in ${vsPath}: $($changed -join ', ')"; $vsTaken++ }
     } catch {
-      Write-Color "    could not update ${vsPath}: $($_.Exception.Message)" 228
+      Write-Color "    could not update ${vsPath}: $($_.Exception.Message)" 203
+      $failures += "VS Code terminal colours: could not update ${vsPath}: $($_.Exception.Message)"
+      $vsTaken++
     }
   }
+  if ($vsTaken -eq 0) { Write-Color '    no retired colour left' 244 }
 
   # 10b. The lint tools the builders' check hooks run on every edit: ruff (winget, when missing) and the repo's pinned
   # Biome (`npm ci`, when node_modules does not hold it: this clone's own, or a worktree's main checkout's, as the edit
@@ -5496,56 +5271,27 @@ if (-not $Check) {
   foreach ($d in @($designerPlugins.Done)) { Write-Host "    $d" }
   foreach ($f in @($designerPlugins.Failures)) { Write-Color "    $f" 203 }
   if (-not @($designerPlugins.Done).Count -and -not @($designerPlugins.Failures).Count) { Write-Color "    installed and off at user scope; $($designerPin.Marketplace) at $($designerPin.Commit.Substring(0, 7))" 244 }
-
-  # 10e. The mod (#336, spec #334), on every run, as any user gets it: installed at user scope from this repo's
-  # marketplace on GitHub when it is missing, else updated, and turned on there (Install-UserPlugin -Update). After the
-  # clean slate (step 2), which uninstalls it and removes its marketplace once per PC, and after every settings.json
-  # write above. The CLI runs in ~/.claude/plugins, no clone. Its project-scope installs go as Matt Pocock's do in 10c,
-  # a gone folder's too (#370, kept for the mod by the owner's decision of 2026-12-17). The row below fails while it is
-  # not on at user scope with no error; a failed update, which leaves the installed copy on, fails the run, as do 10c's
-  # RunFailures.
-  Write-Step "The mod ($tuiPlugin)"
-  try {
-    $tuiNow = Install-UserPlugin $tuiPlugin $tuiMarketplace $tuiMarketplaceSource $knownMarketplaces $settingsPath (Join-Path $claudeDir 'plugins') -Update
-  } catch {
-    $tuiNow = [pscustomobject]@{ Done = @(); Failures = @("${tuiPlugin}: $($_.Exception.Message)"); RunFailures = @(); Gone = @() }
-  }
-  foreach ($d in @($tuiNow.Done)) { Write-Host "    $d" }
-  foreach ($f in @($tuiNow.Failures)) { Write-Color "    $f" 203 }
-  $failures += @($tuiNow.RunFailures)   # the row reads user scope alone
-  foreach ($g in @($tuiNow.Gone)) { Write-Color "    an install at project scope from $g, which is gone: its record stays and loads nothing" 244 }
+  # No step 10e since #418 (spec #409, the owner's Q27): better-tui is the user's own, neither installed nor updated here.
 }
 
 # 11. Verify (help step 11). No status bar check since #324: the better-tui mod draws the bar, and its own tests
 # (claude plugin test) prove it. Before the first install there is no settings.json: the checks then read an empty one,
-# and its row below fails. The mod is a plugin installed from its marketplace since #336: its row is beside Matt
-# Pocock's.
+# and its row below fails. No better-tui, font or theme row since #418: the installer does nothing for them.
 $ErrorActionPreference = 'Continue'
 $settingsRead = Read-InstalledSettings $settingsPath
 $installed = $settingsRead.Settings
 $claudeVersionText = (& claude --version 2>&1 | Out-String).Trim()
 
-# What shapes the screen and the session, checked against what the repo asks for (terminal/profile.json, settings.json,
-# global/CLAUDE.md, the wiki's remote) and the minimum tool versions. A FAIL fails the install with the row named; -KeepFont (and -SkipFont for the
-# font rows) turn the rows they cover into `kept`.
+# What shapes the screen and the session, checked against what the repo asks for (settings.json, global/CLAUDE.md, the
+# wiki's remote) and the minimum tool versions. A FAIL fails the install with the row named.
 Write-Step 'Same experience'
 $sameRows = @()
 function Add-SameRow([string]$name, [string]$expected, [string]$actual, [bool]$ok, [bool]$kept = $false) {
   $status = if ($kept) { 'kept' } elseif ($ok) { 'ok' } else { 'FAIL' }
   $script:sameRows += [pscustomobject]@{ Name = $name; Expected = $expected; Actual = $actual; Status = $status }
 }
-$fontKept = [bool]($KeepFont -or $SkipFont)
-$nerdFile = @(Get-FaceFiles $nerdFontFace | Select-Object -First 1)
-Add-SameRow 'Nerd Font file' 'JetBrainsMono*Nerd*Font*' $(if ($nerdFile.Count) { $nerdFile[0].Name } else { 'none' }) ($nerdFile.Count -gt 0) ([bool]$SkipFont)
 $wtLook = if (@($wtSettings).Count -gt 0) { Read-TerminalLook @($wtSettings)[0] } else { $null }
-$wantHeight = [string]$terminalLook.font.cellHeight
-$faceActual = if (-not $wtLook) { 'no Windows Terminal settings' } elseif ($wtLook.ProfileFace) { "$($wtLook.Face); default profile sets $($wtLook.ProfileFace)" } else { "$($wtLook.Face)" }
-$heightActual = if (-not $wtLook) { 'no Windows Terminal settings' } elseif ($wtLook.ProfileCellHeight) { "$($wtLook.CellHeight); default profile sets $($wtLook.ProfileCellHeight)" } else { "$($wtLook.CellHeight)" }
-Add-SameRow 'Terminal font face' "$nerdFontFace, none on the default profile" $faceActual ([bool]($wtLook -and $wtLook.Face -eq $nerdFontFace -and -not $wtLook.ProfileFace)) $fontKept
-Add-SameRow 'Terminal cellHeight' "$wantHeight, none on the default profile" $heightActual ([bool]($wtLook -and $wtLook.CellHeight -eq $wantHeight -and -not $wtLook.ProfileCellHeight)) $fontKept
 Add-SameRow 'Claude Code settings' '~/.claude/settings.json, a JSON object' $settingsRead.State ($settingsRead.State -eq 'ok')
-try { $themeRow = Get-ThemeRow $installed $claudeDir } catch { $themeRow = [pscustomobject]@{ Expected = 'a built-in, plugin or existing custom theme, or unset'; Actual = "unreadable: $($_.Exception.Message)"; Ok = $false } }
-Add-SameRow 'Claude Code theme' $themeRow.Expected $themeRow.Actual $themeRow.Ok
 $slRow = Get-StatusLineRow $installed
 Add-SameRow 'Status line command' $slRow.Expected $slRow.Actual $slRow.Ok $slRow.Kept
 $windowRow = Get-AutoCompactRow $installed $template ([string]$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW)
@@ -5558,8 +5304,6 @@ $pythonRow = Get-PythonVersionRow (& python --version 2>&1 | Out-String)
 Add-SameRow 'Python version' $pythonRow.Expected $pythonRow.Actual $pythonRow.Ok
 $gitBash = Get-GitBash
 Add-SameRow 'Git Bash' 'bash.exe found' $(if (Test-Path $gitBash) { $gitBash } else { 'not found' }) (Test-Path $gitBash)
-$overridesRow = Get-OverridesRow $(if ($wtLook) { [string[]]@($wtLook.Overrides) } else { [string[]]@() }) $fontKept
-Add-SameRow 'Terminal profile overrides' 'no font face or cellHeight on a profile' $(if (-not $wtLook) { 'no Windows Terminal settings' } else { $overridesRow.Actual }) ([bool]($wtLook -and $overridesRow.Ok)) ([bool]($(if ($wtLook) { $overridesRow.Kept } else { $fontKept })))
 $defActual = if (-not $wtLook) { 'no Windows Terminal settings' } elseif ($wtLook.DefaultName) { $wtLook.DefaultName } elseif ($wtLook.DefaultGuid) { $wtLook.DefaultGuid } else { 'not set' }
 Add-SameRow 'Terminal default profile' 'PowerShell 7' $defActual ([bool]($wtLook -and $wtLook.DefaultGuid -eq $ps7Guid))
 $gbActual = 'no Windows Terminal settings'
@@ -5583,18 +5327,6 @@ foreach ($pp in (Get-PowerShellProfiles)) {
   if (-not $hasBlock) { $profMissing += $pp }
 }
 Add-SameRow 'PowerShell profiles' 'block in both' $(if ($profMissing.Count) { 'missing in ' + ($profMissing -join '; ') } else { 'block in both' }) ($profMissing.Count -eq 0)
-$vsRowWant = Read-Utf8 (Join-Path $repo 'terminal\vscode.json') | ConvertFrom-Json
-$vsRowRetired = Read-Utf8 (Join-Path $repo 'terminal\vscode-retired.json') | ConvertFrom-Json
-$vsRowInstalled = Test-VsCode 'Microsoft VS Code' 'Code.exe' 'code'
-$vsRowPath = Join-Path $env:APPDATA 'Code\User\settings.json'
-$vsStatusKept = $false; $vsOk = $false
-try {
-  $vsRow = Set-VsCodeTerminal $vsRowPath $vsRowWant $vsRowRetired $vsRowInstalled $fontKept -DryRun
-  if ($vsRow.Result -eq 'no VS Code') { $vsActual = 'no VS Code'; $vsStatusKept = $true }
-  elseif ($vsRow.Result -eq 'already set') { $vsActual = 'set'; $vsOk = $true }
-  else { $vsActual = @($vsRow.Changed) -join '; ' }
-} catch { $vsActual = $_.Exception.Message }
-Add-SameRow 'VS Code terminal' 'set' $vsActual $vsOk $vsStatusKept
 try { $rulesState = Get-GlobalRulesState $rulesSource $rulesPath } catch { $rulesState = "unreadable: $($_.Exception.Message)" }
 Add-SameRow 'Global rules file' 'same as global/CLAUDE.md' $(if ($rulesState -eq 'no source') { "no $rulesSource" } else { $rulesState }) ($rulesState -eq 'same')
 try { $workflowsRow = Get-WorkflowsRow @(Get-WorkflowsState $workflowsSource $workflowsDir) } catch { $workflowsRow = [pscustomobject]@{ Actual = "unreadable: $($_.Exception.Message)"; Ok = $false } }
@@ -5682,9 +5414,6 @@ try { $sameRows += Get-DesignerPluginsRow (Get-DesignerPluginsState @(Get-Design
 # Matt Pocock's plugin, installed and on at user scope: without it the builders lose their preloaded tdd and the lead
 # its /mattpocock-skills:* commands, with only a debug-log warning. Reads only.
 try { $sameRows += Get-UserPluginRow (Get-UserPluginState $mattPlugin $settingsPath) $mattPlugin 'Matt Pocock plugin' } catch { Add-SameRow 'Matt Pocock plugin' "$mattPlugin installed and on at user scope" "unreadable: $($_.Exception.Message)" $false }
-# The mod, installed and on at user scope from its marketplace (#336): without it no session draws the status bar or the
-# session cards. Reads only.
-try { $sameRows += Get-UserPluginRow (Get-UserPluginState $tuiPlugin $settingsPath) $tuiPlugin 'better-tui plugin' } catch { Add-SameRow 'better-tui plugin' "$tuiPlugin installed and on at user scope" "unreadable: $($_.Exception.Message)" $false }
 # The OneDrive sync (#143): the folder, each setup clone's memory key, keybindings.json in step (a gap -Check finds is
 # kept, as the next install closes it; one left after an install fails), and conflict copies left to merge by hand.
 try { $sameRows += (Install-SyncFolder $syncDir -DryRun).Row } catch { Add-SameRow 'OneDrive folder' "$syncDir, pinned" "unreadable: $($_.Exception.Message)" $false }
