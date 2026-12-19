@@ -42,8 +42,8 @@ export { LIGHT_REFERENCE } from './background'
 const backgroundAtom = atom({ plugin: 'better-tui', key: 'background' } as const, REFERENCE)
 
 /**
- * The colours of the last background asked for: the palette and the status bar's (the palette and the meter tracks).
- * Built when the background is found, before the draws that read it, so a draw only reads them (after a hot reload,
+ * The colours of the last background asked for: the palette and the status bar's (the palette and the meter tracks),
+ * and a diff's (colour.ts `diffInk`, which keeps its own). Built when the background is found, before the draws that read it, so a draw only reads them (after a hot reload,
  * which empties the module, the first draw builds them again).
  */
 let inks: { background: string; ink: Palette; bar: BarInk } | undefined
@@ -52,6 +52,8 @@ function inkFor(background: string): { ink: Palette; bar: BarInk } {
   if (inks?.background !== background) {
     const ink = palette(background)
     inks = { background, ink, bar: barInk(ink, tracks(background)) }
+    // A diff's colours (#416), built with the palette, so a diff's draw only reads them.
+    diffInk(background)
   }
 
   return inks

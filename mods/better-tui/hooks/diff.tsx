@@ -54,8 +54,11 @@ export function patchOf(tool: string, output: unknown): readonly Hunk[] | undefi
 /** A run of a diff line's text, and whether it is a changed word, drawn on the word fill. */
 type Span = { text: string; changed: boolean }
 
-/** A row of the diff: a line with its number, the note under a file's last line, or the gap between two hunks. */
-type Row = { kind: 'context' | 'added' | 'removed'; number: number; spans: Span[] } | { kind: 'note'; text: string } | { kind: 'gap' }
+/**
+ * A row of the diff: a line with its number and, for a changed line, the line it is paired with (`pair`, whose changed
+ * words it shows), the note under a file's last line, or the gap between two hunks.
+ */
+type Row = { kind: 'context' | 'added' | 'removed'; number: number; text: string; pair?: string } | { kind: 'note'; text: string } | { kind: 'gap' }
 
 /** The words, the runs of spaces and each other character of a line: what a changed word is made of. */
 const TOKENS = /\s+|[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu
@@ -65,7 +68,7 @@ const MOST_PAIRS = 40_000
 
 /**
  * The share of a line pair's characters past which it has no changed words: lines that different were rewritten, not
- * edited, and a fill over most of each would hide what stayed (Claude Code's word diff draws them so too).
+ * edited, and a fill over most of each would hide what stayed. The share is the mod's own.
  */
 const REWRITTEN = 0.4
 
@@ -150,7 +153,7 @@ function rowsOf(hunks: readonly Hunk[]): Row[] {
 
       if (!line.startsWith('-')) {
         const added = line.startsWith('+')
-        rows.push({ kind: added ? 'added' : 'context', number: now++, spans: [{ text: line.slice(1), changed: false }] })
+        rows.push({ kind: added ? 'added' : 'context', number: now++, text: line.slice(1) })
         old += added ? 0 : 1
         at++
         continue
@@ -178,12 +181,10 @@ function rowsOf(hunks: readonly Hunk[]): Row[] {
         if (l.startsWith('\\')) {
           rows.push({ kind: 'note', text: l })
         } else if (k < removedEnd) {
-          const pair = come[g]
-          rows.push({ kind: 'removed', number: old++, spans: pair === undefined ? [{ text: l.slice(1), changed: false }] : spansOf(l.slice(1), pair) })
+          rows.push({ kind: 'removed', number: old++, text: l.slice(1), pair: come[g] })
           g++
         } else {
-          const pair = gone[c]
-          rows.push({ kind: 'added', number: now++, spans: pair === undefined ? [{ text: l.slice(1), changed: false }] : spansOf(l.slice(1), pair) })
+          rows.push({ kind: 'added', number: now++, text: l.slice(1), pair: gone[c] })
           c++
         }
       }
@@ -264,7 +265,7 @@ export function diffTree(el: Pick<Elements['terminal'], 'Box' | 'Text'>, hunks: 
                 <Text color={ink.text} backgroundColor={line}>
                   {marks[row.kind]}
                 </Text>
-                {row.spans.map(span => (
+                {(row.pair === undefined ? [{ text: row.text, changed: false }] : spansOf(row.text, row.pair)).map(span => (
                   <Text color={ink.text} backgroundColor={span.changed ? word : line}>
                     {span.text}
                   </Text>
