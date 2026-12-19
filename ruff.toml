@@ -12,7 +12,8 @@ ignore = [
 
 [lint.per-file-ignores]
 # BLE001 (blind except): each hook's last-resort handler catches every error on purpose, since a crash exits 1,
-# which Claude Code takes as allow; the two guards turn it into a refusal (fail closed), the gate refuses a merge.
+# which Claude Code takes as allow; the guards turn it into a refusal (fail closed), the gate refuses a merge.
 ".claude/hooks/git_guard.py" = ["BLE001"]
 ".claude/hooks/notes_guard.py" = ["BLE001"]
+".claude/plugin/skills/live-check/shell_gate.py" = ["BLE001"]
 "plugins/lead/skills/pre-merge-review/gate.py" = ["BLE001"]

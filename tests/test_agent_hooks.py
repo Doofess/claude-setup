@@ -1733,6 +1733,18 @@ class StopDemoScriptTest(unittest.TestCase):
         self.assertFalse(os.path.exists(settings))
         self.assertFalse(os.path.exists(marker))
 
+    def test_a_kept_shell_demos_list_file_goes_with_its_settings_file(self):
+        # #430: a -Shell demo's gate reads livecheck-<token>.shell, so once the demo is stopped it refuses every call.
+        token = uuid.uuid4().hex
+        settings = self.settings_file(token)
+        listed = settings[:-len(".json")] + ".shell"
+        with open(listed, "w") as f:
+            f.write("{}")
+        self.addCleanup(lambda: os.path.exists(listed) and os.remove(listed))
+        code, out = self.stop_demo("livecheck-" + token)
+        self.assertEqual(code, 0, out)
+        self.assertFalse(os.path.exists(listed))
+
     def test_a_late_start_marker_goes_with_its_settings_file(self):
         # PR #225 review round 3 finding 1: a SessionStart hook that runs after capture.ps1 removed livecheck-<token>.start
         # (a slow start-up, a trust prompt, a kept demo still booting) writes it again.
@@ -1819,6 +1831,11 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
       $t = [IO.File]::ReadAllText($env:FAKE_WT_SETTINGS)
       [IO.File]::WriteAllText($env:FAKE_WT_SETTINGS, $t.Replace($env:FAKE_WT_FROM, $env:FAKE_WT_TO))
     }
+    # With FAKE_WT_DROP, someone takes a capture's scheme out, with the space before it and the comma after.
+    if ($env:FAKE_WT_DROP) {
+      $t = [IO.File]::ReadAllText($env:FAKE_WT_SETTINGS)
+      [IO.File]::WriteAllText($env:FAKE_WT_SETTINGS, [regex]::Replace($t, '\s*\{"name":"livecheck-[0-9a-f]{32}"[^}]*\},?', ''))
+    }
   }
   # With FAKE_WT_TAB, the Terminal profile each tab opens in, one per launch, comma-separated ('asked': the --profile
   # given): the settings file's profile_id.py hook runs with it as WT_PROFILE_ID, as the engine runs SessionStart.
@@ -1834,6 +1851,32 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
     $env:WT_PROFILE_ID = $tab
     & python -I -S $paths[0].Groups[1].Value $paths[1].Groups[1].Value
     Remove-Item env:WT_PROFILE_ID
+  }
+  # With FAKE_LOCK_PROBE, whether the machine-wide lock (the test's own) is free while the demo runs: machine_lock.py
+  # (its path FAKE_MACHINE_LOCK) runs a command at once when it is, and waits while another holds it.
+  if ($env:FAKE_LOCK_PROBE) {
+    $psi = New-Object Diagnostics.ProcessStartInfo 'python', ('-I -S "{0}" python -c pass' -f $env:FAKE_MACHINE_LOCK)
+    $psi.UseShellExecute = $false; $psi.RedirectStandardError = $true; $psi.CreateNoWindow = $true
+    $probe = [Diagnostics.Process]::Start($psi)
+    if ($probe.WaitForExit(3000)) { Write-Output 'lock during the demo: free' }
+    else { $probe.Kill(); Write-Output 'lock during the demo: held' }
+  }
+  # With FAKE_LOCK_HOLD, another command takes the machine-wide lock while the demo runs, and holds it until that file
+  # exists.
+  if ($env:FAKE_LOCK_HOLD) {
+    $wait = "import os,sys,time;print('held',flush=True);[time.sleep(0.1) for _ in iter(lambda: os.path.exists(sys.argv[1]), True)]"
+    $psi = New-Object Diagnostics.ProcessStartInfo 'python', ('-I -S "{0}" python -c "{1}" "{2}"' -f $env:FAKE_MACHINE_LOCK,
+      $wait, $env:FAKE_LOCK_HOLD)
+    $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.CreateNoWindow = $true
+    $global:fakeHolder = [Diagnostics.Process]::Start($psi)
+    [void]$global:fakeHolder.StandardOutput.ReadLine()   # 'held': the lock is the holder's
+  }
+  # With FAKE_DEMO_WAIT, the demo runs until that file exists (at most 120 s), writing <that file>.up as it starts.
+  if ($env:FAKE_DEMO_WAIT) {
+    [IO.File]::WriteAllText("$env:FAKE_DEMO_WAIT.up", 'up')
+    $until = (Get-Date).AddSeconds(120)
+    while (-not [IO.File]::Exists($env:FAKE_DEMO_WAIT) -and (Get-Date) -lt $until) {
+      Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds 100 }
   }
   if ($env:FAKE_CLAUDE) {
     # The engine's part: a cmd.exe named claude.exe, in a console of its own with no window, carrying the settings
@@ -1868,6 +1911,9 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
   $f = New-Object QuietForm
   $f.Text = [regex]::Match($ArgumentList, 'LIVECHK[0-9a-f]{8}').Value
   $f.StartPosition = 'Manual'; $f.Location = New-Object Drawing.Point(-3000, -3000); $f.Size = New-Object Drawing.Size(240, 120)
+  # The window draws on FAKE_WINDOW_BACK (rrggbb), else on the capture's own scheme's #D0D0D0 when the tab asks for it.
+  $back = if ($env:FAKE_WINDOW_BACK) { $env:FAKE_WINDOW_BACK } elseif ($ArgumentList -match '--colorScheme livecheck-') { 'D0D0D0' }
+  if ($back) { $f.BackColor = [Drawing.ColorTranslator]::FromHtml("#$back") }
   # With FAKE_WINDOW_TEXT, the window shows that text in black, a row contrast.py measures.
   if ($env:FAKE_WINDOW_TEXT) {
     $l = New-Object Windows.Forms.Label
@@ -2673,6 +2719,10 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
             { "guid": "{0d5ae3b4-4f0c-4b6e-9a51-3c8f2b7e1a90}", "name": "LiveCheck Plain", "font": { "face": "Consolas" } },
         ],
     },
+    "schemes": [
+        // a scheme of the user's own
+        { "name": "Mine", "background": "#101010", },
+    ],
 }
 """
     STABLE = "Microsoft.WindowsTerminal_8wekyb3d8bbwe"
@@ -2776,11 +2826,22 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         no_guid = '{ "profiles": { "list": [ { "name": "Plain" } ] } }'
         self.assert_refused_naming("'Plain'", "-Profile", "Plain", env=self.terminal(files={self.STABLE: no_guid}))
 
-    def font_check(self, *args, wt=STABLE, files=None, edit=("", ""), tab="asked", window=True, raw=None):
-        """A -Font capture: its exit code, out, the started line, and Terminal's settings file before, as the tab found
-        it and after, each as bytes; edit is (from, to), someone's edit while it runs, tab the profile the tab reports
-        (FAKE_WT_TAB), raw the file's bytes. The stand-in %LOCALAPPDATA% is self.local."""
-        env = self.terminal(wt, files)
+    def font_check(self, *args, **kwargs):
+        """A -Font capture, as edit_check."""
+        return self.edit_check("-Font", "Consolas", *args, **kwargs)
+
+    @staticmethod
+    def tab_for(args):
+        """The profile a stand-in tab of a capture with args reports (FAKE_WT_TAB): -Font's checks it, others none."""
+        return "asked" if "-Font" in args else ""
+
+    def edit_check(self, *args, wt=STABLE, files=None, edit=("", ""), tab=None, window=True, raw=None, env=None):
+        """A capture that edits Terminal's settings file: its exit code, out, the started line, and that file before, as
+        the tab found it and after, each as bytes; edit is (from, to), someone's edit while it runs, tab the profile the
+        tab reports (FAKE_WT_TAB, by default tab_for's), raw the file's bytes, env more of the capture's environment.
+        The stand-in %LOCALAPPDATA% is self.local."""
+        tab = self.tab_for(args) if tab is None else tab
+        env = dict(self.terminal(wt, files), **(env or {}))
         self.local = env["LOCALAPPDATA"]
         path = self.settings_path(self.local, wt)
         if raw is not None:
@@ -2789,12 +2850,192 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         with open(path, "rb") as f:
             before = f.read()
         env.update(FAKE_WT_SETTINGS=path, FAKE_WT_FROM=edit[0], FAKE_WT_TO=edit[1], FAKE_WT_TAB=tab)
-        code, out, png, settings = self.capture("-Font", "Consolas", *args, window=window, env=env)
+        code, out, png, settings = self.capture(*args, window=window, env=env)
         with open(path + ".seen", "rb") as f:
             seen = f.read()
         with open(path, "rb") as f:
             after = f.read()
         return code, out, self.started(out), before, seen, after
+
+    @staticmethod
+    def jsonc(raw):
+        """Terminal's settings bytes as objects: without their comments, trailing commas and BOM."""
+        text = re.sub(r"//[^\n]*|/\*.*?\*/", "", raw.decode("utf-8-sig"), flags=re.DOTALL)
+        return json.loads(re.sub(r",(\s*[}\]])", r"\1", text))
+
+    # Windows Terminal's bundled One Half Light (its defaults.json, 1.25.3131.0) but for its name and background.
+    ONE_HALF_LIGHT = {
+        "foreground": "#383A42", "cursorColor": "#4F525D", "selectionBackground": "#383A42",
+        "black": "#383A42", "red": "#E45649", "green": "#50A14F", "yellow": "#C18301", "blue": "#0184BC",
+        "purple": "#A626A4", "cyan": "#0997B3", "white": "#FAFAFA", "brightBlack": "#4F525D", "brightRed": "#DF6C75",
+        "brightGreen": "#98C379", "brightYellow": "#E4C07A", "brightBlue": "#61AFEF", "brightPurple": "#C577DD",
+        "brightCyan": "#56B5C1", "brightWhite": "#FFFFFF"}
+
+    def test_a_d0d0d0_background_opens_the_tab_in_a_scheme_of_the_captures_own(self):
+        # #431 (C15, C17): no bundled scheme is near #d0d0d0 (Solarized Light's #FDF6E3 was the pick), so the capture
+        # adds a scheme named by its token for the run, One Half Light's colours on #D0D0D0, the nearest pick for any
+        # -Background near it, and takes that entry alone out as it ends.
+        for given in ("d0d0d0", "'#D0D0D0'", "cccccc"):
+            code, out, line, before, seen, after = self.edit_check("-Background", given)
+            self.assertEqual(code, 0, out)
+            added = [s for s in self.jsonc(seen)["schemes"] if re.fullmatch(self.TEMPORARY, s["name"])]
+            self.assertEqual(len(added), 1, seen)
+            name = added[0]["name"]
+            self.assertEqual(added[0], dict(self.ONE_HALF_LIGHT, name=name, background="#D0D0D0"))
+            self.assertIn(" --colorScheme %s claude.exe " % name, line)
+            self.assertIn("Windows Terminal scheme %s (#D0D0D0)" % name, out)  # the pick, printed
+            self.assertEqual(after, before, out)  # byte for byte: the user's scheme and comments stay
+
+    def test_a_d0d0d0_capture_whose_picture_is_not_on_its_scheme_fails(self):
+        # #431 (the owner, 2026-12-19, case 4): a tab that missed its scheme (Terminal reads a changed settings file
+        # after a delay) draws on another background, so a picture whose most common colour is not the capture's own
+        # scheme's background fails the capture, its scheme still taken out; one on it passes.
+        code, out, line, before, seen, after = self.edit_check("-Background", "d0d0d0", env={"FAKE_WINDOW_BACK": "FDF6E3"})
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"capture failed: .*#FDF6E3.*#D0D0D0.*did not draw on its scheme")
+        self.assertEqual(after, before, out)
+        # PR #439 review: a profile setting that draws over a scheme's background is named, so the failure does not
+        # read as a missed scheme.
+        text = self.TERMINAL_SETTINGS.replace('"defaults": { "font"', '"defaults": { "opacity": 80, "font"')
+        code, out, line, before, seen, after = self.edit_check("-Background", "d0d0d0", files={self.STABLE: text},
+                                                               env={"FAKE_WINDOW_BACK": "FDF6E3"})
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"capture failed: .*#FDF6E3.*#D0D0D0.*profiles\.defaults opacity 80")
+
+    def test_a_bundled_schemes_capture_off_its_background_warns_and_passes(self):
+        # PR #439 review: on a bundled scheme the capture edits nothing, and a profile's opacity, acrylic, own
+        # background or image draws over it by design, so a picture off its background is a warning line, exit as before.
+        code, out, png, settings = self.capture("-Background", "f6f5f3", env={"FAKE_WINDOW_BACK": "FAFAFA"})
+        self.assertEqual(code, 0, out)  # a bundled scheme's background, One Half Light's
+        self.assertNotIn("warning", out)
+        code, out, png, settings = self.capture("-Background", "f6f5f3", env={"FAKE_WINDOW_BACK": "F6F5F3"})
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("capture failed", out)
+        self.assertRegex(out, r"warning: .*#F6F5F3.*#FAFAFA")
+        text = self.TERMINAL_SETTINGS.replace('"name": "LiveCheck Plain",', '"name": "LiveCheck Plain", "useAcrylic": true,')
+        env = dict(self.terminal(files={self.STABLE: text}), FAKE_WT_TAB=self.PLAIN, FAKE_WINDOW_BACK="F6F5F3")
+        code, out, png, settings = self.capture("-Profile", "'LiveCheck Plain'", "-Background", "f6f5f3", env=env)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"warning: .*#F6F5F3.*#FAFAFA.*LiveCheck Plain useAcrylic True")
+        code, out, png, settings = self.capture()  # no -Background: no background to hold it to
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("warning", out)
+
+    def test_a_d0d0d0_capture_whose_scheme_cannot_be_found_at_its_end_fails(self):
+        # #431: the capture wrote the scheme, so a removal that cannot find its name is no success: what is left in the
+        # user's file is for the lead, as for a -Font profile.
+        code, out, line, before, seen, after = self.edit_check(
+            "-Background", "d0d0d0", edit=('"name":"livecheck-', '"name":"was-livecheck-'))
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"temporary scheme livecheck-[0-9a-f]{32} is not in .* any more: someone took it out or "
+                              r"renamed it, so the capture took no scheme out")
+        self.assertNotIn("took temporary scheme", out)
+        # PR #439 review: someone took it out, so the message says what is really left: nothing of the capture's, and
+        # where the capture made the schemes list, that list goes too, while it holds nothing else.
+        made = re.sub(r'    "schemes": \[.*?\],\n', "", self.TERMINAL_SETTINGS, flags=re.DOTALL)
+        for text, also in ((self.TERMINAL_SETTINGS, None), (made, "took out the schemes list the capture made")):
+            code, out, line, before, seen, after = self.edit_check("-Background", "d0d0d0", raw=text.encode(),
+                                                                   env={"FAKE_WT_DROP": "1"})
+            self.assertEqual(code, 1, out)
+            self.assertRegex(out, r"temporary scheme livecheck-[0-9a-f]{32} is not in .* any more")
+            self.assertNotIn("stays in", out)
+            if also:
+                self.assertIn(also, out)
+            self.assertEqual(after, before, out)  # nothing of the capture's left
+        code, out, line, before, seen, after = self.edit_check(
+            "-Background", "d0d0d0", raw=made.encode(), edit=('{"name":"livecheck-', '{"name":"was-livecheck-'))
+        self.assertIn("the schemes list the capture made stays, as it holds something else", out)
+
+    def test_a_d0d0d0_capture_in_a_file_without_schemes_adds_the_list_and_takes_it_out(self):
+        # #431 (the owner, 2026-12-19, case 1): a settings file with no schemes list gets one holding the capture's
+        # scheme, and loses it again as the capture ends, as the capture made it.
+        for text in (re.sub(r'    "schemes": \[.*?\],\n', "", self.TERMINAL_SETTINGS, flags=re.DOTALL),
+                     '{}', '\ufeff// mine\n{ "profiles": [] }\n'):
+            code, out, line, before, seen, after = self.edit_check("-Background", "d0d0d0", raw=text.encode())
+            self.assertEqual(code, 0, out)
+            added = [s for s in self.jsonc(seen)["schemes"] if re.fullmatch(self.TEMPORARY, s["name"])]
+            self.assertEqual(len(added), 1, seen)
+            self.assertIn(" --colorScheme %s claude.exe " % added[0]["name"], line)
+            self.assertEqual(after, before, out)  # byte for byte: the list gone with the scheme
+        # A list someone filled meanwhile stays, with their scheme in it.
+        text = re.sub(r'    "schemes": \[.*?\],\n', "", self.TERMINAL_SETTINGS, flags=re.DOTALL)
+        theirs = '{"name":"Theirs","background":"#000000"},{"name":"livecheck-'
+        code, out, line, before, seen, after = self.edit_check("-Background", "d0d0d0", raw=text.encode(),
+                                                               edit=('{"name":"livecheck-', theirs))
+        self.assertEqual(code, 0, out)
+        self.assertEqual([s["name"] for s in self.jsonc(after)["schemes"]], ["Theirs"], after)
+
+    def test_a_d0d0d0_capture_refuses_keep_and_a_leftover_scheme(self):
+        # #431 (C16): a kept demo would outlive the scheme; another capture's scheme whose capture is gone is a leftover,
+        # named for the lead. Each refused before a window starts, the file untouched.
+        left = "livecheck-" + "cd" * 16
+        cases = (((), self.TERMINAL_SETTINGS.replace('"name": "Mine"', '"name": "%s"' % left), left),
+                 (("-Keep",), self.TERMINAL_SETTINGS, "-Keep"))
+        for args, text, name in cases:
+            env = self.terminal(files={self.STABLE: text})
+            self.assert_refused_naming(name, "-Background", "d0d0d0", *args, env=env)
+            with open(self.settings_path(env["LOCALAPPDATA"], self.STABLE), encoding="utf-8", newline="") as f:
+                self.assertEqual(f.read(), text)
+        # A bundled pick edits nothing, so it keeps -Keep and reads no settings file.
+        cfg, line, out = self.kept_settings("-Background", "fdf6e3", env={"LOCALAPPDATA": "C:\\none"})
+        self.assertIn(' --colorScheme "Solarized Light" ', line)
+
+    def paused_capture(self, env):
+        """A -Background d0d0d0 capture whose demo runs until the returned release file exists: its process and the
+        path of its out file, once the demo runs."""
+        folder = tempfile.mkdtemp(prefix="capture paused ")
+        self.addCleanup(shutil.rmtree, folder, True)
+        release = os.path.join(folder, "release")
+        self.addCleanup(lambda: open(release, "w").close())
+        p, text, png = self.start_capture(("-Background", "d0d0d0"), True, dict(env, FAKE_DEMO_WAIT=release))
+        # A capture killed here leaves its demo's settings file and its scheme's note: the test takes both out.
+        def tidy():
+            token = re.search(r"livecheck-([0-9a-f]{32})", text())
+            for ext in (".json", ".scheme"):
+                if token:
+                    name = os.path.join(StopDemoScriptTest.temp_path(), "livecheck-%s%s" % (token.group(1), ext))
+                    if os.path.exists(name):
+                        os.remove(name)
+        self.addCleanup(tidy)
+        self.wait_for(lambda: os.path.exists(release + ".up") or p.poll() is not None, 120, text)
+        self.assertIsNone(p.poll(), text())
+        return p, release, text
+
+    def test_a_scheme_in_use_by_a_running_capture_is_told_from_a_leftover(self):
+        # #431 (the owner, 2026-12-19, case 2): the lock is free while a demo runs, so a second capture finds the
+        # first's scheme; it is refused as in use, to run again later, while a scheme whose capture is gone (killed,
+        # so it took nothing out) is a leftover for the lead.
+        env = self.terminal()
+        path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
+        with open(path, "rb") as f:
+            before = f.read()
+        first, release, said = self.paused_capture(env)
+        out = self.assert_refused_naming("in use by a running capture", "-Background", "d0d0d0", env=env)
+        self.assertNotIn("stopped before", out)
+        open(release, "w").close()
+        first.wait(180)
+        self.assertEqual(first.returncode, 0, said())
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), before, said())
+        first, release, said = self.paused_capture(env)
+        first.kill()
+        first.wait(30)
+        out = self.assert_refused_naming("stopped before taking it out", "-Background", "d0d0d0", env=env)
+        self.assertNotIn("in use", out)
+
+    def test_a_d0d0d0_capture_holds_the_lock_only_while_it_edits(self):
+        # #431 (C16): a scheme capture takes the machine-wide lock for its add and its removal alone, so a merge or an
+        # install waits for an edit, never a whole capture; -Font's profile holds it throughout (#375), with the scheme
+        # added and taken out under that same hold.
+        probe = {"FAKE_LOCK_PROBE": "1", "FAKE_MACHINE_LOCK": MACHINE_LOCK}
+        for args, during in ((("-Background", "d0d0d0"), "free"), (("-Font", "Consolas"), "held"),
+                             (("-Font", "Consolas", "-Background", "d0d0d0"), "held")):
+            code, out, line, before, seen, after = self.edit_check(*args, env=probe)
+            self.assertEqual(code, 0, out)
+            self.assertIn("lock during the demo: %s" % during, out)
+            self.assertEqual("-Background" in args, bool(re.search(r'"name":\s*"%s"' % self.TEMPORARY, seen.decode())
+                                                         and "#D0D0D0" in seen.decode()), seen)
+            self.assertEqual(after, before, out)
 
     def test_a_font_opens_the_demo_in_a_temporary_profile_of_that_face(self):
         # PR #352 review 1, 2: capture.ps1 owns the temporary profile, in the file of the Terminal wt starts.
@@ -2890,39 +3131,52 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
                 raise AssertionError("not within %d s: %s" % (seconds, what()))
             time.sleep(0.2)
 
+    @staticmethod
+    def unbuffered(name, size=-1):
+        """The text of file name, or of its first size bytes, read unbuffered: a buffer would read on into the lock
+        file's locked byte."""
+        with open(name, "rb", buffering=0) as f:
+            return (f.readall() if size < 0 else f.read(size)).decode("utf-8", "replace")
+
+    def start_capture(self, args, window, env, shell="powershell.exe"):
+        """A capture with args, started and left running: its process, a said() that reads back what it printed so far
+        (its out, then its err), and its PNG path."""
+        command, env, png = self.capture_command(args, window, env, shell)
+        folder = os.path.dirname(png)
+        with open(os.path.join(folder, "out.txt"), "wb") as out, open(os.path.join(folder, "err.txt"), "wb") as err:
+            capture = subprocess.Popen(command, env=env, stdout=out, stderr=err, creationflags=OWN_CONSOLE)
+        self.addCleanup(lambda: capture.poll() is None and capture.kill())
+
+        def said():
+            return self.unbuffered(os.path.join(folder, "out.txt")) + self.unbuffered(os.path.join(folder, "err.txt"))
+        return capture, said, png
+
     def test_a_font_captures_terminal_edit_waits_for_the_machine_lock(self):
         # #375 (spec #361): an install or another capture edits Terminal's settings too, so a -Font capture adds and
         # takes out its profile under the machine-wide lock, and while another command holds it, waits its turn.
         for shell in ("powershell.exe", "pwsh"):
             with self.subTest(shell=shell):
-                self.font_waits_for_the_lock(shell)
+                self.edit_waits_for_the_lock(shell)
 
-    def font_waits_for_the_lock(self, shell):
+    def edit_waits_for_the_lock(self, shell, args=("-Font", "Consolas")):
+        """A capture with args that edits Terminal's settings waits while another command holds the lock, adds its
+        entry once the lock is its own, and frees the lock as it ends."""
         env = self.terminal()
         path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
         with open(path, "rb") as f:
             before = f.read()
         lock = os.path.join(env["LOCALAPPDATA"], "machine.lock")
-        env.update(LEAD_MACHINE_LOCK=lock, FAKE_WT_SETTINGS=path, FAKE_WT_TAB="asked")
+        env.update(LEAD_MACHINE_LOCK=lock, FAKE_WT_SETTINGS=path, FAKE_WT_TAB=self.tab_for(args))
         holder = subprocess.Popen([sys.executable, "-I", "-S", MACHINE_LOCK, sys.executable, "-I", "-S", "-c",
                                    "import sys; sys.stdin.read()"], stdin=subprocess.PIPE, env=dict(os.environ, **env),
                                   creationflags=OWN_CONSOLE)
         self.addCleanup(holder.wait, 30)
         self.addCleanup(holder.stdin.close)
-
-        def text(name, size=-1):
-            with open(name, "rb", buffering=0) as f:  # unbuffered: a buffer would read on into the locked byte
-                return f.readall().decode("utf-8", "replace") if size < 0 else f.read(size).decode("utf-8", "replace")
+        text = self.unbuffered
         # The holder's text sits before the locked byte (machine_lock.HOLDER_BYTES), so only it is read.
         self.wait_for(lambda: os.path.exists(lock) and "pid " in text(lock, 1024), 30, lambda: "the holder took no lock")
         window = shell == "powershell.exe"  # the stand-in window's form loads only there; without it, exit 1
-        command, env, png = self.capture_command(("-Font", "Consolas"), window, env, shell)
-        folder = os.path.dirname(png)
-        with open(os.path.join(folder, "out.txt"), "wb") as out, open(os.path.join(folder, "err.txt"), "wb") as err:
-            capture = subprocess.Popen(command, env=env, stdout=out, stderr=err, creationflags=OWN_CONSOLE)
-        self.addCleanup(lambda: capture.poll() is None and capture.kill())
-        def said():
-            return text(os.path.join(folder, "out.txt")) + text(os.path.join(folder, "err.txt"))
+        capture, said, png = self.start_capture(args, window, env, shell)
         self.wait_for(lambda: "machine_lock: waiting" in said() or capture.poll() is not None, 120, said)
         self.assertIsNone(capture.poll(), said())  # still waiting
         self.assertNotIn("started:", said())
@@ -2936,8 +3190,59 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         with open(path, "rb") as f:
             self.assertEqual(f.read(), before, said())
         free = subprocess.run([sys.executable, "-I", "-S", MACHINE_LOCK, sys.executable, "-c", "pass"],
-                              env=env, capture_output=True, text=True, timeout=30, creationflags=OWN_CONSOLE)
+                              env=dict(os.environ, **env), capture_output=True, text=True, timeout=30, creationflags=OWN_CONSOLE)
         self.assertEqual((free.returncode, free.stderr), (0, ""))  # and freed as the capture ended
+
+    def test_a_d0d0d0_captures_add_and_removal_each_wait_for_the_machine_lock(self):
+        # #431 (C16): the scheme's add waits while another command holds the lock, as -Font's does, and so does its
+        # removal, when a merge or an install took the lock while the demo ran; the scheme stays in until its turn.
+        self.edit_waits_for_the_lock("powershell.exe", ("-Background", "d0d0d0"))
+        release = os.path.join(tempfile.mkdtemp(prefix="capture release "), "release")
+        self.addCleanup(shutil.rmtree, os.path.dirname(release), True)
+        self.addCleanup(lambda: open(release, "w").close())  # the holder ends, whatever the test does
+        env = self.terminal()
+        path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
+        with open(path, "rb") as f:
+            before = f.read()
+        env.update(FAKE_WT_SETTINGS=path, FAKE_LOCK_HOLD=release, FAKE_MACHINE_LOCK=MACHINE_LOCK)
+        capture, said, png = self.start_capture(("-Background", "d0d0d0"), True, env)
+        self.wait_for(lambda: re.search(r"(?s)saved .*machine_lock: waiting", said()) or capture.poll() is not None,
+                      120, said)
+        self.assertIsNone(capture.poll(), said())  # still waiting, to take its scheme out
+        with open(path, "rb") as f:
+            self.assertRegex(f.read().decode(), r'"name":"%s"' % self.TEMPORARY)  # still in, while the other holds
+        open(release, "w").close()
+        capture.wait(180)
+        self.assertEqual(capture.returncode, 0, said())
+        self.assertIn("took temporary scheme", said())
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), before, said())
+
+    def test_a_d0d0d0_captures_removal_waits_for_the_lock_a_bounded_time(self):
+        # PR #439 review: a -Font -Then capture, a merge or an install can hold the lock past the caller's tool timeout,
+        # which would kill the capture mid-wait with nothing said; the removal waits a bounded time (LIVECHECK_LOCK_WAIT
+        # seconds, here short), then says the scheme stays in and fails.
+        release = os.path.join(tempfile.mkdtemp(prefix="capture release "), "release")
+        self.addCleanup(shutil.rmtree, os.path.dirname(release), True)
+        self.addCleanup(lambda: open(release, "w").close())  # the holder ends, whatever the test does
+        env = self.terminal()
+        path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
+        lock = os.path.join(env["LOCALAPPDATA"], "machine.lock")
+        env.update(FAKE_WT_SETTINGS=path, FAKE_LOCK_HOLD=release, FAKE_MACHINE_LOCK=MACHINE_LOCK, LIVECHECK_LOCK_WAIT="3",
+                   LEAD_MACHINE_LOCK=lock)
+        capture, said, png = self.start_capture(("-Background", "d0d0d0"), True, env)
+        capture.wait(120)
+        self.assertEqual(capture.returncode, 1, said())
+        self.assertRegex(said(), r"temporary scheme livecheck-[0-9a-f]{32} stays in .*: the machine-wide lock was not "
+                                 r"free within 3 s")
+        with open(path, "rb") as f:
+            self.assertRegex(f.read().decode(), r'"name":"%s"' % self.TEMPORARY)  # left in, as said
+        # The wait it gave up on leaves no holder: once the other command ends, the lock is free.
+        open(release, "w").close()
+        free = subprocess.run([sys.executable, "-I", "-S", MACHINE_LOCK, sys.executable, "-c", "pass"],
+                              env=dict(os.environ, LEAD_MACHINE_LOCK=lock), capture_output=True,
+                              text=True, timeout=30, creationflags=OWN_CONSOLE)
+        self.assertEqual(free.returncode, 0, free.stderr)
 
     def test_a_font_needs_its_own_profile_and_the_capture_to_end(self):
         # -Font makes the profile, so a -Profile beside it is refused; -Keep would leave the demo running on a profile
@@ -2955,34 +3260,91 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
                                r"claude\.exe --no-chrome " % re.escape(self.as_wt(folder)))
 
     @staticmethod
-    def tool_list(line, option):
-        """The words wt hands claude.exe after option, up to the next option."""
-        words = re.search(r" %s ((?:(?!--)\S+ )+)" % option, line)
-        return words.group(1).split() if words else []
+    def words(line):
+        """A command line's words, each quoted one whole and unquoted: wt's line for claude.exe, or a hook command."""
+        return [quoted.replace('\\"', '"') if quoted or bare == '""' else bare
+                for quoted, bare in re.findall(r'"((?:\\.|[^"\\])*)"|(\S+)', line)]
+
+    @classmethod
+    def tool_list(cls, line, option):
+        """The arguments wt hands claude.exe after option, up to the next option."""
+        words = cls.words(line)
+        if option not in words:
+            return []
+        rest = words[words.index(option) + 1:]
+        return rest[:next((i for i, w in enumerate(rest) if w.startswith("--")), len(rest))]
 
     def test_a_tool_demo_gets_agents_and_file_tools_in_its_project_folder_only(self):
         # #236 (SIM 0034 attempt 2): a check of an agent row needs Agent and SendMessage. The turn still runs in dontAsk,
         # which refuses an unlisted Read or Edit (2.1.332), so the file tools reach the project folder alone; deny rules,
         # honoured in any mode, take the shells and the web out. #411: TaskStop, so a turn can stop an agent it started
-        # and the picture shows a subagent ended by TaskStop.
+        # and the picture shows a subagent ended by TaskStop. #430 (C4): -Shell gives the shells and one fetch on top, so
+        # only Monitor and WebSearch stay denied there (C6), and Skill, as a skill's own shell command is unproven
+        # against the gate (PR #439 review).
         folder = "//c/dev/livecheck-scratch/%s/lc-tools/**" % LEAD_NAME  # its lead's folder's subfolder (#375)
-        for args in (("-Prompt", "hello"), ("-Agent", "designer"), ("-Launcher", "designer")):
-            code, out, png, settings = self.capture("-Tools", *self.LEAD, "-Project", "lc-tools", *args, window=False,
-                                                    env={"FAKE_SCRATCH": "1", "USERPROFILE": self.plugin_home()})
-            line = self.started(out)
-            self.assertIn(" --permission-mode dontAsk ", line, args)
-            self.assertEqual(sorted(self.tool_list(line, "--allowedTools")),
-                             sorted(["Agent", "SendMessage", "TaskStop", "Read(%s)" % folder, "Edit(%s)" % folder]),
-                             line)
-            denied = self.tool_list(line, "--disallowedTools")
-            self.assertNotIn("Agent", denied, line)
-            self.assertNotIn("TaskStop", denied, line)
-            for tool in ("Bash", "PowerShell", "Monitor", "WebFetch", "WebSearch"):
-                self.assertIn(tool, denied, line)
-            self.assertIn("--append-system-prompt", line)
+        for shell_args in ((), ("-Shell",)):
+            for args in (("-Prompt", "hello"), ("-Agent", "designer"), ("-Launcher", "designer")):
+                code, out, png, settings = self.capture("-Tools", *shell_args, *self.LEAD, "-Project", "lc-tools", *args,
+                                                        window=False,
+                                                        env={"FAKE_SCRATCH": "1", "USERPROFILE": self.plugin_home()})
+                line = self.started(out)
+                self.assertIn(" --permission-mode dontAsk ", line, args)
+                allowed = self.tool_list(line, "--allowedTools")
+                self.assertEqual(sorted(rule for rule in allowed if "(" not in rule or rule.startswith(("Read", "Edit"))),
+                                 sorted(["Agent", "SendMessage", "TaskStop", "Read(%s)" % folder, "Edit(%s)" % folder]),
+                                 line)
+                denied = self.tool_list(line, "--disallowedTools")
+                self.assertNotIn("Agent", denied, line)
+                self.assertNotIn("TaskStop", denied, line)
+                shut = ("Monitor", "WebSearch", "Skill") if shell_args else ("Bash", "PowerShell", "Monitor", "WebFetch", "WebSearch")
+                self.assertEqual(sorted(denied), sorted(shut), line)
+                if not shell_args:
+                    self.assertEqual(len(allowed), 5, line)  # no shell or web rule
+                self.assertIn("--append-system-prompt", line)
         code, out, png, settings = self.capture("-Prompt", "hello", window=False)
         self.assertNotIn("--allowedTools", self.started(out))  # without it, no tool at all
         self.assertEqual(self.tool_list(self.started(out), "--disallowedTools"), ["Agent"])
+
+    def test_a_shell_demo_runs_its_listed_commands_and_one_fetch_alone(self):
+        # #430 (C1, C2, C3, C12): exact allow rules for dontAsk, and the gate hook, passing the same strings alone, which
+        # holds in every mode and in subagents (2.1.353, observed). One command per shape in each shell, none with a
+        # variable, a redirect, a chain or a quote; WebFetch of example.com's page alone.
+        cfg, line, out = self.kept_settings("-Tools", "-Shell", *self.LEAD, "-Project", "lc-tools", "-Prompt", "hello",
+                                            env={"FAKE_SCRATCH": "1"})
+        allowed = self.tool_list(line, "--allowedTools")
+        rules = {tool: [rule[len(tool) + 1:-1] for rule in allowed if rule.startswith(tool + "(")]
+                 for tool in ("Bash", "PowerShell", "WebFetch")}
+        self.assertEqual(rules["WebFetch"], ["domain:example.com"], line)
+        self.assertEqual(len(rules["Bash"]), 4, line)  # a short result, a folded one, stderr with exit 0, a failure
+        self.assertEqual(rules["Bash"], rules["PowerShell"], line)
+        for command in rules["Bash"]:
+            self.assertNotRegex(command, r"""[$;&|<>`"'\\*?]|:\*""", command)
+        (gate,) = [entry for entry in cfg["hooks"]["PreToolUse"] if entry["matcher"] != "Read"]
+        self.assertEqual(set(gate["matcher"].split("|")), {"Bash", "PowerShell", "WebFetch"})
+        (hook,) = gate["hooks"]
+        self.assertEqual(hook["onFailure"], "block")  # a gate that cannot run refuses the call
+        # The gate as the demo runs it, on the list file beside the demo's settings (stop-demo.ps1 removes it), passes
+        # each listed command and no chain of them.
+        script, *args = self.hook_args(hook["command"])
+        self.assertEqual(os.path.basename(script), "shell_gate.py")
+        listed = re.search(r"livecheck-[0-9a-f]{32}", line).group(0) + ".shell"
+        self.assertEqual([os.path.normcase(a) for a in args],
+                         [os.path.normcase(os.path.join(StopDemoScriptTest.temp_path(), listed))])
+        self.addCleanup(lambda: os.path.exists(args[0]) and os.remove(args[0]))
+        for tool in ("Bash", "PowerShell"):
+            for command in rules["Bash"]:
+                self.assertEqual(run_hook(script, shell(command, tool), *args), (0, ""), command)
+                self.assertEqual(run_hook(script, shell(command + "; " + command, tool), *args)[0], 2, command)
+        self.assertEqual(run_hook(script, {"tool_name": "WebFetch", "tool_input": {"url": "https://example.com/"}},
+                                  *args), (0, ""))
+        self.assertEqual(run_hook(script, {"tool_name": "WebFetch", "tool_input": {"url": "https://iana.org/"}},
+                                  *args)[0], 2)
+
+    @classmethod
+    def hook_args(cls, command):
+        """A hook command's script and arguments: python -I -S "<script>" <args>."""
+        words = cls.words(command)
+        return words[words.index("-S") + 1:]
 
     def test_a_tool_demo_holds_an_agent_that_reads_the_hold_file(self):
         # #236 live check on cdf068f: the resumed agent had finished by the capture, so no agent row showed. A -Tools
@@ -3068,6 +3430,15 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assert_refused_before_a_window("-Tools", *self.LEAD, "-Project", "lc-tools", env={"FAKE_SCRATCH": "1"})
         self.assert_refused_before_a_window("-Tools", *self.LEAD, "-Project", "lc-tools", "-Prompt", "hello", "-Mode",
                                             "bypassPermissions", env={"FAKE_SCRATCH": "1"})
+
+    def test_a_shell_demo_is_a_tool_demo(self):
+        # #430 (C4, C11): -Shell adds the shells and the fetch to -Tools' rules, whose Read rule covers Glob and Grep in
+        # the project folder, so alone it is refused, as are -Tools' own refusals.
+        self.assert_refused_naming("-Tools", "-Shell", *self.LEAD, "-Project", "lc-tools", "-Prompt", "hello",
+                                   env={"FAKE_SCRATCH": "1"})
+        self.assert_refused_before_a_window("-Tools", "-Shell", "-Prompt", "hello")
+        self.assert_refused_before_a_window("-Tools", "-Shell", *self.LEAD, "-Project", "lc-tools",
+                                            env={"FAKE_SCRATCH": "1"})
 
     def test_a_background_that_is_no_hex_colour_is_refused_before_a_window_starts(self):
         for given in ("'#0C0C0'", "red", "'#0C0C0CFF'", "'#GGGGGG'", "'0x0C0C0C'", "'# 0C0C0C'", "'#0C0C0C;x'"):
@@ -3416,6 +3787,89 @@ class HoldScriptTest(unittest.TestCase):
         p = self.start(self.read("livecheck-wait-9999.txt"), "1")
         self.assertEqual(p.wait(30), 0)
         self.assertTrue(os.path.exists(self.settings))
+
+
+SHELL_GATE = os.path.join(LIVE_CHECK, "shell_gate.py")
+
+
+class ShellGateScriptTest(unittest.TestCase):
+    """shell_gate.py, a -Shell demo's PreToolUse hook on Bash, PowerShell and WebFetch (#430, C1, C2, C12): a call passes
+    only when its command, or WebFetch's url, is one listed for that tool in its list file, written exactly; every other
+    call is refused with exit 2, as is any input or list it cannot read, since a hook's error would let the call through."""
+
+    LISTS = {"Bash": ["python --version", "python -I -m this"], "PowerShell": ["python --version"],
+             "WebFetch": ["https://example.com/"]}
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp(prefix="shell gate ")
+        self.addCleanup(shutil.rmtree, self.folder, True)
+
+    def gate_list(self, text):
+        """A list file holding text, or the lists as JSON."""
+        return write(self.folder, "livecheck-%s.shell" % uuid.uuid4().hex, text if isinstance(text, str) else json.dumps(text))
+
+    def gate(self, payload, *args):
+        return run_hook(SHELL_GATE, payload, *(args or (self.gate_list(self.LISTS),)),
+                        raw=payload if isinstance(payload, str) else None)
+
+    @staticmethod
+    def fetch(url):
+        return {"tool_name": "WebFetch", "tool_input": {"url": url, "prompt": "the title"}}
+
+    def test_a_listed_command_passes_with_no_word(self):
+        # No output: a decision of allow would override the demo's exact allow rules, the second layer (C1).
+        for payload in (shell("python --version"), shell("python -I -m this"), shell("python --version", "PowerShell"),
+                        dict(shell("python --version"), agent_id="a1", agent_type="general-purpose"),
+                        self.fetch("https://example.com/")):
+            self.assertEqual(self.gate(payload), (0, ""), payload)
+
+    def test_anything_but_a_listed_string_is_refused(self):
+        # C2: exact strings only. The exact allow rules let a chain of allowed parts and a read-only part through
+        # (2.1.353, observed), so the gate refuses them.
+        for command in ("python --version; python --version", "python --version && python --version",
+                        "python --version 2>&1", "python --version > x.txt", "python --version | cat",
+                        "python --version --foo", "python -V", "python  --version", " python --version",
+                        "python --version\n", "PYTHON --VERSION", "echo hi", "$(python --version)", ""):
+            code, err = self.gate(shell(command))
+            self.assertEqual(code, 2, command)
+            self.assertIn("refused", err, command)
+        # Each tool its own list: a Bash string does not pass under PowerShell.
+        self.assertEqual(self.gate(shell("python -I -m this", "PowerShell"))[0], 2)
+
+    def test_a_listed_command_in_the_background_is_refused(self):
+        # #430: no background command in a -Shell demo (the background-tasks pill is its own ticket); PR #439 review.
+        for tool in ("Bash", "PowerShell"):
+            payload = shell("python --version", tool)
+            for flag in (True, "true", 1):
+                payload["tool_input"]["run_in_background"] = flag
+                code, err = self.gate(payload)
+                self.assertEqual(code, 2, (tool, flag))
+                self.assertIn("refused", err)
+            payload["tool_input"]["run_in_background"] = False
+            self.assertEqual(self.gate(payload), (0, ""), tool)
+
+    def test_a_fetch_of_anything_but_the_listed_url_is_refused(self):
+        # C12: example.com's page alone; a redirect to another host comes back as a fetch of that host's url.
+        for url in ("https://example.com", "http://example.com/", "https://example.com/x", "https://www.example.com/",
+                    "https://example.com.evil.com/", "https://evil.com/?https://example.com/", "HTTPS://EXAMPLE.COM/"):
+            code, err = self.gate(self.fetch(url))
+            self.assertEqual(code, 2, url)
+            self.assertIn("refused", err, url)
+
+    def test_a_call_or_list_it_cannot_read_is_refused(self):
+        # Why: a guard that cannot read its input refuses (fails closed), as a hook's crash would let the call through.
+        for payload in ("{", "[]", "null", json.dumps({"tool_name": "Bash", "tool_input": {"command": ["python"]}}),
+                        json.dumps({"tool_name": "Bash", "tool_input": "python --version"}),
+                        json.dumps({"tool_name": "Monitor", "tool_input": {"command": "python --version"}}),
+                        json.dumps({"tool_name": "WebSearch", "tool_input": {"query": "x"}})):
+            self.assertEqual(self.gate(payload)[0], 2, payload)
+        # A list file that is gone (stop-demo.ps1 removed it) or holds no lists refuses every call.
+        for args in ((), (os.path.join(self.folder, "missing.shell"),), (self.gate_list("{"),),
+                     (self.gate_list(["python --version"]),), (self.gate_list({"Bash": "python --version"}),),
+                     (self.gate_list(self.LISTS), "extra")):
+            code, err = run_hook(SHELL_GATE, shell("python --version"), *args)
+            self.assertEqual(code, 2, args)
+            self.assertIn("refused", err, args)
 
 
 EMPTY_SCRATCH = os.path.join(LIVE_CHECK, "empty_scratch.py")
