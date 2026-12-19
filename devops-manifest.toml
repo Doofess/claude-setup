@@ -1617,9 +1617,9 @@ decided = "#75, #113, #227, #229, #286"
 name = "Live-check demos with tools"
 status = "shipped"
 area = "skill-writer"
-does = "capture.ps1 -Tools runs a demo whose turn can use Agent, SendMessage, and Read and Edit of its -Project folder under its lead's C:/dev/livecheck-scratch/<lead name> alone (allow rules under dontAsk), with shells and the web denied in any mode; a Read of livecheck-hold.txt holds the agent that makes it until the demo stops, so its row is on screen at the capture, and a live check of a tool or agent row needs no step by the owner."
+does = "capture.ps1 -Tools runs a demo whose turn can use Agent, SendMessage, TaskStop, and Read and Edit of its -Project folder under its lead's C:/dev/livecheck-scratch/<lead name> alone (allow rules under dontAsk), with shells and the web denied in any mode; a Read of livecheck-hold.txt holds the agent that makes it until the demo stops, so its row is on screen at the capture, a Read of livecheck-wait-<s>.txt waits s seconds (at most 300) and holds no row, so a turn can stop its held agent with TaskStop, and a -Then that names a wait file is captured at its turn's Stop, a subagent ended by TaskStop; a live check of a tool or agent row needs no step by the owner."
 needs = ["feature:skill-live-check-capture", "feature:skill-live-check-scratch-folder"]
-decided = "#236, #317, #320, #361, #375"
+decided = "#236, #317, #320, #361, #375, #411"
 
 [feature.skill-pre-merge-review]
 name = "pre-merge-review skill"

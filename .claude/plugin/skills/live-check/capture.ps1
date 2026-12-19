@@ -620,8 +620,10 @@ function Send-Then {
     return
   }
   # Why a wait file keeps the hold from ending it (#411, Q34): that turn waits, then stops its held agent with
-  # TaskStop, so its Stop comes once the agent's row reads "(stopped)", the picture it is for.
-  $stopsItsAgent = $Then -match 'livecheck-wait-\d{1,6}\.txt'   # hold.py's pattern
+  # TaskStop, so its Stop comes once TaskStop has ended the agent, the picture it is for.
+  # Why anchored (PR #422 review): hold.py waits only when the whole file name is one, in any case, so the name here
+  # starts the text or follows a space, a quote or a path separator, and ends it or comes before one, or a sentence's end.
+  $stopsItsAgent = $Then -match '(?<![^\s/\\"''`(])livecheck-wait-\d{1,6}\.txt(?=\.?(?:$|[\s"''`),;:!?]))'
   $deadline = (Get-Date).AddSeconds($TurnWait)
   while ((Get-Date) -lt $deadline) {
     if ((Read-Turns).Count -gt $ended.Count) { Write-Output 'second turn ended: its Stop hook ran'; $script:thenEnded = $true; return }
@@ -803,8 +805,8 @@ try {
   # Why these rules for -Tools (#236): dontAsk refuses a Read or Edit no allow rule lists (2.1.332), so the file tools
   # reach the project folder alone, and a subagent inherits the session's rules; Agent and SendMessage are what an
   # agent row's check needs. Deny rules hold in any permission mode: no shell, so no push, and no web.
-  # Why TaskStop (#411): a turn stops an agent it started, so the picture shows its "(stopped)" row; the demo's tasks
-  # are its own process's (the task store is per process, 2.1.346), so it reaches nothing outside the demo.
+  # Why TaskStop (#411): a turn ends an agent it started, so the picture shows a subagent ended by it; it is no shell,
+  # web or file tool, so the demo still reads and writes its project folder alone.
   if ($turns -and $Tools) {
     $folder = "//c/dev/livecheck-scratch/$Lead/$Project/**"
     $wtArgs += '--allowedTools', 'Agent', 'SendMessage', 'TaskStop', "Read($folder)", "Edit($folder)"
