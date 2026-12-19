@@ -240,14 +240,34 @@ function Remove-WtEntry([string]$t, [string[]]$paths, [string]$key, [string]$val
     if ($t[$i] -ne '{') { $i++; continue }
     $close = Get-WtEnd $t $i
     if ($t.Substring($i, $close - $i + 1) -match ('"' + $key + '"\s*:\s*"' + [regex]::Escape($value) + '"')) {
-      $a = $i; while ($a -gt 0 -and [char]::IsWhiteSpace($t[$a - 1])) { $a-- }
-      $b = $close + 1; $j = $b; while ($j -lt $t.Length -and [char]::IsWhiteSpace($t[$j])) { $j++ }
-      if ($j -lt $t.Length -and $t[$j] -eq ',') { $b = $j + 1 } elseif ($a -gt 0 -and $t[$a - 1] -eq ',') { $a-- }
-      return $t.Substring(0, $a) + $t.Substring($b)
+      return Remove-WtSpan $t $i $close
     }
     $i = $close + 1
   }
   return $null
+}
+# The text without the span from $i to $close, the whitespace before it and the comma that sets it apart.
+function Remove-WtSpan([string]$t, [int]$i, [int]$close) {
+  $a = $i; while ($a -gt 0 -and [char]::IsWhiteSpace($t[$a - 1])) { $a-- }
+  $b = $close + 1; $j = $b; while ($j -lt $t.Length -and [char]::IsWhiteSpace($t[$j])) { $j++ }
+  if ($j -lt $t.Length -and $t[$j] -eq ',') { $b = $j + 1 } elseif ($a -gt 0 -and $t[$a - 1] -eq ',') { $a-- }
+  return $t.Substring(0, $a) + $t.Substring($b)
+}
+# The text without the member whose value is the list $paths names, key and all, as the capture added it; $null where
+# there is none, or the list holds anything, as an entry or a comment there is someone else's.
+function Remove-WtMember([string]$t, [string[]]$paths) {
+  $open = Find-WtList $t $paths
+  if ($open -lt 0) { return $null }
+  $end = Get-WtEnd $t $open
+  if ($end -ge $t.Length -or $t.Substring($open + 1, $end - $open - 1).Trim()) { return $null }
+  # Back from the [ over the colon to the key's opening quote: a key the capture wrote holds no quote of its own.
+  $k = $open - 1; while ($k -ge 0 -and [char]::IsWhiteSpace($t[$k])) { $k-- }
+  if ($k -lt 0 -or $t[$k] -ne ':') { return $null }
+  $k--; while ($k -ge 0 -and [char]::IsWhiteSpace($t[$k])) { $k-- }
+  if ($k -lt 1 -or $t[$k] -ne '"') { return $null }
+  $k = $t.LastIndexOf('"', $k - 1)
+  if ($k -lt 0) { return $null }
+  return Remove-WtSpan $t $k $end
 }
 # Hands the text of Terminal's settings file ($wtFile) to $edit and writes back what it returns, keeping the file's
 # UTF-8 BOM or its lack of one; writes nothing and returns $false where $edit returns $null.
@@ -450,6 +470,11 @@ public static class LiveW {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+  // The most common colour, as 0xRRGGBB, of 32-bit pixels in BGRA order; the first to reach the top count wins a tie.
+  public static int Common(byte[] p) { var n = new System.Collections.Generic.Dictionary<int, int>(); int best = 0, most = 0;
+    for (int i = 0; i + 3 < p.Length; i += 4) { int c = (p[i + 2] << 16) | (p[i + 1] << 8) | p[i]; int k;
+      n.TryGetValue(c, out k); n[c] = ++k; if (k > most) { most = k; best = c; } }
+    return best; }
   public static IntPtr Find(string t) { IntPtr found = IntPtr.Zero;
     EnumWindows((h, l) => { var s = new StringBuilder(256); GetWindowText(h, s, 256); if (s.ToString() == t) { found = h; return false; } return true; }, IntPtr.Zero);
     return found; }
@@ -672,6 +697,7 @@ $turnShown = $false   # with -BurstAfter, whether a frame was taken while the se
 $fontAdded = $false
 $fontLeft = $false
 $tabMissed = $false
+$offBack = ''   # with -Background, the first frame's most common colour where it is not the scheme's background
 $cfgJson = $cfg | ConvertTo-Json -Depth 10
 # Writes the demo's settings file, opens its tab ($wtLine), finds its window ($h) and lets the TUI draw.
 function Open-Demo {
@@ -761,6 +787,17 @@ function Unlock-Terminal {
   try { $script:lockProcess.StandardInput.Close(); [void]$script:lockProcess.WaitForExit(10000) } catch { }
   $script:lockProcess = $null
 }
+# Why a note per scheme (#431, the owner's case 2): livecheck-<token>.scheme in the temp folder holds the pid and start
+# time of the capture that added it, so another capture tells one still running (that process, started then) from a
+# leftover (none, or the pid used again). stop-demo.ps1 leaves it, as the scheme outlives the demo's stop.
+$schemeNote = Join-Path ([IO.Path]::GetTempPath()) "$ownScheme.scheme"
+function Test-SchemeInUse([string]$name) {
+  try {
+    $said = ([IO.File]::ReadAllText((Join-Path ([IO.Path]::GetTempPath()) "$name.scheme"))).Trim() -split ' '
+    $them = Get-Process -Id ([int]$said[0]) -ErrorAction Stop
+    return "$($them.StartTime.ToUniversalTime().Ticks)" -ceq $said[1]
+  } catch { return $false }   # no note, a pid no process has, or one whose start cannot be read: a leftover
+}
 $tabProfile = $Profile
 $schemeAdded = $false
 $schemeLeft = $false
@@ -787,13 +824,26 @@ if ($Font -or $addScheme) {
     exit 1
   }
   # Why refused (#431, C16): a capture holds the lock only while it adds or takes out its scheme, so another capture's
-  # is one still running or one that stopped before taking it out. Named, and left for the lead to take out.
+  # is one still running or one that stopped before taking it out. Why told apart (the owner, 2026-12-19, case 2): the
+  # first is for this capture to run again once that one ends, the second for the lead to take out.
   $left = @(if ($addScheme -and $wtDoc) { @($wtDoc.schemes) | Where-Object { "$($_.name)" -cmatch '^livecheck-[0-9a-f]{32}$' } })
+  $inUse = @($left | Where-Object { Test-SchemeInUse "$($_.name)" })
+  if ($inUse.Count) {
+    Unlock-Terminal
+    Write-Output ("refused: $wtFile holds temporary scheme $($inUse[0].name), in use by a running capture. Run this " +
+      'capture again once that one ends.')
+    exit 1
+  }
   if ($left.Count) {
     Unlock-Terminal
-    Write-Output ("refused: $wtFile already holds a capture's temporary scheme, $($left[0].name): a capture still " +
-      'running, or one that stopped before taking it out. Report it to the lead.')
+    Write-Output ("refused: $wtFile already holds a capture's temporary scheme, $($left[0].name), whose capture is " +
+      'gone: it stopped before taking it out. Report it to the lead.')
     exit 1
+  }
+  # Noted before the add, under the lock, so no other capture sees the scheme without its note.
+  if ($addScheme) {
+    $me = Get-Process -Id $PID
+    [IO.File]::WriteAllText($schemeNote, "$PID $($me.StartTime.ToUniversalTime().Ticks)")
   }
   $fontGuid = '{' + [guid]::NewGuid().ToString() + '}'
   $entry = '{ "guid": "' + $fontGuid + '", "name": "livecheck-' + $token + '", "font": { "face": ' + (ConvertTo-Json $Font) + ' } }'
@@ -804,6 +854,7 @@ if ($Font -or $addScheme) {
     brightRed = '#DF6C75'; brightGreen = '#98C379'; brightYellow = '#E4C07A'; brightBlue = '#61AFEF'
     brightPurple = '#C577DD'; brightCyan = '#56B5C1'; brightWhite = '#FFFFFF' } | ConvertTo-Json -Compress
   $missing = ''
+  $schemesMade = $false   # whether the add made the schemes list, as the file had none
   # Both entries in one write, each where its list opens, the later first so the earlier's index holds.
   $added = Update-WtFile {
     param($t)
@@ -811,23 +862,31 @@ if ($Font -or $addScheme) {
     $inserts = @{}   # each list's opening index: the text to insert after it
     if ($Font) {
       $open = Find-WtList $t $profileLists
-      if ($open -lt 0) { $script:missing = 'profiles'; return $null }
+      if ($open -lt 0) { $script:missing = 'profiles list'; return $null }
       $inserts[$open] = $nl + '            ' + $entry + ','
     }
     if ($addScheme) {
       $open = Find-WtList $t $schemeLists
-      if ($open -lt 0) { $script:missing = 'schemes'; return $null }
-      $inserts[$open] = $nl + '        ' + $ownEntry + ','
+      if ($open -ge 0) { $inserts[$open] = $nl + '        ' + $ownEntry + ',' }
+      else {
+        # Why a list of its own (#431, the owner's case 1): a file with none gets one, first in the settings object,
+        # which the removal takes out again while it holds nothing else.
+        $open = Skip-WtSpace $t 0
+        if ($open -ge $t.Length -or $t[$open] -ne '{') { $script:missing = 'settings object'; return $null }
+        $inserts[$open] = $nl + '    "schemes": [' + $nl + '        ' + $ownEntry + $nl + '    ],'
+        $script:schemesMade = $true
+      }
     }
     foreach ($open in @($inserts.Keys | Sort-Object -Descending)) { $t = $t.Insert($open + 1, $inserts[$open]) }
     return $t
   }
-  # Why refused here (PR #352 review; a scheme's, #431, C17): the list is found in the very text the entry goes into,
+  # Why refused here (PR #352 review; a scheme's, #431, C17): the place is found in the very text the entry goes into,
   # so a file without one, or changed since it was read above, gets nothing written rather than an entry outside any
   # list, and wt is never asked for a scheme its settings lack.
   if (-not $added) {
+    Remove-Item -LiteralPath $schemeNote -ErrorAction SilentlyContinue
     Unlock-Terminal
-    Write-Output "refused: $wtFile has no $missing list for $editors to add its temporary entry to; nothing was written."
+    Write-Output "refused: $wtFile has no $missing for $editors to add its temporary entry to; nothing was written."
     exit 1
   }
   $fontAdded = [bool]$Font
@@ -925,6 +984,13 @@ try {
       $bmp = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
       $g = [System.Drawing.Graphics]::FromImage($bmp); $dc = $g.GetHdc()
       [void][LiveW]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose()
+      if ($Background -and -not $offBack) {
+        $data = $bmp.LockBits((New-Object Drawing.Rectangle 0, 0, $bmp.Width, $bmp.Height), 'ReadOnly', 'Format32bppArgb')
+        $pixels = New-Object byte[] ($data.Stride * $data.Height)
+        [Runtime.InteropServices.Marshal]::Copy($data.Scan0, $pixels, 0, $pixels.Length); $bmp.UnlockBits($data)
+        $common = '{0:X6}' -f [LiveW]::Common($pixels)
+        if ($common -cne $schemes[$scheme]) { $offBack = "#$common" + $(if ($Frames -gt 1) { " in frame $($k + 1)" } else { '' }) }
+      }
       $bmp.Save($path); $bmp.Dispose()
       if ($turnsBefore -ge 0 -and -not $endedBy) {
         $turnsNow = Read-TurnCount
@@ -950,6 +1016,13 @@ try {
         Write-Output ("the second turn was not seen running: no user row holding -Then's text reached the transcript " +
           "($thenTranscript) while its turn could be told running, so no frame shows it")
       }
+    }
+    # Why checked (#431, the owner's case 4): Terminal reads a changed settings file after a delay, so a tab can miss
+    # the scheme the capture just added and draw on another background unseen, a picture read as the mod's result.
+    if ($offBack) {
+      Write-Output ("capture failed: the picture's most common colour is $offBack, not #$($schemes[$scheme]), the " +
+        "background of Windows Terminal scheme ${scheme}: the tab did not draw on its scheme, so this is the capture " +
+        'failing, not the mod. The PNG is kept, to look at.')
     }
     $saved = $true
   }
@@ -982,18 +1055,26 @@ try {
       $why = Lock-Terminal
     }
     if (-not $why) {
-      try { if (-not (Update-WtFile { param($t) Remove-WtEntry $t $schemeLists 'name' $ownScheme })) { $why = 'no scheme there has its name' } }
+      $take = {
+        param($t)
+        $t = Remove-WtEntry $t $schemeLists 'name' $ownScheme
+        # The list the add made goes too, while nothing else is in it.
+        if ($null -ne $t -and $schemesMade) { $u = Remove-WtMember $t $schemeLists; if ($null -ne $u) { $t = $u } }
+        return $t
+      }
+      try { if (-not (Update-WtFile $take)) { $why = 'no scheme there has its name' } }
       catch { $why = $_.Exception.Message }
     }
     if ($why) {
       $schemeLeft = $true
       Write-Output "temporary scheme $ownScheme stays in ${wtFile}: $why. Report it to the lead."
     } else { Write-Output "took temporary scheme $ownScheme out of $wtFile" }
+    Remove-Item -LiteralPath $schemeNote -ErrorAction SilentlyContinue   # a scheme left in is a leftover from here on
   }
   Unlock-Terminal   # after the removals, so neither entry outlives the lock
   # After the stop, so the demo writes no theme after its files are put back; a kept demo runs on, and draws in them.
   Restore-GeneratedThemes
   if ($Keep) { Write-Output 'the kept demo now draws in the generated themes as they were before it, dark where there was none' }
 }
-if (-not $saved -or ($Then -and -not ($thenEnded -or $turnShown)) -or $fontLeft -or $schemeLeft -or $themesLeft) { exit 1 }
+if (-not $saved -or ($Then -and -not ($thenEnded -or $turnShown)) -or $offBack -or $fontLeft -or $schemeLeft -or $themesLeft) { exit 1 }
 exit 0

@@ -1854,6 +1854,13 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
     $global:fakeHolder = [Diagnostics.Process]::Start($psi)
     [void]$global:fakeHolder.StandardOutput.ReadLine()   # 'held': the lock is the holder's
   }
+  # With FAKE_DEMO_WAIT, the demo runs until that file exists (at most 120 s), writing <that file>.up as it starts.
+  if ($env:FAKE_DEMO_WAIT) {
+    [IO.File]::WriteAllText("$env:FAKE_DEMO_WAIT.up", 'up')
+    $until = (Get-Date).AddSeconds(120)
+    while (-not [IO.File]::Exists($env:FAKE_DEMO_WAIT) -and (Get-Date) -lt $until) {
+      Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds 100 }
+  }
   if ($env:FAKE_CLAUDE) {
     # The engine's part: a cmd.exe named claude.exe, in a console of its own with no window, carrying the settings
     # file's name, and stop.cmd, which runs the settings file's Stop hook as the engine does at a turn's end.
@@ -1887,6 +1894,9 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
   $f = New-Object QuietForm
   $f.Text = [regex]::Match($ArgumentList, 'LIVECHK[0-9a-f]{8}').Value
   $f.StartPosition = 'Manual'; $f.Location = New-Object Drawing.Point(-3000, -3000); $f.Size = New-Object Drawing.Size(240, 120)
+  # The window draws on FAKE_WINDOW_BACK (rrggbb), else on the capture's own scheme's #D0D0D0 when the tab asks for it.
+  $back = if ($env:FAKE_WINDOW_BACK) { $env:FAKE_WINDOW_BACK } elseif ($ArgumentList -match '--colorScheme livecheck-') { 'D0D0D0' }
+  if ($back) { $f.BackColor = [Drawing.ColorTranslator]::FromHtml("#$back") }
   # With FAKE_WINDOW_TEXT, the window shows that text in black, a row contrast.py measures.
   if ($env:FAKE_WINDOW_TEXT) {
     $l = New-Object Windows.Forms.Label
@@ -2853,6 +2863,23 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
             self.assertIn("Windows Terminal scheme %s (#D0D0D0)" % name, out)  # the pick, printed
             self.assertEqual(after, before, out)  # byte for byte: the user's scheme and comments stay
 
+    def test_a_capture_whose_picture_is_not_on_its_schemes_background_fails(self):
+        # #431 (the owner, 2026-12-19, case 4): a tab that missed its scheme (Terminal reads a changed settings file
+        # after a delay) draws on another background, so a picture whose most common colour is not the picked scheme's
+        # background fails the capture, its scheme still taken out; one on it passes.
+        code, out, line, before, seen, after = self.edit_check("-Background", "d0d0d0", env={"FAKE_WINDOW_BACK": "FDF6E3"})
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"capture failed: .*#FDF6E3.*#D0D0D0")
+        self.assertEqual(after, before, out)
+        code, out, png, settings = self.capture("-Background", "f6f5f3", env={"FAKE_WINDOW_BACK": "FAFAFA"})
+        self.assertEqual(code, 0, out)  # a bundled scheme's background, One Half Light's
+        self.assertNotIn("capture failed", out)
+        code, out, png, settings = self.capture("-Background", "f6f5f3", env={"FAKE_WINDOW_BACK": "F6F5F3"})
+        self.assertEqual(code, 1, out)  # the asked-for colour itself, where the scheme draws #FAFAFA
+        self.assertRegex(out, r"capture failed: .*#F6F5F3.*#FAFAFA")
+        code, out, png, settings = self.capture()  # no -Background: no background to hold it to
+        self.assertEqual(code, 0, out)
+
     def test_a_d0d0d0_capture_whose_scheme_cannot_be_found_at_its_end_fails(self):
         # #431: the capture wrote the scheme, so a removal that cannot find its name is no success: what is left in the
         # user's file is for the lead, as for a -Font profile.
@@ -2862,13 +2889,30 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertRegex(out, r"temporary scheme livecheck-[0-9a-f]{32} stays in ")
         self.assertNotIn("took temporary scheme", out)
 
-    def test_a_d0d0d0_capture_refuses_keep_a_leftover_scheme_and_a_file_without_schemes(self):
-        # #431 (C16, C17): a kept demo would outlive the scheme; another capture's scheme is one still running or one
-        # that stopped before taking it out, named for the lead; a file with no schemes list gets nothing written, so
-        # wt is never asked for a scheme its settings lack. Each refused before a window starts, the file untouched.
+    def test_a_d0d0d0_capture_in_a_file_without_schemes_adds_the_list_and_takes_it_out(self):
+        # #431 (the owner, 2026-12-19, case 1): a settings file with no schemes list gets one holding the capture's
+        # scheme, and loses it again as the capture ends, as the capture made it.
+        for text in (re.sub(r'    "schemes": \[.*?\],\n', "", self.TERMINAL_SETTINGS, flags=re.DOTALL),
+                     '{}', '\ufeff// mine\n{ "profiles": [] }\n'):
+            code, out, line, before, seen, after = self.edit_check("-Background", "d0d0d0", raw=text.encode())
+            self.assertEqual(code, 0, out)
+            added = [s for s in self.jsonc(seen)["schemes"] if re.fullmatch(self.TEMPORARY, s["name"])]
+            self.assertEqual(len(added), 1, seen)
+            self.assertIn(" --colorScheme %s claude.exe " % added[0]["name"], line)
+            self.assertEqual(after, before, out)  # byte for byte: the list gone with the scheme
+        # A list someone filled meanwhile stays, with their scheme in it.
+        text = re.sub(r'    "schemes": \[.*?\],\n', "", self.TERMINAL_SETTINGS, flags=re.DOTALL)
+        theirs = '{"name":"Theirs","background":"#000000"},{"name":"livecheck-'
+        code, out, line, before, seen, after = self.edit_check("-Background", "d0d0d0", raw=text.encode(),
+                                                               edit=('{"name":"livecheck-', theirs))
+        self.assertEqual(code, 0, out)
+        self.assertEqual([s["name"] for s in self.jsonc(after)["schemes"]], ["Theirs"], after)
+
+    def test_a_d0d0d0_capture_refuses_keep_and_a_leftover_scheme(self):
+        # #431 (C16): a kept demo would outlive the scheme; another capture's scheme whose capture is gone is a leftover,
+        # named for the lead. Each refused before a window starts, the file untouched.
         left = "livecheck-" + "cd" * 16
         cases = (((), self.TERMINAL_SETTINGS.replace('"name": "Mine"', '"name": "%s"' % left), left),
-                 ((), re.sub(r'    "schemes": \[.*?\],\n', "", self.TERMINAL_SETTINGS, flags=re.DOTALL), "no schemes list"),
                  (("-Keep",), self.TERMINAL_SETTINGS, "-Keep"))
         for args, text, name in cases:
             env = self.terminal(files={self.STABLE: text})
@@ -2878,6 +2922,58 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         # A bundled pick edits nothing, so it keeps -Keep and reads no settings file.
         cfg, line, out = self.kept_settings("-Background", "fdf6e3", env={"LOCALAPPDATA": "C:\\none"})
         self.assertIn(' --colorScheme "Solarized Light" ', line)
+
+    def paused_capture(self, env):
+        """A -Background d0d0d0 capture whose demo runs until the returned release file exists: its process and the
+        path of its out file, once the demo runs."""
+        folder = tempfile.mkdtemp(prefix="capture paused ")
+        self.addCleanup(shutil.rmtree, folder, True)
+        release = os.path.join(folder, "release")
+        self.addCleanup(lambda: open(release, "w").close())
+        command, env, png = self.capture_command(("-Background", "d0d0d0"), True, dict(env, FAKE_DEMO_WAIT=release),
+                                                 "powershell.exe")
+        said = os.path.join(folder, "out.txt")
+        with open(said, "wb") as out:
+            p = subprocess.Popen(command, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=OWN_CONSOLE)
+        self.addCleanup(lambda: p.poll() is None and p.kill())
+
+        def text():
+            with open(said, "rb") as f:
+                return f.read().decode("utf-8", "replace")
+        # A capture killed here leaves its demo's settings file and its scheme's note: the test takes both out.
+        def tidy():
+            token = re.search(r"livecheck-([0-9a-f]{32})", text())
+            for ext in (".json", ".scheme"):
+                if token:
+                    name = os.path.join(StopDemoScriptTest.temp_path(), "livecheck-%s%s" % (token.group(1), ext))
+                    if os.path.exists(name):
+                        os.remove(name)
+        self.addCleanup(tidy)
+        self.wait_for(lambda: os.path.exists(release + ".up") or p.poll() is not None, 120, text)
+        self.assertIsNone(p.poll(), text())
+        return p, release, text
+
+    def test_a_scheme_in_use_by_a_running_capture_is_told_from_a_leftover(self):
+        # #431 (the owner, 2026-12-19, case 2): the lock is free while a demo runs, so a second capture finds the
+        # first's scheme; it is refused as in use, to run again later, while a scheme whose capture is gone (killed,
+        # so it took nothing out) is a leftover for the lead.
+        env = self.terminal()
+        path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
+        with open(path, "rb") as f:
+            before = f.read()
+        first, release, said = self.paused_capture(env)
+        out = self.assert_refused_naming("in use by a running capture", "-Background", "d0d0d0", env=env)
+        self.assertNotIn("stopped before", out)
+        open(release, "w").close()
+        first.wait(180)
+        self.assertEqual(first.returncode, 0, said())
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), before, said())
+        first, release, said = self.paused_capture(env)
+        first.kill()
+        first.wait(30)
+        out = self.assert_refused_naming("stopped before taking it out", "-Background", "d0d0d0", env=env)
+        self.assertNotIn("in use", out)
 
     def test_a_d0d0d0_capture_holds_the_lock_only_while_it_edits(self):
         # #431 (C16): a scheme capture takes the machine-wide lock for its add and its removal alone, so a merge or an
