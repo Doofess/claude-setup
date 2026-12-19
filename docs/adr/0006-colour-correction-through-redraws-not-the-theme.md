@@ -3,7 +3,10 @@
 Status: accepted (2026-12-19)
 
 better-tui corrects colours by redrawing, in its own corrected palette, the parts of the screen Claude Code lets a mod
-draw: the diff, the spinner and welcome, tool results and notices. It does so under whatever theme the user has set.
+draw: the diff, the welcome logo, tool results, notices and the folded tool line. It does so under whatever theme the
+user has set. Each redraw keeps the text and layout Claude Code draws, so a part the mod cannot redraw whole stays
+Claude Code's: the spinner, whose render props carry its word but not the elapsed time, tokens and effort it shows
+(Claude Code 2.1.352's `Spinner`), and any tool result or folded line of a shape the mod does not know.
 Before, it corrected them by writing two generated themes, `better-tui-dark` and `better-tui-light`, that the user had
 to pick in `/theme`.
 
@@ -24,7 +27,8 @@ test.
 ## Consequences
 
 - What a mod cannot draw stays theme-coloured: the input box, dialogs, thinking, system and error rows, toasts and
-  syntax colours. Built-in `auto` reads well there whenever its kind matches the terminal.
+  syntax colours. So does what it can draw but not whole, the spinner among it. Built-in `auto` reads well there
+  whenever its kind matches the terminal.
 - This supersedes ADR 0004's core, colour correction through a generated theme. The generated themes stay as an
   optional extra; whether to retire them is decided later.
 - ADR 0004's other findings still hold: Claude Code's colours are quoted from one version and must be read again after

@@ -120,9 +120,19 @@ The font is read when the session starts, so a font change needs a restart. In a
   the agent ends.
 - **Tool calls** shrink to one short row each: an icon and a few words, the icon and the verb in the permission
   colour (lavender, the colour Claude Code's dark theme gives it), the rest in the text colour. Runs of reads
-  and searches, and in the fullscreen view every shell command, even a lone one, keep Claude Code's own one-line
-  summary ("Searched for 1 pattern, read 1 file…", "Ran 1 shell command"); the mod leaves
-  those lines as they are.
+  and searches, and in the fullscreen view every shell command, even a lone one, fold into Claude Code's own one-line
+  summary ("Searched for 1 pattern, read 1 file…", "Ran 1 shell command"). The mod redraws that line, in Claude
+  Code's words, only for a finished run of reads alone (`Read 2 files`, its count bold, in the palette's dim grey); a
+  line with any other call, a running, failed or stopped one, or more than calls in it, and the unfolded view, stay
+  Claude Code's.
+- **Shell results and notices** are drawn by the mod in its own colours under any Claude Code theme, their text and
+  layout as Claude Code's: a Bash or PowerShell result of at most three lines, each fitting the window, under its row
+  after `⎿` (the output in the text colour, `(No output)` for none in the dim grey), and the dim notices under the logo
+  (`Using Opus 5.5 (from .claude\settings.json) · /model`) in the palette's dim grey, not faint. A longer or wider
+  result, standard error, an image, a command in the background, an error and any result the mod does not know, its
+  full view (ctrl+o) and every one under `NO_COLOR` stay Claude Code's, as do Claude's own replies, their markdown
+  and code blocks, and the parts no mod can reach (the input box, dialogs, thinking, system and error rows, toasts and
+  syntax colours).
 - **Edit and Write diffs** are drawn by the mod from the patch the result carries, under any Claude Code theme: the
   line saying what changed (`Added 1 line, removed 1 line`), then each line with its number (a removed line's in the
   old file, the others' in the new) in the palette's dim grey, its text in the text colour on its line's fill, and the

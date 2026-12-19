@@ -26,6 +26,7 @@ import { nerdFont, terminalFont, vscodeFont, vscodeSettings } from './font'
 import { type AgentColour, chipFill, chipOf, conversions, correct, diffInk, kindOf, PILL_COLOUR, palette, REFERENCE, REFERENCE_COLOURS, tracks, type Palette, type Role } from './colour'
 import { addPlugin, colourOf, type Definitions, definitions, keptColour, lookedUpBefore } from './definitions'
 import { diffTree, patchOf } from './diff'
+import { groupTree, noticeTree, shellTree } from './results'
 import { folders, noColourIn } from './home'
 import { type Found, themeFor, type Themed } from './theme'
 
@@ -2279,21 +2280,61 @@ export const register: Register = on => {
     )
   })
 
-  // A tool's result block under its row (d.ts 2.1.352 ToolResult, 15404): an Edit or Write diff the mod draws itself in
-  // its own colours, under any theme (#416, `diffTree`); every other result, and one whose shape the mod does not know
-  // (`patchOf`), stays the engine's, as do the other surfaces and NO_COLOR, under which a diff's fills are its reading.
+  // A tool's result block under its row (d.ts 2.1.352 ToolResult, 15404), drawn by the mod in its own colours under any
+  // theme: an Edit or Write diff (#416, `diffTree`), and a short shell result in its folded view (#419, `shellTree`).
+  // Every other result, and one whose shape the mod does not know (`patchOf`, `shellTree`), stays the engine's, as do an
+  // error's text, the other surfaces and NO_COLOR, under which a diff's fills are its reading.
   on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
-    const hunks = e.surface === 'terminal' && !e.props.isErrored ? patchOf(e.props.tool, e.props.output) : undefined
-    // The palette's dim grey, which NO_COLOR leaves undefined, as it does every colour.
-    const dim = hunks === undefined ? undefined : (await inkOf($, colouring)).dim
+    const { tool, output, isErrored, isExpanded } = e.props
+    // The palette's text and dim grey, which NO_COLOR leaves undefined, as it does every colour.
+    const { text, dim } = e.surface === 'terminal' && !isErrored ? await inkOf($, colouring) : NO_INK
 
-    if (hunks === undefined || dim === undefined) {
+    if (text === undefined || dim === undefined) {
       return next(e)
     }
 
-    const diff = diffInk(await read($, backgroundAtom))
+    const columns = e.viewport?.columns ?? 120
+    const hunks = patchOf(tool, output)
 
-    return diffTree($.ui.resolve(e), hunks, { ...diff, gutter: dim, connector: dim }, e.viewport?.columns ?? 120)
+    if (hunks !== undefined) {
+      const diff = diffInk(await read($, backgroundAtom))
+
+      return diffTree($.ui.resolve(e), hunks, { ...diff, gutter: dim, connector: dim }, columns)
+    }
+
+    // A shell result's full view (ctrl+o, --verbose) shows what its folded view leaves out: the engine's.
+    const shell = (tool === 'Bash' || tool === 'PowerShell') && isExpanded !== true ? shellTree($.ui.resolve(e), output, columns, { text, dim }) : undefined
+
+    return shell ?? next(e)
+  })
+
+  // The folded line of a run of calls (d.ts 2.1.352 ToolGroup, 15459), drawn in the palette's dim grey where its calls
+  // are all reads (`groupTree`): only a finished group of calls alone, folded, takes a tree of the mod's (its
+  // `isCallsOnly`, which the d.ts asks of a hook that draws a group its own way); a live group, which can show the
+  // current task's summary, an unfolded one, the other surfaces and NO_COLOR are the engine's, as is every other group.
+  on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {
+    const { calls, isActive, isExpanded, isCallsOnly } = e.props
+
+    if (e.surface !== 'terminal' || isActive || isExpanded || isCallsOnly !== true) {
+      return next(e)
+    }
+
+    const { text, dim } = await inkOf($, colouring)
+    const tree = text === undefined || dim === undefined ? undefined : groupTree($.ui.resolve(e), calls, { text, dim })
+
+    return tree ?? next(e)
+  })
+
+  // A notice under the logo (d.ts 2.1.352 InfoNotice, 15665), its text and command in the palette's dim grey
+  // (`noticeTree`), where Claude Code draws it in the theme's; NO_COLOR leaves it the engine's.
+  on('ui.render', { component: 'InfoNotice' }, async ($, e, next) => {
+    const { text, dim } = e.surface === 'terminal' ? await inkOf($, colouring) : NO_INK
+
+    if (text === undefined || dim === undefined) {
+      return next(e)
+    }
+
+    return noticeTree($.ui.resolve(e), e.props.text, e.props.command, { text, dim })
   })
 
   /** The cells a nested task-list row's connector takes for each level it is nested (d.ts 2.1.348, AgentRow `columns`). */

@@ -95,7 +95,7 @@ better-tui draws the bar in Claude Code's status line from the figures the engin
 
 ### better-tui cards
 
-`register.tsx` uses Claude Code's mod API for the status bar, prompt cards, one-row tool calls, Edit and Write diffs in its own colours (`hooks/diff.tsx`), and agent rows (the agent's name in black on a chip of its own colour) with model, effort, time and tokens. Its tests cover those rows, the bar at several widths and its data, and the hint-line placement.
+`register.tsx` uses Claude Code's mod API for the status bar, prompt cards, one-row tool calls, Edit and Write diffs in its own colours (`hooks/diff.tsx`), short shell results, the folded line of a run of reads and the notices under the logo in its own colours too (`hooks/results.tsx`), and agent rows (the agent's name in black on a chip of its own colour) with model, effort, time and tokens. Its tests cover those rows, the bar at several widths and its data, and the hint-line placement.
 
 ## Testing
 
