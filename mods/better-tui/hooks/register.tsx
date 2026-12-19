@@ -1287,6 +1287,16 @@ async function gatherNow($: EngineInterface, sources: Sources, effort?: string |
   }
 }
 
+/**
+ * The welcome logo's mascot, its three rows as Claude Code 2.1.353 holds them (one string joined by newlines, UTF-16 at
+ * byte offset 109241768 of the binary) and draws them (Fable's probe, the lead's scratchpad fable/redraw-01.png): its
+ * eyes are the quadrants the two U+259B cells leave out.
+ */
+const MASCOT = [' \u2590\u259B\u2588\u2588\u2588\u259B\u2588', '\u259D\u259C\u2588\u2588\u2588\u2588\u2588\u2588\u2580', ' \u259D\u259D   \u259D\u259D '] as const
+
+/** The cells the mascot takes, its widest row. */
+const MASCOT_CELLS = 9
+
 export const register: Register = on => {
   const colouring: Colouring = {}
 
@@ -1844,6 +1854,48 @@ export const register: Register = on => {
         </Text>
         <Text color={ink.success}>{` · done ${line.done}`}</Text>
         {running > 0 && <Text color={ink.dim}>{` · ${running} ${running === 1 ? 'shell' : 'shells'} still running`}</Text>}
+      </Box>
+    )
+  })
+
+  // The welcome logo (#417): the engine's, its mascot in Claude orange as the palette moves it to the background (on a
+  // light one Anthropic's orange darkened only to 4.5:1, #397), where built-in light draws the dark theme's #d77757 at
+  // 2.89:1. The props carry every line the logo shows (d.ts 2.1.352, `Welcome`, 15707); the engine draws its own dim
+  // line after the tree for what the person must see (an expired trial, Remote Control's status).
+  on('ui.render', { component: 'Welcome' }, async ($, e, next) => {
+    const { version, model, plan, cwd, agent } = e.props
+
+    // Where the logo writes the session's agent no picture shows yet: the engine's logo, whole.
+    if (e.surface !== 'terminal' || agent !== null) {
+      return next(e)
+    }
+
+    const ink = await inkOf($, colouring)
+    const { Box, Text } = $.ui.resolve(e)
+
+    // As the engine's logo lays it out (Fable's probe on 2.1.353, the lead's scratchpad fable/redraw-01.png): the
+    // mascot, two cells, then the name and version, the model and plan, and the folder, each cut to the width.
+    return (
+      <Box flexDirection="row">
+        <Box flexDirection="column" width={MASCOT_CELLS} marginRight={2} flexShrink={0}>
+          {MASCOT.map(row => (
+            <Text color={ink.claudeMark}>{row}</Text>
+          ))}
+        </Box>
+        <Box flexDirection="column">
+          <Text wrap="truncate-end">
+            <Text bold color={ink.text}>
+              Claude Code
+            </Text>
+            <Text color={ink.dim}>{` v${version}`}</Text>
+          </Text>
+          <Text color={ink.dim} wrap="truncate-end">
+            {[model, plan].filter(part => part !== '').join(' · ')}
+          </Text>
+          <Text color={ink.dim} wrap="truncate-end">
+            {cwd}
+          </Text>
+        </Box>
       </Box>
     )
   })

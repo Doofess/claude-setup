@@ -161,8 +161,8 @@ name = "better-tui spinner and welcome orange"
 status = "being built"
 spec = "#409"
 area = "mod-dev"
-does = "Redraws the Spinner and the Welcome block in Anthropic's orange corrected per background, the shimmer on the mod's own clock; where the Spinner's props lack anything the engine's spinner shows (word, elapsed time, tokens, effort), the spinner stays Claude Code's."
-needs = ["the Spinner and Welcome renders", "feature:session-cards-computed-colours"]
+does = "Redraws the Welcome block (#417) with its mascot in Claude orange corrected per background (on a light one Anthropic's orange, #d97757's hue and chroma, darkened only to 4.5:1, the 1.1.5 rule), its lines the props' text (version, model and plan, folder), cut to the width; a session run as an agent keeps Claude Code's logo, as no picture shows where it writes the agent. The spinner stays Claude Code's: its render props carry the word and suffix but not the elapsed time, tokens or effort it shows (d.ts 2.1.352, Spinner at 15575), so a redraw would lose them."
+needs = ["the Welcome render", "feature:session-cards-computed-colours"]
 decided = "#409 (the owner's Q1–Q31 of 2026-12-18 and 2026-12-19, wiki claude-setup/2026-12-18-better-tui-bundled-font.md)"
 
 [feature.better-tui-recolours]

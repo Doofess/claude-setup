@@ -64,6 +64,7 @@ If you have a status line command that prints something, the bar steps aside: yo
 
 ### Session cards
 
+- The welcome logo's mascot is Claude orange worked out for your background, on any theme; in a session run as an agent (`--agent`) the logo stays Claude Code's. The spinner stays Claude Code's.
 - Your prompts become a coloured card headed with the time you sent them.
 - Slash-command output gets a violet card of its own.
 - Each turn ends in a line with how long it took and when it finished.
