@@ -748,8 +748,8 @@ test('with BETTER_TUI_NERD_FONT at 0 the cards draw words and no glyph: the icon
   expect(ran).toBe('You ran /compact')
   expect(command).toStartWith('/review ultra')
   expect(tool).toBe('Running ls')
-  expect(agent).toStartWith('Running Agent : worker · Opus · high  ')
-  expect(unknown).toStartWith('Running Agent : worker  Do it')
+  expect(agent).toStartWith('Running Subagent : worker · Opus · high  ')
+  expect(unknown).toStartWith('Running Subagent : worker  Do it')
   expect(hint).toBe('(shift+tab to cycle)')
 })
 

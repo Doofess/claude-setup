@@ -287,7 +287,7 @@ function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number): S
   if (typeof data.startedAt === 'number' && Number.isFinite(data.startedAt) && data.now >= data.startedAt) {
     const time = fmtSession(data.now - data.startedAt)
     // In icons the clock and the time are the repo's violet; in words `Time` keeps that colour and ` : ` and the time
-    // are the text colour, as an agent row's `Agent :` (#389, the owner's).
+    // are the text colour, as an agent row's `Subagent :` (#389, the owner's).
     out.push({
       spans: icons
         ? [...mark(ICONS.time, ink.permission), span(time, ink.permission)]

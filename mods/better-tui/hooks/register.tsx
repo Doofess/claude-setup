@@ -76,7 +76,7 @@ const markOf = (role: Role): keyof Palette => (role === 'text' || role === 'dim'
  * An agent's name on its row, after the verb, as runs of Text (#348): where its definition sets a colour and colour is
  * drawn, a chip (the name in black on its colour's fill, a space each side), else the name in the text colour; before
  * it either way, outside the chip, a colon with a space each side in the text colour (#363, the owner's:
- * `Running Agent : <chip>`).
+ * `Running Subagent : <chip>`).
  */
 function agentName(ink: Ink, colour: AgentColour | undefined, type: string): { text: string; color?: string; backgroundColor?: string }[] {
   const fill = colour === undefined ? undefined : ink[chipOf(colour)]
@@ -102,7 +102,7 @@ type AgentPlace = 'transcript' | 'taskList'
  * The head of an agent row, the transcript's or the task list's by `place` (#356): the state word bold in the
  * permission colour, the agent's name (`agentName`), then the robot and the model in its family's colour (a running
  * Fable's in `pulse`'s neon frame, a finished one's bold) and the bolt and the effort level in the level's (without the
- * font the bolt is a dot in the text colour, #389). In the task list the state word is `Agent` alone, running or
+ * font the bolt is a dot in the text colour, #389). In the task list the state word is `Subagent` alone, running or
  * finished, in the text colour as the colon after it (#369, the owner's).
  */
 function agentHead(
@@ -124,7 +124,7 @@ function agentHead(
   const bolt: Run = none ? { text: ' · ', color: ink.text } : { text: ' \u{F0E7} ', color: ink[markOf(effortRole)] }
 
   return [
-    place === 'taskList' ? { text: 'Agent', color: ink.text, bold: true } : { text: row.verb, color: ink.permission, bold: true },
+    place === 'taskList' ? { text: 'Subagent', color: ink.text, bold: true } : { text: row.verb, color: ink.permission, bold: true },
     ...agentName(ink, colour, row.type),
     ...(row.model === undefined
       ? []
@@ -386,8 +386,8 @@ export type AgentRecord = {
 /** The task statuses (d.ts AgentInfo.taskStatus) of an agent that still runs: any other has ended. */
 const LIVE: ReadonlySet<string> = new Set(['running', 'pending', 'paused'])
 
-/** An agent row's state word (#348, the owner's): `Running Agent` while it runs, then `Ran Agent`. */
-const agentVerb = (running: boolean) => (running ? 'Running Agent' : 'Ran Agent')
+/** An agent row's state word (#348, #408, the owner's): `Running Subagent` while it runs, then `Ran Subagent`. */
+const agentVerb = (running: boolean) => (running ? 'Running Subagent' : 'Ran Subagent')
 
 /** The words of an agent row: `finishedAt` set means finished. */
 export function agentRow(a: AgentRecord, now: number) {
@@ -2064,7 +2064,7 @@ export const register: Register = on => {
   const TAIL_GAP = 3
 
   // A subagent's row in the task list under the hint line (#356): its agent row, as the transcript draws it but headed
-  // `Agent :` in the text colour, running or finished (#369), after the engine's pointer, connector and bullet, which stay the engine's as the `● main` row does (d.ts 2.1.348 AgentRow: a
+  // `Subagent :` in the text colour, running or finished (#369, #408), after the engine's pointer, connector and bullet, which stay the engine's as the `● main` row does (d.ts 2.1.348 AgentRow: a
   // tree "stands for everything after the row's pointer, connector and bullet"; not raised for `main`). A tree loses the
   // engine's right column (observed, agent-wiki shared/notes/claude-code/2026-12-16-light-bg-grey-text-2.1.348.md,
   // section 3), so the mod draws the time and tokens there itself, at the body's right edge. The draw reads only what
