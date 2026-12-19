@@ -823,8 +823,10 @@ function Lock-Terminal([int]$seconds = 0) {
   try { $script:lockProcess = [Diagnostics.Process]::Start($psi) } catch { return "python did not start: $($_.Exception.Message)" }
   $read = $script:lockProcess.StandardOutput.ReadLineAsync()
   if ($seconds -gt 0 -and -not $read.Wait($seconds * 1000)) {
-    # The machine_lock.py this capture started, still waiting: stopped by its own pid, so it takes nothing later.
-    try { $script:lockProcess.Kill() } catch { }
+    # Given up by closing its input, as Unlock-Terminal releases a held lock, without waiting for it: lock_hold.py
+    # then ends the moment machine_lock.py runs it, so a lock taken later is freed at once, and machine_lock.py gives
+    # up its wait itself once this process is gone. No stray holder is left.
+    try { $script:lockProcess.StandardInput.Close() } catch { }
     $script:lockProcess = $null
     return "the machine-wide lock was not free within $seconds s"
   }

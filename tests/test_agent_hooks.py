@@ -3227,7 +3227,9 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.addCleanup(lambda: open(release, "w").close())  # the holder ends, whatever the test does
         env = self.terminal()
         path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
-        env.update(FAKE_WT_SETTINGS=path, FAKE_LOCK_HOLD=release, FAKE_MACHINE_LOCK=MACHINE_LOCK, LIVECHECK_LOCK_WAIT="3")
+        lock = os.path.join(env["LOCALAPPDATA"], "machine.lock")
+        env.update(FAKE_WT_SETTINGS=path, FAKE_LOCK_HOLD=release, FAKE_MACHINE_LOCK=MACHINE_LOCK, LIVECHECK_LOCK_WAIT="3",
+                   LEAD_MACHINE_LOCK=lock)
         capture, said, png = self.start_capture(("-Background", "d0d0d0"), True, env)
         capture.wait(120)
         self.assertEqual(capture.returncode, 1, said())
@@ -3235,6 +3237,12 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
                                  r"free within 3 s")
         with open(path, "rb") as f:
             self.assertRegex(f.read().decode(), r'"name":"%s"' % self.TEMPORARY)  # left in, as said
+        # The wait it gave up on leaves no holder: once the other command ends, the lock is free.
+        open(release, "w").close()
+        free = subprocess.run([sys.executable, "-I", "-S", MACHINE_LOCK, sys.executable, "-c", "pass"],
+                              env=dict(os.environ, LEAD_MACHINE_LOCK=lock), capture_output=True,
+                              text=True, timeout=30, creationflags=OWN_CONSOLE)
+        self.assertEqual(free.returncode, 0, free.stderr)
 
     def test_a_font_needs_its_own_profile_and_the_capture_to_end(self):
         # -Font makes the profile, so a -Profile beside it is refused; -Keep would leave the demo running on a profile
