@@ -1831,6 +1831,11 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
       $t = [IO.File]::ReadAllText($env:FAKE_WT_SETTINGS)
       [IO.File]::WriteAllText($env:FAKE_WT_SETTINGS, $t.Replace($env:FAKE_WT_FROM, $env:FAKE_WT_TO))
     }
+    # With FAKE_WT_DROP, someone takes a capture's scheme out, with the space before it and the comma after.
+    if ($env:FAKE_WT_DROP) {
+      $t = [IO.File]::ReadAllText($env:FAKE_WT_SETTINGS)
+      [IO.File]::WriteAllText($env:FAKE_WT_SETTINGS, [regex]::Replace($t, '\s*\{"name":"livecheck-[0-9a-f]{32}"[^}]*\},?', ''))
+    }
   }
   # With FAKE_WT_TAB, the Terminal profile each tab opens in, one per launch, comma-separated ('asked': the --profile
   # given): the settings file's profile_id.py hook runs with it as WT_PROFILE_ID, as the engine runs SessionStart.
@@ -2821,15 +2826,21 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         no_guid = '{ "profiles": { "list": [ { "name": "Plain" } ] } }'
         self.assert_refused_naming("'Plain'", "-Profile", "Plain", env=self.terminal(files={self.STABLE: no_guid}))
 
-    def font_check(self, *args, tab="asked", **kwargs):
+    def font_check(self, *args, **kwargs):
         """A -Font capture, as edit_check."""
-        return self.edit_check("-Font", "Consolas", *args, tab=tab, **kwargs)
+        return self.edit_check("-Font", "Consolas", *args, **kwargs)
 
-    def edit_check(self, *args, wt=STABLE, files=None, edit=("", ""), tab="", window=True, raw=None, env=None):
+    @staticmethod
+    def tab_for(args):
+        """The profile a stand-in tab of a capture with args reports (FAKE_WT_TAB): -Font's checks it, others none."""
+        return "asked" if "-Font" in args else ""
+
+    def edit_check(self, *args, wt=STABLE, files=None, edit=("", ""), tab=None, window=True, raw=None, env=None):
         """A capture that edits Terminal's settings file: its exit code, out, the started line, and that file before, as
         the tab found it and after, each as bytes; edit is (from, to), someone's edit while it runs, tab the profile the
-        tab reports (FAKE_WT_TAB), raw the file's bytes, env more of the capture's environment. The stand-in
-        %LOCALAPPDATA% is self.local."""
+        tab reports (FAKE_WT_TAB, by default tab_for's), raw the file's bytes, env more of the capture's environment.
+        The stand-in %LOCALAPPDATA% is self.local."""
+        tab = self.tab_for(args) if tab is None else tab
         env = dict(self.terminal(wt, files), **(env or {}))
         self.local = env["LOCALAPPDATA"]
         path = self.settings_path(self.local, wt)
@@ -2875,22 +2886,40 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
             self.assertIn("Windows Terminal scheme %s (#D0D0D0)" % name, out)  # the pick, printed
             self.assertEqual(after, before, out)  # byte for byte: the user's scheme and comments stay
 
-    def test_a_capture_whose_picture_is_not_on_its_schemes_background_fails(self):
+    def test_a_d0d0d0_capture_whose_picture_is_not_on_its_scheme_fails(self):
         # #431 (the owner, 2026-12-19, case 4): a tab that missed its scheme (Terminal reads a changed settings file
-        # after a delay) draws on another background, so a picture whose most common colour is not the picked scheme's
-        # background fails the capture, its scheme still taken out; one on it passes.
+        # after a delay) draws on another background, so a picture whose most common colour is not the capture's own
+        # scheme's background fails the capture, its scheme still taken out; one on it passes.
         code, out, line, before, seen, after = self.edit_check("-Background", "d0d0d0", env={"FAKE_WINDOW_BACK": "FDF6E3"})
         self.assertEqual(code, 1, out)
-        self.assertRegex(out, r"capture failed: .*#FDF6E3.*#D0D0D0")
+        self.assertRegex(out, r"capture failed: .*#FDF6E3.*#D0D0D0.*did not draw on its scheme")
         self.assertEqual(after, before, out)
+        # PR #439 review: a profile setting that draws over a scheme's background is named, so the failure does not
+        # read as a missed scheme.
+        text = self.TERMINAL_SETTINGS.replace('"defaults": { "font"', '"defaults": { "opacity": 80, "font"')
+        code, out, line, before, seen, after = self.edit_check("-Background", "d0d0d0", files={self.STABLE: text},
+                                                               env={"FAKE_WINDOW_BACK": "FDF6E3"})
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"capture failed: .*#FDF6E3.*#D0D0D0.*profiles\.defaults opacity 80")
+
+    def test_a_bundled_schemes_capture_off_its_background_warns_and_passes(self):
+        # PR #439 review: on a bundled scheme the capture edits nothing, and a profile's opacity, acrylic, own
+        # background or image draws over it by design, so a picture off its background is a warning line, exit as before.
         code, out, png, settings = self.capture("-Background", "f6f5f3", env={"FAKE_WINDOW_BACK": "FAFAFA"})
         self.assertEqual(code, 0, out)  # a bundled scheme's background, One Half Light's
-        self.assertNotIn("capture failed", out)
+        self.assertNotIn("warning", out)
         code, out, png, settings = self.capture("-Background", "f6f5f3", env={"FAKE_WINDOW_BACK": "F6F5F3"})
-        self.assertEqual(code, 1, out)  # the asked-for colour itself, where the scheme draws #FAFAFA
-        self.assertRegex(out, r"capture failed: .*#F6F5F3.*#FAFAFA")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("capture failed", out)
+        self.assertRegex(out, r"warning: .*#F6F5F3.*#FAFAFA")
+        text = self.TERMINAL_SETTINGS.replace('"name": "LiveCheck Plain",', '"name": "LiveCheck Plain", "useAcrylic": true,')
+        env = dict(self.terminal(files={self.STABLE: text}), FAKE_WT_TAB=self.PLAIN, FAKE_WINDOW_BACK="F6F5F3")
+        code, out, png, settings = self.capture("-Profile", "'LiveCheck Plain'", "-Background", "f6f5f3", env=env)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"warning: .*#F6F5F3.*#FAFAFA.*LiveCheck Plain useAcrylic True")
         code, out, png, settings = self.capture()  # no -Background: no background to hold it to
         self.assertEqual(code, 0, out)
+        self.assertNotIn("warning", out)
 
     def test_a_d0d0d0_capture_whose_scheme_cannot_be_found_at_its_end_fails(self):
         # #431: the capture wrote the scheme, so a removal that cannot find its name is no success: what is left in the
@@ -2898,8 +2927,24 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         code, out, line, before, seen, after = self.edit_check(
             "-Background", "d0d0d0", edit=('"name":"livecheck-', '"name":"was-livecheck-'))
         self.assertEqual(code, 1, out)
-        self.assertRegex(out, r"temporary scheme livecheck-[0-9a-f]{32} stays in ")
+        self.assertRegex(out, r"temporary scheme livecheck-[0-9a-f]{32} is not in .* any more: someone took it out or "
+                              r"renamed it, so the capture took no scheme out")
         self.assertNotIn("took temporary scheme", out)
+        # PR #439 review: someone took it out, so the message says what is really left: nothing of the capture's, and
+        # where the capture made the schemes list, that list goes too, while it holds nothing else.
+        made = re.sub(r'    "schemes": \[.*?\],\n', "", self.TERMINAL_SETTINGS, flags=re.DOTALL)
+        for text, also in ((self.TERMINAL_SETTINGS, None), (made, "took out the schemes list the capture made")):
+            code, out, line, before, seen, after = self.edit_check("-Background", "d0d0d0", raw=text.encode(),
+                                                                   env={"FAKE_WT_DROP": "1"})
+            self.assertEqual(code, 1, out)
+            self.assertRegex(out, r"temporary scheme livecheck-[0-9a-f]{32} is not in .* any more")
+            self.assertNotIn("stays in", out)
+            if also:
+                self.assertIn(also, out)
+            self.assertEqual(after, before, out)  # nothing of the capture's left
+        code, out, line, before, seen, after = self.edit_check(
+            "-Background", "d0d0d0", raw=made.encode(), edit=('{"name":"livecheck-', '{"name":"was-livecheck-'))
+        self.assertIn("the schemes list the capture made stays, as it holds something else", out)
 
     def test_a_d0d0d0_capture_in_a_file_without_schemes_adds_the_list_and_takes_it_out(self):
         # #431 (the owner, 2026-12-19, case 1): a settings file with no schemes list gets one holding the capture's
@@ -2942,16 +2987,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.addCleanup(shutil.rmtree, folder, True)
         release = os.path.join(folder, "release")
         self.addCleanup(lambda: open(release, "w").close())
-        command, env, png = self.capture_command(("-Background", "d0d0d0"), True, dict(env, FAKE_DEMO_WAIT=release),
-                                                 "powershell.exe")
-        said = os.path.join(folder, "out.txt")
-        with open(said, "wb") as out:
-            p = subprocess.Popen(command, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=OWN_CONSOLE)
-        self.addCleanup(lambda: p.poll() is None and p.kill())
-
-        def text():
-            with open(said, "rb") as f:
-                return f.read().decode("utf-8", "replace")
+        p, text, png = self.start_capture(("-Background", "d0d0d0"), True, dict(env, FAKE_DEMO_WAIT=release))
         # A capture killed here leaves its demo's settings file and its scheme's note: the test takes both out.
         def tidy():
             token = re.search(r"livecheck-([0-9a-f]{32})", text())
@@ -2994,7 +3030,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         probe = {"FAKE_LOCK_PROBE": "1", "FAKE_MACHINE_LOCK": MACHINE_LOCK}
         for args, during in ((("-Background", "d0d0d0"), "free"), (("-Font", "Consolas"), "held"),
                              (("-Font", "Consolas", "-Background", "d0d0d0"), "held")):
-            code, out, line, before, seen, after = self.edit_check(*args, env=probe, tab="asked" if "-Font" in args else "")
+            code, out, line, before, seen, after = self.edit_check(*args, env=probe)
             self.assertEqual(code, 0, out)
             self.assertIn("lock during the demo: %s" % during, out)
             self.assertEqual("-Background" in args, bool(re.search(r'"name":\s*"%s"' % self.TEMPORARY, seen.decode())
@@ -3095,39 +3131,52 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
                 raise AssertionError("not within %d s: %s" % (seconds, what()))
             time.sleep(0.2)
 
-    def test_a_font_captures_terminal_edit_waits_for_the_machine_lock(self):
-        # #375 (spec #361): an install or another capture edits Terminal's settings too, so a -Font capture adds and
-        # takes out its profile under the machine-wide lock, and while another command holds it, waits its turn.
-        for shell in ("powershell.exe", "pwsh"):
-            with self.subTest(shell=shell):
-                self.font_waits_for_the_lock(shell)
+    @staticmethod
+    def unbuffered(name, size=-1):
+        """The text of file name, or of its first size bytes, read unbuffered: a buffer would read on into the lock
+        file's locked byte."""
+        with open(name, "rb", buffering=0) as f:
+            return (f.readall() if size < 0 else f.read(size)).decode("utf-8", "replace")
 
-    def font_waits_for_the_lock(self, shell, args=("-Font", "Consolas")):
-        env = self.terminal()
-        path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
-        with open(path, "rb") as f:
-            before = f.read()
-        lock = os.path.join(env["LOCALAPPDATA"], "machine.lock")
-        env.update(LEAD_MACHINE_LOCK=lock, FAKE_WT_SETTINGS=path, FAKE_WT_TAB="asked" if "-Font" in args else "")
-        holder = subprocess.Popen([sys.executable, "-I", "-S", MACHINE_LOCK, sys.executable, "-I", "-S", "-c",
-                                   "import sys; sys.stdin.read()"], stdin=subprocess.PIPE, env=dict(os.environ, **env),
-                                  creationflags=OWN_CONSOLE)
-        self.addCleanup(holder.wait, 30)
-        self.addCleanup(holder.stdin.close)
-
-        def text(name, size=-1):
-            with open(name, "rb", buffering=0) as f:  # unbuffered: a buffer would read on into the locked byte
-                return f.readall().decode("utf-8", "replace") if size < 0 else f.read(size).decode("utf-8", "replace")
-        # The holder's text sits before the locked byte (machine_lock.HOLDER_BYTES), so only it is read.
-        self.wait_for(lambda: os.path.exists(lock) and "pid " in text(lock, 1024), 30, lambda: "the holder took no lock")
-        window = shell == "powershell.exe"  # the stand-in window's form loads only there; without it, exit 1
+    def start_capture(self, args, window, env, shell="powershell.exe"):
+        """A capture with args, started and left running: its process, a said() that reads back what it printed so far
+        (its out, then its err), and its PNG path."""
         command, env, png = self.capture_command(args, window, env, shell)
         folder = os.path.dirname(png)
         with open(os.path.join(folder, "out.txt"), "wb") as out, open(os.path.join(folder, "err.txt"), "wb") as err:
             capture = subprocess.Popen(command, env=env, stdout=out, stderr=err, creationflags=OWN_CONSOLE)
         self.addCleanup(lambda: capture.poll() is None and capture.kill())
+
         def said():
-            return text(os.path.join(folder, "out.txt")) + text(os.path.join(folder, "err.txt"))
+            return self.unbuffered(os.path.join(folder, "out.txt")) + self.unbuffered(os.path.join(folder, "err.txt"))
+        return capture, said, png
+
+    def test_a_font_captures_terminal_edit_waits_for_the_machine_lock(self):
+        # #375 (spec #361): an install or another capture edits Terminal's settings too, so a -Font capture adds and
+        # takes out its profile under the machine-wide lock, and while another command holds it, waits its turn.
+        for shell in ("powershell.exe", "pwsh"):
+            with self.subTest(shell=shell):
+                self.edit_waits_for_the_lock(shell)
+
+    def edit_waits_for_the_lock(self, shell, args=("-Font", "Consolas")):
+        """A capture with args that edits Terminal's settings waits while another command holds the lock, adds its
+        entry once the lock is its own, and frees the lock as it ends."""
+        env = self.terminal()
+        path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
+        with open(path, "rb") as f:
+            before = f.read()
+        lock = os.path.join(env["LOCALAPPDATA"], "machine.lock")
+        env.update(LEAD_MACHINE_LOCK=lock, FAKE_WT_SETTINGS=path, FAKE_WT_TAB=self.tab_for(args))
+        holder = subprocess.Popen([sys.executable, "-I", "-S", MACHINE_LOCK, sys.executable, "-I", "-S", "-c",
+                                   "import sys; sys.stdin.read()"], stdin=subprocess.PIPE, env=dict(os.environ, **env),
+                                  creationflags=OWN_CONSOLE)
+        self.addCleanup(holder.wait, 30)
+        self.addCleanup(holder.stdin.close)
+        text = self.unbuffered
+        # The holder's text sits before the locked byte (machine_lock.HOLDER_BYTES), so only it is read.
+        self.wait_for(lambda: os.path.exists(lock) and "pid " in text(lock, 1024), 30, lambda: "the holder took no lock")
+        window = shell == "powershell.exe"  # the stand-in window's form loads only there; without it, exit 1
+        capture, said, png = self.start_capture(args, window, env, shell)
         self.wait_for(lambda: "machine_lock: waiting" in said() or capture.poll() is not None, 120, said)
         self.assertIsNone(capture.poll(), said())  # still waiting
         self.assertNotIn("started:", said())
@@ -3141,13 +3190,13 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         with open(path, "rb") as f:
             self.assertEqual(f.read(), before, said())
         free = subprocess.run([sys.executable, "-I", "-S", MACHINE_LOCK, sys.executable, "-c", "pass"],
-                              env=env, capture_output=True, text=True, timeout=30, creationflags=OWN_CONSOLE)
+                              env=dict(os.environ, **env), capture_output=True, text=True, timeout=30, creationflags=OWN_CONSOLE)
         self.assertEqual((free.returncode, free.stderr), (0, ""))  # and freed as the capture ended
 
     def test_a_d0d0d0_captures_add_and_removal_each_wait_for_the_machine_lock(self):
         # #431 (C16): the scheme's add waits while another command holds the lock, as -Font's does, and so does its
         # removal, when a merge or an install took the lock while the demo ran; the scheme stays in until its turn.
-        self.font_waits_for_the_lock("powershell.exe", ("-Background", "d0d0d0"))
+        self.edit_waits_for_the_lock("powershell.exe", ("-Background", "d0d0d0"))
         release = os.path.join(tempfile.mkdtemp(prefix="capture release "), "release")
         self.addCleanup(shutil.rmtree, os.path.dirname(release), True)
         self.addCleanup(lambda: open(release, "w").close())  # the holder ends, whatever the test does
@@ -3156,18 +3205,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         with open(path, "rb") as f:
             before = f.read()
         env.update(FAKE_WT_SETTINGS=path, FAKE_LOCK_HOLD=release, FAKE_MACHINE_LOCK=MACHINE_LOCK)
-        command, env, png = self.capture_command(("-Background", "d0d0d0"), True, env, "powershell.exe")
-        folder = os.path.dirname(png)
-        with open(os.path.join(folder, "out.txt"), "wb") as out, open(os.path.join(folder, "err.txt"), "wb") as err:
-            capture = subprocess.Popen(command, env=env, stdout=out, stderr=err, creationflags=OWN_CONSOLE)
-        self.addCleanup(lambda: capture.poll() is None and capture.kill())
-
-        def said():
-            text = ""
-            for name in ("out.txt", "err.txt"):
-                with open(os.path.join(folder, name), "rb") as f:
-                    text += f.read().decode("utf-8", "replace")
-            return text
+        capture, said, png = self.start_capture(("-Background", "d0d0d0"), True, env)
         self.wait_for(lambda: re.search(r"(?s)saved .*machine_lock: waiting", said()) or capture.poll() is not None,
                       120, said)
         self.assertIsNone(capture.poll(), said())  # still waiting, to take its scheme out
@@ -3179,6 +3217,32 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertIn("took temporary scheme", said())
         with open(path, "rb") as f:
             self.assertEqual(f.read(), before, said())
+
+    def test_a_d0d0d0_captures_removal_waits_for_the_lock_a_bounded_time(self):
+        # PR #439 review: a -Font -Then capture, a merge or an install can hold the lock past the caller's tool timeout,
+        # which would kill the capture mid-wait with nothing said; the removal waits a bounded time (LIVECHECK_LOCK_WAIT
+        # seconds, here short), then says the scheme stays in and fails.
+        release = os.path.join(tempfile.mkdtemp(prefix="capture release "), "release")
+        self.addCleanup(shutil.rmtree, os.path.dirname(release), True)
+        self.addCleanup(lambda: open(release, "w").close())  # the holder ends, whatever the test does
+        env = self.terminal()
+        path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
+        lock = os.path.join(env["LOCALAPPDATA"], "machine.lock")
+        env.update(FAKE_WT_SETTINGS=path, FAKE_LOCK_HOLD=release, FAKE_MACHINE_LOCK=MACHINE_LOCK, LIVECHECK_LOCK_WAIT="3",
+                   LEAD_MACHINE_LOCK=lock)
+        capture, said, png = self.start_capture(("-Background", "d0d0d0"), True, env)
+        capture.wait(120)
+        self.assertEqual(capture.returncode, 1, said())
+        self.assertRegex(said(), r"temporary scheme livecheck-[0-9a-f]{32} stays in .*: the machine-wide lock was not "
+                                 r"free within 3 s")
+        with open(path, "rb") as f:
+            self.assertRegex(f.read().decode(), r'"name":"%s"' % self.TEMPORARY)  # left in, as said
+        # The wait it gave up on leaves no holder: once the other command ends, the lock is free.
+        open(release, "w").close()
+        free = subprocess.run([sys.executable, "-I", "-S", MACHINE_LOCK, sys.executable, "-c", "pass"],
+                              env=dict(os.environ, LEAD_MACHINE_LOCK=lock), capture_output=True,
+                              text=True, timeout=30, creationflags=OWN_CONSOLE)
+        self.assertEqual(free.returncode, 0, free.stderr)
 
     def test_a_font_needs_its_own_profile_and_the_capture_to_end(self):
         # -Font makes the profile, so a -Profile beside it is refused; -Keep would leave the demo running on a profile

@@ -723,6 +723,23 @@ $fontAdded = $false
 $fontLeft = $false
 $tabMissed = $false
 $offBack = ''   # with -Background, the first frame's most common colour where it is not the scheme's background
+# The profile settings in the settings file read ($wtDoc) that draw over a scheme's background, as "<where> <key>
+# <value>", comma-separated: in profiles.defaults, which every tab takes, and in the -Profile's own entry; '' where
+# there are none, or no file was read. Why named (PR #439 review): a picture off its scheme is then them, not a miss.
+function Get-OverBackground {
+  if (-not $wtDoc) { return '' }
+  $places = @([pscustomobject]@{ Name = 'profiles.defaults'; Entry = $(if ($wtDoc.profiles -isnot [array]) { $wtDoc.profiles.defaults }) })
+  if ($Profile -and $known.Count) { $places += [pscustomobject]@{ Name = "$($known[0].name)"; Entry = $known[0] } }
+  $found = foreach ($place in $places) {
+    if (-not $place.Entry) { continue }
+    foreach ($key in 'opacity', 'useAcrylic', 'background', 'backgroundImage') {
+      $value = $place.Entry.$key
+      if ($null -eq $value -or ($key -eq 'opacity' -and ($value -as [double]) -ge 100) -or ($key -eq 'useAcrylic' -and -not $value)) { continue }
+      "$($place.Name) $key $value"
+    }
+  }
+  return (@($found) -join ', ')
+}
 $cfgJson = $cfg | ConvertTo-Json -Depth 10
 # Writes the demo's settings file, opens its tab ($wtLine), finds its window ($h) and lets the TUI draw.
 function Open-Demo {
@@ -793,9 +810,9 @@ $themesLeft = $false
 # lock_hold.py, run under machine_lock.py, holds it until its input closes: here, once the edit is done, or as this
 # process ends, a crash included.
 $lockProcess = $null
-# Takes the lock, waiting while another command holds it (machine_lock.py says so on stderr); '' once it is held, else
-# why not.
-function Lock-Terminal {
+# Takes the lock, waiting while another command holds it (machine_lock.py says so on stderr), at most $seconds when
+# that is above 0; '' once it is held, else why not.
+function Lock-Terminal([int]$seconds = 0) {
   $python = @(Get-Command python -CommandType Application -ErrorAction SilentlyContinue)
   if (-not $python.Count) { return 'no python is on PATH' }
   $lock = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..\plugins\lead\scripts\machine_lock.py'))
@@ -804,7 +821,16 @@ function Lock-Terminal {
     (Join-Path $PSScriptRoot 'lock_hold.py'), $token
   $psi.UseShellExecute = $false; $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true
   try { $script:lockProcess = [Diagnostics.Process]::Start($psi) } catch { return "python did not start: $($_.Exception.Message)" }
-  $said = $script:lockProcess.StandardOutput.ReadLine()
+  $read = $script:lockProcess.StandardOutput.ReadLineAsync()
+  if ($seconds -gt 0 -and -not $read.Wait($seconds * 1000)) {
+    # Given up by closing its input, as Unlock-Terminal releases a held lock, without waiting for it: lock_hold.py
+    # then ends the moment machine_lock.py runs it, so a lock taken later is freed at once, and machine_lock.py gives
+    # up its wait itself once this process is gone. No stray holder is left.
+    try { $script:lockProcess.StandardInput.Close() } catch { }
+    $script:lockProcess = $null
+    return "the machine-wide lock was not free within $seconds s"
+  }
+  $said = $read.Result
   if ($said -cne 'held') { Unlock-Terminal; return "$lock did not take it (its error is above)" }
   return ''
 }
@@ -816,10 +842,13 @@ function Unlock-Terminal {
 # Why a note per scheme (#431, the owner's case 2): livecheck-<token>.scheme in the temp folder holds the pid and start
 # time of the capture that added it, so another capture tells one still running (that process, started then) from a
 # leftover (none, or the pid used again). stop-demo.ps1 leaves it, as the scheme outlives the demo's stop.
-$schemeNote = Join-Path ([IO.Path]::GetTempPath()) "$ownScheme.scheme"
+function Get-SchemeNote([string]$name) { Join-Path ([IO.Path]::GetTempPath()) "$name.scheme" }
+$schemeNote = Get-SchemeNote $ownScheme
+# A capture's own profile or scheme name: livecheck- and its 32-hex token.
+$captureName = '^livecheck-[0-9a-f]{32}$'
 function Test-SchemeInUse([string]$name) {
   try {
-    $said = ([IO.File]::ReadAllText((Join-Path ([IO.Path]::GetTempPath()) "$name.scheme"))).Trim() -split ' '
+    $said = ([IO.File]::ReadAllText((Get-SchemeNote $name))).Trim() -split ' '
     $them = Get-Process -Id ([int]$said[0]) -ErrorAction Stop
     return "$($them.StartTime.ToUniversalTime().Ticks)" -ceq $said[1]
   } catch { return $false }   # no note, a pid no process has, or one whose start cannot be read: a leftover
@@ -841,7 +870,7 @@ if ($Font -or $addScheme) {
   # the lead to take out.
   $left = @(if ($Font -and $wtDoc) {
     @(if ($wtDoc.profiles -is [array]) { $wtDoc.profiles } else { $wtDoc.profiles.list }) |
-      Where-Object { "$($_.name)" -cmatch '^livecheck-[0-9a-f]{32}$' }
+      Where-Object { "$($_.name)" -cmatch $captureName }
   })
   if ($left.Count) {
     Unlock-Terminal
@@ -852,7 +881,7 @@ if ($Font -or $addScheme) {
   # Why refused (#431, C16): a capture holds the lock only while it adds or takes out its scheme, so another capture's
   # is one still running or one that stopped before taking it out. Why told apart (the owner, 2026-12-19, case 2): the
   # first is for this capture to run again once that one ends, the second for the lead to take out.
-  $left = @(if ($addScheme -and $wtDoc) { @($wtDoc.schemes) | Where-Object { "$($_.name)" -cmatch '^livecheck-[0-9a-f]{32}$' } })
+  $left = @(if ($addScheme -and $wtDoc) { @($wtDoc.schemes) | Where-Object { "$($_.name)" -cmatch $captureName } })
   $inUse = @($left | Where-Object { Test-SchemeInUse "$($_.name)" })
   if ($inUse.Count) {
     Unlock-Terminal
@@ -1054,10 +1083,23 @@ try {
     }
     # Why checked (#431, the owner's case 4): Terminal reads a changed settings file after a delay, so a tab can miss
     # the scheme the capture just added and draw on another background unseen, a picture read as the mod's result.
+    # Why only a warning on a bundled scheme (PR #439 review): the capture edits nothing there, and a profile's own
+    # settings may draw over any scheme's background by design, which failed no capture before.
     if ($offBack) {
-      Write-Output ("capture failed: the picture's most common colour is $offBack, not #$($schemes[$scheme]), the " +
-        "background of Windows Terminal scheme ${scheme}: the tab did not draw on its scheme, so this is the capture " +
-        'failing, not the mod. The PNG is kept, to look at.')
+      $off = "the picture's most common colour is $offBack, not #$($schemes[$scheme]), the background of Windows " +
+        "Terminal scheme $scheme"
+      $over = Get-OverBackground
+      if ($addScheme) {
+        $cause = if ($over) {
+          "Terminal's profile settings draw over a scheme's background here ($over), so the picture shows them, not " +
+            'the mod: capture with -Profile on a profile without them'
+        } else { 'the tab did not draw on its scheme, so this is the capture failing, not the mod' }
+        Write-Output "capture failed: ${off}: $cause. The PNG is kept, to look at."
+      } else {
+        $cause = if ($over) { "the profile settings $over draw over it" } else {
+          "a profile's opacity, acrylic, own background or image may draw over it" }
+        Write-Output "warning: ${off}: $cause. Measure with contrast.py against the colour the window shows."
+      }
     }
     $saved = $true
   }
@@ -1086,23 +1128,39 @@ try {
   if ($schemeAdded) {
     $why = ''
     if (-not $lockProcess) {
-      Write-Output "taking this PC's machine-wide lock to take temporary scheme $ownScheme out of $wtFile"
-      $why = Lock-Terminal
+      # Why bounded (PR #439 review): a -Font -Then capture, a merge or an install can hold the lock past the caller's
+      # tool timeout, which would kill this capture mid-wait with nothing said; the skill states the bound, so a caller
+      # sets its timeout past it. LIVECHECK_LOCK_WAIT, in seconds, sets another (the tests' short one).
+      $lockWait = if ("$env:LIVECHECK_LOCK_WAIT" -match '^[1-9][0-9]{0,4}$') { [int]$env:LIVECHECK_LOCK_WAIT } else { 120 }
+      Write-Output ("taking this PC's machine-wide lock, waiting at most $lockWait s, to take temporary scheme " +
+        "$ownScheme out of $wtFile")
+      $why = Lock-Terminal $lockWait
     }
+    $schemeGone = $false   # whether the scheme was no longer there, taken out or renamed by someone else
+    $listGone = $false     # whether the schemes list the add made went
     if (-not $why) {
       $take = {
         param($t)
-        $t = Remove-WtEntry $t $schemeLists 'name' $ownScheme
+        $u = Remove-WtEntry $t $schemeLists 'name' $ownScheme
+        if ($null -eq $u) { $script:schemeGone = $true; $u = $t }
         # The list the add made goes too, while nothing else is in it.
-        if ($null -ne $t -and $schemesMade) { $u = Remove-WtMember $t $schemeLists; if ($null -ne $u) { $t = $u } }
-        return $t
+        if ($schemesMade) { $v = Remove-WtMember $u $schemeLists; if ($null -ne $v) { $u = $v; $script:listGone = $true } }
+        if ($u -ceq $t) { return $null }   # nothing to write
+        return $u
       }
-      try { if (-not (Update-WtFile $take)) { $why = 'no scheme there has its name' } }
-      catch { $why = $_.Exception.Message }
+      try { [void](Update-WtFile $take) } catch { $why = $_.Exception.Message }
     }
+    # Why said as it is (PR #439 review): a scheme someone else took out leaves nothing of the capture's but maybe the
+    # list it made, so "stays in" is said only of a scheme that does.
+    $made = if (-not $schemesMade) { '' } elseif ($listGone) { '; took out the schemes list the capture made' } else {
+      '; the schemes list the capture made stays, as it holds something else' }
     if ($why) {
       $schemeLeft = $true
       Write-Output "temporary scheme $ownScheme stays in ${wtFile}: $why. Report it to the lead."
+    } elseif ($schemeGone) {
+      $schemeLeft = $true
+      Write-Output ("temporary scheme $ownScheme is not in $wtFile any more: someone took it out or renamed it, so " +
+        "the capture took no scheme out$made. Report it to the lead.")
     } else { Write-Output "took temporary scheme $ownScheme out of $wtFile" }
     Remove-Item -LiteralPath $schemeNote -ErrorAction SilentlyContinue   # a scheme left in is a leftover from here on
   }
@@ -1111,5 +1169,5 @@ try {
   Restore-GeneratedThemes
   if ($Keep) { Write-Output 'the kept demo now draws in the generated themes as they were before it, dark where there was none' }
 }
-if (-not $saved -or ($Then -and -not ($thenEnded -or $turnShown)) -or $offBack -or $fontLeft -or $schemeLeft -or $themesLeft) { exit 1 }
+if (-not $saved -or ($Then -and -not ($thenEnded -or $turnShown)) -or ($offBack -and $addScheme) -or $fontLeft -or $schemeLeft -or $themesLeft) { exit 1 }
 exit 0
