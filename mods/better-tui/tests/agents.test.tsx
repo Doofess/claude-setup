@@ -189,8 +189,8 @@ test('test_agent_row_shows_type_model_effort_and_action', async ($, on) => {
 })
 
 test("a narrow transcript row cuts the activity first, never the head's longer state word or the time and tokens", async ($, on) => {
-  // #408: `Running Subagent` is three cells longer than `Running Agent`. At 60 columns, the narrowest the layout tests
-  // use, the icon's 2, the head's 43 (the colon's two among them), the gap's 2 and the tail's 12 leave the activity 1.
+  // #408: `Running Subagent` is three cells longer than `Running Agent`. At 60 columns, the narrowest an agent-row test
+  // uses (the task list's too), the icon's 2, the head's 43 (the colon's two among them), the gap's 2 and the tail's 12 leave the activity 1.
   const time = mock.clock(on)
   engine(on, { toolUses: [{ name: 'Grep', input: { pattern: 'cwd', path: 'reference.md' } }] })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
