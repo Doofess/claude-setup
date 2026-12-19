@@ -61,8 +61,8 @@ same layout as the bar:
 - Where pieces collide, the least important one drops, in the bar's own order, but a piece too wide for all the room
   after the hint drops first, so what can fit still shows; the hint always stays.
 - While background work shows on the hint line (`1 shell`, monitors, agents) and Claude is idle, the row keeps this
-  layout and the pill is the mod's own, in Claude Code's own pill colour (cyan on the dark theme) with no fill, and
-  opens the task list when clicked. While Claude
+  layout and the pill is the mod's own, in Claude Code's own pill cyan (adjusted to stay readable on a light
+  terminal) with no fill, and opens the task list when clicked. While Claude
   works, Claude Code's own line stays instead, since a mod's `/tasks` waits for the turn to end and Claude Code's pill
   opens at once; the pieces then follow it dim, packed left after a ` · `, a meter as its percentage alone, since dim
   blocks can't show how full it is.
@@ -1116,18 +1116,20 @@ plugins and skills and the connectors out of Claude Code sessions (see
   memory, with the width of the mode label in front of the hint read from Claude Code's live permission mode. Beside
   the plain hints (`? for shortcuts`, `(shift+tab to cycle)`), and beside a hint of only the background pill and the PR
   badge while Claude is idle, it draws the line itself, the pill as its own Button that runs `/tasks`, its words in
-  the theme's `background` key as Claude Code draws its pill at rest (no inverse, no fill); beside any other
+  the palette's `pill`, the dark theme's `background` cyan that Claude Code draws its pill in at rest (no inverse, no
+  fill); beside any other
   hint it hands the pieces to Claude Code's `tail`, since a rewritten hint turns the engine's pills into dead text. In a
   GitHub repo the mod links the badge's number to the PR.
 - Reset times and the session time leave out a zero hour count past a day: `5d`, not `5d0h`.
-- Every colour of the bar and the cards but the idle pill's (the theme's own `background` key) comes from the mod's
-  palette (`mods/better-tui/hooks/colour.ts`), built once for each terminal background `hooks/background.ts` finds (at the
+- Every colour of the bar and the cards comes from the mod's palette
+  (`mods/better-tui/hooks/colour.ts`), built once for each terminal background `hooks/background.ts` finds (at the
   session's start and when Terminal's settings change; a draw only reads it) by colour correction (`correct`) from the
   reference colours (`REFERENCE_COLOURS`, the dark theme's 68 keys as measured on 2.1.352), each role named after the
   dark theme key whose colour it keeps on `#0C0C0C` (Opus `claude`, Sonnet `ide`, Haiku `planMode`, Mythos `text`;
   effort `success`, `warning`, `error`, xhigh `autoAccept`; the repo and session time `permission`, but for the colon
   and the time after `Time` in words, `text`; dimmed words `dim`, the theme's `inactive`), the meters' green and
-  yellow, GitLab's orange, and the bar's still effects, from the
+  yellow, GitLab's orange, the idle background-tasks pill's `pill` (the dark theme's `background`, `#00cccc`), and
+  the bar's still effects, from the
   retired `statusbar.py`'s colours (xhigh's light `autoAcceptShimmer`, max's `rainbowRed` to `rainbowGreen`, Fable's
   gold in five stops `fableGold1` to `fableGold5`), roles of its own. On the agent rows xhigh keeps its middle letter
   bold, max is `warning` and `success` in turn, and Fable is a red of its own, `fable` (`#ff0b00` on `#0C0C0C`, sRGB's
