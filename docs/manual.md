@@ -118,8 +118,8 @@ The font is read when the session starts, so a font change needs a restart. In a
   old file, the others' in the new) in the palette's dim grey, its text in the text colour on its line's fill, and the
   words that changed against the line it replaced on a word fill a step further from the background (none where the
   two lines are mostly different), with no syntax colour. A line wider than the window wraps inside its row, which
-  starts 5 cells in and stops 7 short of the edge, as Claude Code's own diff. A diff of more than 20 rows shows its
-  first 20 and a `… +N lines (ctrl+o to expand)` line; ctrl+o's full view draws it whole. Hunks are parted by `...`,
+  starts 5 cells in and stops 7 short of the edge, as Claude Code's own diff. Every row of a long diff is drawn, with
+  no fold, as Claude Code draws it (a 60-line Edit, all 123 rows, on 2.1.353). Hunks are parted by `...`,
   and `\ No newline at end of file` is drawn in the dim grey, not faint. A Write that made a file (Claude Code lists
   its lines), a result held for review, an empty patch, an error and any result of a shape the mod does not know stay
   Claude Code's, as does every diff under `NO_COLOR`.

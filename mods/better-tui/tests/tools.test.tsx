@@ -294,32 +294,21 @@ const LONG = {
   ],
 }
 
-test('a long diff folds under its first rows with the count of the rest, and ctrl+o (isExpanded) draws it whole', async ($, on) => {
+test('a long diff draws every row, folded view or full, as Claude Code does', async ($, on) => {
+  // Claude Code 2.1.353 drew all 123 rows of a 60-line Edit and folded nothing (the live check of 2026-12-19, #416,
+  // pictures ref-long-dark.png and ref-long-tall.png in the lead's scratchpad diff416).
   world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
   await start($)
   const numbered = async (ui: { findAll: (q: { type: string }) => Promise<{ text: string }[]> }) =>
     (await ui.findAll({ type: 'Box' })).map(box => box.text).filter(text => /^\s*\d+ [-+ ]/.test(text))
 
-  const folded = await $.ui.mount(RESULT('Edit', LONG))
-  const shown = (await numbered(folded)).length
-  const fold = await folded.find({ type: 'Text', text: /lines \(ctrl\+o to expand\)$/ })
-  expect(shown).toBeGreaterThan(0)
-  expect(shown).toBeLessThan(120)
-  expect(fold?.text).toBe(`… +${120 - shown} lines (ctrl+o to expand)`)
-  // What the line above the diff says is the whole diff's.
-  expect((await folded.find({ type: 'Text', text: /^Added/ }))?.text).toBe('Added 60 lines, removed 60 lines')
-  await folded.unmount()
-
-  const whole = await $.ui.mount(RESULT('Edit', LONG, { isExpanded: true }))
-  expect((await numbered(whole)).length).toBe(120)
-  expect(await whole.find({ type: 'Text', text: /ctrl\+o to expand/ })).toBeUndefined()
-  await whole.unmount()
-
-  // A short diff never folds.
-  const short = await $.ui.mount(RESULT('Edit', EDIT))
-  expect((await numbered(short)).length).toBe(4)
-  expect(await short.find({ type: 'Text', text: /ctrl\+o to expand/ })).toBeUndefined()
-  await short.unmount()
+  for (const isExpanded of [false, true]) {
+    const ui = await $.ui.mount(RESULT('Edit', LONG, { isExpanded }))
+    expect([isExpanded, (await numbered(ui)).length]).toEqual([isExpanded, 120])
+    expect(await ui.find({ type: 'Text', text: /ctrl\+o|…/ })).toBeUndefined()
+    expect((await ui.find({ type: 'Text', text: /^Added/ }))?.text).toBe('Added 60 lines, removed 60 lines')
+    await ui.unmount()
+  }
 })
 
 test('two hunks have a gap between them; a line rewritten, not edited, has no changed words, only its line fill', async ($, on) => {

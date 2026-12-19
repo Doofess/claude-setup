@@ -196,21 +196,13 @@ function rowsOf(hunks: readonly Hunk[]): Row[] {
   return rows
 }
 
-/** The diff's colours, with the gutter's: its line numbers, the gap, the note and the fold line. */
+/** The diff's colours, with the gutter's: its line numbers, the gap and the note. */
 type Ink = DiffInk & { gutter: string; connector: string }
 
 /** Cells before a diff row, under the tool row: as Claude Code's own diff sits (2.1.353, compare-dark.png of Q13). */
 const INDENT = 5
 /** Cells Claude Code's diff leaves at its right, past its fills (the same picture). */
 const RIGHT = 7
-
-/**
- * The rows a diff shows before it folds, outside the full view: the rest is counted on one line, `… +N lines (ctrl+o to
- * expand)`, as Claude Code folds a long result, and ctrl+o's full view (the render's `isExpanded`) draws them all. The
- * number is the mod's: how many rows Claude Code's own diff shows before it folds was not found in the d.ts or the
- * binary (2.1.353).
- */
-const FOLD_ROWS = 20
 
 /** `1 line`, `2 lines`. */
 const lines = (n: number) => `${n} ${n === 1 ? 'line' : 'lines'}`
@@ -227,13 +219,12 @@ function summaryOf(rows: readonly Row[]): string {
 /**
  * The diff of `hunks` as a tree of `Box` and `Text` (`el`, the terminal's), in `ink`, in a viewport `columns` wide:
  * the line saying what changed, then each row, its number in the gutter colour and its text on its line's fill,
- * its changed words on the word fill, wrapping to the width; folded after FOLD_ROWS rows unless `expanded`.
+ * its changed words on the word fill, wrapping to the width. Every row, however long the diff: Claude Code's own diff
+ * folds none (2.1.353, a 60-line Edit drew all 123 rows; the live check of 2026-12-19, #416).
  */
-export function diffTree(el: Pick<Elements['terminal'], 'Box' | 'Text'>, hunks: readonly Hunk[], ink: Ink, columns: number, expanded: boolean) {
+export function diffTree(el: Pick<Elements['terminal'], 'Box' | 'Text'>, hunks: readonly Hunk[], ink: Ink, columns: number) {
   const { Box, Text } = el
-  const all = rowsOf(hunks)
-  const rows = expanded || all.length <= FOLD_ROWS ? all : all.slice(0, FOLD_ROWS)
-  const hidden = all.length - rows.length
+  const rows = rowsOf(hunks)
   const numbers = rows.map(row => ('number' in row ? row.number : 0))
   const digits = String(Math.max(...numbers, 1)).length
   const width = Math.max(1, columns - INDENT - RIGHT)
@@ -244,7 +235,7 @@ export function diffTree(el: Pick<Elements['terminal'], 'Box' | 'Text'>, hunks: 
     <Box flexDirection="column">
       <Text>
         <Text color={ink.connector}>{'  \u23BF  '}</Text>
-        <Text color={ink.text}>{summaryOf(all)}</Text>
+        <Text color={ink.text}>{summaryOf(rows)}</Text>
       </Text>
       {rows.map(row => {
         if (row.kind === 'gap' || row.kind === 'note') {
@@ -275,11 +266,6 @@ export function diffTree(el: Pick<Elements['terminal'], 'Box' | 'Text'>, hunks: 
           </Box>
         )
       })}
-      {hidden > 0 && (
-        <Box paddingLeft={INDENT}>
-          <Text color={ink.gutter}>{`… +${lines(hidden)} (ctrl+o to expand)`}</Text>
-        </Box>
-      )}
     </Box>
   )
 }

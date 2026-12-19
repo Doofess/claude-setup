@@ -2148,7 +2148,7 @@ export const register: Register = on => {
 
     const diff = diffInk(await read($, backgroundAtom))
 
-    return diffTree($.ui.resolve(e), hunks, { ...diff, gutter: dim, connector: dim }, e.viewport?.columns ?? 120, e.props.isExpanded === true)
+    return diffTree($.ui.resolve(e), hunks, { ...diff, gutter: dim, connector: dim }, e.viewport?.columns ?? 120)
   })
 
   /** The cells a nested task-list row's connector takes for each level it is nested (d.ts 2.1.348, AgentRow `columns`). */
