@@ -1,7 +1,8 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 import { capMap, fmtElapsed, palette, REFERENCE, turnLine } from '../hooks/register'
-import { ICONS } from './engine'
+import { ANTHROPIC_ORANGE, contrast, hasAnthropicChroma, hueGap, hueOf } from './colours'
+import { ICONS, start, engine as world } from './engine'
 
 type Raise = Parameters<TestBody>[0]
 type On = Parameters<TestBody>[1]
@@ -390,6 +391,104 @@ test('capMap drops the oldest entries past the cap, but never one it is told is 
   const marks = new Set(['a', 'b', 'c'])
   expect(capMap(marks, 1)).toEqual(['a', 'b'])
   expect([...marks]).toEqual(['c'])
+})
+
+/**
+ * The welcome logo as the engine asks for it: d.ts 2.1.352 `Welcome` (15707 to 15735), its props the text the logo
+ * shows, `requestId` "site:welcome" in the session's own header. The figures are the logo Fable's probe drew on 2.1.353
+ * (the lead's scratchpad, fable/redraw-01.png): `Claude Code v2.1.353`, `Opus 5.5 with high effort · Claude Ultra`.
+ */
+const WELCOME = (props: object = {}, extra: object = {}) =>
+  ({
+    plugin: 'better-tui',
+    surface: 'terminal',
+    component: 'Welcome',
+    requestId: 'site:welcome',
+    props: { version: '2.1.353', model: 'Opus 5.5 with high effort', plan: 'Claude Ultra', cwd: 'C:\\dev\\p1', agent: null, isLive: true, ...props },
+    ...extra,
+  }) as const
+
+/**
+ * The mascot's three rows as 2.1.353 holds them, one string joined by newlines (UTF-16 in the binary, at byte offset
+ * 109241768 of versions/2.1.353), and as fable/redraw-01.png draws them: 9 cells wide, its eyes the cut quadrants.
+ */
+const MASCOT = [' \u2590\u259B\u2588\u2588\u2588\u259B\u2588', '\u259D\u259C\u2588\u2588\u2588\u2588\u2588\u2588\u2580', ' \u259D\u259D   \u259D\u259D ']
+
+/** Each Text's own runs: a line's text, and the colour, weight and fill it is drawn in. */
+const welcomeRuns = async (ui: { findAll: (q: { type: 'Text' }) => Promise<{ text: string; props: Record<string, unknown> }[]> }) =>
+  (await ui.findAll({ type: 'Text' })).map(t => ({ text: t.text, color: t.props.color, bold: t.props.bold === true, fill: t.props.backgroundColor }))
+
+test('the welcome logo is drawn in Claude orange on the dark reference, every line it shows kept', async ($, on) => {
+  engine(on)
+
+  const ui = await $.ui.mount(WELCOME())
+  const drawn = await welcomeRuns(ui)
+
+  // The mascot in the dark theme's clawd_body (#d77757, measured on 2.1.352: colour.ts REFERENCE_COLOURS), no fill.
+  for (const row of MASCOT) {
+    expect(drawn.find(r => r.text === row)).toEqual({ text: row, color: '#d77757', bold: false, fill: undefined })
+  }
+
+  // The words as the engine's logo draws them (redraw-01.png): the name bold in the text colour, the rest dim.
+  expect(drawn.find(r => r.text === 'Claude Code')).toEqual({ text: 'Claude Code', color: INK.text, bold: true, fill: undefined })
+  expect(drawn.find(r => r.text === ' v2.1.353')?.color).toBe(INK.dim)
+  expect(drawn.find(r => r.text === 'Opus 5.5 with high effort · Claude Ultra')?.color).toBe(INK.dim)
+  expect(drawn.find(r => r.text === 'C:\\dev\\p1')?.color).toBe(INK.dim)
+  expect(drawn.map(r => r.fill).filter(f => f !== undefined)).toEqual([])
+  await ui.unmount()
+})
+
+test("on a light terminal the mascot takes Anthropic's orange, darkened only as far as 4.5:1 needs", async ($, on) => {
+  // The shared world beneath the plugin, its terminal One Half Light's #f6f5f3 as TERMINAL_BACKGROUND gives it.
+  world(on, { env: { TERMINAL_BACKGROUND: '#F6F5F3' } })
+  await start($)
+
+  const ui = await $.ui.mount(WELCOME())
+  const body = (await welcomeRuns(ui)).find(r => r.text === MASCOT[0])?.color as string
+
+  // As the light generated theme draws clawd_body on #f6f5f3 (measured live on 2.1.353: agent-wiki
+  // shared/notes/claude-code/2026-12-19-colours-without-custom-theme.md, section D.2), where built-in light draws #d77757.
+  expect(body).toBe('#b35536')
+  expect(contrast(body, '#f6f5f3')).toBeGreaterThanOrEqual(4.5)
+  expect(contrast(body, '#f6f5f3')).toBeLessThan(4.6)
+  expect(hueGap(hueOf(body), hueOf(ANTHROPIC_ORANGE))).toBeLessThan(1)
+  expect(hasAnthropicChroma(body)).toBe(true)
+  await ui.unmount()
+})
+
+test("a logo that names the session's agent, or is drawn off the terminal, is the engine's", async ($, on) => {
+  // No picture shows where the engine's logo writes the agent's name (d.ts `Welcome.agent`), so the logo stays whole.
+  engine(on)
+
+  const named = await $.ui.mount(WELCOME({ agent: 'claude-setup' }))
+  expect(await line(named)).toBe('engine')
+  await named.unmount()
+
+  const desktop = await $.ui.mount(WELCOME({}, { surface: 'desktop' }))
+  expect(await line(desktop)).toBe('engine')
+  await desktop.unmount()
+})
+
+test('at start-up, before the model is known, the logo shows the plan alone', async ($, on) => {
+  // d.ts `Welcome.model`: "Empty at start-up until the session's model is known".
+  engine(on)
+
+  const ui = await $.ui.mount(WELCOME({ model: '' }))
+  expect((await welcomeRuns(ui)).map(r => r.text)).toContain('Claude Ultra')
+  expect(await line(ui)).not.toContain('·')
+  await ui.unmount()
+})
+
+test("the spinner is the engine's: its props lack the elapsed time, tokens and effort it shows", async ($, on) => {
+  // d.ts 2.1.352 `Spinner` (15575 to 15610): it "reads `word` (or `message`), `suffix`, then what the surface keeps and
+  // no prop carries: elapsed time, tokens, effort", and a tree "in place of all of it" would lose those (#417).
+  engine(on)
+
+  for (const mode of ['requesting', 'responding', 'thinking', 'tool-input', 'tool-use'] as const) {
+    const ui = await $.ui.mount({ plugin: 'better-tui', surface: 'terminal', component: 'Spinner', requestId: 's1', props: { word: 'Sauteing', message: null, suffix: '…', mode } })
+    expect(await line(ui)).toBe('engine')
+    await ui.unmount()
+  }
 })
 
 test('turnLine holds the words', () => {

@@ -95,6 +95,11 @@ The font is read when the session starts, so a font change needs a restart. In a
 `mods/better-tui` is better-tui, a Claude Code mod that makes a long session easier to scan (the plugin's own
 [README](../mods/better-tui/README.md) tells a user who installs it alone the same, with its install and update lines):
 
+- **The welcome logo** is the mod's, its mascot in Claude orange on your background, its lines Claude Code's
+  (the version, the model and plan, the folder); what Claude Code must still show there (an expired trial, Remote
+  Control's `/rc`) it draws on a line of its own under the logo. Where
+  the session runs as an agent (`--agent`), the logo stays Claude Code's. The spinner stays Claude Code's too: its
+  elapsed time, tokens and effort reach no mod.
 - **Your prompts** become a coloured card headed with the time you sent them, so you can find your own messages again.
 - **Slash-command output** gets a violet card of its own. A command row the engine hands to the mod (one queued while
   Claude works, such as `/compact`) is a violet `You ran /compact` card rather than a prompt card.
@@ -160,7 +165,7 @@ darker cannot read), and is held between readable (4.5:1) and the contrast it ha
 in, such as a meter's empty cells, keeps the contrast it has on dark. On a light background a coloured word takes the
 lowest contrast of 7:1 or more and a mark (an icon, a card's border) of 4.5:1 or more, so each keeps as much of its
 colour as it can. Claude orange is the one exception (the prompt card, Opus, the turn-end star, the bar's orange meter,
-and in the light theme the logo): its words and marks both take Anthropic's orange, `#d97757`, its hue and colour
+the welcome logo's mascot): its words and marks both take Anthropic's orange, `#d97757`, its hue and colour
 held and its lightness lowered only to the lowest contrast of 4.5:1 or more, a darker terracotta; the light theme's
 shimmer on it is the same orange at 7:1, a darker step, so the shimmer shows. An agent's chip is the one colour no background changes: its
 black name is read against its block, not against the terminal. Dimmed words (the turn-end line's `Baked for`, the

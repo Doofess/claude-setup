@@ -601,6 +601,9 @@ async function everyRow($: Raise, on: On, env: Record<string, string> = {}, file
     await draw({ ...terminal, component: 'PromptHint', requestId: 'h1', props: { isDraft: false, isWorking: false, hint }, viewport: { columns: 120, rows: 30 } })
   }
 
+  // The welcome logo (#417), its props as the d.ts (2.1.352, `Welcome` at 15707) gives them.
+  await draw({ ...terminal, component: 'Welcome', requestId: 'site:welcome', props: { version: '2.1.353', model: 'Opus 5.5', plan: 'Claude Ultra', cwd: 'C:\\dev', agent: null, isLive: true } })
+
   return colours
 }
 
