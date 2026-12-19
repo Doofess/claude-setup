@@ -2963,7 +2963,8 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
     def test_a_tool_demo_gets_agents_and_file_tools_in_its_project_folder_only(self):
         # #236 (SIM 0034 attempt 2): a check of an agent row needs Agent and SendMessage. The turn still runs in dontAsk,
         # which refuses an unlisted Read or Edit (2.1.332), so the file tools reach the project folder alone; deny rules,
-        # honoured in any mode, take the shells and the web out.
+        # honoured in any mode, take the shells and the web out. #411: TaskStop, so a turn can stop an agent it started
+        # and the picture shows its "(stopped)" row.
         folder = "//c/dev/livecheck-scratch/%s/lc-tools/**" % LEAD_NAME  # its lead's folder's subfolder (#375)
         for args in (("-Prompt", "hello"), ("-Agent", "designer"), ("-Launcher", "designer")):
             code, out, png, settings = self.capture("-Tools", *self.LEAD, "-Project", "lc-tools", *args, window=False,
@@ -2971,9 +2972,11 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
             line = self.started(out)
             self.assertIn(" --permission-mode dontAsk ", line, args)
             self.assertEqual(sorted(self.tool_list(line, "--allowedTools")),
-                             sorted(["Agent", "SendMessage", "Read(%s)" % folder, "Edit(%s)" % folder]), line)
+                             sorted(["Agent", "SendMessage", "TaskStop", "Read(%s)" % folder, "Edit(%s)" % folder]),
+                             line)
             denied = self.tool_list(line, "--disallowedTools")
             self.assertNotIn("Agent", denied, line)
+            self.assertNotIn("TaskStop", denied, line)
             for tool in ("Bash", "PowerShell", "Monitor", "WebFetch", "WebSearch"):
                 self.assertIn(tool, denied, line)
             self.assertIn("--append-system-prompt", line)

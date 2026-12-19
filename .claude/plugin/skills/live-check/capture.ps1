@@ -800,9 +800,11 @@ try {
   # Why these rules for -Tools (#236): dontAsk refuses a Read or Edit no allow rule lists (2.1.332), so the file tools
   # reach the project folder alone, and a subagent inherits the session's rules; Agent and SendMessage are what an
   # agent row's check needs. Deny rules hold in any permission mode: no shell, so no push, and no web.
+  # Why TaskStop (#411): a turn stops an agent it started, so the picture shows its "(stopped)" row; the demo's tasks
+  # are its own process's (the task store is per process, 2.1.346), so it reaches nothing outside the demo.
   if ($turns -and $Tools) {
     $folder = "//c/dev/livecheck-scratch/$Lead/$Project/**"
-    $wtArgs += '--allowedTools', 'Agent', 'SendMessage', "Read($folder)", "Edit($folder)"
+    $wtArgs += '--allowedTools', 'Agent', 'SendMessage', 'TaskStop', "Read($folder)", "Edit($folder)"
     $wtArgs += '--disallowedTools', 'Bash', 'PowerShell', 'Monitor', 'WebFetch', 'WebSearch'
     $wtArgs += '--append-system-prompt', ('This session is a screenshot demo in a scratch folder. Do what the ' +
       'user''s prompt asks with the tools it names, then end your turn with one line of plain text. Load no skill ' +
