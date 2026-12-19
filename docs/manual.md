@@ -36,9 +36,9 @@ The 5-hour meter shows only when the account reports one (the account in the pic
 colour as they fill: green below 50%, yellow from 50%, orange from 70% and red from 90%.
 
 The bar works out its colours from the terminal's background (see [Session cards](#session-cards) below), so it reads on
-a light terminal too. The same bar in a One Half Light window (`#FAFAFA`), the mod drawing for `#f6f5f3`:
+a light terminal too. The bar in a One Half Light window (`#FAFAFA`), the mod drawing for `#f6f5f3`, with its colours worked out for the light background:
 
-![The same bar in a One Half Light window, #FAFAFA, at 160 columns, the mod drawing for #f6f5f3: the same pieces in darker colours](images/statusbar-light.png)
+![The bar in a One Half Light window, #FAFAFA, at 160 columns, the mod drawing for #f6f5f3, in colours worked out for the light background: repo, branch main with no PR badge, the model name in orange, effort, context meter, 7-day plan meter with its reset time, session cost and session time, and the bypass permissions on label on the hint line](images/statusbar-light.png)
 
 When the window is narrow, the least important pieces drop first: session time, cost, then reset times and
 the plan meters. Branch, model with its effort, and context always stay; on a very narrow window the repo loses its
@@ -184,7 +184,9 @@ The plugin ships no theme file and works with whichever Claude Code theme you us
 has no grey bar behind it. It writes two generated themes, `better-tui-dark` and `better-tui-light`, in the config
 folder's `themes` (`CLAUDE_CONFIG_DIR`, else `~/.claude`): each the reference colours after colour correction for the
 latest background of its kind, `base` dark or light, but for the conversation's agent chips, which keep the dark
-theme's fills, the agent rows' own, on every background. A session writes only its own kind's, at its start and when the
+theme's fills, the agent rows' own, on every background, and for the light one's changed-word fills in diffs, lightened
+until the diff's text reads on them at 4.5:1, and the line fills around them, lightened where they need to be to stay
+lighter than them and a visible step apart, on a grey light background too. A session writes only its own kind's, at its start and when the
 background changes, and only when the file's text would change; never while it draws, and none under `NO_COLOR`. A
 session that read no background (a headless `claude -p`, a terminal the mod cannot read) writes its fallback's kind
 only where that file does not exist yet, and never overwrites one. `/theme` lists them as "better-tui dark" and "better-tui light";
@@ -203,12 +205,12 @@ user-level custom one) to Claude Code's `dark` or `light`, recording the value i
 custom theme of your own) stays. The retired `~/.claude/themes/clear.json` is deleted after a copy goes into the run's
 backup. The `Claude Code theme` row fails each retired theme until then, `custom:clear` even while its file is there.
 
-![A real session on a dark background: a prompt card with its time, a finished `Ran Agent :` row with the researcher agent's name on a blue chip after the colon (Opus, high effort, 3s, 5k tokens), Claude's replies, and the status bar below the prompt](images/session-cards.png)
+![A real session on a dark background: a prompt card timed 20:01, a finished `Ran Agent :` row with the researcher agent's name in black on a blue chip after the colon (Opus, high effort, 3s, 5k tokens), Claude's replies, and the status bar below the prompt](images/session-cards.png)
 
 The same session on a light terminal, a One Half Light window (`#FAFAFA`), the mod drawing
 for `#f6f5f3`:
 
-![The same session in a One Half Light window, #FAFAFA, the mod drawing for #f6f5f3: the prompt card, the researcher agent row with its blue chip after the colon (Opus, high effort, 4s, 5k tokens), the replies and the status bar, each in colours worked out for the light background](images/session-cards-light.png)
+![The same session in a One Half Light window, #FAFAFA, the mod drawing for #f6f5f3: the prompt card, the researcher agent row with its name in black on a blue chip after the colon (Opus, high effort, 2s, 5k tokens), the replies and the status bar, each in colours worked out for the light background](images/session-cards-light.png)
 
 The status bar in these two has no repo or branch, because the demo's folder is not a git repo.
 
