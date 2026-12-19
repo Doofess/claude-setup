@@ -75,17 +75,32 @@ const markOf = (role: Role): keyof Palette => (role === 'text' || role === 'dim'
  * An agent's name on its row, after the verb, as runs of Text (#348): where its definition sets a colour and colour is
  * drawn, a chip (the name in black on its colour's fill, a space each side), else the name in the text colour; before
  * it either way, outside the chip, an arrow with a space each side in the text colour (#363; the arrow for the colon,
- * U+2192, one cell, #408, the owner's: `Running Subagent → <chip>`).
+ * U+2192, one cell, #408, the owner's: `Running Subagent → <chip>`). A row too narrow for it whole takes `over` cells
+ * off the name, which ends in `…` and keeps at least that (#408, Q30, the owner's).
  */
-function agentName(ink: Ink, colour: AgentColour | undefined, type: string): { text: string; color?: string; backgroundColor?: string }[] {
+function agentName(ink: Ink, colour: AgentColour | undefined, type: string, over = 0): { text: string; color?: string; backgroundColor?: string }[] {
   const fill = colour === undefined ? undefined : ink[chipOf(colour)]
+  const name = over > 0 ? cut(type, Math.max(1, type.length - over)) : type
 
   return fill === undefined
-    ? [{ text: ` → ${type}`, color: ink.text }]
+    ? [{ text: ` → ${name}`, color: ink.text }]
     : [
         { text: ' → ', color: ink.text },
-        { text: ` ${type} `, color: ink.chipText, backgroundColor: fill },
+        { text: ` ${name} `, color: ink.chipText, backgroundColor: fill },
       ]
+}
+
+/** The fewest spaces before a narrow agent row's time and tokens, its activity gone (#408, Q30, the owner's). */
+const NARROW_GAP = 1
+
+/**
+ * How a row with no room for its activity fits `spare` cells (its columns less its head and tail, no gap): the gap
+ * before the tail, at most `widest` and at least NARROW_GAP, and the cells the name must give up after it.
+ */
+const narrowFit = (spare: number, widest: number): { gap: number; over: number } => {
+  const gap = Math.max(NARROW_GAP, Math.min(widest, spare))
+
+  return { gap, over: Math.max(0, gap - spare) }
 }
 
 /** One run of an agent row's Text: its words, colours and boldness. */
@@ -104,7 +119,7 @@ type AgentPlace = 'transcript' | 'taskList'
  * font the bolt is a dot in the text colour, #389). In the task list the state word is `Subagent` alone, running or
  * finished, in the text colour as the arrow after it (#369, #408, the owner's).
  */
-function agentHead(ink: Ink, colour: AgentColour | undefined, row: ReturnType<typeof agentRow>, none: boolean, place: AgentPlace): Run[] {
+function agentHead(ink: Ink, colour: AgentColour | undefined, row: ReturnType<typeof agentRow>, none: boolean, place: AgentPlace, over = 0): Run[] {
   const modelRole = (row.model === undefined ? undefined : modelColour(row.model)) ?? 'text'
   const effortRole = (row.effort === undefined ? undefined : effortColour(row.effort)) ?? 'text'
   const modelBold = familyOf(row.model ?? '') === 'fable'
@@ -114,7 +129,7 @@ function agentHead(ink: Ink, colour: AgentColour | undefined, row: ReturnType<ty
 
   return [
     place === 'taskList' ? { text: 'Subagent', color: ink.text, bold: true } : { text: row.verb, color: ink.permission, bold: true },
-    ...agentName(ink, colour, row.type),
+    ...agentName(ink, colour, row.type, over),
     ...(row.model === undefined
       ? []
       : [
@@ -611,7 +626,8 @@ async function keepTicking(
 
 /**
  * An agent row's head as a draw makes it, the transcript's or the task list's by `place` (`agentHead`): the agent's
- * name on the chip of the colour kept for its type (`drawnColour`, its lookups pending in `pending`).
+ * name on the chip of the colour kept for its type (`drawnColour`, its lookups pending in `pending`), `over` cells
+ * taken off the name.
  */
 async function drawnHead(
   $: EngineInterface,
@@ -621,8 +637,9 @@ async function drawnHead(
   row: ReturnType<typeof agentRow>,
   none: boolean,
   place: AgentPlace,
+  over = 0,
 ): Promise<Run[]> {
-  return agentHead(ink, await drawnColour($, defs, pending, row.type), row, none, place)
+  return agentHead(ink, await drawnColour($, defs, pending, row.type), row, none, place, over)
 }
 
 /** The ids of the background shells that run now: the turn-end lines read it, so they redraw as one starts or ends. */
@@ -1969,11 +1986,13 @@ export const register: Register = on => {
       if (record === undefined) {
         const type = asString(field(input, 'subagent_type')) || 'general-purpose'
         const verb = agentVerb(running)
-        const name = agentName(ink, await drawnColour($, defs, waiting,type), type)
-        const head = `${icon(none, '\u{F0C0}')}${verb}${name.map(run => run.text).join('')}  `
-        const room = columns - head.length
+        const colour = await drawnColour($, defs, waiting, type)
+        const full = `${icon(none, '\u{F0C0}')}${verb}${agentName(ink, colour, type).map(run => run.text).join('')}`
+        const room = columns - full.length - ACTION_GAP
+        // With no cell left for the description, it drops whole with its gap, then the name shortens (#408, Q30), as on
+        // a seen agent's row.
+        const name = agentName(ink, colour, type, Math.max(0, full.length - columns))
 
-        // With no cell left for the description, it drops whole with its gap (#408), as on a seen agent's row.
         return (
           <Box flexDirection="row">
             {!none && <Text color={ink.permissionMark}>{'\u{F0C0} '}</Text>}
@@ -1981,7 +2000,7 @@ export const register: Register = on => {
               {verb}
             </Text>
             {name.map(run => <Text color={run.color} backgroundColor={run.backgroundColor}>{run.text}</Text>)}
-            {room >= 1 && <Text color={ink.text}>{`  ${cut(asString(field(input, 'description')), room)}`}</Text>}
+            {room >= 1 && <Text color={ink.text}>{`${' '.repeat(ACTION_GAP)}${cut(asString(field(input, 'description')), room)}`}</Text>}
           </Box>
         )
       }
@@ -1996,21 +2015,27 @@ export const register: Register = on => {
 
       const row = agentRow(record, now)
       // The agent's name on a chip of the colour its definition sets (#331, #348), else in the text colour.
-      const head = await drawnHead($, ink, defs, waiting, row, none, 'transcript')
+      const full = await drawnHead($, ink, defs, waiting, row, none, 'transcript')
       const mark = isInterrupted ? ' (stopped)' : isErrored ? ' ✗' : ''
-      const tail = `   ${row.elapsed} · ${row.tokens}`
-      const room = columns - (icon(none, '\u{F0C0}').length + cellsOf(head) + 2 + mark.length + tail.length)
+      const figures = `${row.elapsed} · ${row.tokens}`
+      // The row's cells but for the activity, its gap and the gap before the time.
+      const spare = columns - (icon(none, '\u{F0C0}').length + cellsOf(full) + mark.length + figures.length)
+      const room = spare - ACTION_GAP - TAIL_GAP
 
-      // The activity is cut first; with no cell left for it, it drops whole with its gap, so the row stays one line
-      // (#408: the engine wraps a row wider than its columns, and puts nothing before a ToolUse tree, 2.1.353).
+      // The activity is cut first; with no cell left for it, it drops whole with its gap, then the gap before the time
+      // narrows to one space, then the name shortens, so the row stays one line (#408, Q30, the owner's: the engine
+      // wraps a row wider than its columns, and puts nothing before a ToolUse tree, 2.1.353).
+      const fit = room >= 1 ? { gap: TAIL_GAP, over: 0 } : narrowFit(spare, TAIL_GAP)
+      const head = fit.over > 0 ? await drawnHead($, ink, defs, waiting, row, none, 'transcript', fit.over) : full
+
       return (
         <Box flexDirection="row">
           {!none && <Text color={ink.permissionMark}>{'\u{F0C0} '}</Text>}
           {head.map(run => <Text color={run.color} backgroundColor={run.backgroundColor} bold={run.bold}>{run.text}</Text>)}
-          {room >= 1 && <Text color={ink.text}>{`  ${cut(row.action, room)}`}</Text>}
+          {room >= 1 && <Text color={ink.text}>{`${' '.repeat(ACTION_GAP)}${cut(row.action, room)}`}</Text>}
           {mark === ' ✗' && <Text color={ink.errorMark}>{mark}</Text>}
           {mark === ' (stopped)' && <Text color={ink.text}>{mark}</Text>}
-          <Text color={ink.text}>{tail}</Text>
+          <Text color={ink.text}>{`${' '.repeat(fit.gap)}${figures}`}</Text>
         </Box>
       )
     }
@@ -2089,7 +2114,7 @@ export const register: Register = on => {
     }
 
     const row = agentRow(seen, now)
-    const head = await drawnHead($, ink, defs, waiting, row, none, 'taskList')
+    const full = await drawnHead($, ink, defs, waiting, row, none, 'taskList')
     const tail = record === undefined && !running ? row.tokens : `${row.elapsed} · ${row.tokens}`
     // `columns` is a top-level row's body; a nested row's connector takes NEST_CELLS of them a level (d.ts 2.1.348,
     // AgentRow). The levels: its parent, then each parent's own as the mod saw it spawn (a parent it never saw ends the
@@ -2101,10 +2126,15 @@ export const register: Register = on => {
     }
 
     const columns = props.columns === undefined ? undefined : props.columns - NEST_CELLS * depth
-    const room = columns === undefined ? Number.POSITIVE_INFINITY : columns - cellsOf(head) - ACTION_GAP - TAIL_GAP - tail.length
-    // The activity is cut first; with no cell left for it, it drops whole with its gap (#408), as on the transcript's.
+    // The row's cells but for the activity, its gap and the gap before the right column.
+    const spare = columns === undefined ? Number.POSITIVE_INFINITY : columns - cellsOf(full) - tail.length
+    const room = spare - ACTION_GAP - TAIL_GAP
+    // The activity is cut first; with no cell left for it, it drops whole with its gap, then the gap before the right
+    // column narrows to one space, then the name shortens (#408, Q30, the owner's), as on the transcript's.
     const action = room >= 1 ? `${' '.repeat(ACTION_GAP)}${cut(row.action, room)}` : ''
-    const gap = columns === undefined ? TAIL_GAP : Math.max(TAIL_GAP, columns - cellsOf(head) - [...action].length - tail.length)
+    const fit = room >= 1 ? { gap: Math.max(TAIL_GAP, spare - [...action].length), over: 0 } : narrowFit(spare, spare)
+    const head = fit.over > 0 ? await drawnHead($, ink, defs, waiting, row, none, 'taskList', fit.over) : full
+    const gap = columns === undefined ? TAIL_GAP : fit.gap
 
     return (
       <Box flexDirection="row">

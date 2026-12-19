@@ -1078,6 +1078,42 @@ test('at 60 columns a chipped transcript row with no room for its activity drops
   await ui.unmount()
 })
 
+test('at 60 columns the live check\'s row stays one line as its time grows: the gap before the time narrows, then the name shortens', async ($, on) => {
+  // #408, Q30 (the owner's, 2026-12-19): once the activity is gone, the three spaces before the time narrow to one,
+  // then the agent's name shortens with `…`; the words, the chip's colour, the model, the effort, the time and the
+  // tokens stay whole. The task list's row of the same agent, five cells shorter in its head, keeps a cut activity.
+  const time = mock.clock(on)
+  engine(on, { usage: { input_tokens: 10_000, output_tokens: 3_000 } }, { status: 'completed' }, 'claude-haiku-4-5')
+  files(on, { [`${PROJECT_AGENTS}/chipper.md`]: definition('chipper', 'purple') })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const { agentId } = await spawnAs($, 'chipper', 'tu-chipper')
+  for await (const _ of $.turn.step({ turnId: 'u1', index: 0, model: 'claude-haiku-4-5', effort: 'medium', messageCount: 1, agentId: agentId as string })) {
+    // the chunks are the engine's; the hook reads the result
+  }
+
+  const row = await $.ui.mount({ ...ROW_AS('tu-chipper', 'chipper'), viewport: { columns: 60, rows: 30 } })
+  const task = await $.ui.mount(TASK(agentId as string, { type: 'chipper' }, 60))
+  const cases = [
+    [9000, '\u{F0C0} Running Subagent →  chipper  · \u{F06A9} Haiku \u{F0E7} medium   9s · 13k', 'Subagent →  chipper  · \u{F06A9} Haiku \u{F0E7} medium  Impleme…   9s · 13k'],
+    [3000, '\u{F0C0} Running Subagent →  chipper  · \u{F06A9} Haiku \u{F0E7} medium  12s · 13k', 'Subagent →  chipper  · \u{F06A9} Haiku \u{F0E7} medium  Implem…   12s · 13k'],
+    [48_000, '\u{F0C0} Running Subagent →  chipp…  · \u{F06A9} Haiku \u{F0E7} medium 1m 0s · 13k', 'Subagent →  chipper  · \u{F06A9} Haiku \u{F0E7} medium  Impl…   1m 0s · 13k'],
+    [540_000, '\u{F0C0} Running Subagent →  chip…  · \u{F06A9} Haiku \u{F0E7} medium 10m 0s · 13k', 'Subagent →  chipper  · \u{F06A9} Haiku \u{F0E7} medium  Imp…   10m 0s · 13k'],
+  ] as const
+
+  for (const [step, transcript, taskList] of cases) {
+    await time.advance(step)
+    expect([await line(row), cells(await line(row))]).toEqual([transcript, 60])
+    expect([await line(task), cells(await line(task))]).toEqual([taskList, 60])
+  }
+
+  // The shortened name keeps its chip, black on the agent's colour.
+  expect((await row.find({ type: 'Text', text: /^ chip… $/ }))?.props).toMatchObject({ color: INK.chipText, backgroundColor: INK.chipPurple })
+  await row.unmount()
+  await task.unmount()
+})
+
 // A plugin loaded beside the mod: the kit raises `plugin.register` for it as the engine does for a plugin loaded after
 // the mod (d.ts PluginRegisterInput, 2.1.346 at 11670: `name`, and its `root` folder, absolute, which the kit makes).
 test("a plugin's agent is found under the plugin's root, which plugin.register names", { plugins: [{ name: 'designer', register: () => {} }] }, async ($, on) => {
@@ -1347,6 +1383,27 @@ test('a task-list row with no room for its activity drops it and its gap, its ri
   expect(await line(ui)).toBe('Subagent → code-reviewer · \u{F06A9} Opus \u{F0E7} xhigh   1m 0s · 14k')
   expect(cells(await line(ui))).toBe(55)
   await ui.unmount()
+})
+
+test('at 60 columns a task-list row with no room for its activity narrows the gap before its time, then shortens the name', async ($, on) => {
+  // #408, Q30 (the owner's, 2026-12-19), as on the transcript's row: a head of 51 cells leaves a 60-cell body 1 for
+  // the gap before the time at 5s, and less than none from 1m 0s, where the name gives up what the gap of one lacks.
+  const time = mock.clock(on)
+  engine(on)
+  await time.advance(65_000)
+  const info = { type: 'implementation-reviewer', model: 'claude-opus-5-5', effort: 'xhigh', label: 'Reading the spec', tokenCount: 13_800 }
+  const drawn = async (startTime: number) => {
+    const ui = await $.ui.mount(TASK('never-seen', { ...info, startTime }, 60))
+    const text = await line(ui)
+    await ui.unmount()
+
+    return [text, cells(text)]
+  }
+
+  expect(await drawn(60_000)).toEqual(['Subagent → implementation-reviewer · \u{F06A9} Opus \u{F0E7} xhigh 5s · 14k', 60])
+  expect(await drawn(5_000)).toEqual(['Subagent → implementation-revi… · \u{F06A9} Opus \u{F0E7} xhigh 1m 0s · 14k', 60])
+  await time.advance(540_000)
+  expect(await drawn(5_000)).toEqual(['Subagent → implementation-rev… · \u{F06A9} Opus \u{F0E7} xhigh 10m 0s · 14k', 60])
 })
 
 test("under NO_COLOR a coloured agent's task-list row reads `Subagent → <name>`, no colour and no chip, as its transcript row", async ($, on) => {
