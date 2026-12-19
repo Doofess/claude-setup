@@ -145,6 +145,17 @@ A slash command's output, drawn as a violet card of its own.
 **Tool row**:
 A tool call shrunk to one short row: an icon and a few words.
 
+**Symbol icons**:
+The icons better-tui draws from ordinary Unicode symbols, which any font shows.
+_Avoid_: Unicode set, plain icons
+
+**Nerd Font icons**:
+The richer icon set, drawn where a Nerd Font is recognised.
+_Avoid_: NF icons, glyphs
+
+**Word labels**:
+The words the status bar draws in place of an icon (`Branch →`, `Repo →`, `Time →`).
+
 **Agent row**:
 A subagent's row, drawn in the transcript and the task list: its head (its state in the transcript, the word `Subagent` in the task list), its agent chip, model and effort, what it is doing, how long it has run and the tokens it has used.
 
