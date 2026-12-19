@@ -54,8 +54,6 @@ declare module 'claude-code' {
       agentTick: number
       /** Bumped when a finished agent's record changes (a resume, its end): finished Agent rows redraw on it alone. */
       agentChange: number
-      /** Bumped every 500 ms while a Fable subagent runs: the frame of neon on its row. */
-      neonTick: number
       /**
        * Bumped when the font is found after rows drew words for want of it (after a hot reload, as a draw reads no
        * file): those rows redraw with the icons it has.
