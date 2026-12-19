@@ -21,7 +21,7 @@ import {
   settingsFiles,
   type Span,
 } from './bar'
-import { envBackground, fragmentFolders, isSettingsText, readBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from './background'
+import { envBackground, fragmentFolders, isSettingsText, readBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile, themeKind } from './background'
 import { nerdFont, terminalFont, vscodeFont, vscodeSettings } from './font'
 import { type AgentColour, chipFill, chipOf, conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks, type Palette, type Role } from './colour'
 import { addPlugin, colourOf, type Definitions, definitions, keptColour, lookedUpBefore } from './definitions'
@@ -1180,12 +1180,40 @@ async function findBackground($: EngineInterface, changed?: string, terminal?: T
     return { background: read, read: true }
   }
 
+  const { setting, file } = await readTheme($)
+  return { background: themeBackground(setting, file), read: false }
+}
+
+/** Claude Code's theme setting (`/config`'s row) and, for a custom theme of the user's, its file's text where it reads. */
+async function readTheme($: EngineInterface): Promise<{ setting?: string; file?: string }> {
   const theme = (await $.config.list().catch(() => [])).find(row => row.key === 'theme')?.value
   const setting = typeof theme === 'string' ? theme : undefined
   const { config } = await folders($)
-  const file = config === '' ? undefined : themeFile(setting, config)
+  const path = config === '' ? undefined : themeFile(setting, config)
+  const file = path === undefined ? undefined : await $.fs.read(path).catch(() => undefined)
 
-  return { background: themeBackground(setting, file === undefined ? undefined : await $.fs.read(file).catch(() => undefined)), read: false }
+  return { ...(setting === undefined ? {} : { setting }), ...(file === undefined ? {} : { file }) }
+}
+
+/**
+ * The hint where the drawn theme's kind is not the terminal's (#415, the owner's Q15): one line at the session's start
+ * naming the fix, which changes no setting. None where the background was not read, as the fallback comes from the
+ * theme itself, where the theme's kind is not known (`auto` among them), under NO_COLOR, where no theme draws, nor in
+ * a session no one sees (`claude -p`, the SDK).
+ */
+async function hintTheme($: EngineInterface, found: Found | undefined, seen: boolean, colourless: boolean): Promise<void> {
+  if (found?.read !== true || !seen || colourless) {
+    return
+  }
+
+  const { setting, file } = await readTheme($)
+  const theme = themeKind(setting, file)
+  const terminal = kindOf(found.background)
+
+  if (theme !== undefined && theme !== terminal) {
+    // 15 s, not the 4 s default: it shows as the session starts, when the person may not be looking yet.
+    $.ui.toast(`This terminal is ${terminal} but your theme is ${theme}: pick Auto in /theme`, { timeoutMs: 15_000 })
+  }
 }
 
 /** Draws the mod on `background`: its colours built first, so the draws the change sets off only read them. */
@@ -1366,6 +1394,7 @@ export const register: Register = on => {
     themed.background = undefined
     themed.read = undefined
     await themeFor($, themed, found)
+    await hintTheme($, found, e.isInteractive, colouring.none === true)
 
     // The bar's figures, and from now on each minute: its session time and reset times move with the clock.
     sources.interactive = interactive

@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { envBackground, palette, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from '../hooks/register'
-import { engine, HINT_ROW, HOME, ID, LOCAL, plain, type Raise, STABLE, STATUS, settings, start } from './engine'
+import { CWD, engine, HINT_ROW, HOME, ID, LOCAL, plain, type Raise, STABLE, STATUS, settings, start } from './engine'
 
 test('TERMINAL_BACKGROUND takes #rrggbb or rrggbb in any case; anything else moves on', () => {
   expect(envBackground('#F6F5F3')).toBe('#f6f5f3')
@@ -835,3 +835,157 @@ test("Terminal's settings are not watched where TERMINAL_BACKGROUND is set, as t
 test("Terminal's settings are not watched where TERM_PROGRAM is set, as they are not read", async ($, on) => {
   expect(await watchedWith($, on, { TERM_PROGRAM: 'vscode' })).toEqual([])
 })
+
+/** The hint the session shows where its theme's kind is not its terminal's (#415, the owner's Q15). */
+const DARK_ON_LIGHT = 'This terminal is light but your theme is dark: pick Auto in /theme'
+
+/**
+ * Each toast the mod shows, as `$.ui.toast` raises it (d.ts 2.1.352 'ui.toast' at 10432: `{ text, timeoutMs?, place?,
+ * key?, priority? }`, its result void at 10873), from a session started with the theme setting `theme` (the `/config`
+ * row, `themeRow`) on what `env` and `files` give it.
+ */
+const toastsWith = (
+  on: Parameters<typeof engine>[0],
+  theme: string,
+  env: Record<string, string>,
+  files?: Record<string, object | string>,
+  calls?: string[],
+  raised: object[] = [],
+) => {
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    raised.push(e)
+    return { value: undefined }
+  })
+  on('config.list', () => ({ value: [themeRow(theme)] as never }))
+  engine(on, { env, ...(files === undefined ? {} : { files }), ...(calls === undefined ? {} : { calls }) })
+  return toasts
+}
+
+for (const theme of ['dark', 'light']) {
+  test(`the hint writes no setting and no file: a ${theme} theme on a light terminal writes only the generated theme`, async ($, on) => {
+    // `config.set` is raised for every `/config` row a plugin's `$.config.set` changes, the theme's too (d.ts 2.1.352
+    // 'config.set' at 6420; the 2026-12-16 per-session theme note, section 3).
+    const sets: unknown[] = []
+    on('config.set', (_, e) => {
+      sets.push(e)
+      return { value: e.value } as never
+    })
+    const calls: string[] = []
+    const toasts = toastsWith(on, theme, { TERMINAL_BACKGROUND: '#f6f5f3' }, undefined, calls)
+    await start($)
+
+    // The dark theme is hinted at, the light one not; both write the same: the generated theme of the terminal's kind.
+    expect(toasts).toHaveLength(theme === 'dark' ? 1 : 0)
+    expect(sets).toEqual([])
+    expect(calls.filter(call => call.startsWith('fs.write'))).toEqual([`fs.write ${HOME}/.claude/themes/better-tui-light.json`])
+  })
+}
+
+test('a dark theme on a light terminal shows the hint to pick Auto, once', async ($, on) => {
+  const raised: object[] = []
+  const toasts = toastsWith(on, 'dark', { TERMINAL_BACKGROUND: '#f6f5f3' }, undefined, undefined, raised)
+  await start($)
+
+  expect(toasts).toEqual([DARK_ON_LIGHT])
+  // Under the plugin's name, a box over the transcript or a line on the bar where the transcript is printed into
+  // scrollback (d.ts 2.1.352 `$.ui.toast`, 3336), for 15 s rather than the 4 s default: it shows as the session starts.
+  expect(raised).toEqual([{ text: DARK_ON_LIGHT, timeoutMs: 15_000 }])
+})
+
+for (const theme of ['light', 'light-daltonized', 'light-ansi']) {
+  test(`a ${theme} theme on a dark terminal, read from Terminal's settings, shows the hint to pick Auto, once`, async ($, on) => {
+    const toasts = toastsWith(on, theme, { WT_PROFILE_ID: ID, LOCALAPPDATA: LOCAL }, { [STABLE]: settings({ colorScheme: 'Campbell' }) })
+    await start($)
+
+    expect(toasts).toEqual(['This terminal is dark but your theme is light: pick Auto in /theme'])
+  })
+}
+
+for (const [theme, background] of [
+  ['dark', '#0c0c0c'],
+  ['dark-ansi', '#1e1e1e'],
+  ['light', '#f6f5f3'],
+  ['light-daltonized', '#ffffff'],
+  ['auto', '#0c0c0c'],
+  ['auto', '#f6f5f3'],
+] as const) {
+  test(`a ${theme} theme on ${background} shows no hint`, async ($, on) => {
+    const toasts = toastsWith(on, theme, { TERMINAL_BACKGROUND: background })
+    await start($)
+
+    expect(toasts).toEqual([])
+  })
+}
+
+for (const theme of ['dark', 'light']) {
+  test(`with no background read (a window outside Terminal), a ${theme} theme shows no hint`, async ($, on) => {
+    // VS Code's terminal keeps WT_PROFILE_ID from the Terminal it was started in, but sets TERM_PROGRAM: not read.
+    const env = { WT_PROFILE_ID: ID, LOCALAPPDATA: LOCAL, TERM_PROGRAM: 'vscode' }
+    const toasts = toastsWith(on, theme, env, { [STABLE]: settings({ colorScheme: theme === 'dark' ? 'One Half Light' : 'Campbell' }) })
+    await start($)
+
+    expect(toasts).toEqual([])
+  })
+}
+
+test("the hint is the session start's alone: a Terminal scheme change to the other kind shows none, nor a second", async ($, on) => {
+  const files: Record<string, object | string> = { [STABLE]: settings({ colorScheme: 'Campbell' }) }
+  const toasts = toastsWith(on, 'dark', { WT_PROFILE_ID: ID, LOCALAPPDATA: LOCAL }, files)
+  // No settings hook answers the classic event (d.ts ClassicResultOf); the change as the engine raises it (d.ts 2.1.352
+  // FileChangedHookInput, 7538).
+  on('classic.FileChanged', () => ({}))
+  await start($)
+
+  files[STABLE] = settings({ colorScheme: 'One Half Light' })
+  await $.classic.FileChanged({ file_path: STABLE, event: 'change' })
+  expect(await separator($)).toBe(palette('#fafafa').text)
+  expect(toasts).toEqual([])
+
+  // The next session on that light terminal, its theme still dark: once.
+  await start($)
+  files[STABLE] = settings({ colorScheme: 'Solarized Light' })
+  await $.classic.FileChanged({ file_path: STABLE, event: 'change' })
+  expect(toasts).toEqual([DARK_ON_LIGHT])
+})
+
+test('under NO_COLOR, where no theme draws, no hint', async ($, on) => {
+  // NO_COLOR in the session's own environment: Claude Code draws no colour and no theme applies (2.1.348, agent-wiki
+  // shared/notes/claude-code/2026-12-16-theme-per-session-config-dir-theme-list-no-color-2.1.348.md, section 4).
+  const toasts = toastsWith(on, 'dark', { TERMINAL_BACKGROUND: '#f6f5f3', NO_COLOR: '1' })
+  await start($)
+
+  expect(toasts).toEqual([])
+})
+
+test('a session no one sees (claude -p, an SDK run) shows no hint', async ($, on) => {
+  const toasts = toastsWith(on, 'dark', { TERMINAL_BACKGROUND: '#f6f5f3' })
+  // d.ts 2.1.352 SessionStartInput (18411): `surface` null and `isInteractive` false for a `-p` run or the SDK.
+  await $.session.start({ cwd: CWD, surface: null, isInteractive: false } as never)
+
+  expect(toasts).toEqual([])
+})
+
+/** A custom theme's file in the config folder's `themes` (the 2026-12-06 theme note, section 4). */
+const themeIn = (name: string, theme: object) => ({ [`${HOME}/.claude/themes/${name}.json`]: theme })
+
+for (const [theme, files, background, hint] of [
+  ['custom:paper', themeIn('paper', { name: 'Paper', base: 'light', overrides: {} }), '#0c0c0c', 'This terminal is dark but your theme is light: pick Auto in /theme'],
+  ['custom:ink', themeIn('ink', { name: 'Ink', base: 'dark-ansi', overrides: {} }), '#f6f5f3', DARK_ON_LIGHT],
+  // A base Claude Code does not know draws dark, `auto` among them, and so does none (2.1.353, observed: agent-wiki
+  // shared/notes/claude-code/2026-12-19-colours-without-custom-theme.md, section C).
+  ['custom:follow', themeIn('follow', { name: 'Follow', base: 'auto', overrides: {} }), '#f6f5f3', DARK_ON_LIGHT],
+  ['custom:bare', themeIn('bare', { name: 'Bare', overrides: {} }), '#f6f5f3', DARK_ON_LIGHT],
+  ['custom:paper', themeIn('paper', { name: 'Paper', base: 'light', overrides: {} }), '#f6f5f3', undefined],
+  // Its kind not known: a custom theme whose file is not there, a plugin's theme (the mod knows no other plugin's folder).
+  ['custom:gone', {}, '#f6f5f3', undefined],
+  ['custom:other-plugin:dusk', {}, '#f6f5f3', undefined],
+] as const) {
+  test(`a custom theme goes by its file's base: ${theme} ${JSON.stringify(Object.values(files)[0] ?? 'no file')} on ${background}`, async ($, on) => {
+    const toasts = toastsWith(on, theme, { TERMINAL_BACKGROUND: background }, { ...files })
+    await start($)
+
+    expect(toasts).toEqual(hint === undefined ? [] : [hint])
+  })
+}

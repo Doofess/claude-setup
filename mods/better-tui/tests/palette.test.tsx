@@ -2,7 +2,7 @@ import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 import { chipFill, conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks } from '../hooks/register'
 import { ANTHROPIC_ORANGE, chromaOf, contrast, distance, hasAnthropicChroma, hueGap, hueOf, luminance, oklab, rgb } from './colours'
-import { ICONS } from './engine'
+import { engine, ICONS, start } from './engine'
 
 /**
  * The reference colours: Claude Code's dark theme on 2.1.352, every key drawn as `<Text color=key>` and as its
@@ -210,6 +210,28 @@ test('the colours flip from lighter to darker at OKLCH lightness 0.5, but where 
     }
   }
 })
+
+// The theme mismatch hint (#415) goes by this kind too: on the mid-greys either side of the flip, the kind of theme
+// that does not fit is told so. A theme setting as `$.config.list()` gives it (d.ts 2.1.352 ConfigRow at 2760), and each
+// toast as `$.ui.toast` raises it (d.ts 2.1.352 'ui.toast' at 10432).
+for (const [background, theme, terminal] of [
+  ['#646464', 'light', 'dark'],
+  ['#767676', 'dark', 'light'],
+] as const) {
+  test(`on ${background}, a ${terminal} background by the palette's rule, a ${theme} theme is hinted at`, async ($, on) => {
+    const toasts: string[] = []
+    on('ui.toast', (_, e) => {
+      toasts.push(e.text)
+      return { value: undefined }
+    })
+    const row = { key: 'theme', label: 'Theme', kind: 'choice' as const, value: theme, provider: { plugin: 'engine' }, isLocked: false }
+    on('config.list', () => ({ value: [row] as never }))
+    engine(on, { env: { TERMINAL_BACKGROUND: background } })
+    await start($)
+
+    expect(toasts).toEqual([`This terminal is ${terminal} but your theme is ${theme}: pick Auto in /theme`])
+  })
+}
 
 test('the distance is OKLab distance', () => {
   // Ottosson's worked value for sRGB red: L 0.62796, a 0.22486, b 0.12585.
