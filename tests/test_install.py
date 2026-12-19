@@ -6454,13 +6454,17 @@ class SetupCheckStaticTest(unittest.TestCase):
         for n in (4, 5):
             self.assertIn("600000", steps[n])
 
-    def test_repair_runs_the_installer_with_the_recorded_flags(self):
+    def test_repair_runs_the_installer_plain(self):
+        # #425 (spec #409): every keep flag is a no-op (-KeepScheme since #324, -KeepFont and -SkipFont since #418) and
+        # the state file's `flags` is always empty, so the skill reads no flags and the repair runs install.ps1 plain.
         text = read(*SETUP_CHECK)
-        self.assertRegex(text, r"\)\.flags")
+        self.assertNotRegex(text, r"\)\.flags")
+        for word in ("-KeepFont", "-SkipFont", "-KeepScheme"):
+            self.assertNotIn(word, text)
         step5 = self.steps()[5]
-        for word in ("flags", "-KeepFont", "-SkipFont"):
-            self.assertIn(word, step5)
-        self.assertNotIn("-KeepScheme", step5)  # #324 retired it, a no-op; #326 took it off the repair
+        self.assertNotIn("flags", step5)
+        self.assertEqual(re.findall(r"`([^`]*\"<repo>\\install\.ps1\"[^`]*)`", step5),
+                         ['pwsh -NoProfile -File "<repo>\\install.ps1"'])
 
     @unittest.skipUnless(PWSH, "pwsh is not on PATH")
     def test_each_install_command_runs_install_ps1_itself_with_its_arguments(self):

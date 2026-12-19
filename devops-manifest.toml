@@ -1666,10 +1666,11 @@ decided = "#334, #342"
 [feature.skill-setup-check]
 name = "setup-check skill"
 status = "shipped"
+spec = "#409"
 area = "skill-writer"
-does = "/setup:setup-check, in claude-setup's project plugin, run through `lead` in the clone: from the main checkout recorded in ~/.claude/claude-setup-state.json, offers a pull when main is behind, runs shell_matrix.py, repairs any FAIL with one run of the clone's install.ps1 under PowerShell 7 carrying the PC's kept flags (no launcher since #341), reads the clone's own `Lead settings` row through install.ps1 -Check -Project, allows the installed better-tui@rotemgrinhut at user scope, and hands the user the command for each row the installer cannot fix, another app's kept settings among them."
-needs = ["feature:shell-matrix", "feature:installer-keep-flags", "feature:project-plugin"]
-decided = "#47, #67, #84, #145, #205, #210, #341"
+does = "/setup:setup-check, in claude-setup's project plugin, run through `lead` in the clone: from the main checkout recorded in ~/.claude/claude-setup-state.json, offers a pull when main is behind, runs shell_matrix.py, repairs any FAIL with one plain run of the clone's install.ps1 under PowerShell 7 (no launcher since #341, no flag since #425, as every keep flag is retired), reads the clone's own `Lead settings` row through install.ps1 -Check -Project, allows the installed better-tui@rotemgrinhut at user scope, and hands the user the command for each row the installer cannot fix, another app's kept settings among them."
+needs = ["feature:shell-matrix", "feature:project-plugin"]
+decided = "#47, #67, #84, #145, #205, #210, #341, #425"
 
 [feature.skill-underwater-photoshop]
 name = "underwater-photoshop skill"
