@@ -949,7 +949,8 @@ try {
   # Why TaskStop (#411): a turn ends an agent it started, so the picture shows a subagent ended by it; it is no shell,
   # web or file tool, so the demo still reads and writes its project folder alone.
   # Why -Shell's rules (#430): an exact rule for each listed command in each shell and example.com's domain, the gate
-  # above beside them; Monitor and WebSearch stay denied (C6), and a deny would beat these allows.
+  # above beside them; Monitor and WebSearch stay denied (C6), and a deny would beat these allows. Why Skill denied too
+  # (PR #439 review): a skill's own shell command is unproven against the gate, so a -Shell demo loads none.
   if ($turns -and $Tools) {
     $folder = "//c/dev/livecheck-scratch/$Lead/$Project/**"
     $wtArgs += '--allowedTools', 'Agent', 'SendMessage', 'TaskStop', "Read($folder)", "Edit($folder)"
@@ -957,7 +958,7 @@ try {
     if ($Shell) {
       foreach ($tool in 'Bash', 'PowerShell') { $wtArgs += @($shellCommands | ForEach-Object { "$tool($_)" }) }
       $wtArgs += 'WebFetch(domain:example.com)'
-      $wtArgs += '--disallowedTools', 'Monitor', 'WebSearch'
+      $wtArgs += '--disallowedTools', 'Monitor', 'WebSearch', 'Skill'
       $steer = 'Run each command exactly as the prompt writes it, alone in its own call, with nothing added. '
     } else { $wtArgs += '--disallowedTools', 'Bash', 'PowerShell', 'Monitor', 'WebFetch', 'WebSearch' }
     $wtArgs += '--append-system-prompt', ('This session is a screenshot demo in a scratch folder. Do what the ' +
