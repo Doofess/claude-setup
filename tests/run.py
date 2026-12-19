@@ -298,13 +298,13 @@ def suite(args, clock):
                 with ProcessPoolExecutor(jobs, mp_context=multiprocessing.get_context("spawn"), initializer=start,
                                          initargs=(folder, pattern, marks)) as pool:
                     futures = {}
-                    for index in pending:
+                    for at, index in enumerate(pending):
                         # Why caught here too: a worker that dies before the run has handed out every unit (on a
                         # loaded PC, #426) breaks the pool, which then refuses the next unit; those never started.
                         try:
                             futures[pool.submit(work, index)] = index
                         except BrokenProcessPool as e:
-                            broken.extend(pending[len(futures):])
+                            broken.extend(pending[at:])
                             error = e
                             break
                     for future in as_completed(futures):
