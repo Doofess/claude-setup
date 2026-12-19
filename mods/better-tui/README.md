@@ -52,7 +52,7 @@ The line along the bottom, read left to right: the repo and branch, the model an
 
 It works out its colours from the terminal's background, so it reads on a light window too (a One Half Light window, `#FAFAFA`):
 
-![The same bar in a One Half Light window: the same pieces in darker colours, the model name in orange, branch main with no PR badge and the bypass permissions on label](../../docs/images/statusbar-light.png)
+![The bar in a One Half Light window, in colours worked out for the light background: the model name in orange, branch main with no PR badge and the bypass permissions on label](../../docs/images/statusbar-light.png)
 
 On a narrow window the least important pieces drop first (session time, cost, reset times, plan meters) while branch, model with effort and context stay. Dropped pieces move onto Claude Code's hint line, beside the permissions text, so nothing is lost while it fits:
 
