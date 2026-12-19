@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import typing
 import unittest
 import uuid
 import zlib
@@ -29,10 +30,8 @@ PR = "gh pr "  # joined below, so no line of this file holds a whole PR command
 OWN_CONSOLE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-def app_alias(path, package):
-    """Make path an app execution alias of package, as Windows makes %LOCALAPPDATA%\\Microsoft\\WindowsApps\\wt.exe: a
-    reparse point (tag IO_REPARSE_TAG_APPEXECLINK, version 3) whose data names the package, its app id and its exe,
-    each a UTF-16 string ending in NUL. A user without admin rights may set one (probed on 2026-12-16)."""
+def kernel32():
+    """Windows' kernel32, with the calls this file makes declared."""
     import ctypes
     from ctypes import wintypes
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -42,6 +41,58 @@ def app_alias(path, package):
     k32.DeviceIoControl.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.LPVOID,
                                     wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
     k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    k32.WaitForSingleObject.restype = wintypes.DWORD
+    return k32
+
+
+class Proc(typing.NamedTuple):
+    """A process a stand-in noted: its pid and its start, a UTC FILETIME. Why the start: a pid is used again."""
+    pid: int
+    start: int
+
+
+def noted(note):
+    """The processes a note file names, one "<pid> <start>" line each; none while it does not exist."""
+    try:
+        with open(note, encoding="utf-8") as f:
+            return [Proc(*map(int, line.split())) for line in f if line.strip()]
+    except FileNotFoundError:
+        return []
+
+
+def running(proc):
+    """Whether proc still runs: False once it ended, or once no process, or another, has its pid."""
+    import ctypes
+    from ctypes import wintypes
+    k32 = kernel32()
+    handle = k32.OpenProcess(0x1000 | 0x00100000, False, proc.pid)  # PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE
+    if not handle:
+        return False
+    try:
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if not k32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if (times[0].dwHighDateTime << 32 | times[0].dwLowDateTime) != proc.start:
+            return False
+        state = k32.WaitForSingleObject(handle, 0)
+        if state not in (0, 0x102):  # WAIT_OBJECT_0: it ended; WAIT_TIMEOUT: it runs; else WAIT_FAILED
+            raise ctypes.WinError(ctypes.get_last_error())
+        return state == 0x102
+    finally:
+        k32.CloseHandle(handle)
+
+
+def app_alias(path, package):
+    """Make path an app execution alias of package, as Windows makes %LOCALAPPDATA%\\Microsoft\\WindowsApps\\wt.exe: a
+    reparse point (tag IO_REPARSE_TAG_APPEXECLINK, version 3) whose data names the package, its app id and its exe,
+    each a UTF-16 string ending in NUL. A user without admin rights may set one (probed on 2026-12-16)."""
+    import ctypes
+    from ctypes import wintypes
+    k32 = kernel32()
     open(path, "wb").close()
     strings = [package, package + "!App", "C:\\Program Files\\WindowsApps\\%s\\wt.exe" % package, "0", ""]
     payload = (3).to_bytes(4, "little") + "\0".join(strings).encode("utf-16-le")
@@ -1853,22 +1904,31 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
     Remove-Item env:WT_PROFILE_ID
   }
   # With FAKE_LOCK_PROBE, whether the machine-wide lock (the test's own) is free while the demo runs: machine_lock.py
-  # (its path FAKE_MACHINE_LOCK) runs a command at once when it is, and waits while another holds it.
+  # (its path FAKE_MACHINE_LOCK) runs a command at once when it is, and waits while another holds it. A probe still
+  # waiting ends by itself: it runs its command once the capture frees the lock, or gives up once the capture is gone.
+  # Its pid and start go in <the lock file>.probe, so the test waits for it to end before that file's folder goes.
   if ($env:FAKE_LOCK_PROBE) {
     $psi = New-Object Diagnostics.ProcessStartInfo 'python', ('-I -S "{0}" python -c pass' -f $env:FAKE_MACHINE_LOCK)
     $psi.UseShellExecute = $false; $psi.RedirectStandardError = $true; $psi.CreateNoWindow = $true
     $probe = [Diagnostics.Process]::Start($psi)
-    if ($probe.WaitForExit(3000)) { Write-Output 'lock during the demo: free' }
-    else { $probe.Kill(); Write-Output 'lock during the demo: held' }
+    # Why caught: a probe that already ran and ended has nothing to wait for.
+    try { [IO.File]::AppendAllText("$env:LEAD_MACHINE_LOCK.probe", "$($probe.Id) $($probe.StartTime.ToFileTimeUtc())`n") } catch { }
+    if ($probe.WaitForExit(3000)) { Write-Output 'lock during the demo: free' } else { Write-Output 'lock during the demo: held' }
   }
   # With FAKE_LOCK_HOLD, another command takes the machine-wide lock while the demo runs, and holds it until that file
-  # exists.
+  # exists, or its folder has gone (a holder the test never saw noted), or the test's process (pid FAKE_LOCK_OWNER) has,
+  # as a worker that dies runs no cleanup. Its pid and start (a UTC FILETIME) go in <that file>.pid, so the test waits
+  # for it to end.
   if ($env:FAKE_LOCK_HOLD) {
-    $wait = "import os,sys,time;print('held',flush=True);[time.sleep(0.1) for _ in iter(lambda: os.path.exists(sys.argv[1]), True)]"
-    $psi = New-Object Diagnostics.ProcessStartInfo 'python', ('-I -S "{0}" python -c "{1}" "{2}"' -f $env:FAKE_MACHINE_LOCK,
-      $wait, $env:FAKE_LOCK_HOLD)
+    $wait = "import os,sys,time,ctypes;k=ctypes.WinDLL('kernel32');k.OpenProcess.restype=ctypes.c_void_p;" +
+      "k.WaitForSingleObject.argtypes=(ctypes.c_void_p,ctypes.c_ulong);h=k.OpenProcess(0x100000,0,int(sys.argv[2]));" +
+      "print('held',flush=True);f=sys.argv[1];gone=lambda: not h or k.WaitForSingleObject(h,0)==0;" +
+      "[time.sleep(0.1) for _ in iter(lambda: os.path.exists(f) or not os.path.isdir(os.path.dirname(f)) or gone(), True)]"
+    $psi = New-Object Diagnostics.ProcessStartInfo 'python', ('-I -S "{0}" python -c "{1}" "{2}" {3}' -f
+      $env:FAKE_MACHINE_LOCK, $wait, $env:FAKE_LOCK_HOLD, $env:FAKE_LOCK_OWNER)
     $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.CreateNoWindow = $true
     $global:fakeHolder = [Diagnostics.Process]::Start($psi)
+    [IO.File]::WriteAllText("$env:FAKE_LOCK_HOLD.pid", "$($global:fakeHolder.Id) $($global:fakeHolder.StartTime.ToFileTimeUtc())")
     [void]$global:fakeHolder.StandardOutput.ReadLine()   # 'held': the lock is the holder's
   }
   # With FAKE_DEMO_WAIT, the demo runs until that file exists (at most 120 s), writing <that file>.up as it starts.
@@ -1951,6 +2011,14 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.addCleanup(shutil.rmtree, config, True)
         env = dict(os.environ, QUIET_WINDOW="1" if window else "", **{
             "CLAUDE_CONFIG_DIR": config, "LEAD_MACHINE_LOCK": os.path.join(config, "machine.lock"), **(env or {})})
+        # Why (#441): machine_lock.py takes this PC's own lock when LEAD_MACHINE_LOCK is empty, and the capture, its
+        # stand-in holder and its probe all take the one this env names.
+        lock = env["LEAD_MACHINE_LOCK"]
+        pc = load(MACHINE_LOCK, "machine_lock_pc").LOCK
+        self.assertTrue(lock and os.path.normcase(os.path.abspath(lock)) != os.path.normcase(pc),
+                        "a capture test takes a lock file of the test's own, not %r" % lock)
+        # Why (PR #442 review): a probe still waiting holds the lock file open, which the folder's removal would leave.
+        self.addCleanup(self.wait_ended, lock + ".probe", "a lock probe that gives up once its capture has ended")
         # Why a stub claude by default: a one-word -Prompt is checked with claude --help, never the installed engine's.
         if env["PATH"] == os.environ["PATH"]:
             env["PATH"] = self.fake_claude("echo %s\r\n" % self.TOP_USAGE)
@@ -3193,18 +3261,117 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
                               env=dict(os.environ, **env), capture_output=True, text=True, timeout=30, creationflags=OWN_CONSOLE)
         self.assertEqual((free.returncode, free.stderr), (0, ""))  # and freed as the capture ended
 
+    def wait_ended(self, note, how):
+        """Waits up to 30 s for each process note names to end, then fails naming the one that runs on; how says how
+        it would end."""
+        for proc in noted(note):
+            self.wait_for(lambda p=proc: not running(p), 30, lambda p=proc: "pid %d runs on: %s" % (p.pid, how))
+
+    def hold_lock_until_released(self, env):
+        """Sets env so the capture's stand-in demo starts another command that takes the machine-wide lock and holds it
+        until the returned release file exists, and registers the cleanups that end it: however the test ends, the file
+        is written, and kept until that command has ended (#441: a holder polls, so a file taken out at once was never
+        seen). The holder also ends once this test's process has gone, as a dying worker runs no cleanup."""
+        release = os.path.join(tempfile.mkdtemp(prefix="capture release "), "release")
+        self.addCleanup(shutil.rmtree, os.path.dirname(release), True)
+        self.addCleanup(self.wait_ended, release + ".pid", "make %s to end it" % release)
+        self.addCleanup(lambda: open(release, "w").close())
+        env.update(FAKE_LOCK_HOLD=release, FAKE_MACHINE_LOCK=MACHINE_LOCK, FAKE_LOCK_OWNER=str(os.getpid()))
+        return release
+
+    def test_a_lock_holder_ends_by_its_release_with_its_test_a_failing_one_too(self):
+        # #441: a test that failed before its body's release left its holder waiting for good on a release file its
+        # cleanup had already taken out with the folder, and that holder kept its worktree busy. Here the test fails
+        # while its holder holds the lock, and the holder has ended by its release before its folder goes.
+        seen, at_removal, rmtree = [], [], shutil.rmtree
+
+        class Failing(CaptureScriptTest):
+            def runTest(inner):
+                env = inner.terminal()
+                release = inner.hold_lock_until_released(env)
+                env.update(LIVECHECK_LOCK_WAIT="1")  # the capture gives up on the lock and ends, the holder holding it
+                capture, said, png = inner.start_capture(("-Background", "d0d0d0"), True, env)
+                capture.wait(120)
+                holders = noted(release + ".pid")
+                seen.append((holders, [running(p) for p in holders]))
+                inner.fail("on purpose, before the release")
+
+        def removal(path, *args, **kwargs):
+            if os.path.isfile(os.path.join(path, "release.pid")):
+                at_removal.append([running(p) for p in noted(os.path.join(path, "release.pid"))])
+            return rmtree(path, *args, **kwargs)
+
+        with mock.patch.object(shutil, "rmtree", removal):
+            result = unittest.TestResult()
+            Failing().run(result)
+        self.assertEqual((len(result.failures), result.errors), (1, []), result.failures)
+        holders, before = seen[0]
+        self.assertEqual(before, [True], "no holder held the lock as the test failed")
+        self.assertEqual(at_removal, [[False]], "the holder still ran as its folder went")
+        self.assertFalse(running(holders[0]), "holder pid %d runs on" % holders[0].pid)
+
+    def test_a_lock_holder_ends_once_its_test_process_is_gone(self):
+        # PR #442 review: a worker that dies runs no cleanup, so its holder's release is never written. A stand-in test
+        # process, which ends once its input closes, starts the capture.
+        owner = subprocess.Popen([sys.executable, "-I", "-S", "-c", "import sys; sys.stdin.read()"],
+                                 stdin=subprocess.PIPE, creationflags=OWN_CONSOLE)
+        self.addCleanup(owner.wait, 30)
+        self.addCleanup(owner.stdin.close)
+        env = self.terminal()
+        release = self.hold_lock_until_released(env)
+        env.update(FAKE_LOCK_OWNER=str(owner.pid), LIVECHECK_LOCK_WAIT="1")
+        capture, said, png = self.start_capture(("-Background", "d0d0d0"), True, env)
+        capture.wait(120)
+        holders = noted(release + ".pid")
+        self.assertEqual([running(p) for p in holders], [True], said())
+        owner.stdin.close()
+        owner.wait(30)
+        self.wait_for(lambda: not running(holders[0]), 30, lambda: "the holder outlived its test process")
+        self.assertFalse(os.path.exists(release))  # it ended unreleased
+
+    def test_a_lock_probe_has_ended_before_its_lock_files_folder_goes(self):
+        # PR #442 review: a probe still waiting holds its lock file open, so the folder's removal, which ignores
+        # errors, would leave it in the temp folder.
+        folder = tempfile.mkdtemp(prefix="capture probe lock ")
+
+        class Probing(CaptureScriptTest):
+            def runTest(inner):
+                inner.addCleanup(shutil.rmtree, folder, True)
+                env = {"FAKE_LOCK_PROBE": "1", "FAKE_MACHINE_LOCK": MACHINE_LOCK,
+                       "LEAD_MACHINE_LOCK": os.path.join(folder, "machine.lock")}
+                code, out, line, before, seen, after = inner.edit_check("-Font", "Consolas", env=env)
+                inner.assertIn("lock during the demo: held", out)
+
+        result = unittest.TestResult()
+        Probing().run(result)
+        self.assertEqual((result.failures, result.errors), ([], []))
+        self.assertFalse(os.path.exists(folder), os.listdir(folder) if os.path.exists(folder) else "")
+
+    def test_the_stand_in_demo_ends_what_it_starts_without_a_kill(self):
+        # #441, the roster's process rule: its lock holder ends by its release file, its probe by itself.
+        self.assertNotRegex(self.QUIET_WINDOW, r"(?i)\.kill\(|stop-process")
+
+    def test_a_capture_test_never_takes_this_pcs_lock(self):
+        # #441: a capture, its stand-in holder and its probe all take the lock the capture's env names; an empty one
+        # sends machine_lock.py to this PC's own, which a leaked holder would keep from every lead's merges.
+        pc = os.path.normcase(load(MACHINE_LOCK, "machine_lock_441").LOCK)
+        command, env, png = self.capture_command((), False, None, "powershell.exe")
+        self.assertTrue(env["LEAD_MACHINE_LOCK"])
+        self.assertNotEqual(os.path.normcase(os.path.abspath(env["LEAD_MACHINE_LOCK"])), pc)
+        for given in ("", pc):
+            with self.subTest(given=given), self.assertRaises(AssertionError):
+                self.capture_command((), False, {"LEAD_MACHINE_LOCK": given}, "powershell.exe")
+
     def test_a_d0d0d0_captures_add_and_removal_each_wait_for_the_machine_lock(self):
         # #431 (C16): the scheme's add waits while another command holds the lock, as -Font's does, and so does its
         # removal, when a merge or an install took the lock while the demo ran; the scheme stays in until its turn.
         self.edit_waits_for_the_lock("powershell.exe", ("-Background", "d0d0d0"))
-        release = os.path.join(tempfile.mkdtemp(prefix="capture release "), "release")
-        self.addCleanup(shutil.rmtree, os.path.dirname(release), True)
-        self.addCleanup(lambda: open(release, "w").close())  # the holder ends, whatever the test does
         env = self.terminal()
+        release = self.hold_lock_until_released(env)
         path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
         with open(path, "rb") as f:
             before = f.read()
-        env.update(FAKE_WT_SETTINGS=path, FAKE_LOCK_HOLD=release, FAKE_MACHINE_LOCK=MACHINE_LOCK)
+        env.update(FAKE_WT_SETTINGS=path)
         capture, said, png = self.start_capture(("-Background", "d0d0d0"), True, env)
         self.wait_for(lambda: re.search(r"(?s)saved .*machine_lock: waiting", said()) or capture.poll() is not None,
                       120, said)
@@ -3222,14 +3389,11 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         # PR #439 review: a -Font -Then capture, a merge or an install can hold the lock past the caller's tool timeout,
         # which would kill the capture mid-wait with nothing said; the removal waits a bounded time (LIVECHECK_LOCK_WAIT
         # seconds, here short), then says the scheme stays in and fails.
-        release = os.path.join(tempfile.mkdtemp(prefix="capture release "), "release")
-        self.addCleanup(shutil.rmtree, os.path.dirname(release), True)
-        self.addCleanup(lambda: open(release, "w").close())  # the holder ends, whatever the test does
         env = self.terminal()
+        release = self.hold_lock_until_released(env)
         path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
         lock = os.path.join(env["LOCALAPPDATA"], "machine.lock")
-        env.update(FAKE_WT_SETTINGS=path, FAKE_LOCK_HOLD=release, FAKE_MACHINE_LOCK=MACHINE_LOCK, LIVECHECK_LOCK_WAIT="3",
-                   LEAD_MACHINE_LOCK=lock)
+        env.update(FAKE_WT_SETTINGS=path, LIVECHECK_LOCK_WAIT="3", LEAD_MACHINE_LOCK=lock)
         capture, said, png = self.start_capture(("-Background", "d0d0d0"), True, env)
         capture.wait(120)
         self.assertEqual(capture.returncode, 1, said())
