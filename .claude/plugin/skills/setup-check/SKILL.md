@@ -11,8 +11,6 @@ Proves every shell on this PC shows the same setup, and repairs drift. Run every
 1. **Find the clone.** Read `repo` from `~/.claude/claude-setup-state.json`:
    `(Get-Content "$HOME\.claude\claude-setup-state.json" -Raw | ConvertFrom-Json).repo`.
    If the file or the key is missing, ask the user for the clone path (the installer records it on its next run).
-   Read `flags` the same way (`(Get-Content "$HOME\.claude\claude-setup-state.json" -Raw | ConvertFrom-Json).flags`):
-   the flags the last install ran with, such as `-KeepFont`. Missing means none.
 2. **Check it is the main checkout.** Both must hold, else stop and ask for the main clone:
    - `git -C <repo> rev-parse --git-dir` prints the same as `git -C <repo> rev-parse --git-common-dir`
    - `git -C <repo> branch --show-current` prints `main`
@@ -24,8 +22,7 @@ Proves every shell on this PC shows the same setup, and repairs drift. Run every
    timeout set to 600000 ms, because it takes a few minutes and the 2-minute default would cut it off. Every shell
    runs the clone's `install.ps1 -Check -Json` under PowerShell 7. Its last line is `shell matrix: all N shells match` (exit 0) or
    `shell matrix: K difference(s)` (exit 1). Quote the failing lines of the table.
-5. **Repair.** For any FAIL run `pwsh -NoProfile -File "<repo>\install.ps1"` with the `flags` from step 1 added (only `-KeepFont`
-   and `-SkipFont`, so a repair never overwrites a font the user kept). Set the PowerShell
+5. **Repair.** For any FAIL run `pwsh -NoProfile -File "<repo>\install.ps1"`. Set the PowerShell
    tool's timeout to 600000 ms: a full install outlasts the 2-minute default. Then run step 4 again. If it still fails after one repair, show the rows and stop; do not loop.
 6. **Hand over what the installer can't fix.** Name the row and give the exact command:
 

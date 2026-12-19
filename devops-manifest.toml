@@ -636,8 +636,8 @@ name = "Installer keep flags"
 status = "shipped"
 spec = "#409"
 area = "installer-dev"
-does = "Every keep flag is retired: -KeepScheme since #324 (no scheme is set), -KeepFont and -SkipFont since #418 (no font is installed or set). Each is still taken, so an older command line or /setup:setup-check repair runs, but does nothing and is not recorded: the run records the clone's path in ~/.claude/claude-setup-state.json with `flags` empty, so an older run's record goes, and shell_matrix.py passes no flag to its check."
-decided = "#17, #47, #317, #324, #418"
+does = "Every keep flag is retired: -KeepScheme since #324 (no scheme is set), -KeepFont and -SkipFont since #418 (no font is installed or set). Each is still taken, so an older command line runs, but does nothing and is not recorded: the run records the clone's path in ~/.claude/claude-setup-state.json with `flags` empty, so an older run's record goes; shell_matrix.py passes no flag to its check, and /setup:setup-check's repair none to install.ps1 (#425)."
+decided = "#17, #47, #317, #324, #418, #425"
 
 [feature.installer-keybindings-sync]
 name = "Installer keybindings sync"
@@ -1666,10 +1666,11 @@ decided = "#334, #342"
 [feature.skill-setup-check]
 name = "setup-check skill"
 status = "shipped"
+spec = "#409"
 area = "skill-writer"
-does = "/setup:setup-check, in claude-setup's project plugin, run through `lead` in the clone: from the main checkout recorded in ~/.claude/claude-setup-state.json, offers a pull when main is behind, runs shell_matrix.py, repairs any FAIL with one run of the clone's install.ps1 under PowerShell 7 carrying the PC's kept flags (no launcher since #341), reads the clone's own `Lead settings` row through install.ps1 -Check -Project, allows the installed better-tui@rotemgrinhut at user scope, and hands the user the command for each row the installer cannot fix, another app's kept settings among them."
-needs = ["feature:shell-matrix", "feature:installer-keep-flags", "feature:project-plugin"]
-decided = "#47, #67, #84, #145, #205, #210, #341"
+does = "/setup:setup-check, in claude-setup's project plugin, run through `lead` in the clone: from the main checkout recorded in ~/.claude/claude-setup-state.json, offers a pull when main is behind, runs shell_matrix.py, repairs any FAIL with one plain run of the clone's install.ps1 under PowerShell 7 (no launcher since #341, no flag since #425, as every keep flag is retired), reads the clone's own `Lead settings` row through install.ps1 -Check -Project, allows the installed better-tui@rotemgrinhut at user scope, and hands the user the command for each row the installer cannot fix, another app's kept settings among them."
+needs = ["feature:shell-matrix", "feature:project-plugin"]
+decided = "#47, #67, #84, #145, #205, #210, #341, #425"
 
 [feature.skill-underwater-photoshop]
 name = "underwater-photoshop skill"
