@@ -118,7 +118,6 @@ const TODAY = {
   autoAccept: '#af87ff', // autoAccept: xhigh
   ide: '#4c8ad1', // ide: Sonnet
   fable: '#ff0b00', // the mod's own red (#407): Fable on an agent row
-  pill: '#f2f2f2', // background, as the retired custom:clear set it: the background-tasks pill
   // statusbar.py's 24-bit effect colours (#322, Q82): xhigh's shimmer light, max's rainbow, Fable's gold gradient.
   autoAcceptShimmer: '#d0b4ff',
   rainbowRed: '#eb5f57',
@@ -163,7 +162,7 @@ test('on each other background every colour reads at 4.5:1 or more', () => {
 
 const LIGHT = ['#fdf6e3', '#f6f5f3', '#ffffff'] as const
 
-/** The roles with a hue, which words and marks are drawn in; text, dim and the pill are greys. */
+/** The roles with a hue, which words and marks are drawn in; text and dim are greys. */
 const HUES = ['claude', 'success', 'error', 'warning', 'permission', 'planMode', 'autoAccept', 'ide', 'fable'] as const
 
 test("on a light background a coloured word but orange and Fable's red reads at the lowest contrast of 7:1 or more, to keep its colour", () => {
@@ -442,12 +441,12 @@ const RELEASED: Record<string, Record<string, string>> = {
   },
 }
 
-test("1.1.2's colours stay but Fable's: every one on a dark background, every one but the orange family's on a light one", () => {
+test("1.1.2's colours stay but Fable's and the pill's: every one on a dark background, every one but the orange family's on a light one", () => {
   // #385: only the orange family on a light background changes (TODAY holds #0C0C0C's); #407 makes Fable's magenta a
-  // red on every background (its tests above).
+  // red on every background (its tests above); #420 drops the pill's grey, the pill drawn in the theme's own key.
   for (const [background, colours] of Object.entries(RELEASED)) {
     const p = palette(background) as Record<string, string>
-    const changed = ['fable', 'fableMark', ...(kindOf(background) === 'light' ? ['claude', 'claudeMark'] : [])]
+    const changed = ['fable', 'fableMark', 'pill', ...(kindOf(background) === 'light' ? ['claude', 'claudeMark'] : [])]
 
     for (const [role, hex] of Object.entries(colours)) {
       if (!changed.includes(role)) {
@@ -639,6 +638,12 @@ test('once the palette is built, asking for it again converts no colour; a backg
 
 test('with NO_COLOR set, no row draws a colour', async ($, on) => {
   expect((await everyRow($, on, { NO_COLOR: '1' })).filter(c => c !== undefined)).toEqual([])
+})
+
+test('the palette has no pill: the background-tasks pill is drawn in the theme\'s own key (#420)', () => {
+  for (const background of [REFERENCE, ...OTHERS]) {
+    expect([background, Object.keys(palette(background)).filter(role => role.startsWith('pill'))]).toEqual([background, []])
+  }
 })
 
 test("on #0C0C0C the palette gives the dark theme's colours exactly, and the mod's own", () => {

@@ -330,23 +330,36 @@ const ran = (on: On) => {
   return commands
 }
 
-test('idle, a pill hint keeps the placed row, its pill the hook\'s own inverted Button that opens /tasks', async ($, on) => {
-  engine(on, { mode: () => 'bypassPermissions' })
-  const commands = ran(on)
-  await start($)
+/**
+ * The engine's pill at rest (#420): its words in the theme's `background` key, the dark theme's cyan, inverted only
+ * while hovered or selected. Read from 2.1.310's source (the live-check skill's "Engine surfaces a mod cannot change");
+ * the retired custom:clear set `background` to #F2F2F2 to make that pill white (agent-wiki
+ * shared/notes/claude-code/2026-12-06-theme-light-mode-facts-2.1.337.md). A key the theme holds resolves as a colour
+ * (2.1.337, the renderer's palette lookup at offset 307802146: shared/notes/claude-code/2026-12-06-terminal-bg-rgb-mod-reach-2.1.337.md;
+ * d.ts 2.1.352 at 2406, `Color`, admits the string). The dark theme's cyan, rgb(0,204,204), is in 2.1.353's colour
+ * strings at offset 108951245; 2.1.353's footer code is compiled, not text.
+ */
+const PILL = 'background'
 
-  const ui = await $.ui.mount(HINT_ROW('1 shell', 124))
-  expect(await ui.find({ type: 'Text', text: /^engine / })).toBeUndefined()
-  const pill = await ui.find({ type: 'Text', text: /^1 shell$/ })
-  expect(pill?.props.inverse).toBe(true)
-  // The palette's pill: on the dark reference, the #F2F2F2 the retired custom:clear gave the theme's `background`.
-  expect(pill?.props.color).toBe(INK.pill)
-  expect(await ui.find({ type: 'Text', text: /^1\.23$/ })).toBeDefined()
+for (const [name, env] of [['dark', {}], ['light', { TERMINAL_BACKGROUND: '#F6F5F3' }]] as const) {
+  test(`idle, a pill hint keeps the placed row, its pill the hook's own Button in the engine's pill colour at rest, on ${name}`, async ($, on) => {
+    engine(on, { mode: () => 'bypassPermissions', env })
+    const commands = ran(on)
+    await start($)
 
-  await ui.press({ plugin: 'better-tui', key: 'tasks' })
-  expect(commands).toEqual(['tasks'])
-  await ui.unmount()
-})
+    const ui = await $.ui.mount(HINT_ROW('1 shell', 124))
+    expect(await ui.find({ type: 'Text', text: /^engine / })).toBeUndefined()
+    const pill = await ui.find({ type: 'Text', text: /^1 shell$/ })
+    expect(pill?.props.color).toBe(PILL)
+    expect(pill?.props.inverse).toBeUndefined()
+    expect(pill?.props.backgroundColor).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /^1\.23$/ })).toBeDefined()
+
+    await ui.press({ plugin: 'better-tui', key: 'tasks' })
+    expect(commands).toEqual(['tasks'])
+    await ui.unmount()
+  })
+}
 
 test('a pill hint beside a part the hook does not know keeps the engine\'s line', async ($, on) => {
   engine(on, { mode: () => 'default' })
@@ -374,7 +387,7 @@ test('the PR badge: its mark in the warning colour, its number in text and under
   await measure($)
   const pill = await $.ui.mount(HINT_ROW('PR #66 · 1 shell', 124))
   expect((await pill.find({ type: 'Text', text: /^#$/ }))?.props.color).toBe(INK.warningMark)
-  expect((await pill.find({ type: 'Text', text: /^1 shell$/ }))?.props.inverse).toBe(true)
+  expect((await pill.find({ type: 'Text', text: /^1 shell$/ }))?.props.color).toBe(PILL)
   expect(await pill.find({ type: 'Link' })).toBeUndefined()
   await pill.unmount()
 })
