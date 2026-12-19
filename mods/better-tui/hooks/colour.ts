@@ -113,11 +113,20 @@ export const REFERENCE_COLOURS = {
 /** A key of the dark theme: a reference colour's name, as a Claude Code theme names it. */
 export type ReferenceKey = keyof typeof REFERENCE_COLOURS
 
+/**
+ * The background-tasks pill's words at rest, as Claude Code draws them (#420): the dark theme's `background` key,
+ * #00CCCC (observed on 2.1.353, agent-wiki shared/notes/claude-code/2026-12-19-pill-colour-background-key-2.1.353.md;
+ * its rgb(0,204,204) is in that binary's colour strings at offset 108951445), with no inverse, the engine's being
+ * inverted only while hovered or selected (read on 2.1.310: the live-check skill's "Engine surfaces a mod cannot
+ * change"). The key is not in REFERENCE_COLOURS, so the generated themes leave it as the base theme has it.
+ */
+export const PILL_COLOUR = '#00cccc'
+
 /** The contrast every role reaches at least, where the background leaves room for it: WCAG 2's AA for text. */
 const READABLE = 4.5
 
 /**
- * The colours the mod draws that are no key of the dark theme, each as it is on REFERENCE: they are corrected as the
+ * The colours the mod draws that are no key of REFERENCE_COLOURS, each as it is on REFERENCE: they are corrected as the
  * reference colours are.
  */
 const MOD_OWN = {
@@ -138,7 +147,9 @@ const MOD_OWN = {
   fableGold3: '#ffb200',
   fableGold4: '#ff9f00',
   fableGold5: '#ff8c00',
-  pill: '#f2f2f2', // background as the retired custom:clear set it: the background-tasks pill
+  // The background-tasks pill: the dark theme's `background`, corrected as every word so it reads on a light terminal
+  // too, where the raw key's #00CCCC reads at about 1.8:1.
+  pill: PILL_COLOUR,
 } as const satisfies Record<string, string>
 
 /** Each role's colour on REFERENCE: the dark theme's key it stands for, or one of the mod's own. */
@@ -169,7 +180,7 @@ const ROLES = {
   fableGold3: MOD_OWN.fableGold3,
   fableGold4: MOD_OWN.fableGold4,
   fableGold5: MOD_OWN.fableGold5,
-  pill: MOD_OWN.pill,
+  pill: MOD_OWN.pill, // the background-tasks pill's words at rest
 } as const satisfies Record<string, string>
 
 /** The colours an agent's definition may set (`color:`), Claude Code's eight. */
@@ -201,8 +212,8 @@ export type Level = keyof typeof TRACKS
 /** A `#rrggbb` colour for each level's unfilled meter cells. */
 export type Tracks = Readonly<Record<Level, string>>
 
-/** The greys: text, dimmed text and the pill keep the contrast they have on REFERENCE on every background. */
-const GREYS = ['text', 'dim', 'pill'] as const
+/** The greys: text and dimmed text keep the contrast they have on REFERENCE on every background. */
+const GREYS = ['text', 'dim'] as const
 
 /** A role a word is drawn in. */
 export type Role = keyof typeof ROLES
