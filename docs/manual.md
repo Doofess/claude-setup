@@ -122,7 +122,7 @@ The font is read when the session starts, so a font change needs a restart. In a
   colour (lavender, the colour Claude Code's dark theme gives it), the rest in the text colour. Runs of reads
   and searches, and in the fullscreen view every shell command, even a lone one, fold into Claude Code's own one-line
   summary ("Searched for 1 pattern, read 1 file…", "Ran 1 shell command"). The mod redraws that line, in Claude
-  Code's words, only for a finished run of reads alone (`Read 2 files`, its count bold, in the palette's dim grey); a
+  Code's words, only for a finished run of reads alone, each of a different file (`Read 2 files`, its count bold, in the palette's dim grey); a
   line with any other call, a running, failed or stopped one, or more than calls in it, and the unfolded view, stay
   Claude Code's.
 - **Shell results and notices** are drawn by the mod in its own colours under any Claude Code theme, their text and

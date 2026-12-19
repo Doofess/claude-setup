@@ -13,7 +13,13 @@ type Ink = { text: string; dim: string }
 type El = Pick<Elements['terminal'], 'Box' | 'Text'>
 
 /** A call of a folded group, as much of it as the line reads (d.ts 2.1.352 ToolGroupCall at 21287). */
-type Call = { tool: string; isRunning: boolean; isErrored: boolean; isInterrupted: boolean }
+type Call = { tool: string; input: unknown; isRunning: boolean; isErrored: boolean; isInterrupted: boolean }
+
+/** The file a Read call names (its input's `file_path`), or undefined. */
+const readPath = (input: unknown) => {
+  const path = typeof input === 'object' && input !== null ? (input as { file_path?: unknown }).file_path : undefined
+  return typeof path === 'string' && path !== '' ? path : undefined
+}
 
 /** Cells before a result's line under its tool row: `  ⎿  `, as the diff's line above it (diff.tsx) sits. */
 const CONNECTOR = '  \u23BF  '
@@ -24,7 +30,7 @@ const MOST_LINES = 3
 /**
  * The fields of a shell result (d.ts 2.1.352 BuiltinToolResults Bash at 30851, PowerShell at 31551) that change
  * nothing Claude Code draws under the row: the output, the run's flags and the notes only the model reads. A result
- * with any other field (an image, the background, a saved or structured output, an exit code's meaning, a git
+ * with any other field set, not false (an image, the background, a saved or structured output, an exit code's meaning, a git
  * operation, a time-out) is drawn from more than its output, so it stays the engine's.
  */
 const PLAIN = new Set(['stdout', 'stderr', 'interrupted', 'noOutputExpected', 'dangerouslyDisableSandbox', 'staleReadFileStateHint', 'ghRateLimitHint', 'triggeredNote', 'bashEditDiff'])
@@ -56,8 +62,9 @@ export function shellTree(el: El, output: unknown, columns: number, ink: Ink) {
 
   const result = output as Record<string, unknown>
   const edits = result.bashEditDiff as { files?: unknown; moreFiles?: unknown } | undefined
+  // A flag stored false (`isImage: false`, on most stored results of 2.1.351 and 2.1.352) is no flag.
   const plain =
-    Object.keys(result).every(key => PLAIN.has(key)) &&
+    Object.entries(result).every(([key, value]) => PLAIN.has(key) || value === false || value === undefined) &&
     typeof result.stdout === 'string' &&
     result.stderr === '' &&
     result.interrupted === false &&
@@ -68,7 +75,8 @@ export function shellTree(el: El, output: unknown, columns: number, ink: Ink) {
     return undefined
   }
 
-  const stdout = (result.stdout as string).replace(/\n+$/, '')
+  // A Windows program's line ends (\r\n) are line ends; a lone \r stays, a control code the mod does not draw.
+  const stdout = (result.stdout as string).replace(/\r\n/g, '\n').replace(/\n+$/, '')
   const lines = stdout === '' ? [] : stdout.split('\n')
   const room = columns - CONNECTOR.length
 
@@ -99,8 +107,10 @@ export function shellTree(el: El, output: unknown, columns: number, ink: Ink) {
 
 /**
  * A notice under the logo (d.ts 2.1.352 InfoNotice, 15665): its text, then its slash command after a dot, all in the dim
- * grey, as Claude Code's "one dim status line" with a trailing command (`Using Opus 5.5 (from .claude\settings.json) ·
- * /model`, read off the screen on 2.1.337: agent-wiki shared/notes/claude-code/2026-12-06-t1-light-check-which-mod-copy.md).
+ * grey, as the d.ts describes Claude Code's: "one dim status line under the logo (the model source, an experiment
+ * enrollment, a settings hint), with a trailing `/command`" (15660). The ` · ` before the command is the separator
+ * Claude Code's other dim lines use (the welcome logo's `· /rc`, the turn-end line's `· done`); no picture of a notice
+ * shows it yet.
  */
 export function noticeTree(el: El, text: string, command: string | null, ink: Ink) {
   const { Box, Text } = el
@@ -114,13 +124,21 @@ export function noticeTree(el: El, text: string, command: string | null, ink: In
 
 /**
  * The folded line of a group of reads, `Read 2 files`, two cells in, its count bold, all in the dim grey, as Claude
- * Code draws it (2.1.348 and 2.1.353 pictures: docs/images/session-cards.png, the Fable agent's redraw-01.png).
- * Undefined for a group holding any other call, or one still running, failed or stopped: its words are the engine's.
+ * Code draws it (2.1.348 and 2.1.353 pictures: docs/images/session-cards.png, the Fable agent's redraw-01.png; the
+ * d.ts 2.1.352 ToolGroup's own example, `Read 3 files`, at 15448). Undefined for a group holding any other call, one
+ * still running, failed or stopped, or reads that do not each name a file of their own (whether Claude Code counts the
+ * same file twice, no picture shows): its words are the engine's.
  */
 export function groupTree(el: El, calls: readonly Call[], ink: Ink) {
   const { Box, Text } = el
+  const paths = calls.map(call => readPath(call.input))
 
-  if (calls.length === 0 || calls.some(call => call.tool !== 'Read' || call.isRunning || call.isErrored || call.isInterrupted)) {
+  if (
+    calls.length === 0 ||
+    calls.some(call => call.tool !== 'Read' || call.isRunning || call.isErrored || call.isInterrupted) ||
+    paths.some(path => path === undefined) ||
+    new Set(paths).size !== paths.length
+  ) {
     return undefined
   }
 

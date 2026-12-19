@@ -425,7 +425,8 @@ for (const background of ['#0C0C0C', '#f6f5f3']) {
   test(`on ${background} the folded line of reads keeps Claude Code's words, its count bold, in the palette's dim grey at 4.5:1`, async ($, on) => {
     // Claude Code's line: two cells in, `Read 1 file` with the count bold, in the theme's inactive grey (2.1.348, #a8a8a8
     // on #0C0C0C, 2.28:1 on #FAFAFA: agent-wiki shared/notes/claude-code/2026-12-16-light-bg-grey-text-2.1.348.md,
-    // section 3; the picture docs/images/session-cards.png).
+    // section 3; the picture docs/images/session-cards.png; the d.ts 2.1.352 ToolGroup's example, `Read 3 files, ran 2
+    // shell commands`, at 15448).
     world(on, { env: { TERMINAL_BACKGROUND: background } })
     await start($)
     const ink = palette(background.toLowerCase())
@@ -477,6 +478,10 @@ test("a folded line the mod does not know is Claude Code's: other calls, a live,
   expect(await drawnByEngine($, GROUP([CALL('Read', { file_path: 'a' }, { isInterrupted: true })]))).toBe(true)
   expect(await drawnByEngine($, GROUP([]))).toBe(true)
   expect(await drawnByEngine($, { ...GROUP(READS), surface: 'desktop' })).toBe(true)
+  // The same file read twice, or a read with no path: whether Claude Code counts it as one file or two, no picture shows.
+  const again = READS[0] as (typeof READS)[number]
+  expect(await drawnByEngine($, GROUP([again, { ...again, tool_use_id: 'c-again' }]))).toBe(true)
+  expect(await drawnByEngine($, GROUP([CALL('Read', {})]))).toBe(true)
 })
 
 test("under NO_COLOR the folded line is Claude Code's", async ($, on) => {
@@ -488,9 +493,10 @@ test("under NO_COLOR the folded line is Claude Code's", async ($, on) => {
 
 /**
  * The InfoNotice render (d.ts 2.1.352 at 15665 to 15684): "one dim status line under the logo", its `text` flattened to
- * one string and the slash `command` appended after it, or null. The text is the model-source notice a light-terminal
- * check read off the screen on 2.1.337, `Using Opus 5.5 (from .claude\settings.json) · /model` (agent-wiki
- * shared/notes/claude-code/2026-12-06-t1-light-check-which-mod-copy.md, section 2).
+ * one string and the slash `command` appended after it, or null; the d.ts names "the model source" among them (15660).
+ * The text is a model-source line as a light-terminal check saw one on 2.1.337, `Using Opus 5.5 (from
+ * .claude\settings.json) · /model` (agent-wiki shared/notes/claude-code/2026-12-06-t1-light-check-which-mod-copy.md,
+ * section 2, where it was not told apart from a command's echo).
  */
 const NOTICE = (text: string, command: string | null, extra: object = {}) =>
   ({
@@ -583,6 +589,25 @@ for (const background of ['#0C0C0C', '#f6f5f3']) {
     await ui.unmount()
   })
 }
+
+test('a shell result as Claude Code stores it, its optional flags false and Windows line ends, is drawn by the mod', async ($, on) => {
+  // The keys of the shell results stored on this PC by 2.1.351 and 2.1.352 (the transcripts' `toolUseResult`, read on
+  // 2026-12-19): most carry `isImage` and `noOutputExpected` as false, and about one in four stdouts ends its lines
+  // with \r\n, as a Windows program writes them.
+  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  await start($)
+  const stored = { stdout: 'first\r\nsecond\r\n', stderr: '', interrupted: false, isImage: false, noOutputExpected: false }
+
+  for (const tool of ['Bash', 'PowerShell']) {
+    const ui = await $.ui.mount(RESULT(tool, stored))
+    expect([tool, (await ui.findAll({ type: 'Box' })).filter(box => box.props.flexDirection === 'row').map(box => box.text)]).toEqual([tool, ['  \u23BF  first', '     second']])
+    await ui.unmount()
+  }
+
+  // A false flag is no flag; a true one is still the engine's, as is a lone carriage return.
+  expect(await drawnByEngine($, RESULT('Bash', { ...stored, isImage: true }))).toBe(true)
+  expect(await drawnByEngine($, RESULT('Bash', { ...stored, stdout: 'a\rb' }))).toBe(true)
+})
 
 test("a shell result the mod does not know is Claude Code's: long, wide or coloured output, errors, the background, images", async ($, on) => {
   world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
