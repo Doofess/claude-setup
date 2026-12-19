@@ -23,8 +23,9 @@ import {
 } from './bar'
 import { envBackground, fragmentFolders, isSettingsText, readBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from './background'
 import { nerdFont, terminalFont, vscodeFont, vscodeSettings } from './font'
-import { type AgentColour, chipFill, chipOf, conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks, type Palette, type Role } from './colour'
+import { type AgentColour, chipFill, chipOf, conversions, correct, diffInk, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks, type Palette, type Role } from './colour'
 import { addPlugin, colourOf, type Definitions, definitions, keptColour, lookedUpBefore } from './definitions'
+import { diffTree, patchOf } from './diff'
 import { folders, noColourIn } from './home'
 import { type Found, themeFor, type Themed } from './theme'
 
@@ -41,8 +42,8 @@ export { LIGHT_REFERENCE } from './background'
 const backgroundAtom = atom({ plugin: 'better-tui', key: 'background' } as const, REFERENCE)
 
 /**
- * The colours of the last background asked for: the palette and the status bar's (the palette and the meter tracks).
- * Built when the background is found, before the draws that read it, so a draw only reads them (after a hot reload,
+ * The colours of the last background asked for: the palette and the status bar's (the palette and the meter tracks),
+ * and a diff's (colour.ts `diffInk`, which keeps its own). Built when the background is found, before the draws that read it, so a draw only reads them (after a hot reload,
  * which empties the module, the first draw builds them again).
  */
 let inks: { background: string; ink: Palette; bar: BarInk } | undefined
@@ -51,6 +52,8 @@ function inkFor(background: string): { ink: Palette; bar: BarInk } {
   if (inks?.background !== background) {
     const ink = palette(background)
     inks = { background, ink, bar: barInk(ink, tracks(background)) }
+    // A diff's colours (#416), built with the palette, so a diff's draw only reads them.
+    diffInk(background)
   }
 
   return inks
@@ -2129,6 +2132,23 @@ export const register: Register = on => {
         {state === 'stopped' && <Text color={ink.text}>{mark}</Text>}
       </Box>
     )
+  })
+
+  // A tool's result block under its row (d.ts 2.1.352 ToolResult, 15404): an Edit or Write diff the mod draws itself in
+  // its own colours, under any theme (#416, `diffTree`); every other result, and one whose shape the mod does not know
+  // (`patchOf`), stays the engine's, as do the other surfaces and NO_COLOR, under which a diff's fills are its reading.
+  on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
+    const hunks = e.surface === 'terminal' && !e.props.isErrored ? patchOf(e.props.tool, e.props.output) : undefined
+    // The palette's dim grey, which NO_COLOR leaves undefined, as it does every colour.
+    const dim = hunks === undefined ? undefined : (await inkOf($, colouring)).dim
+
+    if (hunks === undefined || dim === undefined) {
+      return next(e)
+    }
+
+    const diff = diffInk(await read($, backgroundAtom))
+
+    return diffTree($.ui.resolve(e), hunks, { ...diff, gutter: dim, connector: dim }, e.viewport?.columns ?? 120)
   })
 
   /** The cells a nested task-list row's connector takes for each level it is nested (d.ts 2.1.348, AgentRow `columns`). */
