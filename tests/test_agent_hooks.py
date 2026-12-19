@@ -1835,6 +1835,25 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
     & python -I -S $paths[0].Groups[1].Value $paths[1].Groups[1].Value
     Remove-Item env:WT_PROFILE_ID
   }
+  # With FAKE_LOCK_PROBE, whether the machine-wide lock (the test's own) is free while the demo runs: machine_lock.py
+  # (its path FAKE_MACHINE_LOCK) runs a command at once when it is, and waits while another holds it.
+  if ($env:FAKE_LOCK_PROBE) {
+    $psi = New-Object Diagnostics.ProcessStartInfo 'python', ('-I -S "{0}" python -c pass' -f $env:FAKE_MACHINE_LOCK)
+    $psi.UseShellExecute = $false; $psi.RedirectStandardError = $true; $psi.CreateNoWindow = $true
+    $probe = [Diagnostics.Process]::Start($psi)
+    if ($probe.WaitForExit(3000)) { Write-Output 'lock during the demo: free' }
+    else { $probe.Kill(); Write-Output 'lock during the demo: held' }
+  }
+  # With FAKE_LOCK_HOLD, another command takes the machine-wide lock while the demo runs, and holds it until that file
+  # exists.
+  if ($env:FAKE_LOCK_HOLD) {
+    $wait = "import os,sys,time;print('held',flush=True);[time.sleep(0.1) for _ in iter(lambda: os.path.exists(sys.argv[1]), True)]"
+    $psi = New-Object Diagnostics.ProcessStartInfo 'python', ('-I -S "{0}" python -c "{1}" "{2}"' -f $env:FAKE_MACHINE_LOCK,
+      $wait, $env:FAKE_LOCK_HOLD)
+    $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.CreateNoWindow = $true
+    $global:fakeHolder = [Diagnostics.Process]::Start($psi)
+    [void]$global:fakeHolder.StandardOutput.ReadLine()   # 'held': the lock is the holder's
+  }
   if ($env:FAKE_CLAUDE) {
     # The engine's part: a cmd.exe named claude.exe, in a console of its own with no window, carrying the settings
     # file's name, and stop.cmd, which runs the settings file's Stop hook as the engine does at a turn's end.
@@ -2673,6 +2692,10 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
             { "guid": "{0d5ae3b4-4f0c-4b6e-9a51-3c8f2b7e1a90}", "name": "LiveCheck Plain", "font": { "face": "Consolas" } },
         ],
     },
+    "schemes": [
+        // a scheme of the user's own
+        { "name": "Mine", "background": "#101010", },
+    ],
 }
 """
     STABLE = "Microsoft.WindowsTerminal_8wekyb3d8bbwe"
@@ -2776,11 +2799,16 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         no_guid = '{ "profiles": { "list": [ { "name": "Plain" } ] } }'
         self.assert_refused_naming("'Plain'", "-Profile", "Plain", env=self.terminal(files={self.STABLE: no_guid}))
 
-    def font_check(self, *args, wt=STABLE, files=None, edit=("", ""), tab="asked", window=True, raw=None):
-        """A -Font capture: its exit code, out, the started line, and Terminal's settings file before, as the tab found
-        it and after, each as bytes; edit is (from, to), someone's edit while it runs, tab the profile the tab reports
-        (FAKE_WT_TAB), raw the file's bytes. The stand-in %LOCALAPPDATA% is self.local."""
-        env = self.terminal(wt, files)
+    def font_check(self, *args, tab="asked", **kwargs):
+        """A -Font capture, as edit_check."""
+        return self.edit_check("-Font", "Consolas", *args, tab=tab, **kwargs)
+
+    def edit_check(self, *args, wt=STABLE, files=None, edit=("", ""), tab="", window=True, raw=None, env=None):
+        """A capture that edits Terminal's settings file: its exit code, out, the started line, and that file before, as
+        the tab found it and after, each as bytes; edit is (from, to), someone's edit while it runs, tab the profile the
+        tab reports (FAKE_WT_TAB), raw the file's bytes, env more of the capture's environment. The stand-in
+        %LOCALAPPDATA% is self.local."""
+        env = dict(self.terminal(wt, files), **(env or {}))
         self.local = env["LOCALAPPDATA"]
         path = self.settings_path(self.local, wt)
         if raw is not None:
@@ -2789,12 +2817,72 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         with open(path, "rb") as f:
             before = f.read()
         env.update(FAKE_WT_SETTINGS=path, FAKE_WT_FROM=edit[0], FAKE_WT_TO=edit[1], FAKE_WT_TAB=tab)
-        code, out, png, settings = self.capture("-Font", "Consolas", *args, window=window, env=env)
+        code, out, png, settings = self.capture(*args, window=window, env=env)
         with open(path + ".seen", "rb") as f:
             seen = f.read()
         with open(path, "rb") as f:
             after = f.read()
         return code, out, self.started(out), before, seen, after
+
+    @staticmethod
+    def jsonc(raw):
+        """Terminal's settings bytes as objects: without their comments, trailing commas and BOM."""
+        text = re.sub(r"//[^\n]*|/\*.*?\*/", "", raw.decode("utf-8-sig"), flags=re.DOTALL)
+        return json.loads(re.sub(r",(\s*[}\]])", r"\1", text))
+
+    # Windows Terminal's bundled One Half Light (its defaults.json, 1.25.3131.0) but for its name and background.
+    ONE_HALF_LIGHT = {
+        "foreground": "#383A42", "cursorColor": "#4F525D", "selectionBackground": "#383A42",
+        "black": "#383A42", "red": "#E45649", "green": "#50A14F", "yellow": "#C18301", "blue": "#0184BC",
+        "purple": "#A626A4", "cyan": "#0997B3", "white": "#FAFAFA", "brightBlack": "#4F525D", "brightRed": "#DF6C75",
+        "brightGreen": "#98C379", "brightYellow": "#E4C07A", "brightBlue": "#61AFEF", "brightPurple": "#C577DD",
+        "brightCyan": "#56B5C1", "brightWhite": "#FFFFFF"}
+
+    def test_a_d0d0d0_background_opens_the_tab_in_a_scheme_of_the_captures_own(self):
+        # #431 (C15, C17): no bundled scheme is near #d0d0d0 (Solarized Light's #FDF6E3 was the pick), so the capture
+        # adds a scheme named by its token for the run, One Half Light's colours on #D0D0D0, the nearest pick for any
+        # -Background near it, and takes that entry alone out as it ends.
+        for given in ("d0d0d0", "'#D0D0D0'", "cccccc"):
+            code, out, line, before, seen, after = self.edit_check("-Background", given)
+            self.assertEqual(code, 0, out)
+            added = [s for s in self.jsonc(seen)["schemes"] if re.fullmatch(self.TEMPORARY, s["name"])]
+            self.assertEqual(len(added), 1, seen)
+            name = added[0]["name"]
+            self.assertEqual(added[0], dict(self.ONE_HALF_LIGHT, name=name, background="#D0D0D0"))
+            self.assertIn(" --colorScheme %s claude.exe " % name, line)
+            self.assertIn("Windows Terminal scheme %s (#D0D0D0)" % name, out)  # the pick, printed
+            self.assertEqual(after, before, out)  # byte for byte: the user's scheme and comments stay
+
+    def test_a_d0d0d0_capture_refuses_keep_a_leftover_scheme_and_a_file_without_schemes(self):
+        # #431 (C16, C17): a kept demo would outlive the scheme; another capture's scheme is one still running or one
+        # that stopped before taking it out, named for the lead; a file with no schemes list gets nothing written, so
+        # wt is never asked for a scheme its settings lack. Each refused before a window starts, the file untouched.
+        left = "livecheck-" + "cd" * 16
+        cases = (((), self.TERMINAL_SETTINGS.replace('"name": "Mine"', '"name": "%s"' % left), left),
+                 ((), re.sub(r'    "schemes": \[.*?\],\n', "", self.TERMINAL_SETTINGS, flags=re.DOTALL), "no schemes list"),
+                 (("-Keep",), self.TERMINAL_SETTINGS, "-Keep"))
+        for args, text, name in cases:
+            env = self.terminal(files={self.STABLE: text})
+            self.assert_refused_naming(name, "-Background", "d0d0d0", *args, env=env)
+            with open(self.settings_path(env["LOCALAPPDATA"], self.STABLE), encoding="utf-8", newline="") as f:
+                self.assertEqual(f.read(), text)
+        # A bundled pick edits nothing, so it keeps -Keep and reads no settings file.
+        cfg, line, out = self.kept_settings("-Background", "fdf6e3", env={"LOCALAPPDATA": "C:\\none"})
+        self.assertIn(' --colorScheme "Solarized Light" ', line)
+
+    def test_a_d0d0d0_capture_holds_the_lock_only_while_it_edits(self):
+        # #431 (C16): a scheme capture takes the machine-wide lock for its add and its removal alone, so a merge or an
+        # install waits for an edit, never a whole capture; -Font's profile holds it throughout (#375), with the scheme
+        # added and taken out under that same hold.
+        probe = {"FAKE_LOCK_PROBE": "1", "FAKE_MACHINE_LOCK": MACHINE_LOCK}
+        for args, during in ((("-Background", "d0d0d0"), "free"), (("-Font", "Consolas"), "held"),
+                             (("-Font", "Consolas", "-Background", "d0d0d0"), "held")):
+            code, out, line, before, seen, after = self.edit_check(*args, env=probe, tab="asked" if "-Font" in args else "")
+            self.assertEqual(code, 0, out)
+            self.assertIn("lock during the demo: %s" % during, out)
+            self.assertEqual("-Background" in args, bool(re.search(r'"name":\s*"%s"' % self.TEMPORARY, seen.decode())
+                                                         and "#D0D0D0" in seen.decode()), seen)
+            self.assertEqual(after, before, out)
 
     def test_a_font_opens_the_demo_in_a_temporary_profile_of_that_face(self):
         # PR #352 review 1, 2: capture.ps1 owns the temporary profile, in the file of the Terminal wt starts.
@@ -2897,13 +2985,13 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
             with self.subTest(shell=shell):
                 self.font_waits_for_the_lock(shell)
 
-    def font_waits_for_the_lock(self, shell):
+    def font_waits_for_the_lock(self, shell, args=("-Font", "Consolas")):
         env = self.terminal()
         path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
         with open(path, "rb") as f:
             before = f.read()
         lock = os.path.join(env["LOCALAPPDATA"], "machine.lock")
-        env.update(LEAD_MACHINE_LOCK=lock, FAKE_WT_SETTINGS=path, FAKE_WT_TAB="asked")
+        env.update(LEAD_MACHINE_LOCK=lock, FAKE_WT_SETTINGS=path, FAKE_WT_TAB="asked" if "-Font" in args else "")
         holder = subprocess.Popen([sys.executable, "-I", "-S", MACHINE_LOCK, sys.executable, "-I", "-S", "-c",
                                    "import sys; sys.stdin.read()"], stdin=subprocess.PIPE, env=dict(os.environ, **env),
                                   creationflags=OWN_CONSOLE)
@@ -2916,7 +3004,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         # The holder's text sits before the locked byte (machine_lock.HOLDER_BYTES), so only it is read.
         self.wait_for(lambda: os.path.exists(lock) and "pid " in text(lock, 1024), 30, lambda: "the holder took no lock")
         window = shell == "powershell.exe"  # the stand-in window's form loads only there; without it, exit 1
-        command, env, png = self.capture_command(("-Font", "Consolas"), window, env, shell)
+        command, env, png = self.capture_command(args, window, env, shell)
         folder = os.path.dirname(png)
         with open(os.path.join(folder, "out.txt"), "wb") as out, open(os.path.join(folder, "err.txt"), "wb") as err:
             capture = subprocess.Popen(command, env=env, stdout=out, stderr=err, creationflags=OWN_CONSOLE)
@@ -2938,6 +3026,42 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         free = subprocess.run([sys.executable, "-I", "-S", MACHINE_LOCK, sys.executable, "-c", "pass"],
                               env=env, capture_output=True, text=True, timeout=30, creationflags=OWN_CONSOLE)
         self.assertEqual((free.returncode, free.stderr), (0, ""))  # and freed as the capture ended
+
+    def test_a_d0d0d0_captures_add_and_removal_each_wait_for_the_machine_lock(self):
+        # #431 (C16): the scheme's add waits while another command holds the lock, as -Font's does, and so does its
+        # removal, when a merge or an install took the lock while the demo ran; the scheme stays in until its turn.
+        self.font_waits_for_the_lock("powershell.exe", ("-Background", "d0d0d0"))
+        release = os.path.join(tempfile.mkdtemp(prefix="capture release "), "release")
+        self.addCleanup(shutil.rmtree, os.path.dirname(release), True)
+        self.addCleanup(lambda: open(release, "w").close())  # the holder ends, whatever the test does
+        env = self.terminal()
+        path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
+        with open(path, "rb") as f:
+            before = f.read()
+        env.update(FAKE_WT_SETTINGS=path, FAKE_LOCK_HOLD=release, FAKE_MACHINE_LOCK=MACHINE_LOCK)
+        command, env, png = self.capture_command(("-Background", "d0d0d0"), True, env, "powershell.exe")
+        folder = os.path.dirname(png)
+        with open(os.path.join(folder, "out.txt"), "wb") as out, open(os.path.join(folder, "err.txt"), "wb") as err:
+            capture = subprocess.Popen(command, env=env, stdout=out, stderr=err, creationflags=OWN_CONSOLE)
+        self.addCleanup(lambda: capture.poll() is None and capture.kill())
+
+        def said():
+            text = ""
+            for name in ("out.txt", "err.txt"):
+                with open(os.path.join(folder, name), "rb") as f:
+                    text += f.read().decode("utf-8", "replace")
+            return text
+        self.wait_for(lambda: re.search(r"(?s)saved .*machine_lock: waiting", said()) or capture.poll() is not None,
+                      120, said)
+        self.assertIsNone(capture.poll(), said())  # still waiting, to take its scheme out
+        with open(path, "rb") as f:
+            self.assertRegex(f.read().decode(), r'"name":"%s"' % self.TEMPORARY)  # still in, while the other holds
+        open(release, "w").close()
+        capture.wait(180)
+        self.assertEqual(capture.returncode, 0, said())
+        self.assertIn("took temporary scheme", said())
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), before, said())
 
     def test_a_font_needs_its_own_profile_and_the_capture_to_end(self):
         # -Font makes the profile, so a -Profile beside it is refused; -Keep would leave the demo running on a profile
