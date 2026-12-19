@@ -7,7 +7,8 @@
  * The line reads left to right: repo (owner/name), git branch │ model, a bolt, effort │ a context meter with tokens
  * used out of the auto-compact point │ the 5-hour and 7-day plan meters with the time until each resets │ cost │
  * how long the session has run. Each piece has a Nerd Font icon in front, or where the mod recognises no Nerd Font
- * (font.ts) a Symbol icon (#414); the branch, with any font, the word label `Branch →`.
+ * (font.ts) a Symbol icon (#414); the branch, with any font, the word label `Branch →`, but where no icon at all is
+ * drawn (no Nerd Font and no ⚷), one arrow after the repo: `Repo → owner/name → main` (#437).
  */
 
 import type { BarData } from '../types'
@@ -23,8 +24,11 @@ export type BarInk = { [R in keyof Palette]: string | undefined } & { tracks: { 
 
 export const barInk = (palette: Palette, levels: Tracks): BarInk => ({ ...palette, tracks: { ...levels } })
 
-/** One piece of the line: priority 0 never drops, a higher number drops sooner; a group's pieces sit together. */
-type Segment = { spans: Span[]; priority: number; group: number; role: string }
+/**
+ * One piece of the line: priority 0 never drops, a higher number drops sooner; a group's pieces sit together. A
+ * `glued` piece follows the one before it with no gap (the branch's arrow after the repo, #437).
+ */
+type Segment = { spans: Span[]; priority: number; group: number; role: string; glued?: boolean }
 
 // Drop order, least important first (the owner's call: session time, cost, then reset times, then the meters). The
 // repo, the branch, the model with its effort and the context meter always stay.
@@ -76,7 +80,10 @@ const SYMBOLS = {
 /** The plan meters' names, after their icons. */
 const WINDOWS = { '5h': '5H', '7d': '7D' } as const
 
-/** A word label's arrow (the owner's Q11 and Q17): `Branch → main`, `Repo → owner/name`. */
+/**
+ * A word label's arrow (the owner's Q11 and Q17): `Branch → main`, `Repo → owner/name`; alone, the one joining the
+ * repo and the branch where no icon is drawn (#437).
+ */
 const ARROW = ' → '
 
 /** The status bar's model icon (md-robot): the agent rows draw it before an agent's model too. */
@@ -226,8 +233,12 @@ function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number, re
     // What the repo at its shortest cannot give up comes off the branch's end, so the line fits its row: one too wide
     // would be cut by the engine at the row's edge, through the context meter (live check of #322 at 80 columns).
     const branch = left > 0 ? cutEnd(data.branch, cellsOf(data.branch) - left) : data.branch
-    // A word label with any font (#414): `Branch` in the meters' yellow, the arrow and the name in the text colour.
-    out.push({ spans: [...label('Branch', ink.meterMid), span(branch, ink.text)], priority: 0, group: G_PLACE, role: 'branch' })
+    // With no icons at all, after the repo, one arrow joins them (#437): `Repo → owner/name → main`, a detached commit
+    // aside. Else a word label with any font (#414): `Branch` in the meters' yellow; the arrow and the name in the text
+    // colour either way.
+    const joined = !icons && !repoGlyph && data.repo !== undefined && data.detached !== true
+    const marker = joined ? [span(ARROW, ink.text)] : label('Branch', ink.meterMid)
+    out.push({ spans: [...marker, span(branch, ink.text)], priority: 0, group: G_PLACE, role: 'branch', glued: joined })
   }
 
   if (data.model !== undefined) {
@@ -315,17 +326,22 @@ function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number, re
   return out
 }
 
-/** The pieces joined: a group's by two spaces (the model and its effort by one), groups by the separator. */
+/**
+ * The pieces joined: a group's by two spaces (the model and its effort by one, a glued piece by none), groups by the
+ * separator.
+ */
 function join(kept: Segment[], separator: Span): Span[] {
-  const groups = new Map<number, Span[][]>()
+  const groups = new Map<number, Segment[]>()
 
   for (const s of kept) {
-    groups.set(s.group, [...(groups.get(s.group) ?? []), s.spans])
+    groups.set(s.group, [...(groups.get(s.group) ?? []), s])
   }
 
   return [...groups].flatMap(([group, pieces], i) => [
     ...(i === 0 ? [] : [separator]),
-    ...pieces.flatMap((spans, j) => (j === 0 ? spans : [{ text: group === G_MODEL ? ' ' : '  ', colour: null, bold: false }, ...spans])),
+    ...pieces.flatMap((s, j) =>
+      j === 0 || s.glued === true ? s.spans : [{ text: group === G_MODEL ? ' ' : '  ', colour: null, bold: false }, ...s.spans],
+    ),
   ])
 }
 
@@ -438,7 +454,8 @@ function overflowOf(row: Segment[], kept: Segment[], separator: Span, pull: stri
  * cuts a figure at the row's edge (the owner's Q40), the effort, then the model, then the branch move whole to the hint
  * line, the branch taking back the room each leaves; the context alone stays, cut by the engine only where even it is
  * too wide. `icons`: the Nerd Font icons, else the Symbol icons (#414), with `Repo →` for the repo's ⚷ where
- * `repoGlyph` says the font cannot draw it.
+ * `repoGlyph` says the font cannot draw it, and then the branch after one arrow, `Repo → owner/name → main` (#437);
+ * once the repo has gone, the branch alone reads `Branch → main` again.
  */
 export function layout(data: BarData, ink: BarInk, icons: boolean, room: number, repoGlyph = true): Layout {
   const separator: Span = { text: SEPARATOR, colour: ink.text ?? null, bold: false }
