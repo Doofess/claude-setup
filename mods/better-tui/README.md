@@ -97,15 +97,15 @@ To give the rest of Claude Code (dialogs, diffs, the hint line, the input box) t
 
 ## Icons or words
 
-The icons come from a [Nerd Font](https://www.nerdfonts.com). With another font they show as boxes, so better-tui draws them only where it recognises a Nerd Font in the terminal's own font setting, and short words otherwise (`ctx`, `5H`, `7D`, `Time :` before the session time, a `·` in the text colour for the effort bolt, on the bar and the agent rows alike) that read in any monospace font.
+The Nerd Font icons come from a [Nerd Font](https://www.nerdfonts.com). With another font they show as boxes, so better-tui draws them only where it recognises a Nerd Font in the terminal's own font setting. Otherwise the status bar draws the Symbol icons, plain Unicode symbols any font shows, one cell each, in the same colours: `⚷` for the repo (in the text colour), `✻` for the model, `↯` for the effort, `≡` for the context, `◷` and `▦` for the 5-hour and 7-day meters and `◴` for the session time. On Linux, whose standard font has no `⚷`, the repo reads `Repo →`. The branch reads `Branch → <name>` with any font. The cards and the agent rows then draw no icons, and a `·` in the text colour stands for the effort bolt, so they read in any monospace font.
 
 - **Windows Terminal:** the font of the profile the session runs in (its font face, else the one in `profiles.defaults`, as Terminal itself decides).
 - **VS Code's terminal:** `terminal.integrated.fontFamily` in VS Code's user settings, else `editor.fontFamily`.
-- A name with `Nerd Font` in it, or ending in `NF`, `NFM` or `NFP`, is a Nerd Font. A list of fonts (`JetBrainsMono NF, Segoe UI Emoji`, or `Consolas, 'Symbols Nerd Font Mono'`) counts when any font in it is one, as the terminal draws an icon the first font lacks from the next that has it. Any other font, or one it cannot read, gets words.
+- A name with `Nerd Font` in it, or ending in `NF`, `NFM` or `NFP`, is a Nerd Font. A list of fonts (`JetBrainsMono NF, Segoe UI Emoji`, or `Consolas, 'Symbols Nerd Font Mono'`) counts when any font in it is one, as the terminal draws an icon the first font lacks from the next that has it. Any other font, or one it cannot read, gets the Symbol icons.
 
 The font is read once, when a session starts: after you change it, restart Claude Code.
 
-`BETTER_TUI_NERD_FONT` overrides the guess: `1` always draws icons, `0` always words, any other value leaves it to the font.
+`BETTER_TUI_NERD_FONT` overrides the guess: `1` always draws the Nerd Font icons, `0` always the Symbol icons, any other value leaves it to the font.
 
 An editor built on VS Code that sets `TERM_PROGRAM=vscode` (Cursor and Windsurf, say) is read as VS Code, from VS Code's own settings file, which that editor may not use. There, set `BETTER_TUI_NERD_FONT=1` or `=0`.
 

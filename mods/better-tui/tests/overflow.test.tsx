@@ -37,21 +37,22 @@ const blockColumn = (bar: string, name: string) => HINT_X + cellsOf(bar.slice(0,
 /** Screen column of `text` on the hint line, behind a mode label of `label` cells. */
 const hintColumn = (row: string, text: string, label: number) => HINT_X + label + cellsOf(row.slice(0, row.indexOf(text)))
 
-// At a 124-column window the footer has 120 cells: statusbar.py at 120 dropped both reset times, the cost and the
-// session time (its test_layout_lists_the_dropped_pieces_in_display_order).
+// At a 131-column window the footer has 127 cells: statusbar.py at 120 dropped both reset times, the cost and the
+// session time (its test_layout_lists_the_dropped_pieces_in_display_order), and #414's `Branch →` is 7 cells wider
+// than the branch icon was. The tests below draw at 127 and 131 for it.
 test('the pieces a narrow window drops go on the hint line: each reset time under its bar, the rest in the gap before them', async ($, on) => {
   engine(on)
   await start($)
 
-  const bar = await drawnLine($, STATUS(120))
-  const row = await drawnLine($, HINT_ROW(HINT, 124))
+  const bar = await drawnLine($, STATUS(127))
+  const row = await drawnLine($, HINT_ROW(HINT, 131))
   expect(bar).not.toContain('2h10m')
   expect(row).toStartWith(`${HINT}  `)
   expect(hintColumn(row, '2h10m', 0)).toBe(blockColumn(bar, '5H'))
   expect(hintColumn(row, '3d4h', 0)).toBe(blockColumn(bar, '7D'))
   // The 7D reset holds the margin, so the cost and the session time end a separator before the 5H reset.
   expect(row).toContain(`$ 1.23 │ ${CLOCK} 1h33m │ 2h10m`)
-  expect(cellsOf(row)).toBeLessThanOrEqual(124 - MARGIN - HINT_X)
+  expect(cellsOf(row)).toBeLessThanOrEqual(131 - MARGIN - HINT_X)
 })
 
 /** The bar and the hint line at a window of `columns`, the hint the default one (no mode label). */
@@ -158,7 +159,7 @@ test('the pieces keep the bar\'s colours, and the separator is the text colour',
   engine(on)
   await start($)
 
-  const ui = await $.ui.mount(HINT_ROW(HINT, 124))
+  const ui = await $.ui.mount(HINT_ROW(HINT, 131))
   expect((await ui.find({ type: 'Text', text: /^\$ $/ }))?.props.color).toBe(INK.success)
   expect((await ui.find({ type: 'Text', text: /^1\.23$/ }))?.props.color).toBe(INK.text)
   expect((await ui.find({ type: 'Text', text: /^ │ $/ }))?.props.color).toBe(INK.text)
@@ -172,11 +173,11 @@ test('the live permission mode says how wide the label in front of the hint is',
   let mode: string | undefined = 'plan'
   engine(on, { mode: () => mode })
   await start($)
-  const bar = await drawnLine($, STATUS(120))
+  const bar = await drawnLine($, STATUS(127))
 
   for (const [now, label] of [['plan', 17], ['acceptEdits', 21], ['bypassPermissions', 27]] as const) {
     mode = now
-    const row = await drawnLine($, HINT_ROW(BYPASS, 124))
+    const row = await drawnLine($, HINT_ROW(BYPASS, 131))
     expect([now, row.startsWith(`${SHIELD} ${BYPASS}  `)]).toEqual([now, true])
     expect([now, hintColumn(row, '2h10m', label)]).toEqual([now, blockColumn(bar, '5H')])
   }
@@ -187,7 +188,7 @@ test('the hint line redraws when the figures change, with no file to read', asyn
   engine(on, { usage: () => usage({ cost: { usd: cost } }) })
   await start($)
 
-  const ui = await $.ui.mount(HINT_ROW(HINT, 124))
+  const ui = await $.ui.mount(HINT_ROW(HINT, 131))
   expect(await line(ui as never)).toContain('$ 1.23')
 
   cost = 2.5
@@ -233,14 +234,14 @@ test('the bar steps aside for a status line command that prints, and the hint li
   await start($)
 
   // Non-null `text`: the command's output, untouched, as the engine draws it.
-  expect(await drawnLine($, STATUS(120, 'cmd-out'))).toBe('engine cmd-out')
+  expect(await drawnLine($, STATUS(127, 'cmd-out'))).toBe('engine cmd-out')
   await time.advance(100)
-  expect(await drawnLine($, HINT_ROW(HINT, 124))).toBe(`engine ${HINT}`)
+  expect(await drawnLine($, HINT_ROW(HINT, 131))).toBe(`engine ${HINT}`)
 
   // Null (no command, an empty or failing one, or none printed yet): the mod's bar, and its pieces on the hint line.
-  expect(await drawnLine($, STATUS(120))).toContain('Doofess/claude-setup')
+  expect(await drawnLine($, STATUS(127))).toContain('Doofess/claude-setup')
   await time.advance(100)
-  expect(await drawnLine($, HINT_ROW(HINT, 124))).toContain('$ 1.23')
+  expect(await drawnLine($, HINT_ROW(HINT, 131))).toContain('$ 1.23')
 })
 
 // Nothing draws the hint line again for the status line's own props, so the status line's draw tells it, through
@@ -250,16 +251,16 @@ test('a hint line already drawn loses the pieces as soon as a status line comman
   const time = engine(on)
   await start($)
 
-  const hint = await $.ui.mount(HINT_ROW(HINT, 124))
+  const hint = await $.ui.mount(HINT_ROW(HINT, 131))
   expect(await line(hint as never)).toContain('$ 1.23')
 
   // The command's first output arrives: the status line is asked again, the hint line is not.
-  await drawnLine($, STATUS(120, 'cmd-out'))
+  await drawnLine($, STATUS(127, 'cmd-out'))
   await time.advance(100)
   expect(await line(hint as never)).toBe(`engine ${HINT}`)
 
   // It prints nothing now (`text` null again): the bar is back, and its pieces with it.
-  await drawnLine($, STATUS(120))
+  await drawnLine($, STATUS(127))
   await time.advance(100)
   expect(await line(hint as never)).toContain('$ 1.23')
   await hint.unmount()
@@ -280,9 +281,9 @@ test('a write refused while a draw still runs is made again a moment later', asy
   })
   await start($)
 
-  const hint = await $.ui.mount(HINT_ROW(HINT, 124))
+  const hint = await $.ui.mount(HINT_ROW(HINT, 131))
   refuse = 2
-  await drawnLine($, STATUS(120, 'cmd-out'))
+  await drawnLine($, STATUS(127, 'cmd-out'))
   await time.advance(1)
   expect(await line(hint as never)).toContain('$ 1.23')
   await time.advance(200)
@@ -335,7 +336,7 @@ test('idle, a pill hint keeps the placed row, its pill the hook\'s own inverted 
   const commands = ran(on)
   await start($)
 
-  const ui = await $.ui.mount(HINT_ROW('1 shell', 124))
+  const ui = await $.ui.mount(HINT_ROW('1 shell', 131))
   expect(await ui.find({ type: 'Text', text: /^engine / })).toBeUndefined()
   const pill = await ui.find({ type: 'Text', text: /^1 shell$/ })
   expect(pill?.props.inverse).toBe(true)

@@ -726,8 +726,11 @@ const barAtom = atom({ plugin: 'better-tui', key: 'bar' } as const, null as BarD
  */
 const footerAtom = atom({ plugin: 'better-tui', key: 'footer' } as const, null as { columns: number; aside: boolean } | null)
 
-/** The bar's layout at a footer width, drawn in colour or not and with icons or words. */
-type LayoutAt = (columns: number, colourless: boolean, icons: boolean) => Layout
+/**
+ * The bar's layout at a footer width, drawn in colour or not, with the Nerd Font icons or the Symbol icons, and with
+ * the repo's ⚷ or `Repo →`.
+ */
+type LayoutAt = (columns: number, colourless: boolean, icons: boolean, repoGlyph: boolean) => Layout
 
 /**
  * The bar laid out from the figures and the background, the one layout the status line and the hint line both draw:
@@ -742,8 +745,8 @@ const barLayout = derive([barAtom, backgroundAtom], (data, background): LayoutAt
 
   const made = new Map<string, Layout>()
 
-  return (columns, colourless, icons) => {
-    const key = `${columns} ${colourless} ${icons}`
+  return (columns, colourless, icons, repoGlyph) => {
+    const key = `${columns} ${colourless} ${icons} ${repoGlyph}`
     let out = made.get(key)
 
     if (out === undefined) {
@@ -752,7 +755,7 @@ const barLayout = derive([barAtom, backgroundAtom], (data, background): LayoutAt
         made.clear()
       }
 
-      out = layout(data, colourless ? NO_BAR_INK : inkFor(background).bar, icons, columns)
+      out = layout(data, colourless ? NO_BAR_INK : inkFor(background).bar, icons, columns, repoGlyph)
       made.set(key, out)
     }
 
@@ -1013,8 +1016,40 @@ async function noGlyphsBySetting($: EngineInterface): Promise<boolean | undefine
   return set === '1' || set === '0' ? set === '0' : undefined
 }
 
-/** Whether the font lacks the Nerd Font glyphs, as last found; undefined until found. */
-type Glyphs = { none?: boolean }
+/**
+ * Whether the font lacks the Nerd Font glyphs, and whether it draws the repo's Symbol icon ⚷ (`repo`), as last found;
+ * each undefined until found.
+ */
+type Glyphs = { none?: boolean; repo?: boolean }
+
+/**
+ * Whether the terminal's fonts draw ⚷ (U+26B7), the repo's Symbol icon (#414): not on Linux, whose standard font
+ * (DejaVu Sans Mono) has none, the bar drawing `Repo →` there; Windows Terminal draws it from Segoe UI Symbol, under
+ * WSL too (the Fable agent's DirectWrite probe of 2026-12-19). The platform is the engine's (d.ts SessionInfo.platform,
+ * 2.1.352); where it cannot be read, ⚷.
+ */
+async function repoGlyphIn($: EngineInterface): Promise<boolean> {
+  const info = await $.session.info().catch(() => undefined)
+  return info?.platform !== 'linux'
+}
+
+/**
+ * Whether a bar draw has ⚷: as the session's start found it. After a hot reload, until found, `Repo →`, which any font
+ * draws; it is found after the draw, as the font is (drawnGlyphs), and the bar drawn again.
+ */
+async function drawnRepoGlyph($: EngineInterface, glyphs: Glyphs, pending: Set<string>): Promise<boolean> {
+  if (glyphs.repo !== undefined) {
+    return glyphs.repo
+  }
+
+  await read($, fontFound)
+  afterDraw($, pending, 'repoGlyph', async () => {
+    glyphs.repo ??= await repoGlyphIn($)
+    await update($, fontFound, n => n + 1)
+  })
+
+  return false
+}
 
 /** Bumped when the font is found after a draw that drew words for want of it (after a hot reload): those rows redraw. */
 const fontFound = atom({ plugin: 'better-tui', key: 'fontFound' } as const, 0)
@@ -1361,6 +1396,7 @@ export const register: Register = on => {
     // from which every colour the mod draws comes.
     const terminal = await readTerminal($)
     glyphs.none = await noGlyphsIn($, terminal)
+    glyphs.repo = await repoGlyphIn($)
     const found = await findBackground($, undefined, terminal)
     await useBackground($, found?.background)
     themed.background = undefined
@@ -2236,7 +2272,7 @@ export const register: Register = on => {
     }
 
     colouring.none ??= await noColourIn($)
-    const { line } = at(e.props.columns, colouring.none, !(await drawnGlyphs($, glyphs, waiting)))
+    const { line } = at(e.props.columns, colouring.none, !(await drawnGlyphs($, glyphs, waiting)), await drawnRepoGlyph($, glyphs, waiting))
     const { Text } = $.ui.resolve(e)
 
     // One Text, so a row narrower than the layout cuts its end instead of wrapping onto a second line.
@@ -2278,7 +2314,8 @@ export const register: Register = on => {
     const columns = e.viewport?.columns ?? 80
     colouring.none ??= await noColourIn($)
     // The status line's own width, as its last draw found it; before that draw, the footer's as the engine keeps it.
-    const record: Overflow = { ...laidAt(footer?.columns ?? columns - MARGIN, colouring.none, !none).overflow, label }
+    const repoGlyph = await drawnRepoGlyph($, glyphs, waiting)
+    const record: Overflow = { ...laidAt(footer?.columns ?? columns - MARGIN, colouring.none, !none, repoGlyph).overflow, label }
     const cells = [...shown].length
 
     const overflow: Overflow = record // for the closures below

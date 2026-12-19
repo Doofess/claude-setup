@@ -7,8 +7,7 @@
  * The line reads left to right: repo (owner/name), git branch │ model, a bolt, effort │ a context meter with tokens
  * used out of the auto-compact point │ the 5-hour and 7-day plan meters with the time until each resets │ cost │
  * how long the session has run. Each piece has a Nerd Font icon in front, or where the mod recognises no Nerd Font
- * (font.ts) a short word (ctx, 5H, 7D, and `Time :` before the session time); the repo, branch and model then carry
- * none.
+ * (font.ts) a Symbol icon (#414); the branch, with any font, the word label `Branch →`.
  */
 
 import type { BarData } from '../types'
@@ -58,7 +57,27 @@ const ICONS = {
   '7d': '\u{F073}',
   time: '\u{F0150}', // md-clock-outline, since fa-clock-o is the 5-hour window's
 } as const
-const LABELS = { effort: '·', ctx: 'ctx', '5h': '5H', '7d': '7D', time: 'Time' } as const
+
+/**
+ * The Symbol icons (#414, spec #409), where no Nerd Font is recognised: plain Unicode any font shows, one cell each in
+ * Claude Code's width count, none with the Emoji property (the scout's notes of 2026-12-19, icons-without-nerd-font).
+ * The repo's ⚷ (CHIRON) is in the text colour; the rest take their Nerd Font icons' colours.
+ */
+const SYMBOLS = {
+  repo: '\u26B7', // ⚷
+  model: '\u273B', // ✻
+  effort: '\u21AF', // ↯
+  ctx: '\u2261', // ≡
+  '5h': '\u25F7', // ◷
+  '7d': '\u25A6', // ▦
+  time: '\u25F4', // ◴, not the 5-hour window's ◷
+} as const
+
+/** The plan meters' names, after their icons. */
+const WINDOWS = { '5h': '5H', '7d': '7D' } as const
+
+/** A word label's arrow (the owner's Q11 and Q17): `Branch → main`, `Repo → owner/name`. */
+const ARROW = ' → '
 
 /** The status bar's model icon (md-robot): the agent rows draw it before an agent's model too. */
 export const ROBOT = ICONS.model
@@ -184,11 +203,13 @@ export function shortRepo(repo: string, room: number): string {
 /** `text` in at most `room` cells, cut with an ellipsis (one letter at least). */
 const cutEnd = (text: string, room: number) => (cellsOf(text) <= room ? text : `${[...text].slice(0, Math.max(room - 1, 1)).join('')}…`)
 
-function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number): Segment[] {
+function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number, repoGlyph: boolean): Segment[] {
   const out: Segment[] = []
   const span = (text: string, colour: string | undefined, bold = false): Span => ({ text, colour: colour ?? null, bold })
-  // A marker (icon or word) in front of a piece, in `colour`, the text colour by default; none where the set has none.
-  const mark = (marker: string | undefined, colour?: string): Span[] => (marker ? [span(`${marker} `, colour ?? ink.text)] : [])
+  // An icon in front of a piece, and the space after it, in `colour`, the text colour by default.
+  const mark = (icon: string, colour?: string): Span[] => [span(`${icon} `, colour ?? ink.text)]
+  // A word label in front of a piece: the word in `colour`, the arrow (and the piece) in the text colour.
+  const label = (word: string, colour: string | undefined): Span[] => [span(word, colour), span(ARROW, ink.text)]
   let left = shrink
 
   if (data.repo !== undefined) {
@@ -196,28 +217,31 @@ function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number): S
     const icon = data.repo.kind === 'github' ? ICONS.github : data.repo.kind === 'gitlab' ? ICONS.gitlab : ICONS.git
     const repo = left > 0 ? shortRepo(data.repo.path, cellsOf(data.repo.path) - left) : data.repo.path
     left -= cellsOf(data.repo.path) - cellsOf(repo)
-    out.push({ spans: [...mark(icons ? icon : undefined, colour), span(repo, colour)], priority: 0, group: G_PLACE, role: '' })
+    // The Nerd Font icon in the repo's colour; else ⚷ in the text colour, or `Repo →` where ⚷ cannot be drawn.
+    const marker = icons ? mark(icon, colour) : repoGlyph ? mark(SYMBOLS.repo) : label('Repo', ink.text)
+    out.push({ spans: [...marker, span(repo, colour)], priority: 0, group: G_PLACE, role: '' })
   }
 
   if (data.branch !== undefined) {
     // What the repo at its shortest cannot give up comes off the branch's end, so the line fits its row: one too wide
     // would be cut by the engine at the row's edge, through the context meter (live check of #322 at 80 columns).
     const branch = left > 0 ? cutEnd(data.branch, cellsOf(data.branch) - left) : data.branch
-    // The branch icon is the meters' yellow; the name stays in the text colour.
-    out.push({ spans: [...mark(icons ? ICONS.branch : undefined, ink.meterMid), span(branch, ink.text)], priority: 0, group: G_PLACE, role: '' })
+    // A word label with any font (#414): `Branch` in the meters' yellow, the arrow and the name in the text colour.
+    out.push({ spans: [...label('Branch', ink.meterMid), span(branch, ink.text)], priority: 0, group: G_PLACE, role: '' })
   }
 
   if (data.model !== undefined) {
     const role = modelRole(data.model.id) ?? modelRole(data.model.label)
+    const icon = icons ? ICONS.model : SYMBOLS.model
 
     if (role === 'fable') {
       // Fable's name in a gold gradient, gold to amber, bold (goldStops); the robot takes the first letter's colour.
       const stops = goldStops(cellsOf(data.model.label))
       const letters = [...data.model.label].map((c, i) => span(c, ink[GOLD[stops[i] as number] as Role], true))
-      out.push({ spans: [...mark(icons ? ICONS.model : undefined, letters[0]?.colour ?? undefined), ...letters], priority: 0, group: G_MODEL, role: '' })
+      out.push({ spans: [...mark(icon, letters[0]?.colour ?? undefined), ...letters], priority: 0, group: G_MODEL, role: '' })
     } else {
       const colour = role === undefined ? ink.text : ink[role]
-      out.push({ spans: [...mark(icons ? ICONS.model : undefined, colour), span(data.model.label, colour, true)], priority: 0, group: G_MODEL, role: '' })
+      out.push({ spans: [...mark(icon, colour), span(data.model.label, colour, true)], priority: 0, group: G_MODEL, role: '' })
     }
 
     if (data.effort !== undefined) {
@@ -232,10 +256,9 @@ function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number): S
           : level === 'max'
             ? letters.map((c, i) => span(c, ink[RAINBOW[1 + (i % 3)] as Role]))
             : [span(data.effort, role === undefined ? ink.text : ink[role])]
-      // The bolt takes the level's colour (max's: the rainbow's red); the word's dot stays in the text colour.
+      // The bolt takes the level's colour (max's: the rainbow's red).
       const bolt = level === 'max' ? ink.rainbowRed : role === undefined ? ink.text : ink[role]
-      const marker = icons ? mark(ICONS.effort, bolt) : mark(LABELS.effort)
-      out.push({ spans: [...marker, ...word], priority: 0, group: G_MODEL, role: '' })
+      out.push({ spans: [...mark(icons ? ICONS.effort : SYMBOLS.effort, bolt), ...word], priority: 0, group: G_MODEL, role: '' })
     }
   }
 
@@ -243,11 +266,10 @@ function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number): S
     const level = levelOf(pct)
     const fill = ink[FILLS[level]]
     const filled = Math.max(0, Math.min(8, halfUp((pct / 100) * 8)))
-    const marker = icons ? ICONS[key] : LABELS[key]
 
     return [
-      ...mark(marker, fill),
-      ...(name !== '' && icons ? [span(name, fill), span(' ', undefined)] : []),
+      ...mark(icons ? ICONS[key] : SYMBOLS[key], fill),
+      ...(name !== '' ? [span(name, fill), span(' ', undefined)] : []),
       ...(filled > 0 ? [span(BLOCK.repeat(filled), fill)] : []),
       ...(filled < 8 ? [span(BLOCK.repeat(8 - filled), ink.tracks[level])] : []),
       span(` ${halfUp(pct)}%${detail === '' ? '' : `  ${detail}`}`, fill),
@@ -272,7 +294,7 @@ function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number): S
 
     // Past its reset with no new report, the window is empty again and its reset time unknown.
     const past = plan.resetsAt !== undefined && plan.resetsAt <= data.now
-    out.push({ spans: meter(mark5, past ? 0 : plan.percent, '', LABELS[mark5]), priority: meterPriority, group, role: `meter:${mark5}` })
+    out.push({ spans: meter(mark5, past ? 0 : plan.percent, '', WINDOWS[mark5]), priority: meterPriority, group, role: `meter:${mark5}` })
 
     if (plan.resetsAt !== undefined && !past) {
       out.push({ spans: [span(fmtReset(plan.resetsAt, data.now), ink.text)], priority: resetPriority, group, role: `reset:${mark5}` })
@@ -286,16 +308,8 @@ function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number): S
 
   if (typeof data.startedAt === 'number' && Number.isFinite(data.startedAt) && data.now >= data.startedAt) {
     const time = fmtSession(data.now - data.startedAt)
-    // In icons the clock and the time are the repo's violet; in words `Time` keeps that colour and ` : ` and the time
-    // are the text colour, as an agent row's `Subagent →` (#389, the owner's).
-    out.push({
-      spans: icons
-        ? [...mark(ICONS.time, ink.permission), span(time, ink.permission)]
-        : [span(LABELS.time, ink.permission), span(' : ', ink.text), span(time, ink.text)],
-      priority: P_TIME,
-      group: G_TIME,
-      role: '',
-    })
+    // The clock and the time are the repo's violet.
+    out.push({ spans: [...mark(icons ? ICONS.time : SYMBOLS.time, ink.permission), span(time, ink.permission)], priority: P_TIME, group: G_TIME, role: '' })
   }
 
   return out
@@ -421,9 +435,10 @@ function overflowOf(row: Segment[], kept: Segment[], separator: Span, pull: stri
  * comes off the branch's end. Where the line is too wide even then, the repo goes and the branch takes back what room
  * it leaves (the owner's Q89, #317: the repo does not change in a session, and the branch tells worktrees and pull
  * requests apart), so the model, its effort and the context stay whole where they can; past that the engine cuts the
- * line at the row's edge.
+ * line at the row's edge. `icons`: the Nerd Font icons, else the Symbol icons (#414), with `Repo →` for the repo's ⚷
+ * where `repoGlyph` says the font cannot draw it.
  */
-export function layout(data: BarData, ink: BarInk, icons: boolean, room: number): Layout {
+export function layout(data: BarData, ink: BarInk, icons: boolean, room: number, repoGlyph = true): Layout {
   const separator: Span = { text: SEPARATOR, colour: ink.text ?? null, bold: false }
   const fitted = (rowOf: (shrink: number) => Segment[]) => {
     let row = rowOf(0)
@@ -437,8 +452,8 @@ export function layout(data: BarData, ink: BarInk, icons: boolean, room: number)
 
     return { row, kept, fits: width(join(kept, separator)) <= room }
   }
-  const whole = fitted(shrink => segments(data, ink, icons, shrink))
-  const { row, kept } = whole.fits ? whole : fitted(shrink => segments({ ...data, repo: undefined }, ink, icons, shrink))
+  const whole = fitted(shrink => segments(data, ink, icons, shrink, repoGlyph))
+  const { row, kept } = whole.fits ? whole : fitted(shrink => segments({ ...data, repo: undefined }, ink, icons, shrink, repoGlyph))
 
   const pull = data.repo?.kind === 'github' ? `https://github.com/${data.repo.path}/pull/` : undefined
 
