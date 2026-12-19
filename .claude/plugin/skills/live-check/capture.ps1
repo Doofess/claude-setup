@@ -619,12 +619,15 @@ function Send-Then {
     Start-Sleep -Milliseconds ($BurstAfter * 1000)
     return
   }
+  # Why a wait file keeps the hold from ending it (#411, Q34): that turn waits, then stops its held agent with
+  # TaskStop, so its Stop comes once the agent's row reads "(stopped)", the picture it is for.
+  $stopsItsAgent = $Then -match 'livecheck-wait-\d+\.txt'
   $deadline = (Get-Date).AddSeconds($TurnWait)
   while ((Get-Date) -lt $deadline) {
     if ((Read-Turns).Count -gt $ended.Count) { Write-Output 'second turn ended: its Stop hook ran'; $script:thenEnded = $true; return }
     # Why a hold ends it (#236): the engine ends a turn only once its background agents finish, so a held agent's
     # turn has no Stop before the capture.
-    if ($Tools -and (Read-Held) -gt $heldBefore) {
+    if ($Tools -and -not $stopsItsAgent -and (Read-Held) -gt $heldBefore) {
       Write-Output "second turn's agent is held: its Read of livecheck-hold.txt waits for the capture"
       $script:thenEnded = $true; return
     }

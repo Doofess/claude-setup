@@ -3,36 +3,47 @@ python -I -S hold.py <hold marker> <settings file> [longest wait in seconds, 300
 
 A Read of a file named livecheck-hold.txt (any folder, any case) appends a line to the hold marker, then waits while the
 demo's settings file is there, so the agent that made the Read is still running, its row on screen, when capture.ps1
-takes the picture; stop-demo.ps1 removes the settings file, which ends the wait. Every other call passes at once. It
-prints nothing and always exits 0, so the demo's allow rules alone decide the Read and the demo shows no hook error.
+takes the picture; stop-demo.ps1 removes the settings file, which ends the wait. A Read of livecheck-wait-<s>.txt waits
+s seconds, at most the longest wait, and notes nothing: a turn's timer, so it can stop its held agent later. Every other
+call passes at once. It prints nothing and always exits 0, so the demo's allow rules alone decide the Read and the demo
+shows no hook error.
 """
 
 import json
 import os
+import re
 import sys
 import time
 
 HOLD_FILE = "livecheck-hold.txt"
+WAIT_FILE = re.compile(r"livecheck-wait-(\d{1,6})\.txt")
 
 
-def held(raw):
-    """Whether the hook's input is a Read of the hold file."""
+def read_name(raw):
+    """The lowercase file name the hook's Read is of, or "" when the input is no Read of a file."""
     try:
         call = json.loads(raw.decode("utf-8"))
         path = call.get("tool_input", {}).get("file_path") or ""
     except (ValueError, AttributeError, UnicodeDecodeError):
-        return False
-    return isinstance(path, str) and os.path.basename(path.replace("\\", "/")).lower() == HOLD_FILE
+        return ""
+    return os.path.basename(path.replace("\\", "/")).lower() if isinstance(path, str) else ""
 
 
 def main(argv):
     try:
         marker, settings = argv[1], argv[2]
         longest = float(argv[3]) if len(argv) > 3 else 300.0
-        if not held(sys.stdin.buffer.read()):
+        name = read_name(sys.stdin.buffer.read())
+        wait = WAIT_FILE.fullmatch(name)
+        if wait:
+            # Why at most the longest wait (#411): the hook's timeout outlives it, so the engine never cuts a wait short.
+            # Why no marker: the hold marker ends capture.ps1's wait for the turn, and this turn is still running.
+            longest = min(float(wait.group(1)), longest)
+        elif name == HOLD_FILE:
+            with open(marker, "a", encoding="utf-8") as f:
+                f.write("held\n")
+        else:
             return 0
-        with open(marker, "a", encoding="utf-8") as f:
-            f.write("held\n")
         # Why a longest wait: a kept demo nobody stops would otherwise hold its agent, and this python, for good.
         deadline = time.monotonic() + longest
         while os.path.exists(settings) and time.monotonic() < deadline:
