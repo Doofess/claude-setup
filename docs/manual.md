@@ -97,8 +97,8 @@ The font is read when the session starts, so a font change needs a restart. In a
 
 - **The welcome logo** is the mod's, its mascot in Claude orange on your background, its lines Claude Code's
   (the version, the model and plan, the folder); what Claude Code must still show there (an expired trial, Remote
-  Control's `/rc`) it draws on a line of its own under the logo. Where
-  the session runs as an agent (`--agent`), the logo stays Claude Code's. The spinner stays Claude Code's too: its
+  Control's `/rc`) it draws on a line of its own under the logo. In a session run as an agent (`--agent`) the folder
+  line starts `@<agent> · `, as Claude Code's does, and the agent's name in the prompt's border stays Claude Code's. The spinner stays Claude Code's too: its
   elapsed time, tokens and effort reach no mod.
 - **Your prompts** become a coloured card headed with the time you sent them, so you can find your own messages again.
 - **Slash-command output** gets a violet card of its own. A command row the engine hands to the mod (one queued while
