@@ -98,8 +98,8 @@ test('a running row and a done row: the icon and the verb in the permission colo
 })
 
 test('rows that never fold into a count line: the icon and the verb in the permission colour', async ($, on) => {
-  // Reads, searches and (in fullscreen) shell commands fold into the engine's ToolGroup line, which the mod leaves
-  // alone (the user's decision of 2026-12-06); these rows stay the mod's, AskUserQuestion's among them.
+  // Reads, searches and (in fullscreen) shell commands fold into the engine's ToolGroup line, which the mod redraws
+  // only in Claude Code's words (#419); these rows stay the mod's, AskUserQuestion's among them.
   engine(on)
 
   const rows: [string, unknown, RegExp, RegExp][] = [
@@ -450,6 +450,41 @@ for (const background of ['#0C0C0C', '#f6f5f3']) {
   })
 }
 
+/**
+ * The search Claude Code drew folded with a read: one Grep, then one Read (2.1.353, the live check of 2026-12-19 on
+ * #419, picture dark-base.png in the lead's scratchpad `results\`, after "grep this folder for beta, then read d.txt
+ * alone"). Each call's input is the d.ts 2.1.353 tool input (Grep at 26391, `pattern`; Read's `file_path`), its call
+ * the ToolGroupCall at 21370.
+ */
+const SEARCH_THEN_READ = [CALL('Grep', { pattern: 'beta' }), CALL('Read', { file_path: 'C:/dev/d.txt' })]
+
+for (const background of ['#0C0C0C', '#f6f5f3']) {
+  test(`on ${background} the folded line of a search then a read keeps Claude Code's words, its counts bold, in the palette's dim grey at 4.5:1`, async ($, on) => {
+    // Claude Code's line (2.1.353, dark-base.png): `Searched for 1 pattern, read 1 file`, two cells in, its two counts
+    // bold, all in #a8a8a8 on #0C0C0C, which reads 2.18:1 on a light terminal (agent-wiki
+    // claude-setup/2026-12-18-better-tui-bundled-font.md, the live check of 2026-12-19). `Searched for` is in the 2.1.353
+    // binary's string pool at offset 113073453; its JS is no text there, so no plural, order or other count wording is.
+    world(on, { env: { TERMINAL_BACKGROUND: background } })
+    await start($)
+    const ink = palette(background.toLowerCase())
+
+    const ui = await $.ui.mount(GROUP(SEARCH_THEN_READ))
+    expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeUndefined()
+    expect((await ui.find({ type: 'Box' }))?.text).toBe('  Searched for 1 pattern, read 1 file')
+    const counts = await ui.findAll({ type: 'Text', text: /^\d$/ })
+    expect(counts.map(count => [count.props.bold, count.props.color])).toEqual([
+      [true, ink.dim],
+      [true, ink.dim],
+    ])
+
+    for (const text of await ui.findAll({ type: 'Text' })) {
+      expect([text.text, text.props.color, text.props.dimColor, contrast(text.props.color as string, background.toLowerCase()) >= 4.5]).toEqual([text.text, ink.dim, undefined, true])
+    }
+
+    await ui.unmount()
+  })
+}
+
 /** Whether the engine's own drawing (the fixture's `engine` Text) stands where `mount` draws. */
 const drawnByEngine = async ($: Parameters<TestBody>[0], mount: Parameters<Parameters<TestBody>[0]['ui']['mount']>[0]) => {
   const ui = await $.ui.mount(mount)
@@ -464,9 +499,21 @@ test("a folded line the mod does not know is Claude Code's: other calls, a live,
   await start($)
 
   expect(await drawnByEngine($, GROUP(READS))).toBe(false)
-  // Searches and shell commands: words the mod has no picture of.
-  expect(await drawnByEngine($, GROUP([CALL('Grep', { pattern: 'x' })]))).toBe(true)
+  expect(await drawnByEngine($, GROUP(SEARCH_THEN_READ))).toBe(false)
+  // Searches and shell commands but one search then one read: words, plurals and orders the mod has no picture of.
+  const [grep, read] = SEARCH_THEN_READ as [(typeof SEARCH_THEN_READ)[number], (typeof SEARCH_THEN_READ)[number]]
+  expect(await drawnByEngine($, GROUP([grep]))).toBe(true)
+  expect(await drawnByEngine($, GROUP([read, grep]))).toBe(true)
+  expect(await drawnByEngine($, GROUP([grep, ...READS]))).toBe(true)
+  expect(await drawnByEngine($, GROUP([grep, CALL('Grep', { pattern: 'gamma' }), read]))).toBe(true)
+  expect(await drawnByEngine($, GROUP([CALL('Glob', { pattern: '*.txt' }), read]))).toBe(true)
+  expect(await drawnByEngine($, GROUP([CALL('Grep', {}), read]))).toBe(true)
+  expect(await drawnByEngine($, GROUP([grep, CALL('Read', {})]))).toBe(true)
   expect(await drawnByEngine($, GROUP([...READS, CALL('Bash', { command: 'ls' })]))).toBe(true)
+  // A search still running, failed or stopped beside its read.
+  for (const state of [{ isRunning: true }, { isErrored: true }, { isInterrupted: true }]) {
+    expect([state, await drawnByEngine($, GROUP([{ ...grep, ...state }, read]))]).toEqual([state, true])
+  }
   // The live group (it can show the current task's summary), an unfolded one, one holding more than its calls.
   expect(await drawnByEngine($, GROUP(READS, { isActive: true }))).toBe(true)
   expect(await drawnByEngine($, GROUP(READS, { isExpanded: true }))).toBe(true)

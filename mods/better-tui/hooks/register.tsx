@@ -2186,7 +2186,8 @@ export const register: Register = on => {
     const none = await drawnGlyphs($, glyphs, waiting)
 
     // Every row the mod draws here puts its icon and verb in the permission colour, an Agent row's too. Reads, searches
-    // and (in fullscreen) shell commands fold into the engine's ToolGroup count line, which the mod leaves as it is.
+    // and (in fullscreen) shell commands fold into the engine's ToolGroup count line, which the ToolGroup hook below
+    // redraws in Claude Code's words or leaves to the engine.
     if (tool === 'Agent') {
       const columns = e.viewport?.columns ?? 120
       const running = isRunning === true
@@ -2310,7 +2311,7 @@ export const register: Register = on => {
   })
 
   // The folded line of a run of calls (d.ts 2.1.352 ToolGroup, 15459), drawn in the palette's dim grey where its calls
-  // are all reads (`groupTree`): only a finished group of calls alone, folded, takes a tree of the mod's (its
+  // are all reads, or one search then one read (`groupTree`): only a finished group of calls alone, folded, takes a tree of the mod's (its
   // `isCallsOnly`, which the d.ts asks of a hook that draws a group its own way); a live group, which can show the
   // current task's summary, an unfolded one, the other surfaces and NO_COLOR are the engine's, as is every other group.
   on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {

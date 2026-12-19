@@ -122,23 +122,50 @@ export function noticeTree(el: El, text: string, command: string | null, ink: In
   )
 }
 
+/** Whether a Grep call names a pattern (its input's `pattern`, d.ts 2.1.353 Grep input at 26391). */
+const hasPattern = (input: unknown) => {
+  const pattern = typeof input === 'object' && input !== null ? (input as { pattern?: unknown }).pattern : undefined
+  return typeof pattern === 'string' && pattern !== ''
+}
+
 /**
  * The folded line of a group of reads, `Read 2 files`, two cells in, its count bold, all in the dim grey, as Claude
  * Code draws it (2.1.348 and 2.1.353 pictures: docs/images/session-cards.png, the Fable agent's redraw-01.png; the
- * d.ts 2.1.352 ToolGroup's own example, `Read 3 files`, at 15448). Undefined for a group holding any other call, one
- * still running, failed or stopped, or reads that do not each name a file of their own (whether Claude Code counts the
- * same file twice, no picture shows): its words are the engine's.
+ * d.ts 2.1.352 ToolGroup's own example, `Read 3 files`, at 15448). One search then one read is drawn as
+ * `Searched for 1 pattern, read 1 file`, its two counts bold, the one such line a picture shows (2.1.353, the live
+ * check of 2026-12-19 on #419, dark-base.png; `Searched for` in the binary's string pool at offset 113073453).
+ * Undefined for a group holding any other call or order of calls, more than one search, a search and more than one
+ * read (no picture shows their plurals or order), one still running, failed or stopped, or reads that do not each name
+ * a file of their own (whether Claude Code counts the same file twice, no picture shows): its words are the engine's.
  */
 export function groupTree(el: El, calls: readonly Call[], ink: Ink) {
   const { Box, Text } = el
+
+  if (calls.some(call => call.isRunning || call.isErrored || call.isInterrupted)) {
+    return undefined
+  }
+
+  const [search, read] = calls
+
+  if (calls.length === 2 && search?.tool === 'Grep' && hasPattern(search.input) && read?.tool === 'Read' && readPath(read.input) !== undefined) {
+    return (
+      <Box flexDirection="row">
+        <Text color={ink.dim}>{'  Searched for '}</Text>
+        <Text color={ink.dim} bold>
+          1
+        </Text>
+        <Text color={ink.dim}>{' pattern, read '}</Text>
+        <Text color={ink.dim} bold>
+          1
+        </Text>
+        <Text color={ink.dim}>{' file'}</Text>
+      </Box>
+    )
+  }
+
   const paths = calls.map(call => readPath(call.input))
 
-  if (
-    calls.length === 0 ||
-    calls.some(call => call.tool !== 'Read' || call.isRunning || call.isErrored || call.isInterrupted) ||
-    paths.some(path => path === undefined) ||
-    new Set(paths).size !== paths.length
-  ) {
+  if (calls.length === 0 || calls.some(call => call.tool !== 'Read') || paths.some(path => path === undefined) || new Set(paths).size !== paths.length) {
     return undefined
   }
 
