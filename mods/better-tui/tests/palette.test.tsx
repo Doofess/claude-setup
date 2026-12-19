@@ -118,6 +118,7 @@ const TODAY = {
   autoAccept: '#af87ff', // autoAccept: xhigh
   ide: '#4c8ad1', // ide: Sonnet
   fable: '#ff0b00', // the mod's own red (#407): Fable on an agent row
+  pill: '#00cccc', // background: the background-tasks pill's words at rest (#420)
   // statusbar.py's 24-bit effect colours (#322, Q82): xhigh's shimmer light, max's rainbow, Fable's gold gradient.
   autoAcceptShimmer: '#d0b4ff',
   rainbowRed: '#eb5f57',
@@ -443,7 +444,7 @@ const RELEASED: Record<string, Record<string, string>> = {
 
 test("1.1.2's colours stay but Fable's and the pill's: every one on a dark background, every one but the orange family's on a light one", () => {
   // #385: only the orange family on a light background changes (TODAY holds #0C0C0C's); #407 makes Fable's magenta a
-  // red on every background (its tests above); #420 drops the pill's grey, the pill drawn in the theme's own key.
+  // red on every background (its tests above); #420 makes the pill's white grey the engine's cyan.
   for (const [background, colours] of Object.entries(RELEASED)) {
     const p = palette(background) as Record<string, string>
     const changed = ['fable', 'fableMark', 'pill', ...(kindOf(background) === 'light' ? ['claude', 'claudeMark'] : [])]
@@ -640,9 +641,14 @@ test('with NO_COLOR set, no row draws a colour', async ($, on) => {
   expect((await everyRow($, on, { NO_COLOR: '1' })).filter(c => c !== undefined)).toEqual([])
 })
 
-test('the palette has no pill: the background-tasks pill is drawn in the theme\'s own key (#420)', () => {
-  for (const background of [REFERENCE, ...OTHERS]) {
-    expect([background, Object.keys(palette(background)).filter(role => role.startsWith('pill'))]).toEqual([background, []])
+test("the background-tasks pill is the engine's cyan on #0C0C0C and reads at 4.5:1 or more on every background the tests name (#420)", () => {
+  // The dark theme's `background` key, #00CCCC (PILL_COLOUR), drawn raw on a light terminal reads at about 1.8:1
+  // (the scout's 2026-12-19 note: 1.83:1 on #F6F5F3, 1.91:1 on #FAFAFA); corrected as every word, it reads.
+  expect(palette(REFERENCE).pill).toBe('#00cccc')
+
+  for (const background of [...FABLE_ON, ...FABLE_MID_GREYS, ...OTHERS]) {
+    const c = contrast(palette(background).pill, background)
+    expect([background, c >= 4.5 ? 'reads' : c]).toEqual([background, 'reads'])
   }
 })
 

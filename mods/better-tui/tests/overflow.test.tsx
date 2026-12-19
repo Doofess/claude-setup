@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { hintPieces, palette, placeRow, REFERENCE } from '../hooks/register'
+import { hintPieces, PILL_COLOUR, palette, placeRow, REFERENCE } from '../hooks/register'
 import { copy, engine, HINT_ROW, measure, NOW, type On, type Raise, STATUS, start, USER_SETTINGS, usage } from './engine'
 
 /** The palette on the dark reference background, which a session that finds no other draws on. */
@@ -330,19 +330,13 @@ const ran = (on: On) => {
   return commands
 }
 
-/**
- * The engine's pill at rest (#420): its words in the theme's `background` key, the dark theme's cyan, inverted only
- * while hovered or selected. Read from 2.1.310's source (the live-check skill's "Engine surfaces a mod cannot change");
- * the retired custom:clear set `background` to #F2F2F2 to make that pill white (agent-wiki
- * shared/notes/claude-code/2026-12-06-theme-light-mode-facts-2.1.337.md). A key the theme holds resolves as a colour
- * (2.1.337, the renderer's palette lookup at offset 307802146: shared/notes/claude-code/2026-12-06-terminal-bg-rgb-mod-reach-2.1.337.md;
- * d.ts 2.1.352 at 2406, `Color`, admits the string). The dark theme's cyan, rgb(0,204,204), is in 2.1.353's colour
- * strings at offset 108951245; 2.1.353's footer code is compiled, not text.
- */
-const PILL = 'background'
-
-for (const [name, env] of [['dark', {}], ['light', { TERMINAL_BACKGROUND: '#F6F5F3' }]] as const) {
-  test(`idle, a pill hint keeps the placed row, its pill the hook's own Button in the engine's pill colour at rest, on ${name}`, async ($, on) => {
+// The engine's pill at rest is PILL_COLOUR's (its source there): on the dark reference exactly #00CCCC, and on another
+// background that cyan corrected as every word the mod draws (palette.test.tsx holds its contrast).
+for (const [name, env, background] of [
+  ['dark', {}, REFERENCE],
+  ['light', { TERMINAL_BACKGROUND: '#F6F5F3' }, '#f6f5f3'],
+] as const) {
+  test(`idle, a pill hint keeps the placed row, its pill the hook's own Button in the engine's pill cyan, corrected, on ${name}`, async ($, on) => {
     engine(on, { mode: () => 'bypassPermissions', env })
     const commands = ran(on)
     await start($)
@@ -350,7 +344,8 @@ for (const [name, env] of [['dark', {}], ['light', { TERMINAL_BACKGROUND: '#F6F5
     const ui = await $.ui.mount(HINT_ROW('1 shell', 124))
     expect(await ui.find({ type: 'Text', text: /^engine / })).toBeUndefined()
     const pill = await ui.find({ type: 'Text', text: /^1 shell$/ })
-    expect(pill?.props.color).toBe(PILL)
+    expect(pill?.props.color).toBe(background === REFERENCE ? '#00cccc' : palette(background).pill)
+    expect(PILL_COLOUR).toBe('#00cccc')
     expect(pill?.props.inverse).toBeUndefined()
     expect(pill?.props.backgroundColor).toBeUndefined()
     expect(await ui.find({ type: 'Text', text: /^1\.23$/ })).toBeDefined()
@@ -387,7 +382,7 @@ test('the PR badge: its mark in the warning colour, its number in text and under
   await measure($)
   const pill = await $.ui.mount(HINT_ROW('PR #66 · 1 shell', 124))
   expect((await pill.find({ type: 'Text', text: /^#$/ }))?.props.color).toBe(INK.warningMark)
-  expect((await pill.find({ type: 'Text', text: /^1 shell$/ }))?.props.color).toBe(PILL)
+  expect((await pill.find({ type: 'Text', text: /^1 shell$/ }))?.props.color).toBe(INK.pill)
   expect(await pill.find({ type: 'Link' })).toBeUndefined()
   await pill.unmount()
 })

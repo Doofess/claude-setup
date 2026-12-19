@@ -23,13 +23,13 @@ import {
 } from './bar'
 import { envBackground, fragmentFolders, isSettingsText, readBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from './background'
 import { nerdFont, terminalFont, vscodeFont, vscodeSettings } from './font'
-import { type AgentColour, chipFill, chipOf, conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks, type Palette, type Role } from './colour'
+import { type AgentColour, chipFill, chipOf, conversions, correct, kindOf, PILL_COLOUR, palette, REFERENCE, REFERENCE_COLOURS, tracks, type Palette, type Role } from './colour'
 import { addPlugin, colourOf, type Definitions, definitions, keptColour, lookedUpBefore } from './definitions'
 import { folders, noColourIn } from './home'
 import { type Found, themeFor, type Themed } from './theme'
 
 export type { BarData, Overflow, Palette, Role, TurnRecord }
-export { chipFill, compactWindow, conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks }
+export { chipFill, compactWindow, conversions, correct, kindOf, PILL_COLOUR, palette, REFERENCE, REFERENCE_COLOURS, tracks }
 export { barInk, fmtReset, fmtSession, HEADROOM, layout, remoteRepo, settingsFiles, shortRepo } from './bar'
 export { envBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile }
 export { LIGHT_REFERENCE } from './background'
@@ -826,14 +826,6 @@ const PILL = new RegExp(
     ')$',
   'u',
 )
-
-/**
- * The engine's pill colour at rest: the theme's `background` key, the dark theme's cyan (the live-check skill's
- * "Engine surfaces a mod cannot change", read on 2.1.310; the dark theme's rgb(0,204,204) is in 2.1.353's colour strings
- * at offset 108951245). A key the theme holds resolves as a colour (2.1.337, the renderer's palette lookup at offset
- * 307802146), so the words follow the person's theme, dark or light.
- */
-const PILL_COLOUR = 'background'
 
 /** The PR badge as the hint line reads it: `PR #12`, or GitLab's `MR !12`. */
 const PR_BADGE = /^([PM]R) ([#!])(\d+)$/
@@ -2373,15 +2365,14 @@ export const register: Register = on => {
       )
     }
 
-    // The pill as the engine draws it at rest (#420): its words in the theme's `background` key, the dark theme's cyan,
-    // with no inverse (the engine's is inverted only while hovered or selected) and no fill; a press opens the background
-    // tasks list. The key follows the person's Claude Code theme, so it is no colour of the palette.
+    // The pill as the engine draws it at rest (#420): its words in the palette's pill, the engine's cyan (PILL_COLOUR)
+    // corrected to the background, with no inverse and no fill; a press opens the background tasks list.
     return (
       <Box flexDirection="row">
         {parts.map(part =>
           part.kind === 'pill' ? (
             <Button key="tasks" plain onPress={() => void $.command.run({ command: 'tasks' })}>
-              <Text color={colourless ? undefined : PILL_COLOUR}>{part.text}</Text>
+              <Text color={ink.pill}>{part.text}</Text>
             </Button>
           ) : (
             <Text>{run(part)}</Text>
