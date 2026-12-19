@@ -13,14 +13,15 @@ export type TurnRecord = { seq: number; durationMs: number; endedAt: number }
 export type PlanWindow = { percent: number; resetsAt?: number }
 
 /**
- * What the status bar shows, gathered on events and each minute: the repo (host kind and owner/name), the branch,
- * the model (id and display name), the effort (`stepped` once a request or `/effort` said it, after which the
+ * What the status bar shows, gathered on events and each minute: the repo (host kind and owner/name), the branch
+ * (`detached` where it is a detached commit's short sha), the model (id and display name), the effort (`stepped` once a request or `/effort` said it, after which the
  * settings are not read for it), the context (`tokens` of `window`; `compact` the auto-compact window), the plan
  * windows as last reported, the cost in dollars, when the session began and when these were gathered (ms).
  */
 export type BarData = {
   repo?: { kind: 'github' | 'gitlab' | 'other'; path: string }
   branch?: string
+  detached?: true
   model?: { id: string; label: string }
   effort?: string
   stepped?: boolean

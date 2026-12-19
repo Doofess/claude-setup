@@ -1364,6 +1364,8 @@ async function gatherNow($: EngineInterface, sources: Sources, effort?: string |
   const data: BarData = {
     ...(repo === undefined ? {} : { repo }),
     ...(branch === undefined ? {} : { branch }),
+    // A detached HEAD: the branch is the commit's short sha (#437 keeps its `Branch →`).
+    ...(branch !== undefined && !copy?.branch ? { detached: true as const } : {}),
     ...(id === '' ? {} : { model: sources.labelled }),
     ...(level === undefined ? {} : { effort: level }),
     ...(stepped ? { stepped } : {}),

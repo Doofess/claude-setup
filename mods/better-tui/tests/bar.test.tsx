@@ -283,20 +283,30 @@ test('with no Nerd Font a GitLab repo takes the one repo icon, ⚷ in the text c
 })
 
 // Linux's standard font (DejaVu Sans Mono) has no ⚷ (U+26B7); Windows Terminal draws it from Segoe UI Symbol, under WSL
-// too (the Fable agent's DirectWrite probe of 2026-12-19, Cascadia Mono and Consolas alike).
-for (const [platform, marker] of [
-  ['linux', 'Repo → '],
-  ['wsl', '⚷ '],
-  ['windows', '⚷ '],
-  ['macos', '⚷ '],
+// too (the Fable agent's DirectWrite probe of 2026-12-19, Cascadia Mono and Consolas alike). With no icon at all, one
+// arrow joins the repo and the branch (#437).
+for (const [platform, place] of [
+  ['linux', 'Repo → Doofess/claude-setup → main'],
+  ['wsl', '⚷ Doofess/claude-setup  Branch → main'],
+  ['windows', '⚷ Doofess/claude-setup  Branch → main'],
+  ['macos', '⚷ Doofess/claude-setup  Branch → main'],
 ] as const) {
-  test(`with no Nerd Font on ${platform} the repo reads \`${marker}<owner/name>\``, async ($, on) => {
+  test(`with no Nerd Font on ${platform} the repo and branch read \`${place}\``, async ($, on) => {
     engine(on, { env: { BETTER_TUI_NERD_FONT: '0' }, platform: () => platform })
     await start($)
 
-    expect((await drawn($, 200)).line).toStartWith(`${marker}Doofess/claude-setup  Branch → main │ ✻ Opus`)
+    expect((await drawn($, 200)).line).toStartWith(`${place} │ ✻ Opus`)
   })
 }
+
+test('with no icon at all a detached head in a repo keeps `Branch →` before its short sha', async ($, on) => {
+  // engine.tsx's `copy`, its branch null where HEAD is detached: d.ts 2.1.353 VcsWorkingCopy.branch (24133), "null
+  // where it is on none", with `revision` what is checked out.
+  engine(on, { env: { BETTER_TUI_NERD_FONT: '0' }, platform: () => 'linux', vcs: () => copy(undefined, null) })
+  await start($)
+
+  expect((await drawn($, 200)).line).toStartWith('Repo → Doofess/claude-setup  Branch → 0123456 │ ✻ Opus')
+})
 
 test('`Repo →` is in the text colour and the repo keeps its own', async ($, on) => {
   engine(on, { env: { BETTER_TUI_NERD_FONT: '0' }, platform: () => 'linux' })
@@ -1210,6 +1220,73 @@ const recordWhere = (test: (line: string) => boolean) => {
 
 /** Cells to the first meter block in `text` after `from`. */
 const blockAt = (text: string, from = 0) => [...text.slice(0, text.indexOf('█', from))].length
+
+// #437 (spec #409, the owner's decisions of 2026-12-19): with no icons at all (no Nerd Font, and no ⚷, as on Linux's
+// standard font) the repo and the branch read as one piece, `Repo → owner/name → main`, the branch's `Branch →` one
+// arrow in the text colour.
+test('with no icons at all the repo and the branch are joined by an arrow in the text colour', () => {
+  const { line } = layout(DEMO, BAR_INK, false, 200, false)
+
+  expect(textOf(line)).toStartWith('Repo → Doofess/claude-setup → main │ ✻ Opus ↯ high │ ')
+  expect(line.slice(0, 5)).toEqual([
+    { text: 'Repo', colour: INK.text, bold: false },
+    { text: ' → ', colour: INK.text, bold: false },
+    { text: 'Doofess/claude-setup', colour: INK.permission, bold: false },
+    { text: ' → ', colour: INK.text, bold: false },
+    { text: 'main', colour: INK.text, bold: false },
+  ])
+})
+
+// The owner's decisions 2 and 3, and the acceptance criterion's detached commit: each keeps `Branch → `.
+for (const [name, data, icons, repoGlyph, place] of [
+  // `textOf` reads the Nerd Font's GitHub icon as a space.
+  ['with the Nerd Font icons', DEMO, true, false, '  Doofess/claude-setup  Branch → main'],
+  ['with the ⚷ Symbol icon', DEMO, false, true, '⚷ Doofess/claude-setup  Branch → main'],
+  ['with no repo (no origin remote)', { ...DEMO, repo: undefined }, false, false, 'Branch → main'],
+  ['on a detached commit', { ...DEMO, branch: '0123456', detached: true }, false, false, 'Repo → Doofess/claude-setup  Branch → 0123456'],
+] as const) {
+  test(`${name} the branch keeps \`Branch →\``, () => {
+    expect(textOf(layout(data, BAR_INK, icons, 200, repoGlyph).line)).toStartWith(`${place} │ `)
+  })
+}
+
+// The 80-column live check's world (`narrow` above) at the layout: 37k of a 400k auto-compact window, no plan readings.
+const NARROW: BarData = {
+  repo: { kind: 'github', path: 'Doofess/claude-setup' },
+  branch: 'worktree-agent-ae6698831d44487a6',
+  model: { id: 'claude-opus-5-5', label: 'Opus 5.5' },
+  effort: 'high',
+  tokens: 37_000,
+  window: 1_000_000,
+  compact: 400_000,
+  plans: {},
+  now: NOW,
+}
+
+test('with no icons at all, narrower, the repo shortens first, then the branch\'s end, both arrows staying', () => {
+  // The owner's decision 4. The model, the effort and the context take 47 cells with their separators; `Repo → ` 7,
+  // the joining ` → ` 3, the repo 20 and the branch 32: 109 in all.
+  const rest = ' │ ✻ Opus 5.5 ↯ high │ ≡ ████████ 10%  37k/367k'
+  const at = (room: number) => textOf(layout(NARROW, BAR_INK, false, room, false).line)
+
+  expect(at(109)).toBe(`Repo → Doofess/claude-setup → worktree-agent-ae6698831d44487a6${rest}`)
+  // A cell short, the repo gives up its owner; 9 short, its name is cut.
+  expect(at(108)).toBe(`Repo → claude-setup → worktree-agent-ae6698831d44487a6${rest}`)
+  expect(at(100)).toBe(`Repo → claude-set… → worktree-agent-ae6698831d44487a6${rest}`)
+  // Once the repo is down to one letter, the branch's end goes.
+  expect(at(70)).toBe(`Repo → c… → worktree-a…${rest}`)
+  expect(at(61)).toBe(`Repo → c… → w…${rest}`)
+
+  for (let room = 109; room >= 61; room--) {
+    const line = at(room)
+    expect([room, [...line].length <= room, /^Repo → [^ ]+ → [^ ]+ │ ✻/.test(line)]).toEqual([room, true, true])
+  }
+})
+
+test('below the repo\'s last width the repo goes and the branch, alone, takes back `Branch →`', () => {
+  // A case the owner's decisions leave open (#437): with no repo piece the branch keeps `Branch →` (decision 3).
+  expect(textOf(layout(NARROW, BAR_INK, false, 60, false).line)).toBe('Branch → wor… │ ✻ Opus 5.5 ↯ high │ ≡ ████████ 10%  37k/367k')
+})
 
 test('a dropped meter moves with its reset time, as one bar of its rank; neither is left under a bar or at the margin', () => {
   const { overflow } = recordWhere(line => !line.includes('41%'))

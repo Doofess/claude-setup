@@ -19,7 +19,7 @@ load their own toolset, so a session loads only what its job uses.
 The line along the bottom of Claude Code, drawn by better-tui (below) from the figures Claude Code hands it,
 read left to right:
 
-- **Where you are**: the repo (GitHub in violet, GitLab in its orange with its own icon, read from the origin remote) and the branch, after the word label `Branch →` (`Branch` in the meters' yellow; Claude Code shows the PR badge itself; on the hint line the mod draws its `#` in its own yellow and the number in its text colour, underlined, still a link to the PR).
+- **Where you are**: the repo (GitHub in violet, GitLab in its orange with its own icon, read from the origin remote) and the branch, after the word label `Branch →` (`Branch` in the meters' yellow; with no icons at all, one arrow from the repo instead, as the icons paragraph below says; Claude Code shows the PR badge itself; on the hint line the mod draws its `#` in its own yellow and the number in its text colour, underlined, still a link to the PR).
 - **Who is working**: the model and the effort level. Each model and each effort level has its own colour, so you can
   tell at a glance whether you're on Opus (Claude orange) or Sonnet, at high or medium. Fable's name is a gold gradient, xhigh has a lighter middle letter and max is a rainbow, all held still,
   and a Fable subagent's row draws its model in a constant red of its own.
@@ -87,7 +87,9 @@ missing or broken settings file, Stable and Preview giving the profile different
 face only its unread fragment could name), gets the Symbol icons on the bar instead: plain Unicode symbols any font
 shows, one cell each, in the same colours, the repo's `⚷` in the text colour, then `✻` for the model, `↯` for the
 effort, `≡` for the context, `◷` and `▦` for the 5-hour and 7-day meters and `◴` for the session time. On Linux, whose
-standard font has no `⚷`, the repo reads `Repo →` instead. The cards then draw no icons, so they read fine in any
+standard font has no `⚷`, the repo reads `Repo →` instead, and one arrow joins the branch to it,
+`Repo → owner/name → main` (a detached commit, or the branch alone where a narrow bar has dropped the repo, keeps
+`Branch →`). The cards then draw no icons, so they read fine in any
 monospace font. `BETTER_TUI_NERD_FONT` set to `1` forces the Nerd Font icons, and `0` the Symbol icons on the bar and
 no icons on the cards; any other value leaves it to the font.
 The font is read when the session starts, so a font change needs a restart. In an editor built on VS Code that sets
