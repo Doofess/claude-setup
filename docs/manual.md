@@ -114,8 +114,11 @@ The font is read when the session starts, so a font change needs a restart. In a
   summary ("Searched for 1 pattern, read 1 file…", "Ran 1 shell command"); the mod leaves
   those lines as they are.
 - **Agents** get a row showing the agent type, its model and effort, what it's doing right now, how long it has been
-  running and how many tokens it has used. Its icon and verb (`Running Agent`, then `Ran Agent`) are in the
-  permission colour too, and a colon in the text colour follows the verb before the agent's name. The model and effort
+  running and how many tokens it has used. On a narrow window the row stays one line: what it's doing is cut first,
+  then left out, then the gap before the time narrows to one space, then the agent's name shortens with `…`, and
+  only where even that is not enough does the token count drop, the name taking back the room that frees, in the
+  transcript and the task list alike. Its icon and verb (`Running Subagent`, then `Ran Subagent`) are in the
+  permission colour too, and an arrow (`→`) in the text colour follows the verb before the agent's name. The model and effort
   are drawn in the mod's own colours, as on its status bar but held still and with Fable in red: Opus, Sonnet, Haiku and Fable each in a
   colour of its own (Fable's name and robot bold in one constant red, running or finished, more saturated than high
   effort's red and set apart from it), Mythos in the text colour; each level in its own colour, the bolt before it too, with xhigh violet and its middle letter bold,
@@ -132,8 +135,8 @@ The font is read when the session starts, so a font change needs a restart. In a
   starts, never while a row draws: a row of an agent the mod never saw start (after a reload) draws the name plain at
   first, and gets its chip a moment later, once the definition is read.
 - **The task list** under the hint line draws each subagent as the same agent row, without the icon (Claude Code's
-  bullet stands there) and headed `Agent :` instead of the verb, running or finished, the whole of it in the text
-  colour (`Agent : <name>` under `NO_COLOR`), its time and tokens at the row's right edge, as a mod's row loses Claude Code's own right
+  bullet stands there) and headed `Subagent →` instead of the verb, running or finished, the whole of it in the text
+  colour (`Subagent → <name>` under `NO_COLOR`), its time and tokens at the row's right edge, as a mod's row loses Claude Code's own right
   column. The bullets, their connectors and the `● main` line stay Claude Code's, as do a teammate's row and a row your
   settings hide. The row reads nothing from disk as it draws: an agent's chip is the colour already looked up, as in
   the transcript, so an agent the mod never saw start (after a reload) gets its chip once its definition is read.
