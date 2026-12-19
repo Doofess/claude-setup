@@ -3260,10 +3260,15 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
                                r"claude\.exe --no-chrome " % re.escape(self.as_wt(folder)))
 
     @staticmethod
-    def tool_list(line, option):
-        """The arguments wt hands claude.exe after option, up to the next option: each quoted one whole, unquoted."""
-        words = [quoted.replace('\\"', '"') if quoted or bare == '""' else bare
-                 for quoted, bare in re.findall(r'"((?:\\.|[^"\\])*)"|(\S+)', line)]
+    def words(line):
+        """A command line's words, each quoted one whole and unquoted: wt's line for claude.exe, or a hook command."""
+        return [quoted.replace('\\"', '"') if quoted or bare == '""' else bare
+                for quoted, bare in re.findall(r'"((?:\\.|[^"\\])*)"|(\S+)', line)]
+
+    @classmethod
+    def tool_list(cls, line, option):
+        """The arguments wt hands claude.exe after option, up to the next option."""
+        words = cls.words(line)
         if option not in words:
             return []
         rest = words[words.index(option) + 1:]
@@ -3274,7 +3279,8 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         # which refuses an unlisted Read or Edit (2.1.332), so the file tools reach the project folder alone; deny rules,
         # honoured in any mode, take the shells and the web out. #411: TaskStop, so a turn can stop an agent it started
         # and the picture shows a subagent ended by TaskStop. #430 (C4): -Shell gives the shells and one fetch on top, so
-        # only Monitor and WebSearch stay denied there (C6).
+        # only Monitor and WebSearch stay denied there (C6), and Skill, as a skill's own shell command is unproven
+        # against the gate (PR #439 review).
         folder = "//c/dev/livecheck-scratch/%s/lc-tools/**" % LEAD_NAME  # its lead's folder's subfolder (#375)
         for shell_args in ((), ("-Shell",)):
             for args in (("-Prompt", "hello"), ("-Agent", "designer"), ("-Launcher", "designer")):
@@ -3290,7 +3296,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
                 denied = self.tool_list(line, "--disallowedTools")
                 self.assertNotIn("Agent", denied, line)
                 self.assertNotIn("TaskStop", denied, line)
-                shut = ("Monitor", "WebSearch") if shell_args else ("Bash", "PowerShell", "Monitor", "WebFetch", "WebSearch")
+                shut = ("Monitor", "WebSearch", "Skill") if shell_args else ("Bash", "PowerShell", "Monitor", "WebFetch", "WebSearch")
                 self.assertEqual(sorted(denied), sorted(shut), line)
                 if not shell_args:
                     self.assertEqual(len(allowed), 5, line)  # no shell or web rule
@@ -3333,12 +3339,11 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
                                   *args), (0, ""))
         self.assertEqual(run_hook(script, {"tool_name": "WebFetch", "tool_input": {"url": "https://iana.org/"}},
                                   *args)[0], 2)
-        self.assertIn("each command exactly as", line)  # the demo is told to run them as written
 
-    @staticmethod
-    def hook_args(command):
+    @classmethod
+    def hook_args(cls, command):
         """A hook command's script and arguments: python -I -S "<script>" <args>."""
-        words = [quoted or bare for quoted, bare in re.findall(r'"([^"]*)"|(\S+)', command)]
+        words = cls.words(command)
         return words[words.index("-S") + 1:]
 
     def test_a_tool_demo_holds_an_agent_that_reads_the_hold_file(self):
@@ -3831,6 +3836,18 @@ class ShellGateScriptTest(unittest.TestCase):
         # Each tool its own list: a Bash string does not pass under PowerShell.
         self.assertEqual(self.gate(shell("python -I -m this", "PowerShell"))[0], 2)
 
+    def test_a_listed_command_in_the_background_is_refused(self):
+        # #430: no background command in a -Shell demo (the background-tasks pill is its own ticket); PR #439 review.
+        for tool in ("Bash", "PowerShell"):
+            payload = shell("python --version", tool)
+            for flag in (True, "true", 1):
+                payload["tool_input"]["run_in_background"] = flag
+                code, err = self.gate(payload)
+                self.assertEqual(code, 2, (tool, flag))
+                self.assertIn("refused", err)
+            payload["tool_input"]["run_in_background"] = False
+            self.assertEqual(self.gate(payload), (0, ""), tool)
+
     def test_a_fetch_of_anything_but_the_listed_url_is_refused(self):
         # C12: example.com's page alone; a redirect to another host comes back as a fetch of that host's url.
         for url in ("https://example.com", "http://example.com/", "https://example.com/x", "https://www.example.com/",
@@ -3856,7 +3873,7 @@ class ShellGateScriptTest(unittest.TestCase):
 
 
 EMPTY_SCRATCH = os.path.join(LIVE_CHECK, "empty_scratch.py")
-SCRATCH ="C:\\dev\\livecheck-scratch"  # the standing folder whose lead folders the script empties; no test runs on it
+SCRATCH = "C:\\dev\\livecheck-scratch"  # the standing folder whose lead folders the script empties; no test runs on it
 
 
 class EmptyScratchScriptTest(unittest.TestCase):

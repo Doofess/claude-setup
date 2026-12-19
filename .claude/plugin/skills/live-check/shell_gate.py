@@ -3,7 +3,8 @@ python -I -S shell_gate.py <list file>, the file capture.ps1 writes beside the d
 a JSON object, each tool's name to its exact strings.
 
 A Bash or PowerShell call passes only when its command is one of that tool's strings, a WebFetch only when its url is,
-each written exactly: so a chain of listed parts, a redirect, a variable or an extra argument is refused.
+each written exactly: so a chain of listed parts, a redirect, a variable or an extra argument is refused, and so is a
+listed command run in the background.
 It passes with no output, so the demo's exact allow rules still decide the call too. Every other call, and any input
 or list it cannot read (stop-demo.ps1 removes the file), is refused: exit 2, with the reason on stderr, which the demo
 shows as the tool's error.
@@ -38,6 +39,9 @@ def verdict(raw, lists):
     given = given.get(field) if isinstance(given, dict) else None
     if not isinstance(given, str):
         return "the call names no %s" % field
+    # Why (#430, PR #439 review): a -Shell demo runs no background command; the background-tasks pill is its own ticket.
+    if call["tool_input"].get("run_in_background", False) not in (None, False):
+        return "this demo runs no command in the background"
     if given in lists.get(tool, []):
         return ""
     if tool == "WebFetch":
@@ -50,7 +54,7 @@ def main(argv):
     # that keeps a -Shell demo's shell to its listed commands.
     try:
         why = verdict(sys.stdin.buffer.read(), read_lists(argv))
-    except Exception as e:  # noqa: BLE001 - any failure refuses the call
+    except Exception as e:
         why = "the demo's shell gate could not read the call or its list (%s)" % type(e).__name__
     if not why:
         return 0
