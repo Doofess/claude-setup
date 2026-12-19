@@ -184,9 +184,9 @@ The plugin ships no theme file and works with whichever Claude Code theme you us
 has no grey bar behind it. It writes two generated themes, `better-tui-dark` and `better-tui-light`, in the config
 folder's `themes` (`CLAUDE_CONFIG_DIR`, else `~/.claude`): each the reference colours after colour correction for the
 latest background of its kind, `base` dark or light, but for the conversation's agent chips, which keep the dark
-theme's fills, the agent rows' own, on every background, and for the light one's changed-word shading in diffs, lightened
-until the diff's text reads on it at 4.5:1, and the line shading around it, lightened where it needs to be to stay a
-visible step from it. A session writes only its own kind's, at its start and when the
+theme's fills, the agent rows' own, on every background, and for the light one's changed-word fills in diffs, lightened
+until the diff's text reads on them at 4.5:1, and the line fills around them, lightened where they need to be to stay a
+visible step from them. A session writes only its own kind's, at its start and when the
 background changes, and only when the file's text would change; never while it draws, and none under `NO_COLOR`. A
 session that read no background (a headless `claude -p`, a terminal the mod cannot read) writes its fallback's kind
 only where that file does not exist yet, and never overwrites one. `/theme` lists them as "better-tui dark" and "better-tui light";
