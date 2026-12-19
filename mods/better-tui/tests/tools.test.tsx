@@ -98,8 +98,8 @@ test('a running row and a done row: the icon and the verb in the permission colo
 })
 
 test('rows that never fold into a count line: the icon and the verb in the permission colour', async ($, on) => {
-  // Reads, searches and (in fullscreen) shell commands fold into the engine's ToolGroup line, which the mod leaves
-  // alone (the user's decision of 2026-12-06); these rows stay the mod's, AskUserQuestion's among them.
+  // Reads, searches and (in fullscreen) shell commands fold into the engine's ToolGroup line, which the mod redraws
+  // only in Claude Code's words (#419); these rows stay the mod's, AskUserQuestion's among them.
   engine(on)
 
   const rows: [string, unknown, RegExp, RegExp][] = [
@@ -387,6 +387,333 @@ test("under NO_COLOR a diff is Claude Code's: its fills are how it reads", async
   const ui = await $.ui.mount(RESULT('Edit', EDIT))
   expect((await ui.find({ type: 'Text', text: /^engine$/ }))?.text).toBe('engine')
   await ui.unmount()
+})
+
+// The other tool results, a notice and the folded line redrawn (#419, spec #409): the mod draws each shape it knows in
+// its palette's colours, its text and layout as Claude Code draws them, and hands every other back.
+
+/**
+ * One call of a ToolGroup as `ui.render` sees it under `calls` (d.ts 2.1.352 ToolGroupCall at 21287: `tool_use_id`,
+ * `tool`, `input`, `isRunning`, `isErrored`, `isInterrupted`, `output`).
+ */
+const CALL = (tool: string, input: unknown, props: object = {}) => ({
+  tool_use_id: `c-${JSON.stringify(input)}`,
+  tool,
+  input,
+  isRunning: false,
+  isErrored: false,
+  isInterrupted: false,
+  output: {},
+  ...props,
+})
+
+/** The ToolGroup render (d.ts 2.1.352 at 15459 to 15498): its `calls`, `isActive`, `isExpanded` and `isCallsOnly`. */
+const GROUP = (calls: ReturnType<typeof CALL>[], props: object = {}, extra: object = {}) =>
+  ({
+    plugin: 'better-tui',
+    surface: 'terminal',
+    component: 'ToolGroup',
+    requestId: 'g1',
+    props: { calls, isActive: false, isExpanded: false, isCallsOnly: true, ...props },
+    viewport: { columns: 120, rows: 40 },
+    ...extra,
+  }) as const
+
+const READS = [CALL('Read', { file_path: 'C:/dev/a.ts' }), CALL('Read', { file_path: 'C:/dev/b.ts' })]
+
+for (const background of ['#0C0C0C', '#f6f5f3']) {
+  test(`on ${background} the folded line of reads keeps Claude Code's words, its count bold, in the palette's dim grey at 4.5:1`, async ($, on) => {
+    // Claude Code's line: two cells in, `Read 1 file` with the count bold, in the theme's inactive grey (2.1.348, #a8a8a8
+    // on #0C0C0C, 2.28:1 on #FAFAFA: agent-wiki shared/notes/claude-code/2026-12-16-light-bg-grey-text-2.1.348.md,
+    // section 3; the picture docs/images/session-cards.png; the d.ts 2.1.352 ToolGroup's example, `Read 3 files, ran 2
+    // shell commands`, at 15448).
+    world(on, { env: { TERMINAL_BACKGROUND: background } })
+    await start($)
+    const ink = palette(background.toLowerCase())
+
+    for (const [calls, words] of [
+      [READS.slice(0, 1), '  Read 1 file'],
+      [READS, '  Read 2 files'],
+    ] as const) {
+      const ui = await $.ui.mount(GROUP([...calls]))
+      expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeUndefined()
+      expect((await ui.find({ type: 'Box' }))?.text).toBe(words)
+      const count = await ui.find({ type: 'Text', text: /^\d$/ })
+      expect([count?.props.bold, count?.props.color]).toEqual([true, ink.dim])
+
+      for (const text of await ui.findAll({ type: 'Text' })) {
+        expect([text.text, text.props.dimColor, contrast(text.props.color as string, background.toLowerCase()) >= 4.5]).toEqual([text.text, undefined, true])
+      }
+
+      await ui.unmount()
+    }
+  })
+}
+
+/**
+ * The search Claude Code drew folded with a read: one Grep, then one Read (2.1.353, the live check of 2026-12-19 on
+ * #419, picture dark-base.png in the lead's scratchpad `results\`, after "grep this folder for beta, then read d.txt
+ * alone"). Each call's input is the d.ts 2.1.353 tool input (Grep at 26391, `pattern`; Read's `file_path`), its call
+ * the ToolGroupCall at 21370.
+ */
+const SEARCH_THEN_READ = [CALL('Grep', { pattern: 'beta' }), CALL('Read', { file_path: 'C:/dev/d.txt' })]
+
+for (const background of ['#0C0C0C', '#f6f5f3']) {
+  test(`on ${background} the folded line of a search then a read keeps Claude Code's words, its counts bold, in the palette's dim grey at 4.5:1`, async ($, on) => {
+    // Claude Code's line (2.1.353, dark-base.png): `Searched for 1 pattern, read 1 file`, two cells in, its two counts
+    // bold, all in #a8a8a8 on #0C0C0C, which reads 2.18:1 on a light terminal (agent-wiki
+    // claude-setup/2026-12-18-better-tui-bundled-font.md, the live check of 2026-12-19). `Searched for` is in the 2.1.353
+    // binary's string pool at offset 113073453; its JS is no text there, so no plural, order or other count wording is.
+    world(on, { env: { TERMINAL_BACKGROUND: background } })
+    await start($)
+    const ink = palette(background.toLowerCase())
+
+    const ui = await $.ui.mount(GROUP(SEARCH_THEN_READ))
+    expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeUndefined()
+    expect((await ui.find({ type: 'Box' }))?.text).toBe('  Searched for 1 pattern, read 1 file')
+    const counts = await ui.findAll({ type: 'Text', text: /^\d$/ })
+    expect(counts.map(count => [count.props.bold, count.props.color])).toEqual([
+      [true, ink.dim],
+      [true, ink.dim],
+    ])
+
+    for (const text of await ui.findAll({ type: 'Text' })) {
+      expect([text.text, text.props.color, text.props.dimColor, contrast(text.props.color as string, background.toLowerCase()) >= 4.5]).toEqual([text.text, ink.dim, undefined, true])
+    }
+
+    await ui.unmount()
+  })
+}
+
+/** Whether the engine's own drawing (the fixture's `engine` Text) stands where `mount` draws. */
+const drawnByEngine = async ($: Parameters<TestBody>[0], mount: Parameters<Parameters<TestBody>[0]['ui']['mount']>[0]) => {
+  const ui = await $.ui.mount(mount)
+  const own = await ui.find({ type: 'Text', text: /^engine$/ })
+  await ui.unmount()
+
+  return own !== undefined
+}
+
+test("a folded line the mod does not know is Claude Code's: other calls, a live, unfolded or mixed group, a failure", async ($, on) => {
+  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  await start($)
+
+  expect(await drawnByEngine($, GROUP(READS))).toBe(false)
+  expect(await drawnByEngine($, GROUP(SEARCH_THEN_READ))).toBe(false)
+  // Searches and shell commands but one search then one read: words, plurals and orders the mod has no picture of.
+  const [grep, read] = SEARCH_THEN_READ as [(typeof SEARCH_THEN_READ)[number], (typeof SEARCH_THEN_READ)[number]]
+  expect(await drawnByEngine($, GROUP([grep]))).toBe(true)
+  expect(await drawnByEngine($, GROUP([read, grep]))).toBe(true)
+  expect(await drawnByEngine($, GROUP([grep, ...READS]))).toBe(true)
+  expect(await drawnByEngine($, GROUP([grep, CALL('Grep', { pattern: 'gamma' }), read]))).toBe(true)
+  expect(await drawnByEngine($, GROUP([CALL('Glob', { pattern: '*.txt' }), read]))).toBe(true)
+  expect(await drawnByEngine($, GROUP([CALL('Grep', {}), read]))).toBe(true)
+  expect(await drawnByEngine($, GROUP([grep, CALL('Read', {})]))).toBe(true)
+  expect(await drawnByEngine($, GROUP([...READS, CALL('Bash', { command: 'ls' })]))).toBe(true)
+  // A search still running, failed or stopped beside its read.
+  for (const state of [{ isRunning: true }, { isErrored: true }, { isInterrupted: true }]) {
+    expect([state, await drawnByEngine($, GROUP([{ ...grep, ...state }, read]))]).toEqual([state, true])
+  }
+  // The live group (it can show the current task's summary), an unfolded one, one holding more than its calls.
+  expect(await drawnByEngine($, GROUP(READS, { isActive: true }))).toBe(true)
+  expect(await drawnByEngine($, GROUP(READS, { isExpanded: true }))).toBe(true)
+  expect(await drawnByEngine($, GROUP(READS, { isCallsOnly: false }))).toBe(true)
+  expect(await drawnByEngine($, GROUP(READS, { isCallsOnly: undefined }))).toBe(true)
+  // A read still running, failed or stopped: the line's words then say so.
+  expect(await drawnByEngine($, GROUP([CALL('Read', { file_path: 'a' }, { isRunning: true })]))).toBe(true)
+  expect(await drawnByEngine($, GROUP([CALL('Read', { file_path: 'a' }, { isErrored: true })]))).toBe(true)
+  expect(await drawnByEngine($, GROUP([CALL('Read', { file_path: 'a' }, { isInterrupted: true })]))).toBe(true)
+  expect(await drawnByEngine($, GROUP([]))).toBe(true)
+  expect(await drawnByEngine($, { ...GROUP(READS), surface: 'desktop' })).toBe(true)
+  // The same file read twice, or a read with no path: whether Claude Code counts it as one file or two, no picture shows.
+  const again = READS[0] as (typeof READS)[number]
+  expect(await drawnByEngine($, GROUP([again, { ...again, tool_use_id: 'c-again' }]))).toBe(true)
+  expect(await drawnByEngine($, GROUP([CALL('Read', {})]))).toBe(true)
+})
+
+test("under NO_COLOR the folded line is Claude Code's", async ($, on) => {
+  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C', NO_COLOR: '1' } })
+  await start($)
+
+  expect(await drawnByEngine($, GROUP(READS))).toBe(true)
+})
+
+/**
+ * The InfoNotice render (d.ts 2.1.352 at 15665 to 15684): "one dim status line under the logo", its `text` flattened to
+ * one string and the slash `command` appended after it, or null; the d.ts names "the model source" among them (15660).
+ * The text is a model-source line as a light-terminal check saw one on 2.1.337, `Using Opus 5.5 (from
+ * .claude\settings.json) · /model` (agent-wiki shared/notes/claude-code/2026-12-06-t1-light-check-which-mod-copy.md,
+ * section 2, where it was not told apart from a command's echo).
+ */
+const NOTICE = (text: string, command: string | null, extra: object = {}) =>
+  ({
+    plugin: 'better-tui',
+    surface: 'terminal',
+    component: 'InfoNotice',
+    requestId: 'n1',
+    props: { text, command },
+    viewport: { columns: 120, rows: 40 },
+    ...extra,
+  }) as const
+
+const SOURCE = 'Using Opus 5.5 (from .claude\\settings.json)'
+
+for (const background of ['#0C0C0C', '#f6f5f3']) {
+  test(`on ${background} a notice keeps its words and its command after a dot, in the palette's dim grey at 4.5:1`, async ($, on) => {
+    world(on, { env: { TERMINAL_BACKGROUND: background } })
+    await start($)
+    const ink = palette(background.toLowerCase())
+
+    for (const [command, line] of [
+      ['model', `${SOURCE} · /model`],
+      ['/model', `${SOURCE} · /model`],
+      [null, SOURCE],
+    ] as const) {
+      const ui = await $.ui.mount(NOTICE(SOURCE, command))
+      expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeUndefined()
+      expect([command, (await ui.find({ type: 'Box' }))?.text]).toEqual([command, line])
+
+      for (const text of await ui.findAll({ type: 'Text' })) {
+        expect([text.text, text.props.color, text.props.dimColor]).toEqual([text.text, ink.dim, undefined])
+        expect(contrast(text.props.color as string, background.toLowerCase())).toBeGreaterThanOrEqual(4.5)
+      }
+
+      await ui.unmount()
+    }
+  })
+}
+
+test("a notice off the terminal or under NO_COLOR is Claude Code's", async ($, on) => {
+  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C', NO_COLOR: '1' } })
+  await start($)
+
+  expect(await drawnByEngine($, NOTICE(SOURCE, 'model'))).toBe(true)
+  expect(await drawnByEngine($, { ...NOTICE(SOURCE, 'model'), surface: 'desktop' })).toBe(true)
+})
+
+/**
+ * A shell command's result as the engine hands it to a ToolResult hook: the record d.ts 2.1.352 types as
+ * BuiltinToolResults.Bash (30851: `stdout`, `stderr`, `interrupted` and optional fields) and PowerShell (31551, the
+ * same three).
+ */
+const SHELL = (stdout: string, more: object = {}) => ({ stdout, stderr: '', interrupted: false, ...more })
+
+for (const background of ['#0C0C0C', '#f6f5f3']) {
+  test(`on ${background} a short shell result keeps its lines under the connector, in the palette's text, at 4.5:1`, async ($, on) => {
+    world(on, { env: { TERMINAL_BACKGROUND: background } })
+    await start($)
+    const ink = palette(background.toLowerCase())
+
+    for (const tool of ['Bash', 'PowerShell']) {
+      const ui = await $.ui.mount(RESULT(tool, SHELL('On branch main\nnothing to commit, working tree clean\n')))
+      expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeUndefined()
+      // Under the tool row as Claude Code's result block sits: `  ⎿  ` before the first line, five cells before the rest.
+      expect([tool, (await ui.findAll({ type: 'Box' })).filter(box => box.props.flexDirection === 'row').map(box => box.text)]).toEqual([
+        tool,
+        ['  \u23BF  On branch main', '     nothing to commit, working tree clean'],
+      ])
+      expect((await ui.find({ type: 'Text', text: /^ {2}\u23BF {2}$/ }))?.props.color).toBe(ink.dim)
+
+      for (const line of [/^On branch main$/, /^nothing to commit, working tree clean$/]) {
+        const text = await ui.find({ type: 'Text', text: line })
+        expect([text?.text, text?.props.color, text?.props.dimColor]).toEqual([text?.text, ink.text, undefined])
+        expect(contrast(text?.props.color as string, background.toLowerCase())).toBeGreaterThanOrEqual(4.5)
+      }
+
+      await ui.unmount()
+    }
+  })
+
+  test(`on ${background} a shell result with no output says so in the palette's dim grey, as Claude Code does`, async ($, on) => {
+    // Claude Code's words for it: `(No output)`, in the 2.1.353 binary's string pool at offset 110068042.
+    world(on, { env: { TERMINAL_BACKGROUND: background } })
+    await start($)
+    const ui = await $.ui.mount(RESULT('Bash', SHELL('')))
+    expect((await ui.find({ type: 'Box' }))?.text).toBe('  \u23BF  (No output)')
+    const none = await ui.find({ type: 'Text', text: /^\(No output\)$/ })
+    expect([none?.props.color, none?.props.dimColor]).toEqual([palette(background.toLowerCase()).dim, undefined])
+    expect(contrast(none?.props.color as string, background.toLowerCase())).toBeGreaterThanOrEqual(4.5)
+    await ui.unmount()
+  })
+}
+
+test('a shell result as Claude Code stores it, its optional flags false and Windows line ends, is drawn by the mod', async ($, on) => {
+  // The keys of the shell results stored on this PC by 2.1.351 and 2.1.352 (the transcripts' `toolUseResult`, read on
+  // 2026-12-19): most carry `isImage` and `noOutputExpected` as false, and about one in four stdouts ends its lines
+  // with \r\n, as a Windows program writes them.
+  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  await start($)
+  const stored = { stdout: 'first\r\nsecond\r\n', stderr: '', interrupted: false, isImage: false, noOutputExpected: false }
+
+  for (const tool of ['Bash', 'PowerShell']) {
+    const ui = await $.ui.mount(RESULT(tool, stored))
+    expect([tool, (await ui.findAll({ type: 'Box' })).filter(box => box.props.flexDirection === 'row').map(box => box.text)]).toEqual([tool, ['  \u23BF  first', '     second']])
+    await ui.unmount()
+  }
+
+  // A false flag is no flag; a true one is still the engine's, as is a lone carriage return.
+  expect(await drawnByEngine($, RESULT('Bash', { ...stored, isImage: true }))).toBe(true)
+  expect(await drawnByEngine($, RESULT('Bash', { ...stored, stdout: 'a\rb' }))).toBe(true)
+})
+
+test("a shell result the mod does not know is Claude Code's: long, wide or coloured output, errors, the background, images", async ($, on) => {
+  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  await start($)
+  const shell = (output: unknown, props: object = {}, extra: object = {}) => drawnByEngine($, RESULT('Bash', output, props, extra))
+
+  expect(await shell(SHELL('one\ntwo\nthree'))).toBe(false)
+  // More lines than the mod knows Claude Code shows whole, a line wider than its row, a wide glyph, a control code.
+  expect(await shell(SHELL('one\ntwo\nthree\nfour'))).toBe(true)
+  expect(await shell(SHELL('x'.repeat(116)), {}, { viewport: { columns: 120, rows: 40 } })).toBe(true)
+  expect(await shell(SHELL('x'.repeat(115)), {}, { viewport: { columns: 120, rows: 40 } })).toBe(false)
+  expect(await shell(SHELL('\u5B57'))).toBe(true)
+  expect(await shell(SHELL('\u001b[31mred\u001b[0m'))).toBe(true)
+  expect(await shell(SHELL('a\tb'))).toBe(true)
+  // Standard error, a cut run, a command expected to print nothing.
+  expect(await shell(SHELL('', { stderr: 'warning: x' }))).toBe(true)
+  expect(await shell(SHELL('partial', { interrupted: true }))).toBe(true)
+  expect(await shell(SHELL('', { noOutputExpected: true }))).toBe(true)
+  // The fields Claude Code draws more from (d.ts 2.1.352 Bash, 30851): an image, the background, a saved or structured
+  // output, an exit code's meaning, a git operation, the files the command changed.
+  for (const more of [
+    { isImage: true },
+    { backgroundTaskId: 'b1' },
+    { persistedOutputPath: 'C:/t/out.txt', persistedOutputSize: 90_000 },
+    { structuredContent: [{ type: 'text', text: 'x' }] },
+    { returnCodeInterpretation: 'No matches found' },
+    { gitOperation: { commit: { sha: 'abc1234', kind: 'committed' } } },
+    { bashEditDiff: { files: [{ filePath: 'C:/dev/a.txt', hunks: [] }], moreFiles: 0 } },
+    { timedOutAfterMs: 120_000 },
+  ]) {
+    expect([more, await shell(SHELL('done', more))]).toEqual([more, true])
+  }
+  // An error's text, the full view, another tool, a shape the mod does not know, another surface.
+  expect(await shell(SHELL('done'), { isErrored: true })).toBe(true)
+  expect(await shell(SHELL('done'), { isExpanded: true })).toBe(true)
+  expect(await drawnByEngine($, RESULT('Mystery', SHELL('done')))).toBe(true)
+  expect(await shell('done')).toBe(true)
+  expect(await shell(null)).toBe(true)
+  expect(await shell({ stdout: 3, stderr: '', interrupted: false })).toBe(true)
+  expect(await drawnByEngine($, { ...RESULT('Bash', SHELL('done')), surface: 'desktop' })).toBe(true)
+})
+
+test("Claude's own text, its markdown and code blocks, and a tool's progress pill are Claude Code's", async ($, on) => {
+  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  await start($)
+  const at = (component: string, props: object) => ({ plugin: 'better-tui', surface: 'terminal', component, requestId: 'x1', props }) as never
+
+  // AssistantMessage (d.ts 2.1.352 at 15251: `text`, `isFirstOfReply`), CodeBlock (15300: `language`, `source`,
+  // `isClosed`), ToolProgress (15553: `tool_use_id`, `kind`, `hint`).
+  expect(await drawnByEngine($, at('AssistantMessage', { text: '## Done\n\n- **one**', isFirstOfReply: true }))).toBe(true)
+  expect(await drawnByEngine($, at('CodeBlock', { language: 'js', source: 'const x = 1', isClosed: true }))).toBe(true)
+  expect(await drawnByEngine($, at('ToolProgress', { tool_use_id: 't1', kind: 'background_hint', hint: '(ctrl+b to run in background)' }))).toBe(true)
+})
+
+test("under NO_COLOR a shell result is Claude Code's", async ($, on) => {
+  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C', NO_COLOR: '1' } })
+  await start($)
+
+  expect(await drawnByEngine($, RESULT('Bash', SHELL('done')))).toBe(true)
 })
 
 /**

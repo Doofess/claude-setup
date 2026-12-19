@@ -23,14 +23,15 @@ import {
 } from './bar'
 import { envBackground, fragmentFolders, isSettingsText, readBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile, themeKind } from './background'
 import { nerdFont, terminalFont, vscodeFont, vscodeSettings } from './font'
-import { type AgentColour, chipFill, chipOf, conversions, correct, diffInk, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks, type Palette, type Role } from './colour'
+import { type AgentColour, chipFill, chipOf, conversions, correct, diffInk, kindOf, PILL_COLOUR, palette, REFERENCE, REFERENCE_COLOURS, tracks, type Palette, type Role } from './colour'
 import { addPlugin, colourOf, type Definitions, definitions, keptColour, lookedUpBefore } from './definitions'
 import { diffTree, patchOf } from './diff'
+import { groupTree, noticeTree, shellTree } from './results'
 import { folders, noColourIn } from './home'
 import { type Found, themeFor, type Themed } from './theme'
 
 export type { BarData, Overflow, Palette, Role, TurnRecord }
-export { chipFill, compactWindow, conversions, correct, kindOf, palette, REFERENCE, REFERENCE_COLOURS, tracks }
+export { chipFill, compactWindow, conversions, correct, kindOf, PILL_COLOUR, palette, REFERENCE, REFERENCE_COLOURS, tracks }
 export { barInk, fmtReset, fmtSession, HEADROOM, layout, remoteRepo, settingsFiles, shortRepo } from './bar'
 export { envBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile }
 export { LIGHT_REFERENCE } from './background'
@@ -72,7 +73,7 @@ const NO_BAR_INK: BarInk = { ...NO_INK, tracks: { low: undefined, mid: undefined
  * background reads at 4.5:1 where its word reads at 7:1 (orange's word at 4.5:1 too, #385), and on dark is its word's
  * colour; a grey's is the grey.
  */
-const markOf = (role: Role): keyof Palette => (role === 'text' || role === 'dim' || role === 'pill' ? role : `${role}Mark`)
+const markOf = (role: Role): keyof Palette => (role === 'text' || role === 'dim' ? role : `${role}Mark`)
 
 /**
  * An agent's name on its row, after the verb, as runs of Text (#348): where its definition sets a colour and colour is
@@ -2185,7 +2186,8 @@ export const register: Register = on => {
     const none = await drawnGlyphs($, glyphs, waiting)
 
     // Every row the mod draws here puts its icon and verb in the permission colour, an Agent row's too. Reads, searches
-    // and (in fullscreen) shell commands fold into the engine's ToolGroup count line, which the mod leaves as it is.
+    // and (in fullscreen) shell commands fold into the engine's ToolGroup count line, which the ToolGroup hook below
+    // redraws in Claude Code's words or leaves to the engine.
     if (tool === 'Agent') {
       const columns = e.viewport?.columns ?? 120
       const running = isRunning === true
@@ -2280,21 +2282,61 @@ export const register: Register = on => {
     )
   })
 
-  // A tool's result block under its row (d.ts 2.1.352 ToolResult, 15404): an Edit or Write diff the mod draws itself in
-  // its own colours, under any theme (#416, `diffTree`); every other result, and one whose shape the mod does not know
-  // (`patchOf`), stays the engine's, as do the other surfaces and NO_COLOR, under which a diff's fills are its reading.
+  // A tool's result block under its row (d.ts 2.1.352 ToolResult, 15404), drawn by the mod in its own colours under any
+  // theme: an Edit or Write diff (#416, `diffTree`), and a short shell result in its folded view (#419, `shellTree`).
+  // Every other result, and one whose shape the mod does not know (`patchOf`, `shellTree`), stays the engine's, as do an
+  // error's text, the other surfaces and NO_COLOR, under which a diff's fills are its reading.
   on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
-    const hunks = e.surface === 'terminal' && !e.props.isErrored ? patchOf(e.props.tool, e.props.output) : undefined
-    // The palette's dim grey, which NO_COLOR leaves undefined, as it does every colour.
-    const dim = hunks === undefined ? undefined : (await inkOf($, colouring)).dim
+    const { tool, output, isErrored, isExpanded } = e.props
+    // The palette's text and dim grey, which NO_COLOR leaves undefined, as it does every colour.
+    const { text, dim } = e.surface === 'terminal' && !isErrored ? await inkOf($, colouring) : NO_INK
 
-    if (hunks === undefined || dim === undefined) {
+    if (text === undefined || dim === undefined) {
       return next(e)
     }
 
-    const diff = diffInk(await read($, backgroundAtom))
+    const columns = e.viewport?.columns ?? 120
+    const hunks = patchOf(tool, output)
 
-    return diffTree($.ui.resolve(e), hunks, { ...diff, gutter: dim, connector: dim }, e.viewport?.columns ?? 120)
+    if (hunks !== undefined) {
+      const diff = diffInk(await read($, backgroundAtom))
+
+      return diffTree($.ui.resolve(e), hunks, { ...diff, gutter: dim, connector: dim }, columns)
+    }
+
+    // A shell result's full view (ctrl+o, --verbose) shows what its folded view leaves out: the engine's.
+    const shell = (tool === 'Bash' || tool === 'PowerShell') && isExpanded !== true ? shellTree($.ui.resolve(e), output, columns, { text, dim }) : undefined
+
+    return shell ?? next(e)
+  })
+
+  // The folded line of a run of calls (d.ts 2.1.352 ToolGroup, 15459), drawn in the palette's dim grey where its calls
+  // are all reads, or one search then one read (`groupTree`): only a finished group of calls alone, folded, takes a tree of the mod's (its
+  // `isCallsOnly`, which the d.ts asks of a hook that draws a group its own way); a live group, which can show the
+  // current task's summary, an unfolded one, the other surfaces and NO_COLOR are the engine's, as is every other group.
+  on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {
+    const { calls, isActive, isExpanded, isCallsOnly } = e.props
+
+    if (e.surface !== 'terminal' || isActive || isExpanded || isCallsOnly !== true) {
+      return next(e)
+    }
+
+    const { text, dim } = await inkOf($, colouring)
+    const tree = text === undefined || dim === undefined ? undefined : groupTree($.ui.resolve(e), calls, { text, dim })
+
+    return tree ?? next(e)
+  })
+
+  // A notice under the logo (d.ts 2.1.352 InfoNotice, 15665), its text and command in the palette's dim grey
+  // (`noticeTree`), where Claude Code draws it in the theme's; NO_COLOR leaves it the engine's.
+  on('ui.render', { component: 'InfoNotice' }, async ($, e, next) => {
+    const { text, dim } = e.surface === 'terminal' ? await inkOf($, colouring) : NO_INK
+
+    if (text === undefined || dim === undefined) {
+      return next(e)
+    }
+
+    return noticeTree($.ui.resolve(e), e.props.text, e.props.command, { text, dim })
   })
 
   /** The cells a nested task-list row's connector takes for each level it is nested (d.ts 2.1.348, AgentRow `columns`). */
@@ -2551,16 +2593,14 @@ export const register: Register = on => {
       )
     }
 
-    // The pill inverted at rest, as the engine's is under the pointer; a press opens the background tasks list. Its
-    // colour is the palette's pill, which keeps the #F2F2F2 the retired custom:clear gave the theme's `background` on REFERENCE.
+    // The pill as the engine draws it at rest (#420): its words in the palette's pill, the engine's cyan (PILL_COLOUR)
+    // corrected to the background, with no inverse and no fill; a press opens the background tasks list.
     return (
       <Box flexDirection="row">
         {parts.map(part =>
           part.kind === 'pill' ? (
             <Button key="tasks" plain onPress={() => void $.command.run({ command: 'tasks' })}>
-              <Text color={ink.pill} inverse>
-                {part.text}
-              </Text>
+              <Text color={ink.pill}>{part.text}</Text>
             </Button>
           ) : (
             <Text>{run(part)}</Text>

@@ -62,7 +62,8 @@ same layout as the bar:
 - Where pieces collide, the least important one drops, in the bar's own order, but a piece too wide for all the room
   after the hint drops first, so what can fit still shows; the hint always stays.
 - While background work shows on the hint line (`1 shell`, monitors, agents) and Claude is idle, the row keeps this
-  layout and the pill is the mod's own: a white block that opens the task list when clicked. While Claude
+  layout and the pill is the mod's own, in Claude Code's own pill cyan (adjusted to stay readable on a light
+  terminal) with no fill, and opens the task list when clicked. While Claude
   works, Claude Code's own line stays instead, since a mod's `/tasks` waits for the turn to end and Claude Code's pill
   opens at once; the pieces then follow it dim, packed left after a ` · `, a meter as its percentage alone, since dim
   blocks can't show how full it is.
@@ -100,7 +101,7 @@ The font is read when the session starts, so a font change needs a restart. In a
 
 - **The welcome logo** is the mod's, its mascot in Claude orange on your background, its lines Claude Code's
   (the version, the model and plan, the folder); what Claude Code must still show there (an expired trial, Remote
-  Control's `/rc`) it draws on a line of its own under the logo. In a session run as an agent (`--agent`) the folder
+  Control's `/rc`) it draws on a line of its own under the logo, in its own colours, which no mod can reach. In a session run as an agent (`--agent`) the folder
   line starts `@<agent> · `, as Claude Code's does, and the agent's name in the prompt's border stays Claude Code's. The spinner stays Claude Code's too: its
   elapsed time, tokens and effort reach no mod.
 - **Your prompts** become a coloured card headed with the time you sent them, so you can find your own messages again.
@@ -119,9 +120,20 @@ The font is read when the session starts, so a font change needs a restart. In a
   the agent ends.
 - **Tool calls** shrink to one short row each: an icon and a few words, the icon and the verb in the permission
   colour (lavender, the colour Claude Code's dark theme gives it), the rest in the text colour. Runs of reads
-  and searches, and in the fullscreen view every shell command, even a lone one, keep Claude Code's own one-line
-  summary ("Searched for 1 pattern, read 1 file…", "Ran 1 shell command"); the mod leaves
-  those lines as they are.
+  and searches, and in the fullscreen view every shell command, even a lone one, fold into Claude Code's own one-line
+  summary ("Searched for 1 pattern, read 1 file…", "Ran 1 shell command"). The mod redraws that line, in Claude
+  Code's words, its counts bold, in the palette's dim grey, only for a finished run of reads alone, each of a different
+  file (`Read 2 files`), and for one search then one read (`Searched for 1 pattern, read 1 file`), the one mixed line
+  a picture of Claude Code's shows; a line with any other call, count or order, a running, failed or stopped one, or
+  more than calls in it, and the unfolded view, stay Claude Code's.
+- **Shell results and notices** are drawn by the mod in its own colours under any Claude Code theme, their text and
+  layout as Claude Code's: a Bash or PowerShell result of at most three lines, each fitting the window, under its row
+  after `⎿` (the output in the text colour, `(No output)` for none in the dim grey), and the dim notices under the logo
+  (`Using Opus 5.5 (from .claude\settings.json) · /model`) in the palette's dim grey, not faint. A longer or wider
+  result, standard error, an image, a command in the background, an error and any result the mod does not know, its
+  full view (ctrl+o) and every one under `NO_COLOR` stay Claude Code's, as do Claude's own replies, their markdown
+  and code blocks, and the parts no mod can reach (the input box, dialogs, thinking, system and error rows, toasts and
+  syntax colours).
 - **Edit and Write diffs** are drawn by the mod from the patch the result carries, under any Claude Code theme: the
   line saying what changed (`Added 1 line, removed 1 line`), then each line with its number (a removed line's in the
   old file, the others' in the new) in the palette's dim grey, its text in the text colour on its line's fill, and the
@@ -1144,7 +1156,9 @@ plugins and skills and the connectors out of Claude Code sessions (see
 - The pieces dropped on a narrow terminal go on the hint line from the bar's own layout at that width, worked out in
   memory, with the width of the mode label in front of the hint read from Claude Code's live permission mode. Beside
   the plain hints (`? for shortcuts`, `(shift+tab to cycle)`), and beside a hint of only the background pill and the PR
-  badge while Claude is idle, it draws the line itself, the pill as its own Button that runs `/tasks`; beside any other
+  badge while Claude is idle, it draws the line itself, the pill as its own Button that runs `/tasks`, its words in
+  the palette's `pill`, the dark theme's `background` cyan that Claude Code draws its pill in at rest (no inverse, no
+  fill); beside any other
   hint it hands the pieces to Claude Code's `tail`, since a rewritten hint turns the engine's pills into dead text. In a
   GitHub repo the mod links the badge's number to the PR.
 - Reset times and the session time leave out a zero hour count past a day: `5d`, not `5d0h`.
@@ -1155,7 +1169,8 @@ plugins and skills and the connectors out of Claude Code sessions (see
   dark theme key whose colour it keeps on `#0C0C0C` (Opus `claude`, Sonnet `ide`, Haiku `planMode`, Mythos `text`;
   effort `success`, `warning`, `error`, xhigh `autoAccept`; the repo and session time `permission`, but for the Symbol
   icon `⚷` and `Repo →`, `text`; dimmed words `dim`, the theme's `inactive`), the meters' green and
-  yellow, GitLab's orange, and the bar's still effects, from the
+  yellow, GitLab's orange, the idle background-tasks pill's `pill` (the dark theme's `background`, `#00cccc`), and
+  the bar's still effects, from the
   retired `statusbar.py`'s colours (xhigh's light `autoAcceptShimmer`, max's `rainbowRed` to `rainbowGreen`, Fable's
   gold in five stops `fableGold1` to `fableGold5`), roles of its own. On the agent rows xhigh keeps its middle letter
   bold, max is `warning` and `success` in turn, and Fable is a red of its own, `fable` (`#ff0b00` on `#0C0C0C`, sRGB's

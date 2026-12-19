@@ -38,7 +38,7 @@ _Avoid_: dry run
 A difference between what the repo says a PC should have and what the PC has.
 
 **Keep flags**:
-The install options that keep a PC's own terminal font or colour scheme; every later check and repair honours them.
+Install options kept so older command lines still run; since #409 the installer sets no font or scheme, so they change nothing.
 
 **Same-experience table**:
 The table every install ends with: one row for each thing that decides what the screen looks like, each with what was expected, what was found, and whether they match.
@@ -91,7 +91,7 @@ Claude Code's list under the hint line of the main session and its background ag
 _Avoid_: background-tasks list, agent list
 
 **Theme**:
-The Claude Code theme a session draws its own text in; better-tui's is the generated theme.
+The Claude Code theme a session draws its own text in; built-in Auto follows the terminal and is the one better-tui recommends.
 _Avoid_: colour scheme (that is the terminal's), palette (that is the mod's)
 
 **Reference colours**:
@@ -103,7 +103,7 @@ Moving a reference colour to the current terminal background so it keeps its hue
 _Avoid_: colour mapping, recolouring
 
 **Generated theme**:
-One of the two Claude Code themes better-tui writes from the reference colours, one for dark terminal backgrounds and one for light, each for the latest background of its kind; the user picks one, and a host app may pick the other per session.
+One of the two Claude Code themes better-tui writes from the reference colours, one for dark terminal backgrounds and one for light, each for the latest background of its kind; an optional extra a user may pick, as better-tui colour-corrects without it.
 _Avoid_: better-tui theme, custom theme (any user can write one)
 
 **Palette**:
