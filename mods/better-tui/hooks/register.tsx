@@ -1211,8 +1211,11 @@ async function hintTheme($: EngineInterface, found: Found | undefined, seen: boo
   const terminal = kindOf(found.background)
 
   if (theme !== undefined && theme !== terminal) {
-    // 15 s, not the 4 s default: it shows as the session starts, when the person may not be looking yet.
-    $.ui.toast(`This terminal is ${terminal} but your theme is ${theme}: pick Auto in /theme`, { timeoutMs: 15_000 })
+    // A line on the bar, which draws no plugin name (d.ts 2.1.352 ToastOptions.place): the floating box's title is the
+    // theme's grey, unreadable in this very mismatch (#415's live check, 2.1.353), and a toast takes no title or colour.
+    // So the words name the mod. 15 s, not the 4 s default: it shows as the session starts, maybe before anyone looks.
+    const hint = `better-tui: This terminal is ${terminal} but your theme is ${theme}: pick Auto in /theme`
+    $.ui.toast(hint, { timeoutMs: 15_000, place: 'bar' })
   }
 }
 

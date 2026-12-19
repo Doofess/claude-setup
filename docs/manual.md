@@ -190,8 +190,10 @@ session starts, the mod compares the kind of the theme Claude Code draws with th
 read (dark or light, the palette's rule): `dark`, `dark-daltonized` and `dark-ansi` are dark (and so is no theme
 setting, which Claude Code draws dark), the `light` ones light, and a custom theme goes by its file's `base`, light for a
 light base and dark for any other or none (Claude Code draws a base it does not know, `auto` among them, as dark). On a
-mismatch it shows one line once in the session, a toast under its name for 15 seconds: `This terminal is light but your
-theme is dark: pick Auto in /theme` (or `dark` and `light` the other way round). It changes no setting and writes no
+mismatch it shows one line once in the session, on the notification line by the prompt for 15 seconds: `better-tui:
+This terminal is light but your theme is dark: pick Auto in /theme` (or `dark` and `light` the other way round). It is
+a line there, not a floating toast, as a toast's title is drawn in the theme's grey, which a mismatched theme leaves
+unreadable; the line draws no plugin name, so its words name the mod. It changes no setting and writes no
 file. `auto` never gets it, and nor does a session whose background came from the fallback (step 3 above), a plugin's
 theme or a custom theme whose file the mod cannot read, a session under `NO_COLOR`, or one no one sees (`claude -p`,
 the SDK). Claude Code fixes the theme it draws at a session's start, so the mod checks then alone, not when Terminal's

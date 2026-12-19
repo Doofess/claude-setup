@@ -836,8 +836,12 @@ test("Terminal's settings are not watched where TERM_PROGRAM is set, as they are
   expect(await watchedWith($, on, { TERM_PROGRAM: 'vscode' })).toEqual([])
 })
 
-/** The hint the session shows where its theme's kind is not its terminal's (#415, the owner's Q15). */
-const DARK_ON_LIGHT = 'This terminal is light but your theme is dark: pick Auto in /theme'
+/**
+ * The hint the session shows where its theme's kind is not its terminal's (#415, the owner's Q15), naming better-tui in
+ * its own words, as the bar draws no plugin name.
+ */
+const DARK_ON_LIGHT = 'better-tui: This terminal is light but your theme is dark: pick Auto in /theme'
+const LIGHT_ON_DARK = 'better-tui: This terminal is dark but your theme is light: pick Auto in /theme'
 
 /**
  * Each toast the mod shows, as `$.ui.toast` raises it (d.ts 2.1.352 'ui.toast' at 10432: `{ text, timeoutMs?, place?,
@@ -889,9 +893,11 @@ test('a dark theme on a light terminal shows the hint to pick Auto, once', async
   await start($)
 
   expect(toasts).toEqual([DARK_ON_LIGHT])
-  // Under the plugin's name, a box over the transcript or a line on the bar where the transcript is printed into
-  // scrollback (d.ts 2.1.352 `$.ui.toast`, 3336), for 15 s rather than the 4 s default: it shows as the session starts.
-  expect(raised).toEqual([{ text: DARK_ON_LIGHT, timeoutMs: 15_000 }])
+  // A line on the notification bar by the prompt, which draws no plugin name (d.ts 2.1.352 ToastOptions.place, 20777),
+  // as the floating box's title takes the theme's grey, unreadable in the very mismatch the hint is about (#415's live
+  // check on 2.1.353: 2.18:1 on light, 3.06:1 on dark); toasts take no title and no colour (ToastOptions, 20767). For
+  // 15 s rather than the 4 s default: it shows as the session starts.
+  expect(raised).toEqual([{ text: DARK_ON_LIGHT, timeoutMs: 15_000, place: 'bar' }])
 })
 
 for (const theme of ['light', 'light-daltonized', 'light-ansi']) {
@@ -899,7 +905,7 @@ for (const theme of ['light', 'light-daltonized', 'light-ansi']) {
     const toasts = toastsWith(on, theme, { WT_PROFILE_ID: ID, LOCALAPPDATA: LOCAL }, { [STABLE]: settings({ colorScheme: 'Campbell' }) })
     await start($)
 
-    expect(toasts).toEqual(['This terminal is dark but your theme is light: pick Auto in /theme'])
+    expect(toasts).toEqual([LIGHT_ON_DARK])
   })
 }
 
@@ -971,7 +977,7 @@ test('a session no one sees (claude -p, an SDK run) shows no hint', async ($, on
 const themeIn = (name: string, theme: object) => ({ [`${HOME}/.claude/themes/${name}.json`]: theme })
 
 for (const [theme, files, background, hint] of [
-  ['custom:paper', themeIn('paper', { name: 'Paper', base: 'light', overrides: {} }), '#0c0c0c', 'This terminal is dark but your theme is light: pick Auto in /theme'],
+  ['custom:paper', themeIn('paper', { name: 'Paper', base: 'light', overrides: {} }), '#0c0c0c', LIGHT_ON_DARK],
   ['custom:ink', themeIn('ink', { name: 'Ink', base: 'dark-ansi', overrides: {} }), '#f6f5f3', DARK_ON_LIGHT],
   // A base Claude Code does not know draws dark, `auto` among them, and so does none (2.1.353, observed: agent-wiki
   // shared/notes/claude-code/2026-12-19-colours-without-custom-theme.md, section C).

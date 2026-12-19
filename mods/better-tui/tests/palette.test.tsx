@@ -229,7 +229,7 @@ for (const [background, theme, terminal] of [
     engine(on, { env: { TERMINAL_BACKGROUND: background } })
     await start($)
 
-    expect(toasts).toEqual([`This terminal is ${terminal} but your theme is ${theme}: pick Auto in /theme`])
+    expect(toasts).toEqual([`better-tui: This terminal is ${terminal} but your theme is ${theme}: pick Auto in /theme`])
   })
 }
 
