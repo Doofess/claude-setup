@@ -1202,7 +1202,7 @@ name = "Session cards status bar branch"
 status = "shipped"
 spec = "#409"
 area = "mod-dev"
-does = "Shows the git branch, or the first 7 characters of a detached commit, after the word label `Branch →` with any font (the word in the meters' yellow, the arrow and the name in the text colour; #414, better-tui 1.2.0, the owner's Q11 and Q17, where a Nerd Font icon in the meters' yellow stood until 1.1.7), from the engine's working copy (vcs.detect), in a linked worktree too; where the repo at its shortest still leaves the line too wide, the branch name is cut with an ellipsis, the label kept (statusbar.py left that line for the engine to cut). The label is 7 cells wider than the icon was, so the repo and the branch give up their cells 7 cells sooner (at a 60-column window the line no longer fits and the engine cuts its last 2 cells). Built (#322): mods/better-tui/hooks/bar.ts."
+does = "Shows the git branch, or the first 7 characters of a detached commit, after the word label `Branch →` with any font (the word in the meters' yellow, the arrow and the name in the text colour; #414, better-tui 1.2.0, the owner's Q11 and Q17, where a Nerd Font icon in the meters' yellow stood until 1.1.7), from the engine's working copy (vcs.detect), in a linked worktree too; where the repo at its shortest still leaves the line too wide, the branch name is cut with an ellipsis, the label kept (statusbar.py left that line for the engine to cut). The label is 7 cells wider than the icon was, so the repo and the branch give up their cells 7 cells sooner; the branch is the last piece but the context to move to the hint line, whole (feature:session-cards-bar-width-fitting). Built (#322): mods/better-tui/hooks/bar.ts."
 needs = ["feature:session-cards-computed-colours", "the engine's vcs.detect"]
 decided = "#317, #322, #414"
 
@@ -1288,9 +1288,9 @@ decided = "#317, #322"
 name = "Session cards status bar width fitting"
 status = "shipped"
 area = "mod-dev"
-does = "Fits the bar to the status area's width by the same drop order as before (session time, cost, reset times, meters), puts back what still fits, and hands the dropped pieces to the hint line through the shared in-memory layout. Where the repo and the branch at one letter each still leave the line too wide, the repo goes and the branch takes back its room (the owner's Q89: the repo does not change in a session, the branch tells worktrees and PRs apart), so the model, its effort and the context stay whole. Built (#322): the figures are one $.state value, and the status line and the hint line draw one layout derived from them and the background, at the status line's own width (layout in mods/better-tui/hooks/bar.ts)."
+does = "Fits the bar to the status area's width by the same drop order as before (session time, cost, reset times, meters), puts back what still fits, and hands the dropped pieces to the hint line through the shared in-memory layout. Where the repo and the branch at one letter each still leave the line too wide, the repo goes and the branch takes back its room (the owner's Q89: the repo does not change in a session, the branch tells worktrees and PRs apart), so the model, its effort and the context stay whole. Narrower still, the effort, then the model, then the branch move whole to the hint line, the branch taking back the room each leaves and no piece that drops sooner coming back, so the engine never cuts a figure at the row's edge; the context always stays, cut by the engine only where even it alone is too wide (the owner's Q40, #414, better-tui 1.2.0; with c60.png's figures the effort moves below a 62-column window, the model below 55, the branch below 42). Built (#322): the figures are one $.state value, and the status line and the hint line draw one layout derived from them and the background, at the status line's own width (layout in mods/better-tui/hooks/bar.ts)."
 needs = ["the shared in-memory layout the hint line reads"]
-decided = "#317, #322"
+decided = "#317, #322, #414"
 
 [feature.session-cards-command-card]
 name = "Session cards command output card"

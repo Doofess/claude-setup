@@ -16,7 +16,7 @@ import {
   shortRepo,
   tracks,
 } from '../hooks/register'
-import { CWD, copy, engine, measure, NOW, plain, type Raise, STATUS, start, USER_SETTINGS, usage } from './engine'
+import { CWD, copy, engine, HINT_ROW, measure, NOW, plain, type Raise, STATUS, start, USER_SETTINGS, usage } from './engine'
 
 /** The palette on the dark reference background, which a session that finds no other draws on. */
 const INK = palette(REFERENCE)
@@ -106,12 +106,26 @@ test('the model and its effort stay together', async ($, on) => {
 
 // With the Nerd Font icons and the Symbol icons alike (BETTER_TUI_NERD_FONT at 1, then 0), each icon one cell.
 for (const font of ['1', '0']) {
-  test(`the pieces drop by importance, and the branch, model and context always stay, the repo giving up its cells first (BETTER_TUI_NERD_FONT=${font})`, async ($, on) => {
+  test(`the pieces drop by importance, the repo giving up its cells first, and the context always stays whole (BETTER_TUI_NERD_FONT=${font})`, async ($, on) => {
     engine(on, { env: { BETTER_TUI_NERD_FONT: font } })
     await start($)
-    const markers = { 'session time': '1h33m', cost: '$ 1.23', '7d reset': '→ 3d4h', '5h reset': '→ 2h10m', '7d meter': '41%', '5h meter': '23%' }
+    // In the order they go: the session time first, the branch last (the owner's Q40, #414: the effort, the model and
+    // the branch move whole to the hint line once all else has, so the engine cuts no figure).
+    const markers = {
+      'session time': '1h33m',
+      cost: '$ 1.23',
+      '7d reset': '→ 3d4h',
+      '5h reset': '→ 2h10m',
+      '7d meter': '41%',
+      '5h meter': '23%',
+      effort: 'high',
+      model: 'Opus',
+      branch: 'Branch',
+    }
     const goneAt: Record<string, number> = {}
     let repoGone: number | undefined
+    // The context meter alone, its icon and the space after it, a cell each.
+    const context = [...'  ████████ 42%  112k/267k'].length
 
     for (let columns = 200; columns > 10; columns--) {
       const line = plain((await drawn($, columns)).line)
@@ -122,20 +136,23 @@ for (const font of ['1', '0']) {
         }
       }
 
-      for (const stays of ['Opus', '42%', '112k/267k']) {
-        expect([columns, line.includes(stays)]).toEqual([columns, true])
-      }
-
       // The repo gives up its cells first and the branch, past it, keeps its first letter at least; once the line is
-      // too wide even so, the repo goes, for good (the owner's Q89, #317), and the branch stays.
+      // too wide even so, the repo goes, for good (the owner's Q89, #317).
       const repo = /^⚷? *(?:Doofess\/)?c/.test(line)
       repoGone ??= repo ? undefined : columns
       expect([columns, repo]).toEqual([columns, repoGone === undefined])
-      expect([columns, / m(?:ain|a?i?…) │/.test(line), !line.includes('main') && /claude-setup/.test(line)]).toEqual([columns, true, false])
+
+      // The context stays, and wherever it fits alone the line fits the row, so the engine cuts no figure.
+      expect([columns, line.includes('42%  112k/267k') || columns < context]).toEqual([columns, true])
+      expect([columns, [...line].length <= columns || columns < context]).toEqual([columns, true])
+
+      // While the branch is drawn it keeps its first letter at least.
+      expect([columns, !line.includes('Branch') || / m(?:ain|a?i?…) │/.test(line)]).toEqual([columns, true])
     }
 
     expect(Object.keys(goneAt)).toEqual(Object.keys(markers))
-    expect(new Set(Object.values(goneAt)).size).toBeGreaterThan(1)
+    // The effort, the model and the branch go one at a time, after the repo, in that order.
+    expect([goneAt.effort, goneAt.model, goneAt.branch].every((at, i, all) => (repoGone ?? 0) > (at ?? 0) && (i === 0 || (all[i - 1] ?? 0) > (at ?? 0)))).toBe(true)
     // At a 60-cell footer the repo and the branch at one letter each still leave the line a cell too wide (53 before
     // #414's `Branch →`, 7 cells wider than the branch icon).
     expect(repoGone).toBe(60)
@@ -576,12 +593,13 @@ test('with NO_COLOR set, the bar draws no colour', async ($, on) => {
  * 2026-12-13-mod-statusbar-port-refresh-2.1.346.md, "Width").
  */
 const AT_80 = 80 - 4
-const narrow = (on: Parameters<typeof engine>[0], branch: string) =>
+const narrow = (on: Parameters<typeof engine>[0], branch: string, env: Record<string, string> = {}) =>
   engine(on, {
     usage: () => usage({ context: { tokens: 37_000, window: 1_000_000 }, rateLimits: [], cost: undefined }),
     label: () => 'Opus 5.5',
     vcs: () => copy('https://github.com/Doofess/claude-setup.git', branch),
     files: { [USER_SETTINGS]: { autoCompactWindow: 400_000, effortLevel: 'high' } },
+    env,
   })
 
 test('at an 80-column window the bar keeps its pieces, the repo cut to fit, then the branch', async ($, on) => {
@@ -624,15 +642,43 @@ test('where the repo and branch at their shortest still leave the line too wide,
   expect([...line].length).toBe(60)
 })
 
-test('where even without the repo the line cannot fit, the repo stays gone and the engine cuts the line at the row\'s edge', async ($, on) => {
-  // The manual's 40-column picture (statusbar-narrow.png): the branch cut to w…, then the model with its effort and
-  // the context meter, itself cut by the engine; since #414's `Branch →`, a 60-column window too (c60.png's), by 2 cells.
+// The owner's Q40 (2026-12-19): `Branch →` stays, and no figure is ever cut by the engine at the row's edge; a piece
+// that does not fit moves whole to the hint line. Names the bar shortens itself with `…` are fine.
+for (const font of ['1', '0']) {
+  for (const branch of ['mod-statusbar-317', 'worktree-agent-ae6698831d44487a6']) {
+    test(`at 60 and 80 columns no figure is cut, the context whole on the bar (BETTER_TUI_NERD_FONT=${font}, branch ${branch})`, async ($, on) => {
+      narrow(on, branch, { BETTER_TUI_NERD_FONT: font })
+      await start($)
+
+      for (const columns of [60, 80]) {
+        const line = plain((await drawn($, columns - 4)).line)
+        // The line fits the footer row, so the engine cuts nothing, and it ends with the context's whole figure.
+        expect([columns, [...line].length <= columns - 4, /│ [ ≡] ████████ 10% {2}37k\/367k$/.test(line)]).toEqual([columns, true, true])
+      }
+    })
+  }
+}
+
+test('at 60 columns the effort moves whole to the hint line, the branch takes back the room it leaves and the context stays whole', async ($, on) => {
+  // c60.png's world (the live check of f3c5690): the repo, the branch at one letter, the model, the effort and the
+  // context are 58 cells with #414's `Branch →`, 2 over the 56-cell footer.
+  const time = narrow(on, 'worktree-agent-ae6698831d44487a6')
+  await start($)
+
+  const line = plain((await drawn($, 60 - 4)).line)
+  expect(line).toBe('Branch → worktr… │   Opus 5.5 │   ████████ 10%  37k/367k')
+  await time.advance(100)
+  const ui = await $.ui.mount(HINT_ROW('? for shortcuts', 60))
+  expect(plain((await ui.findAll({ type: 'Text' }))[0]?.text)).toContain(' high')
+  await ui.unmount()
+})
+
+test('at 40 columns the model and the branch move too, and the context alone stays whole on the bar', async ($, on) => {
+  // The manual's 40-column picture (statusbar-narrow.png) showed the context meter cut by the engine.
   narrow(on, 'worktree-agent-ae6698831d44487a6')
   await start($)
 
-  for (const columns of [40, 60]) {
-    expect([columns, plain((await drawn($, columns - 4)).line)]).toEqual([columns, 'Branch → w… │   Opus 5.5   high │   ████████ 10%  37k/367k'])
-  }
+  expect(plain((await drawn($, 40 - 4)).line)).toBe('  ████████ 10%  37k/367k')
 })
 
 const FIVE = (percentUsed: number, inMs?: number) => ({

@@ -40,12 +40,13 @@ a light terminal too. The bar in a One Half Light window (`#FAFAFA`), the mod dr
 ![The bar in a One Half Light window, #FAFAFA, at 160 columns, the mod drawing for #f6f5f3, in colours worked out for the light background: repo, branch main with no PR badge, the model name in orange, effort, context meter, 7-day plan meter with its reset time, session cost and session time, and the bypass permissions on label on the hint line](images/statusbar-light.png)
 
 When the window is narrow, the least important pieces drop first: session time, cost, then reset times and
-the plan meters. Branch, model with its effort, and context always stay; on a very narrow window the repo loses its
-owner, then letters of its name, and past that a long branch name loses letters from its end. Where even one letter of
-each is too wide, the repo goes and the branch takes back its room (the repo doesn't change in a session; the branch
-tells worktrees and pull requests apart), so the model, its effort and the context stay whole; only on a narrower window
-still does Claude Code cut the line at the edge. Once the line fits, any dropped piece that still fits comes back, so no
-room is wasted:
+the plan meters. On a very narrow window the repo loses its owner, then letters of its name, and past that a long
+branch name loses letters from its end. Where even one letter of each is too wide, the repo goes and the branch takes
+back its room (the repo doesn't change in a session; the branch tells worktrees and pull requests apart). Narrower
+still, the effort, then the model, then the branch move whole to the hint line, the branch taking back the room each
+leaves, so Claude Code never cuts a figure at the edge; the context always stays, and only where even it alone is too
+wide (a window under 28 columns) does Claude Code cut it. Once the line fits, any dropped piece that still fits comes
+back, so no room is wasted. The picture below is from before better-tui 1.2.0, when the context meter was cut:
 
 <img src="images/statusbar-narrow.png" width="380" alt="The bar at 40 columns, with no repo: the branch cut to w…, then Opus 5.5 with high effort, then the context meter cut at the window's edge partway through its blocks, so its figure does not show; the bypass permissions on mode line below">
 

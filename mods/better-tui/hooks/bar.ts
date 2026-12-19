@@ -227,7 +227,7 @@ function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number, re
     // would be cut by the engine at the row's edge, through the context meter (live check of #322 at 80 columns).
     const branch = left > 0 ? cutEnd(data.branch, cellsOf(data.branch) - left) : data.branch
     // A word label with any font (#414): `Branch` in the meters' yellow, the arrow and the name in the text colour.
-    out.push({ spans: [...label('Branch', ink.meterMid), span(branch, ink.text)], priority: 0, group: G_PLACE, role: '' })
+    out.push({ spans: [...label('Branch', ink.meterMid), span(branch, ink.text)], priority: 0, group: G_PLACE, role: 'branch' })
   }
 
   if (data.model !== undefined) {
@@ -238,10 +238,10 @@ function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number, re
       // Fable's name in a gold gradient, gold to amber, bold (goldStops); the robot takes the first letter's colour.
       const stops = goldStops(cellsOf(data.model.label))
       const letters = [...data.model.label].map((c, i) => span(c, ink[GOLD[stops[i] as number] as Role], true))
-      out.push({ spans: [...mark(icon, letters[0]?.colour ?? undefined), ...letters], priority: 0, group: G_MODEL, role: '' })
+      out.push({ spans: [...mark(icon, letters[0]?.colour ?? undefined), ...letters], priority: 0, group: G_MODEL, role: 'model' })
     } else {
       const colour = role === undefined ? ink.text : ink[role]
-      out.push({ spans: [...mark(icon, colour), span(data.model.label, colour, true)], priority: 0, group: G_MODEL, role: '' })
+      out.push({ spans: [...mark(icon, colour), span(data.model.label, colour, true)], priority: 0, group: G_MODEL, role: 'model' })
     }
 
     if (data.effort !== undefined) {
@@ -258,7 +258,7 @@ function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number, re
             : [span(data.effort, role === undefined ? ink.text : ink[role])]
       // The bolt takes the level's colour (max's: the rainbow's red).
       const bolt = level === 'max' ? ink.rainbowRed : role === undefined ? ink.text : ink[role]
-      out.push({ spans: [...mark(icons ? ICONS.effort : SYMBOLS.effort, bolt), ...word], priority: 0, group: G_MODEL, role: '' })
+      out.push({ spans: [...mark(icons ? ICONS.effort : SYMBOLS.effort, bolt), ...word], priority: 0, group: G_MODEL, role: 'effort' })
     }
   }
 
@@ -434,26 +434,41 @@ function overflowOf(row: Segment[], kept: Segment[], separator: Span, pull: stri
  * the repo gives up the difference: its owner first, then its name is cut with an ellipsis; what is left after that
  * comes off the branch's end. Where the line is too wide even then, the repo goes and the branch takes back what room
  * it leaves (the owner's Q89, #317: the repo does not change in a session, and the branch tells worktrees and pull
- * requests apart), so the model, its effort and the context stay whole where they can; past that the engine cuts the
- * line at the row's edge. `icons`: the Nerd Font icons, else the Symbol icons (#414), with `Repo →` for the repo's ⚷
- * where `repoGlyph` says the font cannot draw it.
+ * requests apart), so the model, its effort and the context stay whole where they can. Past that, so the engine never
+ * cuts a figure at the row's edge (the owner's Q40), the effort, then the model, then the branch move whole to the hint
+ * line, the branch taking back the room each leaves; the context alone stays, cut by the engine only where even it is
+ * too wide. `icons`: the Nerd Font icons, else the Symbol icons (#414), with `Repo →` for the repo's ⚷ where
+ * `repoGlyph` says the font cannot draw it.
  */
 export function layout(data: BarData, ink: BarInk, icons: boolean, room: number, repoGlyph = true): Layout {
   const separator: Span = { text: SEPARATOR, colour: ink.text ?? null, bold: false }
-  const fitted = (rowOf: (shrink: number) => Segment[]) => {
+  // The pieces of `rowOf`'s row fitted to the room, those whose role `moved` holds left out (to the hint line), and
+  // with them every piece that drops sooner, so none comes back to the bar in their room.
+  const fitted = (rowOf: (shrink: number) => Segment[], moved: readonly string[] = []) => {
+    const fitOf = (row: Segment[]) => fit(row.filter(s => !moved.includes(s.role) && (moved.length === 0 || s.priority === 0)), room, separator)
     let row = rowOf(0)
-    let kept = fit(row, room, separator)
+    let kept = fitOf(row)
     const over = width(join(kept, separator)) - room
 
     if (over > 0) {
       row = rowOf(over)
-      kept = fit(row, room, separator)
+      kept = fitOf(row)
     }
 
     return { row, kept, fits: width(join(kept, separator)) <= room }
   }
-  const whole = fitted(shrink => segments(data, ink, icons, shrink, repoGlyph))
-  const { row, kept } = whole.fits ? whole : fitted(shrink => segments({ ...data, repo: undefined }, ink, icons, shrink, repoGlyph))
+  const noRepo = (shrink: number) => segments({ ...data, repo: undefined }, ink, icons, shrink, repoGlyph)
+  let laid = fitted(shrink => segments(data, ink, icons, shrink, repoGlyph))
+
+  for (const moved of [[], ['effort'], ['effort', 'model'], ['effort', 'model', 'branch']]) {
+    if (laid.fits) {
+      break
+    }
+
+    laid = fitted(noRepo, moved)
+  }
+
+  const { row, kept } = laid
 
   const pull = data.repo?.kind === 'github' ? `https://github.com/${data.repo.path}/pull/` : undefined
 

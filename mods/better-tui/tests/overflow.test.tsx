@@ -127,8 +127,9 @@ test('the hint line lays out at the width the status line was drawn at', async (
 
 // Live at 60 columns in dontAsk mode (c60.png, the live check of f3c5690): the hint line showed none of the dropped
 // pieces. The plan meters, which outrank the cost on the bar, can never fit the 12 cells after the hint, yet the cost
-// and the session time dropped first, by rank, and then the meters too.
-test('a piece too wide for the room after the hint drops first, so the cost still fits at a 60-column window', async ($, on) => {
+// and the session time dropped first, by rank, and then the meters too. Since the owner's Q40 (#414) the effort moves
+// off the 56-cell bar there too, and it outranks every other dropped piece: it is the one in those cells.
+test('a piece too wide for the room after the hint drops first, so the effort still fits at a 60-column window', async ($, on) => {
   const time = engine(on, {
     usage: () => usage({ startedAt: NOW - 20_000, context: { tokens: 37_000, window: 1_000_000 }, cost: { usd: 0.05 } }),
     label: () => 'Opus 5.5',
@@ -141,8 +142,8 @@ test('a piece too wide for the room after the hint drops first, so the cost stil
   await drawnLine($, { ...STATUS(56), viewport: { columns: 60, rows: 30 } } as never)
   await time.advance(100)
   const row = await drawnLine($, HINT_ROW(BYPASS, 60))
-  // `⏵⏵ don't ask on · ` (18 cells, the engine's) and the shield's hint, then the cost at the margin.
-  expect(row).toBe(`${SHIELD} ${BYPASS}        $ 0.05`)
+  // `⏵⏵ don't ask on · ` (18 cells, the engine's) and the shield's hint, then the effort and its bolt at the margin.
+  expect(row).toBe(`${SHIELD} ${BYPASS}        \u{F0E7} high`)
   expect(18 + cellsOf(row)).toBe(60 - MARGIN - HINT_X)
 })
 
