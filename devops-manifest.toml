@@ -636,8 +636,8 @@ name = "Installer keep flags"
 status = "shipped"
 spec = "#409"
 area = "installer-dev"
-does = "Every keep flag is retired: -KeepScheme since #324 (no scheme is set), -KeepFont and -SkipFont since #418 (no font is installed or set). Each is still taken, so an older command line or /setup:setup-check repair runs, but does nothing and is not recorded: the run records the clone's path in ~/.claude/claude-setup-state.json with `flags` empty, so an older run's record goes, and shell_matrix.py passes no flag to its check."
-decided = "#17, #47, #317, #324, #418"
+does = "Every keep flag is retired: -KeepScheme since #324 (no scheme is set), -KeepFont and -SkipFont since #418 (no font is installed or set). Each is still taken, so an older command line runs, but does nothing and is not recorded: the run records the clone's path in ~/.claude/claude-setup-state.json with `flags` empty, so an older run's record goes; shell_matrix.py passes no flag to its check, and /setup:setup-check's repair none to install.ps1 (#425)."
+decided = "#17, #47, #317, #324, #418, #425"
 
 [feature.installer-keybindings-sync]
 name = "Installer keybindings sync"

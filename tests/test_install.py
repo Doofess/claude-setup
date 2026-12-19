@@ -6485,11 +6485,10 @@ class SetupCheckStaticTest(unittest.TestCase):
         repo = os.path.join(tmp, "my clone")
         os.makedirs(repo)
         with open(os.path.join(repo, "install.ps1"), "w", encoding="utf-8") as f:
-            f.write("param([switch]$Check, [string]$Project, [switch]$KeepFont, [switch]$SkipFont)\n"
-                    "\"ran Check=$Check Project=$Project KeepFont=$KeepFont SkipFont=$SkipFont\"\n")
+            f.write("param([switch]$Check, [string]$Project)\n\"ran Check=$Check Project=$Project\"\n")
         pwsh = next(e for e in ENGINES if e[0] == "pwsh")
-        for line, expected in ((repair[0] + " -KeepFont", "ran Check=False Project= KeepFont=True SkipFont=False"),
-                               (check[0], "ran Check=True Project=%s KeepFont=False SkipFont=False" % repo)):
+        for line, expected in ((repair[0], "ran Check=False Project="),   # #425: the repair passes no flag
+                               (check[0], "ran Check=True Project=%s" % repo)):
             with self.subTest(line=line):
                 script = os.path.join(tmp, "run.ps1")
                 with open(script, "w", encoding="utf-8-sig") as f:
