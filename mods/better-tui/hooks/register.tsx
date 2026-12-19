@@ -1994,7 +1994,9 @@ export const register: Register = on => {
         const verb = agentVerb(running)
         const name = agentName(ink, await drawnColour($, defs, waiting,type), type)
         const head = `${icon(none, '\u{F0C0}')}${verb}${name.map(run => run.text).join('')}  `
+        const room = columns - head.length
 
+        // With no cell left for the description, it drops whole with its gap (#408), as on a seen agent's row.
         return (
           <Box flexDirection="row">
             {!none && <Text color={ink.permissionMark}>{'\u{F0C0} '}</Text>}
@@ -2002,7 +2004,7 @@ export const register: Register = on => {
               {verb}
             </Text>
             {name.map(run => <Text color={run.color} backgroundColor={run.backgroundColor}>{run.text}</Text>)}
-            <Text color={ink.text}>{`  ${cut(asString(field(input, 'description')), columns - head.length)}`}</Text>
+            {room >= 1 && <Text color={ink.text}>{`  ${cut(asString(field(input, 'description')), room)}`}</Text>}
           </Box>
         )
       }
@@ -2020,13 +2022,15 @@ export const register: Register = on => {
       const head = await drawnHead($, ink, defs, waiting, row, record.finishedAt === undefined, none, 'transcript')
       const mark = isInterrupted ? ' (stopped)' : isErrored ? ' ✗' : ''
       const tail = `   ${row.elapsed} · ${row.tokens}`
-      const fixed = icon(none, '\u{F0C0}').length + cellsOf(head) + 2 + mark.length + tail.length
+      const room = columns - (icon(none, '\u{F0C0}').length + cellsOf(head) + 2 + mark.length + tail.length)
 
+      // The activity is cut first; with no cell left for it, it drops whole with its gap, so the row stays one line
+      // (#408: the engine wraps a row wider than its columns, and puts nothing before a ToolUse tree, 2.1.353).
       return (
         <Box flexDirection="row">
           {!none && <Text color={ink.permissionMark}>{'\u{F0C0} '}</Text>}
           {head.map(run => <Text color={run.color} backgroundColor={run.backgroundColor} bold={run.bold}>{run.text}</Text>)}
-          <Text color={ink.text}>{`  ${cut(row.action, columns - fixed)}`}</Text>
+          {room >= 1 && <Text color={ink.text}>{`  ${cut(row.action, room)}`}</Text>}
           {mark === ' ✗' && <Text color={ink.errorMark}>{mark}</Text>}
           {mark === ' (stopped)' && <Text color={ink.text}>{mark}</Text>}
           <Text color={ink.text}>{tail}</Text>
@@ -2121,13 +2125,14 @@ export const register: Register = on => {
 
     const columns = props.columns === undefined ? undefined : props.columns - NEST_CELLS * depth
     const room = columns === undefined ? Number.POSITIVE_INFINITY : columns - cellsOf(head) - ACTION_GAP - TAIL_GAP - tail.length
-    const action = `${' '.repeat(ACTION_GAP)}${cut(row.action, room)}`
+    // The activity is cut first; with no cell left for it, it drops whole with its gap (#408), as on the transcript's.
+    const action = room >= 1 ? `${' '.repeat(ACTION_GAP)}${cut(row.action, room)}` : ''
     const gap = columns === undefined ? TAIL_GAP : Math.max(TAIL_GAP, columns - cellsOf(head) - [...action].length - tail.length)
 
     return (
       <Box flexDirection="row">
         {head.map(run => <Text color={run.color} backgroundColor={run.backgroundColor} bold={run.bold}>{run.text}</Text>)}
-        <Text color={ink.text}>{action}</Text>
+        {action !== '' && <Text color={ink.text}>{action}</Text>}
         <Text color={ink.text}>{`${' '.repeat(gap)}${tail}`}</Text>
       </Box>
     )

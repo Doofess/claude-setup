@@ -190,7 +190,10 @@ test('test_agent_row_shows_type_model_effort_and_action', async ($, on) => {
 
 test("a narrow transcript row cuts the activity first, never the head's longer state word or the time and tokens", async ($, on) => {
   // #408: `Running Subagent` is three cells longer than `Running Agent`. At 60 columns, the narrowest an agent-row test
-  // uses (the task list's too), the icon's 2, the head's 43 (the colon's two among them), the gap's 2 and the tail's 12 leave the activity 1.
+  // uses (the task list's too), the icon's 2, the head's 43 (the colon's two among them), the gap's 2 and the tail's 12
+  // leave the activity 1. The row starts at the transcript's left edge, where Claude Code's bullet would stand: the
+  // engine puts nothing before a ToolUse tree (2.1.353, the live check of 2026-12-19: 1.1.6's row of exactly 60 cells
+  // held one line at 60 columns).
   const time = mock.clock(on)
   engine(on, { toolUses: [{ name: 'Grep', input: { pattern: 'cwd', path: 'reference.md' } }] })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -273,6 +276,11 @@ test('test_unknown_agent_row_shows_the_description', async ($, on) => {
   expect(await line(done)).toBe('\uf0c0 Ran Subagent : worker  Implement Task 1')
   expect((await done.find({ type: 'Text', text: /^Ran Subagent$/ }))?.props.color).toBe(INK.permission)
   await done.unmount()
+
+  // #408: with no cell left for the description, it drops whole with its two-space gap: 27 cells in 28, not 29.
+  const narrow = await $.ui.mount(ROW('never-seen', {}, { viewport: { columns: 28, rows: 30 } }))
+  expect(await line(narrow)).toBe('\uf0c0 Running Subagent : worker')
+  await narrow.unmount()
 })
 
 test('test_other_surfaces_and_expanded_rows_pass', async ($, on) => {
@@ -1054,6 +1062,28 @@ test('a row whose agent sets no colour draws its name in the text colour, after 
   await ui.unmount()
 })
 
+test('at 60 columns a chipped transcript row with no room for its activity drops it and its gap, and stays one line', async ($, on) => {
+  // #408, the live check of 2026-12-19 (2.1.353): a chipper agent on Haiku at medium effort, 3s and 13k in. The icon's
+  // 2, the head's 47 and the tail's 11 leave no room for the activity: drawn with its two-space gap the row was 62
+  // cells, and the engine wrapped it over two lines. The activity drops whole, gap and all: the row is 60.
+  const time = mock.clock(on)
+  engine(on, { usage: { input_tokens: 10_000, output_tokens: 3_000 } }, { status: 'completed' }, 'claude-haiku-4-5')
+  files(on, { [`${PROJECT_AGENTS}/chipper.md`]: definition('chipper', 'purple') })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const { agentId } = await spawnAs($, 'chipper', 'tu-chipper')
+  for await (const _ of $.turn.step({ turnId: 'u1', index: 0, model: 'claude-haiku-4-5', effort: 'medium', messageCount: 1, agentId: agentId as string })) {
+    // the chunks are the engine's; the hook reads the result
+  }
+  await time.advance(3000)
+
+  const ui = await $.ui.mount({ ...ROW_AS('tu-chipper', 'chipper'), viewport: { columns: 60, rows: 30 } })
+  expect(await line(ui)).toBe('\u{F0C0} Running Subagent :  chipper  · \u{F06A9} Haiku \u{F0E7} medium   3s · 13k')
+  expect(cells(await line(ui))).toBe(60)
+  await ui.unmount()
+})
+
 // A plugin loaded beside the mod: the kit raises `plugin.register` for it as the engine does for a plugin loaded after
 // the mod (d.ts PluginRegisterInput, 2.1.346 at 11670: `name`, and its `root` folder, absolute, which the kit makes).
 test("a plugin's agent is found under the plugin's root, which plugin.register names", { plugins: [{ name: 'designer', register: () => {} }] }, async ($, on) => {
@@ -1310,6 +1340,19 @@ test('an agent the mod never saw spawn (as after a hot reload) is drawn from its
 
   // No colour was looked up for the type, and the draw looks none up: no chip, no file read, no folder listed.
   expect(reads).toEqual([])
+})
+
+test('a task-list row with no room for its activity drops it and its gap, its right column still at the edge', async ($, on) => {
+  // #408: as the transcript's row. A 55-cell body less the head's 41, the right column's 11 and its gap's 3 leaves
+  // nothing for the activity: drawn with its two-space gap the row was 57 cells, wider than its body.
+  const time = mock.clock(on)
+  engine(on)
+  await time.advance(65_000)
+
+  const ui = await $.ui.mount(TASK('never-seen', { type: 'code-reviewer', model: 'claude-opus-5-5', effort: 'xhigh', label: 'Reading the spec', tokenCount: 13_800, startTime: 5_000 }, 55))
+  expect(await line(ui)).toBe('Subagent : code-reviewer · \u{F06A9} Opus \u{F0E7} xhigh   1m 0s · 14k')
+  expect(cells(await line(ui))).toBe(55)
+  await ui.unmount()
 })
 
 test("under NO_COLOR a coloured agent's task-list row reads `Subagent : <name>`, no colour and no chip, as its transcript row", async ($, on) => {
