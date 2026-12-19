@@ -2964,7 +2964,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         # #236 (SIM 0034 attempt 2): a check of an agent row needs Agent and SendMessage. The turn still runs in dontAsk,
         # which refuses an unlisted Read or Edit (2.1.332), so the file tools reach the project folder alone; deny rules,
         # honoured in any mode, take the shells and the web out. #411: TaskStop, so a turn can stop an agent it started
-        # and the picture shows its "(stopped)" row.
+        # and the picture shows a subagent ended by TaskStop.
         folder = "//c/dev/livecheck-scratch/%s/lc-tools/**" % LEAD_NAME  # its lead's folder's subfolder (#375)
         for args in (("-Prompt", "hello"), ("-Agent", "designer"), ("-Launcher", "designer")):
             code, out, png, settings = self.capture("-Tools", *self.LEAD, "-Project", "lc-tools", *args, window=False,
@@ -3013,7 +3013,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
 
     def test_a_tool_demo_that_waits_to_stop_its_held_agent_is_captured_after_its_stop_hook(self):
         # #411 (Q34): a -Then that names a wait file holds an agent, waits, and stops it with TaskStop, so the picture
-        # is the "(stopped)" row once the turn ends, not the running row the hold marker would capture. The typed line
+        # is the agent TaskStop ended, once the turn ends, not the running row the hold marker would capture. The typed line
         # starts the hold beside it, then runs the Stop hook seconds later, as the engine does once the agent is stopped.
         env, folder = self.fake_engine()
         env.update(FAKE_SCRATCH="1", FAKE_HOLD_INPUT=write(folder, "hold.json", json.dumps(
