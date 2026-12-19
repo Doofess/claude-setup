@@ -1,6 +1,7 @@
 # better-tui draws Claude Code in corrected reference colours, through a generated theme
 
-Status: accepted (2026-12-16)
+Status: accepted (2026-12-16); superseded in part by ADR 0006 (2026-12-19), which replaces its core, colour correction
+through a generated theme
 
 Claude Code's look changes with the theme a user picks, and a theme made for a dark background draws grey text that
 cannot be read on a light one (2.28:1 for the dark theme's dim text on #FAFAFA, measured 2026-12-16 on 2.1.348). People
