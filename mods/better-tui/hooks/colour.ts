@@ -518,6 +518,43 @@ const DIFF_TEXT_LIGHT: Rgb = [0x33, 0x33, 0x33]
 /** The diff's changed-word fills, each drawn inside its line's fill (`diffAdded`, `diffRemoved`) under the diff text. */
 const DIFF_WORDS: readonly ReferenceKey[] = ['diffAddedWord', 'diffRemovedWord']
 
+/** The diff's line fills, each with the changed-word fill drawn inside it. */
+const DIFF_LINES: Partial<Record<ReferenceKey, ReferenceKey>> = { diffAdded: 'diffAddedWord', diffRemoved: 'diffRemovedWord' }
+
+/**
+ * The least OKLab distance a light theme's line fill keeps from the changed-word fill inside it (the owner's ruling of
+ * 2026-12-19, #403): the repo's "apart" step, as the orange family's shimmer keeps from `claude`.
+ */
+const WORD_STEP = 0.07
+
+/** The OKLab distance between two colours. */
+function distanceOf(a: Rgb, b: Rgb): number {
+  const [p, q] = [oklab(a), oklab(b)]
+
+  return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])
+}
+
+/**
+ * A light theme's line fill from the one colour correction gives, with `word` the changed-word fill drawn inside it: as
+ * it is where it stands WORD_STEP or more from `word`, or where `word` is not the darker of the two; else lightened by
+ * lightness alone, its chroma giving way only where sRGB has no room, only as far as it takes to stand WORD_STEP from it.
+ */
+function lineFrom(start: Rgb, word: Rgb): Rgb {
+  if (luminance(word) >= luminance(start) || distanceOf(start, word) >= WORD_STEP) {
+    return start
+  }
+
+  const [l, chroma, hue] = oklch(start)
+  let [breaks, keeps] = [l, 1]
+
+  for (let i = 0; i < 20; i++) {
+    const mid = (breaks + keeps) / 2
+    ;[breaks, keeps] = distanceOf(colourAt(mid, chroma, hue), word) >= WORD_STEP ? [breaks, mid] : [mid, keeps]
+  }
+
+  return colourAt(keeps, chroma, hue)
+}
+
 /**
  * A reference key's colour on `background`, as the generated themes draw it: an agent colour's key
  * (`<colour>_FOR_SUBAGENTS_ONLY`, the conversation's chip) as the mod's own chip of that colour, the same on every
@@ -526,9 +563,11 @@ const DIFF_WORDS: readonly ReferenceKey[] = ['diffAddedWord', 'diffRemovedWord']
  * word's aim (WORD on a light background), else by `correct` alone. So the themes agree with the mod's own rows
  * wherever the two share a colour. On a light background a changed-word fill (DIFF_WORDS) is then lightened, as a
  * chip's fill is, to the darkest at which the diff's text (DIFF_TEXT_LIGHT) reads on it at READABLE (#403): the
- * contrast it keeps with the terminal would leave that text below it. The line fill it sits in keeps its contrast with
- * the terminal, so it stays a step lighter on a near-white background (#f6f5f3, #FAFAFA, #fdf6e3); on a greyer one
- * (about #e0e0e0 and below) the two draw close together, and from about #d5ccba the word fill is the lighter (#403).
+ * contrast it keeps with the terminal would leave that text below it. The line fill it sits in (DIFF_LINES) is then
+ * lightened, where the word fill is the darker of the two, only as far as it takes to stand WORD_STEP from it
+ * (`lineFrom`; the owner's ruling of 2026-12-19): on #f6f5f3 the removed line, the added one and both on #FAFAFA
+ * standing that far apart already. On a greyer light background (#e0e0e0, #eeeeee) it moves further; from about #d5ccba,
+ * where the word fill is the lighter, it stays as colour correction gives it (#403's follow-up).
  */
 export function correctKey(key: ReferenceKey, background: string): string {
   const hex = REFERENCE_COLOURS[key]
@@ -543,8 +582,17 @@ export function correctKey(key: ReferenceKey, background: string): string {
   }
 
   const corrected = correct(hex, background, HUES.some(hue => ROLES[hue] === hex) ? WORD : undefined)
+  const word = DIFF_LINES[key]
 
-  return DIFF_WORDS.includes(key) && !isDark(rgbOf(background)) ? hexOf(fillFrom(rgbOf(corrected), DIFF_TEXT_LIGHT)) : corrected
+  if (isDark(rgbOf(background))) {
+    return corrected
+  }
+
+  if (DIFF_WORDS.includes(key)) {
+    return hexOf(fillFrom(rgbOf(corrected), DIFF_TEXT_LIGHT))
+  }
+
+  return word === undefined ? corrected : hexOf(lineFrom(rgbOf(corrected), rgbOf(correctKey(word, background))))
 }
 
 /** The chips, which no background changes, built once. */
