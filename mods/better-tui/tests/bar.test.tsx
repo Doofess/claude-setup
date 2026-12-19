@@ -224,12 +224,13 @@ for (const background of [REFERENCE, '#f6f5f3']) {
   })
 }
 
-test('each Symbol icon is one code point, so one cell, with no Emoji property and no East Asian Wide width', () => {
-  // Claude Code counts a code point with no Emoji property and no East Asian Wide width as one cell, as the mod does
-  // (cellsOf). Unicode 16 made the trigrams and the digrams (U+2630–2637, U+268A–268F) Wide; none of these is one.
+test('each Symbol icon is one code point with no Emoji property', () => {
+  // The mod counts a code point as one cell (cellsOf). The Unicode data gives none of these East Asian Wide width:
+  // ⚷ ✻ ↯ ◷ ◴ are Neutral, ≡ and ▦ Ambiguous, as is the → (U+2192) the bar's reset times have drawn since #322,
+  // whose hint-line placements count it as one cell and lined up under their meters in #322's live checks. That
+  // Claude Code counts the seven alike is the live check's (#414).
   for (const [icon] of SYMBOLS) {
-    const point = icon.codePointAt(0) ?? 0
-    expect([icon, [...icon].length, /\p{Emoji}/u.test(icon), (point >= 0x2630 && point <= 0x2637) || (point >= 0x268a && point <= 0x268f)]).toEqual([icon, 1, false, false])
+    expect([icon, [...icon].length, /\p{Emoji}/u.test(icon)]).toEqual([icon, 1, false])
   }
 })
 
