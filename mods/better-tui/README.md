@@ -52,7 +52,7 @@ The line along the bottom, read left to right: the repo and branch, the model an
 
 It works out its colours from the terminal's background, so it reads on a light window too (a One Half Light window, `#FAFAFA`):
 
-![The same bar in a One Half Light window: the same pieces in darker colours](../../docs/images/statusbar-light.png)
+![The bar in a One Half Light window, in colours worked out for the light background: the model name in orange, branch main with no PR badge and the bypass permissions on label](../../docs/images/statusbar-light.png)
 
 On a narrow window the least important pieces drop first (session time, cost, reset times, plan meters) while branch, model with effort and context stay. Dropped pieces move onto Claude Code's hint line, beside the permissions text, so nothing is lost while it fits:
 
@@ -70,17 +70,17 @@ If you have a status line command that prints something, the bar steps aside: yo
 - Tool calls shrink to one short row each: an icon and a few words.
 - Agents get a row: `Running Subagent :`, then `Ran Subagent :`, with the agent's name after the colon in black on a chip of the colour its definition sets, as Claude Code's own chips in the conversation draw it (no chip, in the text colour, for an agent with no colour), its model and effort, what it is doing now, how long it has run and how many tokens it has used. The task list under the hint line shows each background agent in the same row, headed `Subagent :` in the text colour whether it runs or has finished, the time and tokens at its right edge; its bullets and the `● main` line stay Claude Code's.
 
-![A prompt card, a finished researcher agent row with its blue chip, Claude's replies and the status bar below the prompt](../../docs/images/session-cards.png)
+![A prompt card, a finished researcher agent row with its name in black on a blue chip, Claude's replies and the status bar below the prompt](../../docs/images/session-cards.png)
 
 On a light background (One Half Light, `#FAFAFA`):
 
-![The same session on a light background, each colour worked out for it](../../docs/images/session-cards-light.png)
+![The same session on a light background, the researcher's name in black on its blue chip, each colour worked out for it](../../docs/images/session-cards-light.png)
 
 ### Themes
 
 better-tui works with whatever Claude Code theme you use and ships no theme file. Its own colours are Claude Code's dark theme's (the reference colours), moved by colour correction to your terminal's background, each keeping its hue and at least 4.5:1 contrast. On `#0C0C0C` nothing moves.
 
-To give the rest of Claude Code (dialogs, diffs, the hint line, the input box) the same look, better-tui writes two generated themes, `better-tui-dark` and `better-tui-light`, in the config folder's `themes` (`CLAUDE_CONFIG_DIR`, else `~/.claude`). Each holds the reference colours after colour correction for the latest background of its kind a session read, but for the conversation's agent chips, which keep the fills the agent rows draw on every background. A session keeps only its own kind's file current: it writes at session start and when its background changes, and only when the file's text would change. A session that could not read its background (a headless `claude -p`, a terminal better-tui cannot read) writes its kind's theme only where there is none yet, and never overwrites one. A running session that uses a theme redraws the moment its file changes, and a dark and a light session at once each keep their own.
+To give the rest of Claude Code (dialogs, diffs, the hint line, the input box) the same look, better-tui writes two generated themes, `better-tui-dark` and `better-tui-light`, in the config folder's `themes` (`CLAUDE_CONFIG_DIR`, else `~/.claude`). Each holds the reference colours after colour correction for the latest background of its kind a session read, but for the conversation's agent chips, which keep the fills the agent rows draw on every background, and for the light theme's changed-word fills in diffs, lightened until the diff's text reads on them at 4.5:1, and the line fills around them, lightened where they need to be to stay lighter than them and a visible step apart, on a grey light background too. A session keeps only its own kind's file current: it writes at session start and when its background changes, and only when the file's text would change. A session that could not read its background (a headless `claude -p`, a terminal better-tui cannot read) writes its kind's theme only where there is none yet, and never overwrites one. A running session that uses a theme redraws the moment its file changes, and a dark and a light session at once each keep their own.
 
 - **Pick one, once.** Open `/theme` and pick "better-tui dark" if your terminal is dark, "better-tui light" if it is light. better-tui writes them when a session starts, so they are in the list from the next session on. better-tui never picks one for you and never changes your settings.
 - **A host app on the other kind of background.** An app that runs Claude Code on a light background, while your own theme is dark (or the other way round), picks the other theme for its sessions only, by adding this to the command that starts Claude Code:
