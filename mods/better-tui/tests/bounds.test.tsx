@@ -126,7 +126,7 @@ const agentEngine = (on: On, model: string) => {
 const spawnAgent = ($: Parameters<TestBody>[0]) =>
   $.agent.spawn({ prompt: 'p', description: 'd', subagentType: 'worker', tool_use_id: 'tu1', background: false } as never)
 
-test('idle, no second or neon timer runs; they run while an agent does and stop once none does', async ($, on) => {
+test('idle, no second timer runs; it runs while an agent does, a Fable one too, and stops once none does', async ($, on) => {
   const periods = timerPeriods(on)
   const time = mock.clock(on)
   agentEngine(on, 'claude-fable-5-1')
@@ -134,22 +134,22 @@ test('idle, no second or neon timer runs; they run while an agent does and stop 
 
   await time.advance(60_000)
   expect(periods.by[1000] ?? 0).toBe(0)
-  expect(periods.by[500] ?? 0).toBe(0)
 
-  // A running Fable agent: its row ticks each second and pulses every 500 ms.
+  // A running Fable agent: its row ticks each second, and that is the only timer; its red is constant (#407), where
+  // 1.1.5's neon pulsed it every 500 ms.
+  // The periods under the status bar's minute.
+  const quick = () => Object.entries(periods.by).filter(([ms]) => Number(ms) < 60_000)
   await spawnAgent($)
   periods.clear()
   await time.advance(3000)
-  expect(periods.by[1000]).toBe(3)
-  expect(periods.by[500]).toBe(6)
+  expect(quick()).toEqual([['1000', 3]])
 
-  // Once it is done, the timers lapse at their next period and none runs after.
+  // Once it is done, the timer lapses at its next period and none runs after.
   await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 'u1', reason: 'answer', agentId: 'a1' })
   await time.advance(1000)
   periods.clear()
   await time.advance(60_000)
-  expect(periods.by[1000] ?? 0).toBe(0)
-  expect(periods.by[500] ?? 0).toBe(0)
+  expect(quick()).toEqual([])
 })
 
 const AGENT_ROW = (toolUseId: string, isRunning: boolean) =>
@@ -299,11 +299,11 @@ for (const [ending, answer] of endings) {
     await callAgent($).catch(() => undefined)
 
     expect(await secondsAfter(periods, time)).toBe(0)
-    expect(periods.by[500] ?? 0).toBe(0)
   })
 }
 
-for (const ms of [1000, 500]) {
+// The agent rows' one timer, the second's (the neon's 500 ms one went with #407).
+for (const ms of [1000]) {
   test(`a ${ms} ms timer that another hook ended by refusing a period starts again at the next spawn or step`, async ($, on) => {
     // d.ts 2.1.346, `$.clock.every`: "One `clock.every` dispatch per period ... a refused period ends the interval."
     let refusing = false
@@ -361,7 +361,7 @@ for (const [where, surfaces, runsTimers] of [
     await spawnAgent($)
     periods.clear()
     await time.advance(3000)
-    expect(periods.by).toEqual(runsTimers ? { 1000: 3, 500: 6 } : {})
+    expect(periods.by).toEqual(runsTimers ? { 1000: 3 } : {})
   })
 }
 

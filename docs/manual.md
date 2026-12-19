@@ -21,7 +21,7 @@ read left to right:
 - **Where you are**: the repo (GitHub in violet, GitLab in its orange with its own icon, read from the origin remote) and the branch (Claude Code shows the PR badge itself; on the hint line the mod draws its `#` in its own yellow and the number in its text colour, underlined, still a link to the PR).
 - **Who is working**: the model and the effort level. Each model and each effort level has its own colour, so you can
   tell at a glance whether you're on Opus (Claude orange) or Sonnet, at high or medium. Fable's name is a gold gradient, xhigh has a lighter middle letter and max is a rainbow, all held still,
-  and a running Fable subagent's row pulses.
+  and a Fable subagent's row draws its model in a constant red of its own.
   The effort is the one the last request used; `/effort` and `/model` show at once, with no turn.
 - **How full the context is**: a meter that reaches 100% at the auto-compact point (about 367k of Opus 5.5's 400k auto-compact
   window, in its 1M context; 267k of the 300k auto-compact window other models get), not at the end of the window. When it's full, it's time to `/clear`.
@@ -116,9 +116,9 @@ The font is read when the session starts, so a font change needs a restart. In a
 - **Agents** get a row showing the agent type, its model and effort, what it's doing right now, how long it has been
   running and how many tokens it has used. Its icon and verb (`Running Subagent`, then `Ran Subagent`) are in the
   permission colour too, and an arrow (`→`) in the text colour follows the verb before the agent's name. The model and effort
-  are drawn in the mod's own colours, as on its status bar but held still and with Fable in magenta: Opus, Sonnet, Haiku and Fable each in a
-  colour of its own (Fable in magenta, apart from the verb's lavender and from every level's colour), Mythos in the
-  text colour; each level in its own colour, the bolt before it too, with xhigh violet and its middle letter bold,
+  are drawn in the mod's own colours, as on its status bar but held still and with Fable in red: Opus, Sonnet, Haiku and Fable each in a
+  colour of its own (Fable's name and robot bold in one constant red, running or finished, more saturated than high
+  effort's red and set apart from it), Mythos in the text colour; each level in its own colour, the bolt before it too, with xhigh violet and its middle letter bold,
   and max a red bolt and letters in yellow and green by turns. Where words replace the icons, the `·` that stands for
   the bolt is in the text colour, as on the bar, in the transcript and the task list alike. The agent type is a chip
   of the colour the agent's definition sets (`color:` in its frontmatter: red, blue, green, yellow, purple, orange,
@@ -1125,15 +1125,17 @@ plugins and skills and the connectors out of Claude Code sessions (see
   yellow, GitLab's orange, and the bar's still effects, from the
   retired `statusbar.py`'s colours (xhigh's light `autoAcceptShimmer`, max's `rainbowRed` to `rainbowGreen`, Fable's
   gold in five stops `fableGold1` to `fableGold5`), roles of its own. On the agent rows xhigh keeps its middle letter
-  bold, max is `warning` and `success` in turn, and Fable is a magenta of its own, chalk-animation's neon, its running
-  row pulsing in it between its magenta and the palette's dim grey. Each colour a definition's `color:` may set (read
+  bold, max is `warning` and `success` in turn, and Fable is a red of its own, `fable` (`#ff0b00` on `#0C0C0C`, sRGB's
+  red at the most chroma that stays 0.07 in OKLab from `error`, on the orange side of its hue), the same running and
+  finished. Each colour a definition's `color:` may set (read
   by `hooks/definitions.ts` once per agent type and kept for the newest thousand types) has a chip, `chipRed` to
   `chipCyan`, on which the agent's name is drawn in `chipText` (black): the conversation chip's colour, the dark
   theme's `<colour>_FOR_SUBAGENTS_ONLY` (Claude Code gives a mod no agent colour, so the mod quotes the measured
   table), lightened by lightness only where black would read on it below 4.5:1, which none does, the same on every
   background. On every background the palette's tests try (`#0C0C0C`,
   mid-grey, Solarized dark and light, `#f6f5f3`, white) each colour but a chip's reads at 4.5:1 or more (a coloured
-  word on the light ones at 7:1; the orange family, `ORANGE_FAMILY`, chosen by its keys, on a light background in
+  word on the light ones at 7:1, but Fable's red at 4.5:1 as its robot, `#e20800` on `#f6f5f3`, more saturated than
+  `error` and at least 0.07 from it in OKLab on all but the mid-greys; the orange family, `ORANGE_FAMILY`, chosen by its keys, on a light background in
   Anthropic's orange's OKLCH hue and chroma, `#d97757`'s, its chroma giving way only where sRGB cannot hold it:
   `claude` at 4.5:1, `#b35536` on `#f6f5f3`, and the theme's `claudeShimmer` at 7:1, `#913616`), and no model's colour sits within 0.05 in OKLab of an effort level's or
   another model's (on mid-grey, where readable leaves little colour, within 0.02). The icons depend on the Nerd Font's
