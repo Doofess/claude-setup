@@ -454,6 +454,8 @@ export type AgentRecord = {
   action?: string
   /** The id of the agent whose loop spawned it (agent.spawn's `parentAgentId`); absent when the main loop did. */
   parent?: string
+  /** Ended by a stop, not by its own answer (TaskStop, a kill): its rows read `(stopped)` (#424). */
+  stopped?: true
 }
 
 /** The task statuses (d.ts AgentInfo.taskStatus) of an agent that still runs: any other has ended. */
@@ -1545,6 +1547,8 @@ export const register: Register = on => {
       record.finishedAt = undefined
       record.background = true
       record.action = undefined
+      // A stopped agent a message wakes runs again: its next end is its own (#424).
+      delete record.stopped
       // The finished row reads agentChange, not the tick: this draws it again, running, and from then on it reads the tick.
       await update($, agentChange, n => n + 1)
     } else {
@@ -1672,6 +1676,12 @@ export const register: Register = on => {
 
     if (record !== undefined) {
       record.finishedAt = await $.clock.now()
+
+      // A run that ended by interruption was stopped (TaskStop, the task list's stop): its rows say so (#424).
+      if (e.isAborted) {
+        record.stopped = true
+      }
+
       await bump($, record)
     }
 
@@ -1732,6 +1742,20 @@ export const register: Register = on => {
       await update($, runningShells, all)
     }
 
+    // A background agent's task is its one id (d.ts, AgentInfo.id): the stop ends its record, which then reads
+    // `(stopped)` (#424, the owner's Q38). Its aborted run may have ended the record first, as done: still stopped.
+    const record = answer.isError === true ? undefined : known(id)
+
+    if (record !== undefined && record.stopped !== true) {
+      record.stopped = true
+
+      if (runs(record)) {
+        await end($, record)
+      } else {
+        await bump($, record)
+      }
+    }
+
     return answer
   })
 
@@ -1741,7 +1765,8 @@ export const register: Register = on => {
   on('classic.Stop', async ($, e, next) => {
     // A background agent stopped with no turn.complete (TaskStop, a kill) would run on here forever: the session's own
     // list says which agents still run, by the id agent.spawn answered (d.ts, AgentInfo). One it no longer lists, or
-    // lists as ended, is over. A list another mod's hook refuses, or one that throws, says nothing: no agent ends.
+    // lists as ended, is over; one it lists as `killed` (d.ts 2.1.352, AgentInfo.taskStatus) was stopped, and its rows
+    // say so (#424). A list another mod's hook refuses, or one that throws, says nothing: no agent ends.
     const background = [...byAgentId].filter(([, id]) => {
       const a = agents.get(id)
       return a !== undefined && a.background && runs(a)
@@ -1750,11 +1775,16 @@ export const register: Register = on => {
 
     if (listed !== undefined) {
       const live = new Set(listed.filter(a => LIVE.has(a.taskStatus)).map(a => a.id))
+      const killed = new Set(listed.filter(a => a.taskStatus === 'killed').map(a => a.id))
 
       for (const [agentId, id] of background) {
         const record = agents.get(id)
 
         if (record !== undefined && !live.has(agentId)) {
+          if (killed.has(agentId)) {
+            record.stopped = true
+          }
+
           await end($, record)
         }
       }
@@ -2084,7 +2114,8 @@ export const register: Register = on => {
 
       const row = agentRow(record, now)
       // The agent's name on a chip of the colour its definition sets (#331, #348), else in the text colour.
-      const mark = isInterrupted ? ' (stopped)' : isErrored ? ' ✗' : ''
+      // A background agent's row never stops running by interruption: its stop is the record's (#424).
+      const mark = isInterrupted || record.stopped === true ? ' (stopped)' : isErrored ? ' ✗' : ''
       // Laid out to the row's columns, so it stays one line (`fitAgentRow`: the engine wraps a row wider than its
       // columns, and puts nothing before a ToolUse tree, 2.1.353).
       const fit = await fitAgentRow({
@@ -2190,11 +2221,14 @@ export const register: Register = on => {
       depth++
     }
 
+    // A stopped agent reads `(stopped)` after its activity, as on its transcript row (#424): its record's stop, or, for
+    // one the mod never saw, the task's own status, `killed` (d.ts 2.1.352, AgentInfo.taskStatus).
+    const mark = (record === undefined ? props.taskStatus === 'killed' : record.stopped === true) ? ' (stopped)' : ''
     // Laid out as the transcript's row (`fitAgentRow`), but that the gap before the time and tokens reaches the body's
     // right edge. A finished agent the mod never saw has no time to keep: its tokens alone, which then never drop.
     const fit = await fitAgentRow({
       columns: props.columns === undefined ? Number.POSITIVE_INFINITY : props.columns - NEST_CELLS * depth,
-      fixed: 0,
+      fixed: mark.length,
       head: await drawnHead($, ink, defs, waiting, row, none, 'taskList'),
       cutHead: nameCut => drawnHead($, ink, defs, waiting, row, none, 'taskList', nameCut),
       type: row.type,
@@ -2208,6 +2242,7 @@ export const register: Register = on => {
       <Box flexDirection="row">
         {fit.head.map(run => <Text color={run.color} backgroundColor={run.backgroundColor} bold={run.bold}>{run.text}</Text>)}
         {fit.activity !== '' && <Text color={ink.text}>{fit.activity}</Text>}
+        {mark !== '' && <Text color={ink.text}>{mark}</Text>}
         <Text color={ink.text}>{`${' '.repeat(fit.gap)}${fit.figures}`}</Text>
       </Box>
     )
