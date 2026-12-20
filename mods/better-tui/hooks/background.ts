@@ -126,8 +126,11 @@ const plainName = (part: string | undefined): part is string => part !== undefin
  * The file of a custom theme the setting `theme` names: `custom:<name>`, the user's, in the config folder's `themes`;
  * `custom:<plugin>:<name>`, a plugin's, `themes/<name>.json` under the plugin's root (`roots`, by plugin name, as
  * `plugin.register` named them: agent-wiki shared/notes/claude-code/2026-12-06-mod-statusline-replacement-2.1.337.md,
- * section 7, observed). Undefined for any other: a plugin whose root the mod never learnt (one loaded before it, as
- * `plugin.register` reaches a mod only for the plugins loaded after it, or before a hot reload) among them. Only the
+ * section 7, observed). Undefined for any other: a plugin whose root the mod never learnt among them. The mod hears
+ * `plugin.register` for every plugin with no hooks module of its own (a themes-only one), whatever its order, but not
+ * for one with a hooks module ordered before the mod, and the engine replays none (2.1.353, observed: agent-wiki
+ * shared/notes/claude-code/2026-12-20-plugin-register-themes-only-2.1.353.md, sections 1 and 2); whether a hot reload
+ * of the mod hears them again, no probe shows, and no other API gives a theme's file or base (section 3). Only the
  * `themes/` folder is looked in: a plugin whose manifest's `themes` field names its files elsewhere (which stops
  * `themes/` loading, the same note) has its theme read from there by Claude Code alone.
  */

@@ -237,13 +237,15 @@ read (dark or light, the palette's rule): `dark`, `dark-daltonized` and `dark-an
 setting, which Claude Code draws dark), the `light` ones light, and a custom theme goes by its file's `base`, light for a
 light base and dark for any other or none (Claude Code draws a base it does not know, `auto` among them, as dark). A
 plugin's theme (`custom:<plugin>:<name>`) is read as `themes/<name>.json` under the plugin's folder, which Claude Code
-names to the mod only for a plugin it loads after better-tui. On a
+names to the mod for every plugin that has no hooks module of its own (a themes-only one), whatever its order, and for
+one that has a module only where Claude Code loads it after better-tui, naming none again later (2.1.353, observed:
+agent-wiki `shared/notes/claude-code/2026-12-20-plugin-register-themes-only-2.1.353.md`). On a
 mismatch the status bar shows one line once in the session, a row of its own above the bar for 15 seconds, in the
 palette's text colour: `better-tui: This terminal is light but your theme is dark: pick Auto in /theme` (or `dark` and
 `light` the other way round). It is the bar's own row, not one of Claude Code's toasts, as Claude Code draws a toast
 in the theme's grey, which a mismatched theme leaves unreadable. Where Claude Code spares the status line one row only,
 or a status line command of yours prints, the bar draws no hint. It changes no setting and writes no file. `auto` never gets it, and nor does a session whose background came from the fallback (step 3 above), a theme of a plugin
-whose folder the mod was not told (one loaded before better-tui, or after a reload of the mod), a custom theme whose
+whose folder the mod was not told (one with a hooks module loaded before better-tui), a custom theme whose
 file the mod cannot read, a session under `NO_COLOR`, or one no one sees (`claude -p`, the SDK). Claude Code fixes the theme it draws at a session's start, so the mod checks then alone, not when Terminal's
 scheme changes mid-session.
 

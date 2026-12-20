@@ -196,7 +196,9 @@ test("a custom theme's file: a user's in the config folder's themes, a plugin's 
   expect(themeFile('custom:paper', 'C:/Users/me/.claude', roots)).toBe('C:/Users/me/.claude/themes/paper.json')
   expect(themeFile('custom:designer:dusk', 'C:/Users/me/.claude', roots)).toBe('C:/Users/me/.claude/plugins/cache/m/designer/1.0.0/themes/dusk.json')
 
-  // A plugin whose root the mod never learnt (loaded before it, or before a hot reload), and names it cannot read.
+  // A plugin whose root the mod never learnt (one with a hooks module ordered before the mod, whose plugin.register it
+  // does not hear: agent-wiki shared/notes/claude-code/2026-12-20-plugin-register-themes-only-2.1.353.md, section 2),
+  // and names it cannot read.
   for (const none of [undefined, 'dark', 'light', 'auto', 'custom:better-tui:clear-light', 'custom:other-plugin:paper', 'custom:', 'custom:../x', 'custom:a:b:c']) {
     expect([none, themeFile(none, 'C:/Users/me/.claude', roots)]).toEqual([none, undefined])
   }
@@ -999,10 +1001,12 @@ for (const [theme, files, background, hint] of [
 }
 
 /**
- * A plugin loaded after the mod that ships a theme: the kit raises `plugin.register` for it, naming its `root` (d.ts
- * 2.1.353 PluginRegisterInput, 11755: "The plugin's directory ... absolute"), as the engine does for a plugin loaded after
- * the mod (`plugin.register`, 6996: its judges are "the plugins admitted before it"). Its theme file is `themes/<name>.json`
- * under that root, the setting `custom:<plugin>:<name>` (agent-wiki
+ * A plugin that ships a theme: the kit raises `plugin.register` for it, naming its `root` (d.ts 2.1.353
+ * PluginRegisterInput, 11755: "The plugin's directory ... absolute"), as the engine does in the mod's hooks for every
+ * plugin with no hooks module of its own (a themes-only one, `root` and `provides.themes` on the event), whatever its
+ * order, and for one with a module ordered after the mod (2.1.353, observed: agent-wiki
+ * shared/notes/claude-code/2026-12-20-plugin-register-themes-only-2.1.353.md, sections 1 and 2). Its theme file is
+ * `themes/<name>.json` under that root, the setting `custom:<plugin>:<name>` (agent-wiki
  * shared/notes/claude-code/2026-12-06-mod-statusline-replacement-2.1.337.md, section 7, observed).
  */
 const PLUGIN_THEMES = { plugins: [{ name: 'dusk-themes', register: () => {} }] }
