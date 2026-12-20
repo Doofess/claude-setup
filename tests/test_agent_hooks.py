@@ -1877,7 +1877,8 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
   # With FAKE_WT_SETTINGS, Terminal's settings file as the tab finds it is kept beside it (.seen), and FAKE_WT_FROM and
   # FAKE_WT_TO are an edit someone makes to it while the demo runs.
   if ($env:FAKE_WT_SETTINGS) {
-    Copy-Item -LiteralPath $env:FAKE_WT_SETTINGS -Destination "$env:FAKE_WT_SETTINGS.seen"
+    # Why caught: two captures started together copy at once, and a test of two reads no .seen.
+    try { Copy-Item -LiteralPath $env:FAKE_WT_SETTINGS -Destination "$env:FAKE_WT_SETTINGS.seen" -ErrorAction Stop } catch { }
     if ($env:FAKE_WT_FROM) {
       $t = [IO.File]::ReadAllText($env:FAKE_WT_SETTINGS)
       [IO.File]::WriteAllText($env:FAKE_WT_SETTINGS, $t.Replace($env:FAKE_WT_FROM, $env:FAKE_WT_TO))
@@ -1898,10 +1899,12 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
     $file = [regex]::Match($ArgumentList, '--settings ("[^"]+"|\S+)').Groups[1].Value.Trim('"')
     $note = @((Get-Content -Raw $file | ConvertFrom-Json).hooks.SessionStart | ForEach-Object { $_.hooks } |
       Where-Object { $_.command -like '*profile_id.py*' })[0].command
-    $paths = [regex]::Matches($note, '"([^"]+)"')
-    $env:WT_PROFILE_ID = $tab
-    & python -I -S $paths[0].Groups[1].Value $paths[1].Groups[1].Value
-    Remove-Item env:WT_PROFILE_ID
+    if ($note) {   # a tab whose capture checks no profile has no such hook
+      $paths = [regex]::Matches($note, '"([^"]+)"')
+      $env:WT_PROFILE_ID = $tab
+      & python -I -S $paths[0].Groups[1].Value $paths[1].Groups[1].Value
+      Remove-Item env:WT_PROFILE_ID
+    }
   }
   # With FAKE_LOCK_PROBE, whether the machine-wide lock (the test's own) is free while the demo runs: machine_lock.py
   # (its path FAKE_MACHINE_LOCK) runs a command at once when it is, and waits while another holds it. A probe still
@@ -1994,6 +1997,28 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
   }
   # The window draws on FAKE_WINDOW_BACK (rrggbb), else on the capture's own scheme's #D0D0D0 when the tab asks for it.
   $back = if ($env:FAKE_WINDOW_BACK) { $env:FAKE_WINDOW_BACK } elseif ($ArgumentList -match '--colorScheme livecheck-') { 'D0D0D0' }
+  # With FAKE_WT_RELOAD, Terminal reloads its settings file (FAKE_WT_SETTINGS) while the tab runs, as it does after every
+  # write to it, and rebuilds the tab's settings from its profile alone (v1.25.3131.0: TerminalPaneContent::UpdateSettings
+  # looks the profile up in TerminalSettingsCache::TryLookup, which makes them with CreateWithProfile, and
+  # Terminal::UpdateSettings sets _suppressApplicationTitle from them). So the --colorScheme and
+  # --suppressApplicationTitle wt started the tab with are lost: it draws on its profile's scheme (Campbell where none
+  # names one), and claude.exe's own title replaces the --title unless the profile suppresses it. A tab with no --profile,
+  # or one the file does not hold, is in profiles.defaults.
+  if ($env:FAKE_WT_RELOAD) {
+    $t = [regex]::Replace([IO.File]::ReadAllText($env:FAKE_WT_SETTINGS), '(?s)/\*.*?\*/|//[^\n]*', '')
+    $doc = [regex]::Replace($t, ',(\s*[}\]])', '$1') | ConvertFrom-Json
+    $list = @(if ($doc.profiles -is [array]) { $doc.profiles } else { $doc.profiles.list })
+    $asked = [regex]::Match($ArgumentList, '--profile ("[^"]+"|\S+)').Groups[1].Value.Trim('"')
+    $tabEntry = @($list | Where-Object { $asked -and ("$($_.guid)" -eq $asked -or "$($_.name)" -ceq $asked) })[0]
+    $defaults = if ($doc.profiles -is [array]) { $null } else { $doc.profiles.defaults }
+    $suppress = @($tabEntry.suppressApplicationTitle, $defaults.suppressApplicationTitle) | Where-Object { $null -ne $_ } |
+      Select-Object -First 1
+    $named = @($tabEntry.colorScheme, $defaults.colorScheme, 'Campbell') | Where-Object { $_ } | Select-Object -First 1
+    $inFile = @($doc.schemes | Where-Object { "$($_.name)" -ceq $named })
+    $back = if ($inFile.Count) { "$($inFile[0].background)".TrimStart('#') } else {
+      @{ 'Campbell' = '0C0C0C'; 'One Half Light' = 'FAFAFA' }[$named] }
+    if (-not $suppress) { $f.Text = "$([char]0x2733) Claude Code" }
+  }
   if ($back) { $f.BackColor = [Drawing.ColorTranslator]::FromHtml("#$back") }
   # With FAKE_WINDOW_TEXT, the window shows that text in black, a row contrast.py measures.
   if ($env:FAKE_WINDOW_TEXT) {
@@ -3181,9 +3206,9 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
 
     @staticmethod
     def tab_for(args):
-        """The profile a stand-in tab of a capture with args reports (FAKE_WT_TAB): -Font's and -FontSize's check it,
-        others none."""
-        return "asked" if "-Font" in args or "-FontSize" in args else ""
+        """The profile a stand-in tab of a capture with args reports (FAKE_WT_TAB): the one it was asked to open in, which
+        a capture in a temporary profile checks; a capture that checks none has no hook to report it."""
+        return "asked"
 
     def edit_check(self, *args, wt=STABLE, files=None, edit=("", ""), tab=None, window=True, raw=None, env=None):
         """A capture that edits Terminal's settings file: its exit code, out, the started line, and that file before, as
@@ -3278,7 +3303,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
             "-Background", "d0d0d0", edit=('"name":"livecheck-', '"name":"was-livecheck-'))
         self.assertEqual(code, 1, out)
         self.assertRegex(out, r"temporary scheme livecheck-[0-9a-f]{32} is not in .* any more: someone took it out or "
-                              r"renamed it, so the capture took no scheme out")
+                              r"changed its name, so the capture took no scheme out")
         self.assertNotIn("took temporary scheme", out)
         # PR #439 review: someone took it out, so the message says what is really left: nothing of the capture's, and
         # where the capture made the schemes list, that list goes too, while it holds nothing else.
@@ -3298,9 +3323,10 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
 
     def test_a_d0d0d0_capture_in_a_file_without_schemes_adds_the_list_and_takes_it_out(self):
         # #431 (the owner, 2026-12-19, case 1): a settings file with no schemes list gets one holding the capture's
-        # scheme, and loses it again as the capture ends, as the capture made it.
+        # scheme, and loses it again as the capture ends, as the capture made it. Each holds a profiles list, as the
+        # tab opens in a temporary profile beside the scheme (#440).
         for text in (re.sub(r'    "schemes": \[.*?\],\n', "", self.TERMINAL_SETTINGS, flags=re.DOTALL),
-                     '{}', '\ufeff// mine\n{ "profiles": [] }\n'):
+                     '{ "profiles": { "list": [] } }', '\ufeff// mine\n{ "profiles": [] }\n'):
             code, out, line, before, seen, after = self.edit_check("-Background", "d0d0d0", raw=text.encode())
             self.assertEqual(code, 0, out)
             added = [s for s in self.jsonc(seen)["schemes"] if re.fullmatch(self.TEMPORARY, s["name"])]
@@ -3330,59 +3356,91 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         cfg, line, out = self.kept_settings("-Background", "fdf6e3", env={"LOCALAPPDATA": "C:\\none"})
         self.assertIn(' --colorScheme "Solarized Light" ', line)
 
-    def paused_capture(self, env):
-        """A -Background d0d0d0 capture whose demo runs until the returned release file exists: its process and the
-        path of its out file, once the demo runs."""
+    def paused_capture(self, env, args=("-Background", "d0d0d0"), wait=True):
+        """A capture with args whose demo runs until the returned release file exists: its process, that file and a
+        said() reading back what it printed, once the demo runs (with wait), else at once."""
         folder = tempfile.mkdtemp(prefix="capture paused ")
         self.addCleanup(shutil.rmtree, folder, True)
         release = os.path.join(folder, "release")
         self.addCleanup(lambda: open(release, "w").close())
-        p, text, png = self.start_capture(("-Background", "d0d0d0"), True, dict(env, FAKE_DEMO_WAIT=release))
-        # A capture killed here leaves its demo's settings file and its scheme's note: the test takes both out.
+        p, text, png = self.start_capture(args, True, dict(env, FAKE_DEMO_WAIT=release))
+        # A capture killed here leaves its demo's settings file and its entries' note: the test takes both out.
         def tidy():
             token = re.search(r"livecheck-([0-9a-f]{32})", text())
-            for ext in (".json", ".scheme"):
+            for ext in (".json", ".owner"):
                 if token:
                     name = os.path.join(StopDemoScriptTest.temp_path(), "livecheck-%s%s" % (token.group(1), ext))
                     if os.path.exists(name):
                         os.remove(name)
         self.addCleanup(tidy)
-        self.wait_for(lambda: os.path.exists(release + ".up") or p.poll() is not None, 120, text)
-        self.assertIsNone(p.poll(), text())
+        if wait:
+            self.wait_up(p, release, text)
         return p, release, text
 
-    def test_a_scheme_in_use_by_a_running_capture_is_told_from_a_leftover(self):
-        # #431 (the owner, 2026-12-19, case 2): the lock is free while a demo runs, so a second capture finds the
-        # first's scheme; it is refused as in use, to run again later, while a scheme whose capture is gone (killed,
-        # so it took nothing out) is a leftover for the lead.
-        env = self.terminal()
-        path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
-        with open(path, "rb") as f:
-            before = f.read()
-        first, release, said = self.paused_capture(env)
-        out = self.assert_refused_naming("in use by a running capture", "-Background", "d0d0d0", env=env)
-        self.assertNotIn("stopped before", out)
-        open(release, "w").close()
-        first.wait(180)
-        self.assertEqual(first.returncode, 0, said())
-        with open(path, "rb") as f:
-            self.assertEqual(f.read(), before, said())
-        first, release, said = self.paused_capture(env)
-        first.kill()
-        first.wait(30)
-        out = self.assert_refused_naming("stopped before taking it out", "-Background", "d0d0d0", env=env)
-        self.assertNotIn("in use", out)
+    def wait_up(self, p, release, said):
+        """Waits for a paused capture's demo to run (its release file's .up), failing with what it said if it ends."""
+        self.wait_for(lambda: os.path.exists(release + ".up") or p.poll() is not None, 120, said)
+        self.assertIsNone(p.poll(), said())
 
-    def test_a_d0d0d0_capture_holds_the_lock_only_while_it_edits(self):
-        # #431 (C16): a scheme capture takes the machine-wide lock for its add and its removal alone, so a merge or an
-        # install waits for an edit, never a whole capture; -Font's profile holds it throughout (#375), with the scheme
-        # added and taken out under that same hold.
+    def test_an_entry_whose_capture_is_gone_is_refused_as_a_leftover(self):
+        # #431 (the owner, 2026-12-19, case 2): a capture's note (its pid and start) tells a running capture's entries
+        # from those of one that is gone (killed, so it took nothing out), which are a leftover for the lead. #440: its
+        # profile too, whatever the next capture adds.
+        for killed, then in ((("-Background", "d0d0d0"), ("-Background", "d0d0d0")),
+                             (("-Font", "Consolas"), ("-Background", "d0d0d0")),
+                             (("-Background", "d0d0d0"), ("-Font", "Consolas"))):
+            with self.subTest(killed=killed, then=then):
+                env = self.terminal()
+                first, release, said = self.paused_capture(env, killed)
+                first.kill()
+                first.wait(30)
+                token = re.search(r"livecheck-([0-9a-f]{32})", said()).group(1)
+                out = self.assert_refused_naming("stopped before taking it out", *then, env=env)
+                self.assertIn("livecheck-%s, whose capture is gone" % token, out)
+
+    def test_two_captures_started_together_each_capture_their_own_window_and_put_back_the_file(self):
+        # #440 (spec #409's live check discarded a batch of demos started together): two -Font, -FontSize or #d0d0d0
+        # captures at once each add entries of their own, holding the lock for each edit alone, and each tab keeps
+        # its title and scheme through the other's add (FAKE_WT_RELOAD). So a running capture's scheme is no refusal
+        # any more, over #431's case 2 (the owner, 2026-12-19).
+        for first, second in ((("-Font", "Consolas"), ("-Font", "Consolas")),
+                              (("-Background", "d0d0d0"), ("-Background", "d0d0d0")),
+                              (("-FontSize", "9", "-Rows", "1"), ("-Background", "d0d0d0"))):
+            with self.subTest(first=first, second=second):
+                env = self.terminal()
+                path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
+                with open(path, "rb") as f:
+                    before = f.read()
+                env.update(FAKE_WT_SETTINGS=path, FAKE_WT_RELOAD="1", FAKE_WT_TAB="asked",
+                           LEAD_MACHINE_LOCK=os.path.join(env["LOCALAPPDATA"], "machine.lock"))  # one lock for both
+                runs = [self.paused_capture(env, args, wait=False) for args in (first, second)]
+                for p, release, said in runs:
+                    self.wait_up(p, release, said)  # both demos run at once
+                with open(path, encoding="utf-8") as f:
+                    during = f.read()
+                tokens = {re.search(r"livecheck-([0-9a-f]{32})", said()).group(1) for p, release, said in runs}
+                self.assertEqual(len(tokens), 2)
+                for token in tokens:
+                    self.assertIn('"name":"livecheck-%s"' % token, during)  # each its own entry, side by side
+                for p, release, said in runs:
+                    open(release, "w").close()
+                for p, release, said in runs:
+                    p.wait(180)
+                    self.assertEqual(p.returncode, 0, said())
+                    self.assertIn("saved ", said())
+                    self.assertIn("closed its window, LIVECHK", said())
+                with open(path, "rb") as f:
+                    self.assertEqual(f.read(), before)  # byte for byte: both captures' entries out
+
+    def test_a_capture_holds_the_lock_only_while_it_edits_terminals_settings(self):
+        # #431 (C16): a capture takes the machine-wide lock for its add and its removal alone, so a merge or an install
+        # waits for an edit, never a whole capture. #440: a -Font profile too (#375 held it throughout), so captures
+        # started together run together.
         probe = {"FAKE_LOCK_PROBE": "1", "FAKE_MACHINE_LOCK": MACHINE_LOCK}
-        for args, during in ((("-Background", "d0d0d0"), "free"), (("-Font", "Consolas"), "held"),
-                             (("-Font", "Consolas", "-Background", "d0d0d0"), "held")):
+        for args in (("-Background", "d0d0d0"), ("-Font", "Consolas"), ("-Font", "Consolas", "-Background", "d0d0d0")):
             code, out, line, before, seen, after = self.edit_check(*args, env=probe)
             self.assertEqual(code, 0, out)
-            self.assertIn("lock during the demo: %s" % during, out)
+            self.assertIn("lock during the demo: free", out)
             self.assertEqual("-Background" in args, bool(re.search(r'"name":\s*"%s"' % self.TEMPORARY, seen.decode())
                                                          and "#D0D0D0" in seen.decode()), seen)
             self.assertEqual(after, before, out)
@@ -3416,12 +3474,30 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertEqual(after, before.replace(b'"Windows PowerShell"', b'"My PowerShell"'), out)
         self.assertEqual(code, 0, out)
 
+    def test_a_terminal_reload_while_the_tab_runs_keeps_its_title_and_scheme(self):
+        # #440, the cause of "window not found" (spec #409's live check, 2026-12-20): each write to Terminal's settings
+        # reloads them, and the reload rebuilds every open tab from its profile alone (the stand-in's FAKE_WT_RELOAD
+        # says where in Terminal's source), dropping the --suppressApplicationTitle and --colorScheme wt started it
+        # with. claude.exe's own title then replaced the one the capture and stop-demo.ps1 find the window by, and a
+        # #d0d0d0 tab drew on Campbell (both seen live, a second capture's add the reload). A tab in a temporary
+        # profile of the capture's own, holding its scheme and the title's suppression, keeps both.
+        for args in (("-Font", "Consolas"), ("-Background", "d0d0d0"), ("-Font", "Consolas", "-Background", "f6f5f3"),
+                     ("-FontSize", "9", "-Background", "d0d0d0", "-Rows", "1")):  # the stand-in window holds 1 row
+            with self.subTest(args=args):
+                code, out, line, before, seen, after = self.edit_check(*args, env={"FAKE_WT_RELOAD": "1"})
+                self.assertEqual(code, 0, out)
+                self.assertNotIn("window not found", out)
+                self.assertNotRegex(out, "capture failed|warning")
+                self.assertIn("closed its window, LIVECHK", out)
+                self.assertEqual(after, before, out)
+
     def test_a_font_capture_whose_profile_cannot_be_found_at_its_end_fails(self):
         # PR #352 round 2 review 3: the capture wrote the entry, so a removal that cannot find its guid is no success:
         # what is left in the user's file is for the lead.
         code, out, line, before, seen, after = self.font_check(edit=('"guid"', '"id"'))
         self.assertEqual(code, 1, out)
-        self.assertRegex(out, r"temporary profile livecheck-[0-9a-f]{32} \(\{[0-9a-f-]{36}\}\) stays in ")
+        self.assertRegex(out, r"temporary profile livecheck-[0-9a-f]{32} \(\{[0-9a-f-]{36}\}\) is not in .* any more: "
+                              r"someone took it out or changed its guid")
         self.assertNotIn("took temporary profile", out)
 
     def test_a_font_adds_nothing_to_a_file_without_a_profiles_list(self):
@@ -3569,7 +3645,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
 
         class Failing(CaptureScriptTest):
             def runTest(inner):
-                env = inner.terminal()
+                env = dict(inner.terminal(), FAKE_WT_TAB="asked")  # its tab in its temporary profile, one launch
                 release = inner.hold_lock_until_released(env)
                 env.update(LIVECHECK_LOCK_WAIT="1")  # the capture gives up on the lock and ends, the holder holding it
                 capture, said, png = inner.start_capture(("-Background", "d0d0d0"), True, env)
@@ -3599,7 +3675,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
                                  stdin=subprocess.PIPE, creationflags=OWN_CONSOLE)
         self.addCleanup(owner.wait, 30)
         self.addCleanup(owner.stdin.close)
-        env = self.terminal()
+        env = dict(self.terminal(), FAKE_WT_TAB="asked")  # its tab in its temporary profile, one launch
         release = self.hold_lock_until_released(env)
         env.update(FAKE_LOCK_OWNER=str(owner.pid), LIVECHECK_LOCK_WAIT="1")
         capture, said, png = self.start_capture(("-Background", "d0d0d0"), True, env)
@@ -3612,8 +3688,9 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertFalse(os.path.exists(release))  # it ended unreleased
 
     def test_a_lock_probe_has_ended_before_its_lock_files_folder_goes(self):
-        # PR #442 review: a probe still waiting holds its lock file open, so the folder's removal, which ignores
-        # errors, would leave it in the temp folder.
+        # PR #442 review: a probe still running holds its lock file open, so the folder's removal, which ignores
+        # errors, would leave it in the temp folder. Since #440 no capture holds the lock while its demo runs, so the
+        # probe runs at once; the test still waits for it, however long it takes.
         folder = tempfile.mkdtemp(prefix="capture probe lock ")
 
         class Probing(CaptureScriptTest):
@@ -3622,7 +3699,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
                 env = {"FAKE_LOCK_PROBE": "1", "FAKE_MACHINE_LOCK": MACHINE_LOCK,
                        "LEAD_MACHINE_LOCK": os.path.join(folder, "machine.lock")}
                 code, out, line, before, seen, after = inner.edit_check("-Font", "Consolas", env=env)
-                inner.assertIn("lock during the demo: held", out)
+                inner.assertIn("lock during the demo: free", out)
 
         result = unittest.TestResult()
         Probing().run(result)
@@ -3653,7 +3730,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
         with open(path, "rb") as f:
             before = f.read()
-        env.update(FAKE_WT_SETTINGS=path)
+        env.update(FAKE_WT_SETTINGS=path, FAKE_WT_TAB="asked")  # its tab in its temporary profile, one launch
         capture, said, png = self.start_capture(("-Background", "d0d0d0"), True, env)
         self.wait_for(lambda: re.search(r"(?s)saved .*machine_lock: waiting", said()) or capture.poll() is not None,
                       120, said)
@@ -3675,7 +3752,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         release = self.hold_lock_until_released(env)
         path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
         lock = os.path.join(env["LOCALAPPDATA"], "machine.lock")
-        env.update(FAKE_WT_SETTINGS=path, LIVECHECK_LOCK_WAIT="3", LEAD_MACHINE_LOCK=lock)
+        env.update(FAKE_WT_SETTINGS=path, LIVECHECK_LOCK_WAIT="3", LEAD_MACHINE_LOCK=lock, FAKE_WT_TAB="asked")
         capture, said, png = self.start_capture(("-Background", "d0d0d0"), True, env)
         capture.wait(120)
         self.assertEqual(capture.returncode, 1, said())
