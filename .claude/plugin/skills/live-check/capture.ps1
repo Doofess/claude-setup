@@ -123,7 +123,12 @@ if ($burstEarly -and ($Frames -lt 2 -or -not $Then -or $Then.Trim() -ceq '/conte
 # Why a list (#444): a claude flag can widen what the demo reaches, so -Flags passes only the ones listed here, each
 # probed to change what the window draws and nothing else; --verbose shows the transcript in full (2.1.353, observed).
 $launchFlags = @('--verbose')
-# Why each of these is refused, the reason printed beside it; any other flag is off the list until probed.
+# Why each of these is refused, the reason printed beside it; any other flag is off the list until probed. A reason
+# several flags share is one variable, named for what they do.
+$allowList = 'the capture sets the demo''s tool rules itself (-Tools, -Shell), and an allow rule widens a turn'
+$denyList = 'the capture sets the demo''s tool rules itself, and a tool list takes the words after it'
+$printSession = 'a print session draws no window to capture, and runs past the turn checks'
+$pastSession = 'it opens a past session of the folder, someone''s real work, in the demo'
 $flagRefusals = [ordered]@{
   '--dangerously-skip-permissions' = 'it runs every tool call unasked, past the dontAsk mode a turn runs in'
   '--allow-dangerously-skip-permissions' = 'it lets the session switch to bypassing every permission check'
@@ -133,10 +138,10 @@ $flagRefusals = [ordered]@{
   '--setting-sources' = 'it changes which settings files load, the capture''s own among them'
   '--mcp-config' = 'it starts MCP servers, tools past the demo''s own'
   '--plugin-dir' = 'it loads a plugin with its hooks and tools: pass a probe mod as -PluginDir, a branch as -Worktree'
-  '--allowedTools' = 'the capture sets the demo''s tool rules itself (-Tools, -Shell), and an allow rule widens a turn'
-  '--allowed-tools' = 'the capture sets the demo''s tool rules itself (-Tools, -Shell), and an allow rule widens a turn'
-  '--disallowedTools' = 'the capture sets the demo''s tool rules itself, and a tool list takes the words after it'
-  '--disallowed-tools' = 'the capture sets the demo''s tool rules itself, and a tool list takes the words after it'
+  '--allowedTools' = $allowList
+  '--allowed-tools' = $allowList
+  '--disallowedTools' = $denyList
+  '--disallowed-tools' = $denyList
   '--tools' = 'the capture sets the demo''s tool rules itself (-Tools, -Shell)'
   '--agent' = 'the capture starts an agent itself (-Agent, -Launcher), and counts its first turn'
   '--agents' = 'it defines agents a turn could start, with tools and modes of their own'
@@ -144,13 +149,13 @@ $flagRefusals = [ordered]@{
   '--append-system-prompt' = 'the capture appends the demo''s own system prompt, which keeps a turn to one line'
   '--chrome' = 'it undoes --no-chrome, and the Chrome dialog writes its answer to the user''s ~/.claude.json'
   '--ide' = 'it connects the demo to an IDE, a reach past its window'
-  '-p' = 'a print session draws no window to capture, and runs past the turn checks'
-  '--print' = 'a print session draws no window to capture, and runs past the turn checks'
-  '--resume' = 'it opens a past session of the folder, someone''s real work, in the demo'
-  '-r' = 'it opens a past session of the folder, someone''s real work, in the demo'
-  '--continue' = 'it opens a past session of the folder, someone''s real work, in the demo'
-  '-c' = 'it opens a past session of the folder, someone''s real work, in the demo'
-  '--fork-session' = 'it opens a past session of the folder, someone''s real work, in the demo'
+  '-p' = $printSession
+  '--print' = $printSession
+  '--resume' = $pastSession
+  '-r' = $pastSession
+  '--continue' = $pastSession
+  '-c' = $pastSession
+  '--fork-session' = $pastSession
 }
 # Why a name without its -- counts as the flag: under pwsh -File, -Flags --verbose binds --verbose as a parameter.
 $flagList = @($Flags -split '[\s,]+' | Where-Object { $_ } | ForEach-Object { if ($_.StartsWith('-')) { $_ } else { "--$_" } })
@@ -163,11 +168,13 @@ foreach ($flag in $flagList) {
   exit 1
 }
 # Why named keys alone (#444): type_prompt.py holds the list, so a key that could type a prompt or change the demo's
-# mode is refused here, with the keys it takes, before a window starts.
-$keyList = @($Keys -split '[\s,]+' | Where-Object { $_ })
+# mode is refused here, with the keys it takes, before a window starts. Why its names (PR #446 review): it is the one
+# parser of them, and prints each it takes, lowercased, one a line.
+$keyList = @()
 if ($PSBoundParameters.ContainsKey('Keys')) {
-  $keyCheck = & python -I -S (Join-Path $PSScriptRoot 'type_prompt.py') --check $Keys
+  $keyCheck = @(& python -I -S (Join-Path $PSScriptRoot 'type_prompt.py') --check $Keys)
   if ($LASTEXITCODE -ne 0) { Write-Output "$keyCheck"; exit 1 }
+  $keyList = @($keyCheck | Where-Object { $_ })
 }
 # Why not with -BurstAfter (#444): that burst is taken while -Then's turn runs, and keys follow a turn's end.
 if ($keyList.Count -and $burstEarly) {
@@ -701,25 +708,37 @@ function Read-TranscriptPast([string]$path, [long]$from) {
     } finally { $fs.Dispose() }
   } catch { return '' }
 }
-# Waits at most -TurnWait s for the first turn's end. Returns the transcript path the SessionStart hook noted (Started)
-# and the turns' ends noted so far (Ended), or $null when the first turn did not end.
-function Wait-FirstTurn {
+# Whether a prompt names a wait file, so its turn waits, then stops its held agent with TaskStop (#411, Q34): that turn's
+# Stop comes once TaskStop has ended the agent, the picture it is for, so its hold ends no wait.
+# Why anchored (PR #422 review): hold.py waits only when the whole file name is one, in any case, so the name here
+# starts the text or follows a space, a quote or a path separator, and ends it or comes before one, or a sentence's end.
+function Test-WaitFile([string]$text) {
+  $text -match '(?<![^\s/\\"''`(])livecheck-wait-\d{1,6}\.txt(?=\.?(?:$|[\s"''`),;:!?]))'
+}
+# Waits at most -TurnWait s for the first turn's end. Returns the transcript path the SessionStart hook noted (Started),
+# the turns' ends noted so far (Ended) and whether a hold ended the wait (Held), or $null when the first turn did not end.
+# With -UntilHeld, a -Tools demo's hold ends it too, as for -Then's turn, unless -Prompt names a wait file.
+function Wait-FirstTurn([switch]$UntilHeld) {
   $deadline = (Get-Date).AddSeconds($TurnWait)
   $started = ''
   # Why a command's output row ends only a /context step (PR #225 review round 5; the second's, #226, in Send-Then):
   # during an ordinary first turn an early row would have -Then typed mid-turn, and that turn's own Stop counted as the
   # second turn's end.
   $noTurn = $Prompt.Trim() -ceq '/context'
+  # Why not for -Then (PR #446 review): typed at the first turn's hold, -Then would land mid-turn.
+  $holdEnds = $UntilHeld -and $Tools -and -not (Test-WaitFile $Prompt)
   while ((Read-Turns).Count -lt 1 -and (Get-Date) -lt $deadline) {
     if (-not $started) { $started = Read-Started }
     if ($noTurn -and (Test-CommandOutput $started 0)) { break }
+    if ($holdEnds -and (Read-Held) -gt 0) { break }
     Start-Sleep -Milliseconds 500
   }
   # Why read once more (PR #230 review): the wait may have ended before the start marker was read.
   if (-not $started) { $started = Read-Started }
   $ended = Read-Turns
-  if ($ended.Count -lt 1 -and -not ($noTurn -and (Test-CommandOutput $started 0))) { return $null }
-  return @{ Started = $started; Ended = $ended }
+  $held = $ended.Count -lt 1 -and $holdEnds -and (Read-Held) -gt 0
+  if ($ended.Count -lt 1 -and -not $held -and -not ($noTurn -and (Test-CommandOutput $started 0))) { return $null }
+  return @{ Started = $started; Ended = $ended; Held = $held }
 }
 # The demo's claude.exe: each process whose command line carries this run's settings file. Why typed into only when it
 # is exactly one: typing into any other claude.exe could reach the owner's own session.
@@ -757,11 +776,7 @@ function Send-Then {
     Start-Sleep -Milliseconds ($BurstAfter * 1000)
     return
   }
-  # Why a wait file keeps the hold from ending it (#411, Q34): that turn waits, then stops its held agent with
-  # TaskStop, so its Stop comes once TaskStop has ended the agent, the picture it is for.
-  # Why anchored (PR #422 review): hold.py waits only when the whole file name is one, in any case, so the name here
-  # starts the text or follows a space, a quote or a path separator, and ends it or comes before one, or a sentence's end.
-  $stopsItsAgent = $Then -match '(?<![^\s/\\"''`(])livecheck-wait-\d{1,6}\.txt(?=\.?(?:$|[\s"''`),;:!?]))'
+  $stopsItsAgent = Test-WaitFile $Then
   $deadline = (Get-Date).AddSeconds($TurnWait)
   while ((Get-Date) -lt $deadline) {
     if ((Read-Turns).Count -gt $ended.Count) { Write-Output 'second turn ended: its Stop hook ran'; $script:thenEnded = $true; return }
@@ -776,20 +791,24 @@ function Send-Then {
   }
   Write-Output "the second turn did not end within $TurnWait s"
 }
-# Presses -Keys in the demo once its last turn has ended: the first, or with -Then the second (or its agent's hold).
-# Why a fixed wait after them, and no turn wait (#444): a key such as ctrl+o redraws the screen and runs no turn.
+# Presses -Keys in the demo once its last turn has ended, or under -Tools its agent is held: the first turn, or with
+# -Then the second. Why a fixed wait after them, and no turn wait (#444): a key such as ctrl+o redraws the screen and
+# runs no turn.
 function Send-Keys {
   if ($Then -and -not $thenEnded) { Write-Output '-Keys were not pressed: the -Then turn did not end'; return }
   if (-not $Then) {
-    if (-not (Wait-FirstTurn)) { Write-Output "the first turn did not end within $TurnWait s: -Keys were not pressed"; return }
-    Write-Output 'first turn ended'
+    # Why a hold ends it (PR #446 review): the engine ends a turn only once its background agents finish, so a held
+    # agent's first turn has no Stop before the capture, as for -Then's.
+    $first = Wait-FirstTurn -UntilHeld
+    if (-not $first) { Write-Output "the first turn did not end within $TurnWait s: -Keys were not pressed"; return }
+    if ($first.Held) { Write-Output "first turn's agent is held: its Read of livecheck-hold.txt waits for the capture" }
+    else { Write-Output 'first turn ended' }
   }
   $demo = Get-Demo
   if ($demo.Count -ne 1) { Write-Output "-Keys were not pressed: $($demo.Count) claude.exe processes carry livecheck-$token.json"; return }
-  $names = ($keyList | ForEach-Object { $_.ToLowerInvariant() }) -join ', '
   & python -I -S (Join-Path $PSScriptRoot 'type_prompt.py') $demo[0].ProcessId --keys ($keyList -join ',')
   if ($LASTEXITCODE -ne 0) { Write-Output "-Keys were not pressed: type_prompt.py exited $LASTEXITCODE"; return }
-  Write-Output "pressed -Keys $names in claude.exe $($demo[0].ProcessId); 2 s for the screen to redraw"
+  Write-Output "pressed -Keys $($keyList -join ', ') in claude.exe $($demo[0].ProcessId); 2 s for the screen to redraw"
   Start-Sleep -Seconds 2
   $script:keysPressed = $true
 }
