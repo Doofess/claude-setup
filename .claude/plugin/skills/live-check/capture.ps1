@@ -581,6 +581,34 @@ if ($Launcher -eq 'lead') {
   } catch { }
 }
 $configDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
+# The initialPrompt in the frontmatter of the agent file at $path: its line's value and the indented lines after it (a
+# block's), or '' where the file has none or cannot be read.
+function Read-InitialPrompt([string]$path) {
+  try {
+    $lines = [IO.File]::ReadAllLines($path)
+    if (-not $lines.Count -or $lines[0].Trim() -cne '---') { return '' }
+    $found = $null
+    foreach ($line in ($lines | Select-Object -Skip 1)) {
+      if ($line.Trim() -ceq '---') { break }
+      if ($null -ne $found) {
+        if ($line -match '^\s' -or -not $line.Trim()) { $found += "`n$line"; continue }
+        break
+      }
+      if ($line -match '^\s*[''"]?initialPrompt[''"]?\s*:(.*)$') { $found = $Matches[1] }
+    }
+    return "$found"
+  } catch { return '' }
+}
+# The demo agent's initialPrompt, which runs the first turn: the lead agent's, or an -Agent's from its file in the demo's
+# folder, else the config folder's (the order the engine's docs give; a plugin's agent, <plugin>:<name>, runs none).
+# Why read (#447): a first turn that names a wait file stops its held agent itself, so its Stop, not the hold, is its end.
+$agentPrompt = ''
+if ($Launcher -eq 'lead') { $agentPrompt = Read-InitialPrompt $leadAgent }
+elseif ($Agent -and -not $Agent.Contains(':')) {
+  foreach ($file in (Join-Path $dir ".claude\agents\$Agent.md"), (Join-Path $configDir "agents\$Agent.md")) {
+    if ([IO.File]::Exists($file)) { $agentPrompt = Read-InitialPrompt $file; break }
+  }
+}
 # The JSON object in the file at $path, or $null where there is none or it cannot be read.
 function Read-JsonObject([string]$path) {
   try {
@@ -908,7 +936,8 @@ function Test-WaitFile([string]$text) {
 }
 # Waits at most -TurnWait s for the first turn's end. Returns the transcript path the SessionStart hook noted (Started),
 # the turns' ends noted so far (Ended) and whether a hold ended the wait (Held), or $null when the first turn did not end.
-# With -UntilHeld, a -Tools demo's hold ends it too, as for -Then's turn, unless -Prompt names a wait file.
+# With -UntilHeld, a -Tools demo's hold ends it too, as for -Then's turn, unless -Prompt or the demo agent's
+# initialPrompt names a wait file.
 function Wait-FirstTurn([switch]$UntilHeld) {
   $deadline = (Get-Date).AddSeconds($TurnWait)
   $started = ''
@@ -917,7 +946,7 @@ function Wait-FirstTurn([switch]$UntilHeld) {
   # second turn's end.
   $noTurn = $Prompt.Trim() -ceq '/context'
   # Why not for -Then (PR #446 review): typed at the first turn's hold, -Then would land mid-turn.
-  $holdEnds = $UntilHeld -and $Tools -and -not (Test-WaitFile $Prompt)
+  $holdEnds = $UntilHeld -and $Tools -and -not ((Test-WaitFile $Prompt) -or (Test-WaitFile $agentPrompt))
   while ((Read-Turns).Count -lt 1 -and (Get-Date) -lt $deadline) {
     if (-not $started) { $started = Read-Started }
     if ($noTurn -and (Test-CommandOutput $started 0)) { break }
