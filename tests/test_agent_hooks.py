@@ -1982,6 +1982,16 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
   $f = New-Object QuietForm
   $f.Text = [regex]::Match($ArgumentList, 'LIVECHK[0-9a-f]{8}').Value
   $f.StartPosition = 'Manual'; $f.Location = New-Object Drawing.Point(-3000, -3000); $f.Size = New-Object Drawing.Size(240, 120)
+  # With FAKE_WINDOW_SIZE (WxH), the window is that size with no frame, so its client rectangle is the whole of it; an H
+  # of max is the tallest window this screen allows (SM_CYMAXTRACK), and max-N that less N px.
+  if ($env:FAKE_WINDOW_SIZE) {
+    $wh = $env:FAKE_WINDOW_SIZE -split 'x', 2
+    if ($wh[1] -match '^max(-\d+)?$') {
+      $less = if ($Matches[1]) { [int]$Matches[1] } else { 0 }
+      $wh[1] = [Windows.Forms.SystemInformation]::MaxWindowTrackSize.Height + $less
+    }
+    $f.FormBorderStyle = 'None'; $f.Size = New-Object Drawing.Size([int]$wh[0], [int]$wh[1])
+  }
   # The window draws on FAKE_WINDOW_BACK (rrggbb), else on the capture's own scheme's #D0D0D0 when the tab asks for it.
   $back = if ($env:FAKE_WINDOW_BACK) { $env:FAKE_WINDOW_BACK } elseif ($ArgumentList -match '--colorScheme livecheck-') { 'D0D0D0' }
   if ($back) { $f.BackColor = [Drawing.ColorTranslator]::FromHtml("#$back") }
@@ -3171,8 +3181,9 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
 
     @staticmethod
     def tab_for(args):
-        """The profile a stand-in tab of a capture with args reports (FAKE_WT_TAB): -Font's checks it, others none."""
-        return "asked" if "-Font" in args else ""
+        """The profile a stand-in tab of a capture with args reports (FAKE_WT_TAB): -Font's and -FontSize's check it,
+        others none."""
+        return "asked" if "-Font" in args or "-FontSize" in args else ""
 
     def edit_check(self, *args, wt=STABLE, files=None, edit=("", ""), tab=None, window=True, raw=None, env=None):
         """A capture that edits Terminal's settings file: its exit code, out, the started line, and that file before, as
@@ -3685,6 +3696,136 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assert_refused_naming("-Profile", "-Font", "Consolas", "-Profile", "'LiveCheck Plain'",
                                    env=self.terminal())
         self.assert_refused_naming("-Keep", "-Font", "Consolas", "-Keep", env=self.terminal())
+
+    # TERMINAL_SETTINGS with this PC's line height in its defaults' font (#435: 1.25, 20 px a row at 12 pt).
+    TALL_SETTINGS = TERMINAL_SETTINGS.replace('"face": "JetBrainsMono Nerd Font" }',
+                                              '"face": "JetBrainsMono Nerd Font", "cellHeight": "1.25" }')
+
+    def test_a_font_size_opens_the_demo_in_a_temporary_profile_of_the_defaults_font_at_that_size(self):
+        # #435 (C19): Windows caps a window's height, so a taller capture fits more rows in it with a smaller font: a
+        # temporary profile as -Font's, its face and line height the defaults' own, so only the size differs.
+        for args, face in ((("-FontSize", "9"), "JetBrainsMono Nerd Font"), (("-Font", "Consolas", "-FontSize", "9"),
+                                                                             "Consolas")):
+            code, out, line, before, seen, after = self.edit_check(*args, files={self.STABLE: self.TALL_SETTINGS})
+            added = [p for p in self.jsonc(seen)["profiles"]["list"] if re.fullmatch(self.TEMPORARY, p["name"])]
+            self.assertEqual(len(added), 1, seen)
+            self.assertEqual(added[0]["font"], {"face": face, "size": 9, "cellHeight": "1.25"}, args)
+            self.assertIn(" --profile %s claude.exe " % added[0]["guid"], line)
+            self.assertEqual(after, before, out)  # taken out as the capture ends, byte for byte
+
+    def test_a_font_size_needs_its_own_profile_the_capture_to_end_and_a_size_that_reads(self):
+        # #435 (C19): -FontSize opens the tab in -Font's temporary profile, so it refuses what -Font refuses; a size is
+        # whole points from 6 to 36.
+        env = self.terminal()
+        self.assert_refused_naming("-Profile", "-FontSize", "9", "-Profile", "'LiveCheck Plain'", env=env)
+        self.assert_refused_naming("-Keep", "-FontSize", "9", "-Keep", env=env)
+        for size in ("5", "37", "0"):
+            self.assert_refused_naming("6 to 36", "-FontSize", size, env=env)
+
+    def font_size_rows(self, size, rows, height):
+        """A -FontSize capture of rows rows in a stand-in window height px tall (or max, the tallest this screen
+        allows), on TALL_SETTINGS: its code and out."""
+        code, out, line, before, seen, after = self.edit_check(
+            "-FontSize", size, "-Rows", rows, files={self.STABLE: self.TALL_SETTINGS},
+            env={"FAKE_WINDOW_SIZE": "1233x%s" % height})
+        self.assertEqual(after, before, out)
+        return code, out
+
+    @staticmethod
+    def tallest():
+        """The tallest window this screen allows, SM_CYMAXTRACK: a stand-in window is no taller."""
+        import ctypes
+        return ctypes.WinDLL("user32").GetSystemMetrics(60)
+
+    @staticmethod
+    def held(out):
+        """The rows the capture said the window holds, or None where it named none."""
+        found = re.search(r"holds (\d+) rows", out)
+        return int(found.group(1)) if found else None
+
+    def test_a_font_size_capture_works_out_its_rows_from_the_windows_rectangle(self):
+        # #435 (C20): the rows a client rectangle holds at 20 px a row (12 pt at cellHeight 1.25), as a live demo's
+        # console reported them (the wiki's shared/notes/windows/2026-12-20-wt-tall-capture-rows.md): 657 px 30,
+        # 1257 px 60, 1452 px 69; and in the 1452 px of a cut window, 93 at 9 pt (15 px) and 82 at 10 pt (16.67 px, a
+        # row of 17).
+        for size, height, held in (("12", 657, 30), ("12", 1257, 60), ("12", 1452, 69), ("9", 1452, 93),
+                                   ("10", 1452, 82)):
+            with self.subTest(size=size, height=height):
+                if height > self.tallest():
+                    self.skipTest("this screen's tallest window is %d px, under %d" % (self.tallest(), height))
+                code, out = self.font_size_rows(size, "30", height)
+                self.assertEqual((code, self.held(out)), (0, held), out)
+
+    def test_a_font_size_capture_with_fewer_rows_than_asked_exits_1_naming_them(self):
+        # #435 (C20): a capture short of its rows is no layout picture of them; the PNG stays, to look at.
+        code, out = self.font_size_rows("12", "31", 657)
+        self.assertEqual((code, self.held(out)), (1, 30), out)
+        self.assertIn("saved ", out)
+
+    def test_a_window_cut_at_the_tallest_this_screen_allows_exits_1(self):
+        # #435 (C19, C20): wt sizes the window for -Rows, so a window Windows cut at its tallest (SM_CYMAXTRACK, 1460 px
+        # on the dev PC: 69 of 100 rows asked, 2026-12-20-wt-tall-capture-rows.md) holds fewer than asked. It names them
+        # from the defaults' font in Terminal's settings, which it reads only then. The rows asked are one more than
+        # this screen's tallest window holds at 20 px a row, as the screen may be taller than the dev PC's.
+        asked = (self.tallest() - 57) // 20 + 1
+        for files, named in (({self.STABLE: self.TALL_SETTINGS}, True), ({}, False)):
+            env = dict(self.terminal(files=files), FAKE_WINDOW_SIZE="1233xmax")
+            code, out, png, settings = self.capture("-Rows", str(asked), env=env)
+            self.assertEqual(code, 1, out)
+            self.assertIn("saved ", out)
+            if named:
+                self.assertLess(self.held(out), asked, out)
+            else:
+                self.assertIsNone(self.held(out), out)  # the settings cannot be read: no count, and why
+                self.assertIn("cannot be read", out)
+        code, out, png, settings = self.capture("-Rows", str(asked), env={"FAKE_WINDOW_SIZE": "1233xmax-60"})
+        self.assertEqual(code, 0, out)  # under the cap: wt sized it for the rows, and no settings are read
+        self.assertIsNone(self.held(out), out)
+        # A -FontSize tab works out its rows in the cut window, and passes when they are enough: 9 pt at cellHeight
+        # 1.25 is 15 px a row, so even a 1000 px cap holds 60.
+        code, out = self.font_size_rows("9", "60", "max")
+        self.assertEqual(code, 0, out)
+        self.assertGreaterEqual(self.held(out), 60, out)
+
+    def test_a_kept_capture_cut_short_says_its_demo_still_runs(self):
+        # #435 review: a -Keep capture that exits 1 leaves its demo running, as every -Keep exit does, so its output
+        # says so beside the stop line, or a caller reading 1 as "no demo" never stops it.
+        env = dict(self.terminal(files={self.STABLE: self.TALL_SETTINGS}), FAKE_WINDOW_SIZE="1233xmax")
+        code, out, png, settings = self.capture("-Rows", str(self.tallest()), "-Keep", env=env)
+        self.assertEqual(code, 1, out)
+        self.assertIn("kept: stop it with", out)
+        self.assertRegex(out, r"still running")
+
+    def test_a_font_size_capture_writes_a_known_line_height_where_the_defaults_have_none(self):
+        # #435 review: the installer no longer writes a cellHeight, and a row's height without one is unprobed, so the
+        # temporary profile carries 1.25 (this PC's, 2026-12-20-wt-tall-capture-rows.md) and the rows are worked out:
+        # 657 px at 9 pt, 15 px a row, holds 40.
+        code, out, line, before, seen, after = self.edit_check(
+            "-FontSize", "9", "-Rows", "30", env={"FAKE_WINDOW_SIZE": "1233x657"})
+        added = [p for p in self.jsonc(seen)["profiles"]["list"] if re.fullmatch(self.TEMPORARY, p["name"])]
+        self.assertEqual(added[0]["font"], {"face": "JetBrainsMono Nerd Font", "size": 9, "cellHeight": "1.25"})
+        self.assertEqual((code, self.held(out)), (0, 40), out)
+        self.assertEqual(after, before, out)
+
+    def test_a_profile_or_font_capture_works_out_its_rows_from_the_profile(self):
+        # #435 review (C20): a -Profile or -Font tab's font is its profile's, each font key falling back to the
+        # defaults' one by one (2026-12-16-wt-profile-layering.md, item 2), so its rows are worked out the same way and
+        # it fails only when they are fewer than asked; LiveCheck Plain and -Font Consolas take the defaults' 12 pt
+        # and cellHeight 1.25, 20 px a row, so 657 px holds 30.
+        tall = {self.STABLE: self.TALL_SETTINGS}
+        for asked, want in (("30", 0), ("31", 1)):
+            env = dict(self.terminal(files=tall), FAKE_WT_TAB=self.PLAIN, FAKE_WINDOW_SIZE="1233x657")
+            code, out, png, settings = self.capture("-Profile", "'LiveCheck Plain'", "-Rows", asked, env=env)
+            self.assertEqual((code, self.held(out)), (want, 30), out)
+            code, out, line, before, seen, after = self.edit_check(
+                "-Font", "Consolas", "-Rows", asked, files=tall, env={"FAKE_WINDOW_SIZE": "1233x657"})
+            self.assertEqual((code, self.held(out)), (want, 30), out)
+        # Without a cellHeight a row's height is unprobed: in a cut window the rows cannot be told, which it says, and
+        # whether they are fewer cannot be told either, so the capture does not fail on it.
+        env = dict(self.terminal(), FAKE_WT_TAB=self.PLAIN, FAKE_WINDOW_SIZE="1233xmax")
+        code, out, png, settings = self.capture("-Profile", "'LiveCheck Plain'", "-Rows", "100", env=env)
+        self.assertEqual((code, self.held(out)), (0, None), out)
+        self.assertIn("cellHeight", out)
 
     def test_without_a_profile_the_tab_takes_what_it_took_before(self):
         # #351: without -Profile nothing changes, and Terminal's settings files are not read.
