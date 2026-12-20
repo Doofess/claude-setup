@@ -2052,6 +2052,13 @@ function Start-Sleep { param($Seconds, $Milliseconds)
 function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $LiteralPath, $PathType)
   if ($env:FAKE_SCRATCH -and "$LiteralPath" -like 'C:\dev\livecheck-scratch\*') { return $true }
   Microsoft.PowerShell.Management\Test-Path @PSBoundParameters }
+# With FAKE_SCRATCH_DIR, a folder listing under the standing scratch folder lists that folder's files in its place.
+function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $LiteralPath, $Filter, [switch]$File,
+    [switch]$Force)
+  if ($env:FAKE_SCRATCH_DIR -and "$LiteralPath" -like 'C:\dev\livecheck-scratch\*') {
+    $PSBoundParameters['LiteralPath'] = $env:FAKE_SCRATCH_DIR + "$LiteralPath".Substring('C:\dev\livecheck-scratch'.Length)
+  }
+  Microsoft.PowerShell.Management\Get-ChildItem @PSBoundParameters }
 """
 
     TOP_USAGE = "Usage: claude [options] [command] [prompt]"
@@ -2101,8 +2108,9 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
 
     def run_capture(self, *args, window=True, env=None, shell="powershell.exe", cwd=None):
         command, env, png = self.capture_command(args, window, env, shell)
-        p = subprocess.run(command, env=env, cwd=cwd, capture_output=True, text=True, timeout=180,
-                           creationflags=OWN_CONSOLE)
+        # Why twice GIVE_UP and 2 min more: a -Then capture waits it out at most twice, once a turn, then stops its demo.
+        p = subprocess.run(command, env=env, cwd=cwd, capture_output=True, text=True,
+                           timeout=2 * int(self.GIVE_UP[1]) + 120, creationflags=OWN_CONSOLE)
         return p, png
 
     def capture(self, *args, window=True, env=None, shell="powershell.exe", cwd=None):
@@ -2515,9 +2523,10 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
             code, out, png, settings = self.capture(*args, window=False)
             self.assertIn("started:", out, args)
 
-    # Why well inside run_capture's timeout: a capture that times out never reaches its stop, and the fake demo it
-    # leaves holds the test's output pipes open.
-    GIVE_UP = ("-TurnWait", "30")
+    # Why 90 s (#429): under a loaded PC (a pooled suite, a demo) a fake engine's turn took over 30 s, while a hang
+    # still fails. Why well inside run_capture's timeout: a capture that times out never reaches its stop, and the fake
+    # demo it leaves holds the test's output pipes open.
+    GIVE_UP = ("-TurnWait", "90")
 
     def fake_engine(self):
         """A fake demo for the stand-in Start-Process: claude.exe (cmd.exe) that runs what is typed into its console,
@@ -4214,7 +4223,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         records = self.key_reader(env, folder, 2)
         self.first_turn(env, folder, 'call "%s"' % os.path.join(folder, "hold.cmd"))
         code, out, png, settings = self.capture("-Tools", *self.LEAD, "-Project", "lc-tools", "-Prompt", "hello",
-                                                "-Keys", "ctrl+o", "-TurnWait", "10", env=env)
+                                                "-Keys", "ctrl+o", *self.GIVE_UP, env=env)
         self.assertEqual(code, 0, out)
         self.assertRegex(out, r"(?s)first turn's agent is held.*pressed -Keys ctrl\+o in claude\.exe \d+.*saved ")
         self.assertEqual(records(), [[1, 0x4F, 0x18, 0x0F, 0x8], [0, 0x4F, 0x18, 0x0F, 0x8]])
@@ -4231,6 +4240,51 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertEqual(code, 0, out)
         self.assertRegex(out, r"(?s)first turn ended.*pressed -Keys escape in claude\.exe \d+.*saved ")
         self.assertNotIn("agent is held", out)
+
+    WAITS = "initialPrompt: |\n  read livecheck-wait-60.txt now\n"  # an initialPrompt that names a wait file
+
+    def agents(self, *files):
+        """A folder with an agents subfolder holding files, each (file name, agent name, frontmatter lines)."""
+        top = tempfile.mkdtemp(prefix="capture agents ")
+        self.addCleanup(shutil.rmtree, top, True)
+        os.makedirs(os.path.join(top, "agents"))
+        for file, name, front in files:
+            write(os.path.join(top, "agents"), file, "---\nname: %s\ndescription: a probe\n%s---\nYou are a probe.\n" % (
+                name, front))
+        return top
+
+    def assert_keys_follow_the_agents_stop(self, env, folder):
+        """A -Tools demo of -Agent probe, whose first turn holds its agent, waits, then stops it: -Keys follow its
+        Stop hook, not the hold."""
+        self.first_turn(env, folder, 'start "" /b cmd /d /c call "%s"' % os.path.join(folder, "hold.cmd"),
+                        "ping -n 4 127.0.0.1 >nul", 'call "%s"' % os.path.join(folder, "stop.cmd"))
+        code, out, png, settings = self.capture("-Tools", *self.LEAD, "-Project", "lc-tools", "-Agent", "probe",
+                                                "-Keys", "escape", *self.GIVE_UP, env=env)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"(?s)first turn ended.*pressed -Keys escape in claude\.exe \d+.*saved ")
+        self.assertNotIn("agent is held", out)
+
+    def test_keys_after_an_agents_initial_prompt_that_waits_to_stop_its_held_agent_follow_its_stop_hook(self):
+        # #447: an -Agent's initialPrompt runs the first turn, so one that names a wait file stops its held agent later,
+        # as such a -Prompt does. The agent is a user agent, in the demo's config folder, found by its frontmatter's
+        # name (PR #473 review): a file named after the agent that names another is not it.
+        env, folder = self.fake_engine()
+        env["CLAUDE_CONFIG_DIR"] = self.agents(("probe.md", "other", "initialPrompt: hi\n"),
+                                               ("probe-agent.md", "probe", self.WAITS))
+        self.assert_keys_follow_the_agents_stop(env, folder)
+
+    def test_an_agent_in_the_demos_folder_comes_before_the_config_folders(self):
+        # PR #473 review: the demo's own .claude/agents is read first, as the engine's docs rank a project's agent over
+        # a user's of the same name. The stand-in lists a folder of the test's own as the scratch folder.
+        env, folder = self.fake_engine()
+        scratch = tempfile.mkdtemp(prefix="capture scratch ")
+        self.addCleanup(shutil.rmtree, scratch, True)
+        project = os.path.join(scratch, LEAD_NAME, "lc-tools", ".claude")
+        os.makedirs(project)
+        shutil.copytree(os.path.join(self.agents(("probe.md", "probe", self.WAITS)), "agents"),
+                        os.path.join(project, "agents"))
+        env.update(FAKE_SCRATCH_DIR=scratch, CLAUDE_CONFIG_DIR=self.agents(("probe.md", "probe", "initialPrompt: hi\n")))
+        self.assert_keys_follow_the_agents_stop(env, folder)
 
     def wait_verdicts(self, name):
         """Whether hold.py waits on a Read of name, and whether a capture whose -Then names it follows the turn's Stop
