@@ -2,7 +2,8 @@ param([Parameter(Mandatory)][string]$Out, [int]$Columns = 120, [int]$Rows = 30, 
       [string]$Worktree = '', [string]$Mode = '', [int]$Wait = 20, [string]$PluginDir = '', [string]$Agent = '',
       [string]$Then = '', [int]$TurnWait = 180, [string]$Project = '', [string]$Lead = '',
       [ValidateSet('lead', 'designer')][string]$Launcher = '',
-      [string]$Background = '', [string]$Profile = '', [string]$Font = '', [string]$Theme = '', [switch]$NoStatusLine,
+      [string]$Background = '', [string]$Profile = '', [string]$Font = '', [int]$FontSize = 0, [string]$Theme = '',
+      [switch]$NoStatusLine,
       [switch]$NoColor, [switch]$Tools, [switch]$Shell, [switch]$Keep, [int]$Frames = 1, [int]$Interval = 200,
       [int]$BurstAfter = 0, [string]$Keys = '', [string]$Flags = '')
 # Starts a demo claude.exe in its own Windows Terminal window, captures it with PrintWindow, then stops only that
@@ -88,14 +89,24 @@ if ($NoColor -and $Theme) {
   Write-Output 'refused: no theme applies under NO_COLOR, so -NoColor draws none: pass -NoColor or -Theme, not both.'
   exit 1
 }
-# Why one of the two (#351): -Font opens the tab in a profile of its own.
-if ($Font -and $Profile) {
-  Write-Output 'refused: -Font opens the demo in a temporary profile of its own: pass -Font or -Profile, not both.'
+# Why a size (#435, C19): Windows caps a window's height (SM_CYMAXTRACK), so a taller capture fits more rows in that
+# height with a smaller font, in -Font's temporary profile. Whole points from 6 to 36: Terminal's docs give the size
+# as a whole number, and a smaller one reads as no text.
+$sized = $PSBoundParameters.ContainsKey('FontSize')
+if ($sized -and ($FontSize -lt 6 -or $FontSize -gt 36)) {
+  Write-Output "refused: -FontSize takes a font size of 6 to 36 points, not $FontSize."
+  exit 1
+}
+$ownProfile = [bool]($Font -or $sized)   # whether the tab opens in a temporary profile of the capture's own
+$ownName = (@(@(if ($Font) { '-Font' }) + @(if ($sized) { '-FontSize' })) -join ' and ')
+# Why one of the two (#351): -Font and -FontSize open the tab in a profile of their own.
+if ($ownProfile -and $Profile) {
+  Write-Output "refused: $ownName opens the demo in a temporary profile of its own: pass $ownName or -Profile, not both."
   exit 1
 }
 # Why not with -Keep (PR #352 review): the temporary profile goes as the capture ends, and a kept demo would outlive it.
-if ($Font -and $Keep) {
-  Write-Output 'refused: -Font takes its temporary profile out as the capture ends, so a -Keep demo would outlive it.'
+if ($ownProfile -and $Keep) {
+  Write-Output "refused: $ownName takes its temporary profile out as the capture ends, so a -Keep demo would outlive it."
   exit 1
 }
 # Why bounded (#388): a burst of an animation runs inside a held turn (hold.py ends a hold after 300 s) and inside the
@@ -349,8 +360,10 @@ function Update-WtFile([scriptblock]$edit) {
 $wtExe = 'wt'
 $wtFile = ''
 $expectGuid = ''   # the Terminal profile the demo's tab must report, checked once its window is up
-if ($Profile -or $Font -or $addScheme) {
-  $asked = if ($Font) { "-Font '$Font'" } elseif ($Profile) { "-Profile '$Profile'" } else { "-Background '$Background'" }
+if ($Profile -or $ownProfile -or $addScheme) {
+  $asked = if ($ownProfile) {
+    (@(@(if ($Font) { "-Font '$Font'" }) + @(if ($sized) { "-FontSize $FontSize" })) -join ' ')
+  } elseif ($Profile) { "-Profile '$Profile'" } else { "-Background '$Background'" }
   Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text;
 public static class WtAlias {
@@ -646,6 +659,9 @@ public static class LiveW {
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
+  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
   // The most common colour, as 0xRRGGBB, of 32-bit pixels in BGRA order; the first to reach the top count wins a tie.
   public static int Common(byte[] p) { var n = new System.Collections.Generic.Dictionary<int, int>(); int best = 0, most = 0;
@@ -738,7 +754,7 @@ if ($Shell) {
 # Why a SessionStart hook for -Profile and -Font (PR #352 review): it notes the tab's WT_PROFILE_ID, the profile the
 # mod sees, so a tab that missed its profile is told apart from what the mod draws.
 $profileMarker = [IO.Path]::ChangeExtension($marker, '.profile')
-if ($Profile -or $Font) {
+if ($Profile -or $ownProfile) {
   $note = 'python -I -S "{0}" "{1}"' -f (Join-Path $PSScriptRoot 'profile_id.py').Replace([string][char]92, '/'),
     $profileMarker.Replace([string][char]92, '/')
   $noteEntry = [ordered]@{ matcher = 'startup'; hooks = @([ordered]@{ type = 'command'; command = $note }) }
@@ -935,6 +951,7 @@ $fontAdded = $false
 $fontLeft = $false
 $tabMissed = $false
 $offBack = ''   # with -Background, the first frame's most common colour where it is not the scheme's background
+$rowsShort = $false   # whether the window holds fewer rows than -Rows asked, or was cut short (#435)
 # The profile settings in the settings file read ($wtDoc) that draw over a scheme's background, as "<where> <key>
 # <value>", comma-separated: in profiles.defaults, which every tab takes, and in the -Profile's own entry; '' where
 # there are none, or no file was read. Why named (PR #439 review): a picture off its scheme is then them, not a miss.
@@ -951,6 +968,30 @@ function Get-OverBackground {
     }
   }
   return (@($found) -join ', ')
+}
+# The rows a -FontSize tab holds in the window's client rectangle of $clientHeight px, as Rows, or '' and Why where they
+# cannot be worked out. Why these numbers (#435, C20; Terminal 1.25.3131.0 at 96 dpi, observed 2026-12-20, a demo's
+# console against its window): 41 px of the client is no grid (the 40 px tab row and 1 px more) beside the profile's
+# top and bottom padding (8 px each by default), a row is the font's size in px times a unitless cellHeight, and a part
+# row is no row. Anything else (no cellHeight or one with a unit, the tab row off the title bar, another dpi) is
+# unprobed, so said, not guessed.
+function Get-TabRows([int]$clientHeight) {
+  $factor = "$($defaultsFont.cellHeight)"
+  if ($factor -notmatch '^\s*[0-9]+(\.[0-9]+)?\s*$') {
+    return @{ Rows = ''; Why = "the defaults' font has no unitless cellHeight ('$factor'), and a row's height without one is unprobed" }
+  }
+  if ($wtDoc.showTabsInTitlebar -eq $false) { return @{ Rows = ''; Why = 'showTabsInTitlebar is false, and that tab row is unprobed' } }
+  $dpi = [LiveW]::GetDpiForWindow($h)
+  if ($dpi -ne 96) { return @{ Rows = ''; Why = "the window is at $dpi dpi, and only 96 is probed" } }
+  $padding = if ($wtDoc.profiles -isnot [array] -and $null -ne $wtDoc.profiles.defaults.padding) { "$($wtDoc.profiles.defaults.padding)" } else { '8' }
+  $sides = @($padding -split ',' | ForEach-Object { $_.Trim() })
+  if (@($sides | Where-Object { $_ -notmatch '^[0-9]+$' }).Count -or @(1, 2, 4) -notcontains $sides.Count) {
+    return @{ Rows = ''; Why = "the defaults' padding '$padding' is no 1, 2 or 4 whole numbers" }
+  }
+  $top = [int]$sides[[Math]::Min(1, $sides.Count - 1)]; $bottom = [int]$sides[[Math]::Min(3, $sides.Count - 1)]
+  $cell = [Math]::Round($FontSize * 96 / 72 * [double]::Parse($factor, [Globalization.CultureInfo]::InvariantCulture),
+    [MidpointRounding]::AwayFromZero)
+  return @{ Rows = [Math]::Max(0, [Math]::Floor(($clientHeight - 41 - $top - $bottom) / $cell)); Why = '' }
 }
 $cfgJson = $cfg | ConvertTo-Json -Depth 10
 # Writes the demo's settings file, opens its tab ($wtLine), finds its window ($h) and lets the TUI draw.
@@ -1067,8 +1108,8 @@ function Test-SchemeInUse([string]$name) {
 $tabProfile = $Profile
 $schemeAdded = $false
 $schemeLeft = $false
-if ($Font -or $addScheme) {
-  $editors = @(@(if ($Font) { '-Font' }) + @(if ($addScheme) { '-Background' })) -join ' and '
+if ($ownProfile -or $addScheme) {
+  $editors = @(@(if ($ownProfile) { $ownName }) + @(if ($addScheme) { '-Background' })) -join ' and '
   Write-Output "$editors edits ${wtFile}: taking this PC's machine-wide lock first"
   $why = Lock-Terminal
   if ($why) {
@@ -1079,7 +1120,7 @@ if ($Font -or $addScheme) {
   # Why refused (PR #352 review): another capture's profile, now that this one holds the lock, is one that stopped
   # before taking it out, or a capture that runs without the lock; a second would share the file. Named, and left for
   # the lead to take out.
-  $left = @(if ($Font -and $wtDoc) {
+  $left = @(if ($ownProfile -and $wtDoc) {
     @(if ($wtDoc.profiles -is [array]) { $wtDoc.profiles } else { $wtDoc.profiles.list }) |
       Where-Object { "$($_.name)" -cmatch $captureName }
   })
@@ -1112,7 +1153,18 @@ if ($Font -or $addScheme) {
     [IO.File]::WriteAllText($schemeNote, "$PID $($me.StartTime.ToUniversalTime().Ticks)")
   }
   $fontGuid = '{' + [guid]::NewGuid().ToString() + '}'
-  $entry = '{ "guid": "' + $fontGuid + '", "name": "livecheck-' + $token + '", "font": { "face": ' + (ConvertTo-Json $Font) + ' } }'
+  # Why the defaults' face and line height written out with -FontSize (#435, C19): the tab's font then differs from
+  # every other tab's in its size alone, whether or not Terminal takes a font's keys one by one from the defaults, and
+  # its row height comes from values this capture wrote.
+  $defaultsFont = if ($wtDoc -and $wtDoc.profiles -isnot [array]) { $wtDoc.profiles.defaults.font } else { $null }
+  $face = if ($Font) { $Font } else { "$($defaultsFont.face)" }
+  $fontKeys = @(if ($face) { '"face": ' + (ConvertTo-Json $face) })
+  if ($sized) {
+    $fontKeys += '"size": ' + $FontSize
+    if ($null -ne $defaultsFont.cellHeight) { $fontKeys += '"cellHeight": ' + (ConvertTo-Json $defaultsFont.cellHeight -Compress) }
+  }
+  $fontPart = if ($fontKeys.Count) { ', "font": { ' + ($fontKeys -join ', ') + ' }' } else { '' }
+  $entry = '{ "guid": "' + $fontGuid + '", "name": "livecheck-' + $token + '"' + $fontPart + ' }'
   # Why One Half Light's colours (#431, C15): the bundled light scheme the pick gave before, on #d0d0d0.
   $ownEntry = [ordered]@{ name = $ownScheme; background = '#D0D0D0'; foreground = '#383A42'; cursorColor = '#4F525D'
     selectionBackground = '#383A42'; black = '#383A42'; red = '#E45649'; green = '#50A14F'; yellow = '#C18301'
@@ -1126,7 +1178,7 @@ if ($Font -or $addScheme) {
     param($t)
     $nl = if ($t.Contains("`r`n")) { "`r`n" } else { "`n" }
     $inserts = @{}   # each list's opening index: the text to insert after it
-    if ($Font) {
+    if ($ownProfile) {
       $open = Find-WtList $t $profileLists
       if ($open -lt 0) { $script:missing = 'profiles list'; return $null }
       $inserts[$open] = $nl + '            ' + $entry + ','
@@ -1155,17 +1207,18 @@ if ($Font -or $addScheme) {
     Write-Output "refused: $wtFile has no $missing for $editors to add its temporary entry to; nothing was written."
     exit 1
   }
-  $fontAdded = [bool]$Font
+  $fontAdded = $ownProfile
   $schemeAdded = $addScheme
-  if ($Font) {
+  if ($ownProfile) {
     $tabProfile = $fontGuid
     $expectGuid = $fontGuid
-    Write-Output "temporary profile livecheck-$token, font $Font, in $wtFile"
+    $fontSaid = @(@(if ($face) { $face } else { "Terminal's default face" }) + @(if ($sized) { "$FontSize pt" })) -join ' '
+    Write-Output "temporary profile livecheck-$token, font $fontSaid, in $wtFile"
   }
   if ($addScheme) { Write-Output "temporary scheme $ownScheme, background #D0D0D0, in $wtFile" }
-  # Why freed now without -Font (#431, C16): a scheme capture holds the lock only for its add and its removal, so a
+  # Why freed now without a profile (#431, C16): a scheme capture holds the lock only for its add and its removal, so a
   # merge or an install waits for an edit, not a whole capture; -Font's profile keeps it held, as before.
-  if (-not $Font) { Unlock-Terminal }
+  if (-not $ownProfile) { Unlock-Terminal }
 }
 # Why one try from the settings file on: whatever fails after it, the demo is stopped and the file removed.
 try {
@@ -1236,6 +1289,29 @@ try {
     if ($Then) { Send-Then; if ($thenEnded) { Start-Sleep -Seconds 2 } }   # 2 s for the TUI to draw the second turn
     if ($keyList.Count) { Send-Keys }
     [void][LiveW]::ShowWindow($h, 4)   # SW_SHOWNOACTIVATE
+    # Why the rows are worked out (#435, C20): the window is sized for -Rows, but Windows caps its height, and a
+    # -FontSize tab's rows differ from the ones wt sized it for, so the capture says what it holds and fails when short.
+    $client = New-Object LiveW+RECT; [void][LiveW]::GetClientRect($h, [ref]$client)
+    $whole = New-Object LiveW+RECT; [void][LiveW]::GetWindowRect($h, [ref]$whole)
+    $tallest = [LiveW]::GetSystemMetrics(60)   # SM_CYMAXTRACK
+    $cut = ($whole.B - $whole.T) -ge $tallest
+    $held = if ($sized) { Get-TabRows ($client.B - $client.T) } else { @{ Rows = ''; Why = '' } }
+    $cutSaid = "Windows cut the window at $($whole.B - $whole.T) px, the tallest this screen allows"
+    if ($cut -and -not "$($held.Rows)") {
+      $rowsShort = $true
+      $how = if ($ownProfile -or $Profile) {
+        $because = if ($held.Why) { $held.Why } else { 'its font is not the one wt sized the window for' }
+        "so it may hold fewer than the $Rows -Rows asked, and how many cannot be told: $because"
+      } else { "so it holds fewer than the $Rows -Rows asked: ask fewer, or a smaller -FontSize" }
+      Write-Output "capture short: ${cutSaid}, $how. The PNG is kept, to look at."
+    } elseif ($sized) {
+      if ($held.Why) { Write-Output "warning: the rows the window holds cannot be worked out: $($held.Why)." }
+      elseif ($held.Rows -lt $Rows) {
+        $rowsShort = $true
+        Write-Output ("capture short: the window holds $($held.Rows) rows, fewer than the $Rows -Rows asked: ask a " +
+          'smaller -FontSize, or fewer rows. The PNG is kept, to look at.')
+      } else { Write-Output "the window holds $($held.Rows) rows, -Rows asked $Rows" }
+    }
     # Why a burst (#388): an animation (the shimmer, a spinner word) shows in one frame only by luck, so -Frames takes
     # that many, frame k at k x -Interval ms from the first, whatever saving one takes, each beside -Out as
     # <name>-01.png, <name>-02.png and on, in order. One frame is -Out itself, as before.
@@ -1382,5 +1458,5 @@ try {
   Restore-GeneratedThemes
   if ($Keep) { Write-Output 'the kept demo now draws in the generated themes as they were before it, dark where there was none' }
 }
-if (-not $saved -or ($Then -and -not ($thenEnded -or $turnShown)) -or ($keyList.Count -and -not $keysPressed) -or ($offBack -and $addScheme) -or $fontLeft -or $schemeLeft -or $themesLeft) { exit 1 }
+if (-not $saved -or ($Then -and -not ($thenEnded -or $turnShown)) -or ($keyList.Count -and -not $keysPressed) -or ($offBack -and $addScheme) -or $rowsShort -or $fontLeft -or $schemeLeft -or $themesLeft) { exit 1 }
 exit 0
