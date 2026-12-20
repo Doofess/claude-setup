@@ -75,9 +75,12 @@ if ($Background -and $Background -notmatch '^#?[0-9A-Fa-f]{6}\z') {
   exit 1
 }
 # Why a plain name (#357): the setting takes a built-in theme's name or custom:<slug>, the slug a theme file's name
-# in the config folder's themes, so anything else is a typo no demo could draw.
-if ($Theme -and $Theme -cnotmatch '^(custom:)?[A-Za-z0-9][A-Za-z0-9_-]*\z') {
-  Write-Output "refused: -Theme takes a built-in theme's name (dark, light) or custom:<slug>, not '$Theme'."
+# in the config folder's themes, so anything else is a typo no demo could draw. Why custom:<plugin>:<slug> (#434,
+# C18): a plugin's themes/<slug>.json, under its manifest name, kebab-case as --strict wants, and no marketplace name
+# (2.1.353, probed: plugin.register's provides.themes read thprobe:pal for thprobe@i434mkt).
+if ($Theme -and $Theme -cnotmatch '^(custom:([a-z0-9]+(-[a-z0-9]+)*:)?)?[A-Za-z0-9][A-Za-z0-9_-]*\z') {
+  Write-Output ("refused: -Theme takes a built-in theme's name (dark, light), custom:<slug> or a plugin's " +
+    "custom:<plugin>:<slug>, not '$Theme'.")
   exit 1
 }
 # Why not both (#364): no theme applies under NO_COLOR (mods/better-tui/hooks/theme.ts), so the picture could not show it.
@@ -494,6 +497,63 @@ if ($Launcher -eq 'lead') {
     }
   } catch { }
 }
+$configDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
+# The JSON object in the file at $path, or $null where there is none or it cannot be read.
+function Read-JsonObject([string]$path) {
+  try {
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+      $raw = [IO.File]::ReadAllText($path)
+      if ($raw.Trim().StartsWith('{')) { return $raw | ConvertFrom-Json }
+    }
+  } catch { }
+  return $null
+}
+# Why checked before a window starts (#434, C18): the engine draws dark for a theme it cannot find, and says nothing,
+# so a plugin's theme passes only where a plugin copy this demo loads ships it. The copies loaded by folder (-PluginDir,
+# a -Worktree's better-tui, a launcher's plugins) go by their manifest name, and one overrides an installed copy of that
+# name (2.1.353, observed); else an installed copy (installed_plugins.json) counts while the settings enable it.
+if ($Theme -cmatch '^custom:([^:]+):(.+)\z') {
+  $themePlugin = $Matches[1]; $themeFile = "themes/$($Matches[2]).json"
+  $folders = @()
+  if ($PluginDir) { $folders += (Resolve-Path $PluginDir).Path }
+  if ($Worktree) { $folders += Join-Path (Resolve-Path $Worktree).Path 'mods\better-tui' }
+  for ($i = 0; $i -lt $launch.Count - 1; $i++) { if ($launch[$i] -ceq '--plugin-dir') { $folders += $launch[$i + 1] } }
+  $copies = @($folders | Where-Object { "$((Read-JsonObject (Join-Path $_ '.claude-plugin\plugin.json')).name)" -ceq $themePlugin })
+  $notOn = @()   # installed copies of that name the settings do not enable
+  if (-not $copies.Count) {
+    # Later files win a key, as the engine reads them: the user's, the project's, its local one, then --settings.
+    $enabled = @{}
+    foreach ($file in (Join-Path $configDir 'settings.json'), (Join-Path $dir '.claude\settings.json'),
+        (Join-Path $dir '.claude\settings.local.json'), $launchSettings) {
+      if (-not $file) { continue }
+      $on = (Read-JsonObject $file).enabledPlugins
+      if ($on) { foreach ($key in $on.PSObject.Properties) { $enabled[$key.Name] = $key.Value } }
+    }
+    $installed = (Read-JsonObject (Join-Path $configDir 'plugins\installed_plugins.json')).plugins
+    if ($installed) {
+      foreach ($key in @($installed.PSObject.Properties | Where-Object { $_.Name -clike "$themePlugin@*" })) {
+        if ($enabled[$key.Name] -ne $true) { $notOn += $key.Name; continue }
+        $copies += @($key.Value | ForEach-Object { "$($_.installPath)" } | Where-Object { $_ })
+      }
+    }
+  }
+  # Why a manifest's themes field counts (2.1.353, read): when set, the themes/ folder is not loaded.
+  $listing = @($copies | Where-Object { $null -ne (Read-JsonObject (Join-Path $_ '.claude-plugin\plugin.json')).themes })
+  $why = ''
+  if (-not $copies.Count) {
+    $why = "no plugin this demo loads is named '$themePlugin'"
+    if ($notOn.Count) { $why += " ($($notOn -join ', ') is installed, but no settings file enables it)" }
+  } elseif (-not @($copies | Where-Object { $listing -cnotcontains $_ -and
+      (Test-Path -LiteralPath (Join-Path $_ $themeFile) -PathType Leaf) }).Count) {
+    $why = "its copy in $($copies -join ', ') has no $themeFile"
+    if ($listing.Count) { $why += ' that loads: its manifest lists its themes, so its themes/ folder does not load' }
+  }
+  if ($why) {
+    Write-Output ("refused: -Theme $Theme draws only where a plugin the demo loads, named $themePlugin in its " +
+      "manifest, ships $themeFile, and $why.")
+    exit 1
+  }
+}
 # Why dontAsk, and only dontAsk, when a turn runs (#113): the turn runs in a session with none of the calling agent's
 # guards, so it refuses every tool call it would ask about (a plan-mode demo with a prompt acted as the lead in the real
 # checkout on 2026-11-30). An -Agent counts (#223): its initialPrompt runs a turn; so does the designer's launch, whose
@@ -877,8 +937,7 @@ function Read-TabProfile {
 # Why the generated themes are saved and put back (PR #360 review): the demo's better-tui, installed or a worktree's,
 # writes themes\better-tui-*.json in the user's own config folder for the demo's background, and every user session on
 # that theme redraws in it. Each file's bytes, or its absence, are saved here, before the demo, and the finally below
-# puts each back as it was, however the capture ends. The folder is the one the demo's engine and mod read.
-$configDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
+# puts each back as it was, however the capture ends. The folder ($configDir) is the one the demo's engine and mod read.
 $themeDir = Join-Path $configDir 'themes'
 # The generated theme files in $themeDir now.
 function Get-GeneratedThemes {

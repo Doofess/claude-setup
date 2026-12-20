@@ -2833,6 +2833,88 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         cfg, line, out = self.kept_settings()
         self.assertNotIn("theme", cfg, out)  # without it, the user's own theme
 
+    def plugin_copy(self, name, slugs=("pal",), folder="pkg", top=None, **manifest):
+        """A plugin folder named folder, its manifest naming it name (and holding manifest), shipping
+        themes/<slug>.json for each of slugs."""
+        top = top or tempfile.mkdtemp(prefix="capture plugin ")
+        self.addCleanup(shutil.rmtree, top, True)
+        root = os.path.join(top, folder)
+        write(root, ".claude-plugin/plugin.json", json.dumps({"name": name, "version": "1.0.0", **manifest}))
+        for slug in slugs:
+            write(root, "themes/%s.json" % slug, json.dumps({"name": slug, "base": "dark", "overrides": {}}))
+        return root
+
+    def test_a_plugin_theme_a_probe_plugin_ships_goes_in_the_demos_settings_file(self):
+        # #434 (C18): a plugin's theme is custom:<plugin>:<slug>, the plugin's manifest name, no marketplace (2.1.353,
+        # probed: plugin.register's provides.themes read thprobe:pal for thprobe@i434mkt).
+        pkg = self.plugin_copy("th-probe")
+        cfg, line, out = self.kept_settings("-PluginDir", "'%s'" % pkg, "-Theme", "custom:th-probe:pal")
+        self.assertEqual(cfg["theme"], "custom:th-probe:pal", out)
+
+    def test_a_plugin_theme_no_copy_the_demo_loads_ships_is_refused_before_a_window_starts(self):
+        # #434 (C18): the engine draws dark for a theme it cannot find, and says nothing, so the picture would mislead.
+        pkg = self.plugin_copy("th-probe")
+        for args, named in ((("-Theme", "custom:th-probe:pal"), "th-probe"),  # no copy loaded at all
+                            (("-PluginDir", "'%s'" % pkg, "-Theme", "custom:pkg:pal"), "pkg"),  # its folder, no name
+                            (("-PluginDir", "'%s'" % pkg, "-Theme", "custom:th-probe:other"), "themes/other.json")):
+            with self.subTest(args):
+                self.assert_refused_naming(named, *args, env={})
+        self.assert_refused_before_a_window("-PluginDir", "'%s'" % pkg, "-Theme", "custom:Th-Probe:pal")
+
+    def test_a_plugin_theme_whose_manifest_lists_its_themes_is_refused_before_a_window_starts(self):
+        # #434: a manifest themes field stops themes/ loading by itself (2.1.353, read), so the file alone draws nothing.
+        pkg = self.plugin_copy("th-probe", themes=["./themes/pal.json"])
+        self.assert_refused_naming("manifest", "-PluginDir", "'%s'" % pkg, "-Theme", "custom:th-probe:pal", env={})
+
+    def installed_config(self, key="th-probe@probe-mkt", enabled=True, slugs=("pal",)):
+        """A config folder where key is installed (plugins/installed_plugins.json, its copy in the cache) and, with
+        enabled, turned on in its settings.json; as an env for a capture."""
+        config = tempfile.mkdtemp(prefix="capture config ")
+        self.addCleanup(shutil.rmtree, config, True)
+        name, market = key.split("@")
+        root = self.plugin_copy(name, slugs, folder="1.0.0", top=os.path.join(config, "plugins", "cache", market, name))
+        write(config, "plugins/installed_plugins.json", json.dumps(
+            {"version": 2, "plugins": {key: [{"scope": "user", "installPath": root, "version": "1.0.0"}]}}))
+        if enabled:
+            write(config, "settings.json", json.dumps({"enabledPlugins": {key: True}}))
+        return {"CLAUDE_CONFIG_DIR": config, "LEAD_MACHINE_LOCK": os.path.join(config, "machine.lock")}
+
+    def test_a_plugin_theme_an_enabled_installed_copy_ships_goes_in_the_demos_settings_file(self):
+        # #434 (C18): an installed plugin's theme id has no marketplace name (2.1.353, probed).
+        cfg, line, out = self.kept_settings("-Theme", "custom:th-probe:pal", env=self.installed_config())
+        self.assertEqual(cfg["theme"], "custom:th-probe:pal", out)
+        # A launcher's settings file enables plugins too, as `designer` passes it as --settings.
+        home = self.plugin_home()
+        write(os.path.join(home, ".claude"), "designer-settings.json",
+              json.dumps({"enabledPlugins": {"th-probe@probe-mkt": True}}))
+        env = dict(self.installed_config(enabled=False), USERPROFILE=home)
+        cfg, line, out = self.kept_settings("-Launcher", "designer", "-Theme", "custom:th-probe:pal", env=env)
+        self.assertEqual(cfg["theme"], "custom:th-probe:pal", out)
+
+    def test_a_plugin_theme_of_an_installed_copy_that_does_not_load_is_refused_before_a_window_starts(self):
+        # #434 (C18): a copy the settings leave off loads nothing, and a --plugin-dir copy of that name replaces the
+        # installed one (2.1.353, observed), so only its themes count.
+        out = self.assert_refused_naming("th-probe@probe-mkt", "-Theme", "custom:th-probe:pal",
+                                         env=self.installed_config(enabled=False))
+        self.assertIn("enables", out)
+        pkg = self.plugin_copy("th-probe", slugs=())
+        self.assert_refused_naming("themes/pal.json", "-PluginDir", "'%s'" % pkg, "-Theme", "custom:th-probe:pal",
+                                   env=self.installed_config())
+
+    def test_a_plugin_theme_a_launchers_or_a_worktrees_copy_ships_goes_in_the_demos_settings_file(self):
+        # #434 (C18): a launcher's plugins and a -Worktree's better-tui load by folder, as -PluginDir does.
+        home = self.plugin_home()
+        self.plugin_copy("designer", folder="designer", top=os.path.join(home, ".claude", "claude-setup-plugins"))
+        cfg, line, out = self.kept_settings("-Launcher", "designer", "-Theme", "custom:designer:pal",
+                                            env={"USERPROFILE": home})
+        self.assertEqual(cfg["theme"], "custom:designer:pal", out)
+        tree = tempfile.mkdtemp(prefix="capture worktree ")
+        self.addCleanup(shutil.rmtree, tree, True)
+        self.plugin_copy("better-tui", folder="better-tui", top=os.path.join(tree, "mods"))
+        cfg, line, out = self.kept_settings("-Worktree", "'%s'" % tree, "-Theme", "custom:better-tui:pal")
+        self.assertEqual(cfg["theme"], "custom:better-tui:pal", out)
+        self.assert_refused_naming("better-tui", "-Worktree", "'%s'" % ROOT, "-Theme", "custom:better-tui:pal", env={})
+
     def test_the_generated_themes_the_demo_writes_are_put_back_as_they_were(self):
         # PR #360 review: the demo's better-tui writes the user's own themes/better-tui-*.json for the demo's
         # background, and every user session on that theme redraws in it; the capture puts each back as it ends.
