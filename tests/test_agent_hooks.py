@@ -115,17 +115,20 @@ def load(path, name):
 
 
 HOOK_TEMP = None  # the hooks' temp folder, the scouts' scratch root: a fresh folder that holds no checkout
+CAPTURE_TEMP = None  # capture.ps1's temp folder in its tests: its demo's settings file and its notes go there
 
 
 def setUpModule():
     # Why: git_guard takes any repo under the temp folder for a scout's scratch repo, so with the checkout itself
     # under the OS temp folder the writes these tests expect refused would pass (setup-review round 2).
-    global HOOK_TEMP
+    global HOOK_TEMP, CAPTURE_TEMP
     HOOK_TEMP = tempfile.mkdtemp(prefix="hook temp ")
+    CAPTURE_TEMP = tempfile.mkdtemp(prefix="capture temp ")
 
 
 def tearDownModule():
     shutil.rmtree(HOOK_TEMP, True)
+    shutil.rmtree(CAPTURE_TEMP, True)
 
 
 def run_hook(script, payload, *args, raw=None):
@@ -1857,6 +1860,18 @@ class CaptureScriptTest(unittest.TestCase):
     """capture.ps1 end to end without a real demo: a stand-in Start-Process opens a small off-screen window titled as
     the demo's would be (no claude.exe, so the demo has already exited), and Start-Sleep returns at once."""
 
+    # Why checked (PR #465 review): a capture's note in this PC's own temp folder is read by every real capture after
+    # it, and one saying its removal left entries is acted on, so no test capture writes one there.
+    @classmethod
+    def setUpClass(cls):
+        cls.real_notes = set(glob.glob(os.path.join(glob.escape(tempfile.gettempdir()), "livecheck-*.owner")))
+
+    @classmethod
+    def tearDownClass(cls):
+        gained = set(glob.glob(os.path.join(glob.escape(tempfile.gettempdir()), "livecheck-*.owner"))) - cls.real_notes
+        if gained:
+            raise AssertionError("capture tests wrote notes into this PC's own temp folder: %s" % sorted(gained))
+
     QUIET_WINDOW = r"""
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -WarningAction SilentlyContinue -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
@@ -2059,8 +2074,11 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         # Why a lock file of the test's own (#375): a -Font capture takes the machine-wide lock, never this PC's.
         config = tempfile.mkdtemp(prefix="capture config ")
         self.addCleanup(shutil.rmtree, config, True)
+        # Why a temp folder of the tests' own (PR #465 review): capture.ps1 writes its demo's settings file and its
+        # notes there, and a real capture reads this PC's own temp folder's notes and acts on them.
         env = dict(os.environ, QUIET_WINDOW="1" if window else "", **{
-            "CLAUDE_CONFIG_DIR": config, "LEAD_MACHINE_LOCK": os.path.join(config, "machine.lock"), **(env or {})})
+            "CLAUDE_CONFIG_DIR": config, "LEAD_MACHINE_LOCK": os.path.join(config, "machine.lock"), **(env or {}),
+            "TEMP": CAPTURE_TEMP, "TMP": CAPTURE_TEMP, "TMPDIR": CAPTURE_TEMP})
         # Why (#441): machine_lock.py takes this PC's own lock when LEAD_MACHINE_LOCK is empty, and the capture, its
         # stand-in holder and its probe all take the one this env names.
         lock = env["LEAD_MACHINE_LOCK"]
@@ -2091,7 +2109,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         p, png = self.run_capture(*args, window=window, env=env, shell=shell, cwd=cwd)
         token = re.search(r"livecheck-([0-9a-f]{32})", p.stdout)
         self.assertIsNotNone(token, p.stdout + p.stderr)
-        settings = os.path.join(StopDemoScriptTest.temp_path(), "livecheck-%s.json" % token.group(1))
+        settings = os.path.join(CAPTURE_TEMP, "livecheck-%s.json" % token.group(1))
         self.addCleanup(lambda: os.path.exists(settings) and os.remove(settings))
         return p.returncode, p.stdout + p.stderr, png, settings
 
@@ -3438,7 +3456,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
             token = re.search(r"livecheck-([0-9a-f]{32})", text())
             for ext in (".json", ".owner"):
                 if token:
-                    name = os.path.join(StopDemoScriptTest.temp_path(), "livecheck-%s%s" % (token.group(1), ext))
+                    name = os.path.join(CAPTURE_TEMP, "livecheck-%s%s" % (token.group(1), ext))
                     if os.path.exists(name):
                         os.remove(name)
         self.addCleanup(tidy)
@@ -3877,7 +3895,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
                 capture.wait(120)
                 self.assertEqual(capture.returncode, 1, said())
                 token = re.search(r"livecheck-([0-9a-f]{32})", said()).group(1)
-                note = os.path.join(StopDemoScriptTest.temp_path(), "livecheck-%s.owner" % token)
+                note = os.path.join(CAPTURE_TEMP, "livecheck-%s.owner" % token)
                 self.addCleanup(lambda n=note: os.path.exists(n) and os.remove(n))
                 self.assertIn("The next capture that edits Terminal's settings takes it out", said())
                 open(release, "w").close()
@@ -4122,7 +4140,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertEqual(os.path.basename(script), "shell_gate.py")
         listed = re.search(r"livecheck-[0-9a-f]{32}", line).group(0) + ".shell"
         self.assertEqual([os.path.normcase(a) for a in args],
-                         [os.path.normcase(os.path.join(StopDemoScriptTest.temp_path(), listed))])
+                         [os.path.normcase(os.path.join(CAPTURE_TEMP, listed))])
         self.addCleanup(lambda: os.path.exists(args[0]) and os.remove(args[0]))
         for tool in ("Bash", "PowerShell"):
             for command in rules["Bash"]:
