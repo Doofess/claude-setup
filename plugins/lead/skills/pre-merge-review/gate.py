@@ -2,7 +2,7 @@
 
 check   PreToolUse hook (Bash, PowerShell and Monitor). Refuses a merge unless the PR's current head has a review record
         and the merge pins that head, and refuses `git push` while the branch's open PR has auto-merge on. A merge is
-        `gh pr merge` (gh's -R/--repo and --hostname also before `pr`, a repo there naming the merge's), the REST
+        `gh pr merge` (flags also before `pr`, as gh takes them, a -R/--repo there naming the merge's repo), the REST
         endpoint `repos/<owner>/<repo>/pulls/<n>/merge` (pinned by `-f sha=<head>` in the same `gh api` call), or a
         GraphQL `mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest` (the merge queue) with its
         `pullRequestId` written out in its own input (pinned by `expectedHeadOid` there). Refusal = a deny JSON on
@@ -50,11 +50,15 @@ ARG = r"""(?:"[^"]*"|'[^']*'|[^\s"'])+"""
 # The closing quote of a quoted program path, escaped when the path sits in a quoted command (`bash -c "\"C:/.../gh.exe\"
 # pr merge 7"`, PowerShell's `` `" ``). Why: without it such a merge or push goes unchecked.
 PATH_END = r"""(?:[\\`]?["'])?"""
-# gh's flags before its command group (`gh -R o/r pr merge`, `gh --hostname h api ...`), which gh takes there too (#469)
-GH_FLAGS = r"""(?:\s+(?:-R\s*%s|--repo(?:=|\s+)%s|--hostname(?:=|\s+)%s))*""" % (ARG, ARG, ARG)
-MERGE_RE = re.compile(  # `gh pr merge`, also with quoted words and -R/--repo before `pr` or `merge` (gh takes both)
-    r"""(?<![A-Za-z0-9_-])gh(?:\.exe)?%s(?P<gh>%s)\s+["']?pr["']?"""
-    r"""(?P<pre>(?:\s+(?:-R\s*%s|--repo(?:=|\s+)%s))*)\s+["']?merge["']?(?![\w-])""" % (PATH_END, GH_FLAGS, ARG, ARG),
+# Flag words before gh's command group or its verb, as git_guard.py's gh_command skips them: -R, --repo and
+# --hostname spaced take the next word as their value, any other `-` word stands alone (`-Ro/r`, `--repo=o/r`,
+# `--squash=true`, `-sd`). A bare `--squash` would take the next word as its value in gh, so it is no working
+# spelling. Why: gh takes these there too (`gh -R o/r pr merge 5`, `gh --squash=true pr merge 5`, #469), and without
+# it such a merge goes unchecked. The spaced three are kept out of the lone word so each word matches one way only.
+GH_FLAGS = r"""(?:\s+(?:(?:-R|--repo|--hostname)\s+%s|-(?!(?:R|-repo|-hostname)(?:\s|$))%s))*""" % (ARG, ARG)
+MERGE_RE = re.compile(  # `gh pr merge`, also with quoted words and gh's flags before `pr` or `merge` (gh takes both)
+    r"""(?<![A-Za-z0-9_-])gh(?:\.exe)?%s(?P<gh>%s)\s+["']?pr["']?(?P<pre>%s)\s+["']?merge["']?(?![\w-])"""
+    % (PATH_END, GH_FLAGS, GH_FLAGS),
     re.IGNORECASE,
 )
 PUSH_RE = re.compile(
@@ -90,9 +94,11 @@ CD_RE = re.compile(  # a folder change the gate can follow: a plain statement of
 CD_WORD_RE = re.compile(r"""(?<![\w.$/\\-])(?:%s)(?![\w./\\-])""" % CD_WORDS, re.IGNORECASE)  # any folder change
 CONTINUATION_RE = re.compile(r"(?:\\|`)\r?\n")  # Bash `\` and PowerShell backtick line continuations
 
-# gh pr merge flags that take a value (the next token, or after "="), and gh's --hostname before `pr`, so its value is
-# no selector.
-VALUE_LONG = {"--repo", "--body", "--body-file", "--subject", "--match-head-commit", "--author-email", "--hostname"}
+# gh pr merge flags that take a value (the next token, or after "=").
+VALUE_LONG = {"--repo", "--body", "--body-file", "--subject", "--match-head-commit", "--author-email"}
+# gh's own flags that take a value, read before `pr` so the value is no selector. gh rejects `--hostname` on
+# `pr merge`, so matching it there is a safe over-catch: such a command never merges.
+GH_VALUE_LONG = {"--hostname"}
 VALUE_SHORT = {"-R", "-b", "-F", "-t", "-A"}
 
 
@@ -276,7 +282,7 @@ def parse_merge(region):
                 disable_auto = True
             elif name in ("--auto", "--merge", "--squash", "--rebase", "--admin"):
                 merges = True
-            elif name in VALUE_LONG:
+            elif name in VALUE_LONG or name in GH_VALUE_LONG:
                 if not eq and i < len(toks):
                     val = toks[i]
                     i += 1
