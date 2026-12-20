@@ -529,6 +529,26 @@ $worktreeMod = if ($Worktree) { Join-Path (Resolve-Path $Worktree).Path 'mods\be
 # Why a launch built as the launchers build it (spec #285, C31): a demo of a lead or the designer shows what `lead` or
 # `designer` starts. Its plugin is the install's copy, which the launcher loads, or a -Worktree's own plugins\<name>,
 # to check a branch; its settings file goes under the demo's own keys, since two --settings do not merge (2.1.346).
+# The value of key $key in the frontmatter of the file at $path, in any case: the text after its colon with the indented
+# lines after it (a block's), '' where it is empty; $false where the frontmatter ends without it; $null where the file
+# cannot be read or has no frontmatter that ends.
+function Read-FrontKey([string]$path, [string]$key) {
+  try {
+    $lines = [IO.File]::ReadAllLines($path)
+    if (-not $lines.Count -or $lines[0].Trim() -cne '---') { return $null }
+    $found = $null
+    foreach ($line in ($lines | Select-Object -Skip 1)) {
+      if ($null -ne $found) {
+        if ($line.Trim() -cne '---' -and ($line -match '^\s' -or -not $line.Trim())) { $found += "`n$line"; continue }
+        break
+      }
+      if ($line -match ('^\s*[''"]?' + [regex]::Escape($key) + '[''"]?\s*:(.*)$')) { $found = $Matches[1]; continue }
+      if ($line.Trim() -ceq '---') { return $false }
+    }
+    if ($null -ne $found) { return "$found" }
+  } catch { }
+  return $null
+}
 $launch = @()
 $launchSettings = ''
 $firstPrompt = $Prompt
@@ -569,46 +589,31 @@ if ($Launcher -eq 'lead') {
   # Why read from its file (PR #300 review round 2): `lead` starts --agent <name> as -Agent does, so the lead agent's
   # initialPrompt runs a turn. Only a frontmatter that ends and names no initialPrompt runs none; a file that cannot be
   # read, or has no such frontmatter, counts as a turn.
-  $leadTurn = $true
-  try {
-    $lines = [IO.File]::ReadAllLines($leadAgent)
-    if ($lines.Count -and $lines[0].Trim() -ceq '---') {
-      foreach ($line in ($lines | Select-Object -Skip 1)) {
-        if ($line -match '^\s*[''"]?initialPrompt[''"]?\s*:') { break }
-        if ($line.Trim() -ceq '---') { $leadTurn = $false; break }
-      }
-    }
-  } catch { }
+  $leadTurn = (Read-FrontKey $leadAgent 'initialPrompt') -isnot [bool]
 }
 $configDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
-# The initialPrompt in the frontmatter of the agent file at $path: its line's value and the indented lines after it (a
-# block's), or '' where the file has none or cannot be read.
-function Read-InitialPrompt([string]$path) {
-  try {
-    $lines = [IO.File]::ReadAllLines($path)
-    if (-not $lines.Count -or $lines[0].Trim() -cne '---') { return '' }
-    $found = $null
-    foreach ($line in ($lines | Select-Object -Skip 1)) {
-      if ($line.Trim() -ceq '---') { break }
-      if ($null -ne $found) {
-        if ($line -match '^\s' -or -not $line.Trim()) { $found += "`n$line"; continue }
-        break
-      }
-      if ($line -match '^\s*[''"]?initialPrompt[''"]?\s*:(.*)$') { $found = $Matches[1] }
+# The file of the agent named $name: the first *.md, by file name, whose frontmatter's name is $name, in the demo's
+# .claude\agents, else the config folder's agents (the order the engine's docs give, which rank a project's agent over a
+# user's), or '' where neither holds one. Each folder's top level alone: whether the engine reads subfolders is unprobed.
+function Find-AgentFile([string]$name) {
+  foreach ($folder in (Join-Path $dir '.claude\agents'), (Join-Path $configDir 'agents')) {
+    $files = @(Get-ChildItem -LiteralPath $folder -Filter '*.md' -File -ErrorAction SilentlyContinue |
+      Where-Object { $_.Extension -eq '.md' } | Sort-Object Name)
+    foreach ($file in $files) {
+      $named = Read-FrontKey $file.FullName 'name'
+      if ($named -is [string] -and $named.Trim().Trim('"', "'") -ceq $name) { return $file.FullName }
     }
-    return "$found"
-  } catch { return '' }
-}
-# The demo agent's initialPrompt, which runs the first turn: the lead agent's, or an -Agent's from its file in the demo's
-# folder, else the config folder's (the order the engine's docs give; a plugin's agent, <plugin>:<name>, runs none).
-# Why read (#447): a first turn that names a wait file stops its held agent itself, so its Stop, not the hold, is its end.
-$agentPrompt = ''
-if ($Launcher -eq 'lead') { $agentPrompt = Read-InitialPrompt $leadAgent }
-elseif ($Agent -and -not $Agent.Contains(':')) {
-  foreach ($file in (Join-Path $dir ".claude\agents\$Agent.md"), (Join-Path $configDir "agents\$Agent.md")) {
-    if ([IO.File]::Exists($file)) { $agentPrompt = Read-InitialPrompt $file; break }
   }
+  return ''
 }
+# The demo agent's initialPrompt, which runs the first turn: the lead agent's, or an -Agent's from its file (a plugin's
+# agent, <plugin>:<name>, runs none); '' where it has none.
+# Why read (#447): a first turn that names a wait file stops its held agent itself, so its Stop, not the hold, is its end.
+$agentFile = ''
+if ($Launcher -eq 'lead') { $agentFile = $leadAgent }
+elseif ($Agent -and -not $Agent.Contains(':')) { $agentFile = Find-AgentFile $Agent }
+$agentPrompt = if ($agentFile) { Read-FrontKey $agentFile 'initialPrompt' } else { '' }
+if ($agentPrompt -isnot [string]) { $agentPrompt = '' }
 # The JSON object in the file at $path, or $null where there is none or it cannot be read.
 function Read-JsonObject([string]$path) {
   try {
