@@ -2,7 +2,7 @@
 
 A coding-agent setup kept as code: one installer makes every Windows PC look and behave the same. A project's main agent works as a team lead: it agrees the plan with the user, hands the building to subagents and keeps a wiki of what they found. At user level there are no hooks, MCP servers, language servers or agents, and no plugins on but Matt Pocock's, which is on in every session. A project's lead agent and the `designer` command each load their own tools, so a session loads only what its job uses.
 
-![The status bar the mod draws, on a dark background at 160 columns: repo, branch, model and effort, context meter, 7-day plan meter with its reset time, session cost and session time](docs/images/statusbar.png)
+![The status bar the mod draws, on a dark background at 160 columns: the repo, the branch after the word label `Branch →`, the model and effort, the context meter, the 7-day plan meter with its reset time, the session cost and the session time](docs/images/statusbar.png)
 
 ## What is in it
 
@@ -91,7 +91,7 @@ After the first run the installer merges into each machine's own settings: `env`
 
 better-tui draws the bar in Claude Code's status line from the figures the engine hands it (`hooks/bar.ts`). The context meter reaches 100% at the auto-compact point. On a narrow terminal the least important pieces drop, any that still fit come back, and the dropped ones go onto the hint line from the same layout, in memory. While a status line command prints something, the mod's bar steps aside for it. The installer sets none: it takes out the `statusbar.py` command earlier installs set, with `~/.claude/statusbar.py` and its overflow folder, and keeps another app's command (and the file, while that command still runs it); a file Windows will not delete (one in use) is a warning, and the next install deletes it. The mod works out its colours from the terminal's background, so the bar reads on a light terminal as well (a One Half Light Windows Terminal window, `#FAFAFA`, the mod drawing for `#f6f5f3`), and it draws Nerd Font icons where it recognises a Nerd Font in the terminal's font setting (Symbol icons otherwise, plain Unicode any font shows; the manual's [status bar section](docs/manual.md#the-status-bar)):
 
-![The bar in a One Half Light window, #FAFAFA, at 160 columns, the mod drawing for #f6f5f3, in colours worked out for the light background: the model name in orange, branch main with no PR badge and the bypass permissions on label](docs/images/statusbar-light.png)
+![The bar in a One Half Light window, #FAFAFA, at 160 columns, the mod drawing for #f6f5f3, in colours worked out for the light background: the model name in orange, `Branch → main` with no PR badge and the bypass permissions on label](docs/images/statusbar-light.png)
 
 ### better-tui cards
 
