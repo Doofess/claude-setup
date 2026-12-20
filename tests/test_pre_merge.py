@@ -186,8 +186,12 @@ class MergeTest(GateCase):
         self.assertIn("bbbbbbb", reason)
 
     def test_gh_level_repo_flag_before_pr(self):
-        # #469: gh takes its repo flag before the command group too, so these merge as `gh pr merge` does
-        cmds = ("gh -R o/r pr merge 7 --squash", "gh --repo o/r pr merge 7", "gh --repo=o/r pr merge 7")
+        # #469: gh takes its repo flag, and merge's own flags with `=` or bundled, before the command group (and
+        # between `pr` and `merge`) too, so these merge as `gh pr merge` does
+        cmds = ("gh -R o/r pr merge 7 --squash", "gh --repo o/r pr merge 7", "gh --repo=o/r pr merge 7",
+                "gh --squash=true pr merge 7", "gh --auto=true pr merge 7", "gh --admin=true pr merge 7",
+                "gh -sd pr merge 7", "gh --repo o/r --delete-branch=true pr merge 7", "gh pr --squash=true merge 7",
+                "gh --hostname github.com -sd pr -R o/r --admin=true merge 7")
         for cmd in cmds:
             self.assertIn("no pre-merge review", self.denial(cmd), cmd)
         self.record()
@@ -515,14 +519,14 @@ class RestMergeTest(GateCase):
 
     def test_gh_level_flags_before_api_keep_the_sha_field(self):
         # #469: gh takes --hostname before `api` too (and refuses -R there, which the gate reads alike)
-        for flags in ("--hostname github.com", "--hostname=github.com", "-R o/r"):
-            cmd = "gh %s api -X PUT repos/o/r/pulls/7/merge" % flags
-            self.assertIn("no pre-merge review", self.denial(cmd + " -f sha=" + SHA_A), flags)
+        cmds = ["gh %s api -X PUT repos/o/r/pulls/7/merge" % flags
+                for flags in ("--hostname github.com", "--hostname=github.com", "-R o/r", "--cache=1h")]
+        for cmd in cmds:
+            self.assertIn("no pre-merge review", self.denial(cmd + " -f sha=" + SHA_A), cmd)
         self.record()
-        for flags in ("--hostname github.com", "--hostname=github.com", "-R o/r"):
-            cmd = "gh %s api -X PUT repos/o/r/pulls/7/merge" % flags
-            self.assertIsNone(self.check(cmd + " -f sha=" + SHA_A), flags)
-            self.assertIn("is missing", self.denial(cmd), flags)
+        for cmd in cmds:
+            self.assertIsNone(self.check(cmd + " -f sha=" + SHA_A), cmd)
+            self.assertIn("is missing", self.denial(cmd), cmd)
 
     def test_a_command_substitution_in_an_earlier_field_keeps_the_sha_field(self):
         self.record()
@@ -1304,9 +1308,9 @@ class PatternTimeTest(unittest.TestCase):
         n = 24
         cases = [(gate.PUSH_RE, "git" + opt * n, " push") for opt in
                  (" -c a=b", " -C 'x'", ' -c "a b"', " -C x", " --git-dir --x", " --a=b", " -p", " -P")]
-        cases += [(gate.MERGE_RE, "gh pr" + opt * n, " merge 3") for opt in
-                  (' -R "x"', " -R x", " -Rx", " --repo x", " --repo=x", " -r 'x'")]
-        gh_flags = (' -R "x"', " -R x", " -Rx", " --repo x", " --repo=x", " --hostname x", " --hostname=x")
+        gh_flags = (' -R "x"', " -R x", " -Rx", " --repo x", " --repo=x", " -r 'x'", " --hostname x", " --hostname=x",
+                    " -R -x", " --squash=true", " -sd")
+        cases += [(gate.MERGE_RE, "gh pr" + opt * n, " merge 3") for opt in gh_flags]
         cases += [(gate.MERGE_RE, "gh" + opt * n, " pr merge 3") for opt in gh_flags]
         cases += [(gate.GH_API_RE, "gh" + opt * n, " api x") for opt in gh_flags]
         for regex, head, tail in cases:
