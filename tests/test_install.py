@@ -132,14 +132,9 @@ class InstallerTest(unittest.TestCase):
         self.assertNotIn("CLAUDE_CODE_PLUGIN_DIRS", text[text.index("Write-Step 'Same experience'"):])
         self.assertNotIn("plugin validate", text)
 
+    # #418: the -Check rows of what the installer no longer does (CheckModeTest runs -Check -Json without them).
     DROPPED_ROWS = ("better-tui plugin", "Nerd Font file", "Terminal font face", "Terminal cellHeight",
                     "Terminal profile overrides", "VS Code terminal", "Claude Code theme")
-
-    def test_the_check_has_none_of_the_dropped_rows(self):
-        # #418: -Check drops the rows of what the installer no longer does, so a PC where only those would fail passes.
-        text = read("install.ps1")
-        for name in self.DROPPED_ROWS:
-            self.assertNotIn("'%s'" % name, text)
 
     def test_keep_font_and_skip_font_are_taken_and_do_nothing(self):
         # #418, as -KeepScheme since #324: still in param(), so an older command line runs, and named nowhere else, so
@@ -6227,6 +6222,47 @@ class CheckModeTest(unittest.TestCase):
         for r in doc["rows"]:
             self.assertIn(r["status"], ("ok", "kept", "FAIL"))
 
+    @unittest.skipUnless(PWSH, "pwsh is not on PATH")
+    def test_json_on_a_scratch_pc_has_no_dropped_row_and_its_exit_code_is_its_rows(self):
+        # #418 (spec #409): the real install.ps1 -Check -Json, run as the shell matrix and the machine checker run it, on
+        # a scratch home, LOCALAPPDATA and APPDATA (so ~/.claude, Windows Terminal's and VS Code's settings are scratch
+        # files), holding what the dropped rows read and would have failed on: a retired mod theme, no better-tui, no Nerd
+        # Font face in Windows Terminal, Consolas in VS Code. The other rows read this PC (claude, git, python, the wiki
+        # clone, the registry) and only read. None of the dropped rows is there, and the exit code is the rows' alone:
+        # 1 exactly when a row fails, each failure being a FAIL row, so a PC where only the dropped rows failed passes.
+        tmp = tempfile.mkdtemp(prefix="_check_json_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        home, local, roaming = (os.path.join(tmp, n) for n in ("home", "local", "roaming"))
+        os.makedirs(os.path.join(home, "Documents"))   # where GetFolderPath finds the profiles under this home
+        seeded = {
+            os.path.join(home, ".claude", "settings.json"): '{"theme": "custom:session-cards:clear"}\n',
+            os.path.join(local, "Microsoft", "Windows Terminal", "settings.json"):
+                '{"profiles": {"defaults": {"font": {"face": "Cascadia Mono"}}, "list": []}}\n',
+            os.path.join(roaming, "Code", "User", "settings.json"): '{"terminal.integrated.fontFamily": "Consolas"}\n',
+        }
+        for path, text in seeded.items():
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+        env = dict(os.environ, USERPROFILE=home, HOME=home, LOCALAPPDATA=local, APPDATA=roaming)
+        for name in ("OneDrive", "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_CONFIG_DIR", "LEAD_MACHINE_LOCK_HELD"):
+            env.pop(name, None)
+        r = run_ps([PWSH, "-NoProfile", "-NonInteractive", "-File", os.path.join(ROOT, "install.ps1"), "-Check", "-Json"], env)
+        self.assertEqual(r.stderr, "")
+        doc = json.loads(r.stdout)
+        names = [row["name"] for row in doc["rows"]]
+        self.assertIn("Claude Code settings", names)
+        for name in InstallerTest.DROPPED_ROWS:
+            self.assertNotIn(name, names)
+            self.assertFalse([f for f in doc["failures"] if name in f], name)
+        failed = ["same experience: %s: expected %s, got %s" % (row["name"], row["expected"], row["actual"])
+                  for row in doc["rows"] if row["status"] == "FAIL"]
+        self.assertEqual(doc["failures"], failed)
+        self.assertEqual(r.returncode, 1 if failed else 0, r.stdout)
+        for path, text in seeded.items():   # -Check writes nothing
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(f.read(), text)
+
     def test_check_skips_the_install_steps(self):
         text = read("install.ps1")
         start = text.index(INSTALL_BLOCK)
@@ -6456,7 +6492,7 @@ class SetupCheckStaticTest(unittest.TestCase):
 
     def test_repair_runs_the_installer_plain(self):
         # #425 (spec #409): every keep flag is a no-op (-KeepScheme since #324, -KeepFont and -SkipFont since #418) and
-        # the state file's `flags` is always empty, so the skill reads no flags and the repair runs install.ps1 plain.
+        # the state file records no `flags`, so the skill reads no flags and the repair runs install.ps1 plain.
         text = read(*SETUP_CHECK)
         self.assertNotRegex(text, r"\)\.flags")
         for word in ("-KeepFont", "-SkipFont", "-KeepScheme"):
@@ -6620,9 +6656,9 @@ class SetupCheckStaticTest(unittest.TestCase):
         self.assertLess(block.index("Invoke-CleanSlate"), block.index("Set-StateRepo"))
 
     def test_installer_records_no_flag_so_an_earlier_record_goes(self):
-        # #324 retired -KeepScheme, #418 -KeepFont and -SkipFont: each a no-op, still taken (an older command line,
-        # /setup:setup-check's repair) but never recorded, so the next run writes `flags` empty and drops an old record
-        # (InstallerTest.test_keep_font_and_skip_font_are_taken_and_do_nothing).
+        # #324 retired -KeepScheme, #418 -KeepFont and -SkipFont: each a no-op, still taken so an older command line
+        # runs, but never recorded, so the state file holds no `flags` and the next run drops an old record
+        # (StateRepoBase; InstallerTest.test_keep_font_and_skip_font_are_taken_and_do_nothing).
         text = read("install.ps1")
         self.assertEqual(re.findall(r"(?m)^\s*Set-StateRepo\b.*$", text), ["  Set-StateRepo (Join-Path $claudeDir 'claude-setup-state.json') $repo"])
         self.assertNotIn("$ranWith", text)
@@ -6632,11 +6668,10 @@ class SetupCheckStaticTest(unittest.TestCase):
         self.assertIn("Check a machine", read("docs", "manual.md"))
 
 
-STATE_DRIVER = """param([string]$State, [string]$Repo, [string]$Flags = '')
+STATE_DRIVER = """param([string]$State, [string]$Repo)
 $ErrorActionPreference = 'Stop'
 {HELPERS}
-$list = [string[]]@($Flags -split ',' | Where-Object { $_ } | ForEach-Object { "-$_" })
-Set-StateRepo $State $Repo $list
+Set-StateRepo $State $Repo
 """
 
 
@@ -6685,42 +6720,25 @@ class StateRepoBase:
         r = run_engine(self.engine, self.script, path, "C:\\r")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         with open(path, encoding="utf-8") as f:
-            self.assertEqual(json.load(f), {"repo": "C:\\r", "flags": []})
+            self.assertEqual(json.load(f), {"repo": "C:\\r"})
 
-    def state(self, path):
-        with open(path, "rb") as f:
-            raw = f.read()
-        return raw, json.loads(raw.decode("utf-8"))
-
-    def test_records_the_flags_as_a_list_even_for_one_or_none(self):
-        path = os.path.join(self.tmp, "flags.json")
-        for flags, want in (("", []), ("KeepFont", ["-KeepFont"]), ("KeepFont,SkipFont", ["-KeepFont", "-SkipFont"]), ("", [])):
-            r = run_engine(self.engine, self.script, path, "C:\\r", flags)
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            raw, data = self.state(path)
-            self.assertEqual(data["flags"], want)
-            self.assertEqual(data["repo"], "C:\\r")
-
-    def test_flags_only_write_when_changed(self):
-        path = os.path.join(self.tmp, "same.json")
-        raws = []
-        for _run in range(2):
-            r = run_engine(self.engine, self.script, path, "C:\\r", "KeepScheme")
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            raws.append(self.state(path))
-        (first, _), (second, data) = raws
-        self.assertEqual(first, second)
-        self.assertEqual(data["flags"], ["-KeepScheme"])
-
-    def test_old_state_without_flags_gets_them(self):
-        path = os.path.join(self.tmp, "old.json")
-        with open(path, "w", encoding="utf-8") as f:
-            f.write('{"repo": "C:\\\\r", "claude.ai Adobe": ["C:/x"]}')
-        r = run_engine(self.engine, self.script, path, "C:\\r", "KeepFont")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        _raw, data = self.state(path)
-        self.assertEqual(data["flags"], ["-KeepFont"])
-        self.assertEqual(data["claude.ai Adobe"], ["C:/x"])
+    def test_an_older_runs_flags_record_goes_once_and_the_other_keys_stay(self):
+        # #418 retired the keep flags and #425 the repair's read of them, so nothing reads `flags`: the record goes on the
+        # next run, which writes once, and a run after it writes nothing.
+        for old in ('["-KeepFont", "-SkipFont"]', "[]"):
+            with self.subTest(flags=old):
+                path = os.path.join(self.tmp, "old.json")
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write('{"repo": "C:\\\\r", "flags": %s, "claude.ai Adobe": ["C:/x"]}' % old)
+                r = run_engine(self.engine, self.script, path, "C:\\r")
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                with open(path, "rb") as f:
+                    first = f.read()
+                self.assertEqual(json.loads(first.decode("utf-8")), {"repo": "C:\\r", "claude.ai Adobe": ["C:/x"]})
+                r = run_engine(self.engine, self.script, path, "C:\\r")
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                with open(path, "rb") as f:
+                    self.assertEqual(f.read(), first)
 
 
 per_engine(StateRepoBase, globals())
@@ -7815,7 +7833,7 @@ class ModBarInstallBase:
                 claude = self.claude_dir(settings, {"claude-setup-state.json": state, "themes/mine.json": "{}"})
                 before = snapshot(claude)
                 r = self.clear_retired(claude)
-                self.assertEqual(r, {"NoNerdFont": False, "Removed": False})
+                self.assertEqual(r, {"NoNerdFont": False, "Removed": False, "Kept": False})
                 self.assertEqual(snapshot(claude), before)
 
     def test_the_retired_no_nerd_font_switch_leaves_the_settings_env(self):
@@ -7827,7 +7845,7 @@ class ModBarInstallBase:
             with self.subTest(value=value):
                 claude = self.claude_dir({"theme": "auto", "env": dict(env, **{NO_NERD_FONT: value})})
                 r = self.clear_retired(claude)
-                self.assertEqual(r, {"NoNerdFont": True, "Removed": False})
+                self.assertEqual(r, {"NoNerdFont": True, "Removed": False, "Kept": False})
                 self.assertEqual(self.read_json(os.path.join(claude, "settings.json")), {"theme": "auto", "env": env})
                 self.assertFalse(os.path.exists(os.path.join(claude, "claude-setup-state.json")))
         for text in ('{"Env": {"%s": "1"}, "env": {"%s": "1", "B": "2"}}' % (NO_NERD_FONT, NO_NERD_FONT),
@@ -7846,25 +7864,44 @@ class ModBarInstallBase:
                 self.assertEqual(snapshot(claude), before)
 
     def test_the_user_level_clear_copy_is_backed_up_and_deleted_and_other_themes_stay(self):
-        # #324's Q31, kept by #337: the retired copy custom:clear named goes, whatever the theme, after a copy into the
-        # run's backup; a theme of the user's own in the same folder stays.
+        # #324's Q31, kept by #337: the retired copy custom:clear named goes after a copy into the run's backup, while
+        # no theme setting names it (the theme in its exact key and value, as Claude Code reads it); a theme of the
+        # user's own in the same folder stays.
         old = '{"name": "Clear", "base": "dark"}'
-        for theme in ("custom:clear", "auto"):
-            with self.subTest(theme=theme):
-                claude = self.claude_dir({"theme": theme}, {"themes/clear.json": old, "themes/mine.json": "{}"})
-                self.assertTrue(self.clear_retired(claude)["Removed"])
+        for settings in ({"theme": "auto"}, {"x": 1}, {"theme": "custom:Clear"}, {"Theme": "custom:clear"},
+                         {"theme": ["custom:clear"]}, {"theme": CLEAR}):
+            with self.subTest(settings=settings):
+                claude = self.claude_dir(settings, {"themes/clear.json": old, "themes/mine.json": "{}"})
+                self.assertEqual(self.clear_retired(claude), {"NoNerdFont": False, "Removed": True, "Kept": False})
                 self.assertEqual(sorted(os.listdir(os.path.join(claude, "themes"))), ["mine.json"])
                 with open(os.path.join(claude, "backup", "themes", "clear.json"), encoding="utf-8") as f:
                     self.assertEqual(f.read(), old)
         claude = self.claude_dir({"theme": "auto"})
         before = snapshot(claude)
-        self.assertFalse(self.clear_retired(claude)["Removed"])
+        self.assertEqual(self.clear_retired(claude), {"NoNerdFont": False, "Removed": False, "Kept": False})
         self.assertEqual(snapshot(claude), before)
+
+    def test_the_clear_copy_stays_while_the_theme_names_it(self):
+        # Spec #409 never changes a setting, and since #418 no theme is moved: a theme of custom:clear (its exact case)
+        # still names the copy, and Claude Code would fall back to its default theme without it. So the copy stays, no
+        # backup is taken, and Kept says so for the run's output; the env switch's cleanup still runs beside it.
+        old = '{"name": "Clear", "base": "dark"}'
+        claude = self.claude_dir({"theme": "custom:clear"}, {"themes/clear.json": old})
+        before = snapshot(claude)
+        self.assertEqual(self.clear_retired(claude), {"NoNerdFont": False, "Removed": False, "Kept": True})
+        self.assertEqual(snapshot(claude), before)
+        claude = self.claude_dir({"theme": "custom:clear", "env": {NO_NERD_FONT: "1"}}, {"themes/clear.json": old})
+        self.assertEqual(self.clear_retired(claude), {"NoNerdFont": True, "Removed": False, "Kept": True})
+        self.assertEqual(self.read_json(os.path.join(claude, "settings.json")), {"theme": "custom:clear", "env": {}})
+        self.assertEqual(sorted(os.listdir(os.path.join(claude, "themes"))), ["clear.json"])
+        # No copy to keep: Kept stays false.
+        claude = self.claude_dir({"theme": "custom:clear"})
+        self.assertEqual(self.clear_retired(claude), {"NoNerdFont": False, "Removed": False, "Kept": False})
 
     def test_the_switch_goes_and_a_retired_theme_stays(self):
         # #418: the switch's cleanup still runs beside a retired theme, which stays as the user has it.
         claude = self.claude_dir({"theme": CLEAR_LIGHT, "env": {NO_NERD_FONT: "1", "A": "1"}})
-        self.assertEqual(self.clear_retired(claude), {"NoNerdFont": True, "Removed": False})
+        self.assertEqual(self.clear_retired(claude), {"NoNerdFont": True, "Removed": False, "Kept": False})
         self.assertEqual(self.read_json(os.path.join(claude, "settings.json")), {"theme": CLEAR_LIGHT, "env": {"A": "1"}})
         self.assertFalse(os.path.exists(os.path.join(claude, "claude-setup-state.json")))
 
@@ -8043,10 +8080,12 @@ class ModBarInstallStaticTest(unittest.TestCase):
     def test_no_theme_is_moved_or_checked(self):
         # #418 (spec #409, the owner's Q32): the theme move and the `Claude Code theme` row went; nothing names a
         # retired theme or records a replaced one (step 5 still takes out the retired visual setup's custom:readable).
+        # custom:clear is read once, by Clear-RetiredModSettings, to keep the copy it names (ModBarInstallBase).
         text = read("install.ps1")
-        for gone in (CLEAR, CLEAR_LIGHT, "'custom:clear'", "Get-RetiredThemes", "Get-ThemeRow", "replacedTheme",
-                     "'Claude Code theme'"):
+        for gone in (CLEAR, CLEAR_LIGHT, "Get-RetiredThemes", "Get-ThemeRow", "replacedTheme", "'Claude Code theme'"):
             self.assertNotIn(gone, text)
+        self.assertEqual(text.count("'custom:clear'"), 1)
+        self.assertIn("$themeProp.Value -ceq 'custom:clear'", ps_functions("Clear-RetiredModSettings"))
 
     def test_the_mod_goes_by_its_name_better_tui(self):
         # GLOSSARY.md: "session-cards mod" was its name before the first release. The retired values the installer must

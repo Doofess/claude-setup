@@ -264,7 +264,7 @@ before you uninstall better-tui:
 nothing updates a generated theme afterwards, and a theme whose file is gone draws dark, with no error. The installer
 picks no theme and, since #418, moves none: every theme stays as the PC has it, one an earlier install set included,
 and `-Check` has no theme row. The retired `~/.claude/themes/clear.json` is deleted after a copy goes into the run's
-backup.
+backup, unless your theme is still `custom:clear`: then it stays, so the theme keeps its file, and the run says so.
 
 ![A real session on a dark background: a prompt card timed 20:01, a finished `Ran Agent :` row with the researcher agent's name in black on a blue chip after the colon (Opus, high effort, 3s, 5k tokens), Claude's replies, and the status bar below the prompt](images/session-cards.png)
 
@@ -702,7 +702,8 @@ has the old setup, its first run also does the [clean-slate reset](#clean-slate-
 - takes the clone's mod folders (its own, each worktree's and an older install's) out of `CLAUDE_CODE_PLUGIN_DIRS`,
   where earlier installs put them, so none wins over the better-tui you installed;
 - takes out what earlier installs wrote for the mod: the retired no-Nerd-Font variable leaves the settings `env` and
-  the retired `~/.claude/themes/clear.json` goes (see [Session cards](#session-cards)); the theme stays;
+  the retired `~/.claude/themes/clear.json` goes, unless the theme is still `custom:clear` (see
+  [Session cards](#session-cards)); the theme stays;
 
 - writes `global/CLAUDE.md` as `~/.claude/CLAUDE.md` when that file is missing or differs (after the clean slate, so a
   PC's first run deletes the old file and writes the new one);
@@ -1086,7 +1087,7 @@ check until a clash has named it here. Also listed: the first sync's clash copie
 PC, that `memory-clashes.txt` records and that are still there. These show `kept`, and deleting a copy once merged
 clears it).
 The install records no flag since #418: every keep flag (`-KeepScheme`, `-KeepFont`, `-SkipFont`) is retired and does
-nothing, so each run writes `flags` in `~/.claude/claude-setup-state.json` empty, and an older run's record goes.
+nothing, so `~/.claude/claude-setup-state.json` holds no `flags`, and the next run takes an older run's record out.
 `shell_matrix.py` passes none to the check.
 
 ## Changing something
