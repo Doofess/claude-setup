@@ -120,6 +120,12 @@ FIXTURE = {
 }
 
 
+# What the whole fixture fails or errors on, each once and sorted, by the name it reruns by from its folder: a subtest's
+# own test, the class of a class fixture's error, the module that cannot import.
+FIXTURE_FAILED = ["test_beta.BetaTest.test_errors", "test_beta.BetaTest.test_fails", "test_beta.BetaTest.test_subtests",
+                  "test_broken", "test_gamma.GammaTest"]
+
+
 def write_fixture(folder, names):
     for name in names:
         with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
@@ -192,6 +198,13 @@ def late_submits():
 
 # The two orders a dying worker meets: the run has handed out every unit first (an idle PC), or not yet (#426).
 ORDERS = {"every unit handed out first": [sys.executable, RUNNER], "a unit handed out late": late_submits()}
+
+
+def after_counts(err):
+    """The non-blank lines a run prints after its status line (`OK`, `FAILED (...)`)."""
+    lines = [line for line in err.splitlines() if line.strip()]
+    at = max(i for i, line in enumerate(lines) if re.match(r"^(OK|FAILED|NO TESTS RAN)", line))
+    return lines[at + 1:]
 
 
 def progress_lines(err):
@@ -653,6 +666,7 @@ class RunnerTest(unittest.TestCase):
     def test_a_green_suite_has_discovers_counts_and_exit_code(self):
         out = self.compare_with_discover(["test_green.py"])
         self.assertEqual(summary(out), ("2", "OK"))
+        self.assertEqual(after_counts(out), [], "a green run ends with its counts line (#461)")
 
     def test_a_class_skipped_in_its_fixture_is_one_skip_as_discover_counts_it(self):
         # #98 item 13: each slice of the class met the same skip, so it was counted once per slice.
@@ -667,6 +681,17 @@ class RunnerTest(unittest.TestCase):
                      "AssertionError: 1 != 2", "RuntimeError: boom", "No module named 'no_such_module_anywhere'", "(i=1)",
                      "ERROR: setUpClass (test_gamma.GammaTest)", "OSError: no fixture"):
             self.assertIn(line, out)
+
+    def test_a_red_run_names_each_failed_test_by_its_id_after_the_counts(self):
+        # #461: a run cut to its last lines (`| tail -15`) lost a one-off failure's name twice, as unittest prints each
+        # failure before its counts (wiki SIM 0052). The id reruns from the start folder's parent, as `tests.<id>` does.
+        folder = os.path.join(self.folder, "tests")
+        os.mkdir(folder)
+        write_fixture(folder, sorted(FIXTURE))
+        p = run(RUNNER, "-s", folder, env=self.env)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertEqual(len(after_counts(p.stderr)), len(FIXTURE_FAILED), p.stderr)
+        self.assert_report_last(p.stderr, ["tests." + name for name in FIXTURE_FAILED])
 
     def test_a_file_pattern_runs_only_that_file_through_the_pool(self):
         # #104 item 5: one slow file serially outran the shell's timeout; through the pool it takes a fraction.
@@ -720,6 +745,7 @@ class RunnerTest(unittest.TestCase):
                 self.assertEqual(p.returncode, 1, out)
                 self.assertEqual(summary(out), ("15", "FAILED (errors=1)"), out)
                 self.assertIn("ERROR: test_worker_dies (test_dies.DiesTest.test_worker_dies)", out)
+                self.assert_report_last(p.stderr, [os.path.basename(self.folder) + ".test_dies.DiesTest.test_worker_dies"])
 
     def test_workers_that_die_before_any_test_end_the_run_with_the_tests_not_run_and_a_failure(self):
         # A worker that dies on loading the tests starts no unit, so every new pool breaks the same way: the retries
@@ -773,12 +799,20 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(p.returncode, 0, first + err)
         self.assertEqual(summary(out + err), ("3", "OK"), first + err)
 
-    def assert_report_last(self, err):
+    def assert_report_last(self, err, named=()):
+        """Progress lines, then unittest's report and its counts line, then a line naming each of `named` (#461)."""
         lines = [line for line in err.splitlines() if line.strip()]
         progress = [line for line in lines if PROGRESS_LINE.match(line)]
         self.assertEqual(lines[:len(progress)], progress, "a progress line came after the report began:\n" + err)
-        self.assertRegex(lines[-2], r"^Ran \d+ tests? in ", err)
-        self.assertRegex(lines[-1], r"^(OK|FAILED)", err)
+        end = len(lines) - len(named)
+        self.assertRegex(lines[end - 2], r"^Ran \d+ tests? in ", err)
+        self.assertRegex(lines[end - 1], r"^(OK|FAILED)", err)
+        for line, name in zip(lines[end:], named):
+            self.assertIn(name, line, err)
+
+    def fixture_failed(self):
+        """FIXTURE_FAILED as a run of the whole fixture in this test's folder names them."""
+        return ["%s.%s" % (os.path.basename(self.folder), name) for name in FIXTURE_FAILED]
 
     def test_progress_comes_at_most_every_15_seconds_and_the_counts_line_stays_last(self):
         # A clock 4 s further on at each reading: the fixture's 14 units span about a minute of it.
@@ -786,8 +820,8 @@ class RunnerTest(unittest.TestCase):
         p = subprocess.run([*clocked(4), "-s", self.folder, "-j", "1"], cwd=ROOT, env=self.env, capture_output=True,
                            text=True, encoding="utf-8", timeout=300)
         self.assertEqual(p.returncode, 1, p.stderr)
-        self.assert_report_last(p.stderr)
-        times = [float(t) for t in re.findall(r"^@([\d.]+) run\.py: \d+/14 done, \d+ failed$", p.stderr, re.MULTILINE)]
+        self.assert_report_last(p.stderr, self.fixture_failed())
+        times =[float(t) for t in re.findall(r"^@([\d.]+) run\.py: \d+/14 done, \d+ failed$", p.stderr, re.MULTILINE)]
         self.assertGreaterEqual(len(times), 2, p.stderr)
         self.assertGreaterEqual(times[0], 15, p.stderr)
         for before, after in itertools.pairwise(times):
@@ -803,7 +837,7 @@ class RunnerTest(unittest.TestCase):
                            text=True, encoding="utf-8", timeout=300)
         self.assertEqual(p.returncode, 1, p.stderr)
         self.assertEqual(progress_lines(p.stderr), [], p.stderr)
-        self.assert_report_last(p.stderr)
+        self.assert_report_last(p.stderr, self.fixture_failed())
 
     def test_units_given_up_on_count_as_done_in_the_progress(self):
         p, out = self.run_with_a_dying_worker("""
@@ -817,7 +851,7 @@ class RunnerTest(unittest.TestCase):
                     pass
         """, "-j", "2", command=clocked(15))
         self.assertEqual(progress_lines(p.stderr)[-1], "run.py: 5/5 done, 1 failed", p.stderr)
-        self.assert_report_last(p.stderr)
+        self.assert_report_last(p.stderr, ["tests not run"])
 
     def test_it_finds_exactly_the_tests_discover_finds_in_this_suite(self):
         listed = run(RUNNER, "--list")
