@@ -2,7 +2,7 @@ import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 import { describeTool, palette, REFERENCE, rowText } from '../hooks/register'
 import { contrast, distance } from './colours'
-import { ICONS, engine as world, start } from './engine'
+import { engine, ICONS, start } from './engine'
 
 /** The cards' colours: the palette on the dark reference background, which a session that finds no other draws on. */
 const INK = palette(REFERENCE)
@@ -17,8 +17,8 @@ const TOOL = (tool: string, input: unknown, props: object = {}, extra: object = 
     ...extra,
   }) as const
 
-// Nothing sits beneath the plugin: this hook stands for the engine.
-const engine = (on: Parameters<TestBody>[1]) => {
+// Nothing sits beneath the plugin: this hook stands for the engine (the shared fixture's `engine` reads files too).
+const toolEngine = (on: Parameters<TestBody>[1]) => {
   mock.env(on, ICONS)
   on('session.cwd', () => ({ value: 'C:/dev' }))
   on('ui.render', ($, e) => {
@@ -75,7 +75,7 @@ test('test_long_command_is_cut_to_the_row', () => {
 })
 
 test('a running row and a done row: the icon and the verb in the permission colour, the detail in text', async ($, on) => {
-  engine(on)
+  toolEngine(on)
 
   const running = await $.ui.mount(TOOL('Bash', BASH, { isRunning: true }))
   const box = await running.find({ type: 'Box' })
@@ -103,7 +103,7 @@ test('a call whose output is present reads in the past tense, though isRunning s
   // plugin's `session.append` hook loaded, a finished WebFetch or Edit row comes with `isRunning` true and its output.
   // The outputs are the d.ts's BuiltinToolResults shapes (2.1.353: WebFetch line 32400, Edit line 31192), less their
   // optional keys.
-  engine(on)
+  toolEngine(on)
 
   const FETCHED = { bytes: 577, code: 200, codeText: 'OK', result: 'Example Domain', durationMs: 300, url: 'https://example.com/' }
   const EDITED = {
@@ -136,7 +136,7 @@ test('a call whose output is present reads in the past tense, though isRunning s
 test('rows that never fold into a count line: the icon and the verb in the permission colour', async ($, on) => {
   // Reads, searches and (in fullscreen) shell commands fold into the engine's ToolGroup line, which the mod redraws
   // only in Claude Code's words (#419); these rows stay the mod's, AskUserQuestion's among them.
-  engine(on)
+  toolEngine(on)
 
   const rows: [string, unknown, RegExp, RegExp][] = [
     ['AskUserQuestion', { questions: [{ question: 'Which?' }] }, /^\uf059 $/, /^Asked you$/],
@@ -157,7 +157,7 @@ test('rows that never fold into a count line: the icon and the verb in the permi
 })
 
 test('the detail is cut to the viewport width', async ($, on) => {
-  engine(on)
+  toolEngine(on)
 
   const ui = await $.ui.mount(TOOL('Bash', { command: 'b'.repeat(300) }, {}, { viewport: { columns: 50, rows: 20 } }))
   const detail = await ui.find({ type: 'Text', text: /b{5}/ })
@@ -167,7 +167,7 @@ test('the detail is cut to the viewport width', async ($, on) => {
 })
 
 test('test_failed_call_adds_a_mark', async ($, on) => {
-  engine(on)
+  toolEngine(on)
 
   const failed = await $.ui.mount(TOOL('Bash', BASH, { isErrored: true }))
   const mark = await failed.find({ type: 'Text', text: /✗/ })
@@ -184,7 +184,7 @@ test('test_failed_call_adds_a_mark', async ($, on) => {
 })
 
 test("expanded rows, tasks and other surfaces are the engine's", async ($, on) => {
-  engine(on)
+  toolEngine(on)
 
   const same = async (mount: Parameters<typeof $.ui.mount>[0]) => {
     const ui = await $.ui.mount(mount)
@@ -208,6 +208,18 @@ test("expanded rows, tasks and other surfaces are the engine's", async ($, on) =
  */
 const EXPANDED = (tool: string, input: unknown, props: object = {}) => TOOL(tool, input, { isExpanded: true, ...props }, { viewport: { columns: 120, rows: 45, isFullscreen: true } })
 
+/**
+ * The folded view's group of call `id` (d.ts 2.1.353 ToolGroup at 15523, `isExpanded` false), as the main screen draws
+ * it before the full view opens. In the fullscreen layout ctrl+o folds no run: each call the group listed is a row of
+ * its own there, its result its own ToolResult (the ToolGroup's remark at 15518), so its row is one the mod may draw.
+ */
+const foldedFirst = async ($: Parameters<TestBody>[0], id = 't1') => {
+  const call = { tool_use_id: id, tool: 'Bash', input: BASH, isRunning: false, isErrored: false, isInterrupted: false, output: {} }
+  const group = { plugin: 'better-tui', surface: 'terminal', component: 'ToolGroup', requestId: `g-${id}`, viewport: { columns: 120, rows: 45, isFullscreen: true } } as const
+
+  await (await $.ui.mount({ ...group, props: { calls: [call], isActive: false, isExpanded: false, isCallsOnly: true } })).unmount()
+}
+
 for (const background of ['#0C0C0C', '#f6f5f3']) {
   test(`on ${background} a call's row in the full view keeps Claude Code's words, its bullet in the palette's success or error`, async ($, on) => {
     // Claude Code's rows (2.1.353, bash-short-dark-ctrlo.png, ps-long-light-ctrlo.png, grep-dark-ctrlo.png,
@@ -215,8 +227,9 @@ for (const background of ['#0C0C0C', '#f6f5f3']) {
     // the theme's `success` or, for a call that errored, `error`, the tool's name bold and the rest in no colour. Grep
     // and Glob both read `Search(pattern: "…")`; the inputs are the demo's (sessions 02886780-..., 228bc76a-...,
     // 0ed1f8de-..., 067e6442-...).
-    world(on, { env: { TERMINAL_BACKGROUND: background } })
+    engine(on, { env: { TERMINAL_BACKGROUND: background } })
     await start($)
+    await foldedFirst($)
     const ink = palette(background.toLowerCase())
 
     for (const [tool, input, props, row, name, mark] of [
@@ -245,7 +258,7 @@ test("a row an expanded group listed draws its result inline, so it is Claude Co
   // group is raised and each result is its own ToolResult (agent-wiki
   // shared/notes/claude-code/2026-12-20-q419-group-lines-verbose-webfetch-2.1.353.md, Q2: p-verbose.png, p-ctrlo.png;
   // d.ts 2.1.353 ToolUse `output` and ToolGroupCall `tool_use_id` at 21370). A row of the mod's there would drop it.
-  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
   await start($)
   const bash = { command: 'python --version', description: 'Show Python version' }
   const output = { stdout: 'Python 3.13.15', stderr: '', interrupted: false, isImage: false }
@@ -266,12 +279,55 @@ test("a row an expanded group listed draws its result inline, so it is Claude Co
 
   await (await $.ui.mount(group(true, 't1'))).unmount()
   expect(await drawnByEngine($, row('t1'))).toBe(true)
-  expect(await drawnByEngine($, row('t2'))).toBe(false)
+
+  // A group drawn again unfolded (a hook unfolded it) makes its rows inline: the latest draw wins.
+  await (await $.ui.mount(group(true, 'folded'))).unmount()
+  expect(await drawnByEngine($, row('folded'))).toBe(true)
+})
+
+test("a row drawn before any group that lists it is Claude Code's, inline or not, until a group tells", async ($, on) => {
+  // Nothing promises the group is drawn before its rows: engine-scout saw it so in six demos of 2.1.353 but tried no
+  // reload or scroll (agent-wiki shared/notes/claude-code/2026-12-20-q419-group-lines-verbose-webfetch-2.1.353.md, Q2),
+  // and lazy fullscreen drawing draws the newest row first (cards.test.tsx's rows drawn out of order).
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  await start($)
+  const bash = { command: 'python --version', description: 'Show Python version' }
+  const output = { stdout: 'Python 3.13.15', stderr: '', interrupted: false, isImage: false }
+  const call = { tool_use_id: 'x', tool: 'Bash', input: bash, isRunning: false, isErrored: false, isInterrupted: false, output }
+  const group = (isExpanded: boolean) =>
+    ({
+      plugin: 'better-tui',
+      surface: 'terminal',
+      component: 'ToolGroup',
+      requestId: 'g-x',
+      props: { calls: [call], isActive: false, isExpanded, isCallsOnly: true },
+      viewport: { columns: 120, rows: 45, isFullscreen: true },
+    }) as const
+  const row = { ...EXPANDED('Bash', bash, { tool_use_id: 'x', output }), requestId: 'x' }
+
+  // Before its expanded group (--verbose): its result is inline, so Claude Code's, before the group and after.
+  expect(await drawnByEngine($, row)).toBe(true)
+  await (await $.ui.mount(group(true))).unmount()
+  expect(await drawnByEngine($, row)).toBe(true)
+})
+
+test("after a hot reload, which forgets every group, a row in the full view is Claude Code's until its group is drawn again", async ($, on) => {
+  // A reload runs `register` again with no session.start, the module's own variables starting over (the plugin-authoring
+  // skill's reference.md, 2.1.353), as each test's fresh mod does: no group seen, no session started.
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  const bash = { command: 'python --version', description: 'Show Python version' }
+
+  expect(await drawnByEngine($, EXPANDED('Bash', bash))).toBe(true)
+
+  // The main screen's folded group drawn again: the row is the mod's.
+  await foldedFirst($)
+  expect(await drawnByEngine($, EXPANDED('Bash', bash))).toBe(false)
 })
 
 test("a call's row in the full view the mod has no picture of is Claude Code's", async ($, on) => {
-  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
   await start($)
+  await foldedFirst($)
   const bash = { command: 'python --version' }
 
   expect(await drawnByEngine($, EXPANDED('Bash', bash))).toBe(false)
@@ -302,8 +358,9 @@ test("a call's row in the full view whose output has come is the mod's, though i
   // shared/notes/claude-code/2026-12-20-q419-group-lines-verbose-webfetch-2.1.353.md, follow-up items 3 and 5): with any
   // plugin's `session.append` hook loaded, a finished row comes with `isRunning` true and its output. The output is the
   // d.ts's BuiltinToolResults Bash shape (2.1.353, line 30967), less its optional keys, as the inline test above holds.
-  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
   await start($)
+  await foldedFirst($)
   const bash = { command: 'python --version', description: 'Show Python version' }
   const output = { stdout: 'Python 3.13.15', stderr: '', interrupted: false, isImage: false }
 
@@ -317,8 +374,9 @@ test("a call's row in the full view whose output has come is the mod's, though i
 })
 
 test("under NO_COLOR a call's row in the full view is Claude Code's", async ($, on) => {
-  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C', NO_COLOR: '1' } })
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C', NO_COLOR: '1' } })
   await start($)
+  await foldedFirst($)
 
   expect(await drawnByEngine($, EXPANDED('Bash', { command: 'python --version' }))).toBe(true)
 })
@@ -329,8 +387,9 @@ test("under NO_COLOR a call's row in the full view is Claude Code's", async ($, 
 /**
  * An Edit result as the engine hands it to a ToolResult hook: the record d.ts 2.1.352 types as BuiltinToolResults.Edit
  * (31076), whose keys a probe mod read off a live render on 2.1.353 (filePath, oldString, newString, originalFile,
- * structuredPatch, userModified, replaceAll: agent-wiki claude-setup/2026-12-18-better-tui-bundled-font.md, the Fable
- * agent's probe, picture redraw-02.png). Its one hunk is the probe's own edit: `river` to `mountain` on line 2.
+ * structuredPatch, userModified, replaceAll: the Fable agent's probe of 2026-12-19, agent-wiki
+ * claude-setup/2026-12-18-better-tui-bundled-font.md). Its one hunk is the probe's own edit: `river` to `mountain` on
+ * line 2.
  */
 const EDIT = {
   filePath: 'C:/dev/a.txt',
@@ -366,7 +425,7 @@ const RESULT = (tool: string, output: unknown, props: object = {}, extra: object
 const DARK_FILLS = { added: '#184c19', removed: '#7a2936', addedWord: '#147d19', removedWord: '#a53c4b' }
 
 test('on #0C0C0C an Edit diff draws its changed line on the dark theme fills, the changed word on its word fill', async ($, on) => {
-  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
   await start($)
 
   const ui = await $.ui.mount(RESULT('Edit', EDIT))
@@ -398,7 +457,7 @@ const WRITE = {
 }
 
 test('a Write that updated a file draws its diff too, each line numbered as Claude Code numbers it', async ($, on) => {
-  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
   await start($)
 
   const ui = await $.ui.mount(RESULT('Write', WRITE))
@@ -417,7 +476,7 @@ for (const background of ['#0C0C0C', '#f6f5f3']) {
   test(`on ${background} the gutter, the line above the diff and the note under a file's last line read at 4.5:1, never faint`, async ($, on) => {
     // Claude Code draws its gutter and "\ No newline at end of file" in the terminal's foreground, faint: #666666 on
     // Campbell, 3.41:1 (agent-wiki shared/notes/claude-code/2026-12-19-colours-without-custom-theme.md, B).
-    world(on, { env: { TERMINAL_BACKGROUND: background } })
+    engine(on, { env: { TERMINAL_BACKGROUND: background } })
     await start($)
     const hunk = EDIT.structuredPatch[0] as (typeof EDIT.structuredPatch)[number]
     const ui = await $.ui.mount(RESULT('Edit', { ...EDIT, structuredPatch: [{ ...hunk, lines: [...hunk.lines, '\\ No newline at end of file'] }] }))
@@ -453,9 +512,9 @@ const LONG = {
 }
 
 test('a long diff draws every row, folded view or full, as Claude Code does', async ($, on) => {
-  // Claude Code 2.1.353 drew all 123 rows of a 60-line Edit and folded nothing (the live check of 2026-12-19, #416,
-  // pictures ref-long-dark.png and ref-long-tall.png in the lead's scratchpad diff416).
-  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  // Claude Code 2.1.353 drew every row of a 60-line Edit and folded nothing (the live check of 2026-12-19, #416: the
+  // diff redraw "with no fold" merged on it, agent-wiki claude-setup/2026-12-18-better-tui-bundled-font.md, spec #409).
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
   await start($)
   const numbered = async (ui: { findAll: (q: { type: string }) => Promise<{ text: string }[]> }) =>
     (await ui.findAll({ type: 'Box' })).map(box => box.text).filter(text => /^\s*\d+ [-+ ]/.test(text))
@@ -470,7 +529,7 @@ test('a long diff draws every row, folded view or full, as Claude Code does', as
 })
 
 test('two hunks have a gap between them; a line rewritten, not edited, has no changed words, only its line fill', async ($, on) => {
-  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
   await start($)
   const output = {
     ...EDIT,
@@ -489,7 +548,7 @@ test('two hunks have a gap between them; a line rewritten, not edited, has no ch
 })
 
 test('a line wider than the viewport is drawn whole, wrapping inside a row as wide as the viewport less the margins', async ($, on) => {
-  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
   await start($)
   const wide = `${'word '.repeat(40)}end`
   const hunk = EDIT.structuredPatch[0] as (typeof EDIT.structuredPatch)[number]
@@ -507,39 +566,32 @@ test('a line wider than the viewport is drawn whole, wrapping inside a row as wi
 })
 
 test("a result with no patch, or one whose shape the mod does not know, is Claude Code's", async ($, on) => {
-  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
   await start($)
 
-  const engine = async (mount: Parameters<typeof $.ui.mount>[0]) => {
-    const ui = await $.ui.mount(mount)
-    const own = await ui.find({ type: 'Text', text: /^engine$/ })
-    await ui.unmount()
-
-    return own !== undefined
-  }
   const hunk = EDIT.structuredPatch[0] as (typeof EDIT.structuredPatch)[number]
 
-  expect(await engine(RESULT('Edit', EDIT))).toBe(false)
+  expect(await drawnByEngine($,RESULT('Edit', EDIT))).toBe(false)
   // A Write that made a file (Claude Code lists its lines), and one that changed nothing (d.ts: an empty patch).
-  expect(await engine(RESULT('Write', { ...WRITE, type: 'create', originalFile: null, structuredPatch: [] }))).toBe(true)
-  expect(await engine(RESULT('Write', { ...WRITE, structuredPatch: [] }))).toBe(true)
+  expect(await drawnByEngine($,RESULT('Write', { ...WRITE, type: 'create', originalFile: null, structuredPatch: [] }))).toBe(true)
+  expect(await drawnByEngine($,RESULT('Write', { ...WRITE, structuredPatch: [] }))).toBe(true)
   // Held for review (d.ts `staged`): the file is unchanged.
-  expect(await engine(RESULT('Edit', { ...EDIT, staged: true }))).toBe(true)
+  expect(await drawnByEngine($,RESULT('Edit', { ...EDIT, staged: true }))).toBe(true)
   // Shapes the mod does not know.
-  expect(await engine(RESULT('Edit', null))).toBe(true)
-  expect(await engine(RESULT('Edit', 'Edited the file'))).toBe(true)
-  expect(await engine(RESULT('Edit', { ...EDIT, structuredPatch: 'patch' }))).toBe(true)
-  expect(await engine(RESULT('Edit', { ...EDIT, structuredPatch: [{ ...hunk, lines: ['?what'] }] }))).toBe(true)
-  expect(await engine(RESULT('Edit', { ...EDIT, structuredPatch: [{ ...hunk, newStart: '1' }] }))).toBe(true)
-  expect(await engine(RESULT('Edit', { ...EDIT, filePath: undefined }))).toBe(true)
+  expect(await drawnByEngine($,RESULT('Edit', null))).toBe(true)
+  expect(await drawnByEngine($,RESULT('Edit', 'Edited the file'))).toBe(true)
+  expect(await drawnByEngine($,RESULT('Edit', { ...EDIT, structuredPatch: 'patch' }))).toBe(true)
+  expect(await drawnByEngine($,RESULT('Edit', { ...EDIT, structuredPatch: [{ ...hunk, lines: ['?what'] }] }))).toBe(true)
+  expect(await drawnByEngine($,RESULT('Edit', { ...EDIT, structuredPatch: [{ ...hunk, newStart: '1' }] }))).toBe(true)
+  expect(await drawnByEngine($,RESULT('Edit', { ...EDIT, filePath: undefined }))).toBe(true)
   // An error's text, another tool's result, another surface.
-  expect(await engine(RESULT('Edit', EDIT, { isErrored: true }))).toBe(true)
-  expect(await engine(RESULT('Bash', { stdout: '', stderr: '', interrupted: false, structuredPatch: EDIT.structuredPatch }))).toBe(true)
-  expect(await engine({ ...RESULT('Edit', EDIT), surface: 'desktop' })).toBe(true)
+  expect(await drawnByEngine($,RESULT('Edit', EDIT, { isErrored: true }))).toBe(true)
+  expect(await drawnByEngine($,RESULT('Bash', { stdout: '', stderr: '', interrupted: false, structuredPatch: EDIT.structuredPatch }))).toBe(true)
+  expect(await drawnByEngine($,{ ...RESULT('Edit', EDIT), surface: 'desktop' })).toBe(true)
 })
 
 test("under NO_COLOR a diff is Claude Code's: its fills are how it reads", async ($, on) => {
-  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C', NO_COLOR: '1' } })
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C', NO_COLOR: '1' } })
   await start($)
 
   const ui = await $.ui.mount(RESULT('Edit', EDIT))
@@ -585,7 +637,7 @@ for (const background of ['#0C0C0C', '#f6f5f3']) {
     // on #0C0C0C, 2.28:1 on #FAFAFA: agent-wiki shared/notes/claude-code/2026-12-16-light-bg-grey-text-2.1.348.md,
     // section 3; the picture docs/images/session-cards.png; the d.ts 2.1.352 ToolGroup's example, `Read 3 files, ran 2
     // shell commands`, at 15448).
-    world(on, { env: { TERMINAL_BACKGROUND: background } })
+    engine(on, { env: { TERMINAL_BACKGROUND: background } })
     await start($)
     const ink = palette(background.toLowerCase())
 
@@ -610,19 +662,19 @@ for (const background of ['#0C0C0C', '#f6f5f3']) {
 
 /**
  * The search Claude Code drew folded with a read: one Grep, then one Read (2.1.353, the live check of 2026-12-19 on
- * #419, picture dark-base.png in the lead's scratchpad `results\`, after "grep this folder for beta, then read d.txt
- * alone"). Each call's input is the d.ts 2.1.353 tool input (Grep at 26391, `pattern`; Read's `file_path`), its call
- * the ToolGroupCall at 21370.
+ * #419, after "grep this folder for beta, then read d.txt alone": agent-wiki
+ * shared/notes/claude-code/2026-12-19-tool-result-draw-shapes-2.1.353.md, section 1). Each call's input is the d.ts
+ * 2.1.353 tool input (Grep at 26391, `pattern`; Read's `file_path`), its call the ToolGroupCall at 21370.
  */
 const SEARCH_THEN_READ = [CALL('Grep', { pattern: 'beta' }), CALL('Read', { file_path: 'C:/dev/d.txt' })]
 
 for (const background of ['#0C0C0C', '#f6f5f3']) {
   test(`on ${background} the folded line of a search then a read keeps Claude Code's words, its counts bold, in the palette's dim grey at 4.5:1`, async ($, on) => {
-    // Claude Code's line (2.1.353, dark-base.png): `Searched for 1 pattern, read 1 file`, two cells in, its two counts
+    // Claude Code's line (2.1.353, the note above): `Searched for 1 pattern, read 1 file`, two cells in, its two counts
     // bold, all in #a8a8a8 on #0C0C0C, which reads 2.18:1 on a light terminal (agent-wiki
     // claude-setup/2026-12-18-better-tui-bundled-font.md, the live check of 2026-12-19). `Searched for` is in the 2.1.353
     // binary's string pool at offset 113073453; its JS is no text there, so no plural, order or other count wording is.
-    world(on, { env: { TERMINAL_BACKGROUND: background } })
+    engine(on, { env: { TERMINAL_BACKGROUND: background } })
     await start($)
     const ink = palette(background.toLowerCase())
 
@@ -658,7 +710,7 @@ for (const background of ['#0C0C0C', '#f6f5f3']) {
     // Claude Code's lines (2.1.353, bash-short-dark-collapsed.png, ps-short-*, glob-* and grep-*-collapsed.png, dark and
     // light): `Ran 1 shell command` and `Searched for 1 pattern`, two cells in, the count bold, all in the theme's
     // `inactive`. The plural is the d.ts 2.1.353 ToolGroup's own example, `Read 3 files, ran 2 shell commands` (15512).
-    world(on, { env: { TERMINAL_BACKGROUND: background } })
+    engine(on, { env: { TERMINAL_BACKGROUND: background } })
     await start($)
     const ink = palette(background.toLowerCase())
 
@@ -684,7 +736,7 @@ for (const background of ['#0C0C0C', '#f6f5f3']) {
 }
 
 test("a folded line of shell commands or searches the mod has no picture of is Claude Code's", async ($, on) => {
-  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
   await start($)
   const bash = SHELL_CALL('Bash')
 
@@ -720,7 +772,7 @@ const drawnByEngine = async ($: Parameters<TestBody>[0], mount: Parameters<Param
 }
 
 test("a folded line the mod does not know is Claude Code's: other calls, a live, unfolded or mixed group, a failure", async ($, on) => {
-  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
   await start($)
 
   expect(await drawnByEngine($, GROUP(READS))).toBe(false)
@@ -734,6 +786,11 @@ test("a folded line the mod does not know is Claude Code's: other calls, a live,
   expect(await drawnByEngine($, GROUP([CALL('Glob', { pattern: '*.txt' }), read]))).toBe(true)
   expect(await drawnByEngine($, GROUP([CALL('Grep', {}), read]))).toBe(true)
   expect(await drawnByEngine($, GROUP([grep, CALL('Read', {})]))).toBe(true)
+  // A search then a read whose search has a folder or a filter of its own, which the line may name (as `isSearch` turns
+  // away for a search alone): the Grep input's `path`, `glob`, `type` and `-i` (d.ts 2.1.353 Grep input at 26391).
+  for (const filter of [{ path: 'src' }, { glob: '*.ts' }, { type: 'ts' }, { '-i': true }]) {
+    expect([filter, await drawnByEngine($, GROUP([CALL('Grep', { pattern: 'beta', ...filter }), read]))]).toEqual([filter, true])
+  }
   expect(await drawnByEngine($, GROUP([...READS, CALL('Bash', { command: 'ls' })]))).toBe(true)
   // A search still running, failed or stopped beside its read.
   for (const state of [{ isRunning: true }, { isErrored: true }, { isInterrupted: true }]) {
@@ -757,7 +814,7 @@ test("a folded line the mod does not know is Claude Code's: other calls, a live,
 })
 
 test("under NO_COLOR the folded line is Claude Code's", async ($, on) => {
-  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C', NO_COLOR: '1' } })
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C', NO_COLOR: '1' } })
   await start($)
 
   expect(await drawnByEngine($, GROUP(READS))).toBe(true)
@@ -785,7 +842,7 @@ const SOURCE = 'Using Opus 5.5 (from .claude\\settings.json)'
 
 for (const background of ['#0C0C0C', '#f6f5f3']) {
   test(`on ${background} a notice keeps its words and its command after a dot, in the palette's dim grey at 4.5:1`, async ($, on) => {
-    world(on, { env: { TERMINAL_BACKGROUND: background } })
+    engine(on, { env: { TERMINAL_BACKGROUND: background } })
     await start($)
     const ink = palette(background.toLowerCase())
 
@@ -809,7 +866,7 @@ for (const background of ['#0C0C0C', '#f6f5f3']) {
 }
 
 test("a notice off the terminal or under NO_COLOR is Claude Code's", async ($, on) => {
-  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C', NO_COLOR: '1' } })
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C', NO_COLOR: '1' } })
   await start($)
 
   expect(await drawnByEngine($, NOTICE(SOURCE, 'model'))).toBe(true)
@@ -832,8 +889,9 @@ const FULL = { viewport: { columns: 120, rows: 45, isFullscreen: true } } as con
 
 /**
  * `python -I -m this` as 2.1.353 stored its PowerShell result in the demo of 2026-12-20 (the session
- * 73eeb084-b416-4516-96d5-ef884141eb1e's `toolUseResult`, in the lead's livecheck project folder lc-shell): 21 lines
- * with Windows line ends, a blank one second.
+ * 73eeb084-b416-4516-96d5-ef884141eb1e's `toolUseResult`): 21 lines with Windows line ends, a blank one second, as
+ * agent-wiki shared/notes/claude-code/2026-12-20-tool-result-pictures/ps-long-dark-ctrlo.png and ps-long-light-ctrlo.png
+ * draw them.
  */
 const ZEN =
   "The Zen of Python, by Tim Peters\r\n\r\nBeautiful is better than ugly.\r\nExplicit is better than implicit.\r\nSimple is better than complex.\r\nComplex is better than complicated.\r\nFlat is better than nested.\r\nSparse is better than dense.\r\nReadability counts.\r\nSpecial cases aren't special enough to break the rules.\r\nAlthough practicality beats purity.\r\nErrors should never pass silently.\r\nUnless explicitly silenced.\r\nIn the face of ambiguity, refuse the temptation to guess.\r\nThere should be one-- and preferably only one --obvious way to do it.\r\nAlthough that way may not be obvious at first unless you're Dutch.\r\nNow is better than never.\r\nAlthough never is often better than *right* now.\r\nIf the implementation is hard to explain, it's a bad idea.\r\nIf the implementation is easy to explain, it may be a good idea.\r\nNamespaces are one honking great idea -- let's do more of those!"
@@ -847,7 +905,7 @@ for (const background of ['#0C0C0C', '#f6f5f3']) {
     // Claude Code's (2.1.353, ps-long-dark-ctrlo.png and ps-long-light-ctrlo.png, bash-long-*): `  ⎿  ` then the first
     // line, the rest five cells in, the blank line kept, all 21 lines with no fold; the connector in the theme's
     // `inactive`, the output in no colour, the terminal's own foreground (the note's section 1).
-    world(on, { env: { TERMINAL_BACKGROUND: background } })
+    engine(on, { env: { TERMINAL_BACKGROUND: background } })
     await start($)
     const ink = palette(background.toLowerCase())
     const stored = { stdout: ZEN, stderr: '', interrupted: false, isImage: false }
@@ -873,7 +931,7 @@ for (const background of ['#0C0C0C', '#f6f5f3']) {
 test("a shell result's folded view is Claude Code's: in the fullscreen layout it folds into the count line", async ($, on) => {
   // 2.1.353 draws no result block under a shell call in its default view, only `Ran 1 shell command` (the note's
   // bash-short-dark-collapsed.png and the rest); the main screen's, no picture shows.
-  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
   await start($)
 
   expect(await drawnByEngine($, RESULT('Bash', SHELL('one\ntwo'), {}, FULL))).toBe(true)
@@ -888,7 +946,7 @@ test('a shell result as Claude Code stores it, its optional flags false and Wind
   // `noOutputExpected`, and 1ef6cb41-... for PowerShell, without): its flags false, its one line with no line end
   // (bash-short-dark-ctrlo.png: `  ⎿  Python 3.13.15`). The keys of the results 2.1.351 and 2.1.352 stored on this PC
   // agree, and about one in four of their stdouts ends its lines with \r\n, as a Windows program writes them.
-  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
   await start($)
   const bash = { stdout: 'Python 3.13.15', stderr: '', interrupted: false, isImage: false, noOutputExpected: false }
   const powershell = { stdout: 'Python 3.13.15', stderr: '', interrupted: false, isImage: false }
@@ -912,7 +970,7 @@ test('a shell result as Claude Code stores it, its optional flags false and Wind
 })
 
 test("a shell result the mod does not know is Claude Code's: wide or coloured output, none, errors, the background, images", async ($, on) => {
-  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
   await start($)
   const shell = (output: unknown, props: object = {}, extra: object = FULL) => drawnByEngine($, RESULT('Bash', output, { isExpanded: true, ...props }, extra))
 
@@ -966,7 +1024,7 @@ const READ = {
 
 for (const background of ['#0C0C0C', '#f6f5f3']) {
   test(`on ${background} a whole file's Read in the full view says how many lines it read, its count bold, in no colour`, async ($, on) => {
-    world(on, { env: { TERMINAL_BACKGROUND: background } })
+    engine(on, { env: { TERMINAL_BACKGROUND: background } })
     await start($)
     const ui = await $.ui.mount(RESULT('Read', READ, { isExpanded: true }, FULL))
     expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeUndefined()
@@ -980,7 +1038,7 @@ for (const background of ['#0C0C0C', '#f6f5f3']) {
 }
 
 test("a Read the mod has no picture of is Claude Code's: one line, no last line end, a part, an image, its folded view", async ($, on) => {
-  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
   await start($)
   const read = (output: unknown, props: object = { isExpanded: true }) => drawnByEngine($, RESULT('Read', output, props, FULL))
   const file = (more: object) => ({ ...READ, file: { ...READ.file, ...more } })
@@ -1018,7 +1076,7 @@ for (const background of ['#0C0C0C', '#f6f5f3']) {
   test(`on ${background} a search in the full view says what it found, its count bold, then each line or file five cells in`, async ($, on) => {
     // Claude Code's (2.1.353, grep-dark-ctrlo.png and glob-dark-ctrlo.png, their light pictures): `Found 2 lines` and
     // `Found 3 files`, each count bold, in no colour, the lines and the files under them.
-    world(on, { env: { TERMINAL_BACKGROUND: background } })
+    engine(on, { env: { TERMINAL_BACKGROUND: background } })
     await start($)
     const dim = palette(background.toLowerCase()).dim
 
@@ -1037,7 +1095,7 @@ for (const background of ['#0C0C0C', '#f6f5f3']) {
 }
 
 test("a search the mod has no picture of is Claude Code's: one or none found, another mode, a cut list, its folded view", async ($, on) => {
-  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
   await start($)
   const found = (tool: string, output: unknown, props: object = { isExpanded: true }) => drawnByEngine($, RESULT(tool, output, props, FULL))
 
@@ -1077,7 +1135,7 @@ for (const background of ['#0C0C0C', '#f6f5f3']) {
   test(`on ${background} a fetch's result in the folded view says what it received, its size bold, in no colour`, async ($, on) => {
     // Claude Code's (2.1.353, nomod-fetchdirect-dark-collapsed.png and its light picture; under better-tui's row in
     // fetchdirect-dark-collapsed.png): `  ⎿  Received 577 bytes (200 OK)`, `577 bytes` bold.
-    world(on, { env: { TERMINAL_BACKGROUND: background } })
+    engine(on, { env: { TERMINAL_BACKGROUND: background } })
     await start($)
     const ui = await $.ui.mount(RESULT('WebFetch', FETCH, {}, FULL))
     expect(await rowsOf(ui)).toEqual(['  \u23BF  Received 577 bytes (200 OK)'])
@@ -1089,7 +1147,7 @@ for (const background of ['#0C0C0C', '#f6f5f3']) {
 }
 
 test("a fetch the mod has no picture of is Claude Code's: its full view, another status, a size past 999 bytes", async ($, on) => {
-  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
   await start($)
   const fetch = (output: unknown, props: object = {}, extra: object = FULL) => drawnByEngine($, RESULT('WebFetch', output, props, extra))
 
@@ -1110,7 +1168,7 @@ test("a fetch the mod has no picture of is Claude Code's: its full view, another
 })
 
 test("Claude's own text, its markdown and code blocks, and a tool's progress pill are Claude Code's", async ($, on) => {
-  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
   await start($)
   const at = (component: string, props: object) => ({ plugin: 'better-tui', surface: 'terminal', component, requestId: 'x1', props }) as never
 
@@ -1122,7 +1180,7 @@ test("Claude's own text, its markdown and code blocks, and a tool's progress pil
 })
 
 test("under NO_COLOR a shell result is Claude Code's", async ($, on) => {
-  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C', NO_COLOR: '1' } })
+  engine(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C', NO_COLOR: '1' } })
   await start($)
 
   expect(await drawnByEngine($, RESULT('Bash', SHELL('done'), { isExpanded: true }, FULL))).toBe(true)
@@ -1136,7 +1194,7 @@ const WORD_STEP = 0.07
 
 /** The four fills an Edit diff draws on a background, each read off the drawn Text, with the text drawn on each. */
 async function drawnFills($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], background: string) {
-  world(on, { env: { TERMINAL_BACKGROUND: background } })
+  engine(on, { env: { TERMINAL_BACKGROUND: background } })
   await start($)
   const ui = await $.ui.mount(RESULT('Edit', EDIT))
   const [removed, added] = await ui.findAll({ type: 'Text', text: /^the quick brown fox jumps over the lazy dog near the $/ })

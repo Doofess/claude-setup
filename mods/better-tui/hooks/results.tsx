@@ -6,13 +6,22 @@
  */
 import type { Elements } from 'claude-code'
 
+import { CONNECTOR } from './diff'
+
 /**
  * The colours these draw in: the palette's dim grey, where Claude Code draws its theme's `inactive`. The words Claude
  * Code draws in no colour (a result's text, a tool's name and argument, a bold count) the mod draws in none too: the
  * terminal's own foreground, readable on its own background (agent-wiki
  * shared/notes/claude-code/2026-12-20-tool-result-pictures-2.1.353.md, section 1).
  */
-type Ink = { dim: string }
+type DimInk = { dim: string }
+
+/** The tools that run a shell command: their rows, results and folded lines are drawn alike. */
+export const SHELL_TOOLS: ReadonlySet<string> = new Set(['Bash', 'PowerShell'])
+
+/** A call's input field `key` (or any record's), undefined where the input is no object. */
+export const field = (input: unknown, key: string): unknown =>
+  typeof input === 'object' && input !== null ? (input as Record<string, unknown>)[key] : undefined
 
 /** A piece of a line: its text, bold or not. */
 type Run = { text: string; bold?: boolean }
@@ -25,12 +34,9 @@ type Call = { tool: string; input: unknown; isRunning: boolean; isErrored: boole
 
 /** The file a Read call names (its input's `file_path`), or undefined. */
 const readPath = (input: unknown) => {
-  const path = typeof input === 'object' && input !== null ? (input as { file_path?: unknown }).file_path : undefined
+  const path = field(input, 'file_path')
   return typeof path === 'string' && path !== '' ? path : undefined
 }
-
-/** Cells before a result's line under its tool row: `  ⎿  `, as the diff's line above it (diff.tsx) sits. */
-const CONNECTOR = '  \u23BF  '
 
 /**
  * The fields of a shell result (d.ts 2.1.353 BuiltinToolResults Bash at 30967, PowerShell at 31668) that change
@@ -59,7 +65,7 @@ const fits = (lines: readonly string[], columns: number) => lines.every(line => 
  * head line, then each line after it five cells in, blank ones kept, all in no colour, the terminal's own foreground,
  * as Claude Code draws them. The head is runs, a bold one drawn bold.
  */
-function block(el: El, head: readonly Run[], lines: readonly string[], ink: Ink) {
+function block(el: El, head: readonly Run[], lines: readonly string[], ink: DimInk) {
   const { Box, Text } = el
 
   return (
@@ -108,7 +114,7 @@ function plainShell(output: unknown): output is { stdout: string } {
  * pool at 110068042, but no picture shows it) or a blank first line, a line wider than the row (wrapped or cut, no
  * picture shows), or a character whose width the mod does not count.
  */
-export function shellTree(el: El, output: unknown, columns: number, ink: Ink) {
+export function shellTree(el: El, output: unknown, columns: number, ink: DimInk) {
   if (!plainShell(output)) {
     return undefined
   }
@@ -136,7 +142,7 @@ const only = (value: unknown, keys: readonly string[]): value is Record<string, 
  * for any other: one line (no picture shows its singular), a last line with no line end or a blank one, part of a file,
  * a file cut at the token cap, not text or an Artifact's, an image, a notebook, a PDF.
  */
-export function readTree(el: El, output: unknown, ink: Ink) {
+export function readTree(el: El, output: unknown, ink: DimInk) {
   if (!only(output, ['type', 'file']) || output.type !== 'text' || !only(output.file, ['filePath', 'content', 'numLines', 'startLine', 'totalLines'])) {
     return undefined
   }
@@ -161,7 +167,7 @@ const found = (count: number, noun: string): Run[] => [{ text: 'Found ' }, { tex
  * for any other: one or none found (no picture shows their words), another mode, a list cut at a limit or a time
  * limit, a count that is a floor or disagrees with the list, a folder of its own (`cwd`), a line that does not fit.
  */
-export function searchTree(el: El, tool: string, output: unknown, columns: number, ink: Ink) {
+export function searchTree(el: El, tool: string, output: unknown, columns: number, ink: DimInk) {
   if (tool === 'Grep' && only(output, ['mode', 'numFiles', 'filenames', 'content', 'numLines', 'totalLines']) && output.mode === 'content' && typeof output.content === 'string') {
     const lines = output.content.split('\n')
 
@@ -189,7 +195,7 @@ export function searchTree(el: El, tool: string, output: unknown, columns: numbe
  * but 200 OK, a size from 1000 bytes (whose words no picture shows) or of one byte, any field the demo's record did not
  * hold.
  */
-export function fetchTree(el: El, output: unknown, ink: Ink) {
+export function fetchTree(el: El, output: unknown, ink: DimInk) {
   if (!only(output, ['bytes', 'code', 'codeText', 'result', 'durationMs', 'url']) || output.code !== 200 || output.codeText !== 'OK') {
     return undefined
   }
@@ -215,13 +221,13 @@ type RowInk = { success: string; error: string }
  * holding a quote or a backslash (how Claude Code escapes them, no picture shows).
  */
 function written(tool: string, input: unknown): { name: string; argument: string } | undefined {
-  if ((tool === 'Bash' || tool === 'PowerShell') && only(input, ['command', 'description']) && typeof input.command === 'string' && /^[^\n\r]+$/.test(input.command)) {
+  if (SHELL_TOOLS.has(tool) && only(input, ['command', 'description']) && typeof input.command === 'string' && /^[^\n\r]+$/.test(input.command)) {
     return { name: tool, argument: input.command }
   }
 
-  const pattern = typeof input === 'object' && input !== null ? (input as { pattern?: unknown }).pattern : undefined
+  const pattern = field(input, 'pattern')
 
-  if (isSearch({ tool, input, isRunning: false, isErrored: false, isInterrupted: false }) && typeof pattern === 'string' && !/["\\]/.test(pattern)) {
+  if (isSearch(tool, input) && typeof pattern === 'string' && !/["\\]/.test(pattern)) {
     return { name: 'Search', argument: `pattern: "${pattern}"` }
   }
 
@@ -260,7 +266,7 @@ export function callRow(el: El, tool: string, input: unknown, state: { isRunning
  * Claude Code's other dim lines use (the welcome logo's `· /rc`, the turn-end line's `· done`); no picture of a notice
  * shows it yet.
  */
-export function noticeTree(el: El, text: string, command: string | null, ink: Ink) {
+export function noticeTree(el: El, text: string, command: string | null, ink: DimInk) {
   const { Box, Text } = el
 
   return (
@@ -272,7 +278,7 @@ export function noticeTree(el: El, text: string, command: string | null, ink: In
 
 /** Whether a Grep call names a pattern (its input's `pattern`, d.ts 2.1.353 Grep input at 26391). */
 const hasPattern = (input: unknown) => {
-  const pattern = typeof input === 'object' && input !== null ? (input as { pattern?: unknown }).pattern : undefined
+  const pattern = field(input, 'pattern')
   return typeof pattern === 'string' && pattern !== ''
 }
 
@@ -282,8 +288,8 @@ const hasPattern = (input: unknown) => {
  * output_mode: 'content' }`; d.ts 2.1.353 Glob and Grep input at 26385 and 26391). A folder or a filter of its own the
  * line may name (the d.ts ToolGroup's `isCallsOnly`: the line shows "paths, patterns" from the calls' input).
  */
-const isSearch = (call: Call) =>
-  ((call.tool === 'Glob' && only(call.input, ['pattern'])) || (call.tool === 'Grep' && only(call.input, ['pattern', 'output_mode']))) && hasPattern(call.input)
+const isSearch = (tool: string, input: unknown) =>
+  ((tool === 'Glob' && only(input, ['pattern'])) || (tool === 'Grep' && only(input, ['pattern', 'output_mode']))) && hasPattern(input)
 
 /**
  * Whether a call is a shell command the folded line counts as Claude Code's pictures show it: a Bash or PowerShell
@@ -291,14 +297,14 @@ const isSearch = (call: Call) =>
  * plain (`plainShell`): no background run or time-out, and no git result the line may show.
  */
 const isShell = (call: Call) =>
-  (call.tool === 'Bash' || call.tool === 'PowerShell') &&
+  SHELL_TOOLS.has(call.tool) &&
   only(call.input, ['command', 'description']) &&
   typeof call.input.command === 'string' &&
   call.input.command !== '' &&
   plainShell(call.output)
 
 /** A folded line, two cells in, its runs in the dim grey, a count's bold. */
-function line(el: El, runs: readonly Run[], ink: Ink) {
+function line(el: El, runs: readonly Run[], ink: DimInk) {
   const { Box, Text } = el
 
   return (
@@ -315,10 +321,11 @@ function line(el: El, runs: readonly Run[], ink: Ink) {
 
 /**
  * The folded line of a group of calls, two cells in, its counts bold, all in the dim grey, as Claude Code draws it:
- * - `Read 2 files` for reads alone (2.1.348 and 2.1.353 pictures: docs/images/session-cards.png, the Fable agent's
- *   redraw-01.png, read-dark-collapsed.png; the d.ts 2.1.353 ToolGroup's own example, `Read 3 files`, at 15512);
+ * - `Read 2 files` for reads alone (2.1.348 and 2.1.353 pictures: docs/images/session-cards.png,
+ *   read-dark-collapsed.png; the d.ts 2.1.353 ToolGroup's own example, `Read 3 files`, at 15512);
  * - `Searched for 1 pattern, read 1 file` for one Grep then one Read (2.1.353, the live check of 2026-12-19 on #419,
- *   dark-base.png; `Searched for` in the binary's string pool at offset 113073453);
+ *   its line measured in agent-wiki shared/notes/claude-code/2026-12-19-tool-result-draw-shapes-2.1.353.md, section 1;
+ *   `Searched for` in the binary's string pool at offset 113073453);
  * - `Ran 1 shell command` for Bash or PowerShell calls alone (2.1.353, bash-short-dark-collapsed.png and
  *   ps-short-dark-collapsed.png, light too), `Ran 2 shell commands` for more (the d.ts example's `ran 2 shell
  *   commands`);
@@ -328,7 +335,7 @@ function line(el: El, runs: readonly Run[], ink: Ink) {
  * stopped, reads that do not each name a file of their own (whether Claude Code counts the same file twice, no picture
  * shows), or a call the line may show more of (`isSearch`, `isShell`): its words are the engine's.
  */
-export function groupTree(el: El, calls: readonly Call[], ink: Ink) {
+export function groupTree(el: El, calls: readonly Call[], ink: DimInk) {
   if (calls.length === 0 || calls.some(call => call.isRunning || call.isErrored || call.isInterrupted)) {
     return undefined
   }
@@ -336,11 +343,11 @@ export function groupTree(el: El, calls: readonly Call[], ink: Ink) {
   const count = (n: number): Run => ({ text: String(n), bold: true })
   const [search, read] = calls
 
-  if (calls.length === 2 && search?.tool === 'Grep' && hasPattern(search.input) && read?.tool === 'Read' && readPath(read.input) !== undefined) {
+  if (calls.length === 2 && search?.tool === 'Grep' && isSearch(search.tool, search.input) && read?.tool === 'Read' && readPath(read.input) !== undefined) {
     return line(el, [{ text: 'Searched for ' }, count(1), { text: ' pattern, read ' }, count(1), { text: ' file' }], ink)
   }
 
-  if (calls.length === 1 && search !== undefined && isSearch(search)) {
+  if (calls.length === 1 && search !== undefined && isSearch(search.tool, search.input)) {
     return line(el, [{ text: 'Searched for ' }, count(1), { text: ' pattern' }], ink)
   }
 
