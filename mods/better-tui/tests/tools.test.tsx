@@ -97,10 +97,11 @@ test('a running row and a done row: the icon and the verb in the permission colo
 })
 
 test('a call whose output is present reads in the past tense, though isRunning says it runs (#443)', async ($, on) => {
-  // The d.ts (2.1.353, ToolUse props `output`): "undefined while it runs". Observed on 2.1.353 (agent-wiki
+  // The d.ts (2.1.353, line 15441, ToolUse props `output`): "undefined while it runs". Observed on 2.1.353 (agent-wiki
   // shared/notes/claude-code/2026-12-20-q419-group-lines-verbose-webfetch-2.1.353.md, follow-up items 3 and 5): with any
   // plugin's `session.append` hook loaded, a finished WebFetch or Edit row comes with `isRunning` true and its output.
-  // The outputs are the d.ts's BuiltinToolResults shapes (WebFetch, Edit).
+  // The outputs are the d.ts's BuiltinToolResults shapes (2.1.353: WebFetch line 32400, Edit line 31192), less their
+  // optional keys.
   engine(on)
 
   const FETCHED = { bytes: 577, code: 200, codeText: 'OK', result: 'Example Domain', durationMs: 300, url: 'https://example.com/' }

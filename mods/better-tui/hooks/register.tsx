@@ -2062,8 +2062,9 @@ export const register: Register = on => {
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
     const { tool, input, isErrored, isInterrupted, isExpanded } = e.props
     // A call with its output is finished (d.ts: undefined while it runs): any plugin's session.append hook leaves
-    // `isRunning` true on a finished call (2.1.353, agent-wiki 2026-12-20-q419-group-lines-verbose-webfetch-2.1.353.md, #443).
-    const isRunning = e.props.isRunning === true && e.props.output === undefined
+    // `isRunning` true on a finished call (2.1.353, agent-wiki
+    // shared/notes/claude-code/2026-12-20-q419-group-lines-verbose-webfetch-2.1.353.md, #443).
+    const stillRunning = e.props.isRunning === true && e.props.output === undefined
 
     // Expanded rows (ctrl+o, --verbose, an unfolded group) and tasks are the engine's.
     if (e.surface !== 'terminal' || isExpanded === true || tool === 'Task') {
@@ -2078,13 +2079,12 @@ export const register: Register = on => {
     // and (in fullscreen) shell commands fold into the engine's ToolGroup count line, which the mod leaves as it is.
     if (tool === 'Agent') {
       const columns = e.viewport?.columns ?? 120
-      const running = isRunning
       const record = agents.get(e.props.tool_use_id)
 
       // Only a running row reads the tick, so a finished one is not drawn again each second. A finished row with a
       // record reads agentChange: its end, and any change after it (a SendMessage resume), draw it again.
       // A finished row the mod never saw spawn reads agentChange too: its type's colour, looked up after its draw.
-      if (record === undefined ? running : runs(record)) {
+      if (record === undefined ? stillRunning : runs(record)) {
         await read($, agentTick)
       } else {
         await read($, agentChange)
@@ -2093,7 +2093,7 @@ export const register: Register = on => {
       // A spawn the mod never saw: the call's description and nothing else, the name in its definition's colour.
       if (record === undefined) {
         const type = asString(field(input, 'subagent_type')) || 'general-purpose'
-        const verb = agentVerb(running)
+        const verb = agentVerb(stillRunning)
         const colour = await drawnColour($, defs, waiting, type)
         const full = `${icon(none, '\u{F0C0}')}${verb}${agentName(ink, colour, type).map(run => run.text).join('')}`
         const room = columns - full.length - ACTION_GAP
@@ -2117,7 +2117,7 @@ export const register: Register = on => {
       // Last resort: a foreground call whose row stopped running without the Agent
       // call's result reaching the mod is over all the same, and the time is kept.
       // A background call's row stops running at launch; its turn.complete ends it.
-      if (!running && !record.background && record.finishedAt === undefined) {
+      if (!stillRunning && !record.background && record.finishedAt === undefined) {
         record.finishedAt = now
       }
 
@@ -2152,7 +2152,7 @@ export const register: Register = on => {
     }
 
     const d = describeTool(tool, input, await $.session.cwd())
-    const state: RowState = isInterrupted ? 'stopped' : isErrored ? 'failed' : isRunning ? 'running' : 'done'
+    const state: RowState = isInterrupted ? 'stopped' : isErrored ? 'failed' : stillRunning ? 'running' : 'done'
     const verb = state === 'running' ? d.verb[0] : d.verb[1]
     const mark = MARK[state]
     const room = (e.viewport?.columns ?? 120) - `${icon(none, d.icon)}${verb} `.length - mark.length
