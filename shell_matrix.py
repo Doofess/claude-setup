@@ -203,8 +203,8 @@ def compare(results):
     for shell, r in here.items():
         for err in r.get("errors", []):
             lines.append(f"{shell}: {err}")
-    # Failures the table has no row for (a step's own failure the install check names). The
-    # "same experience:" ones are rows already.
+    # Failures the table has no row for: a step's own, such as `agent wiki: gh not found on PATH`, which only a full
+    # run adds (the check skips those steps), so none today. The "same experience:" ones are rows already.
     seen = {}
     for shell, r in here.items():
         for f in r.get("failures", []):

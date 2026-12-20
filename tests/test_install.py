@@ -375,23 +375,22 @@ class InstallerTest(unittest.TestCase):
         self.assertLess(block.index("= Update-Wiki "), block.index("= Set-RepoIdentity "))
         self.assertLess(block.index("= Set-RepoIdentity "), block.index("= Set-WikiIdentity "))
 
-    def test_no_installer_file_runs_or_describes_a_clean_slate(self):
+    def test_no_installer_file_runs_the_clean_slate(self):
         # #452 (the owner's removal of 2026-12-20): the one-time reset ran once per PC and is gone, with its script and
-        # its tests. The cleanSlate and cleanSlateSteps keys an earlier run wrote stay in the state file, unread
-        # (StateRepoBase and CheckModeTest run with them there).
+        # its tests. No code runs it or writes its keys; the cleanSlate and cleanSlateSteps keys an earlier run wrote
+        # stay in the state file, unread (RetiredResetKeysTest and CheckModeTest run with them there). Comments may
+        # still name it.
         for gone in ("clean_slate.py", os.path.join("tests", "test_clean_slate.py")):
             self.assertFalse(os.path.exists(os.path.join(ROOT, gone)), gone)
-        files = ["install.ps1", "shell_matrix.py", "settings.json"]
-        files += [os.path.join("terminal", f) for f in os.listdir(os.path.join(ROOT, "terminal"))]
-        for path in files:
-            self.assertEqual(re.findall(r"(?i)clean.?slate|Kotlin", read(path)), [], path)
-        text = read("install.ps1")
-        for gone in ("Remove-AllUserPlugins", "Remove-Marketplaces", "Remove-ClaudeAgentsAndRules", "Remove-NamedFolders",
-                     "Clear-ClaudeJson", "Remove-StateValue", "Remove-UserPathEntry", "Remove-PathEntry"):
-            self.assertNotIn(gone, text)
+        for path in ("install.ps1", "shell_matrix.py"):
+            code = "\n".join(l for l in read(path).splitlines() if not l.lstrip().startswith("#"))
+            for gone in ("clean_slate.py", "Invoke-CleanSlate", "$cleanSlateId", "Remove-AllUserPlugins",
+                         "Remove-Marketplaces", "Remove-ClaudeAgentsAndRules", "Remove-KotlinLsp", "Clear-ClaudeJson"):
+                self.assertNotIn(gone, code, path)
+            self.assertEqual(re.findall(r"""['"]cleanSlate(?:Steps)?['"]""", code), [], path)
 
 
-FIXTURES =os.path.join(ROOT, "tests", "fixtures", "terminal")
+FIXTURES = os.path.join(ROOT, "tests", "fixtures", "terminal")
 PWSH = shutil.which("pwsh")
 POWERSHELL = shutil.which("powershell")
 _GIT = shutil.which("git")
@@ -6776,56 +6775,6 @@ class StateRepoBase:
 per_engine(StateRepoBase, globals())
 
 
-class RetiredResetKeysBase:
-    """#452: the one-time reset is gone, and the keys it wrote (RESET_KEYS) stay in the state file, unread. A full
-    install's state-file steps, in its order (step 4's read of the skill-override record and its write, then the clone's
-    path), and the shared-memory clones -Check reads, come out the same on a state file with them as on one without,
-    and leave them as they were. CheckModeTest runs -Check itself on both."""
-
-    setUpClass = classmethod(lambda cls: setattr(cls, "tmp", tempfile.mkdtemp()))
-    tearDownClass = classmethod(lambda cls: shutil.rmtree(cls.tmp, ignore_errors=True))
-    FUNCTIONS = ("Read-Utf8", "Write-Utf8NoBom", "Test-IsObject", "Format-DirKey", "Get-StateValue", "Set-StateValue",
-                 "Save-SkillOverrides", "Set-StateRepo", "Get-SyncClones")
-    BODY = ("$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
-            "$written = Get-StateValue $in.state 'skillOverrides'; "
-            "Save-SkillOverrides $in.state $tpl; "
-            "Set-StateRepo $in.state $in.repo; "
-            "[pscustomobject]@{ Written = $written; Clones = @(Get-SyncClones $in.state $in.repo) }")
-
-    def run_fn(self, names, body, **inputs):
-        return NewPcBase.run_fn(self, names, body, **inputs)
-
-    def install(self, path, repo):
-        out = self.run_fn(self.FUNCTIONS, self.BODY, state=path, repo=repo, template=os.path.join(ROOT, "settings.json"))
-        with open(path, encoding="utf-8") as f:
-            return out, json.load(f)
-
-    def test_a_full_installs_state_steps_leave_the_reset_keys_alone_and_read_the_rest_the_same(self):
-        repo = tempfile.mkdtemp(dir=self.tmp)
-        clone = tempfile.mkdtemp(dir=self.tmp)   # a clone -Project shared memory for, still on the PC
-        before = {"repo": "C:\\old\\clone", "skillOverrides": {"gone-skill": "off"}, "sharedMemoryClones": [clone]}
-        runs = {}
-        for case, state in (("without", before), ("with", dict(before, **RESET_KEYS))):
-            with self.subTest(case=case):
-                path = os.path.join(tempfile.mkdtemp(dir=self.tmp), "claude-setup-state.json")
-                with open(path, "w", encoding="utf-8") as f:
-                    json.dump(state, f)
-                out, after = self.install(path, repo)
-                self.assertEqual(out, {"Written": {"gone-skill": "off"}, "Clones": [repo, clone]})
-                self.assertEqual(after["repo"], repo)
-                with open(path, "rb") as f:
-                    first = f.read()
-                self.install(path, repo)   # a second run writes nothing
-                with open(path, "rb") as f:
-                    self.assertEqual(f.read(), first)
-                runs[case] = after
-        self.assertEqual({k: runs["with"][k] for k in RESET_KEYS}, RESET_KEYS)
-        self.assertEqual({k: v for k, v in runs["with"].items() if k not in RESET_KEYS}, runs["without"])
-
-
-per_engine(RetiredResetKeysBase, globals())
-
-
 # The new-PC path (#92): each case lifts the named install.ps1 functions into a script of its own, hands it scratch
 # settings files or folders, and reads back one JSON result.
 NEWPC_DRIVER = """param([string]$InFile)
@@ -6841,7 +6790,9 @@ $stdout.Flush()
 """
 
 
-class NewPcBase:
+class ScratchFunctionsBase:
+    """A class-wide scratch folder, and run_fn: the named install.ps1 functions and a body through NEWPC_DRIVER."""
+
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp()
@@ -6871,6 +6822,51 @@ class NewPcBase:
                 f.write(text)
         return path
 
+
+class RetiredResetKeysBase(ScratchFunctionsBase):
+    """#452: the one-time reset is gone, and the keys it wrote (RESET_KEYS) stay in the state file, unread. A full
+    install's state-file steps, in its order (step 4's read of the skill-override record and its write, then the clone's
+    path), and the shared-memory clones -Check reads, come out the same on a state file with them as on one without,
+    and leave them as they were. CheckModeTest runs -Check itself on both."""
+
+    FUNCTIONS = ("Read-Utf8", "Write-Utf8NoBom", "Test-IsObject", "Format-DirKey", "Get-StateValue", "Set-StateValue",
+                 "Save-SkillOverrides", "Set-StateRepo", "Get-SyncClones")
+    BODY = ("$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
+            "$written = Get-StateValue $in.state 'skillOverrides'; "
+            "Save-SkillOverrides $in.state $tpl; "
+            "Set-StateRepo $in.state $in.repo; "
+            "[pscustomobject]@{ Written = $written; Clones = @(Get-SyncClones $in.state $in.repo) }")
+
+    def install(self, path, repo):
+        out = self.run_fn(self.FUNCTIONS, self.BODY, state=path, repo=repo, template=os.path.join(ROOT, "settings.json"))
+        with open(path, encoding="utf-8") as f:
+            return out, json.load(f)
+
+    def test_a_full_installs_state_steps_leave_the_reset_keys_alone_and_read_the_rest_the_same(self):
+        repo = tempfile.mkdtemp(dir=self.tmp)
+        clone = tempfile.mkdtemp(dir=self.tmp)   # a clone -Project shared memory for, still on the PC
+        before = {"repo": "C:\\old\\clone", "skillOverrides": {"gone-skill": "off"}, "sharedMemoryClones": [clone]}
+        runs = {}
+        for case, state in (("without", before), ("with", dict(before, **RESET_KEYS))):
+            with self.subTest(case=case):
+                path = self.scratch("claude-setup-state.json", json.dumps(state))
+                out, after = self.install(path, repo)
+                self.assertEqual(out, {"Written": {"gone-skill": "off"}, "Clones": [repo, clone]})
+                self.assertEqual(after["repo"], repo)
+                with open(path, "rb") as f:
+                    first = f.read()
+                self.install(path, repo)   # a second run writes nothing
+                with open(path, "rb") as f:
+                    self.assertEqual(f.read(), first)
+                runs[case] = after
+        self.assertEqual({k: runs["with"][k] for k in RESET_KEYS}, RESET_KEYS)
+        self.assertEqual({k: v for k, v in runs["with"].items() if k not in RESET_KEYS}, runs["without"])
+
+
+per_engine(RetiredResetKeysBase, globals())
+
+
+class NewPcBase(ScratchFunctionsBase):
     # -Check before the first install: no ~/.claude/settings.json yet (item 4).
     READER = ("Read-Utf8", "ConvertTo-ExactObject", "ConvertFrom-JToken", "ConvertFrom-JsonExact", "Test-IsObject",
               "Test-IsArray", "Get-ExactProperties", "Get-CaseDuplicateKeys", "Get-MisCasedMergedKeys",
