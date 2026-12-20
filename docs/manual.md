@@ -137,8 +137,10 @@ The font is read when the session starts, so a font change needs a restart. In a
   `Found 2 lines` and `Found 3 files` with what was found under them); in the folded view a fetch's
   `⎿  Received 577 bytes (200 OK)`; and the dim notices under the logo
   (`Using Opus 5.5 (from .claude\settings.json) · /model`). Only the `⎿`, the bullet, the notices and the folded lines
-  take the palette's colours; the words Claude Code draws in the terminal's own colour stay in it. The rows of an
-  expanded group (under `--verbose`, which draw their results inline), a Read's or a fetch's row in the full view, a
+  take the palette's colours; the words Claude Code draws in the terminal's own colour stay in it. A call's row in the
+  full view is the mod's only where the mod saw the folded line it belongs to, so the rows of an expanded group (under
+  `--verbose`, which draw their results inline), a row drawn before its group or after a reload of the mod, a Read's
+  or a fetch's row in the full view, a
   shell result with standard error or no output, a line wider than the window, one thing found, an error's text, the
   main screen's views and any result the mod does not know, and every one under `NO_COLOR`, stay Claude Code's, as do Claude's own replies, their markdown and code blocks, and the parts no mod can
   reach (the input box, dialogs, thinking, system and error rows, toasts and syntax colours).
@@ -221,8 +223,8 @@ The mod finds the terminal background when the session starts, in this order:
    in different colours the mod cannot tell which Terminal draws the window and trusts neither: the fallback. The font
    (above) is found the same way.
 3. The fallback, from Claude Code's theme: `#f6f5f3` for a `light` theme (`light`, `light-daltonized`,
-   `light-ansi`), or a custom theme whose file says `"base": "light"`; `#0C0C0C` for any other, `auto`
-   included. `/theme` tells the mod nothing, so a theme changed mid-session counts from the next session.
+   `light-ansi`), or a custom theme whose file says `"base": "light"` (a plugin's too, where the mod knows the
+   plugin's folder, as below); `#0C0C0C` for any other, `auto` included. `/theme` tells the mod nothing, so a theme changed mid-session counts from the next session.
 
 The mod watches Terminal's settings file: pick another scheme in Terminal and the mod draws in its colours at once,
 with no restart. A settings file that goes missing or is half written leaves the colours as they were.
@@ -233,14 +235,16 @@ background, so what the mod does not draw (dialogs, the input box, markdown, syn
 session starts, the mod compares the kind of the theme Claude Code draws with the kind of the terminal background it
 read (dark or light, the palette's rule): `dark`, `dark-daltonized` and `dark-ansi` are dark (and so is no theme
 setting, which Claude Code draws dark), the `light` ones light, and a custom theme goes by its file's `base`, light for a
-light base and dark for any other or none (Claude Code draws a base it does not know, `auto` among them, as dark). On a
+light base and dark for any other or none (Claude Code draws a base it does not know, `auto` among them, as dark). A
+plugin's theme (`custom:<plugin>:<name>`) is read as `themes/<name>.json` under the plugin's folder, which Claude Code
+names to the mod only for a plugin it loads after better-tui. On a
 mismatch the status bar shows one line once in the session, a row of its own above the bar for 15 seconds, in the
 palette's text colour: `better-tui: This terminal is light but your theme is dark: pick Auto in /theme` (or `dark` and
 `light` the other way round). It is the bar's own row, not one of Claude Code's toasts, as Claude Code draws a toast
 in the theme's grey, which a mismatched theme leaves unreadable. Where Claude Code spares the status line one row only,
-or a status line command of yours prints, the bar draws no hint. It changes no setting and writes no file. `auto` never gets it, and nor does a session whose background came from the fallback (step 3 above), a plugin's
-theme or a custom theme whose file the mod cannot read, a session under `NO_COLOR`, or one no one sees (`claude -p`,
-the SDK). Claude Code fixes the theme it draws at a session's start, so the mod checks then alone, not when Terminal's
+or a status line command of yours prints, the bar draws no hint. It changes no setting and writes no file. `auto` never gets it, and nor does a session whose background came from the fallback (step 3 above), a theme of a plugin
+whose folder the mod was not told (one loaded before better-tui, or after a reload of the mod), a custom theme whose
+file the mod cannot read, a session under `NO_COLOR`, or one no one sees (`claude -p`, the SDK). Claude Code fixes the theme it draws at a session's start, so the mod checks then alone, not when Terminal's
 scheme changes mid-session.
 
 As an optional extra, the mod writes two generated themes, `better-tui-dark` and `better-tui-light`, in the config

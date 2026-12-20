@@ -25,13 +25,16 @@ export type BarInk = { [R in keyof Palette]: string | undefined } & { tracks: { 
 export const barInk = (palette: Palette, levels: Tracks): BarInk => ({ ...palette, tracks: { ...levels } })
 
 /**
- * One piece of the line: priority 0 never drops, a higher number drops sooner; a group's pieces sit together. A
- * `glued` piece follows the one before it with no gap (the branch's arrow after the repo, #437).
+ * One piece of the line: priority 0 never drops for room (though `layout` takes some of those off the bar where they
+ * cannot fit), a higher number drops sooner; a group's pieces sit together. A `glued` piece follows the one before it
+ * with no gap (the branch's arrow after the repo, #437).
  */
 type Segment = { spans: Span[]; priority: number; group: number; role: string; glued?: boolean }
 
 // Drop order, least important first (the owner's call: session time, cost, then reset times, then the meters). The
-// repo, the branch, the model with its effort and the context meter always stay.
+// repo, the branch, the model with its effort and the context meter drop for no priority (0); where they cannot fit even
+// so, the repo goes, then the effort, the model and the branch move to the hint line (`layout`), and only the context
+// meter always stays.
 const P_TIME = 6
 const P_COST = 5
 const P_7D_RESET = 4
@@ -53,7 +56,6 @@ const ICONS = {
   github: '\u{F09B}',
   gitlab: '\u{F296}',
   git: '\u{F1D3}',
-  branch: '\u{E0A0}',
   model: '\u{F06A9}', // md-robot
   effort: '\u{F0E7}', // fa-flash, not U+26A1, which draws as a colour emoji
   ctx: '\u{F1C0}',
@@ -210,7 +212,7 @@ export function shortRepo(repo: string, room: number): string {
 /** `text` in at most `room` cells, cut with an ellipsis (one letter at least). */
 const cutEnd = (text: string, room: number) => (cellsOf(text) <= room ? text : `${[...text].slice(0, Math.max(room - 1, 1)).join('')}…`)
 
-function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number, repoGlyph: boolean): Segment[] {
+function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number, repoSymbol: boolean): Segment[] {
   const out: Segment[] = []
   const span = (text: string, colour: string | undefined, bold = false): Span => ({ text, colour: colour ?? null, bold })
   // An icon in front of a piece, and the space after it, in `colour`, the text colour by default.
@@ -225,7 +227,7 @@ function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number, re
     const repo = left > 0 ? shortRepo(data.repo.path, cellsOf(data.repo.path) - left) : data.repo.path
     left -= cellsOf(data.repo.path) - cellsOf(repo)
     // The Nerd Font icon in the repo's colour; else ⚷ in the text colour, or `Repo →` where ⚷ cannot be drawn.
-    const marker = icons ? mark(icon, colour) : repoGlyph ? mark(SYMBOLS.repo) : label('Repo', ink.text)
+    const marker = icons ? mark(icon, colour) : repoSymbol ? mark(SYMBOLS.repo) : label('Repo', ink.text)
     out.push({ spans: [...marker, span(repo, colour)], priority: 0, group: G_PLACE, role: '' })
   }
 
@@ -236,7 +238,7 @@ function segments(data: BarData, ink: BarInk, icons: boolean, shrink: number, re
     // With no icons at all, after the repo, one arrow joins them (#437): `Repo → owner/name → main`, a detached commit
     // aside. Else a word label with any font (#414): `Branch` in the meters' yellow; the arrow and the name in the text
     // colour either way.
-    const joined = !icons && !repoGlyph && data.repo !== undefined && data.detached !== true
+    const joined = !icons && !repoSymbol && data.repo !== undefined && data.detached !== true
     const marker = joined ? [span(ARROW, ink.text)] : label('Branch', ink.meterMid)
     out.push({ spans: [...marker, span(branch, ink.text)], priority: 0, group: G_PLACE, role: 'branch', glued: joined })
   }
@@ -454,10 +456,10 @@ function overflowOf(row: Segment[], kept: Segment[], separator: Span, pull: stri
  * cuts a figure at the row's edge (the owner's Q40), the effort, then the model, then the branch move whole to the hint
  * line, the branch taking back the room each leaves; the context alone stays, cut by the engine only where even it is
  * too wide. `icons`: the Nerd Font icons, else the Symbol icons (#414), with `Repo →` for the repo's ⚷ where
- * `repoGlyph` says the font cannot draw it, and then the branch after one arrow, `Repo → owner/name → main` (#437);
+ * `repoSymbol` is false, the font unable to draw it, and then the branch after one arrow, `Repo → owner/name → main` (#437);
  * once the repo has gone, the branch alone reads `Branch → main` again.
  */
-export function layout(data: BarData, ink: BarInk, icons: boolean, room: number, repoGlyph = true): Layout {
+export function layout(data: BarData, ink: BarInk, icons: boolean, room: number, repoSymbol = true): Layout {
   const separator: Span = { text: SEPARATOR, colour: ink.text ?? null, bold: false }
   // The pieces of `rowOf`'s row fitted to the room, those whose role `moved` holds left out (to the hint line), and
   // with them every piece that drops sooner, so none comes back to the bar in their room.
@@ -474,8 +476,8 @@ export function layout(data: BarData, ink: BarInk, icons: boolean, room: number,
 
     return { row, kept, fits: width(join(kept, separator)) <= room }
   }
-  const noRepo = (shrink: number) => segments({ ...data, repo: undefined }, ink, icons, shrink, repoGlyph)
-  let laid = fitted(shrink => segments(data, ink, icons, shrink, repoGlyph))
+  const noRepo = (shrink: number) => segments({ ...data, repo: undefined }, ink, icons, shrink, repoSymbol)
+  let laid = fitted(shrink => segments(data, ink, icons, shrink, repoSymbol))
 
   for (const moved of [[], ['effort'], ['effort', 'model'], ['effort', 'model', 'branch']]) {
     if (laid.fits) {

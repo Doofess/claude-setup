@@ -186,15 +186,26 @@ test("Terminal's settings files: Stable's, Preview's and the unpackaged build's"
   ])
 })
 
-test("a custom theme's file: a user's in the config folder's themes, and none for a plugin's", () => {
-  // `custom:<slug>` is `<config dir>/themes/<slug>.json`; a plugin's theme is `custom:<plugin>:<name>` (the 2026-12-06
-  // theme note, section 4, and this wiki's 2026-12-06 light-mode page, 2.1.337 facts). The mod ships no themes (#339)
-  // and knows no other plugin's folder, so a plugin's theme has no file it reads.
+test("a custom theme's file: a user's in the config folder's themes, a plugin's in its root's themes where the root is known", () => {
+  // `custom:<slug>` is `<config dir>/themes/<slug>.json`; a plugin's theme is `custom:<plugin>:<name>`, its file
+  // `themes/<name>.json` under the plugin's root (agent-wiki shared/notes/claude-code/2026-12-06-theme-light-mode-facts-2.1.337.md,
+  // section 4, and 2026-12-06-mod-statusline-replacement-2.1.337.md, section 7, observed with `custom:sbprobe:probe-t`).
+  // The root is the one `plugin.register` named (d.ts 2.1.353 PluginRegisterInput `root`, 11769).
+  const roots = new Map([['designer', 'C:/Users/me/.claude/plugins/cache/m/designer/1.0.0']])
   expect(themeFile('custom:paper', 'C:/Users/me/.claude')).toBe('C:/Users/me/.claude/themes/paper.json')
+  expect(themeFile('custom:paper', 'C:/Users/me/.claude', roots)).toBe('C:/Users/me/.claude/themes/paper.json')
+  expect(themeFile('custom:designer:dusk', 'C:/Users/me/.claude', roots)).toBe('C:/Users/me/.claude/plugins/cache/m/designer/1.0.0/themes/dusk.json')
 
+  // A plugin whose root the mod never learnt (loaded before it, or before a hot reload), and names it cannot read.
   for (const none of [undefined, 'dark', 'light', 'auto', 'custom:better-tui:clear-light', 'custom:other-plugin:paper', 'custom:', 'custom:../x', 'custom:a:b:c']) {
-    expect([none, themeFile(none, 'C:/Users/me/.claude')]).toEqual([none, undefined])
+    expect([none, themeFile(none, 'C:/Users/me/.claude', roots)]).toEqual([none, undefined])
   }
+
+  for (const none of ['custom:designer:', 'custom:designer:../x', 'custom:designer:a\\b', 'custom::dusk']) {
+    expect([none, themeFile(none, 'C:/Users/me/.claude', roots)]).toEqual([none, undefined])
+  }
+
+  expect(themeFile('custom:designer:dusk', 'C:/Users/me/.claude')).toBeUndefined()
 })
 
 test('the order: TERMINAL_BACKGROUND, then Terminal (not with TERM_PROGRAM set), then the fallback', () => {
@@ -975,7 +986,7 @@ for (const [theme, files, background, hint] of [
   ['custom:follow', themeIn('follow', { name: 'Follow', base: 'auto', overrides: {} }), '#f6f5f3', DARK_ON_LIGHT],
   ['custom:bare', themeIn('bare', { name: 'Bare', overrides: {} }), '#f6f5f3', DARK_ON_LIGHT],
   ['custom:paper', themeIn('paper', { name: 'Paper', base: 'light', overrides: {} }), '#f6f5f3', undefined],
-  // Its kind not known: a custom theme whose file is not there, a plugin's theme (the mod knows no other plugin's folder).
+  // Its kind not known: a custom theme whose file is not there, a theme of a plugin whose root the mod never learnt.
   ['custom:gone', {}, '#f6f5f3', undefined],
   ['custom:other-plugin:dusk', {}, '#f6f5f3', undefined],
 ] as const) {
@@ -986,3 +997,44 @@ for (const [theme, files, background, hint] of [
     expect(await hints()).toEqual(hint === undefined ? [] : [hint])
   })
 }
+
+/**
+ * A plugin loaded after the mod that ships a theme: the kit raises `plugin.register` for it, naming its `root` (d.ts
+ * 2.1.353 PluginRegisterInput, 11755: "The plugin's directory ... absolute"), as the engine does for a plugin loaded after
+ * the mod (`plugin.register`, 6996: its judges are "the plugins admitted before it"). Its theme file is `themes/<name>.json`
+ * under that root, the setting `custom:<plugin>:<name>` (agent-wiki
+ * shared/notes/claude-code/2026-12-06-mod-statusline-replacement-2.1.337.md, section 7, observed).
+ */
+const PLUGIN_THEMES = { plugins: [{ name: 'dusk-themes', register: () => {} }] }
+
+/** Puts `theme` in `files` as the theme `<name>` of each plugin the kit registers, under the root it names. */
+const pluginTheme = (on: Parameters<typeof engine>[0], files: Record<string, object | string>, name: string, theme: object) =>
+  on('plugin.register', (_, e) => {
+    files[`${e.root.replace(/\\/g, '/')}/themes/${name}.json`] = theme
+    return { allow: true }
+  })
+
+for (const [base, background, hint] of [
+  ['light', '#0c0c0c', LIGHT_ON_DARK],
+  ['dark', '#f6f5f3', DARK_ON_LIGHT],
+  ['light', '#f6f5f3', undefined],
+] as const) {
+  test(`a plugin's theme goes by its file's base, read under the plugin's root: base ${base} on ${background}`, PLUGIN_THEMES, async ($, on) => {
+    const files: Record<string, object | string> = {}
+    pluginTheme(on, files, 'dusk', { name: 'Dusk', base, overrides: {} })
+    const hints = hintsWith($, on, 'custom:dusk-themes:dusk', { TERMINAL_BACKGROUND: background }, files)
+    await start($)
+
+    expect(await hints()).toEqual(hint === undefined ? [] : [hint])
+  })
+}
+
+test("with nothing found, a plugin's light theme gives the light fallback, as a user's does", PLUGIN_THEMES, async ($, on) => {
+  const files: Record<string, object | string> = {}
+  pluginTheme(on, files, 'dusk', { name: 'Dusk', base: 'light', overrides: {} })
+  on('config.list', () => ({ value: [themeRow('custom:dusk-themes:dusk')] as never }))
+  engine(on, { files })
+  await start($)
+
+  expect(await separator($)).toBe(palette('#f6f5f3').text)
+})

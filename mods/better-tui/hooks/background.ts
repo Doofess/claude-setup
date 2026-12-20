@@ -119,19 +119,31 @@ export function terminalSettings(localAppData: string): string[] {
   ]
 }
 
-/**
- * The file of a custom theme the setting `theme` names: `custom:<name>`, the user's, in the config folder's `themes`.
- * Undefined for any other, a plugin's `custom:<plugin>:<name>` among them: the mod ships no themes (#339) and knows no
- * other plugin's folder.
- */
-export function themeFile(theme: string | undefined, configDir: string): string | undefined {
-  const parts = theme?.split(':') ?? []
+/** Whether a part of a theme's setting names a file in one folder: not empty, no folder separator. */
+const plainName = (part: string | undefined): part is string => part !== undefined && part !== '' && !/[\\/]/.test(part)
 
-  if (parts.length !== 2 || parts[0] !== 'custom' || parts[1] === '' || /[\\/]/.test(parts[1] ?? '')) {
+/**
+ * The file of a custom theme the setting `theme` names: `custom:<name>`, the user's, in the config folder's `themes`;
+ * `custom:<plugin>:<name>`, a plugin's, `themes/<name>.json` under the plugin's root (`roots`, by plugin name, as
+ * `plugin.register` named them: agent-wiki shared/notes/claude-code/2026-12-06-mod-statusline-replacement-2.1.337.md,
+ * section 7, observed). Undefined for any other: a plugin whose root the mod never learnt (one loaded before it, as
+ * `plugin.register` reaches a mod only for the plugins loaded after it, or before a hot reload) among them. Only the
+ * `themes/` folder is looked in: a plugin whose manifest's `themes` field names its files elsewhere (which stops
+ * `themes/` loading, the same note) has its theme read from there by Claude Code alone.
+ */
+export function themeFile(theme: string | undefined, configDir: string, roots: ReadonlyMap<string, string> = new Map()): string | undefined {
+  const [custom, name, slug, ...more] = theme?.split(':') ?? []
+
+  if (custom !== 'custom' || !plainName(name) || more.length > 0) {
     return undefined
   }
 
-  return `${configDir}/themes/${parts[1]}.json`
+  if (slug === undefined) {
+    return `${configDir}/themes/${name}.json`
+  }
+
+  const root = roots.get(name)
+  return root === undefined || !plainName(slug) ? undefined : `${root}/themes/${slug}.json`
 }
 
 /** The fallback for a light Claude Code theme: a light reference background (#317's). */
@@ -156,7 +168,8 @@ export function themeBackground(theme: string | undefined, file?: string): strin
  * `dark`-prefixed one (`$.config.list` gives `dark` where no setting is written: 2.1.346, agent-wiki
  * shared/notes/claude-code/2026-12-13-mod-bg-colour-sources-2.1.346.md, section 4), light for a `light`-prefixed one,
  * and for a custom theme its file's `base` (`file`, its text). Undefined where it cannot say: `auto`, which follows the
- * terminal, a custom theme whose file is not read, a plugin's theme (themeFile), any other value.
+ * terminal, a custom theme whose file is not read (a plugin's whose root the mod never learnt among them: themeFile),
+ * any other value.
  */
 export function themeKind(theme: string | undefined, file?: string): Kind | undefined {
   if (theme?.startsWith('custom:') !== true) {

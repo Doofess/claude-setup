@@ -433,10 +433,11 @@ function oklch(rgb: Rgb): Rgb {
 
 /**
  * A fill from the colour it starts at, for words in `ink` (a chip's CHIP_TEXT by default): the colour as it is where
- * `ink` reads on it at READABLE, else lightened by lightness alone, its chroma giving way only where sRGB has no room,
- * to the darkest at which `ink` reads on it at READABLE.
+ * `ink` reads on it at READABLE, else moved by lightness alone, its chroma giving way only where sRGB has no room: for
+ * a `light` fill (dark words) lightened to the darkest at which `ink` reads on it at READABLE, for a `dark` one (light
+ * words on a dark background, #416) darkened to the lightest at which it does.
  */
-function fillFrom(start: Rgb, ink: Rgb = CHIP_TEXT): Rgb {
+function fillFrom(start: Rgb, ink: Rgb = CHIP_TEXT, kind: Kind = 'light'): Rgb {
   const text = luminance(ink)
   const reads = (fill: Rgb) => ratio(text, luminance(fill)) >= READABLE
 
@@ -447,7 +448,7 @@ function fillFrom(start: Rgb, ink: Rgb = CHIP_TEXT): Rgb {
   const [l, chroma, hue] = oklch(start)
 
   return colourAt(
-    searchLightness(l, 1, mid => reads(colourAt(mid, chroma, hue))),
+    searchLightness(l, kind === 'light' ? 1 : 0, mid => reads(colourAt(mid, chroma, hue))),
     chroma,
     hue,
   )
@@ -597,28 +598,6 @@ function lineFrom(start: Rgb, wordFill: Rgb, kind: Kind = 'light'): Rgb {
 }
 
 /**
- * A fill under words in `ink` on a dark background: `start` where `ink` reads on it at READABLE, else darkened by
- * lightness alone, its chroma giving way only where sRGB has no room, to the lightest at which it does (#416; on a light
- * background a changed-word fill is lightened instead, `wordFillOn`).
- */
-function darkFillFrom(start: Rgb, ink: Rgb): Rgb {
-  const text = luminance(ink)
-  const reads = (fill: Rgb) => ratio(text, luminance(fill)) >= READABLE
-
-  if (reads(start)) {
-    return start
-  }
-
-  const [l, chroma, hue] = oklch(start)
-
-  return colourAt(
-    searchLightness(l, 0, mid => reads(colourAt(mid, chroma, hue))),
-    chroma,
-    hue,
-  )
-}
-
-/**
  * The colours of a diff the mod draws itself (#416): its text, each line fill (`added`, `removed`) and the changed-word
  * fill drawn inside it (`addedWord`, `removedWord`), each `#rrggbb`.
  */
@@ -646,7 +625,7 @@ export function diffInk(background: string): DiffInk {
   const kind = kindOf(key)
   const fills = Object.fromEntries(
     (Object.entries(DIFF_LINES) as [DiffLine, DiffWord][]).flatMap(([line, word]) => {
-      const wordFill = kind === 'light' ? wordFillOn(word, key) : darkFillFrom(rgbOf(correct(REFERENCE_COLOURS[word], key)), rgbOf(text))
+      const wordFill = kind === 'light' ? wordFillOn(word, key) : fillFrom(rgbOf(correct(REFERENCE_COLOURS[word], key)), rgbOf(text), 'dark')
 
       return [
         [line, hexOf(lineFrom(rgbOf(correct(REFERENCE_COLOURS[line], key)), wordFill, kind))],

@@ -8,6 +8,9 @@ import type { Elements } from 'claude-code'
 
 import type { DiffInk } from './colour'
 
+/** Cells before the line under a tool row (the diff's, a result's): `  ⎿  `, its connector, as Claude Code draws it. */
+export const CONNECTOR = '  \u23BF  '
+
 /**
  * One hunk of a patch as an Edit or Write result carries it (d.ts 2.1.352 BuiltinToolResults: Edit's
  * `structuredPatch` at 31086, Write's at 32366): where it starts and how many lines it spans in the old file and the
@@ -52,7 +55,7 @@ export function patchOf(tool: string, output: unknown): readonly Hunk[] | undefi
 }
 
 /** A run of a diff line's text, and whether it is a changed word, drawn on the word fill. */
-type Span = { text: string; changed: boolean }
+type DiffSpan = { text: string; changed: boolean }
 
 /**
  * A row of the diff: a line with its number and, for a changed line, the line it is paired with (`pair`, whose changed
@@ -73,7 +76,7 @@ const MOST_PAIRS = 40_000
 const REWRITTEN = 0.4
 
 /** A line's runs, each changed or not, against the line it replaced or was replaced by (`other`). */
-function spansOf(text: string, other: string): Span[] {
+function spansOf(text: string, other: string): DiffSpan[] {
   const a = text.match(TOKENS) ?? []
   const b = other.match(TOKENS) ?? []
   const whole = [{ text, changed: false }]
@@ -93,7 +96,7 @@ function spansOf(text: string, other: string): Span[] {
     }
   }
 
-  const spans: Span[] = []
+  const spans: DiffSpan[] = []
   const push = (token: string, changed: boolean) => {
     const last = spans[spans.length - 1]
 
@@ -196,8 +199,8 @@ function rowsOf(hunks: readonly Hunk[]): Row[] {
   return rows
 }
 
-/** The diff's colours, with the gutter's: its line numbers, the gap and the note. */
-type Ink = DiffInk & { gutter: string; connector: string }
+/** The diff's colours, with the gutter's (its line numbers, the gap and the note) and the connector's. */
+type DiffTreeInk = DiffInk & { gutter: string; connector: string }
 
 /** Cells before a diff row, under the tool row: as Claude Code's own diff sits (2.1.353, compare-dark.png of Q13). */
 const INDENT = 5
@@ -205,13 +208,13 @@ const INDENT = 5
 const RIGHT = 7
 
 /** `1 line`, `2 lines`. */
-const lines = (n: number) => `${n} ${n === 1 ? 'line' : 'lines'}`
+const lineCount = (n: number) => `${n} ${n === 1 ? 'line' : 'lines'}`
 
 /** What a diff did, as Claude Code's line above its diff says it: `Added 1 line, removed 1 line`. */
 function summaryOf(rows: readonly Row[]): string {
   const added = rows.filter(row => row.kind === 'added').length
   const removed = rows.filter(row => row.kind === 'removed').length
-  const words = [added > 0 ? `added ${lines(added)}` : '', removed > 0 ? `removed ${lines(removed)}` : ''].filter(w => w !== '').join(', ')
+  const words = [added > 0 ? `added ${lineCount(added)}` : '', removed > 0 ? `removed ${lineCount(removed)}` : ''].filter(w => w !== '').join(', ')
 
   return `${words.charAt(0).toUpperCase()}${words.slice(1)}`
 }
@@ -222,7 +225,7 @@ function summaryOf(rows: readonly Row[]): string {
  * its changed words on the word fill, wrapping to the width. Every row, however long the diff: Claude Code's own diff
  * folds none (2.1.353, a 60-line Edit drew all 123 rows; the live check of 2026-12-19, #416).
  */
-export function diffTree(el: Pick<Elements['terminal'], 'Box' | 'Text'>, hunks: readonly Hunk[], ink: Ink, columns: number) {
+export function diffTree(el: Pick<Elements['terminal'], 'Box' | 'Text'>, hunks: readonly Hunk[], ink: DiffTreeInk, columns: number) {
   const { Box, Text } = el
   const rows = rowsOf(hunks)
   const numbers = rows.map(row => ('number' in row ? row.number : 0))
@@ -234,7 +237,7 @@ export function diffTree(el: Pick<Elements['terminal'], 'Box' | 'Text'>, hunks: 
   return (
     <Box flexDirection="column">
       <Text>
-        <Text color={ink.connector}>{'  \u23BF  '}</Text>
+        <Text color={ink.connector}>{CONNECTOR}</Text>
         <Text color={ink.text}>{summaryOf(rows)}</Text>
       </Text>
       {rows.map(row => {

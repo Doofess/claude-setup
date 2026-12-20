@@ -1238,7 +1238,7 @@ test('with no icons at all the repo and the branch are joined by an arrow in the
 })
 
 // The owner's decisions 2 and 3, and the acceptance criterion's detached commit: each keeps `Branch → `.
-for (const [name, data, icons, repoGlyph, place] of [
+for (const [name, data, icons, repoSymbol, place] of [
   // `textOf` reads the Nerd Font's GitHub icon as a space.
   ['with the Nerd Font icons', DEMO, true, false, '  Doofess/claude-setup  Branch → main'],
   ['with the ⚷ Symbol icon', DEMO, false, true, '⚷ Doofess/claude-setup  Branch → main'],
@@ -1246,7 +1246,7 @@ for (const [name, data, icons, repoGlyph, place] of [
   ['on a detached commit', { ...DEMO, branch: '0123456', detached: true }, false, false, 'Repo → Doofess/claude-setup  Branch → 0123456'],
 ] as const) {
   test(`${name} the branch keeps \`Branch →\``, () => {
-    expect(textOf(layout(data, BAR_INK, icons, 200, repoGlyph).line)).toStartWith(`${place} │ `)
+    expect(textOf(layout(data, BAR_INK, icons, 200, repoSymbol).line)).toStartWith(`${place} │ `)
   })
 }
 
