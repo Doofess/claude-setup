@@ -45,11 +45,10 @@ replaced_by = "Claude Code's built-in Explore agent"
 [feature.agent-installer-dev]
 name = "installer-dev builder"
 status = "shipped"
-spec = "#452"
 area = "skill-writer"
-does = "The roster's Opus high builder for installer tickets (install.ps1, the template, terminal/, clean_slate.py, shell_matrix.py, the lint and package pins), in a worktree of its own per ticket; it preloads Matt's tdd and tests at its standing seams. No launchers since #341 (#338 removed them)."
+does = "The roster's Opus high builder for installer tickets (install.ps1, the template, terminal/, shell_matrix.py, the lint and package pins), in a worktree of its own per ticket; it preloads Matt's tdd and tests at its standing seams. No launchers since #341 (#338 removed them)."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
-decided = "#75, #78, #317, #326, #345, #341"
+decided = "#75, #78, #317, #326, #345, #341, #455"
 
 [feature.agent-lead]
 name = "claude-setup's lead agent"
@@ -269,11 +268,10 @@ decided = "#23, #68, #317"
 [feature.docs-manual]
 name = "The manual"
 status = "shipped"
-spec = "#452"
 area = "docs-writer"
-does = "docs/manual.md, the full manual: what you see (better-tui's bar and cards, each shown on a dark and a light background, with no themes and the font read from the terminal), the team lead, lead agents and the `lead` command, the roster, setting up a new Windows machine, the clean slate, the check (run through `lead` as /setup:setup-check), changing something, daily habits, a reference, and the dated history; the README stays short and points here."
+does = "docs/manual.md, the full manual: what you see (better-tui's bar and cards, each shown on a dark and a light background, with no themes and the font read from the terminal), the team lead, lead agents and the `lead` command, the roster, setting up a new Windows machine, the check (run through `lead` as /setup:setup-check), changing something, daily habits, a reference, and the dated history; the README stays short and points here."
 needs = ["feature:docs-readme"]
-decided = "#68, #317"
+decided = "#68, #317, #452"
 
 [feature.docs-manual-designer]
 name = "Manual: the designer section"
@@ -294,11 +292,10 @@ decided = "#68, #80"
 [feature.docs-manual-install-guide]
 name = "Manual: setting up a machine"
 status = "shipped"
-spec = "#452"
 area = "docs-writer"
-does = "The manual's step-by-step setup of a new Windows PC (the plugin copies and the designer and lead commands included; the install is a clone or a pull, then `install.ps1` under pwsh, with no launchers), the clean slate, how to run the check (`lead` in the clone, then /setup:setup-check) and the same-screen-on-every-PC section, kept in line with what install.ps1 does."
-needs = ["feature:docs-manual", "feature:installer-check", "feature:installer-clean-slate"]
-decided = "#68, #117"
+does = "The manual's step-by-step setup of a new Windows PC (the plugin copies and the designer and lead commands included; the install is a clone or a pull, then `install.ps1` under pwsh, with no launchers), how to run the check (`lead` in the clone, then /setup:setup-check) and the same-screen-on-every-PC section, kept in line with what install.ps1 does."
+needs = ["feature:docs-manual", "feature:installer-check"]
+decided = "#68, #117, #452"
 
 [feature.docs-manual-reference]
 name = "Manual: the reference"
@@ -529,12 +526,12 @@ decided = "#47, #144"
 
 [feature.installer-clean-slate]
 name = "Installer clean slate"
-status = "being removed"
-spec = "#452"
+status = "removed"
 area = "installer-dev"
-does = "Once per PC (cleanSlate 2026-11-28 in ~/.claude/claude-setup-state.json; after a failure only the failed steps repeat) uninstalls every user-scope plugin but Matt Pocock's and the user's own better-tui@rotemgrinhut (kept at every scope since #418), removes every marketplace but claude-plugins-official and better-tui's rotemgrinhut, deletes ~/.claude/agents/*, the old ~/.claude/CLAUDE.md, the underwater-photoshop, find-skills and codex skill folders and ~/.claude/photo-edit, removes the Kotlin language server and its user Path entry, drops claudeInChromeDefaultEnabled and every disabledMcpServers from ~/.claude.json under Claude Code's lock, and writes settings.json fresh from the template."
-needs = ["clean_slate.py", "the claude CLI's plugin list --json and plugin marketplace list --json"]
-decided = "#72, #73, #285 (C28), #418, #452 (the owner's removal of 2026-12-20)"
+does = "Ran once per PC (cleanSlate 2026-11-28 in ~/.claude/claude-setup-state.json; after a failure only the failed steps repeated): uninstalled every user-scope plugin but Matt Pocock's and the user's own better-tui@rotemgrinhut (kept at every scope since #418), removed every marketplace but claude-plugins-official and better-tui's rotemgrinhut, deleted ~/.claude/agents/*, the old ~/.claude/CLAUDE.md, the underwater-photoshop, find-skills and codex skill folders and ~/.claude/photo-edit, removed the Kotlin language server and its user Path entry, dropped claudeInChromeDefaultEnabled and every disabledMcpServers from ~/.claude.json under Claude Code's lock, and wrote settings.json fresh from the template. It had done its one job on every PC; the keys it wrote stay in the state file, unread."
+needs = ["the claude CLI's plugin list --json and plugin marketplace list --json"]
+decided = "#72, #73, #285 (C28), #418; removed by #452 (the owner's decision of 2026-12-20), #455"
+replaced_by = "nothing"
 
 [feature.installer-clear-theme]
 name = "Installer custom:clear theme"
@@ -578,11 +575,10 @@ decided = "#182, #196, #215, #285"
 [feature.installer-designer-plugins]
 name = "Installer third-party designer plugins"
 status = "shipped"
-spec = "#452"
 area = "installer-dev"
-does = "On every run, after the clean slate, checks out kaankiziltug/logo-design-skill at e9eaddc in %LOCALAPPDATA%\\designer-tools, adds it as the logo-design-skill marketplace (one known from elsewhere is removed first), installs logo-design and frontend-design at user scope where missing and turns each off there. The `Designer plugins` row names each gap."
+does = "On every run checks out kaankiziltug/logo-design-skill at e9eaddc in %LOCALAPPDATA%\\designer-tools, adds it as the logo-design-skill marketplace (one known from elsewhere is removed first), installs logo-design and frontend-design at user scope where missing and turns each off there. The `Designer plugins` row names each gap."
 needs = ["git", "the claude CLI"]
-decided = "#182, #201, #285 (Matt Pocock's plugin left them: on at user scope)"
+decided = "#182, #201, #285 (Matt Pocock's plugin left them: on at user scope), #452"
 
 [feature.installer-designer-python-tools]
 name = "Installer designer Python 3.13, rembg and Playwright"
@@ -618,10 +614,9 @@ replaced_by = "nothing"
 [feature.installer-global-rules]
 name = "Installer global rules file"
 status = "shipped"
-spec = "#452"
 area = "installer-dev"
-does = "Writes global/CLAUDE.md as ~/.claude/CLAUDE.md when missing or different, after the clean slate deletes the old file once per PC; the replaced file goes to the run's backup. The `Global rules file` row fails it missing or different."
-decided = "#75, #77"
+does = "Writes global/CLAUDE.md as ~/.claude/CLAUDE.md on every run when missing or different; the replaced file goes to the run's backup. The `Global rules file` row fails it missing or different."
+decided = "#75, #77, #452"
 
 [feature.installer-keep-flags]
 name = "Installer keep flags"
@@ -681,11 +676,10 @@ decided = "#75, #80, #220"
 [feature.installer-matt-plugin]
 name = "Installer Matt Pocock's plugin"
 status = "shipped"
-spec = "#452"
 area = "installer-dev"
-does = "On every run, after the clean slate, installs mattpocock-skills@claude-plugins-official at user scope when `claude plugin list --json` does not show it there (adding the claude-plugins-official marketplace first when it is missing) and turns it on there with `claude plugin enable --scope user` when it is off, never through the template; then, once a fresh read shows it on at user scope with no error, uninstalls each install of it at project scope in its clone, putting back the .claude/settings.json the uninstall rewrites, and otherwise keeps those installs and names them as a failure with the reason; an install whose folder is gone (a removed worktree) is uninstalled from that folder made again, empty, with any missing parent, as the CLI takes the project only from the folder it runs in, and the folders made (and a .claude folder the uninstall wrote there) are removed after it, only while empty, never recursively; one left behind, like a failed uninstall, fails the run, and one that cannot be made is named in grey and left. -Project never installs it, whichever file names it. The `Matt Pocock plugin` row fails while it is not installed and on at user scope, or carries an error."
+does = "On every run installs mattpocock-skills@claude-plugins-official at user scope when `claude plugin list --json` does not show it there (adding the claude-plugins-official marketplace first when it is missing) and turns it on there with `claude plugin enable --scope user` when it is off, never through the template; then, once a fresh read shows it on at user scope with no error, uninstalls each install of it at project scope in its clone, putting back the .claude/settings.json the uninstall rewrites, and otherwise keeps those installs and names them as a failure with the reason; an install whose folder is gone (a removed worktree) is uninstalled from that folder made again, empty, with any missing parent, as the CLI takes the project only from the folder it runs in, and the folders made (and a .claude folder the uninstall wrote there) are removed after it, only while empty, never recursively; one left behind, like a failed uninstall, fails the run, and one that cannot be made is named in grey and left. -Project never installs it, whichever file names it. The `Matt Pocock plugin` row fails while it is not installed and on at user scope, or carries an error."
 needs = ["the claude CLI"]
-decided = "#82, #87, #285 (C25, C28; #294), #370"
+decided = "#82, #87, #285 (C25, C28; #294), #370, #452"
 
 [feature.installer-mcp-off]
 name = "MCP and Chrome off switches"
@@ -930,10 +924,9 @@ decided = "#245, #285 (C33, overruling the 2026-12-09 ruling that kept connector
 [feature.installer-template-core]
 name = "Template model and preferences"
 status = "shipped"
-spec = "#452"
 area = "installer-dev"
-does = "The template's base: bypassPermissions with its prompt skipped, model opus at high effort (xhigh until #371), the native cursor on and prompt suggestions off in env, feedbackDrafts off, autoUpdatesChannel latest, tui fullscreen, editorMode normal, switchModelsOnFlag off and agent push notifications on; written fresh by the clean slate, merged after. Since #336 its env sets no CLAUDE_CODE_PLUGIN_DIRS: the mod is installed from its marketplace, and the install takes the clone's mod folders out of a PC's list."
-decided = "#72, #75, #336, #371"
+does = "The template's base: bypassPermissions with its prompt skipped, model opus at high effort (xhigh until #371), the native cursor on and prompt suggestions off in env, feedbackDrafts off, autoUpdatesChannel latest, tui fullscreen, editorMode normal, switchModelsOnFlag off and agent push notifications on; merged into ~/.claude/settings.json on every run, into an empty one on a PC with none yet. Since #336 its env sets no CLAUDE_CODE_PLUGIN_DIRS: the mod is installed from its marketplace, and the install takes the clone's mod folders out of a PC's list."
+decided = "#72, #75, #336, #371, #452"
 
 [feature.installer-template-gate-hook]
 name = "Template pre-merge gate hook"
@@ -1546,9 +1539,9 @@ replaced_by = "nothing"
 name = "Live-check demo capture"
 status = "shipped"
 area = "skill-writer"
-does = "capture.ps1 starts a demo Claude Code session in a window of its own, with Chrome off and Remote Control off (since #448: remoteControlAtStartup false in the demo's settings file, over the user's and a launcher's, so a demo never registers as a Remote Control peer), optionally as an agent or as the session `lead` or `designer` starts (-Launcher: the same agent, plugins and settings keys, the install's plugin copy or a worktree's, /designer:loop first when no prompt is given), with a prompt and a second prompt, with named keys pressed once the last turn has ended, or under -Tools its agent is held unless its prompt names a wait file (since #444: -Keys takes ctrl+o, escape and enter alone, written into the demo's own console by type_prompt.py, the one parser of their names, any other name refused before a window starts with the keys it takes, then 2 s for the screen to redraw and no turn wait; it needs one first turn, as -Then does, and refuses -BurstAfter) and with listed claude flags (since #444: -Flags passes --verbose alone, written with or without its --, every other flag refused before a window starts with its reason, those that would widen the demo's reach named), a worktree's (its mods/better-tui, loaded by folder, which replaces the installed better-tui in that demo alone since #341) or a probe's mod, a project folder or a permission mode, setting no status line of its own since #326 (the mod draws the bar), with an empty status line command over the user's or a launcher's (-NoStatusLine, so the better-tui mod's own bar draws) and on a chosen terminal background (-Background: TERMINAL_BACKGROUND in the demo's settings env and the nearest Windows Terminal scheme, printed: a bundled one, or since #431 the capture's own on #D0D0D0 with One Half Light's foreground and ANSI colours, added to the settings file of the Terminal wt starts as livecheck-<token> and taken out by its name as the capture ends, under the machine-wide lock for the add and the removal alone (the removal's wait bounded at 120 s, past which the scheme stays in and the capture fails), adding a schemes list where the file has none and taking it out again while it holds nothing else, refusing -Keep and a file that already holds a capture's scheme before a window starts, told apart through a note of the adding capture's pid and start time as in use by a running capture or a leftover; a picture whose most common colour is not #D0D0D0 fails the capture, naming any profile setting that draws over a scheme's background, while one off a bundled scheme's background prints a warning only) and in a named Windows Terminal profile or a chosen font (since #351: -Profile is wt --profile, so the tab draws in that profile's font, a name the settings file of the Terminal wt starts does not list refused before a window starts; -Font adds a temporary profile of that face, named by the capture's token, to that file and takes out that entry alone as the capture ends, refusing a file that already holds another capture's; since #375 it does so under the lead plugin's machine-wide lock (feature:lead-machine-lock), held through lock_hold.py from its look for another capture's profile until its own is out, so a merge, an install or a second -Font capture waits its turn, and a leftover profile is reported for the lead to take out, never removed by the checker; the tab reports its WT_PROFILE_ID through a SessionStart hook, and a tab that missed its profile twice fails the capture), and in a chosen Claude Code theme (since #357: -Theme writes theme, a built-in name or custom:<slug> such as a generated better-tui theme, into the demo's own settings file, which wins over the user's for that session alone, anything else refused before a window starts; since PR #360's review it saves the generated themes, themes/better-tui-*.json in the config folder, before every demo and puts each back as it was once the demo stops, however the capture ends, as the demo's better-tui rewrites them for its background), and under NO_COLOR (since #364: -NoColor, the one exception to the strip of the tool shell's session env, sets NO_COLOR=1 in the demo's environment and its settings env, keeps -Background's scheme and refuses -Theme before a window starts, as no theme applies under NO_COLOR; such a capture is judged by eye, never measured with contrast.py), and screenshots it to a PNG, or since #388 to a burst for an animated colour or element (a shimmer, a spinner word): -Frames <n> (2 to 30) PNGs -Interval ms apart (50 to 2000, default 200), named <out>-01.png and on in order, each measured by contrast.py as one capture, started -BurstAfter seconds (0 to 60) after -Then is typed so the frames are taken while that turn runs (a long written reply under -Tools), naming the frames taken while it ran (its prompt's user row in the transcript, no Stop hook yet) and failing when none was, with the demo stopped, the temporary profile taken out, the lock freed and the themes put back after the last frame, as for one; its tools, -Tools and since #430 -Shell beside it, are feature:skill-live-check-tool-demos; a demo whose first turn runs is in dontAsk, and -Keep leaves it running and prints its stop token."
+does = "capture.ps1 starts a demo Claude Code session in a window of its own, with Chrome off and Remote Control off (since #448: remoteControlAtStartup false in the demo's settings file, over the user's and a launcher's, so a demo never registers as a Remote Control peer), optionally as an agent or as the session `lead` or `designer` starts (-Launcher: the same agent, plugins and settings keys, the install's plugin copy or a worktree's, /designer:loop first when no prompt is given), with a prompt and a second prompt, with named keys pressed once the last turn has ended, or under -Tools its agent is held unless its prompt names a wait file (since #444: -Keys takes ctrl+o, escape and enter alone, written into the demo's own console by type_prompt.py, the one parser of their names, any other name refused before a window starts with the keys it takes, then 2 s for the screen to redraw and no turn wait; it needs one first turn, as -Then does, and refuses -BurstAfter) and with listed claude flags (since #444: -Flags passes --verbose alone, written with or without its --, every other flag refused before a window starts with its reason, those that would widen the demo's reach named), a worktree's (its mods/better-tui, loaded by folder, which replaces the installed better-tui in that demo alone since #341) or a probe's mod, a project folder or a permission mode, setting no status line of its own since #326 (the mod draws the bar), with an empty status line command over the user's or a launcher's (-NoStatusLine, so the better-tui mod's own bar draws) and on a chosen terminal background (-Background: TERMINAL_BACKGROUND in the demo's settings env and the nearest Windows Terminal scheme, printed: a bundled one, or since #431 the capture's own on #D0D0D0 with One Half Light's foreground and ANSI colours, added to the settings file of the Terminal wt starts as livecheck-<token> and taken out by its name as the capture ends, under the machine-wide lock for the add and the removal alone (the removal's wait bounded at 120 s, past which the scheme stays in and the capture fails), adding a schemes list where the file has none and taking it out again while it holds nothing else, refusing -Keep and a file that already holds a capture's scheme before a window starts, told apart through a note of the adding capture's pid and start time as in use by a running capture or a leftover; a picture whose most common colour is not #D0D0D0 fails the capture, naming any profile setting that draws over a scheme's background, while one off a bundled scheme's background prints a warning only) and in a named Windows Terminal profile or a chosen font (since #351: -Profile is wt --profile, so the tab draws in that profile's font, a name the settings file of the Terminal wt starts does not list refused before a window starts; -Font adds a temporary profile of that face, named by the capture's token, to that file and takes out that entry alone as the capture ends, refusing a file that already holds another capture's; since #375 it does so under the lead plugin's machine-wide lock (feature:lead-machine-lock), held through lock_hold.py from its look for another capture's profile until its own is out, so a merge, an install or a second -Font capture waits its turn, and a leftover profile is reported for the lead to take out, never removed by the checker; the tab reports its WT_PROFILE_ID through a SessionStart hook, and a tab that missed its profile twice fails the capture), and in a chosen Claude Code theme (since #357: -Theme writes theme, a built-in name or custom:<slug> such as a generated better-tui theme, or since #434 a plugin's custom:<plugin>:<slug> (the name the engine gives it, its manifest's, kebab-case, or a manifestless folder's own, no marketplace name: 2.1.353, probed, the wiki's shared/notes/claude-code/2026-12-20-plugin-theme-id-2.1.353.md), into the demo's own settings file, which wins over the user's for that session alone, anything else refused before a window starts, a plugin's theme too unless a plugin copy the demo loads under that name loads its <slug>.json (from themes/, or where its manifest lists themes, experimental.themes over themes, from a listed file or folder): a folder it loads (-PluginDir, a -Worktree's better-tui or a launcher's plugins), replacing an installed copy of that name, else an installed copy that loads there (a user install, or a project or local one for the demo's folder) while its settings enable it, read in its marketplace's folder where that is the source; since PR #360's review it saves the generated themes, themes/better-tui-*.json in the config folder, before every demo and puts each back as it was once the demo stops, however the capture ends, as the demo's better-tui rewrites them for its background), and under NO_COLOR (since #364: -NoColor, the one exception to the strip of the tool shell's session env, sets NO_COLOR=1 in the demo's environment and its settings env, keeps -Background's scheme and refuses -Theme before a window starts, as no theme applies under NO_COLOR; such a capture is judged by eye, never measured with contrast.py), and screenshots it to a PNG, or since #388 to a burst for an animated colour or element (a shimmer, a spinner word): -Frames <n> (2 to 30) PNGs -Interval ms apart (50 to 2000, default 200), named <out>-01.png and on in order, each measured by contrast.py as one capture, started -BurstAfter seconds (0 to 60) after -Then is typed so the frames are taken while that turn runs (a long written reply under -Tools), naming the frames taken while it ran (its prompt's user row in the transcript, no Stop hook yet) and failing when none was, with the demo stopped, the temporary profile taken out, the lock freed and the themes put back after the last frame, as for one; its tools, -Tools and since #430 -Shell beside it, are feature:skill-live-check-tool-demos; a demo whose first turn runs is in dontAsk, and -Keep leaves it running and prints its stop token."
 needs = ["feature:lead-machine-lock", "python on PATH"]
-decided = "#45, #52, #113, #223, #226, #285, #317, #320, #326, #341, #351, #357, #364, #361, #375, #388, #430, #431, #444, #448"
+decided = "#45, #52, #113, #223, #226, #285, #317, #320, #326, #341, #351, #357, #364, #361, #375, #388, #430, #431, #444, #448, #434"
 
 [feature.skill-live-check-contrast]
 name = "Live-check contrast measure"
@@ -1649,9 +1642,9 @@ decided = "#334, #342"
 name = "setup-check skill"
 status = "shipped"
 area = "skill-writer"
-does = "/setup:setup-check, in claude-setup's project plugin, run through `lead` in the clone: from the main checkout recorded in ~/.claude/claude-setup-state.json, offers a pull when main is behind, runs shell_matrix.py, repairs any FAIL with one plain run of the clone's install.ps1 under PowerShell 7 (no launcher since #341, no flag since #425, as every keep flag is retired), reads the clone's own `Lead settings` row through install.ps1 -Check -Project, allows the installed better-tui@rotemgrinhut at user scope, and hands the user the command for each row the installer cannot fix, another app's kept settings among them."
+does = "/setup:setup-check, in claude-setup's project plugin, run through `lead` in the clone: from the main checkout recorded in ~/.claude/claude-setup-state.json, offers a pull when main is behind, runs shell_matrix.py, repairs any FAIL with one plain run of the clone's install.ps1 under PowerShell 7 (no launcher since #341, no flag since #425, as every keep flag is retired), reads the clone's own `Lead settings` row through install.ps1 -Check -Project, allows the installed better-tui@rotemgrinhut at user scope, repairs a gap in a lead file's recorded plugins (leadPlugins) with install.ps1 -Project on the clone whose lead settings file turns it on, or reports it when that clone is unknown, reports each user-level plugin, agent, deniedMcpServers list and hooks entry the installer does not set as the user's and leaves it, and hands the user the command for each row the installer cannot fix, another app's kept settings among them."
 needs = ["feature:shell-matrix", "feature:project-plugin"]
-decided = "#47, #67, #84, #145, #205, #210, #341, #425"
+decided = "#47, #67, #84, #145, #205, #210, #341, #425, #455"
 
 [feature.skill-underwater-photoshop]
 name = "underwater-photoshop skill"

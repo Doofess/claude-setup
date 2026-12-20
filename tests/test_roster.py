@@ -988,7 +988,7 @@ class RosterTest(unittest.TestCase):
         # #365 review: a probe whose answer depends on the config's contents stops; the real config cannot stand in.
         for token in ("user's settings", "config's contents", "first run"):
             self.assertIn(token, one(step, "stays unknown"))
-        # #365 review: a headless run can re-add user-level plugins or marketplaces (the clean-slate leak); the scout
+        # #365 review: a headless run can re-add user-level plugins or marketplaces it found removed; the scout
         # compares them before and after and names every leftover once, here; the lead repairs a change.
         leftovers = one(step, "`enabledPlugins`", "known_marketplaces.json")
         for token in ("Before", "after", "`~/.claude/projects/`", "session state", "project entry", "lead"):

@@ -9,14 +9,8 @@
   second install, or a lead's merge to main, waits its turn. A run already under the lock goes straight on.
   1. Backs up ~/.claude/{CLAUDE.md,settings.json,statusbar.py,statusline.py,keybindings.json,claude-setup-state.json,agents/}
      and ~/.claude.json to ~/.claude/backups/claude-setup-<stamp>/
-  2. Once per PC (the `cleanSlate` key in ~/.claude/claude-setup-state.json), resets the PC to a clean slate: uninstalls
-     every user-scope plugin but Matt Pocock's and better-tui@rotemgrinhut, the user's own at any scope (project and
-     local scope ones are listed with the command to run in their project, but Matt Pocock's, which step 10
-     uninstalls), removes every plugin marketplace but claude-plugins-official and better-tui's rotemgrinhut, deletes ~/.claude/agents/*, ~/.claude/CLAUDE.md, the
-     underwater-photoshop, find-skills and codex skill folders and ~/.claude/photo-edit, removes the Kotlin language
-     server (%LOCALAPPDATA%\Programs\kotlin-lsp and its user Path entry), drops claudeInChromeDefaultEnabled and every
-     project's disabledMcpServers from ~/.claude.json (clean_slate.py), and writes ~/.claude/settings.json fresh from
-     the template. The key is written only when nothing failed
+  2. No reset step since #452: the one-time reset of a PC ran its course and is gone. The keys it wrote to
+     ~/.claude/claude-setup-state.json stay there, and nothing reads them
   3. Copies skills/ (each folder with a SKILL.md) and the lead plugin's pre-merge-review, and
      the saved workflows (workflows/*.js, into ~/.claude/workflows/, where a
      workflow the user added stays) into ~/.claude, deletes the retired skill folders ~/.claude/skills/app-icon, the
@@ -24,7 +18,7 @@
      ~/.claude/agents/designer.md and design-critic.md (copied into its agents\ first), copies main's plugins/lead and
      plugins/designer to ~/.claude/claude-setup-plugins\<name>, the copies the launchers load (a file the plugin no
      longer has goes; no __pycache__), writes global/CLAUDE.md as ~/.claude/CLAUDE.md when that
-     is missing or differs (after step 2, which deletes the old one once per PC), and clones Doofess/agent-wiki to
+     is missing or differs (the file it replaces into the backup), and clones Doofess/agent-wiki to
      C:\dev\agent-wiki, whatever folder this clone is in, when it is missing or fast-forwards it when it is clean and
      behind, through git with gh's credentials. A wiki with local changes or unpushed commits is reported and left as it is.
      This clone, when it has no user.name or user.email in any config, gets them in its own .git/config from the
@@ -76,7 +70,7 @@
      (mattpocock-skills@claude-plugins-official) at user scope when it is missing there, adding the
      claude-plugins-official marketplace first when it is missing, turns it on there (claude plugin enable --scope
      user) when it is off, and uninstalls each install of it at project scope, putting back the clone's
-     .claude/settings.json the uninstall rewrites. Then, on every run and after step 2, the designer plugins: a
+     .claude/settings.json the uninstall rewrites. Then, on every run, the designer plugins: a
      checkout of logo-design-skill's repo at the commit read (e9eaddc) in %LOCALAPPDATA%\designer-tools, added as the
      logo-design-skill marketplace (one known from anywhere else is removed first), then logo-design and
      frontend-design installed at user scope and turned off there. The mod, better-tui, is the user's own since #418:
@@ -936,8 +930,9 @@ function Test-Pwsh {
 # ---- Backup ----
 # Step 1's backup, which a run with -Project (not -Check) makes too: the folder $backup, then each of these that exists
 # under $claudeDir (CLAUDE.md, settings.json, statusbar.py, statusline.py, keybindings.json, the state file, agents\ and
-# the plugin and marketplace records, plugins\known_marketplaces.json and installed_plugins.json, so what the reset
-# uninstalls can be looked up and added again) and $claudeJson as claude.json. The plugins themselves are not copied.
+# the plugin and marketplace records, plugins\known_marketplaces.json and installed_plugins.json, so what the run's
+# plugin steps change can be looked up and put back) and $claudeJson as claude.json. The plugins themselves are not
+# copied.
 function Backup-ClaudeConfig([string]$claudeDir, [string]$claudeJson, [string]$backup) {
   New-Item -ItemType Directory -Force $backup | Out-Null
   foreach ($f in 'CLAUDE.md', 'settings.json', 'statusbar.py', 'statusline.py', 'keybindings.json', 'claude-setup-state.json') {
@@ -953,19 +948,11 @@ function Backup-ClaudeConfig([string]$claudeDir, [string]$claudeJson, [string]$b
   if (Test-Path -LiteralPath $claudeJson) { Copy-Item -LiteralPath $claudeJson (Join-Path $backup 'claude.json') }
 }
 
-# ---- One-time clean slate ----
-# Every plugin, marketplace, custom agent, global CLAUDE.md, Kotlin language server and ~/.claude.json toggle this setup once
-# installed is taken off the PC, and settings.json is written fresh from the template. It runs once per PC: a finished run
-# (no failure) records $cleanSlateId under "cleanSlate" in the state file, and a later run sees it and does nothing; after
-# a failure, a later run repeats only the steps that failed (cleanSlateSteps). The pieces are functions with the CLI and
-# the paths as parameters, so the tests run them against a fake `claude` and a temp folder. The step-1 backup holds the
-# agents, the global CLAUDE.md, settings.json, ~/.claude.json, the state file and the plugin and marketplace records
-# (known_marketplaces.json, installed_plugins.json). The plugins themselves, the retired skill folders, ~/.claude/photo-edit
-# and the Kotlin server are not backed up.
-# Bumping the id runs the clean slate again on every PC, and its fresh settings.json wipes other apps' entries again,
-# another app's statusLine included, which every other install keeps (#209).
-$cleanSlateId = '2026-11-28'
+# ---- The state file and the marketplaces ----
+# ~/.claude/claude-setup-state.json holds what a run records for the next one and for -Check. A key no step reads any
+# more (the retired reset's, #452) stays as it is: these read or set one key and keep every other.
 
+# One key of the state file, or $null when the file or the key is missing or the file cannot be read.
 function Get-StateValue([string]$statePath, [string]$name) {
   if (-not (Test-Path -LiteralPath $statePath)) { return $null }
   try { $state = Read-Utf8 $statePath | ConvertFrom-Json } catch { return $null }
@@ -980,43 +967,6 @@ function Set-StateValue([string]$statePath, [string]$name, $value) {
   if ($null -eq $state) { $state = [pscustomobject]@{} }
   $state | Add-Member -NotePropertyName $name -NotePropertyValue $value -Force
   Write-Utf8NoBom $statePath (($state | ConvertTo-Json -Depth 20) + "`n")
-}
-
-# Uninstalls every plugin `claude plugin list --json` shows at user scope. Claude Code's own bundled plugins (@builtin) and
-# the session (@inline) and claude.ai (@synced) ones are not the setup's, so they stay. A plugin at project or local scope
-# is not touched: it comes back as Elsewhere (Id, Scope, Path, Errors: the entry's errors, such as "enabled in project
-# settings but isn't installed") for the caller to print. $claude runs the CLI: a scriptblock that gets the arguments,
-# so a test can pass a fake. A failed uninstall, or a list that cannot be read, is added to $failed. A plugin in $keep at
-# user scope is not uninstalled: it comes back in Kept.
-function Remove-AllUserPlugins([scriptblock]$claude = { & claude @args }, $failed = $null, [string[]]$keep = @()) {
-  $r = [pscustomobject]@{ Removed = @(); Elsewhere = @(); Kept = @() }
-  try {
-    # An empty string goes through ConvertFrom-Json without an error, so a CLI that failed and printed nothing would read
-    # as "no plugins" and the reset would be recorded as done.
-    $c = Invoke-Git $claude @('plugin', 'list', '--json')   # UTF-8, as git's output (Invoke-Git)
-    $text = ($c.Lines -join "`n").Trim()
-    if ($c.Code -ne 0 -or -not $text) { throw 'plugin list failed' }
-    $parsed = $text | ConvertFrom-Json
-    $listed = @($parsed | ForEach-Object { $_ } | Where-Object { $_ -and $_.id })   # Windows PowerShell 5.1 returns a JSON array as one object
-  } catch {
-    if ($null -ne $failed) { $failed.Add('plugin list: the claude CLI printed no readable JSON') }
-    return $r
-  }
-  foreach ($p in $listed) {
-    $id = [string]$p.id
-    if ($id -match '@(builtin|inline|synced)$') { continue }
-    if ($p.scope -eq 'user' -and @($keep | Where-Object { $_ }) -contains $id) { $r.Kept += $id }
-    elseif ($p.scope -eq 'user') {
-      $global:LASTEXITCODE = 0
-      & $claude plugin uninstall $id --scope user 2>&1 | Out-Null
-      if ($LASTEXITCODE -eq 0) { $r.Removed += $id } elseif ($null -ne $failed) { $failed.Add("uninstall $id") }
-    } elseif ($p.scope -eq 'project' -or $p.scope -eq 'local') {
-      $errors = @()
-      if ($p.PSObject.Properties['errors']) { $errors = @($p.errors | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
-      $r.Elsewhere += [pscustomobject]@{ Id = $id; Scope = [string]$p.scope; Path = [string]$p.projectPath; Errors = $errors }
-    }
-  }
-  return $r
 }
 
 # The names of the known plugin marketplaces, from `claude plugin marketplace list --json`; when that prints nothing
@@ -1037,51 +987,6 @@ function Get-MarketplaceNames([scriptblock]$claude = { & claude @args }, [string
   }
   if ($null -eq $names) { return $null }
   return ,$names   # the comma keeps an empty list from reaching the caller as $null
-}
-
-# Removes every known plugin marketplace but those in $keep, the names from Get-MarketplaceNames. Returns the names it
-# removed; a failed removal is added to $failed.
-function Remove-Marketplaces([scriptblock]$claude = { & claude @args }, [string]$knownPath = '', [string[]]$keep = @('claude-plugins-official'), $failed = $null) {
-  $names = Get-MarketplaceNames $claude $knownPath
-  $removed = @()
-  if ($null -eq $names) {
-    # Neither the CLI nor the file said which marketplaces exist: not knowing is a failure, so the reset runs again.
-    if ($null -ne $failed) { $failed.Add('marketplace list: the claude CLI printed no readable JSON and known_marketplaces.json gave no names') }
-    return $removed
-  }
-  foreach ($n in @($names)) {
-    if (-not $n -or @($keep) -contains $n) { continue }
-    $global:LASTEXITCODE = 0
-    & $claude plugin marketplace remove $n 2>&1 | Out-Null
-    if ($LASTEXITCODE -eq 0) { $removed += $n } elseif ($null -ne $failed) { $failed.Add("marketplace remove $n") }
-  }
-  return $removed
-}
-
-# Deletes every file under ~/.claude/agents and ~/.claude/CLAUDE.md. Returns what it removed, as paths under $claudeDir.
-function Remove-ClaudeAgentsAndRules([string]$claudeDir) {
-  $removed = @()
-  $agents = Join-Path $claudeDir 'agents'
-  if (Test-Path -LiteralPath $agents -PathType Container) {
-    $agents = (Get-Item -LiteralPath $agents).FullName   # the resolved spelling, which the children's FullName share
-    foreach ($f in @(Get-ChildItem -LiteralPath $agents -File -Recurse -Force)) {
-      Remove-Item -LiteralPath $f.FullName -Force
-      $removed += 'agents/' + $f.FullName.Substring($agents.Length).TrimStart('\', '/').Replace('\', '/')
-    }
-  }
-  $rules = Join-Path $claudeDir 'CLAUDE.md'
-  if (Test-Path -LiteralPath $rules -PathType Leaf) { Remove-Item -LiteralPath $rules -Force; $removed += 'CLAUDE.md' }
-  return $removed
-}
-
-# Deletes each folder in $names under $parent. Returns the names it removed; every other folder stays.
-function Remove-NamedFolders([string[]]$names, [string]$parent) {
-  $removed = @()
-  foreach ($n in $names) {
-    $p = Join-Path $parent $n
-    if (Test-Path -LiteralPath $p -PathType Container) { Remove-Item -LiteralPath $p -Recurse -Force; $removed += $n }
-  }
-  return $removed
 }
 
 # The skill folders step 3 copies into ~/.claude/skills: each folder under $repo\skills that holds a SKILL.md, then the
@@ -1108,11 +1013,11 @@ function Install-UserSkills([string[]]$sources, [string]$skillsDir) {
   }
 }
 
-# Skill folders under ~/.claude/skills that the setup has retired, taken off on every run (not once, as the clean slate's
-# are): app-icon, the retired icon-creator agent's, which designer-app-icons replaced (#199). Its override left the
-# template with it, so a folder left behind would load as an active skill. Then the five designer skills, which the
-# designer plugin holds now as designer:app-icons and so on (#292, spec #285), so no session but the designer's lists them.
-# Then setup-check, which claude-setup's project plugin holds now as setup:setup-check, run through `lead` (#296, #298).
+# Skill folders under ~/.claude/skills that the setup has retired, taken off on every run: app-icon, the retired
+# icon-creator agent's, which designer-app-icons replaced (#199). Its override left the template with it, so a folder
+# left behind would load as an active skill. Then the five designer skills, which the designer plugin holds now as
+# designer:app-icons and so on (#292, spec #285), so no session but the designer's lists them. Then setup-check,
+# which claude-setup's project plugin holds now as setup:setup-check, run through `lead` (#296, #298).
 $retiredSkills = @('app-icon', 'designer-app-icons', 'designer-brief', 'designer-loop', 'designer-photoshop', 'designer-taste', 'setup-check')
 
 # Copies each folder in $names found under $skillsDir into $backup\skills, then deletes it; every other skill stays.
@@ -1194,13 +1099,6 @@ function Update-ProcessPath([string]$registryPath = (Get-RegistryPath)) {
   $env:Path = Join-PathEntries $env:Path $registryPath
 }
 
-# A ';'-separated Path without $entry: every entry equal to it (ignoring slash style, trailing slash and case, %VARS%
-# expanded on both sides) is dropped. Other entries keep their order and spelling; empty ones go.
-function Remove-PathEntry([string]$current, [string]$entry) {
-  $key = Format-DirKey ([Environment]::ExpandEnvironmentVariables($entry))
-  (@(($current -split ';') | Where-Object { $_.Trim() -and (Format-DirKey ([Environment]::ExpandEnvironmentVariables($_))) -ne $key })) -join ';'
-}
-
 # The user32 SendMessageTimeout that Send-EnvironmentChange calls, made once per process (C# that compiles under Windows
 # PowerShell 5.1 and 7). Returns the type.
 function Add-EnvironmentBroadcastType {
@@ -1223,34 +1121,12 @@ function Send-EnvironmentChange {
   } catch { return $false }
 }
 
-# Takes $dir off the USER Path (HKCU\<subKey>\Path, read and written raw, in its own registry kind, so %VARS% in other
-# entries stay unexpanded; never the machine Path) and, for the real Environment key, off this process's Path. Returns $true when the
-# registry changed. $subKey is a parameter so a test can use a scratch key. A change runs $notify, or with none, for the
-# real Environment key only, Send-EnvironmentChange (a test's scratch key never tells every window).
-function Remove-UserPathEntry([string]$dir, [string]$subKey = 'Environment', [scriptblock]$notify = $null) {
-  $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($subKey, $true)
-  if (-not $key) { return $false }
-  $changed = $false
-  try {
-    $cur = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-    $want = Format-DirKey ([Environment]::ExpandEnvironmentVariables($dir))
-    if (@($cur -split ';' | Where-Object { $_.Trim() -and (Format-DirKey ([Environment]::ExpandEnvironmentVariables($_))) -eq $want }).Count -gt 0) {
-      # Written back as the kind it was: a plain string stays one, anything else is the usual ExpandString.
-      $kind = $key.GetValueKind('Path')
-      if ($kind -ne [Microsoft.Win32.RegistryValueKind]::String) { $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString }
-      $key.SetValue('Path', (Remove-PathEntry $cur $dir), $kind)
-      $changed = $true
-    }
-  } finally { $key.Close() }
-  if ($subKey -eq 'Environment') { $env:Path = Remove-PathEntry $env:Path $dir }
-  if ($changed) { if ($notify) { & $notify } elseif ($subKey -eq 'Environment') { [void](Send-EnvironmentChange) } }
-  return $changed
-}
-
-# Puts $dir at the end of the USER Path, as Remove-UserPathEntry takes it off: read and written raw in its own kind (a
-# missing value is made an ExpandString), never the machine Path, and for the real Environment key this process's Path
-# too. An entry equal to it in any slash style, case or trailing slash, or once its %VARS% are expanded, counts as
-# there. Returns $true when the registry changed, and tells Windows of a change as Remove-UserPathEntry does.
+# Puts $dir at the end of the USER Path (HKCU\<subKey>\Path), read and written raw in its own registry kind, so %VARS%
+# in other entries stay unexpanded (a missing value is made an ExpandString; a plain string stays one), never the
+# machine Path, and for the real Environment key this process's Path too. An entry equal to it in any slash style, case
+# or trailing slash, or once its %VARS% are expanded, counts as there. Returns $true when the registry changed. $subKey
+# is a parameter so a test can use a scratch key. A change runs $notify, or with none, for the real Environment key
+# only, Send-EnvironmentChange (a test's scratch key never tells every window).
 function Add-UserPathEntry([string]$dir, [string]$subKey = 'Environment', [scriptblock]$notify = $null) {
   $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($subKey)
   $changed = $false
@@ -1269,161 +1145,9 @@ function Add-UserPathEntry([string]$dir, [string]$subKey = 'Environment', [scrip
   return $changed
 }
 
-# Removes the Kotlin language server the old installer put under $root (<root>\<version>, and the shim folder <root>\bin with
-# kotlin-lsp.cmd) and the shim folder from the user Path. Returns what it removed.
-function Remove-KotlinLsp([string]$root, [string]$subKey = 'Environment') {
-  $done = @()
-  if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force; $done += $root }
-  if (Remove-UserPathEntry (Join-Path $root 'bin') $subKey) { $done += "$(Join-Path $root 'bin') (user Path entry)" }
-  return $done
-}
-
-# clean_slate.py edits ~/.claude.json (drops claudeInChromeDefaultEnabled and every project's disabledMcpServers) and takes
-# the keys the retired mcp_off.py and chrome_off.py kept out of the state file. $python runs Python (a scriptblock that gets
-# the arguments). Returns Ok and the lines the script printed.
-function Clear-ClaudeJson([string]$script, [string]$claudeJson, [string]$statePath, [scriptblock]$python = { & python -S @args }) {
-  $global:LASTEXITCODE = 0
-  $out = @(& $python $script $claudeJson $statePath 2>&1 | ForEach-Object { "$_" })
-  [pscustomobject]@{ Ok = ($LASTEXITCODE -eq 0); Lines = $out }
-}
-
-# Which reset steps are finished: the state file's "cleanSlateSteps" maps a step's name to the reset id. A run that repeats
-# the reset after a failure skips the finished steps, so what was added since (a new CLAUDE.md, an agent, a settings key,
-# a connector switched off) stays and only the failed steps run again. A finished reset drops the map for "cleanSlate".
-function Test-CleanSlateStep([string]$statePath, [string]$id, [string]$name) {
-  $steps = Get-StateValue $statePath 'cleanSlateSteps'
-  return ($null -ne $steps -and $null -ne $steps.PSObject.Properties[$name] -and [string]$steps.PSObject.Properties[$name].Value -eq $id)
-}
-
-function Set-CleanSlateStep([string]$statePath, [string]$id, [string]$name) {
-  $steps = Get-StateValue $statePath 'cleanSlateSteps'
-  if ($steps -isnot [System.Management.Automation.PSCustomObject]) { $steps = [pscustomobject]@{} }
-  $steps | Add-Member -NotePropertyName $name -NotePropertyValue $id -Force
-  Set-StateValue $statePath 'cleanSlateSteps' $steps
-}
-
-# Removes one key of the state file and keeps every other key.
-function Remove-StateValue([string]$statePath, [string]$name) {
-  if (-not (Test-Path -LiteralPath $statePath)) { return }
-  $state = Read-Utf8 $statePath | ConvertFrom-Json
-  if ($state -and $state.PSObject.Properties[$name]) {
-    $state.PSObject.Properties.Remove($name)
-    Write-Utf8NoBom $statePath (($state | ConvertTo-Json -Depth 20) + "`n")
-  }
-}
-
-# The whole reset, once per PC. Returns Skipped (the state file already holds $id), Lines (Text, Kind: info, none or warn),
-# and Failures. Each step is tried even when an earlier one fails. A step that adds no failure is recorded as done and does
-# not run again (Set-CleanSlateStep); "cleanSlate" is written once every step is done.
-function Invoke-CleanSlate([string]$id, [string]$claudeDir, [string]$claudeJson, [string]$statePath, [string]$repoDir, $template,
-                           [string]$kotlinRoot, [string]$pyScript, [scriptblock]$claude = { & claude @args },
-                           [scriptblock]$python = { & python -S @args }, [string]$pathSubKey = 'Environment',
-                           [string]$setupPlugin = '') {
-  $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 throws on a native command's stderr under 'Stop'
-  $cleanSlateSkills = @('underwater-photoshop', 'find-skills', 'codex')   # folders under ~/.claude/skills; photo-edit is a folder of ~/.claude itself
-  $keepMarketplace = 'claude-plugins-official'
-  # better-tui, which the installer no longer installs (#418, spec #409, the owner's Q27): one on the PC is the user's
-  # own, at any scope, so it and its marketplace stay.
-  $userPlugin = 'better-tui@rotemgrinhut'
-  $userMarketplace = 'rotemgrinhut'
-  $r =[pscustomobject]@{ Skipped = $false; Lines = (New-Object 'System.Collections.Generic.List[object]'); Failures = (New-Object 'System.Collections.Generic.List[string]') }
-  if ((Get-StateValue $statePath 'cleanSlate') -eq $id) { $r.Skipped = $true; return $r }
-  $line = { param([string]$text, [string]$kind = 'info') $r.Lines.Add([pscustomobject]@{ Text = $text; Kind = $kind }) }
-  # Runs one step's body unless an earlier run finished it, and records it as done when the body adds no failure.
-  $step = {
-    param([string]$stepName, [string]$label, [scriptblock]$body)
-    if (Test-CleanSlateStep $statePath $id $stepName) { & $line "${label}: done by an earlier run" 'none'; return }
-    $before = $r.Failures.Count
-    try { & $body } catch { $r.Failures.Add("clean slate: ${label}: $($_.Exception.Message)") }
-    if ($r.Failures.Count -eq $before) {
-      try { Set-CleanSlateStep $statePath $id $stepName } catch { $r.Failures.Add("clean slate: ${label}: done, but not recorded in the state file: $($_.Exception.Message)") }
-    }
-  }
-
-  # 1. Plugins at user scope, but $setupPlugin, which the setup keeps on there (Install-UserPlugin), and $userPlugin, the
-  # user's own; the others are listed with the command to run in their project, but $setupPlugin at project scope, which
-  # the setup uninstalls itself, and $userPlugin, which stays at every scope.
-  & $step 'plugins' 'plugins' {
-    $failed = New-Object 'System.Collections.Generic.List[string]'
-    # Each kept plugin's id and its owner, the word the lines name it by; the ids match in any case, as
-    # Remove-AllUserPlugins' keep list does.
-    $owners = @{ $userPlugin = 'user' }
-    if ($setupPlugin) { $owners[$setupPlugin] = 'setup' }
-    $pl = Remove-AllUserPlugins $claude $failed @($owners.Keys)
-    foreach ($p in $pl.Removed) { & $line "uninstalled plugin $p" }
-    foreach ($p in $pl.Kept) { & $line "plugin $p is the $($owners[$p])'s own, at user scope; kept" 'none' }
-    foreach ($e in $pl.Elsewhere) {
-      $owner = $owners[[string]$e.Id]   # [string]: a hashtable refuses a $null index
-      if ($owner -eq 'setup' -and $e.Scope -eq 'project') {
-        & $line "plugin $($e.Id) is the setup's own, at project scope in $($e.Path); the setup uninstalls it there and keeps it at user scope" 'none'
-        continue
-      }
-      if ($owner -eq 'user') {
-        & $line "plugin $($e.Id) is the user's own, at $($e.Scope) scope in $($e.Path); kept" 'none'
-        continue
-      }
-      & $line "plugin $($e.Id) is installed at $($e.Scope) scope in $($e.Path); not touched, though step 2 removes its marketplace. To remove it: cd `"$($e.Path)`"; claude plugin uninstall $($e.Id) --scope $($e.Scope)" 'warn'
-    }
-    foreach ($f in $failed) { $r.Failures.Add("clean slate: $f"); & $line "failed: $f" 'warn' }
-    if ($pl.Removed.Count -eq 0 -and $pl.Elsewhere.Count -eq 0 -and $pl.Kept.Count -eq 0 -and $failed.Count -eq 0) { & $line 'no user plugins to uninstall' 'none' }
-  }
-
-  # 2. Marketplaces
-  & $step 'marketplaces' 'marketplaces' {
-    $failed = New-Object 'System.Collections.Generic.List[string]'
-    $gone = @(Remove-Marketplaces $claude (Join-Path $claudeDir 'plugins\known_marketplaces.json') @($keepMarketplace, $userMarketplace) $failed)
-    foreach ($n in $gone) { & $line "removed marketplace $n" }
-    foreach ($f in $failed) { $r.Failures.Add("clean slate: $f"); & $line "failed: $f" 'warn' }
-    if ($gone.Count -eq 0 -and $failed.Count -eq 0) { & $line "no marketplace besides $keepMarketplace and $userMarketplace" 'none' }
-  }
-
-  # 3. Custom agents and the global CLAUDE.md
-  & $step 'agents' 'agents and CLAUDE.md' {
-    $gone = @(Remove-ClaudeAgentsAndRules $claudeDir)
-    foreach ($n in $gone) { & $line "deleted ~/.claude/$n" }
-    if ($gone.Count -eq 0) { & $line 'no custom agents or ~/.claude/CLAUDE.md' 'none' }
-  }
-
-  # 4. Skill folders of retired things
-  & $step 'skills' 'skill folders' {
-    $gone = @(Remove-NamedFolders $cleanSlateSkills (Join-Path $claudeDir 'skills') | ForEach-Object { "skills/$_" }) + @(Remove-NamedFolders @('photo-edit') $claudeDir)
-    foreach ($n in $gone) { & $line "deleted ~/.claude/$n" }
-    if ($gone.Count -eq 0) { & $line 'no retired skill folders' 'none' }
-  }
-
-  # 5. Kotlin language server
-  & $step 'kotlin' 'Kotlin language server' {
-    $gone = @(Remove-KotlinLsp $kotlinRoot $pathSubKey)
-    foreach ($n in $gone) { & $line "removed Kotlin language server: $n" }
-    if ($gone.Count -eq 0) { & $line 'no Kotlin language server' 'none' }
-  }
-
-  # 6. ~/.claude.json and the state file
-  & $step 'claudeJson' 'clean_slate.py' {
-    $cj = Clear-ClaudeJson $pyScript $claudeJson $statePath $python
-    foreach ($l in $cj.Lines) { if ($l.Trim()) { & $line $l.Trim() } }
-    if (-not $cj.Ok) { $r.Failures.Add("clean slate: clean_slate.py failed: $($cj.Lines -join ' ')") }
-  }
-
-  # 7. settings.json, fresh from the template (the CLI may have rewritten it while uninstalling, so this goes last)
-  & $step 'settings' 'settings.json' {
-    $fresh = Merge-ClaudeSettings ([pscustomobject]@{}) $template $repoDir
-    $settingsFile = Join-Path $claudeDir 'settings.json'
-    New-Item -ItemType Directory -Force (Split-Path $settingsFile) | Out-Null
-    Write-Utf8NoBom $settingsFile (($fresh | ConvertTo-Json -Depth 20) + "`n")
-    & $line 'wrote ~/.claude/settings.json fresh from the template'
-  }
-
-  if ($r.Failures.Count -eq 0) {
-    Set-StateValue $statePath 'cleanSlate' $id
-    Remove-StateValue $statePath 'cleanSlateSteps'
-  }
-  return $r
-}
-
 # ---- The global rules file ----
-# The repo's global/CLAUDE.md is the one user-level rules file, written to ~/.claude/CLAUDE.md on every run after the clean
-# slate (whose step 3 deletes the old one, once per PC). The installer copies whatever the source holds.
+# The repo's global/CLAUDE.md is the one user-level rules file, written to ~/.claude/CLAUDE.md on every run when missing
+# or different, the file it replaces into the run's backup. The installer copies whatever the source holds.
 
 # $dest (~/.claude/CLAUDE.md) against $source (the repo's global/CLAUDE.md), byte for byte: 'same', 'missing' (no $dest),
 # 'differs', or 'no source' (the clone has no global/CLAUDE.md). Reads only, so -Check uses it.
@@ -3110,9 +2834,8 @@ function Update-LeadPluginRecord([string]$statePath, [string[]]$ids, [string]$us
 # before it was installed (agent-wiki claude-setup/2026-12-04-designer-agent.md): the installer keeps a checkout of its
 # repo at that commit and adds the checkout as a local marketplace. Claude Code's own pin, a `#<ref>` on the add, cannot
 # hold it: 2.1.336 clones a ref with `git clone --branch`, which takes no commit id (a full one only behind a feature
-# flag), and the repo has no tag at that commit. The step runs on every run, after the clean slate, which uninstalls
-# every user plugin and removes every marketplace but claude-plugins-official once per PC. Each function takes the CLI,
-# git and the paths as parameters, so the tests run them on a fake `claude`, a scratch repo and scratch folders.
+# flag), and the repo has no tag at that commit. The step runs on every run. Each function takes the CLI, git and the
+# paths as parameters, so the tests run them on a fake `claude`, a scratch repo and scratch folders.
 
 # logo-design's marketplace, its repo, the commit read on 2026-12-04 and the checkout in $designerTools. Moving the pin
 # needs a fresh read of the new commit's scripts first.
@@ -4817,18 +4540,7 @@ if (-not $Check) {
   Write-Step "Backing up current config to $backup"
   Backup-ClaudeConfig $claudeDir $claudeJson $backup
 
-  # 2. Clean slate, once per PC (see Invoke-CleanSlate): plugins, marketplaces, agents, the global CLAUDE.md, the Kotlin
-  # language server and the ~/.claude.json toggles this setup once installed go; settings.json is written fresh.
-  Write-Step 'Clean slate (once per PC)'
-  $cs = Invoke-CleanSlate $cleanSlateId $claudeDir $claudeJson (Join-Path $claudeDir 'claude-setup-state.json') $repo $template `
-    (Join-Path $env:LOCALAPPDATA 'Programs\kotlin-lsp') (Join-Path $repo 'clean_slate.py') -setupPlugin $mattPlugin
-  if ($cs.Skipped) { Write-Color "    already done on this PC ($cleanSlateId)" 244 }
-  foreach ($l in $cs.Lines) {
-    if ($l.Kind -eq 'none') { Write-Color "    $($l.Text)" 244 }
-    elseif ($l.Kind -eq 'warn') { Write-Color "    $($l.Text)" 228 }
-    else { Write-Host "    $($l.Text)" }
-  }
-  foreach ($f in $cs.Failures) { Write-Color "    $f" 203; $failures += $f }
+  # 2. No reset step since #452 (the help above): the keys an earlier run's reset wrote to the state file stay, unread.
 
   # 3. Copy files
   # No statusbar.py and no theme any more (#324): the better-tui mod draws the bar.
@@ -4866,9 +4578,8 @@ if (-not $Check) {
     $failures += "saved workflows: could not write ${workflowsDir}: $($_.Exception.Message)"
   }
 
-  # 3b. The global rules file, on every run and after the clean slate: its step 3 deletes the old ~/.claude/CLAUDE.md
-  # once per PC, so a PC's first run deletes the old file and writes the repo's. A missing source fails the
-  # `Global rules file` row below.
+  # 3b. The global rules file, on every run: written when missing or different, the file it replaces into the backup.
+  # A missing source fails the `Global rules file` row below.
   Write-Step 'Global rules file'
   try {
     $rules = Install-GlobalRules $rulesSource $rulesPath $backup
@@ -5252,11 +4963,10 @@ if (-not $Check) {
   # 10c. Matt Pocock's plugin (spec #285), on every run: installed and turned on at user scope (C28), then, once a fresh
   # read shows it on there with no error, each install of it at project scope uninstalled in its clone, whose tracked
   # .claude/settings.json gets its bytes back (C25), or in its folder made again when that is gone (a removed worktree,
-  # #370); until then those installs stay, the PC's only copy that loads. After the clean slate (step 2), which writes
-  # settings.json fresh once per PC, and after every settings.json write above: adding the marketplace declares it in
-  # ~/.claude/settings.json. The CLI runs in ~/.claude/plugins, no clone. The row below fails while it is not on at user
-  # scope with no error, and each failure prints in red here; the ones the row cannot show (RunFailures: a failed
-  # uninstall, a folder made for one and left) fail the run.
+  # #370); until then those installs stay, the PC's only copy that loads. After every settings.json write above: adding
+  # the marketplace declares it in ~/.claude/settings.json. The CLI runs in ~/.claude/plugins, no clone. The row below
+  # fails while it is not on at user scope with no error, and each failure prints in red here; the ones the row cannot
+  # show (RunFailures: a failed uninstall, a folder made for one and left) fail the run.
   Write-Step "Matt Pocock's plugin ($mattPlugin)"
   try {
     $mattNow = Install-UserPlugin $mattPlugin $mattMarketplace $mattMarketplaceSource $knownMarketplaces $settingsPath (Join-Path $claudeDir 'plugins')
@@ -5269,10 +4979,9 @@ if (-not $Check) {
   foreach ($g in @($mattNow.Gone)) { Write-Color "    an install at project scope from $g, which is gone: its record stays and loads nothing" 244 }
   if (-not @($mattNow.Done).Count -and -not @($mattNow.Failures).Count) { Write-Color '    installed and on at user scope' 244 }
 
-  # 10d. The designer plugins (#201), on every run: after the clean slate (step 2), which uninstalls every user plugin,
-  # removes every marketplace but claude-plugins-official and writes settings.json fresh once per PC, and after every
-  # settings.json write above. logo-design from its checkout at the pin and frontend-design, each installed and off at
-  # user scope; the designer settings file turns them on. A failure is the `Designer plugins` row's.
+  # 10d. The designer plugins (#201), on every run, after every settings.json write above. logo-design from its
+  # checkout at the pin and frontend-design, each installed and off at user scope; the designer settings file turns
+  # them on. A failure is the `Designer plugins` row's.
   Write-Step 'Designer plugins (logo-design, frontend-design)'
   try {
     $designerPlugins = Install-DesignerPlugins @(Get-DesignerPlugins) $designerPin $knownMarketplaces $settingsPath

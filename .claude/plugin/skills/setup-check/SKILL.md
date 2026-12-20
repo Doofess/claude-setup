@@ -37,20 +37,21 @@ Proves every shell on this PC shows the same setup, and repairs drift. Run every
    | `Photoshop` reads `kept` (`not installed`) | Nothing to do: the designer's Photoshop edits need the PC that has it. On this PC it still cuts out with `cutout.py` (rembg) and resizes or converts with ImageMagick. The installer only reads which Photoshop is newest, and never installs or updates it. |
    | `Status line command` reads `kept` | Nothing to do: another app's status line, kept by the installer. Name its command from the row's Actual as theirs. |
 
-7. **Clean slate.** The `cleanSlate` key in the state file (read it like `repo` in step 1) must equal `$cleanSlateId` in
-   the clone's `install.ps1` (another value is an older reset), and `cleanSlateSteps` must be gone (it lists the steps
-   of an unfinished reset). Then `claude plugin list --json` must show no user-scope plugin besides `better-tui@rotemgrinhut`, the designer plugins
-   (`Get-DesignerPlugins` in `install.ps1`), Matt's, the state file's `leadPlugins` (from `-Project`; missing means none)
-   and the ones the installer leaves alone: `@builtin` (Claude Code's own), `@inline` (session) and `@synced` (claude.ai);
-   `~/.claude/skills` must hold every folder of `<repo>\skills` with a `SKILL.md`, and `pre-merge-review`, with
-   claude.ai's `synced` allowed but never required, since the template's sync switches move synced skills and plugins to
-   `.trash` at the next launch (Claude Code 2.1.340, the setting's description), and no `underwater-photoshop`, `find-skills` or `codex`, nor `app-icon`, `designer-app-icons`, `designer-brief`, `designer-loop`, `designer-photoshop`, `designer-taste` or `setup-check` (the `Retired skills`
-   row: step 5 backs them up and removes them); `~/.claude/agents` no `designer.md` or `design-critic.md` (`Retired agents`);
-   `~/.claude/settings.json` must have no `deniedMcpServers`, and in `enabledPlugins` only Matt's and `better-tui@rotemgrinhut` as `true` and the
-   designer plugins and `leadPlugins` as `false`. A missing key or a leftover means the one-time reset did not finish:
-   repair with step 5 and read its `Clean slate` lines. A plugin or agent the user adds on purpose later is theirs, and
-   so is every `hooks` entry in `settings.json` (the user's or another app's): report each one and leave it. This prints
-   each hook's event, matcher and command, one per line, in either engine (keys that differ only in case make it throw:
+7. **User level.** Read the user-scope plugins in `claude plugin list --json`, `enabledPlugins` in
+   `~/.claude/settings.json`, `~/.claude/skills` and `~/.claude/agents`. Each row says what to find and what closes a gap:
+
+   | What | Expected | A gap's repair |
+   |---|---|---|
+   | Matt's `mattpocock-skills@claude-plugins-official` | at user scope, `true` | step 5 |
+   | The designer plugins (`Get-DesignerPlugins` in `install.ps1`) | at user scope, `false` | step 5 |
+   | Each id in the state file's `leadPlugins` (read it like `repo` in step 1; missing means none) | at user scope, `false` | `pwsh -NoProfile -File "<repo>\install.ps1" -Project "<clone>"`, `<clone>` the clone whose `.claude/<name>-settings.json` turns it on (`<repo>` for `claude-setup-settings.json`); with that clone unknown, report the id |
+   | `~/.claude/skills`: every folder of `<repo>\skills` with a `SKILL.md`, and `pre-merge-review` | present | step 5 |
+   | `~/.claude/skills`: `app-icon`, `designer-app-icons`, `designer-brief`, `designer-loop`, `designer-photoshop`, `designer-taste`, `setup-check` (`Retired skills`) | gone | step 5, which backs them up first |
+   | `~/.claude/agents`: `designer.md`, `design-critic.md` (`Retired agents`) | gone | step 5, which backs them up first |
+   | The user's own `better-tui@rotemgrinhut`; `@builtin` (Claude Code's own), `@inline` (session) and `@synced` (claude.ai) plugins; claude.ai's `synced` skill | allowed, never required (the template's sync switches move synced skills and plugins to `.trash` at the next launch, Claude Code 2.1.340) | none: fine as it is |
+   | Any other plugin, `enabledPlugins` entry or agent, a `deniedMcpServers` list, every `hooks` entry in `settings.json` | the user's or another app's | none: report each one and leave it |
+
+   This prints each hook's event, matcher and command, one per line, in either engine (keys that differ only in case make it throw:
    fix those first, as the `Claude Code settings` row names them):
    `(Get-Content "$HOME\.claude\settings.json" -Raw -Encoding UTF8 | ConvertFrom-Json).hooks.PSObject.Properties | ForEach-Object { $e = $_.Name; foreach ($m in $_.Value) { foreach ($k in $m.hooks) { "$e | $($m.matcher) | $($k.command)" } } }`.
 8. **Global layer.** The matrix's `Global rules file`, `Saved workflows`, `agent-wiki`, `Repo commit identity`, `Wiki commit identity`,

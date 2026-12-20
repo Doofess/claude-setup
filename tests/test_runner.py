@@ -842,7 +842,7 @@ class OneFileCommandTest(unittest.TestCase):
 
     def test_every_test_module_imports_by_its_dotted_name_from_the_root(self):
         modules = sorted(n[:-3] for n in os.listdir(TESTS) if re.match(r"test.*\.py$", n))
-        self.assertIn("test_clean_slate", modules)
+        self.assertIn("test_roster", modules)
         for module in modules:
             with self.subTest(module=module):
                 p = run("-c", "import tests.%s" % module)
@@ -853,7 +853,7 @@ class RerunByIdTest(unittest.TestCase):
     """A failure the runner prints is rerun by its id with `tests.` in front, from the root (test-runner's rerun)."""
 
     def test_every_id_the_runner_lists_names_the_module_its_test_lives_in(self):
-        # #104 item 4: per_engine() built its classes inside test_install, so 48 clean-slate ids named that module.
+        # #104 item 4: per_engine() built its classes inside test_install, so 48 ids of another module's tests named that one.
         listed = run(RUNNER, "--list")
         self.assertEqual(listed.returncode, 0, listed.stderr)
         ids = listed.stdout.split()
