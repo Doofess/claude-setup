@@ -26,7 +26,7 @@ import { nerdFont, terminalFont, vscodeFont, vscodeSettings } from './font'
 import { type AgentColour, chipFill, chipOf, conversions, correct, diffInk, kindOf, PILL_COLOUR, palette, REFERENCE, REFERENCE_COLOURS, tracks, type Palette, type Role } from './colour'
 import { addPlugin, colourOf, type Definitions, definitions, keptColour, lookedUpBefore } from './definitions'
 import { diffTree, patchOf } from './diff'
-import { groupTree, noticeTree, shellTree } from './results'
+import { callRow, fetchTree, groupTree, noticeTree, readTree, searchTree, shellTree } from './results'
 import { folders, noColourIn } from './home'
 import { type Found, themeFor, type Themed } from './theme'
 
@@ -1818,6 +1818,16 @@ export const register: Register = on => {
   const shells = new Set<string>()
   const all = () => [...shells]
 
+  // The calls whose rows an expanded group (--verbose, a group a hook unfolded) lists: those rows draw their results
+  // inline and get no ToolResult, so the ToolUse hook leaves them to the engine (#419). A ui.render hook may not write
+  // $.state, so the ToolGroup hook keeps them here. This leans on the group being drawn before its rows: 2.1.353 raised
+  // the ToolGroup first in every picture engine-scout took (agent-wiki
+  // shared/notes/claude-code/2026-12-20-q419-group-lines-verbose-webfetch-2.1.353.md, Q2; six demos, a reload or a
+  // scroll not tried). A hot reload empties the set until the group is drawn again.
+  const inlineRows = new Set<string>()
+  /** The most ids kept: the oldest go past it, as a row that old has long scrolled away. */
+  const INLINE_ROWS_KEPT = 2000
+
   // A call that went to the background (run_in_background, ctrl+b, a timeout) answers with the task's id.
   const backgrounded = (answer: { result?: unknown }) => {
     const id = answer.result === undefined ? undefined : (answer.result as { backgroundTaskId?: string }).backgroundTaskId
@@ -2218,7 +2228,20 @@ export const register: Register = on => {
     // shared/notes/claude-code/2026-12-20-q419-group-lines-verbose-webfetch-2.1.353.md, #443).
     const stillRunning = e.props.isRunning === true && e.props.output === undefined
 
-    // Expanded rows (ctrl+o, --verbose, an unfolded group) and tasks are the engine's.
+    // The full view (ctrl+o) in the fullscreen layout, where each call is a row of its own and its result its own
+    // ToolResult (d.ts 2.1.353 ToolGroup, 15518): the rows Claude Code's pictures show, in its words and the palette's
+    // colours (`callRow`, #419). A row an expanded group listed (`inlineRows`) draws its result inline and stays the
+    // engine's, as do the main screen's expanded rows, NO_COLOR's and the tasks'.
+    if (e.surface === 'terminal' && isExpanded === true && e.viewport?.isFullscreen === true && !inlineRows.has(e.props.tool_use_id)) {
+      const { successMark, errorMark } = await inkOf($, colouring)
+      const row =
+        successMark === undefined || errorMark === undefined
+          ? undefined
+          : callRow($.ui.resolve(e), tool, input, { isRunning: stillRunning, isErrored, isInterrupted }, e.viewport.columns, { success: successMark, error: errorMark })
+
+      return row ?? next(e)
+    }
+
     if (e.surface !== 'terminal' || isExpanded === true || tool === 'Task') {
       return next(e)
     }
@@ -2324,16 +2347,17 @@ export const register: Register = on => {
     )
   })
 
-  // A tool's result block under its row (d.ts 2.1.352 ToolResult, 15404), drawn by the mod in its own colours under any
-  // theme: an Edit or Write diff (#416, `diffTree`), and a short shell result in its folded view (#419, `shellTree`).
-  // Every other result, and one whose shape the mod does not know (`patchOf`, `shellTree`), stays the engine's, as do an
-  // error's text, the other surfaces and NO_COLOR, under which a diff's fills are its reading.
+  // A tool's result block under its row (d.ts 2.1.353 ToolResult, 15468), drawn by the mod in its own colours under any
+  // theme: an Edit or Write diff (#416, `diffTree`), and (#419, hooks/results.tsx) a shell's, a whole file's read's and a
+  // search's block in the full view and a fetch's line in the folded view. Every other result, and one whose shape the
+  // mod does not know, stays the engine's, as do an error's text (the d.ts: an errored result "draws the error text and
+  // not `output`", a text no prop holds), the other surfaces and NO_COLOR, under which a diff's fills are its reading.
   on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
     const { tool, output, isErrored, isExpanded } = e.props
-    // The palette's text and dim grey, which NO_COLOR leaves undefined, as it does every colour.
-    const { text, dim } = e.surface === 'terminal' && !isErrored ? await inkOf($, colouring) : NO_INK
+    // The palette's dim grey, which NO_COLOR leaves undefined, as it does every colour.
+    const { dim } = e.surface === 'terminal' && !isErrored ? await inkOf($, colouring) : NO_INK
 
-    if (text === undefined || dim === undefined) {
+    if (dim === undefined) {
       return next(e)
     }
 
@@ -2346,25 +2370,58 @@ export const register: Register = on => {
       return diffTree($.ui.resolve(e), hunks, { ...diff, gutter: dim, connector: dim }, columns)
     }
 
-    // A shell result's full view (ctrl+o, --verbose) shows what its folded view leaves out: the engine's.
-    const shell = (tool === 'Bash' || tool === 'PowerShell') && isExpanded !== true ? shellTree($.ui.resolve(e), output, columns, { text, dim }) : undefined
+    // Every picture of Claude Code's blocks was taken in the fullscreen layout, where its full view (ctrl+o) draws each
+    // call's row and result block apart (d.ts 2.1.353 ToolGroup, 15518) and its folded view folds a shell call, a read
+    // or a search into the count line (ToolGroup); the main screen's views, no picture shows.
+    if (e.viewport?.isFullscreen !== true) {
+      return next(e)
+    }
 
-    return shell ?? next(e)
+    const el = $.ui.resolve(e)
+    const shell = tool === 'Bash' || tool === 'PowerShell'
+    // The folded view's: a fetch's line. The full view's: a shell's, a read's and a search's blocks (a fetch's draws the
+    // reply under it, unindented, and no prop says which component draws that).
+    const block =
+      isExpanded !== true
+        ? tool === 'WebFetch'
+          ? fetchTree(el, output, { dim })
+          : undefined
+        : shell
+          ? shellTree(el, output, columns, { dim })
+          : tool === 'Read'
+            ? readTree(el, output, { dim })
+            : searchTree(el, tool, output, columns, { dim })
+
+    return block ?? next(e)
   })
 
-  // The folded line of a run of calls (d.ts 2.1.352 ToolGroup, 15459), drawn in the palette's dim grey where its calls
-  // are all reads, or one search then one read (`groupTree`): only a finished group of calls alone, folded, takes a tree of the mod's (its
-  // `isCallsOnly`, which the d.ts asks of a hook that draws a group its own way); a live group, which can show the
-  // current task's summary, an unfolded one, the other surfaces and NO_COLOR are the engine's, as is every other group.
+  // The folded line of a run of calls (d.ts 2.1.353 ToolGroup, 15523), drawn in the palette's dim grey where its calls
+  // are all reads, all shell commands, one search, or one search then one read (`groupTree`): only a finished group of
+  // calls alone, folded, takes a tree of the mod's (its `isCallsOnly`, which the d.ts asks of a hook that draws a group
+  // its own way, and which a failed call makes false: so ` · 1 failed` and a refused call's `Did not run` stay the
+  // engine's); a live group, which can show the current task's summary, an unfolded one, the other surfaces and NO_COLOR
+  // are the engine's, as is every other group.
   on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {
     const { calls, isActive, isExpanded, isCallsOnly } = e.props
+
+    // An expanded group's rows draw their results inline, with no ToolResult (d.ts 2.1.353 ToolUse `output`): their ids
+    // are kept, so the ToolUse hook leaves those rows to the engine (`inlineRows`).
+    if (e.surface === 'terminal' && isExpanded) {
+      for (const call of calls) {
+        if (call.tool_use_id !== undefined) {
+          inlineRows.add(call.tool_use_id)
+        }
+      }
+
+      capMap(inlineRows, INLINE_ROWS_KEPT)
+    }
 
     if (e.surface !== 'terminal' || isActive || isExpanded || isCallsOnly !== true) {
       return next(e)
     }
 
-    const { text, dim } = await inkOf($, colouring)
-    const tree = text === undefined || dim === undefined ? undefined : groupTree($.ui.resolve(e), calls, { text, dim })
+    const { dim } = await inkOf($, colouring)
+    const tree = dim === undefined ? undefined : groupTree($.ui.resolve(e), calls, { dim })
 
     return tree ?? next(e)
   })
@@ -2372,13 +2429,13 @@ export const register: Register = on => {
   // A notice under the logo (d.ts 2.1.352 InfoNotice, 15665), its text and command in the palette's dim grey
   // (`noticeTree`), where Claude Code draws it in the theme's; NO_COLOR leaves it the engine's.
   on('ui.render', { component: 'InfoNotice' }, async ($, e, next) => {
-    const { text, dim } = e.surface === 'terminal' ? await inkOf($, colouring) : NO_INK
+    const { dim } = e.surface === 'terminal' ? await inkOf($, colouring) : NO_INK
 
-    if (text === undefined || dim === undefined) {
+    if (dim === undefined) {
       return next(e)
     }
 
-    return noticeTree($.ui.resolve(e), e.props.text, e.props.command, { text, dim })
+    return noticeTree($.ui.resolve(e), e.props.text, e.props.command, { dim })
   })
 
   /** The cells a nested task-list row's connector takes for each level it is nested (d.ts 2.1.348, AgentRow `columns`). */
