@@ -6537,60 +6537,110 @@ class SetupCheckStaticTest(unittest.TestCase):
         text = read(*SETUP_CHECK)
         return " ".join(text[text.index("**User level.**"):text.index("\n8. ")].split())
 
-    def user_level_parts(self):
-        # The step's three parts: what the installer sets every run (a gap is a repair), what is fine as it is, and
-        # the user's or another app's (reported and left).
-        step = self.user_level_step()
-        repair, _, rest = step.partition("A gap in any of these is a repair with step 5.")
-        fine, _, theirs = rest.partition("the user's or another app's")
-        self.assertTrue(fine and theirs, step)
-        return repair, fine, theirs
+    def user_level_rows(self):
+        # Step 7's table, one (what, expected, repair) per row: what the check reads, what it must find, and what closes
+        # a gap. The repair is "step 5" (the plain install), a command, or none (the row is fine as it is, or theirs).
+        text = read(*SETUP_CHECK)
+        step = text[text.index("**User level.**"):text.index("\n8. ")]
+        rows = []
+        for line in step.splitlines():
+            cells = [c.strip() for c in line.strip().strip("|").split(" | ")]
+            if line.strip().startswith("|") and len(cells) == 3 and not set(cells[0]) <= set("-"):
+                rows.append(tuple(cells))
+        self.assertGreater(len(rows), 1, step)
+        return rows[1:]   # the header goes
 
-    def test_claude_ais_synced_skills_and_plugins_are_allowed_never_required(self):
-        # The template sets syncClaudeAiSkills and syncClaudeAiPlugins false, so a correct install has neither.
-        repair, fine, _ = self.user_level_parts()
-        self.assertIn("`synced` allowed but never required", repair)
-        self.assertIn("leaves alone: `@builtin` (Claude Code's own), `@inline` (session) and `@synced` (claude.ai)", fine)
-        self.assertNotIn("(and claude.ai's `synced`)", repair)
+    def rows_naming(self, token):
+        rows = [r for r in self.user_level_rows() if token in r[0]]
+        self.assertEqual(len(rows), 1, (token, self.user_level_rows()))
+        return rows[0]
 
-    def test_the_lead_plugins_install_project_records_are_expected_at_user_scope_and_off(self):
+    @staticmethod
+    def repair_kind(repair):
+        # "step 5" (the plain install), "command" (an install.ps1 run of its own), or None (no repair: fine or theirs).
+        if "step 5" in repair:
+            return "step 5"
+        return "command" if re.search(r"`[^`]*\"<repo>\\install\.ps1\"[^`]*`", repair) else None
+
+    def test_every_row_names_one_repair_or_none(self):
+        command = r"`[^`]*\"<repo>\\install\.ps1\"[^`]*`"
+        both = [r[0] for r in self.user_level_rows() if "step 5" in r[2] and re.search(command, r[2])]
+        self.assertEqual(both, [])
+        self.assertEqual({self.repair_kind(r[2]) for r in self.user_level_rows()}, {"step 5", "command", None})
+
+    def test_what_every_run_sets_is_required_and_repaired_by_the_plain_install(self):
+        # A plain run (step 5) installs Matt's plugin and turns it on at user scope, installs the designer plugins and
+        # turns them off there, copies the skills and removes the retired skills and agents, every run.
+        for token, expected in (("`mattpocock-skills@claude-plugins-official`", "`true`"),
+                                ("`Get-DesignerPlugins`", "`false`"), ("`pre-merge-review`", None)):
+            with self.subTest(token=token):
+                _, found, repair = self.rows_naming(token)
+                self.assertEqual(self.repair_kind(repair), "step 5")
+                if expected:
+                    self.assertIn(expected, found)
+
+    def test_lead_plugins_are_required_off_and_repaired_by_a_project_run(self):
         # PR #300 review 3: -Project installs each plugin a lead settings file turns on at user scope, off there, and
-        # records its id in the state file's `leadPlugins`; a check calling it a leftover sent it to a repair that keeps it.
-        repair = self.user_level_parts()[0]
-        plugins = repair[repair.index("`claude plugin list --json`"):repair.index("`~/.claude/skills`")]
-        self.assertIn("`leadPlugins`", plugins)
-        self.assertRegex(plugins, r"(?i)missing means none")
-        enabled = plugins[plugins.index("`enabledPlugins`"):]
-        self.assertRegex(enabled, r"`leadPlugins`[^,;]*`false`")
+        # records its id in the state file's `leadPlugins`; a check calling it a leftover sent it to a repair that keeps
+        # it. PR #457 review: only `install.ps1 -Project <clone>` installs and turns off those plugins (Invoke-ProjectPlugins,
+        # inside `if ($Project)`), so a plain run (step 5) never closed a `leadPlugins` gap and the check failed on every
+        # run. With the clone unknown, the gap is the user's to hear of.
+        what, expected, repair = self.rows_naming("`leadPlugins`")
+        self.assertRegex(what, r"(?i)missing means none")
+        self.assertIn("`false`", expected)
+        self.assertEqual(self.repair_kind(repair), "command")
+        self.assertIn("report", repair)
 
-    def test_the_users_own_mod_is_fine_at_user_scope_and_on(self):
+    @unittest.skipUnless(PWSH, "pwsh is not on PATH")
+    def test_the_lead_plugin_repair_runs_install_ps1_with_project_set_to_the_clone(self):
+        repair = self.rows_naming("`leadPlugins`")[2]
+        runs = re.findall(r"`([^`]*\"<repo>\\install\.ps1\"[^`]*)`", repair)
+        self.assertEqual(len(runs), 1, repair)
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        repo, clone = os.path.join(tmp, "my clone"), os.path.join(tmp, "a project")
+        os.makedirs(repo)
+        with open(os.path.join(repo, "install.ps1"), "w", encoding="utf-8") as f:
+            f.write("param([switch]$Check, [string]$Project)\n\"ran Check=$Check Project=$Project\"\n")
+        script = os.path.join(tmp, "run.ps1")
+        with open(script, "w", encoding="utf-8-sig") as f:
+            f.write(runs[0].replace("<repo>", repo).replace("<clone>", clone) + "\nexit $LASTEXITCODE\n")
+        r = run_engine(next(e for e in ENGINES if e[0] == "pwsh"), script)
+        self.assertEqual((r.returncode, r.stdout.strip(), r.stderr), (0, "ran Check=False Project=%s" % clone, ""))
+
+    def test_claude_ais_synced_skills_and_plugins_and_the_engines_own_are_allowed_never_repaired(self):
+        # The template sets syncClaudeAiSkills and syncClaudeAiPlugins false, so a correct install has neither; the
+        # engine's own and session plugins are none of the installer's.
+        for token in ("`synced`", "`@synced`", "`@builtin`", "`@inline`"):
+            with self.subTest(token=token):
+                self.assertIsNone(self.repair_kind(self.rows_naming(token)[2]))
+
+    def test_the_users_own_mod_is_allowed_never_repaired(self):
         # #341, then #418: the user's own better-tui, which the installer neither installs nor updates, so the check
         # allows it at user scope and on, and sends it to no repair.
-        plugin = "better-tui@rotemgrinhut"
-        repair, fine, _ = self.user_level_parts()
-        self.assertNotIn(plugin, repair)
-        self.assertRegex(fine, r"`%s`, at user scope and on" % re.escape(plugin))
+        _, _, repair = self.rows_naming("`better-tui@rotemgrinhut`")
+        self.assertIsNone(self.repair_kind(repair))
+        self.assertNotIn("report", repair)
 
-    def test_every_skill_folder_the_installer_removes_is_named_gone(self):
-        # #199 review 4: the retired skills (`Retired skills` row) must be absent, so the step that lists what
-        # `~/.claude/skills` holds names each one.
+    def test_every_skill_folder_and_agent_file_the_installer_removes_is_named_and_repaired_by_the_plain_install(self):
+        # #199 review 4: the retired skills (`Retired skills` row) must be absent, so the step names each one where a
+        # plain run removes it; the same for the retired agent files (`Retired agents`).
         text = read("install.ps1")
         names = re.findall(r"'([^']+)'", re.search(r"\$retiredSkills = @\(([^)]*)\)", text).group(1))
         self.assertIn("app-icon", names)
-        repair = self.user_level_parts()[0]
-        self.assertEqual([n for n in names if "`%s`" % n not in repair], [])
+        for name in names + ["designer.md", "design-critic.md"]:
+            with self.subTest(name=name):
+                self.assertEqual(self.repair_kind(self.rows_naming("`%s`" % name)[2]), "step 5")
 
-    def test_what_the_installer_does_not_set_is_listed_as_theirs_never_a_repair(self):
+    def test_what_the_installer_does_not_set_is_reported_as_theirs_never_repaired(self):
         # #210: another app's hooks entries are the user's: a normal install keeps them, so calling them a leftover failed
-        # every check and the repair never cleared it. #455: since #452, nothing removes another
-        # plugin, an agent or a deniedMcpServers list either, so each is theirs too.
-        repair, _, theirs = self.user_level_parts()
-        for key in ("`hooks`", "`deniedMcpServers`"):
-            self.assertNotIn(key, repair)
-            self.assertIn(key, theirs)
-        for word in ("plugin", "`enabledPlugins` entry", "agent", "command", "Report each one and leave it"):
-            self.assertIn(word, theirs)
-        self.assertNotIn("step 5", theirs)
+        # every check and the repair never cleared it. #455: since #452, nothing removes another plugin, an agent or a
+        # deniedMcpServers list either, so each is theirs too.
+        for token in ("`hooks`", "`deniedMcpServers`", "`enabledPlugins` entry"):
+            with self.subTest(token=token):
+                _, _, repair = self.rows_naming(token)
+                self.assertIsNone(self.repair_kind(repair))
+                self.assertIn("report", repair)
 
     @unittest.skipUnless(ENGINES, "no PowerShell engine on PATH")
     def test_the_hooks_command_prints_each_hooks_event_matcher_and_command(self):
