@@ -526,11 +526,12 @@ decided = "#47, #144"
 
 [feature.installer-clean-slate]
 name = "Installer clean slate"
-status = "shipped"
+status = "being removed"
+spec = "#452"
 area = "installer-dev"
 does = "Once per PC (cleanSlate 2026-11-28 in ~/.claude/claude-setup-state.json; after a failure only the failed steps repeat) uninstalls every user-scope plugin but Matt Pocock's and the user's own better-tui@rotemgrinhut (kept at every scope since #418), removes every marketplace but claude-plugins-official and better-tui's rotemgrinhut, deletes ~/.claude/agents/*, the old ~/.claude/CLAUDE.md, the underwater-photoshop, find-skills and codex skill folders and ~/.claude/photo-edit, removes the Kotlin language server and its user Path entry, drops claudeInChromeDefaultEnabled and every disabledMcpServers from ~/.claude.json under Claude Code's lock, and writes settings.json fresh from the template."
 needs = ["clean_slate.py", "the claude CLI's plugin list --json and plugin marketplace list --json"]
-decided = "#72, #73, #285 (C28), #418"
+decided = "#72, #73, #285 (C28), #418, #452 (the owner's removal of 2026-12-20)"
 
 [feature.installer-clear-theme]
 name = "Installer custom:clear theme"
