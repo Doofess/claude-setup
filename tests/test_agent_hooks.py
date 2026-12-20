@@ -1968,6 +1968,14 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
       [IO.File]::WriteAllText($hold, "@$($hooks.PreToolUse[0].hooks[0].command) < `"$env:FAKE_HOLD_INPUT`"`r`n")
     }
     if ($env:FAKE_FIRST_ROW) { [IO.File]::AppendAllText($env:FAKE_TRANSCRIPT, $env:FAKE_FIRST_ROW) }
+    elseif ($env:FAKE_FIRST_TURN) {
+      # With FAKE_FIRST_TURN, the first turn runs that .cmd file apart (it may call hold.cmd, then stop.cmd), and goes
+      # on past this. Why its output redirected: a hold outlives the capture's own output, which the test reads to its end.
+      $psi = New-Object Diagnostics.ProcessStartInfo 'cmd.exe', "/d /c call `"$env:FAKE_FIRST_TURN`""
+      $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+      $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+      [void][Diagnostics.Process]::Start($psi)
+    }
     else { & cmd.exe /d /c "call `"$stop`"" }   # the first turn ends
   }
   if (-not $env:QUIET_WINDOW) { return }
@@ -2538,7 +2546,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
                                                                                      CONSOLE_READER))
 
         def records():
-            for _ in range(300):  # the reader ends once it has them, or after 20 s
+            for _ in range(300):  # 30 s: the reader ends once it has them, or after its own 20 s
                 if os.path.exists(log):
                     break
                 time.sleep(0.1)
@@ -3649,6 +3657,38 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertNotIn("agent is held", out)
         self.assertEqual(glob.glob(settings[:-len(".json")] + ".*"), [])
 
+    def first_turn(self, env, folder, *lines):
+        """The fake's first turn runs these lines apart, as cmd lines, in place of its Stop hook."""
+        held = write(folder, "hold.json", json.dumps(
+            {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": "livecheck-hold.txt"}}))
+        env.update(FAKE_SCRATCH="1", FAKE_HOLD_INPUT=held, FAKE_FIRST_TURN=write(folder, "first.cmd", "".join(
+            "@%s\r\n" % line for line in lines)))
+
+    def test_keys_after_a_first_turn_whose_agent_is_held_are_pressed_at_the_hold(self):
+        # PR #446 review: the first turn's held agent keeps its Stop past the capture, as -Then's does, so the hold
+        # ends the keys' wait too. The turn reads the hold file and never stops.
+        env, folder = self.fake_engine()
+        records = self.key_reader(env, folder, 2)
+        self.first_turn(env, folder, 'call "%s"' % os.path.join(folder, "hold.cmd"))
+        code, out, png, settings = self.capture("-Tools", *self.LEAD, "-Project", "lc-tools", "-Prompt", "hello",
+                                                "-Keys", "ctrl+o", "-TurnWait", "10", env=env)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"(?s)first turn's agent is held.*pressed -Keys ctrl\+o in claude\.exe \d+.*saved ")
+        self.assertEqual(records(), [[1, 0x4F, 0x18, 0x0F, 0x8], [0, 0x4F, 0x18, 0x0F, 0x8]])
+        self.assertEqual(glob.glob(settings[:-len(".json")] + ".*"), [])
+
+    def test_keys_after_a_first_prompt_that_waits_to_stop_its_held_agent_follow_its_stop_hook(self):
+        # A -Prompt that names a wait file stops its held agent later (#411), so its Stop, not the hold, ends the wait.
+        env, folder = self.fake_engine()
+        self.first_turn(env, folder, 'start "" /b cmd /d /c call "%s"' % os.path.join(folder, "hold.cmd"),
+                        "ping -n 4 127.0.0.1 >nul", 'call "%s"' % os.path.join(folder, "stop.cmd"))
+        code, out, png, settings = self.capture("-Tools", *self.LEAD, "-Project", "lc-tools", "-Prompt",
+                                                "'read livecheck-wait-60.txt now'", "-Keys", "escape", *self.GIVE_UP,
+                                                env=env)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"(?s)first turn ended.*pressed -Keys escape in claude\.exe \d+.*saved ")
+        self.assertNotIn("agent is held", out)
+
     def wait_verdicts(self, name):
         """Whether hold.py waits on a Read of name, and whether a capture whose -Then names it follows the turn's Stop
         past its agent's hold: the same wait file, told apart in two languages (PR #422 review)."""
@@ -4145,9 +4185,12 @@ class TypePromptScriptTest(unittest.TestCase):
             self.assertIn("ctrl+o, escape, enter", p.stdout, args)
         self.assertIn("'shift+tab'", subprocess.run([sys.executable, "-I", "-S", TYPE_PROMPT, "--check", "shift+tab"],
                                                     capture_output=True, text=True, timeout=60).stdout)
+
+    def test_a_check_prints_the_names_it_takes_one_a_line_in_lowercase(self):
+        # PR #446 review: type_prompt.py is the one parser of key names, so capture.ps1 reports the names it prints.
         p = subprocess.run([sys.executable, "-I", "-S", TYPE_PROMPT, "--check", "Ctrl+O, escape ENTER"],
                            capture_output=True, text=True, timeout=60)
-        self.assertEqual((p.returncode, p.stdout), (0, ""))
+        self.assertEqual((p.returncode, p.stdout), (0, "ctrl+o\nescape\nenter\n"))
 
 
 SHELL_GATE = os.path.join(LIVE_CHECK, "shell_gate.py")
