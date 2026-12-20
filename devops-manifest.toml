@@ -271,7 +271,7 @@ name = "The manual"
 status = "shipped"
 spec = "#452"
 area = "docs-writer"
-does = "docs/manual.md, the full manual: what you see (better-tui's bar and cards, each shown on a dark and a light background, with no themes and the font read from the terminal), the team lead, lead agents and the `lead` command, the roster, setting up a new Windows machine, the clean slate, the check (run through `lead` as /setup:setup-check), changing something, daily habits, a reference, and the dated history; the README stays short and points here."
+does = "docs/manual.md, the full manual: what you see (better-tui's bar and cards, each shown on a dark and a light background, with no themes and the font read from the terminal), the team lead, lead agents and the `lead` command, the roster, setting up a new Windows machine, the check (run through `lead` as /setup:setup-check), changing something, daily habits, a reference, and the dated history; the README stays short and points here."
 needs = ["feature:docs-readme"]
 decided = "#68, #317"
 
@@ -296,8 +296,8 @@ name = "Manual: setting up a machine"
 status = "shipped"
 spec = "#452"
 area = "docs-writer"
-does = "The manual's step-by-step setup of a new Windows PC (the plugin copies and the designer and lead commands included; the install is a clone or a pull, then `install.ps1` under pwsh, with no launchers), the clean slate, how to run the check (`lead` in the clone, then /setup:setup-check) and the same-screen-on-every-PC section, kept in line with what install.ps1 does."
-needs = ["feature:docs-manual", "feature:installer-check", "feature:installer-clean-slate"]
+does = "The manual's step-by-step setup of a new Windows PC (the plugin copies and the designer and lead commands included; the install is a clone or a pull, then `install.ps1` under pwsh, with no launchers), how to run the check (`lead` in the clone, then /setup:setup-check) and the same-screen-on-every-PC section, kept in line with what install.ps1 does."
+needs = ["feature:docs-manual", "feature:installer-check"]
 decided = "#68, #117"
 
 [feature.docs-manual-reference]
@@ -580,7 +580,7 @@ name = "Installer third-party designer plugins"
 status = "shipped"
 spec = "#452"
 area = "installer-dev"
-does = "On every run, after the clean slate, checks out kaankiziltug/logo-design-skill at e9eaddc in %LOCALAPPDATA%\\designer-tools, adds it as the logo-design-skill marketplace (one known from elsewhere is removed first), installs logo-design and frontend-design at user scope where missing and turns each off there. The `Designer plugins` row names each gap."
+does = "On every run checks out kaankiziltug/logo-design-skill at e9eaddc in %LOCALAPPDATA%\\designer-tools, adds it as the logo-design-skill marketplace (one known from elsewhere is removed first), installs logo-design and frontend-design at user scope where missing and turns each off there. The `Designer plugins` row names each gap."
 needs = ["git", "the claude CLI"]
 decided = "#182, #201, #285 (Matt Pocock's plugin left them: on at user scope)"
 
@@ -620,7 +620,7 @@ name = "Installer global rules file"
 status = "shipped"
 spec = "#452"
 area = "installer-dev"
-does = "Writes global/CLAUDE.md as ~/.claude/CLAUDE.md when missing or different, after the clean slate deletes the old file once per PC; the replaced file goes to the run's backup. The `Global rules file` row fails it missing or different."
+does = "Writes global/CLAUDE.md as ~/.claude/CLAUDE.md on every run when missing or different; the replaced file goes to the run's backup. The `Global rules file` row fails it missing or different."
 decided = "#75, #77"
 
 [feature.installer-keep-flags]
@@ -683,7 +683,7 @@ name = "Installer Matt Pocock's plugin"
 status = "shipped"
 spec = "#452"
 area = "installer-dev"
-does = "On every run, after the clean slate, installs mattpocock-skills@claude-plugins-official at user scope when `claude plugin list --json` does not show it there (adding the claude-plugins-official marketplace first when it is missing) and turns it on there with `claude plugin enable --scope user` when it is off, never through the template; then, once a fresh read shows it on at user scope with no error, uninstalls each install of it at project scope in its clone, putting back the .claude/settings.json the uninstall rewrites, and otherwise keeps those installs and names them as a failure with the reason; an install whose folder is gone (a removed worktree) is uninstalled from that folder made again, empty, with any missing parent, as the CLI takes the project only from the folder it runs in, and the folders made (and a .claude folder the uninstall wrote there) are removed after it, only while empty, never recursively; one left behind, like a failed uninstall, fails the run, and one that cannot be made is named in grey and left. -Project never installs it, whichever file names it. The `Matt Pocock plugin` row fails while it is not installed and on at user scope, or carries an error."
+does = "On every run installs mattpocock-skills@claude-plugins-official at user scope when `claude plugin list --json` does not show it there (adding the claude-plugins-official marketplace first when it is missing) and turns it on there with `claude plugin enable --scope user` when it is off, never through the template; then, once a fresh read shows it on at user scope with no error, uninstalls each install of it at project scope in its clone, putting back the .claude/settings.json the uninstall rewrites, and otherwise keeps those installs and names them as a failure with the reason; an install whose folder is gone (a removed worktree) is uninstalled from that folder made again, empty, with any missing parent, as the CLI takes the project only from the folder it runs in, and the folders made (and a .claude folder the uninstall wrote there) are removed after it, only while empty, never recursively; one left behind, like a failed uninstall, fails the run, and one that cannot be made is named in grey and left. -Project never installs it, whichever file names it. The `Matt Pocock plugin` row fails while it is not installed and on at user scope, or carries an error."
 needs = ["the claude CLI"]
 decided = "#82, #87, #285 (C25, C28; #294), #370"
 
@@ -932,7 +932,7 @@ name = "Template model and preferences"
 status = "shipped"
 spec = "#452"
 area = "installer-dev"
-does = "The template's base: bypassPermissions with its prompt skipped, model opus at high effort (xhigh until #371), the native cursor on and prompt suggestions off in env, feedbackDrafts off, autoUpdatesChannel latest, tui fullscreen, editorMode normal, switchModelsOnFlag off and agent push notifications on; written fresh by the clean slate, merged after. Since #336 its env sets no CLAUDE_CODE_PLUGIN_DIRS: the mod is installed from its marketplace, and the install takes the clone's mod folders out of a PC's list."
+does = "The template's base: bypassPermissions with its prompt skipped, model opus at high effort (xhigh until #371), the native cursor on and prompt suggestions off in env, feedbackDrafts off, autoUpdatesChannel latest, tui fullscreen, editorMode normal, switchModelsOnFlag off and agent push notifications on; merged into ~/.claude/settings.json on every run, into an empty one on a PC with none yet. Since #336 its env sets no CLAUDE_CODE_PLUGIN_DIRS: the mod is installed from its marketplace, and the install takes the clone's mod folders out of a PC's list."
 decided = "#72, #75, #336, #371"
 
 [feature.installer-template-gate-hook]

@@ -203,7 +203,7 @@ def compare(results):
     for shell, r in here.items():
         for err in r.get("errors", []):
             lines.append(f"{shell}: {err}")
-    # Failures the table has no row for (`claude plugin validate`, the clean slate step). The
+    # Failures the table has no row for (a step's own failure the install check names). The
     # "same experience:" ones are rows already.
     seen = {}
     for shell, r in here.items():

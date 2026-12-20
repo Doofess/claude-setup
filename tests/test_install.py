@@ -26,6 +26,11 @@ def read(*parts):
 # backup opens an `if (-not $Check) {` of its own above it.
 INSTALL_BLOCK = "if (-not $Check) {\n  # 1. Backup"
 
+# The keys the retired one-time reset (#452) wrote to ~/.claude/claude-setup-state.json, as this PC's state file holds
+# them: a finished reset's id, and the step record an earlier, failed run left beside it.
+RESET_KEYS = {"cleanSlate": "2026-11-28",
+              "cleanSlateSteps": {"plugins": "2026-11-28", "marketplaces": "2026-11-28", "kotlin": "2026-11-28"}}
+
 
 class TerminalFolderTest(unittest.TestCase):
     def test_terminal_holds_only_what_an_install_still_reads(self):
@@ -46,8 +51,8 @@ class SettingsTest(unittest.TestCase):
 class InstallerTest(unittest.TestCase):
     def test_each_plugin_command_names_its_scope_and_only_matts_step_enables_one(self):
         # The plugin commands the installer runs, each with --scope, since without it the CLI would pick a project's scope
-        # when run inside a repo that has one. The one-time reset uninstalls user-scope plugins (but Matt's) and -Project
-        # installs a clone's at project scope. Spec #182 (2026-12-04) adds the designer plugins: Install-DesignerPlugins
+        # when run inside a repo that has one. -Project installs a clone's at project scope; the one-time reset, which
+        # uninstalled user-scope plugins and removed marketplaces, went with #452. Spec #182 (2026-12-04) adds the designer plugins: Install-DesignerPlugins
         # alone installs, uninstalls and turns off those, each at user scope (DesignerPluginsTest). Spec #285 (C25, C28):
         # Install-UserPlugin alone turns a plugin on, Matt Pocock's at user scope, and uninstalls his project-scope
         # installs (MattPluginTest). Install-LeadPlugin installs a lead settings file's plugins at user scope and turns
@@ -87,17 +92,14 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(re.findall(r"& claude plugin (\w+)", text), [])
         run = set(re.findall(r"& \$claude plugin ((?:marketplace )?\w+)", text))
         lists = {m.replace("', '", " ") for m in re.findall(r"Invoke-Git \$claude @\('plugin', '((?:marketplace', ')?\w+)', '--json'\)", text)}
-        self.assertEqual(sorted(run), ["install", "marketplace add", "marketplace remove", "uninstall"])
+        self.assertEqual(sorted(run), ["install", "marketplace add"])
         self.assertEqual(sorted(lists), ["list", "marketplace list"])
-        uninstalls = [l for l in lines if re.search(r"\$claude plugin uninstall ", l)]
-        self.assertEqual(len(uninstalls), 1)
-        self.assertIn("--scope user", uninstalls[0])
         [install] = [l for l in lines if re.search(r"& \$claude plugin install ", l)]
         self.assertIn("& $claude plugin install $id --scope project 2>&1", install)
         [add] = [l for l in lines if re.search(r"& \$claude plugin marketplace add ", l)]
         self.assertIn("& $claude plugin marketplace add $source --scope user 2>&1", add)
 
-    def test_every_run_turns_matt_on_at_user_scope_after_the_reset_and_the_check_only_reads_it(self):
+    def test_every_run_turns_matt_on_at_user_scope_and_the_check_only_reads_it(self):
         # Spec #285 (C25, C28): the full run, never -Project, installs Matt Pocock's plugin at user scope and turns it
         # on there; the template never does (TemplatePolicyTest), so the merge keeps the designer plugins' off switches.
         text = read("install.ps1")
@@ -108,7 +110,6 @@ class InstallerTest(unittest.TestCase):
         block, tail = text[start:tail_at], text[tail_at:]
         call = "Install-UserPlugin $mattPlugin $mattMarketplace $mattMarketplaceSource $knownMarketplaces $settingsPath (Join-Path $claudeDir 'plugins')"
         self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = (Install-UserPlugin \$matt.*)$", text), [call])
-        self.assertLess(block.index("= Invoke-CleanSlate "), block.index(call))
         self.assertLess(block.index("Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $current)"), block.index(call))
         self.assertNotIn("Install-ProjectPlugin", block)   # -Project's alone now
         self.assertNotIn("Install-UserPlugin", tail)   # -Check only reads
@@ -116,8 +117,8 @@ class InstallerTest(unittest.TestCase):
 
     def test_no_run_does_anything_for_better_tui_its_font_or_the_terminal_fonts(self):
         # #418 (spec #409, the owner's Q27 and Q29): the owner uses better-tui as any user does, so no step installs or
-        # updates it, installs a Nerd Font, or sets Windows Terminal's or VS Code's font, cell height or contrast; the
-        # clean slate alone names better-tui, to keep it (CleanSlateTest). The plugin dirs cleanup stays (#336).
+        # updates it, installs a Nerd Font, or sets Windows Terminal's or VS Code's font, cell height or contrast; since
+        # #452 no step names it at all (the one-time reset named it to keep it). The plugin dirs cleanup stays (#336).
         text = read("install.ps1")
         for gone in ("$tuiPlugin", "$tuiMarketplace", "Doofess/claude-setup", "-Update", "$nerdFontId",
                      "JetBrainsMonoNerdFont", "winget install --id $nerd", "Set-TerminalFont", "Get-NerdFontFiles",
@@ -126,8 +127,7 @@ class InstallerTest(unittest.TestCase):
             self.assertNotIn(gone, text)
         block = text[text.index(INSTALL_BLOCK):text.index("Write-Step 'Same experience'")]
         self.assertIn("Remove-ClonePluginDirs $current $repo", block)
-        self.assertEqual(text.count("'better-tui@rotemgrinhut'"), 1)
-        self.assertIn("$userPlugin = 'better-tui@rotemgrinhut'", ps_functions("Invoke-CleanSlate"))
+        self.assertEqual(text.count("'better-tui@rotemgrinhut'"), 0)
         # The plugin dirs are no longer the check's: the folder row and its validate are gone.
         self.assertNotIn("CLAUDE_CODE_PLUGIN_DIRS", text[text.index("Write-Step 'Same experience'"):])
         self.assertNotIn("plugin validate", text)
@@ -174,7 +174,7 @@ class InstallerTest(unittest.TestCase):
         backup = "Backup-ClaudeConfig $claudeDir $claudeJson $backup"
         self.assertRegex(branch, r"(?m)^\s*if \(-not \$Check\) \{[^\n]*\n[^\n]*\n\s*%s\n\s*\}$" % re.escape(backup))
         self.assertLess(branch.index(backup), branch.index("Invoke-ProjectPlugins"))
-        step1 = text[main:text.index("# 2. Clean slate")]
+        step1 = text[main:text.index("# 2. No reset step")]
         self.assertEqual(re.findall(r"(?m)^\s*Backup-ClaudeConfig .*$", step1), ["  " + backup])
         self.assertEqual(text.count("Copy-Item -LiteralPath $claudeJson"), 1)   # one backup code, in the function
 
@@ -206,7 +206,7 @@ class InstallerTest(unittest.TestCase):
         launchers = ("install.cmd", "install.sh")
         for name in launchers:
             self.assertFalse(os.path.exists(os.path.join(ROOT, name)), name)
-        owned = ["install.ps1", "shell_matrix.py", "clean_slate.py", "settings.json", "package.json", "biome.json",
+        owned = ["install.ps1", "shell_matrix.py", "settings.json", "package.json", "biome.json",
                  "ruff.toml", os.path.join("tests", "test_shell_matrix.py")]
         owned += [os.path.join("terminal", f) for f in os.listdir(os.path.join(ROOT, "terminal"))]
         for path in owned:
@@ -311,8 +311,8 @@ class InstallerTest(unittest.TestCase):
         # path and passes.
         names = [n for n in os.listdir(os.path.join(ROOT, "mods")) if os.path.isdir(os.path.join(ROOT, "mods", n))]
         self.assertTrue(names)
-        files = ["install.ps1", "clean_slate.py", "shell_matrix.py"] + [
-            os.path.join("tests", "test_%s.py" % m) for m in ("install", "clean_slate", "template", "shell_matrix", "launchers")]
+        files = ["install.ps1", "shell_matrix.py"] + [
+            os.path.join("tests", "test_%s.py" % m) for m in ("install", "template", "shell_matrix", "launchers")]
         for name in names:
             folder = re.compile(r"""mods(?:[\\/]+|["'],\s*["'])%s\b""" % re.escape(name), re.IGNORECASE)
             for path in files:
@@ -375,8 +375,23 @@ class InstallerTest(unittest.TestCase):
         self.assertLess(block.index("= Update-Wiki "), block.index("= Set-RepoIdentity "))
         self.assertLess(block.index("= Set-RepoIdentity "), block.index("= Set-WikiIdentity "))
 
+    def test_no_installer_file_runs_or_describes_a_clean_slate(self):
+        # #452 (the owner's removal of 2026-12-20): the one-time reset ran once per PC and is gone, with its script and
+        # its tests. The cleanSlate and cleanSlateSteps keys an earlier run wrote stay in the state file, unread
+        # (StateRepoBase and CheckModeTest run with them there).
+        for gone in ("clean_slate.py", os.path.join("tests", "test_clean_slate.py")):
+            self.assertFalse(os.path.exists(os.path.join(ROOT, gone)), gone)
+        files = ["install.ps1", "shell_matrix.py", "settings.json"]
+        files += [os.path.join("terminal", f) for f in os.listdir(os.path.join(ROOT, "terminal"))]
+        for path in files:
+            self.assertEqual(re.findall(r"(?i)clean.?slate|Kotlin", read(path)), [], path)
+        text = read("install.ps1")
+        for gone in ("Remove-AllUserPlugins", "Remove-Marketplaces", "Remove-ClaudeAgentsAndRules", "Remove-NamedFolders",
+                     "Clear-ClaudeJson", "Remove-StateValue", "Remove-UserPathEntry", "Remove-PathEntry"):
+            self.assertNotIn(gone, text)
 
-FIXTURES = os.path.join(ROOT, "tests", "fixtures", "terminal")
+
+FIXTURES =os.path.join(ROOT, "tests", "fixtures", "terminal")
 PWSH = shutil.which("pwsh")
 POWERSHELL = shutil.which("powershell")
 _GIT = shutil.which("git")
@@ -2185,8 +2200,7 @@ class DesignerToolsStaticTest(unittest.TestCase):
 # The designer's command-line tools (#197): each case lifts these functions, gives them scratch folders for
 # %LOCALAPPDATA%, %ProgramFiles% and %APPDATA%, and fakes for winget, npm, the download, the PATH lookup and the user
 # Path. The fake winget puts each id's exe where $in.lands says that id's real install puts it.
-DESIGNER_CLI_FUNCTIONS = ("Format-DirKey", "Add-UserPathEntry", "Remove-PathEntry", "Remove-UserPathEntry",
-                          "Add-EnvironmentBroadcastType", "Get-DesignerTools", "Find-DesignerTool",
+DESIGNER_CLI_FUNCTIONS = ("Format-DirKey", "Add-UserPathEntry", "Add-EnvironmentBroadcastType", "Get-DesignerTools", "Find-DesignerTool",
                       "Get-WingetAdminRefusal", "Install-DesignerTool", "Get-DesignerToolRow", "Get-PhotoshopRow")
 DESIGNER_CLI_FAKES = r"""
 $fakeWinget = {
@@ -2515,16 +2529,6 @@ class DesignerCliToolsBase:
         self.assertIs(self.add_path(sub, r"C:\b"), False)
         self.assertEqual(self.calls(), ["notify"])
 
-    def remove_path(self, sub, entry, **inputs):
-        return self.run_fn("Remove-UserPathEntry $in.entry $in.subKey " + self.NOTIFY, entry=entry, subKey=sub, **inputs)
-
-    def test_taking_an_entry_off_tells_windows_once_and_a_no_op_does_not(self):
-        sub = self.scratch_key(r"C:\a;C:\b")
-        self.assertIs(self.remove_path(sub, r"c:/B/"), True)
-        self.assertEqual((self.user_path(sub), self.calls()), ((r"C:\a", winreg.REG_EXPAND_SZ), ["notify"]))
-        self.assertIs(self.remove_path(sub, r"C:\b"), False)
-        self.assertEqual((self.user_path(sub), self.calls()), ((r"C:\a", winreg.REG_EXPAND_SZ), ["notify"]))
-
     # An entry written with a %VARIABLE% is the folder it expands to (here CS_T, set to the scratch %LOCALAPPDATA%).
     SET_VAR = "$env:CS_T = $in.lad; "
 
@@ -2535,14 +2539,6 @@ class DesignerCliToolsBase:
                                   entry=tools, subKey=sub), False)
         self.assertEqual(self.user_path(sub), (r"C:\a;%CS_T%\designer-tools\bin", winreg.REG_EXPAND_SZ))
         self.assertEqual(self.calls(), [])
-
-    def test_an_entry_spelled_with_a_variable_is_taken_off(self):
-        sub = self.scratch_key(r"C:\a;%CS_T%\designer-tools\bin;%CS_T%\other")
-        tools = os.path.join(self.lad, "designer-tools", "bin")
-        self.assertIs(self.run_fn(self.SET_VAR + "Remove-UserPathEntry $in.entry $in.subKey " + self.NOTIFY,
-                                  entry=tools, subKey=sub), True)
-        self.assertEqual(self.user_path(sub), (r"C:\a;%CS_T%\other", winreg.REG_EXPAND_SZ))
-        self.assertEqual(self.calls(), ["notify"])
 
     def test_the_broadcast_compiles_in_this_engine(self):
         # Only the type is made; nothing is sent. Twice, as one run adds more than one folder.
@@ -2668,11 +2664,9 @@ class DesignerCliToolsStaticTest(unittest.TestCase):
         text = read("install.ps1")
         send = text.split("function Send-EnvironmentChange")[1].split("\n}")[0]
         self.assertIn("::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]", send)
-        for fn in ("Add-UserPathEntry", "Remove-UserPathEntry"):
-            with self.subTest(fn=fn):
-                body = text.split("function " + fn)[1].split("\n}")[0]
-                self.assertIn("if ($changed) { if ($notify) { & $notify } "
-                              "elseif ($subKey -eq 'Environment') { [void](Send-EnvironmentChange) } }", body)
+        body = text.split("function Add-UserPathEntry")[1].split("\n}")[0]
+        self.assertIn("if ($changed) { if ($notify) { & $notify } "
+                      "elseif ($subKey -eq 'Environment') { [void](Send-EnvironmentChange) } }", body)
 
     def test_nothing_installs_or_updates_photoshop(self):
         code = [line for line in read("install.ps1").splitlines() if not line.lstrip().startswith("#")]
@@ -3013,7 +3007,7 @@ per_engine(DesignerLauncherBase, globals())
 
 
 class DesignerLauncherStaticTest(unittest.TestCase):
-    def test_the_install_puts_the_designer_in_after_the_reset_and_the_check_only_reads_it(self):
+    def test_the_install_puts_the_designer_in_and_the_check_only_reads_it(self):
         text = read("install.ps1").replace("\r\n", "\n")
         start = text.index(INSTALL_BLOCK)
         block = text[start:text.index("# 11. Verify")]
@@ -3022,7 +3016,7 @@ class DesignerLauncherStaticTest(unittest.TestCase):
                      "$designerPluginCopy = Join-Path $pluginCopiesDir 'designer'\n"):
             self.assertIn(line, text[:start])
         # Step 3 copies the designer plugin the launcher loads, and step 4b makes <OneDrive>\Claude: both come first.
-        steps = [block.index(s) for s in ("= Invoke-CleanSlate ", "Install-PluginCopy $repo $p.Path $p.Dest",
+        steps = [block.index(s) for s in ("Install-PluginCopy $repo $p.Path $p.Dest",
                                           "$folder = Install-SyncFolder $syncDir\n",
                                           "Install-TextFile $designerSettings (Get-DesignerSettingsText)",
                                           "Install-DesignerLauncher $launcherBin $designerSettings $designerPluginCopy ",
@@ -3821,7 +3815,7 @@ class UserSkillsBase:
 per_engine(UserSkillsBase, globals())
 
 
-# The designer plugins (#201): install.ps1's functions, the clean slate's too, on a scratch ~/.claude, a fake claude CLI
+# The designer plugins (#201): install.ps1's functions on a scratch ~/.claude, a fake claude CLI
 # and a scratch git repo standing in for logo-design-skill's.
 DESIGNER_PLUGIN_FUNCTIONS = (
     "Read-Utf8", "Write-Utf8NoBom", "Test-IsObject", "Test-IsArray", "Invoke-Git", "Get-ExactProperties",
@@ -3830,11 +3824,9 @@ DESIGNER_PLUGIN_FUNCTIONS = (
     "Install-PinnedCheckout", "Get-DesignerPluginsState", "Install-DesignerPlugins", "Get-DesignerPluginsRow",
     # Matt Pocock's plugin at user scope (MattPluginTest)
     "Get-UserPluginState", "Install-UserPlugin", "Get-UserPluginRow",
-    # the clean slate's
+    # the settings merge, the state file and the clone's main checkout
     "Merge-Json", "Format-DirKey", "Get-StatusLineOwner", "Get-ForeignStatusLine", "Merge-ClaudeSettings", "Get-StateValue", "Set-StateValue",
-    "Remove-StateValue", "Test-CleanSlateStep", "Set-CleanSlateStep", "Remove-AllUserPlugins", "Remove-Marketplaces",
-    "Remove-ClaudeAgentsAndRules", "Remove-NamedFolders", "Remove-PathEntry", "Remove-UserPathEntry", "Remove-KotlinLsp",
-    "Clear-ClaudeJson", "Get-MainCheckout", "Test-UnderFolder", "Invoke-CleanSlate")
+    "Get-MainCheckout", "Test-UnderFolder")
 # Matt Pocock's plugin left them in #291: it is on at user scope in every session (MattPluginTest).
 DESIGNER_IDS = ("logo-design@logo-design-skill", "frontend-design@claude-plugins-official")
 # A fake claude CLI with 2.1.336's plugin commands, its state in $in.state (known_marketplaces.json and plugins.json, the
@@ -3942,7 +3934,7 @@ $ids = [string[]]@(Get-DesignerPlugins)
 
 class DesignerPluginsBase:
     """The designer plugins (#201): logo-design from a checkout pinned at the commit read and frontend-design, each
-    installed and off at user scope, after the clean slate, and the -Check row."""
+    installed and off at user scope, and the -Check row."""
 
     @classmethod
     def setUpClass(cls):
@@ -4201,44 +4193,6 @@ class DesignerPluginsBase:
         logo = [p for p in self.load(os.path.join(self.state, "plugins.json")) if p["id"] == DESIGNER_IDS[0]]
         self.assertEqual([p["from"] for p in logo], [self.pinned])
 
-    def new_pc(self, order):
-        """A PC the old setup left a user plugin and a marketplace on, run through the clean slate and the designer step in
-        `order`; returns both steps' failures and the row after them."""
-        with open(self.known, "w", encoding="utf-8") as f:
-            json.dump({"good-css": {"source": {"source": "github", "repo": "someone/good-css"}}}, f)
-        with open(os.path.join(self.state, "plugins.json"), "w", encoding="utf-8") as f:
-            json.dump([{"id": "superpowers@claude-plugins-official", "scope": "user", "enabled": True}], f)
-        body = r"""
-$template = Read-Utf8 $in.template | ConvertFrom-Json
-$slate = { Invoke-CleanSlate '2026-11-28' $in.claude $in.claudeJson $in.statePath $in.repo $template $in.kotlin $in.pyScript `
-  $fakeClaude { & $in.python -S @args } $in.subKey '' }
-$designer = { Install-DesignerPlugins $ids $in.pin $in.known $in.settings $fakeClaude }
-if ($in.order -eq 'clean slate first') { $cs = & $slate; $dp = & $designer } else { $dp = & $designer; $cs = & $slate }
-$row = Get-DesignerPluginsRow (Get-DesignerPluginsState $ids $in.pin $in.known $in.settings $fakeClaude) $ids $in.pin
-[pscustomobject]@{ Slate = @($cs.Failures); Designer = @($dp.Failures); Actual = $row.Actual; Status = $row.Status }
-"""
-        return self.run_fn(body, order=order, template=os.path.join(ROOT, "settings.json"), claude=self.claude,
-                           claudeJson=os.path.join(self.work, ".claude.json"), repo=self.work,
-                           statePath=os.path.join(self.claude, "claude-setup-state.json"),
-                           kotlin=os.path.join(self.work, "Programs", "kotlin-lsp"),
-                           pyScript=os.path.join(ROOT, "clean_slate.py"), python=sys.executable,
-                           subKey=r"Software\claude-setup-test-absent-%s" % uuid.uuid4().hex)   # never created
-
-    def test_on_a_new_pc_the_clean_slate_runs_first_and_the_designer_plugins_survive_it(self):
-        out = self.new_pc("clean slate first")
-        self.assertEqual((out["Slate"], out["Designer"], out["Status"]), ([], [], "ok"), out)
-        self.assertEqual(sorted(self.load(self.known)), ["claude-plugins-official", "logo-design-skill"])   # good-css went
-        self.assertEqual(sorted(p["id"] for p in self.load(os.path.join(self.state, "plugins.json"))), sorted(DESIGNER_IDS))
-        self.assertEqual(self.load(self.settings)["enabledPlugins"], {i: False for i in DESIGNER_IDS})
-
-    def test_the_other_order_would_lose_them_to_the_reset(self):
-        # Why install.ps1 runs the designer step after the clean slate: the reset uninstalls every user plugin, removes
-        # every marketplace but the official one and writes settings.json fresh from the template.
-        out = self.new_pc("designer first")
-        self.assertEqual((out["Slate"], out["Designer"], out["Status"]), ([], [], "FAIL"), out)
-        self.assertIn("no record of the logo-design-skill marketplace", out["Actual"])
-        self.assertIn("%s not installed at user scope" % DESIGNER_IDS[0], out["Actual"])
-
     def test_the_pin_is_the_commit_read_in_logo_design_skills_repo(self):
         pin = self.run_fn("Get-DesignerPin 'C:\\Users\\me\\AppData\\Local\\designer-tools'")
         self.assertEqual(pin, {"Marketplace": "logo-design-skill", "Url": "https://github.com/kaankiziltug/logo-design-skill",
@@ -4250,16 +4204,14 @@ per_engine(DesignerPluginsBase, globals())
 
 
 class DesignerPluginsStaticTest(unittest.TestCase):
-    def test_every_run_installs_the_designer_plugins_after_the_reset_and_the_check_only_reads_them(self):
+    def test_every_run_installs_the_designer_plugins_and_the_check_only_reads_them(self):
         text = read("install.ps1").replace("\r\n", "\n")
         start = text.index(INSTALL_BLOCK)
         block = text[start:text.index("# 11. Verify")]
         self.assertIn("$designerPin = Get-DesignerPin $designerTools\n", text[:start])
         self.assertIn("$knownMarketplaces = Join-Path $claudeDir 'plugins\\known_marketplaces.json'\n", text[:start])
-        # The reset (once per PC) comes first; the designer step is in no branch of it, so it runs on every run.
         call = "Install-DesignerPlugins @(Get-DesignerPlugins) $designerPin $knownMarketplaces $settingsPath"
         self.assertEqual(block.count(call), 1)
-        self.assertLess(block.index("= Invoke-CleanSlate "), block.index(call))
         self.assertLess(block.index("Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $current)"), block.index(call))
         tail = text[text.index("# 11. Verify"):]
         self.assertIn("Get-DesignerPluginsRow (Get-DesignerPluginsState @(Get-DesignerPlugins) $designerPin $knownMarketplaces"
@@ -4420,7 +4372,7 @@ class ProjectPluginBase:
         self.assertNotIn("claude plugin marketplace add anthropics/claude-plugins-official --scope user", self.calls())
 
     def test_an_unreadable_marketplace_list_falls_back_to_known_marketplaces_json(self):
-        # As the clean slate's Remove-Marketplaces does: the file's keys name the marketplaces the CLI would have listed.
+        # Get-MarketplaceNames' fallback: the file's keys name the marketplaces the CLI would have listed.
         open(os.path.join(self.state, "marketplace"), "w").close()
         known = os.path.join(self.work, "known_marketplaces.json")
         with open(known, "w", encoding="utf-8") as f:
@@ -6230,6 +6182,15 @@ class CheckModeTest(unittest.TestCase):
         # Font face in Windows Terminal, Consolas in VS Code. The other rows read this PC (claude, git, python, the wiki
         # clone, the registry) and only read. None of the dropped rows is there, and the exit code is the rows' alone:
         # 1 exactly when a row fails, each failure being a FAIL row, so a PC where only the dropped rows failed passes.
+        # #452: once with a state file holding the keys the retired reset wrote, once with none; the rows are the same.
+        names = {}
+        for case, state in (("no state file", None), ("the reset's keys", RESET_KEYS)):
+            with self.subTest(case=case):
+                names[case] = self.check_scratch_pc(state)
+        self.assertEqual(names["the reset's keys"], names["no state file"])
+
+    def check_scratch_pc(self, state):
+        """install.ps1 -Check -Json on a scratch PC whose state file holds state (none when it is None): its row names."""
         tmp = tempfile.mkdtemp(prefix="_check_json_")
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         home, local, roaming = (os.path.join(tmp, n) for n in ("home", "local", "roaming"))
@@ -6245,6 +6206,8 @@ class CheckModeTest(unittest.TestCase):
                 '{"profiles": {"defaults": {"font": {"face": "Cascadia Mono"}}, "list": []}}\n',
             os.path.join(roaming, "Code", "User", "settings.json"): '{"terminal.integrated.fontFamily": "Consolas"}\n',
         }
+        if state is not None:
+            seeded[os.path.join(home, ".claude", "claude-setup-state.json")] = json.dumps(state, indent=2) + "\n"
         for path, text in seeded.items():
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="utf-8") as f:
@@ -6264,9 +6227,10 @@ class CheckModeTest(unittest.TestCase):
                   for row in doc["rows"] if row["status"] == "FAIL"]
         self.assertEqual(doc["failures"], failed)
         self.assertEqual(r.returncode, 1 if failed else 0, r.stdout)
-        for path, text in seeded.items():   # -Check writes nothing
+        for path, text in seeded.items():   # -Check writes nothing, the state file included
             with open(path, encoding="utf-8") as f:
                 self.assertEqual(f.read(), text)
+        return names
 
     def test_check_skips_the_install_steps(self):
         text = read("install.ps1")
@@ -6580,9 +6544,9 @@ class SetupCheckStaticTest(unittest.TestCase):
         self.assertRegex(enabled, r"`leadPlugins`[^,;]*`false`")
 
     def test_the_mod_the_clean_slate_keeps_is_allowed_at_user_scope_and_on(self):
-        # #341, then #418: the user's own better-tui, which the clean slate keeps at every scope, so the check that lists
-        # the user-scope plugins a finished reset leaves allows it, and on.
-        plugin = re.search(r"(?m)^\s*\$userPlugin = '([^']+)'", ps_functions("Invoke-CleanSlate")).group(1)
+        # #341, then #418: the user's own better-tui, which the clean slate kept at every scope, so the check that lists
+        # the user-scope plugins a finished reset leaves allows it, and on. The skill's step is #455's to retire.
+        plugin = "better-tui@rotemgrinhut"
         step = " ".join(self.clean_slate_step().split())
         plugins = step[step.index("`claude plugin list --json`"):step.index("`~/.claude/skills`")]
         self.assertIn("`%s`" % plugin, plugins)
@@ -6590,12 +6554,10 @@ class SetupCheckStaticTest(unittest.TestCase):
         self.assertRegex(enabled[enabled.index("`enabledPlugins`"):], r"`%s`[^,;]*`true`" % re.escape(plugin))
 
     def test_every_skill_folder_the_installer_removes_is_named_gone(self):
-        # #199 review 4: the clean slate's folders and the retired skills (`Retired skills` row) must be absent, so the
-        # step that lists what `~/.claude/skills` holds names each one.
+        # #199 review 4: the retired skills (`Retired skills` row) must be absent, so the step that lists what
+        # `~/.claude/skills` holds names each one.
         text = read("install.ps1")
-        names = []
-        for var in ("cleanSlateSkills", "retiredSkills"):
-            names += re.findall(r"'([^']+)'", re.search(r"\$%s = @\(([^)]*)\)" % var, text).group(1))
+        names = re.findall(r"'([^']+)'", re.search(r"\$retiredSkills = @\(([^)]*)\)", text).group(1))
         self.assertIn("app-icon", names)
         step = self.clean_slate_step()
         self.assertEqual([n for n in names if "`%s`" % n not in step], [])
@@ -6658,7 +6620,6 @@ class SetupCheckStaticTest(unittest.TestCase):
         end = text.index("# 6. No font step")
         block = text[start:end]
         self.assertRegex(block, r"(?m)^\s*Set-StateRepo\b.*\$repo")
-        self.assertLess(block.index("Invoke-CleanSlate"), block.index("Set-StateRepo"))
 
     def test_installer_records_no_flag_so_an_earlier_record_goes(self):
         # #324 retired -KeepScheme, #418 -KeepFont and -SkipFont: each a no-op, still taken so an older command line
@@ -6747,6 +6708,56 @@ class StateRepoBase:
 
 
 per_engine(StateRepoBase, globals())
+
+
+class RetiredResetKeysBase:
+    """#452: the one-time reset is gone, and the keys it wrote (RESET_KEYS) stay in the state file, unread. A full
+    install's state-file steps, in its order (step 4's read of the skill-override record and its write, then the clone's
+    path), and the shared-memory clones -Check reads, come out the same on a state file with them as on one without,
+    and leave them as they were. CheckModeTest runs -Check itself on both."""
+
+    setUpClass = classmethod(lambda cls: setattr(cls, "tmp", tempfile.mkdtemp()))
+    tearDownClass = classmethod(lambda cls: shutil.rmtree(cls.tmp, ignore_errors=True))
+    FUNCTIONS = ("Read-Utf8", "Write-Utf8NoBom", "Test-IsObject", "Format-DirKey", "Get-StateValue", "Set-StateValue",
+                 "Save-SkillOverrides", "Set-StateRepo", "Get-SyncClones")
+    BODY = ("$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
+            "$written = Get-StateValue $in.state 'skillOverrides'; "
+            "Save-SkillOverrides $in.state $tpl; "
+            "Set-StateRepo $in.state $in.repo; "
+            "[pscustomobject]@{ Written = $written; Clones = @(Get-SyncClones $in.state $in.repo) }")
+
+    def run_fn(self, names, body, **inputs):
+        return NewPcBase.run_fn(self, names, body, **inputs)
+
+    def install(self, path, repo):
+        out = self.run_fn(self.FUNCTIONS, self.BODY, state=path, repo=repo, template=os.path.join(ROOT, "settings.json"))
+        with open(path, encoding="utf-8") as f:
+            return out, json.load(f)
+
+    def test_a_full_installs_state_steps_leave_the_reset_keys_alone_and_read_the_rest_the_same(self):
+        repo = tempfile.mkdtemp(dir=self.tmp)
+        clone = tempfile.mkdtemp(dir=self.tmp)   # a clone -Project shared memory for, still on the PC
+        before = {"repo": "C:\\old\\clone", "skillOverrides": {"gone-skill": "off"}, "sharedMemoryClones": [clone]}
+        runs = {}
+        for case, state in (("without", before), ("with", dict(before, **RESET_KEYS))):
+            with self.subTest(case=case):
+                path = os.path.join(tempfile.mkdtemp(dir=self.tmp), "claude-setup-state.json")
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(state, f)
+                out, after = self.install(path, repo)
+                self.assertEqual(out, {"Written": {"gone-skill": "off"}, "Clones": [repo, clone]})
+                self.assertEqual(after["repo"], repo)
+                with open(path, "rb") as f:
+                    first = f.read()
+                self.install(path, repo)   # a second run writes nothing
+                with open(path, "rb") as f:
+                    self.assertEqual(f.read(), first)
+                runs[case] = after
+        self.assertEqual({k: runs["with"][k] for k in RESET_KEYS}, RESET_KEYS)
+        self.assertEqual({k: v for k, v in runs["with"].items() if k not in RESET_KEYS}, runs["without"])
+
+
+per_engine(RetiredResetKeysBase, globals())
 
 
 # The new-PC path (#92): each case lifts the named install.ps1 functions into a script of its own, hands it scratch
@@ -7130,8 +7141,8 @@ class NewPcBase:
                           ("env", [("X", "t"), ("Y", "3")]), ("added", True)])
 
     def test_the_claude_ai_switches_land_as_booleans_and_a_rerun_keeps_them(self):
-        # The template's top-level booleans through step 4's read, merge and write: over an empty object (the clean slate's
-        # fresh write merges into {} too), over the opposite values (the repo wins), and again over the result.
+        # The template's top-level booleans through step 4's read, merge and write: over an empty object (a new PC's
+        # missing settings.json reads as {}), over the opposite values (the repo wins), and again over the result.
         # disableClaudeAiConnectors is back in the template by the owner's overrule of 2026-12-13 (spec #285, C33), so
         # every install puts it back on, a PC's false included.
         body = ("$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
@@ -8726,7 +8737,7 @@ class OneDriveSyncStaticTest(unittest.TestCase):
         self.assertEqual(labels, ["1", "2", "3", "3b", "3c", "3d", "4", "4b", "4c", "5", "6", "7", "8", "9", "10",
                                   "10b", "10c", "10d", "11"])
         block = text[text.index(INSTALL_BLOCK):]
-        for label, words in (("2", "Clean slate"), ("4", "Merge settings.json"), ("4b", "The OneDrive sync"), ("4c", "The designer"),
+        for label, words in (("2", "No reset step"), ("4", "Merge settings.json"), ("4b", "The OneDrive sync"), ("4c", "The designer"),
                              ("5", "The visual setup"), ("6", "No font step"), ("11", "Verify")):
             self.assertIn("# %s. %s" % (label, words), block)
         help4 = text[text.index("\n  4. "):text.index("\n  5. ")]
