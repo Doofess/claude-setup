@@ -964,7 +964,7 @@ name = "Template Remote Control at startup"
 status = "shipped"
 area = "installer-dev"
 does = "remoteControlAtStartup true starts every session but a live-check demo (feature:skill-live-check-capture turns it off there) with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app; written back on every run."
-decided = "#72"
+decided = "#72, #448"
 
 [feature.installer-template-skill-trims]
 name = "Template skill trims"
