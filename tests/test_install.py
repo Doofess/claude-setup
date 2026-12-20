@@ -6450,7 +6450,7 @@ class SetupCheckStaticTest(unittest.TestCase):
         self.assertLess(len(text.splitlines()), 90)
 
     def test_every_name_it_reads_in_install_ps1_is_there(self):
-        # #455: #452 removed the one-time reset and its id, and the step that compared a state-file key to that id read a
+        # #455: #452 removed the reset and its id, and the step that compared a state-file key to that id read a
         # name the installer no longer has, so a machine check misread it.
         text = " ".join(read(*SETUP_CHECK).split())
         installer = read("install.ps1")
@@ -6515,7 +6515,7 @@ class SetupCheckStaticTest(unittest.TestCase):
 
     def test_the_global_layer_is_expected_not_absent(self):
         text = read(*SETUP_CHECK)
-        self.assertNotRegex(text, r"CLAUDE\.md` must not\s+exist")   # the rule before the global rules file (#75)
+        self.assertNotRegex(text, r"CLAUDE\.md` must not\s+exist")   # the rule before the global rules file
         layer = text[text.index("**Global layer.**"):]
         layer = layer[:layer.index("\n9. ")]
         for needle in ("<repo>\\global\\CLAUDE.md", "~/.claude/CLAUDE.md", "agent-wiki", "git -C",
@@ -6582,7 +6582,7 @@ class SetupCheckStaticTest(unittest.TestCase):
 
     def test_what_the_installer_does_not_set_is_listed_as_theirs_never_a_repair(self):
         # #210: another app's hooks entries are the user's: a normal install keeps them, so calling them a leftover failed
-        # every check and the repair never cleared it. #455: with the one-time reset gone (#452), nothing removes another
+        # every check and the repair never cleared it. #455: since #452, nothing removes another
         # plugin, an agent or a deniedMcpServers list either, so each is theirs too.
         repair, _, theirs = self.user_level_parts()
         for key in ("`hooks`", "`deniedMcpServers`"):
