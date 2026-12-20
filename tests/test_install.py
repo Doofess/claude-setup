@@ -340,11 +340,13 @@ class InstallerTest(unittest.TestCase):
         self.assertNotIn("$repo\\node_modules", text)
         start, tail_at = text.index(INSTALL_BLOCK), text.index("Write-Step 'Same experience'")
         block, tail = text[start:tail_at], text[tail_at:]
-        self.assertEqual(len(re.findall(r"(?m)^\s*\$\w+ = Install-Ruff \$ruffCli \$wingetCli \{", block)), 1)
+        # ruff's pin is ruff.toml's (#470), read from this clone, as Biome's is its package.json.
+        self.assertEqual(len(re.findall(r"(?m)^\s*\$\w+ = Install-Ruff \(Get-RuffPin \$repo\) \$ruffCli \$wingetCli \{",
+                                        block)), 1)
         self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Install-Biome (.*)$", block), ["$repo $biomeCli $npmCli"])
         for fn in ("Install-Ruff", "Install-Biome"):
             self.assertNotRegex(tail, r"(?<![\w-])%s(?![\w-])" % fn)
-        self.assertIn("Get-RuffVersion $ruffCli", tail)
+        self.assertIn("Get-RuffState $repo $ruffCli", tail)
         self.assertIn("Get-BiomeState $repo $biomeCli", tail)
         rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow ")]
         for name in ("ruff", "Biome"):
@@ -353,6 +355,12 @@ class InstallerTest(unittest.TestCase):
         biome = next(l for l in rows if l.startswith("Add-SameRow 'Biome' "))
         self.assertIn("in $($biome.Dir)\\node_modules", biome)
         self.assertIn("Dir = (Get-BiomeDir $repo)", tail)   # the unreadable case names it too
+        # The ruff row passes only on the pinned version (#470), and names the pin it wants.
+        ruff = next(l for l in rows if l.startswith("Add-SameRow 'ruff' "))
+        self.assertIn("$ruffState.Want", ruff)
+        self.assertTrue(ruff.endswith(" ($ruffState.State -eq 'ok')"), ruff)
+        self.assertIn("a differing ruff stays", block)   # the install step names it, Install-Ruff's 'differs'
+        self.assertIn("elseif ($ruffNow.Action -eq 'differs') { Write-Color \"    $($ruffNow.Error)\" 203 }", block)
 
     def test_the_wiki_is_doofess_agent_wiki_through_gh_in_c_dev_wherever_the_clone_is(self):
         # The user chose C:\dev\agent-wiki: one value, whatever folder the claude-setup clone is in. Every function takes
@@ -1710,7 +1718,10 @@ $fakeWinget = {
   if ($env:FAKE_WINGET -eq 'missing') { throw [System.Management.Automation.CommandNotFoundException]::new('winget') }
   # winget refusing a user-scope package from an administrator token, in words the install must not read.
   if ($env:FAKE_WINGET -eq 'admin') { Write-Output 'Vorgang nicht zulaessig'; $global:LASTEXITCODE = -1978335107; return }
-  if ($env:FAKE_WINGET -eq 'ok') { Set-Content -LiteralPath $env:FAKE_RUFF_MARK -Value '0.17.1'; $global:LASTEXITCODE = 0 } else { Write-Output 'No package found'; $global:LASTEXITCODE = 1 }
+  # The version --version names, else the newest winget holds, as winget installs it.
+  $i = [array]::IndexOf($args, '--version')
+  $v = if ($i -ge 0) { $args[$i + 1] } else { '0.17.8' }
+  if ($env:FAKE_WINGET -eq 'ok') { Set-Content -LiteralPath $env:FAKE_RUFF_MARK -Value $v; $global:LASTEXITCODE = 0 } else { Write-Output 'No package found'; $global:LASTEXITCODE = 1 }
 }
 $fakeNpm = {
   Write-Log ('npm ' + ($args -join ' ') + ' in ' + (Get-Location).Path)
@@ -1731,7 +1742,8 @@ $fakeBiome = {
 $git = if ($env:FAKE_GIT_WARN) { {WARN_GIT} } else { { & git @args } }
 $r = switch ($Mode) {
   'ruff-version' { [pscustomobject]@{ Version = (Get-RuffVersion $fakeRuff) } }
-  'ruff-install' { Install-Ruff $fakeRuff $fakeWinget { Write-Log 'refresh path' } -elevated ($env:FAKE_ELEVATED -eq '1') }
+  'ruff-state' { Get-RuffState $Repo $fakeRuff }
+  'ruff-install' { Install-Ruff (Get-RuffPin $Repo) $fakeRuff $fakeWinget { Write-Log 'refresh path' } -elevated ($env:FAKE_ELEVATED -eq '1') }
   'biome-state' { Get-BiomeState $Repo $fakeBiome $git }
   'biome-install' { Install-Biome $Repo $fakeBiome $fakeNpm $git }
 }
@@ -1763,8 +1775,8 @@ class LintToolsBase:
         cls.script = os.path.join(cls.tmp, "lint.ps1")
         with open(cls.script, "w", encoding="utf-8") as f:
             f.write(LINT_DRIVER.replace("{HELPERS}", ps_functions(
-                "Read-Utf8", "Invoke-Git", "Get-MainCheckout", "Get-RuffVersion", "Get-WingetAdminRefusal", "Install-Ruff",
-                "Get-BiomeDir",
+                "Read-Utf8", "Invoke-Git", "Get-MainCheckout", "Get-RuffVersion", "Get-RuffPin", "Get-RuffState",
+                "Get-WingetAdminRefusal", "Install-Ruff", "Get-BiomeDir",
                 "Get-BiomeState", "Install-Biome")).replace("{WARN_GIT}", WARN_GIT))
         # The machine's git config stays out, as in WikiBase.
         cls.gitconfig = os.path.join(cls.tmp, "gitconfig")
@@ -1779,7 +1791,7 @@ class LintToolsBase:
         self.work = tempfile.mkdtemp(dir=self.tmp)
         self.repo = os.path.join(self.work, "claude-setup")   # a fresh clone: the lockfile, no node_modules
         os.makedirs(self.repo)
-        for name in ("package.json", "package-lock.json"):
+        for name in ("package.json", "package-lock.json", "ruff.toml"):
             shutil.copy(os.path.join(ROOT, name), self.repo)
         self.log = os.path.join(self.work, "calls.log")
         open(self.log, "w").close()
@@ -1789,6 +1801,16 @@ class LintToolsBase:
 
     def pinned(self):
         return json.loads(read("package.json"))["devDependencies"]["@biomejs/biome"]
+
+    def ruff_pin(self):
+        """The one ruff version ruff.toml's required-version accepts (#470)."""
+        m = re.search(r'(?m)^required-version = "==(\d+\.\d+\.\d+)"$', read("ruff.toml"))
+        self.assertIsNotNone(m, "ruff.toml pins no exact ruff version")
+        return m.group(1)
+
+    def installed_ruff(self, version):
+        with open(self.env["FAKE_RUFF_MARK"], "w", encoding="utf-8") as f:
+            f.write(version + "\n")
 
     def run_lint(self, mode, repo=None, **fakes):
         env = dict(self.env, **fakes)
@@ -1830,15 +1852,49 @@ class LintToolsBase:
             f.write("0.17.1\n")
         self.assertEqual(self.run_lint("ruff-version")["Version"], "0.17.1")
 
-    def test_a_missing_ruff_is_installed_through_winget_once(self):
+    def test_the_ruff_row_compares_the_version_with_ruff_tomls_pin(self):
+        # #470: the edit check and the suite's authors lint with one ruff, the one ruff.toml's required-version names,
+        # so the row fails a ruff that is missing or another version, not only a missing one.
+        pin = self.ruff_pin()
+        out = self.run_lint("ruff-state")
+        self.assertEqual((out["State"], out["Want"], out["Have"]), ("missing", pin, ""), out)
+        self.installed_ruff(pin)
+        out = self.run_lint("ruff-state")
+        self.assertEqual((out["State"], out["Want"], out["Have"]), ("ok", pin, pin), out)
+        self.installed_ruff("0.16.0")
+        out = self.run_lint("ruff-state")
+        self.assertEqual((out["State"], out["Want"], out["Have"]), ("differs", pin, "0.16.0"), out)
+
+    def test_a_ruff_toml_without_a_pin_fails_the_row(self):
+        with open(os.path.join(self.repo, "ruff.toml"), "w", encoding="utf-8") as f:
+            f.write('line-length = 120\n')
+        self.installed_ruff("0.17.1")
+        out = self.run_lint("ruff-state")
+        self.assertEqual((out["State"], out["Want"], out["Have"]), ("unpinned", "", "0.17.1"), out)
+
+    def test_a_missing_ruff_is_installed_at_the_pinned_version_through_winget_once(self):
+        # winget alone installs its newest ruff (0.17.8 when 0.17.1 was pinned), so the install names the pin.
+        pin = self.ruff_pin()
         out = self.run_lint("ruff-install", FAKE_WINGET="ok")
-        self.assertEqual((out["Action"], out["Version"]), ("installed", "0.17.1"), out)
+        self.assertEqual((out["Action"], out["Version"]), ("installed", pin), out)
         self.assertEqual(self.calls("winget"), [
-            "winget install --id astral-sh.ruff -e --silent --accept-package-agreements --accept-source-agreements"])
+            "winget install --id astral-sh.ruff -e --version %s --silent --accept-package-agreements "
+            "--accept-source-agreements" % pin])
         self.assertEqual(self.calls("refresh"), ["refresh path"])
         out = self.run_lint("ruff-install", FAKE_WINGET="ok")
         self.assertEqual(out["Action"], "none", out)
         self.assertEqual(len(self.calls("winget")), 1)   # the second run calls no winget
+
+    def test_another_ruff_version_is_named_and_left(self):
+        # The ticket installs the pin only where ruff is missing: one of another version (a pip or uv install, or
+        # winget's newer one) stays, and the install names both and the command that installs the pin.
+        pin = self.ruff_pin()
+        self.installed_ruff("0.16.0")
+        out = self.run_lint("ruff-install", FAKE_WINGET="ok")
+        self.assertEqual((out["Action"], out["Version"]), ("differs", "0.16.0"), out)
+        self.assertIn("ruff 0.16.0", out["Error"])
+        self.assertIn("winget install --id astral-sh.ruff -e --version %s" % pin, out["Error"])
+        self.assertEqual(self.calls("winget"), [])
 
     def test_a_failed_or_missing_winget_is_a_failure_with_its_reason(self):
         for winget in ("fail", "missing"):
@@ -1859,7 +1915,7 @@ class LintToolsBase:
                 self.assertEqual((out["Action"], out["Version"]), ("refused", ""), out)
                 self.assertTrue(out["Error"].startswith(start), out)
         out = self.run_lint("ruff-install", FAKE_WINGET="ok", FAKE_ELEVATED="1")
-        self.assertEqual((out["Action"], out["Version"]), ("installed", "0.17.1"), out)
+        self.assertEqual((out["Action"], out["Version"]), ("installed", self.ruff_pin()), out)
         self.assertEqual(len(self.calls("winget")), 3)
 
     def test_a_fresh_clone_gets_biome_through_npm_ci_once(self):
@@ -2654,7 +2710,8 @@ class DesignerCliToolsStaticTest(unittest.TestCase):
         self.assertIn("-elevated $runElevated", step)
         self.assertIn("elseif ($toolNow.Action -eq 'refused') { Write-Color \"    $($toolNow.Error)\" 203 }", step)
         self.assertNotIn("$failures", step)
-        self.assertIn("$ruffNow = Install-Ruff $ruffCli $wingetCli { Update-ProcessPath } -elevated $runElevated", block)
+        self.assertIn("$ruffNow = Install-Ruff (Get-RuffPin $repo) $ruffCli $wingetCli { Update-ProcessPath } -elevated $runElevated",
+                      block)
         # Not "install it by hand": winget refuses that the same way.
         self.assertIn("elseif ($ruffNow.Action -eq 'refused') { Write-Color \"    $($ruffNow.Error)\" 203 }", block)
 
@@ -6436,6 +6493,142 @@ class LockedRunStaticTest(unittest.TestCase):
         self.assertTrue(os.path.exists(MACHINE_LOCK))
 
 
+# A full install only from the main checkout on main (#470): install.ps1 copies its own folder's rules, skills and
+# plugins onto the PC, so a run from a worktree, or a checkout on another branch, would install unreviewed work. An
+# install shaped like install.ps1's start, with its own refusal lines (source_glue()) after its helpers, then a line
+# that says it went on.
+INSTALL_SOURCE_DRIVER = """param([switch]$Check, [switch]$AnyCheckout, [string]$Project, [string]$Repo)
+$ErrorActionPreference = 'Stop'
+$quiet = $false
+{HELPERS}
+$repo = $Repo
+{GLUE}
+[Console]::Out.WriteLine('went on')
+exit 0
+"""
+
+
+def source_glue():
+    """install.ps1's own lines that refuse a full install from anywhere but the main checkout on main."""
+    m = re.search(r"^\$sourceRefusal = .*\n.*\n", read("install.ps1"), re.MULTILINE)
+    assert m is not None, "install.ps1 has no $sourceRefusal lines"
+    return m.group(0)
+
+
+class InstallSourceBase:
+    """A full run refuses a worktree and a checkout off main; -Check runs anywhere, and -AnyCheckout overrides."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="_install_source_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.script = os.path.join(self.tmp, "install.ps1")
+        with open(self.script, "w", encoding="utf-8") as f:
+            f.write(INSTALL_SOURCE_DRIVER.replace("{HELPERS}", ps_functions(
+                "Write-Color", "Invoke-Git", "Get-MainCheckout", "Get-InstallSourceRefusal")).replace("{GLUE}", source_glue()))
+        # The machine's git config stays out, as in LintToolsBase.
+        gitconfig = os.path.join(self.tmp, "gitconfig")
+        with open(gitconfig, "w", encoding="utf-8") as f:
+            f.write("[user]\n\tname = Source Test\n\temail = source@example.invalid\n[init]\n\tdefaultBranch = main\n")
+        env = {k: v for k, v in engine_env(self.engine[0]).items() if not k.upper().startswith("GIT_")}
+        self.env = dict(env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=gitconfig)
+        self.main = os.path.join(self.tmp, "claude-setup")
+        os.makedirs(self.main)
+        self.git("init", "-q", self.main)
+        with open(os.path.join(self.main, "README.md"), "w", encoding="utf-8") as f:
+            f.write("x\n")
+        self.git("add", "README.md")
+        self.git("commit", "-q", "-m", "root")
+
+    def git(self, *args, cwd=None):
+        r = subprocess.run(["git", *args], cwd=cwd or self.main, capture_output=True, text=True, encoding="utf-8",
+                           env=self.env)
+        self.assertEqual(r.returncode, 0, "git %s: %s%s" % (" ".join(args), r.stdout, r.stderr))
+
+    def run_install(self, repo, *more):
+        return run_ps(self.engine[1] + [self.script, "-Repo", repo, *more], self.env)
+
+    def assertWentOn(self, r):
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "went on"), r.stdout + r.stderr)
+
+    def assertRefused(self, r, *words):
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        lines = [l for l in r.stdout.splitlines() if l.strip()]
+        self.assertEqual(len(lines), 1, r.stdout)   # one line saying why, and how to run it from the main checkout
+        for w in words:
+            self.assertIn(w, lines[0])
+        self.assertNotIn("went on", r.stdout)
+        return lines[0]
+
+    def test_the_main_checkout_on_main_installs(self):
+        self.assertWentOn(self.run_install(self.main))
+
+    def test_a_worktree_refuses_and_names_the_main_checkouts_install(self):
+        tree = os.path.join(self.main, ".claude", "worktrees", "t1")
+        self.git("worktree", "add", "-q", "-b", "t1", tree)
+        line = self.assertRefused(self.run_install(tree), "worktree", "-AnyCheckout")
+        main = os.path.realpath(self.main)
+        self.assertIn('pwsh -NoProfile -File "%s"' % os.path.join(main, "install.ps1"), line)
+
+    def test_a_worktree_on_main_still_refuses(self):
+        # The main checkout on another branch leaves main free for a worktree: its git dir is still not the common one.
+        self.git("switch", "-q", "-c", "other")
+        tree = os.path.join(self.tmp, "tree-on-main")
+        self.git("worktree", "add", "-q", tree, "main")
+        self.assertRefused(self.run_install(tree), "worktree")
+
+    def test_the_main_checkout_off_main_refuses_and_names_its_branch(self):
+        self.git("switch", "-q", "-c", "feature")
+        self.assertRefused(self.run_install(self.main), "feature", "main", "-AnyCheckout")
+
+    def test_a_detached_head_refuses(self):
+        self.git("switch", "-q", "--detach")
+        self.assertRefused(self.run_install(self.main), "detached", "-AnyCheckout")
+
+    def test_a_folder_that_is_no_git_clone_refuses(self):
+        plain = os.path.join(self.tmp, "plain")
+        os.makedirs(plain)
+        self.assertRefused(self.run_install(plain), "git", "-AnyCheckout")
+
+    def test_check_runs_anywhere(self):
+        tree = os.path.join(self.main, ".claude", "worktrees", "t1")
+        self.git("worktree", "add", "-q", "-b", "t1", tree)
+        self.assertWentOn(self.run_install(tree, "-Check"))
+        self.assertWentOn(self.run_install(tree, "-Check", "-Project", self.main))
+
+    def test_a_project_run_from_a_worktree_refuses_too(self):
+        # -Project runs this folder's install code, which writes the PC's plugin records and state file: every run but
+        # -Check, as with the machine-wide lock.
+        tree = os.path.join(self.main, ".claude", "worktrees", "t1")
+        self.git("worktree", "add", "-q", "-b", "t1", tree)
+        self.assertRefused(self.run_install(tree, "-Project", self.main), "worktree")
+
+    def test_any_checkout_is_the_deliberate_override(self):
+        tree = os.path.join(self.main, ".claude", "worktrees", "t1")
+        self.git("worktree", "add", "-q", "-b", "t1", tree)
+        self.assertWentOn(self.run_install(tree, "-AnyCheckout"))
+        self.git("switch", "-q", "--detach", cwd=tree)
+        self.assertWentOn(self.run_install(tree, "-AnyCheckout"))
+
+
+per_engine(InstallSourceBase, globals())
+
+
+class InstallSourceStaticTest(unittest.TestCase):
+    def test_the_refusal_comes_before_the_lock_and_every_step_that_writes(self):
+        # Before the lock, so a refused run never waits on another install; the locked rerun gets -AnyCheckout with
+        # the other parameters it was given ($PSBoundParameters).
+        text = read("install.ps1")
+        glue = text.index(source_glue())
+        self.assertLess(text.index("foreach ($tool in 'claude', 'git', 'python') {"), glue)   # git is on PATH
+        self.assertLess(glue, text.index(lock_glue()))
+        self.assertLess(glue, text.index("if ($Project) {"))
+        self.assertLess(glue, text.index(INSTALL_BLOCK))
+        self.assertEqual(len(re.findall(r"(?m)^\s*Backup-ClaudeConfig ", text[:glue])), 0)
+        param = text[text.index("\nparam("):text.index("$ErrorActionPreference = 'Stop'")]
+        self.assertIn("[switch]$AnyCheckout)", param)
+        self.assertIn(".PARAMETER AnyCheckout", text)
+
+
 # The setup-check skill lives in this repo's project plugin since #296, no longer in the global layer's skills/.
 SETUP_CHECK = (".claude", "plugin", "skills", "setup-check", "SKILL.md")
 
@@ -8891,8 +9084,10 @@ class NewPcStaticTest(unittest.TestCase):
         self.assertEqual(block.count("Get-StatusLineNote"), 1)
 
     def test_the_version_row_checks_where_claude_resolves(self):
+        # #470: the floor is the newest engine fact the setup leans on, skill overrides key by key (2.1.346), past
+        # 2.1.332's onFailure: block, worktree.baseRef, omitClaudeMd and the gate reading Monitor.
         tail = verify_tail()
-        self.assertIn("$claudeVersionRow = Get-ClaudeVersionRow $claudeVersionText $claudePath $HOME '2.1.308'", tail)
+        self.assertIn("$claudeVersionRow = Get-ClaudeVersionRow $claudeVersionText $claudePath $HOME '2.1.346'", tail)
         rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow 'Claude Code version' ")]
         self.assertEqual(rows, ["Add-SameRow 'Claude Code version' $claudeVersionRow.Expected $claudeVersionRow.Actual $claudeVersionRow.Ok"])
 

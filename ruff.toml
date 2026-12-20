@@ -1,3 +1,6 @@
+# One ruff on every PC (#470): another version can flag what this one passes. install.ps1 installs this one where ruff
+# is missing, and its -Check row fails any other; raise it here, by hand, when a PC's ruff moves on.
+required-version = "==0.17.1"
 line-length = 120
 target-version = "py311"
 
