@@ -287,10 +287,10 @@ test('test_unknown_agent_row_shows_the_description', async ($, on) => {
 })
 
 /**
- * A finished Agent call's output, the d.ts's BuiltinToolResults Agent shape (2.1.353), less its optional keys. The
- * d.ts's ToolUse `output` is "undefined while it runs"; with any plugin's `session.append` hook, a finished call keeps
- * `isRunning` true beside it (observed on 2.1.353, agent-wiki
- * shared/notes/claude-code/2026-12-20-q419-group-lines-verbose-webfetch-2.1.353.md, follow-up item 3, #443).
+ * A finished Agent call's output, the d.ts's BuiltinToolResults Agent shape (2.1.353, line 27106, its completed
+ * variant), less its optional keys. The d.ts's ToolUse `output` (2.1.353, line 15441) is "undefined while it runs";
+ * with any plugin's `session.append` hook, a finished call keeps `isRunning` true beside it (observed on 2.1.353,
+ * agent-wiki shared/notes/claude-code/2026-12-20-q419-group-lines-verbose-webfetch-2.1.353.md, follow-up item 3, #443).
  */
 const AGENT_OUTPUT = {
   agentId: 'a1',
