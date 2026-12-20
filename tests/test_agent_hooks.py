@@ -3039,8 +3039,10 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
     AGENT_TURN = ("-Prompt", "hello", "-Tools", *LEAD, "-Project", "lc-agents")
 
     def test_foreground_agents_turn_fork_mode_off_in_the_demos_settings_env(self):
-        # #463 (wiki SIM 0062, attempt 3): fork mode, on by default, runs every Agent call in the background; the
-        # tool shell's CLAUDE_CODE_* never reaches the demo, so the switch sets it in the demo's own settings env.
+        # #463 (wiki SIM 0062, attempt 3): fork mode, on by default, starts every subagent but web-fetch in the
+        # background; the tool shell's CLAUDE_CODE_* never reaches the demo, so the switch sets it in the demo's own
+        # settings env, which runs them in the foreground (2.1.353, observed: the wiki's
+        # shared/notes/claude-code/2026-12-20-foreground-agent-in-a-demo-2.1.353.md).
         scratch = {"FAKE_SCRATCH": "1"}
         cfg, line, out = self.kept_settings(*self.AGENT_TURN, "-ForegroundAgents", env=scratch)
         self.assertEqual(cfg["env"]["CLAUDE_CODE_FORK_SUBAGENT"], "0", out)
@@ -3048,17 +3050,21 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertNotIn("CLAUDE_CODE_FORK_SUBAGENT", cfg.get("env", {}), out)
 
     def test_foreground_agents_reach_the_demo_past_a_launchers_env(self):
-        # #463: a launcher's settings join under the demo's own keys, so its env, fork mode on in it too, gives way.
+        # #463: a launcher's settings join under the demo's own keys, so its whole env, fork mode on in it too, goes
+        # once the demo has one of its own.
         home = self.plugin_home()
         write(os.path.join(home, ".claude"), "designer-settings.json", json.dumps(
             {"env": {"CLAUDE_CODE_FORK_SUBAGENT": "1", "X": "1"}}))
         env = {"USERPROFILE": home, "FAKE_SCRATCH": "1"}
         cfg, line, out = self.kept_settings("-Launcher", "designer", *self.AGENT_TURN, "-ForegroundAgents", env=env)
-        self.assertEqual(cfg["env"]["CLAUDE_CODE_FORK_SUBAGENT"], "0", out)
+        self.assertEqual(cfg["env"], {"CLAUDE_CODE_FORK_SUBAGENT": "0"}, out)
+
+    def test_foreground_agents_join_a_worktrees_env(self):
+        # #463: a -Worktree's env loads its better-tui; fork mode off joins it, and the worktree's mod still loads.
         cfg, line, out = self.kept_settings("-Worktree", "'%s'" % ROOT, *self.AGENT_TURN, "-ForegroundAgents",
                                             env={"FAKE_SCRATCH": "1"})
         self.assertEqual(cfg["env"]["CLAUDE_CODE_FORK_SUBAGENT"], "0", out)
-        self.assertIn("better-tui", cfg["env"]["CLAUDE_CODE_PLUGIN_DIRS"])  # the worktree's mod still loads
+        self.assertIn("better-tui", cfg["env"]["CLAUDE_CODE_PLUGIN_DIRS"])
 
     def test_foreground_agents_need_a_tools_demo(self):
         # #463: only a -Tools turn may start an agent (any other turn denies Agent), so elsewhere it changes nothing.

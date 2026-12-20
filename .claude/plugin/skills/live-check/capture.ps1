@@ -710,24 +710,22 @@ $cfg['remoteControlAtStartup'] = $false
 # Why an empty command (#320): it drops the status line for this one session, the user's and a launcher's alike, so the
 # mod's own bar draws (2.1.346, observed); a null or {} statusLine is a settings error that skips the whole file.
 if ($NoStatusLine) { $cfg['statusLine'] = [ordered]@{ type = 'command'; command = '' } }
+# Sets $name to $value in the demo's settings env, making the env where it has none.
+function Set-DemoEnv([string]$name, [string]$value) {
+  if (-not $cfg.Contains('env')) { $cfg['env'] = [ordered]@{} }
+  $cfg['env'][$name] = $value
+}
 # Why the settings env (#320; -NoColor's too, #364): it reaches the mod's $.env.get (2.1.346, observed), whatever env
 # wt hands the window.
-if ($Background) {
-  if (-not $cfg.Contains('env')) { $cfg['env'] = [ordered]@{} }
-  $cfg['env']['TERMINAL_BACKGROUND'] = $Background
-}
-if ($NoColor) {
-  if (-not $cfg.Contains('env')) { $cfg['env'] = [ordered]@{} }
-  $cfg['env']['NO_COLOR'] = '1'
-}
-# Why fork mode off for -ForegroundAgents (#463): on by default, it runs every Agent call of an interactive session in
-# the background, past an agent file's background: false; 0 in the demo's settings env runs them in the foreground
-# (2.1.353, observed: the wiki's shared/notes/claude-code/2026-12-20-agent-call-background-fork-mode.md). Not the
-# process env, which the strip above empties, nor a launcher's, which goes once the demo's own env is there.
-if ($ForegroundAgents) {
-  if (-not $cfg.Contains('env')) { $cfg['env'] = [ordered]@{} }
-  $cfg['env']['CLAUDE_CODE_FORK_SUBAGENT'] = '0'
-}
+if ($Background) { Set-DemoEnv 'TERMINAL_BACKGROUND' $Background }
+if ($NoColor) { Set-DemoEnv 'NO_COLOR' '1' }
+# Why fork mode off for -ForegroundAgents (#463): on by default, it starts every subagent of an interactive session
+# but web-fetch in the background, past an agent file's background: false (2.1.353, read and observed: the wiki's
+# shared/notes/claude-code/2026-12-20-agent-call-background-fork-mode.md); 0 in the demo's settings env runs them in
+# the foreground, a finished row and a hold.py hold alike (2.1.353, observed: the wiki's
+# shared/notes/claude-code/2026-12-20-foreground-agent-in-a-demo-2.1.353.md). Not the process env, which the strip
+# above empties, nor a launcher's, which goes once the demo's own env is there.
+if ($ForegroundAgents) { Set-DemoEnv 'CLAUDE_CODE_FORK_SUBAGENT' '0' }
 # Why the demo's settings file (#357): a --settings file's theme wins over the user's for that session alone (2.1.348,
 # observed), so the demo draws a generated theme and the user's settings stay as they are.
 if ($Theme) { $cfg['theme'] = $Theme }
