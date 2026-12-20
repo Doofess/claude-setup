@@ -200,10 +200,15 @@ def late_submits():
 ORDERS = {"every unit handed out first": [sys.executable, RUNNER], "a unit handed out late": late_submits()}
 
 
-def after_counts(err):
-    """The non-blank lines a run prints after its status line (`OK`, `FAILED (...)`)."""
+def report_end(err):
+    """A run's non-blank lines and the index of its last status line (`OK`, `FAILED (...)`)."""
     lines = [line for line in err.splitlines() if line.strip()]
-    at = max(i for i, line in enumerate(lines) if re.match(r"^(OK|FAILED|NO TESTS RAN)", line))
+    return lines, max(i for i, line in enumerate(lines) if re.match(r"^(OK|FAILED|NO TESTS RAN)", line))
+
+
+def after_counts(err):
+    """The non-blank lines a run prints after its status line."""
+    lines, at = report_end(err)
     return lines[at + 1:]
 
 
@@ -690,8 +695,57 @@ class RunnerTest(unittest.TestCase):
         write_fixture(folder, sorted(FIXTURE))
         p = run(RUNNER, "-s", folder, env=self.env)
         self.assertEqual(p.returncode, 1, p.stderr)
-        self.assertEqual(len(after_counts(p.stderr)), len(FIXTURE_FAILED), p.stderr)
         self.assert_report_last(p.stderr, ["tests." + name for name in FIXTURE_FAILED])
+
+    def test_a_run_red_only_on_an_unexpected_success_names_that_test(self):
+        # PR #462 review: an expected failure that passes fails the run, and the run named nothing.
+        write(self.folder, "test_lucky.py", """
+            import unittest
+
+            class LuckyTest(unittest.TestCase):
+                @unittest.expectedFailure
+                def test_passes_unexpectedly(self):
+                    pass
+        """)
+        write_fixture(self.folder, ["test_green.py"])
+        p = run(RUNNER, "-s", self.folder, env=self.env)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertEqual(summary(p.stderr), ("3", "FAILED (unexpected successes=1)"), p.stderr)
+        self.assert_report_last(p.stderr, [os.path.basename(self.folder) + ".test_lucky.LuckyTest.test_passes_unexpectedly"])
+
+    def test_a_failed_record_with_no_rerun_name_is_named_as_unittest_prints_it(self):
+        # PR #462 review: the rerun name reads unittest's private classes and a fixture error's text; a record that
+        # matches none of them, or whose text does not parse, is still named, by what unittest's report prints for it.
+        write(self.folder, "test_odd.py", """
+            import sys, unittest, unittest.suite
+
+            class Odd:
+                failureException = AssertionError
+
+                def __str__(self):
+                    return "an odd record"
+
+                def shortDescription(self):
+                    return None
+
+            class OddTest(unittest.TestCase):
+                def run(self, result=None):
+                    try:
+                        raise RuntimeError("odd")
+                    except RuntimeError:
+                        info = sys.exc_info()
+                    result.addError(Odd(), info)
+                    result.addError(unittest.suite._ErrorHolder("a fixture with no brackets"), info)
+
+                def test_odd(self):
+                    pass
+        """)
+        write_fixture(self.folder, ["test_green.py"])
+        p = run(RUNNER, "-s", self.folder, env=self.env)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assert_report_last(p.stderr, ["a fixture with no brackets", "an odd record"])
+        for line in after_counts(p.stderr):
+            self.assertNotIn(os.path.basename(self.folder), line, "a record with no rerun name got a dotted one")
 
     def test_a_file_pattern_runs_only_that_file_through_the_pool(self):
         # #104 item 5: one slow file serially outran the shell's timeout; through the pool it takes a fraction.
@@ -800,14 +854,14 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(summary(out + err), ("3", "OK"), first + err)
 
     def assert_report_last(self, err, named=()):
-        """Progress lines, then unittest's report and its counts line, then a line naming each of `named` (#461)."""
-        lines = [line for line in err.splitlines() if line.strip()]
+        """Progress lines, then unittest's report and its counts line, then a line naming each of `named`, in order, and
+        nothing more (#461)."""
+        lines, at = report_end(err)
         progress = [line for line in lines if PROGRESS_LINE.match(line)]
         self.assertEqual(lines[:len(progress)], progress, "a progress line came after the report began:\n" + err)
-        end = len(lines) - len(named)
-        self.assertRegex(lines[end - 2], r"^Ran \d+ tests? in ", err)
-        self.assertRegex(lines[end - 1], r"^(OK|FAILED)", err)
-        for line, name in zip(lines[end:], named):
+        self.assertRegex(lines[at - 1], r"^Ran \d+ tests? in ", err)
+        self.assertEqual(len(lines[at + 1:]), len(named), err)
+        for line, name in zip(lines[at + 1:], named):
             self.assertIn(name, line, err)
 
     def fixture_failed(self):
@@ -821,7 +875,7 @@ class RunnerTest(unittest.TestCase):
                            text=True, encoding="utf-8", timeout=300)
         self.assertEqual(p.returncode, 1, p.stderr)
         self.assert_report_last(p.stderr, self.fixture_failed())
-        times =[float(t) for t in re.findall(r"^@([\d.]+) run\.py: \d+/14 done, \d+ failed$", p.stderr, re.MULTILINE)]
+        times = [float(t) for t in re.findall(r"^@([\d.]+) run\.py: \d+/14 done, \d+ failed$", p.stderr, re.MULTILINE)]
         self.assertGreaterEqual(len(times), 2, p.stderr)
         self.assertGreaterEqual(times[0], 15, p.stderr)
         for before, after in itertools.pairwise(times):
@@ -851,7 +905,7 @@ class RunnerTest(unittest.TestCase):
                     pass
         """, "-j", "2", command=clocked(15))
         self.assertEqual(progress_lines(p.stderr)[-1], "run.py: 5/5 done, 1 failed", p.stderr)
-        self.assert_report_last(p.stderr, ["tests not run"])
+        self.assert_report_last(p.stderr, ["5 tests not run"])
 
     def test_it_finds_exactly_the_tests_discover_finds_in_this_suite(self):
         listed = run(RUNNER, "--list")
