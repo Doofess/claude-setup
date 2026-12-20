@@ -357,14 +357,10 @@ function Update-WtFile([scriptblock]$edit) {
 # Why the Terminal wt starts, and only its file (PR #352 review): Stable, Preview and an unpackaged build each keep a
 # settings.json, and wt opens only the one it belongs to: the package its app alias names (the reparse data's first
 # string, its package family) or whose install folder holds it, or the unpackaged build beside it.
-$wtExe = 'wt'
-$wtFile = ''
-$expectGuid = ''   # the Terminal profile the demo's tab must report, checked once its window is up
-if ($Profile -or $ownProfile -or $addScheme) {
-  $asked = if ($ownProfile) {
-    (@(@(if ($Font) { "-Font '$Font'" }) + @(if ($sized) { "-FontSize $FontSize" })) -join ' ')
-  } elseif ($Profile) { "-Profile '$Profile'" } else { "-Background '$Background'" }
-  Add-Type @"
+# The Terminal wt starts: its wt (Exe), its settings file (File) and that file read (Doc), or Why they cannot be told.
+function Find-WtSettings {
+  if (-not ('WtAlias' -as [type])) {
+    Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text;
 public static class WtAlias {
   [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
@@ -386,32 +382,43 @@ public static class WtAlias {
   }
 }
 "@
-  $why = ''
+  }
+  $exe = 'wt'; $file = ''; $doc = $null; $why = ''
   $found = @(Get-Command wt -CommandType Application -ErrorAction SilentlyContinue)
   if (-not $found.Count) { $why = 'no wt is on PATH' }
   else {
-    $wtExe = $found[0].Source
-    $item = Get-Item -LiteralPath $wtExe -Force
+    $exe = $found[0].Source
+    $item = Get-Item -LiteralPath $exe -Force
     $folder = $item.Directory
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-      $package = [WtAlias]::Package($wtExe)
-      if ($package) { $wtFile = "$env:LOCALAPPDATA\Packages\$package\LocalState\settings.json" }
-      else { $why = "$wtExe is a link but no app alias, so which Terminal it starts cannot be told" }
+      $package = [WtAlias]::Package($exe)
+      if ($package) { $file = "$env:LOCALAPPDATA\Packages\$package\LocalState\settings.json" }
+      else { $why = "$exe is a link but no app alias, so which Terminal it starts cannot be told" }
     } elseif ($folder.Parent -and $folder.Parent.Name -eq 'WindowsApps' -and
       $folder.Name -match '^([^_]+)_[^_]*_[^_]*_[^_]*_([^_]+)$') {
       # A package's own wt.exe: its folder is the package's full name, <name>_<version>_<arch>_<resource>_<publisher>.
-      $wtFile = "$env:LOCALAPPDATA\Packages\$($Matches[1])_$($Matches[2])\LocalState\settings.json"
+      $file = "$env:LOCALAPPDATA\Packages\$($Matches[1])_$($Matches[2])\LocalState\settings.json"
     } elseif (-not (Test-Path -LiteralPath (Join-Path $folder.FullName 'WindowsTerminal.exe'))) {
-      $why = "$wtExe is no app alias, no package's and has no WindowsTerminal.exe beside it, so which Terminal it starts cannot be told"
+      $why = "$exe is no app alias, no package's and has no WindowsTerminal.exe beside it, so which Terminal it starts cannot be told"
     } elseif (Test-Path -LiteralPath (Join-Path $folder.FullName '.portable')) {
-      $why = "$wtExe is a portable build, whose settings beside it this does not read"
-    } else { $wtFile = "$env:LOCALAPPDATA\Microsoft\Windows Terminal\settings.json" }
+      $why = "$exe is a portable build, whose settings beside it this does not read"
+    } else { $file = "$env:LOCALAPPDATA\Microsoft\Windows Terminal\settings.json" }
   }
-  $wtDoc = $null
-  if ($wtFile) {
-    $wtDoc = try { ConvertFrom-Wt ([IO.File]::ReadAllText($wtFile)) } catch { $null }
-    if ($wtDoc -isnot [Management.Automation.PSCustomObject]) { $why = "$wtFile, the settings of the Terminal $wtExe starts, cannot be read" }
+  if ($file) {
+    $doc = try { ConvertFrom-Wt ([IO.File]::ReadAllText($file)) } catch { $null }
+    if ($doc -isnot [Management.Automation.PSCustomObject]) { $why = "$file, the settings of the Terminal $exe starts, cannot be read" }
   }
+  return @{ Exe = $exe; File = $file; Doc = $doc; Why = $why }
+}
+$wtExe = 'wt'
+$wtFile = ''
+$expectGuid = ''   # the Terminal profile the demo's tab must report, checked once its window is up
+if ($Profile -or $ownProfile -or $addScheme) {
+  $asked = if ($ownProfile) {
+    (@(@(if ($Font) { "-Font '$Font'" }) + @(if ($sized) { "-FontSize $FontSize" })) -join ' ')
+  } elseif ($Profile) { "-Profile '$Profile'" } else { "-Background '$Background'" }
+  $terminal = Find-WtSettings
+  $wtExe = $terminal.Exe; $wtFile = $terminal.File; $wtDoc = $terminal.Doc; $why = $terminal.Why
   if ($why) {
     Write-Output "refused: $asked needs the settings of the Terminal wt starts, and $why."
     exit 1
@@ -969,14 +976,15 @@ function Get-OverBackground {
   }
   return (@($found) -join ', ')
 }
-# The rows a -FontSize tab holds in the window's client rectangle of $clientHeight px, as Rows, or '' and Why where they
-# cannot be worked out. Why these numbers (#435, C20; Terminal 1.25.3131.0 at 96 dpi, observed 2026-12-20, a demo's
+# The rows a tab holds in the window's client rectangle of $clientHeight px, as Rows, or '' and Why where they cannot be
+# worked out, its font $font (the defaults' font in Terminal's settings $wtDoc, or that written into the temporary
+# profile) at $size points. Why these numbers (#435, C20; Terminal 1.25.3131.0 at 96 dpi, observed 2026-12-20, a demo's
 # console against its window): 41 px of the client is no grid (the 40 px tab row and 1 px more) beside the profile's
-# top and bottom padding (8 px each by default), a row is the font's size in px times a unitless cellHeight, and a part
-# row is no row. Anything else (no cellHeight or one with a unit, the tab row off the title bar, another dpi) is
-# unprobed, so said, not guessed.
-function Get-TabRows([int]$clientHeight) {
-  $factor = "$($defaultsFont.cellHeight)"
+# top and bottom padding (8 px each by default), a row is the font's size in px times a unitless cellHeight, rounded,
+# and a part row is no row. Anything else (no cellHeight or one with a unit, the tab row off the title bar, another
+# dpi) is unprobed, so said, not guessed.
+function Get-TabRows([int]$clientHeight, $wtDoc, $font, [double]$size) {
+  $factor = "$($font.cellHeight)"
   if ($factor -notmatch '^\s*[0-9]+(\.[0-9]+)?\s*$') {
     return @{ Rows = ''; Why = "the defaults' font has no unitless cellHeight ('$factor'), and a row's height without one is unprobed" }
   }
@@ -989,7 +997,7 @@ function Get-TabRows([int]$clientHeight) {
     return @{ Rows = ''; Why = "the defaults' padding '$padding' is no 1, 2 or 4 whole numbers" }
   }
   $top = [int]$sides[[Math]::Min(1, $sides.Count - 1)]; $bottom = [int]$sides[[Math]::Min(3, $sides.Count - 1)]
-  $cell = [Math]::Round($FontSize * 96 / 72 * [double]::Parse($factor, [Globalization.CultureInfo]::InvariantCulture),
+  $cell = [Math]::Round($size * 96 / 72 * [double]::Parse($factor, [Globalization.CultureInfo]::InvariantCulture),
     [MidpointRounding]::AwayFromZero)
   return @{ Rows = [Math]::Max(0, [Math]::Floor(($clientHeight - 41 - $top - $bottom) / $cell)); Why = '' }
 }
@@ -1295,23 +1303,34 @@ try {
     $whole = New-Object LiveW+RECT; [void][LiveW]::GetWindowRect($h, [ref]$whole)
     $tallest = [LiveW]::GetSystemMetrics(60)   # SM_CYMAXTRACK
     $cut = ($whole.B - $whole.T) -ge $tallest
-    $held = if ($sized) { Get-TabRows ($client.B - $client.T) } else { @{ Rows = ''; Why = '' } }
-    $cutSaid = "Windows cut the window at $($whole.B - $whole.T) px, the tallest this screen allows"
-    if ($cut -and -not "$($held.Rows)") {
-      $rowsShort = $true
-      $how = if ($ownProfile -or $Profile) {
-        $because = if ($held.Why) { $held.Why } else { 'its font is not the one wt sized the window for' }
-        "so it may hold fewer than the $Rows -Rows asked, and how many cannot be told: $because"
-      } else { "so it holds fewer than the $Rows -Rows asked: ask fewer, or a smaller -FontSize" }
-      Write-Output "capture short: ${cutSaid}, $how. The PNG is kept, to look at."
-    } elseif ($sized) {
-      if ($held.Why) { Write-Output "warning: the rows the window holds cannot be worked out: $($held.Why)." }
-      elseif ($held.Rows -lt $Rows) {
-        $rowsShort = $true
-        Write-Output ("capture short: the window holds $($held.Rows) rows, fewer than the $Rows -Rows asked: ask a " +
-          'smaller -FontSize, or fewer rows. The PNG is kept, to look at.')
-      } else { Write-Output "the window holds $($held.Rows) rows, -Rows asked $Rows" }
+    $clientHeight = $client.B - $client.T
+    $held = @{ Rows = ''; Why = '' }
+    if ($sized) { $held = Get-TabRows $clientHeight $wtDoc $defaultsFont $FontSize }
+    elseif ($cut -and -not ($ownProfile -or $Profile)) {
+      # Why read only here: a capture without a profile reads no Terminal settings before its window, so none refuses
+      # it; a cut one names the rows its tab holds, in the defaults' font, from them.
+      $terminal = Find-WtSettings
+      if ($terminal.Why) { $held.Why = $terminal.Why }
+      else {
+        $plainFont = if ($terminal.Doc.profiles -isnot [array]) { $terminal.Doc.profiles.defaults.font } else { $null }
+        $plainSize = if ($null -ne $plainFont.size) { [double]$plainFont.size } else { 12 }
+        $held = Get-TabRows $clientHeight $terminal.Doc $plainFont $plainSize
+      }
     }
+    $cutSaid = if ($cut) { "Windows cut the window at $($whole.B - $whole.T) px, the tallest this screen allows, and " } else { '' }
+    $kept = 'The PNG is kept, to look at.'
+    if ("$($held.Rows)" -and $held.Rows -lt $Rows) {
+      $rowsShort = $true
+      Write-Output ("capture short: ${cutSaid}the window holds $($held.Rows) rows, fewer than the $Rows -Rows asked: ask " +
+        "fewer rows, or a smaller -FontSize. $kept")
+    } elseif ("$($held.Rows)") { Write-Output "the window holds $($held.Rows) rows, -Rows asked $Rows" }
+    elseif ($cut) {
+      $rowsShort = $true
+      $how = if ($ownProfile -or $Profile) { 'it may hold fewer' } else { 'it holds fewer' }
+      $because = if ($held.Why) { $held.Why } else { 'its font is not the one wt sized the window for' }
+      Write-Output ("capture short: ${cutSaid}$how than the $Rows -Rows asked; how many cannot be told: $because. " +
+        "Ask fewer rows, or a smaller -FontSize. $kept")
+    } elseif ($held.Why) { Write-Output "warning: the rows the window holds cannot be worked out: $($held.Why)." }
     # Why a burst (#388): an animation (the shimmer, a spinner word) shows in one frame only by luck, so -Frames takes
     # that many, frame k at k x -Interval ms from the first, whatever saving one takes, each beside -Out as
     # <name>-01.png, <name>-02.png and on, in order. One frame is -Out itself, as before.
