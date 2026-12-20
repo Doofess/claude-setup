@@ -2,10 +2,11 @@
 
 check   PreToolUse hook (Bash, PowerShell and Monitor). Refuses a merge unless the PR's current head has a review record
         and the merge pins that head, and refuses `git push` while the branch's open PR has auto-merge on. A merge is
-        `gh pr merge`, the REST endpoint `repos/<owner>/<repo>/pulls/<n>/merge` (pinned by `-f sha=<head>` in the same
-        `gh api` call), or a GraphQL `mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest` (the merge
-        queue) with its `pullRequestId` written out in its own input (pinned by `expectedHeadOid` there). Refusal = a
-        deny JSON on stdout, exit 0.
+        `gh pr merge` (flags also before `pr`, as gh takes them, a -R/--repo there naming the merge's repo), the REST
+        endpoint `repos/<owner>/<repo>/pulls/<n>/merge` (pinned by `-f sha=<head>` in the same `gh api` call), or a
+        GraphQL `mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest` (the merge queue) with its
+        `pullRequestId` written out in its own input (pinned by `expectedHeadOid` there). Refusal = a deny JSON on
+        stdout, exit 0.
 record  `gate.py record <pr> --head <sha> --summary <file> [-R repo] [--pending | --fixes-of <sha>]`: posts the
         summary as a PR comment and writes the record for the PR's head, provided that head is still the commit --head
         names. --pending (fixes to come) posts the comment only. With --fixes-of, the head adds fix commits to that
@@ -49,9 +50,15 @@ ARG = r"""(?:"[^"]*"|'[^']*'|[^\s"'])+"""
 # The closing quote of a quoted program path, escaped when the path sits in a quoted command (`bash -c "\"C:/.../gh.exe\"
 # pr merge 7"`, PowerShell's `` `" ``). Why: without it such a merge or push goes unchecked.
 PATH_END = r"""(?:[\\`]?["'])?"""
-MERGE_RE = re.compile(  # `gh pr merge`, also with quoted words and `pr`'s own -R/--repo before `merge` (gh takes both)
-    r"""(?<![A-Za-z0-9_-])gh(?:\.exe)?%s\s+["']?pr["']?"""
-    r"""(?P<pre>(?:\s+(?:-R\s*%s|--repo(?:=|\s+)%s))*)\s+["']?merge["']?(?![\w-])""" % (PATH_END, ARG, ARG),
+# Flag words before gh's command group or its verb, as git_guard.py's gh_command skips them: -R, --repo and
+# --hostname spaced take the next word as their value, any other `-` word stands alone (`-Ro/r`, `--repo=o/r`,
+# `--squash=true`, `-sd`). A bare `--squash` would take the next word as its value in gh, so it is no working
+# spelling. Why: gh takes these there too (`gh -R o/r pr merge 5`, `gh --squash=true pr merge 5`, #469), and without
+# it such a merge goes unchecked. The spaced three are kept out of the lone word so each word matches one way only.
+GH_FLAGS = r"""(?:\s+(?:(?:-R|--repo|--hostname)\s+%s|-(?!(?:R|-repo|-hostname)(?:\s|$))%s))*""" % (ARG, ARG)
+MERGE_RE = re.compile(  # `gh pr merge`, also with quoted words and gh's flags before `pr` or `merge` (gh takes both)
+    r"""(?<![A-Za-z0-9_-])gh(?:\.exe)?%s(?P<gh>%s)\s+["']?pr["']?(?P<pre>%s)\s+["']?merge["']?(?![\w-])"""
+    % (PATH_END, GH_FLAGS, GH_FLAGS),
     re.IGNORECASE,
 )
 PUSH_RE = re.compile(
@@ -64,7 +71,8 @@ PUSH_RE = re.compile(
 )
 # A merge through `gh api`, found anywhere in the text as `gh pr merge` is: the REST endpoint (any method: a GET of it
 # is refused too, unless reviewed) and the GraphQL mutations that merge or turn auto-merge on.
-GH_API_RE = re.compile(r"""(?<![A-Za-z0-9_-])gh(?:\.exe)?%s\s+["']?api["']?(?![\w-])""" % PATH_END, re.IGNORECASE)
+GH_API_RE = re.compile(r"""(?<![A-Za-z0-9_-])gh(?:\.exe)?%s%s\s+["']?api["']?(?![\w-])""" % (PATH_END, GH_FLAGS),
+                       re.IGNORECASE)
 REST_MERGE_RE = re.compile(r"""(?<![\w-])pulls/(?P<number>[^/\s"'`]+)/merge(?![\w-])""", re.IGNORECASE)
 REST_REPO_RE = re.compile(r"""(?<![\w-])repos/(?P<owner>[^/\s"'`]+)/(?P<repo>[^/\s"'`]+)/$""", re.IGNORECASE)
 REST_PIN_RE = re.compile(r"""(?:(?<![\w-])|(?<=-f)|(?<=-F))sha=(?P<sha>[0-9a-fA-F]{7,64})(?![0-9a-fA-F])""")
@@ -88,6 +96,9 @@ CONTINUATION_RE = re.compile(r"(?:\\|`)\r?\n")  # Bash `\` and PowerShell backti
 
 # gh pr merge flags that take a value (the next token, or after "=").
 VALUE_LONG = {"--repo", "--body", "--body-file", "--subject", "--match-head-commit", "--author-email"}
+# gh's own flags that take a value, read before `pr` so the value is no selector. gh rejects `--hostname` on
+# `pr merge`, so matching it there is a safe over-catch: such a command never merges.
+GH_VALUE_LONG = {"--hostname"}
 VALUE_SHORT = {"-R", "-b", "-F", "-t", "-A"}
 
 
@@ -271,7 +282,7 @@ def parse_merge(region):
                 disable_auto = True
             elif name in ("--auto", "--merge", "--squash", "--rebase", "--admin"):
                 merges = True
-            elif name in VALUE_LONG:
+            elif name in VALUE_LONG or name in GH_VALUE_LONG:
                 if not eq and i < len(toks):
                     val = toks[i]
                     i += 1
@@ -307,7 +318,7 @@ def find_merges(command, states, esc):
     for k, m in enumerate(matches):
         limit = matches[k + 1].start() if k + 1 < len(matches) else len(command)
         # the quote open after `merge`: a quoted command's (`bash -c "gh pr merge 3"`), not a quoted gh.exe path's
-        pre = (m.group("pre") or "") + " "
+        pre = (m.group("gh") or "") + (m.group("pre") or "") + " "  # in gh's order: a later -R wins, as in gh
         outer = states[m.end()][0]
         merge = parse_merge(pre + command[m.end():region_end(command, m.end(), limit, esc, outer)])
         if outer:  # the quote may be misread (an apostrophe in a heredoc or comment): the arguments past it must
