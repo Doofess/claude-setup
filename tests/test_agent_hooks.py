@@ -2028,7 +2028,9 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
   }
   $f.Show() }
 # With REAL_MS_SLEEP, a wait in milliseconds is real (a burst's frames keep their spacing); every other returns at once.
+# With FAKE_SLEEP_LOG, each wait in seconds is noted in that file, one line each.
 function Start-Sleep { param($Seconds, $Milliseconds)
+  if ($env:FAKE_SLEEP_LOG -and $null -ne $Seconds) { [IO.File]::AppendAllText($env:FAKE_SLEEP_LOG, "$Seconds`n") }
   if ($env:REAL_MS_SLEEP -and $Milliseconds) { Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds $Milliseconds } }
 # With FAKE_SCRATCH, the standing scratch folder's subfolders exist, so no test makes or reads the real one.
 function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $LiteralPath, $PathType)
@@ -2050,7 +2052,8 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         folder = tempfile.mkdtemp(prefix="capture test ")
         self.addCleanup(shutil.rmtree, folder, True)
         png = os.path.join(folder, "a.png")
-        command = self.QUIET_WINDOW + "& '%s' -Out '%s' -Wait 2 %s; exit $LASTEXITCODE" % (CAPTURE, png, " ".join(args))
+        wait = "" if "-Wait" in args else "-Wait 2 "  # a -Wait of the test's own, else 2
+        command = self.QUIET_WINDOW + "& '%s' -Out '%s' %s%s; exit $LASTEXITCODE" % (CAPTURE, png, wait, " ".join(args))
         # Why a scratch config folder by default: capture.ps1 puts back the generated themes there, never the user's.
         # Why a lock file of the test's own (#375): a -Font capture takes the machine-wide lock, never this PC's.
         config = tempfile.mkdtemp(prefix="capture config ")
@@ -2083,6 +2086,27 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         settings = os.path.join(StopDemoScriptTest.temp_path(), "livecheck-%s.json" % token.group(1))
         self.addCleanup(lambda: os.path.exists(settings) and os.remove(settings))
         return p.returncode, p.stdout + p.stderr, png, settings
+
+    def test_a_wait_under_15_captures_then_and_holds_the_stop_until_the_demo_ran_15_s(self):
+        # #440 (the live check of 2026-12-20): better-tui's theme hint shows for the session's first 15 s, and a capture
+        # at -Wait 15 landed a second after it went. A -Wait from 5 takes the picture that soon, and the demo still runs
+        # 15 s from its window before its stop, past the fullscreen boot canary (a launch killed within 10 s of its first
+        # frame is a strike). -Wait 15 and over captures as before, with nothing to hold.
+        for wait, before_capture, held in (("5", 5, True), ("2", 5, True), ("15", 15, False), ("40", 40, False)):
+            with self.subTest(wait=wait):
+                folder = tempfile.mkdtemp(prefix="capture sleeps ")
+                self.addCleanup(shutil.rmtree, folder, True)
+                log = os.path.join(folder, "sleeps")
+                code, out, png, settings = self.capture("-Wait", wait, env={"FAKE_SLEEP_LOG": log})
+                self.assertEqual(code, 0, out)
+                with open(log) as f:
+                    sleeps = [int(s) for s in f.read().split()]
+                self.assertIn(before_capture, sleeps, out)
+                hold = re.search(r"(?s)saved .*holding the demo (\d+) s more before its stop.*closed its window", out)
+                self.assertEqual(bool(hold), held, out)
+                if held:
+                    self.assertTrue(10 <= int(hold.group(1)) <= 15, out)  # the stand-in's waits take no time
+                    self.assertIn(int(hold.group(1)), sleeps)
 
     def test_a_saved_png_exits_0_and_cleans_up_though_the_demo_had_exited(self):
         # Review r4 finding 3: a stop that found no demo used to throw, so capture exited 1 with the PNG saved.

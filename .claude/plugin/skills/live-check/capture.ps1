@@ -1062,10 +1062,25 @@ function Open-Demo {
   if ($shellListJson) { [IO.File]::WriteAllText($shellList, $shellListJson, (New-Object Text.UTF8Encoding $false)) }
   Start-Process $wtExe -ArgumentList $wtLine
   $script:h = [IntPtr]::Zero
-  for ($i = 0; $i -lt $Wait -and $script:h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Seconds 1; $script:h = [LiveW]::Find($title) }
-  # Let the TUI draw, and outlive the fullscreen boot canary: a launch killed within 10 s of its first frame is a
-  # strike, and two strikes turn fullscreen off on this machine until /tui fullscreen or an update (2.1.310).
-  Start-Sleep -Seconds ([Math]::Max(15, [Math]::Min($Wait, 60)))
+  for ($i = 0; $i -lt [Math]::Max(15, $Wait) -and $script:h -eq [IntPtr]::Zero; $i++) {
+    Start-Sleep -Seconds 1; $script:h = [LiveW]::Find($title) }
+  $script:opened = Get-Date
+  # Let the TUI draw: 5 s at least. Why under 15 s (#440): better-tui's theme hint shows for the session's first 15 s,
+  # so a capture at 15 s landed after it; Wait-BootCanary holds the stop instead.
+  $script:drawWait = [Math]::Max(5, [Math]::Min($Wait, 60))
+  Start-Sleep -Seconds $script:drawWait
+}
+# Why held: a launch killed within 10 s of its first frame is a strike, and two strikes turn fullscreen off on this
+# machine until /tui fullscreen or an update (2.1.310), so a demo stops only once it has run 15 s from its window: the
+# time since, or the draw's wait where that is longer.
+function Wait-BootCanary {
+  if (-not $script:opened) { return }
+  $ran = [Math]::Max(((Get-Date) - $script:opened).TotalSeconds, $script:drawWait)
+  $left = [int][Math]::Ceiling(15 - $ran)
+  if ($left -gt 0) {
+    Write-Output "holding the demo $left s more before its stop, past the fullscreen boot canary"
+    Start-Sleep -Seconds $left
+  }
 }
 # The Terminal profile the demo's tab reported (profile_id.py), or '' while it reported none.
 function Read-TabProfile {
@@ -1307,6 +1322,7 @@ try {
     $got = Read-TabProfile
     if ($got -ne $expectGuid) {
       Write-Output "the demo tab reported Terminal profile '$got', not ${expectGuid}: opening it once more in 10 s"
+      Wait-BootCanary
       try { & $stopScript -Token "livecheck-$token" } catch { Write-Output "stop-demo.ps1 failed: $($_.Exception.Message)" }
       Start-Sleep -Seconds 10
       Open-Demo
@@ -1445,6 +1461,7 @@ try {
   # The absolute path, so the kept demo's stop command works from any folder.
   if ($Keep) { Write-Output "kept: stop it with pwsh -NoProfile -File '$stopScript' -Token livecheck-$token" }
   else {
+    Wait-BootCanary
     # Why caught: the PNG is the result. A stop that goes wrong is reported, and the capture still counts.
     try { & $stopScript -Token "livecheck-$token" } catch { Write-Output "stop-demo.ps1 failed: $($_.Exception.Message)" }
   }
