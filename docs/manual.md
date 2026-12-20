@@ -38,7 +38,7 @@ colour as they fill: green below 50%, yellow from 50%, orange from 70% and red f
 The bar works out its colours from the terminal's background (see [Session cards](#session-cards) below), so it reads on
 a light terminal too. The bar in a One Half Light window (`#FAFAFA`), the mod drawing for `#f6f5f3`, with its colours worked out for the light background:
 
-![The bar in a One Half Light window, #FAFAFA, at 160 columns, the mod drawing for #f6f5f3, in colours worked out for the light background: the repo, `Branch → main` with no PR badge, the model name in orange, the effort, the context meter at 0%, the 7-day plan meter at 19% with its reset time, the session cost and the session time, and the bypass permissions on label on the hint line](images/statusbar-light.png)
+![The bar in a One Half Light window, #FAFAFA, at 160 columns, the mod drawing for #f6f5f3, in colours worked out for the light background: the repo, `Branch → main` with no PR badge, the model name in orange, the effort, the context meter at 0%, the 7-day plan meter at 19% with its reset time, the session cost and the session time, and the permission mode (bypass permissions on) on the hint line](images/statusbar-light.png)
 
 When the window is narrow, the least important pieces drop first: session time, cost, then reset times and
 the plan meters. On a very narrow window the repo loses its owner, then letters of its name, and past that a long
@@ -47,13 +47,13 @@ back its room (the repo doesn't change in a session; the branch tells worktrees 
 still, the effort, then the model, then the branch move whole to the hint line, the branch taking back the room each
 leaves, so Claude Code never cuts a figure at the edge; the context always stays, and only where even it alone is too
 wide (a window under 28 columns) does Claude Code cut it. Once the line fits, any dropped piece that still fits comes
-back, so no room is wasted. At 40 columns the bar keeps the branch cut to `ma…`, then the whole context meter with its figure; the repo, the model and the effort have moved off the bar, and the hint line shows the bypass permissions on mode line:
+back, so no room is wasted. At 40 columns the bar keeps the branch cut to `ma…`, then the whole context meter with its figure; the repo, the model and the effort have moved off the bar, and the hint line shows the permission mode (bypass permissions on):
 
-<img src="images/statusbar-narrow.png" width="380" alt="The bar at 40 columns: `Branch → ma…`, then the context meter at 0% with its figure (0/367k), complete at the window's edge; no repo, model or effort on the bar; the bypass permissions on mode line below">
+<img src="images/statusbar-narrow.png" width="380" alt="The bar at 40 columns: `Branch → ma…`, then the context meter at 0% with its figure (0/367k), complete at the window's edge; no repo, model or effort on the bar; the permission mode (bypass permissions on) on the hint line below">
 
-The model and the effort do not show on the hint line either: a piece too wide for the room after the mode line drops (see below).
+The model and the effort do not show on the hint line either: a piece too wide for the room after the hint drops (see below).
 
-Dropped pieces aren't lost. The mod moves them onto Claude Code's hint line, beside the permissions text, from the
+Dropped pieces are not lost while they fit. The mod moves them onto Claude Code's hint line, beside the permissions text, from the
 same layout as the bar:
 
 - A reset time whose meter stays on the top row sits right under the meter's first block, without its `→`.
@@ -276,10 +276,10 @@ backup, unless your theme is still `custom:clear`: then it stays, so the theme k
 
 ![A real session on a dark background: a prompt card timed 11:36, a folded `Read 1 file` line, a finished `Ran Subagent →` agent row with the researcher's name in black on a blue chip (Opus, high effort, done, 3s, 4k tokens) and Claude Code's `Backgrounded agent` line under it, Claude's replies, and the status bar below the prompt](images/session-cards.png)
 
-The same session on a light terminal, a One Half Light window (`#FAFAFA`), the mod drawing
+A session like it on a light terminal, a One Half Light window (`#FAFAFA`), the mod drawing
 for `#f6f5f3`:
 
-![The same session in a One Half Light window, #FAFAFA, the mod drawing for #f6f5f3: the prompt card, the `Read 1 file` folded line, the `Ran Subagent →` agent row with the researcher's name in black on a blue chip (Opus, high effort, done, 3s, 4k tokens) and the `Backgrounded agent` line under it, the replies and the status bar, each in colours worked out for the light background](images/session-cards-light.png)
+![A session like it in a One Half Light window, #FAFAFA, the mod drawing for #f6f5f3: the prompt card, the `Read 1 file` folded line, the `Ran Subagent →` agent row with the researcher's name in black on a blue chip (Opus, high effort, done, 3s, 4k tokens) and the `Backgrounded agent` line under it, the replies and the status bar, each in colours worked out for the light background](images/session-cards-light.png)
 
 The status bar in these two has no repo or branch, because the demo's folder is not a git repo.
 
