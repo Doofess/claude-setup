@@ -581,9 +581,11 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(summary(out + err), ("1", "OK"), said + err)
         self.assertEqual(holder.wait(timeout=120), 0)
 
-    def test_the_default_worker_count_leaves_six_cpus_free_and_j_overrides_it(self):
-        # #345, the owner's Q149: a whole run with one worker per CPU drove this 32-CPU PC to 100%. Each worker loads
-        # the tests once, so the fixture module names the processes that load it, the run's own process among them.
+    def test_the_default_worker_count_is_three_eighths_of_the_cpus_and_j_overrides_it(self):
+        # #345, the owner's Q149: a whole run with one worker per CPU drove this 32-CPU PC to 100%; #449: so did the CPU
+        # count less six, as each worker starts children of its own. Each worker loads the tests once, so the fixture
+        # module names the processes that load it, the run's own process among them. The fixture has 8 units, the most
+        # workers a run of it starts.
         loads = os.path.join(self.folder, "loads")
         os.mkdir(loads)
         source = "import os, unittest\n\nopen(os.path.join(%r, str(os.getpid())), 'w').close()\n" % loads
@@ -598,7 +600,8 @@ class RunnerTest(unittest.TestCase):
             import run
             sys.exit(run.main(sys.argv[3:]))
         """)
-        for cpus, args, workers in (("9", [], 3), ("4", [], 1), ("7", [], 1), ("None", [], 1), ("32", ["-j", "2"], 2)):
+        for cpus, args, workers in (("16", [], 6), ("9", [], 3), ("7", [], 2), ("2", [], 1), ("None", [], 1),
+                                    ("32", ["-j", "2"], 2)):
             with self.subTest(cpus=cpus, args=args):
                 for name in os.listdir(loads):
                     os.remove(os.path.join(loads, name))
@@ -606,6 +609,28 @@ class RunnerTest(unittest.TestCase):
                                    env=self.env, capture_output=True, text=True, encoding="utf-8", timeout=120)
                 self.assertEqual(summary(p.stderr), ("8", "OK"), p.stderr)
                 self.assertEqual(len(os.listdir(loads)) - 1, workers, p.stderr)
+
+    def test_workers_and_their_children_get_two_model_threads_unless_the_caller_set_a_count(self):
+        # #449: rembg's model in CutoutTest took every CPU, as onnxruntime does unless OMP_NUM_THREADS is set. The
+        # fixture test writes what its worker sees and what a child it starts sees, the path cutout.py takes.
+        seen = os.path.join(self.folder, "seen.json")
+        write(self.folder, "test_threads.py", """
+            import json, os, subprocess, sys, unittest
+
+            class ThreadsTest(unittest.TestCase):
+                def test_records_the_thread_count(self):
+                    child = subprocess.run([sys.executable, "-c", "import os; print(os.environ.get('OMP_NUM_THREADS'))"],
+                                           capture_output=True, text=True, timeout=60).stdout.strip()
+                    with open(%r, "w") as f:
+                        json.dump([os.environ.get("OMP_NUM_THREADS"), child], f)
+        """ % seen)
+        unset = {k: v for k, v in self.env.items() if k != "OMP_NUM_THREADS"}
+        for env, expected in ((unset, ["2", "2"]), (dict(unset, OMP_NUM_THREADS="5"), ["5", "5"])):
+            with self.subTest(caller=env.get("OMP_NUM_THREADS")):
+                p = run(RUNNER, "-s", self.folder, "-j", "1", env=env, timeout=120)
+                self.assertEqual(summary(p.stderr), ("1", "OK"), p.stderr)
+                with open(seen, encoding="utf-8") as f:
+                    self.assertEqual(json.load(f), expected)
 
     def compare_with_discover(self, names, *args):
         write_fixture(self.folder, names)
