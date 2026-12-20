@@ -100,7 +100,7 @@ if ($sized -and ($FontSize -lt 6 -or $FontSize -gt 36)) {
 }
 # The words given, the empty ones left out, joined with $with: the options a message names, of those passed.
 function Join-Given([string]$with) { @($args | Where-Object { "$_" }) -join $with }
-$ownProfile = [bool]($Font -or $sized)   # whether the tab opens in a temporary profile of the capture's own
+$ownProfile = [bool]($Font -or $sized)   # whether the tab draws in a font of its own, in a temporary profile
 $ownName = Join-Given ' and ' $(if ($Font) { '-Font' }) $(if ($sized) { '-FontSize' })
 # Why one of the two (#351): -Font and -FontSize open the tab in a profile of their own.
 if ($ownProfile -and $Profile) {
@@ -230,6 +230,14 @@ if ($addScheme -and $Keep) {
     'ends, so a -Keep demo would outlive it.')
   exit 1
 }
+# Why the tab's look and title in a temporary profile (#440): each write to Terminal's settings reloads them, and the
+# reload rebuilds every open tab from its profile alone, dropping the --colorScheme and --suppressApplicationTitle wt
+# started it with (Terminal 1.25.3131.0's TerminalPaneContent::UpdateSettings; the wiki's
+# shared/notes/windows/2026-12-20-wt-reload-open-tab.md), so claude.exe's own title replaced the one this capture
+# finds the window by. A -Font, -FontSize or -Background capture (PR #465 review: a bundled scheme's
+# too) opens its tab in a profile of its own holding them, but beside -Profile, whose tab is that profile's, and beside
+# -Keep, whose demo would outlive it (a bundled scheme's tab then keeps wt's flags alone).
+$tempProfile = [bool]($ownProfile -or ($Background -and -not $Profile -and -not $Keep))
 # Windows Terminal's settings.json is JSON with comments and trailing commas (JSONC). One scanner, the functions below,
 # both reads it and edits it, so the two never disagree. The index past the string or comment that starts at $i, or $i
 # where none does.
@@ -347,15 +355,56 @@ function Remove-WtMember([string]$t, [string[]]$paths) {
   if ($k -lt 0) { return $null }
   return Remove-WtSpan $t $k $end
 }
-# Hands the text of Terminal's settings file ($wtFile) to $edit and writes back what it returns, keeping the file's
-# UTF-8 BOM or its lack of one; writes nothing and returns $false where $edit returns $null.
+# Hands the text of Terminal's settings file ($wtFile) to $edit, which returns what it did with the new text as Text
+# ($null for none), writes that back, keeping the file's UTF-8 BOM or its lack of one, and returns what $edit returned.
 function Update-WtFile([scriptblock]$edit) {
   $bytes = [IO.File]::ReadAllBytes($wtFile)
   $skip = if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { 3 } else { 0 }
-  $new = & $edit ((New-Object Text.UTF8Encoding $false).GetString($bytes, $skip, $bytes.Length - $skip))
-  if ($null -eq $new) { return $false }
-  [IO.File]::WriteAllText($wtFile, $new, (New-Object Text.UTF8Encoding ([bool]$skip)))
-  return $true
+  $done = & $edit ((New-Object Text.UTF8Encoding $false).GetString($bytes, $skip, $bytes.Length - $skip))
+  if ($null -ne $done.Text) { [IO.File]::WriteAllText($wtFile, $done.Text, (New-Object Text.UTF8Encoding ([bool]$skip))) }
+  return $done
+}
+# Each temporary entry a capture adds to Terminal's settings is one record (#440): its Kind (profile or scheme), the
+# Lists it goes in (the first of them the file holds), the Key and Value it is found by, its Text and the Indent before
+# it, its Name in what the capture says, and as the capture goes whether it was Added, whether the add made its list
+# (Made) and whether it stays in the file (Left).
+function New-WtRecord([string]$kind, [string[]]$lists, [string]$key, [string]$value, [string]$text, [string]$indent,
+    [string]$name) {
+  [pscustomobject]@{ Kind = $kind; Lists = $lists; Key = $key; Value = $value; Text = $text; Indent = $indent
+    Name = $name; Added = $false; Made = $false; Left = $false }
+}
+# The text $t with each record's entry added where its list opens, the later first so an earlier one's index holds, as
+# Text, and the kinds whose list the add made as Made; or no Text and the place the file lacks as Missing. The place is
+# found in the very text the entry goes into, so a file changed since it was read gets nothing outside a list.
+function Add-WtEntries([string]$t, [object[]]$records) {
+  $nl = if ($t.Contains("`r`n")) { "`r`n" } else { "`n" }
+  $inserts = @{}   # each list's opening index: the text to insert after it
+  $made = @()
+  foreach ($record in $records) {
+    $open = Find-WtList $t $record.Lists
+    if ($open -ge 0) { $inserts[$open] = $nl + $record.Indent + $record.Text + ','; continue }
+    if ($record.Kind -cne 'scheme') { return @{ Missing = "$($record.Kind)s list" } }
+    # Why a list of its own (#431, the owner's case 1): a file with no schemes gets one, first in the settings object,
+    # which the removal takes out again while it holds nothing else.
+    $open = Skip-WtSpace $t 0
+    if ($open -ge $t.Length -or $t[$open] -ne '{') { return @{ Missing = 'settings object' } }
+    $inserts[$open] = $nl + '    "schemes": [' + $nl + $record.Indent + $record.Text + $nl + '    ],'
+    $made += $record.Kind
+  }
+  foreach ($open in @($inserts.Keys | Sort-Object -Descending)) { $t = $t.Insert($open + 1, $inserts[$open]) }
+  return @{ Text = $t; Made = $made }
+}
+# The text $t without each record's entry, as the capture added it, and without a list the add made while nothing else
+# is in it, as Text ($null where nothing changed); the records no entry there matches any more as Gone (someone took it
+# out or changed it), and the kinds whose made list went as Emptied.
+function Remove-WtEntries([string]$t, [object[]]$records) {
+  $u = $t; $gone = @(); $emptied = @()
+  foreach ($record in $records) {
+    $v = Remove-WtEntry $u $record.Lists $record.Key $record.Value
+    if ($null -eq $v) { $gone += $record } else { $u = $v }
+    if ($record.Made) { $v = Remove-WtMember $u $record.Lists; if ($null -ne $v) { $u = $v; $emptied += $record.Kind } }
+  }
+  return @{ Text = $(if ($u -cne $t) { $u }); Gone = $gone; Emptied = $emptied }
 }
 # Why the Terminal wt starts, and only its file (PR #352 review): Stable, Preview and an unpackaged build each keep a
 # settings.json, and wt opens only the one it belongs to: the package its app alias names (the reparse data's first
@@ -418,7 +467,7 @@ function Get-WtDefaults($doc) { if ($doc -and $doc.profiles -isnot [array]) { $d
 $wtExe = 'wt'
 $wtFile = ''
 $expectGuid = ''   # the Terminal profile the demo's tab must report, checked once its window is up
-if ($Profile -or $ownProfile -or $addScheme) {
+if ($Profile -or $tempProfile -or $addScheme) {
   $asked = if ($ownProfile) { Join-Given ' ' $(if ($Font) { "-Font '$Font'" }) $(if ($sized) { "-FontSize $FontSize" }) }
   elseif ($Profile) { "-Profile '$Profile'" } else { "-Background '$Background'" }
   $terminal = Find-WtSettings
@@ -774,10 +823,10 @@ if ($Shell) {
   $hooks['PreToolUse'] += [ordered]@{ matcher = 'Bash|PowerShell|WebFetch'
     hooks = @([ordered]@{ type = 'command'; command = $gate; timeout = 30; onFailure = 'block' }) }
 }
-# Why a SessionStart hook for -Profile and -Font (PR #352 review): it notes the tab's WT_PROFILE_ID, the profile the
+# Why a SessionStart hook for -Profile and a temporary profile (PR #352 review): it notes the tab's WT_PROFILE_ID, the profile the
 # mod sees, so a tab that missed its profile is told apart from what the mod draws.
 $profileMarker = [IO.Path]::ChangeExtension($marker, '.profile')
-if ($Profile -or $ownProfile) {
+if ($Profile -or $tempProfile) {
   $note = 'python -I -S "{0}" "{1}"' -f (Join-Path $PSScriptRoot 'profile_id.py').Replace([string][char]92, '/'),
     $profileMarker.Replace([string][char]92, '/')
   $noteEntry = [ordered]@{ matcher = 'startup'; hooks = @([ordered]@{ type = 'command'; command = $note }) }
@@ -970,8 +1019,6 @@ $keysPressed = $false
 $turnsBefore = -1   # with -BurstAfter, the turns ended when -Then was typed; -1 until it is
 $thenTranscript = ''; $thenFrom = 0   # with -BurstAfter, the transcript -Then went to and its length before the typing
 $turnShown = $false   # with -BurstAfter, whether a frame was taken while the second turn ran
-$profileAdded = $false   # whether -Font or -FontSize added its temporary profile
-$profileLeft = $false    # whether that profile could not be taken out
 $tabMissed = $false
 $offBack = ''   # with -Background, the first frame's most common colour where it is not the scheme's background
 $rowsShort = $false   # whether the window holds fewer rows than -Rows asked, or was cut short (#435)
@@ -1030,10 +1077,22 @@ function Open-Demo {
   if ($shellListJson) { [IO.File]::WriteAllText($shellList, $shellListJson, (New-Object Text.UTF8Encoding $false)) }
   Start-Process $wtExe -ArgumentList $wtLine
   $script:h = [IntPtr]::Zero
-  for ($i = 0; $i -lt $Wait -and $script:h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Seconds 1; $script:h = [LiveW]::Find($title) }
-  # Let the TUI draw, and outlive the fullscreen boot canary: a launch killed within 10 s of its first frame is a
-  # strike, and two strikes turn fullscreen off on this machine until /tui fullscreen or an update (2.1.310).
-  Start-Sleep -Seconds ([Math]::Max(15, [Math]::Min($Wait, 60)))
+  for ($i = 0; $i -lt [Math]::Max(15, $Wait) -and $script:h -eq [IntPtr]::Zero; $i++) {
+    Start-Sleep -Seconds 1; $script:h = [LiveW]::Find($title) }
+  $script:opened = Get-Date
+  # Let the TUI draw: 5 s at least. Why under 15 s (#440): better-tui's theme hint shows for the session's first 15 s,
+  # so a capture at 15 s landed after it; Wait-BootCanary holds the stop instead.
+  Start-Sleep -Seconds ([Math]::Max(5, [Math]::Min($Wait, 60)))
+}
+# Why held: a launch killed within 10 s of its first frame is a strike, and two strikes turn fullscreen off on this
+# machine until /tui fullscreen or an update (2.1.310), so a demo stops only once it has run 15 s from its window.
+function Wait-BootCanary {
+  if (-not $script:opened) { return }
+  $left = [int][Math]::Ceiling(15 - ((Get-Date) - $script:opened).TotalSeconds)
+  if ($left -gt 0) {
+    Write-Output "holding the demo $left s more before its stop, past the fullscreen boot canary"
+    Start-Sleep -Seconds $left
+  }
 }
 # The Terminal profile the demo's tab reported (profile_id.py), or '' while it reported none.
 function Read-TabProfile {
@@ -1086,9 +1145,10 @@ function Restore-GeneratedThemes {
   }
 }
 $themesLeft = $false
-# Why under the machine-wide lock (#375, spec #361): an install and another capture edit Terminal's settings too, so a
-# -Font capture holds the lead plugin's lock from its look for another capture's profile until its own is out, a
-# capture on its own scheme (#431) only for the scheme's add and its removal, and a second one waits its turn.
+# Why under the machine-wide lock (#375, spec #361): an install and other captures edit Terminal's settings too, so a
+# capture holds the lead plugin's lock for each of its two edits, the add and the removal, and one that comes second
+# waits its turn. Why only while it edits (#431, C16; a profile too since #440): a merge or an install waits for an
+# edit, never a whole capture, and captures started together run together, each in entries of its own.
 # lock_hold.py, run under machine_lock.py, holds it until its input closes: here, once the edit is done, or as this
 # process ends, a crash included.
 $lockProcess = $null
@@ -1121,25 +1181,49 @@ function Unlock-Terminal {
   try { $script:lockProcess.StandardInput.Close(); [void]$script:lockProcess.WaitForExit(10000) } catch { }
   $script:lockProcess = $null
 }
-# Why a note per scheme (#431, the owner's case 2): livecheck-<token>.scheme in the temp folder holds the pid and start
-# time of the capture that added it, so another capture tells one still running (that process, started then) from a
-# leftover (none, or the pid used again). stop-demo.ps1 leaves it, as the scheme outlives the demo's stop.
-function Get-SchemeNote([string]$name) { Join-Path ([IO.Path]::GetTempPath()) "$name.scheme" }
-$schemeNote = Get-SchemeNote $ownScheme
+# Why a note per capture (#431, the owner's case 2; its profile too, #440): livecheck-<token>.owner in the temp folder
+# holds the pid and start time of the capture whose entries are named livecheck-<token>, so another capture tells one
+# still running (that process, started then) from a leftover (none, or the pid used again). stop-demo.ps1 leaves it,
+# as the entries outlive the demo's stop. Why a second line, "left <kinds> made <kinds>" (PR #465 review): a removal that
+# could not run (the lock not free within its wait, the file unwritable) leaves the entries as the capture added them,
+# so the note stays, saying which, and the next capture takes them out rather than refusing every capture after it.
+function Get-OwnerNote([string]$name) { Join-Path ([IO.Path]::GetTempPath()) "$name.owner" }
+$ownerNote = Get-OwnerNote "livecheck-$token"
 # A capture's own profile or scheme name: livecheck- and its 32-hex token.
 $captureName = '^livecheck-[0-9a-f]{32}$'
-function Test-SchemeInUse([string]$name) {
+# The lines of the note of the capture whose entries are named $name, or none.
+function Read-OwnerNote([string]$name) {
+  try { return @(([IO.File]::ReadAllText((Get-OwnerNote $name))).Trim() -split '\r?\n') } catch { return @() }
+}
+function Test-InUse([string]$name) {
   try {
-    $said = ([IO.File]::ReadAllText((Get-SchemeNote $name))).Trim() -split ' '
+    $said = "$(@(Read-OwnerNote $name)[0])".Trim() -split ' '
     $them = Get-Process -Id ([int]$said[0]) -ErrorAction Stop
     return "$($them.StartTime.ToUniversalTime().Ticks)" -ceq $said[1]
   } catch { return $false }   # no note, a pid no process has, or one whose start cannot be read: a leftover
 }
+# The kinds a gone capture's note says its removal left in (Left) and the lists among them it had made (Made).
+function Get-LeftByNote([string]$name) {
+  $line = @(Read-OwnerNote $name)[1]
+  if ("$line" -notmatch '^left (\S+) made (\S+)$') { return @{ Left = @(); Made = @() } }
+  return @{ Left = @($Matches[1] -split ','); Made = @($Matches[2] -split ',' | Where-Object { $_ -ne '-' }) }
+}
+# The temporary entries in Terminal's settings $doc, each as @{ Kind; Name }, whose names are a capture's: those whose
+# capture still runs (InUse), else those whose capture's note says its removal left them (Stranded), else the rest.
+function Get-WtCaptureEntries($doc) {
+  if (-not $doc) { return @() }
+  $found = @(@(if ($doc.profiles -is [array]) { $doc.profiles } else { $doc.profiles.list }) |
+    ForEach-Object { @{ Kind = 'profile'; Name = "$($_.name)" } }) +
+    @(@($doc.schemes) | ForEach-Object { @{ Kind = 'scheme'; Name = "$($_.name)" } })
+  return @($found | Where-Object { $_.Name -cmatch $captureName } | ForEach-Object {
+    $_.InUse = Test-InUse $_.Name
+    $_.Stranded = -not $_.InUse -and @((Get-LeftByNote $_.Name).Left) -ccontains $_.Kind
+    $_ })
+}
 $tabProfile = $Profile
-$schemeAdded = $false
-$schemeLeft = $false
-if ($ownProfile -or $addScheme) {
-  $editors = @(@(if ($ownProfile) { $ownName }) + @(if ($addScheme) { '-Background' })) -join ' and '
+$entries = @()   # the records of the temporary entries this capture adds (New-WtRecord)
+if ($tempProfile -or $addScheme) {
+  $editors = @(@(if ($ownProfile) { $ownName }) + @(if ($Background) { '-Background' })) -join ' and '
   Write-Output "$editors edits ${wtFile}: taking this PC's machine-wide lock first"
   $why = Lock-Terminal
   if ($why) {
@@ -1147,41 +1231,38 @@ if ($ownProfile -or $addScheme) {
     exit 1
   }
   $wtDoc = try { ConvertFrom-Wt ([IO.File]::ReadAllText($wtFile)) } catch { $null }   # unread, the add below fails
-  # Why refused (PR #352 review): another capture's profile, now that this one holds the lock, is one that stopped
-  # before taking it out, or a capture that runs without the lock; a second would share the file. Named, and left for
-  # the lead to take out.
-  $left = @(if ($ownProfile -and $wtDoc) {
-    @(if ($wtDoc.profiles -is [array]) { $wtDoc.profiles } else { $wtDoc.profiles.list }) |
-      Where-Object { "$($_.name)" -cmatch $captureName }
-  })
+  $found = @(Get-WtCaptureEntries $wtDoc)
+  # Why refused (PR #352 review; a scheme's, #431, C16): another capture's entry whose capture is gone, and whose note
+  # does not say its removal left it, stopped before taking it out (killed, or cut off), and is named for the lead to
+  # take out. Why another running capture's is no refusal (#440, over the owner's case 2 of 2026-12-19): each tab draws
+  # from entries of its own, so captures started together run together.
+  $left = @($found | Where-Object { -not $_.InUse -and -not $_.Stranded })
   if ($left.Count) {
     Unlock-Terminal
-    Write-Output ("refused: $wtFile already holds a capture's temporary profile, $($left[0].name) (guid " +
-      "$($left[0].guid)): a capture stopped before taking it out, or one runs without the lock. Report it to the lead.")
+    Write-Output ("refused: $wtFile already holds a capture's temporary $($left[0].Kind) $($left[0].Name), whose capture " +
+      'is gone: it stopped before taking it out. Report it to the lead.')
     exit 1
   }
-  # Why refused (#431, C16): a capture holds the lock only while it adds or takes out its scheme, so another capture's
-  # is one still running or one that stopped before taking it out. Why told apart (the owner, 2026-12-19, case 2): the
-  # first is for this capture to run again once that one ends, the second for the lead to take out.
-  $left = @(if ($addScheme -and $wtDoc) { @($wtDoc.schemes) | Where-Object { "$($_.name)" -cmatch $captureName } })
-  $inUse = @($left | Where-Object { Test-SchemeInUse "$($_.name)" })
-  if ($inUse.Count) {
+  # Why refused (PR #465 review): a -Profile tab takes the capture's own scheme from wt's --colorScheme alone, which a
+  # reload of Terminal's settings drops, and a running capture's removal is such a reload.
+  $running = @($found | Where-Object { $_.InUse })
+  if ($Profile -and $addScheme -and $running.Count) {
     Unlock-Terminal
-    Write-Output ("refused: $wtFile holds temporary scheme $($inUse[0].name), in use by a running capture. Run this " +
-      'capture again once that one ends.')
+    Write-Output ("refused: -Profile with -Background $Background opens its tab on the capture's own scheme through " +
+      "wt's --colorScheme alone, which Terminal drops as it reloads its settings, and $wtFile holds temporary " +
+      "$($running[0].Kind) $($running[0].Name) of a running capture, whose removal reloads them. Run it again once " +
+      'that capture ends.')
     exit 1
   }
-  if ($left.Count) {
-    Unlock-Terminal
-    Write-Output ("refused: $wtFile already holds a capture's temporary scheme, $($left[0].name), whose capture is " +
-      'gone: it stopped before taking it out. Report it to the lead.')
-    exit 1
-  }
-  # Noted before the add, under the lock, so no other capture sees the scheme without its note.
-  if ($addScheme) {
-    $me = Get-Process -Id $PID
-    [IO.File]::WriteAllText($schemeNote, "$PID $($me.StartTime.ToUniversalTime().Ticks)")
-  }
+  # The entries a gone capture's removal left in, taken out in this capture's own write (Get-LeftByNote).
+  $stranded = @($found | Where-Object { $_.Stranded } | ForEach-Object {
+    $record = New-WtRecord $_.Kind $(if ($_.Kind -ceq 'profile') { $profileLists } else { $schemeLists }) 'name' `
+      $_.Name '' '' $_.Name
+    $record.Made = @((Get-LeftByNote $_.Name).Made) -ccontains $_.Kind
+    $record })
+  # Noted before the add, under the lock, so no other capture sees an entry without its note.
+  $me = Get-Process -Id $PID
+  [IO.File]::WriteAllText($ownerNote, "$PID $($me.StartTime.ToUniversalTime().Ticks)")
   $profileGuid = '{' + [guid]::NewGuid().ToString() + '}'
   # Why the defaults' face and line height written out with -FontSize (#435, C19): the tab's font then differs from
   # every other tab's in its size alone, and its row height comes from values this capture wrote. Why 1.25 where the
@@ -1191,13 +1272,17 @@ if ($ownProfile -or $addScheme) {
   $defaultsFont = (Get-WtDefaults $wtDoc).font
   $ownFont = [ordered]@{}
   $face = if ($Font) { $Font } else { "$($defaultsFont.face)" }
-  if ($face) { $ownFont['face'] = $face }
+  if ($ownProfile -and $face) { $ownFont['face'] = $face }
   if ($sized) {
     $ownFont['size'] = $FontSize
     $ownFont['cellHeight'] = if ($null -ne $defaultsFont.cellHeight) { $defaultsFont.cellHeight } else { '1.25' }
   }
-  $fontPart = if ($ownFont.Count) { ', "font": ' + ($ownFont | ConvertTo-Json -Compress) } else { '' }
-  $entry = '{ "guid": "' + $profileGuid + '", "name": "livecheck-' + $token + '"' + $fontPart + ' }'
+  # The temporary profile: its font, the picked scheme and the title's suppression, as the tab keeps them (#440).
+  $ownTab = [ordered]@{ guid = $profileGuid; name = "livecheck-$token" }
+  if ($ownFont.Count) { $ownTab['font'] = $ownFont }
+  if ($scheme) { $ownTab['colorScheme'] = $scheme }
+  $ownTab['tabTitle'] = $title   # the title the capture and stop-demo.ps1 find the window by, should wt's --title go
+  $ownTab['suppressApplicationTitle'] = $true
   # The temporary profile as the rows are worked out from it (Get-TabRows).
   $tabEntry = [pscustomobject]@{ font = [pscustomobject]$ownFont }
   # Why One Half Light's colours (#431, C15): the bundled light scheme the pick gave before, on #d0d0d0.
@@ -1206,54 +1291,45 @@ if ($ownProfile -or $addScheme) {
     blue = '#0184BC'; purple = '#A626A4'; cyan = '#0997B3'; white = '#FAFAFA'; brightBlack = '#4F525D'
     brightRed = '#DF6C75'; brightGreen = '#98C379'; brightYellow = '#E4C07A'; brightBlue = '#61AFEF'
     brightPurple = '#C577DD'; brightCyan = '#56B5C1'; brightWhite = '#FFFFFF' } | ConvertTo-Json -Compress
-  $missing = ''
-  $schemesMade = $false   # whether the add made the schemes list, as the file had none
-  # Both entries in one write, each where its list opens, the later first so the earlier's index holds.
+  if ($tempProfile) {
+    $entries += New-WtRecord 'profile' $profileLists 'guid' $profileGuid ($ownTab | ConvertTo-Json -Compress -Depth 4) `
+      '            ' "livecheck-$token ($profileGuid)"
+  }
+  if ($addScheme) { $entries += New-WtRecord 'scheme' $schemeLists 'name' $ownScheme $ownEntry '        ' $ownScheme }
+  # Why refused here (PR #352 review; a scheme's, #431, C17): a file without a place for an entry, or changed since it
+  # was read above, gets nothing written rather than an entry outside any list, and wt is never asked for a profile or
+  # scheme its settings lack. All entries go in one write.
   $added = Update-WtFile {
     param($t)
-    $nl = if ($t.Contains("`r`n")) { "`r`n" } else { "`n" }
-    $inserts = @{}   # each list's opening index: the text to insert after it
-    if ($ownProfile) {
-      $open = Find-WtList $t $profileLists
-      if ($open -lt 0) { $script:missing = 'profiles list'; return $null }
-      $inserts[$open] = $nl + '            ' + $entry + ','
-    }
-    if ($addScheme) {
-      $open = Find-WtList $t $schemeLists
-      if ($open -ge 0) { $inserts[$open] = $nl + '        ' + $ownEntry + ',' }
-      else {
-        # Why a list of its own (#431, the owner's case 1): a file with none gets one, first in the settings object,
-        # which the removal takes out again while it holds nothing else.
-        $open = Skip-WtSpace $t 0
-        if ($open -ge $t.Length -or $t[$open] -ne '{') { $script:missing = 'settings object'; return $null }
-        $inserts[$open] = $nl + '    "schemes": [' + $nl + '        ' + $ownEntry + $nl + '    ],'
-        $script:schemesMade = $true
-      }
-    }
-    foreach ($open in @($inserts.Keys | Sort-Object -Descending)) { $t = $t.Insert($open + 1, $inserts[$open]) }
-    return $t
+    $taken = Remove-WtEntries $t $stranded
+    $done = Add-WtEntries $(if ($null -ne $taken.Text) { $taken.Text } else { $t }) $entries
+    $done.Taken = $taken
+    return $done
   }
-  # Why refused here (PR #352 review; a scheme's, #431, C17): the place is found in the very text the entry goes into,
-  # so a file without one, or changed since it was read above, gets nothing written rather than an entry outside any
-  # list, and wt is never asked for a scheme its settings lack.
-  if (-not $added) {
-    Remove-Item -LiteralPath $schemeNote -ErrorAction SilentlyContinue
+  if ($null -eq $added.Text) {
+    Remove-Item -LiteralPath $ownerNote -ErrorAction SilentlyContinue
     Unlock-Terminal
-    Write-Output "refused: $wtFile has no $missing for $editors to add its temporary entry to; nothing was written."
+    Write-Output "refused: $wtFile has no $($added.Missing) for $editors to add its temporary entry to; nothing was written."
     exit 1
   }
-  $profileAdded = $ownProfile
-  $schemeAdded = $addScheme
-  if ($ownProfile) {
+  foreach ($record in $stranded) {
+    if (@($added.Taken.Gone) -contains $record) { continue }   # someone else took it out meanwhile
+    Write-Output ("took temporary $($record.Kind) $($record.Name) out of ${wtFile}: a capture's removal had left it, " +
+      'its note said')
+  }
+  foreach ($name in @($stranded | ForEach-Object { $_.Name } | Select-Object -Unique)) {
+    Remove-Item -LiteralPath (Get-OwnerNote $name) -ErrorAction SilentlyContinue
+  }
+  foreach ($record in $entries) { $record.Added = $true; $record.Made = @($added.Made) -ccontains $record.Kind }
+  if ($tempProfile) {
     $tabProfile = $profileGuid
     $expectGuid = $profileGuid
     $fontSaid = Join-Given ' ' $(if ($face) { $face } else { "Terminal's default face" }) $(if ($sized) { "$FontSize pt" })
-    Write-Output "temporary profile livecheck-$token, font $fontSaid, in $wtFile"
+    $holds = Join-Given ', ' $(if ($ownFont.Count) { "font $fontSaid" }) $(if ($scheme) { "scheme $scheme" })
+    Write-Output "temporary profile livecheck-$token, $holds, in $wtFile"
   }
   if ($addScheme) { Write-Output "temporary scheme $ownScheme, background #D0D0D0, in $wtFile" }
-  # Why freed now without a profile (#431, C16): a scheme capture holds the lock only for its add and its removal, so a
-  # merge or an install waits for an edit, not a whole capture; -Font's profile keeps it held, as before.
-  if (-not $ownProfile) { Unlock-Terminal }
+  Unlock-Terminal
 }
 # Why one try from the settings file on: whatever fails after it, the demo is stopped and the file removed.
 try {
@@ -1308,6 +1384,7 @@ try {
     $got = Read-TabProfile
     if ($got -ne $expectGuid) {
       Write-Output "the demo tab reported Terminal profile '$got', not ${expectGuid}: opening it once more in 10 s"
+      Wait-BootCanary
       try { & $stopScript -Token "livecheck-$token" } catch { Write-Output "stop-demo.ps1 failed: $($_.Exception.Message)" }
       Start-Sleep -Seconds 10
       Open-Demo
@@ -1333,7 +1410,10 @@ try {
     $cut = $windowHeight -ge [LiveW]::GetSystemMetrics(60)   # SM_CYMAXTRACK
     $clientHeight = $clientRect.B - $clientRect.T
     $tabRows = @{ Rows = ''; Why = '' }
-    if ($ownProfile -or $Profile) {
+    # Why by the font (PR #465 review): a tab whose temporary profile holds only a scheme draws in the defaults' font,
+    # the one wt sized the window in, so it is checked as a bare tab is.
+    $fontOwn = [bool]($ownProfile -or $Profile)
+    if ($fontOwn) {
       $tabRows = Get-TabRows $h $clientHeight $wtDoc $(if ($ownProfile) { $tabEntry } else { $known[0] })
     } elseif ($cut) {
       # Why read only here: a capture without a profile reads no Terminal settings before its window, so none refuses
@@ -1350,8 +1430,8 @@ try {
       Write-Output ("capture short: ${cutSaid}the window holds $($tabRows.Rows) rows, fewer than the $Rows -Rows asked: " +
         "ask fewer rows, or a smaller -FontSize. $pngKept")
     } elseif ("$($tabRows.Rows)") { Write-Output "the window holds $($tabRows.Rows) rows, -Rows asked $Rows" }
-    elseif ($cut -and -not ($ownProfile -or $Profile)) {
-      # A bare tab: wt sized the window for -Rows, so a cut one holds fewer, however many.
+    elseif ($cut -and -not $fontOwn) {
+      # A tab in the defaults' font: wt sized the window for -Rows, so a cut one holds fewer, however many.
       $rowsShort = $true
       Write-Output ("capture short: ${cutSaid}it holds fewer than the $Rows -Rows asked; how many cannot be told: " +
         "$($tabRows.Why). Ask fewer rows, or a smaller -FontSize. $pngKept")
@@ -1446,65 +1526,51 @@ try {
   # The absolute path, so the kept demo's stop command works from any folder.
   if ($Keep) { Write-Output "kept: stop it with pwsh -NoProfile -File '$stopScript' -Token livecheck-$token" }
   else {
+    Wait-BootCanary
     # Why caught: the PNG is the result. A stop that goes wrong is reported, and the capture still counts.
     try { & $stopScript -Token "livecheck-$token" } catch { Write-Output "stop-demo.ps1 failed: $($_.Exception.Message)" }
   }
-  # After the stop, so the demo never draws without its profile.
-  # Why its own entry only, and a miss a failure (PR #352 review): this capture wrote the entry, so where its guid is
-  # not found someone changed it, and what stays in the user's file is for the lead to look at.
-  if ($profileAdded) {
-    $why = ''
-    try { if (-not (Update-WtFile { param($t) Remove-WtEntry $t $profileLists 'guid' $profileGuid })) { $why = 'no entry there has its guid' } }
-    catch { $why = $_.Exception.Message }
-    if ($why) {
-      $profileLeft = $true
-      Write-Output "temporary profile livecheck-$token ($profileGuid) stays in ${wtFile}: $why. Report it to the lead."
-    } else { Write-Output "took temporary profile livecheck-$token out of $wtFile" }
-  }
-  # Why the lock taken again (#431, C16): a scheme capture freed it once its scheme was in; -Font's still holds it.
-  if ($schemeAdded) {
-    $why = ''
-    if (-not $lockProcess) {
-      # Why bounded (PR #439 review): a -Font -Then capture, a merge or an install can hold the lock past the caller's
-      # tool timeout, which would kill this capture mid-wait with nothing said; the skill states the bound, so a caller
-      # sets its timeout past it. LIVECHECK_LOCK_WAIT, in seconds, sets another (the tests' short one).
-      $lockWait = if ("$env:LIVECHECK_LOCK_WAIT" -match '^[1-9][0-9]{0,4}$') { [int]$env:LIVECHECK_LOCK_WAIT } else { 120 }
-      Write-Output ("taking this PC's machine-wide lock, waiting at most $lockWait s, to take temporary scheme " +
-        "$ownScheme out of $wtFile")
-      $why = Lock-Terminal $lockWait
+  # After the stop, so the demo never draws without its entries; all of them in one write, under the lock again.
+  $added = @($entries | Where-Object { $_.Added })
+  if ($added.Count) {
+    # Why bounded (PR #439 review): a merge or an install can hold the lock past the caller's tool timeout, which would
+    # kill this capture mid-wait with nothing said; the skill states the bound, so a caller sets its timeout past it.
+    # LIVECHECK_LOCK_WAIT, in seconds, sets another (the tests' short one).
+    $lockWait = if ("$env:LIVECHECK_LOCK_WAIT" -match '^[1-9][0-9]{0,4}$') { [int]$env:LIVECHECK_LOCK_WAIT } else { 120 }
+    $names = @($added | ForEach-Object { "temporary $($_.Kind) $($_.Name)" }) -join ' and '
+    Write-Output "taking this PC's machine-wide lock, waiting at most $lockWait s, to take $names out of $wtFile"
+    $why = Lock-Terminal $lockWait
+    $taken = @{ Gone = @(); Emptied = @() }
+    if (-not $why) { try { $taken = Update-WtFile { param($t) Remove-WtEntries $t $added } } catch { $why = $_.Exception.Message } }
+    foreach ($record in $added) {
+      $named = "temporary $($record.Kind) $($record.Name)"
+      # Why a miss a failure, said as it is (PR #352 review; PR #439 review): this capture wrote the entry, so where it
+      # is not found someone took it out or changed it, which leaves nothing of the capture's but maybe the list it
+      # made, so "stays in" is said only of an entry that does.
+      $made = if (-not $record.Made) { '' } elseif (@($taken.Emptied) -ccontains $record.Kind) {
+        "; took out the $($record.Kind)s list the capture made" } else {
+        "; the $($record.Kind)s list the capture made stays, as it holds something else" }
+      if ($why) {
+        $record.Left = $true
+        Write-Output ("$named stays in ${wtFile}: $why. The next capture that edits Terminal's settings takes it out, " +
+          'as this capture notes; report it to the lead.')
+      } elseif (@($taken.Gone) -contains $record) {
+        $record.Left = $true
+        Write-Output ("$named is not in $wtFile any more: someone took it out or changed its $($record.Key), so the " +
+          "capture took no $($record.Kind) out$made. Report it to the lead.")
+      } else { Write-Output "took $named out of $wtFile" }
     }
-    $schemeGone = $false   # whether the scheme was no longer there, taken out or renamed by someone else
-    $listGone = $false     # whether the schemes list the add made went
-    if (-not $why) {
-      $take = {
-        param($t)
-        $u = Remove-WtEntry $t $schemeLists 'name' $ownScheme
-        if ($null -eq $u) { $script:schemeGone = $true; $u = $t }
-        # The list the add made goes too, while nothing else is in it.
-        if ($schemesMade) { $v = Remove-WtMember $u $schemeLists; if ($null -ne $v) { $u = $v; $script:listGone = $true } }
-        if ($u -ceq $t) { return $null }   # nothing to write
-        return $u
-      }
-      try { [void](Update-WtFile $take) } catch { $why = $_.Exception.Message }
-    }
-    # Why said as it is (PR #439 review): a scheme someone else took out leaves nothing of the capture's but maybe the
-    # list it made, so "stays in" is said only of a scheme that does.
-    $made = if (-not $schemesMade) { '' } elseif ($listGone) { '; took out the schemes list the capture made' } else {
-      '; the schemes list the capture made stays, as it holds something else' }
     if ($why) {
-      $schemeLeft = $true
-      Write-Output "temporary scheme $ownScheme stays in ${wtFile}: $why. Report it to the lead."
-    } elseif ($schemeGone) {
-      $schemeLeft = $true
-      Write-Output ("temporary scheme $ownScheme is not in $wtFile any more: someone took it out or renamed it, so " +
-        "the capture took no scheme out$made. Report it to the lead.")
-    } else { Write-Output "took temporary scheme $ownScheme out of $wtFile" }
-    Remove-Item -LiteralPath $schemeNote -ErrorAction SilentlyContinue   # a scheme left in is a leftover from here on
+      # Noted for the next capture (Get-LeftByNote): which entries stay in, as added, and the lists among them it made.
+      $kinds = @($added | ForEach-Object { $_.Kind }) -join ','
+      $made = @($added | Where-Object { $_.Made } | ForEach-Object { $_.Kind }) -join ','
+      try { [IO.File]::AppendAllText($ownerNote, "`nleft $kinds made $(if ($made) { $made } else { '-' })") } catch { }
+    } else { Remove-Item -LiteralPath $ownerNote -ErrorAction SilentlyContinue }   # an entry left now is a leftover
   }
-  Unlock-Terminal   # after the removals, so neither entry outlives the lock
+  Unlock-Terminal   # after the removals, so no entry outlives the lock
   # After the stop, so the demo writes no theme after its files are put back; a kept demo runs on, and draws in them.
   Restore-GeneratedThemes
   if ($Keep) { Write-Output 'the kept demo now draws in the generated themes as they were before it, dark where there was none' }
 }
-if (-not $saved -or ($Then -and -not ($thenEnded -or $turnShown)) -or ($keyList.Count -and -not $keysPressed) -or ($offBack -and $addScheme) -or $rowsShort -or $profileLeft -or $schemeLeft -or $themesLeft) { exit 1 }
+if (-not $saved -or ($Then -and -not ($thenEnded -or $turnShown)) -or ($keyList.Count -and -not $keysPressed) -or ($offBack -and $addScheme) -or $rowsShort -or @($entries | Where-Object { $_.Left }).Count -or $themesLeft) { exit 1 }
 exit 0
