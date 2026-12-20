@@ -26,6 +26,7 @@ import time
 import unittest
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
+from fractions import Fraction
 
 if sys.platform == "win32":
     import msvcrt
@@ -44,8 +45,8 @@ SLICE = 4
 # starts pwsh and python children, so 26 workers (the CPU count less six) still held 95% of a whole run's samples above
 # 81% of the CPUs, and 12 held 5-24% (#449, measured 2026-12-20); the owner chose 12 here, at least 1 anywhere, judged
 # on the run's 95th percentile. -j still sets any count.
-SHARE = 3, 8
-MODEL_THREADS = "2"  # each worker's OMP_NUM_THREADS, unless the caller set one (see start)
+SHARE = Fraction(3, 8)
+MODEL_THREADS = "2"  # each worker's OMP_NUM_THREADS, unless the caller set a count (see start)
 # Why: a pool that breaks before any worker starts a unit (a worker that dies on loading the tests) makes no progress,
 # and a fresh one would break the same way forever, so the run gives up after this many in a row.
 RETRIES = 3
@@ -108,8 +109,10 @@ def start(folder, pattern, marks):
     global _marks
     _marks = marks
     # Why: CutoutTest's rembg model took every CPU, as onnxruntime does unless OMP_NUM_THREADS is set, and at 4 threads
-    # still about 7 (#449); a test's children inherit this, and a count the caller set stands.
-    os.environ.setdefault("OMP_NUM_THREADS", MODEL_THREADS)
+    # still about 7 (#449); a test's children inherit this, and a count the caller set stands. An empty one is no count:
+    # OpenMP and onnxruntime read it as unset (PR #453 review).
+    if not os.environ.get("OMP_NUM_THREADS"):
+        os.environ["OMP_NUM_THREADS"] = MODEL_THREADS
     _units.extend(units(unittest.defaultTestLoader.discover(folder, pattern)))
 
 
@@ -221,8 +224,8 @@ def whole_run(folder, clock):
 def main(argv=None, clock=time.monotonic):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("-s", "--start", help="the folder to discover tests in (default: tests)")
-    parser.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 1) * SHARE[0] // SHARE[1]),
-                        help="worker processes (default: %d/%d of the CPU count, at least 1)" % SHARE)
+    parser.add_argument("-j", "--jobs", type=int, default=max(1, int((os.cpu_count() or 1) * SHARE)),
+                        help="worker processes (default: %s of the CPU count, rounded down, at least 1)" % SHARE)
     parser.add_argument("-p", "--pattern", help="the files to run, as discover's -p (default: test*.py, a whole run)")
     parser.add_argument("--list", action="store_true", help="print the test ids and run nothing")
     parser.add_argument("--mod", action="store_true",
