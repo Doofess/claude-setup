@@ -1412,9 +1412,9 @@ replaced_by = "the mod's own prompt card, which draws no grey bar under Claude C
 name = "Session cards tool rows"
 status = "shipped"
 area = "mod-dev"
-does = "Shrinks each tool call to one row: an icon and a verb (Running/Ran, Editing/Edited, Calling for an MCP tool) in the palette's permission violet and a short detail in its text colour, a red ✗ on failure, (stopped) when interrupted; expanded rows, tasks and Claude Code's folded summary lines stay its own."
+does = "Shrinks each tool call to one row: an icon and a verb (Running/Ran, Editing/Edited, Calling for an MCP tool) in the palette's permission violet and a short detail in its text colour, a red ✗ on failure, (stopped) when interrupted; a call whose output has come reads in the past tense, an Agent row's too, whatever Claude Code's running flag says (2.1.353 leaves it set where a plugin hooks session.append; #443, better-tui 1.1.10); expanded rows, tasks and Claude Code's folded summary lines stay its own."
 needs = ["feature:session-cards-computed-colours", "the ToolUse render component", "a Nerd Font for the icons"]
-decided = "#17, #231, #317, #321"
+decided = "#17, #231, #317, #321, #443"
 
 [feature.session-cards-turn-line]
 name = "Session cards turn-end line"
