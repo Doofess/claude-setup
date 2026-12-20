@@ -2060,7 +2060,10 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
-    const { tool, input, isRunning, isErrored, isInterrupted, isExpanded } = e.props
+    const { tool, input, isErrored, isInterrupted, isExpanded } = e.props
+    // A call with its output is finished (d.ts: undefined while it runs): any plugin's session.append hook leaves
+    // `isRunning` true on a finished call (2.1.353, agent-wiki 2026-12-20-q419-group-lines-verbose-webfetch-2.1.353.md, #443).
+    const isRunning = e.props.isRunning === true && e.props.output === undefined
 
     // Expanded rows (ctrl+o, --verbose, an unfolded group) and tasks are the engine's.
     if (e.surface !== 'terminal' || isExpanded === true || tool === 'Task') {
@@ -2075,7 +2078,7 @@ export const register: Register = on => {
     // and (in fullscreen) shell commands fold into the engine's ToolGroup count line, which the mod leaves as it is.
     if (tool === 'Agent') {
       const columns = e.viewport?.columns ?? 120
-      const running = isRunning === true
+      const running = isRunning
       const record = agents.get(e.props.tool_use_id)
 
       // Only a running row reads the tick, so a finished one is not drawn again each second. A finished row with a

@@ -286,6 +286,46 @@ test('test_unknown_agent_row_shows_the_description', async ($, on) => {
   await narrow.unmount()
 })
 
+/**
+ * A finished Agent call's output, the d.ts's BuiltinToolResults Agent shape (2.1.353), less its optional keys. The
+ * d.ts's ToolUse `output` is "undefined while it runs"; with any plugin's `session.append` hook, a finished call keeps
+ * `isRunning` true beside it (observed on 2.1.353, agent-wiki
+ * shared/notes/claude-code/2026-12-20-q419-group-lines-verbose-webfetch-2.1.353.md, follow-up item 3, #443).
+ */
+const AGENT_OUTPUT = {
+  agentId: 'a1',
+  content: [{ type: 'text', text: 'done' }],
+  totalToolUseCount: 1,
+  totalDurationMs: 48_000,
+  totalTokens: 72_000,
+  usage: { input_tokens: 40_000, output_tokens: 32_000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, server_tool_use: null, service_tier: null, cache_creation: null },
+  status: 'completed',
+  prompt: 'Do Task 1',
+}
+
+test('an Agent row whose output is present reads Ran, though isRunning says it runs (#443)', async ($, on) => {
+  const time = mock.clock(on)
+  engine(on)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+  // One the mod never saw spawn.
+  const unseen = await $.ui.mount(ROW('never-seen', { isRunning: true, output: AGENT_OUTPUT }))
+  expect(await line(unseen)).toBe('\uf0c0 Ran Subagent → worker  Implement Task 1')
+  await unseen.unmount()
+
+  // One the mod saw spawn, whose call's result never reached it: over, its time kept from the draw that found it so.
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($)
+  await time.advance(48_000)
+
+  const seen = await $.ui.mount(ROW(TU, { isRunning: true, output: AGENT_OUTPUT }))
+  expect(await seen.find({ type: 'Text', text: /^Ran Subagent$/ })).toBeDefined()
+  expect(await line(seen)).toMatch(/ 48s · 0$/)
+  await time.advance(12_000)
+  expect(await line(seen)).toMatch(/ 48s · 0$/)
+  await seen.unmount()
+})
+
 test('test_other_surfaces_and_expanded_rows_pass', async ($, on) => {
   engine(on)
 
