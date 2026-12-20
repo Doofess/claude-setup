@@ -1950,7 +1950,10 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
     # With FAKE_CONTEXT, a typed /context runs that file: a doskey macro in the fake's console, under cmd.exe, the
     # name cmd reads its input as whatever its file is called.
     $macro = if ($env:FAKE_CONTEXT) { "doskey /exename=cmd.exe /context=call `"$env:FAKE_CONTEXT`" & " } else { '' }
-    $psi = New-Object Diagnostics.ProcessStartInfo $env:FAKE_CLAUDE, "/d /k $macro rem --settings $(Split-Path -Leaf $settings)"
+    # With FAKE_KEY_LOG, the fake runs the console reader FAKE_KEY_READER in its console instead, which writes the
+    # FAKE_KEY_COUNT key records it reads there to that file.
+    $run = if ($env:FAKE_KEY_LOG) { "/d /c python -I -S `"$env:FAKE_KEY_READER`" `"$env:FAKE_KEY_LOG`" `"$env:FAKE_KEY_LOG.ready`" $env:FAKE_KEY_COUNT &" } else { "/d /k $macro" }
+    $psi = New-Object Diagnostics.ProcessStartInfo $env:FAKE_CLAUDE, "$run rem --settings $(Split-Path -Leaf $settings)"
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
     [void][Diagnostics.Process]::Start($psi)
     if ($hooks.SessionStart) {
@@ -1965,6 +1968,14 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
       [IO.File]::WriteAllText($hold, "@$($hooks.PreToolUse[0].hooks[0].command) < `"$env:FAKE_HOLD_INPUT`"`r`n")
     }
     if ($env:FAKE_FIRST_ROW) { [IO.File]::AppendAllText($env:FAKE_TRANSCRIPT, $env:FAKE_FIRST_ROW) }
+    elseif ($env:FAKE_FIRST_TURN) {
+      # With FAKE_FIRST_TURN, the first turn runs that .cmd file apart (it may call hold.cmd, then stop.cmd), and goes
+      # on past this. Why its output redirected: a hold outlives the capture's own output, which the test reads to its end.
+      $psi = New-Object Diagnostics.ProcessStartInfo 'cmd.exe', "/d /c call `"$env:FAKE_FIRST_TURN`""
+      $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+      $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+      [void][Diagnostics.Process]::Start($psi)
+    }
     else { & cmd.exe /d /c "call `"$stop`"" }   # the first turn ends
   }
   if (-not $env:QUIET_WINDOW) { return }
@@ -2077,6 +2088,53 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         for args in ((), ("-Prompt", "hello")):
             code, out, png, settings = self.capture(*args, window=False)
             self.assertIn(" --no-chrome ", out, args)
+
+    def test_a_listed_launch_flag_reaches_the_demos_command_line(self):
+        # #444: a check of the --verbose transcript needed a patched capture.ps1 (SIM 0062). The flag comes before the
+        # tool lists, which take every word up to the next option, and the prompt stays last.
+        # A name without its -- is the same flag: under pwsh -File, -Flags --verbose binds --verbose as a parameter.
+        for args in (("-Flags", "--verbose"), ("-Flags", "verbose", "-Prompt", "hello", "-Tools", *self.LEAD,
+                                               "-Project", "lc-tools")):
+            code, out, png, settings = self.capture(*args, window=False, env={"FAKE_SCRATCH": "1"})
+            line = self.started(out)
+            self.assertRegex(line, r' --settings ("[^"]+"|\S+) --verbose( |$)', args)
+            self.assertEqual(line.count("--verbose"), 1, line)
+        self.assertTrue(line.endswith(" hello"), line)
+        self.assertRegex(line, r"--verbose .*--allowedTools")
+        code, out, png, settings = self.capture(window=False)
+        self.assertNotIn("--verbose", out)
+
+    def test_a_launch_flag_off_the_list_is_refused_before_a_window_starts_with_its_reason(self):
+        # #444: each flag that would widen the demo's reach names why; any other is off the list until probed.
+        widening = {"--dangerously-skip-permissions": "permission", "--allow-dangerously-skip-permissions": "permission",
+                    "--permission-mode": "permission", "--permission-mode=plan": "permission", "--add-dir": "folder",
+                    "--settings": "settings", "--setting-sources": "settings", "--mcp-config": "MCP",
+                    "--plugin-dir": "plugin", "--allowedTools": "tool",
+                    "--allowed-tools": "tool", "--disallowedTools": "tool", "--disallowed-tools": "tool",
+                    "--tools": "tool", "--agent": "agent", "--agents": "agent", "--system-prompt": "system prompt",
+                    "--append-system-prompt": "system prompt", "--chrome": "Chrome", "--ide": "IDE",
+                    "-p": "print", "--print": "print", "--resume": "session", "--continue": "session",
+                    "-c": "session", "-r": "session", "--fork-session": "session", "--debug": "list",
+                    "--model": "list", "dangerously-skip-permissions": "permission", "add-dir": "folder"}
+        for flag, why in widening.items():
+            p, png = self.run_capture("-Flags", "'--verbose %s'" % flag, window=False)
+            out = p.stdout + p.stderr
+            self.assertEqual(p.returncode, 1, "%s\n%s" % (flag, out))
+            self.assertIn("refused: -Flags", out, flag)
+            self.assertIn(flag.split("=")[0], out, flag)
+            self.assertIn(why, out, flag)
+            self.assertNotIn("started:", out, flag)
+
+    def test_keys_off_their_list_or_with_no_turn_to_follow_are_refused_before_a_window_starts(self):
+        # #444: a name that is no key says the keys it takes; keys follow a turn, so a demo with none (it runs in
+        # bypass) or with two first turns refuses them, as -Then; and a burst runs during a turn the keys follow.
+        p, png = self.run_capture("-Prompt", "hi", "-Keys", "'ctrl+o shift+tab'", window=False)
+        self.assertIn("ctrl+o, escape, enter", p.stdout)
+        self.assertIn("'shift+tab'", p.stdout)
+        for args in (("-Prompt", "hi", "-Keys", "'ctrl+o shift+tab'"), ("-Prompt", "hi", "-Keys", "' '"),
+                     ("-Keys", "ctrl+o"), ("-Agent", "designer", "-Prompt", "hi", "-Keys", "ctrl+o"),
+                     ("-Prompt", "hi", "-Then", "go", "-Frames", "3", "-BurstAfter", "5", "-Keys", "ctrl+o")):
+            self.assert_refused_before_a_window(*args)
 
     def test_a_prompted_demo_is_told_it_is_a_demo_and_keeps_its_prompt_last(self):
         # 2026-11-30: a prompted demo loaded the lead's rules and started on the lead's work.
@@ -2479,6 +2537,52 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertNotIn("second turn", out)
         self.assertIn("saved " + png, out)  # the picture still shows where the demo stood
         self.assertFalse(os.path.exists(settings))
+
+    def key_reader(self, env, folder, count):
+        """The fake demo reads count key records in its console, as TypePromptScriptTest's stand-in; returns a wait for
+        them."""
+        log = os.path.join(folder, "keys.jsonl")
+        env.update(FAKE_KEY_LOG=log, FAKE_KEY_COUNT=str(count), FAKE_KEY_READER=write(folder, "reader.py",
+                                                                                     CONSOLE_READER))
+
+        def records():
+            for _ in range(300):  # 30 s: the reader ends once it has them, or after its own 20 s
+                if os.path.exists(log):
+                    break
+                time.sleep(0.1)
+            with open(log, encoding="utf-8") as f:
+                return [json.loads(line) for line in f if line.strip()]
+        return records
+
+    def test_keys_are_pressed_in_the_demos_console_after_its_first_turn_then_the_capture_follows(self):
+        # #444 (SIM 0062): ctrl+o's detailed transcript needed a patched capture.ps1. The keys follow the first turn's
+        # Stop hook, then the screen's redraw, then the capture.
+        env, folder = self.fake_engine()
+        records = self.key_reader(env, folder, 4)
+        code, out, png, settings = self.capture("-Prompt", "hello", "-Keys", "'ctrl+o Escape'", *self.GIVE_UP, env=env)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"(?s)first turn ended.*pressed -Keys ctrl\+o, escape in claude\.exe \d+.*saved ")
+        self.assertNotIn("second turn", out)
+        self.assertEqual(records(), [[1, 0x4F, 0x18, 0x0F, 0x8], [0, 0x4F, 0x18, 0x0F, 0x8],
+                                     [1, 0x1B, 0x01, 0x1B, 0], [0, 0x1B, 0x01, 0x1B, 0]])
+        self.assertEqual(glob.glob(settings[:-len(".json")] + ".*"), [])  # the turn markers go with the demo
+
+    def test_keys_beside_a_second_prompt_are_pressed_after_its_turn(self):
+        env, folder = self.fake_engine()
+        then = 'call "%s"' % os.path.join(folder, "stop.cmd")  # the second turn ends, and the fake runs on
+        code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, "-Keys", "enter",
+                                                *self.GIVE_UP, env=env)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"(?s)first turn ended.*second turn ended: its Stop hook ran.*pressed -Keys enter in "
+                              r"claude\.exe \d+.*saved ")
+
+    def test_keys_after_a_turn_that_never_ends_are_not_pressed_and_exit_1(self):
+        for args in (("-Prompt", "hello"), ("-Prompt", "hello", "-Then", "x")):
+            code, out, png, settings = self.capture(*args, "-Keys", "ctrl+o", "-TurnWait", "1")
+            self.assertEqual(code, 1, out)
+            self.assertIn("-Keys were not pressed", out)
+            self.assertNotIn("pressed -Keys", out)
+            self.assertIn("saved " + png, out)
 
     def png_shape(self, path):
         """A PNG's width, height, bit depth and colour type, from its IHDR."""
@@ -3553,6 +3657,38 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertNotIn("agent is held", out)
         self.assertEqual(glob.glob(settings[:-len(".json")] + ".*"), [])
 
+    def first_turn(self, env, folder, *lines):
+        """The fake's first turn runs these lines apart, as cmd lines, in place of its Stop hook."""
+        held = write(folder, "hold.json", json.dumps(
+            {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": "livecheck-hold.txt"}}))
+        env.update(FAKE_SCRATCH="1", FAKE_HOLD_INPUT=held, FAKE_FIRST_TURN=write(folder, "first.cmd", "".join(
+            "@%s\r\n" % line for line in lines)))
+
+    def test_keys_after_a_first_turn_whose_agent_is_held_are_pressed_at_the_hold(self):
+        # PR #446 review: the first turn's held agent keeps its Stop past the capture, as -Then's does, so the hold
+        # ends the keys' wait too. The turn reads the hold file and never stops.
+        env, folder = self.fake_engine()
+        records = self.key_reader(env, folder, 2)
+        self.first_turn(env, folder, 'call "%s"' % os.path.join(folder, "hold.cmd"))
+        code, out, png, settings = self.capture("-Tools", *self.LEAD, "-Project", "lc-tools", "-Prompt", "hello",
+                                                "-Keys", "ctrl+o", "-TurnWait", "10", env=env)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"(?s)first turn's agent is held.*pressed -Keys ctrl\+o in claude\.exe \d+.*saved ")
+        self.assertEqual(records(), [[1, 0x4F, 0x18, 0x0F, 0x8], [0, 0x4F, 0x18, 0x0F, 0x8]])
+        self.assertEqual(glob.glob(settings[:-len(".json")] + ".*"), [])
+
+    def test_keys_after_a_first_prompt_that_waits_to_stop_its_held_agent_follow_its_stop_hook(self):
+        # A -Prompt that names a wait file stops its held agent later (#411), so its Stop, not the hold, ends the wait.
+        env, folder = self.fake_engine()
+        self.first_turn(env, folder, 'start "" /b cmd /d /c call "%s"' % os.path.join(folder, "hold.cmd"),
+                        "ping -n 4 127.0.0.1 >nul", 'call "%s"' % os.path.join(folder, "stop.cmd"))
+        code, out, png, settings = self.capture("-Tools", *self.LEAD, "-Project", "lc-tools", "-Prompt",
+                                                "'read livecheck-wait-60.txt now'", "-Keys", "escape", *self.GIVE_UP,
+                                                env=env)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"(?s)first turn ended.*pressed -Keys escape in claude\.exe \d+.*saved ")
+        self.assertNotIn("agent is held", out)
+
     def wait_verdicts(self, name):
         """Whether hold.py waits on a Read of name, and whether a capture whose -Then names it follows the turn's Stop
         past its agent's hold: the same wait file, told apart in two languages (PR #422 review)."""
@@ -3951,6 +4087,110 @@ class HoldScriptTest(unittest.TestCase):
         p = self.start(self.read("livecheck-wait-9999.txt"), "1")
         self.assertEqual(p.wait(30), 0)
         self.assertTrue(os.path.exists(self.settings))
+
+
+TYPE_PROMPT = os.path.join(LIVE_CHECK, "type_prompt.py")
+
+# A stand-in demo console: it opens its own console's input, notes "ready", then writes each key record it reads as
+# [down, virtual key, scan code, char, control state], one JSON line each, until it has read argv[3] of them or 20 s.
+CONSOLE_READER = r"""
+import ctypes, json, sys, time
+from ctypes import wintypes
+class KEY(ctypes.Structure):
+    _fields_ = [("down", wintypes.BOOL), ("repeat", wintypes.WORD), ("vk", wintypes.WORD), ("scan", wintypes.WORD),
+                ("char", wintypes.WCHAR), ("ctrl", wintypes.DWORD)]
+class EVENT(ctypes.Union):
+    _fields_ = [("key", KEY), ("pad", ctypes.c_byte * 16)]
+class RECORD(ctypes.Structure):
+    _fields_ = [("type", wintypes.WORD), ("event", EVENT)]
+k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+k32.CreateFileW.restype = wintypes.HANDLE
+h = wintypes.HANDLE(k32.CreateFileW("CONIN$", 0xC0000000, 3, None, 3, 0, None))
+k32.SetConsoleMode(h, 0)
+log, ready, want = sys.argv[1], sys.argv[2], int(sys.argv[3])
+open(ready, "w").close()
+seen, until = [], time.time() + 20
+while len(seen) < want and time.time() < until:
+    n = wintypes.DWORD()
+    k32.GetNumberOfConsoleInputEvents(h, ctypes.byref(n))
+    if not n.value:
+        time.sleep(0.02)
+        continue
+    r, got = RECORD(), wintypes.DWORD()
+    k32.ReadConsoleInputW(h, ctypes.byref(r), 1, ctypes.byref(got))
+    if got.value and r.type == 1:
+        k = r.event.key
+        seen.append([int(bool(k.down)), k.vk, k.scan, ord(k.char), k.ctrl])
+with open(log, "w") as f:
+    f.write("\n".join(json.dumps(s) for s in seen))
+"""
+
+
+class TypePromptScriptTest(unittest.TestCase):
+    """type_prompt.py, which capture.ps1 runs for -Then and -Keys, writes key records into the console of the process it
+    names (#444). Here that process is a stand-in demo in a hidden console of its own, which notes the records it reads."""
+
+    def reader(self, want):
+        """A stand-in demo reading want key records; returns it, its log's path and a wait for that log."""
+        folder = tempfile.mkdtemp(prefix="type prompt ")
+        self.addCleanup(shutil.rmtree, folder, True)
+        script = write(folder, "reader.py", CONSOLE_READER)
+        log, ready = os.path.join(folder, "keys.jsonl"), os.path.join(folder, "ready")
+        p = subprocess.Popen([sys.executable, "-I", "-S", script, log, ready, str(want)], creationflags=OWN_CONSOLE,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: p.poll() is None and (p.kill(), p.wait(30)))
+        for _ in range(200):
+            if os.path.exists(ready):
+                break
+            time.sleep(0.05)
+        self.assertTrue(os.path.exists(ready), "the stand-in demo never opened its console")
+
+        def records():
+            self.assertEqual(p.wait(30), 0)
+            with open(log, encoding="utf-8") as f:
+                return [json.loads(line) for line in f if line.strip()]
+        return p, records
+
+    def type_keys(self, pid, names):
+        return subprocess.run([sys.executable, "-I", "-S", TYPE_PROMPT, str(pid), "--keys", names],
+                              capture_output=True, text=True, timeout=60)
+
+    def test_each_named_key_is_one_key_down_and_one_key_up_in_the_demos_console(self):
+        # The records a key sends: ctrl+o as engine-scout's scratch copy sent it on 2.1.353, which opened the detailed
+        # transcript; Escape as a US keyboard makes it; Enter as -Then's typing sends it.
+        p, records = self.reader(6)
+        typed = self.type_keys(p.pid, "ctrl+o,Escape enter")
+        self.assertEqual(typed.returncode, 0, typed.stdout + typed.stderr)
+        self.assertEqual(records(), [[1, 0x4F, 0x18, 0x0F, 0x8], [0, 0x4F, 0x18, 0x0F, 0x8],
+                                     [1, 0x1B, 0x01, 0x1B, 0], [0, 0x1B, 0x01, 0x1B, 0],
+                                     [1, 0x0D, 0, 0x0D, 0], [0, 0x0D, 0, 0x0D, 0]])
+
+    def test_a_typed_prompt_is_each_character_then_enter(self):
+        p, records = self.reader(6)
+        typed = subprocess.run([sys.executable, "-I", "-S", TYPE_PROMPT, str(p.pid), "aGk="], capture_output=True,
+                               text=True, timeout=60)  # "hi"
+        self.assertEqual(typed.returncode, 0, typed.stdout + typed.stderr)
+        self.assertEqual(records(), [[1, 0, 0, ord("h"), 0], [0, 0, 0, ord("h"), 0], [1, 0, 0, ord("i"), 0],
+                                     [0, 0, 0, ord("i"), 0], [1, 0x0D, 0, 0x0D, 0], [0, 0x0D, 0, 0x0D, 0]])
+
+    def test_a_name_that_is_no_key_is_refused_with_the_keys_it_takes_before_any_typing(self):
+        # #444: shift+tab cycles the permission mode, and a letter types a prompt; checked alone too (--check), as
+        # capture.ps1 asks before a window starts.
+        for args in (["--check", "ctrl+o shift+tab"], ["--check", "a"], ["--check", " , "], [str(os.getpid()), "--keys",
+                                                                                            "enter,ctrl+c"]):
+            p = subprocess.run([sys.executable, "-I", "-S", TYPE_PROMPT, *args], capture_output=True, text=True,
+                               timeout=60)
+            self.assertEqual(p.returncode, 4, args)
+            self.assertIn("refused", p.stdout, args)
+            self.assertIn("ctrl+o, escape, enter", p.stdout, args)
+        self.assertIn("'shift+tab'", subprocess.run([sys.executable, "-I", "-S", TYPE_PROMPT, "--check", "shift+tab"],
+                                                    capture_output=True, text=True, timeout=60).stdout)
+
+    def test_a_check_prints_the_names_it_takes_one_a_line_in_lowercase(self):
+        # PR #446 review: type_prompt.py is the one parser of key names, so capture.ps1 reports the names it prints.
+        p = subprocess.run([sys.executable, "-I", "-S", TYPE_PROMPT, "--check", "Ctrl+O, escape ENTER"],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual((p.returncode, p.stdout), (0, "ctrl+o\nescape\nenter\n"))
 
 
 SHELL_GATE = os.path.join(LIVE_CHECK, "shell_gate.py")
