@@ -6,7 +6,9 @@
 .DESCRIPTION
   Every run but -Check runs whole under the lead plugin's machine-wide lock (plugins/lead/scripts/machine_lock.py): it
   runs itself again under the lock, in the same engine with the same parameters, and exits with that run's code, so a
-  second install, or a lead's merge to main, waits its turn. A run already under the lock goes straight on.
+  second install, or a lead's merge to main, waits its turn. A run already under the lock goes straight on. Before the
+  lock, every run but -Check refuses (exit 1, one line naming the main checkout's command) when this script's folder
+  is a worktree, a checkout not on main or no git clone, as it installs that folder's files (#470; -AnyCheckout).
   1. Backs up ~/.claude/{CLAUDE.md,settings.json,statusbar.py,statusline.py,keybindings.json,claude-setup-state.json,agents/}
      and ~/.claude.json to ~/.claude/backups/claude-setup-<stamp>/
   2. No reset step since #452: the one-time reset of a PC ran its course and is gone. The keys it wrote to
@@ -61,7 +63,8 @@
      own Windows Terminal fragment, already exists
  10. Takes back, in VS Code's (and VS Code Insiders') user settings.json, Campbell's terminal colours earlier installs
      set (terminal/vscode-retired.json), each only while it still holds that value; every other key stays, then
-     installs the linters the builders' check hooks run when missing: ruff (winget) and package.json's Biome (npm ci,
+     installs the linters the builders' check hooks run when missing: ruff (winget, at ruff.toml's required-version; a
+     ruff of another version stays and is named) and package.json's Biome (npm ci,
      in the main checkout when this clone is a worktree), then each of the designer's tools that is missing: Python
      3.13 (winget, off PATH), rembg under it (pip), Playwright with Chromium in %LOCALAPPDATA%\designer-tools (npm),
      resvg, ImageMagick 7, Inkscape and pastel (winget; the ImageMagick and Inkscape installers are machine-wide, so
@@ -129,9 +132,16 @@
   Run it once per PC in every clone that enables a plugin or shares its memory. With -Check it backs up and installs
   nothing and prints only the rows.
 
+.PARAMETER AnyCheckout
+  Lets a run but -Check go on from a worktree or a checkout that is not on main, which it refuses otherwise (#470):
+  it installs this folder's rules, skills and plugins, so only the main checkout on main, after a merge, is the
+  reviewed setup. For a deliberate run of unmerged work, on a PC meant for it. -Check runs anywhere without it.
+
 #>
 [CmdletBinding()]
-param([switch]$SkipFont, [switch]$KeepFont, [switch]$KeepScheme, [switch]$Check, [switch]$Json, [string]$Project)
+# AnyCheckout: a deliberate run of unmerged work from a worktree or a checkout off main (#470), refused without it, as
+# such a run would install a branch nobody reviewed (Get-InstallSourceRefusal).
+param([switch]$SkipFont, [switch]$KeepFont, [switch]$KeepScheme, [switch]$Check, [switch]$Json, [string]$Project, [switch]$AnyCheckout)
 
 $ErrorActionPreference = 'Stop'
 $repo = $PSScriptRoot
@@ -1258,6 +1268,32 @@ function Get-MainCheckout([string]$repoDir, [scriptblock]$git = { & git @args })
   return [IO.Path]::GetFullPath($main)
 }
 
+# Why a full run needs the main checkout on main (#470): it copies $repoDir's own rules, skills and plugins onto the PC,
+# so a run from a worktree, or a checkout on another branch, would install a branch nobody reviewed. Returns '' for the
+# main checkout with main checked out, else the one line the run prints before it exits 1: why, and how to run it from
+# the main checkout. A folder that is no clone refuses too, as nothing says it holds main. Reads only.
+function Get-InstallSourceRefusal([string]$repoDir, [scriptblock]$git = { & git @args }) {
+  $override = 'or add -AnyCheckout for a deliberate run'
+  $dirs = Invoke-Git $git @('-C', $repoDir, 'rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir')
+  if ($dirs.Code -ne 0 -or @($dirs.Lines).Count -lt 2) {
+    return "install.ps1: refusing a full install from $repoDir, which is no git clone: run install.ps1 from a clone of this repo, on main, $override"
+  }
+  $main = Get-MainCheckout $repoDir $git
+  $runMain = "pwsh -NoProfile -File `"$(Join-Path $main 'install.ps1')`""
+  $head = Invoke-Git $git @('-C', $repoDir, 'symbolic-ref', '-q', '--short', 'HEAD')
+  $branch = if ($head.Code -eq 0 -and $head.Text) { "branch $($head.Text)" } else { 'a detached HEAD' }
+  $gitDir = [IO.Path]::GetFullPath(@($dirs.Lines)[0]).TrimEnd('\', '/')
+  $commonDir = [IO.Path]::GetFullPath(@($dirs.Lines)[1]).TrimEnd('\', '/')
+  if ($gitDir -ine $commonDir) {
+    return "install.ps1: refusing a full install from $repoDir, a worktree ($branch), as it would install that branch's rules and skills: run it from the main checkout on main, $runMain, $override"
+  }
+  if ($head.Code -ne 0 -or $head.Text -cne 'main') {
+    $now = if ($head.Code -eq 0 -and $head.Text) { "is on $branch" } else { 'has a detached HEAD' }
+    return "install.ps1: refusing a full install from $repoDir, which $now, not main: switch it to main (git switch main) and run $runMain, $override"
+  }
+  return ''
+}
+
 # True when $path is $root or a path under it, whatever its case, slashes or trailing slash. Reads nothing on disk, so a
 # path that no longer exists (a removed worktree) still matches.
 function Test-UnderFolder([string]$path, [string]$root) {
@@ -1288,6 +1324,27 @@ function Get-RuffVersion([scriptblock]$ruff) {
   return ''
 }
 
+# The one ruff version $repoDir's ruff.toml accepts (#470): its required-version, '==0.17.1' or '0.17.1' (ruff reads
+# both as ==), or '' when it pins none or another specifier. The one source, as package.json is Biome's.
+function Get-RuffPin([string]$repoDir) {
+  $toml = Join-Path $repoDir 'ruff.toml'
+  if (-not (Test-Path -LiteralPath $toml -PathType Leaf)) { return '' }
+  $m = [regex]::Match((Read-Utf8 $toml), '(?m)^required-version\s*=\s*"(==)?\s*(\d+(\.\d+)+)"\s*$')
+  if ($m.Success) { return $m.Groups[2].Value }
+  return ''
+}
+
+# ruff against ruff.toml's pin: Want (Get-RuffPin), Have (Get-RuffVersion) and State: 'ok' (the same), 'differs',
+# 'missing' (no ruff runs) or 'unpinned' (ruff.toml names no version). Reads only, so -Check uses it.
+function Get-RuffState([string]$repoDir, [scriptblock]$ruff) {
+  $s = [pscustomobject]@{ State = 'missing'; Want = (Get-RuffPin $repoDir); Have = (Get-RuffVersion $ruff) }
+  if (-not $s.Want) { $s.State = 'unpinned' }
+  elseif (-not $s.Have) { $s.State = 'missing' }
+  elseif ($s.Have -ne $s.Want) { $s.State = 'differs' }
+  else { $s.State = 'ok' }
+  return $s
+}
+
 # What a winget install that exits -1978335107 (0x8A15007D, APPINSTALLER_CLI_ERROR_ADMIN_CONTEXT_ACTION_PROHIBITED)
 # tells the user about $name, a user-scope package (#197 live check, 2026-12-05; agent-wiki
 # shared/notes/windows/2026-12-05-winget-portable-admin-context.md). winget refuses those from an elevated token, so
@@ -1302,25 +1359,34 @@ function Get-WingetAdminRefusal([string]$name, [bool]$elevated) {
   return "${name}: winget ran as administrator (0x8A15007D) though the install does not (an auto-elevation tool can do that), and winget installs $name only for your user from a normal terminal: run the install again where winget is not elevated"
 }
 
-# Installs ruff through winget when $ruff finds none, then runs $refreshPath (winget's PATH entry is only in the
-# registry) and reads the version again. Returns Action ('none', 'installed', 'refused' (winget's 0x8A15007D:
-# astral-sh.ruff is a user-scope portable, refused from an administrator token) or 'failed'), Version and Error.
-# $elevated (this run holds an administrator token) only picks the refusal's wording, Get-WingetAdminRefusal's.
-function Install-Ruff([scriptblock]$ruff, [scriptblock]$winget, [scriptblock]$refreshPath = {}, [bool]$elevated = $false) {
+# Installs ruff $want (Get-RuffPin's; winget's newest when '') through winget when $ruff finds none, then runs
+# $refreshPath (winget's PATH entry is only in the registry) and reads the version again. Returns Action ('none',
+# 'installed', 'differs' (a ruff of another version, left as it is: it may be a pip or uv install winget cannot replace),
+# 'refused' (winget's 0x8A15007D: astral-sh.ruff is a user-scope portable, refused from an administrator token) or
+# 'failed'), Version and Error. $elevated (this run holds an administrator token) only picks the refusal's wording,
+# Get-WingetAdminRefusal's.
+function Install-Ruff([string]$want, [scriptblock]$ruff, [scriptblock]$winget, [scriptblock]$refreshPath = {}, [bool]$elevated = $false) {
   $r = [pscustomobject]@{ Action = 'none'; Version = (Get-RuffVersion $ruff); Error = '' }
-  if ($r.Version) { return $r }
+  $by = if ($want) { "winget install --id astral-sh.ruff -e --version $want" } else { 'winget install --id astral-sh.ruff -e' }
+  if ($r.Version) {
+    if ($want -and $r.Version -ne $want) { $r.Action = 'differs'; $r.Error = "ruff $($r.Version) is installed and ruff.toml pins $want; replace it by hand ($by)" }
+    return $r
+  }
+  $pin = @()
+  if ($want) { $pin = @('--version', $want) }
   $ErrorActionPreference = 'Continue'
   $code = $null
   try {
     $global:LASTEXITCODE = 0
-    $out = @(& $winget install --id astral-sh.ruff -e --silent --accept-package-agreements --accept-source-agreements 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    $out = @(& $winget install --id astral-sh.ruff -e @pin --silent --accept-package-agreements --accept-source-agreements 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
     $code = $LASTEXITCODE
   } catch { $out = @($_.Exception.Message) }
   & $refreshPath
   $r.Version = Get-RuffVersion $ruff
-  if ($r.Version) { $r.Action = 'installed' }
+  if ($r.Version -and (-not $want -or $r.Version -eq $want)) { $r.Action = 'installed' }
+  elseif ($r.Version) { $r.Action = 'failed'; $r.Error = "$by gave ruff $($r.Version)" }
   elseif ($code -eq -1978335107) { $r.Action = 'refused'; $r.Error = Get-WingetAdminRefusal 'ruff' $elevated }
-  else { $r.Action = 'failed'; $r.Error = "winget install astral-sh.ruff gave no ruff: $(@($out)[-1])" }
+  else { $r.Action = 'failed'; $r.Error = "$by gave no ruff: $(@($out)[-1])" }
   return $r
 }
 
@@ -4425,6 +4491,11 @@ foreach ($tool in 'claude', 'git', 'python') {
     throw "'$tool' not found on PATH. See docs/manual.md, 'Set up a new machine', for the desktop bootstrap list."
   }
 }
+# Every run but -Check installs this folder's own files, so it goes on only from the main checkout on main (#470;
+# Get-InstallSourceRefusal says why), unless -AnyCheckout says the run is deliberate. Before the lock, so a refused run
+# never waits on another install.
+$sourceRefusal = if ($Check -or $AnyCheckout) { '' } else { Get-InstallSourceRefusal $repo }
+if ($sourceRefusal) { Write-Color $sourceRefusal 203; exit 1 }
 $pythonExe = [string](Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
 $machineLock = Join-Path $repo 'plugins\lead\scripts\machine_lock.py'
 $locked = Invoke-InstallUnderLock ([bool]$Check) $env:LEAD_MACHINE_LOCK_HELD $pythonExe $machineLock $PSCommandPath $PSBoundParameters
@@ -4884,18 +4955,20 @@ if (-not $Check) {
   }
   if ($vsTaken -eq 0) { Write-Color '    no retired colour left' 244 }
 
-  # 10b. The lint tools the builders' check hooks run on every edit: ruff (winget, when missing) and the repo's pinned
-  # Biome (`npm ci`, when node_modules does not hold it: this clone's own, or a worktree's main checkout's, as the edit
-  # check finds it). The ruff and Biome rows below fail when either is still missing.
+  # 10b. The lint tools the builders' check hooks run on every edit: ruff (winget, when missing, at the version ruff.toml
+  # pins, #470) and the repo's pinned Biome (`npm ci`, when node_modules does not hold it: this clone's own, or a
+  # worktree's main checkout's, as the edit check finds it). The ruff and Biome rows below fail when either is still
+  # missing or another version; a differing ruff stays (it may be a pip or uv install), and the line names the fix.
   Write-Step 'Lint tools (ruff, Biome)'
   try {
-    $ruffNow = Install-Ruff $ruffCli $wingetCli { Update-ProcessPath } -elevated $runElevated
+    $ruffNow = Install-Ruff (Get-RuffPin $repo) $ruffCli $wingetCli { Update-ProcessPath } -elevated $runElevated
   } catch {
     $ruffNow = [pscustomobject]@{ Action = 'failed'; Version = ''; Error = $_.Exception.Message }
   }
   if ($ruffNow.Action -eq 'installed') { Write-Host "    installed ruff $($ruffNow.Version)" }
   elseif ($ruffNow.Action -eq 'refused') { Write-Color "    $($ruffNow.Error)" 203 }
-  elseif ($ruffNow.Action -eq 'failed') { Write-Color "    $($ruffNow.Error); install it by hand: winget install --id astral-sh.ruff -e" 203 }
+  elseif ($ruffNow.Action -eq 'differs') { Write-Color "    $($ruffNow.Error)" 203 }
+  elseif ($ruffNow.Action -eq 'failed') { Write-Color "    $($ruffNow.Error); install it by hand: winget install --id astral-sh.ruff -e --version <ruff.toml's required-version>" 203 }
   else { Write-Color "    ruff $($ruffNow.Version) is already installed" 244 }
   if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
     Write-Color '    npm not found on PATH; install Node (winget install OpenJS.NodeJS), then run this script again' 203
@@ -5018,7 +5091,9 @@ $windowRow = Get-AutoCompactRow $installed $template ([string]$env:CLAUDE_CODE_A
 Add-SameRow 'Auto-compact window' $windowRow.Expected $windowRow.Actual $windowRow.Ok
 $claudeCmd = Get-Command claude -ErrorAction SilentlyContinue | Select-Object -First 1
 $claudePath = if ($claudeCmd) { [string]$claudeCmd.Source } else { '' }
-$claudeVersionRow = Get-ClaudeVersionRow $claudeVersionText $claudePath $HOME '2.1.308'
+# The floor is the newest engine fact the setup leans on (#470): skill overrides key by key at both levels (2.1.346),
+# past 2.1.332's onFailure: block on the guards, worktree.baseRef, omitClaudeMd and the gate reading Monitor commands.
+$claudeVersionRow = Get-ClaudeVersionRow $claudeVersionText $claudePath $HOME '2.1.346'
 Add-SameRow 'Claude Code version' $claudeVersionRow.Expected $claudeVersionRow.Actual $claudeVersionRow.Ok
 $pythonRow = Get-PythonVersionRow (& python --version 2>&1 | Out-String)
 Add-SameRow 'Python version' $pythonRow.Expected $pythonRow.Actual $pythonRow.Ok
@@ -5072,9 +5147,10 @@ try { $sameRows += (Remove-RetiredAgents $retiredAgents $agentsDir $backup -DryR
 foreach ($p in $pluginCopies) {
   try { $sameRows += Get-PluginCopyRow $p.Label $repo $p.Path $p.Dest $pluginGit } catch { Add-SameRow "$($p.Label) copy" "the same files as $($p.Path) on main, in $($p.Dest)" "unreadable: $($_.Exception.Message)" $false }
 }
-# The builders' check hooks lint with these two; without them every edit's check fails.
-$ruffVersion = Get-RuffVersion $ruffCli
-Add-SameRow 'ruff' 'ruff found' $(if ($ruffVersion) { "ruff $ruffVersion" } else { 'not found' }) ([bool]$ruffVersion)
+# The builders' check hooks lint with these two; without them every edit's check fails. ruff is the one ruff.toml pins
+# (#470): another version can flag what this one passes.
+try { $ruffState = Get-RuffState $repo $ruffCli } catch { $ruffState = [pscustomobject]@{ State = "unreadable: $($_.Exception.Message)"; Want = ''; Have = '' } }
+Add-SameRow 'ruff' "ruff $($ruffState.Want) (ruff.toml's required-version)" $(if ($ruffState.Have) { "ruff $($ruffState.Have)" } elseif ($ruffState.State -eq 'missing') { 'not found' } else { $ruffState.State }) ($ruffState.State -eq 'ok')
 # Biome is read where the edit check finds it, so a worktree's row reads (and names) its main checkout's node_modules.
 try { $biome = Get-BiomeState $repo $biomeCli } catch { $biome = [pscustomobject]@{ State = "unreadable: $($_.Exception.Message)"; Want = ''; Have = ''; Dir = (Get-BiomeDir $repo) } }
 Add-SameRow 'Biome' "@biomejs/biome $($biome.Want) in $($biome.Dir)\node_modules" $(if ($biome.State -eq 'ok' -or $biome.State -eq 'differs') { "$($biome.Have)" } else { $biome.State }) ($biome.State -eq 'ok')

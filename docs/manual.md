@@ -746,8 +746,10 @@ also:
 - gives the wiki clone a commit identity: each of `user.name` and `user.email` it has no value for, in any git config,
   is copied from the claude-setup clone's effective config into the wiki's own `.git/config`, so the lead's wiki
   commits work too. A value either clone already has is never overwritten;
-- installs the two linters the builders' check hooks run on every edit, when they are missing: ruff
-  (`winget install --id astral-sh.ruff -e`) and Biome, the version `package.json` pins (`npm ci` in the clone, which
+- installs the two linters the builders' check hooks run on every edit, when they are missing: ruff, the version
+  `ruff.toml`'s `required-version` pins (`winget install --id astral-sh.ruff -e --version <it>`; a ruff of another
+  version stays, as it may be a pip or uv install, and the run names it with that command, which you run by hand once
+  it is gone) and Biome, the version `package.json` pins (`npm ci` in the clone, which
   puts it in `node_modules`, so Node must be installed; a worktree has no `node_modules` of its own, so like the edit
   check it uses the main checkout's, and its `npm ci` runs there). A run that finds both changes nothing;
 - installs the designer's local tools for background removal and HTML capture, each when it is missing. Python 3.13
@@ -981,14 +983,16 @@ entry in `env` still hides the shell's value. A non-string value in `env` is rea
 there is a FAIL too (unprobed), and still hides the shell's value. The window is compared as a token count against the
 template's 400000, and any other window is a FAIL; so is a value Claude Code drops, ignores or raises, with the reason
 beside the window. An `auto` or unset window counts as 400000 for Opus 5.5, the window Claude Code 2.1.336 gives it),
-and Claude Code 2.1.308+ from the native installer (`claude` resolving to `~/.local/bin/claude.exe`,
+and Claude Code 2.1.346+ (skill overrides that apply key by key at both levels, the newest engine fact the setup leans
+on) from the native installer (`claude` resolving to `~/.local/bin/claude.exe`,
 with its version in `~/.local/share/claude/versions`), Python 3.11+ (the test suite's floor, and ruff's target) and Git Bash. The shell rows cover the rest:
 `Terminal default profile` (PowerShell 7),
 `Git Bash profile` (present in Windows Terminal), `PowerShell 7` (pwsh found), `Windows PowerShell policy`
 (RemoteSigned or looser; a group-policy pin that is stricter is a FAIL and named) and `PowerShell profiles` (the
 claude-setup block in both profile files). These rows only read, so they run under `-Check` too. VS Code's terminal
 has no row since #418: a full install still takes back the Campbell terminal colours earlier installs set there.
-Two rows cover the linters: `ruff` (found, with its version) and `Biome` (the Biome the edit check runs, from the
+Two rows cover the linters: `ruff` (the version `ruff.toml`'s `required-version` pins; a missing ruff or another
+version is a FAIL, as is a `ruff.toml` that pins none) and `Biome` (the Biome the edit check runs, from the
 clone's `node_modules` or, in a worktree, the main checkout's, is the version that folder's `package.json` pins; the
 row names the folder, and another version is a FAIL until the next install's `npm ci` there).
 Ten rows cover the designer's local tools. Six are its command-line tools, `resvg`, `ImageMagick 7`, `Inkscape`,
@@ -1070,8 +1074,10 @@ nothing, so `~/.claude/claude-setup-state.json` holds no `flags`, and the next r
    plugin's machine-wide lock so another lead's merge to `main` waits its turn:
    `python -I -S ~/.claude/claude-setup-plugins/lead/scripts/machine_lock.py gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`.
    Leave the worktree directory first, or its removal fails.
-4. Install from `main`, never from a worktree (a worktree's install puts the branch's skills and rules on the PC):
-   `git pull` in `C:\dev\claude-setup`, then `pwsh -NoProfile -File install.ps1`.
+4. Install from `main`, never from a worktree (a worktree's install would put the branch's skills and rules on the PC):
+   `git pull` in `C:\dev\claude-setup`, then `pwsh -NoProfile -File install.ps1`. Every run but `-Check` refuses,
+   exiting 1 with one line that says why and names the main checkout's command, when its folder is a worktree or not
+   on `main` (or no git clone); `-AnyCheckout` lets a deliberate run of unmerged work go on. `-Check` runs anywhere.
 
 On the other machine: `git pull` on `main`, then the same install. From Claude Code's `!` prompt (Git Bash, so use
 forward slashes):
