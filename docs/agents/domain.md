@@ -20,7 +20,6 @@ If any of these files don't exist, **proceed silently**. Don't flag their absenc
 │   ├── 0001-<slug>.md
 │   └── 0002-<slug>.md
 ├── install.ps1
-├── clean_slate.py
 ├── mods/
 └── skills/
 ```

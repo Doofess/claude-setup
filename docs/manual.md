@@ -583,7 +583,7 @@ clone's main checkout to start it, and its toolset is:
   starting with that area, so `to-tickets` cuts tickets that one spawn can build.
 
   With them, `/mattpocock-skills:to-spec`, `to-tickets` and `triage` work here.
-- **The glossary.** `GLOSSARY.md` names this repo's own things (the template, the clean slate, the status bar's second
+- **The glossary.** `GLOSSARY.md` names this repo's own things (the template, the settings merge, the status bar's second
   row, the gate, a live check, the roster and the rest), so agents and you use the same words.
 - **The roster.** Ten agents in `.claude/agents/`, sized from the repo's merged pull requests: four builders, two
   scouts, three verifiers and a merger. CLAUDE.md's Agents section says what each does and when the lead uses it.
@@ -697,8 +697,8 @@ not the ones Claude Code loads itself (`@skills-dir`, from the clone's `.claude/
 
 The installer installs no font and sets none, in Windows Terminal or VS Code, since #418, and it sets no colour scheme,
 so every profile keeps its own font and scheme, a light one included, and a font an earlier install set stays. Nor does
-it install or update better-tui: install it yourself from [its README](../mods/better-tui/README.md). On a PC that still
-has the old setup, its first run also does the [clean-slate reset](#clean-slate-once-per-pc). On every run it also:
+it install or update better-tui: install it yourself from [its README](../mods/better-tui/README.md). On every run it
+also:
 
 - takes out the retired status bar: our `statusLine` (`statusbar.py`, with or without `--labels`),
   `~/.claude/statusbar.py` and `~/.claude/statusbar-overflow`, all in the run's backup first. Another app's status line
@@ -711,8 +711,8 @@ has the old setup, its first run also does the [clean-slate reset](#clean-slate-
   the retired `~/.claude/themes/clear.json` goes, unless the theme is still `custom:clear` (see
   [Session cards](#session-cards)); the theme stays;
 
-- writes `global/CLAUDE.md` as `~/.claude/CLAUDE.md` when that file is missing or differs (after the clean slate, so a
-  PC's first run deletes the old file and writes the new one);
+- writes `global/CLAUDE.md` as `~/.claude/CLAUDE.md` when that file is missing or differs, the file it replaces into the
+  run's backup;
 - copies each saved workflow, `workflows/*.js`, into `~/.claude/workflows/` when it is missing or differs: Claude Code
   (2.1.332) loads user-level workflows from there (only `.js`, at most 512 KiB, named by `meta.name`), and a project's
   `.claude/workflows/` wins over them. Only the repo's own files are written; any other file there is yours and stays;
@@ -769,7 +769,7 @@ has the old setup, its first run also does the [clean-slate reset](#clean-slate-
   lists for it, into `%LOCALAPPDATA%\designer-tools\bin`, which joins your user Path). ImageMagick and Inkscape have only
   an all-users installer, so Windows asks for permission for each; a refusal leaves that tool's row failing until the
   next run. Photoshop is yours to install and update: the installer only reads which version is newest;
-- installs the designer, on every run and after the clean slate: `~/.claude/designer-settings.json`
+- installs the designer, on every run: `~/.claude/designer-settings.json`
   (`effortLevel: high`, since a session started with `--agent` ignores the agent's own effort, and `enabledPlugins`
   turning the two third-party designer plugins on), and the `designer`
   command in `%LOCALAPPDATA%\designer-tools\bin`, which joins your user Path: `designer.cmd`, which cmd and both
@@ -784,8 +784,8 @@ has the old setup, its first run also does the [clean-slate reset](#clean-slate-
   --agent <name> --settings <the project's lead settings file>` with the project plugin and the lead plugin's copy, and
   names the session `<name>-lead-<x>` (`lead @353` for `-353`), as [Lead agents](#lead-agents) says. It needs no setting file of its own, and it starts nothing in a project without a
   lead agent;
-- turns Matt Pocock's plugin, `mattpocock-skills@claude-plugins-official`, on in every CLI session, on every run and
-  after the clean slate: it installs it at user scope when `claude plugin list --json` does not show it there (`claude
+- turns Matt Pocock's plugin, `mattpocock-skills@claude-plugins-official`, on in every CLI session, on every run: it
+  installs it at user scope when `claude plugin list --json` does not show it there (`claude
   plugin install <id> --scope user`, after adding the `claude-plugins-official` marketplace with `claude plugin
   marketplace add anthropics/claude-plugins-official --scope user` when Claude Code's marketplaces lack it), and turns it
   on there when `enabledPlugins` in `~/.claude/settings.json` does not hold `true` for it (`claude plugin enable <id>
@@ -802,7 +802,7 @@ has the old setup, its first run also does the [clean-slate reset](#clean-slate-
   the PC's only copy that loads, and the run names them in red with the reason; with none to keep, a red line names the
   state, such as on with a load error. These `claude` calls but the uninstalls run in `~/.claude/plugins`, never in a
   clone;
-- installs the third-party designer plugins, on every run and after the clean slate (whose reset would remove them): first the
+- installs the third-party designer plugins, on every run: first the
   checkout of `kaankiziltug/logo-design-skill` at `e9eaddc`, the commit read, in
   `%LOCALAPPDATA%\designer-tools\logo-design-skill` (cloned with no checkout, then switched to that commit, so no
   other commit's files are written; a tracked file changed there, or an untracked or ignored file, which Claude Code
@@ -922,44 +922,6 @@ replaces is in that run's folder. When the keybindings sync overwrites OneDrive'
 there too, as `onedrive\keybindings.json`. A `-Project` run backs up the same files, all but the terminal settings it never
 touches, before it adds a marketplace or installs a plugin. The wiki is never backed up: nothing in it is ever
 overwritten. `-Check` changes nothing, and backs up nothing.
-
-### Clean slate (once per PC)
-
-The first run on a PC resets it, then records `"cleanSlate": "2026-11-28"` in `~/.claude/claude-setup-state.json`. Later
-runs see the key and skip the reset. The key is written only when every step worked. A step that worked is recorded
-under `cleanSlateSteps`, so after a failure (named in the `DONE WITH FAILURES` list) the next run repeats only the steps
-that failed, and what was added in between stays. Each piece prints a line, or says there was nothing
-to do. In this order:
-
-1. Uninstalls every plugin that `claude plugin list --json` shows at user scope (`claude plugin uninstall <id> --scope
-   user`) but Matt Pocock's, the setup's own, and `better-tui@rotemgrinhut`, your own (#418), each printed as kept;
-   Claude Code's own `@builtin` plugins, session plugins and claude.ai's synced ones are not touched. A plugin at
-   project or local scope is not uninstalled: it is printed with its project folder and the command to run there
-   (`cd <folder>; claude plugin uninstall <id> --scope project`), except Matt Pocock's, printed as one the setup
-   uninstalls there itself (the same run does), and better-tui, printed as yours and kept.
-2. Removes every plugin marketplace but `claude-plugins-official` and better-tui's `rotemgrinhut`
-   (`claude plugin marketplace remove <name>`; the names
-   come from `claude plugin marketplace list --json`, or `~/.claude/plugins/known_marketplaces.json`).
-3. Deletes every file in `~/.claude/agents/` and the old `~/.claude/CLAUDE.md`. The same run's next step writes the new
-   one from `global/CLAUDE.md`.
-4. Deletes the skill folders `~/.claude/skills/underwater-photoshop`, `find-skills` and `codex`, and `~/.claude/photo-edit`.
-   Every other skill folder, `synced` included, stays.
-5. Removes the Kotlin language server the old installer put in `%LOCALAPPDATA%\Programs\kotlin-lsp`, and its shim folder's
-   entry from your user Path (the registry value, written back in its own kind; never the machine Path). Open shells keep
-   the old Path until restarted, which is harmless: the folder it named is gone. The
-   TypeScript language server and the rustup `rust-analyzer` components stay: they are ordinary dev tools.
-6. `clean_slate.py` deletes `claudeInChromeDefaultEnabled` and every project's `disabledMcpServers` from `~/.claude.json`
-   (read, edit, swap in under Claude Code's own lock; every other key stays), and the keys `mcp_off.py` and
-   `chrome_off.py` kept in the state file.
-7. Writes `~/.claude/settings.json` fresh from the template, so every retired key is gone. Later runs merge instead.
-
-The third-party designer plugins are installed after the reset, in the same run and on every later one, so the reset never takes
-them away (a repeat of its plugin or marketplace step after a failure removes them, and the same run puts them back).
-
-The run's backup folder holds the agents, `~/.claude/CLAUDE.md`, `settings.json`, `~/.claude.json`, the state file and
-the plugin records. Not backed up: the plugins themselves (to get one back, add its marketplace again from the backed-up
-`known_marketplaces.json` with `claude plugin marketplace add`, then install it), the skill folders and
-`~/.claude/photo-edit` (both in this repo's git history), and the Kotlin language server.
 
 ### Check a machine
 
@@ -1130,8 +1092,8 @@ git -C C:/dev/claude-setup pull && pwsh -NoProfile -File C:/dev/claude-setup/ins
 
 | In this repo | On the machine |
 | --- | --- |
-| `settings.json` | written fresh as `~/.claude/settings.json` on a PC's first run, merged into it after (model and effort, `env`, skill overrides, Opus 5.5's window in `modelSettings`, permissions; see the merge rules below) |
-| `global/CLAUDE.md` | `~/.claude/CLAUDE.md`, the global rules, written on every run when missing or different (after the clean slate's one-time deletion of the old file); the file it replaces goes to the run's backup folder |
+| `settings.json` | merged into `~/.claude/settings.json` on every run, into an empty one on a PC with none yet (model and effort, `env`, skill overrides, Opus 5.5's window in `modelSettings`, permissions; see the merge rules below) |
+| `global/CLAUDE.md` | `~/.claude/CLAUDE.md`, the global rules, written on every run when missing or different; the file it replaces goes to the run's backup folder |
 | none (`Doofess/agent-wiki`, a private repo of its own) | cloned to `C:\dev\agent-wiki`, whatever folder the claude-setup clone is in, through `gh`'s credentials, fast-forwarded on every run when clean; local changes and unpushed commits are left alone |
 | none (the retired `statusbar.py`, deleted from the repo) | an install deletes `~/.claude/statusbar.py` and `~/.claude/statusbar-overflow` and takes our `statusLine` out of `settings.json` (another app's stays, and so does the file while that app's command runs it); a delete Windows refuses is a warning, and the next install deletes it; the mod draws the bar |
 | `skills/<name>/` | `~/.claude/skills/<name>/`, each folder that holds a `SKILL.md` |
@@ -1140,13 +1102,12 @@ git -C C:/dev/claude-setup pull && pwsh -NoProfile -File C:/dev/claude-setup/ins
 | none (the designer launcher) | `~/.claude/designer-settings.json`, and `designer.cmd` and `designer` in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path), each written when missing or different; the folder `<OneDrive>\Claude\designer` for the taste notes, made when missing |
 | none (the lead launcher) | `lead.cmd` and `lead` beside the designer launcher, in `%LOCALAPPDATA%\designer-tools\bin`, each written when missing or different |
 | `.claude/agents/claude-setup.md`, `.claude/claude-setup-settings.json`, `.claude/plugin/` | not copied; claude-setup's own lead agent, which `lead` starts in the clone from these files (the roster in `.claude/agents/` and its hooks in `.claude/hooks/` stay in the repo too) |
-| `mods/better-tui/` | stays in the repo; `install.ps1` neither installs nor updates the mod since #418 (you install the plugin `better-tui@rotemgrinhut` from this repo's marketplace on GitHub, as any user does, and the clean slate keeps it), and takes the clone's folder, each worktree's and an older clone's out of `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json`, where earlier installs put them and a folder of the same plugin name would win over the installed copy. It ships no theme and the install moves none (see [Session cards](#session-cards)); it deletes the retired `~/.claude/themes/clear.json` an older install copied, unless the theme is still `custom:clear` |
+| `mods/better-tui/` | stays in the repo; `install.ps1` neither installs nor updates the mod since #418 (you install the plugin `better-tui@rotemgrinhut` from this repo's marketplace on GitHub, as any user does), and takes the clone's folder, each worktree's and an older clone's out of `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json`, where earlier installs put them and a folder of the same plugin name would win over the installed copy. It ships no theme and the install moves none (see [Session cards](#session-cards)); it deletes the retired `~/.claude/themes/clear.json` an older install copied, unless the theme is still `custom:clear` |
 | `terminal/vscode-retired.json` | not copied; each of its Campbell terminal colours that an older install set in VS Code's user `settings.json` is taken back while it still holds that value. No font is set in Windows Terminal or VS Code since #418 (see [`terminal/README.md`](../terminal/README.md)) |
-| `clean_slate.py` | not copied; the one-time reset runs it to edit `~/.claude.json` and the state file |
 | `package.json`, `package-lock.json` | not copied; `npm ci` installs the pinned Biome into the clone's `node_modules/` (a worktree's main checkout's) when it is missing or another version |
 | none (the designer's local tools) | Python 3.13 for this user, off PATH (`py -3.13`), with rembg under it; Playwright in `%LOCALAPPDATA%\designer-tools`, with its Chromium in `%LOCALAPPDATA%\ms-playwright`; resvg, ImageMagick 7, Inkscape and pastel (winget), svgo (`npm install -g`) and the vtracer CLI in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path); each installed when missing, and ImageMagick 7 upgraded in place when winget has a newer one |
 
-Not versioned on purpose: `~/.claude.json` (login state; the reset edits two toggles in it), `.credentials.json`,
+Not versioned on purpose: `~/.claude.json` (login state, which the installer only backs up), `.credentials.json`,
 `history.jsonl`. Synced plugins, synced skills and claude.ai connectors follow the account. The template keeps the synced
 plugins and skills and the connectors out of Claude Code sessions (see
 [User level vs project level](#user-level-vs-project-level)).
@@ -1257,8 +1218,8 @@ that project gets none of it.
 
 ### Settings merge rules
 
-On a PC's first run the template is written as `~/.claude/settings.json` (see the clean slate above). After that
-`settings.json` is merged into the machine's: `env` and `skillOverrides` entry by entry (the repo wins a conflict, the
+On every run `settings.json` is merged into the machine's `~/.claude/settings.json`, into an empty one on a PC that has
+none yet: `env` and `skillOverrides` entry by entry (the repo wins a conflict, the
 machine's other entries stay, so a skill a machine turned off itself stays off), `modelSettings` model by model and key
 by key (the template's `claude-opus-5-5.autoCompactWindow` wins; the per-model `effortLevel`, `maxEffortLevel` and
 windows that `/effort` and `/autocompact` save, and every other model's entry, stay), `permissions` with arrays
@@ -1273,7 +1234,6 @@ other folder included, is kept as it is, byte for byte, and the install prints `
 <command>`. `-Check`'s `Status line command` row then reads `kept` with that command, and nothing runs or judges it.
 No step maps or moves a theme since #418: every pick stays as it is, one an earlier install set included (see
 [Session cards](#session-cards)).
-The one-time clean slate still writes `settings.json` fresh, so a new clean-slate id would wipe an app's status line.
 
 The merge matches keys ignoring case, so it refuses a `settings.json` with two keys at any depth that differ only in
 case (`env` and `Env`): the install stops at its merge step, names the keys, and leaves the file as it is. Keep one
@@ -1385,3 +1345,8 @@ themes stay as an optional extra. `install.ps1` no longer installs or updates be
 a terminal font, and `-Check` drops those rows, while `-KeepFont` and `-SkipFont` are still accepted and do nothing.
 The installer undoes nothing an earlier install set but keeps its cleanups of what older installs left, and
 `setup-check`'s repair stops passing font flags. The glossary names Symbol icons, Nerd Font icons and word labels.
+
+The clean slate was retired on 2026-12-20 (#452), as it had done its one job on every PC: `install.ps1` no longer
+resets a PC on its first run, `clean_slate.py` and its tests are gone, and a new PC's `settings.json` is merged into
+an empty one like any other. The `cleanSlate` and `cleanSlateSteps` keys an earlier run wrote stay in
+`~/.claude/claude-setup-state.json`, and nothing reads them.

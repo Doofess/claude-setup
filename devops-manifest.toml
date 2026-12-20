@@ -45,11 +45,10 @@ replaced_by = "Claude Code's built-in Explore agent"
 [feature.agent-installer-dev]
 name = "installer-dev builder"
 status = "shipped"
-spec = "#452"
 area = "skill-writer"
-does = "The roster's Opus high builder for installer tickets (install.ps1, the template, terminal/, clean_slate.py, shell_matrix.py, the lint and package pins), in a worktree of its own per ticket; it preloads Matt's tdd and tests at its standing seams. No launchers since #341 (#338 removed them)."
+does = "The roster's Opus high builder for installer tickets (install.ps1, the template, terminal/, shell_matrix.py, the lint and package pins), in a worktree of its own per ticket; it preloads Matt's tdd and tests at its standing seams. No launchers since #341 (#338 removed them)."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
-decided = "#75, #78, #317, #326, #345, #341"
+decided = "#75, #78, #317, #326, #345, #341, #455"
 
 [feature.agent-lead]
 name = "claude-setup's lead agent"
@@ -269,11 +268,10 @@ decided = "#23, #68, #317"
 [feature.docs-manual]
 name = "The manual"
 status = "shipped"
-spec = "#452"
 area = "docs-writer"
-does = "docs/manual.md, the full manual: what you see (better-tui's bar and cards, each shown on a dark and a light background, with no themes and the font read from the terminal), the team lead, lead agents and the `lead` command, the roster, setting up a new Windows machine, the clean slate, the check (run through `lead` as /setup:setup-check), changing something, daily habits, a reference, and the dated history; the README stays short and points here."
+does = "docs/manual.md, the full manual: what you see (better-tui's bar and cards, each shown on a dark and a light background, with no themes and the font read from the terminal), the team lead, lead agents and the `lead` command, the roster, setting up a new Windows machine, the check (run through `lead` as /setup:setup-check), changing something, daily habits, a reference, and the dated history; the README stays short and points here."
 needs = ["feature:docs-readme"]
-decided = "#68, #317"
+decided = "#68, #317, #452"
 
 [feature.docs-manual-designer]
 name = "Manual: the designer section"
@@ -294,11 +292,10 @@ decided = "#68, #80"
 [feature.docs-manual-install-guide]
 name = "Manual: setting up a machine"
 status = "shipped"
-spec = "#452"
 area = "docs-writer"
-does = "The manual's step-by-step setup of a new Windows PC (the plugin copies and the designer and lead commands included; the install is a clone or a pull, then `install.ps1` under pwsh, with no launchers), the clean slate, how to run the check (`lead` in the clone, then /setup:setup-check) and the same-screen-on-every-PC section, kept in line with what install.ps1 does."
-needs = ["feature:docs-manual", "feature:installer-check", "feature:installer-clean-slate"]
-decided = "#68, #117"
+does = "The manual's step-by-step setup of a new Windows PC (the plugin copies and the designer and lead commands included; the install is a clone or a pull, then `install.ps1` under pwsh, with no launchers), how to run the check (`lead` in the clone, then /setup:setup-check) and the same-screen-on-every-PC section, kept in line with what install.ps1 does."
+needs = ["feature:docs-manual", "feature:installer-check"]
+decided = "#68, #117, #452"
 
 [feature.docs-manual-reference]
 name = "Manual: the reference"
@@ -529,12 +526,12 @@ decided = "#47, #144"
 
 [feature.installer-clean-slate]
 name = "Installer clean slate"
-status = "being removed"
-spec = "#452"
+status = "removed"
 area = "installer-dev"
-does = "Once per PC (cleanSlate 2026-11-28 in ~/.claude/claude-setup-state.json; after a failure only the failed steps repeat) uninstalls every user-scope plugin but Matt Pocock's and the user's own better-tui@rotemgrinhut (kept at every scope since #418), removes every marketplace but claude-plugins-official and better-tui's rotemgrinhut, deletes ~/.claude/agents/*, the old ~/.claude/CLAUDE.md, the underwater-photoshop, find-skills and codex skill folders and ~/.claude/photo-edit, removes the Kotlin language server and its user Path entry, drops claudeInChromeDefaultEnabled and every disabledMcpServers from ~/.claude.json under Claude Code's lock, and writes settings.json fresh from the template."
-needs = ["clean_slate.py", "the claude CLI's plugin list --json and plugin marketplace list --json"]
-decided = "#72, #73, #285 (C28), #418, #452 (the owner's removal of 2026-12-20)"
+does = "Ran once per PC (cleanSlate 2026-11-28 in ~/.claude/claude-setup-state.json; after a failure only the failed steps repeated): uninstalled every user-scope plugin but Matt Pocock's and the user's own better-tui@rotemgrinhut (kept at every scope since #418), removed every marketplace but claude-plugins-official and better-tui's rotemgrinhut, deleted ~/.claude/agents/*, the old ~/.claude/CLAUDE.md, the underwater-photoshop, find-skills and codex skill folders and ~/.claude/photo-edit, removed the Kotlin language server and its user Path entry, dropped claudeInChromeDefaultEnabled and every disabledMcpServers from ~/.claude.json under Claude Code's lock, and wrote settings.json fresh from the template. It had done its one job on every PC; the keys it wrote stay in the state file, unread."
+needs = ["the claude CLI's plugin list --json and plugin marketplace list --json"]
+decided = "#72, #73, #285 (C28), #418; removed by #452 (the owner's decision of 2026-12-20), #455"
+replaced_by = "nothing"
 
 [feature.installer-clear-theme]
 name = "Installer custom:clear theme"
@@ -578,11 +575,10 @@ decided = "#182, #196, #215, #285"
 [feature.installer-designer-plugins]
 name = "Installer third-party designer plugins"
 status = "shipped"
-spec = "#452"
 area = "installer-dev"
-does = "On every run, after the clean slate, checks out kaankiziltug/logo-design-skill at e9eaddc in %LOCALAPPDATA%\\designer-tools, adds it as the logo-design-skill marketplace (one known from elsewhere is removed first), installs logo-design and frontend-design at user scope where missing and turns each off there. The `Designer plugins` row names each gap."
+does = "On every run checks out kaankiziltug/logo-design-skill at e9eaddc in %LOCALAPPDATA%\\designer-tools, adds it as the logo-design-skill marketplace (one known from elsewhere is removed first), installs logo-design and frontend-design at user scope where missing and turns each off there. The `Designer plugins` row names each gap."
 needs = ["git", "the claude CLI"]
-decided = "#182, #201, #285 (Matt Pocock's plugin left them: on at user scope)"
+decided = "#182, #201, #285 (Matt Pocock's plugin left them: on at user scope), #452"
 
 [feature.installer-designer-python-tools]
 name = "Installer designer Python 3.13, rembg and Playwright"
@@ -618,10 +614,9 @@ replaced_by = "nothing"
 [feature.installer-global-rules]
 name = "Installer global rules file"
 status = "shipped"
-spec = "#452"
 area = "installer-dev"
-does = "Writes global/CLAUDE.md as ~/.claude/CLAUDE.md when missing or different, after the clean slate deletes the old file once per PC; the replaced file goes to the run's backup. The `Global rules file` row fails it missing or different."
-decided = "#75, #77"
+does = "Writes global/CLAUDE.md as ~/.claude/CLAUDE.md on every run when missing or different; the replaced file goes to the run's backup. The `Global rules file` row fails it missing or different."
+decided = "#75, #77, #452"
 
 [feature.installer-keep-flags]
 name = "Installer keep flags"
@@ -681,11 +676,10 @@ decided = "#75, #80, #220"
 [feature.installer-matt-plugin]
 name = "Installer Matt Pocock's plugin"
 status = "shipped"
-spec = "#452"
 area = "installer-dev"
-does = "On every run, after the clean slate, installs mattpocock-skills@claude-plugins-official at user scope when `claude plugin list --json` does not show it there (adding the claude-plugins-official marketplace first when it is missing) and turns it on there with `claude plugin enable --scope user` when it is off, never through the template; then, once a fresh read shows it on at user scope with no error, uninstalls each install of it at project scope in its clone, putting back the .claude/settings.json the uninstall rewrites, and otherwise keeps those installs and names them as a failure with the reason; an install whose folder is gone (a removed worktree) is uninstalled from that folder made again, empty, with any missing parent, as the CLI takes the project only from the folder it runs in, and the folders made (and a .claude folder the uninstall wrote there) are removed after it, only while empty, never recursively; one left behind, like a failed uninstall, fails the run, and one that cannot be made is named in grey and left. -Project never installs it, whichever file names it. The `Matt Pocock plugin` row fails while it is not installed and on at user scope, or carries an error."
+does = "On every run installs mattpocock-skills@claude-plugins-official at user scope when `claude plugin list --json` does not show it there (adding the claude-plugins-official marketplace first when it is missing) and turns it on there with `claude plugin enable --scope user` when it is off, never through the template; then, once a fresh read shows it on at user scope with no error, uninstalls each install of it at project scope in its clone, putting back the .claude/settings.json the uninstall rewrites, and otherwise keeps those installs and names them as a failure with the reason; an install whose folder is gone (a removed worktree) is uninstalled from that folder made again, empty, with any missing parent, as the CLI takes the project only from the folder it runs in, and the folders made (and a .claude folder the uninstall wrote there) are removed after it, only while empty, never recursively; one left behind, like a failed uninstall, fails the run, and one that cannot be made is named in grey and left. -Project never installs it, whichever file names it. The `Matt Pocock plugin` row fails while it is not installed and on at user scope, or carries an error."
 needs = ["the claude CLI"]
-decided = "#82, #87, #285 (C25, C28; #294), #370"
+decided = "#82, #87, #285 (C25, C28; #294), #370, #452"
 
 [feature.installer-mcp-off]
 name = "MCP and Chrome off switches"
@@ -930,10 +924,9 @@ decided = "#245, #285 (C33, overruling the 2026-12-09 ruling that kept connector
 [feature.installer-template-core]
 name = "Template model and preferences"
 status = "shipped"
-spec = "#452"
 area = "installer-dev"
-does = "The template's base: bypassPermissions with its prompt skipped, model opus at high effort (xhigh until #371), the native cursor on and prompt suggestions off in env, feedbackDrafts off, autoUpdatesChannel latest, tui fullscreen, editorMode normal, switchModelsOnFlag off and agent push notifications on; written fresh by the clean slate, merged after. Since #336 its env sets no CLAUDE_CODE_PLUGIN_DIRS: the mod is installed from its marketplace, and the install takes the clone's mod folders out of a PC's list."
-decided = "#72, #75, #336, #371"
+does = "The template's base: bypassPermissions with its prompt skipped, model opus at high effort (xhigh until #371), the native cursor on and prompt suggestions off in env, feedbackDrafts off, autoUpdatesChannel latest, tui fullscreen, editorMode normal, switchModelsOnFlag off and agent push notifications on; merged into ~/.claude/settings.json on every run, into an empty one on a PC with none yet. Since #336 its env sets no CLAUDE_CODE_PLUGIN_DIRS: the mod is installed from its marketplace, and the install takes the clone's mod folders out of a PC's list."
+decided = "#72, #75, #336, #371, #452"
 
 [feature.installer-template-gate-hook]
 name = "Template pre-merge gate hook"
@@ -1649,9 +1642,9 @@ decided = "#334, #342"
 name = "setup-check skill"
 status = "shipped"
 area = "skill-writer"
-does = "/setup:setup-check, in claude-setup's project plugin, run through `lead` in the clone: from the main checkout recorded in ~/.claude/claude-setup-state.json, offers a pull when main is behind, runs shell_matrix.py, repairs any FAIL with one plain run of the clone's install.ps1 under PowerShell 7 (no launcher since #341, no flag since #425, as every keep flag is retired), reads the clone's own `Lead settings` row through install.ps1 -Check -Project, allows the installed better-tui@rotemgrinhut at user scope, and hands the user the command for each row the installer cannot fix, another app's kept settings among them."
+does = "/setup:setup-check, in claude-setup's project plugin, run through `lead` in the clone: from the main checkout recorded in ~/.claude/claude-setup-state.json, offers a pull when main is behind, runs shell_matrix.py, repairs any FAIL with one plain run of the clone's install.ps1 under PowerShell 7 (no launcher since #341, no flag since #425, as every keep flag is retired), reads the clone's own `Lead settings` row through install.ps1 -Check -Project, allows the installed better-tui@rotemgrinhut at user scope, repairs a gap in a lead file's recorded plugins (leadPlugins) with install.ps1 -Project on the clone whose lead settings file turns it on, or reports it when that clone is unknown, reports each user-level plugin, agent, deniedMcpServers list and hooks entry the installer does not set as the user's and leaves it, and hands the user the command for each row the installer cannot fix, another app's kept settings among them."
 needs = ["feature:shell-matrix", "feature:project-plugin"]
-decided = "#47, #67, #84, #145, #205, #210, #341, #425"
+decided = "#47, #67, #84, #145, #205, #210, #341, #425, #455"
 
 [feature.skill-underwater-photoshop]
 name = "underwater-photoshop skill"
