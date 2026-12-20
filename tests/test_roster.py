@@ -829,6 +829,25 @@ class RosterTest(unittest.TestCase):
         self.assertIn("`git diff --quiet <builder branch> HEAD`", step)
         self.assertIn("`git rev-parse <builder branch>`", step)  # the head the builder reported green, not a later one
 
+    def test_the_merger_pushes_a_pull_requests_branch_only_on_the_leads_review_phrases(self):
+        # #432 (wiki SIM 0064): PR #399's merger pushed review fixes before the lead recorded the reviewed head, so the
+        # gate refused the record and a second round ran. The merger checks for an open PR itself and pushes onto one
+        # only on either phrase; the lead's two files say the same phrases, so a brief names its case. PR #436 review: a
+        # phrase counts for that push alone, so a resume that says only "merge this fix" pushes nothing.
+        phrases = ('"no review round yet"', '"the reviewed head `<sha>` is recorded; push"', "that push alone")
+        body = self.agents["merger"][1]
+        push = body[body.index("**Push**"):body.index("\n## Guards\n")]
+        for token in phrases + ("`gh pr list --head <integration branch> --state open --json url`",
+                                "`git push origin <integration branch>`"):
+            self.assertIn(token, push)
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            flow = f.read().split("\n## Flow\n", 1)[1].split("\n## ", 1)[0]
+        with open(os.path.join(ROOT, "skills", "chief-of-staff", "roster-routing.md"), encoding="utf-8") as f:
+            routing = f.read()
+        for where, text in (("Flow", flow), ("roster-routing.md", routing)):
+            for phrase in phrases:
+                self.assertIn(phrase, text, where)
+
     def test_each_area_names_its_commands(self):
         suite = SUITE
         validate = "claude plugin validate --strict mods/better-tui"  # #107: --strict fails on a type error

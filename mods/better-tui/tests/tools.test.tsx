@@ -97,6 +97,42 @@ test('a running row and a done row: the icon and the verb in the permission colo
   await done.unmount()
 })
 
+test('a call whose output is present reads in the past tense, though isRunning says it runs (#443)', async ($, on) => {
+  // The d.ts (2.1.353, line 15441, ToolUse props `output`): "undefined while it runs". Observed on 2.1.353 (agent-wiki
+  // shared/notes/claude-code/2026-12-20-q419-group-lines-verbose-webfetch-2.1.353.md, follow-up items 3 and 5): with any
+  // plugin's `session.append` hook loaded, a finished WebFetch or Edit row comes with `isRunning` true and its output.
+  // The outputs are the d.ts's BuiltinToolResults shapes (2.1.353: WebFetch line 32400, Edit line 31192), less their
+  // optional keys.
+  engine(on)
+
+  const FETCHED = { bytes: 577, code: 200, codeText: 'OK', result: 'Example Domain', durationMs: 300, url: 'https://example.com/' }
+  const EDITED = {
+    filePath: 'C:/dev/a.txt',
+    oldString: 'alpha line',
+    newString: 'ALPHA line',
+    originalFile: 'alpha line\n',
+    structuredPatch: [],
+    userModified: false,
+    replaceAll: false,
+  }
+  const rows: [string, unknown, unknown, string, string][] = [
+    ['WebFetch', { url: 'https://example.com/', prompt: 'title' }, FETCHED, 'Fetched', 'Fetching'],
+    ['Edit', { file_path: 'C:/dev/a.txt', old_string: 'alpha line', new_string: 'ALPHA line' }, EDITED, 'Edited', 'Editing'],
+  ]
+  const verbs = /^(Fetched|Fetching|Edited|Editing)$/
+
+  for (const [tool, input, output, past, present] of rows) {
+    const finished = await $.ui.mount(TOOL(tool, input, { isRunning: true, output }))
+    expect([tool, (await finished.find({ type: 'Text', text: verbs }))?.text]).toEqual([tool, past])
+    await finished.unmount()
+
+    // Still running: no output yet, the present tense.
+    const running = await $.ui.mount(TOOL(tool, input, { isRunning: true }))
+    expect([tool, (await running.find({ type: 'Text', text: verbs }))?.text]).toEqual([tool, present])
+    await running.unmount()
+  }
+})
+
 test('rows that never fold into a count line: the icon and the verb in the permission colour', async ($, on) => {
   // Reads, searches and (in fullscreen) shell commands fold into the engine's ToolGroup line, which the mod redraws
   // only in Claude Code's words (#419); these rows stay the mod's, AskUserQuestion's among them.
@@ -259,6 +295,25 @@ test("a call's row in the full view the mod has no picture of is Claude Code's",
   expect(await drawnByEngine($, EXPANDED('Grep', { pattern: '\\d+' }))).toBe(true)
   expect(await drawnByEngine($, EXPANDED('Bash', { command: 'x'.repeat(115) }))).toBe(true)
   expect(await drawnByEngine($, EXPANDED('Bash', { command: 'x'.repeat(112) }))).toBe(false)
+})
+
+test("a call's row in the full view whose output has come is the mod's, though isRunning says it runs (#443)", async ($, on) => {
+  // The d.ts (2.1.353, line 15441, ToolUse props `output`): "undefined while it runs". Observed on 2.1.353 (agent-wiki
+  // shared/notes/claude-code/2026-12-20-q419-group-lines-verbose-webfetch-2.1.353.md, follow-up items 3 and 5): with any
+  // plugin's `session.append` hook loaded, a finished row comes with `isRunning` true and its output. The output is the
+  // d.ts's BuiltinToolResults Bash shape (2.1.353, line 30967), less its optional keys, as the inline test above holds.
+  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  await start($)
+  const bash = { command: 'python --version', description: 'Show Python version' }
+  const output = { stdout: 'Python 3.13.15', stderr: '', interrupted: false, isImage: false }
+
+  const ui = await $.ui.mount(EXPANDED('Bash', bash, { isRunning: true, output }))
+  expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeUndefined()
+  expect((await ui.find({ type: 'Box' }))?.text).toBe('● Bash(python --version)')
+  await ui.unmount()
+
+  // Still running: no output yet, Claude Code's.
+  expect(await drawnByEngine($, EXPANDED('Bash', bash, { isRunning: true }))).toBe(true)
 })
 
 test("under NO_COLOR a call's row in the full view is Claude Code's", async ($, on) => {
