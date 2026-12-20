@@ -569,7 +569,8 @@ if ($Worktree) {
   $cfg = [ordered]@{ env = [ordered]@{ CLAUDE_CODE_PLUGIN_DIRS = "$wt/mods/better-tui" } }
 } else { $cfg = [ordered]@{} }
 # Why off (#448, wiki SIM 0066): under the owner's remoteControlAtStartup true each demo registered as a Remote Control
-# peer; a --settings false outranks user settings for this demo alone (wiki note of 2026-12-20), over a launcher's too.
+# peer; a --settings false outranks user settings for this demo alone, over a launcher's too (2.1.353, probed
+# 2026-12-20: the demo's transcript held no bridge-session line, where each earlier demo's held two or three).
 $cfg['remoteControlAtStartup'] = $false
 # Why an empty command (#320): it drops the status line for this one session, the user's and a launcher's alike, so the
 # mod's own bar draws (2.1.346, observed); a null or {} statusLine is a settings error that skips the whole file.

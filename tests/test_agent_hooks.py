@@ -2175,7 +2175,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         return '"%s"' % path if " " in path else path
 
     # The keys every demo's settings file holds, whatever it is asked: Remote Control off (#448).
-    DEMO_OWN = {"remoteControlAtStartup": False}
+    DEMO_FORCED_SETTINGS = {"remoteControlAtStartup": False}
 
     def test_a_designer_demo_takes_the_designer_settings_under_its_own(self):
         # PR #225 review round 2 finding 3: the designer command passes ~/.claude/designer-settings.json too, so a demo
@@ -2206,12 +2206,12 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         code, out, png, settings = self.capture("-Launcher", "designer", "-Keep", window=False, env=env)
         self.assertIn("designer-settings.json", out)
         with open(settings, encoding="utf-8") as f:
-            self.assertEqual(json.load(f), self.DEMO_OWN)  # a string's Length is no key
+            self.assertEqual(json.load(f), self.DEMO_FORCED_SETTINGS)  # a string's Length is no key
         # PR #230 review round 2: pwsh 7 unrolls a top-level [{...}] into its one object.
         write(os.path.join(home, ".claude"), "designer-settings.json", '[{"effortLevel": "high"}]')
         code, out, png, settings = self.capture("-Launcher", "designer", "-Keep", window=False, env=env, shell="pwsh")
         with open(settings, encoding="utf-8") as f:
-            self.assertEqual(json.load(f), self.DEMO_OWN, out)
+            self.assertEqual(json.load(f), self.DEMO_FORCED_SETTINGS, out)
 
     def test_a_designer_launch_is_built_as_the_designer_command_builds_it(self):
         # Spec #285, story 53 (C31): the designer plugin's agent from the install's copy, with /designer:loop as the
@@ -2875,15 +2875,15 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
 
     def test_a_demo_never_registers_with_remote_control(self):
         # #448 (wiki SIM 0066): under the owner's remoteControlAtStartup true every demo registered as a Remote Control
-        # peer; a --settings false outranks user settings (wiki note of 2026-12-20), and a launcher's true too.
-        cfg, line, out = self.kept_settings()
-        self.assertIs(cfg.get("remoteControlAtStartup"), False, out)
-        cfg, line, out = self.kept_settings("-Worktree", "'%s'" % ROOT)
-        self.assertIs(cfg.get("remoteControlAtStartup"), False, out)
+        # peer; a --settings false outranks user settings (2.1.353, probed 2026-12-20), and a launcher's true too.
         home = self.plugin_home()
         write(os.path.join(home, ".claude"), "designer-settings.json", json.dumps({"remoteControlAtStartup": True}))
-        cfg, line, out = self.kept_settings("-Launcher", "designer", env={"USERPROFILE": home})
-        self.assertIs(cfg.get("remoteControlAtStartup"), False, out)
+        cases = {"plain": ((), {}), "worktree": (("-Worktree", "'%s'" % ROOT), {}),
+                 "designer launcher": (("-Launcher", "designer"), {"env": {"USERPROFILE": home}})}
+        for name, (args, kwargs) in cases.items():
+            with self.subTest(name):
+                cfg, _, out = self.kept_settings(*args, **kwargs)
+                self.assertIs(cfg.get("remoteControlAtStartup"), False, out)
 
     def test_a_demos_theme_wins_over_a_launchers(self):
         home = self.plugin_home()
