@@ -1366,3 +1366,15 @@ starts from the reference colours, the ones Claude Code's dark theme draws, and 
 terminal's background. The mod writes two generated themes, `better-tui-dark` and `better-tui-light`, for you to pick once
 in `/theme`; a host app picks the other with a `--settings` line. The task list's agent rows are drawn as the transcript's
 agent rows. The mod never changes your settings, and its README says to pick another theme before uninstalling.
+
+better-tui needs no setup (spec #409, ADR 0006, 2026-12-19, better-tui 1.2.0), so it can sit in Anthropic's plugin
+directory: it never changes a setting silently and looks right under the font and theme you already have. Where no Nerd
+Font is recognised, the status bar draws Symbol icons, which any font shows, and the branch is the word label
+`Branch → <name>`; word labels use the arrow `→`. Colour correction moved from the generated themes to redraws: the
+mod redraws the Edit and Write diff, the welcome logo in Claude orange, the other tool results, the notices and the folded
+tool line in its own corrected colours, and the spinner stays Claude Code's. Where the theme's kind does not match the
+terminal's background, one line suggests built-in `auto`, which the README and this manual now recommend; the generated
+themes stay as an optional extra. `install.ps1` no longer installs or updates better-tui, installs the Nerd Font or sets
+a terminal font, and `-Check` drops those rows, while `-KeepFont` and `-SkipFont` are still accepted and do nothing.
+The installer undoes nothing an earlier install set but keeps its cleanups of what older installs left, and
+`setup-check`'s repair stops passing font flags. The glossary names Symbol icons, Nerd Font icons and word labels.
