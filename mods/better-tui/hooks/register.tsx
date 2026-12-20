@@ -26,7 +26,7 @@ import { nerdFont, terminalFont, vscodeFont, vscodeSettings } from './font'
 import { type AgentColour, chipFill, chipOf, conversions, correct, diffInk, kindOf, PILL_COLOUR, palette, REFERENCE, REFERENCE_COLOURS, tracks, type Palette, type Role } from './colour'
 import { addPlugin, colourOf, type Definitions, definitions, keptColour, lookedUpBefore } from './definitions'
 import { diffTree, patchOf } from './diff'
-import { fetchTree, groupTree, noticeTree, readTree, searchTree, shellTree } from './results'
+import { callRow, fetchTree, groupTree, noticeTree, readTree, searchTree, shellTree } from './results'
 import { folders, noColourIn } from './home'
 import { type Found, themeFor, type Themed } from './theme'
 
@@ -1802,6 +1802,16 @@ export const register: Register = on => {
   const shells = new Set<string>()
   const all = () => [...shells]
 
+  // The calls whose rows an expanded group (--verbose, a group a hook unfolded) lists: those rows draw their results
+  // inline and get no ToolResult, so the ToolUse hook leaves them to the engine (#419). A ui.render hook may not write
+  // $.state, so the ToolGroup hook keeps them here. This leans on the group being drawn before its rows: 2.1.353 raised
+  // the ToolGroup first in every picture engine-scout took (agent-wiki
+  // shared/notes/claude-code/2026-12-20-q419-group-lines-verbose-webfetch-2.1.353.md, Q2; six demos, a reload or a
+  // scroll not tried). A hot reload empties the set until the group is drawn again.
+  const inlineRows = new Set<string>()
+  /** The most ids kept: the oldest go past it, as a row that old has long scrolled away. */
+  const INLINE_ROWS_KEPT = 2000
+
   // A call that went to the background (run_in_background, ctrl+b, a timeout) answers with the task's id.
   const backgrounded = (answer: { result?: unknown }) => {
     const id = answer.result === undefined ? undefined : (answer.result as { backgroundTaskId?: string }).backgroundTaskId
@@ -2178,9 +2188,20 @@ export const register: Register = on => {
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
     const { tool, input, isRunning, isErrored, isInterrupted, isExpanded } = e.props
 
-    // Expanded rows (ctrl+o, --verbose, an unfolded group) and tasks are the engine's. An expanded row may draw its
-    // result inline (d.ts 2.1.353 ToolUse `output`: an expanded group's rows, as under --verbose in either layout), and
-    // no prop says which do, so a row of the mod's there could drop its result (#419).
+    // The full view (ctrl+o) in the fullscreen layout, where each call is a row of its own and its result its own
+    // ToolResult (d.ts 2.1.353 ToolGroup, 15518): the rows Claude Code's pictures show, in its words and the palette's
+    // colours (`callRow`, #419). A row an expanded group listed (`inlineRows`) draws its result inline and stays the
+    // engine's, as do the main screen's expanded rows, NO_COLOR's and the tasks'.
+    if (e.surface === 'terminal' && isExpanded === true && e.viewport?.isFullscreen === true && !inlineRows.has(e.props.tool_use_id)) {
+      const { successMark, errorMark } = await inkOf($, colouring)
+      const row =
+        successMark === undefined || errorMark === undefined
+          ? undefined
+          : callRow($.ui.resolve(e), tool, input, { isRunning, isErrored, isInterrupted }, e.viewport.columns, { success: successMark, error: errorMark })
+
+      return row ?? next(e)
+    }
+
     if (e.surface !== 'terminal' || isExpanded === true || tool === 'Task') {
       return next(e)
     }
@@ -2342,6 +2363,18 @@ export const register: Register = on => {
   // are the engine's, as is every other group.
   on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {
     const { calls, isActive, isExpanded, isCallsOnly } = e.props
+
+    // An expanded group's rows draw their results inline, with no ToolResult (d.ts 2.1.353 ToolUse `output`): their ids
+    // are kept, so the ToolUse hook leaves those rows to the engine (`inlineRows`).
+    if (e.surface === 'terminal' && isExpanded) {
+      for (const call of calls) {
+        if (call.tool_use_id !== undefined) {
+          inlineRows.add(call.tool_use_id)
+        }
+      }
+
+      capMap(inlineRows, INLINE_ROWS_KEPT)
+    }
 
     if (e.surface !== 'terminal' || isActive || isExpanded || isCallsOnly !== true) {
       return next(e)

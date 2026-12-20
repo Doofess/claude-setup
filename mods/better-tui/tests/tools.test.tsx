@@ -172,26 +172,100 @@ test("expanded rows, tasks and other surfaces are the engine's", async ($, on) =
  */
 const EXPANDED = (tool: string, input: unknown, props: object = {}) => TOOL(tool, input, { isExpanded: true, ...props }, { viewport: { columns: 120, rows: 45, isFullscreen: true } })
 
-test("a call's row in the full view is Claude Code's, even in the fullscreen layout its pictures show", async ($, on) => {
-  // The pictures show `● Bash(python --version)` and the rest (2.1.353, bash-short-dark-ctrlo.png and the others), but
-  // a row the view expands may draw its result inline: an unfolded group's rows do (d.ts 2.1.353 ToolUse `output`), as
-  // under --verbose in either layout (ToolGroup `isExpanded`, 15537), and no prop tells such a row from one whose
-  // result is its own ToolResult. A row of the mod's there would drop the result.
+for (const background of ['#0C0C0C', '#f6f5f3']) {
+  test(`on ${background} a call's row in the full view keeps Claude Code's words, its bullet in the palette's success or error`, async ($, on) => {
+    // Claude Code's rows (2.1.353, bash-short-dark-ctrlo.png, ps-long-light-ctrlo.png, grep-dark-ctrlo.png,
+    // glob-dark-ctrlo.png, bash-exit1-dark-ctrlo.png and their light pictures): `● Bash(python --version)`, the bullet in
+    // the theme's `success` or, for a call that errored, `error`, the tool's name bold and the rest in no colour. Grep
+    // and Glob both read `Search(pattern: "…")`; the inputs are the demo's (sessions 02886780-..., 228bc76a-...,
+    // 0ed1f8de-..., 067e6442-...).
+    world(on, { env: { TERMINAL_BACKGROUND: background } })
+    await start($)
+    const ink = palette(background.toLowerCase())
+
+    for (const [tool, input, props, row, name, mark] of [
+      ['Bash', { command: 'python --version', description: 'Show Python version' }, {}, '● Bash(python --version)', 'Bash', ink.successMark],
+      ['PowerShell', { command: 'python -I -m this', description: 'Print the Zen of Python' }, {}, '● PowerShell(python -I -m this)', 'PowerShell', ink.successMark],
+      ['Grep', { pattern: 'beta', output_mode: 'content' }, {}, '● Search(pattern: "beta")', 'Search', ink.successMark],
+      ['Glob', { pattern: '*' }, {}, '● Search(pattern: "*")', 'Search', ink.successMark],
+      ['Bash', { command: 'python -I -c raise' }, { isErrored: true }, '● Bash(python -I -c raise)', 'Bash', ink.errorMark],
+    ] as const) {
+      const ui = await $.ui.mount(EXPANDED(tool, input, props))
+      expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeUndefined()
+      expect([tool, (await ui.find({ type: 'Box' }))?.text]).toEqual([tool, row])
+      const bullet = await ui.find({ type: 'Text', text: /^● $/ })
+      expect([row, bullet?.props.color, contrast(bullet?.props.color as string, background.toLowerCase()) >= 3]).toEqual([row, mark, true])
+      const bold = await ui.find({ type: 'Text', text: new RegExp(`^${name}$`) })
+      expect([row, bold?.props.bold, bold?.props.color]).toEqual([row, true, undefined])
+      expect([row, (await ui.find({ type: 'Text', text: /^\(/ }))?.props.color]).toEqual([row, undefined])
+      await ui.unmount()
+    }
+  })
+}
+
+test("a row an expanded group listed draws its result inline, so it is Claude Code's", async ($, on) => {
+  // Under --verbose (fullscreen too) 2.1.353 raises the ToolGroup first, `isExpanded` true and its calls' ids in
+  // `calls[].tool_use_id`, then a ToolUse per call that draws its result inline, with no ToolResult; in ctrl+o no
+  // group is raised and each result is its own ToolResult (agent-wiki
+  // shared/notes/claude-code/2026-12-20-q419-group-lines-verbose-webfetch-2.1.353.md, Q2: p-verbose.png, p-ctrlo.png;
+  // d.ts 2.1.353 ToolUse `output` and ToolGroupCall `tool_use_id` at 21370). A row of the mod's there would drop it.
+  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
+  await start($)
+  const bash = { command: 'python --version', description: 'Show Python version' }
+  const output = { stdout: 'Python 3.13.15', stderr: '', interrupted: false, isImage: false }
+  const group = (isExpanded: boolean, id: string) =>
+    ({
+      plugin: 'better-tui',
+      surface: 'terminal',
+      component: 'ToolGroup',
+      requestId: `g-${id}`,
+      props: { calls: [{ tool_use_id: id, tool: 'Bash', input: bash, isRunning: false, isErrored: false, isInterrupted: false, output }], isActive: false, isExpanded, isCallsOnly: true },
+      viewport: { columns: 120, rows: 45, isFullscreen: true },
+    }) as const
+  const row = (id: string) => ({ ...EXPANDED('Bash', bash, { tool_use_id: id }), requestId: id })
+
+  // A folded group lists its calls too: their rows in ctrl+o are standalone, the mod's.
+  await (await $.ui.mount(group(false, 'folded'))).unmount()
+  expect(await drawnByEngine($, row('folded'))).toBe(false)
+
+  await (await $.ui.mount(group(true, 't1'))).unmount()
+  expect(await drawnByEngine($, row('t1'))).toBe(true)
+  expect(await drawnByEngine($, row('t2'))).toBe(false)
+})
+
+test("a call's row in the full view the mod has no picture of is Claude Code's", async ($, on) => {
   world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C' } })
   await start($)
   const bash = { command: 'python --version' }
 
-  for (const [tool, input, props] of [
-    ['Bash', bash, {}],
-    ['Bash', { command: 'python -I -c raise' }, { isErrored: true }],
-    ['PowerShell', bash, {}],
-    ['Grep', { pattern: 'beta', output_mode: 'content' }, {}],
-    ['Glob', { pattern: '*' }, {}],
-    ['Read', { file_path: 'C:\\dev\\a.txt' }, {}],
-    ['WebFetch', { url: 'https://example.com/', prompt: 'Title?' }, {}],
-  ] as const) {
-    expect([tool, await drawnByEngine($, EXPANDED(tool, input, props))]).toEqual([tool, true])
-  }
+  expect(await drawnByEngine($, EXPANDED('Bash', bash))).toBe(false)
+  // The main screen's full view (no picture).
+  expect(await drawnByEngine($, TOOL('Bash', bash, { isExpanded: true }, { viewport: { columns: 120, rows: 45, isFullscreen: false } }))).toBe(true)
+  expect(await drawnByEngine($, TOOL('Bash', bash, { isExpanded: true }))).toBe(true)
+  // Running or stopped, a Read (its path a link whose address no picture shows), a fetch (its row names every field of
+  // the input, nomod-fetchdirect-dark-ctrlo.png, with a reply drawn under its result), another tool.
+  expect(await drawnByEngine($, EXPANDED('Bash', bash, { isRunning: true }))).toBe(true)
+  expect(await drawnByEngine($, EXPANDED('Bash', bash, { isInterrupted: true }))).toBe(true)
+  expect(await drawnByEngine($, EXPANDED('Read', { file_path: 'C:\\dev\\a.txt' }))).toBe(true)
+  expect(await drawnByEngine($, EXPANDED('WebFetch', { url: 'https://example.com/', prompt: 'Title?' }))).toBe(true)
+  expect(await drawnByEngine($, EXPANDED('Mystery', bash))).toBe(true)
+  // An input field no picture shows on the row, a command of two lines, a pattern holding a quote or a backslash, a row
+  // wider than the view.
+  expect(await drawnByEngine($, EXPANDED('Bash', { ...bash, run_in_background: true }))).toBe(true)
+  expect(await drawnByEngine($, EXPANDED('Bash', { command: 'a\nb' }))).toBe(true)
+  expect(await drawnByEngine($, EXPANDED('Grep', { pattern: 'beta', path: 'src' }))).toBe(true)
+  expect(await drawnByEngine($, EXPANDED('Glob', { pattern: '*', path: 'src' }))).toBe(true)
+  expect(await drawnByEngine($, EXPANDED('Grep', { pattern: 'say "hi"' }))).toBe(true)
+  expect(await drawnByEngine($, EXPANDED('Grep', { pattern: '\\d+' }))).toBe(true)
+  expect(await drawnByEngine($, EXPANDED('Bash', { command: 'x'.repeat(115) }))).toBe(true)
+  expect(await drawnByEngine($, EXPANDED('Bash', { command: 'x'.repeat(112) }))).toBe(false)
+})
+
+test("under NO_COLOR a call's row in the full view is Claude Code's", async ($, on) => {
+  world(on, { env: { TERMINAL_BACKGROUND: '#0C0C0C', NO_COLOR: '1' } })
+  await start($)
+
+  expect(await drawnByEngine($, EXPANDED('Bash', { command: 'python --version' }))).toBe(true)
 })
 
 // The diff redrawn (#416, spec #409): an Edit or Write result's patch drawn by the mod in its own colours, under any

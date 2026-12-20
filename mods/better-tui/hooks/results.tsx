@@ -8,7 +8,7 @@ import type { Elements } from 'claude-code'
 
 /**
  * The colours these draw in: the palette's dim grey, where Claude Code draws its theme's `inactive`. The words Claude
- * Code draws in no colour (a result's text, a bold count) the mod draws in none too: the
+ * Code draws in no colour (a result's text, a tool's name and argument, a bold count) the mod draws in none too: the
  * terminal's own foreground, readable on its own background (agent-wiki
  * shared/notes/claude-code/2026-12-20-tool-result-pictures-2.1.353.md, section 1).
  */
@@ -201,6 +201,56 @@ export function fetchTree(el: El, output: unknown, ink: Ink) {
   }
 
   return block(el, [{ text: 'Received ' }, { text: `${bytes} bytes`, bold: true }, { text: ' (200 OK)' }], [], ink)
+}
+
+/** The palette's marks a call's row draws its bullet in, where Claude Code draws its theme's `success` or `error`. */
+type RowInk = { success: string; error: string }
+
+/**
+ * The name and argument Claude Code's full view writes on a call's row, as its pictures show them (2.1.353, section 2.2
+ * of the note): `Bash(python --version)`, `PowerShell(…)` (the command alone, its description left out), and for a
+ * Grep or a Glob `Search(pattern: "beta")` (a Grep's output mode left out). Undefined for any other call: a Read (its
+ * path is a link whose address no picture shows), a fetch (its row writes every field of the input, and a reply is
+ * drawn under its result), an input field no picture shows on the row, a command of more than one line, a pattern
+ * holding a quote or a backslash (how Claude Code escapes them, no picture shows).
+ */
+function written(tool: string, input: unknown): { name: string; argument: string } | undefined {
+  if ((tool === 'Bash' || tool === 'PowerShell') && only(input, ['command', 'description']) && typeof input.command === 'string' && /^[^\n\r]+$/.test(input.command)) {
+    return { name: tool, argument: input.command }
+  }
+
+  const pattern = typeof input === 'object' && input !== null ? (input as { pattern?: unknown }).pattern : undefined
+
+  if (isSearch({ tool, input, isRunning: false, isErrored: false, isInterrupted: false }) && typeof pattern === 'string' && !/["\\]/.test(pattern)) {
+    return { name: 'Search', argument: `pattern: "${pattern}"` }
+  }
+
+  return undefined
+}
+
+/**
+ * A finished call's row in the full view (ctrl+o), as Claude Code draws it (2.1.353, bash-short-dark-ctrlo.png,
+ * grep-dark-ctrlo.png, glob-dark-ctrlo.png, bash-exit1-dark-ctrlo.png and their light pictures): `● ` in the success
+ * mark, or the error mark for a call that errored, then the tool's name bold and its argument in brackets, both in no
+ * colour. Only for a row whose result is its own ToolResult: the caller hands an expanded group's rows, which draw their
+ * result inline, to Claude Code. Undefined for a call `written` does not know, one still running or stopped (whose
+ * bullet no picture shows), or a row wider than the view (wrapped or cut, no picture shows).
+ */
+export function callRow(el: El, tool: string, input: unknown, state: { isRunning: boolean; isErrored: boolean; isInterrupted: boolean }, columns: number, ink: RowInk) {
+  const { Box, Text } = el
+  const words = written(tool, input)
+
+  if (words === undefined || state.isRunning || state.isInterrupted || uncounted(words.argument) || `● ${words.name}(${words.argument})`.length > columns) {
+    return undefined
+  }
+
+  return (
+    <Box flexDirection="row">
+      <Text color={state.isErrored ? ink.error : ink.success}>{'● '}</Text>
+      <Text bold>{words.name}</Text>
+      <Text>{`(${words.argument})`}</Text>
+    </Box>
+  )
 }
 
 /**
