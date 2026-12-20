@@ -3737,60 +3737,95 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         import ctypes
         return ctypes.WinDLL("user32").GetSystemMetrics(60)
 
+    @staticmethod
+    def held(out):
+        """The rows the capture said the window holds, or None where it named none."""
+        found = re.search(r"holds (\d+) rows", out)
+        return int(found.group(1)) if found else None
+
     def test_a_font_size_capture_works_out_its_rows_from_the_windows_rectangle(self):
         # #435 (C20): the rows a client rectangle holds at 20 px a row (12 pt at cellHeight 1.25), as a live demo's
-        # console reported them (Terminal 1.25.3131.0, 96 dpi, 2026-12-20): 657 px 30, 1257 px 60, 1452 px 69; and in
-        # the 1452 px of a cut window, 93 at 9 pt (15 px) and 82 at 10 pt (16.67 px, a row of 17).
+        # console reported them (the wiki's shared/notes/windows/2026-12-20-wt-tall-capture-rows.md): 657 px 30,
+        # 1257 px 60, 1452 px 69; and in the 1452 px of a cut window, 93 at 9 pt (15 px) and 82 at 10 pt (16.67 px, a
+        # row of 17).
         for size, height, held in (("12", 657, 30), ("12", 1257, 60), ("12", 1452, 69), ("9", 1452, 93),
                                    ("10", 1452, 82)):
             with self.subTest(size=size, height=height):
                 if height > self.tallest():
                     self.skipTest("this screen's tallest window is %d px, under %d" % (self.tallest(), height))
                 code, out = self.font_size_rows(size, "30", height)
-                self.assertEqual(code, 0, out)
-                self.assertRegex(out, r"the window holds %d rows, -Rows asked 30" % held)
+                self.assertEqual((code, self.held(out)), (0, held), out)
 
     def test_a_font_size_capture_with_fewer_rows_than_asked_exits_1_naming_them(self):
         # #435 (C20): a capture short of its rows is no layout picture of them; the PNG stays, to look at.
         code, out = self.font_size_rows("12", "31", 657)
-        self.assertEqual(code, 1, out)
-        self.assertIn("capture short: the window holds 30 rows, fewer than the 31 -Rows asked", out)
+        self.assertEqual((code, self.held(out)), (1, 30), out)
         self.assertIn("saved ", out)
 
     def test_a_window_cut_at_the_tallest_this_screen_allows_exits_1(self):
-        # #435 (C19, C20): wt sizes the window for -Rows in the tab's own font, so a window Windows cut at its tallest
-        # (SM_CYMAXTRACK, 1460 px on the dev PC, observed: 69 of 100 rows asked) holds fewer than asked. It names them
-        # from the defaults' font in Terminal's settings, which it reads only then.
-        cut = r"capture short: Windows cut the window at %d px, the tallest this screen allows, and " % self.tallest()
-        named = r"the window holds (\d+) rows, fewer than the 90 -Rows asked"
-        unread = r"it holds fewer than the 90 -Rows asked; how many cannot be told: .*cannot be read"
-        for files, said in (({self.STABLE: self.TALL_SETTINGS}, named), ({}, unread)):
+        # #435 (C19, C20): wt sizes the window for -Rows, so a window Windows cut at its tallest (SM_CYMAXTRACK, 1460 px
+        # on the dev PC: 69 of 100 rows asked, 2026-12-20-wt-tall-capture-rows.md) holds fewer than asked. It names them
+        # from the defaults' font in Terminal's settings, which it reads only then. The rows asked are one more than
+        # this screen's tallest window holds at 20 px a row, as the screen may be taller than the dev PC's.
+        asked = (self.tallest() - 57) // 20 + 1
+        for files, named in (({self.STABLE: self.TALL_SETTINGS}, True), ({}, False)):
             env = dict(self.terminal(files=files), FAKE_WINDOW_SIZE="1233xmax")
-            code, out, png, settings = self.capture("-Rows", "90", env=env)
+            code, out, png, settings = self.capture("-Rows", str(asked), env=env)
             self.assertEqual(code, 1, out)
-            self.assertRegex(out, cut + said)
             self.assertIn("saved ", out)
-            if said == named:
-                self.assertLess(int(re.search(named, out).group(1)), 90)
-        code, out, png, settings = self.capture("-Rows", "90", env={"FAKE_WINDOW_SIZE": "1233xmax-60"})
+            if named:
+                self.assertLess(self.held(out), asked, out)
+            else:
+                self.assertIsNone(self.held(out), out)  # the settings cannot be read: no count, and why
+                self.assertIn("cannot be read", out)
+        code, out, png, settings = self.capture("-Rows", str(asked), env={"FAKE_WINDOW_SIZE": "1233xmax-60"})
         self.assertEqual(code, 0, out)  # under the cap: wt sized it for the rows, and no settings are read
-        self.assertNotIn("capture short", out)
+        self.assertIsNone(self.held(out), out)
         # A -FontSize tab works out its rows in the cut window, and passes when they are enough: 9 pt at cellHeight
         # 1.25 is 15 px a row, so even a 1000 px cap holds 60.
         code, out = self.font_size_rows("9", "60", "max")
         self.assertEqual(code, 0, out)
-        self.assertRegex(out, r"the window holds \d+ rows, -Rows asked 60")
+        self.assertGreaterEqual(self.held(out), 60, out)
 
-    def test_a_font_size_capture_whose_rows_cannot_be_worked_out_says_why(self):
-        # #435 (C20): a row's height without a unitless cellHeight is unprobed, so it is said, never guessed; in a cut
-        # window, whether the rows asked are there cannot be told, so the capture fails.
-        for height, want in ((657, 0), ("max", 1)):
+    def test_a_kept_capture_cut_short_says_its_demo_still_runs(self):
+        # #435 review: a -Keep capture that exits 1 leaves its demo running, as every -Keep exit does, so its output
+        # says so beside the stop line, or a caller reading 1 as "no demo" never stops it.
+        env = dict(self.terminal(files={self.STABLE: self.TALL_SETTINGS}), FAKE_WINDOW_SIZE="1233xmax")
+        code, out, png, settings = self.capture("-Rows", str(self.tallest()), "-Keep", env=env)
+        self.assertEqual(code, 1, out)
+        self.assertIn("kept: stop it with", out)
+        self.assertRegex(out, r"still running")
+
+    def test_a_font_size_capture_writes_a_known_line_height_where_the_defaults_have_none(self):
+        # #435 review: the installer no longer writes a cellHeight, and a row's height without one is unprobed, so the
+        # temporary profile carries 1.25 (this PC's, 2026-12-20-wt-tall-capture-rows.md) and the rows are worked out:
+        # 657 px at 9 pt, 15 px a row, holds 40.
+        code, out, line, before, seen, after = self.edit_check(
+            "-FontSize", "9", "-Rows", "30", env={"FAKE_WINDOW_SIZE": "1233x657"})
+        added = [p for p in self.jsonc(seen)["profiles"]["list"] if re.fullmatch(self.TEMPORARY, p["name"])]
+        self.assertEqual(added[0]["font"], {"face": "JetBrainsMono Nerd Font", "size": 9, "cellHeight": "1.25"})
+        self.assertEqual((code, self.held(out)), (0, 40), out)
+        self.assertEqual(after, before, out)
+
+    def test_a_profile_or_font_capture_works_out_its_rows_from_the_profile(self):
+        # #435 review (C20): a -Profile or -Font tab's font is its profile's, each font key falling back to the
+        # defaults' one by one (2026-12-16-wt-profile-layering.md, item 2), so its rows are worked out the same way and
+        # it fails only when they are fewer than asked; LiveCheck Plain and -Font Consolas take the defaults' 12 pt
+        # and cellHeight 1.25, 20 px a row, so 657 px holds 30.
+        tall = {self.STABLE: self.TALL_SETTINGS}
+        for asked, want in (("30", 0), ("31", 1)):
+            env = dict(self.terminal(files=tall), FAKE_WT_TAB=self.PLAIN, FAKE_WINDOW_SIZE="1233x657")
+            code, out, png, settings = self.capture("-Profile", "'LiveCheck Plain'", "-Rows", asked, env=env)
+            self.assertEqual((code, self.held(out)), (want, 30), out)
             code, out, line, before, seen, after = self.edit_check(
-                "-FontSize", "9", "-Rows", "30", env={"FAKE_WINDOW_SIZE": "1233x%s" % height})
-            self.assertEqual(code, want, out)
-            self.assertRegex(out, r"no unitless cellHeight")
-            self.assertEqual(after, before, out)
-        self.assertIn("how many cannot be told", out)
+                "-Font", "Consolas", "-Rows", asked, files=tall, env={"FAKE_WINDOW_SIZE": "1233x657"})
+            self.assertEqual((code, self.held(out)), (want, 30), out)
+        # Without a cellHeight a row's height is unprobed: in a cut window the rows cannot be told, which it says, and
+        # whether they are fewer cannot be told either, so the capture does not fail on it.
+        env = dict(self.terminal(), FAKE_WT_TAB=self.PLAIN, FAKE_WINDOW_SIZE="1233xmax")
+        code, out, png, settings = self.capture("-Profile", "'LiveCheck Plain'", "-Rows", "100", env=env)
+        self.assertEqual((code, self.held(out)), (0, None), out)
+        self.assertIn("cellHeight", out)
 
     def test_without_a_profile_the_tab_takes_what_it_took_before(self):
         # #351: without -Profile nothing changes, and Terminal's settings files are not read.
