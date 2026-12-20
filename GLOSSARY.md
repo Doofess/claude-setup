@@ -145,6 +145,22 @@ A slash command's output, drawn as a violet card of its own.
 **Tool row**:
 A tool call shrunk to one short row: an icon and a few words.
 
+**Full view**:
+Claude Code's detailed transcript, opened with ctrl+o, where each tool call is a row of its own with its result under it.
+_Avoid_: detailed view, ctrl+o view
+
+**Folded line**:
+The one dim line Claude Code draws in place of a finished run of tool calls, counting them (`Read 2 files`, `Ran 1 shell command`).
+_Avoid_: count line, group line, summary line
+
+**Call row**:
+A tool call's own row in the full view: its bullet, the tool's name and its input (`● Bash(python --version)`).
+_Avoid_: tool row, which is the main transcript's one-row call
+
+**Theme hint**:
+better-tui's one line on the status bar, shown when the theme is of the other kind from the terminal's background, recommending `auto`.
+_Avoid_: the hint, theme warning; not the hint line, which is Claude Code's
+
 **Symbol icons**:
 The icons better-tui draws from ordinary Unicode symbols, which any font shows.
 _Avoid_: Unicode set, plain icons

@@ -238,7 +238,7 @@ mismatch the status bar shows one line once in the session, a row of its own abo
 palette's text colour: `better-tui: This terminal is light but your theme is dark: pick Auto in /theme` (or `dark` and
 `light` the other way round). It is the bar's own row, not one of Claude Code's toasts, as Claude Code draws a toast
 in the theme's grey, which a mismatched theme leaves unreadable. Where Claude Code spares the status line one row only,
-or a status line command of yours prints, the bar draws no hint. It changes no setting and writes no file. `auto` never gets it, and nor does a session whose background came from the fallback (step 3 above), a plugin's
+or a status line command of yours prints, the bar draws no theme hint. It changes no setting and writes no file. `auto` never gets it, and nor does a session whose background came from the fallback (step 3 above), a plugin's
 theme or a custom theme whose file the mod cannot read, a session under `NO_COLOR`, or one no one sees (`claude -p`,
 the SDK). Claude Code fixes the theme it draws at a session's start, so the mod checks then alone, not when Terminal's
 scheme changes mid-session.
@@ -254,7 +254,7 @@ session that read no background (a headless `claude -p`, a terminal the mod cann
 only where that file does not exist yet, and never overwrites one. `/theme` lists them as "better-tui dark" and "better-tui light";
 the mod never sets the theme, nor does the installer. To use one, pick "better-tui dark" on a dark terminal or
 "better-tui light" on a light one (the files are written at a session's start, so they are listed from the next session
-on); unlike `auto` it does not follow the window, so a session on the other kind of background gets the hint. A host app that runs Claude Code on the other kind of background picks the other for its sessions alone with
+on); unlike `auto` it does not follow the window, so a session on the other kind of background gets the theme hint. A host app that runs Claude Code on the other kind of background picks the other for its sessions alone with
 `--settings '{"theme":"custom:better-tui-light"}'` (`custom:better-tui-dark` for a dark one). A running session redraws
 the moment the file its theme names changes, and a dark and a light session at once each keep their own. What a theme
 cannot reach: syntax highlighting and markdown follow Claude Code's own colours for the theme's kind (its `base`), and
