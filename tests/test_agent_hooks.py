@@ -2101,8 +2101,9 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
 
     def run_capture(self, *args, window=True, env=None, shell="powershell.exe", cwd=None):
         command, env, png = self.capture_command(args, window, env, shell)
-        p = subprocess.run(command, env=env, cwd=cwd, capture_output=True, text=True, timeout=180,
-                           creationflags=OWN_CONSOLE)
+        # Why twice GIVE_UP and 2 min more: a -Then capture waits it out at most twice, once a turn, then stops its demo.
+        p = subprocess.run(command, env=env, cwd=cwd, capture_output=True, text=True,
+                           timeout=2 * int(self.GIVE_UP[1]) + 120, creationflags=OWN_CONSOLE)
         return p, png
 
     def capture(self, *args, window=True, env=None, shell="powershell.exe", cwd=None):
@@ -2515,9 +2516,10 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
             code, out, png, settings = self.capture(*args, window=False)
             self.assertIn("started:", out, args)
 
-    # Why well inside run_capture's timeout: a capture that times out never reaches its stop, and the fake demo it
-    # leaves holds the test's output pipes open.
-    GIVE_UP = ("-TurnWait", "30")
+    # Why 90 s (#429): under a loaded PC (a pooled suite, a demo) a fake engine's turn took over 30 s, while a hang
+    # still fails. Why well inside run_capture's timeout: a capture that times out never reaches its stop, and the fake
+    # demo it leaves holds the test's output pipes open.
+    GIVE_UP = ("-TurnWait", "90")
 
     def fake_engine(self):
         """A fake demo for the stand-in Start-Process: claude.exe (cmd.exe) that runs what is typed into its console,
@@ -4214,7 +4216,7 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         records = self.key_reader(env, folder, 2)
         self.first_turn(env, folder, 'call "%s"' % os.path.join(folder, "hold.cmd"))
         code, out, png, settings = self.capture("-Tools", *self.LEAD, "-Project", "lc-tools", "-Prompt", "hello",
-                                                "-Keys", "ctrl+o", "-TurnWait", "10", env=env)
+                                                "-Keys", "ctrl+o", *self.GIVE_UP, env=env)
         self.assertEqual(code, 0, out)
         self.assertRegex(out, r"(?s)first turn's agent is held.*pressed -Keys ctrl\+o in claude\.exe \d+.*saved ")
         self.assertEqual(records(), [[1, 0x4F, 0x18, 0x0F, 0x8], [0, 0x4F, 0x18, 0x0F, 0x8]])
