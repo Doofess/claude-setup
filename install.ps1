@@ -931,7 +931,8 @@ function Test-Pwsh {
 # Step 1's backup, which a run with -Project (not -Check) makes too: the folder $backup, then each of these that exists
 # under $claudeDir (CLAUDE.md, settings.json, statusbar.py, statusline.py, keybindings.json, the state file, agents\ and
 # the plugin and marketplace records, plugins\known_marketplaces.json and installed_plugins.json, so what the run's
-# plugin steps change can be looked up and put back) and $claudeJson as claude.json. The plugins themselves are not copied.
+# plugin steps change can be looked up and put back) and $claudeJson as claude.json. The plugins themselves are not
+# copied.
 function Backup-ClaudeConfig([string]$claudeDir, [string]$claudeJson, [string]$backup) {
   New-Item -ItemType Directory -Force $backup | Out-Null
   foreach ($f in 'CLAUDE.md', 'settings.json', 'statusbar.py', 'statusline.py', 'keybindings.json', 'claude-setup-state.json') {
@@ -1012,10 +1013,11 @@ function Install-UserSkills([string[]]$sources, [string]$skillsDir) {
   }
 }
 
-# Skill folders under ~/.claude/skills that the setup has retired, taken off on every run: app-icon, the retired icon-creator agent's, which designer-app-icons replaced (#199). Its override left the
-# template with it, so a folder left behind would load as an active skill. Then the five designer skills, which the
-# designer plugin holds now as designer:app-icons and so on (#292, spec #285), so no session but the designer's lists them.
-# Then setup-check, which claude-setup's project plugin holds now as setup:setup-check, run through `lead` (#296, #298).
+# Skill folders under ~/.claude/skills that the setup has retired, taken off on every run: app-icon, the retired
+# icon-creator agent's, which designer-app-icons replaced (#199). Its override left the template with it, so a folder
+# left behind would load as an active skill. Then the five designer skills, which the designer plugin holds now as
+# designer:app-icons and so on (#292, spec #285), so no session but the designer's lists them. Then setup-check,
+# which claude-setup's project plugin holds now as setup:setup-check, run through `lead` (#296, #298).
 $retiredSkills = @('app-icon', 'designer-app-icons', 'designer-brief', 'designer-loop', 'designer-photoshop', 'designer-taste', 'setup-check')
 
 # Copies each folder in $names found under $skillsDir into $backup\skills, then deletes it; every other skill stays.
@@ -2832,7 +2834,8 @@ function Update-LeadPluginRecord([string]$statePath, [string[]]$ids, [string]$us
 # before it was installed (agent-wiki claude-setup/2026-12-04-designer-agent.md): the installer keeps a checkout of its
 # repo at that commit and adds the checkout as a local marketplace. Claude Code's own pin, a `#<ref>` on the add, cannot
 # hold it: 2.1.336 clones a ref with `git clone --branch`, which takes no commit id (a full one only behind a feature
-# flag), and the repo has no tag at that commit. The step runs on every run. Each function takes the CLI, git and the paths as parameters, so the tests run them on a fake `claude`, a scratch repo and scratch folders.
+# flag), and the repo has no tag at that commit. The step runs on every run. Each function takes the CLI, git and the
+# paths as parameters, so the tests run them on a fake `claude`, a scratch repo and scratch folders.
 
 # logo-design's marketplace, its repo, the commit read on 2026-12-04 and the checkout in $designerTools. Moving the pin
 # needs a fresh read of the new commit's scripts first.
@@ -4961,10 +4964,9 @@ if (-not $Check) {
   # read shows it on there with no error, each install of it at project scope uninstalled in its clone, whose tracked
   # .claude/settings.json gets its bytes back (C25), or in its folder made again when that is gone (a removed worktree,
   # #370); until then those installs stay, the PC's only copy that loads. After every settings.json write above: adding
-  # the marketplace declares it in
-  # ~/.claude/settings.json. The CLI runs in ~/.claude/plugins, no clone. The row below fails while it is not on at user
-  # scope with no error, and each failure prints in red here; the ones the row cannot show (RunFailures: a failed
-  # uninstall, a folder made for one and left) fail the run.
+  # the marketplace declares it in ~/.claude/settings.json. The CLI runs in ~/.claude/plugins, no clone. The row below
+  # fails while it is not on at user scope with no error, and each failure prints in red here; the ones the row cannot
+  # show (RunFailures: a failed uninstall, a folder made for one and left) fail the run.
   Write-Step "Matt Pocock's plugin ($mattPlugin)"
   try {
     $mattNow = Install-UserPlugin $mattPlugin $mattMarketplace $mattMarketplaceSource $knownMarketplaces $settingsPath (Join-Path $claudeDir 'plugins')
@@ -4977,8 +4979,9 @@ if (-not $Check) {
   foreach ($g in @($mattNow.Gone)) { Write-Color "    an install at project scope from $g, which is gone: its record stays and loads nothing" 244 }
   if (-not @($mattNow.Done).Count -and -not @($mattNow.Failures).Count) { Write-Color '    installed and on at user scope' 244 }
 
-  # 10d. The designer plugins (#201), on every run, after every settings.json write above. logo-design from its checkout at the pin and frontend-design, each installed and off at
-  # user scope; the designer settings file turns them on. A failure is the `Designer plugins` row's.
+  # 10d. The designer plugins (#201), on every run, after every settings.json write above. logo-design from its
+  # checkout at the pin and frontend-design, each installed and off at user scope; the designer settings file turns
+  # them on. A failure is the `Designer plugins` row's.
   Write-Step 'Designer plugins (logo-design, frontend-design)'
   try {
     $designerPlugins = Install-DesignerPlugins @(Get-DesignerPlugins) $designerPin $knownMarketplaces $settingsPath
