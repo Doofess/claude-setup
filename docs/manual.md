@@ -583,7 +583,7 @@ clone's main checkout to start it, and its toolset is:
   starting with that area, so `to-tickets` cuts tickets that one spawn can build.
 
   With them, `/mattpocock-skills:to-spec`, `to-tickets` and `triage` work here.
-- **The glossary.** `GLOSSARY.md` names this repo's own things (the template, the clean slate, the status bar's second
+- **The glossary.** `GLOSSARY.md` names this repo's own things (the template, the settings merge, the status bar's second
   row, the gate, a live check, the roster and the rest), so agents and you use the same words.
 - **The roster.** Ten agents in `.claude/agents/`, sized from the repo's merged pull requests: four builders, two
   scouts, three verifiers and a merger. CLAUDE.md's Agents section says what each does and when the lead uses it.

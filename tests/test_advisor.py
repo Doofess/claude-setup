@@ -160,7 +160,7 @@ class TriggerTest(unittest.TestCase):
             self.assertIn(token, description)
 
     def test_every_agent_it_names_is_on_the_roster(self):
-        # The clean slate deleted the user-level `worker`; a trigger naming a gone agent never matches as written.
+        # The user-level `worker` agent is gone (#72); a trigger naming a gone agent never matches as written.
         roster = {name[:-3] for name in os.listdir(AGENTS) if name.endswith(".md")}
         named = set(re.findall(r"`([A-Za-z-]+)` (?:sub)?agents?\b", self.text()))
         self.assertLessEqual(named, roster)

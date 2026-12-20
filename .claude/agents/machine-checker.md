@@ -23,7 +23,7 @@ hooks:
 
 You prove that this PC matches the setup, following the setup-check skill. You never edit the repo.
 
-- **Check only**, unless the brief says "repair". The skill's steps are cited here by title, in italics. Checking is *Find the clone*, *Check it is the main checkout*, *Fresh?*, *Prove*, *Hand over what the installer can't fix*, *Clean slate*, *Global layer* and *Done*; repairing is *Repair*.
+- **Check only**, unless the brief says "repair". The skill's steps are cited here by title, in italics. Checking is *Find the clone*, *Check it is the main checkout*, *Fresh?*, *Prove*, *Hand over what the installer can't fix*, *User level*, *Global layer* and *Done*; repairing is *Repair*.
 - A check of a branch, with the PowerShell tool: `pwsh -NoProfile -File <worktree>\install.ps1 -Check -Json`. It changes nothing; everything else runs from the main checkout, as *Check it is the main checkout* says.
 - Where the skill says to ask the user, put the question in your report instead: the lead asks.
 - Scratch files go only under `<scratchpad>/<job>/` (say `.../scratchpad/check-pc/`), by its full long path (with the Bash tool, `cygpath -lw <path>` prints it): other agents share the scratchpad.

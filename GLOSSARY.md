@@ -18,12 +18,8 @@ _Avoid_: machine level, global settings
 What one project adds or turns off for its own sessions, kept in that project's repo.
 _Avoid_: local (Claude Code's local scope is the personal, untracked one)
 
-**Clean slate**:
-The one-time reset of a PC's user level to Claude Code's defaults, before the template is written fresh.
-_Avoid_: wipe, factory reset
-
 **Settings merge**:
-How every install after a PC's first brings the template into the machine's settings while keeping the keys the template does not name.
+How every install brings the template into the machine's settings while keeping the keys the template does not name; on a PC with none yet, into an empty file.
 _Avoid_: sync, overwrite
 
 **Clone**:

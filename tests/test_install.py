@@ -6449,6 +6449,18 @@ class SetupCheckStaticTest(unittest.TestCase):
             self.assertIn(word, text)
         self.assertLess(len(text.splitlines()), 90)
 
+    def test_every_name_it_reads_in_install_ps1_is_there(self):
+        # #455: #452 removed the one-time reset and its id, and the step that compared a state-file key to that id read a
+        # name the installer no longer has, so a machine check misread it.
+        text = " ".join(read(*SETUP_CHECK).split())
+        installer = read("install.ps1")
+        names = re.findall(r"`(\$\w+|[A-Z][a-z]+-\w+)` in (?:the clone's )?`install\.ps1`", text)
+        self.assertIn("Get-DesignerPlugins", names)
+        for name in names:
+            with self.subTest(name=name):
+                defined = r"(?m)^\s*%s\s*=" % re.escape(name) if name.startswith("$") else r"(?m)^function %s\b" % name
+                self.assertTrue(re.search(defined, installer), name)
+
     def steps(self):
         text = read(*SETUP_CHECK)
         return {n: text[text.index("\n%d. " % n):text.index("\n%d. " % (n + 1))] for n in (4, 5)}
@@ -6503,7 +6515,7 @@ class SetupCheckStaticTest(unittest.TestCase):
 
     def test_the_global_layer_is_expected_not_absent(self):
         text = read(*SETUP_CHECK)
-        self.assertNotRegex(text, r"CLAUDE\.md` must not\s+exist")   # the clean slate's rule before the global rules file
+        self.assertNotRegex(text, r"CLAUDE\.md` must not\s+exist")   # the rule before the global rules file (#75)
         layer = text[text.index("**Global layer.**"):]
         layer = layer[:layer.index("\n9. ")]
         for needle in ("<repo>\\global\\CLAUDE.md", "~/.claude/CLAUDE.md", "agent-wiki", "git -C",
@@ -6521,37 +6533,43 @@ class SetupCheckStaticTest(unittest.TestCase):
         self.assertNotIn("claude plugin install", layer)
         self.assertNotIn("checkout --", layer)
 
-    def clean_slate_step(self):
+    def user_level_step(self):
         text = read(*SETUP_CHECK)
-        return text[text.index("**Clean slate.**"):text.index("\n8. ")]
+        return " ".join(text[text.index("**User level.**"):text.index("\n8. ")].split())
+
+    def user_level_parts(self):
+        # The step's three parts: what the installer sets every run (a gap is a repair), what is fine as it is, and
+        # the user's or another app's (reported and left).
+        step = self.user_level_step()
+        repair, _, rest = step.partition("A gap in any of these is a repair with step 5.")
+        fine, _, theirs = rest.partition("the user's or another app's")
+        self.assertTrue(fine and theirs, step)
+        return repair, fine, theirs
 
     def test_claude_ais_synced_skills_and_plugins_are_allowed_never_required(self):
         # The template sets syncClaudeAiSkills and syncClaudeAiPlugins false, so a correct install has neither.
-        step = " ".join(self.clean_slate_step().split())
-        self.assertIn("`synced` allowed but never required", step)
-        self.assertIn("leaves alone: `@builtin` (Claude Code's own), `@inline` (session) and `@synced` (claude.ai)", step)
-        self.assertNotIn("(and claude.ai's `synced`)", step)
+        repair, fine, _ = self.user_level_parts()
+        self.assertIn("`synced` allowed but never required", repair)
+        self.assertIn("leaves alone: `@builtin` (Claude Code's own), `@inline` (session) and `@synced` (claude.ai)", fine)
+        self.assertNotIn("(and claude.ai's `synced`)", repair)
 
-    def test_the_lead_plugins_install_project_records_are_allowed_at_user_scope_and_off(self):
+    def test_the_lead_plugins_install_project_records_are_expected_at_user_scope_and_off(self):
         # PR #300 review 3: -Project installs each plugin a lead settings file turns on at user scope, off there, and
         # records its id in the state file's `leadPlugins`; a check calling it a leftover sent it to a repair that keeps it.
-        step = " ".join(self.clean_slate_step().split())
-        plugins = step[step.index("`claude plugin list --json`"):step.index("`~/.claude/skills`")]
+        repair = self.user_level_parts()[0]
+        plugins = repair[repair.index("`claude plugin list --json`"):repair.index("`~/.claude/skills`")]
         self.assertIn("`leadPlugins`", plugins)
         self.assertRegex(plugins, r"(?i)missing means none")
-        leftovers = re.search(r"must have no (.+?)\.\s", step).group(1)
-        enabled = leftovers[leftovers.index("`enabledPlugins`"):]
+        enabled = plugins[plugins.index("`enabledPlugins`"):]
         self.assertRegex(enabled, r"`leadPlugins`[^,;]*`false`")
 
-    def test_the_mod_the_clean_slate_keeps_is_allowed_at_user_scope_and_on(self):
-        # #341, then #418: the user's own better-tui, which the clean slate kept at every scope, so the check that lists
-        # the user-scope plugins a finished reset leaves allows it, and on. The skill's step is #455's to retire.
+    def test_the_users_own_mod_is_fine_at_user_scope_and_on(self):
+        # #341, then #418: the user's own better-tui, which the installer neither installs nor updates, so the check
+        # allows it at user scope and on, and sends it to no repair.
         plugin = "better-tui@rotemgrinhut"
-        step = " ".join(self.clean_slate_step().split())
-        plugins = step[step.index("`claude plugin list --json`"):step.index("`~/.claude/skills`")]
-        self.assertIn("`%s`" % plugin, plugins)
-        enabled = re.search(r"must have no (.+?)\.\s", step).group(1)
-        self.assertRegex(enabled[enabled.index("`enabledPlugins`"):], r"`%s`[^,;]*`true`" % re.escape(plugin))
+        repair, fine, _ = self.user_level_parts()
+        self.assertNotIn(plugin, repair)
+        self.assertRegex(fine, r"`%s`, at user scope and on" % re.escape(plugin))
 
     def test_every_skill_folder_the_installer_removes_is_named_gone(self):
         # #199 review 4: the retired skills (`Retired skills` row) must be absent, so the step that lists what
@@ -6559,21 +6577,19 @@ class SetupCheckStaticTest(unittest.TestCase):
         text = read("install.ps1")
         names = re.findall(r"'([^']+)'", re.search(r"\$retiredSkills = @\(([^)]*)\)", text).group(1))
         self.assertIn("app-icon", names)
-        step = self.clean_slate_step()
-        self.assertEqual([n for n in names if "`%s`" % n not in step], [])
+        repair = self.user_level_parts()[0]
+        self.assertEqual([n for n in names if "`%s`" % n not in repair], [])
 
-    def test_hooks_are_listed_as_theirs_never_an_unfinished_reset(self):
-        # #210: another app's hooks entries are the user's: a normal install keeps them, so calling them an unfinished
-        # reset failed every check and the repair never cleared it.
-        step = self.clean_slate_step()
-        leftovers = re.search(r"must have no (.+?)\.\s", step, re.DOTALL).group(1)
-        self.assertNotIn("`hooks`", leftovers)
-        for key in ("`enabledPlugins`", "`deniedMcpServers`"):
-            self.assertIn(key, leftovers)
-        rest = step[step.index(leftovers) + len(leftovers):]
-        self.assertIn("`hooks`", rest)   # listed after the leftovers and their repair, each entry with its command
-        theirs = rest[rest.index("`hooks`"):]
-        self.assertIn("command", theirs)
+    def test_what_the_installer_does_not_set_is_listed_as_theirs_never_a_repair(self):
+        # #210: another app's hooks entries are the user's: a normal install keeps them, so calling them a leftover failed
+        # every check and the repair never cleared it. #455: with the one-time reset gone (#452), nothing removes another
+        # plugin, an agent or a deniedMcpServers list either, so each is theirs too.
+        repair, _, theirs = self.user_level_parts()
+        for key in ("`hooks`", "`deniedMcpServers`"):
+            self.assertNotIn(key, repair)
+            self.assertIn(key, theirs)
+        for word in ("plugin", "`enabledPlugins` entry", "agent", "command", "Report each one and leave it"):
+            self.assertIn(word, theirs)
         self.assertNotIn("step 5", theirs)
 
     @unittest.skipUnless(ENGINES, "no PowerShell engine on PATH")
@@ -6581,7 +6597,7 @@ class SetupCheckStaticTest(unittest.TestCase):
         # #211 review: the skill's listing ran through PowerShell's default formatting, which prints a nested hook as
         # `hooks=System.Object[]`, so the commands never showed; review 3: ConvertTo-Json in Windows PowerShell 5.1
         # escapes ' < > & as ' and the like. The skill names no engine, so its own command runs in each one here.
-        listing = re.search(r"`(\([^`]*\.hooks[^`]*)`", self.clean_slate_step()).group(1)
+        listing = re.search(r"`(\([^`]*\.hooks[^`]*)`", self.user_level_step()).group(1)
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         os.makedirs(os.path.join(tmp, ".claude"))
