@@ -6233,7 +6233,12 @@ class CheckModeTest(unittest.TestCase):
         tmp = tempfile.mkdtemp(prefix="_check_json_")
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         home, local, roaming = (os.path.join(tmp, n) for n in ("home", "local", "roaming"))
-        os.makedirs(os.path.join(home, "Documents"))   # where GetFolderPath finds the profiles under this home
+        # The profiles' Documents folder, as GetFolderPath finds it under this home: the PC's own raw value (OneDrive's
+        # Known Folder Move puts it under OneDrive), which must exist, or it reads as none. One outside the home is real.
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as k:
+            docs = str(winreg.QueryValueEx(k, "Personal")[0])
+        if docs.upper().startswith("%USERPROFILE%"):
+            os.makedirs(home + docs[len("%USERPROFILE%"):])
         seeded = {
             os.path.join(home, ".claude", "settings.json"): '{"theme": "custom:session-cards:clear"}\n',
             os.path.join(local, "Microsoft", "Windows Terminal", "settings.json"):
